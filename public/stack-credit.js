@@ -144,20 +144,6 @@
       out.tone = repaid != null && spent != null && spent > 0 && repaid >= spent && line.status !== 'upcoming'
         && COVERAGE_TRUST.includes(trustOf(line.currentPurchaseRepayment)) && COVERAGE_TRUST.includes(trustOf(line.spent)) ? 'good' : '';
     }
-    // A balance-only card (a hand-entered statement with no transaction feed) carries its own published pair (headPair): its
-    // noted paying-side payments over its latest reported balance (Dale, 2026-12-09, #821 7562394748). Same print as a fed
-    // card's row; the head sums these same pairs. Either figure withheld is a dash, never a false zero.
-    if (line.id !== 'heloc' && line.headPair && typeof line.headPair === 'object' && !out.sentOnly) {
-      const owedAmount = amountOf(line.headPair.owed);
-      const repaid = amountOf(line.headPair.repaid);
-      Object.assign(out, {
-        x: repaid, paidPending: false, xSoft: est(view, trustOf(line.headPair.repaid)),
-        target: owedAmount != null && owedAmount > 0 ? owedAmount : null, targetOff: owedAmount == null,
-        targetSoft: est(view, trustOf(line.headPair.owed)), repaidCurrent: true,
-        // Never green: the owed side is a reported balance at most estimated, so no payoff is claimed from it.
-        tone: '',
-      });
-    }
     return out;
   }
   // X is named for a screen reader: "Paid back $20" (or "Paid back $20, payment pending" when it includes a pending
@@ -222,14 +208,12 @@
     const unknownZero = isUnknownZero(tg) || (tg && tg.amount === 0 && reading.lines.some(line => line && line.id !== 'heloc' && isUnknownZero(line.target)));
     const target = tg && num(tg.amount) && !unknownZero ? tg.amount : null;
     const covered = paid != null && target != null && paid >= target && target > 0 && COVERAGE_TRUST.includes(pb.trust)
-      && COVERAGE_TRUST.includes(tg.trust) && !reading.lines.some(line => line && line.status === 'upcoming')
-      // A balance-only card's owed is a reported balance that may already reflect its payments, so paid >= owed proves nothing: never green.
-      && !reading.lines.some(line => line && line.id !== 'heloc' && line.headPair);
+      && COVERAGE_TRUST.includes(tg.trust) && !reading.lines.some(line => line && line.status === 'upcoming');
     const paidClass = 'stack-credit-x' + (covered ? ' is-good' : '');
     return `<section class="stack-credit${open ? ' is-open' : ''}" data-stack-credit>`
       + `<button class="stack-credit-head" type="button" data-stack-credit-toggle aria-expanded="${open}">`
       + '<span class="stack-credit-hd"><span class="stack-credit-title">Credit</span>'
-      + '<span class="stack-credit-sr">paid back / owed</span>'
+      + '<span class="stack-credit-sr">repaid current purchases / current purchases</span>'
       + (paid != null || target != null
         ? `<span class="stack-credit-figure stack-n" data-stack-credit-total>${paid != null ? `<span class="${paidClass}">${esc(progressMoney(paid, hidesShortfall(paid, target)))}</span>` : dash}`
           + (target != null ? `<i> / ${esc(progressMoney(target, hidesShortfall(paid, target)))}</i>` : `<i> / ${dash}</i>`) + '</span>'

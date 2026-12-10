@@ -19,7 +19,6 @@ const { observation, publish } = require('./replay');
 const { loadStackPage } = require('../lib/budget-page-harness');
 const { buildPacket } = require('../../scripts/assistant-packet');
 
-const seen = {};
 async function read(kind) {
   const rows = [{ id: 773001, key: 'bills', cents: 1000, payee: 'ZZ123 MBNA PAYMENT', label: 'Credit Card Payment',
     notes: 'card payment: MBNA', raw: kind === 'parent' ? { is_group_parent: true } : kind === 'pair' ? { group_parent_id: 773999 } : {}, when: 3, sync: 3 }];
@@ -44,10 +43,7 @@ async function read(kind) {
   // #2281 (b): the row prints the proved repayment of current spending, not the paying-side payment (published above as `paid`). No purchase is proved
   // repaid in this invented world, so the row prints no Paid back amount; the paying-side figure is asserted on the published line, and via the assistant below.
   assert.equal(line.currentPurchaseRepayment.amount, null);
-  // This is a hand-entered-statement card (no transaction feed): its row prints its own published pair (Dale, 2026-12-09), asserted
-  // by the caller below from `seen` so a mutant still fails the grouped-parent figure assertion first.
-  assert.ok(line.headPair, 'a manual-statement card publishes its own pair');
-  seen[kind] = { pair: line.headPair, row: /aria-label="Paid back/.test(button) };
+  assert.doesNotMatch(button, /aria-label="Paid back/, 'the page prints no paying-side payment on the stack row');
   assert.equal(packet.predictedEndingBalance.amount, view.predictedEndingBalance, 'the assistant reads the same published ending balance');
   const terms = view.predictedEndingBalanceTerms;
   assert.ok(!Object.hasOwn(terms, 'manualCardPaymentBeyondMinimum') || Number.isFinite(terms.manualCardPaymentBeyondMinimum),
@@ -61,16 +57,6 @@ async function proveGroupParentPayerPayment() {
   assert.deepEqual(await read('parent'), { paid: 0, beyond: 0 }, 'a group parent is not an independent payment');
   assert.deepEqual(await read('plain'), { paid: 10, beyond: 10 }, 'ungrouped destination-identified debit counts once');
   assert.deepEqual(await read('pair'), { paid: 10, beyond: 10 }, 'the independently paired two-child payment counts once');
-  // The card's own Credit pair (the ledger-noted payments over its latest balance): a group parent supplies no payment evidence, so the
-  // pair's repaid side is withheld (a dash on the row), never the coerced zero the paid-back figure shows; a proved payment is counted once.
-  assert.equal(seen.parent.pair.repaid.amount, null, 'a group parent does not give the pair a payment or a zero');
-  assert.equal(seen.parent.row, false, 'the row prints no paying-side payment for the group parent');
-  for (const kind of ['plain', 'pair']) {
-    assert.equal(seen[kind].pair.repaid.amount, 10, kind + ': the pair repaid is the one noted payment');
-    assert.equal(seen[kind].pair.repaid.trust, 'calculated');
-    assert.equal(seen[kind].pair.owed.amount, 4105, kind + ': the balance is not reduced by the payment');
-    assert.equal(seen[kind].row, true, kind + ': the row prints the noted payment');
-  }
 }
 
 async function run() {

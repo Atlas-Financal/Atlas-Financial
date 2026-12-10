@@ -1486,14 +1486,6 @@
           trust: covered === 'unknown' ? 'unavailable' : weakest(coveragePaid.trust, minimum.trust),
           reasons: covered === 'unknown' ? [...new Set(coveragePaid.reasons.concat(minimum.reasons,
             issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : []))] : [] }, minimumPaid };
-      // A fed card's pair is its period spending and its proved purchase repayment (its spent and currentPurchaseRepayment, as
-      // always). A card the plan marks as a hand-entered statement (no transaction feed) publishes its own pair, headPair: its
-      // latest reported balance and the ledger-noted paying-side payments (Dale, 2026-12-09, #821 7562394748). Never for a
-      // card that only temporarily lacks its feed, and never for the HELOC (own ledger).
-      if (card.id !== 'heloc' && publication.role === 'current' && published(card.id)?.manualStatement === true) {
-        line.headPair = balanceOnlyPair(card, line, published(card.id), scoped(card.id) || hasUnassignedReversal
-          || unconfirmedPayments.some(row => row.silentDestination !== true), unconfirmedPayments.length > 0);
-      }
       if (!scoped(card.id)) {
         const posted = published(card.id)?.payerPaid;
         if (publication.role === 'current' && cents(posted?.amount) > 0
@@ -1632,33 +1624,6 @@
     return total;
   }
 
-  // The pair of a balance-only card (a hand-entered statement, no transaction feed). Owed is its latest reported balance, at
-  // most estimated, never reduced by the payments and never read as spending. Repaid is the paying side's posted payments
-  // to it, taken only when every one of them came through an authoritative ledger note: a payment inferred by amount or
-  // timing, a pending one, an unconfirmed destination or an unproved zero withholds it (no known-card subtotal). A figure
-  // that cannot be proved is unavailable, never a zero.
-  function balanceOnlyPair(card, line, pub, held, anyUnconfirmedPayment) {
-    const unavailable = reasons => ({ amount: null, trust: 'unavailable', reasons });
-    const balance = line.balance;
-    const owed = cents(balance?.amount) === null
-      ? unavailable([...new Set(['balance-unavailable'].concat(balance?.reasons || []))])
-      : { amount: balance.amount, trust: weakest(balance.trust, 'estimated'), reasons: [...(balance.reasons || [])],
-        ...(balance.asOf ? { asOf: balance.asOf } : {}) };
-    const paid = pub?.payerPaid;
-    const unexplained = (paid?.reasons || []).filter(reason => reason !== 'no-confirmed-paying-side-payments');
-    // A zero is published only when the period's payer evidence proves no payment: the same bar as a fed card's known zero
-    // (every outgoing Bills debit accounted for by an authoritative note or a reviewed mark, none left without a card).
-    const zeroUnproved = cents(paid?.amount) === 0
-      && (anyUnconfirmedPayment || pub?.payerIgnoredPaymentLike === true || pub?.payerUnreviewedBillsDebit === true
-        || !!pub?.payerPaidIncludingPending);
-    const repaid = held ? unavailable(['card-payment-destination-unconfirmed'])
-      : cents(paid?.amount) === null ? unavailable(paid?.reasons?.length ? paid.reasons.slice() : ['paying-account-not-observed'])
-        : unexplained.length ? unavailable(['card-payment-not-an-authoritative-note'].concat(unexplained))
-          : zeroUnproved ? unavailable(['no-payment-not-proved'])
-            : { amount: paid.amount, trust: paid.amount > 0 ? paid.trust : 'estimated', reasons: [...(paid.reasons || [])] };
-    return { owed, repaid };
-  }
-
   function creditHeadTotals(lines, unconfirmedPayments) {
     const out = {};
     // Header paid-back and target cover the exact same set of cards (open targets, matching the Stack's Credit deduction).
@@ -1689,16 +1654,13 @@
     // it is proved repaid. Both sums run over exactly the listed cards (the HELOC has its own ledger) and are withheld
     // whole when any listed card lacks either figure: never a false zero, never a total of incomplete cards.
     const listedCards = lines.filter(line => line.id !== 'heloc');
-    // A line carries its own pair (headPair); a line without one (a retained or held line) reads its spent and its
-    // currentPurchaseRepayment, as before.
-    const pairOf = line => line.headPair || { owed: line.spent, repaid: line.currentPurchaseRepayment };
-    const missing = listedCards.filter(line => cents(pairOf(line).owed?.amount) === null || cents(pairOf(line).repaid?.amount) === null);
+    const missing = listedCards.filter(line => cents(line.spent?.amount) === null || cents(line.currentPurchaseRepayment?.amount) === null);
     const sumOf = key => missing.length || !listedCards.length
-      ? { amount: null, trust: 'unavailable', reasons: [...new Set(missing.flatMap(line => (pairOf(line).owed?.reasons || []).concat(pairOf(line).repaid?.reasons || [])))] }
-      : { amount: listedCards.reduce((sum, line) => sum + cents(pairOf(line)[key].amount), 0) / 100,
-        trust: weakest(...listedCards.map(line => pairOf(line)[key].trust)), reasons: [] };
-    out.currentSpent = sumOf('owed');
-    out.currentRepaid = sumOf('repaid');
+      ? { amount: null, trust: 'unavailable', reasons: [...new Set(missing.flatMap(line => (line.spent?.reasons || []).concat(line.currentPurchaseRepayment?.reasons || [])))] }
+      : { amount: listedCards.reduce((sum, line) => sum + cents(line[key].amount), 0) / 100,
+        trust: weakest(...listedCards.map(line => line[key].trust)), reasons: [] };
+    out.currentSpent = sumOf('spent');
+    out.currentRepaid = sumOf('currentPurchaseRepayment');
     return out;
   }
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
