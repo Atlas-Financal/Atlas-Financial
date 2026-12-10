@@ -419,7 +419,7 @@ console.log('5. the sheet');
   const { win } = load();
   const ctx = context(TOTALS.complete);
   const visa = text(win.StackSheet.html(ctx, 'card:travelvisa'));
-  ok(visa === 'Credit · Mar 1 – 14 Blue Visa +$300 / $400 Spent this pay period $400 Paid this pay period $400 To the minimum $25 ✓ Paid back $300 Still to pay back $0 Target $25'
+  ok(visa === 'Credit · Mar 1 – 14 Blue Visa +$300 / $400 Spent this pay period $400 Paid this pay period $400 To the minimum $25 ✓ Paid back $300 Still to pay back $100 Target $25'
     + ' Transactions Mar 3 Corner Grocer $150 Mar 9 Payment thank you Card-side receipt +$400'
     + ' Mar 10 Pending Cafe $12.50', 'card sheet', visa);
   const tx = win.StackSheet.html(ctx, 'card:travelvisa');
@@ -471,9 +471,9 @@ console.log('5. the sheet');
   const heloc = text(win.StackSheet.html(ctx, 'card:heloc'));
   ok(heloc === 'Credit · Mar 1 – 14 Line of credit — / $210 Minimum $210', 'HELOC sheet: "— / $210" and its minimum, no ✓', heloc);
   const green = text(win.StackSheet.html(ctx, 'card:cashback'));
-  ok(green === 'Credit · Mar 1 – 14 Green Card +$90 / $260 Spent this pay period $260 Paid this pay period $100 To the minimum $20 Paid back $90 Still to pay back $0 Target $30 Transactions', 'a card spending above its payments: Paid back, never a net; an empty list, no ✓', green);
+  ok(green === 'Credit · Mar 1 – 14 Green Card +$90 / $260 Spent this pay period $260 Paid this pay period $100 To the minimum $20 Paid back $90 Still to pay back $170 Target $30 Transactions', 'a card spending above its payments: Paid back, never a net; an empty list, no ✓', green);
   const red = text(win.StackSheet.html(ctx, 'card:tdcc'));
-  ok(red === 'Credit · Mar 1 – 14 Red Card $0 Spent this pay period $0 Paid this pay period — To the minimum — Paid back $0 Still to pay back $15 Target $15 Transactions', "an upcoming card with nothing spent: '$0' alone, its minimum and old target below, no ✓", red);
+  ok(red === 'Credit · Mar 1 – 14 Red Card $0 Spent this pay period $0 Paid this pay period — To the minimum — Paid back $0 Still to pay back $0 Target $15 Transactions', "an upcoming card with nothing spent: '$0' alone, its minimum and old target below, no ✓", red);
   const water = text(win.StackSheet.html(ctx, 'bill:water@2031-03-05'));
   // Water is paid on a different date (Mar 7) from a different account (Savings) than scheduled (Mar 5, Chequing).
   ok(water === 'Bill · Mar 1 – 14 Water $64 ✓ Feb 5 $62 ✓ Jan 5 —' && !/Mar 5|Chequing|Mar 7|Savings|Due|Comes out|Apr 5/.test(water),
@@ -809,7 +809,7 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   ok(!/stack-credit-tick/.test(el.innerHTML),
     'no check mark on any row, though all three minimums are covered');
   const sheet = text(win.StackSheet.html(ctx, 'card:overlim'));
-  ok(sheet.includes('Spent this pay period $236 Paid this pay period — To the minimum $25 ✓ Paid back $100 Still to pay back $263 Over the limit by $127 Target $363'),
+  ok(sheet.includes('Spent this pay period $236 Paid this pay period — To the minimum $25 ✓ Paid back $100 Still to pay back $136 Over the limit by $127 Target $363'),
     'the sheet breaks the target down in plain words: spent, paid, to the minimum, paid back, still to pay back, over the limit by, target', sheet);
   ok(!text(win.StackSheet.html(ctx, 'card:above')).includes('Over the limit by'), 'a card under its limit prints no "Over the limit by" row');
   ok(text(win.StackSheet.html(ctx, 'card:tgtoff')).includes('Target —'), 'a withheld target prints a dash in the sheet');
@@ -846,7 +846,7 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
     const sheet = text(win.StackSheet.html(ctx, 'card:travelvisa'));
     // The small target is the Spent figure too, so the sheet's Target row (which would only repeat it) is hidden; the head and
     // the card above carry it.
-    assert.ok(sheet.includes('To the minimum $0 Paid back $0 Transactions') && !/Target/.test(sheet), sheet);
+    assert.ok(sheet.includes('To the minimum $0 Paid back $0 Still to pay back — Transactions') && !/Target/.test(sheet), sheet);
   }
 }
 
