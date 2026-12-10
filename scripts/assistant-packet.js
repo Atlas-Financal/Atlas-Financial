@@ -777,6 +777,16 @@ function savingsStatusWordOrCode(value) {
   return typeof value === 'string' && /^[a-z][a-z-]*(:[a-z][a-z-]*)?$/.test(value) ? value : null;
 }
 
+// The Savings card's Completed badge for a row the packet already lists (#2430, Dale 2026-12-10 21:54 UTC on #821: "The assistant
+// gets the Completed fact only"). Qualified as the card qualifies it (public/stack-cards.js): an owner-closed goal is badged
+// whenever Forecast publishes its completion; any other goal only when that completion carries a published goal amount. Only the
+// completion's own published trust word is carried, never raised: no goal amount (not even a null), no totals, no new row.
+function completedFact(detail) {
+  const done = detail && detail.completed && typeof detail.completed === 'object' ? detail.completed : null;
+  if (!done) return null;
+  if (detail.ownerPaid !== true && !(typeof done.plannedCost === 'number' && Number.isFinite(done.plannedCost))) return null;
+  return { trust: savingsStatusWord(done.trust) };
+}
 // Item answers are a separate bounded projection. Keep savingsStatus
 // status-only and do not read the ledger or derive a new funding basis.
 function projectSavingsItems(data, advice) {
@@ -816,6 +826,8 @@ function projectSavingsItems(data, advice) {
         amount: remainingKnown ? remaining.amount : null,
         trust: savingsStatusWord(remaining?.trust),
       },
+      // The card's Completed badge on this row, at its published trust; null where the card shows none (#2430).
+      completed: completedFact(detail),
     };
   }) };
 }
@@ -2140,6 +2152,7 @@ module.exports = {
   looksSanitized,
   projectDecisionPosture,
   heldCurrentPeriodProjection,
+  projectSavingsItems,
   HELD_REASONS,
   loadPeriods,
   tokenConfigured,
