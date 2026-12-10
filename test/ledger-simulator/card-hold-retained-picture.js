@@ -170,7 +170,7 @@ async function checkRefreshAndReplay(multi = false) {
       assert.equal(Object.hasOwn(Snapshot.pageOptions(clear, periods).cardLiveOverlay, 'scopedCardRefresh'), false);
       const unapplied = { ...scoped, liveOverlay: { ...scoped.liveOverlay, applied: false } };
       assert.equal(Snapshot.pageOptions(unapplied, periods).cardLiveOverlay, null, 'an unapplied overlay cannot admit scope');
-      assert.doesNotMatch(page.blockHtml('credit'), /Purchases to confirm|As of|<small/);
+      assert.doesNotMatch(page.blockHtml('credit'), /Purchases to confirm|As of|<small(?! class="stack-credit-bal)/);
       const shell = page.document.getElementById('stack-root');
       assert.match(shell.querySelector('[data-stack-updated]').textContent, /Sep.*20/);
       assert.match(shell.querySelector('[data-stack-refresh-status]').textContent, /Purchases to confirm|purchases to confirm/);
@@ -244,7 +244,7 @@ async function checkRefreshAndReplay(multi = false) {
       assert.equal(nativePage.status(), 'rendered');
       assert.match(nativePage.document.getElementById('stack-root')
         .querySelector('[data-stack-updated]').textContent, /Sep.*20/);
-      assert.doesNotMatch(nativePage.blockHtml('credit'), /<small|As of|Purchases to confirm/);
+      assert.doesNotMatch(nativePage.blockHtml('credit'), /<small(?! class="stack-credit-bal)|As of|Purchases to confirm/);
       for (const [reason, change] of [
         ['native account disagreement', input => { input.payload.transactions[2].account_id = 3007; }],
         ['shared destination', input => { input.payload.transactions.push({ ...input.payload.transactions[2],

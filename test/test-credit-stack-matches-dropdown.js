@@ -73,7 +73,7 @@ function page(sources, rec, world, start) {
     repaid: l.currentPurchaseRepayment ? l.currentPurchaseRepayment.amount : undefined,
     spent: l.spent ? l.spent.amount : undefined,
     oldTarget: l.target ? l.target.amount : undefined,
-    spendCard: l.id !== 'heloc' && l.state !== 'not-a-spend-card' }]));
+    spendCard: l.id !== 'heloc' && l.state !== 'not-a-spend-card', noFeed: l.noFeed === true }]));
   const totals = (view && view.stackSummary && view.stackSummary.credit && view.stackSummary.credit.totals) || {};
   out.totals = { capped: totals.minimumsPaidCapped ? totals.minimumsPaidCapped.amount : undefined,
     due: totals.minimumsDue ? totals.minimumsDue.amount : undefined,
@@ -88,7 +88,11 @@ function read2(card, wf) {
   const tiles = new Map();
   for (const m of card.matchAll(/data-stack-sheet="card:([^"]+)">([\s\S]*?)<\/li>/g)) {
     const fig = text((/<span class="stack-credit-fig stack-n">([\s\S]*?)<\/span><svg/.exec(m[2]) || [])[1] || '');
-    const [paid, target] = fig.split(' / ');
+    // Owner, 2026-12-10: a no-feed or proved-zero-spending row has no pair; it prints "Minimum $X" or nothing, so it carries no
+    // paid / spent for this comparison (its dropdown row is checked on its own below).
+    const minimumOnly = fig === '' || /^Minimum /.test(fig);
+    const [paid, target] = minimumOnly ? [undefined, '—'] : fig.split(' / ');
+    if (minimumOnly) { tiles.set(m[1], { paid: null, target: null, minimumOnly: true }); continue; }
     tiles.set(m[1], { paid: paid === '—' ? null : dollars(paid), target: target == null ? 0 : target === '—' ? null : dollars(target) });
   }
   const drop = new Map(), dropIds = [];
@@ -143,6 +147,9 @@ function agree(p, label, expectedDropdownIds, targetCentsHiddenByTileRounding = 
   for (const [id, t] of p.tiles) {
     const fig = p.lineFig && p.lineFig.get(id);
     if (!fig || !fig.spendCard) continue;
+    // A no-feed card, or a card whose published spending is proved zero, prints its minimum instead of the pair (owner, 2026-12-10).
+    if (t.minimumOnly) { ok(fig.noFeed || fig.spent === 0, `${label}: ${id}'s row is minimum-only only for a no-feed card or proved-zero spending`, JSON.stringify([fig, t])); continue; }
+    ok(!fig.noFeed && fig.spent !== 0, `${label}: ${id} (no-feed or zero spending) does not print a pair`, JSON.stringify([fig, t]));
     ok(t.paid === whole(fig.repaid) && t.target === (fig.spent === 0 ? 0 : whole(fig.spent)),
       `${label}: ${id}'s row is its published repaid over its published spent`, JSON.stringify([fig, t]));
   }

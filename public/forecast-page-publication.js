@@ -80,11 +80,11 @@
   function scopedCreditLine(line, held) {
     if (heldLineComplete(line, held) && savingsDate(held.asOf)) {
       const { observedAt, asOf, ...dated } = held;
-      return { ...estimateStackCredit(dated), deduction: cardHoldAmount(), currentPurchaseRepayment: cardHoldAmount(), cardActivityHold: true,
+      return { ...estimateStackCredit(dated), ...(line.noFeed === true ? { noFeed: true } : {}), deduction: cardHoldAmount(), currentPurchaseRepayment: cardHoldAmount(), cardActivityHold: true,
         targetCovered: cardHoldCheck(), minimumCovered: cardHoldCheck(), status: null,
         activityObservedAt: observedAt, cardActivityAsOf: asOf };
     }
-    return { id: line.id, label: line.label, status: null, statusReasons: [cardHoldReason],
+    return { id: line.id, label: line.label, ...(line.noFeed === true ? { noFeed: true } : {}), status: null, statusReasons: [cardHoldReason],
       cardActivityHold: true, transactions: [],
       ...Object.fromEntries(['paid', 'spent', 'net', 'balance', 'minimum', 'target', 'deduction', 'paidToward',
         'paidBack', 'stillToPayBack', 'toGo', 'minimumPaid', 'currentPurchaseRepayment'].map(key => [key, cardHoldAmount()])),
@@ -166,7 +166,7 @@
           const held = candidate && !cardLineUnconfirmed(line) && heldCardLineStandsIn(line, candidate, credit.unconfirmedPayments) ? candidate : null;
           if (!held) return line;
           const { observedAt, asOf: _asOf, ...datedLine } = held;
-          return { ...estimateStackCredit(datedLine), deduction: line.deduction, activityObservedAt: observedAt };
+          return { ...estimateStackCredit(datedLine), ...(line.noFeed === true ? { noFeed: true } : {}), deduction: line.deduction, activityObservedAt: observedAt };
         }) };
         // The Credit head sums the lines the page shows, a retained line included (OD-052, BUILD 7).
         credit = { ...credit, totals: { ...credit.totals, ...CardPeriodMovement.creditHeadTotals(credit.lines, credit.unconfirmedPayments) } };

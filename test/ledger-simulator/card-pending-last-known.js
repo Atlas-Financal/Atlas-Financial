@@ -53,7 +53,10 @@ async function read(openingPosted) {
   const stack = await loadStackPage({ data, periods, Forecast });
   assert.equal(stack.status(), 'rendered', 'the Stack page renders over the live overlay');
   assert.deepEqual(stack.errors, [], 'no page boot errors');
-  const shown =stripMarkup(stack.blockHtml('credit') + ' ' + stack.blockHtml('waterfall'));
+  // Owner, 2026-12-10: a Credit row now prints the card's own published reported balance under its name. That is a different fact from
+  // Forecast's last-known consumer reading checked below (the two are equal here only because the world has one card), so the row's
+  // balance line is set aside; the reading must still appear nowhere else (a total, the waterfall, another figure).
+  const shown =stripMarkup(stack.blockHtml('credit').replace(/<small class="stack-credit-bal[\s\S]*?<\/small>/g, '') + ' ' + stack.blockHtml('waterfall'));
   const packet = Assistant.buildPacket({ data, periods, questionsMarkdown: '', env: {}, now: input.payload.fetchedAt });
   assert.equal(Assistant.looksSanitized(packet), true);
   return { opening, card, walk, shown, packet };
