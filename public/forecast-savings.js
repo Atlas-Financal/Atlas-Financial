@@ -1308,6 +1308,7 @@
       const links = savingsDate(packet.observationAsOf) ? savingsLinkPublication(plan, packet.observationAsOf, packet) : null;
       const settlement = new Map();
       const spending = new Map();
+      const unpooledCard = new Map();
       const categoryLinks = new Map((links?.links || []).filter(link => link.type === 'category')
         .map(link => [link.ref, link]));
       for (const item of links?.status === 'available' ? links.evidence : []) {
@@ -1322,17 +1323,31 @@
       // The shared tag reader owns tag-only spending. Bills and reserves
       // have no published tag tally, so only native commitments enter here.
       const tagged = savingsLinkTarget.taggedEvidence(plan, packet.observationAsOf, packet);
+      // A goal with any tagged refund keeps its earlier behaviour: its charge and refund are offset together or not at all.
+      const refunded = new Set((tagged?.evidence || []).filter(item => item.direction === 'refund').map(item => item.occurrenceKey));
       for (const item of tagged?.evidence || []) {
         if ((item.state !== 'posted' && item.state !== 'pending')
             || !savingsLedgerCommitmentId(plan, item.occurrenceKey)) continue;
-        spending.set(item.transactionRef, { occurrenceKey: item.occurrenceKey,
-          direction: item.direction, date: item.date, tagged: true });
+        const member = { occurrenceKey: item.occurrenceKey,
+          direction: item.direction, date: item.date, tagged: true };
+        spending.set(item.transactionRef, member);
+        // A goal no Savings pool names has no item-ledger link, so its settled
+        // cash would never reach the after-reading liabilities. Posted tagged
+        // evidence with exact goal proof qualifies; pending never does.
+        if (item.state === 'posted' && item.direction === 'charge' && !refunded.has(item.occurrenceKey) && !settlement.has(item.transactionRef)
+            && savingsLinkTarget.unpooled(plan, packet.observationAsOf,
+              [String(item.occurrenceKey).replace(/^goal:/, '')])) {
+          // An unpooled goal's CARD purchase is kept apart: it counts only through a payment the card ledger proves came from Savings.
+          const row = (packet.transactions || []).find(tx => tx && String(tx.id) === String(item.transactionRef));
+          (row && isRevolvingCardAccount(row) ? unpooledCard : settlement).set(item.transactionRef, member);
+        }
       }
-      byPlan.set(plan, { settlement, spending });
+      byPlan.set(plan, { settlement, spending, unpooledCard });
     }
     const membership = byPlan.get(plan);
-    return settlementOnly ? membership.settlement : membership.spending;
+    return settlementOnly === 'unpooled-card' ? membership.unpooledCard : settlementOnly ? membership.settlement : membership.spending;
   }
+  // @param settlementOnly false: tagged spending; true: item-ledger settlement; 'unpooled-card': a goal no pool names, card purchase.
   function savingsItemMember(tx, plan, opts, settlementOnly = false) {
     const packet = opts && (opts.packet || opts.currentPeriodActuals);
     // A stamped payer receipt is that card payment, including when the current note conflicts.
@@ -1351,17 +1366,21 @@
     const packet = currentPeriodActualsPacket(opts), out = new Map();
     if (!packet?.savingsLinks || !Array.isArray(packet.transactions)) return out;
     const relief = savingsReliefIndex(plan, day, opts);
-    if (!relief?.size) return out;
     const reserves = new Map(), purchases = new Map();
     for (const tx of packet.transactions) {
       if (!tx || !isRevolvingCardAccount(tx) || tx.date > day) continue;
       const tag = savingsItemMember(tx, plan, { packet });
-      if (!tag?.tagged || savingsItemMember(tx, plan, { packet }, true)?.occurrenceKey !== tag.occurrenceKey) continue;
-      const id = savingsLedgerCommitmentId(plan, tag.occurrenceKey), owner = relief.get(id);
+      const settled = savingsItemMember(tx, plan, { packet }, true);
+      const looseCard = !settled && savingsItemMember(tx, plan, { packet }, 'unpooled-card');
+      if (!tag?.tagged || (settled || looseCard)?.occurrenceKey !== tag.occurrenceKey) continue;
+      const id = savingsLedgerCommitmentId(plan, tag.occurrenceKey);
+      // A goal no Savings pool names has no relief owner; its exact tagged card purchase still reserves (paid so far is unknown to the pool: 0).
+      const owner = relief?.get(id) || (savingsLinkTarget.unpooled(plan, day, [String(tag.occurrenceKey).replace(/^goal:/, '')])
+        ? { occurrenceKey: tag.occurrenceKey, paidCents: 0 } : null);
       if (owner?.occurrenceKey !== tag.occurrenceKey || owner.uncertain) continue;
       const cents = savingsCents(tx.amount, true);
       if (tag.direction === 'refund' && tx.pending !== false) continue;
-      const reserve = reserves.get(tag.occurrenceKey) || { cents: 0, net: 0, paid: owner.paidCents,
+      const reserve = reserves.get(tag.occurrenceKey) || { cents: 0, net: 0, paid: owner.paidCents, unpooled: !!looseCard,
         planned: savingsCents(commitmentNeed((plan.commitments || []).find(item => item?.id === id))),
         evidence: [], accounts: new Set(), firstDate: null };
       reserve.evidence.push(tx.id);
@@ -1422,7 +1441,8 @@
         && (typeof tx.cardPaymentNoteDestination === 'string'
           ? row.accounts.has(tx.cardPaymentNoteDestination) : isTdCardPaymentIdentity(tx)));
       out.set(key, { net: row.net, evidence: row.evidence, afterCents: row.after === undefined ? 0 : row.after,
-        cents: !unplaced && [row.net, row.cents, row.paid, row.planned].every(ledgerInt)
+        // An unpooled goal reserves only a proved Savings payment after the reading; its unpaid charge reserves nothing, as before.
+        cents: row.unpooled ? (Number.isNaN(row.after) ? null : row.after || 0) : !unplaced && [row.net, row.cents, row.paid, row.planned].every(ledgerInt)
           ? Math.max(0, Math.min(cap, row.paid, row.net) - row.cents) : null });
     }
     return out;
@@ -1847,13 +1867,20 @@
         .filter(row => finishedKeys.has(row.occurrenceKey)).map(row => [row.transactionRef, row.occurrenceKey])) : null;
     const members = savingsItemMembership(plan, packet, true);
     const rows = [];
-    if (!members || !members.size || !Array.isArray(transactions)) return { rows, reason: null };
+    const looseMembers = savingsItemMembership(plan, packet, 'unpooled-card');
+    if (!members || !(members.size || looseMembers?.size) || !Array.isArray(transactions)) return { rows, reason: null };
     const hold = { rows: null, reason: withheld
       || 'A linked item payment from Savings cannot be placed against the Savings balance date. Goal allocation is withheld.' };
     const accounts = new Set(reported.accountIds);
     const cutoffOf = id => reported.balanceDates.find(row => row.accountId === id)?.date;
     const charges = new Map(), refunds = new Map(), cardRefs = new Set();
+    const unpooledRefs = new Set();
     for (const tx of transactions) {
+      if (tx && isRevolvingCardAccount(tx) && !savingsItemMember(tx, plan, { packet }, true) && savingsItemMember(tx, plan, { packet }, 'unpooled-card')) {
+        const owed = savingsCents(tx.amount, true);
+        if (owed > 0 && tx.coverageRef) unpooledRefs.add(tx.coverageRef);
+        continue;
+      }
       if (!tx || !savingsItemMember(tx, plan, { packet }, true)) continue;
       const cents = savingsCents(tx.amount, true);
       if (cents == null) return hold;
@@ -1877,7 +1904,7 @@
       }
     }
     const paid = new Map();
-    if (cardRefs.size) {
+    if (cardRefs.size || unpooledRefs.size) {
       const recon = reconcileCardPurchases(transactions, { plan, asOf: day, packet, debts: opts && opts.debts });
       const payments = recon?.coveragePolicy?.payments;
       const reserveDebitAfter = transactions.some(tx => {
@@ -1892,17 +1919,21 @@
       if (!Array.isArray(payments) && reserveDebitAfter) return hold;
       for (const payment of Array.isArray(payments) ? payments : []) {
         const parts = (payment?.allocations || []).filter(part => cardRefs.has(part?.purchaseRef));
-        if (!parts.length) continue;
+        // An unpooled goal's card purchase never holds: it counts only when this proved payment leg is a Savings debit after its reading.
+        const loose = (payment?.allocations || []).filter(part => unpooledRefs.has(part?.purchaseRef) && !cardRefs.has(part?.purchaseRef));
+        if (!parts.length && !loose.length) continue;
         const legs = transactions.filter(tx => tx && tx.coverageRef === payment.debitRef);
-        if (legs.length !== 1) return hold;
+        if (legs.length !== 1) { if (parts.length) return hold; continue; }
         const leg = legs[0];
         if (leg.accountRole !== 'household-reserve' && !accounts.has(householdCashLocationId(leg))) continue;
         const id = householdCashLocationId(leg), cutoff = cutoffOf(id);
-        if (!accounts.has(id) || !savingsDate(cutoff) || !savingsDate(leg.date)) return hold;
+        if (!accounts.has(id) || !savingsDate(cutoff) || !savingsDate(leg.date)) { if (parts.length) return hold; continue; }
         if (leg.date < cutoff) continue;
-        for (const part of parts) {
+        // Same-day order against the reading is unknown (the card path holds it too): never publish a native amount for it.
+        if (leg.date === cutoff && loose.length) return hold;
+        for (const part of parts.concat(loose)) {
           const cents = savingsCents(part.amount);
-          if (cents == null || cents < 0) return hold;
+          if (cents == null || cents < 0) { if (cardRefs.has(part?.purchaseRef)) return hold; continue; }
           paid.set(id, (paid.get(id) || 0) + cents);
         }
       }
