@@ -436,6 +436,12 @@
       // or a finished goal is never badged funded.
       const publishedItem = out.find(item => item.id === row.key);
       const publishedClaim = publishedItem && isSavingsFigure(publishedItem.needed) ? savingsFigureCents(publishedItem.needed) : null;
+      // Display only (Dot, #2307 7585636653, narrowed by Dot's #2422 ruling): an open goal whose exact roster has qualified tagged Spent at
+      // or above its positive published Goal, and whose own published remaining claim is ZERO, is done by spending. This is a SEPARATE
+      // current-page fact (spentGoal): the shared fundingBasis.funded (also read by the assistant packet and Next) is unchanged, no cash
+      // backing is asserted and no allocation moves. A zero claim for any other reason (spent below the Goal) carries no fact.
+      const spentCents = taggedSpend?.status === 'known' && isSavingsFigure(taggedSpend.amount) ? savingsFigureCents(taggedSpend.amount) : null;
+      const spentTheGoal = publishedClaim === 0 && costCents > 0 && spentCents != null && spentCents >= costCents && !taggedSpend.pendingAmount;
       const fundingBasis = !tallyOnly && taggedSpend?.status === 'known' && currentPeriodActualsPacket(opts)?.savingsLinks?.asOf === asOf
         && memberKeys.length > 0 && memberDetails.length === memberKeys.length
         && memberDetails.every(member => member.commitmentCost.taggedSpend.status === 'known')
@@ -459,6 +465,7 @@
       return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
         ...(tallyOnly ? { tallyOnly: true } : {}),
         ...(completed ? { completed } : {}),
+        ...(role === 'current' && !ownerPaid && !tallyOnly && fundingBasis && spentTheGoal ? { spentGoal: { plannedCost: fundingBasis.plannedCost } } : {}),
         // An owner-closed goal is completed in the period holding the close (the existing confirmed day, already bounded above): the
         // same display-only fact, planned goal from the qualified originalCost it already publishes (null when unpublished).
         ...(ownerPaid ? { completed: { plannedCost: costCents > 0 ? costCents / 100 : null, trust: savingsLinkTarget.goalTrust(plan, memberKeys) } } : {}),

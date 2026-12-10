@@ -282,7 +282,7 @@
     const { esc: escape, txMoney, date: formatDate } = h;
     const paymentTitle = window.DisplayName && window.DisplayName.CARD_PAYMENT_TITLE;
     const heading = '<h4 class="stack-sheet-txh" aria-label="Card transactions">Transactions</h4>';
-    const list = (rows, payer = false) => rows.length ? '<ul class="stack-sheet-tx">' + rows.map(t => {
+    const item = (t, payer = false) => {
       // Paying-side rows carry no ledger text. Card-side receipts still show their
       // existing evidence type, never as a second payment in the main list.
       const printed = txMoney(t.amount);
@@ -293,27 +293,86 @@
         + `${t.pending ? PENDING_DOT : ''}${escape(payer ? 'Payment sent' : t.payment && paymentTitle ? paymentTitle : t.name || '')}`
         + (!payer && t.payment ? `<br><small>${paymentLabel}</small>` : '') + '</span>'
         + `<span class="stack-sheet-txa stack-n">${escape(shown)}</span></li>`;
-    }).join('') + '</ul>' : '';
+    };
+    const list = (rows, payer = false) => rows.length ? '<ul class="stack-sheet-tx">' + rows.map(t => item(t, payer)).join('') + '</ul>' : '';
     const activity = line.activity;
     // Saved lines from before D10 do not have a payer list. Don't manufacture one
     // from their card receipts, or claim they establish the current movements.
     if (!activity) return heading + (line.cardActivityHold === true
       ? '<p>' + dash + '</p>' + (tx.length ? '<details><summary>Earlier card-side evidence</summary>' + list(tx) + '</details>' : '')
       : list(tx));
-    const section = (id, title, rows, empty, payer, pending = null) => {
-      const waiting = Array.isArray(pending) && pending.length
-        ? list(pending.map(row => ({ ...row, pending: true })), true) : '';
-      return `<section data-credit-activity="${id}"><h5>${title}</h5>`
-        + (Array.isArray(rows) ? list(rows, payer) || (waiting ? '' : '<p>' + empty + '</p>')
-          : '<p>' + dash + '</p>') + waiting + '</section>';
-    };
     const dated = line.activityObservedAt && !line.cardActivityHold && activity.asOf
       ? '<p>As of ' + escape(formatDate(activity.asOf)) + '</p>' : '';
-    return heading + dated
-      + section('charges', 'Charges out', activity.charges, 'No charges recorded.')
-      + section('payments', 'Payments in', activity.payments, 'No attributed posted payments.', true, activity.pendingPayments)
-      + (Array.isArray(activity.cardSide) && activity.cardSide.length ? '<details data-credit-card-side-evidence><summary>Card-side evidence (not additional payments)</summary>'
-        + list(activity.cardSide) + '</details>' : '');
+    // ONE list in date order (owner, 2026-12-10): the card's published charges, attributed posted payments and pending
+    // payments, interleaved by date, a posted row before a pending one on the same day, otherwise the order Forecast
+    // published (charges, then payments). Only the order is the page's; every row and amount is Forecast's. A withheld
+    // side keeps its dash line, so the list never looks complete when one side is missing. Card-side evidence is not
+    // part of this list and has no section here.
+    const pending = Array.isArray(activity.pendingPayments) ? activity.pendingPayments.map(row => ({ ...row, pending: true })) : [];
+    const entries = [];
+    const add = (rows, payer, group) => Array.isArray(rows) && rows.forEach(row => entries.push({ row, payer, group }));
+    add(activity.charges, false, 0);
+    add(activity.payments, true, 1);
+    add(pending, true, 2);
+    const day = entry => String(entry.row && entry.row.date || '');
+    entries.sort((a, b) => day(a).localeCompare(day(b)) || (a.row.pending === true) - (b.row.pending === true) || a.group - b.group);
+    const withheld = (Array.isArray(activity.charges) ? '' : '<p>' + dash + '</p>')
+      + (Array.isArray(activity.payments) ? '' : '<p>' + dash + '</p>');
+    const none = !entries.length && !withheld
+      ? '<p>No charges recorded.</p><p>No attributed posted payments.</p>' : '';
+    return `<section data-credit-activity="transactions">${heading}${dated}`
+      + (entries.length ? '<ul class="stack-sheet-tx">' + entries.map(entry => item(entry.row, entry.payer)).join('') + '</ul>' : '')
+      + withheld + none + '</section>';
+  }
+  // The owner's card-sheet rows (2026-12-10): Spent this pay period, Paid this pay period, to the minimum, Paid back,
+  // Still to pay back, then the over-the-limit, Target and earlier-purchases rows where they apply. Each prints one figure
+  // Forecast already publishes; nothing is added or subtracted here.
+  // Two published amounts are the same figure when they are equal as published (both are whole cents from Forecast).
+  const sameFigure = (a, b) => num(a) && num(b) && a === b;
+  function cardRows(line, r, view, rowHtml, soft, formatMoney) {
+    let out = '';
+    if (r.spent != null) out += rowHtml('Spent this pay period', soft(formatMoney(r.spent), est(view, trustOf(line.spent))));
+    // Posted payments only (Forecast's qualified paying-side total, passed through as postedPaymentSent): a pending payment
+    // is never in it. Not published (an estimate, a gap, nothing sent) prints the dash, never $0.
+    const sent = amountOf(line.postedPaymentSent);
+    out += rowHtml('Paid this pay period', sent != null ? soft(formatMoney(sent), est(view, trustOf(line.postedPaymentSent))) : dash);
+    // The part of the payments that went to the minimum is Forecast's minimumPaid; the tick is the existing published
+    // coverage flag (posted payments only). A minimum not due and an unknown one stay different.
+    const toMinimum = amountOf(line.minimumPaid);
+    out += rowHtml('To the minimum', r.min != null
+      ? (toMinimum != null ? soft(repaymentMoney(toMinimum), est(view, trustOf(line.minimumPaid))) : dash)
+        + (r.ok ? ' ' + soft('✓', r.tickSoft) : '')
+      : r.notDue ? 'Not due this period' : dash);
+    if (r.x != null) out += rowHtml('Paid back', (r.paidPending ? PENDING_MARK : '')
+      + soft(paidMoney(r), est(view, trustOf(r.sentOnly ? line.confirmedPaymentSent : r.repaidCurrent ? line.currentPurchaseRepayment : line.paidBack))));
+    // Forecast's own remainder (target-based), printed as published when it is; never a subtraction on this page.
+    const still = amountOf(line.stillToPayBack);
+    if (still != null) out += rowHtml('Still to pay back', soft(repaymentMoney(still), est(view, trustOf(line.stillToPayBack))));
+    out += overLimitRow(line, view, rowHtml, soft, formatMoney);
+    // The Target row only where it says something the Spent row does not: hidden when both qualified figures are present and equal.
+    const target = amountOf(line.target), spent = amountOf(line.spent);
+    const repeats = target != null && spent != null && !isUnknownZero(line.target) && sameFigure(target, spent)
+      && trustOf(line.target) !== 'unavailable' && trustOf(line.spent) !== 'unavailable';
+    if (!repeats) out += targetRow(line, view, rowHtml, soft);
+    out += tailRows(line, r, view, rowHtml, soft);
+    return out;
+  }
+  // The rows after the target: earlier purchases still to repay, and the coverage line when charges are not known.
+  function tailRows(line, r, view, rowHtml, soft) {
+    return (!line.cardActivityHold && amountOf({ amount: line.target?.priorPurchaseRemaining }) > 0
+      ? rowHtml('Earlier purchases to repay', soft(repaymentMoney(line.target.priorPurchaseRemaining), est(view, trustOf(line.target)))) : '')
+      + (r.chargesUnavailable && line.stillToPayBack?.amount === null ? rowHtml('Repayment coverage', 'Not yet known') : '');
+  }
+  // The line of credit and a held card keep their earlier rows and words exactly.
+  function oldRows(line, r, view, rowHtml, soft, formatMoney, heloc) {
+    return (!heloc && r.spent != null ? rowHtml('New charges', soft(formatMoney(r.spent), est(view, trustOf(line.spent)))) : '')
+      + (r.min != null
+        ? rowHtml('Minimum', soft(repaymentMoney(r.min), r.minSoft) + (r.ok ? ' ' + soft('✓', r.tickSoft) : ''))
+        : rowHtml('Minimum', r.notDue ? 'Not due this period' : dash))
+      + (!heloc && r.x != null ? rowHtml(r.sentOnly ? 'Confirmed payment sent' : 'Paid back',
+        (r.paidPending ? PENDING_MARK : '') + soft(paidMoney(r), est(view, trustOf(r.sentOnly ? line.confirmedPaymentSent : r.repaidCurrent ? line.currentPurchaseRepayment : line.paidBack)))) : '')
+      + (heloc ? '' : overLimitRow(line, view, rowHtml, soft, formatMoney) + targetRow(line, view, rowHtml, soft))
+      + (heloc ? '' : tailRows(line, r, view, rowHtml, soft));
   }
   function sheetHtml(line, h, view) {
     const heloc = line.id === 'heloc';
@@ -329,16 +388,7 @@
       + (r.x != null || r.target != null || r.min != null || !balanceShown(line)
         ? `<div class="stack-sheet-big stack-credit-big stack-n">${figureHtml(r)}</div>`
         : `<div class="stack-sheet-big stack-n${est(view, trustOf(line.balance))}" data-stack-credit-balance ${balanceAttrs(line)}>${escape(formatMoney(amountOf(line.balance)))}</div>`)
-      + '<dl>' + (!heloc && r.spent != null ? rowHtml('New charges', soft(formatMoney(r.spent), est(view, trustOf(line.spent)))) : '')
-      + (r.min != null
-        ? rowHtml('Minimum', soft(repaymentMoney(r.min), r.minSoft) + (r.ok ? ' ' + soft('✓', r.tickSoft) : ''))
-        : rowHtml('Minimum', r.notDue ? 'Not due this period' : dash))
-      + (!heloc && r.x != null ? rowHtml(r.sentOnly ? 'Confirmed payment sent' : 'Paid back',
-        (r.paidPending ? PENDING_MARK : '') + soft(paidMoney(r), est(view, trustOf(r.sentOnly ? line.confirmedPaymentSent : r.repaidCurrent ? line.currentPurchaseRepayment : line.paidBack)))) : '')
-      + (heloc ? '' : overLimitRow(line, view, rowHtml, soft, formatMoney) + targetRow(line, view, rowHtml, soft))
-      + (!heloc && !line.cardActivityHold && amountOf({ amount: line.target?.priorPurchaseRemaining }) > 0
-        ? rowHtml('Earlier purchases to repay', soft(repaymentMoney(line.target.priorPurchaseRemaining), est(view, trustOf(line.target)))) : '')
-      + (r.chargesUnavailable && line.stillToPayBack?.amount === null ? rowHtml('Repayment coverage', 'Not yet known') : '')
+      + '<dl>' + (heloc || line.cardActivityHold === true ? oldRows(line, r, view, rowHtml, soft, formatMoney, heloc) : cardRows(line, r, view, rowHtml, soft, formatMoney))
       + '</dl>'
       + (heloc ? '' : cardTransactionsHtml(line, tx, h) + unconfirmedPaymentsHtml(view?.stackSummary?.credit?.unconfirmedPayments, h));
   }

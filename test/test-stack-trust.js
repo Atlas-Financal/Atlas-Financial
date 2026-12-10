@@ -150,8 +150,8 @@ console.log('4. credit card and its sheet (the design\'s "X / minimum"): estimat
     'estimated totals: the paid figure and the bar draw in normal type');
   const ctx = context(view('actual'));
   const green = win.StackSheet.html(ctx, 'card:cashback');
-  ok(/stack-credit-x[^"]*"[^>]*>\+\$100</.test(green) && /<dt>New charges<\/dt><dd class="stack-n"><span class="">\$260<\/span>/.test(green)
-    && /<dt>Paid back<\/dt><dd class="stack-n"><span class="">\$100<\/span>/.test(green) && /<dt>Minimum<\/dt><dd class="stack-n"><span class="">\$30<\/span><\/dd>/.test(green),
+  ok(/stack-credit-x[^"]*"[^>]*>\+\$100</.test(green) && /<dt>Spent this pay period<\/dt><dd class="stack-n"><span class="">\$260<\/span>/.test(green)
+    && /<dt>Paid back<\/dt><dd class="stack-n"><span class="">\$100<\/span>/.test(green) && /<dt>To the minimum<\/dt><dd class="stack-n"><span class="">\$10<\/span><\/dd>/.test(green),
   'Green Card sheet: the estimated figures draw exactly as the calculated "Paid back"');
   ok(!/stack-est/.test(win.StackSheet.html(ctx, 'card:travelvisa')), 'Blue Visa sheet: no estimate class');
   const projected = context(view('projected'));
@@ -195,12 +195,12 @@ console.log('4c. the sheet\'s minimum amount and its ✓ draw plain whatever the
   const { win } = load();
   const sheet = (v, minTrust, covTrust) => {
     const ctx = context(v);
-    const line = [{ id: 'travelvisa', label: 'Blue Visa', paid: fig(100, 'calculated'), spent: fig(100, 'calculated'), minimum: fig(30, minTrust),
+    const line = [{ id: 'travelvisa', label: 'Blue Visa', paid: fig(100, 'calculated'), spent: fig(100, 'calculated'), minimum: fig(30, minTrust), minimumPaid: fig(30, minTrust),
       toGo: fig(0, 'calculated'), status: 'paid-back', minimumCovered: { value: true, trust: covTrust }, transactions: [] }];
     ctx.Forecast = { ...ctx.Forecast, stackCreditLines: () => ({ lines: withTargets(line), totals: { paid: 100, spent: 100, trust: 'calculated', completeness: 'complete', excluded: [], reasons: [] } }) };
     return win.StackSheet.html(ctx, 'card:travelvisa');
   };
-  const minRow = h => (/<dt>Minimum<\/dt><dd class="stack-n">([\s\S]*?)<\/dd>/.exec(h) || [])[1];
+  const minRow = h => (/<dt>To the minimum<\/dt><dd class="stack-n">([\s\S]*?)<\/dd>/.exec(h) || [])[1];
   const PLAIN = '<span class="">$30</span> <span class="">✓</span>';
   ok(minRow(sheet(view('actual'), 'estimated', 'calculated')) === PLAIN, 'an estimated minimum amount: the amount and the ✓ draw plain');
   ok(minRow(sheet(view('actual'), 'calculated', 'estimated')) === PLAIN, 'estimated coverage alone: both draw plain');
@@ -544,7 +544,7 @@ console.log('8. no explanatory text anywhere on the page (owner, 2026-11-20)');
     // the two head subtitles, exactly (no other wording); the Credit one names its two figures (OD-052)
     t = t.split('repaid current purchases / current purchases').join(' ').split('spent / budget').join(' ');
     // the design's Credit wording (Dale, 2026-11-20, the Credit Minimum mock-up), exactly: the row lines and the sheet rows
-    for (const phrase of ['New charges', 'Over the limit by', 'Target', 'Paid back', 'Not due this period']) t = t.split(phrase).join(' ');
+    for (const phrase of ['New charges', 'Spent this pay period', 'Paid this pay period', 'To the minimum', 'Still to pay back', 'Over the limit by', 'Target', 'Paid back', 'Not due this period']) t = t.split(phrase).join(' ');
     t = t.replace(/[−+-]?\$[\d,]+(\.\d\d)?/g, ' ').replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}( \u2013 ((Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) )?\d{1,2})?\b/g, ' ')
       .replace(/[✓=−+\/—·]/g, ' ');
     return t.split(/\s+/).filter(w => w && !PAGE.has(w));

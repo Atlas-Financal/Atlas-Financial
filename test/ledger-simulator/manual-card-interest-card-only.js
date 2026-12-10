@@ -129,8 +129,8 @@ function assertManualCardSyncBoundary(state, label) {
   assert.equal(state.line.activity.charges, null, label + ': manual card sheet charges list stays withheld without bank sync');
   assert.match(
     state.cardSheetHtml,
-    /<section[^>]*data-credit-activity="charges"[^>]*>[\s\S]*aria-label="not available"/,
-    label + ': rendered card sheet shows unavailable dash for Charges out instead of a false zero'
+    /<section[^>]*data-credit-activity="transactions"[^>]*>[\s\S]*aria-label="not available"/,
+    label + ': rendered card sheet shows the unavailable dash for the withheld charges side instead of a false zero'
   );
 }
 

@@ -128,8 +128,9 @@ if (threads.isMainThread) (async () => {
     const page = await loadStackPage({ data });
     assert.equal(page.status(), 'rendered');
     const sheet = page.sandbox.StackSheet.html(page.context(), `card:${cardId}`);
-    assert.match(sheet, /<dt>New charges<\/dt><dd[^>]*><span class="">\$117<\/span>/);
-    assert.match(sheet, /<dt>Target<\/dt><dd[^>]*><span class="">\$117<\/span>/);
+    assert.match(sheet, /<dt>Spent this pay period<\/dt><dd[^>]*><span class="">\$117<\/span>/);
+    // The Target row would only repeat Spent here (both published and equal), so it is hidden; the figure stays on the head and row.
+    assert.doesNotMatch(sheet, /<dt>Target<\/dt>/);
     assert.doesNotMatch(sheet, /Not yet known/);
     assert.match(page.blockHtml('credit'), /data-stack-sheet="card:travelvisa"[^]*?\/ \$117/);
     assert.match(page.blockHtml('waterfall'), /data-debt-id="travelvisa"[^]*?stackSummary\.credit\.lines\.\d+\.minimum\.amount">\$25/, `${name}: the dropdown row prints the retained card's planned repayment (its 25 minimum; the 117 target stays on the sheet and stack)`);

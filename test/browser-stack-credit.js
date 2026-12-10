@@ -39,7 +39,14 @@ const STUB = `;(function (F) {
     // #2281 (b): the row's proved repayment of current spending, as Forecast publishes it beside paid: here the line's posted paid (a withheld paid
     // withholds it). The HELOC is not a spend card and carries none.
     const currentPurchaseRepayment = l.id === 'heloc' ? undefined : paidToward;
-    return { ...l, target, paidToward, paidBack: paidToward, ...(currentPurchaseRepayment ? { currentPurchaseRepayment } : {}), targetCovered: { value: known ? target.amount > 0 && paidToward.amount >= target.amount : 'unknown', trust: known ? 'calculated' : 'unavailable', reasons: [] },
+    // The part of the payments to the minimum and the posted payments sent, as Forecast publishes them for the sheet's rows (here the
+    // stub's own covered flag and paid, worked by hand).
+    const cv = l.minimumCovered && l.minimumCovered.value;
+    const minimumPaid = l.minimum && l.minimum.amount != null && cv === true ? fig(l.minimum.amount)
+      : l.minimum && l.minimum.amount != null && cv === false && l.paid && l.paid.amount != null ? fig(Math.min(l.paid.amount, l.minimum.amount))
+        : { amount: null, trust: 'unavailable', reasons: [] };
+    const postedPaymentSent = l.id !== 'heloc' && l.paid && l.paid.amount > 0 ? fig(l.paid.amount) : null;
+    return { ...l, target, paidToward, paidBack: paidToward, minimumPaid, ...(postedPaymentSent ? { postedPaymentSent } : {}), ...(currentPurchaseRepayment ? { currentPurchaseRepayment } : {}), targetCovered: { value: known ? target.amount > 0 && paidToward.amount >= target.amount : 'unknown', trust: known ? 'calculated' : 'unavailable', reasons: [] },
       stillToPayBack: known ? fig(Math.max(0, target.amount - paidToward.amount)) : { amount: null, trust: 'unavailable', reasons: [] } };
   };
   const lines = () => ({
@@ -157,7 +164,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
     await page.click('[data-stack-sheet="card:travelvisa"]');
     await page.waitForSelector('.stack-sheet');
     const sheet = await textOf(page, '.stack-sheet');
-    if (stub) ok(/Blue Visa \+\$400 \/ \$25 New charges \$400 Minimum \$25 ✓ Paid back \$400 Target \$25/.test(sheet) && /Payment thank you \+\$400/.test(sheet) && !/estimated|calculated|≈/i.test(sheet),
+    if (stub) ok(/Blue Visa \+\$400 \/ \$\d+ Spent this pay period \$400 Paid this pay period \$400 To the minimum \$25 ✓ Paid back \$400 Still to pay back \$0 Target \$25/.test(sheet) && /Payment thank you \+\$400/.test(sheet) && !/estimated|calculated|≈/i.test(sheet),
       'the sheet prints the line\'s "X / minimum", its rows, payments with +, no tag', sheet);
     if (stub) {
       const big = await page.$eval('.stack-sheet-big', el => ({ size: getComputedStyle(el).fontSize, x: getComputedStyle(el.querySelector('.stack-credit-x')).color }));
@@ -190,7 +197,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       const big = await fp.$eval('.stack-sheet-big', el => ({ size: getComputedStyle(el).fontSize, x: getComputedStyle(el.querySelector('.stack-credit-x')).color, t: el.innerText.replace(/\s+/g, ' ').trim() }));
       ok(big.size === '64px' && big.x === 'rgb(15, 122, 67)' && big.t === '+$400 / $400', 'the sheet\'s big figure is the same "repaid / spent", 64px and green', JSON.stringify(big));
       const sh = await textOf(fp, '.stack-sheet');
-      ok(/New charges \$400 Minimum \$25 ✓ Paid back \$400 Target \$25/.test(sh), 'the sheet rows: New charges, Minimum with its ✓, Paid back, Target', sh);
+      ok(/Spent this pay period \$400 Paid this pay period \$400 To the minimum \$25 ✓ Paid back \$400 Still to pay back \$0 Target \$25/.test(sh), 'the sheet rows: Spent this pay period, Paid this pay period, To the minimum with its ✓, Paid back, Still to pay back, Target', sh);
       // A pending row: dimmed, with a drawn hollow dot named "pending" (rule B5: no printed word); posted rows have none.
       const dots = await fp.$$eval('.stack-sheet-tx li', els => els.map(li => {
         const d = li.querySelector('.stack-sheet-txp');
@@ -214,12 +221,12 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
         ok(Boolean(afterSummary) === hasTransactions, `390px transaction heading after summary: ${id}`);
         await fp.keyboard.press('Escape');
       };
-      await assertSheetOrder('travelvisa', ['New charges', 'Minimum', 'Paid back', 'Target'], true);
-      await assertSheetOrder('cashback', ['New charges', 'Minimum', 'Paid back', 'Over the limit by', 'Target'], true);
+      await assertSheetOrder('travelvisa', ['Spent this pay period', 'Paid this pay period', 'To the minimum', 'Paid back', 'Still to pay back', 'Target'], true);
+      await assertSheetOrder('cashback', ['Spent this pay period', 'Paid this pay period', 'To the minimum', 'Paid back', 'Still to pay back', 'Over the limit by'], true);
       await assertSheetOrder('heloc', ['Minimum'], false);
       await fp.click('[data-stack-sheet="card:tdcc"]');
       await fp.waitForSelector('.stack-sheet');
-      ok(/Red Card \u2014 \/ \u2014 .*Minimum \$15/.test(await textOf(fp, '.stack-sheet')), 'an unpublished paid and spent: "— / —" and the minimum');
+      ok(/Red Card \u2014 \/ \u2014 .*To the minimum \u2014 .*Target \$15/.test(await textOf(fp, '.stack-sheet')), 'an unpublished paid and spent: "— / —", the paid part of the minimum a dash (coverage unknown) and the plan\'s target');
       ok(forced.errors.length === 0, 'no page errors', forced.errors.join('; '));
       await fp.close();
     }
