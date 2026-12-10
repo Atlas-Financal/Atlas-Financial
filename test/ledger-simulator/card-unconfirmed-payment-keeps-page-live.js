@@ -1,0 +1,88 @@
+'use strict';
+
+// #2250 (Dale, 2026-12-07): when the ONLY reason the card-purchase coverage refuses is an unconfirmed posted card
+// payment, the page stays live at ESTIMATED trust. Before, a large unnoted Bills debit that left Bills below its
+// reserve raised `coverage-bills-backing-unconfirmed` and promoted the unconfirmed leg to a second issue, so the
+// whole page (Surplus, Budget, Credit) was withheld. On the simulator's own invented household (seed 73, day 3).
+//
+// Independent expectation, by hand: the unnoted debit counts toward NO card, so it cannot lower spending owed or
+// raise Surplus; Surplus is published only as an estimate, never calculated or verified. A second real gap (a
+// credit into Bills from an unknown card, two debits for one receipt, a Weekly-account debit) still withholds
+// everything, exactly as before, because the issue set is checked after the unconfirmed legs are read.
+const assert = require('node:assert/strict');
+const { world } = require('./household');
+const { observation, publish } = require('./replay');
+const F = require('../../public/forecast');
+const Detail = require('../../public/bill-detail');
+const { loadStackPage, stripMarkup } = require('../lib/budget-page-harness');
+
+const SEED = 73, START = 3, BIG = 800000;
+const debit = (id, cents, extra = {}) => ({ id, key: 'bills', cents, label: 'Payment, Transfer', payee: 'ZZ123 TFR-TO C/C',
+  when: START, sync: START, ...extra });
+const receipt = (id, key, cents) => ({ id, key, cents: -cents, label: 'Credit Card Payment', payee: 'PAYMENT - THANK YOU',
+  when: START, sync: START, pending: false });
+
+async function read(rows) {
+  const entries = rows.filter(row => !row.pending).map(({ id, key, cents, when }) => ({ id, key, cents, day: when }));
+  const events = [{ start: START, rows, entries }];
+  const result = publish(await observation(SEED, START, events, undefined, world(SEED, START, events)));
+  const { data } = result.raw;
+  const advice = F.recommend(data.plan, F.budgetAsOf(data), F.budgetRecommendInputs(data));
+  const active = advice.payPeriodViews.find(view => view.role === 'active') || {};
+  const surplus = active.stackSummary && active.stackSummary.surplus;
+  return { data, coverage: advice.cardPurchaseCoverage, surplus, unavailable: advice.cardCoverageUnavailable === true,
+    codes: (advice.cardPurchaseCoverage.issues || []).map(issue => issue.code) };
+}
+
+async function proveCardUnconfirmedPaymentKeepsPageLive() {
+  // One unconfirmed leg, Bills below its reserve: the page stays live, as an estimate only.
+  for (const [name, rows] of [['one unconfirmed payment', [debit(2, BIG)]],
+    ['two unconfirmed payments', [debit(2, BIG), debit(3, BIG + 100)]]]) {
+    const r = await read(rows);
+    assert.equal(r.coverage.status, 'ready', `#2250 ${name}: coverage is published`);
+    assert.deepEqual(r.codes, [], `#2250 ${name}: no issue code remains`);
+    assert.equal(r.unavailable, false, `#2250 ${name}: the card hold is not raised`);
+    assert.equal(r.coverage.trust, 'estimated', `#2250 ${name}: coverage is an estimate`);
+    assert.equal(r.coverage.estimateBasis, 'card-payment-destination-unconfirmed', `#2250 ${name}: basis names the unconfirmed payment`);
+    assert.ok(r.surplus && r.surplus.amount != null, `#2250 ${name}: Surplus is published`);
+    assert.equal(r.surplus.trust, 'estimated', `#2250 ${name}: Surplus is never calculated or verified`);
+    // #2005 / owner: no label, descriptor, banner or notice. The estimate tag stays internal, so no To-confirm rows
+    // exist and the Bills detail page prints no heading, row or notice for this path.
+    assert.equal(r.coverage.toConfirm, undefined, `#2250 ${name}: no To-confirm rows are published`);
+    const detail = Detail.visaPaymentsHtml([], r.coverage);
+    assert.doesNotMatch(detail, /To confirm|data-card-payment-to-confirm|counts toward no card|card purchases stay set aside/,
+      `#2250 ${name}: the Bills detail page shows no heading or notice`);
+    const page = await loadStackPage({ data: JSON.parse(JSON.stringify(r.data)), periods: {} });
+    assert.equal(page.status(), 'rendered', `#2250 ${name}: the Stack page renders`);
+    for (const block of ['cards', 'budget']) {
+      let text = '';
+      try { text = stripMarkup(page.blockHtml(block)); } catch { /* block absent on this layout */ }
+      assert.doesNotMatch(text, /To confirm|counts toward no card/, `#2250 ${name}: the ${block} block shows no heading or notice`);
+    }
+  }
+  // A second, real gap keeps today's behaviour: everything withheld.
+  for (const [name, rows] of [
+    ['credit into Bills from an unknown card', [debit(2, BIG), { id: 4, key: 'bills', cents: -5000, label: 'Credit Card Payment',
+      payee: 'PAYMENT - THANK YOU', when: START, sync: START, pending: false }]],
+    ['two debits for one receipt (ambiguous pair)', [debit(2, BIG), debit(3, BIG), receipt(5, 'card', BIG)]],
+    // #2250 FINISH: ONLY an unconfirmed posted card-payment destination opens the path. Anything else beside it
+    // (a pending credit, an unknown purpose, an unknown source) keeps the full hold.
+    ['a pending card credit beside it', [debit(2, BIG), { ...receipt(5, 'card', 3000), pending: true }]],
+    ['an unknown credit purpose beside it', [debit(2, BIG), { ...receipt(5, 'card', 3000), payee: 'REFUND SOMETHING', label: 'Refund' }]],
+    ['an unknown payment source beside it', [debit(2, BIG + 7), receipt(5, 'card', BIG)]],
+    ['a Weekly-account debit', [debit(2, BIG), { id: 6, key: 'weekly', cents: 1000, label: 'Payment, Transfer',
+      payee: 'ZZ123 TFR-TO C/C', when: START, sync: START }]]]) {
+    const r = await read(rows);
+    assert.equal(r.coverage.status, 'unavailable', `#2250 ${name}: still withheld`);
+    assert.ok(r.codes.includes('coverage-bills-backing-unconfirmed'), `#2250 ${name}: the backing refusal stays`);
+    assert.equal(r.unavailable, true, `#2250 ${name}: the card hold is raised`);
+    assert.equal(r.surplus && r.surplus.amount, null, `#2250 ${name}: Surplus withheld`);
+  }
+  // The paired replacement (debit plus its card-side receipt) is unchanged: it counts once, as before.
+  const paired = await read([debit(2, BIG), receipt(1, 'card', BIG)]);
+  assert.equal(paired.coverage.status, 'ready', '#2250 paired: published');
+  assert.equal(paired.coverage.estimateBasis, 'card-bills-backing-shortfall', '#2250 paired: its own shortfall basis, not the new path');
+  assert.equal(paired.surplus.trust, 'estimated', '#2250 paired: estimated');
+}
+
+module.exports = { proveCardUnconfirmedPaymentKeepsPageLive };

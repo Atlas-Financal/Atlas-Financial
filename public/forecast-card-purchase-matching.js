@@ -134,6 +134,7 @@
     // Posted debits out of a household account whose destination card is
     // unconfirmed: applied to no card, listed To confirm (see the pairing below).
     const destinationUnconfirmed = [];
+    let pendingPaymentLeg = false;
     // Posted card credits whose purpose (payment or refund) is unconfirmed:
     // counted as neither, so no purchase is covered and no minimum is paid.
     const purposeUnconfirmed = [];
@@ -739,6 +740,8 @@
           pair.scheduled = pair.card.cents;
         } else pair.scheduled = scheduled;
       }
+      pendingPaymentLeg = [...legs.cardCredit, ...legs.cardDebit, ...legs.cashDebit, ...legs.cashCredit, ...legs.reserveDebit]
+        .some(leg => leg.tx.pending !== false);
       const reversed = pairLegs(legs.cardDebit, legs.cashCredit, [], 'coverage-payment-reversal-unconfirmed').filter(fundedLeg(false));
       if (reversed.length) paymentReversalSeen = true;
       // An unpaired posted payment leg on Bills, Weekly or Savings has an
@@ -1380,7 +1383,18 @@
     const verifiedShortfall = aggregate && belowReserve && !issues.length
       && !destinationUnconfirmed.length && !purposeUnconfirmed.length && !sourceUnconfirmed.length
       && packet.observationAsOf === asOf && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
-    if (billsBalance == null || (belowReserve && !verifiedShortfall)) issue('coverage-bills-backing-unconfirmed');
+    // #2250: when the ONLY reason Bills sits below its reserve is an unconfirmed posted card-payment
+    // DESTINATION (never a credit purpose or source), and Bills' own backing is independently proved
+    // (observed balance, today's reading, openings), the page stays live as an estimate. The
+    // unconfirmed legs count toward no card (they already cannot reduce spending owed
+    // or raise Surplus). Any other issue, or unproved backing, still refuses.
+    const unconfirmedShortfall = aggregate && belowReserve && !issues.length
+      && destinationUnconfirmed.length > 0 && purposeUnconfirmed.length === 0 && sourceUnconfirmed.length === 0
+      // A pending payment or credit leg of any kind keeps the full hold: only posted evidence opens this path.
+      && !pendingPaymentLeg
+      && packet.observationAsOf === asOf
+      && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
+    if (billsBalance == null || (belowReserve && !verifiedShortfall && !unconfirmedShortfall)) issue('coverage-bills-backing-unconfirmed');
     // An unconfirmed destination degrades only on its own. When anything else
     // already withholds, it withholds with it exactly as before.
     if (issues.length) for (const leg of destinationUnconfirmed) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
@@ -1577,7 +1591,9 @@
           estimateReason: CARD_STRICT_ESTIMATE_REASONS[CARD_BILLS_NOTE_ESTIMATE_BASIS] } : {}),
       ...(destinationEstimate && !noteEstimate
         ? { trust: 'estimated', estimateBasis, estimateReason: CARD_ESTIMATE_REASONS[estimateBasis] } : {}),
-      ...(destinationEstimate ? { toConfirm: [...destinationUnconfirmed.map(leg => coverageRowFor({ basis: CARD_DESTINATION_ESTIMATE_BASIS,
+      // #2250 / #2005: on the unconfirmed-only path the page says nothing extra: the estimate tag stays internal,
+      // so no To-confirm rows (and so no heading or notice) are published.
+      ...(destinationEstimate && !unconfirmedShortfall ? { toConfirm: [...destinationUnconfirmed.map(leg => coverageRowFor({ basis: CARD_DESTINATION_ESTIMATE_BASIS,
           question: cardPaymentDestinationConflict(leg.tx)
             ? 'To confirm: which card did this pay? Its payee, category and note don\'t agree on one card.'
             : 'To confirm: which card did this pay?',
