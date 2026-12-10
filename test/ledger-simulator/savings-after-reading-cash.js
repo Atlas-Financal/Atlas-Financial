@@ -99,10 +99,13 @@ async function proveSavingsAfterReadingCash() {
   // case (rule present, nothing paid), do NOT hold.
   const noRule = await read(cardPurchase(), 5, reportedAt(2, 290), unpool, omitCoverageRule);
   assert.equal(noRule.native.get('loom') ?? null, null, 'rule omitted with a possible reserve debit: native holds');
+  assert.equal(noRule.card.get('loom') ?? null, null, 'rule omitted with a possible reserve debit: card holds too (unavailable, not zero)');
   const noRuleNoDebit = await read(unpaidPurchase(), 5, reportedAt(2, 290), unpool, omitCoverageRule);
   assert.equal(noRuleNoDebit.native.get('loom'), 38.15, 'rule omitted, no debit: native does not hold');
+  assert.equal(noRuleNoDebit.card.get('loom'), 38.15, 'rule omitted, no debit: card does not hold');
   const emptyAllocations = await read(unpaidPurchase(), 5, reportedAt(2, 290), unpool);
   assert.equal(emptyAllocations.native.get('loom'), 38.15, 'rule present, empty allocations: native does not hold');
+  assert.equal(emptyAllocations.card.get('loom'), 38.15, 'rule present, empty allocations: card does not hold');
   // No proved Savings payment: an unpaid card charge and a card charge paid from another account leave the old qualified result on
   // BOTH readers (no new native withhold, no deduction). Equal to main.
   const paidElsewhere = cardPurchase();

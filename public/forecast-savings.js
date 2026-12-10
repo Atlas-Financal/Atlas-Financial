@@ -1400,6 +1400,10 @@
     const recon = debits.length ? reconcileCardPurchases(packet.transactions,
       { plan, asOf: day, packet, debts: opts?.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay }) : null;
     const allocated = new Set();
+    // Allocations missing (not a complete empty list) with a candidate Savings debit on/after its reading: an unpooled goal's after-reading
+    // payment is UNKNOWN, never zero (the native reader holds the same case).
+    if (!Array.isArray(recon?.coveragePolicy?.payments) && debits.some(tx => tx.date >= dates.get(householdCashLocationId(tx))))
+      for (const held of reserves.values()) if (held.unpooled) held.after = NaN;
     for (const payment of recon?.coveragePolicy?.payments || []) {
       const [leg, duplicate] = packet.transactions.filter(tx => tx?.coverageRef === payment.debitRef);
       const cutoff = dates.get(householdCashLocationId(leg));
