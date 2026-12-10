@@ -8291,8 +8291,11 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (row.isIncome === true && Number(row.amount) < 0 && row.id != null) {
       const receiptEligible = Forecast.otherIncomeReceiptEligible(row, opts.plan,
         { packet: classifyPacket, currentPeriodActuals: classifyPacket }) === true;
-      const receiptName = typeof row.displayedPayee === 'string' ? row.displayedPayee.trim() : '';
-      const receiptNote = typeof row.displayedNote === 'string' ? row.displayedNote.trim() : '';
+      // Bounded here, per candidate: control characters removed, at most 61 characters, so one odd payee affects only itself.
+      const boundedReceiptText = value => (typeof value === 'string'
+        ? Array.from(value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()).slice(0, 61).join('').trim() : '');
+      const receiptName = boundedReceiptText(row.displayedPayee);
+      const receiptNote = boundedReceiptText(row.displayedNote);
       if (receiptEligible && (receiptName || receiptNote)) {
         otherIncomeReceipts.push({ id: String(row.id), ...(receiptName ? { name: receiptName } : {}),
           ...(receiptNote ? { note: receiptNote } : {}) });
@@ -8598,6 +8601,13 @@ function loadIdentity(file) {
   return loadJson(file);
 }
 
+// The in-process receipt candidate list (display names and item notes, before it is scoped to counted receipts) never
+// leaves the process: the command-line report prints without it.
+function withoutReceiptCandidates(report) {
+  if (!report || typeof report !== 'object' || !Object.hasOwn(report, 'otherIncomeReceipts')) return report;
+  const { otherIncomeReceipts: _candidates, ...printable } = report;
+  return printable;
+}
 async function run(argv) {
   const args = parseArgs(argv);
   if (args.help) {
@@ -8657,7 +8667,7 @@ async function run(argv) {
     ? report.obligationReconciliationReceipt
     : (args.receipt
       ? report.observationReceipt
-      : (args.identityProof ? report.identityProof : report));
+      : (args.identityProof ? report.identityProof : withoutReceiptCandidates(report)));
   process.stdout.write(JSON.stringify(printed, null, 2) + '\n');
   return 0;
 }

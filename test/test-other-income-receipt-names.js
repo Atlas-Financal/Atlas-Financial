@@ -219,5 +219,48 @@ const publish = data => {
   try { served(); } finally { console.log = log; console.error = err; console.warn = warn; }
   for (const name of NAMES.concat(NOTES)) assert.ok(!lines.join('\n').includes(name), 'no log line has "' + name + '"');
 
+  // 7. the observer command line prints the report; the in-process candidate list (names, item notes) is never in it.
+  //    Real stdout of the real command (a console spy would miss process.stdout.write), plus a mutant that prints it all.
+  {
+    const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), cp = require('node:child_process');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-receipt-cli-'));
+    try {
+      const w = world();
+      H.productionOpening(w);
+      const file = (name, value) => { const f = path.join(dir, name); fs.writeFileSync(f, JSON.stringify(value)); return f; };
+      const args = ['scripts/provider-observe.js', '--provider', 'lunchmoney',
+        '--fixture', file('payload.json', H.rawPayload(w)), '--data', file('data.json', H.canonicalOf(w, H.planOf(w))),
+        '--map', file('map.json', { ...H.accountMapOf(w), scope: 'live' })];
+      const run = () => cp.spawnSync(process.execPath, args, { cwd: path.join(__dirname, '..'), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      const out = run();
+      assert.equal(out.status, 0, 'the command runs: ' + String(out.stderr).slice(0, 200));
+      assert.ok(out.stdout.length > 1000, 'it prints the report');
+      // The command already prints the fixture's own normalized rows (a local diagnostic over a file the caller supplied);
+      // this repair is that the candidate list this change adds is not printed on top of them.
+      assert.ok(!out.stdout.includes('otherIncomeReceipts') && !out.stderr.includes('otherIncomeReceipts'), 'the candidate list is not printed');
+      assert.ok(!Object.hasOwn(JSON.parse(out.stdout), 'otherIncomeReceipts'), 'not a key of the printed report');
+      // Mutant: the unfiltered report would print it (proves the capture sees the key, so the absence above is meaningful).
+      const O = require('../scripts/provider-observe');
+      const full = O.observe({ provider: 'lunchmoney', payload: JSON.parse(fs.readFileSync(args[args.indexOf('--fixture') + 1], 'utf8')),
+        accountMap: JSON.parse(fs.readFileSync(args[args.indexOf('--map') + 1], 'utf8')), data: JSON.parse(fs.readFileSync(args[args.indexOf('--data') + 1], 'utf8')),
+        identity: { rules: H.identityOf(w).rules }, fetchedAt: H.rawPayload(w).fetchedAt });
+      assert.ok(JSON.stringify(full).includes('otherIncomeReceipts'), 'the unfiltered report does carry the candidate list');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+  // 8. one over-long or control-character payee affects only itself: the other receipts keep their names.
+  {
+    const w = world();
+    const long = 'L'.repeat(80), ctl = 'Invented ' + String.fromCharCode(7) + 'bell payer';
+    w.transactions.find(t => t.payee === 'Invented gift giver').payee = long;
+    w.transactions.find(t => t.payee === 'Invented second payer').payee = ctl;
+    const r = H.dataOf(w); assert.ifError(r.error);
+    const list = r.data.liveOverlay.otherIncomeReceipts;
+    assert.ok(Array.isArray(list), 'the list is still delivered');
+    assert.ok(list.some(e => e.name === 'Invented plain note payer'), 'the ordinary receipt keeps its name');
+    assert.ok(list.every(e => !e.name || (Array.from(e.name).length <= 61 && !/[\u0000-\u001f\u007f]/.test(e.name))), 'every delivered name is bounded and clean');
+    assert.ok(list.some(e => e.name && e.name.startsWith('LLLL') && Array.from(e.name).length <= 61), 'the long one is cut, not dropped with the rest');
+    assert.ok(list.some(e => e.name && /^Invented\s?bell payer$/.test(e.name)), 'the control character is removed, the receipt kept');
+  }
+
   process.stdout.write('PASS Other income receipt names (receipt-only projection)\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });
