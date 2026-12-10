@@ -700,11 +700,10 @@
       for (const record of records) if (record.scheduledDate < scheduledDate && (!prior || record.scheduledDate > prior.scheduledDate)) prior = record;
       if (prior && !statement) {
         const regular = obligationScheduledBase(row, scheduledDate);
-        // Only over a valid standing monthly amount above zero, on a row tagged estimated or confirmed: a malformed,
-        // zero or impossible plan input, or an unknown or malformed tag, keeps its own path (never made more certain).
-        if (row.frequency === 'monthly' && !regular.term && !regular.invalid && typeof regular.amount === 'number'
-          && cents(regular.amount) != null && regular.amount > 0 && (regular.confidence === 'estimated'
-            || regular.confidence === 'confirmed')) return prior.invalid
+        // Only over a valid monthly amount above zero or one never supplied (#2386 S1, #2307 7594141358 (b); an explicit zero or null is not absent), on a row tagged estimated or confirmed: a malformed, zero or impossible input, or an unknown or malformed tag, keeps its own path.
+        const amountOk = (typeof regular.amount === 'number' && cents(regular.amount) != null && regular.amount > 0) || !Object.hasOwn(row, 'amount');
+        if (row.frequency === 'monthly' && !regular.term && !regular.invalid && amountOk
+          && (regular.confidence === 'estimated' || regular.confidence === 'confirmed')) return prior.invalid
           ? { scheduledDate, date: scheduledDate, amount: null, confidence: regular.confidence, statement: false, invalidStatement: true }
           : { scheduledDate, date: scheduledDate, statement: false, carriedMinimum: true,
             amount: prior.minimum, confidence: 'estimated' };
