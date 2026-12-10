@@ -43,6 +43,16 @@ function paidBackFields(line) {
       ? { amount: out.paidBack.amount, trust: out.paidBack.trust, reasons: [] }
       : { amount: null, trust: 'unavailable', reasons: ['paid-unavailable'] };
   }
+  // The part of the payments that went to the minimum, as Forecast's minimumPaid publishes it (a hand-worked stand-in, unless the stub
+  // sets it): the whole minimum when the stub says it is covered, the stub's paid (capped at the minimum) when it is not, withheld when
+  // there is no minimum or coverage is unknown.
+  if (!Object.hasOwn(out, 'minimumPaid')) {
+    const m = out.minimum, cv = out.minimumCovered && out.minimumCovered.value;
+    out.minimumPaid = m && m.amount != null && cv === true ? { amount: m.amount, trust: m.trust, reasons: [] }
+      : m && m.amount != null && cv === false && out.paid && out.paid.amount != null
+        ? { amount: Math.min(out.paid.amount, m.amount), trust: 'calculated', reasons: [] }
+        : { amount: null, trust: 'unavailable', reasons: ['minimum-paid-unavailable'] };
+  }
   if (!Object.hasOwn(out, 'stillToPayBack')) {
     out.stillToPayBack = known ? { amount: Math.max(0, cents(t) - cents(w)) / 100, trust: 'calculated', reasons: [] }
       : { amount: null, trust: 'unavailable', reasons: [] };

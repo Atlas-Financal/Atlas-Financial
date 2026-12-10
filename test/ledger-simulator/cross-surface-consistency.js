@@ -193,13 +193,12 @@ async function observe(world, paid, held = 0) {
       namedDeficit: /data-row="surplus"[\s\S]*?Deficit after deductions/.test(waterfall),
     },
     minimum: {
-      sheet: readAmount(sheet, /<dt>Minimum<\/dt><dd[^>]*>\s*<span[^>]*>([^<]+)</, 'Credit sheet minimum'),
       credit: dollarsToCents(credit.minimum.amount, 'Credit minimum'),
       bills: dollarsToCents(minimumRow.planned, 'Bills scheduled minimum'),
       assistant: dollarsToCents(actionRow.planned, 'assistant scheduled minimum'),
       covered: credit.minimumCovered.value,
       // The row prints no check (owner, Dale, 2026-12-02); coverage is shown only by the sheet's Minimum row.
-      displayedCovered: /<dt>Minimum<\/dt><dd[^>]*>(?:(?!<\/dd>)[\s\S])*✓/.test(sheet) && !/Minimum covered|stack-credit-tick/.test(cardButton),
+      displayedCovered: /<dt>To the minimum<\/dt><dd[^>]*>(?:(?!<\/dd>)[\s\S])*✓/.test(sheet) && !/Minimum covered|stack-credit-tick/.test(cardButton),
     },
     paidBack: {
       // #2281 (b): the Credit row and sheet print the card's proved repayment of current spending, not this paying-side Paid back, so they are
@@ -208,6 +207,9 @@ async function observe(world, paid, held = 0) {
       sheetPrints: /<dt>Paid back<\/dt>/.test(sheet),
       currentRepaid: credit.currentPurchaseRepayment.amount === null ? null : dollarsToCents(credit.currentPurchaseRepayment.amount, 'Credit published current repayment'),
       credit: dollarsToCents(credit.paidBack.amount, 'Credit published Paid back'),
+      // The sheet's "To the minimum" row prints the part of the payments that covered the minimum (the owner's layout, 2026-12-10), so it
+      // agrees with the amount actually applied to the minimum, not with the minimum due.
+      sheetToMinimum: readAmount(sheet, /<dt>To the minimum<\/dt><dd[^>]*>\s*<span[^>]*>([^<]+)</, 'Credit sheet to the minimum'),
       minimumApplied: dollarsToCents(minimumRow.actual, 'actual applied to the minimum'),
       assistantMinimumApplied: dollarsToCents(actionRow.actual, 'assistant actual applied to the minimum'),
     },
@@ -256,11 +258,11 @@ function agree(record, e) {
   assert.equal(deficit.postedOther, e.held, 'deficit.postedOther');
   assert.equal(deficit.heldByPanel, 0, 'deficit.heldByPanel');
   all('deficit', PURCHASE + e.held, deficit, ['budgetByStack', 'budgetByPanel', 'budgetByPacket']);
-  all('minimum', MINIMUM, minimum, ['sheet', 'credit', 'bills', 'assistant']);
+  all('minimum', MINIMUM, minimum, ['credit', 'bills', 'assistant']);
   all('minimum', e.covered, minimum, ['covered', 'displayedCovered']);
   // This world has one remittance and it is no greater than the minimum.
   // Paid back and actual applied to minimum therefore coincide here only.
-  all('paidBack', e.paid, paidBack, ['credit', 'minimumApplied', 'assistantMinimumApplied']);
+  all('paidBack', e.paid, paidBack, ['credit', 'minimumApplied', 'assistantMinimumApplied', 'sheetToMinimum']);
   // The stack row and sheet print the proved repayment of current spending: no purchase is proved repaid in this invented world, so Forecast
   // publishes none and neither prints a Paid back amount (the paying-side figure above is not theirs to print).
   assert.equal(paidBack.currentRepaid, null, 'paidBack.currentRepaid');

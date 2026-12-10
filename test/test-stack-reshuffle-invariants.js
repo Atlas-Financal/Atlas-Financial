@@ -507,7 +507,7 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false) {
     cardTile(box.innerHTML, line);
     const sheet = renderer.StackSheet.html(r.ctx, 'card:' + id);
     assert.ok(sheet, id + ' sheet');
-    const spend = sheet.match(/<dt>New charges<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/);
+    const spend = sheet.match(/<dt>Spent this pay period<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/);
     assert.equal(
       spend ? plain(spend[1]) : null,
       line.spent.amount === null ? null : shown(line.spent.amount),

@@ -66,12 +66,12 @@ const fig = (amount, trust = 'calculated') => ({ amount, trust, reasons: [] });
 
 // Invented lines: three spend cards and a HELOC, names and amounts made up for this test.
 const LINES = [
-  { id: 'travelvisa', label: 'Blue Visa', paid: fig(400), spent: fig(400), currentPurchaseRepayment: fig(300), net: fig(0), minimum: fig(25), toGo: fig(0),
+  { id: 'travelvisa', label: 'Blue Visa', paid: fig(400), spent: fig(400), currentPurchaseRepayment: fig(300), net: fig(0), minimum: fig(25), minimumPaid: fig(25), postedPaymentSent: fig(400), toGo: fig(0),
     state: 'x', status: 'paid-back', minimumCovered: { value: true, trust: 'calculated', reasons: [] },
     transactions: [{ date: '2031-03-03', name: 'Corner Grocer', amount: 150, kind: 'purchase', payment: false, pending: false },
       { date: '2031-03-09', name: 'Payment thank you', amount: -400, kind: 'payment', payment: true, pending: false },
       { date: '2031-03-10', name: 'Pending Cafe', amount: 12.5, kind: 'purchase', payment: false, pending: true }] },
-  { id: 'cashback', label: 'Green Card', paid: fig(100), spent: fig(260), currentPurchaseRepayment: fig(90), net: fig(160), minimum: fig(30), toGo: fig(160),
+  { id: 'cashback', label: 'Green Card', paid: fig(100), spent: fig(260), currentPurchaseRepayment: fig(90), net: fig(160), minimum: fig(30), minimumPaid: fig(20), postedPaymentSent: fig(100), toGo: fig(160),
     state: 'x', status: 'to-go', minimumCovered: { value: false, trust: 'calculated', reasons: [] }, transactions: [] },
   { id: 'tdcc', label: 'Red Card', paid: fig(0), spent: fig(0), net: fig(0), minimum: fig(15), toGo: fig(null),
     state: 'x', status: 'upcoming', minimumCovered: { value: 'unknown', trust: 'unknown', reasons: ['x'] }, transactions: [] },
@@ -182,7 +182,8 @@ console.log('2. closed card: "repaid current purchases / current purchases" (OD-
 // Invented lines: paid, spent, minimum and the published to-go and coverage; the page only picks and prints.
 const fig6 = (id, label, paid, spent, min, toGo, status, cv, trusts = {}) => ({ id, label,
   paid: paid == null ? null : fig(paid, trusts.paid), spent: spent == null ? null : fig(spent, trusts.spent), net: fig(0),
-  minimum: min == null ? { amount: null, trust: 'unavailable', reasons: [trusts.minReason || 'no-minimum-due-in-period'] } : fig(min, trusts.min), toGo: fig(toGo, trusts.toGo), state: 'x', status,
+  minimum: min == null ? { amount: null, trust: 'unavailable', reasons: [trusts.minReason || 'no-minimum-due-in-period'] } : fig(min, trusts.min),
+  minimumPaid: min == null || cv === 'unknown' ? { amount: null, trust: 'unavailable', reasons: [trusts.minReason || 'minimum-paid-unavailable'] } : fig(min, trusts.min), toGo: fig(toGo, trusts.toGo), state: 'x', status,
   minimumCovered: { value: cv, trust: cv === 'unknown' ? 'unknown' : (trusts.cv || 'calculated'), reasons: [] }, transactions: [] });
 const STATES = [
   fig6('over', 'Overpaid Card', 250, 90, 50, 0, 'paid-back', true),                  // 1 paid the minimum or more: green, ✓
@@ -235,7 +236,7 @@ function states(creditSrc) {
   out.zero = text(rows[13]) === 'Zero Card +$100 / $100' && !/is-on/.test(rows[13]) && /Not due this period/.test(win.StackSheet.html(ctx, 'card:zero'));
   out.minoff = text(rows[10]) === 'Hidden Card +$100 / $100' && /stack-credit-x is-good"/.test(rows[10]) && !/is-on/.test(rows[10]); // the row no longer reads the minimum, so a withheld minimum leaves it unchanged (the sheet's Minimum dash is checked below)
   out.sheetChecks = ['over','short','red','nothing','nomin','nopub','unk','soonest','weak1','weak2','minoff','redcov','nothingcov','zero','weaktgt','pend','charged'].filter(id => /✓/.test(text(win.StackSheet.html(ctx, 'card:' + id)))).join() === 'over,soonest,redcov,nothingcov,pend';
-  out.sheetMinoff = /<dt>Minimum<\/dt><dd class="stack-n"><span class="stack-credit-dash"[^>]*>\u2014<\/span><\/dd>/.test(win.StackSheet.html(ctx, 'card:minoff')) && !/Not due this period/.test(win.StackSheet.html(ctx, 'card:minoff'));
+  out.sheetMinoff = /<dt>To the minimum<\/dt><dd class="stack-n"><span class="stack-credit-dash"[^>]*>\u2014<\/span><\/dd>/.test(win.StackSheet.html(ctx, 'card:minoff')) && !/Not due this period/.test(win.StackSheet.html(ctx, 'card:minoff'));
   out.sheetOver = /<div class="stack-sheet-big stack-credit-big stack-n"><span class="stack-credit-x is-good"[^>]*>\+\$250<\/span><i class="stack-credit-of"> \/ \$90<\/i><\/div>/.test(win.StackSheet.html(ctx, 'card:over'));
   out.sheetRed = /<span class="stack-credit-x" role="img" aria-label="Paid back \$100">\+\$100<\/span><i class="stack-credit-of"> \/ \$260<\/i>/.test(win.StackSheet.html(ctx, 'card:red'));
   return out;
@@ -397,11 +398,11 @@ console.log('3b. an estimated field draws plain (owner decision, Dale, 2026-11-2
   ok(!/stack-est/.test(el.innerHTML), 'no estimate class on any row');
   const { win } = load();
   const sheet = win.StackSheet.html(ctx, 'card:softmin');
-  ok(/<dt>Minimum<\/dt><dd class="stack-n"><span class="">\$50<\/span> <span class="">✓<\/span><\/dd>/.test(sheet),
-    'the sheet\'s Minimum row: an estimated minimum draws the amount and the ✓ plain', sheet.match(/<dt>Minimum[\s\S]*?<\/dd>/)[0]);
+  ok(/<dt>To the minimum<\/dt><dd class="stack-n"><span class="">\$50<\/span> <span class="">✓<\/span><\/dd>/.test(sheet),
+    'the sheet\'s Minimum row: an estimated minimum draws the amount and the ✓ plain', sheet.match(/<dt>To the minimum[\s\S]*?<\/dd>/)[0]);
   const sheetCv = win.StackSheet.html(ctx, 'card:softcv');
-  ok(/<dt>Minimum<\/dt><dd class="stack-n"><span class="">\$50<\/span> <span class="">✓<\/span><\/dd>/.test(sheetCv),
-    'an estimated coverage check: the amount and the ✓ plain', sheetCv.match(/<dt>Minimum[\s\S]*?<\/dd>/)[0]);
+  ok(/<dt>To the minimum<\/dt><dd class="stack-n"><span class="">\$50<\/span> <span class="">✓<\/span><\/dd>/.test(sheetCv),
+    'an estimated coverage check: the amount and the ✓ plain', sheetCv.match(/<dt>To the minimum[\s\S]*?<\/dd>/)[0]);
 }
 
 console.log('4. no ratio text');
@@ -418,7 +419,7 @@ console.log('5. the sheet');
   const { win } = load();
   const ctx = context(TOTALS.complete);
   const visa = text(win.StackSheet.html(ctx, 'card:travelvisa'));
-  ok(visa === 'Credit · Mar 1 – 14 Blue Visa +$300 / $400 New charges $400 Minimum $25 ✓ Paid back $300 Target $25'
+  ok(visa === 'Credit · Mar 1 – 14 Blue Visa +$300 / $400 Spent this pay period $400 Paid this pay period $400 To the minimum $25 ✓ Paid back $300 Still to pay back $0 Target $25'
     + ' Transactions Mar 3 Corner Grocer $150 Mar 9 Payment thank you Card-side receipt +$400'
     + ' Mar 10 Pending Cafe $12.50', 'card sheet', visa);
   const tx = win.StackSheet.html(ctx, 'card:travelvisa');
@@ -459,7 +460,7 @@ console.log('5. the sheet');
     const rows = rowsOf(all.slice(all.indexOf('stack-sheet-tx"')));
     ok(rows.length === 4 && rows.every(r => /^<li class="[^"]*is-pending/.test(r) && r.split(DOT).length === 2),
       'every row pending: every row is dimmed and carries exactly one dot named "pending"', JSON.stringify(rows));
-    ok(text(all).includes('New charges $400 Minimum $25 ✓ Paid back $300'), 'the marker moves no figure: Paid back and New charges print as before');
+    ok(text(all).includes('Spent this pay period $400 Paid this pay period $400 To the minimum $25 ✓ Paid back $300'), 'the marker moves no figure: Paid back and Spent this pay period print as before');
   } finally { LINES[0].transactions = saved; }
   // MUTANT: a sheet that drops the dot leaves an all-pending list unmarked, which the checks above reject.
   const src = read('public/stack-credit.js');
@@ -470,9 +471,9 @@ console.log('5. the sheet');
   const heloc = text(win.StackSheet.html(ctx, 'card:heloc'));
   ok(heloc === 'Credit · Mar 1 – 14 Line of credit — / $210 Minimum $210', 'HELOC sheet: "— / $210" and its minimum, no ✓', heloc);
   const green = text(win.StackSheet.html(ctx, 'card:cashback'));
-  ok(green === 'Credit · Mar 1 – 14 Green Card +$90 / $260 New charges $260 Minimum $30 Paid back $90 Target $30 Transactions', 'a card spending above its payments: Paid back, never a net; an empty list, no ✓', green);
+  ok(green === 'Credit · Mar 1 – 14 Green Card +$90 / $260 Spent this pay period $260 Paid this pay period $100 To the minimum $20 Paid back $90 Still to pay back $0 Target $30 Transactions', 'a card spending above its payments: Paid back, never a net; an empty list, no ✓', green);
   const red = text(win.StackSheet.html(ctx, 'card:tdcc'));
-  ok(red === 'Credit · Mar 1 – 14 Red Card $0 New charges $0 Minimum $15 Paid back $0 Target $15 Transactions', "an upcoming card with nothing spent: '$0' alone, its minimum and old target below, no ✓", red);
+  ok(red === 'Credit · Mar 1 – 14 Red Card $0 Spent this pay period $0 Paid this pay period — To the minimum — Paid back $0 Still to pay back $15 Target $15 Transactions', "an upcoming card with nothing spent: '$0' alone, its minimum and old target below, no ✓", red);
   const water = text(win.StackSheet.html(ctx, 'bill:water@2031-03-05'));
   // Water is paid on a different date (Mar 7) from a different account (Savings) than scheduled (Mar 5, Chequing).
   ok(water === 'Bill · Mar 1 – 14 Water $64 ✓ Feb 5 $62 ✓ Jan 5 —' && !/Mar 5|Chequing|Mar 7|Savings|Due|Comes out|Apr 5/.test(water),
@@ -490,10 +491,33 @@ console.log('5. the sheet');
   const { win: w2 } = load();
   const states2 = context(TOTALS.complete);
   states2.Forecast = { ...states2.Forecast, stackCreditLines: () => ({ lines: withTargets(STATES), totals: TOTALS.complete }) };
-  ok(text(w2.StackSheet.html(states2, 'card:nomin')) === 'Credit · Mar 1 – 14 Free Card +$5 / $5 New charges $5 Minimum Not due this period Paid back $5 Target $0 Transactions',
+  ok(text(w2.StackSheet.html(states2, 'card:nomin')) === 'Credit · Mar 1 – 14 Free Card +$5 / $5 Spent this pay period $5 Paid this pay period — To the minimum Not due this period Paid back $5 Still to pay back $0 Target $0 Transactions',
     'a card with no minimum due: "$5" alone and "Minimum Not due this period"', text(w2.StackSheet.html(states2, 'card:nomin')));
-  ok(/Minimum \$50 Paid back \$100 Target \$50 Transactions/.test(text(w2.StackSheet.html(states2, 'card:unk'))) && !/✓/.test(text(w2.StackSheet.html(states2, 'card:unk'))),
+  ok(/To the minimum — Paid back \$100 Still to pay back \$0 Target \$50 Transactions/.test(text(w2.StackSheet.html(states2, 'card:unk'))) && !/✓/.test(text(w2.StackSheet.html(states2, 'card:unk'))),
     "an unknown coverage check: the minimum, no ✓");
+}
+
+console.log('5a. the one Transactions list escapes every name (hostile household text), and the sheet lists no card-side evidence');
+{
+  const HOSTILE = '"><img src=x onerror=alert(1)>', ESCAPED = '&quot;&gt;&lt;img src=x onerror=alert(1)&gt;';
+  const sheetOf = (creditSrc, activity) => {
+    const { win } = load(creditSrc);
+    const totals = TOTALS.complete;
+    const ctx = context(totals);
+    const line = { ...LINES[0], activity };
+    ctx.Forecast.stackCreditLines = () => ({ lines: withTargets([line]), totals });
+    return win.StackSheet.html(ctx, 'card:travelvisa');
+  };
+  const activity = { asOf: '2031-03-10',
+    charges: [{ date: '2031-03-03', name: HOSTILE, amount: 5, kind: 'charge', payment: false, pending: false }],
+    payments: [{ date: '2031-03-04', amount: 20 }], pendingPayments: [],
+    cardSide: [{ date: '2031-03-05', name: 'Card-side only evidence', amount: -3, kind: 'payment', payment: true, pending: false }] };
+  const real = sheetOf(undefined, activity);
+  ok(real.includes(ESCAPED) && !real.includes('<img src=x'), 'a hostile charge name prints escaped in the one list');
+  ok(!/Card-side only evidence|Card-side evidence|Charges out|Payments in/.test(real), 'card-side evidence and the two old sections are not on the sheet');
+  ok((real.match(/<ul class="stack-sheet-tx">/g) || []).length === 1, 'one list');
+  const raw = sheetOf(read('public/stack-credit.js').replace("${escape(payer ? 'Payment sent'", "${String(payer ? 'Payment sent'"), activity);
+  ok(raw.includes('<img src=x'), 'MUTANT: a transaction name printed without escaping reaches the markup raw, which the check above rejects');
 }
 
 console.log('5b. mutants: the checks above must catch each of these (a failing mutant proves the check is not vacuous)');
@@ -785,23 +809,24 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   ok(!/stack-credit-tick/.test(el.innerHTML),
     'no check mark on any row, though all three minimums are covered');
   const sheet = text(win.StackSheet.html(ctx, 'card:overlim'));
-  ok(sheet.includes('New charges $236 Minimum $25 ✓ Paid back $100 Over the limit by $127 Target $363'),
-    'the sheet breaks the target down in plain words: new charges, minimum, over the limit by, target', sheet);
+  ok(sheet.includes('Spent this pay period $236 Paid this pay period — To the minimum $25 ✓ Paid back $100 Still to pay back $263 Over the limit by $127 Target $363'),
+    'the sheet breaks the target down in plain words: spent, paid, to the minimum, paid back, still to pay back, over the limit by, target', sheet);
   ok(!text(win.StackSheet.html(ctx, 'card:above')).includes('Over the limit by'), 'a card under its limit prints no "Over the limit by" row');
   ok(text(win.StackSheet.html(ctx, 'card:tgtoff')).includes('Target —'), 'a withheld target prints a dash in the sheet');
   // Restore the previous Paid back position. Use the same order oracle for the real renderer and mutant.
   const ordered = html => [...html.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m => m[1]).join(' → ');
-  const expected = 'New charges → Minimum → Paid back → Over the limit by → Target';
+  const expected = 'Spent this pay period → Paid this pay period → To the minimum → Paid back → Still to pay back → Over the limit by → Target';
   ok(ordered(win.StackSheet.html(ctx, 'card:overlim')) === expected, 'over-limit card rows in waterfall order');
-  ok(ordered(win.StackSheet.html(ctx, 'card:above')) === 'New charges → Minimum → Paid back → Target',
-    'under-limit card rows in waterfall order');
+  // Target repeats Spent on this card (both published and equal), so its row is hidden (owner layout, 2026-12-10).
+  ok(ordered(win.StackSheet.html(ctx, 'card:above')) === 'Spent this pay period → Paid this pay period → To the minimum → Paid back → Still to pay back',
+    'under-limit card rows in waterfall order, the repeated Target row hidden');
   const src = read('public/stack-credit.js');
-  const paid = src.match(/^      \+ \(!heloc && r\.x != null[^\n]*(?:\n        [^\n]*)*/m)?.[0];
-  const afterDl = "      + '<dl>'";
-  ok(paid && src.includes(afterDl), 'old-order mutant targets the Paid back row and summary start');
-  const mutant = src.replace(paid + '\n', '').replace(afterDl, afterDl + '\n' + paid);
-  ok(ordered(load(mutant).win.StackSheet.html(ctx, 'card:overlim')) === 'Paid back → New charges → Minimum → Over the limit by → Target',
-    'the waterfall order oracle rejects the restored old order');
+  const paidStmt = src.match(/^    if \(r\.x != null\) out \+= rowHtml\('Paid back'[^\n]*(?:\n      [^\n]*)*/m)?.[0];
+  const startOut = "    let out = '';";
+  ok(paidStmt && src.includes(startOut), 'old-order mutant targets the Paid back row and the start of the card rows');
+  const mutant = src.replace(paidStmt + '\n', '').replace(startOut, startOut + '\n' + paidStmt);
+  ok(ordered(load(mutant).win.StackSheet.html(ctx, 'card:overlim')) === 'Paid back → Spent this pay period → Paid this pay period → To the minimum → Still to pay back → Over the limit by → Target',
+    'the waterfall order oracle rejects a Paid back row moved to the top');
 
 }
 
@@ -811,7 +836,7 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   for (const [amount, shown] of [[0.01, '$0.01'], [0.37, '$0.37'], [0.49, '$0.49'], [0.50, '$1']]) {
     const totals = { ...TOTALS.complete, paidBack: fig(0), target: fig(amount), currentRepaid: fig(0), currentSpent: fig(amount) };
     const ctx = context(totals);
-    const line = { ...LINES[0], label: 'Invented card', paid: fig(0), paidBack: fig(0), spent: fig(amount), currentPurchaseRepayment: fig(0), minimum: fig(amount), target: fig(amount),
+    const line = { ...LINES[0], label: 'Invented card', paid: fig(0), paidBack: fig(0), spent: fig(amount), currentPurchaseRepayment: fig(0), minimum: fig(amount), minimumPaid: fig(0), postedPaymentSent: fig(0), target: fig(amount),
       minimumCovered: { value: false, trust: 'calculated', reasons: [] } };
     ctx.Forecast.stackCreditLines = () => ({ lines: [line], totals });
     const el = container();
@@ -819,7 +844,9 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
     const card = text(el.innerHTML);
     assert.ok(card.includes(`$0 / ${shown} Invented card $0 / ${shown}`), card);
     const sheet = text(win.StackSheet.html(ctx, 'card:travelvisa'));
-    assert.ok(sheet.includes('Minimum ' + shown + ' Paid back $0 Target ' + shown + ' Transactions'), sheet);
+    // The small target is the Spent figure too, so the sheet's Target row (which would only repeat it) is hidden; the head and
+    // the card above carry it.
+    assert.ok(sheet.includes('To the minimum $0 Paid back $0 Transactions') && !/Target/.test(sheet), sheet);
   }
 }
 

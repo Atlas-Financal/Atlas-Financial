@@ -144,13 +144,14 @@ test('card-side entries do not claim an included payment is excluded', async () 
     const paired = await render(THIRD, [payment(EXACT), issuer]);
     checkPayment(paired, 43, 'calculated');
     const sheet = paired.sheet(issuer.atlasAccountId);
-    assert.match(sheet, /Card-side receipt/);
+    // Card-side evidence is internal and no longer listed on the sheet (owner, 2026-12-10; #2005).
+    assert.doesNotMatch(sheet, /Card-side receipt/);
     assert.doesNotMatch(sheet, /Excluded from Paid back/,
       'the receipt for a counted payment must not claim that payment is excluded');
 
     const issuerOnly = await render(THIRD, [issuer]);
     checkPayment(issuerOnly, 0, 'estimated', 'no-confirmed-paying-side-payments');
-    assert.match(issuerOnly.sheet(issuer.atlasAccountId), /Card-side receipt/);
+    assert.doesNotMatch(issuerOnly.sheet(issuer.atlasAccountId), /Card-side receipt/);
     assert.doesNotMatch(issuerOnly.sheet(issuer.atlasAccountId), /Excluded from Paid back/,
       'a card-side receipt alone cannot establish the paying-side result');
   }
@@ -673,7 +674,7 @@ test('an unidentified reversal withholds the due card checks, coverage bar and r
   assert.doesNotMatch(row, /aria-label="Minimum covered|is-good|stack-credit-tick is-on/);
   assert.match(page.card, /class="stack-credit-bar[^"]*"[^>]*><i style="width:0(?:\.0)?%"/);
   const sheet = page.sheet('travelvisa');
-  assert.match(plain(sheet), /Minimum \$20\b/);
+  assert.match(plain(sheet), /To the minimum — .*Target \$20\b/, 'the unidentified return withholds the paid part of the minimum (a dash); the plan\'s $20 stays as the target');
   assert.doesNotMatch(sheet, /✓|stack-credit-x is-good/);
   const remaining = page.waterfall.match(/<li[^>]*data-debt-id="travelvisa"[^>]*>[\s\S]*?<\/li>/)[0];
   // The withheld remainder is no longer printed at all; the row is the name and paid / total only.
