@@ -101,4 +101,14 @@ killed('badge forced on', s => s.replace('facts.basisFunded === true && goal != 
 killed('badge never drawn', s => s.replace('facts.basisFunded === true && goal != null', 'false'));
 killed('spent of funded, not of goal', s => s.replace("' spent of ' + goal", "' spent of ' + funded"));
 killed('invented zero when no tally', s => s.replace(": funded + ' funded';", ": '$0 spent of ' + goal;"));
+// The badge row escapes the goal name: unescaping it must be caught by the hostile-label check above.
+{
+  const m = load(src => { const t = src.replace("esc(label) +\n        '</b></span>' + right", "String(label) +\n        '</b></span>' + right"); assert.notEqual(t, src); return t; });
+  const html = m.module.exports.buildCardsHTML({ ...known(39.99), plan: {}, selectedPeriodKey: 'k', recommendation: { payPeriodViews: [{ start: 'k',
+    stackSummary: { savings: { items: [{ id: 'g', label: '<b>Club</b>', saved: 211.86, needed: 211.86, trust: 'calculated' }],
+      details: [{ key: 'g', label: '<b>Club</b>', ownerPaid: false, itemFunding: { funded: { amount: 211.86, trust: 'calculated' }, remaining: { amount: 0 } },
+        fundingBasis: { plannedCost: 251.85, funded: true } }],
+      totals: { saved: 211.86, needed: 211.86, balance: 300, trust: 'calculated', balanceHeadTrust: 'calculated' } } } }] } });
+  assert.ok(html.includes('<b>Club</b>'), 'the unescaped-label mutant is caught');
+}
 process.stdout.write('PASS savings funded badge row\n');
