@@ -459,6 +459,14 @@
                         "currency": "cad",
                         "confidence": "confirmed",
                         "dateConfidence": "estimated"
+                    },
+                    {
+                        "scheduledDate": "2026-12-17",
+                        "dueDate": "2026-12-18",
+                        "minimum": 55.12,
+                        "currency": "cad",
+                        "confidence": "confirmed",
+                        "dateConfidence": "confirmed"
                     }
                 ],
                 "sentPayments": [
