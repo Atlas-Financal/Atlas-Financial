@@ -85,9 +85,14 @@ try {
     assert.equal(refused.active.fromTodayFunding.availableNow, null, name + ' evidence creates no available cash');
   }
   const ambiguous = scenario(5, 10, { extraRows: [['bills', 20, null, 'cash']] });
-  assert.equal(ambiguous.coverage.status, 'unavailable', 'an unrelated unconfirmed payment still holds coverage');
-  assert(ambiguous.coverage.issues.some(row => row.code === 'coverage-payment-destination-unconfirmed'));
-  assert.equal(ambiguous.active.fromTodayFunding.availableNow, null);
+  // #2250 (Dale, 2026-12-07): an unconfirmed payment alone no longer withholds the page. Coverage publishes as an
+  // estimate, the payment counts toward no card, the whole reserve stays set aside, and no cash is created.
+  assert.equal(ambiguous.coverage.status, 'ready', 'an unconfirmed payment alone keeps coverage live');
+  assert.equal(ambiguous.coverage.trust, 'estimated', 'it is an estimate, never calculated or verified');
+  assert.equal(ambiguous.coverage.estimateBasis, 'card-payment-destination-unconfirmed');
+  assert.deepEqual(ambiguous.coverage.issues, []);
+  assert.equal(ambiguous.coverage.reservedCash, 10, 'the full reserve stays set aside');
+  assert.equal(ambiguous.active.fromTodayFunding.availableNow, 0, 'the unconfirmed payment creates no optimistic cash');
 
   const legacy = scenario(5, 10, { editInput(input) { delete input.data.plan.cardPurchaseCoverage.rule; } });
   assert.equal(legacy.coverage.status, 'unavailable', 'explicit-record coverage keeps its gate');
