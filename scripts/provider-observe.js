@@ -5882,6 +5882,7 @@ function observeCore(input, capture) {
     absentPendingIds,
   });
   assembled.currentPeriodActuals = actualsPass.packet;
+  if (actualsPass.otherIncomeReceipts && actualsPass.otherIncomeReceipts.length) assembled.otherIncomeReceipts = actualsPass.otherIncomeReceipts;
   releaseSortedPendingSavingsState(assembled.savingsPools, actualsPass.packet);
   if (actualsPass.packet?.transactionCoverage === 'complete' && hitGroups.postedBillReceipts.length) {
     assembled.postedBillReceipts = hitGroups.postedBillReceipts;
@@ -8227,6 +8228,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const unassignedCashIds = Forecast.classifyCurrentPeriodTransaction.postedUnassignedCashIds(opts.plan, {
     ...classifyPacket, observationAsOf: asOf, cardMinimumOwnership: minimumOwnership.status,
   }, asOf);
+  const otherIncomeReceipts = [];
   for (let index = 0; index < txs.length; index++) {
     let row = txs[index];
     if (!row) continue;
@@ -8280,6 +8282,21 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         // readout when the legacy target cannot establish settlement.
         ...(reason === 'conflicting-links' && !postingReason && hits.some(link => Object.hasOwn(link, 'tagId'))
           ? { tagPostingState: row.savingsPostingEvidence } : {}) });
+    }
+    // Receipt-only identity (display only): the one narrow exception to the redaction below. A row is projected only when
+    // it is an income-flagged credit that Forecast's own positive Other income classification accepts (household cash or
+    // reserve account, an inflow, not scheduled pay, a transfer, a card row, a refund or an expense credit). The projection
+    // carries the row's id with the already-sanitized display name and first-line item description, nothing else; it never
+    // rides on the transaction row, which is redacted exactly as before. Undecided or throwing means no identity.
+    if (row.isIncome === true && Number(row.amount) < 0 && row.id != null) {
+      const receiptEligible = Forecast.otherIncomeReceiptEligible(row, opts.plan,
+        { packet: classifyPacket, currentPeriodActuals: classifyPacket }) === true;
+      const receiptName = typeof row.displayedPayee === 'string' ? row.displayedPayee.trim() : '';
+      const receiptNote = typeof row.displayedNote === 'string' ? row.displayedNote.trim() : '';
+      if (receiptEligible && (receiptName || receiptNote)) {
+        otherIncomeReceipts.push({ id: String(row.id), ...(receiptName ? { name: receiptName } : {}),
+          ...(receiptNote ? { note: receiptNote } : {}) });
+      }
     }
     // A Savings-paid purchase is still listed on the Budget (Savings audit PR 1),
     // and so is a held outflow under To confirm (rank 18; it was listed as
@@ -8443,7 +8460,11 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   count('pending-coverage-incomplete', pendingCoverage === 'complete' ? 0 : 1);
   count('sanitization-failed', qualified ? 0 : 1);
   try { opts.onCoverageDiagnostic?.(diagnostics); } catch (_) { /* Diagnostics cannot change the packet. */ }
-  return { packet, join, qualified };
+  // One entry per receipt id: an id seen twice cannot be joined uniquely, so neither copy is projected.
+  const receiptIds = new Map();
+  for (const entry of otherIncomeReceipts) receiptIds.set(entry.id, (receiptIds.get(entry.id) || 0) + 1);
+  const receiptProjection = qualified ? otherIncomeReceipts.filter(entry => receiptIds.get(entry.id) === 1) : [];
+  return { packet, join, qualified, otherIncomeReceipts: receiptProjection };
 }
 
 // Deep copy of plain data for acquisition ownership: arrays and plain

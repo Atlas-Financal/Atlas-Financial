@@ -129,9 +129,18 @@ function projectable(p) {
   } catch (_) { return false; }
 }
 // The saved text for a picture, or null when it is not one this module may save.
+// Receipt-only identity (liveOverlay.otherIncomeReceipts) is never saved or restored: a saved picture holds exactly what it held
+// before that projection existed, so names appear only on a live view and never on a retained or restored one.
+function withoutReceiptIdentity(picture) {
+  const overlay = picture && picture.data && picture.data.liveOverlay;
+  if (!isObject(overlay) || !Object.hasOwn(overlay, 'otherIncomeReceipts')) return picture;
+  const { otherIncomeReceipts, ...rest } = overlay;
+  return { ...picture, data: { ...picture.data, liveOverlay: rest } };
+}
 function encode(picture, onTiming) {
   const started = onTiming ? performance.now() : null;
   try {
+    picture = withoutReceiptIdentity(picture);
     if (!validPicture(picture, onTiming, started)) return null;
     const text = JSON.stringify({ schema: SCHEMA, source: SOURCE, picture });
     return Buffer.byteLength(text, 'utf8') <= MAX_BYTES ? text : null;
@@ -150,7 +159,8 @@ function decode(text, onTiming) {
       if (onTiming) { try { onTiming({ parseStructureMs: elapsedMs(started), forecastProjectMs: null }); } catch (_) { /* Diagnostics only. */ } }
       return null;
     }
-    return validPicture(parsed.picture, onTiming, started) ? parsed.picture : null;
+    const restored = withoutReceiptIdentity(parsed.picture);
+    return validPicture(restored, onTiming, started) ? restored : null;
   } catch (_) {
     if (onTiming) { try { onTiming({ parseStructureMs: elapsedMs(started), forecastProjectMs: null }); } catch (__) { /* Diagnostics only. */ } }
     return null;

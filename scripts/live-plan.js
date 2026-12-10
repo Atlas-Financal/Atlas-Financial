@@ -1517,6 +1517,30 @@ function operatingPlanNoteFor(status) {
     : null;
 }
 
+// Receipt-only identity for Other income (display only). Present on the overlay only as this exact closed shape: a list of
+// {id, name?, note?}, one entry per id, text bounded like the observer's own display fields. Anything else is dropped whole,
+// so a malformed list can only mean no names on the page, never a throw. It is not part of currentPeriodActuals, so the
+// assistant packet, the figures snapshot and the generic transaction payload never read it, and a saved picture strips it.
+const RECEIPT_IDENTITY_MAX = 200;
+const RECEIPT_IDENTITY_TEXT_MAX = 61;
+function otherIncomeReceiptsOrNull(list) {
+  if (!Array.isArray(list) || !list.length || list.length > RECEIPT_IDENTITY_MAX) return null;
+  const seen = new Set();
+  const text = value => typeof value === 'string' && value.length > 0 && Array.from(value).length <= RECEIPT_IDENTITY_TEXT_MAX
+    && !/[\u0000-\u001f\u007f]/.test(value) && value === value.trim();
+  const out = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+    if (Object.keys(entry).some(key => !['id', 'name', 'note'].includes(key))) return null;
+    if (typeof entry.id !== 'string' || !entry.id || entry.id.length > 64 || seen.has(entry.id)) return null;
+    if (entry.name !== undefined && !text(entry.name)) return null;
+    if (entry.note !== undefined && !text(entry.note)) return null;
+    if (entry.name === undefined && entry.note === undefined) return null;
+    seen.add(entry.id);
+    out.push({ id: entry.id, ...(entry.name !== undefined ? { name: entry.name } : {}), ...(entry.note !== undefined ? { note: entry.note } : {}) });
+  }
+  return out;
+}
 function overlayMeta(opts) {
   const salaryMatcherDiagnostic = SalaryDiagnostic.project(opts.observationReceipt?.salaryMatcherDiagnostic);
   const operatingPlan = opts.operatingPlan
@@ -1548,6 +1572,7 @@ function overlayMeta(opts) {
     currentPeriodActuals: opts.currentPeriodActuals || null,
     ...(opts.paydayViewAsOf ? { paydayViewAsOf: opts.paydayViewAsOf } : {}),
     ...(opts.billPaymentHistory ? { billPaymentHistory: opts.billPaymentHistory } : {}),
+    ...(opts.otherIncomeReceipts ? { otherIncomeReceipts: opts.otherIncomeReceipts } : {}),
     observedCash: opts.observedCash || null,
     fetchedAt: opts.fetchedAt || null,
     observedAt: opts.observedAt || opts.fetchedAt || null,
@@ -1789,6 +1814,7 @@ function overlayLiveState(input) {
       evidenceDate: row.evidenceDate || null,
     })),
     currentPeriodActuals: report.currentPeriodActuals || null,
+    otherIncomeReceipts: otherIncomeReceiptsOrNull(report.otherIncomeReceipts),
     paydayViewAsOf: input.paydayViewAsOf,
     // The bill sheet's "Last 6 months" series (Dale, 2026-11-18): present only
     // when the history read was asked for (server live, CLI --live).

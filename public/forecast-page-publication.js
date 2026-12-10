@@ -208,7 +208,7 @@
         surplus.trust = 'unavailable';
         surplus.reason = STACK_SURPLUS_UNAVAILABLE;
       }
-      const income = stackIncome(stackIncomeView);
+      const income = stackIncome(stackIncomeView, opts);
       if (opts?.coldIncomeHold && view.role === 'active' && view.operatingPlanUnavailable === true
         && result.incomeReconciliation?.issues.length) {
         // #1713: publish the held occurrence's schedule for display beside
@@ -920,7 +920,7 @@
       transactions: ready ? ledger.transactions.map(row => ({ ...row })) : null,
     };
   }
-  function stackIncome(view) {
+  function stackIncome(view, opts) {
     const total = view.incomeTotal;
     const withheld = reason => ({ dale: { amount: null, trust: 'unavailable', reason },
       amanda: { amount: null, trust: 'unavailable', reason }, other: { amount: null, trust: 'unavailable', reason },
@@ -982,18 +982,28 @@
     // original merchant, omitted when the ledger gives none; the note is the sanitized item line. If the
     // counted entries do not sum, in cents, to the published line, the detail is withheld and the line stays.
     if (lines.other.length) {
-      const items = lines.other.map(row => {
-        const tx = Array.isArray(row.recon) && row.recon[0] && typeof row.recon[0] === 'object' ? row.recon[0] : {};
-        const text = value => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
-        const name = text(tx.displayedPayee) || text(tx.originalMerchant);
-        // Only the authorized item line: the observer builds displayedNote from a note's first line that starts "item:"
-        // (scripts/provider-observe.js displayedItemNote; no other note text becomes that field). Read from that one field
-        // alone, never notes, note or bankDescription, and hold it to the same bound (control characters out, whitespace
-        // collapsed, 60 characters) so nothing longer or unclean enters the payload; the renderer escapes it as text.
-        const noteChars = Array.from(String(typeof tx.displayedNote === 'string' ? tx.displayedNote : '')
+      // Identity comes only from the receipt-only projection (liveOverlay.otherIncomeReceipts, built by the observer from
+      // Forecast's own Other income classification): the ledger's display name and the first-line item description, joined
+      // to a counted row by its one transaction id. A row with no unique join, a held row, or a withheld projection (a
+      // retained or restored view passes none) publishes date and amount only. Nothing is read from the transaction row.
+      const projected = new Map();
+      const duplicated = new Set();
+      for (const entry of Array.isArray(opts && opts.otherIncomeReceipts) ? opts.otherIncomeReceipts : []) {
+        if (!entry || typeof entry.id !== 'string') continue;
+        if (projected.has(entry.id)) duplicated.add(entry.id); else projected.set(entry.id, entry);
+      }
+      const bound = value => {
+        const chars = Array.from(String(typeof value === 'string' ? value : '')
           .replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim());
-        const note = noteChars.length <= 60 ? noteChars.join('') : noteChars.slice(0, 59).join('').trimEnd() + '\u2026';
+        return chars.length <= 60 ? chars.join('') : chars.slice(0, 59).join('').trimEnd() + '\u2026';
+      };
+      const items = lines.other.map(row => {
         const held = row.toConfirm === true;
+        const txId = Array.isArray(row.recon) && row.recon.length === 1 && row.recon[0] && typeof row.recon[0].id === 'string'
+          ? row.recon[0].id : null;
+        const identity = !held && txId && !duplicated.has(txId) ? projected.get(txId) : null;
+        const name = identity ? bound(identity.name) : '';
+        const note = identity ? bound(identity.note) : '';
         return {
           date: typeof row.date === 'string' ? row.date : null,
           ...(name ? { name } : {}),
