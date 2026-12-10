@@ -18,6 +18,29 @@ const reportedAt = (day, value) => input => {
   input.data.plan.savingsPoolObservation.asOf = date(day);
   for (const key of ['balance_last_update', 'last_update', 'balance_as_of']) if (pool[key] !== undefined) pool[key] = date(day) + 'T12:00:00Z';
 };
+const markPending = input => { for (const row of input.payload.transactions) if ((row.tag_ids || []).includes(72101)) row.is_pending = true; };
+const reserveReadAt = day => input => {
+  const account = input.payload.plaid_accounts.find(row => row.id === providerId('reserve'));
+  for (const key of ['balance_last_update', 'last_update', 'balance_as_of']) if (account[key] !== undefined) account[key] = date(day) + 'T12:00:00Z';
+};
+const moveDebitTo = (event, key) => {
+  for (const row of event.rows) if (row.key === 'pool') row.key = key;
+  event.entries = event.entries.map(entry => entry.key === 'pool' ? { ...entry, key } : entry);
+  return event;
+};
+const unpaidPurchase = () => {
+  const event = cardPurchase(), legs = new Set(event.transfers.flatMap(move => [move.debit, move.receipt]));
+  event.rows = event.rows.filter(row => !legs.has(row.id));
+  event.entries = event.entries.filter(entry => !legs.has(entry.id));
+  event.transfers = [];
+  return event;
+};
+// The payment leg itself also carries the goal tag: the same debit must leave the pot once, not directly and as a card payment.
+const taggedPaymentPurchase = () => {
+  const event = cardPurchase(), legs = new Set(event.transfers.map(move => move.debit));
+  for (const row of event.rows) if (legs.has(row.id)) row.tags = [72102];
+  return event;
+};
 const unpool = input => { for (const pool of input.data.plan.savingsEarmarks.pools) pool.goalRefs = []; };
 function debit(day, cents) {
   const event = build(37, 'savings-card', day), ids = new Set(event.purchases[0].ids);
@@ -48,6 +71,16 @@ async function proveSavingsAfterReadingCash() {
     ['finished tagged debit after the reading, unpooled', debit(12, 8000), 13, [reportedAt(11, 290), unpool], 210],
     // Control: the debit is already in the reported balance (reading dated after it), so nothing leaves twice.
     ['open tagged debit already in the balance, unpooled', debit(5, 8000), 8, [reportedAt(7, 290), unpool], 118.15],
+    // Controls (unpooled, loom share both readers). A pending row is not proof cash left: unchanged from before this fix.
+    ['pending tagged debit is not promoted', debit(5, 8000), 6, [reportedAt(4, 290), unpool, markPending], 118.15],
+    ['the same debit once posted leaves the pot', debit(5, 8000), 7, [reportedAt(4, 290), unpool], 38.15],
+    // Another payer's debit never reduces Savings.
+    ['debit from another account', moveDebitTo(debit(5, 8000), 'weekly'), 6, [reportedAt(4, 290), unpool], 118.15],
+    // Split cutoffs: each account uses its own reading date; a proof for one account never resolves the other.
+    ['second account read after its debit (already reflected)', moveDebitTo(debit(5, 8000), 'reserve'), 6, [reportedAt(4, 290), reserveReadAt(6), unpool], 118.15],
+    ['second account read before its debit', moveDebitTo(debit(5, 8000), 'reserve'), 6, [reportedAt(4, 290), reserveReadAt(3), unpool], 38.15],
+    // One debit that is both tagged and a card payment counts once.
+    ['direct tag plus card payment leg counts once', taggedPaymentPurchase(), 5, [reportedAt(2, 290), unpool], 9.16],
   ];
   for (const [label, event, day, edits, loom] of cases) {
     const got = await read(event, day, ...edits);
@@ -55,6 +88,17 @@ async function proveSavingsAfterReadingCash() {
     assert.equal(got.native.get('loom'), loom, `${label}: native loom share`);
     assert.equal(got.unallocated, 0, `${label}: no unallocated cash`);
   }
+  // Unpaid card charge: the card shows the charge still held in the pot, and native keeps its existing unpaid-card-charge withhold
+  // (A4b), now also for a goal no pool names. No cash left, so neither reader deducts anything.
+  const unpaid = await read(unpaidPurchase(), 5, reportedAt(2, 290), unpool);
+  assert.equal(unpaid.card.get('loom'), 38.15, 'unpaid card charge: card share unchanged');
+  assert.equal(unpaid.native.get('loom') ?? null, null, 'unpaid card charge: native allocation withheld');
+  // A goal with a tagged refund keeps its earlier behaviour: its charge is not newly deducted without the refund offsetting it.
+  const refunded = build(37, 'savings-refund', 1);
+  for (const row of refunded.rows) row.key = 'pool';
+  refunded.entries = refunded.entries.map(entry => ({ ...entry, key: 'pool' }));
+  const refundRead = await read(refunded, 4, reportedAt(1, 290), unpool);
+  assert.equal(refundRead.native.get('loom'), 39.16, 'refund control: native share unchanged by the unpooled admission');
 }
 module.exports = { proveSavingsAfterReadingCash };
 if (require.main === module) proveSavingsAfterReadingCash().then(() => console.log('ok'), error => { console.error(error); process.exit(1); });

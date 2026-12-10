@@ -1322,6 +1322,8 @@
       // The shared tag reader owns tag-only spending. Bills and reserves
       // have no published tag tally, so only native commitments enter here.
       const tagged = savingsLinkTarget.taggedEvidence(plan, packet.observationAsOf, packet);
+      // A goal with any tagged refund keeps its earlier behaviour: its charge and refund are offset together or not at all.
+      const refunded = new Set((tagged?.evidence || []).filter(item => item.direction === 'refund').map(item => item.occurrenceKey));
       for (const item of tagged?.evidence || []) {
         if ((item.state !== 'posted' && item.state !== 'pending')
             || !savingsLedgerCommitmentId(plan, item.occurrenceKey)) continue;
@@ -1331,7 +1333,7 @@
         // A goal no Savings pool names has no item-ledger link, so its settled
         // cash would never reach the after-reading liabilities. Posted tagged
         // evidence with exact goal proof qualifies; pending never does.
-        if (item.state === 'posted' && !settlement.has(item.transactionRef)
+        if (item.state === 'posted' && item.direction === 'charge' && !refunded.has(item.occurrenceKey) && !settlement.has(item.transactionRef)
             && savingsLinkTarget.unpooled(plan, packet.observationAsOf,
               [String(item.occurrenceKey).replace(/^goal:/, '')])) settlement.set(item.transactionRef, member);
       }
