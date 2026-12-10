@@ -31,10 +31,10 @@ function purchase(day, cents, tag) {
   event.purchases = event.purchases.map(row => ({ ...row, key: 'pool', versions: row.versions.map(v => ({ ...v, cents })) }));
   return event;
 }
-async function show({ day, cents, tag, read, group = true, edits = [] }) {
+async function show({ day, cents, tag, read, balance = 261.01, group = true, edits = [] }) {
   const data = await update(Memory.create(), purchase(1, cents, tag), day, 29000, 120, input => {
     if (group) grouped(input);
-    reportedAt(read, 261.01)(input);
+    reportedAt(read, balance)(input);
     edits.forEach(edit => edit(input));
   });
   const page = await loadStackPage({ data });
@@ -59,8 +59,8 @@ async function proveSavingsGroupOpenGoalRemaining() {
   assert.deepEqual([finished.terms.get('Goal'), finished.terms.get('Spent'), finished.terms.get('Remaining')], ['$251.85', '$1', '$250.85'],
     'a finished sibling is not in the displayed Goal or Remaining');
   assert.doesNotMatch(finished.row, /spent of/, 'the row never pairs the whole-group Spent with the narrower open Goal');
-  // Dot #2307 7594598005: the SHARED funding basis (read by the assistant packet) is byte-identical to main (whole-group planned cost);
-  // only the existing packet Remaining carries the corrected per-open-member figure.
+  // Dot #2307 7594598005 and the ruling on Haiku 1's blocker: the SHARED funding basis alone (read by the assistant packet) is byte-identical to
+  // main (whole-group planned cost); the existing packet Remaining field carries the same corrected per-open-member figure as the sheet.
   assert.deepEqual(finished.packet.fundingBasis, { plannedCost: 503.7, funded: true }, 'the shared funding basis is unchanged (whole-group planned cost)');
   assert.equal(finished.packet.remaining.amount, 250.85, 'the existing packet Remaining reads the corrected open-member figure');
 
@@ -95,10 +95,35 @@ async function proveSavingsGroupOpenGoalRemaining() {
   assert.deepEqual(unknown.packet.remaining.status, 'withheld', 'an unknown member Goal leaves Remaining withheld');
   assert.equal(unknown.terms.get('Remaining'), '—', 'and a dash on the sheet');
 
+  // Control (Ember M02): an inactive but UNFINISHED sibling (closed by its owner before its date) is not an open member: Goal and Remaining read
+  // the other member only. Removing the inactive half of the open-member filter would add the closed member's goal.
+  const closed = await show({ day: 3, cents: 10000, tag: 72102, read: 2,
+    edits: [input => { input.data.plan.commitments.find(item => item.id === 'kite').settledOn = '2026-10-10'; }] });
+  assert.deepEqual([closed.terms.get('Goal'), closed.terms.get('Spent'), closed.terms.get('Remaining')], ['$251.85', '$100', '$151.85'],
+    'an owner-closed sibling that has not finished is not in the displayed Goal or Remaining');
+
+  // Control (Ember M10): the open members' Remaining is no stronger than its weakest Goal: an estimated member makes the packet's Remaining estimated.
+  const estimated = await show({ day: 3, cents: 10000, tag: 72101, read: 2,
+    edits: [input => { input.data.plan.commitments.find(item => item.id === 'loom').confidence = 'estimated'; }] });
+  assert.deepEqual([estimated.terms.get('Remaining'), estimated.packet.remaining.amount, estimated.packet.remaining.trust], ['$403.70', 403.7, 'estimated'],
+    'an estimated member Goal keeps the group Remaining estimated, never calculated');
+  assert.equal(finished.packet.remaining.trust, 'calculated', 'confirmed members keep it calculated');
+
+  // Control (Ember M14): a mixed-roster group that is NOT fully funded prints the open Goal on the card ("of" the open-member Goal, never the whole group).
+  const short = await show({ day: 14, cents: 100, tag: 72102, read: 13, balance: 100 });
+  assert.equal(short.row, 'Invented project | $100 | of $251.85', 'a not-funded mixed-roster row reads of the open-member Goal');
+  assert.equal(short.terms.get('Goal'), '$251.85', 'and the sheet Goal is the open-member Goal');
+  assert.deepEqual(short.packet.fundingBasis, { plannedCost: 503.7, funded: false }, 'the shared funding basis stays the whole-group planned cost');
+
   // Control: an ungrouped open goal reads exactly as before.
   const single = await show({ day: 3, cents: 10000, tag: 72102, read: 2, group: false });
   assert.deepEqual([single.terms.get('Goal'), single.terms.get('Remaining')], ['$251.85', '$151.85'], 'an open single goal is unchanged');
 }
 
+// Guards the case does NOT pin, because no served input reaches them: each sits behind a gate that already decides the same outcome
+// (Ember's mutants M02-inactive half, M06/M20-no open member, M08-unknown open Goal, M09-unknown open Spent). An inactive member publishes no
+// taggedSpend, an all-finished roster has no published share, and an unknown member Goal or Spent leaves the funding basis unpublished, so the
+// group display is never read in those states. Replaying each mutant over seven invented scenarios (closed sibling, all finished in one period,
+// unknown Goal on either member, unknown Goal on a finished member, estimated member, short balance) printed output identical to the unmutated head.
 module.exports = { proveSavingsGroupOpenGoalRemaining };
 if (require.main === module) proveSavingsGroupOpenGoalRemaining().then(() => console.log('ok'), error => { console.error(error); process.exitCode = 1; });
