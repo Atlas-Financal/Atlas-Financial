@@ -46,7 +46,12 @@ const STUB = `;(function (F) {
       : l.minimum && l.minimum.amount != null && cv === false && l.paid && l.paid.amount != null ? fig(Math.min(l.paid.amount, l.minimum.amount))
         : { amount: null, trust: 'unavailable', reasons: [] };
     const postedPaymentSent = l.id !== 'heloc' && l.paid && l.paid.amount > 0 ? fig(l.paid.amount) : null;
-    return { ...l, target, paidToward, paidBack: paidToward, minimumPaid, ...(postedPaymentSent ? { postedPaymentSent } : {}), ...(currentPurchaseRepayment ? { currentPurchaseRepayment } : {}), targetCovered: { value: known ? target.amount > 0 && paidToward.amount >= target.amount : 'unknown', trust: known ? 'calculated' : 'unavailable', reasons: [] },
+    // The sheet's current-purchase remainder (spent minus the current-purchase repayment), as Forecast publishes it, worked by hand here.
+    const remainderKnown = l.id !== 'heloc' && l.spent && l.spent.amount != null && paidToward.amount != null && paidToward.amount <= l.spent.amount;
+    const currentPurchaseRemainder = l.id === 'heloc' ? undefined : remainderKnown
+      ? { amount: Math.round((l.spent.amount - paidToward.amount) * 100) / 100, trust: l.spent.trust === 'estimated' ? 'estimated' : 'calculated', reasons: [] }
+      : { amount: null, trust: 'unavailable', reasons: ['current-purchase-remainder-unavailable'] };
+    return { ...l, target, paidToward, paidBack: paidToward, minimumPaid, ...(currentPurchaseRemainder ? { currentPurchaseRemainder } : {}), ...(postedPaymentSent ? { postedPaymentSent } : {}), ...(currentPurchaseRepayment ? { currentPurchaseRepayment } : {}), targetCovered: { value: known ? target.amount > 0 && paidToward.amount >= target.amount : 'unknown', trust: known ? 'calculated' : 'unavailable', reasons: [] },
       stillToPayBack: known ? fig(Math.max(0, target.amount - paidToward.amount)) : { amount: null, trust: 'unavailable', reasons: [] } };
   };
   const lines = () => ({
