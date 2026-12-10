@@ -105,8 +105,15 @@ function checkPayment(page, amount, trust, reason, cardId = 'travelvisa', covere
   // paying-side amount before). The paying-side figures asserted above are the published ones; they just do not print on the stack.
   // `repaid` is 0 only for a card with no paying-side debit and complete evidence: Forecast then publishes a known zero repaid
   // (estimated, like the paying-side total) instead of withholding it (Credit stack, Dale 2026-12-09; test/ledger-simulator/card-no-payment-known-zero-repaid.js).
-  assert.equal(line.currentPurchaseRepayment.amount, repaid);
-  if (repaid === 0) assert.equal(line.currentPurchaseRepayment.trust, 'estimated', 'never surer than the paying-side total it rests on');
+  // Owner rule (Dale, 2026-12-10; #2307): a fed card whose own period spending is a PROVED zero has nothing a payment could have repaid, so its
+  // repaid against this period's spending is a known 0 at estimated whatever its payments and allocation evidence say (the combined line would
+  // otherwise stay withheld by a card that spent nothing). Cards that spent anything keep the withheld default. Only the published figure is
+  // derived here; the row and sheet printing below still follow the explicit `repaid`.
+  const provedZeroSpend = line.spent.amount === 0 && line.spent.trust !== 'unavailable' && !(line.spent.reasons || []).length;
+  // 'held' marks a card whose own activity is held (here, a pending payment): its repaid stays withheld, spending proved zero or not.
+  const publishedRepaid = repaid === 'held' ? null : repaid === null && provedZeroSpend ? 0 : repaid;
+  assert.equal(line.currentPurchaseRepayment.amount, publishedRepaid);
+  if (publishedRepaid === 0) assert.equal(line.currentPurchaseRepayment.trust, 'estimated', 'never surer than the paying-side total it rests on');
   // Owner, 2026-12-10: the row also carries the card's published balance under its name and, for a card whose spending is proved
   // zero, its minimum on the right instead of the pair. Neither is a paying-side amount, so they are set aside here.
   const figuresOf = html => plain(html.replace(/<small class="stack-credit-bal[\s\S]*?<\/small>/g, '').replace(/<span class="stack-credit-mn[\s\S]*?<\/span>/g, ''));
@@ -125,7 +132,7 @@ function checkPayment(page, amount, trust, reason, cardId = 'travelvisa', covere
   assert.ok(!sheetHtml.includes('stack-credit-pend') && !/aria-label="Payment pending"/.test(sheetHtml),
     'the sheet shows no pending mark: a pending payment is never a proved repayment of current spending');
   // The one coincidence: a known zero repaid and a paying-side zero print the same "$0", so the check cannot tell them apart.
-  if (repaid === 0 && amount === 0) assert.match(sheetText, /Paid back \$0(?![\d.])/, 'the known zero repaid prints on the sheet');
+  if (publishedRepaid === 0 && amount === 0) assert.match(sheetText, /Paid back \$0(?![\d.])/, 'the known zero repaid prints on the sheet');
   else assert.doesNotMatch(sheetText, new RegExp('(?<!Excluded from )Paid back [\u2026+]*\\$' + amount + '(?![\\d.])'));
 }
 
@@ -399,7 +406,7 @@ test('a payment against a zero-target card is excluded from both sides of the Cr
       [0, target, false], 'the zero-target payment stays on its own row and out of the header');
     // The published header totals above stay as the controls: the zero-target card's $19 is outside the header set and an unknown target is a dash
     // (#1979, #2004/#2006). #2281 (b): the head prints the current-spending totals, withheld here, so it reads one dash (it read $0 / $target).
-    assert.match(page.card, /data-stack-credit-total data-unpublished>—</);
+    headMatchesPublished(page.card, page.credit.totals); // a card whose spending is proved zero no longer withholds the combined line (#2307)
     assert.doesNotMatch(plain(page.card.split('stack-credit-exp')[0]), /\$19|\$25/);
     const barWidth = page.card.match(/class="stack-credit-bar"[^>]*><i style="width:([\d.]+)%"/)[1];
     assert.equal(Number(barWidth), 0);
@@ -421,7 +428,7 @@ test('a named reversal on a zero-target card stays on that card without withhold
   assert.equal(paidBack.amount, 0, 'the zero-target card is outside the header set');
   assert.equal(target.amount, 20);
   // #2281 (b): the published totals above are the controls; the stack head prints the withheld current-spending totals as one dash (it read $0 / $20).
-  assert.match(page.card, /data-stack-credit-total data-unpublished>—</);
+  headMatchesPublished(page.card, page.credit.totals); // a card whose spending is proved zero no longer withholds the combined line (#2307)
 });
 
 test('a non-due card keeps its named payment when a separate debit has no destination', async () => {
@@ -499,7 +506,7 @@ test('the named pending debit itself proves the payer was observed without a cas
     packet.syncEvidence = packet.syncEvidence.filter(account => !['household-cash', 'household-reserve'].includes(account.role));
   });
   // OD-088: the pending debit proves the payer was observed, and it does not cover the minimum.
-  checkPayment(page, 20, 'estimated', undefined, 'travelvisa', false);
+  checkPayment(page, 20, 'estimated', undefined, 'travelvisa', false, 'held');
 });
 
 test('a named pending reversal withholds progress on the same card', async () => {
@@ -913,7 +920,7 @@ function assertHandDerivedProgress(page) {
   // #2281 (b): the published totals still read 43 over 91; the stack head prints the withheld current-spending totals as one dash.
   assert.equal(credit.totals.paidBack.amount, 43);
   assert.equal(credit.totals.target.amount, 91);
-  assert.match(page.card, /data-stack-credit-total data-unpublished>—</);
+  headMatchesPublished(page.card, page.credit.totals); // a card whose spending is proved zero no longer withholds the combined line (#2307)
   assert.equal(travel.minimumCovered.value, true);
   // Since D3c the dropdown rows are paid toward the planned repayment over the planned repayment itself:
   // Travel's 43 paid is capped at its 20 minimum. Cash Back's 71 is a target, not a minimum due, so it has

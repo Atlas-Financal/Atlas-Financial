@@ -1011,6 +1011,12 @@
     if (held || publication.role !== 'current' || !card || card.id === 'heloc'
       || !date(publication.start) || !date(publication.through) || cents(spent.amount) === null
       || cents(card.payerPaid?.amount) === null) return unavailable;
+    // A card whose own period spending is a PROVED zero has nothing this period that a payment could have repaid: the amount
+    // repaid against this period's purchases can never exceed what was spent (the same bound enforced below), so it is 0, whatever
+    // other cards' unconfirmed payments or the allocation evidence say. Held, missing or unproved spending never reaches here.
+    // Capped at estimated: the zero rests on the spent figure alone.
+    if (cents(spent.amount) === 0 && spent.trust !== 'unavailable' && !(spent.reasons?.length))
+      return { amount: 0, trust: weakest(spent.trust, 'estimated'), reasons: [] };
     const evidence = repaymentEvidence.get(card);
     if (!evidence) return unavailable;
     if (!evidence.debits.length) {
