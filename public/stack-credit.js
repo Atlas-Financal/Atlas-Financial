@@ -154,7 +154,7 @@
   // A published payment keeps its "+" (Dale, 2026-11-20: "I just need the plus minus there"); OD-033 removed the minus,
   // since the left side is never a net. A bare "$0" for nothing. Chosen by comparing the published figure with zero.
   const signed = r => (r.x > 0 ? '+' + paidMoney(r) : paidMoney(r));
-  const figureHtml = r => {
+  const figureHtml = (r, onRow) => {
     // Class tokens only, from this file's fixed vocabulary: the tone ('', 'good', 'bad') and the shell's trust treatment
     // (StackBlocks.estClass: now always ''), never a published string.
     const tone = r.tone ? ` is-${r.tone}` : '';
@@ -162,7 +162,7 @@
     const targetSoft = r.targetSoft;
     return (r.paidPending ? PENDING_MARK : '')
       + `<span class="stack-credit-x${tone}${xSoft}"${r.x == null ? '' : ` role="img" aria-label="${esc(xName(r))}"`}>${r.x == null ? dash : esc(signed(r))}</span>`
-      + (r.target != null ? `<i class="stack-credit-of${targetSoft}"> / ${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
+      + (r.target != null ? `<i class="stack-credit-of${targetSoft}"${onRow && r.repaidCurrent ? ` role="img" aria-label="Spent ${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}"` : ''}> / ${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
   };
   const paidOfSpent = line => (amountOf(line.paid) != null && amountOf(line.spent) != null
     ? `${money(amountOf(line.paid))} of ${money(amountOf(line.spent))}` : '');
@@ -172,6 +172,26 @@
   // Its screen-reader name says what the bare number measures (Atlas on #1454): "Last balance $X".
   // The visible text stays the number alone; role="img" makes the name the one announcement.
   const balanceAttrs = line => `role="img" aria-label="Last balance ${esc(money(amountOf(line.balance)))}"`;
+
+  // Owner (Dale, 2026-12-10; #821 7573426758, 7573481997; B5 ruling #2307 7573909703): a card with no transaction feed, or a fed
+  // card whose period spending is PROVED zero (published $0, no reasons, not held), has no paid back / spent pair to show. Its
+  // right side is the card's already-published minimum for the period shown, with the page's existing word "Minimum" and no
+  // tick or other status word; empty when none is due; a dash when the minimum is unknown. A held or missing spent figure is
+  // not zero: that card keeps its pair (and its hold). Read only; nothing is added or compared here.
+  const provedZeroSpent = line => line.cardActivityHold !== true && amountOf(line.spent) === 0
+    && COVERAGE_TRUST.includes(trustOf(line.spent)) && Array.isArray(line.spent.reasons) && line.spent.reasons.length === 0;
+  const minimumOnlyRow = line => line.id !== 'heloc' && line.state !== 'not-a-spend-card' && line.cardActivityHold !== true
+    && (line.noFeed === true || provedZeroSpent(line));
+  function minimumFigureHtml(line, view) {
+    const published = amountOf(line.minimum);
+    const reasons = line.minimum && Array.isArray(line.minimum.reasons) ? line.minimum.reasons : [];
+    if (published > 0) return `<span class="stack-credit-mn${est(view, trustOf(line.minimum))}">Minimum ${esc(repaymentMoney(published))}</span>`;
+    return published === 0 || (published == null && reasons.includes('no-minimum-due-in-period')) ? '' : dash;
+  }
+  // The card's reported balance under its name: the published fact at its own trust, never in the pair or a total. A card
+  // with no published balance (another period, none reported) has no second line, never a dash or a $0. The credit line has none.
+  const balanceLineHtml = (line, view) => line.id !== 'heloc' && amountOf(line.balance) != null
+    ? `<small class="stack-credit-bal${est(view, trustOf(line.balance))}" data-stack-credit-row-balance ${balanceAttrs(line)}>${esc(money(amountOf(line.balance)))}</small>` : '';
 
   function holdNote(line, date) {
     if (line.cardActivityHold !== true) return '';
@@ -183,9 +203,10 @@
     const r = readLine(line, view);
     return `<li><button class="stack-credit-line" type="button" data-stack-sheet="card:${esc(line.id)}">`
       + `<span class="stack-credit-name"><span class="stack-credit-top"><b>${esc(line.label)}</b></span>`
+      + balanceLineHtml(line, view)
       + '</span>'
       // The figure sits on the right, centred on the row, as in the design.
-      + `<span class="stack-credit-fig stack-n">${figureHtml(r)}</span>`
+      + `<span class="stack-credit-fig stack-n">${minimumOnlyRow(line) ? minimumFigureHtml(line, view) : figureHtml(r, true)}</span>`
       + `${CHEV}</button></li>`;
   }
 
