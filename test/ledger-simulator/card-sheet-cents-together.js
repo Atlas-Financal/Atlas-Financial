@@ -65,13 +65,16 @@ async function proveCardSheetCentsTogether() {
   assert.match(mixedSheet, /Spent this pay period \$100\.50\b/, 'Spent still to the cent: ' + mixedSheet);
   assert.match(mixedSheet, /Paid back \$40\.25 Still to pay back \$60\.25\b/, 'all three still to the cent: ' + mixedSheet);
 
-  // 5. Only one figure has cents: 80 spent, 20.50 applied, 59.50 left: the two with cents print them, the whole one prints whole, and the rows add up.
+  // 5. Only one figure has cents (the mixed whole/fractional case): 80 spent, 20.50 applied, 59.50 left. All three print at the same precision.
   const oneFractional = await served({ purchase: 80, paid: 20.5 });
   assert.equal(oneFractional.line.currentPurchaseRemainder.amount, 59.5);
   const oneSheet = oneFractional.sheet();
-  // The shared formatter prints a whole amount without ".00", so Spent reads $80 while the other two print their cents.
-  assert.match(oneSheet, /Spent this pay period \$80 /, 'Spent whole in the shared format: ' + oneSheet);
+  // The group opts in to fixed two decimals, so the whole Spent prints $80.00 at the same precision as the other two (Dot's ruling B).
+  assert.match(oneSheet, /Spent this pay period \$80\.00 /, 'Spent at the same precision as the other rows: ' + oneSheet);
   assert.match(oneSheet, /Paid back \$20\.50 Still to pay back \$59\.50\b/, oneSheet);
+  // The head (the big figure above the rows) and the other rows keep their usual format: only the three-row group changes.
+  assert.match(oneSheet, /\+\$21 \/ \$80 Spent this pay period/, 'the head is unchanged in the rendered view: ' + oneSheet);
+  assert.match(oneSheet, /Paid this pay period \$21 /, 'Paid this pay period is unchanged: ' + oneSheet);
 }
 
 module.exports = { proveCardSheetCentsTogether };

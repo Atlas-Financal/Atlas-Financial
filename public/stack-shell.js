@@ -105,9 +105,11 @@ try {
     // never used again; no sum, status or decision reads the printed text. A true minus sign; with signed, a plus on a
     // positive amount. An amount that prints as $0 carries no sign. '' for anything that is not a published number.
     // With cents, print any published fractional amount to the cent ($12.50, but $150 for a whole amount).
-    money(value, { signed = false, cents = false } = {}) {
+    // With fixedCents (off by default; only the card sheet's qualified Spent / Paid back / Still to pay back group opts in, so the
+    // three rows print at one precision), print every amount to the cent, whole ones too ($150.00). Signs and zero are as for cents.
+    money(value, { signed = false, cents = false, fixedCents = false } = {}) {
       if (typeof value !== 'number' || !Number.isFinite(value)) return '';
-      const fmt = cents && !Number.isInteger(value) ? CENTS : WHOLE;
+      const fmt = fixedCents || (cents && !Number.isInteger(value)) ? CENTS : WHOLE;
       const text = fmt.format(value);
       if (text === (fmt === CENTS ? ZERO_CENTS : ZERO)) return text;
       return (value < 0 ? '\u2212' : signed ? '+' : '') + text;
