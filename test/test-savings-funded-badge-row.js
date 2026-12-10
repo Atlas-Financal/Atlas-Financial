@@ -56,8 +56,8 @@ assert.ok(!/sc-badge/.test(stale.html) && stale.text === 'Invented loom $211.86 
 
 // 3. No published Spent: no invented $0 under the badge.
 const noTally = row(ctx, world({ status: 'withheld' }));
-assert.equal(noTally.text, 'Invented loom ✓ Funded $211.86 funded', 'no Spent reading prints the funded figure and no zero: ' + noTally.text);
-assert.ok(!/spent/.test(noTally.text));
+assert.equal(noTally.text, 'Invented loom ✓ Funded', 'no Spent reading omits the amount line entirely: ' + noTally.text);
+assert.ok(!/spent|funded|\$/.test(noTally.text.replace('Funded', '')) && !/sc-fd-under/.test(noTally.html), 'no word, figure or zero under the badge');
 // A published zero is a figure.
 assert.equal(row(ctx, known(0)).text, 'Invented loom ✓ Funded $0 spent of $251.85');
 
@@ -92,7 +92,7 @@ function killed(name, mutate) {
     assert.equal(row(m, known(39.99)).text, 'Invented loom ✓ Funded $39.99 spent of $251.85');
     assert.equal(row(m, known(39.99), { itemFunding: { funded: { amount: 200, trust: 'calculated' }, remaining: { amount: 11.86 } },
       fundingBasis: { plannedCost: 251.85, funded: false } }).text, 'Invented loom $200 of $251.85');
-    assert.equal(row(m, world({ status: 'withheld' })).text, 'Invented loom ✓ Funded $211.86 funded');
+    assert.equal(row(m, world({ status: 'withheld' })).text, 'Invented loom ✓ Funded');
     assert.ok(!/sc-badge/.test(row(m, known(39.99), { fundingBasis: undefined }).html));
   } catch { alive = false; }
   assert.ok(!alive, 'mutant survived: ' + name);
@@ -100,7 +100,8 @@ function killed(name, mutate) {
 killed('badge forced on', s => s.replace('facts.basisFunded === true && goal != null', 'goal != null'));
 killed('badge never drawn', s => s.replace('facts.basisFunded === true && goal != null', 'false'));
 killed('spent of funded, not of goal', s => s.replace("' spent of ' + goal", "' spent of ' + funded"));
-killed('invented zero when no tally', s => s.replace(": funded + ' funded';", ": '$0 spent of ' + goal;"));
+killed('invented zero when no tally', s => s.replace(': null;\n        return fundedRow', ": '$0 spent of ' + goal;\n        return fundedRow"));
+killed('new word when no tally', s => s.replace(': null;\n        return fundedRow', ": funded + ' funded';\n        return fundedRow"));
 // The badge row escapes the goal name: unescaping it must be caught by the hostile-label check above.
 {
   const m = load(src => { const t = src.replace("esc(label) +\n        '</b></span>' + right", "String(label) +\n        '</b></span>' + right"); assert.notEqual(t, src); return t; });

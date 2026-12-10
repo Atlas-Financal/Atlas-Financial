@@ -312,7 +312,7 @@
     var fundedRow = function (label, trust, under, target) {
       var est = estCls(isEst(trust));
       var right = '<span class="sc-a sc-fd' + est + '"><b class="sc-badge"><span aria-hidden="true">\u2713</span> Funded</b>' +
-        '<small class="sc-fd-under">' + esc(under) + '</small></span>';
+        (under == null ? '' : '<small class="sc-fd-under">' + esc(under) + '</small>') + '</span>';
       return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target) + '><span><b class="sc-n">' + esc(label) +
         '</b></span>' + right + (target ? RCV : '') + '</li>';
     };
@@ -341,10 +341,10 @@
       var goal = detail && detail.itemFunding ? (facts ? facts.plannedText : null) : n;
       if (funded == null) return row(i.label, null, null, null, null, target);
       // Fully funded on Forecast's published claim (fundingBasis.funded, read as published, never recomputed here): the dark Funded
-      // badge with Spent of Goal beneath. No published Spent prints no zero. Never sticky: the next reading's flag decides (Dot, #2307 7565006251).
+      // badge with Spent of Goal beneath. No published Spent: no amount line at all, no zero and no new word. Never sticky: the next reading's flag decides (Dot, #2307 7565006251).
       if (facts && facts.basisFunded === true && goal != null) {
         var under = facts.spentText != null ? facts.spentText + ' spent of ' + goal
-          : facts.retainedLine ? funded + ' funded \u00b7 ' + facts.retainedLine : funded + ' funded';
+          : facts.retainedLine ? funded + ' funded \u00b7 ' + facts.retainedLine : null;
         return fundedRow(i.label, i.trust, under, target);
       }
       // A known funded figure with an unpublished goal keeps the grammar, with the goal slot dashed: never the remaining need.
