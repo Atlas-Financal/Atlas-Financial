@@ -66,15 +66,15 @@ async function proveSavingsRowsFundedNeeded() {
   assert.equal(spend.status, 'known', 'loom has a tagged purchase');
   assert.ok(spend.amount > 0 && spend.amount !== item.saved, 'the tagged amount differs from funded, so the row tells them apart');
   assert.ok(withTag.loomRow, 'loom has a row that opens');
-  assert.equal(walk(withTag.loomRow).text, 'Invented loom | —',
-    'the row says the sheet\'s Funded (a dash): one format, no spent line, no sentence');
+  assert.equal(walk(withTag.loomRow).text, 'Invented loom | $250.34 | of $251.85',
+    'the row says the sheet\'s Funded (the current share): one format, no spent line, no sentence');
   assert.ok(!/width:/.test(withTag.loomRow), 'no bar draws a share the sheet withholds');
 
   // This single observation proves the tally only. A past opening allocation requires an earlier qualified reading.
   assert.ok(typeof withTag.sheet === 'string', 'loom opens');
   const terms = [...withTag.sheet.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g)].map(m => [m[1], m[2]]);
-  assert.deepEqual(terms, [['Goal', '—'], ['Funded', '—'], ['Spent', cents(spend.amount)], ['Remaining', '—']],
-    'the opened item shows the known tally; its Goal is withheld, so Remaining is a dash too (the goal less Spent only where the Goal is published)');
+  assert.deepEqual(terms, [['Goal', '$251.85'], ['Funded', '$250.34'], ['Spent', cents(spend.amount)], ['Remaining', cents(251.85 - spend.amount)]],
+    'the opened item shows the known tally, the current share, the Goal and Remaining (the goal less Spent)');
   assert.ok(!/Saved/.test(walk(withTag.sheet).text), 'no Saved label');
   assert.ok(withTag.sheet.indexOf('>Goal<') < withTag.sheet.indexOf('>Funded<') && withTag.sheet.indexOf('>Funded<') < withTag.sheet.indexOf('>Spent<')
     && withTag.sheet.indexOf('>Remaining<') < withTag.sheet.indexOf('<li'), 'the purchase list follows the four figures');

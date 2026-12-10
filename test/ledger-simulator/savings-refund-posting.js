@@ -109,7 +109,9 @@ async function proveSavingsRefundPosting() {
     // saved figure the sheet calls unknown (the sheet's Funded is a dash on this single reading).
     const sheetText = page.sandbox.StackSheet.html(page.context(), 'savings:commitment:trip');
     assert.ok(sheetText.includes('$' + spent), state + ': the opened sheet displays the Spent');
-    assert.ok(item && !/spent/.test(item) && !item.includes('$' + funded), state + ': the row prints no spent line and no figure the sheet calls unknown');
+    // Funded is the current share on the row and the sheet alike (Dot #2307 7566070356), so the row prints it and no spent line.
+    assert.ok(item && !/spent/.test(item) && item.includes('$' + funded) && sheetText.includes('$' + funded),
+      state + ': the row prints the current share the sheet shows, and no spent line');
   }
 }
 
