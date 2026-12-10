@@ -53,7 +53,8 @@ async function proveSavingsItemTwoWeeks() {
   assert.equal(own.savings.details.find(d => d.key === KITE).commitmentCost.taggedSpend.amount, purchase.cents / 100);
   // #1808, amended by #2181: with spending tagged, the row prints what its opened sheet prints, to the cent. This single
   // reading records no opening share, so the sheet's Funded is a dash and so is the row's.
-  assert.equal(own.row, 'Invented kite —', 'the served card prints the sheet\'s Funded, a dash here, in the one row format');
+  // Completed (owner, #2307 7572227547): the kite finished in this pay period, so its row is the Completed badge with Spent of its Goal.
+  assert.equal(own.row, `Invented kite ✓ Completed ${cents(purchase.cents)} spent of $254.82`, 'the goal finished this pay period reads Completed, Spent of Goal');
 
   // The following period, on the last day of its two weeks (11-04): tally only, outside the card's totals.
   const after = await readCard(26, event);

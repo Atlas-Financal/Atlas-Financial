@@ -448,8 +448,17 @@
       // dashed Goal (Atlas, #2387).
       const shownFunding = itemFunding && !fundingBasis && itemFunding.remaining.amount != null
         ? { ...itemFunding, remaining: { amount: null, trust: 'unknown' } } : itemFunding;
+      // Completed (owner, #2307 7572227547): a single-goal row whose goal finished THIS pay period (its first day after the effective end
+      // falls inside the shown period and not after the as-of day) publishes the qualified planned goal at its existing trust.
+      // tallyOnly or a finished flag alone is not enough: an earlier period's goal also leaves the pour.
+      const finishedItem = tallyOnly && !ownerPaid && memberKeys.length === 1 && row.members?.length === 1 && finishedKeys.has(memberKeys[0])
+        ? allItems.find(item => item?.key === memberKeys[0]) : null;
+      const doneOn = finishedItem && dated(finishedItem) ? addDays(finishedItem.finishDate || finishedItem.date, 1) : null;
+      const completed = doneOn && pourStart && periodEnd && shownOn && doneOn >= pourStart && doneOn <= periodEnd && doneOn <= shownOn
+        && costCents > 0 ? { plannedCost: costCents / 100, trust: savingsLinkTarget.goalTrust(plan, memberKeys) } : null;
       return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
         ...(tallyOnly ? { tallyOnly: true } : {}),
+        ...(completed ? { completed } : {}),
         ...(shownFunding ? { itemFunding: shownFunding } : {}),
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },

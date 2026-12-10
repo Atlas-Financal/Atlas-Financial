@@ -309,9 +309,9 @@
       var control = sheetAttrs(target) + '><span><b class="sc-n">' + esc(label) + '</b></span>' + right + (target ? RCV : '');
       return '<li class="sc-row' + open + (isPaid ? ' sc-paid' : '') + '"' + control + '</li>';
     };
-    var fundedRow = function (label, trust, under, target) {
+    var fundedRow = function (label, trust, under, target, word) {
       var est = estCls(isEst(trust));
-      var right = '<span class="sc-a sc-fd' + est + '"><b class="sc-badge"><span aria-hidden="true">\u2713</span> Funded</b>' +
+      var right = '<span class="sc-a sc-fd' + est + '"><b class="sc-badge"><span aria-hidden="true">\u2713</span> ' + (word || 'Funded') + '</b>' +
         (under == null ? '' : '<small class="sc-fd-under">' + esc(under) + '</small>') + '</span>';
       return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target) + '><span><b class="sc-n">' + esc(label) +
         '</b></span>' + right + (target ? RCV : '') + '</li>';
@@ -339,6 +339,13 @@
       var facts = detail && detail.itemFunding ? itemFacts(detail) : null;
       var funded = detail && detail.itemFunding ? (facts ? facts.fundingText : null) : money(i.saved);
       var goal = detail && detail.itemFunding ? (facts ? facts.plannedText : null) : n;
+      // Completed (owner, #2307 7572227547): a goal that finished this pay period, as Forecast published it. The same dark badge, and
+      // Spent of the Goal beneath when both are published; a missing or retained operand prints no invented amount.
+      if (detail && detail.completed && isNum(detail.completed.plannedCost)) {
+        var cf = itemFacts(detail), done = root.StackBlocks.money(detail.completed.plannedCost, { cents: true });
+        return fundedRow(i.label, detail.completed.trust, cf && cf.spentText != null ? cf.spentText + ' spent of ' + done
+          : cf && cf.retainedLine ? cf.retainedLine : null, target, 'Completed');
+      }
       if (funded == null) return row(i.label, null, null, null, null, target);
       // Fully funded on Forecast's published claim (fundingBasis.funded, read as published, never recomputed here): the dark Funded
       // badge with Spent of Goal beneath. No published Spent: no amount line at all, no zero and no new word. Never sticky: the next reading's flag decides (Dot, #2307 7565006251).
