@@ -165,6 +165,17 @@ console.log('7. The one money format: whole dollars, printed by StackBlocks.mone
     return /NumberFormat|toLocaleString|toFixed\(2\)|'currency'/.test(src) || !/StackBlocks\.money\(/.test(src);
   });
   ok(!own.length, 'every block prints money through StackBlocks.money and formats none itself', own.join(', '));
+  // fixedCents (every amount to the cent, whole ones too) is a separate opt-in, off by default: it changes nothing for cents:true or the
+  // default, keeps the sign and zero rules, and rejects what is not a published number.
+  const fixed = [[150, '$150.00'], [80, '$80.00'], [20.5, '$20.50'], [-10, '\u2212$10.00'], [0, '$0.00'], [0.004, '$0.00'], [-0.004, '$0.00']];
+  const badFixed = fixed.filter(([v, want]) => money(v, { fixedCents: true }) !== want).map(([v, want]) => v + ' \u2192 ' + money(v, { fixedCents: true }) + ', expected ' + want);
+  ok(!badFixed.length, 'fixedCents: every published amount to the cent, with the same sign and zero rules', badFixed.join('; '));
+  ok(money(150) === '$150' && money(150, { cents: true }) === '$150' && money(12.5, { cents: true }) === '$12.50' && money(150, { fixedCents: false }) === '$150',
+    'fixedCents is off by default and leaves the default and cents:true unchanged');
+  ok([null, undefined, NaN, Infinity, '12', {}, true].every(v => money(v, { fixedCents: true }) === ''), 'fixedCents prints nothing for anything that is not a published number');
+  // The one permitted opt-in: only the card sheet's three-row group (public/stack-credit.js, one call) uses it.
+  const optIns = BLOCKS.flatMap(n => (read(`public/stack-${n}.js`).match(/fixedCents: true/g) || []).map(() => n));
+  ok(JSON.stringify(optIns) === JSON.stringify(['credit']), 'fixedCents: true is used once, by the credit sheet group, and nowhere else', optIns.join(', '));
   const cuts = BLOCKS.flatMap(n => (read(`public/stack-${n}.js`).match(/cents: true/g) || []).map(() => n));
   ok(JSON.stringify(cuts) === JSON.stringify(['waterfall', 'cards', 'cards', 'cards', 'sheet']),
     'the five named formatting points include the Bills account narrow cents exception', cuts.join(', '));
