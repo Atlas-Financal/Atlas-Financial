@@ -123,7 +123,7 @@ async function proveSavingsRowMatchesSheet() {
   // new sheet or turning a reduced remaining need into an opening balance.
   for (const [event, warmOpening, expected] of [
     [posted, true, '✓ | Funded | $39.99 spent of $251.85'],
-    [over, true, '✓ | Funded | $260 spent of $251.85'], // rebaselined with (6): Next reads the same present-day flag (Dot, #2307 7585636653)
+    [over, true, '$0 | of $251.85'], // Next keeps the shared flag: the current-page spent-goal badge does not reach it (Dot, #2422 ruling)
     [posted, false, '✓ | Funded | $39.99 spent of $251.85'],
   ]) {
     const memory = Memory.create();

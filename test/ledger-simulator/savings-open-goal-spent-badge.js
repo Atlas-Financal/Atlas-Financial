@@ -1,15 +1,17 @@
 'use strict';
 
-// Dot (#2307 7585636653): an OPEN goal whose exact roster has qualified tagged Spent at or above its positive published Goal and whose own
-// published remaining claim is zero reads Funded (display only: no allocation, sheet number or total changes). Invented figures: kite and
-// loom 251.85, kite due day 12, a tagged Savings debit to kite on day 5 read on day 6. Controls: below-goal (existing rule, unchanged),
-// pending spend (not settled), the goal already finished (no row), spend dated on the reading day (held).
+// Dot (#2307 7585636653), narrowed by Dot's #2422 ruling: an OPEN goal whose exact roster has qualified, settled tagged Spent at or above its
+// positive published Goal, with its own published remaining claim ZERO, reads Funded with Spent of Goal on the CURRENT page only. This is a
+// separate display fact (spentGoal): the shared fundingBasis.funded (read by the assistant packet and Next) is unchanged, as are the sheet,
+// allocations and totals. Invented figures: kite and loom 251.85; loom is tagged 72102; a tagged Savings debit to loom is read before it is due.
 const assert = require('node:assert/strict');
 const Memory = require('../../scripts/server-observation-memory');
 const { update } = require('./savings-item-remaining');
 const { build } = require('./habits');
 const { providerId, date } = require('./household');
 const { loadStackPage } = require('../lib/budget-page-harness');
+const { walk } = require('../lib/served-visibility');
+const LOOM = 'commitment:loom';
 const reportedAt = (day, value) => input => {
   const pool = input.payload.plaid_accounts.find(row => row.id === providerId('pool'));
   pool.balance = value.toFixed(2);
@@ -17,43 +19,49 @@ const reportedAt = (day, value) => input => {
   input.data.plan.savingsPoolObservation.asOf = date(day);
   for (const key of ['balance_last_update', 'last_update', 'balance_as_of']) if (pool[key] !== undefined) pool[key] = date(day) + 'T12:00:00Z';
 };
-const markPending = input => { for (const row of input.payload.transactions) if ((row.tag_ids || []).includes(72101)) row.is_pending = true; };
+const markPending = input => { for (const row of input.payload.transactions) if ((row.tag_ids || []).includes(72102)) row.is_pending = true; };
 function debit(day, cents) {
   const event = build(37, 'savings-card', day), ids = new Set(event.purchases[0].ids);
-  for (const row of event.rows) if (ids.has(row.id)) Object.assign(row, { key: 'pool', cents, tags: [72101] });
+  for (const row of event.rows) if (ids.has(row.id)) Object.assign(row, { key: 'pool', cents, tags: [72102] });
   event.entries = event.entries.map(entry => ids.has(entry.id) ? { ...entry, key: 'pool', cents } : entry);
   event.purchases = event.purchases.map(row => ({ ...row, key: 'pool', versions: row.versions.map(v => ({ ...v, cents })) }));
   return event;
 }
-async function kite(start, cents, day, ...edits) {
+async function loom(start, cents, day, ...edits) {
   const data = await update(Memory.create(), debit(start, cents), day, 29000, 120, input => edits.forEach(edit => edit(input)));
   const page = await loadStackPage({ data });
-  const savings = page.context().recommendation.payPeriodViews.find(view => view.timelineRole === 'current').stackSummary.savings;
-  const detail = (savings.details || []).find(row => /kite/.test(row.key));
-  const item = savings.items.find(row => /kite/.test(row.id));
-  return { funded: detail?.fundingBasis?.funded, hasBasis: !!detail?.fundingBasis, share: item ? item.saved : undefined, claim: item ? item.needed : undefined,
-    loom: savings.items.find(row => /loom/.test(row.id))?.saved, unallocated: savings.totals.unallocated };
+  const view = page.context().recommendation.payPeriodViews.find(period => period.timelineRole === 'current');
+  const savings = view.stackSummary.savings;
+  const detail = (savings.details || []).find(row => row.key === LOOM);
+  const rowHtml = (page.blockHtml('cards').match(new RegExp('<li[^>]*data-stack-sheet="savings:' + LOOM + '"[\\s\\S]*?</li>')) || [''])[0];
+  const terms = new Map([...walk(page.sandbox.StackSheet.html(page.context(), 'savings:' + LOOM)).text.matchAll(/(Goal|Funded|Spent|Remaining) \| ([^|]+?)(?= \||$)/g)]
+    .map(([, k, v]) => [k, v.trim()]));
+  const packet = require('../../scripts/assistant-packet').buildPacket({ data, periods: null, env: {}, questionsMarkdown: '' }).forecast.savingsItems.items
+    .find(item => item.id === LOOM);
+  return { rowText: walk(rowHtml).text.replace(/^Invented loom\s*\|\s*/, ''), badge: /sc-badge/.test(rowHtml), detail, terms, packet,
+    item: savings.items.find(row => row.id === LOOM), total: savings.totals };
 }
 async function proveSavingsOpenGoalSpentBadge() {
-  const exact = await kite(5, 25185, 6, reportedAt(4, 290));
-  assert.equal(exact.funded, true, 'spent exactly the goal, nothing left to claim: Funded');
-  assert.deepEqual([exact.share, exact.claim], [0, 0], 'allocation unchanged: no share, no claim');
-  const over = await kite(5, 30000, 6, reportedAt(4, 290));
-  assert.equal(over.funded, true, 'spent over the goal: Funded');
-  assert.deepEqual([over.share, over.claim], [0, 0], 'allocation unchanged');
-  // Below the goal: the existing rule (a positive claim fully funded) is unchanged and is not the new flag.
-  const below = await kite(5, 8000, 6, reportedAt(4, 290));
-  assert.equal(below.funded, true, 'below-goal control keeps the existing Funded rule');
-  assert.deepEqual([below.share, below.claim], [171.85, 171.85], 'below-goal allocation unchanged');
-  // Pending spend is not settled: no new badge (the flag stays false, as before this change).
-  const pending = await kite(5, 25185, 6, reportedAt(4, 290), markPending);
-  assert.equal(pending.funded, false, 'pending spend at the goal is not badged');
-  // The goal already finished (past its date): no row, no flag.
-  const finished = await kite(12, 8000, 13, reportedAt(11, 290));
-  assert.notEqual(finished.funded, true, 'a finished goal is not badged');
-  // Spend dated on the reading day: the card holds, nothing is badged.
-  const held = await kite(5, 25185, 5, reportedAt(5, 290));
-  assert.notEqual(held.funded, true, 'held evidence is not badged');
+  for (const [label, cents, spent] of [['exactly the goal', 25185, '$251.85'], ['over the goal', 26000, '$260']]) {
+    const r = await loom(1, cents, 3, reportedAt(2, 290));
+    assert.equal(r.rowText, `✓ | Funded | ${spent} spent of $251.85`, `${label}: the current card row reads Funded with Spent of Goal`);
+    assert.ok(r.badge, `${label}: badge rendered`);
+    assert.equal(r.detail.fundingBasis.funded, false, `${label}: the shared funded flag is unchanged`);
+    assert.equal(r.detail.spentGoal.plannedCost, 251.85, `${label}: the separate display fact carries the Goal`);
+    assert.equal(r.terms.get('Funded'), '$0', `${label}: the sheet's Funded is unchanged`);
+    assert.equal(r.terms.get('Spent'), spent, `${label}: the sheet's Spent is unchanged`);
+    assert.deepEqual([r.item.saved, r.item.needed], [0, 0], `${label}: allocation unchanged`);
+    assert.equal(r.packet?.fundingBasis?.funded, false, `${label}: the assistant packet keeps the shared flag`);
+  }
+  // Pending spend is not settled: no badge, no fact.
+  const pending = await loom(1, 25185, 3, reportedAt(2, 290), markPending);
+  assert.ok(!pending.badge && !pending.detail?.spentGoal, 'pending spend at the goal is not badged');
+  // Below the goal there is still a claim: the display fact is absent and the shared rule alone decides.
+  const below = await loom(1, 8000, 3, reportedAt(2, 290));
+  assert.ok(!below.detail?.spentGoal, 'below the goal: no spent-goal fact (zero claim for any other reason carries none)');
+  // Spend dated on the reading day is held by the card: nothing is badged.
+  const held = await loom(2, 25185, 2, reportedAt(2, 290));
+  assert.ok(!held.badge && !held.detail?.spentGoal, 'held evidence is not badged');
 }
 module.exports = { proveSavingsOpenGoalSpentBadge };
 if (require.main === module) proveSavingsOpenGoalSpentBadge().then(() => console.log('ok'), error => { console.error(error); process.exit(1); });
