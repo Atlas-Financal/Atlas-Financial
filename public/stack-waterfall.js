@@ -177,10 +177,10 @@
       const when = typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date)
         ? dueFormat.format(new Date(item.date + 'T12:00:00Z')) : '';
       const name = [item.name, item.note].filter(part => typeof part === 'string' && part).join(' \u00b7 ');
-      const figure = item.toConfirm === true ? `<span class="wf-status">to confirm</span>${DASH}`
+      const shown = item.toConfirm === true ? `<span class="wf-status">to confirm</span>${DASH}`
         : isAmount(item.counted) ? `<span class="n" data-source="${base}${i}.counted">${escape(exactMoney(item.counted, false))}</span>` : DASH;
       return `<li class="wf-card wf-receipt" data-row="other-item"><span class="wf-name">${escape(name)}${name && when ? ' \u00b7 ' : ''}${escape(when)}</span>`
-        + `<span class="wf-card-figures">${figure}</span></li>`;
+        + `<span class="wf-card-figures">${shown}</span></li>`;
     }).join('');
     return `<li class="wf-line wf-credit wf-other ${open ? 'open' : ''}" data-row="other">
       <button type="button" class="wf-toggle" data-wf-toggle="other" aria-expanded="${open}">
