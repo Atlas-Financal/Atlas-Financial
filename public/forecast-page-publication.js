@@ -318,7 +318,12 @@
     // Spent holds no card reserve for that same spend.
     const finishedKeys = new Set(allItems.filter(item => item?.finished === true).map(item => item.key));
     const spendClaimKeys = new Set(allItems.filter(item => item?.claimsFromSpend === true).map(item => item.key));
-    const gone = new Set(!bounded ? [] : allItems.filter(item => finishedKeys.has(item?.key) || dated(item) && (item.finishDate || item.date) < pourStart).map(item => item.key));
+    // A passed date alone retires an item only where the native backing itself carries a KNOWN ZERO claim for it (#2411): an unpaid dated
+    // reserve the backing still carries keeps its claim in this pour across the period boundary, and an unknown claim stays unknown (never
+    // freed as a known zero). Finished and paid retirement is unchanged (finishedKeys; paid items never reach allItems).
+    const nativeClaimKnownZero = item => isSavingsFigure(item?.needed) && savingsFigureCents(item.needed) === 0;
+    const gone = new Set(!bounded ? [] : allItems.filter(item => finishedKeys.has(item?.key)
+      || dated(item) && (item.finishDate || item.date) < pourStart && nativeClaimKnownZero(item)).map(item => item.key));
     const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)
       && savingsOccurrenceCutoff(item.key, item.finishDate || item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
     const cardReserves = savingsLinkTarget.cardReserves(plan, asOf, opts, funding?.stock?.reportedStock);
