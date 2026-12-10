@@ -78,7 +78,7 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: 'bd0390a1281479e6878a3f2893f59a1a452c517754e06e056990dfe364b6ad76',
+    forecast: '5251cc227e6a31ab45273376035193d550167b92cac81a0405f4d9d9b8bfa42e',
   },
   cards: {
     data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
@@ -125,7 +125,7 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: '20086db7a2461fff292ff270bfbbb4d7c5bc432447968a62f89a70a9022e51e4',
+    forecast: 'eec8cd12875b14f7210cd0dceff63d96320f7ff21b48af8e32d0a9bb34c25065',
   },
   history: {
     data: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
@@ -172,7 +172,7 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: '60bbbe8c63576fa925bc013062a7448b21b409e765b93094f1ca79b333652621',
+    forecast: '3191b02f1466508c619f41a14ddfcfd3ce254b88e35c94c551c31fc68540403b',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -187,6 +187,9 @@ function withoutPurchaseRepayment(forecast) {
       // #2281 (a): the Credit head's two new totals (cards' current spending and proved repayment); nothing else changed.
       delete view.stackSummary?.credit?.totals?.currentSpent;
       delete view.stackSummary?.credit?.totals?.currentRepaid;
+      // Other income's receipt list (Other income opens to the receipts it counts): display only, built from the rows and
+      // per-row contribution the line already sums. Stripping it as well reproduces the preceding chain of pins.
+      if (view.stackSummary?.income?.other) delete view.stackSummary.income.other.items;
     }
   }
   return value;
