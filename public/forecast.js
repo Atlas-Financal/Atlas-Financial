@@ -26,7 +26,7 @@
     ? require('./forecast-registry') : root.ForecastRegistry).createRegistry();
   // Shared with the modules only.
   registry.provide({
-    get CardPeriodMovement() { return CardPeriodMovement; },
+    get CardPeriodMovement() { return CardPeriodMovement; }, get CardMinimumContract() { return CardMinimumContract; },
     // The card matcher is initialized below with the Savings cents and date helpers.
     get reconcileCardPurchases() { return (...args) => reconcileCardPurchases(...args); },
     get actualsCoverageState() { return actualsCoverageState; },
@@ -630,11 +630,14 @@
       const start = fwd ? sd : record.dueDate, end = fwd ? record.dueDate : sd;
       const dateBad = scheduledCounts.get(sd) > 1 || !dueOk || dueCounts.get(record.dueDate) > 1 || (start !== end && occurrences(row, start, end).length > 1)
         || (Object.prototype.hasOwnProperty.call(record, 'dateConfidence') && record.dateConfidence !== 'confirmed' && record.dateConfidence !== 'estimated');
-      const fieldsOk = record.currency === 'cad' && record.confidence === 'confirmed' && cents(record.minimum) != null && (!Object.prototype.hasOwnProperty.call(record,
+      const otherFieldsOk = record.currency === 'cad' && record.confidence === 'confirmed' && (!Object.prototype.hasOwnProperty.call(record,
         'paymentsReflectedThrough') || (date(record.paymentsReflectedThrough) && record.paymentsReflectedThrough <= record.dueDate));
-      if (!dateBad && fieldsOk) state.records.push(record);
+      if (!dateBad && otherFieldsOk && cents(record.minimum) != null) state.records.push(record);
       else {
-        state.dateUnknown = state.dateUnknown || dateBad; state.invalid.set(sd, { scheduledDate: sd, dueDate: !dateBad ? record.dueDate : null, dateUnknown: !!(state.invalid.get(sd)?.dateUnknown || dateBad) });
+        const fractionalMinimum = !dateBad && otherFieldsOk && typeof record.minimum === 'number'
+          && record.minimum >= 0 && Number.isSafeInteger(Math.round(record.minimum * 100));
+        state.dateUnknown ||= dateBad;
+        state.invalid.set(sd, { scheduledDate: sd, dueDate: dateBad ? null : record.dueDate, dateUnknown: !!(state.invalid.get(sd)?.dateUnknown || dateBad), fractionalMinimum });
       }
     }
     return state.records;
@@ -12611,11 +12614,7 @@
     return line ? { part: 'cardMinimum', debtId: line } : { part: 'other', debtId: null };
   }
 
-  // Stack Wallet bills split (owner decision, waterfall reshape): each assigned row counts once.
-  // Mortgage uses its obligation family; a credit minimum uses its payment row or the cash leg of a capitalising line.
-  // Other, including card-paid bills and scheduled fees, is the remainder so the split equals the total to the cent.
-  // Covered or pending minimums keep the scheduled amount. An unknown total withholds the split.
-  // The itemised rows are kept only when their Other cents agree with the remainder.
+  // Count each assigned row once. Keep Other's itemised rows only when they match the remainder.
   function periodAssignedBillParts(bills, amountOf, plan, total, localBillsOnly) {
     if (!localBillsOnly && (typeof total !== 'number' || !Number.isFinite(total))) return null;
     const amount = amountOf || billAssignedAmount;
@@ -12783,9 +12782,8 @@
     }
     return worst;
   }
-  function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges, unconfirmedCards) {
-    // The card module is loaded with Forecast on every page (index.html) and in node (require); a harness that evaluates
-    // this file alone publishes no card target and keeps the minimums, as before this ruling.
+  function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges, unconfirmedCards, displayMinimums) {
+    // A harness without the Card module publishes no card target.
     if (!CardPeriodMovement || !Array.isArray(debts) || !window) return null;
     const minimums = Array.isArray(cardMinimums) ? cardMinimums : null;
     const publication = cardPeriodMovements(plan, debts, asOf, { start: window.start, end: window.end }, {
@@ -12794,8 +12792,10 @@
       liveOverlay: opts.cardLiveOverlay || null,
       otherCardCharges,
     });
-    const split = minimums ? { cardMinimums: minimums.map(card => ({ debtId: card.debtId, amount: card.amount })),
-      trust: splitTrust || 'calculated', occurrencePaid: CardPeriodMovement.earlyMinimumPayments(minimums, window.start,
+    const shownMinimums = minimums || displayMinimums;
+    const split = shownMinimums ? { cardMinimums: minimums ? minimums.map(card => ({ debtId: card.debtId, amount: card.amount })) : shownMinimums,
+      trust: minimums ? splitTrust || 'calculated' : 'unavailable', displayOnly: !minimums,
+      occurrencePaid: CardPeriodMovement.earlyMinimumPayments(shownMinimums, window.start,
         spendingCycle.bind(null, plan), expectedCreditLineMinimumCents.bind(null, plan)) } : null;
     const beyond = new Map();
     for (const row of (beyondMinimum && Array.isArray(beyondMinimum.rows) ? beyondMinimum.rows : [])) {

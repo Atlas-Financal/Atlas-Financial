@@ -10,7 +10,7 @@
   else root.ForecastPeriodWaterfall = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastPeriodWaterfall(lookup) {
   const {
-  BILLS_ACCOUNT_ID, CALENDAR_PERIOD_BUDGET_IDS, CARD_CLOSE_REASONS, CARD_MATCH_UNKNOWN_TEXT, DALE_PAYROLL_REGIME_FROM,
+  BILLS_ACCOUNT_ID, CALENDAR_PERIOD_BUDGET_IDS, CARD_CLOSE_REASONS, CARD_MATCH_UNKNOWN_TEXT, CardMinimumContract, CardPeriodMovement, DALE_PAYROLL_REGIME_FROM,
   DEFAULT_VIEW_BUDGET_LABELS, FUTURE_OTHER_SPEND_LABEL, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
   OTHER_SPENDING_ID, OTHER_SPEND_ID, SHOPPING_ROW_ID, actualsCoverageState, addDays, applyFutureTimelineDaleIncome,
   applyHistoricalObservedAmount, attachCardMatchingChain, attachPaydayCarryover, bigPurchasesGlance,
@@ -47,7 +47,7 @@
   savingsCents, savingsDailyBackingContexts, savingsDate, savingsEarmarksEnabled, savingsItemCycleSpend,
   scheduledAmountState, scheduledAmountUnknowns, scheduledAmountValue, scheduledInputState, sealHistoricalIncomeRow,
   simulateModel, simulationCashFloor, skipSplitParent, spendableHouseholdCash, spendingCycle, startingCashOpeningRows,
-  startingCashRowTrust, streamAmount, sumCategoryActuals, timelineEstimatedDaleRegime, timelinePayPeriodWindows,
+  stackBillPartContext, stackBillPartOf, startingCashRowTrust, streamAmount, sumCategoryActuals, timelineEstimatedDaleRegime, timelinePayPeriodWindows,
   transactionPendingState, uniqueSpendingCycle, unlinkedCategoryRefund, withSavingsItemCardRow, groupedRefundShare, linkedCategoryRefund,
   } = lookup;
   // The recommend module loads after this one and needs these functions when it loads. Each helper it owns is looked up on
@@ -803,6 +803,47 @@
       ].filter(Boolean).join(' ') || null,
     };
   }
+  function statementMinimumDisclosure(bills, amountOf, plan, disclosureUnknowns) {
+    const context = stackBillPartContext(plan);
+    const affected = new Set();
+    for (const gap of disclosureUnknowns) {
+      if (gap.carrier !== 'obligation' || gap.reason !== 'statement-occurrence-invalid' || gap.dateUnknown
+        || !gap.scheduledDate || !context.cardOf.has(String(gap.id))) return null;
+      const matches = (plan.obligations || []).filter(row => row && String(row.id) === String(gap.id));
+      if (matches.length !== 1) return null;
+      const state = {};
+      CardMinimumContract.statementRows(matches[0], occurrences, state);
+      const invalid = state.invalid?.get(gap.scheduledDate);
+      if (state.dateUnknown || invalid?.fractionalMinimum !== true || invalid.dueDate !== gap.date) return null;
+      affected.add(context.cardOf.get(String(gap.id)));
+    }
+    if (!affected.size) return null;
+    const peerRows = new Map(), marks = [];
+    const amount = amountOf || billAssignedAmount;
+    for (const row of bills || []) {
+      const place = stackBillPartOf(row, context);
+      if (place?.part !== 'cardMinimum' || affected.has(place.debtId)) continue;
+      const value = amount(row);
+      const c = value == null ? null : savingsCents(value, true);
+      if (c == null) return null;
+      const peer = peerRows.get(place.debtId) || { rows: [], cents: 0 };
+      peer.rows.push(row);
+      peer.cents += c;
+      if (!Number.isSafeInteger(peer.cents)) return null;
+      peerRows.set(place.debtId, peer);
+      marks.push({ row, ...place, cents: c });
+    }
+    const minimums = [];
+    for (const [debtId, peer] of peerRows) {
+      const amountForCard = peer.cents / 100;
+      const trust = periodWaterfallTotalTrust(peer.rows, amountForCard, amount);
+      minimums.push({ debtId, amount: trust === 'unavailable' ? null : amountForCard, trust });
+    }
+    for (const debtId of affected) minimums.push({ debtId, amount: null, trust: 'unavailable' });
+    CardPeriodMovement?.rememberMinimumBillRows(minimums, marks);
+    return minimums; // for display only: never disguise this as a complete assigned-bill split
+  }
+
   function calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts, opts) {
     opts = opts || {};
     const windows = opts.periodWindows || operatingPayPeriodWindows(plan, asOf);
@@ -1386,6 +1427,11 @@
         && !windowLoadUnknowns.some(u => u.dateUnknown);
       const billLoadParts = periodBillLoad == null && !localBillRowsOnly ? null
         : periodAssignedBillParts(assignedBillRows, deductedBillAmount, plan, periodBillLoad, localBillRowsOnly);
+      // When a dated statement price alone is malformed, keep the proved
+      // peer minima for display. Neither the monetary split nor its trust changes.
+      const displayMinimums = role === 'active' && !planUnavailable && !billLoadParts && billLoadUnknown
+        && !planBillAmountUnknown && !unknownLoadRows.length
+        ? statementMinimumDisclosure(assignedBillRows, deductedBillAmount, plan, windowLoadUnknowns) : null;
       // The split counts the assigned rows; a completed period publishes their
       // qualified copies, so each mark names the row this view publishes.
       if (billLoadParts && billLoadParts.rows && qualifiedBillCopy) {
@@ -1460,7 +1506,7 @@
       const cardCredit = !planUnavailable
         ? periodCardCredit(plan, debts, asOf, window, opts, billLoadParts && billLoadParts.cardMinimums, periodBillLoadTrust,
           cardTargetBeyondMinimum(cardCoverage, window, asOf), budget.otherCardCharges,
-          cardCoverage.unconfirmedCards || []) : null;
+          cardCoverage.unconfirmedCards || [], displayMinimums) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
       const cardAdjustmentCents = !lookback && scopedRefresh ? null : cardAdjusts ? cardCredit.adjustmentCents : 0;
       const afterHouseholdBudget = afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null
@@ -2019,7 +2065,8 @@
                     : null))))),
       });
       if (billLoadParts) periodBillLoadPartsByPeriod.set(periods[periods.length - 1], billLoadParts);
-      if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts });
+      if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
+        ...(displayMinimums ? { minimumDisclosure: true } : {}) });
       if (balanceAfterDeductionsTrust !== balanceAfterDeductionsTrustExceptCard) periodBadTrustCardPart.set(periods[periods.length - 1],
         { withCard: balanceAfterDeductionsTrust, exceptCard: balanceAfterDeductionsTrustExceptCard });
       if (unconfirmedOpeningFuture) estimateUnconfirmedOpeningPeriod(periods[periods.length - 1],

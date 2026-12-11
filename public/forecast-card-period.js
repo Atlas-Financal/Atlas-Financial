@@ -1157,13 +1157,14 @@
     const minimumIsDue = minimum => cents(minimum.amount) > 0;
     const split = bills && Array.isArray(bills.cardMinimums) ? bills : null;
     const splitTrust = split && typeof split.trust === 'string' && split.trust ? split.trust : 'unavailable';
+    const noMinimumSplit = () => ({ amount: null, trust: 'unavailable', reasons: ['bills-split-unavailable'] });
     const minimumOf = id => {
-      if (!split) return { amount: null, trust: 'unavailable', reasons: ['bills-split-unavailable'] };
+      if (!split) return noMinimumSplit();
       const rows = split.cardMinimums.filter(row => row && String(row.debtId) === id);
       if (!rows.length) return { amount: null, trust: 'unavailable', reasons: ['no-minimum-due-in-period'] };
       const total = rows.reduce((sum, row) => sum === null || cents(row.amount) === null ? null : sum + cents(row.amount), 0);
       return total === null ? { amount: null, trust: 'unavailable', reasons: ['minimum-amount-unqualified'] }
-        : { amount: total / 100, trust: splitTrust, reasons: [] };
+        : { amount: total / 100, trust: split.displayOnly ? weakest(...rows.map(row => row.trust)) : splitTrust, reasons: [] };
     };
     const unavailable = reason => ({ amount: null, trust: 'unavailable', reasons: [reason] });
     const heloc = { id: 'heloc', label: LINE_LABELS.heloc,
@@ -1384,7 +1385,8 @@
     };
     const lines = cards.concat([heloc]).map(card => {
       const minimum = minimumOf(card.id);
-      const baseTarget = targetOf(card, minimum);
+      // Display-only minima cannot authorize a repayment target or deduction.
+      const baseTarget = targetOf(card, split?.displayOnly ? noMinimumSplit() : minimum);
       const carry = purchaseCarryByCard.get(published(card.id));
       let target = baseTarget;
       if (carry) {
