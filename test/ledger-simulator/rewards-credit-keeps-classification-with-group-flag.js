@@ -106,6 +106,15 @@ function proveRewardsCreditKeepsClassificationWithGroupFlag() {
     credit({ id: 884002, parent_id: 884000, is_group_parent: true })], 400 + PURCHASE - REWARD);
   assert.deepEqual(flaggedMember.line.spent.reasons, ['parent-coverage-unqualified'], 'a flagged member of a group is withheld exactly as before');
 
+  // A legacy split parent (has_children, not a native group) and a native header with declared members but no emitted
+  // rows keep their existing reading: the exception is for the bare native flag only.
+  const legacy = read(world, [purchase, credit({ has_children: true })]);
+  assert.deepEqual(legacy.line.spent.reasons, ['parent-coverage-unqualified'], 'a legacy split parent is withheld exactly as before');
+  assert.equal(classify(legacy.packet, legacy.packet.transactions.find(row => row.tdRewardsRedemptionCredit === true)).kind, 'refund',
+    'classifier: a legacy split parent keeps the grouped reading');
+  assert.equal(classify(flagged.packet, { ...flaggedRow, groupChildIds: ['885001'] }).kind, 'refund',
+    'classifier: a native header that declares members but emits no rows is not bare (pinned: it keeps the existing grouped reading)');
+
   // Proved members still follow the existing cap.
   const parent = ['card', PURCHASE - REWARD, null, 'purchase', { id: 882000, is_group_parent: true }];
   const child = [...purchase, { id: 882001, parent_id: 882000 }];

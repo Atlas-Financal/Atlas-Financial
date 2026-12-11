@@ -1135,11 +1135,12 @@
     return { unposted, add: addSupportingRow };
   }
 
-  // #2458: a group flag with no member rows in the packet and no parent is a bare flag. It proves no
+  // #2458: a native ledger group flag with no member rows, no declared members and no parent is a bare flag. It proves no
   // purchase, so it never turns a qualified rewards credit into a refund. A credit with member rows,
   // or one that is itself a member of a group, keeps the existing grouped-refund reading.
   function bareGroupFlag(tx, opts) {
-    if (!tx || tx.isGroup !== true || tx.parentId != null) return false;
+    if (!tx || tx.isGroup !== true || tx.isLedgerGroup !== true || tx.parentId != null) return false;
+    if (Array.isArray(tx.groupChildIds) && tx.groupChildIds.length) return false;
     const packet = opts && (opts.packet || opts.currentPeriodActuals);
     const rows = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
     return !(tx.id != null && rows.some(row => row && row !== tx && row.parentId != null && String(row.parentId) === String(tx.id)));
