@@ -111,6 +111,41 @@ async function proveBillsBalanceOutsideOmission() {
   assert.equal(bothOutside.packet.coverageOutsideBills, true, 'every copy is outside Bills');
   assert.equal(bothOutside.bills.now.amount, BILLS_READING);
   spendingStillHeld(bothOutside, 'conflicting copies all outside Bills');
+
+  // 8. Every other coverage gap beside an outside omission keeps the hold (an affirmative outside-Bills omission is not a completeness
+  //    signal), and each row-attributable gap is checked for its account. Each held case has a release control that differs only in
+  //    the one thing under test, so removing exactly that guard flips the held case to "balance published".
+  const card = w => {
+    w.accounts.push({ id: 'travelvisa', providerId: 9104, label: 'Invented Travel Card', value: 0, collection: 'debts', role: 'revolving-credit' });
+    w.debts = [{ id: 'travelvisa', label: 'Invented Travel Card', structure: 'Revolving', secured: false, balance: 0, pending: 0, rate: 0, limit: 900, statementCloseDay: 17 }];
+  };
+  const studioRule = w => {
+    w.bills = [{ id: 'studio', label: 'Studio fee', payee: 'Invented studio', day: 12, firstDue: '2026-10-12', amount: 89.75, frequency: 'monthly',
+      confidence: 'confirmed', payingAccount: 'chequing-b' }];
+    w.identityRules = [{ eventId: 'studio', payeePattern: 'Invented studio', atlasAccountId: 'chequing-b', direction: 'debit', requiredCurrency: 'cad' }];
+  };
+  const row = (id, account, fields) => ({ id, date: '2026-10-10', amount: 30, category: 'Groceries', payee: 'Invented row', account, ...fields });
+  const split = childAmount => [row(8001, 'chequing-b', { raw: { is_group_parent: true } }), row(8002, 'chequing-b', { amount: childAmount, raw: { parent_id: 8001 } })];
+  const cases = [
+    // [why, held rows + patch, release control rows + patch]
+    ['window evidence unproven', [[DROP('chequing-b')], w => { w.coverage = { complete: null }; }], [[DROP('chequing-b')], null]],
+    ['split rows that do not reconcile', [[DROP('chequing-b'), ...split(10)]], [[DROP('chequing-b'), ...split(30)]]],
+    ['card row coverage unconfirmed', [[{ ...DROP('travelvisa'), providerAccountId: 9104 }, DROP('chequing-b')], card], [[DROP('chequing-b')], card]],
+    ['currency unconfirmed for a bill rule', [[DROP('chequing-b'), { date: '2026-10-12', amount: 89.75, category: 'Utilities', payee: 'Invented studio',
+      account: 'chequing-b', raw: { currency: 'usd' } }], studioRule], [[DROP('chequing-b')], studioRule]],
+    ['account sync failed', [[DROP('chequing-b')], w => { w.accounts.find(a => a.id === 'chequing-b').raw = { status: 'error' }; }], [[DROP('chequing-b')], null]],
+    ['posting status unknown on a Bills row', [[DROP('chequing-b'), row(8101, 'chequing-a', { raw: { status: 'unknown_status', is_pending: null } })]],
+      [[DROP('chequing-b'), row(8101, 'chequing-b', { raw: { status: 'unknown_status', is_pending: null } })]]],
+    ['foreign-currency income row on Bills', [[DROP('chequing-b'), row(8201, 'chequing-a', { amount: -12, category: 'Payroll', raw: { currency: 'usd' } })]],
+      [[DROP('chequing-b'), row(8201, 'chequing-b', { amount: -12, category: 'Payroll', raw: { currency: 'usd' } })]]],
+  ];
+  for (const [why, [heldRows, heldPatch], [freeRows, freePatch]] of cases) {
+    held(served(heldRows, heldPatch), why + ' beside an outside omission');
+    const free = served(freeRows, freePatch);
+    assert.equal(free.packet.coverageOutsideBills, true, why + ' control: every gap row is outside Bills, so the fact is stamped');
+    assert.equal(free.bills.now.amount, BILLS_READING, why + ' control: the Bills balance publishes');
+    spendingStillHeld(free, why + ' control');
+  }
 }
 
 module.exports = { proveBillsBalanceOutsideOmission };

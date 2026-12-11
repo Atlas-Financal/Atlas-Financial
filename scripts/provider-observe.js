@@ -8173,10 +8173,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const foreignCurrencyGapRows = collapsed.filter(tx => tx && ['household-cash', 'household-reserve'].includes(sourceRole(tx))
     && droppedRowInCoverage(tx.date, window) && tx.currency !== 'cad'
     && !(tx.providerTransactionId != null && localizedDropIds.has(String(tx.providerTransactionId))));
-  const unrelatedPositiveGap = window.complete !== true || !collectionPresent
-    || !((mapDoc && mapDoc.mappings) || []).some(m => atlasAccountRole(m) === 'household-cash'
-      && m.canonical && m.canonical.id === 'chequing-a')
-    || !dateOnly(window.startDate) || !dateOnly(window.endDate) || splitUnreconciled;
+  const unrelatedPositiveGap = window.complete !== true || splitUnreconciled;
   const gapRowsAttributable = droppedCoverageRows > 0 || droppedCategoryRows.length > 0
     || unprovenPostingRows.length > 0 || foreignCurrencyGapRows.length > 0;
   const coverageOutsideBills = transactionCoverage === 'incomplete' && gapRowsAttributable
