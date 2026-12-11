@@ -31,8 +31,9 @@ async function run() {
     assert.equal(await funded.isVisible(), true);
     // Owner-closed goal (owner routing on #2307, 02:59 UTC): the Completed badge replaces the Paid row, Spent of the goal beneath.
     assert.match(await paid.locator('.sc-a').innerText(), /Completed\s*\$100 spent of \$100/);
-    // #2248 (Dale, 2026-12-07): a goal funded to its need shows the Funded badge, with its funding under it.
-    assert.match(await funded.innerText(), /Funded\s*\$100 funded/, 'fully funded without a settlement');
+    // #2248 (Dale, 2026-12-07): a goal funded to its need is not Paid. Since the Savings card wording change its row reads '$funded of $goal'
+    // (here $100 of $100), with no Funded word and no Paid badge.
+    assert.match(await funded.innerText(), /\$100 of \$100/, 'fully funded without a settlement');
     assert.doesNotMatch(await funded.innerText(), /Paid\b/);
     await paid.click();
     const dialog = page.getByRole('dialog', { name: 'Invented settled goal' });
