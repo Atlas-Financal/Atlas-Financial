@@ -96,6 +96,21 @@ async function proveBillsBalanceOutsideOmission() {
   assert.equal(newer.bills.now.amount, null, 'a newer posted Bills movement keeps the reading withheld');
   assert.equal(newer.bills.now.trust, 'unavailable');
   spendingStillHeld(newer, 'newer Bills movement');
+
+  // 7. Conflicting pending copies of ONE identity (the observer counts the identity once, as before). When the copies sit on different
+  //    accounts and one is Bills, the refused group includes Bills, whichever copy comes first. Held in both input orders; when every
+  //    copy is outside Bills the balance publishes.
+  const dup = (account, amount) => ({ id: 5001, date: '2026-10-11', amount, category: 'Groceries', payee: 'Invented duplicate', account, pending: true });
+  for (const [why, rows] of [['outside copy first', [dup('chequing-b', 11), dup('chequing-a', 12)]],
+    ['Bills copy first', [dup('chequing-a', 12), dup('chequing-b', 11)]]]) {
+    const mixedIdentity = served(rows);
+    assert.deepEqual(mixedIdentity.packet.transactionCoverageCauses, ['row-dropped'], why + ': the identity is dropped and counted once');
+    held(mixedIdentity, 'conflicting copies across Bills and another account (' + why + ')');
+  }
+  const bothOutside = served([dup('chequing-b', 11), dup('chequing-b', 12)]);
+  assert.equal(bothOutside.packet.coverageOutsideBills, true, 'every copy is outside Bills');
+  assert.equal(bothOutside.bills.now.amount, BILLS_READING);
+  spendingStillHeld(bothOutside, 'conflicting copies all outside Bills');
 }
 
 module.exports = { proveBillsBalanceOutsideOmission };

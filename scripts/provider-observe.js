@@ -7597,12 +7597,14 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
           cardCoverageUnconfirmed.push({ ref, date: d, reason: 'transaction-amount-or-date-unconfirmed' });
         }
       }
-      if (!counted && COVERAGE_ACCOUNT_ROLES.has(atlasAccountRole(mapping))
-          && droppedRowInCoverage(tx.date, window)) {
-        noteDroppedRow(tx);
-        droppedCoverageRows += 1;
+      if (COVERAGE_ACCOUNT_ROLES.has(atlasAccountRole(mapping)) && droppedRowInCoverage(tx.date, window)) {
+        // The identity still counts once; #2433: every member's account is checked for proof it is outside Bills.
+        if (!counted) {
+          noteDroppedRow(tx);
+          droppedCoverageRows += 1;
+          counted = true;
+        }
         noteGapRow(tx);
-        counted = true;
       }
     }
   }
