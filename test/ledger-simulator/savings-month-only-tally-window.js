@@ -93,9 +93,34 @@ function proveSavingsMonthOnlyFinishSeam() {
   assert.equal(finish({ reading: '2026-10-16' }, '2026-10-16'), null, 'a date that is not a 15th is not month-only');
   assert.equal(finish(null, '2026-10-15'), null, 'no commitment is not month-only');
 }
+// #2410 group follow-up (Dot FINISH, #2307 7609894018): the per-link month end, evaluated from the production source with the month-only
+// helper above as its one dependency. Only a commitment link, or a group link whose resolver found exactly one eligible commitment, reaches
+// the month-only check; every other link keeps the incumbent window (null).
+function monthOnlyLinkFinishFromSource() {
+  const source = fs.readFileSync(path.join(__dirname, '../../public/forecast-savings.js'), 'utf8');
+  const start = source.indexOf('  function savingsMonthOnlyLinkFinish(');
+  assert.ok(start >= 0, 'the production link helper is present');
+  const end = source.indexOf('\n  }\n', start);
+  assert.ok(end > start, 'the production link helper ends');
+  return new Function('savingsMonthOnlyFinish', source.slice(start, end + 5) + '; return savingsMonthOnlyLinkFinish;')(monthOnlyFinishFromSource());
+}
+function proveSavingsMonthOnlyLinkFinishSeam() {
+  const link = monthOnlyLinkFinishFromSource();
+  const plan = { commitments: [{ id: 'kite', reading: '2026-10-15' }, { id: 'loom', reading: '2026-10-15' },
+    { id: 'exact', date: '2026-10-15', reading: '2026-10-15' }] };
+  assert.equal(link(plan, 'commitment', ['kite'], '2026-10-15'), '2026-10-31', 'a month-only commitment link reaches month end');
+  assert.equal(link(plan, 'group', ['kite'], '2026-10-15'), '2026-10-31', 'a group link with exactly one month-only commitment reaches month end');
+  assert.equal(link(plan, 'group', ['exact'], '2026-10-15'), null, 'a group link whose one commitment has an exact day keeps the incumbent window');
+  assert.equal(link(plan, 'group', ['kite', 'loom'], '2026-10-15'), null, 'a group link with two matches (ambiguous) keeps the incumbent window');
+  assert.equal(link(plan, 'group', [], '2026-10-15'), null, 'an unresolved group link keeps the incumbent window');
+  assert.equal(link(plan, 'group', ['missing'], '2026-10-15'), null, 'a group id that is not a plan commitment keeps the incumbent window');
+  assert.equal(link(plan, 'yearly-bill', ['kite'], '2026-10-15'), null, 'a yearly-bill link keeps the incumbent window');
+  assert.equal(link(plan, 'budget-reserve', ['kite'], '2026-10-15'), null, 'a budget-reserve link keeps the incumbent window');
+}
 
 async function proveSavingsMonthOnlyTallyWindow() {
   proveSavingsMonthOnlyFinishSeam();
+  proveSavingsMonthOnlyLinkFinishSeam();
   // 31-day month, open on its last full day: the purchase on day 30 is inside the month, outside the old planning-day window (through the 29th).
   for (const pooled of [true, false]) {
     const label = pooled ? 'pooled' : 'unpooled';
@@ -153,14 +178,41 @@ async function proveSavingsMonthOnlyTallyWindow() {
       'an occurrence in a different month from the goal wording is unresolved: no month-end window');
   }
 
-  // Control: a tag link that resolves through a GROUP is not a uniquely resolved commitment occurrence: its window is not extended.
-  const viaGroup = await show({ ...OCT, bought: '2026-10-30', read: '2026-10-31', edits: [input => {
+  // #2410 group follow-up (Dot FINISH, #2307 7609894018): a tag link that resolves through a GROUP whose resolver finds exactly one eligible,
+  // genuinely month-only commitment occurrence on the link date reaches month end too. Red on main (Spent $0, not listed). Late-month Spent,
+  // the transaction record, Remaining and the card claim agree, as for a direct link.
+  const inGroup = (...more) => [input => {
     const plan = input.data.plan;
     plan.groups = [{ id: 'invented-project', label: 'Invented project' }];
     plan.commitments.find(item => item.id === 'kite').group = 'invented-project';
     for (const link of kiteLinks(input)) link.goalRef = { kind: 'group', id: 'invented-project' };
-  }] });
-  assert.deepEqual([viaGroup.spent, viaGroup.listed], ['$0', false], 'a group-resolved link keeps the incumbent window');
+  }, ...more];
+  const viaGroup = await show({ ...OCT, bought: '2026-10-30', read: '2026-10-31', edits: inGroup() });
+  assert.deepEqual([viaGroup.spent, viaGroup.goal, viaGroup.remaining, viaGroup.listed, viaGroup.claim],
+    ['$60', '$251.85', '$191.85', true, [191.85, 191.85]], 'a group link with one month-only commitment: late-month Spent, record, Remaining and claim agree');
+  const groupLast = await show({ ...NOV, bought: '2026-11-30', read: '2026-12-01', edits: inGroup() });
+  assert.deepEqual([groupLast.spent, groupLast.listed], ['$60', true], 'a group link: a purchase on the last day of a 30-day month is in Spent and the record');
+  const groupInside = await show({ ...OCT, bought: '2026-10-28', read: '2026-10-29', edits: inGroup() });
+  assert.deepEqual([groupInside.spent, groupInside.remaining, groupInside.claim], ['$60', '$191.85', [191.85, 191.85]], 'a group link inside the incumbent window: unchanged');
+  const groupPost = await show({ ...OCT, bought: '2026-11-02', read: '2026-11-03', edits: inGroup() });
+  assert.deepEqual([groupPost.spent, groupPost.listed], ['$0', false], 'a group link: no new 14 days after month end');
+  const groupCapped = await show({ ...OCT, bought: '2026-10-30', read: '2026-10-31', edits: inGroup(input => {
+    for (const link of kiteLinks(input)) link.effectiveThrough = '2026-10-29';
+  }) });
+  assert.deepEqual([groupCapped.spent, groupCapped.listed], ['$0', false], 'a group link: the configured effective-through date still bounds it');
+
+  // Negative controls (unchanged from main): a group whose one commitment has an exact day-15 date keeps the incumbent window; a group
+  // occurrence in a different month from the goal wording stays unresolved; a group with two month-only commitments on the link date is
+  // ambiguous and stays unresolved. Yearly-bill and budget-reserve links are covered at the seam above.
+  const groupExact = await show({ bought: '2026-10-30', read: '2026-10-31', edits: inGroup(setExact('2026-10-15')) });
+  assert.equal(groupExact.present, false, 'a group link to an exact-date day-15 commitment gets no month-end window: it has left the card, as on main');
+  const groupOther = await show({ when: 'October 2026', occurrence: '2026-11-15', bought: '2026-10-30', read: '2026-10-31', edits: inGroup() });
+  assert.deepEqual([groupOther.spent, groupOther.listed, groupOther.claim], ['\u2014', false, [null, null]], 'a group link in a different month: unresolved, as on main');
+  const groupTwo = await show({ ...OCT, bought: '2026-10-30', read: '2026-10-31', edits: inGroup(input => {
+    const loom = input.data.plan.commitments.find(item => item.id === 'loom');
+    delete loom.date; loom.when = 'October 2026'; loom.group = 'invented-project';
+  }) });
+  assert.deepEqual([groupTwo.spent, groupTwo.listed, groupTwo.claim], ['\u2014', false, [null, null]], 'a group with two month-only commitments on the link date is ambiguous: unresolved, as on main');
 }
 
 module.exports = { proveSavingsMonthOnlyTallyWindow };
