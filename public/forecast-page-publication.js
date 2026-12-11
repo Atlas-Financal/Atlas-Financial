@@ -726,6 +726,12 @@
   // page shows (#1669: a current view's retained card lines); total stays on the view's own observation.
   function stackCreditBreakdown(entry, bills, displayCredit = entry?.credit) {
     if (!entry || !entry.credit) return null;
+    if (entry.minimumDisclosure === true) {
+      const rows = displayCredit.lines.filter(line => !line.minimum.reasons.includes('no-minimum-due-in-period'))
+        .map(line => ({ debtId: line.id, amount: null, trust: 'unavailable' }));
+      return { basis: 'minimums', rows, stillToPayBack: { amount: null, trust: 'unavailable' },
+        total: null, trust: 'unavailable' };
+    }
     const minimums = bills && Array.isArray(bills.cardMinimums) ? bills.cardMinimums : null;
     let basis, totalCents;
     if (entry.adjusts) {

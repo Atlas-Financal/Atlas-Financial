@@ -630,11 +630,15 @@
       const start = fwd ? sd : record.dueDate, end = fwd ? record.dueDate : sd;
       const dateBad = scheduledCounts.get(sd) > 1 || !dueOk || dueCounts.get(record.dueDate) > 1 || (start !== end && occurrences(row, start, end).length > 1)
         || (Object.prototype.hasOwnProperty.call(record, 'dateConfidence') && record.dateConfidence !== 'confirmed' && record.dateConfidence !== 'estimated');
-      const fieldsOk = record.currency === 'cad' && record.confidence === 'confirmed' && cents(record.minimum) != null && (!Object.prototype.hasOwnProperty.call(record,
+      const otherFieldsOk = record.currency === 'cad' && record.confidence === 'confirmed' && (!Object.prototype.hasOwnProperty.call(record,
         'paymentsReflectedThrough') || (date(record.paymentsReflectedThrough) && record.paymentsReflectedThrough <= record.dueDate));
-      if (!dateBad && fieldsOk) state.records.push(record);
+      const amountOk = cents(record.minimum) != null;
+      if (!dateBad && otherFieldsOk && amountOk) state.records.push(record);
       else {
-        state.dateUnknown = state.dateUnknown || dateBad; state.invalid.set(sd, { scheduledDate: sd, dueDate: !dateBad ? record.dueDate : null, dateUnknown: !!(state.invalid.get(sd)?.dateUnknown || dateBad) });
+        const fractionalMinimum = !dateBad && otherFieldsOk && !amountOk && typeof record.minimum === 'number'
+          && record.minimum >= 0 && Number.isSafeInteger(Math.round(record.minimum * 100));
+        state.dateUnknown = state.dateUnknown || dateBad; state.invalid.set(sd, { scheduledDate: sd, dueDate: !dateBad ? record.dueDate : null,
+          dateUnknown: !!(state.invalid.get(sd)?.dateUnknown || dateBad), ...(fractionalMinimum ? { fractionalMinimum: true } : {}) });
       }
     }
     return state.records;
@@ -12616,7 +12620,47 @@
   // Other, including card-paid bills and scheduled fees, is the remainder so the split equals the total to the cent.
   // Covered or pending minimums keep the scheduled amount. An unknown total withholds the split.
   // The itemised rows are kept only when their Other cents agree with the remainder.
-  function periodAssignedBillParts(bills, amountOf, plan, total, localBillsOnly) {
+  function periodAssignedBillParts(bills, amountOf, plan, total, localBillsOnly, disclosureUnknowns) {
+    if (Array.isArray(disclosureUnknowns)) {
+      const context = stackBillPartContext(plan);
+      const affected = new Set();
+      for (const gap of disclosureUnknowns) {
+        if (gap.carrier !== 'obligation' || gap.reason !== 'statement-occurrence-invalid' || gap.dateUnknown
+          || !gap.scheduledDate || !context.cardOf.has(String(gap.id))) return null;
+        const matches = (plan.obligations || []).filter(row => row && String(row.id) === String(gap.id));
+        if (matches.length !== 1) return null;
+        const state = {};
+        CardMinimumContract.statementRows(matches[0], occurrences, state);
+        const invalid = state.invalid?.get(gap.scheduledDate);
+        if (state.dateUnknown || invalid?.fractionalMinimum !== true || invalid.dueDate !== gap.date) return null;
+        affected.add(context.cardOf.get(String(gap.id)));
+      }
+      if (!affected.size) return null;
+      const peerRows = new Map(), marks = [];
+      const amount = amountOf || billAssignedAmount;
+      for (const row of bills || []) {
+        const place = stackBillPartOf(row, context);
+        if (place?.part !== 'cardMinimum' || affected.has(place.debtId)) continue;
+        const value = amount(row);
+        const c = value == null ? null : savingsCents(value, true);
+        if (c == null) return null;
+        const peer = peerRows.get(place.debtId) || { rows: [], cents: 0 };
+        peer.rows.push(row);
+        peer.cents += c;
+        if (!Number.isSafeInteger(peer.cents)) return null;
+        peerRows.set(place.debtId, peer);
+        marks.push({ row, ...place, cents: c });
+      }
+      const minimums = [];
+      for (const [debtId, peer] of peerRows) {
+        const amountForCard = peer.cents / 100;
+        const trust = periodWaterfallTotalTrust(peer.rows, amountForCard, amount);
+        minimums.push({ debtId, amount: trust === 'unavailable' ? null : amountForCard, trust });
+      }
+      for (const debtId of affected) minimums.push({ debtId, amount: null, trust: 'unavailable' });
+      CardPeriodMovement?.rememberMinimumBillRows(minimums, marks);
+      return minimums; // for display only: never disguise this as a complete assigned-bill split
+    }
     if (!localBillsOnly && (typeof total !== 'number' || !Number.isFinite(total))) return null;
     const amount = amountOf || billAssignedAmount;
     const context = stackBillPartContext(plan);
@@ -12783,7 +12827,7 @@
     }
     return worst;
   }
-  function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges, unconfirmedCards) {
+  function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges, unconfirmedCards, displayMinimums) {
     // The card module is loaded with Forecast on every page (index.html) and in node (require); a harness that evaluates
     // this file alone publishes no card target and keeps the minimums, as before this ruling.
     if (!CardPeriodMovement || !Array.isArray(debts) || !window) return null;
@@ -12794,8 +12838,11 @@
       liveOverlay: opts.cardLiveOverlay || null,
       otherCardCharges,
     });
-    const split = minimums ? { cardMinimums: minimums.map(card => ({ debtId: card.debtId, amount: card.amount })),
-      trust: splitTrust || 'calculated', occurrencePaid: CardPeriodMovement.earlyMinimumPayments(minimums, window.start,
+    const shownMinimums = minimums || displayMinimums;
+    const split = shownMinimums ? {
+      cardMinimums: minimums ? minimums.map(card => ({ debtId: card.debtId, amount: card.amount })) : shownMinimums,
+      trust: minimums ? splitTrust || 'calculated' : 'unavailable', ...(minimums ? {} : { displayOnly: true }),
+      occurrencePaid: CardPeriodMovement.earlyMinimumPayments(shownMinimums, window.start,
         spendingCycle.bind(null, plan), expectedCreditLineMinimumCents.bind(null, plan)) } : null;
     const beyond = new Map();
     for (const row of (beyondMinimum && Array.isArray(beyondMinimum.rows) ? beyondMinimum.rows : [])) {
@@ -12806,7 +12853,8 @@
     const credit = CardPeriodMovement.stackCreditLines(publication, split, util ? util.rows : null, beyond,
       CardPeriodMovement.heldCardIds(unconfirmedCards));
     if (!credit) return null;
-    if (!minimums) return { credit, adjustmentCents: null, trust: 'unavailable', remainderTrust: 'unavailable' };
+    if (!minimums) return { credit, adjustmentCents: null, trust: 'unavailable', remainderTrust: 'unavailable',
+      ...(displayMinimums ? { minimumDisclosure: true } : {}) };
     const lineIds = new Set(credit.lines.map(line => String(line.id)));
     let minimumCents = 0, unlinedCents = 0;
     for (const card of minimums) {

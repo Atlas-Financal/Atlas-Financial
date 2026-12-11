@@ -1386,6 +1386,11 @@
         && !windowLoadUnknowns.some(u => u.dateUnknown);
       const billLoadParts = periodBillLoad == null && !localBillRowsOnly ? null
         : periodAssignedBillParts(assignedBillRows, deductedBillAmount, plan, periodBillLoad, localBillRowsOnly);
+      // When a dated statement price alone is malformed, keep the proved
+      // peer minima for display. Neither the monetary split nor its trust changes.
+      const displayMinimums = role === 'active' && !planUnavailable && !billLoadParts && billLoadUnknown
+        && !planBillAmountUnknown && !unknownLoadRows.length
+        ? periodAssignedBillParts(assignedBillRows, deductedBillAmount, plan, null, false, windowLoadUnknowns) : null;
       // The split counts the assigned rows; a completed period publishes their
       // qualified copies, so each mark names the row this view publishes.
       if (billLoadParts && billLoadParts.rows && qualifiedBillCopy) {
@@ -1460,7 +1465,7 @@
       const cardCredit = !planUnavailable
         ? periodCardCredit(plan, debts, asOf, window, opts, billLoadParts && billLoadParts.cardMinimums, periodBillLoadTrust,
           cardTargetBeyondMinimum(cardCoverage, window, asOf), budget.otherCardCharges,
-          cardCoverage.unconfirmedCards || []) : null;
+          cardCoverage.unconfirmedCards || [], displayMinimums) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
       const cardAdjustmentCents = !lookback && scopedRefresh ? null : cardAdjusts ? cardCredit.adjustmentCents : 0;
       const afterHouseholdBudget = afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null
