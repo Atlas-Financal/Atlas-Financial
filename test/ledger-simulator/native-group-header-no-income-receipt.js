@@ -7,14 +7,19 @@
 //   S1 scheduled benefit, ordinary pairing (overlayChildBenefitMatches)         no identity rule
 //   S2 one-off planned income, unflagged exact amount (isExpectedIncomeSettlementCredit)   planned date later than the credit
 //   S3 one-off planned income, same-date exact (exactFor)                        income-flagged credit on the planned date
-//   S4 one-off planned income, configured identity (identity-qualified receipt)  a named-category credit, so S2 and S3 refuse it
-//   S5 shared identity receipt (singleIdentityIncomeReceipt), current period and completed window
+//   S4 one-off planned income, configured identity (identity-qualified receipt)  a named-category credit, so S2 and S3 refuse it; ISOLATED check (opening entry stripped)
+//   S5 shared identity receipt (singleIdentityIncomeReceipt), current period (ISOLATED, opening entry stripped) and completed window
 // The veto is additive: a legacy split parent (has_children alone), a split parent whose child is present, a pending credit, an ambiguous
 // pair and a transfer keep exactly their incumbent outcome. A genuine member or standalone credit still settles once.
 // Invented household from test/acceptance/harness.js. Observation 2026-10-16 unless a case says otherwise; payday cycle 2026-10-09..22.
-// "Opening backed": the observer also lists a same-day occurrence among the opening cash's represented events, a separate mechanism this
-// change does not touch. Where a case must isolate the receipt helper, that one entry is removed from the served plan (strip) and a control
-// keeps it, asserting the opening-backed outcome is unchanged.
+//
+// SCOPE (desk ruling #2307 7617093124 and 7617140831): S1 to S5 prove the five Forecast checks IN ISOLATION. S4 and S5 remove the occurrence's
+// opening-cash entry ("strip") so that only the Forecast check under test can settle the row. They do NOT prove the full served route is fixed.
+// KNOWN GAP, tracked as #2466 (not fixed here; #2461 stays open): scripts/live-plan.js promotes the observer's identity candidate into the opening
+// cash's represented events before these checks run, so a native header linked by an identity rule still reads received, represented and
+// already in cash on the unmodified served path, and the same happens on main. The "no-strip" blocks below reproduce that bypass and pin
+// today's behaviour so it is visible; #2466 flips those assertions (a header must read unreceived), it must not be treated as correct.
+// A genuinely cash-backed standalone receipt (a real linked credit that the opening cash includes) is a separate control and stays settled.
 const assert = require('node:assert/strict');
 const H = require('../acceptance/harness');
 const Live = require('../../scripts/live-plan');
@@ -124,8 +129,8 @@ async function proveNativeGroupHeaderNoIncomeReceipt() {
   assert.notEqual(s3(c => [c(7003, ONE_OFF, { ...inc, raw: { has_children: true } }), c(7903, 40, { payee: 'Invented other', raw: { parent_id: 7003 } })]).item.reconciledFrom, 'unique-unmatched-same-date',
     'S3: a legacy split parent whose child is present stays skipped');
 
-  // ---- S4 one-off, configured identity. A named-category credit (never an income settlement) on the planned date, so S2 and S3 refuse
-  // it and only the identity link can settle the row; the opening-backed entry is removed to isolate the matcher. ----
+  // ---- S4 one-off, configured identity: the identity-qualified receipt check IN ISOLATION. A named-category credit (never an income
+  // settlement) on the planned date, so S2 and S3 refuse it and only the identity link can settle the row; the opening entry is stripped. ----
   const s4 = (build, strip = true) => serve(planned('2026-10-15'), build, { identity: [identityRule('planned-refund', REFUND_PAYER)], strip });
   const named = { payee: REFUND_PAYER, category: 'Groceries', date: '2026-10-15' };
   const soloLink = s4(c => [c(7201, ONE_OFF, named)]);
@@ -137,9 +142,13 @@ async function proveNativeGroupHeaderNoIncomeReceipt() {
     assert.equal(got.item.status, 'arriving', 'S4: ' + label + ' cannot settle the one-off');
     assert.equal(got.item.reconciledFrom ?? null, null);
   }
-  // the opening cash independently backs the occurrence: the header keeps the incumbent opening-backed outcome (not rewritten).
-  assert.deepEqual(state(s4(c => [c(7002, ONE_OFF, { ...named, raw: NATIVE.parent })], false).item), ['received', 'represented', null, true],
-    'S4: an opening-backed occurrence is left as the opening cash states it');
+  // Genuinely cash-backed control (no strip): a real standalone linked credit that the opening cash includes stays settled.
+  assert.deepEqual(state(s4(c => [c(7201, ONE_OFF, named)], false).item), ['received', 'represented', null, true], 'S4 control: a cash-backed standalone receipt stays settled');
+  // KNOWN GAP #2466 (not fixed here): with the opening entry left in place, scripts/live-plan.js has already promoted the header's identity
+  // candidate into opening cash, so the header reads received, represented and in cash, exactly as on main. #2466 must flip these to unreceived.
+  for (const [label, raw] of [['is_group_parent', NATIVE.parent], ['is_group', NATIVE.plainFlag], ['child declared, not emitted', refs(7002)]]) {
+    assert.deepEqual(state(s4(c => [c(7002, ONE_OFF, { ...named, raw })], false).item), ['received', 'represented', null, true], 'KNOWN GAP #2466 (' + label + ')');
+  }
   assert.deepEqual(state(s4(c => [c(7003, ONE_OFF, { ...named, raw: { has_children: true } })]).item), state(soloLink.item), 'S4: a linked legacy parent-only split is read as before');
   assert.equal(s4(c => [c(7003, ONE_OFF, { ...named, raw: { has_children: true } }), c(7903, 40, { payee: 'Invented other', raw: { parent_id: 7003 } })]).item.status, 'arriving',
     'S4: a linked legacy split parent with an emitted child stays skipped (the incumbent split filter)');
@@ -156,7 +165,11 @@ async function proveNativeGroupHeaderNoIncomeReceipt() {
     assert.equal(got.benefitRow.status, 'unresolved', 'S5 current: ' + label + ' cannot mark the occurrence received');
     assert.notEqual(got.benefitRow.settlement, 'represented');
   }
-  assert.ok(settled(s5(15, '2026-10-15', NATIVE.parent, false).benefitRow), 'S5: an opening-backed occurrence stays as the opening cash states it');
+  assert.ok(settled(s5(15, '2026-10-15', {}, false).benefitRow), 'S5 control: a cash-backed standalone receipt stays settled');
+  // KNOWN GAP #2466 (not fixed here): the unstripped header is promoted into opening cash by scripts/live-plan.js and reads received; #2466 flips this.
+  for (const [label, raw] of [['is_group_parent', NATIVE.parent], ['is_group', NATIVE.plainFlag], ['child declared, not emitted', refs(7301)]]) {
+    assert.ok(settled(s5(15, '2026-10-15', raw, false).benefitRow), 'KNOWN GAP #2466 (' + label + ')');
+  }
   const past = got => got.rows.find(r => r.role === 'past' && r.date === '2026-10-03');
   assert.deepEqual([past(s5(3, '2026-10-03', {}, false)).status, past(s5(3, '2026-10-03', {}, false)).settlement], ['received', 'opening'], 'S5 control: a linked standalone credit settles the completed window');
   for (const [label, raw] of [['a parent-only native header', NATIVE.parent], ['a native header declaring a child it does not emit', refs(7301)]]) {
