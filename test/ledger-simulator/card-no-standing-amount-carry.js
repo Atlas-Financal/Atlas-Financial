@@ -2,8 +2,8 @@
 // #2386 S1 (owner rule, Dale, #821 7551983625; Dot, #2307 7590736916 and 7594141358 (b)): a card month with no statement yet is planned
 // at the row's own previous statement minimum, estimated, even when the monthly row carries no standing plan amount of its own, so the
 // line is never blank. Invented data only, through the real observer, live plan and the served page. The statement for the month wins
-// when it exists; a row with no earlier statement, an explicit zero or null amount and a fixed interest minimum are not changed (asserted
-// below), and a later statement is never read for an earlier month; dates, cash and paid markers are untouched. The dated amount schedule
+// when it exists. With no statement or standing amount, #2445 shows one due row without a figure; explicit zero and fixed-interest
+// behavior remain separate, and a later statement is never read for an earlier month. The dated amount schedule
 // precedence is proven in test-future-minimums-carry-current (section 6, with a mutant): the served harness publishes no row for a card
 // with an amount schedule even on main, so it cannot show it here.
 const assert = require('node:assert/strict');
@@ -65,9 +65,27 @@ async function proveNoStandingAmountCarriesPreviousStatement() {
   const statedOctober = await read({ statements: [SEPTEMBER, OCTOBER] });
   assert.equal(JSON.stringify(statedOctober.pick), JSON.stringify(['2026-10-26', 31, 'confirmed']), 'the October statement replaces the stand-in');
   assert.equal(statedOctober.figures, JSON.stringify({ minimum: 31, trust: 'calculated', bills: 31, surplusCredit: 31 }));
-  // (3) No earlier qualified statement: nothing is invented (the line stays unknown, as before this change).
+  // (3) No statement or standing amount: disclose the scheduled occurrence, not a figure or settlement.
   const none = await read({ statements: [] });
-  assert.equal(none.row, null, 'no earlier statement: no figure is invented');
+  const rows = none.due.bills.filter(bill => bill.id === 'travel');
+  assert.equal(rows.length, 1, 'the unpriced October minimum appears exactly once');
+  assert.equal(none.row.date, '2026-10-25', 'use the scheduled date');
+  assert.equal(none.row.amountUnknown, true);
+  assert.equal(none.row.glanceKind, 'still-due');
+  assert.equal(none.row.displayAmountBasis, 'schedule');
+  for (const key of ['amount', 'planned', 'actual', 'remaining']) {
+    assert.equal(none.row[key], null, 'no invented or carried ' + key);
+  }
+  assert.notEqual(none.row.stackBillPaid, true);
+  assert.notEqual(none.row.status, 'PAID');
+  const figures = JSON.parse(none.figures);
+  for (const key of ['minimum', 'bills', 'surplusCredit']) {
+    assert.equal(figures[key], null, key + ' remains unavailable');
+  }
+  assert.equal(none.due.stackSummary.credit.totals.deduction.amount, null);
+  assert.equal(none.due.periodBillLoad, null);
+  assert.equal(none.due.balanceAfterDeductions, null);
+  assert.equal(none.due.stackSummary.surplus.amount, null);
   // (4) An explicit zero is not "absent": it keeps its own path and is not replaced by the statement.
   const zero = await read({ amount: 0 });
   assert.equal(zero.row, null, 'an explicit zero standing amount is not made the previous statement');
