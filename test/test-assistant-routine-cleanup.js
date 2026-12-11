@@ -205,7 +205,7 @@ async function runtimeFixture(real = false, recipe = instruction) {
 function independentFigures(inputs) {
   const r = Live.fromObservation({ data: inputs.data, payload: inputs.payload, accountMap: inputs.accountMap, identity: inputs.identity });
   const packet = r.data.liveOverlay.currentPeriodActuals;
-  assert.equal(packet.transactions.filter(t => t.categoryLabel === 'Groceries' && t.amount > 0 && !t.pending).reduce((s,t) => s+t.amount,0), 80+52+23);
+  assert.equal(packet.transactions.filter(t => t.categoryLabel === 'Groceries' && t.amount > 0 && !t.pending && !t.isGroup).reduce((s,t) => s+t.amount,0), 80+52+23);
   assert.equal(packet.transactions.filter(t => t.categoryLabel === 'Restaurants').reduce((s,t) => s+t.amount,0), 30);
   assert.equal(r.data.plan.startingCash.breakdown.filter(c => c.id !== 'savings').reduce((s,c) => s+c.value,0), 300+100+1000-120-80-30-35+20);
   const forecast = F.baselineTrajectory(r.data.plan, r.data.debts, r.data.meta.asOf,
