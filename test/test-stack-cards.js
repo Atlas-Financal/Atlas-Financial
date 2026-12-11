@@ -385,6 +385,25 @@ registered = {}; delete globalThis.StackBlocks; delete require.cache[require.res
 require(file); // loads inertly with no StackBlocks
 assert.deepStrictEqual(registered, {});
 globalThis.StackBlocks = STUB; // the checks below render again, through the shell's money format
+// Completed grouping is a layout change only: native disclosure, unchanged targets, and no effect on open rows.
+{
+  const current = { key: 'fixture-finished', completed: { plannedCost: 25, trust: 'calculated' } };
+  const closed = { key: 'fixture-closed', label: 'Fixture closed goal', ownerPaid: true, completed: { plannedCost: 20 } };
+  const open = { id: 'fixture-open', label: 'Fixture open goal', saved: 10, needed: 12 };
+  const finished = { id: current.key, label: 'Fixture finished goal', saved: 0, needed: 0 };
+  const totals = { saved: 10, needed: 12, unallocated: 5 };
+  const markup = (items, details) => buildCardsHTML(ctx(withSavings({ items, details, totals })));
+  const shown = markup([finished, open], [current, closed]);
+  const parts = /<details class="sc-completed"><summary><b>COMPLETED<\/b><\/summary>([\s\S]*?)<\/details>/.exec(shown);
+  assert(parts, 'the Completed disclosure exists and has no open attribute');
+  assert(parts[1].includes('data-stack-sheet="savings:fixture-finished"'), 'the current-period completed goal keeps its sheet');
+  assert(parts[1].includes('data-stack-sheet="savings:fixture-closed"'), 'the previously closed goal keeps its sheet');
+  assert(!parts[1].includes('Fixture open goal'), 'open goals stay outside the group');
+  assert(shown.indexOf('Fixture open goal') < parts.index && shown.indexOf('Unallocated', parts.index) > parts.index + parts[0].length,
+    'the group follows open goals and precedes Unallocated');
+  assert(!markup([open], []).includes('class="sc-completed"'), 'no empty disclosure for an open-only card');
+  assert(markup([], [closed]).includes('data-stack-sheet="savings:fixture-closed"'), 'a closed-only card still lists the goal');
+}
 console.log('test-stack-cards: ok');
 
 

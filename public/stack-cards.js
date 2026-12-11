@@ -316,24 +316,27 @@
       return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target) + '><span><b class="sc-n">' + esc(label) +
         '</b></span>' + right + (target ? RCV : '') + '</li>';
     };
+    var closedGoals = [];
     var paidRows = paid.map(function (i) {
       // Owner-closed Savings goal (owner, #2307 routing 02:59 UTC): the Completed badge replaces its Paid row, with Spent of the goal's
       // published planned cost beneath; a linked-payment Paid row (#2382) is unchanged.
       if (i.ownerPaid && i.completed) {
         var of = itemFacts(i), goalText = of ? of.completedText : null;
-        return fundedRow(i.label, i.completed.trust, of && of.spentText != null && goalText != null ? of.spentText + ' spent of ' + goalText
-          : of && of.retainedLine ? of.retainedLine : null, 'savings:' + i.key, 'Completed');
+        closedGoals.push(fundedRow(i.label, i.completed.trust, of && of.spentText != null && goalText != null ? of.spentText + ' spent of ' + goalText
+          : of && of.retainedLine ? of.retainedLine : null, 'savings:' + i.key, 'Completed'));
+        return '';
       }
       var amount = money(i.commitmentCost.paid?.amount);
       return row(i.label, amount == null ? 'Paid' : 'Paid ' + amount, null, null, null, 'savings:' + i.key, true);
     }).join('');
-    if (!items.length && !paidRows) {
+    if (!items.length && !paidRows && !closedGoals.length) {
       if (!t.balanceHeadTrust) return ''; // no goals in this period's pour
       var remainder = row('Unallocated', money(t.unallocated), null, t.trust, null);
       return strip('savings', 'Savings', 'Balance', money(t.balance), null, 0, '<ul class="sc-list">' + remainder + '</ul>',
         null, null, isEst(t.balanceHeadTrust), true);
     }
-    var body = '<ul class="sc-list">' + items.map(function (i) {
+    var finishedGoals = [];
+    var openRows = items.map(function (i) {
       // #1808 (Dale, #821 7263574345): the row is always funded / needed with its bar on funding, tagged purchases
       // or not. Spent and what remains are in the opened item.
       var sheetDetail = details.get(i.id), target = sheetDetail ? 'savings:' + i.id : null;
@@ -350,8 +353,9 @@
       // Spent of the Goal beneath when both are published; a missing or retained operand prints no invented amount.
       if (detail && detail.completed && isNum(detail.completed.plannedCost)) {
         var cf = itemFacts(detail), done = cf ? cf.completedText : null;
-        return fundedRow(i.label, detail.completed.trust, cf && cf.spentText != null && done != null ? cf.spentText + ' spent of ' + done
-          : cf && cf.retainedLine ? cf.retainedLine : null, target, 'Completed');
+        finishedGoals.push(fundedRow(i.label, detail.completed.trust, cf && cf.spentText != null && done != null ? cf.spentText + ' spent of ' + done
+          : cf && cf.retainedLine ? cf.retainedLine : null, target, 'Completed'));
+        return '';
       }
       if (funded == null) return row(i.label, null, null, null, null, target);
       // Fully funded on Forecast's published claim (fundingBasis.funded, read as published, never recomputed here): the dark Funded
@@ -365,7 +369,11 @@
       }
       // A known funded figure with an unpublished goal keeps the grammar, with the goal slot dashed: never the remaining need.
       return row(i.label, funded, goal == null ? '\u2014' : goal, i.trust, null, target, false, null, ' of ');
-    }).join('') + paidRows + (isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
+    }).join('');
+    var completedRows = finishedGoals.concat(closedGoals).join('');
+    var completedGroup = completedRows ? '<li class="sc-row"><details class="sc-completed"><summary><b>COMPLETED</b></summary>' +
+      '<ul class="sc-list">' + completedRows + '</ul></details></li>' : '';
+    var body = '<ul class="sc-list">' + openRows + paidRows + completedGroup + (isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
     if (t.balanceHeadTrust) // no row is still in the pour (#1802: tally-only rows may remain listed)
       return strip('savings', 'Savings', 'Balance', money(t.balance), null, 0, body, null, null, isEst(t.balanceHeadTrust), true);
     return strip('savings', 'Savings', '', known ? saved : null, known ? needed : null,
