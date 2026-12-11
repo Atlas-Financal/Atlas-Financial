@@ -18,7 +18,7 @@ const { nativeRefundGroup } = require('./savings-refund-posting');
 const TAG = 7721, OTHER = 7722, COST = 120;
 const KINDS = { 'yearly-bill': 'annual', 'budget-reserve': 'tax-cost' };
 
-function world(kind, { history = true, tx = [], links, confidence = 'confirmed', patch } = {}) {
+function world(kind, { history = true, tx = [], links, confidence = 'confirmed', patch, schedule } = {}) {
   const w = H.baseWorld();
   w.savingsPool = {};
   w.accounts.find(a => a.id === 'savings').value = 1000;
@@ -27,7 +27,7 @@ function world(kind, { history = true, tx = [], links, confidence = 'confirmed',
   const id = KINDS[kind];
   if (kind === 'yearly-bill') {
     w.bills = [...w.bills, { id, label: 'Invented annual premium', amount: COST, frequency: 'yearly', month: 10, day: 25, firstDue: '2026-10-25',
-      payingAccount: 'chequing-a', jointCash: false, confidence }];
+      payingAccount: 'chequing-a', jointCash: false, confidence, ...(schedule ? { amountSchedule: schedule } : {}) }];
   } else {
     w.budget = [...w.budget, { id, label: 'Invented tax cost', class: 'reserve', plannedAmount: COST, planningDate: '2026-10-25', confidence }];
   }
@@ -86,12 +86,35 @@ async function proveOnePotTaggedDetailBillReserve() {
     const loose = await run('estimated', { tx: [buy('2026-10-12', 60)], confidence: 'estimated' });
     assert.equal(loose.spent, '$60', at('estimated cost') + ': Spent is still the qualified tally');
     assert.equal(loose.remainingFact.trust, 'estimated', at('estimated cost') + ': Remaining inherits the weaker proof');
-    // Pending: the incumbent pending treatment. Reconciles once when it posts.
+    // Pending: the incumbent pending treatment, and Remaining is an estimate while any part is unsettled. It reconciles once when it posts.
     const pending = await run('pending', { tx: [buy('2026-10-12', 60, { pending: true })] });
     assert.equal(pending.spend.pendingAmount, 60, at('pending') + ': listed as pending');
+    assert.equal(pending.remainingFact.trust, 'estimated', at('pending') + ': a confirmed cost with pending spend is an estimate, not calculated');
+    const pendingRefund = await run('pending refund', { tx: [buy('2026-10-12', 60), buy('2026-10-13', -20, { pending: true })] });
+    assert.ok(pendingRefund.spend.pendingRefundAmount > 0 || pendingRefund.spend.pendingAmount > 0, at('pending refund') + ': pending activity is listed');
+    assert.equal(pendingRefund.remainingFact.trust, 'estimated', at('pending refund') + ': offsetting pending activity is an estimate');
     const posted = await run('posted-after', { tx: [buy('2026-10-12', 60)] });
     assert.equal(posted.spend.pendingAmount, undefined, at('posted') + ': no pending part once posted');
     assert.equal(posted.spend.amount, 60, at('posted') + ': counted once');
+
+    // Occurrence trust (yearly bill): the cost is the SELECTED occurrence's price, so an estimated amount term on a confirmed bill makes
+    // that occurrence's cost an estimate and a confirmed term stays calculated. Pinned on the exact function the page reads for the item's
+    // Goal trust, over the same `<id>@<date>` member key the item carries. (The invented served world cannot publish a pour for a bill that
+    // has an amount schedule, with or without this change, so the estimate bill-confidence case above is the served path.)
+    if (kind === 'yearly-bill') {
+      const bill = extra => ({ id: 'annual', label: 'Invented annual premium', frequency: 'yearly', month: 10, day: 25, firstDue: '2026-10-25', amount: COST,
+        jointCash: false, confidence: 'confirmed', ...extra });
+      const trustFor = (plan, date) => F.savingsLinkTarget.goalTrust(plan, ['annual@' + date]);
+      const term = confidence => [{ from: '2026-10-01', until: '2026-11-01', amount: COST, ...(confidence ? { confidence } : {}) }];
+      assert.equal(trustFor({ bills: [bill({ amountSchedule: term('estimated') })] }, '2026-10-25'), 'estimated',
+        at('estimated term') + ': the selected occurrence is an estimate even on a confirmed bill');
+      assert.equal(trustFor({ bills: [bill({ amountSchedule: term(null) })] }, '2026-10-25'), 'calculated',
+        at('confirmed term') + ': a confirmed term on a confirmed bill is calculated');
+      assert.equal(trustFor({ bills: [bill({ amountSchedule: term('estimated') })] }, '2027-10-25'), 'calculated',
+        at('another occurrence') + ': an estimated term belongs only to its own occurrence');
+      assert.equal(trustFor({ bills: [bill({ confidence: 'estimated' })] }, '2026-10-25'), 'estimated', at('estimated bill'));
+      assert.equal(trustFor({ bills: [bill()] }, '2026-10-25'), 'calculated', at('confirmed bill'));
+    }
 
     // Negative controls: the dashes of main, the same Funded, Goal and Unallocated, and no leaked detail.
     const wrong = [

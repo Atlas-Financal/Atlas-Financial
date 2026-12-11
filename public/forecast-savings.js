@@ -11,7 +11,7 @@
   BILLS_ACCOUNT_ID, CARD_COVERAGE_AGGREGATE_RULE, DESIGNATED_RESERVE_ID, HOUSEHOLD_CHEQUING_IDS,
   SAVINGS_ALIAS, SAVINGS_INSTRUCTIONS_HELD, addDays, aggregateCommitmentCost: aggregateNativeCommitmentCost, below,
   billBelongsOnPaydayWaterfall, billOccurrencePricingValid, billOccurrenceRequirementUnknown,
-  billPricedPerOccurrence, budgetAllowanceDays, calendarPeriodWaterfallsLate: calendarPeriodWaterfalls, cardCoverageState,
+  billOccurrenceAmount, billPricedPerOccurrence, budgetAllowanceDays, calendarPeriodWaterfallsLate: calendarPeriodWaterfalls, cardCoverageState,
   cardCoverageTrust, cardMatchEstimateEligible, cardMatchPeriodRemaining, cardStrictEstimateBasis,
   cashWalkDate, classifyCurrentPeriodTransaction, commitmentCashDate, commitmentFlexibility, commitmentNeed, commitmentOwnerPaid,
   commitmentPaymentLifecycle, commitmentPublicationCost, commitmentRange, commitmentSettledBy,
@@ -182,6 +182,12 @@
         && member.commitmentCost?.taggedSpend?.status !== 'known')) {
       cost.taggedSpend = { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
     }
+    // #1798: the aggregate rebuilds the tally fact from its members' counts. A yearly-bill or reserve member's fact names its weaker
+    // proof (a pending part) with trust 'estimated'; carry that, and only that, so Remaining stays an estimate until the part posts.
+    // Commitment members never carry a trust on their tally, so their aggregate is unchanged.
+    if (cost.taggedSpend?.status === 'known' && members.some(member => member.commitmentCost?.taggedSpend?.trust === 'estimated')) {
+      cost.taggedSpend = { ...cost.taggedSpend, trust: 'estimated' };
+    }
     return cost;
   }
 
@@ -211,7 +217,9 @@
     if (taggedSpend?.status !== 'known') return null;
     const result = unavailableCommitmentCost(day), point = savingsCents(row.need);
     if (point != null) result.originalCost = { status: 'known', amount: point / 100, range: null };
-    result.taggedSpend = taggedSpend;
+    // A pending part (a charge or a refund) has not settled: Remaining is no stronger than an estimate until it posts and replaces it.
+    // The incumbent tally arithmetic is unchanged; only this display fact names the weaker proof (commitment goals are not changed).
+    result.taggedSpend = taggedSpend.pendingAmount > 0 || taggedSpend.pendingRefundAmount > 0 ? { ...taggedSpend, trust: 'estimated' } : taggedSpend;
     return result;
   }
   function savingsGoal(plan, ref, asOf, evidence, disabled, opts) {
@@ -499,15 +507,18 @@
   // The trust of an item's goal: its commitments' own confidence (#2388). A commitment that is not confirmed, or is missing,
   // makes the goal an estimate; Remaining is no stronger than it.
   savingsLinkTarget.goalTrust = function (plan, memberKeys) {
-    const ids = (Array.isArray(memberKeys) ? memberKeys : []).map(key => String(key).split('@')[0]);
+    const keys = (Array.isArray(memberKeys) ? memberKeys : []).map(String), ids = keys.map(key => key.split('@')[0]);
     // #1798: a native yearly bill or budget reserve (no commitment of that id) carries its own stated confidence, never a commitment's.
-    const rows = ids.map(id => {
+    // A yearly bill's cost is the SELECTED occurrence's price: an estimated term on a confirmed bill makes that occurrence an estimate.
+    const rows = ids.map((id, i) => {
       const own = (plan?.commitments || []).filter(item => item?.id === id);
       if (own.length) return own;
       const bills = (plan?.bills || []).filter(bill => bill?.id === id && bill.frequency === 'yearly');
       const reserves = (plan?.budget?.categories || []).filter(category => category?.id === id && category.class === 'reserve');
-      return bills.length + reserves.length === 1 && !(bills.length && (plan?.budget?.categories || []).some(category => category?.id === id))
-        ? bills.concat(reserves) : own;
+      if (bills.length + reserves.length !== 1 || bills.length && (plan?.budget?.categories || []).some(category => category?.id === id)) return own;
+      if (!bills.length) return reserves;
+      const date = keys[i].slice(id.length + 1);
+      return [{ ...bills[0], confidence: savingsDate(date) ? billOccurrenceAmount(bills[0], date).confidence : bills[0].confidence }];
     });
     return ids.length && rows.every(match => match.length === 1 && match[0].confidence === 'confirmed') ? 'calculated' : 'estimated';
   };
