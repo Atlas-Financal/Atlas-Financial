@@ -7993,7 +7993,8 @@
         reason: 'Unresolved account actuals. Historical spent withheld.',
       };
     }
-    if (transactionCoverageStatus(packet) === 'truncated') {
+    const billsOutsideOnly = opts && opts.billsOutsideOmission === true && packet.transactionCoverage === 'incomplete' && packet.coverageOutsideBills === true; // #2433
+    if (!billsOutsideOnly && transactionCoverageStatus(packet) === 'truncated') {
       return {
         status: 'incomplete',
         remainingClaim: 'unavailable',
@@ -13404,7 +13405,9 @@
         'Forecast.calendarHouseholdBudget', 'Forecast.reconcileCardPurchases', 'Forecast.cardMinimumState', 'Forecast.expandEvents'],
       grantsSpendPermission: false };
     billsAccountTransactionsByPublication.set(publication, billsAccountLedgerTransactions(packet, cycle, day, posted, opts));
-    billsAccountReadingByPublication.set(publication, { observed: observedRows.length > 0 });
+    const outsidePosted = cycle && posted && posted.complete !== true && packet ? postedAccountMovements(plan, BILLS_ACCOUNT_ID, { start: cycle.start, through }, { ...opts, billsOutsideOmission: true }) : null; // #2433: Bills-only proof when every omitted row is outside Bills; the strict `posted` (list, issues) is unchanged
+    let newerMovements = false; for (const row of (outsidePosted && outsidePosted.movements) || []) if (cashDate && row.date > cashDate) newerMovements = true;
+    billsAccountReadingByPublication.set(publication, { observed: observedRows.length > 0, outsideOmission: outsidePosted && outsidePosted.complete === true ? { newerMovements } : null });
     return publication;
   }
 
