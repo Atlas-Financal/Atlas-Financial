@@ -1118,12 +1118,14 @@
           || !Array.isArray(row.cashSentDates)) continue;
       const early = row.cashSentDates.filter(date => date < start);
       if (!early.length) continue;
-      // Do not publish the same money as paying two minimums. If the old
-      // cycle has another scheduled minimum for this card, this display
-      // path cannot safely distinguish its incumbent card-total credit.
+      // Do not publish the same money as paying two minimums. If a minimum for this card is still scheduled in the payment's own
+      // cycle on or after the payment day, this display path cannot safely distinguish its incumbent card-total credit. An
+      // earlier minimum of that cycle (already due before the payment day) cannot be funded by this payment as an early payment,
+      // and the allocation above names exactly one occurrence for it, so it does not block (#2301: the previous month's minimum
+      // shares the pay period of an early payment for the next statement).
       if (early.some(date => {
         const cycle = cycleOf(date);
-        return !cycle || expectedMinimums(cycle.start, cycle.end).has(debtId);
+        return !cycle || expectedMinimums(date, cycle.end).has(debtId);
       })) continue;
       result.set(String(debtId), { amount: row.cashPaid, trust: 'calculated', reasons: [] });
     }
@@ -1466,7 +1468,15 @@
       // The due occurrence may already have its own posted proof. Use that
       // allocation instead of the generic current-window total, never plus it.
       // It does not change cash, the repayment target, or prior saved views.
-      const coveragePaid = publication.role === 'current' && occurrencePaid
+      // An upcoming due period reads the same proof when the occurrence's own posted payment (a confirmed statement, one
+      // uniquely allocated payment inside its own cycle) came before the period started. A generic future-paid total stays
+      // unobserved: only the occurrence proof is used, and a card held To confirm or with an unassigned reversal keeps out.
+      // Only a payment that covers the whole minimum is read: a part payment keeps the published unknown (the owner's rule:
+      // covered reads paid, otherwise unpaid).
+      const upcomingProof = future && occurrencePaid && !unconfirmedCards.has(String(card.id)) && !hasUnassignedReversal
+        && occurrencePaid.trust === 'calculated' && minimum.amount !== null && cents(occurrencePaid.amount) >= cents(minimum.amount);
+      const coveragePaid = upcomingProof ? { ...occurrencePaid }
+        : publication.role === 'current' && occurrencePaid
         && !scoped(card.id) && !hasUnassignedReversal && postedMinimum.amount !== null
         && !postedMinimum.reasons.includes('paid-unavailable-counted-as-zero')
         ? { ...occurrencePaid, trust: weakest(postedMinimum.trust, occurrencePaid.trust) }

@@ -10,7 +10,7 @@
     billOffPaydayWaterfall, billPaymentVerified, billScheduleDisplayTrust, calendarBillScheduleDate,
     capitalisingCashMinimumOccurrences, cardCoverageHolderFor, cardCoverageHolderMatches,
     cardMinimumPendingKeys, CardPeriodMovement, cardPeriodMovements, confidenceOrEstimated,
-    coveringSpan, currentPeriodActualsPacket, EPSILON, expandEvents, glanceBillStatus,
+    coveringSpan, coverageRowCard, currentPeriodActualsPacket, EPSILON, expandEvents, glanceBillStatus,
     householdMovement, isCardPaidBill, isSavingsFundedPaydayBill, isSavingsFundedPaydayBillEvent,
     minimumPaymentFor, observedActual, observedPostedOn, observedSettlementBasis, occurrenceTrustFields,
     operatingPayPeriodWindows, partlyPaidRemainderAbs, paydaySettlementState, plannedPayerLabel,
@@ -331,12 +331,18 @@
     const unresolved = coverage && coverage.status !== 'ready'
       ? (coverage.issues || []).filter(issue => !['coverage-payment-pair-ambiguous', 'coverage-payment-destination-unconfirmed'].includes(issue && issue.code)) : null;
     if (!coverage || (coverage.status !== 'ready' && (!unresolved || unresolved.length || !(coverage.issues || []).length))) return ledger;
+    // A different card cannot offset this card's paying-side proof. Missing or
+    // same-card identity keeps the incumbent conservative deduction.
+    const couldOffset = row => {
+      const card = coverageRowCard(row);
+      return !card || card === event.debtId;
+    };
     const backfill = coverage && Array.isArray(coverage.payments)
-      ? coverage.payments.reduce((sum, row) => sum + (row && row.status === 'reconciled' && row.satisfiesMinimum === false
+      ? coverage.payments.reduce((sum, row) => sum + (row && row.status === 'reconciled' && row.satisfiesMinimum === false && couldOffset(row)
         ? savingsCents(row.amount) || 0 : 0), 0) : 0;
     // A credit the ledger lists To confirm (its purpose is not known) is not a payment toward the minimum either.
     const toConfirm = coverage && Array.isArray(coverage.toConfirm)
-      ? coverage.toConfirm.reduce((sum, row) => sum + (row && row.basis === 'card-credit-purpose-unconfirmed'
+      ? coverage.toConfirm.reduce((sum, row) => sum + (row && row.basis === 'card-credit-purpose-unconfirmed' && couldOffset(row)
         ? savingsCents(row.amount) || 0 : 0), 0) : 0;
     const covered = Math.min(payer.paidCents - backfill - toConfirm, due);
     if (!(covered > 0) || (ledger && ledger.covered >= covered)) return ledger;

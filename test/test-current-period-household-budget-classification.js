@@ -3021,9 +3021,11 @@ console.log('\n=== Native HELOC interest is liability cost; its Bills payment st
   assert.equal(now.length, was.length, 'same events');
   const carriedOk = (a, b) => {
     const row = a.kind === 'obligation' && canonical.obligations.find(o => o.id === a.id);
-    const latest = row && row.amountSchedule === undefined && row.fixedInterestMinimum == null
-      && (row.statementOccurrences || []).reduce((best, st) => (!best || st.scheduledDate > best.scheduledDate ? st : best), null);
     const scheduled = a.scheduledDate || a.date;
+    // Nearest strictly earlier statement of the row (#2386, #2389): never a later one.
+    const latest = row && row.amountSchedule === undefined && row.fixedInterestMinimum == null
+      && (row.statementOccurrences || []).filter(st => st.scheduledDate < scheduled)
+        .reduce((best, st) => (!best || st.scheduledDate > best.scheduledDate ? st : best), null);
     return !!latest && scheduled > latest.scheduledDate && !(row.statementOccurrences || []).some(st => st.scheduledDate === scheduled)
       && Math.round(-a.amount * 100) === Math.round(latest.minimum * 100) && a.confidence === 'estimated'
       && JSON.stringify({ ...a, amount: 0, confidence: 0, carriedMinimum: 0 }) === JSON.stringify({ ...b, amount: 0, confidence: 0, carriedMinimum: 0 });

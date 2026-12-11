@@ -93,6 +93,7 @@
     get confirmedHouseholdAmount() { return confirmedHouseholdAmount; },
     get coverageEvidenceComplete() { return coverageEvidenceComplete; },
     get coverageRowFor() { return coverageRowFor; },
+    get coverageRowCard() { return reconcileCardPurchases.coverageRowCard; },
     get coveringSpan() { return coveringSpan; },
     get currentPeriodActualsPacket() { return currentPeriodActualsPacket; },
     get currentPeriodInflows() { return currentPeriodInflows; },
@@ -14227,11 +14228,7 @@
       const publication = visaPaymentReconciliation(txs, { plan, asOf, packet, debts, observedCash, cardLiveOverlay });
       Object.assign(scope, { plan, asOf, packet, txs, debts, observedCash, cardLiveOverlay, publication });
     }
-    const copy = structuredClone(scope.publication);
-    for (const [i, row] of (scope.publication.toConfirm || []).entries()) {
-      if (COVERAGE_ROW_TRANSACTION.has(row)) COVERAGE_ROW_TRANSACTION.set(copy.toConfirm[i], COVERAGE_ROW_TRANSACTION.get(row));
-    }
-    return copy;
+    return reconcileCardPurchases.clonePublication(scope.publication, COVERAGE_ROW_TRANSACTION);
   }
   function cardCoverageState(plan, asOf, opts) {
     const packet = currentPeriodActualsPacket(opts) || {};

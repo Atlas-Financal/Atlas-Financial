@@ -11,8 +11,12 @@ const ok = (a, label) => { assert.ok(a, label); checks++; };
 const target = canonical.plan.obligations.find(row => row.id === 'tdcc');
 eq([target.amount, target.confidence, target.frequency, target.day, target.firstDue],
   [94.03, 'estimated', 'monthly', 17, '2026-09-17'], 'standing recurrence and future estimates unchanged');
-eq(target.statementOccurrences, [{ scheduledDate: '2026-10-17', dueDate: '2026-10-17',
+eq(target.statementOccurrences.slice(0, 1), [{ scheduledDate: '2026-10-17', dueDate: '2026-10-17',
   minimum: 45.96, currency: 'cad', confidence: 'confirmed', dateConfidence: 'estimated' }]);
+// Later entries are the card's own confirmed statements (shape only; their amounts are never an oracle here).
+ok(target.statementOccurrences.slice(1).every(st => st.currency === 'cad' && st.confidence === 'confirmed'
+  && st.scheduledDate > '2026-10-17' && st.dueDate >= st.scheduledDate && Number.isFinite(st.minimum) && st.minimum > 0),
+  'any later statement entry is a confirmed cad statement dated after October');
 eq(target.sentPayments, [{ scheduledDate: '2026-10-17', confirmed: true, intent: 'minimum',
   debitId: 'tdcc-2026-10-bank-sent', postedOn: '2026-10-05', amount: 50, currency: 'cad',
   fundingAccountId: 'chequing-a', pending: false, cashIncludedAsOf: '2026-10-06' }]);
