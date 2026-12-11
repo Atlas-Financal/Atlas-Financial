@@ -159,6 +159,16 @@ console.log('2. Payment-source bounds and the oversize linked refund');
   assert.deepEqual([linked80.period.fromTodayFunding.availableNow, linked80.coverage.reservedCash], [325, 0]);
   atMostTruth(run(world([purchase, credit(80)])), linked80, '80 credit vs linked refund equal to the purchase');
   checkOversizeRefund(degraded, run(world([purchase, asRefund()])), 'minimum due today');
+  // Restore the native parent-only card shape from the original bound proof.
+  // Without a separately posted purchase in the group, neither Budget nor
+  // Credit can release cash; keep the separately proved group controls above.
+  for (const amount of [25, 105]) {
+    const parentOnly = run(world([purchase, ['card', -amount, null, 'refund', { is_group_parent: true }]]));
+    assert.deepEqual([parentOnly.period.householdBudget[0].spent, parentOnly.coverage.reservedCash,
+      parentOnly.period.fromTodayFunding.availableNow], [80, 80, 325],
+    'native parent without member proof never releases any of its own credit');
+    atMostTruth(parentOnly, noCredit, 'parent-only credit vs no credit');
+  }
   // A payment from outside the household would cover the minimum and the
   // purchase: hand-derived 430, above the estimate.
   check(degraded.period.fromTodayFunding.availableNow <= 430, 'below the hand-derived outside-payment truth 430');

@@ -64,8 +64,8 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   withheld(run(world([purchase, credit({ is_pending: true })])), 'coverage-payment-or-credit-purpose-unconfirmed',
     'a standalone pending credit withholds coverage');
   const linked = run(world([purchase, credit({ is_group_parent: true })]));
-  ready(linked, 40, 'ledger-linked category refund');
-  assert.equal(linked.coverage.purchases[0].refunded, 60);
+  ready(linked, 100, 'an unproved parent-only group credit does not release reserve');
+  assert.equal(linked.coverage.purchases[0].refunded, 0);
   assert.equal(linked.period.householdBudget[0].spent, 100, 'parent-only net does not reduce Budget spend');
   const proved = run(world(provedRefund(100, 60)));
   ready(proved, 40, 'proved original and refund children');
@@ -457,14 +457,14 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   const spendingRefund = run(world([['bills', 10, null, 'cash'],
     ['card', -10, null, 'refund', { payee: 'Invented shop', is_group_parent: true }]]));
   assert.equal(spendingRefund.coverage.status, 'ready', 'spending-card grouped refund: coverage ready');
-  assert.equal(spendingRefund.coverage.estimateBasis, 'card-payment-destination-unconfirmed',
-    'spending-card grouped refund: Bills debit stays unconfirmed');
+  assert.equal(spendingRefund.coverage.estimateBasis, 'card-coverage-rows-unconfirmed',
+    'spending-card parent-only credit and Bills debit both stay unconfirmed');
   assert.equal(spendingRefund.coverage.payments.length, 0, 'spending-card grouped refund: no payment paired');
   const paydownGroupedRefund = run(mbna([['bills', 10, null, 'cash'],
     ['card', -10, null, 'refund', { payee: 'Invented shop', is_group_parent: true }]]));
   assert.equal(paydownGroupedRefund.coverage.status, 'ready', 'paydown grouped refund: no unexpected-activity withhold');
-  assert.equal(paydownGroupedRefund.coverage.estimateBasis, 'card-payment-destination-unconfirmed',
-    'paydown grouped refund: Bills debit stays unconfirmed');
+  assert.equal(paydownGroupedRefund.coverage.estimateBasis, 'card-coverage-rows-unconfirmed',
+    'paydown grouped refund: the debit and unproved credit stay unconfirmed');
   assert.equal(paydownGroupedRefund.coverage.payments.length, 0, 'paydown grouped refund: no payment paired');
   assert.equal(paydownGroupedRefund.coverage.payDownBeyondMinimum.length, 0,
     'paydown grouped refund: no manualCardPaymentBeyondMinimum');

@@ -455,7 +455,12 @@
             const itemRefund = cls.kind === 'savings-item' && cls.direction === 'refund'
               && asCharge.kind === 'savings-item' && asCharge.occurrenceKey === cls.occurrenceKey;
             const categoryRefund = linkedCategoryRefund(tx, cls, plan, { packet });
-            if (!itemRefund && categoryRefund && tx.parentId != null && nativeGroupIds.has(String(tx.parentId))) {
+            // A native group summary without an emitted purchase is not a
+            // card refund either. Use the ledger's same no-proof verdict.
+            if (!itemRefund && categoryRefund && tx.parentId == null && tx.isLedgerGroup === true
+              && groupedRefundShare(tx, packet, plan, { packet })?.matched === 0) {
+              purposeUnconfirmed.push({ tx, account, cents: -cents });
+            } else if (!itemRefund && categoryRefund && tx.parentId != null && nativeGroupIds.has(String(tx.parentId))) {
               // The existing ledger group proves the one original and its shared refund cap.
               // Excess stays on the category's existing To confirm path, never FIFO coverage.
               const share = groupedRefundShare(tx, packet, plan, { packet });
