@@ -112,8 +112,17 @@ function proveRewardsCreditKeepsClassificationWithGroupFlag() {
   assert.deepEqual(legacy.line.spent.reasons, ['parent-coverage-unqualified'], 'a legacy split parent is withheld exactly as before');
   assert.equal(classify(legacy.packet, legacy.packet.transactions.find(row => row.tdRewardsRedemptionCredit === true)).kind, 'refund',
     'classifier: a legacy split parent keeps the grouped reading');
-  assert.equal(classify(flagged.packet, { ...flaggedRow, groupChildIds: ['885001'] }).kind, 'refund',
+  assert.equal(classify(flagged.packet, { ...flaggedRow, groupDeclaresMembers: true }).kind, 'refund',
     'classifier: a native header that declares members but emits no rows is not bare (pinned: it keeps the existing grouped reading)');
+
+  // Through the real observer: a native header that declares a member but emits no member row is not bare, on both readers.
+  const declared = read(world, [purchase, credit({ is_group_parent: true, children: [{ id: 885001 }] })]);
+  const declaredRow = declared.packet.transactions.find(row => row.tdRewardsRedemptionCredit === true);
+  assert.equal(declaredRow.groupDeclaresMembers, true, 'the observer publishes only that members were declared');
+  assert.equal(JSON.stringify(declaredRow).includes('885001'), false, 'no member id leaves the observer');
+  assert.deepEqual(declared.line.spent.reasons, ['parent-coverage-unqualified'], 'card line: declared members keep the hold');
+  assert.equal(classify(declared.packet, declaredRow).kind, 'refund', 'classifier: declared members keep the grouped reading');
+  assert.equal(flaggedRow.groupDeclaresMembers, undefined, 'a bare flag declares nothing');
 
   // Proved members still follow the existing cap.
   const parent = ['card', PURCHASE - REWARD, null, 'purchase', { id: 882000, is_group_parent: true }];

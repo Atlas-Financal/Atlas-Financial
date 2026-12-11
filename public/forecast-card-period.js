@@ -610,7 +610,7 @@
         // #2458: the one qualified rewards credit with a bare group flag (no parent, no member rows) proves no
         // purchase, so it is read exactly as the same credit without the flag, never withheld as a group parent.
         const bareFlaggedRewards = tx.isGroup === true && tx.isLedgerGroup === true && tx.parentId == null
-          && !(Array.isArray(tx.groupChildIds) && tx.groupChildIds.length)
+          && tx.groupDeclaresMembers !== true
           && tx.savingsPostingEvidence === 'posted' && [false].includes(tx.pending)
           && tx.tdRewardsRedemptionCredit === true && typeof primitives.tdRewardsRedemptionCredit === 'function'
           && primitives.tdRewardsRedemptionCredit(tx) === true
