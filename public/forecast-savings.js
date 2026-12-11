@@ -11,7 +11,7 @@
   BILLS_ACCOUNT_ID, CARD_COVERAGE_AGGREGATE_RULE, DESIGNATED_RESERVE_ID, HOUSEHOLD_CHEQUING_IDS,
   SAVINGS_ALIAS, SAVINGS_INSTRUCTIONS_HELD, addDays, aggregateCommitmentCost: aggregateNativeCommitmentCost, below,
   billBelongsOnPaydayWaterfall, billOccurrencePricingValid, billOccurrenceRequirementUnknown,
-  billPricedPerOccurrence, budgetAllowanceDays, calendarPeriodWaterfallsLate: calendarPeriodWaterfalls, cardCoverageState,
+  billOccurrenceAmount, billPricedPerOccurrence, budgetAllowanceDays, calendarPeriodWaterfallsLate: calendarPeriodWaterfalls, cardCoverageState,
   cardCoverageTrust, cardMatchEstimateEligible, cardMatchPeriodRemaining, cardStrictEstimateBasis,
   cashWalkDate, classifyCurrentPeriodTransaction, commitmentCashDate, commitmentFlexibility, commitmentNeed, commitmentOwnerPaid,
   commitmentPaymentLifecycle, commitmentPublicationCost, commitmentRange, commitmentSettledBy,
@@ -182,6 +182,13 @@
         && member.commitmentCost?.taggedSpend?.status !== 'known')) {
       cost.taggedSpend = { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
     }
+    // #1798: the aggregate rebuilds the tally fact from its members' counts. A yearly-bill or reserve member's fact names its weaker
+    // proof (a pending part) with trust 'estimated'; carry that, and only that, so Remaining stays an estimate until the part posts.
+    // Commitment members never carry a trust on their tally, so their aggregate is unchanged.
+    if (cost.taggedSpend?.status === 'known' && members.some(member => member.commitmentCost?.taggedSpend?.sheetOnly === true)) {
+      cost.taggedSpend = { ...cost.taggedSpend, sheetOnly: true,
+        ...(members.some(member => member.commitmentCost?.taggedSpend?.trust === 'estimated') ? { trust: 'estimated' } : {}) };
+    }
     return cost;
   }
 
@@ -198,6 +205,25 @@
     return savingsTaggedSpendFact(tallies?.get(row.id + '@' + commitmentCashDate(row)));
   }
 
+  // #1798 (Dot's revised FINISH, #2307 7620471387): a native yearly-bill or budget-reserve occurrence shows the existing qualified tag tally
+  // and its planned cost in the item detail, nothing else. Only the two facts the sheet prints (planned cost, tagged Spent) are set; every
+  // other cost fact stays unavailable, so no paid, unpaid, relief or owner fact is implied. The tally is the incumbent one (resolved
+  // anchor-free from the exact tag, native occurrence and complete window): it is read, never recomputed, and it does not shrink the need
+  // (the pour, Funded and the allocation are unchanged). The shared item membership and settlement gates are untouched.
+  function savingsTaggedOnlyCost(plan, row, key, day, opts) {
+    if (!['yearly-card-paid-bill', 'dated-reserve-planning'].includes(row?.source) || !savingsDate(row.date)) return null;
+    const taggedSpend = savingsTaggedSpendFact(savingsTaggedTalliesFor(plan, day, currentPeriodActualsPacket(opts))?.tallies?.get(key));
+    // Only a qualified tally is published here. An absent, incomplete or ambiguous one leaves the detail exactly as it was (no Spent
+    // figure, and the Goal the card row already carries), never a zero and never a newly dashed Goal.
+    if (taggedSpend?.status !== 'known') return null;
+    const result = unavailableCommitmentCost(day), point = savingsCents(row.need);
+    if (point != null) result.originalCost = { status: 'known', amount: point / 100, range: null };
+    // A pending part (a charge or a refund) has not settled: Remaining is no stronger than an estimate until it posts and replaces it.
+    // The incumbent tally arithmetic is unchanged; only this display fact names the weaker proof (commitment goals are not changed).
+    // sheetOnly: the authenticated Savings sheet reads this tally; the assistant projection does not (Atlas's scope ruling, #2307 7621519937).
+    result.taggedSpend = { ...taggedSpend, sheetOnly: true, ...(taggedSpend.pendingAmount > 0 || taggedSpend.pendingRefundAmount > 0 ? { trust: 'estimated' } : {}) };
+    return result;
+  }
   function savingsGoal(plan, ref, asOf, evidence, disabled, opts) {
     const key = ref.kind + ':' + ref.id;
     const commitments = (plan && plan.commitments) || [];
@@ -483,8 +509,19 @@
   // The trust of an item's goal: its commitments' own confidence (#2388). A commitment that is not confirmed, or is missing,
   // makes the goal an estimate; Remaining is no stronger than it.
   savingsLinkTarget.goalTrust = function (plan, memberKeys) {
-    const ids = (Array.isArray(memberKeys) ? memberKeys : []).map(key => String(key).split('@')[0]);
-    const rows = ids.map(id => (plan?.commitments || []).filter(item => item?.id === id));
+    const keys = (Array.isArray(memberKeys) ? memberKeys : []).map(String), ids = keys.map(key => key.split('@')[0]);
+    // #1798: a native yearly bill or budget reserve (no commitment of that id) carries its own stated confidence, never a commitment's.
+    // A yearly bill's cost is the SELECTED occurrence's price: an estimated term on a confirmed bill makes that occurrence an estimate.
+    const rows = ids.map((id, i) => {
+      const own = (plan?.commitments || []).filter(item => item?.id === id);
+      if (own.length) return own;
+      const bills = (plan?.bills || []).filter(bill => bill?.id === id && bill.frequency === 'yearly');
+      const reserves = (plan?.budget?.categories || []).filter(category => category?.id === id && category.class === 'reserve');
+      if (bills.length + reserves.length !== 1 || bills.length && (plan?.budget?.categories || []).some(category => category?.id === id)) return own;
+      if (!bills.length) return reserves;
+      const date = keys[i].slice(id.length + 1);
+      return [{ ...bills[0], confidence: savingsDate(date) ? billOccurrenceAmount(bills[0], date).confidence : bills[0].confidence }];
+    });
     return ids.length && rows.every(match => match.length === 1 && match[0].confidence === 'confirmed') ? 'calculated' : 'estimated';
   };
   // Dale (#821 7556473671): Remaining is the published goal (planned cost) less the tagged Spent, floored at zero. A dash where
@@ -2071,11 +2108,13 @@
       }
       const trust=row.confidence==='confirmed'?'calculated'
         : row.confidence==='estimated'?'estimated':'unknown';
+      const taggedOnly = savingsTaggedOnlyCost(plan, row, key, day, opts);
       const item={key,id:row.id,label:row.label,date:row.date||null,scheduledDate:row.date||null,
         when:row.when||null,group:row.group||null,groupLabel:row.groupLabel||null,source:row.source||null,
         rank:row.rank || Number.MAX_SAFE_INTEGER,needed:need==null?null:need/100,
         neededRange:need==null&&!row.settlementUncertain&&row.amountMin!=null&&row.amountMax!=null?{min:row.amountMin,max:row.amountMax}:null,
-        ...(row.commitmentCost ? {commitmentCost:row.commitmentCost} : finished ? {commitmentCost:goal.cost} : {}),
+        ...(row.commitmentCost ? {commitmentCost:row.commitmentCost} : finished ? {commitmentCost:goal.cost}
+          : taggedOnly ? {commitmentCost:taggedOnly} : {}),
         ...(row.paymentStatus ? {paymentStatus:row.paymentStatus,paidOn:row.paidOn,paymentRetired:false} : {}),
         ...(monthOnly ? { finishDate } : {}),
         ...(finished ? { finished: true } : claimsFromSpend ? { claimsFromSpend: true } : {}),

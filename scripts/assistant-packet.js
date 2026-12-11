@@ -799,7 +799,13 @@ function projectSavingsItems(data, advice) {
     ...savings.items.filter(row => row?.label).map(row => [row, details.get(row.id)]),
     ...Array.from(details.values()).filter(row => row.ownerPaid).map(row => [null, row]),
   ];
-  return { status: 'ok', source: 'Forecast.stackSummary.savings', items: rows.map(([row, detail]) => {
+  return { status: 'ok', source: 'Forecast.stackSummary.savings', items: rows.map(([row, published]) => {
+    // #1798 (Atlas's scope ruling, #2307 7621519937): a yearly-bill or reserve item's tally and what follows from it (Spent, Remaining,
+    // funding basis) are shown on the authenticated Savings sheet only. The assistant keeps exactly the projection it had for these
+    // items: Forecast marks that tally sheet-only and the assistant reads the detail without it. Nothing is recomputed here, and
+    // commitment and group items (never marked) are projected unchanged.
+    const sheetOnly = published?.commitmentCost?.taggedSpend?.sheetOnly === true;
+    const detail = sheetOnly ? { key: published.key, label: published.label, ownerPaid: published.ownerPaid } : published;
     const id = detail?.key ?? row?.id;
     const amount = detail?.ownerPaid ? null : detail?.itemFunding ? detail.itemFunding.funded.amount : row?.saved;
     const trust = detail?.itemFunding ? detail.itemFunding.funded.trust : row?.trust;
