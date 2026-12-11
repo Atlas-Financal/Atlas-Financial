@@ -64,6 +64,13 @@
           || (typeof tx.originalMerchant === 'string' && INTEREST_DESCRIPTION.test(tx.originalMerchant))))
         || isRevolvingCardFinanceCharge({ accountRole: 'revolving-credit', categoryLabel: tx.categoryLabel }));
   }
+  // Keep canonical account proof in-process. Published coverage rows retain only their display labels.
+  const coverageRowCards = new WeakMap();
+  function withCoverageCard(row, card) {
+    if (card) coverageRowCards.set(row, card);
+    return row;
+  }
+
   function reconcileCardPurchases(transactions, opts) {
     opts = opts || {};
     const plan = opts.plan || {};
@@ -1019,14 +1026,14 @@
               allocations: taken.map(part => ({ purchaseRef: part.ref, amount: part.amount })),
               otherAmount: (left + pair.scheduled + toMinimum) / 100,
               otherPurpose: left > 0 ? 'prior-debt' : pair.scheduled + toMinimum > 0 ? 'required-payment' : null });
-            payments.push({ id: pair.card.tx.coverageRef, date: pair.card.tx.date, accountLabel: label(account),
+            payments.push(withCoverageCard({ id: pair.card.tx.coverageRef, date: pair.card.tx.date, accountLabel: label(account),
               status: 'reconciled', amount: pair.card.cents / 100, backfill: backfill / 100,
               cardPayment: left / 100, otherPurpose: left > 0 ? 'prior-debt' : null,
               ...(pair.scheduled > 0 ? { scheduledPayment: pair.scheduled / 100 } : {}),
               minimumPayment: toMinimum / 100, minimumOccurrences: minimumParts,
               ...(effective.get(pair) !== pair.card.cents - pair.scheduled
                 ? { reversed: (pair.card.cents - pair.scheduled - effective.get(pair)) / 100 } : {}),
-              purchases: taken.map(({ cents, ...part }) => part), satisfiesMinimum: false, basis: 'aggregate-pay-period' });
+              purchases: taken.map(({ cents, ...part }) => part), satisfiesMinimum: false, basis: 'aggregate-pay-period' }, account));
             paymentLinks?.set(pair.card.tx.coverageRef, { index: payments.length - 1,
               refs: [pair.cash.tx.coverageRef, pair.card.tx.coverageRef, ...taken.map(part => part.ref)] });
           }
@@ -1275,10 +1282,10 @@
       accepted.set(record.id, { account, amount, split, reversed: new Map(), other, otherReversed: 0,
         date: credit.date, cashDate: debit.date,
         ...(paymentLinks ? { diagnosticCreditRef: record.creditRef } : {}) });
-      payments.push({ id: record.id, date: credit.date, accountLabel: label(account),
+      payments.push(withCoverageCard({ id: record.id, date: credit.date, accountLabel: label(account),
         status: 'reconciled', amount: amount / 100, backfill: backfill / 100,
         cardPayment: other / 100, otherPurpose: record.otherPurpose || null,
-        purchases: covered, satisfiesMinimum: false });
+        purchases: covered, satisfiesMinimum: false }, account));
       paymentLinks?.set(record.creditRef, { index: payments.length - 1,
         refs: [record.debitRef, record.creditRef, ...split.keys()] });
     }
@@ -1586,10 +1593,12 @@
       ...(boundedTwin && twinRefs.includes(ref) ? { replacementUnresolved: true } : {}),
       audit: audit.map(({ ref, id, ...entry }) => entry),
     }));
-    const publishedPayments = payments.map(({ id, purchases, ...row }, index) => ({
-      ...row, id: 'coverage-payment-' + (index + 1),
-      purchases: purchases.map(({ ref, ...purchase }) => purchase),
-    }));
+    const publishedPayments = payments.map((payment, index) => {
+      const { id, purchases, ...row } = payment;
+      return withCoverageCard({ ...row, id: 'coverage-payment-' + (index + 1),
+        purchases: purchases.map(({ ref, ...purchase }) => purchase),
+      }, coverageRowCards.get(payment));
+    });
     const publication = { status: issues.length ? 'unavailable' : 'ready', asOf,
       source: 'Forecast.visaPaymentReconciliation', currency: 'cad', fundingAccountId: 'chequing-a',
       reason: !issues.length ? null : aggregate
@@ -1628,9 +1637,9 @@
           ...(cardPaymentDestinationConflict(leg.tx) ? { diagnostic: 'card-payment-destination-conflict' } : {}),
           date: leg.tx.date, amount: leg.cents / 100,
           fromAccount: householdCashLocationId(leg.tx) || leg.tx.atlasAccountId || null }, leg.tx)),
-        ...purposeUnconfirmed.map(leg => ({ basis: CARD_CREDIT_PURPOSE_ESTIMATE_BASIS,
+        ...purposeUnconfirmed.map(leg => withCoverageCard({ basis: CARD_CREDIT_PURPOSE_ESTIMATE_BASIS,
           question: 'To confirm: was this card credit a payment or a refund?',
-          date: leg.tx.date, amount: leg.cents / 100, onCard: label(leg.account) })),
+          date: leg.tx.date, amount: leg.cents / 100, onCard: label(leg.account) }, leg.account)),
         ...sourceUnconfirmed.map(leg => ({ basis: CARD_PAYMENT_SOURCE_ESTIMATE_BASIS,
           question: 'To confirm: where did this card payment come from?',
           date: leg.tx.date, amount: leg.cents / 100, onCard: label(leg.account) }))] } : {}),
@@ -1854,6 +1863,19 @@
       notedCreditPairs: noteReceipts, ...(derivedPolicy ? { coveragePolicy: derivedPolicy } : {}) };
   }
 
+  reconcileCardPurchases.coverageRowCard = row => coverageRowCards.get(row);
+  reconcileCardPurchases.clonePublication = (source, coverageRowTransactions) => {
+    const copy = structuredClone(source);
+    for (const key of ['payments', 'toConfirm']) {
+      for (const [i, row] of (source[key] || []).entries()) {
+        withCoverageCard(copy[key][i], coverageRowCards.get(row));
+        if (key === 'toConfirm' && coverageRowTransactions.has(row)) {
+          coverageRowTransactions.set(copy.toConfirm[i], coverageRowTransactions.get(row));
+        }
+      }
+    }
+    return copy;
+  };
   reconcileCardPurchases.payDownCardInterest = payDownCardInterest;
   return reconcileCardPurchases;
 });
