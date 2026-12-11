@@ -4272,6 +4272,9 @@ function representedEventHitGroups(input) {
         if (reuse && scheduledDate !== carry.date) continue;
         const scheduled = scheduledOccurrence(input.plan, rule.eventId, scheduledDate);
         if (scheduled.length !== 1) continue;
+        // A native Lunch Money group header is not itself a receipt: it cannot name an income occurrence as received.
+        // Bills, card payments and transfers keep their own rules.
+        if (tx.isLedgerGroup === true && rule.direction === 'credit' && scheduled[0].kind === 'income') continue;
         const relation = markedPayday ? EARLY_PAYROLL_NOTE_RELATION : postingDateRelation(scheduledDate, tx.date, rule, tx);
         if (!relation || (rule.earlyPayrollNote === true && rule.eventId === 'payroll' && scheduledDate > tx.date
           && relation !== EARLY_PAYROLL_NOTE_RELATION && relation !== LM_MATCHED_RELATION)) continue;
@@ -8120,6 +8123,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   for (const parent of txs) {
     if (parent?.isGroup !== true || parent.id == null) continue;
     const id = String(parent.id);
+    // #2458: only whether the header declared members, never which (no ids or counts leave the observer). Only on
+    // the qualified rewards credit, so every other group row is served exactly as before.
+    if (parent.tdRewardsRedemptionCredit === true && groupChildIds.get(id)?.length) parent.groupDeclaresMembers = true;
     if (parentsWithChildRows.has(id) && groupChildIds.has(id) && !completeGroupParent(parent)) {
       parent.groupMembersIncomplete = true;
     }
