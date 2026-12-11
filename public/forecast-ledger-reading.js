@@ -1179,7 +1179,7 @@
     for (const row of refunds) {
       const take = Math.min(-Number(row.amount), Math.max(0, room));
       room = roundCent(room - take);
-      if (row === tx) return { matched: roundCent(take), excess: roundCent(-Number(tx.amount) - take), parent };
+      if (row === tx) return { matched: roundCent(take), excess: roundCent(-Number(tx.amount) - take), parent, originalRef: purchases[0].coverageRef };
     }
     return null;
   }
