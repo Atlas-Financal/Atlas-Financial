@@ -4222,6 +4222,8 @@ function representedEventHitGroups(input) {
   }
   for (const tx of input.transactions || []) {
     if (!hasPostedReceipt(tx)) continue;
+    // A native Lunch Money group header is not itself a receipt: it cannot name an income occurrence as received.
+    if (tx.isLedgerGroup === true) continue;
     const mapping = mappingFor(mapDoc, tx.providerAccountId);
     if (!mapping || !mapping.canonical || !mapping.canonical.id) continue;
     const amount = lunchMoneyDebitAmount(tx.amount);
