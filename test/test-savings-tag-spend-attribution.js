@@ -251,7 +251,12 @@ function taggedCardWorld(rows) {
     const result = read(cashWorld(rows, { anchor: true, links: [{ ...link(), goalRef }], editPlan }), [29, -4, 35]);
     const goal = result.pub.rows.find(row => row.key === kind + ':' + id);
     assert.ok(goal, 'the plan publishes the requirement');
-    assert.equal(goal.commitmentCost?.taggedSpend, undefined, 'this requirement has no retail tally');
+    // #1798 (Dot's revised FINISH, #2307 7620471387) supersedes the earlier "no retail tally" reading for these two kinds: the item detail
+    // now carries the existing qualified tally (29 - 4 + 35 = 60, the same rows the commitment kind counts). Ordinary Budget ownership below
+    // is unchanged, and the plan-close item spending stays undefined (the tally feeds the detail only, never Budget or the close).
+    assert.equal(goal.commitmentCost?.taggedSpend?.status, 'known', 'the requirement shows its qualified retail tally');
+    assert.equal(goal.commitmentCost.taggedSpend.amount, 60, 'tagged Spent is 29 - 4 + 35');
+    assert.equal(JSON.stringify(goal.commitmentCost.taggedSpend.recon.map(row => row.amount)), '[29,-4,35]', 'the counted rows, once each');
     assert.deepEqual([budgetRow(result, 'groceries').spent, budgetRow(result, 'other-spending').spent,
       result.period.plannedPeriodCloseTerms.savingsItemSpending], [48, 36, undefined],
     'ordinary Budget ownership survives the tag');
