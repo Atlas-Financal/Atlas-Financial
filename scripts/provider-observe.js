@@ -8120,8 +8120,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   for (const parent of txs) {
     if (parent?.isGroup !== true || parent.id == null) continue;
     const id = String(parent.id);
-    // #2458: only whether the header declared members, never which (no ids or counts leave the observer).
-    if (groupChildIds.get(id)?.length) parent.groupDeclaresMembers = true;
+    // #2458: only whether the header declared members, never which (no ids or counts leave the observer). Only on
+    // the qualified rewards credit, so every other group row is served exactly as before.
+    if (parent.tdRewardsRedemptionCredit === true && groupChildIds.get(id)?.length) parent.groupDeclaresMembers = true;
     if (parentsWithChildRows.has(id) && groupChildIds.has(id) && !completeGroupParent(parent)) {
       parent.groupMembersIncomplete = true;
     }
