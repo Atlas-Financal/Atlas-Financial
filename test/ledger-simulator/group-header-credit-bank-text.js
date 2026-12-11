@@ -59,6 +59,25 @@ async function proveGroupHeaderCreditBankText() {
     assert.ok(named, 'the member credit is served');
     assert.equal(named.bankDescription, SENTINEL, 'an existing authorized named credit keeps its text');
   }
+  // A header that names itself as its own parent has no distinct member row: it is no evidence for itself.
+  for (const flag of ['is_group', 'is_group_parent']) {
+    for (const pending of [false, true]) {
+      const s = await read([purchase(60), credit(25, { id: 880701, [flag]: true, group_parent_id: 880701 }, { pending })]);
+      const header = s.packet.transactions.find(row => row.isLedgerGroup && row.amount === -25);
+      assert.ok(header, 'the self-referencing header is in the served packet');
+      assert.ok(!Object.hasOwn(header, 'bankDescription'), 'no source text on a self-referencing header');
+      assert.ok(!JSON.stringify(s.packet).includes(SENTINEL));
+      assert.ok(!JSON.stringify(s.period).includes(SENTINEL));
+    }
+  }
+  // Control: the legacy split-parent path (has_children, not a native group) is unchanged: its credit keeps the existing
+  // text rule with or without member rows, so the redaction is native-only.
+  for (const pending of [false, true]) {
+    const legacy = await read([purchase(60), credit(25, { id: 880801, has_children: true }, { pending })]);
+    const parent = legacy.packet.transactions.find(row => row.isGroup === true && row.amount === -25);
+    assert.ok(parent && !parent.isLedgerGroup, 'the legacy split parent is not a native ledger group');
+    assert.equal(parent.bankDescription, SENTINEL, 'the legacy split-parent path keeps its existing text rule');
+  }
   // Control: a negative header whose member rows are present keeps the existing rule (its text is authorized there).
   const withMembers = await read([
     purchase(60, { id: 880601, group_parent_id: 880602 }),

@@ -8274,8 +8274,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     ...classifyPacket, observationAsOf: asOf, cardMinimumOwnership: minimumOwnership.status,
   }, asOf);
   const otherIncomeReceipts = [];
-  const groupParentsWithMemberRows = new Set(txs.filter(member => member && member.parentId != null)
-    .map(member => String(member.parentId)));
+  // A member is a distinct row: a header that names itself as its own parent is not evidence for itself.
+  const groupParentsWithMemberRows = new Set(txs.filter(member => member && member.parentId != null
+    && String(member.parentId) !== String(member.id)).map(member => String(member.parentId)));
   for (let index = 0; index < txs.length; index++) {
     let row = txs[index];
     if (!row) continue;
