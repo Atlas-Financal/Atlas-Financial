@@ -141,16 +141,17 @@ function independentLedger(days) {
     scope(rule == null || (Number.isFinite(rule.balance) && rule.balance > 0 && Number.isFinite(rule.rate)
       && rule.rate > 0 && rule.rate < 100), `${row.id}: unsupported fixed interest minimum`);
     const fixed = rule == null ? null : Math.ceil(Math.round(rule.balance * 100) * rule.rate / 1200 / 100 - 1e-9);
-    // Dale, #821 7173859561 (2026-11-25): a later occurrence with no statement of its own carries this row's latest
-    // statement minimum (latest by original date, within this row; the fixed minimum still floors it).
-    const latest = row.amountSchedule === undefined ? (row.statementOccurrences || [])
+    // Dale, #821 7173859561 (2026-11-25) and #2386 (#2389): an occurrence with no statement of its own carries the nearest
+    // strictly earlier statement minimum of this row (never a later one), and a fixed interest minimum is not a floor for it.
+    const priorOf = date => row.amountSchedule === undefined ? (row.statementOccurrences || [])
+      .filter(st => st.scheduledDate < date)
       .reduce((best, st) => (!best || st.scheduledDate > best.scheduledDate ? st : best), null) : null;
     for (const date of datesFor(row, days, carryOnce)) {
       if (representedKeys.has(`${row.id}@${date}`)) continue;
       if ((row.statementOccurrences || []).some(statement => statement.scheduledDate === date)) continue;
-      const base = latest && date > latest.scheduledDate ? latest.minimum : null;
+      const prior = priorOf(date);
       rows.push({ id: row.id, date, kind, debtId: row.debtId,
-        amount: base == null ? (fixed == null ? row.amount : fixed) : (fixed == null ? base : Math.max(fixed, base)) });
+        amount: prior ? prior.minimum : (fixed == null ? row.amount : fixed) });
     }
     // Dated statement facts are a separate source ledger replacing the
     // corresponding calendar-generated estimate, independently of Forecast.

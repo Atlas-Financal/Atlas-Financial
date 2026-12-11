@@ -583,10 +583,13 @@ for (const start of ['2025-01-30', '2025-01-31', '2025-02-01', '2025-02-12', '20
     }
     // Dale, #821 7173859561 (2026-11-25): a later occurrence with no statement of its own carries this row's latest
     // statement minimum, estimated. Latest by original date; within this row only; a dated amount schedule is not modelled.
-    const latest = r.amountSchedule === undefined
-      ? [...statements.values()].sort((a, b) => b.scheduledDate.localeCompare(a.scheduledDate))[0] || null : null;
+    // #2386 (#2389): the nearest strictly earlier statement of the row, never a later one.
+    const priorTo = scheduledDate => r.amountSchedule === undefined
+      ? [...statements.values()].filter(st => st.scheduledDate < scheduledDate)
+        .sort((a, b) => b.scheduledDate.localeCompare(a.scheduledDate))[0] || null : null;
     for (const scheduledDate of candidates) {
       const own = statements.get(scheduledDate);
+      const latest = priorTo(scheduledDate);
       const carried = !own && latest && scheduledDate > latest.scheduledDate;
       const statement = own || (carried ? { ...latest, confidence: 'estimated' } : null);
       const date = own ? own.dueDate : scheduledDate;
