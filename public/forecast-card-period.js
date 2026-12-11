@@ -432,7 +432,7 @@
     // publication agrees with the reconciliation it reports.
     const covered = typeof primitives.coverageComplete === 'function'
       ? primitives.coverageComplete : value => value === 'complete';
-    const { plan, debts, asOf, window, packet, balanceEvidence, overlay, paymentAllocations } = input;
+    const { plan, debts, asOf, window, packet, balanceEvidence, overlay, paymentAllocations, acceptedRefunds } = input;
     // HELOC is the owner's existing revolving facility. Use the same native
     // movement and endpoint evidence; its recorded balance is never a net.
     const identities = (debts || []).some(row => row?.id === 'heloc')
@@ -651,8 +651,16 @@
           && tx.savingsPostingEvidence === 'posted' && tx.pending === false && tx.tdRewardsRedemptionCredit === true
           && typeof primitives.tdRewardsRedemptionCredit === 'function' && primitives.tdRewardsRedemptionCredit(tx) === true
           && !replaced && tx.pendingPostedAmbiguous !== true && tx.pendingPostedDuplicate !== true && tx.contradictoryEvidence !== true;
+        // A refund the card purchase matching fully applied to its one proved original on this same card (#2447): a posted, unambiguous
+        // row whose whole amount the reconciliation took (primitive-free, in-process via input.acceptedRefunds, never published) and whose
+        // original sits in this window. It lowers Spent once and is never Paid; any other credit stays credit-unconfirmed.
+        const accepted = id !== 'heloc' && value != null && value < 0
+          && tx.savingsPostingEvidence === 'posted' && !replaced && tx.pendingPostedAmbiguous !== true && tx.pendingPostedDuplicate !== true
+          && tx.contradictoryEvidence !== true ? acceptedRefunds?.get(tx.coverageRef) : null;
+        const matchedRefund = !!accepted && accepted.cents === -value && accepted.originalDate >= start && accepted.originalDate <= end;
         const kind = ['payment', 'card-payment', 'bill-payment'].includes(hint) || tx.cardPaymentIdentity === true || issuerReceipt ? 'payment'
           : rewardsRedemption ? 'rewards-redemption'
+          : matchedRefund ? 'refund'
           : positiveNonCharge ? 'movement-unconfirmed'
           : id === 'heloc' && hint === 'interest' || classification?.kind === 'interest' ? 'interest'
           : value != null && value < 0 ? 'credit-unconfirmed'

@@ -540,7 +540,7 @@
     const pairs = new Map();
     const duplicateIds = pendingPostedDuplicateIdSet(packet, pendingEstimateIds, pairs);
     return CardPeriodMovement.publish({ plan, debts, asOf, window, packet,
-      paymentAllocations: reconciliation.paymentAllocations, purchaseRepaymentCarry: reconciliation.purchaseRepaymentCarry,
+      paymentAllocations: reconciliation.paymentAllocations, purchaseRepaymentCarry: reconciliation.purchaseRepaymentCarry, acceptedRefunds: reconciliation.acceptedRefunds,
       windowQualified: cycle?.start === window?.start && cycle?.end === window?.end,
       balanceEvidence: opts.cardPeriodBalanceEvidence || null, overlay: opts.liveOverlay || null }, {
       date: savingsDate, cents: savingsCents, money: cardMoneyCents, addDays, skipParent: skipSplitParent,

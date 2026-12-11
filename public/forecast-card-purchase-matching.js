@@ -98,6 +98,8 @@
     // Keep reference-keyed payment verdicts iterable as before. The same diagnostics
     // carry a separate lookup for the minimum allocations owned by this reconciler.
     const paymentAllocations = new Map(), issuerMinimumsByPeriod = new Map();
+    // #2447: refunds this reconciliation fully applied to their one proved same-card original, by coverageRef. In-process only; never published.
+    const acceptedRefunds = new Map();
     // #1875: private per-card inputs for the Credit target, not the minimum-first Bills reserve.
     // The unpaid-purchase carry applies only to the current spending cycle's own window, with the as-of day inside it.
     const carryWindow = !!opts.cycle && !!opts.window && opts.cycle.start === opts.window.start && opts.cycle.end === opts.window.end
@@ -890,6 +892,7 @@
                   refund.original.audit.push({ kind: 'aggregate-refund', amount: take / 100 });
                   refunded += take;
                   used.add(refund.tx.coverageRef);
+                  acceptedRefunds.set(refund.tx.coverageRef, { account: refund.account, cents: take, originalDate: refund.original.date });
                 }
                 if (remainingCents(refund.original) <= 0) state.queue.splice(index, 1);
               }
@@ -1865,7 +1868,7 @@
         minimumOverlap: incumbentMinimum, settledCents: currentPaid?.minimum ?? null,
         currentPurchaseSettledCents: currentPaid?.purchases ?? null });
     }
-    return { publication, annotations, paymentAllocations, purchaseRepaymentCarry,
+    return { publication, annotations, paymentAllocations, purchaseRepaymentCarry, acceptedRefunds,
       householdVisibleRefs: visibleRefs, acceptedCashRefs, aggregateReversalCashRefs,
       notedCreditPairs: noteReceipts, ...(derivedPolicy ? { coveragePolicy: derivedPolicy } : {}) };
   }
