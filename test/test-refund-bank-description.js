@@ -17,9 +17,10 @@ const payroll = () => H.lm({ date: '2026-10-09', amount: -1400, category: 'Payro
 function run(refundRaw, extra = []) {
   const w = H.baseWorld();
   w.transactions = [payroll(),
-    H.lm({ date: '2026-10-10', amount: 60, category: 'Restaurants', payee: 'Invented diner' }),
-    // A Lunch Money group parent links the refund to the category purchase (#1234).
-    H.lm({ date: '2026-10-12', amount: -25, category: 'Restaurants', raw: { is_group_parent: true, ...refundRaw } }),
+    H.lm({ date: '2026-10-12', amount: 35, category: 'Restaurants', raw: { id: 880501, is_group_parent: true } }),
+    H.lm({ date: '2026-10-10', amount: 60, category: 'Restaurants', payee: 'Invented diner', raw: { parent_id: 880501 } }),
+    // The separately posted member rows prove the refund link (#1234, #2374).
+    H.lm({ date: '2026-10-12', amount: -25, category: 'Restaurants', raw: { parent_id: 880501, ...refundRaw } }),
     ...extra];
   H.resetCaptures();
   const r = H.dataOf(w);

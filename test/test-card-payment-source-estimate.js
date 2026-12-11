@@ -27,7 +27,30 @@
 // 150 hold, reserve 0, remainder capped at the hold: 500 - 0 - 150 - 25 = 325, equal to the estimate's 325
 // (not 500 - 0 - 175 - 25 = 300, which counted the 25 refund surplus as extra budget).
 const assert = require('node:assert/strict');
-const { world, run } = require('./fixtures/card-coverage-aggregate-world');
+const { world: aggregateWorld, run } = require('./fixtures/card-coverage-aggregate-world');
+function world(rows, opts) {
+  const refunds = rows.filter(row => row[4]?.syntheticLinkedRefund);
+  if (!refunds.length) return aggregateWorld(rows, opts);
+  const accounts = new Set(refunds.map(row => row[0]));
+  const members = rows.filter(row => !row[4]?.syntheticLinkedRefund);
+  const parents = [];
+  for (const key of accounts) {
+    const originals = members.filter(row => row[0] === key && row[3] === 'purchase');
+    assert.equal(originals.length, 1, 'the synthetic linked-refund control proves one original on this card');
+    const original = originals[0];
+    const linked = refunds.filter(row => row[0] === key);
+    const group = 995000 + parents.length;
+    const net = original[1] + linked.reduce((sum, row) => sum + row[1], 0);
+    members[members.indexOf(original)] = [...original.slice(0, 4), { ...original[4], parent_id: group }];
+    for (const row of linked) members.push([...row.slice(0, 4), { parent_id: group }]);
+    parents.push([key, net, null, 'purchase', { id: group, is_group_parent: true }]);
+  }
+  const w = aggregateWorld([...members, ...parents], opts);
+  for (const row of w.payload.transactions.filter(tx => tx.is_group_parent)) {
+    w.payload.accounts.find(account => account.id === row.account_id).balance -= row.amount;
+  }
+  return w;
+}
 
 let checks = 0;
 const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
@@ -36,7 +59,7 @@ const QUESTION = 'To confirm: where did this card payment come from?';
 const purchase = ['card', 80, null, 'purchase'];
 const credit = (amount = 105, extra = {}, account = 'card') => [account, -amount, null, 'credit',
   { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer', ...extra }];
-const asRefund = (amount = 105, account = 'card') => [account, -amount, null, 'refund', { is_group_parent: true }];
+const asRefund = (amount = 105, account = 'card') => [account, -amount, null, 'refund', { syntheticLinkedRefund: true }];
 const cashLeg = (amount, extra = {}, date = null) => ['bills', amount, date, 'cash',
   { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', ...extra }];
 const codes = s => (s.coverage.issues || []).map(i => i.code);
@@ -64,9 +87,9 @@ function atMostTruth(degraded, truth, why) {
   check(degraded.coverage.reservedCash >= truth.coverage.reservedCash,
     `${why}: reserve ${degraded.coverage.reservedCash} >= truth ${truth.coverage.reservedCash}`);
 }
-// A linked refund larger than the purchase leaves the remainder at the hold: hand-derived 325 on both sides.
+// A linked refund caps at its own purchase and leaves the remainder at the hold: hand-derived 325 on both sides.
 function checkOversizeRefund(estimate, linked, why) {
-  assert.deepEqual([linked.period.householdBudget[0].spent, linked.period.householdBudget[0].hold], [-25, 150], why);
+  assert.deepEqual([linked.period.householdBudget[0].spent, linked.period.householdBudget[0].hold], [0, 150], why);
   assert.deepEqual([estimate.period.fromTodayFunding.availableNow, linked.period.fromTodayFunding.availableNow,
     estimate.coverage.reservedCash, linked.coverage.reservedCash], [325, 325, 80, 0],
   why + ': unidentified vs linked 105, available cash and reserve');
@@ -136,6 +159,16 @@ console.log('2. Payment-source bounds and the oversize linked refund');
   assert.deepEqual([linked80.period.fromTodayFunding.availableNow, linked80.coverage.reservedCash], [325, 0]);
   atMostTruth(run(world([purchase, credit(80)])), linked80, '80 credit vs linked refund equal to the purchase');
   checkOversizeRefund(degraded, run(world([purchase, asRefund()])), 'minimum due today');
+  // Restore the native parent-only card shape from the original bound proof.
+  // Without a separately posted purchase in the group, neither Budget nor
+  // Credit can release cash; keep the separately proved group controls above.
+  for (const amount of [25, 105]) {
+    const parentOnly = run(world([purchase, ['card', -amount, null, 'refund', { is_group_parent: true }]]));
+    assert.deepEqual([parentOnly.period.householdBudget[0].spent, parentOnly.coverage.reservedCash,
+      parentOnly.period.fromTodayFunding.availableNow], [80, 80, 325],
+    'native parent without member proof never releases any of its own credit');
+    atMostTruth(parentOnly, noCredit, 'parent-only credit vs no credit');
+  }
   // A payment from outside the household would cover the minimum and the
   // purchase: hand-derived 430, above the estimate.
   check(degraded.period.fromTodayFunding.availableNow <= 430, 'below the hand-derived outside-payment truth 430');
@@ -266,7 +299,7 @@ console.log('8. The assistant packet and the operating answer name this basis');
   assert.equal(grocerySpent(p), 80, 'the unresolved credit does not reduce grocery spending');
   for (const [truthRows, skip, expectedSpent] of [
     [[purchase], /^current\.debts\./, 80],
-    [[purchase, asRefund()], null, -25],
+    [[purchase, asRefund()], null, 0],
   ]) {
     const truth = packetOf(truthRows);
     assert.equal(grocerySpent(truth), expectedSpent, 'the grocery row reflects the resolved ledger');

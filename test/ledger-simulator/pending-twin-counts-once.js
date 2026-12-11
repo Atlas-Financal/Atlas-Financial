@@ -286,7 +286,9 @@ async function caseTwoGenuine() {
 //    Savings: 70 - 20 = 50, so the need is 500 - 50 = 450, Saved 450.
 async function caseRefund() {
   const result = await read([
-    budgetRow({ id: 1051 }), budgetRow({ id: 1052, amount: -30, raw: { is_group_parent: true } }),
+    budgetRow({ id: 1057, amount: 70, raw: { is_group_parent: true } }),
+    budgetRow({ id: 1051, raw: { parent_id: 1057 } }),
+    budgetRow({ id: 1052, amount: -30, raw: { parent_id: 1057 } }),
     billRow({ id: 1053 }), billRow({ id: 1054, amount: -30 }),
     ...grouped([savingsRow({ id: 1055 }), savingsRow({ id: 1056, amount: -20 })]),
   ]);

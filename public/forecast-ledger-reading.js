@@ -1142,7 +1142,15 @@
   function groupedRefundShare(tx, packet, plan, opts) {
     if (!tx || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted') return null;
     const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
-    if (tx.parentId == null) return null;
+    if (tx.parentId == null) {
+      // A posted negative native group net has no proved purchase to reduce
+      // unless its members were returned as rows. Metadata confers no cap.
+      if (tx.isGroup === true && tx.isLedgerGroup === true && !(tx.id != null && txs.some(row =>
+        row && row !== tx && row.parentId != null && String(row.parentId) === String(tx.id)))) {
+        return { matched: 0, excess: roundCent(-Number(tx.amount)), parent: tx };
+      }
+      return null;
+    }
     const parent = txs.find(row => row && row !== tx && row.isGroup === true && row.id != null && String(row.id) === String(tx.parentId));
     // Only a ledger group's own proof applies; a legacy split keeps its existing reading.
     if (!parent || parent.isLedgerGroup !== true) return null;

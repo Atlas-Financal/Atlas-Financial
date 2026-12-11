@@ -336,7 +336,13 @@
           continue;
         }
         if (!unmatchedOf && !unlinkedCategoryRefund(tx, cls, plan, classifyOpts)) continue;
-        unlinkedRefundRows.push(reconTxFrom(tx, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));
+        // The unproved parent net is unmatched, without the source
+        // descriptions of a qualified category credit.
+        const unmatchedRow = share?.parent === tx ? {
+          ...tx, categoryLabel: undefined, bankDescription: undefined, displayedPayee: undefined,
+          originalMerchant: undefined, displayedNote: undefined,
+        } : tx;
+        unlinkedRefundRows.push(reconTxFrom(unmatchedRow, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));
       }
     }
     // G3a: an identified refund row is negative and nets, signed, within its

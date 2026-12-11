@@ -49,9 +49,10 @@ async function checkRefundDetail() {
   const row = (date, amount, fields) => lm({ date, amount, category: 'Restaurants', ...fields });
   world.transactions = [
     lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
-    row('2026-10-10', 60, { payee: 'Paper Kite Diner', notes: 'item: Blue ribbon' }),
-    row('2026-10-11', -25, { raw: { is_group_parent: true, payee: '', original_name: 'BANK REFUND' } }),
-    row('2026-10-12', -5, { raw: { is_group_parent: true, payee: '', original_name: '' } }),
+    row('2026-10-12', 30, { raw: { id: 880310, is_group_parent: true } }),
+    row('2026-10-10', 60, { payee: 'Paper Kite Diner', notes: 'item: Blue ribbon', raw: { parent_id: 880310 } }),
+    row('2026-10-11', -25, { raw: { parent_id: 880310, payee: '', original_name: 'BANK REFUND' } }),
+    row('2026-10-12', -5, { raw: { parent_id: 880310, payee: '', original_name: '' } }),
     row('2026-10-13', -8, { payee: 'Standalone refund' }),
   ];
   const { data, error } = dataOf(world);

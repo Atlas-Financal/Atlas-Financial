@@ -91,7 +91,7 @@ function fixture(key = 'payday') {
   const transactions = [tx(91001, '2026-08-14', 1001, -1000, 14, 'SEASPAN synthetic payroll')];
   if (index >= 1) transactions.push(
     tx(91002, '2026-08-16', 1001, 120, null, 'Shaw Cable synthetic bill'),
-    tx(91003, '2026-08-16', 1002, 80, 11, 'Synthetic grocer'),
+    tx(91003, '2026-08-16', 1002, 80, 11, 'Synthetic grocer', index >= 3 ? { parent_id: 91020 } : {}),
     tx(91004, '2026-08-16', 1001, 30, 12, 'Synthetic cafe'),
     tx(91005, '2026-08-16', 1001, 35, 13, 'Synthetic gift'),
     tx(91006, '2026-08-17', 2001, 60, 11, 'Synthetic grocer card', { is_pending: true,
@@ -100,9 +100,9 @@ function fixture(key = 'payday') {
   if (index >= 2) transactions.push(tx(91007, '2026-08-18', 2001, 52, 11, 'Synthetic grocer card',
     { plaid_metadata: { transaction_id: 'synthetic-posted-one', pending_transaction_id: 'synthetic-pending-one' } }));
   if (index >= 3) transactions.push(
-    // LEDGER A item 3 (Grok Bot, rule 17): only a ledger-linked refund nets; the group-parent form keeps
-    // this invariant (net once). A standalone refund is test-refund-unlinked-own-line's.
-    tx(91008, '2026-08-19', 1002, -20, 11, 'Synthetic grocer REFUND', { is_group_parent: true }),
+    // The original and credit count once as the provider's posted members.
+    tx(91020, '2026-08-19', 1002, 60, 11, 'Synthetic grocer group', { is_group_parent: true }),
+    tx(91008, '2026-08-19', 1002, -20, 11, 'Synthetic grocer REFUND', { parent_id: 91020 }),
     tx(91009, '2026-08-19', 1001, 50, 15, 'AB123 TFR-TO synthetic weekly'),
     tx(91010, '2026-08-19', 1002, -50, 15, 'AB123 TFR-FR synthetic bills'),
   );
