@@ -8,7 +8,7 @@
 const assert = require('node:assert/strict');
 const F = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
-const { world: aggregateWorld } = require('../fixtures/card-coverage-aggregate-world');
+const { world: aggregateWorld, RULE } = require('../fixtures/card-coverage-aggregate-world');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
 const BASIS = 'card-credit-purpose-unconfirmed';
@@ -31,8 +31,9 @@ const payment = amount => [cashLeg(amount, { notes: 'card payment: Travel Visa .
   ['card', -amount, null, 'credit', { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }]];
 const peer = ['card2', 30, null, 'purchase'];
 
-function observe(members) {
-  const input = world(members, { twoCards: true });
+function observe(members, opening) {
+  const input = world(members, { twoCards: true, ...(opening ? { windowStart: '2026-09-01', policy: { rule: RULE,
+    opening: { asOf: '2026-09-18', confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: opening } } } : {}) });
   input.payload.accounts.forEach(account => { account.last_fetch = input.asOf + 'T17:00:00Z'; });
   const { data } = Live.fromObservation(input);
   const overlay = data.liveOverlay;
@@ -41,8 +42,8 @@ function observe(members) {
 function linesOf(advice) {
   return advice.payPeriodViews.find(p => p.role === 'active').stackSummary.credit.lines;
 }
-function read(members) {
-  const { data, input, overlay } = observe(members);
+function read(members, opening) {
+  const { data, input, overlay } = observe(members, opening);
   const advice = F.recommend(data.plan, input.asOf, { debts: data.debts, currentPeriodActuals: overlay.currentPeriodActuals,
     cardPeriodBalanceEvidence: overlay.cardPeriodBalanceEvidence, cardLiveOverlay: { applied: true, overlays: overlay.overlays } });
   return { data, lines: linesOf(advice), advice };
@@ -92,6 +93,14 @@ async function proveLinkedCardRefundLowersSpent() {
   const ambiguous = read([peer, ...group(), ['card', 11, null, 'purchase', { id: 991003, group_parent_id: 991000 }], ...payment(50)]);
   assert.notDeepEqual(fig(card(ambiguous, 'travelvisa').spent), [91, 'calculated'], 'two originals in one group prove nothing');
   withheld(read([peer, ...group({ date: '2026-09-10' }), ...payment(50)]), 'an original before this window');
+  // An original the card's opening carries from BEFORE this window: coverage still applies the refund to it (refunded 20, remaining 80), but
+  // Spent must not take a refund of a purchase it never counted (it would read -20). The original-in-window check keeps it withheld.
+  const early = [peer, ...group({ date: '2026-09-10' })];
+  const earlyOriginal = observe(early).overlay.currentPeriodActuals.transactions.find(t => t.amount === 100 && t.date === '2026-09-10');
+  const carried = read(early, [{ ref: earlyOriginal.coverageRef, accountId: 'travelvisa', date: '2026-09-10', amount: 100, covered: 0, categoryLabel: 'Groceries' }]);
+  assert.deepEqual(Array.from(carried.advice.cardPurchaseCoverage.purchases, row => [row.amount, row.refunded, row.remaining]).sort((a, b) => a[0] - b[0]),
+    [[30, 0, 30], [100, 20, 80]], 'coverage applies the refund to the carried original');
+  withheld(carried, 'a refund of an original carried from before the window');
   // The foreign-currency original keeps the existing guard.
   assert.notDeepEqual(fig(card(read([peer, ...group({ originalExtra: { currency: 'usd' } }), ...payment(50)]), 'travelvisa').spent), [80, 'calculated'], 'a foreign original proves nothing');
 

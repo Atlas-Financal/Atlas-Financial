@@ -655,7 +655,7 @@
         // row whose whole amount the reconciliation took (primitive-free, in-process via input.acceptedRefunds, never published) and whose
         // original sits in this window. It lowers Spent once and is never Paid; any other credit stays credit-unconfirmed.
         const accepted = id !== 'heloc' && value != null && value < 0
-          && tx.savingsPostingEvidence === 'posted' && !replaced && tx.pendingPostedAmbiguous !== true && tx.pendingPostedDuplicate !== true
+          && tx.savingsPostingEvidence === 'posted' && tx.pendingPostedAmbiguous !== true && tx.pendingPostedDuplicate !== true
           && tx.contradictoryEvidence !== true ? acceptedRefunds?.get(tx.coverageRef) : null;
         const matchedRefund = !!accepted && accepted.cents === -value && accepted.originalDate >= start && accepted.originalDate <= end;
         const kind = ['payment', 'card-payment', 'bill-payment'].includes(hint) || tx.cardPaymentIdentity === true || issuerReceipt ? 'payment'
