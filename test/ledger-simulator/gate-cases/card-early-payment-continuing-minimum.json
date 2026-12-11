@@ -1,0 +1,4 @@
+{
+  "phase": "after-report-validation",
+  "export": "proveEarlyPaymentCoversContinuingMinimum"
+}
