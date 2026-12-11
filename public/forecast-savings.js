@@ -695,6 +695,13 @@
         || scheduledInputState(commitment, 'commitment').date !== date) return null;
     return date.slice(0, 8) + String(new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0');
   }
+  // The tally window's month end for one tag link (#2410; group follow-up, Dot FINISH #2307 7609894018). A commitment link, or a group link
+  // whose existing resolver found exactly one eligible commitment occurrence on the link date, reaches month end only when that one
+  // commitment is itself month-only. Exact-day, multi-match, unresolved, yearly-bill and budget-reserve links get null (incumbent window).
+  function savingsMonthOnlyLinkFinish(plan, kind, ids, date) {
+    if ((kind !== 'commitment' && kind !== 'group') || ids.length !== 1) return null;
+    return savingsMonthOnlyFinish((plan.commitments || []).find(row => row?.id === ids[0]), date);
+  }
   // A plan commitment that is not also a bill or a budget category: the
   // commitment kind of a savings item.
   function savingsCommitmentId(plan, id) {
@@ -733,10 +740,9 @@
       // #2410 (Dot, #2307 7598044297): a month-only goal stays open to the END of its month, so its tally may reach month end even when the
       // 15th-based cutoff (planning day plus 14 days) falls before it. Never shortens the incumbent cutoff and starts no new 14 days after
       // month end; the link's effective-through date, the as-of day and complete fetch coverage still bound the window. Only for a
-      // uniquely resolved commitment occurrence.
+      // uniquely resolved commitment occurrence, directly or through a group (savingsMonthOnlyLinkFinish).
       const incumbentCutoff = savingsOccurrenceCutoff(occurrenceKey, date, ref.kind === 'commitment');
-      const monthEnd = ref.kind === 'commitment' && ids.length === 1
-        ? savingsMonthOnlyFinish((plan.commitments || []).find(row => row?.id === ids[0]), date) : null;
+      const monthEnd = savingsMonthOnlyLinkFinish(plan, ref.kind, ids, date);
       const cutoff = monthEnd && monthEnd > incumbentCutoff ? monthEnd : incumbentCutoff;
       const effectiveThrough = link.effectiveThrough < cutoff ? link.effectiveThrough : cutoff;
       const through = effectiveThrough < raw.asOf ? effectiveThrough : raw.asOf;
