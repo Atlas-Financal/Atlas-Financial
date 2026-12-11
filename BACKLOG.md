@@ -1275,7 +1275,7 @@ Its capture keys and tests remain subject to the C1 replacement-proof gates.
 - **Closure:** Forecast or the live path carries a bill's own `dateConfidence` onto its occurrences (never toward more certainty), then the two rows are tagged. Proof: the served row shows the date as estimated, and a bill with no `dateConfidence` is unchanged.
 - Source: independent audit relayed by ATLAS LEAD 12; builder finding on the cautious-tags PR (no inert tags shipped).
 
-**When a TD statement is recorded for a `tdcc-auto17` occurrence, record the fixed autopay as that occurrence's payment** · QUEUED (ATLAS LEAD 11 ruling, 2026-11-21): from #1514's reviewer observation 2. Full lane when a statement is recorded.
+**When a TD statement is recorded for a `tdcc-auto17` occurrence, record the fixed autopay as that occurrence's payment** · SUPERSEDED 2026-12-10 (owner: one continuing minimum row and no fixed-automatic row; #2301 second case) — was QUEUED (ATLAS LEAD 11 ruling, 2026-11-21): from #1514's reviewer observation 2. Full lane when a statement is recorded.
 - **Why:** a row with a recorded statement plans that statement's minimum. For the TD credit card's fixed automatic payment, the plan would then show the minimum, not the payment actually sent.
 - **Closure:** when a statement is recorded on a `tdcc-auto17` occurrence, the fixed autopay is recorded as that occurrence's `sentPayments` entry (intent: fixed autopay), so the plan shows the payment made and the statement minimum stays visible as the floor. If a statement minimum ever exceeds the fixed amount, flag it to the lead for Dale.
 - Source: ATLAS REVIEWER 2 on #1514 (7058724201), lead ruling 2026-11-21.
