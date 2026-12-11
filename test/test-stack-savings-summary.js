@@ -114,6 +114,10 @@ const copies = {
   handsOnward: mutant("    const items = allItems.filter(item => !gone.has(item?.key) || reserveCents(item.key) !== 0);",
     "    const items = allItems.filter(item => !offCard.has(item?.key) && (!gone.has(item?.key) || reserveCents(item.key) !== 0));", 'hands onward'),
   // The next card pours today's balance, so a current-period item must not count as gone there.
+  // #2415 call 2: a passed date alone drops an item whose funding requirement is still unresolved (the pre-fix rule).
+  dateOnlyDrop: mutant("    const heldAcrossBoundary = item => item?.source === 'dated-reserve-planning' && !nativeClaimKnownZero(item)\n"
+    + "      || item?.finished !== true && requirementUnresolved(item);",
+    "    const heldAcrossBoundary = item => item?.source === 'dated-reserve-planning' && !nativeClaimKnownZero(item);", 'date only drop'),
   goneByOwnStart: mutant("    const pourStart = current && typeof current.start === 'string' ? current.start : null;",
     "    const pourStart = typeof view.start === 'string' ? view.start : null;", 'gone by own start'),
   hiddenWhenWithheld: mutant('    return savingsLinkTarget.bindStackCardReserves({\n      items: out,', '    if (balance.cents === null) return null;\n    return savingsLinkTarget.bindStackCardReserves({\n      items: out,', 'hidden when withheld'),
@@ -623,6 +627,39 @@ console.log('8. An item stays on the card until two weeks after its date, then l
   ok(!xmas(shipped, '2027-01-09', null), 'the window is the commitment\'s only: without the plan commitment it reads date plus 14 (gone 01-09)');
   ok(!xmas(copies.ownCutoff, '2027-01-10', XPLAN), 'mutant caught: a card cutoff of its own drops Christmas on 01-10 while its tally still counts');
   ok(audit(copies.leavesInItsPeriod.F).nameFail > 0, 'the corpus audit also catches (#1802): leaving from the pay period that contains the date');
+  // #2415 call 2: an item whose funding requirement is still unresolved keeps stopping the pour on the other side of payday (a passed date
+  // does not prove it finished or zero). r is a dated reserve with a known claim (an earlier independent share), u is unresolved (dated
+  // before the next period, no known need), a is a later goal. The next period starts 11-26, after u's date 11-25.
+  const UNRES = { backing: { items: [
+    { key: 'r@2026-11-20', date: '2026-11-20', needed: 5, trust: 'calculated', source: 'dated-reserve-planning' },
+    { key: 'a@2026-12-01', date: '2026-12-01', needed: 40, trust: 'calculated' }] },
+    unresolved: [{ key: 'u@2026-11-25', date: '2026-11-25', needed: null, trust: 'unknown' }],
+    rows: [{ key: 'row:r', label: 'R', members: ['r@2026-11-20'] }, { key: 'row:u', label: 'U', members: ['u@2026-11-25'] },
+      { key: 'row:a', label: 'A', members: ['a@2026-12-01'] }] };
+  const dayBefore = at(shipped, '2026-11-12', '2026-11-25', '2026-11-25', UNRES);
+  const onPayday = at(shipped, '2026-11-26', '2026-12-09', '2026-11-26', UNRES);
+  const HELD = { items: [['row:r', 5, 5, 'calculated'], ['row:u', null, null, 'unavailable'], ['row:a', null, null, 'unavailable']],
+    totals: [50, null, null, null, 'unavailable'] };
+  ok(same(dayBefore, HELD), 'the day before payday: the earlier share is kept, the unresolved goal and every later goal are withheld, no unallocated figure', JSON.stringify(pick(dayBefore)));
+  ok(same(onPayday, HELD) && onPayday.totals.balance === 50 && onPayday.totals.unallocated === null,
+    'on payday it is held exactly as the day before: the earlier share and the proved Balance are kept, the later goal and Unallocated stay withheld', JSON.stringify(pick(onPayday)));
+  ok(!same(at(copies.dateOnlyDrop, '2026-11-26', '2026-12-09', '2026-11-26', UNRES), HELD),
+    'mutant caught: dropping the unresolved goal by its passed date alone funds the later goal on payday');
+  // Controls: a proved-finished goal (known zero claim) and a known-zero claim still retire by date; only the unresolved requirement is held.
+  const FINISHED = { backing: { items: [
+    { key: 'f@2026-11-25', date: '2026-11-25', needed: 0, trust: 'calculated', finished: true },
+    { key: 'a@2026-12-01', date: '2026-12-01', needed: 40, trust: 'calculated' }] },
+    rows: [{ key: 'row:f', label: 'F', members: ['f@2026-11-25'] }, { key: 'row:a', label: 'A', members: ['a@2026-12-01'] }] };
+  const finishedOnPayday = at(shipped, '2026-11-26', '2026-12-09', '2026-11-26', FINISHED);
+  ok(same(finishedOnPayday, { items: [['row:f', null, null, 'unavailable'], ['row:a', 40, 40, 'calculated']], totals: [50, 40, 40, 10, 'calculated'] }),
+    'a proved-finished goal still retires by its date: the later goal is funded and 10 is unallocated', JSON.stringify(pick(finishedOnPayday)));
+  // An unresolved goal with a known need but an unranked trust is the same unresolved requirement.
+  const UNRANKED = { backing: { items: [{ key: 'a@2026-12-01', date: '2026-12-01', needed: 40, trust: 'calculated' }] },
+    unresolved: [{ key: 'u@2026-11-25', date: '2026-11-25', needed: 30, trust: 'unknown' }],
+    rows: [{ key: 'row:u', label: 'U', members: ['u@2026-11-25'] }, { key: 'row:a', label: 'A', members: ['a@2026-12-01'] }] };
+  const unranked = at(shipped, '2026-11-26', '2026-12-09', '2026-11-26', UNRANKED);
+  ok(same(unranked, { items: [['row:u', null, null, 'unavailable'], ['row:a', null, null, 'unavailable']], totals: [50, null, null, null, 'unavailable'] }),
+    'a goal with a known need but an unconfirmed trust is also held past payday', JSON.stringify(pick(unranked)));
 }
 
 console.log('9. The Travel Visa annual fee is not a savings item (owner fact, Dale 2026-11-21)');
