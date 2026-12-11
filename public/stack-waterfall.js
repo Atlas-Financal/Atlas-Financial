@@ -80,7 +80,16 @@
   // Budget figure (surplus.budgetReserve), it reads that; otherwise (a saved close, an
   // unknown residual) it reads the hold itself, as it always has.
   const BUDGET_RESERVE_SOURCE = 'stackSummary.surplus.budgetReserve';
+  function minimumGapSource(view, key) {
+    const part = key === 'bills' ? 'other' : key === 'mortgage' ? 'mortgage' : null;
+    if (part && isAmount(view.stackSummary?.bills?.minimumGapDisplay?.[part]?.amount)) {
+      return 'stackSummary.bills.minimumGapDisplay.' + part;
+    }
+    return null;
+  }
   const lineSource = (view, key) => {
+    const minimumGap = minimumGapSource(view, key);
+    if (minimumGap) return minimumGap + '.amount';
     if (key === 'budget') {
       if (isAmount(readPath(view, LINE_SOURCES.budget))) return LINE_SOURCES.budget;
       if (isAmount(readPath(view, BUDGET_RESERVE_SOURCE))) return BUDGET_RESERVE_SOURCE;
@@ -134,6 +143,8 @@
   // Deductions' own, never stronger than the hold's); read from the folded reserve or the
   // hold itself it keeps the hold's.
   function trustSource(view, key) {
+    const minimumGap = minimumGapSource(view, key);
+    if (minimumGap) return minimumGap + '.trust';
     if (key === 'credit' && view.stackSummary?.creditBreakdown) return 'stackSummary.creditBreakdown.trust';
     if (key === 'budget' && isAmount(readPath(view, LINE_SOURCES.budget))) return 'stackSummary.surplus.trust';
     if (key === 'savingsItem' && view.stackSummary?.surplus?.deductions) return 'stackSummary.surplus.deductions.savingsItemSpendingTrust';

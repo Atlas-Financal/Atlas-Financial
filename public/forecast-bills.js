@@ -16,7 +16,7 @@
     operatingPayPeriodWindows, partlyPaidRemainderAbs, paydaySettlementState, plannedPayerLabel,
     probeCardCoverage, representedActualMap, representedKeySet, roundCent, savingsCents, savingsDate,
     scheduledAmountUnknowns, scheduledInputState, settlementOpeningDate, spendingCycle,
-    trustWeakenedConfidence, windowContainingDate,
+    stackBillPartContext, trustWeakenedConfidence, windowContainingDate,
 }) {
   // An unreadable biweekly term must reach the undated-bill gate only on its own side of a cutover.
   function* qualifiedBillTerms(bills, start, end, disabled) {
@@ -666,6 +666,22 @@
     return !!(row && row.carriedToCurrentPeriod === true);
   }
 
+  // A dated obligation with no statement and no configured price: disclose the
+  // canonical cash-card occurrence without pricing or settling it.
+  function unpricedCashCardMinimum(plan, gap, context = stackBillPartContext(plan)) {
+    if (gap.carrier !== 'obligation' || gap.reason !== 'scheduled-amount-unknown'
+        || gap.dateUnknown || !savingsDate(gap.date) || gap.scheduledDate !== gap.date
+        || gap.cashMinimum || gap.principalShareUnknown) return null;
+    const id = String(gap.id), card = context.cardOf.get(id);
+    if (!card || card === 'heloc' || context.mortgageIds.has(id)) return null;
+    const matches = (plan.obligations || []).filter(row => row && String(row.id) === id);
+    const row = matches[0];
+    if (matches.length !== 1 || row.jointCash === false || row.amount != null || row.amountSchedule != null
+        || (row.statementOccurrences != null
+          && (!Array.isArray(row.statementOccurrences) || row.statementOccurrences.length))) return null;
+    return row;
+  }
+
   function calendarBillSections(plan, asOf, opts) {
     opts = opts || {};
     const windows = opts.periodWindows || operatingPayPeriodWindows(plan, asOf);
@@ -812,6 +828,7 @@
     const disabledBills = new Set(opts.disabled || []);
     const unknownInputs = scheduledAmountUnknowns(plan, span.start, span.end,
       Object.assign({}, opts, { keepRepresented: true }));
+    const nextMinimumWindow = windows.find(window => window.role === 'future');
     for (const u of unknownInputs) {
       if (!u || u.dateUnknown || !u.date || disabledBills.has(u.id)) continue;
       const host = windowContainingDate(windows, u.date);
@@ -820,11 +837,12 @@
       const minimum = u.carrier === 'obligation' && host.role === 'lookback'
         && (plan.obligations || []).find(o => o && o.id === u.id && !o.nonCash
           && o.effect !== 'capitalise' && o.jointCash !== false);
-      const source = bill || minimum;
+      const unpriced = (host.role === 'active' || host === nextMinimumWindow) && unpricedCashCardMinimum(plan, u);
+      const source = bill || minimum || unpriced;
       if (!source || (bill && (billOffPaydayWaterfall(bill, plan) || isSavingsFundedPaydayBill(bill, plan)))) continue;
       const key = (source.id || source.label || '') + '@' + u.date;
       if (seen.has(key)) continue;
-      const paid = calendarOccurrenceRepresented(represented, observed, source.id, u.date);
+      const paid = !unpriced && calendarOccurrenceRepresented(represented, observed, source.id, u.date);
       seen.add(key);
       // Opening inclusion is not payment proof. Keep the same disclosure
       // as calendarBillRowFromEvent without manufacturing its missing price.
@@ -833,7 +851,7 @@
       const settlement = paid ? 'represented' : inside ? 'opening'
         : u.date >= asOf ? 'upcoming' : 'unverified';
       const actual = paid ? observedActual(observed, source.id, u.date) : null;
-      const payingAccount = bill ? billCashPayingAccount(bill, plan) : minimum.payingAccount;
+      const payingAccount = bill ? billCashPayingAccount(bill, plan) : source.payingAccount;
       const row = {
         id: source.id,
         label: source.label,
@@ -856,7 +874,7 @@
         cardPaid: !!bill && isCardPaidBill(bill, plan),
         needsDate: false,
       };
-      if (observed.has(key)) {
+      if (!unpriced && observed.has(key)) {
         billRowObservationKeys.set(row, key);
         const basis = observedSettlementBasis(observed, source.id, u.date);
         if (basis) Object.assign(row, { settlementBasis: basis }, trustWeakenedConfidence(row));
@@ -995,6 +1013,6 @@
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, pendingBillReplacement,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, pendingBillReplacement, unpricedCashCardMinimum,
   };
 });
