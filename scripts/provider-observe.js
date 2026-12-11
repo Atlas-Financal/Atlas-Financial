@@ -7486,6 +7486,16 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // coverage counter and every financial/qualification predicate stay intact.
   const diagnosticDroppedRows = new Set();
   const noteDroppedRow = tx => diagnosticDroppedRows.add(tx?.providerTransactionId ?? tx);
+  // #2433: positive, non-identifying proof that a row feeding a coverage gap is NOT on the Bills account. Only a mapped household
+  // account whose canonical id is known and is not the Bills account counts; a missing, unmapped or unknown account is not proof.
+  // Each gap row that lacks that proof is tallied here; no id, amount, date or descriptor is kept.
+  let gapRowsNotProvedOutsideBills = 0;
+  const rowOutsideBills = tx => {
+    const mapping = mapDoc ? mappingFor(mapDoc, tx && tx.providerAccountId) : null;
+    return COVERAGE_ACCOUNT_ROLES.has(atlasAccountRole(mapping)) && typeof mapping?.canonical?.id === 'string'
+      && mapping.canonical.id !== 'chequing-a';
+  };
+  const noteGapRow = tx => { if (!rowOutsideBills(tx)) gapRowsNotProvedOutsideBills += 1; };
   // C1 (acceptance 7.6): a dropped row whose household budget category is
   // certain withholds that category only (droppedCategoryRows, published
   // below); every other dropped row withholds coverage globally, as before.
@@ -7531,6 +7541,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (COVERAGE_ACCOUNT_ROLES.has(role) && droppedRowInCoverage(tx.date, window)) {
       noteDroppedRow(tx);
       droppedCoverageRows += 1;
+      noteGapRow(tx);
     }
   }
   const movementEvidenceRole = mapping => ['revolving-credit', 'heloc'].includes(atlasAccountRole(mapping));
@@ -7550,7 +7561,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
           && droppedRowInCoverage(tx.date, window)) {
         noteDroppedRow(tx);
         if (dateOnly(tx.date)) rawAmountDrops.push(tx);
-        else droppedCoverageRows += 1;
+        else { droppedCoverageRows += 1; noteGapRow(tx); }
       }
     }
     if (tx && tx.currency !== 'cad') {
@@ -7590,6 +7601,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
           && droppedRowInCoverage(tx.date, window)) {
         noteDroppedRow(tx);
         droppedCoverageRows += 1;
+        noteGapRow(tx);
         counted = true;
       }
     }
@@ -7679,8 +7691,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         if (categoryId) {
           droppedCategoryRows.push({ date: dateOnly(tx.date), categoryId, reason: 'amount-unreadable' });
           localizedDropIds.add(String(tx.providerTransactionId));
+          noteGapRow(tx);
         } else {
           droppedCoverageRows += 1;
+          noteGapRow(tx);
         }
       }
       continue;
@@ -7700,6 +7714,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         noteDroppedRow(tx);
         droppedCategoryRows.push({ date: dateOnly(tx.date), categoryId, reason: 'currency-unconfirmed' });
         localizedDropIds.add(String(tx.providerTransactionId));
+        noteGapRow(tx);
         continue;
       }
     }
@@ -8056,7 +8071,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // C1: a raw dated row with an unreadable amount that the collapsed pass
   // did not localise (or never saw) withholds coverage globally.
   for (const tx of rawAmountDrops) {
-    if (tx.providerTransactionId == null || !localizedDropIds.has(String(tx.providerTransactionId))) droppedCoverageRows += 1;
+    if (tx.providerTransactionId == null || !localizedDropIds.has(String(tx.providerTransactionId))) {
+      droppedCoverageRows += 1;
+      noteGapRow(tx);
+    }
   }
   const pending = report && report.pendingCoverage;
   let pendingCoverage = 'unknown';
@@ -8143,6 +8161,29 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   }
   const coverageExceptCategories = transactionCoverage === 'incomplete' && !otherCoverageGap
     && droppedCategoryRows.length > 0;
+  // #2433 (Dot's FINISH, #2307 7612159946): one non-identifying boolean. True only when the stamp reads 'incomplete' and EVERY cause is
+  // a row that is positively proved to sit on a household account other than Bills: the dropped rows counted above, plus the two
+  // row-attributable clauses of the positive-evidence gap (a row with no posted/pending proof, a foreign-currency row). Any other gap
+  // (truncation, unmapped rows, card coverage, currency unconfirmed, a failed sync, an unrelated positive-evidence clause) or any row
+  // without that proof (Bills-side, mixed, conflicting, missing or unknown account) leaves it absent, and the existing hold stands.
+  // It is not a completeness signal: the stamp itself still reads 'incomplete' and every other consumer keeps withholding.
+  const unprovenPostingRows = inWindowCoverageRows.filter(tx => !['posted', 'pending'].includes(tx.savingsPostingEvidence));
+  const foreignCurrencyGapRows = collapsed.filter(tx => tx && ['household-cash', 'household-reserve'].includes(sourceRole(tx))
+    && droppedRowInCoverage(tx.date, window) && tx.currency !== 'cad'
+    && !(tx.providerTransactionId != null && localizedDropIds.has(String(tx.providerTransactionId))));
+  const unrelatedPositiveGap = window.complete !== true || !collectionPresent
+    || !((mapDoc && mapDoc.mappings) || []).some(m => atlasAccountRole(m) === 'household-cash'
+      && m.canonical && m.canonical.id === 'chequing-a')
+    || !dateOnly(window.startDate) || !dateOnly(window.endDate) || splitUnreconciled;
+  const gapRowsAttributable = droppedCoverageRows > 0 || droppedCategoryRows.length > 0
+    || unprovenPostingRows.length > 0 || foreignCurrencyGapRows.length > 0;
+  const coverageOutsideBills = transactionCoverage === 'incomplete' && gapRowsAttributable
+    && gapRowsNotProvedOutsideBills === 0 && unprovenPostingRows.every(rowOutsideBills)
+    && foreignCurrencyGapRows.every(rowOutsideBills)
+    && !cardCoverageUnconfirmed.length && !currencyUnconfirmed.length
+    && !syncEvidence.some(row => row.syncEvidence === 'failed')
+    && !txs.some(tx => tx && tx.accountRole === 'unmapped' && !completeGroupParent(tx))
+    && !unrelatedPositiveGap;
   // #1727 item 4: why the stamp is not complete, so a withheld history can say
   // which check failed. Fixed words only (scripts/transaction-coverage-causes.js):
   // no account, row, date or amount. Present only when the stamp is not complete.
@@ -8406,6 +8447,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // C1: present only when the sole coverage gap is dropped rows whose one
     // budget category is certain. Dates and category ids only: no amount,
     // payee, merchant or provider id.
+    // #2433: see coverageOutsideBills above. One boolean, no account, row, date or amount.
+    ...(coverageOutsideBills ? { coverageOutsideBills: true } : {}),
     ...(coverageExceptCategories ? {
       coverageExceptCategories: true,
       droppedCategoryRows: droppedCategoryRows.map(row => ({ date: row.date, categoryId: row.categoryId, reason: row.reason })),
@@ -8435,6 +8478,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     delete packet.lunchMoneyBudgets;
     delete packet.categoryDiscovery;
     delete packet.coverageExceptCategories;
+    delete packet.coverageOutsideBills;
     delete packet.droppedCategoryRows;
     packet.paydayGapComplete = false;
   }

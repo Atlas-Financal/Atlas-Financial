@@ -963,9 +963,15 @@
     const finite = value => typeof value === 'number' && Number.isFinite(value);
     // The reading is gated on the reading alone (lead ruling on #1627, 2026-11-24: the bank balance is still true when
     // the close is withheld for another reason; Dale asked for "just the now number"); the list gate below is independent of this reading.
-    const readingIssue = (pub.issues || []).find(row => row && BILLS_READING_ISSUES.has(row.code));
+    // #2433: Forecast attests (outsideOmission) that the only omitted rows are proved to sit outside Bills and that no newer posted Bills
+    // movement is missing from the dated balance; then, and only then, the posted-window issue alone does not withhold the reading.
+    // The attestation never reaches the list gate or any other figure: those keep the publication's own issues.
+    const record = billsAccountReadingByPublication.get(pub) || {};
+    const outsideProved = !!record.outsideOmission && record.outsideOmission.newerMovements === false;
+    const readingIssue = (pub.issues || []).find(row => row && BILLS_READING_ISSUES.has(row.code)
+      && !(outsideProved && row.code === 'posted-window-incomplete'));
     // Fail closed: a publication that has no record (a copy, a saved close) or no chequing observation has no reading.
-    const observed = (billsAccountReadingByPublication.get(pub) || {}).observed === true;
+    const observed = record.observed === true;
     const now = !readingIssue && observed && finite(pub.observedCash) && pub.observedAsOf
       ? { amount: pub.observedCash, asOf: pub.observedAsOf, trust: 'estimated', reason: null }
       : { amount: null, asOf: null, trust: 'unavailable',

@@ -7993,7 +7993,12 @@
         reason: 'Unresolved account actuals. Historical spent withheld.',
       };
     }
-    if (transactionCoverageStatus(packet) === 'truncated') {
+    // #2433: for the Bills account's own posted movements only, when the observer's one positive fact proves every omitted row is on a
+    // household account other than Bills (coverageOutsideBills, with the stamp still 'incomplete'), those omissions cannot hide a
+    // Bills row. Every other consumer of this state keeps the stamp's hold. It is not a completeness signal for anything else.
+    const billsOutsideOnly = opts && opts.billsOutsideOmission === true && packet.transactionCoverage === 'incomplete'
+      && packet.coverageOutsideBills === true;
+    if (!billsOutsideOnly && transactionCoverageStatus(packet) === 'truncated') {
       return {
         status: 'incomplete',
         remainingClaim: 'unavailable',
@@ -13404,7 +13409,14 @@
         'Forecast.calendarHouseholdBudget', 'Forecast.reconcileCardPurchases', 'Forecast.cardMinimumState', 'Forecast.expandEvents'],
       grantsSpendPermission: false };
     billsAccountTransactionsByPublication.set(publication, billsAccountLedgerTransactions(packet, cycle, day, posted, opts));
-    billsAccountReadingByPublication.set(publication, { observed: observedRows.length > 0 });
+    // #2433: the Bills reading's own posted-movement proof when every omitted row is proved to sit outside Bills. Beside the publication,
+    // never on it: the close, its issues and every dependent total keep the stamp's hold exactly as before. The list gate above reads
+    // the strict `posted` and is unchanged, so an incomplete Bills list stays withheld even when the balance qualifies.
+    const outsidePosted = cycle && posted && posted.complete !== true && packet
+      ? postedAccountMovements(plan, BILLS_ACCOUNT_ID, { start: cycle.start, through }, { ...opts, billsOutsideOmission: true }) : null;
+    billsAccountReadingByPublication.set(publication, { observed: observedRows.length > 0,
+      outsideOmission: outsidePosted && outsidePosted.complete === true
+        ? { newerMovements: !!(outsidePosted.movements || []).some(row => cashDate && row.date > cashDate) } : null });
     return publication;
   }
 
