@@ -1309,7 +1309,12 @@
       const countedKnown = countedCents > 0 ? countedCents : 0;
       const above = Math.max(0, targetCents - minimumCents);
       const spill = Math.min(minimumCents, Math.max(0, countedKnown - above));
-      const genericPaid = postedMinimumPaymentCents(cardId);
+      // #2443: a statement whose issuer already reflects payments through a cutoff (the reconciler's per-occurrence
+      // remainder, the same allocation Bills reads) is cancelled only by the part of the posted payer cash that the
+      // issuer left uncovered, never by gross cash it has already counted. Without that proof the gross view is unchanged.
+      const issuerLeft = cents(published(cardId)?.issuerPostedRemaining);
+      const grossPaid = postedMinimumPaymentCents(cardId);
+      const genericPaid = issuerLeft === null ? grossPaid : Math.min(grossPaid, Math.max(0, minimumCents - issuerLeft));
       // The occurrence payment may already include the generic debit. Count
       // the larger proved coverage, not the sum of the two views of it.
       const occurrenceCents = cents(occurrenceMinimumPaid?.amount) || 0;
