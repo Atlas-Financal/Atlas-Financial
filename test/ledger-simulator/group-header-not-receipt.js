@@ -90,6 +90,53 @@ async function proveGroupHeaderNotReceipt() {
   }
   const rentLegacy = serve(rentWorld(LEGACY));
   assert.deepEqual(rentLegacy.represented, rentStandalone.represented, 'a legacy split early credit is unchanged');
+
+  // 6. Bills are not income: a header debit that matches a bill identity settles it exactly as the standalone debit does (base behaviour).
+  const billWorld = raw => {
+    const w = H.baseWorld('2026-10-14');
+    w.bills = [{ id: 'hydro', label: 'Invented hydro', amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed', payee: 'Invented hydro' }];
+    w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
+      H.lm({ id: 8101, date: '2026-10-12', amount: 90, category: 'Utilities', account: 'chequing-a', payee: 'Invented hydro', raw })];
+    return w;
+  };
+  const billStandalone = serve(billWorld({}));
+  assert.ok(billStandalone.represented.includes('hydro@2026-10-12'), 'control: the standalone bill debit settles hydro');
+  for (const [name, raw] of [['is_group_parent', NATIVE], ['is_group', NATIVE_B], ['has_children', LEGACY]]) {
+    assert.deepEqual(serve(billWorld(raw)).represented, billStandalone.represented, `${name}: bill settlement is unchanged`);
+  }
+
+  // 7. The salary receipt + paired transfer route: a native header is none of its three evidence rows (credit, counterpart, payroll source).
+  const salaryWorld = (over = {}, extra = []) => {
+    const w = H.baseWorld('2026-11-02');
+    w.windowStart = '2026-09-01';
+    w.accounts.push({ id: 'tennis', providerId: 9010, role: 'household-external', collection: 'cash', label: 'Invented external income', value: 0, held: true, externalId: 'tennis-income' });
+    w.income.push({ id: 'amandaSalaryMonthEnd', label: 'Invented salary month-end', frequency: 'monthly', day: 31, amount: 2200, confidence: 'confirmed' });
+    w.identityRules = w.identityRules.concat([{ eventId: 'amandaSalaryMonthEnd', transactionKind: 'transfer', atlasAccountId: 'chequing-a', direction: 'credit',
+      counterpartExternalId: 'tennis-income', settlesWhen: 'exact-scheduled-amount', salaryReceiptPayeePatterns: ['Invented Tennis PAY'] }]);
+    const t = (id, date, amount, fields) => H.lm({ id, date, amount, category: 'Payroll', ...fields });
+    w.transactions = [t(799999, '2026-10-09', -1400, { account: 'chequing-a', payee: 'Invented employer' }),
+      t(940001, '2026-10-29', -1733.18, { payee: 'Invented Tennis PAY', raw: { plaid_account_id: 9010, ...(over.source || {}) } }),
+      t(940002, '2026-10-31', -1733.18, { account: 'chequing-a', payee: 'Invented transfer', category: 'Transfer', raw: { kind: 'transfer', ...(over.credit || {}) } }),
+      t(940003, '2026-10-31', 1733.18, { payee: 'Invented transfer', category: 'Transfer', raw: { plaid_account_id: 9010, kind: 'transfer', ...(over.debit || {}) } }),
+      ...extra];
+    return w;
+  };
+  const noSalary = salaryWorld({ source: { is_group_parent: true } });
+  const paired = serve(salaryWorld());
+  assert.ok(paired.represented.includes('amandaSalaryMonthEnd@2026-10-31'), 'control: a valid paired receipt settles the month-end salary');
+  const none2 = serve(noSalary);
+  assert.ok(!none2.represented.includes('amandaSalaryMonthEnd@2026-10-31'), 'source header: not represented');
+  for (const [name, over] of [['credit is_group_parent', { credit: NATIVE }], ['credit is_group', { credit: NATIVE_B }],
+    ['counterpart is_group_parent', { debit: NATIVE }], ['counterpart is_group', { debit: NATIVE_B }], ['source is_group', { source: NATIVE_B }]]) {
+    const r = serve(salaryWorld(over));
+    assert.ok(!r.represented.includes('amandaSalaryMonthEnd@2026-10-31'), `${name}: a header is not salary evidence`);
+    assert.notEqual(status(r, 'amandaSalaryMonthEnd', '2026-10-31') && status(r, 'amandaSalaryMonthEnd', '2026-10-31')[1], 'represented', `${name}: served salary row is not represented`);
+  }
+  // Legacy split rows and a member (parented row) in each position are unchanged from the valid pair.
+  for (const [name, over] of [['credit has_children', { credit: LEGACY }], ['counterpart has_children', { debit: LEGACY }], ['source has_children', { source: LEGACY }],
+    ['credit member', { credit: { group_parent_id: 940900 } }]]) {
+    assert.deepEqual(serve(salaryWorld(over)).represented, paired.represented, `${name}: unchanged from the valid pair`);
+  }
 }
 
 module.exports = { proveGroupHeaderNotReceipt };
