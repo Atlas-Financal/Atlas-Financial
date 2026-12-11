@@ -93,6 +93,7 @@
     get confirmedHouseholdAmount() { return confirmedHouseholdAmount; },
     get coverageEvidenceComplete() { return coverageEvidenceComplete; },
     get coverageRowFor() { return coverageRowFor; },
+    get coverageRowCard() { return reconcileCardPurchases.coverageRowCard; },
     get coveringSpan() { return coveringSpan; },
     get currentPeriodActualsPacket() { return currentPeriodActualsPacket; },
     get currentPeriodInflows() { return currentPeriodInflows; },
@@ -14231,6 +14232,7 @@
     for (const [i, row] of (scope.publication.toConfirm || []).entries()) {
       if (COVERAGE_ROW_TRANSACTION.has(row)) COVERAGE_ROW_TRANSACTION.set(copy.toConfirm[i], COVERAGE_ROW_TRANSACTION.get(row));
     }
+    reconcileCardPurchases.copyCoverageRowCards(scope.publication, copy);
     return copy;
   }
   function cardCoverageState(plan, asOf, opts) {
