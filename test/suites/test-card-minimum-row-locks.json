@@ -1,0 +1,1 @@
+["Card minimum row locks: a represented autopay covers only its own occurrence (minimum still planned once, unrelated outflow kept, nothing else Paid); a minimum with no statement and no amount stays unknown, never 0 (#2386)"]
