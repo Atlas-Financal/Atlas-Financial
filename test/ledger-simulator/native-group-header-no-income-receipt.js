@@ -17,8 +17,9 @@ const BENEFIT = 219.45;
 const ONE_OFF = 175;
 const INCOME_CATEGORY = 108;
 
-function read(stream, build) {
+function read(stream, build, { identity = false } = {}) {
   const w = H.baseWorld('2026-10-16');
+  if (identity) w.identityRules = w.identityRules.concat([{ eventId: stream.id, payeePattern: 'Invented benefit payer', atlasAccountId: 'chequing-b', direction: 'credit' }]);
   w.income = w.income.concat([stream]);
   w.transactions = [H.lm({ id: 659999, date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
   H.productionOpening(w);
@@ -55,6 +56,17 @@ async function proveNativeGroupHeaderNoIncomeReceipt() {
     assert.equal(got.rows[0].status, 'arriving', label + ' cannot mark the benefit received');
     assert.notEqual(got.rows[0].settlement, 'represented', label + ' represents nothing');
   }
+  // Identity path: the observer's identity rule links the credit to the occurrence (payee 'Invented benefit payer').
+  const linked = (id, extra) => ({ payee: 'Invented benefit payer', original_name: 'INVENTED BENEFIT PAYER', ...extra, id });
+  const idSolo = read(benefit, ({ credit }) => [credit(7301, BENEFIT, linked(7301))], { identity: true });
+  assert.ok(isReceived(idSolo.rows[0]), 'control: an identity-linked standalone credit settles the benefit');
+  const idHeader = read(benefit, ({ header }) => [header(7003, BENEFIT, [], linked(7003))], { identity: true });
+  assert.equal(idHeader.rows[0].status, 'arriving', 'an identity-linked native header cannot mark the benefit received');
+  assert.notEqual(idHeader.rows[0].settlement, 'represented');
+  // A legacy split parent (has_children alone, no group fields) is not a native header: read exactly as it was before this change.
+  const legacy = read(benefit, ({ credit }) => [credit(7401, BENEFIT, { has_children: true })]);
+  assert.deepEqual([legacy.rows[0].status, legacy.rows[0].settlement], [solo.rows[0].status, solo.rows[0].settlement],
+    'a legacy parent-only split is unchanged by the native-header rule');
   const withMember = read(benefit, ({ header, member }) => [header(7001, BENEFIT, [7101]), member(7101, BENEFIT, 7001)]);
   assert.equal(withMember.rows.length, 1);
   assert.ok(isReceived(withMember.rows[0]), 'a genuine member credit still settles the benefit, once');

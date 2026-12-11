@@ -11059,7 +11059,7 @@
     for (const tx of packet.transactions) {
       if (!tx || !tx.date || tx.pending === true || tx.id == null) continue;
       if (linkedTxIds.has(String(tx.id))) continue;
-      if (tx.isGroup === true || skipSplitParent(tx, packet)) continue; // a group header never proves receipt
+      if ((tx.isGroup === true && tx.isLedgerGroup === true) || skipSplitParent(tx, packet)) continue; // a native group header never proves receipt
       if (!isChildBenefitCashAccount(tx)) continue;
       if (isInternalHouseholdTransfer(tx)) continue;
       const inflow = txInflowAmount(tx);
@@ -11214,7 +11214,7 @@
   // also counted as a future receipt. A refund of a named budget category
   // belongs to that category (G3a) and never settles income.
   function isExpectedIncomeSettlementCredit(tx, plan, opts) {
-    if (!tx || tx.accountRole !== 'household-cash' || tx.isIncome === true || tx.isGroup === true) return false;
+    if (!tx || tx.accountRole !== 'household-cash' || tx.isIncome === true || (tx.isGroup === true && tx.isLedgerGroup === true)) return false;
     if (!(txInflowAmount(tx) > EPSILON) || isInternalHouseholdTransfer(tx)) return false;
     if (isTennisIncomeAccount(personalAccountText(tx))) return false;
     if (tx.kindHint || tx.excludeFromTotals === true) return false;
@@ -11561,7 +11561,7 @@
       const ids = qualifiedByKey.get(item.row.id + '@' + item.row.date) || [];
       if (ids.length !== 1 || pairedTxIds.has(ids[0])) continue;
       const matches = packetTxs.filter(tx => tx && tx.id != null && String(tx.id) === ids[0]
-        && tx.isGroup !== true);
+        && !(tx.isGroup === true && tx.isLedgerGroup === true));
       if (matches.length !== 1 || !(txInflowAmount(matches[0]) > EPSILON)) continue;
       pairedTxIds.add(ids[0]);
       attachObservedOtherIncome(item.row, matches[0], asOf, cashAsOf, 'identity-qualified-receipt');
@@ -11575,7 +11575,7 @@
       const stream = ((plan && plan.income) || []).find(s => s && s.id === row.id);
       return stream ? Number(stream.amount) : NaN;
     };
-    const exactFor = item => unlinked().filter(tx => tx.pending !== true && tx.isGroup !== true
+    const exactFor = item => unlinked().filter(tx => tx.pending !== true && !(tx.isGroup === true && tx.isLedgerGroup === true)
       && tx.date === item.row.date
       && Math.abs(txInflowAmount(tx) - exactAmount(item.row)) < 0.005);
     const exactUse = new Map();
@@ -15022,7 +15022,7 @@
     const posted = txs.filter(tx => tx && tx.id != null && String(tx.id) === own[0]);
     if (posted.length !== 1) return null;
     const tx = posted[0];
-    if (tx.pending === true || transactionPendingState(tx) !== 'posted' || !tx.date
+    if (tx.pending === true || transactionPendingState(tx) !== 'posted' || !tx.date || (tx.isGroup === true && tx.isLedgerGroup === true)
       || tx.date < start || tx.date > end || receiptCents(tx.amount) !== receiptCents(entry.actual)) return null;
     return entry;
   }

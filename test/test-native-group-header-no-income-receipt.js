@@ -40,11 +40,17 @@ function plan(extraIncome) {
 const packet = (txs, representedActuals) => ({ schema: 'atlas-current-period-actuals/v1', observationAsOf: ASOF, coverageStart: PAYDAY,
   coverageThrough: ASOF, pendingCoverage: 'complete', transactions: txs, representedActuals: representedActuals || [] });
 // A posted cash credit on the benefit's account, worded as a refund and not flagged income unless the case says so.
-const credit = (id, amount, extra) => Object.assign({ id, date: ASOF, amount: -amount, pending: false, categoryLabel: 'Reimbursement',
+const credit = (id, amount, extra) => Object.assign({ id, date: ASOF, amount: -amount, pending: false, categoryLabel: 'Invented credit',
   accountRole: 'household-cash', atlasAccountId: 'chequing-b', displayedPayee: 'Invented payer ' + id, originalMerchant: 'Invented payer ' + id }, extra || {});
-const header = (id, amount, extra) => credit(id, amount, Object.assign({ isGroup: true }, extra || {}));
+// A native Lunch Money header: the observer sets isGroup and isLedgerGroup together. A legacy split parent carries isGroup alone.
+const header = (id, amount, extra) => credit(id, amount, Object.assign({ isGroup: true, isLedgerGroup: true }, extra || {}));
+const legacySplit = (id, amount, extra) => credit(id, amount, Object.assign({ isGroup: true }, extra || {}));
 const member = (id, amount, parentId) => credit(id, amount, { parentId });
 const pay = (p, txs, reps) => F.recommend(p, ASOF, { targetBuffer: 0, debts, currentPeriodActuals: packet(txs, reps) });
+// The identity path reads a benefit already due: observe on the 21st, after the 20th.
+const LATE = '2026-09-21';
+const payLate = (txs, reps) => { const p = plan(); p.opening.asOf = LATE;
+  return F.recommend(p, LATE, { targetBuffer: 0, debts, currentPeriodActuals: Object.assign(packet(txs, reps), { observationAsOf: LATE, coverageThrough: LATE }) }); };
 const active = advice => ((advice.defaultView && advice.defaultView.calendarPeriods) || []).find(p => p && p.id === 'this-pay-period');
 const benefit = advice => (active(advice).income || []).find(r => r && r.id === 'childBenefit' && r.date === CCB_DUE);
 const oneOff = advice => ((active(advice).otherIncome && active(advice).otherIncome.items) || []).find(r => r && r.id === 'planned-refund');
@@ -65,6 +71,16 @@ console.log('=== 1. Scheduled benefit: a group header cannot settle it ===');
   ok(!received(benefit(refs)), 'a header carrying only child references leaves the benefit unreceived');
   const wrong = pay(plan(), [header('tx-hdr', CCB + 5)]);
   ok(!received(benefit(wrong)), 'a header of another amount also leaves it unreceived (unchanged)');
+  // Identity path: the observer's identity record names a header as the receipt of the scheduled benefit.
+  const idRec = id => [{ id: 'childBenefit', date: CCB_DUE, transactionId: id, actual: -CCB }];
+  const idSolo = payLate([credit('tx-solo', CCB, { date: '2026-09-19' })], idRec('tx-solo'));
+  ok(received(benefit(idSolo)), 'control: an identity-linked standalone credit still marks the benefit received', benefit(idSolo) && benefit(idSolo).status);
+  const idHdr = payLate([header('tx-hdr', CCB, { date: '2026-09-19' })], idRec('tx-hdr'));
+  ok(!received(benefit(idHdr)), 'an identity-linked native header does not mark the benefit received', benefit(idHdr) && `${benefit(idHdr).status}/${benefit(idHdr).settlement}`);
+  // Legacy split parents keep the base behaviour: only a native header is vetoed.
+  const legacy = pay(plan(), [legacySplit('tx-split', CCB)]);
+  const legacyBase = pay(plan(), [credit('tx-split', CCB)]);
+  ok(received(benefit(legacy)) === received(benefit(legacyBase)), 'a legacy parent-only split (isGroup alone) is read exactly as before', benefit(legacy) && benefit(legacy).status);
   // A real member of the same group: the header is skipped, the member qualifies through the existing rules, counted once.
   const withMember = pay(plan(), [header('tx-hdr', CCB), member('tx-kid', CCB, 'tx-hdr')]);
   ok(received(benefit(withMember)) && (active(withMember).income || []).filter(r => r.id === 'childBenefit').length === 1,
