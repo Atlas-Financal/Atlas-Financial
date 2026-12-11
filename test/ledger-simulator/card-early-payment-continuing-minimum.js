@@ -30,6 +30,7 @@ async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDown
     delete row.date; delete row.lastDue; row.frequency = 'monthly'; row.day = shape ? shape.day : 25; row.firstDue = shape ? shape.firstDue : '2026-09-25';
     if (statement) row.statementOccurrences = [{ scheduledDate: shape ? shape.scheduled : SCHEDULED, dueDate: shape ? shape.due : DUE, minimum, currency: 'cad', confidence: 'confirmed', dateConfidence: 'confirmed' }];
     if (payDownOnly) example.data.plan.cardPurchaseCoverage.payDownOnly = payDownOnly;
+    if (shape && shape.anchor) example.data.plan.income[0].anchor = shape.anchor;
     example.data.debts[0].statementCloseDay = closeDay;
     for (const account of example.payload.accounts) account.last_fetch = account.plaid_last_successful_update = account.updated_at;
   } });
@@ -146,31 +147,65 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   const reversed = await read(pay(minimum, ASOF).concat([['card', minimum, ASOF, 'purchase', { payee: 'PAYMENT REVERSED', original_name: 'PAYMENT REVERSED', category_name: 'Transfer' }]]));
   assert.equal(reversed.row.householdPaymentStatus ?? null, null, 'a reversed payment is not allocated to the minimum');
   assert.equal(creditLine(reversed.due).minimumCovered.value, 'unknown', 'a reversed payment does not cover the upcoming Credit line');
-  // (5e) The live shape (#2301, lead's replay on 94fb0e64): the statement's scheduled date is the 17th and the issuer's due date the 18th, so the
-  // minimum moves into the NEXT pay period; the early payments sit in the pay period that still holds the previous month's own (17th) minimum
-  // (and in the one after it). That earlier minimum is already past when they post and cannot be funded by them, so it must not block the proof.
-  const LIVE = { asOf: '2026-12-10', day: 17, firstDue: '2026-09-17', scheduled: '2026-12-17', due: '2026-12-18', minimumDate: '2026-11-20' };
-  const statementNote = '\nminimum: TD Travel Visa, 2026-11-23 statement';
+  // (5e) The exact live shape (#2301, lead's replay on ba466eb1), pay periods aligned to the live ones: previous 20th to 3rd, current 4th to
+  // 17th, due 18th to 31st (upcoming), as-of the 10th. The statement is scheduled the 17th and the issuer due date is the 18th, so the
+  // minimum belongs to the period that holds the 18th (the due-date rule); the confirmed statement replaces the 17th, so the current
+  // period carries no row. Two confirmed, posted payments, both in the PREVIOUS period, noted for the statement, together cover the minimum.
+  const LIVE = { asOf: '2026-12-10', day: 17, firstDue: '2026-09-17', scheduled: '2026-12-17', due: '2026-12-18', minimumDate: '2026-11-20', anchor: '2026-08-14' };
+  const marker = (name = 'TD Travel Visa', close = '2026-11-23') => '\nminimum: ' + name + ', ' + close + ' statement';
   const liveRead = (rows, extra = {}) => read(rows, { asOf: LIVE.asOf, closeDay: 23, shape: LIVE, ...extra });
-  const liveNoted = (amount, date) => pay(amount, date).map((r, i) => i === 0 ? [r[0], r[1], r[2], r[3], { ...r[4], notes: r[4].notes + statementNote }] : r);
-  const liveSplit = await liveRead(liveNoted(10, '2026-11-26').concat(liveNoted(15, '2026-12-01')));
-  assert.equal(liveSplit.due.role, 'future', 'the due period is still upcoming');
-  assert.equal(liveSplit.due.start > LIVE.asOf, true);
-  assert.equal(JSON.stringify(pick(liveSplit.row)), JSON.stringify(['paid', minimum, ['2026-11-26', '2026-12-01'], 'included', 0]), 'two noted payments in two earlier pay periods: paid on both real dates');
-  assert.equal(creditLine(liveSplit.due).minimumCovered.value, true, 'the upcoming Credit line reads the minimum covered (it read unknown with the earlier minimum blocking)');
+  const split = (note) => pay(10, '2026-11-26').concat(pay(15, '2026-12-01')).map(r => r[0] === 'bills' && note ? [r[0], r[1], r[2], r[3], { ...r[4], notes: r[4].notes + note }] : r);
+  const liveSplit = await liveRead(split(marker()));
+  assert.equal(liveSplit.due.start, '2026-12-18', 'the due period is the one holding the issuer due date');
+  assert.equal(liveSplit.due.role, 'future', 'and it is still upcoming');
+  assert.equal(liveSplit.active.start, '2026-12-04', 'the current period is the 4th to the 17th');
+  const previousPeriod = liveSplit.views.find(v => v.start === '2026-11-20');
+  assert.ok(previousPeriod, 'the previous period (20th to 3rd) holds both payments');
+  assert.equal(JSON.stringify(pick(liveSplit.row)), JSON.stringify(['paid', minimum, ['2026-11-26', '2026-12-01'], 'included', 0]), 'paid on both real dates, no extra cash');
+  assert.equal(creditLine(liveSplit.due).minimumCovered.value, true, 'the due period reads the minimum covered');
   assert.equal(creditLine(liveSplit.due).minimumPaid.amount, minimum);
-  assert.equal(liveSplit.active.role, 'active');
-  assert.equal((liveSplit.active.bills || []).some(b => b.id === 'travel'), false, 'the current period carries no row: the confirmed statement moved the occurrence to the 18th (the due-date period)');
-  const liveSingle = await liveRead(pay(minimum, '2026-11-26'));
-  assert.equal(creditLine(liveSingle.due).minimumCovered.value, true, 'a single full payment in the earlier minimum\'s period reads covered too');
+  assert.equal((liveSplit.active.bills || []).some(b => b.id === 'travel'), false, 'the current period carries no row (the occurrence moved to the 18th)');
+  // One owing occurrence: exactly one pay period carries a row for this statement's occurrence, and none is dated the 17th.
+  const owingRows = liveSplit.views.flatMap(v => (v.bills || []).filter(b => b.id === 'travel' && b.scheduledDate === LIVE.scheduled).map(b => [v.start, b.date]));
+  assert.equal(JSON.stringify(owingRows), JSON.stringify([['2026-12-18', '2026-12-18']]), 'one owing occurrence, in the due-date period only');
+  // The previous month's own occurrence (the 17th of the month before) is NOT marked paid by the same early evidence: both payments are dated
+  // after it, and its own period reads exactly as it does with no payment at all.
   const liveNone = await liveRead([]);
-  assert.equal(creditLine(liveNone.due).minimumCovered.value, 'unknown', 'no payment: unobserved, still due');
+  const earlier = r => r.views.find(v => v.start === '2026-11-06');
+  const earlierRow = r => (earlier(r).bills || []).find(b => b.id === 'travel');
+  assert.ok(earlierRow(liveSplit), 'the previous occurrence has its own period and row');
+  assert.notEqual(earlierRow(liveSplit).householdPaymentStatus, 'paid', 'the previous occurrence is not paid by the early evidence');
+  assert.equal(earlierRow(liveSplit).status, earlierRow(liveNone).status, 'and its status equals the no-payment reading');
+  assert.equal(JSON.stringify(creditLine(earlier(liveSplit)).minimumCovered), JSON.stringify(creditLine(earlier(liveNone)).minimumCovered), 'and its Credit coverage reads the same as with no payment');
+  assert.equal(JSON.stringify(creditLine(earlier(liveSplit)).minimumPaid), JSON.stringify(creditLine(earlier(liveNone)).minimumPaid));
+  // No payment: unobserved, still due; nothing else moves (deductions equal the unpaid reading).
+  assert.equal(creditLine(liveNone.due).minimumCovered.value, 'unknown', 'no payment: unobserved');
   assert.equal(liveNone.row.status, 'still due');
-  // Nothing else moves: the deductions equal the unpaid reading's.
   assert.equal(JSON.stringify(deductions(liveSplit.due)), JSON.stringify(deductions(liveNone.due)), 'no deduction moves with the coverage read (live shape)');
-  // A payment that does not cover the whole minimum is still not paid (the owner rule), whatever its date.
-  const livePart = await liveRead(liveNoted(10, '2026-11-26'));
+  // A single full payment in the previous period reads covered too; a part payment never does.
+  const liveSingle = await liveRead(pay(minimum, '2026-12-01'));
+  assert.equal(creditLine(liveSingle.due).minimumCovered.value, true, 'a single full payment in the previous period reads covered');
+  const livePart = await liveRead(split(marker()).filter(r => !(r[2] === '2026-12-01')));
   assert.notEqual(creditLine(livePart.due).minimumCovered.value, true, 'a part payment never reads covered');
+  // The note table (what the household's ledger must say for two payments to be allocated to one statement; the observer decides, we only read):
+  // only the exact marker (the card's category name, the statement CLOSE date) lets two payments through.
+  for (const [label, note] of [['dated with the occurrence (the 17th)', marker('TD Travel Visa', '2026-12-17')],
+    ['dated with the issuer due date (the 18th)', marker('TD Travel Visa', '2026-12-18')],
+    ['naming the card another way', marker('TD credit card')], ['no marker at all (two plain notes)', '']]) {
+    const variant = await liveRead(split(note));
+    assert.notEqual(creditLine(variant.due).minimumCovered.value, true, 'a note ' + label + ' is not allocated: the upcoming Credit line stays unobserved');
+    assert.notEqual(variant.row && variant.row.householdPaymentStatus, 'paid', 'and the row is not marked paid (' + label + ')');
+  }
+  // (5f) The guard repair (#2301): with the harness's own pay-period anchor the first payment (the 26th) sits in the pay period that holds the
+  // PREVIOUS month's own 17th minimum, already past when the payment posted. That must not block the proof. Red with the earlier guard
+  // (any other minimum in the payment's cycle blocked it), green now. The previous month's own row still reads as it does with no payment.
+  const SHIFTED = { ...LIVE, anchor: null };
+  const shiftedRead = (rows) => read(rows, { asOf: LIVE.asOf, closeDay: 23, shape: SHIFTED });
+  const shifted = await shiftedRead(split(marker()));
+  assert.equal(creditLine(shifted.due).minimumCovered.value, true, 'a payment in the period of the earlier, already-past minimum does not block the proof');
+  const shiftedSingle = await shiftedRead(pay(minimum, '2026-11-26'));
+  assert.equal(creditLine(shiftedSingle.due).minimumCovered.value, true, 'a single full payment in that period reads covered too');
+  assert.equal(creditLine((await shiftedRead([])).due).minimumCovered.value, 'unknown', 'no payment: unobserved');
   // (6) Without the statement record the occurrence is only estimated, so no payment status is established (the shape this rework replaces).
   const estimated = await read(pay(minimum, ASOF), { statement: false });
   assert.notEqual(estimated.row && estimated.row.householdPaymentStatus, 'paid', 'an estimated occurrence is not marked paid');
