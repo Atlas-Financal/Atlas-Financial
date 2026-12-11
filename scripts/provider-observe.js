@@ -8268,6 +8268,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     ...classifyPacket, observationAsOf: asOf, cardMinimumOwnership: minimumOwnership.status,
   }, asOf);
   const otherIncomeReceipts = [];
+  const groupParentsWithMemberRows = new Set(txs.filter(member => member && member.parentId != null)
+    .map(member => String(member.parentId)));
   for (let index = 0; index < txs.length; index++) {
     let row = txs[index];
     if (!row) continue;
@@ -8368,7 +8370,13 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // Only a refund Forecast links to one named household category (#1234), the only refund the page lists
     // by name. A standalone refund prints only in the "Refunds not linked" total, so it keeps no bank text;
     // nor does any other credit, such as payroll, an e-transfer or an unclassified deposit.
+    // #2459: a native group header (is_group / is_group_parent) with no member rows in this packet has no proved
+    // purchase behind it, so Budget lists it as an unmatched credit and strips the source text. The packet is the
+    // enforcement point: it never carries that text for such a header, pending or posted, whether the ledger
+    // returned no members or only member references. A header with its member rows present and a standalone
+    // named refund keep the existing rule.
     if (cls.kind === 'refund' && bankDescriptions.has(row.id)
+      && !(row.isGroup === true && row.isLedgerGroup === true && !groupParentsWithMemberRows.has(String(row.id)))
       && Forecast.classifyCurrentPeriodTransaction.linkedCategoryRefund(row, cls, opts.plan,
         { packet: classifyPacket, currentPeriodActuals: classifyPacket })) row.bankDescription = bankDescriptions.get(row.id);
   }
