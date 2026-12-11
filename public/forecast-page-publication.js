@@ -321,9 +321,15 @@
     // A passed date alone retires an item only where the native backing itself carries a KNOWN ZERO claim for it (#2411): an unpaid dated
     // reserve the backing still carries keeps its claim in this pour across the period boundary, and an unknown claim stays unknown (never
     // freed as a known zero). Finished and paid retirement is unchanged (finishedKeys; paid items never reach allItems).
-    // Only the native dated reserve (source 'dated-reserve-planning') is held this way; every other dated item keeps the passed-date rule.
+    // Only the native dated reserve (source 'dated-reserve-planning') is held this way, with one further case (#2415 call 2): an item whose
+    // funding requirement is still unresolved (the very test the pour below uses to stop: no known need, or a trust the pour does not
+    // rank). A passed date does not prove such a requirement finished or zero, so it keeps stopping the pour on the other side of payday,
+    // exactly as it did the day before, and everything after it stays withheld. A proved finish (finishedKeys, a known zero claim), an owner
+    // close or payment (paidKeys) and row visibility (offCard) are decided elsewhere and are unchanged.
     const nativeClaimKnownZero = item => isSavingsFigure(item?.needed) && savingsFigureCents(item.needed) === 0;
-    const heldAcrossBoundary = item => item?.source === 'dated-reserve-planning' && !nativeClaimKnownZero(item);
+    const requirementUnresolved = item => !(isSavingsFigure(item?.needed) && item.needed >= 0 && Object.hasOwn(STACK_TRUST_RANK, item?.trust));
+    const heldAcrossBoundary = item => item?.source === 'dated-reserve-planning' && !nativeClaimKnownZero(item)
+      || item?.finished !== true && requirementUnresolved(item);
     const gone = new Set(!bounded ? [] : allItems.filter(item => finishedKeys.has(item?.key)
       || dated(item) && (item.finishDate || item.date) < pourStart && !heldAcrossBoundary(item)).map(item => item.key));
     const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)
