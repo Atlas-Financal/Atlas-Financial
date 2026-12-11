@@ -124,6 +124,64 @@ function proveRewardsCreditKeepsClassificationWithGroupFlag() {
   assert.equal(classify(declared.packet, declaredRow).kind, 'refund', 'classifier: declared members keep the grouped reading');
   assert.equal(flaggedRow.groupDeclaresMembers, undefined, 'a bare flag declares nothing');
 
+
+  // Dot's desk ruling (#2307 7616156805): the whole invented matrix through observer -> sanitized packet -> Forecast
+  // classification -> served Credit and unmatched detail. Every row but the bare-flag ones equals main (checked on main
+  // when this table was written); the bare-flag rows equal the standalone control.
+  const par = ['card', PURCHASE - REWARD, null, 'purchase', { id: 886000, is_group_parent: true, children: [{ id: 886001 }, { id: 886002 }] }];
+  const par3 = ['card', PURCHASE - REWARD, null, 'purchase', { id: 887000, is_group_parent: true, children: [{ id: 887001 }, { id: 887002 }, { id: 887003 }] }];
+  const mem = extra => [...purchase, { id: 886001, parent_id: 886000, ...extra }];
+  const held = (why, kinds, extra) => ({ spent: null, why: [why], kinds, target: MINIMUM, ...extra });
+  const OK = { spent: PURCHASE, why: [], kinds: ['charge', 'rewards-redemption'], target: PURCHASE, refunds: null, reserve: PURCHASE, after: 825, avail: 325, cls: 'rewards-redemption' };
+  const GROUP = { reserve: PURCHASE, after: 825 };
+  const matrix = [
+    ['standalone control', [purchase, credit()], undefined, OK],
+    ['bare is_group_parent', [purchase, credit({ is_group_parent: true })], undefined, OK],
+    ['bare is_group', [purchase, credit({ is_group: true })], undefined, OK],
+    ['explicitly empty declaration', [purchase, credit({ is_group_parent: true, children: [] })], undefined, OK],
+    ['declared, not emitted', [purchase, credit({ is_group_parent: true, children: [{ id: 885001 }] })], undefined,
+      { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: REWARD, avail: 325, cls: 'refund', dm: true }],
+    ['declared, unresolvable child', [purchase, credit({ is_group_parent: true, children: [{ id: null }] })], undefined,
+      { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: REWARD, avail: 325, cls: 'refund', dm: true }],
+    ['declared (is_group form)', [purchase, credit({ is_group: true, children: [{ id: 885001 }] })], undefined,
+      { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: REWARD, avail: 325, cls: 'refund', dm: true }],
+    ['emitted members, complete group', [par, mem(), credit({ id: 886002, parent_id: 886000 })], 400 + PURCHASE - REWARD,
+      { ...OK, refunds: null, avail: 305, cls: 'refund' }],
+    ['emitted, a declared member missing', [par3, [...purchase, { id: 887001, parent_id: 887000 }], credit({ id: 887002, parent_id: 887000 })], 400 + PURCHASE - REWARD,
+      { ...OK, refunds: REWARD, avail: 325, cls: 'refund' }],
+    ['member with parent link', [par, mem(), credit({ id: 886002, parent_id: 886000 })], 400 + PURCHASE - REWARD, { ...OK, refunds: null, avail: 305, cls: 'refund' }],
+    ['member with parent link and a flag', [par, mem(), credit({ id: 886002, parent_id: 886000, is_group_parent: true })], 400 + PURCHASE - REWARD,
+      { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: null, avail: 305, cls: 'refund' }],
+    ['legacy has_children alone', [purchase, credit({ has_children: true })], undefined,
+      { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: null, avail: 305, cls: 'refund' }],
+    ['legacy has_children with an emitted child', [purchase, credit({ id: 888000, has_children: true }), generic({ id: 888001, parent_id: 888000 })], undefined,
+      { ...held('card-credit-purpose-unconfirmed', ['charge', 'credit-unconfirmed'], { reserve: 45, after: 825 }), refunds: null, avail: 325, cls: 'refund' }],
+    ['generic credit with a bare flag', [purchase, generic({ is_group_parent: true })], undefined,
+      { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: REWARD, avail: 325, cls: '-' }],
+    ['generic credit, no flag', [purchase, generic()], undefined,
+      { ...held('card-credit-purpose-unconfirmed', ['charge', 'credit-unconfirmed'], GROUP), refunds: REWARD, avail: 325, cls: '-' }],
+    ['category and label alone, bare flag', [purchase, credit({ is_group_parent: true, payee: 'Invented merchant', original_name: 'Invented merchant' })], undefined,
+      { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: REWARD, avail: 325, cls: '-' }],
+    ['pending reward, no flag', [purchase, credit({ is_pending: true, status: 'pending' })], undefined,
+      { ...held('card-credit-purpose-unconfirmed', ['charge', 'credit-unconfirmed'], { reserve: null, after: 825 }), refunds: null, avail: null, cls: 'refund' }],
+    ['pending reward, bare flag', [purchase, credit({ is_pending: true, status: 'pending', is_group_parent: true })], undefined,
+      { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: null, avail: 325, cls: 'refund' }],
+  ];
+  for (const [name, rows, balance, want] of matrix) {
+    const r = read(world, rows, balance);
+    const rw = r.packet.transactions.find(row => row.tdRewardsRedemptionCredit === true);
+    const got = { spent: r.line.spent.amount, why: r.line.spent.reasons, kinds: r.line.transactions.map(row => row.kind), target: r.line.target.amount,
+      refunds: r.view.unlinkedRefunds ? r.view.unlinkedRefunds.total : null, reserve: r.view.cardPurchaseCoverage.reservedCash,
+      after: r.view.balanceAfterDeductions, avail: r.view.fromTodayFunding && r.view.fromTodayFunding.availableNow,
+      cls: rw ? classify(r.packet, rw).kind : '-' };
+    if (want.dm) got.dm = rw.groupDeclaresMembers;
+    else assert.equal(rw && rw.groupDeclaresMembers, undefined, name + ': no declaration boolean unless members were declared');
+    assert.deepEqual(got, want, name);
+    // The one added packet boolean carries no raw text, identifier or count.
+    for (const row of r.packet.transactions) if (row.groupDeclaresMembers !== undefined) assert.equal(row.groupDeclaresMembers, true, name + ': a boolean, never a count');
+    assert.equal(JSON.stringify(r.packet.transactions).match(/88[5-8]00\d/), null, name + ': no member identifier reaches the packet');
+  }
+
   // Proved members still follow the existing cap.
   const parent = ['card', PURCHASE - REWARD, null, 'purchase', { id: 882000, is_group_parent: true }];
   const child = [...purchase, { id: 882001, parent_id: 882000 }];
