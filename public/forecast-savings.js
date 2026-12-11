@@ -198,6 +198,22 @@
     return savingsTaggedSpendFact(tallies?.get(row.id + '@' + commitmentCashDate(row)));
   }
 
+  // #1798 (Dot's revised FINISH, #2307 7620471387): a native yearly-bill or budget-reserve occurrence shows the existing qualified tag tally
+  // and its planned cost in the item detail, nothing else. Only the two facts the sheet prints (planned cost, tagged Spent) are set; every
+  // other cost fact stays unavailable, so no paid, unpaid, relief or owner fact is implied. The tally is the incumbent one (resolved
+  // anchor-free from the exact tag, native occurrence and complete window): it is read, never recomputed, and it does not shrink the need
+  // (the pour, Funded and the allocation are unchanged). The shared item membership and settlement gates are untouched.
+  function savingsTaggedOnlyCost(plan, row, key, day, opts) {
+    if (!['yearly-card-paid-bill', 'dated-reserve-planning'].includes(row?.source) || !savingsDate(row.date)) return null;
+    const taggedSpend = savingsTaggedSpendFact(savingsTaggedTalliesFor(plan, day, currentPeriodActualsPacket(opts))?.tallies?.get(key));
+    // Only a qualified tally is published here. An absent, incomplete or ambiguous one leaves the detail exactly as it was (no Spent
+    // figure, and the Goal the card row already carries), never a zero and never a newly dashed Goal.
+    if (taggedSpend?.status !== 'known') return null;
+    const result = unavailableCommitmentCost(day), point = savingsCents(row.need);
+    if (point != null) result.originalCost = { status: 'known', amount: point / 100, range: null };
+    result.taggedSpend = taggedSpend;
+    return result;
+  }
   function savingsGoal(plan, ref, asOf, evidence, disabled, opts) {
     const key = ref.kind + ':' + ref.id;
     const commitments = (plan && plan.commitments) || [];
@@ -484,7 +500,15 @@
   // makes the goal an estimate; Remaining is no stronger than it.
   savingsLinkTarget.goalTrust = function (plan, memberKeys) {
     const ids = (Array.isArray(memberKeys) ? memberKeys : []).map(key => String(key).split('@')[0]);
-    const rows = ids.map(id => (plan?.commitments || []).filter(item => item?.id === id));
+    // #1798: a native yearly bill or budget reserve (no commitment of that id) carries its own stated confidence, never a commitment's.
+    const rows = ids.map(id => {
+      const own = (plan?.commitments || []).filter(item => item?.id === id);
+      if (own.length) return own;
+      const bills = (plan?.bills || []).filter(bill => bill?.id === id && bill.frequency === 'yearly');
+      const reserves = (plan?.budget?.categories || []).filter(category => category?.id === id && category.class === 'reserve');
+      return bills.length + reserves.length === 1 && !(bills.length && (plan?.budget?.categories || []).some(category => category?.id === id))
+        ? bills.concat(reserves) : own;
+    });
     return ids.length && rows.every(match => match.length === 1 && match[0].confidence === 'confirmed') ? 'calculated' : 'estimated';
   };
   // Dale (#821 7556473671): Remaining is the published goal (planned cost) less the tagged Spent, floored at zero. A dash where
@@ -2071,11 +2095,13 @@
       }
       const trust=row.confidence==='confirmed'?'calculated'
         : row.confidence==='estimated'?'estimated':'unknown';
+      const taggedOnly = savingsTaggedOnlyCost(plan, row, key, day, opts);
       const item={key,id:row.id,label:row.label,date:row.date||null,scheduledDate:row.date||null,
         when:row.when||null,group:row.group||null,groupLabel:row.groupLabel||null,source:row.source||null,
         rank:row.rank || Number.MAX_SAFE_INTEGER,needed:need==null?null:need/100,
         neededRange:need==null&&!row.settlementUncertain&&row.amountMin!=null&&row.amountMax!=null?{min:row.amountMin,max:row.amountMax}:null,
-        ...(row.commitmentCost ? {commitmentCost:row.commitmentCost} : finished ? {commitmentCost:goal.cost} : {}),
+        ...(row.commitmentCost ? {commitmentCost:row.commitmentCost} : finished ? {commitmentCost:goal.cost}
+          : taggedOnly ? {commitmentCost:taggedOnly} : {}),
         ...(row.paymentStatus ? {paymentStatus:row.paymentStatus,paidOn:row.paidOn,paymentRetired:false} : {}),
         ...(monthOnly ? { finishDate } : {}),
         ...(finished ? { finished: true } : claimsFromSpend ? { claimsFromSpend: true } : {}),
