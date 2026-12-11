@@ -29,7 +29,7 @@ async function proveParentOnlyGroupCredit() {
     assert.equal(s.packet.transactionCoverage, 'complete');
     const parent = s.packet.transactions.find(row => row.isLedgerGroup && row.amount === -25);
     assert.ok(parent, 'native negative parent survives both normalizers');
-    assert.equal(parent.bankDescription, BANK_TEXT, 'the privacy control actually has a source description');
+    assert.ok(!Object.hasOwn(parent, 'bankDescription'), 'the observer never restores the header source text (#2459)');
     const html = assertRefundCategory(s, 'restaurants', {
       spent: 60, headline: '$60', transactions: [['Invented diner', '$60']],
     });
