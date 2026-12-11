@@ -185,8 +185,9 @@
     // #1798: the aggregate rebuilds the tally fact from its members' counts. A yearly-bill or reserve member's fact names its weaker
     // proof (a pending part) with trust 'estimated'; carry that, and only that, so Remaining stays an estimate until the part posts.
     // Commitment members never carry a trust on their tally, so their aggregate is unchanged.
-    if (cost.taggedSpend?.status === 'known' && members.some(member => member.commitmentCost?.taggedSpend?.trust === 'estimated')) {
-      cost.taggedSpend = { ...cost.taggedSpend, trust: 'estimated' };
+    if (cost.taggedSpend?.status === 'known' && members.some(member => member.commitmentCost?.taggedSpend?.sheetOnly === true)) {
+      cost.taggedSpend = { ...cost.taggedSpend, sheetOnly: true,
+        ...(members.some(member => member.commitmentCost?.taggedSpend?.trust === 'estimated') ? { trust: 'estimated' } : {}) };
     }
     return cost;
   }
@@ -219,7 +220,8 @@
     if (point != null) result.originalCost = { status: 'known', amount: point / 100, range: null };
     // A pending part (a charge or a refund) has not settled: Remaining is no stronger than an estimate until it posts and replaces it.
     // The incumbent tally arithmetic is unchanged; only this display fact names the weaker proof (commitment goals are not changed).
-    result.taggedSpend = taggedSpend.pendingAmount > 0 || taggedSpend.pendingRefundAmount > 0 ? { ...taggedSpend, trust: 'estimated' } : taggedSpend;
+    // sheetOnly: the authenticated Savings sheet reads this tally; the assistant projection does not (Atlas's scope ruling, #2307 7621519937).
+    result.taggedSpend = { ...taggedSpend, sheetOnly: true, ...(taggedSpend.pendingAmount > 0 || taggedSpend.pendingRefundAmount > 0 ? { trust: 'estimated' } : {}) };
     return result;
   }
   function savingsGoal(plan, ref, asOf, evidence, disabled, opts) {

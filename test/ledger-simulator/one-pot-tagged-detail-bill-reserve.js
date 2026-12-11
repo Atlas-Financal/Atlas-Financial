@@ -14,6 +14,7 @@ const H = require('../acceptance/harness');
 const { loadStackPage } = require('../lib/budget-page-harness');
 const { walk } = require('../lib/served-visibility');
 const { nativeRefundGroup } = require('./savings-refund-posting');
+const Packet = require('../../scripts/assistant-packet');
 
 const TAG = 7721, OTHER = 7722, COST = 120;
 const KINDS = { 'yearly-bill': 'annual', 'budget-reserve': 'tax-cost' };
@@ -141,6 +142,25 @@ async function proveOnePotTaggedDetailBillReserve() {
     } });
     assert.equal(inactive.item, undefined, at('policy not yet effective') + ': no item');
     assert.equal(inactive.detail, undefined, at('policy not yet effective') + ': no detail');
+
+    // The assistant keeps main's projection for these two item types (Atlas's scope ruling, #2307 7621519937): the new Spent, Remaining and
+    // funding basis stay on the authenticated sheet. The full item row below is main's exact output for the same invented inputs (captured on
+    // main), posted, pending and with no tagged purchase, while the sheet beside it shows the new figures. Commitments are unchanged.
+    const MAIN = label => ({ label, fundedAmount: COST, fundedTrust: 'calculated', fundingBasis: null, spent: { status: 'unpublished', amount: null },
+      remaining: { status: 'unpublished', amount: null, trust: null }, completed: null });
+    const labelOf = kind === 'yearly-bill' ? 'Invented annual premium' : 'Invented tax cost';
+    for (const [state, tx] of [['posted', [buy('2026-10-12', 60)]], ['pending', [buy('2026-10-12', 60, { pending: true })]], ['no purchase', []]]) {
+      const served = await run('assistant ' + state, { tx });
+      const packet = Packet.buildPacket({ data: served.data, periods: null, env: {}, questionsMarkdown: '' });
+      const item = packet.forecast.savingsItems.items.find(entry => entry.id === served.key);
+      assert.equal(JSON.stringify(item), JSON.stringify({ id: served.key, ...MAIN(labelOf) }), at('assistant ' + state) + ': main\'s full item projection');
+      const gift = packet.forecast.savingsItems.items.find(entry => entry.id === 'commitment:gift');
+      assert.equal(JSON.stringify(gift), JSON.stringify({ id: 'commitment:gift', label: 'Invented gift', fundedAmount: 600, fundedTrust: 'calculated',
+        fundingBasis: null, spent: { status: 'unpublished', amount: null }, remaining: { status: 'unpublished', amount: null, trust: null }, completed: null }),
+      at('assistant ' + state) + ': the commitment item is unchanged');
+      assert.ok(!JSON.stringify(packet).includes('sheetOnly'), at('assistant ' + state) + ': the sheet-only marker never reaches the packet');
+      if (state === 'posted') assert.equal(served.spent, '$60', at('assistant posted') + ': while the sheet shows the new Spent');
+    }
 
     // Both surfaces and both reads agree: the retained display row and the served sheet carry the same figure, cold or repeated.
     const first = await run('agree', { tx: [buy('2026-10-12', 60)] }), again = await run('agree', { tx: [buy('2026-10-12', 60)] });
