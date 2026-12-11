@@ -1864,12 +1864,17 @@
   }
 
   reconcileCardPurchases.coverageRowCard = row => coverageRowCards.get(row);
-  reconcileCardPurchases.copyCoverageRowCards = (source, copy) => {
+  reconcileCardPurchases.clonePublication = (source, coverageRowTransactions) => {
+    const copy = structuredClone(source);
     for (const key of ['payments', 'toConfirm']) {
       for (const [i, row] of (source[key] || []).entries()) {
         withCoverageCard(copy[key][i], coverageRowCards.get(row));
+        if (key === 'toConfirm' && coverageRowTransactions.has(row)) {
+          coverageRowTransactions.set(copy.toConfirm[i], coverageRowTransactions.get(row));
+        }
       }
     }
+    return copy;
   };
   reconcileCardPurchases.payDownCardInterest = payDownCardInterest;
   return reconcileCardPurchases;
