@@ -24,8 +24,13 @@ function row(ctx, w, over = {}) {
   const view = { start: 'k', stackSummary: { savings: { items: [{ id: 'g', label: 'Invented kite', saved: null, needed: null, trust: 'unavailable' }],
     details: [detail], totals: { saved: 0, needed: 0, balance: 300, trust: 'calculated', balanceHeadTrust: 'calculated' } } } };
   const html = ctx.module.exports.buildCardsHTML({ ...w, plan: {}, recommendation: { payPeriodViews: [view] }, selectedPeriodKey: 'k' }).split('data-stack-card="savings"')[1] || '';
-  const li = '<li' + (html.split('<li')[1] || '');
+  const li = goalLi(html, 'g');
   return { html: li, text: li.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/^<li[^>]*> ?/, '').trim() };
+}
+// The goal's own row: Completed rows sit inside the collapsed COMPLETED group (#2451), so the first <li> may be the group itself.
+function goalLi(html, key) {
+  const parts = html.split('<li').slice(1).map(part => '<li' + part);
+  return parts.find(part => part.includes('data-stack-sheet="savings:' + key + '"')) || parts[0] || '<li';
 }
 const ctx = load();
 const txt = r => r.text.replace(/^.*?> /, '');
@@ -51,7 +56,7 @@ function paidRow(w, completed) {
 assert.ok(/Completed/.test(paidRow(known(100), { plannedCost: 120, trust: 'calculated' }).text) && !/Paid/.test(paidRow(known(100), { plannedCost: 120, trust: 'calculated' }).text), 'Completed replaces Paid');
 assert.ok(/\$100 spent of \$120/.test(paidRow(known(100), { plannedCost: 120, trust: 'calculated' }).text));
 const pw = paidRow(world({ status: 'withheld' }), { plannedCost: 120, trust: 'calculated' });
-const pli = pw.html.split('<li')[1] || '';
+const pli = goalLi(pw.html, 'p');
 assert.ok(/Completed/.test(pli) && !/sc-fd-under|spent|\$/.test(pli.replace(/<[^>]+>/g, ' ')), 'withheld Spent: badge alone: ' + pli);
 assert.ok(/Completed/.test(paidRow(known(100), { plannedCost: null, trust: 'calculated' }).text) && !/spent of/.test(paidRow(known(100), { plannedCost: null, trust: 'calculated' }).text), 'no published goal: badge alone');
 assert.ok(/Paid \$120/.test(paidRow(known(100), undefined).text) && !/Completed/.test(paidRow(known(100), undefined).text), 'no completed fact: the Paid row stays');
