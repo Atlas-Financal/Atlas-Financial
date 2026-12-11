@@ -60,6 +60,18 @@
   const savingsClosingWalks = new WeakMap();
   // Backing checks for pending card purchases that no longer enter Budget Spent.
   const budgetGroupFundingChecks = new WeakMap();
+  // #2460 (Dot's FINISH, #2307 7614239630): a native group credit the group proof already calls unmatched, whose category is blank,
+  // unknown or uncategorized, is disclosed once in the same unmatched detail. The caller has already required a posted refund row with
+  // the group proof's same-account, same-currency evidence; only the category test differs from a named-category refund (the charge
+  // twin has no category of its own), so no category is guessed, nothing is counted as a refund or income, and no spend, reserve or
+  // total reads it.
+  function uncategorisedGroupCredit(tx, plan, opts) {
+    const amt = Number(tx && tx.amount);
+    if (!isFinite(amt) || !(amt < 0)) return false;
+    const asCharge = classifyCurrentPeriodTransaction(Object.assign({}, tx, { amount: -amt }), plan, opts);
+    return !!asCharge && asCharge.reason === 'no-category' && asCharge.categoryId === 'uncategorised';
+  }
+
   function calendarHouseholdBudget(plan, asOf, start, end, role, opts) {
     opts = opts || {};
     const lookback = role === 'lookback';
@@ -330,7 +342,7 @@
         const cls = classifyCurrentPeriodTransaction(tx, plan, classifyOpts);
         if (cls.kind !== 'refund') continue;
         // #1706: a grouped refund counts only up to its purchase, on the same account and currency; the rest is unmatched and lists on its own.
-        const share = groupedRefundShare(tx, packet, plan, classifyOpts), unmatchedOf = share && share.matched <= 0 && linkedCategoryRefund(tx, cls, plan, classifyOpts);
+        const share = groupedRefundShare(tx, packet, plan, classifyOpts), unmatchedOf = share && share.matched <= 0 && (linkedCategoryRefund(tx, cls, plan, classifyOpts) || uncategorisedGroupCredit(tx, plan, classifyOpts));
         if (share && share.matched > 0 && share.excess > 0) {
           unlinkedRefundRows.push(reconTxFrom({ ...tx, amount: -share.excess }, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));
           continue;
