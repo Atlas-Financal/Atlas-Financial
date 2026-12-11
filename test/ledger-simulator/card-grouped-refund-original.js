@@ -79,6 +79,50 @@ async function proveCardGroupedRefundOriginal() {
   assert.deepEqual(covered.purchases.map(row => [row.covered, row.refunded, row.remaining]), [[40, 0, 0], [0, 0, 18]]);
   assert.deepEqual(covered.periods.map(row => [row.minimumCovered, row.refunds, row.uncoveredCarried]), [[25, 0, 0], [0, 0, 18]]);
   assert.equal(covered.reservedCash, 18);
+  // Unlike the fully paid control, some of this original is left to match.
+  // The refund is below the original's face amount but above its unpaid part.
+  const partiallyPaid = read([original(), ['card', -32, '2026-10-03', 'refund', { id: 7003, group_parent_id: 7001 }]], {
+    asOf: '2026-10-03', minimumDate: '2026-09-26',
+    outside: [
+      ['card', 18, '2026-10-02', 'purchase', { id: 7000 }],
+      SECOND_CARD,
+      ['bills', 40, '2026-09-28', 'cash', { id: 7110, payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C',
+        category_name: 'Transfer', notes: 'card payment: Travel Visa' }],
+      ['card', -40, '2026-09-28', 'credit', { id: 7111, payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU',
+        category_name: 'Transfer' }],
+    ],
+  });
+  const partialPage = await loadStackPage({ data: partiallyPaid.observed.data });
+  assert.equal(partialPage.status(), 'rendered');
+  const partialPublished = partialPage.context().recommendation;
+  const partialCoverage = partialPublished.cardPurchaseCoverage;
+  const partialRows = partialCoverage.purchases.slice().sort((a, b) => a.amount - b.amount);
+  assert.deepEqual(Array.from(partialRows, row => [row.covered, row.refunded, row.remaining]),
+    [[0, 0, 18], [0, 0, 30], [15, 25, 0]], 'only the unpaid part of the original changes');
+  assert.equal(partialCoverage.periods.find(row => row.start === '2026-10-02' && row.purchases === 18).refunds, 25,
+    'the period counts what was applied, not the full grouped credit');
+  assert.equal(partialCoverage.reservedCash, 48);
+  const partialView = partialPublished.payPeriodViews.find(row => row.start === partialPage.selectedKey());
+  assert.equal(partialView.stackSummary.credit.lines.find(row => row.id === 'mbna').balance.amount, 30);
+
+  // Both debits are separate eligible posted originals in the same native
+  // group: a single bound cannot be proved, so neither receives the refund.
+  const ambiguous = read([original(), ['card', 11, '2026-09-19', 'purchase', { id: 7004, group_parent_id: 7001 }], refund(25)]);
+  const ambiguousPage = await loadStackPage({ data: ambiguous.observed.data });
+  assert.equal(ambiguousPage.status(), 'rendered');
+  const ambiguousPublished = ambiguousPage.context().recommendation;
+  const ambiguousCoverage = ambiguousPublished.cardPurchaseCoverage;
+  const ambiguousRows = ambiguousCoverage.purchases.slice().sort((a, b) => a.amount - b.amount);
+  assert.deepEqual(Array.from(ambiguousRows, row => [row.refunded, row.remaining]),
+    [[0, 11], [0, 18], [0, 30], [0, 40]], 'neither eligible original nor an unrelated purchase is released');
+  assert.equal(ambiguousCoverage.reservedCash, 99);
+  assert.equal(ambiguousCoverage.payments.length, 0);
+  const ambiguousView = ambiguousPublished.payPeriodViews.find(row => row.start === ambiguousPage.selectedKey());
+  assert.equal(ambiguousView.stackSummary.credit.lines.find(row => row.id === 'mbna').balance.amount, 30);
+  const ambiguousSheet = ambiguousPage.sandbox.StackSheet.html(ambiguousPage.context(), 'budget:groceries')
+    .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(ambiguousSheet, /Transaction group · Sep 19 To confirm/);
+
   // User-facing path: the observer's normalized observation is served to the
   // real Stack scripts, which must retain the independent card figures and
   // present the unmatched amount on the existing Budget confirmation path.
