@@ -107,6 +107,17 @@ async function proveBillsBalanceOutsideOmission() {
     assert.deepEqual(mixedIdentity.packet.transactionCoverageCauses, ['row-dropped'], why + ': the identity is dropped and counted once');
     held(mixedIdentity, 'conflicting copies across Bills and another account (' + why + ')');
   }
+  // One copy outside Bills and one that no account proves (an unmapped provider account, or no account at all), in both orders: the
+  // collapse can drop the unknown copy, but it belongs to the refused identity, so it vetoes the stamp.
+  const unmappedCopy = amount => ({ ...dup('no-such-account', amount), providerAccountId: 99999 });
+  const noAccountCopy = amount => ({ ...dup('no-such-account', amount), providerAccountId: undefined });
+  for (const [why, copy] of [['unmapped account', unmappedCopy], ['no account', noAccountCopy]]) {
+    for (const [order, rows] of [['outside copy first', [dup('chequing-b', 11), copy(12)]], ['unknown copy first', [copy(12), dup('chequing-b', 11)]]]) {
+      const unknownCopy = served(rows);
+      assert.deepEqual(unknownCopy.packet.transactionCoverageCauses, ['row-dropped'], why + ', ' + order + ': the identity is dropped and counted once');
+      held(unknownCopy, 'copies on an outside account and an ' + why + ' (' + order + ')');
+    }
+  }
   const bothOutside = served([dup('chequing-b', 11), dup('chequing-b', 12)]);
   assert.equal(bothOutside.packet.coverageOutsideBills, true, 'every copy is outside Bills');
   assert.equal(bothOutside.bills.now.amount, BILLS_READING);

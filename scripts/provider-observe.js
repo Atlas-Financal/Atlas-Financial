@@ -7597,16 +7597,15 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
           cardCoverageUnconfirmed.push({ ref, date: d, reason: 'transaction-amount-or-date-unconfirmed' });
         }
       }
-      if (COVERAGE_ACCOUNT_ROLES.has(atlasAccountRole(mapping)) && droppedRowInCoverage(tx.date, window)) {
-        // The identity still counts once; #2433: every member's account is checked for proof it is outside Bills.
-        if (!counted) {
-          noteDroppedRow(tx);
-          droppedCoverageRows += 1;
-          counted = true;
-        }
-        noteGapRow(tx);
+      if (!counted && COVERAGE_ACCOUNT_ROLES.has(atlasAccountRole(mapping)) && droppedRowInCoverage(tx.date, window)) {
+        noteDroppedRow(tx);
+        droppedCoverageRows += 1;
+        counted = true;
       }
     }
+    // #2433: a refused identity counts once for coverage, but EVERY copy (mapped or not, in a coverage role or not) must be proved
+    // outside Bills before the fact can be stamped; a copy with no known account is not proof.
+    if (counted) for (const tx of members) noteGapRow(tx);
   }
   // C1 guard: the one named household budget category a dropped row would
   // have counted in, by Forecast's own classifier on the row as a charge
