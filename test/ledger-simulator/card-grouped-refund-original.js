@@ -1,0 +1,103 @@
+'use strict';
+
+// #2371. Use native group membership from the observer, not an amount,
+// category or a parent-only flag as proof of the original purchase.
+const assert = require('node:assert/strict');
+const { loadStackPage } = require('../lib/budget-page-harness');
+
+const OTHER = ['card', 18, '2026-09-18', 'purchase', { id: 7000 }];
+const IDENTITY = { rules: [], billPaymentPayees: [] };
+const SECOND_CARD = ['card2', 30, '2026-09-19', 'purchase', { id: 7100 }];
+const original = (account = 'card', extra = {}) =>
+  [account, 40, '2026-09-19', 'purchase', { id: 7002, group_parent_id: 7001, ...extra }];
+const refund = (amount, id = 7003, extra = {}) =>
+  ['card', -amount, '2026-09-20', 'refund', { id, group_parent_id: 7001, ...extra }];
+
+function fixture() {
+  const identity = require.resolve('../../docs/connectivity/transaction-identity.json');
+  const backfill = require.resolve('../fixtures/card-backfill-data');
+  const aggregate = require.resolve('../fixtures/card-coverage-aggregate-world');
+  const modules = [identity, backfill, aggregate];
+  const prior = modules.map(id => require.cache[id]);
+  require.cache[identity] = { id: identity, loaded: true, exports: IDENTITY };
+  try { return require(aggregate); }
+  finally {
+    modules.forEach((id, i) => { if (prior[i]) require.cache[id] = prior[i]; else delete require.cache[id]; });
+  }
+}
+const { world, run } = fixture();
+
+function read(members, { outside = [OTHER, SECOND_CARD], asOf, minimumDate } = {}) {
+  return run(world([...outside, ...members], {
+    twoCards: true, asOf, minimumDate, identity: IDENTITY,
+    edit(candidate) {
+      const rows = candidate.payload.transactions;
+      const children = rows.filter(row => row.group_parent_id === 7001);
+      rows.push({ id: 7001, date: '2026-09-19', amount: children.reduce((sum, row) => sum + row.amount, 0),
+        is_group_parent: true, is_pending: false, status: 'reviewed', payee: 'Invented group',
+        currency: 'cad', category_name: 'Groceries',
+        children: children.map(row => ({ id: row.id, account_id: row.account_id, group_parent_id: 7001 })) });
+    },
+  }));
+}
+
+async function proveCardGroupedRefundOriginal() {
+  for (const [name, members, expected] of [
+    ['capped, never reaches the older same-card purchase', [original(), refund(50)], [18, 30, 0]],
+    ['a smaller refund still applies to the linked purchase, not the oldest', [original(), refund(10)], [18, 30, 30]],
+    ['several refunds share one cap', [refund(25, 7004), original(), refund(25)], [18, 30, 0]],
+    ['an original from another account proves nothing', [original('card2'), refund(25)], [18, 30, 40]],
+    ['a pending original proves nothing', [original('card', { is_pending: true }), refund(25)], [18, 30, 40]],
+    ['an original in another currency proves nothing', [original('card', { currency: 'usd' }), refund(25)], null],
+    ['a parent with refund but no original proves nothing', [refund(25)], [18, 30]],
+  ]) {
+    const state = read(members);
+    const remaining = state.coverage.purchases.slice().sort((a, b) => a.amount - b.amount).map(row => row.remaining);
+    if (expected) {
+      assert.equal(state.coverage.status, 'ready', name);
+      assert.deepEqual(remaining, expected, name);
+      assert.equal(state.coverage.reservedCash, expected.reduce((sum, cents) => sum + cents, 0), name);
+    } else {
+      assert.equal(state.coverage.status, 'unavailable', 'the existing foreign-currency guard remains');
+      assert.ok(state.coverage.purchases.every(row => !row.refunded), name);
+    }
+    assert.equal(state.coverage.payments.length, 0, 'the isolated credit never becomes payment');
+  }
+  // A later refund of an already settled original takes nothing from a
+  // different period's purchase and does not rewrite the closed allocations.
+  const covered = read([original(), ['card', -25, '2026-10-03', 'refund', { id: 7003, group_parent_id: 7001 }]], {
+    asOf: '2026-10-03', minimumDate: '2026-09-26',
+    outside: [
+      ['card', 18, '2026-10-02', 'purchase', { id: 7000 }],
+      ['bills', 65, '2026-09-28', 'cash', { id: 7100, payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C',
+        category_name: 'Transfer', notes: 'card payment: Travel Visa' }],
+      ['card', -65, '2026-09-28', 'credit', { id: 7101, payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU',
+        category_name: 'Transfer' }],
+    ],
+  }).coverage;
+  assert.equal(covered.status, 'ready');
+  assert.deepEqual(covered.purchases.map(row => [row.covered, row.refunded, row.remaining]), [[40, 0, 0], [0, 0, 18]]);
+  assert.deepEqual(covered.periods.map(row => [row.minimumCovered, row.refunds, row.uncoveredCarried]), [[25, 0, 0], [0, 0, 18]]);
+  assert.equal(covered.reservedCash, 18);
+  // User-facing path: the observer's normalized observation is served to the
+  // real Stack scripts, which must retain the independent card figures and
+  // present the unmatched amount on the existing Budget confirmation path.
+  const state = read([original(), refund(50)]);
+  const page = await loadStackPage({ data: state.observed.data });
+  assert.equal(page.status(), 'rendered');
+  const { recommendation } = page.context();
+  assert.equal(recommendation.cardPurchaseCoverage.reservedCash, 48);
+  const view = recommendation.payPeriodViews.find(row => row.start === page.selectedKey());
+  assert.equal(view.stackSummary.credit.lines.find(row => row.id === 'mbna').balance.amount, 30);
+  const sheet = page.sandbox.StackSheet.html(page.context(), 'budget:groceries')
+    .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(sheet, /Transaction group · Sep 19 To confirm/);
+}
+
+module.exports = { proveCardGroupedRefundOriginal };
+if (require.main === module) {
+  proveCardGroupedRefundOriginal().then(() => console.log('PASS grouped card refund original'), error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

@@ -12,7 +12,7 @@
     HOUSEHOLD_CHEQUING_IDS, TRANSFER_CATEGORY_LABELS, WEEKLY_ACCOUNT_ID, actualsCoverageState,
     addDays, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
     classifyCurrentPeriodTransaction, coverageEvidenceComplete, coverageRowFor, definiteNotedCard,
-    diffDays, financialDate, householdBudgetSupportingRows, householdCashLocationId,
+    diffDays, financialDate, groupedRefundShare, householdBudgetSupportingRows, householdCashLocationId,
     isRevolvingCardAccount, isRevolvingCardFinanceCharge, isTdCardPaymentCredit,
     isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
     obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
@@ -388,6 +388,8 @@
         && !skipSplitParent(tx, packet) && tx.accountRole !== 'household-external' && !holdReleaseLeg(tx));
       const legs = { cardCredit: [], cardDebit: [], cashDebit: [], cashCredit: [], reserveDebit: [] };
       const refundRows = [];
+      const nativeGroupIds = new Set((Array.isArray(packet.transactions) ? packet.transactions : [])
+        .filter(tx => tx?.isGroup === true && tx.isLedgerGroup === true && tx.id != null).map(tx => String(tx.id)));
       for (const tx of pool) {
         const card = cardLike(tx);
         // Owner direction (Dale, #821, 2026-12-01): a payment onto a pay-down-only
@@ -452,7 +454,17 @@
             // charge is on the purchase side: it reverses that purchase.
             const itemRefund = cls.kind === 'savings-item' && cls.direction === 'refund'
               && asCharge.kind === 'savings-item' && asCharge.occurrenceKey === cls.occurrenceKey;
-            if (itemRefund || linkedCategoryRefund(tx, cls, plan, { packet })) {
+            const categoryRefund = linkedCategoryRefund(tx, cls, plan, { packet });
+            if (!itemRefund && categoryRefund && tx.parentId != null && nativeGroupIds.has(String(tx.parentId))) {
+              // The existing ledger group proves the one original and its shared refund cap.
+              // Excess stays on the category's existing To confirm path, never FIFO coverage.
+              const share = groupedRefundShare(tx, packet, plan, { packet });
+              const original = purchases.get(share?.originalRef);
+              if (share?.matched > 0 && original?.accountId === account && !original.pending
+                && periodOf(original.date) <= periodOf(tx.date)) {
+                refundRows.push({ tx, account, cents: savingsCents(share.matched), original });
+              }
+            } else if (itemRefund || categoryRefund) {
               if (tx.pending === false) refundRows.push({ tx, account, cents: -cents });
             }
             // Lead dispatch 2026-11-18 (Dale, stop 2): a posted one is
@@ -853,6 +865,22 @@
           state.queue.push(...period.purchases);
           let refunded = 0, paidIn = 0, reversedOut = 0;
           for (const refund of period.refunds.sort((a, b) => a.tx.date.localeCompare(b.tx.date))) {
+            if (refund.original) {
+              // It may already be paid or resolved; never move that unused credit
+              // to a different purchase (including an older one on this card).
+              const index = state.queue.indexOf(refund.original);
+              if (index >= 0) {
+                const take = Math.min(refund.cents, remainingCents(refund.original));
+                if (take > 0) {
+                  refund.original.refunded = (savingsCents(refund.original.refunded) + take) / 100;
+                  refund.original.audit.push({ kind: 'aggregate-refund', amount: take / 100 });
+                  refunded += take;
+                  used.add(refund.tx.coverageRef);
+                }
+                if (remainingCents(refund.original) <= 0) state.queue.splice(index, 1);
+              }
+              continue;
+            }
             consume(state, refund.cents, 'refunded', 'aggregate-refund');
             refunded += refund.cents; used.add(refund.tx.coverageRef);
           }
