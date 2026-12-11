@@ -478,6 +478,8 @@
               }
             } else if (itemRefund || categoryRefund) {
               if (tx.pending === false) refundRows.push({ tx, account, cents: -cents });
+              // #2457: a pending native group credit proves no refund (a bare group flag is not proof): the identical standalone pending credit's purpose hold.
+              else if (!itemRefund && tx.isLedgerGroup === true) issue('coverage-payment-or-credit-purpose-unconfirmed', tx.coverageRef);
             }
             // Lead dispatch 2026-11-18 (Dale, stop 2): a posted one is
             // counted as neither a payment nor a refund, so every card

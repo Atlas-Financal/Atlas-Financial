@@ -74,8 +74,9 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   assert.equal(linkedSpent.amount, null);
   assert.ok(linkedSpent.reasons.includes('parent-coverage-unqualified'));
   const pendingLinked = run(world([purchase, credit({ is_group_parent: true, is_pending: true })]));
-  ready(pendingLinked, 100, 'a known refund cannot release the reserve until posted');
-  assert.equal(pendingLinked.coverage.purchases[0].refunded, 0);
+  // #2457 (Dot's FINISH, #2307 7614230265): an unproved pending group credit takes the same unresolved-purpose path as the identical standalone
+  // pending credit above: coverage withheld, nothing refunded, no reserve released. (Before, it was ready with 100 reserved.)
+  withheld(pendingLinked, 'coverage-payment-or-credit-purpose-unconfirmed', 'an unproved pending group credit withholds exactly like a standalone one');
 }
 // 0. Minimum first.
 {
