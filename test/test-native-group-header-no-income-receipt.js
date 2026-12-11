@@ -109,6 +109,10 @@ console.log('\n=== 2. One-off planned income: a group header cannot settle it ==
   const viaIdentity = pay(plan([planned]), [header('tx-hdr', ONE_OFF)], idRows);
   ok(oneOff(viaIdentity) && oneOff(viaIdentity).reconciledFrom !== 'identity-qualified-receipt', 'an identity record pointing at a header does not qualify it',
     oneOff(viaIdentity) && String(oneOff(viaIdentity).reconciledFrom));
+  // The incumbent split-parent exclusion stays: a legacy split parent (isGroup alone) whose child is present is never an identity-qualified receipt.
+  const viaLegacy = pay(plan([planned]), [legacySplit('tx-split', ONE_OFF), member('tx-split-kid', 30, 'tx-split')], [{ id: 'planned-refund', date: '2026-09-22', transactionId: 'tx-split' }]);
+  ok(oneOff(viaLegacy) && oneOff(viaLegacy).reconciledFrom !== 'identity-qualified-receipt', 'an identity link to a legacy split parent that has a child present is still refused (incumbent rule kept)',
+    oneOff(viaLegacy) && String(oneOff(viaLegacy).reconciledFrom));
   const withMember = run([header('tx-hdr', ONE_OFF), member('tx-kid', ONE_OFF, 'tx-hdr')]);
   ok(oneOff(withMember) && oneOff(withMember).status === 'received' && oneOff(withMember).reconciledFrom === 'unique-exact-amount-credit',
     'a genuine member credit still settles the one-off through the existing rule', oneOff(withMember) && String(oneOff(withMember).reconciledFrom));

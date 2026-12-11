@@ -11561,7 +11561,7 @@
       const ids = qualifiedByKey.get(item.row.id + '@' + item.row.date) || [];
       if (ids.length !== 1 || pairedTxIds.has(ids[0])) continue;
       const matches = packetTxs.filter(tx => tx && tx.id != null && String(tx.id) === ids[0]
-        && !(tx.isGroup === true && tx.isLedgerGroup === true));
+        && !skipSplitParent(tx, packet) && !(tx.isGroup === true && tx.isLedgerGroup === true));
       if (matches.length !== 1 || !(txInflowAmount(matches[0]) > EPSILON)) continue;
       pairedTxIds.add(ids[0]);
       attachObservedOtherIncome(item.row, matches[0], asOf, cashAsOf, 'identity-qualified-receipt');
