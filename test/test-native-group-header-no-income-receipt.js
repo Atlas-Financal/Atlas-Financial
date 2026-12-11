@@ -113,6 +113,10 @@ console.log('\n=== 2. One-off planned income: a group header cannot settle it ==
   const viaLegacy = pay(plan([planned]), [legacySplit('tx-split', ONE_OFF), member('tx-split-kid', 30, 'tx-split')], [{ id: 'planned-refund', date: '2026-09-22', transactionId: 'tx-split' }]);
   ok(oneOff(viaLegacy) && oneOff(viaLegacy).reconciledFrom !== 'identity-qualified-receipt', 'an identity link to a legacy split parent that has a child present is still refused (incumbent rule kept)',
     oneOff(viaLegacy) && String(oneOff(viaLegacy).reconciledFrom));
+  // An identity record naming the real member (not the header) still qualifies it, once. The observer links one row, so this is injected directly.
+  const viaMember = pay(plan([planned]), [header('tx-hdr', ONE_OFF), member('tx-kid', ONE_OFF, 'tx-hdr')], [{ id: 'planned-refund', date: '2026-09-22', transactionId: 'tx-kid' }]);
+  ok(oneOff(viaMember) && oneOff(viaMember).reconciledFrom === 'identity-qualified-receipt', 'an identity record naming the real member still qualifies it',
+    oneOff(viaMember) && String(oneOff(viaMember).reconciledFrom));
   const withMember = run([header('tx-hdr', ONE_OFF), member('tx-kid', ONE_OFF, 'tx-hdr')]);
   ok(oneOff(withMember) && oneOff(withMember).status === 'received' && oneOff(withMember).reconciledFrom === 'unique-exact-amount-credit',
     'a genuine member credit still settles the one-off through the existing rule', oneOff(withMember) && String(oneOff(withMember).reconciledFrom));
