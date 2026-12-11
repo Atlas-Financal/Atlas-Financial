@@ -646,7 +646,8 @@
       // Rule 17 (#1839): a posted rewards credit keeps its ledger category. Only the ledger's existing
       // qualified group can include it with a purchase. The credit itself settles no repayment.
       if (role === 'revolving-credit' && tx.pending === false && tx.savingsPostingEvidence === 'posted'
-          && isTdRewardsRedemptionCredit(tx) && !linkedCategoryRefund(tx, refund, plan, opts)) {
+          && isTdRewardsRedemptionCredit(tx)
+          && (!linkedCategoryRefund(tx, refund, plan, opts) || bareGroupFlag(tx, opts))) {
         return { kind: 'rewards-redemption', categoryId: null, categoryLabel: tx.categoryLabel ?? null,
           householdSpending: false, reason: 'td-rewards-redemption' };
       }
@@ -1132,6 +1133,16 @@
       if (!unposted.has(tx) || pendingCash) rows.push({ tx, cls, amount });
     }
     return { unposted, add: addSupportingRow };
+  }
+
+  // #2458: a group flag with no member rows in the packet and no parent is a bare flag. It proves no
+  // purchase, so it never turns a qualified rewards credit into a refund. A credit with member rows,
+  // or one that is itself a member of a group, keeps the existing grouped-refund reading.
+  function bareGroupFlag(tx, opts) {
+    if (!tx || tx.isGroup !== true || tx.parentId != null) return false;
+    const packet = opts && (opts.packet || opts.currentPeriodActuals);
+    const rows = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
+    return !(tx.id != null && rows.some(row => row && row !== tx && row.parentId != null && String(row.parentId) === String(tx.id)));
   }
 
   // #1706 (Grok Bot, rule 17, Slack 2026-12-02 07:02 and 08:00 MST; issue comments 7348215375, 7349916291): a refund the ledger groups
