@@ -667,7 +667,8 @@
   }
 
   // A dated obligation with no statement and no configured price: disclose the
-  // canonical cash-card occurrence without pricing or settling it.
+  // canonical cash-card occurrence without pricing or settling it. An authored
+  // null is a malformed configured amount, not the absence of an amount field.
   function unpricedCashCardMinimum(plan, gap, context = stackBillPartContext(plan)) {
     if (gap.carrier !== 'obligation' || gap.reason !== 'scheduled-amount-unknown'
         || gap.dateUnknown || !savingsDate(gap.date) || gap.scheduledDate !== gap.date
@@ -676,7 +677,7 @@
     if (!card || card === 'heloc' || context.mortgageIds.has(id)) return null;
     const matches = (plan.obligations || []).filter(row => row && String(row.id) === id);
     const row = matches[0];
-    if (matches.length !== 1 || row.jointCash === false || row.amount != null || row.amountSchedule != null
+    if (matches.length !== 1 || row.jointCash === false || Object.hasOwn(row, 'amount') || row.amountSchedule != null
         || (row.statementOccurrences != null
           && (!Array.isArray(row.statementOccurrences) || row.statementOccurrences.length))) return null;
     return row;

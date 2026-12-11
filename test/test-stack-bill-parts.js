@@ -228,7 +228,7 @@ console.log('4. Mutants are caught');
   ok(v1.stackSummary.bills.mortgage === 0 && v1.stackSummary.bills.other === 1605 && !pageHtml(v1).includes('data-stack-card="mortgage"')
     && rowLabels(cardHtml(v1, 'bills')).length === 3, 'removing the mortgage part moves the split and the rows together (one owner)');
   // The marker stamps the row's own amount, not the counted one: some part no longer adds up.
-  const ownAmount = exposeMarks(replaceOnce(SOURCE, '      mark.row.stackBillAmount = mark.cents / 100;', '      mark.row.stackBillAmount = mark.row.amount;', 'own amount'));
+  const ownAmount = exposeMarks(replaceOnce(SOURCE, '    mark.row.stackBillAmount = mark.cents / 100;', '    mark.row.stackBillAmount = mark.row.amount;', 'own amount'));
   const own = handPeriod(ownAmount).view.bills;
   ok(own[0].stackBillAmount === 5 && own[0].stackBillAmount + own[1].stackBillAmount !== 55.5, 'marking the row\'s own amount is caught: the other rows stop adding up to other');
   // The marker forgets to clear a stale mark: a withheld split would keep it.

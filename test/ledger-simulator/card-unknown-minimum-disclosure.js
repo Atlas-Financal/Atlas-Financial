@@ -18,7 +18,7 @@ function loadWorld() {
   finally { ids.forEach((id, i) => { if (prior[i]) require.cache[id] = prior[i]; else delete require.cache[id]; }); }
 }
 
-async function read({ unknown = false, next = false, noncanonical = false, disabled = false } = {}) {
+async function read({ unknown = false, next = false, noncanonical = false, disabled = false, authoredNull = false, statementElsewhere = false, heloc = false, billGap = false, represented = false } = {}) {
   const due = next ? '2026-10-06' : DUE;
   const statement = minimum => ({ scheduledDate: due, dueDate: due, minimum,
     currency: 'cad', confidence: 'confirmed', dateConfidence: 'confirmed' });
@@ -29,12 +29,14 @@ async function read({ unknown = false, next = false, noncanonical = false, disab
     const plan = x.data.plan, min = plan.obligations[0];
     Object.assign(min, { amount: PEER_MIN, frequency: 'once', date: due, payingAccount: 'chequing-a', confidence: 'confirmed', statementOccurrences: [statement(PEER_MIN)] });
     const alt = { ...min, id: 'invented-secondary-minimum', label: 'Invented second minimum',
-      debtId: noncanonical ? 'invented-unknown-debt' : bad, date: due, amount: 19 };
+      debtId: noncanonical ? 'invented-unknown-debt' : heloc ? 'heloc' : bad, date: due, amount: 19 };
     delete alt.statementOccurrences;
     if (unknown) delete alt.amount;
+    if (authoredNull) alt.amount = null;
+    if (statementElsewhere) alt.statementOccurrences = [{ ...statement(19), scheduledDate: '2026-09-18', dueDate: '2026-09-18' }];
     const scheduled = { effect: 'payment', frequency: 'once', date: due, payingAccount: 'chequing-a', confidence: 'confirmed' };
     plan.obligations.push(alt, { ...scheduled, id: 'invented-mortgage', debtId: 'mortgage', label: 'Invented mortgage', amount: 81 });
-    plan.bills = [{ ...scheduled, id: 'invented-bill', label: 'Invented bill', amount: 17 }];
+    plan.bills = [{ ...scheduled, id: 'invented-bill', label: 'Invented bill', amount: billGap ? null : 17 }];
     x.data.debts[1].id = bad;
     x.data.debts.push({ id: 'mortgage', label: 'Invented mortgage', structure: 'Amortizing', secured: true, balance: 7000, pending: 0, rate: .05, interestTreatment: 'paid-in-payment' });
     x.accountMap.mappings.find(m => m.canonical.id === 'mbna').canonical.id = bad;
@@ -42,9 +44,17 @@ async function read({ unknown = false, next = false, noncanonical = false, disab
     for (const a of x.payload.accounts) a.last_fetch = a.plaid_last_successful_update = a.updated_at;
   } });
   const { data } = Live.fromObservation(example);
-  const page = await loadStackPage({ data, ...(disabled ? { Forecast: { ...Forecast,
-    recommend: (plan, asOf, opts) => Forecast.recommend(plan, asOf, { ...opts, disabled: ['invented-secondary-minimum'] }),
-  } } : {}) });
+  function recommend(plan, asOf, opts) {
+    const actuals = opts.currentPeriodActuals;
+    return Forecast.recommend(plan, asOf, { ...opts,
+      ...(disabled ? { disabled: ['invented-secondary-minimum'] } : {}),
+      ...(represented ? { currentPeriodActuals: { ...actuals, representedActuals: [
+        ...(actuals?.representedActuals || []),
+        { id: 'invented-secondary-minimum', date: due, actual: 19, postedOn: ASOF },
+      ] } } : {}),
+    });
+  }
+  const page = await loadStackPage({ data, ...((disabled || represented) ? { Forecast: { ...Forecast, recommend } } : {}) });
   assert.equal(page.status(), 'rendered');
   const view = page.context().recommendation.payPeriodViews.find(v => v.role === (next ? 'future' : 'active'));
   if (next) page.selectPeriod(view.start);
@@ -101,8 +111,24 @@ async function proveUnknownMinimumDisclosure() {
   assert.ok(!disabled.view.bills.some(row => row.id === 'invented-secondary-minimum'),
     'a disabled occurrence does not appear');
   assert.equal(disabled.stack.bills.minimumGapDisplay, undefined);
-  const otherGap = await read({ unknown: true, noncanonical: true });
-  assert.equal(otherGap.stack.bills.minimumGapDisplay, undefined, 'noncanonical obligations do not open disclosure');
+  for (const [shape, input] of [
+    ['explicit malformed null', { authoredNull: true }],
+    ['noncanonical obligation', { noncanonical: true }],
+    ['cash HELOC obligation', { heloc: true }],
+    ['statement at another occurrence', { statementElsewhere: true }],
+  ]) {
+    const refusal = await read({ unknown: true, ...input });
+    assert.equal(refusal.stack.bills.minimumGapDisplay, undefined, shape);
+    assert.ok(!refusal.view.bills.some(row => row.id === 'invented-secondary-minimum'), shape + ': no extra row');
+  }
+  const representedOnly = await read({ unknown: true, represented: true });
+  const unknownRow = representedOnly.view.bills.find(row => row.id === 'invented-secondary-minimum');
+  assert.ok(unknownRow, 'represented evidence does not hide the unpriced occurrence');
+  assert.equal(unknownRow.actual, null, 'represented-only evidence cannot set an occurrence price');
+  assert.notEqual(unknownRow.status, 'PAID', 'represented-only evidence cannot give the unpriced occurrence a paid cue');
+  const combined = await read({ unknown: true, billGap: true });
+  assert.equal(combined.stack.bills.minimumGapDisplay, undefined, 'independent bill price gap prevents partial split disclosure');
+  assert.equal(combined.peer.minimum.amount, null, 'joint price gaps cannot release peer minimums');
 }
 module.exports = { proveUnknownMinimumDisclosure };
 if (require.main === module) proveUnknownMinimumDisclosure().then(
