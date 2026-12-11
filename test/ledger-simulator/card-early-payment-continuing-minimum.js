@@ -22,13 +22,13 @@ const ASOF = '2026-10-03', DUE = '2026-10-26', SCHEDULED = '2026-10-25', minimum
 const pay = (amount, date, note = 'card payment: Travel Visa') => [
   ['bills', amount, date, 'cash', { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: note }],
   ['card', -amount, date, 'credit', { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }]];
-async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDownOnly = null } = {}) {
+async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDownOnly = null, shape = null } = {}) {
   const world = loadWorld();
-  const x = world(rows, { asOf, minimumDate: '2026-09-25', identity, edit(example) {
+  const x = world(rows, { asOf, minimumDate: shape ? shape.minimumDate : '2026-09-25', identity, edit(example) {
     // The one continuing minimum row: monthly on the 25th, open-ended, with the issuer's statement for the next due date (the 26th).
     const row = example.data.plan.obligations[0];
-    delete row.date; delete row.lastDue; row.frequency = 'monthly'; row.day = 25; row.firstDue = '2026-09-25';
-    if (statement) row.statementOccurrences = [{ scheduledDate: SCHEDULED, dueDate: DUE, minimum, currency: 'cad', confidence: 'confirmed', dateConfidence: 'confirmed' }];
+    delete row.date; delete row.lastDue; row.frequency = 'monthly'; row.day = shape ? shape.day : 25; row.firstDue = shape ? shape.firstDue : '2026-09-25';
+    if (statement) row.statementOccurrences = [{ scheduledDate: shape ? shape.scheduled : SCHEDULED, dueDate: shape ? shape.due : DUE, minimum, currency: 'cad', confidence: 'confirmed', dateConfidence: 'confirmed' }];
     if (payDownOnly) example.data.plan.cardPurchaseCoverage.payDownOnly = payDownOnly;
     example.data.debts[0].statementCloseDay = closeDay;
     for (const account of example.payload.accounts) account.last_fetch = account.plaid_last_successful_update = account.updated_at;
@@ -38,11 +38,12 @@ async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDown
   assert.equal(page.status(), 'rendered');
   const views = page.context().recommendation.payPeriodViews;
   const rowsOf = v => (v.bills || []).filter(b => b.id === 'travel');
-  const due = views.find(v => rowsOf(v).some(b => b.date === DUE));
+  const dueDate = shape ? shape.due : DUE;
+  const due = views.find(v => rowsOf(v).some(b => b.date === dueDate));
   const earlier = views.find(v => v.role === 'active');
   const next = views.find(v => rowsOf(v).some(b => b.date === '2026-11-25'));
   const active = views.find(v => v.role === 'active');
-  return { active, due, row: due && rowsOf(due).find(b => b.date === DUE), earlier: earlier && rowsOf(earlier), next: next && rowsOf(next).find(b => b.date === '2026-11-25'), views };
+  return { active, due, row: due && rowsOf(due).find(b => b.date === dueDate), earlier: earlier && rowsOf(earlier), next: next && rowsOf(next).find(b => b.date === '2026-11-25'), views };
 }
 const creditLine = v => v.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
 const deductions = v => ({ creditDeduction: creditLine(v).deduction.amount, surplusCredit: v.stackSummary.surplus.terms.credit,
@@ -145,6 +146,31 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   const reversed = await read(pay(minimum, ASOF).concat([['card', minimum, ASOF, 'purchase', { payee: 'PAYMENT REVERSED', original_name: 'PAYMENT REVERSED', category_name: 'Transfer' }]]));
   assert.equal(reversed.row.householdPaymentStatus ?? null, null, 'a reversed payment is not allocated to the minimum');
   assert.equal(creditLine(reversed.due).minimumCovered.value, 'unknown', 'a reversed payment does not cover the upcoming Credit line');
+  // (5e) The live shape (#2301, lead's replay on 94fb0e64): the statement's scheduled date is the 17th and the issuer's due date the 18th, so the
+  // minimum moves into the NEXT pay period; the early payments sit in the pay period that still holds the previous month's own (17th) minimum
+  // (and in the one after it). That earlier minimum is already past when they post and cannot be funded by them, so it must not block the proof.
+  const LIVE = { asOf: '2026-12-10', day: 17, firstDue: '2026-09-17', scheduled: '2026-12-17', due: '2026-12-18', minimumDate: '2026-11-20' };
+  const statementNote = '\nminimum: TD Travel Visa, 2026-11-23 statement';
+  const liveRead = (rows, extra = {}) => read(rows, { asOf: LIVE.asOf, closeDay: 23, shape: LIVE, ...extra });
+  const liveNoted = (amount, date) => pay(amount, date).map((r, i) => i === 0 ? [r[0], r[1], r[2], r[3], { ...r[4], notes: r[4].notes + statementNote }] : r);
+  const liveSplit = await liveRead(liveNoted(10, '2026-11-26').concat(liveNoted(15, '2026-12-01')));
+  assert.equal(liveSplit.due.role, 'future', 'the due period is still upcoming');
+  assert.equal(liveSplit.due.start > LIVE.asOf, true);
+  assert.equal(JSON.stringify(pick(liveSplit.row)), JSON.stringify(['paid', minimum, ['2026-11-26', '2026-12-01'], 'included', 0]), 'two noted payments in two earlier pay periods: paid on both real dates');
+  assert.equal(creditLine(liveSplit.due).minimumCovered.value, true, 'the upcoming Credit line reads the minimum covered (it read unknown with the earlier minimum blocking)');
+  assert.equal(creditLine(liveSplit.due).minimumPaid.amount, minimum);
+  assert.equal(liveSplit.active.role, 'active');
+  assert.equal((liveSplit.active.bills || []).some(b => b.id === 'travel'), false, 'the current period carries no row: the confirmed statement moved the occurrence to the 18th (the due-date period)');
+  const liveSingle = await liveRead(pay(minimum, '2026-11-26'));
+  assert.equal(creditLine(liveSingle.due).minimumCovered.value, true, 'a single full payment in the earlier minimum\'s period reads covered too');
+  const liveNone = await liveRead([]);
+  assert.equal(creditLine(liveNone.due).minimumCovered.value, 'unknown', 'no payment: unobserved, still due');
+  assert.equal(liveNone.row.status, 'still due');
+  // Nothing else moves: the deductions equal the unpaid reading's.
+  assert.equal(JSON.stringify(deductions(liveSplit.due)), JSON.stringify(deductions(liveNone.due)), 'no deduction moves with the coverage read (live shape)');
+  // A payment that does not cover the whole minimum is still not paid (the owner rule), whatever its date.
+  const livePart = await liveRead(liveNoted(10, '2026-11-26'));
+  assert.notEqual(creditLine(livePart.due).minimumCovered.value, true, 'a part payment never reads covered');
   // (6) Without the statement record the occurrence is only estimated, so no payment status is established (the shape this rework replaces).
   const estimated = await read(pay(minimum, ASOF), { statement: false });
   assert.notEqual(estimated.row && estimated.row.householdPaymentStatus, 'paid', 'an estimated occurrence is not marked paid');

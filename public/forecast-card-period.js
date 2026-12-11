@@ -1118,12 +1118,14 @@
           || !Array.isArray(row.cashSentDates)) continue;
       const early = row.cashSentDates.filter(date => date < start);
       if (!early.length) continue;
-      // Do not publish the same money as paying two minimums. If the old
-      // cycle has another scheduled minimum for this card, this display
-      // path cannot safely distinguish its incumbent card-total credit.
+      // Do not publish the same money as paying two minimums. If a minimum for this card is still scheduled in the payment's own
+      // cycle on or after the payment day, this display path cannot safely distinguish its incumbent card-total credit. An
+      // earlier minimum of that cycle (already due before the payment day) cannot be funded by this payment as an early payment,
+      // and the allocation above names exactly one occurrence for it, so it does not block (#2301: the previous month's minimum
+      // shares the pay period of an early payment for the next statement).
       if (early.some(date => {
         const cycle = cycleOf(date);
-        return !cycle || expectedMinimums(cycle.start, cycle.end).has(debtId);
+        return !cycle || expectedMinimums(date, cycle.end).has(debtId);
       })) continue;
       result.set(String(debtId), { amount: row.cashPaid, trust: 'calculated', reasons: [] });
     }
