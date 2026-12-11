@@ -231,7 +231,8 @@ function salaryReceiptTransferHits(input, rules) {
   });
   if (!salaryRules.length) return [];
   const eligibleIds = new Set(salaryRules.map(rule => rule.eventId));
-  const nativePosted = tx => hasPostedReceipt(tx)
+  // A native group header (isLedgerGroup) is none of the three evidence rows: not the credit, its counterpart or the payroll source.
+  const nativePosted = tx => hasPostedReceipt(tx) && tx.isLedgerGroup !== true
     && tx.currencySettlementUnconfirmed !== true && tx.currency === 'cad'
     && parseIsoDate(tx.date) && tx.date >= window.startDate && tx.date <= window.endDate
     && tx.providerTransactionId != null;

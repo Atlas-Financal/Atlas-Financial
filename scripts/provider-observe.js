@@ -4272,6 +4272,9 @@ function representedEventHitGroups(input) {
         if (reuse && scheduledDate !== carry.date) continue;
         const scheduled = scheduledOccurrence(input.plan, rule.eventId, scheduledDate);
         if (scheduled.length !== 1) continue;
+        // A native Lunch Money group header is not itself a receipt: it cannot name an income occurrence as received.
+        // Bills, card payments and transfers keep their own rules.
+        if (tx.isLedgerGroup === true && rule.direction === 'credit' && scheduled[0].kind === 'income') continue;
         const relation = markedPayday ? EARLY_PAYROLL_NOTE_RELATION : postingDateRelation(scheduledDate, tx.date, rule, tx);
         if (!relation || (rule.earlyPayrollNote === true && rule.eventId === 'payroll' && scheduledDate > tx.date
           && relation !== EARLY_PAYROLL_NOTE_RELATION && relation !== LM_MATCHED_RELATION)) continue;
