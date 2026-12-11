@@ -1778,7 +1778,7 @@ console.log('\n=== G3a. an identified refund nets signed against its category; a
 {
   const map = JSON.parse(fs.readFileSync(
     path.join(__dirname, '..', 'docs', 'connectivity', 'fixtures', 'provider-account-map.json'), 'utf8'));
-  const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data.json'), 'utf8'));
+  const data = require('./fixtures/budget-funding-data')();
   let nextId = 7800;
   const row = extra => Object.assign({ id: ++nextId, account_id: 1001, date: MID, amount: 40,
     currency: 'cad', category_id: 11, is_pending: false, payee: 'SYNTHETIC GROCER',
@@ -1788,7 +1788,7 @@ console.log('\n=== G3a. an identified refund nets signed against its category; a
     const report = O.observe({ provider: 'lunchmoney', accountMap: map, data, payload: {
       provider: 'lunchmoney',
       fetchedAt: '2026-09-08T18:00:00.000Z',
-      transactionWindow: { startDate: PAYDAY, endDate: MID, complete: true, hasMore: false, truncated: false },
+      transactionWindow: { startDate: '2026-08-31', endDate: MID, complete: true, hasMore: false, truncated: false },
       pendingCoverage: { complete: true, basis: O.PENDING_COVERAGE_BASIS, hasMore: false, truncated: false },
       accounts: [{ id: 1001, name: 'Cheq', type: 'cash', balance: 100, updated_at: '2026-09-08T17:00:00.000Z' }],
       categories: [{ id: 11, name: 'Groceries', is_income: false, exclude_from_totals: false },
@@ -1801,21 +1801,22 @@ console.log('\n=== G3a. an identified refund nets signed against its category; a
   };
   const planned = plannedNeed(1800, MID, PERIOD_LAST);
   // Hand oracle: each expected figure below is written out, not derived.
-  // LEDGER A item 3 (Grok Bot, rule 17): only a ledger-linked refund nets. Lunch Money returns a grouped
-  // purchase and refund as one group-parent row, so these refunds carry is_group_parent; the same refund
-  // with no link never nets (below).
-  const linked = extra => row(Object.assign({ is_group_parent: true }, extra || {}));
-  const nets = run([row(), linked({ amount: -10 })]);
+  // A prior-period original can prove a current refund; the group net cannot.
+  const linked = (purchase, refund, date = MID) => [
+    row({ id: 7900, is_group_parent: true, amount: purchase - refund }),
+    row({ parent_id: 7900, amount: purchase, date }),
+    row({ parent_id: 7900, amount: -refund }),
+  ];
+  const nets = run(linked(40, 10));
   ok(nets.row && near(nets.row.committed, 30) && near(nets.row.remaining, planned - 30)
     && nets.action.remainingClaim !== 'unavailable',
     'a posted 10 Groceries refund on 40 of groceries publishes 30 spent', nets.row && nets.row.committed);
-  // Lead ruling (spec 5.6 wins): no floor; an identified refund nets signed.
-  const signed = run([row({ amount: 15 }), linked({ amount: -25 })]);
+  const signed = run([row({ amount: 15 }), ...linked(25, 25, '2026-08-31')]);
   ok(signed.row && near(signed.row.committed, -10) && near(signed.row.remaining, planned + 10),
-    'a 25 refund on 15 of groceries nets signed to -10', signed.row && signed.row.committed);
-  const alone = run([linked({ amount: -20 })]);
+    'a 25 refund of an earlier purchase beside 15 of current groceries nets signed to -10', signed.row && signed.row.committed);
+  const alone = run(linked(20, 20, '2026-08-31'));
   ok(alone.row && near(alone.row.committed, -20),
-    'a refund with no spend in the window shows -20 spent in its category', alone.row && alone.row.committed);
+    'a proved refund with no spend in the window shows -20 spent in its category', alone.row && alone.row.committed);
   const unlinked = run([row(), row({ amount: -10 })]);
   ok(unlinked.row && near(unlinked.row.committed, 40),
     'an unlinked (standalone) 10 Groceries refund does not net: 40 spent', unlinked.row && unlinked.row.committed);

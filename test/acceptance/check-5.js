@@ -158,9 +158,12 @@ const scenarios = [
     // spent -20 there), inheriting its bucket.
     async run(H) {
       const w = historyWorld(H);
-      // LEDGER A item 3 (Grok Bot, rule 17): only a ledger-linked refund nets; a Lunch Money grouped pair
-      // arrives as one group-parent row, so the refund here is that linked form (is_group_parent).
-      w.transactions.push(H.lm({ date: '2026-10-12', amount: -20, category: 'Groceries', payee: 'Invented grocer C', raw: { is_group_parent: true } }));
+      // The provider links the original and refund as posted members. The
+      // credit stays in its own period rather than rewriting the close.
+      w.transactions.find(tx => tx.id === 900003).parent_id = 900050;
+      w.transactions.push(
+        H.lm({ date: '2026-10-12', amount: 50, category: 'Groceries', raw: { id: 900050, is_group_parent: true } }),
+        H.lm({ date: '2026-10-12', amount: -20, category: 'Groceries', payee: 'Invented grocer C', raw: { parent_id: 900050 } }));
       await H.withBudget(w, async p => {
         expectSpent(await stackGroceries(p, CURRENT), -20, '−$20');
         expectSpent(await stackGroceries(p, CLOSED), 70, '$70');

@@ -186,9 +186,9 @@ const scenarios = [
     async run(H) {
       const w = txWorld(H);
       w.transactions.push(
-        H.lm({ date: '2026-10-10', amount: 40, category: 'Groceries', payee: 'Invented grocer A' }),
-        // LEDGER A item 3 (Grok Bot, rule 17): only a ledger-linked refund nets (the group-parent form).
-        H.lm({ date: '2026-10-12', amount: -10, category: 'Groceries', payee: 'Invented grocer A', raw: { is_group_parent: true } }));
+        H.lm({ date: '2026-10-12', amount: 30, category: 'Groceries', raw: { id: 900050, is_group_parent: true } }),
+        H.lm({ date: '2026-10-10', amount: 40, category: 'Groceries', payee: 'Invented grocer A', raw: { parent_id: 900050 } }),
+        H.lm({ date: '2026-10-12', amount: -10, category: 'Groceries', payee: 'Invented grocer A', raw: { parent_id: 900050 } }));
       await H.withBudget(w, p => checkLinkedRefund(p, {
         id: 'groceries', label: 'Groceries', payee: 'Invented grocer A', purchase: '$40', refund: '−$10',
         surplus: 1000, surplusText: '+$1,000',
@@ -347,9 +347,9 @@ const scenarios = [
       const w = txWorld(H);
       w.budget.push({ id: 'fuel', label: 'Fuel', class: 'essential', plannedMonthly: 0, confidence: 'confirmed', from: ['Fuel'] });
       w.transactions.push(
-        H.lm({ date: '2026-10-12', amount: 45, category: 'Fuel', payee: 'Invented fuel stop' }),
-        // LEDGER A item 3: the linked (group-parent) refund inherits its purchase's bucket.
-        H.lm({ date: '2026-10-13', amount: -15, category: 'Fuel', payee: 'Invented fuel stop', raw: { is_group_parent: true } }));
+        H.lm({ date: '2026-10-13', amount: 30, category: 'Fuel', raw: { id: 900050, is_group_parent: true } }),
+        H.lm({ date: '2026-10-12', amount: 45, category: 'Fuel', payee: 'Invented fuel stop', raw: { parent_id: 900050 } }),
+        H.lm({ date: '2026-10-13', amount: -15, category: 'Fuel', payee: 'Invented fuel stop', raw: { parent_id: 900050 } }));
       await H.withBudget(w, p => checkLinkedRefund(p, {
         id: 'other-spending', label: 'Other spending', payee: 'Invented fuel stop', purchase: '$45', refund: '−$15',
         surplus: 970, surplusText: '+$970',
@@ -448,9 +448,9 @@ const scenarios = [
       w.categories.push({ id: 111, name: 'Health' });
       w.budget.push({ id: 'health', label: 'Health', class: 'essential', from: ['Health'] });
       w.transactions.push(
-        H.lm({ date: '2026-10-12', amount: 40, payee: 'Invented clinic', raw: HEALTH }),
-        // LEDGER A item 3: the linked (group-parent) refund inherits its purchase's bucket.
-        H.lm({ date: '2026-10-13', amount: -10, payee: 'Invented clinic', raw: { ...HEALTH, is_group_parent: true } }));
+        H.lm({ date: '2026-10-13', amount: 30, raw: { ...HEALTH, id: 900050, is_group_parent: true } }),
+        H.lm({ date: '2026-10-12', amount: 40, payee: 'Invented clinic', raw: { ...HEALTH, parent_id: 900050 } }),
+        H.lm({ date: '2026-10-13', amount: -10, payee: 'Invented clinic', raw: { ...HEALTH, parent_id: 900050 } }));
       await H.withBudget(w, p => checkLinkedRefund(p, {
         // The observer withholds the purchase payee; Budget shows its missing-name dash. The linked refund stays unnamed.
         id: 'other-spending', label: 'Other spending', payee: '—', purchase: '$40', refund: '−$10',

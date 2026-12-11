@@ -6,7 +6,19 @@
 // 2026-09-18, Bills 500, card debt 400, groceries allowance 150, a 25 card
 // minimum due on the as-of.
 const assert = require('node:assert/strict');
-const { world, run } = require('./fixtures/card-coverage-aggregate-world');
+const { world: aggregateWorld, run } = require('./fixtures/card-coverage-aggregate-world');
+const world = (rows, opts) => {
+  const w = aggregateWorld(rows, opts);
+  // A group parent is a summary, not another bank-side movement.
+  const parent = w.payload.transactions.find(tx => tx.id === 991000);
+  if (parent) w.payload.accounts.find(account => account.id === parent.account_id).balance -= parent.amount;
+  return w;
+};
+const provedRefund = (original, refund) => [
+  ['card', original - refund, null, 'purchase', { id: 991000, is_group_parent: true }],
+  ['card', original, null, 'purchase', { id: 991001, group_parent_id: 991000 }],
+  ['card', -refund, null, 'refund', { id: 991002, group_parent_id: 991000 }],
+];
 const ready = (state, reserve, why) => {
   assert.equal(state.coverage.status, 'ready', why + ': ' + JSON.stringify(state.coverage.issues));
   assert.equal(state.coverage.reservedCash, reserve, why + ': reserve');
@@ -54,7 +66,10 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   const linked = run(world([purchase, credit({ is_group_parent: true })]));
   ready(linked, 40, 'ledger-linked category refund');
   assert.equal(linked.coverage.purchases[0].refunded, 60);
-  assert.equal(linked.period.householdBudget[0].spent, 40);
+  assert.equal(linked.period.householdBudget[0].spent, 100, 'parent-only net does not reduce Budget spend');
+  const proved = run(world(provedRefund(100, 60)));
+  ready(proved, 40, 'proved original and refund children');
+  assert.equal(proved.period.householdBudget[0].spent, 40, 'proved refund reduces Budget spend once');
   const linkedSpent = linked.period.stackSummary.credit.lines.find(l => l.id === 'travelvisa').spent;
   assert.equal(linkedSpent.amount, null);
   assert.ok(linkedSpent.reasons.includes('parent-coverage-unqualified'));
@@ -127,8 +142,8 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 }
 // 4. A refund reduces the period's purchases.
 {
-  ready(run(world([['card', 80, null, 'purchase'], ['card', -12, null, 'refund', { is_group_parent: true }]])), 68, 'refund');
-  const paid = run(world([['card', 80, null, 'purchase'], ['card', -12, null, 'refund', { is_group_parent: true }],
+  ready(run(world(provedRefund(80, 12))), 68, 'refund');
+  const paid = run(world([...provedRefund(80, 12),
     ['bills', 93, null, 'cash'], ['card', -93, null, 'credit']]));
   ready(paid, 0, 'minimum plus purchases net of the refund covers them');
   assert.equal(paid.coverage.payments[0].cardPayment, 0);
@@ -324,7 +339,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     ['partial', [['card', 80, null, 'purchase'], ['bills', 55, null, 'cash'], ['card', -55, null, 'credit']], 445, 425, 50, 0],
     ['full', [['card', 80, null, 'purchase'], ['bills', 105, null, 'cash'], ['card', -105, null, 'credit']], 395, 375, 0, 0],
     ['above', [['card', 80, null, 'purchase'], ['bills', 125, null, 'cash'], ['card', -125, null, 'credit']], 375, 355, 0, 20],
-    ['refund', [['card', 80, null, 'purchase'], ['card', -12, null, 'refund', { is_group_parent: true }]], 500, 468, 68, 0],
+    ['refund', provedRefund(80, 12), 500, 468, 68, 0],
   ];
   for (const [name, rows, cash, debt, reserve, excess] of snapshots) {
     const s = run(world(rows));

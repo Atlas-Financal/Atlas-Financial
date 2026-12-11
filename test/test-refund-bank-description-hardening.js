@@ -14,13 +14,15 @@ const ok = (condition, label, detail = '') => assert.ok(condition, label + (deta
 
 const payroll = (raw) => H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a',
   payee: 'Invented employer', raw });
-// The refund is the ledger-linked form (a Lunch Money group parent), the form that prints in a category's Spent list.
+// A proved refund child is the linked form that prints in a category's Spent list.
 function run(originalName, extra = [], payrollRaw, { linked = true } = {}) {
   const w = H.baseWorld();
+  const parent = linked ? { parent_id: 880501 } : {};
   w.transactions = [payroll(payrollRaw),
-    H.lm({ date: '2026-10-10', amount: 60, category: 'Restaurants', payee: 'Invented diner' }),
+    ...(linked ? [H.lm({ date: '2026-10-12', amount: 35, category: 'Restaurants', raw: { id: 880501, is_group_parent: true } })] : []),
+    H.lm({ date: '2026-10-10', amount: 60, category: 'Restaurants', payee: 'Invented diner', raw: parent }),
     H.lm({ date: '2026-10-12', amount: -25, category: 'Restaurants',
-      raw: { ...(linked ? { is_group_parent: true } : {}), payee: '', original_name: originalName } }),
+      raw: { ...parent, payee: '', original_name: originalName } }),
     ...extra];
   H.resetCaptures();
   const r = H.dataOf(w);

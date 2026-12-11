@@ -34,7 +34,14 @@
 //   a smaller linked refund is unchanged: 30 gives spent 50, reserve 50, remainder 100 (500 - 50 -
 //     100 - 25 = 325); 80 gives spent 0, reserve 0, remainder 150 (500 - 0 - 150 - 25 = 325).
 const assert = require('node:assert/strict');
-const { world, run } = require('./fixtures/card-coverage-aggregate-world');
+const { world: aggregateWorld, run } = require('./fixtures/card-coverage-aggregate-world');
+const world = (rows, opts) => {
+  const w = aggregateWorld(rows, opts);
+  // A group parent is a summary, not another bank-side movement.
+  const parent = w.payload.transactions.find(tx => tx.id === 991000);
+  if (parent) w.payload.accounts.find(account => account.id === parent.account_id).balance -= parent.amount;
+  return w;
+};
 
 let checks = 0;
 const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
@@ -47,7 +54,12 @@ const unknown = (amount = 30, extra = {}, account = 'card') => [account, -amount
   { payee: 'Invented credit', original_name: 'Invented credit', ...transfer, ...extra }];
 const asNonPayment = (amount = 30, account = 'card') => [account, -amount, null, 'credit',
   { payee: 'Invented rewards', original_name: 'REWARDS REDEMPTION', ...transfer }];
-const asRefund = (amount = 30, account = 'card') => [account, -amount, null, 'refund', { is_group_parent: true }];
+const refundGroup = ([account, original, date], refund = 30) => [
+  [account, original - refund, null, 'purchase', { id: 991000, is_group_parent: true }],
+  [account, original, date, 'purchase', { id: 991001, group_parent_id: 991000 }],
+  [account, -refund, null, 'refund', { id: 991002, group_parent_id: 991000 }],
+];
+const secondPurchase = ['card2', 40, null, 'purchase'];
 const cashLeg = (amount, extra = {}) => ['bills', amount, null, 'cash',
   { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', ...extra }];
 const TRAVEL = 'card payment: Travel Visa ...9999';
@@ -132,7 +144,7 @@ console.log('2. Credit-purpose bounds and the oversize linked refund');
   atMostTruth(degraded, nonPayment, 'vs truth A (non-payment)');
   check(JSON.stringify(moneyLeft(degraded)) === JSON.stringify(moneyLeft(nonPayment)),
     'the estimate equals the non-payment truth: tight there');
-  const refund = run(world([purchase, asRefund()]));
+  const refund = run(world(refundGroup(purchase)));
   check(refund.coverage.status === 'ready' && refund.coverage.trust === undefined && refund.coverage.reservedCash === 50
     && refund.period.fromTodayFunding.availableNow === 325, 'a linked refund reduces spent and reserve together: 50 reserved, 325 available');
   atMostTruth(degraded, refund, 'vs truth B (refund)');
@@ -142,16 +154,16 @@ console.log('2. Credit-purpose bounds and the oversize linked refund');
   atMostTruth(unidentified, standalone, '120 credit vs standalone refund');
   atMostTruth(unidentified, run(world([purchase, asNonPayment(120)])), '120 credit vs non-payment');
 
-  // A linked refund larger than the purchase: spent is -40 on a 150 hold, and the remainder stays at the hold.
-  const linked120 = run(world([purchase, asRefund(120)]));
-  assert.deepEqual([linked120.period.householdBudget[0].spent, linked120.period.householdBudget[0].hold], [-40, 150]);
+  // Excess is excluded after the refund caps at the proved original.
+  const linked120 = run(world(refundGroup(purchase, 120)));
+  assert.deepEqual([linked120.period.householdBudget[0].spent, linked120.period.householdBudget[0].hold], [0, 150]);
   assert.deepEqual([unidentified.period.fromTodayFunding.availableNow, linked120.period.fromTodayFunding.availableNow,
     unidentified.coverage.reservedCash, linked120.coverage.reservedCash], [325, 325, 80, 0],
   'unidentified vs linked 120: available cash (hand-derived 325 each) and reserve');
   atMostTruth(unidentified, linked120, '120 credit vs linked refund');
   // Control: a refund no larger than the purchase leaves the remainder as hold - spent, as before.
   for (const [amount, spent, reserve] of [[30, 50, 50], [80, 0, 0]]) {
-    const normal = run(world([purchase, asRefund(amount)]));
+    const normal = run(world(refundGroup(purchase, amount)));
     assert.deepEqual([normal.period.householdBudget[0].spent, normal.coverage.reservedCash,
       normal.period.fromTodayFunding.availableNow], [spent, reserve, 500 - reserve - (150 - spent) - 25],
     'a linked ' + amount + ' refund: remainder hold - spent, available 500 - reserve - remainder - 25');
@@ -159,7 +171,7 @@ console.log('2. Credit-purpose bounds and the oversize linked refund');
   }
   const later = run(world([purchase, unknown()], { minimumDate: '2026-09-28' }));
   degradedShape(later, 'minimum due later');
-  atMostTruth(later, run(world([purchase, asRefund()], { minimumDate: '2026-09-28' })), 'minimum later vs refund');
+  atMostTruth(later, run(world(refundGroup(purchase), { minimumDate: '2026-09-28' })), 'minimum later vs refund');
 }
 
 console.log('2b. The from-today remainder of a row is never below nothing and never above its hold');
@@ -185,7 +197,7 @@ console.log('2b. The from-today remainder of a row is never below nothing and ne
   }
   // Reviewer probe (#1623, Muse 7132510291): Fuel holds 150 untouched; Groceries has an explicit $0 monthly target, so
   // it has no row of its own and its purchase 80 and linked refund 120 join Other spending, whose hold is its net -40.
-  // That row holds nothing, so the remainder is Fuel's 150 alone: 500 - 0 - 150 - 25 = 325, never 500 - (150 - 40) - 25 = 365.
+  // That row holds nothing; Fuel still holds 150 and the unrelated card purchase remains reserved.
   const probeEdit = x => { x.data.plan.budget.categories = [
     { id: 'fuel', label: 'Fuel', class: 'essential', plannedPayday: 150, plannedWeekly: 75, confidence: 'confirmed' },
     { id: 'groceries', label: 'Groceries', class: 'essential', plannedMonthly: 0, confidence: 'confirmed' }]; };
@@ -194,14 +206,17 @@ console.log('2b. The from-today remainder of a row is never below nothing and ne
   assert.deepEqual(rows(noRefund), [['fuel', 150, 0], ['other-spending', 80, 80]]);
   assert.deepEqual([noRefund.coverage.reservedCash, noRefund.period.fromTodayFunding.availableNow], [80, 245],
     'the purchase alone: 500 - 80 - 150 - 25 = 245');
-  const small = run(world([purchase, asRefund(30)], { edit: probeEdit }));
+  const small = run(world(refundGroup(purchase, 30), { edit: probeEdit }));
   assert.deepEqual(rows(small), [['fuel', 150, 0], ['other-spending', 50, 50]]);
   assert.deepEqual([small.coverage.reservedCash, small.period.fromTodayFunding.availableNow], [50, 275],
     'a refund of 30: 500 - 50 - 150 - 25 = 275');
-  const probe = run(world([purchase, asRefund(120)], { edit: probeEdit }));
+  // A proved earlier original allows the refund to exceed this period's
+  // unrelated purchase without reducing the latter's card reserve.
+  const probe = run(world([purchase, ...refundGroup(['card', 120, '2026-09-19', 'purchase'], 120)],
+    { asOf: '2026-10-04', edit: probeEdit }));
   assert.deepEqual(rows(probe), [['fuel', 150, 0], ['other-spending', -40, -40]]);
-  assert.deepEqual([probe.coverage.reservedCash, probe.period.fromTodayFunding.availableNow], [0, 325],
-    'a refund of 120 into Other: 500 - 0 - 150 - 25 = 325');
+  assert.deepEqual([probe.coverage.reservedCash, probe.period.fromTodayFunding.availableNow], [80, 245],
+    'a prior refund does not release the current purchase: 500 - 80 - 150 - 25 = 245');
   checks += 6;
 }
 
@@ -212,7 +227,7 @@ console.log('3. Same class, other shapes');
   const two = run(world([purchase, ['card2', 40, null, 'purchase'], unknown(30, {}, 'card2')], { twoCards: true }));
   degradedShape(two, 'a credit on the second card');
   check(two.coverage.reservedCash === 120, 'both purchases stay reserved (80 + 40)');
-  atMostTruth(two, run(world([purchase, ['card2', 40, null, 'purchase'], asRefund(30, 'card2')], { twoCards: true })),
+  atMostTruth(two, run(world([purchase, ...refundGroup(secondPurchase)], { twoCards: true })),
     'second card vs refund');
   // Beside an unconfirmed payment destination (#1358): both are To confirm,
   // under the combined basis. Bills 500 - 105 = 395; 395 - 80 - 70 - 25 = 220.
@@ -221,7 +236,7 @@ console.log('3. Same class, other shapes');
   check(both.coverage.toConfirm.length === 2 && both.coverage.toConfirm.some(r => r.basis === 'card-payment-destination-unconfirmed'),
     'two rows: the payment and the credit');
   check(both.period.fromTodayFunding.availableNow === 220, 'available now 220 (got ' + both.period.fromTodayFunding.availableNow + ')');
-  atMostTruth(both, run(world([purchase, cashLeg(105, { notes: TRAVEL }), asRefund()])), 'both vs paid Travel Visa and a refund');
+  atMostTruth(both, run(world([...refundGroup(purchase), cashLeg(105, { notes: TRAVEL })])), 'both vs paid Travel Visa and a refund');
   atMostTruth(both, run(world([purchase, cashLeg(105, { notes: TRAVEL }), asNonPayment()])), 'both vs paid Travel Visa, non-payment');
   // A reserve-Savings world: savings planning is estimated, no money movement.
   const reserveWorld = run(world([purchase, unknown()], { reserveSavings: true, savingsOpening: 300 }));
@@ -229,7 +244,7 @@ console.log('3. Same class, other shapes');
   check(reserveWorld.advice.savingsFunding.period.trust === 'estimated'
     && reserveWorld.advice.savingsFunding.moneyMovementPermission === 'not-granted',
   'Savings planning is estimated and grants no money movement');
-  atMostTruth(reserveWorld, run(world([purchase, asRefund()], { reserveSavings: true, savingsOpening: 300 })), 'reserve world vs refund');
+  atMostTruth(reserveWorld, run(world(refundGroup(purchase), { reserveSavings: true, savingsOpening: 300 })), 'reserve world vs refund');
 }
 
 console.log('4. Still withheld, exactly as before');
@@ -258,7 +273,7 @@ console.log('5. Resolves exactly as today');
   check(ruled.coverage.toConfirm === undefined && ruled.coverage.trust === undefined
     && ruled.period.fromTodayFunding.trust === 'estimated' && ruled.period.fromTodayFunding.estimateCause === undefined,
     'a ruled non-payment credit: no To-confirm row, coverage calculated; available now estimated by the card targets, with no card-payment cause');
-  const refund = run(world([purchase, asRefund()]));
+  const refund = run(world(refundGroup(purchase)));
   check(refund.coverage.toConfirm === undefined && refund.coverage.reservedCash === 50, 'a refund: calculated as today');
   const none = run(world([purchase]));
   check(none.coverage.trust === undefined && none.period.fromTodayFunding.availableNow === 325, 'no credit at all: 325, calculated');
@@ -344,7 +359,7 @@ console.log('8. The assistant packet: forward walks withheld, the rest estimated
   const grocerySpent = packet => packet.actuals.currentPeriodCategories.find(row => row.id === 'groceries')?.spent;
   assert.equal(grocerySpent(p), 80, 'the unresolved credit does not reduce grocery spending');
   for (const [truthRows, expectedSpent] of [
-    [[purchase, asRefund()], 50],
+    [refundGroup(purchase), 50],
     [[purchase, asNonPayment()], 80],
   ]) {
     const truth = packetOf(truthRows);
@@ -400,10 +415,10 @@ console.log('9. Every published figure on the cautious side of the truth');
     check(cautious >= MIN_CAUTIOUS, `${why}: compared ${cautious} cautious figures`);
   };
   compare([purchase, unknown()], [purchase, asNonPayment()], {}, 'vs non-payment');
-  compare([purchase, unknown()], [purchase, asRefund()], {}, 'vs refund');
+  compare([purchase, unknown()], refundGroup(purchase), {}, 'vs refund');
   const two = [purchase, ['card2', 40, null, 'purchase']];
-  compare([...two, unknown(30, {}, 'card2')], [...two, asRefund(30, 'card2')], { twoCards: true }, 'second card vs refund');
-  compare([purchase, cashLeg(105), unknown()], [purchase, cashLeg(105, { notes: TRAVEL }), asRefund()], {}, 'combined vs paid and refund');
+  compare([...two, unknown(30, {}, 'card2')], [purchase, ...refundGroup(secondPurchase)], { twoCards: true }, 'second card vs refund');
+  compare([purchase, cashLeg(105), unknown()], [...refundGroup(purchase), cashLeg(105, { notes: TRAVEL })], {}, 'combined vs paid and refund');
 }
 
 console.log('10. The operating answer names the estimate on its spending permission');

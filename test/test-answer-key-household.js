@@ -61,10 +61,12 @@ function tx(id, date, amount, account, category, payee, more = {}) {
 world.transactions = [
   tx('ari-oct-first', '2026-10-09', -1200, 'chequing-a', 'Payroll', 'Invented Ari employer'),
   tx('internet-oct', '2026-10-12', 50, 'chequing-a', 'Internet', 'Invented internet'),
-  tx('food-card', '2026-10-12', 42.5, 'travelvisa', 'Groceries', 'Invented market'),
-  // The provider's group-parent form is affirmative linkage for the refund.
-  tx('food-return', '2026-10-13', -7.5, 'travelvisa', 'Groceries', 'Invented market',
+  tx('food-card', '2026-10-12', 42.5, 'travelvisa', 'Groceries', 'Invented market',
+    { raw: { parent_id: 'food-group' } }),
+  tx('food-group', '2026-10-13', 35, 'travelvisa', 'Groceries', 'Invented market',
     { raw: { is_group_parent: true } }),
+  tx('food-return', '2026-10-13', -7.5, 'travelvisa', 'Groceries', 'Invented market',
+    { raw: { parent_id: 'food-group' } }),
   tx('food-oct-first', '2026-10-14', 12, 'chequing-b', 'Groceries', 'Invented produce stall'),
   tx('bo-oct-first', '2026-10-16', -630, 'chequing-a', 'Payroll', 'Invented Bo employer'),
   tx('misc-oct-first', '2026-10-19', 9.25, 'chequing-b', null, 'Invented repair stand'),
