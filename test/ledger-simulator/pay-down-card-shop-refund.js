@@ -74,8 +74,8 @@ async function provePayDownCardShopRefund() {
   ]);
   assert.equal(spendingRefund.creditPaid, 0, 'spending-card-refund: Credit paid is 0');
   assert.equal(spendingRefund.namedPaymentTerm, 0, 'spending-card-refund: manualCardPaymentBeyondMinimum is 0');
-  assert.equal(spendingRefund.estimateBasis, 'card-payment-destination-unconfirmed',
-    'spending-card-refund: destination unconfirmed');
+  assert.equal(spendingRefund.estimateBasis, 'card-coverage-rows-unconfirmed',
+    'parent-only credit and unpaired debit both stay unconfirmed');
 
   const paydownGroupedRefund = await read('manual', [
     DEBIT,
@@ -86,8 +86,8 @@ async function provePayDownCardShopRefund() {
   assert.equal(paydownGroupedRefund.creditPaid, 0, 'paydown-card-refund: Credit paid is 0');
   assert.equal(paydownGroupedRefund.namedPaymentTerm, 0,
     'paydown-card-refund: grouped shop refund must not move money into manualCardPaymentBeyondMinimum');
-  assert.equal(paydownGroupedRefund.estimateBasis, 'card-payment-destination-unconfirmed',
-    'paydown-card-refund: unconfirmed-destination warning stays intact');
+  assert.equal(paydownGroupedRefund.estimateBasis, 'card-coverage-rows-unconfirmed',
+    'parent-only credit and unpaired debit both stay unconfirmed');
 
   const paydownUngroupedRefund = await read('manual', [
     DEBIT,
