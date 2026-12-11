@@ -164,8 +164,10 @@ function proveRewardsCreditKeepsClassificationWithGroupFlag() {
       { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: REWARD, avail: 325, cls: '-' }],
     ['pending reward, no flag', [purchase, credit({ is_pending: true, status: 'pending' })], undefined,
       { ...held('card-credit-purpose-unconfirmed', ['charge', 'credit-unconfirmed'], { reserve: null, after: 825 }), refunds: null, avail: null, cls: 'refund' }],
+    // Main's own hold on an unproved pending group credit (#2462) withholds the reserve and Available now: more cautious,
+    // and still no rewards exception, payment, refund or reserve release for a pending credit.
     ['pending reward, bare flag', [purchase, credit({ is_pending: true, status: 'pending', is_group_parent: true })], undefined,
-      { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: null, avail: 325, cls: 'refund' }],
+      { ...held('parent-coverage-unqualified', ['charge'], { reserve: null, after: 825 }), refunds: null, avail: null, cls: 'refund' }],
   ];
   for (const [name, rows, balance, want] of matrix) {
     const r = read(world, rows, balance);
