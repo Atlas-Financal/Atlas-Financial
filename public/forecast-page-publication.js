@@ -172,6 +172,11 @@
       }
       let credit = cardCredit?.credit || null;
       const currentLines = credit?.lines;
+      if (credit && view.role === 'active' && !view.capturedClose && !result?.sharedCardRefresh
+        && !result?.operatingPlanUnavailable && !result?.cardPurchaseCoverage?.unconfirmedCards?.length
+        && !result?.cardPurchaseCoverage?.pendingUnsortedCards?.length) {
+        credit = CardPeriodMovement.withIndependentProgress(credit);
+      }
       let creditBreakdown = stackCreditBreakdown(cardCredit, bills);
       const activity = opts?.lastKnownCardActivity;
       // Keep the current deduction and its trust. If the dropdown cannot

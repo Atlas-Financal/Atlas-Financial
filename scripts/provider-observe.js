@@ -7517,6 +7517,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const localizedDropIds = new Set();
   const rawAmountDrops = [];
   const cardCoverageUnconfirmed = [];
+  // #2473. Keep the owner of a rejected purchase inside this pass. The
+  // packet may say that every such gap is elsewhere for a given card,
+  // but never links a rejected row to an account, amount or descriptor.
+  const isolatedPurchases = new Map();
   const outgoingETransferUnconfirmed = [];
   // Outgoing e-transfer descriptor identity: outgoingETransferDescriptorIdentity (module level), shared by the
   // surviving-row boolean below, the unprocessable-candidate diagnostic in the amount guard and the above-range bill
@@ -7629,10 +7633,11 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // #1715: with `foreign`, the same test for a dated, posted row on a
   // household cash account in a named currency other than CAD, whose amount
   // is readable but not in plan currency. It is held out the same way.
-  const droppedRowCategory = (tx, mapping, amount, { foreign = false } = {}) => {
+  const droppedRowCategory = (tx, mapping, amount, { foreign = false, cardPurchase = false } = {}) => {
     const role = atlasAccountRole(mapping);
     if (!dateOnly(tx.date)) return null;
-    if (foreign ? role !== 'household-cash' : amount != null || !['household-cash', 'revolving-credit'].includes(role)) return null;
+    if (foreign ? role !== (cardPurchase ? 'revolving-credit' : 'household-cash')
+      : amount != null || !['household-cash', 'revolving-credit'].includes(role)) return null;
     if (tx.providerTransactionId == null || tx.providerTransactionId === '' || tx.pending === true) return null;
     if (foreign ? !(typeof tx.currency === 'string' && /^[a-z]{3}$/.test(tx.currency) && tx.currency !== 'cad')
       : tx.currency !== 'cad') return null;
@@ -7766,8 +7771,21 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       || (atlasAccountRole(mapping) === 'household-cash'
         && (kindHint === 'card-payment' || flags.cardPaymentIdentity === true));
     if (coverageRelevant && (tx.currency !== 'cad' || tx.coverageCurrencyConflict === true)) {
-      cardCoverageUnconfirmed.push({ ref: cardCoverageReference(tx), date: tx.date,
-        reason: 'native-plan-currency-unconfirmed' });
+      const marker = { ref: cardCoverageReference(tx), date: tx.date, reason: 'native-plan-currency-unconfirmed' };
+      cardCoverageUnconfirmed.push(marker);
+      if (marker.ref && atlasAccountId && mapping?.canonical?.collection === 'debts'
+          && atlasAccountRole(mapping) === 'revolving-credit' && amount > 0
+          && tx.pending === false && tx.status === 'reviewed' && tx.savingsPostingEvidence === 'posted'
+          && !tx.contradictoryEvidence && !tx.pendingPostedDuplicate && !tx.pendingPostedAmbiguous
+          && !tx.minimumCategoryDebt && !tx.recurringId && !flags.cardPaymentNoteDestination
+          && !flags.cardPaymentIdentity && !flags.tdCardPaymentIdentity && !kindHint && !tx.kind
+          && tx.date >= window.startDate && tx.date <= asOf && tx.date <= window.endDate
+          && sourceTransactions.filter(row => row && String(row.providerTransactionId) === String(tx.providerTransactionId)).length === 1
+          && mapDoc.mappings.filter(m => m?.canonical?.id === atlasAccountId
+            || String(m?.providerAccountId) === String(tx.providerAccountId)).length === 1) {
+        const category = droppedRowCategory(tx, mapping, amount, { foreign: true, cardPurchase: true });
+        if (category && category !== 'other-spending') isolatedPurchases.set(marker.ref, atlasAccountId);
+      }
       continue;
     }
     const ownerFuel = Forecast.classifyCurrentPeriodTransaction.ownerConfirmedFuel(derivedInput) === true;
@@ -8217,6 +8235,19 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     ...(txs.some(tx => tx && tx.accountRole === 'unmapped' && !completeGroupParent(tx)) ? ['row-unmapped'] : []),
     ...(positiveEvidenceGap ? ['evidence-unproven'] : []),
   ]) || [];
+  // Only the other cards' display may use this positive proof. Do not
+  // relax the transaction stamp, allocations, cash or capture admission.
+  if (transactionCoverage === 'incomplete' && transactionCoverageCauses.length === 1
+      && transactionCoverageCauses[0] === 'card-row-unconfirmed' && pendingCoverage === 'complete'
+      && isolatedPurchases.size && isolatedPurchases.size === cardCoverageUnconfirmed.length
+      && !txs.some(row => isolatedPurchases.has(row?.coverageRef))) {
+    const affected = new Set(isolatedPurchases.values());
+    const uniqueCard = id => syncEvidence.filter(row => row.id === id && row.role === 'revolving-credit').length === 1;
+    if ([...affected].every(uniqueCard)) {
+      for (const row of syncEvidence) if (row.role === 'revolving-credit' && row.syncEvidence === 'proven'
+        && !affected.has(row.id) && uniqueCard(row.id)) row.otherCardPurchasesOnly = true;
+    }
+  }
   // Reuse the settled coverage decision before handing any suffix to Forecast.
   // A dropped or unresolved row could be the one that contradicts the suffix.
   if (transactionCoverage === 'complete' && pendingCoverageIsComplete(pending)
@@ -8477,7 +8508,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // budget category is certain. Dates and category ids only: no amount,
     // payee, merchant or provider id.
     // #2433: see coverageOutsideBills above. One boolean, no account, row, date or amount.
-    ...(coverageOutsideBills ? { coverageOutsideBills: true } : {}),
+    // The isolated purchase proof also establishes that every rejected
+    // row is on a revolving card. Bills movements stay independently known.
+    ...(coverageOutsideBills || syncEvidence.some(row => row.otherCardPurchasesOnly === true)
+      ? { coverageOutsideBills: true } : {}),
     ...(coverageExceptCategories ? {
       coverageExceptCategories: true,
       droppedCategoryRows: droppedCategoryRows.map(row => ({ date: row.date, categoryId: row.categoryId, reason: row.reason })),

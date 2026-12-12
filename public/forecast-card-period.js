@@ -445,7 +445,45 @@
     };
     return { figures, unconfirmedPayments, postedDebits: id => byCard.get(id).debits };
   }
+  // #2473. The observer can prove that *all* rejected rows are ordinary
+  // purchases on other cards. Require the same earned window, no ignored
+  // currency/payer gap and no conflicting identity. This is not a new
+  // transaction-coverage stamp and never authorizes a cash calculation.
+  const independentProgress = new WeakMap();
+  function eligiblePeers({ packet: p, window, asOf, windowQualified, overlay }, { date, coverageComplete }) {
+    const q = p?.transactionWindow, causes = p?.transactionCoverageCauses;
+    if (p?.transactionCoverage !== 'incomplete' || !windowQualified || overlay?.applied !== true
+        || !Array.isArray(causes) || causes.length !== 1 || causes[0] !== 'card-row-unconfirmed'
+        || !Array.isArray(p.transactions) || !Array.isArray(p.syncEvidence)
+        || !Array.isArray(p.currencyUnconfirmed) || p.currencyUnconfirmed.length
+        || !Array.isArray(p.cardCoverageUnconfirmed) || !p.cardCoverageUnconfirmed.length
+        || p.observationAsOf !== asOf || !(window?.start <= asOf && asOf <= window?.end)
+        || !date(p.coverageStart) || !date(p.coverageThrough) || p.coverageStart > window.start
+        || p.coverageThrough < asOf || !coverageComplete?.(q) || !coverageComplete(p.pendingCoverage)
+        || q.hasMore !== false || q.truncated !== false || q.startDate !== p.coverageStart || q.endDate !== p.coverageThrough
+        || p.syncEvidence.some(row => !row || row.syncEvidence === 'failed')) return null;
+    const refs = new Set(p.transactions.map(row => row?.coverageRef));
+    for (const gap of p.cardCoverageUnconfirmed) {
+      if (gap?.reason !== 'native-plan-currency-unconfirmed' || !date(gap.date)
+          || gap.date < window.start || gap.date > asOf || !/^pc-[0-9a-f]{24}$/.test(gap.ref) || refs.has(gap.ref)) return null;
+      refs.add(gap.ref);
+    }
+    const peers = p.syncEvidence.filter(row => row.otherCardPurchasesOnly === true && row.role === 'revolving-credit'
+      && row.syncEvidence === 'proven' && !row.reason && p.syncEvidence.filter(r => r.id === row.id).length === 1);
+    return peers.length ? new Set(peers.map(row => row.id)) : null;
+  }
   function publish(input, primitives) {
+    const result = readPeriods(input, primitives, null);
+    const peers = eligiblePeers(input, primitives);
+    if (peers) {
+      // This second read is deliberately private. Never replace the
+      // original publication or call the HELOC capture callback twice.
+      const display = readPeriods(input, { ...primitives, captureHelocPayerDebits: null }, peers);
+      independentProgress.set(result, { peers, display });
+    }
+    return result;
+  }
+  function readPeriods(input, primitives, peers) {
     const { date, cents, addDays, skipParent, classify } = primitives;
     // PA-4a-2a: read coverage evidence with Forecast's one strict rule, so this
     // publication agrees with the reconciliation it reports.
@@ -467,10 +505,10 @@
     // PA-4a-2a: no coverage label without valid, ordered coverage bounds.
     const boundsValid = !!(date(packet?.coverageStart) && date(packet?.coverageThrough)
       && packet.coverageStart <= packet.coverageThrough);
-    const coverage = packetCurrent && ledgerValid && covered(packet.transactionCoverage)
+    const fullCoverage = packetCurrent && ledgerValid && covered(packet.transactionCoverage)
       && date(packet.coverageStart) && date(packet.coverageThrough)
       && packet.coverageStart <= start && packet.coverageThrough >= through;
-    const payer = periodPayerPayments(packet, start, through, windowKnown && through && coverage, primitives, end, paymentAllocations?.unpairedLater);
+    const payer = periodPayerPayments(packet, start, through, windowKnown && through && (fullCoverage || !!peers), primitives, end, paymentAllocations?.unpairedLater);
     // The quiet-card zero (currentPurchaseRepayment) needs every outgoing Bills debit in the period accounted for: it is
     // either assigned by an explicit authoritative card note to another card (the note's own destination, not by amount), or Lunch Money marks
     // the row reviewed. The observer's literal bit savingsSpendReviewUncertain === false is the only reviewed evidence; a
@@ -537,6 +575,8 @@
       date: date(point.date) ? point.date : null, temporalClaim: point.temporalClaim || null } : null;
     const cards = identities.map(([id, label]) => {
       const issues = [];
+      const independent = peers?.has(id) === true && id !== 'heloc';
+      const coverage = fullCoverage || independent;
       const card = { id, label, status: role === 'future' ? 'not-observed' : 'unavailable',
         netChange: { amount: null, magnitude: null, direction: null, trust: 'unavailable', completeness: 'unavailable' },
         ...payer.figures(id, windowKnown && role !== 'future'
@@ -580,7 +620,7 @@
       if (unmapped) issues.push('unmapped-card-identity');
       if (duplicateCards.has(id)) issues.push('duplicate-identity');
       if (aliasCards.has(id)) issues.push('unmapped-card-identity');
-      if ((packet?.cardCoverageUnconfirmed || []).length || (packet?.currencyUnconfirmed || []).length)
+      if ((!independent && (packet?.cardCoverageUnconfirmed || []).length) || (packet?.currencyUnconfirmed || []).length)
         issues.push('transaction-evidence-unconfirmed');
       const allocationPayers = new Map();
       repaymentEvidence.set(card, { debits: payer.postedDebits(id), allocationPayers });
@@ -1167,6 +1207,11 @@
     return result;
   }
   const CARD_ACTIVITY_UNEXPECTED = 'card-activity-unexpected';
+  function postedPaymentFigure(publication, sent) {
+    return publication.role === 'current' && cents(sent?.amount) > 0
+      && sent.trust === 'calculated' && sent.reasons?.length === 0
+      ? { amount: sent.amount, trust: sent.trust, reasons: [] } : null;
+  }
   function stackCreditLines(publication, bills, utilisation, beyondMinimumPaid, unconfirmedCardIds) {
     const unconfirmedCards = new Set((Array.isArray(unconfirmedCardIds) ? unconfirmedCardIds : []).map(String));
     const scoped = id => publication && publication.role === 'current' && unconfirmedCards.has(String(id));
@@ -1554,9 +1599,7 @@
       // confirmedPaymentSent holds). It is not repayment progress and no aggregate reads it; the shared display hold keeps
       // rebuilding held lines without it.
       const postedSent = !scoped(card.id) ? published(card.id)?.payerPaid : null;
-      const postedPaymentSent = publication.role === 'current' && cents(postedSent?.amount) > 0
-        && postedSent.trust === 'calculated' && postedSent.reasons?.length === 0
-        ? { amount: postedSent.amount, trust: postedSent.trust, reasons: [] } : null;
+      const postedPaymentSent = postedPaymentFigure(publication, postedSent);
       const currentRepayment = currentPurchaseRepayment(published(card.id), publication, spent,
         scoped(card.id) || unconfirmedPayments.some(row => row.silentDestination !== true), unconfirmedPayments.length > 0);
       const line = { ...shown, ...(postedPaymentSent ? { postedPaymentSent } : {}), ...(published(card.id)?.manualStatement === true ? { noFeed: true } : {}), balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
@@ -1656,7 +1699,38 @@
         trust: weakest(...lines.map(line => line.deduction.trust)),
         reasons: [...new Set(lines.flatMap(line => line.deduction.reasons))] };
     Object.assign(totals, creditHeadTotals(lines, unconfirmedPayments));
-    return { lines, totals, unconfirmedPayments };
+    const credit = { lines, totals, unconfirmedPayments };
+    const display = independentProgress.get(publication);
+    if (display) independentProgress.set(credit, display);
+    return credit;
+  }
+  // Only a complete, comparable pair is admitted to the Credit display.
+  // No payment status, deduction, target, spend permission or full total
+  // can flow back from this supplemental reading into Forecast.
+  function withIndependentProgress(credit) {
+    const scoped = independentProgress.get(credit);
+    if (!scoped) return credit;
+    const { peers, display } = scoped, cards = stackCards(display);
+    if (!cards || display.unconfirmedPayments.length) return credit;
+    let changed = false;
+    const lines = credit.lines.map(line => {
+      if (!peers.has(line.id) || line.cardActivityHold || line.activityObservedAt
+          || line.statusReasons?.includes(CARD_ACTIVITY_UNEXPECTED)) return line;
+      const card = cards.find(row => row.id === line.id);
+      if (cents(card?.spent?.amount) === null) return line;
+      const evidence = display.cards.find(row => row.id === line.id);
+      const repaid = currentPurchaseRepayment(evidence, display, card.spent, false, false);
+      const remainder = currentPurchaseRemainder(card.spent, repaid);
+      if (remainder.amount === null) return line;
+      changed = true;
+      const sent = postedPaymentFigure(display, evidence.payerPaid);
+      return { ...line, spent: card.spent, currentPurchaseRepayment: repaid,
+        currentPurchaseRemainder: remainder, activity: card.activity,
+        ...(sent ? { postedPaymentSent: sent } : {}) };
+    });
+    if (!changed) return credit;
+    const { currentSubtotal } = creditHeadTotals(lines, display.unconfirmedPayments, true);
+    return { ...credit, lines, totals: { ...credit.totals, currentSubtotal } };
   }
   // The initial publication and a display updated with newer snapshots
   // must use the same membership, missing-card list and weakest trust.
@@ -1707,7 +1781,7 @@
     return total;
   }
 
-  function creditHeadTotals(lines, unconfirmedPayments) {
+  function creditHeadTotals(lines, unconfirmedPayments, partialOnly = false) {
     const out = {};
     // Header paid-back and target cover the exact same set of cards (open targets, matching the Stack's Credit deduction).
     // A quiet zero-target row with no open target does not enter either total.
@@ -1766,7 +1840,7 @@
     // (last-known) line, a card missing either figure, an unidentified reversal and an empty roster never enter it: the field is then null.
     // It never replaces currentSpent/currentRepaid, and nothing but the Credit head's own display reads it.
     const subtotalCards = listedCards.filter(line => !missing.includes(line) && line.cardActivityHold !== true && !line.activityObservedAt);
-    out.currentSubtotal = missing.length && subtotalCards.length && !reversalHeld
+    out.currentSubtotal = (missing.length || partialOnly) && subtotalCards.length && !reversalHeld
       ? { ids: subtotalCards.map(line => line.id),
         spent: { amount: subtotalCards.reduce((sum, line) => sum + cents(line.spent.amount), 0) / 100, trust: weakest(...subtotalCards.map(line => line.spent.trust)) },
         repaid: { amount: subtotalCards.reduce((sum, line) => sum + cents(repaidOf(line).amount), 0) / 100, trust: weakest(...subtotalCards.map(line => repaidOf(line).trust)) } }
@@ -1776,5 +1850,5 @@
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
   // release here: a hold clears only through the existing rules (an interest marker or category, or the existing posted evidence).
   const heldCardIds = unconfirmedCards => (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card).map(card => card.cardId);
-  return { currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure };
+  return { currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure };
 });

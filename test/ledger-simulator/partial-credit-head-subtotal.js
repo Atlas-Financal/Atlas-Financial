@@ -159,7 +159,7 @@ async function provePartialCreditHeadSubtotal() {
   const mutants = {
     'held card joins': ["&& line.cardActivityHold !== true && !line.activityObservedAt", "&& !line.activityObservedAt"],
     'retained line joins': ["&& line.cardActivityHold !== true && !line.activityObservedAt", "&& line.cardActivityHold !== true"],
-    'published on a complete head': ["out.currentSubtotal = missing.length && subtotalCards.length", "out.currentSubtotal = subtotalCards.length"],
+    'published on a complete head': ["out.currentSubtotal = (missing.length || partialOnly) && subtotalCards.length", "out.currentSubtotal = subtotalCards.length"],
     'published under an unresolved return': ["subtotalCards.length && !reversalHeld", "subtotalCards.length"],
     'local hold erases the peer subtotal': ['public/forecast-page-publication.js', "sharedHold ? null : CardPeriodMovement.creditHeadTotals(scopedLines, credit.unconfirmedPayments).currentSubtotal", "null"],
     'repaid summed from the wrong side': ["amount: subtotalCards.reduce((sum, line) => sum + cents(repaidOf(line).amount), 0) / 100", "amount: subtotalCards.reduce((sum, line) => sum + cents(line.spent.amount), 0) / 100"],
@@ -187,5 +187,5 @@ function mutantRun(from, to, file = 'public/forecast-card-period.js') {
   const res = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', cwd: path.resolve(__dirname, '..', '..') });
   return res.status === 0 ? JSON.parse(res.stdout) : 'CRASH: ' + res.stderr.split('\n').find(line => /Error/.test(line));
 }
-module.exports = { serve, shapes, provePartialCreditHeadSubtotal };
+module.exports = { loadWorld, serve, shapes, provePartialCreditHeadSubtotal };
 if (require.main === module) provePartialCreditHeadSubtotal().then(() => console.log('PASS'), e => { console.error(e); process.exit(1); });

@@ -122,9 +122,30 @@ if (!isMainThread) {
         onCoverageDiagnostic: counts => CoverageDiagnostics.merge(check.coverageDiagnostics ||= {}, counts),
         onHouseholdIdentity: value => parentPort.postMessage({ type: 'household-identity', accountId: value }) });
       let cardActivity = null, savingsDisplay = null, transferPeriods = [], displayHoldDetail = null;
+      let peerDisplayOnly = false;
       if (check.qualified) {
         const Memory = require('./server-observation-memory');
-        if (Memory.completeTransactionCohort(data) && !Memory.planWithheld(data)) {
+        const packet = data?.liveOverlay?.currentPeriodActuals;
+        if (packet?.transactionCoverage === 'incomplete' && !Memory.planWithheld(data)
+            && packet.syncEvidence?.some(row => row.otherCardPurchasesOnly === true)) {
+          // The observer proved every omission was a purchase on another
+          // card. Show the current read only when Forecast independently
+          // published a peer pair and withheld all dependent cash claims.
+          try {
+            const forecast = require('../public/forecast');
+            const advice = forecast.recommend(data.plan, forecast.budgetAsOf(data), forecast.budgetRecommendInputs(data));
+            const active = advice.payPeriodViews.find(view => view.role === 'active');
+            const summary = active?.stackSummary, totals = summary?.credit?.totals;
+            const issues = advice.cardPurchaseCoverage?.issues;
+            peerDisplayOnly = data.liveOverlay.applied === true && !data.liveOverlay.retainedRefresh
+              && advice.cardPurchaseCoverage?.status === 'unavailable' && !!issues?.length
+              && issues.every(row => ['coverage-history-incomplete', 'coverage-currency-or-amount-unconfirmed'].includes(row.code))
+              && advice.currentPeriodAction?.unavailable === true && active?.fromTodayFunding?.availableNow === null
+              && active.balanceAfterDeductions === null && summary?.surplus?.amount === null
+              && summary.cashAssessment?.status === 'unknown' && totals?.currentSpent?.amount === null
+              && totals.currentRepaid?.amount === null && !!totals.currentSubtotal?.ids?.length;
+          } catch (_) { /* Keep the previous admission rule on any missing proof. */ }
+        } else if (Memory.completeTransactionCohort(data) && !Memory.planWithheld(data)) {
           const forecast = require('../public/forecast');
           let advice;
           const savingsOrHistory = data.liveOverlay.currentPeriodActuals?.savingsLinks
@@ -174,7 +195,7 @@ if (!isMainThread) {
           } catch (_) { /* A display projection cannot refuse current source evidence. */ }
         }
       }
-      return { data, cardActivity, savingsDisplay, transferPeriods, displayHoldDetail };
+      return { data, cardActivity, savingsDisplay, transferPeriods, displayHoldDetail, peerDisplayOnly };
     },
     stages => parentPort.postMessage({ type: StageTiming.MESSAGE, stages }))
       .then(result => {
@@ -817,7 +838,14 @@ if (!isMainThread) {
         // #1715: a held-row cohort is shown only in place of the blank. It is
         // never replay evidence or a period-capture offer, so the next ordinary
         // load asks the provider again and a clean ledger is picked up.
-        const heldRowOnly = !completeDisplay && ObservationMemory.heldRowCohort(result?.data);
+        // A proved peer is a transient display, never a new complete
+        // cohort, a replay source, a capture offer or a persistence write.
+        const peerDisplay = !completeDisplay && !superseded && !olderThanHeld && !job.evidence && !job.acquire
+          && job.cacheable && metadata.readable && matches && result?.peerDisplayOnly === true
+          && result.check?.qualified === true && result.check.credentialSource === 'env'
+          && !!job.householdAccountId && result.check.householdAccountId === job.householdAccountId
+          && Forecast.financialDate(result.check.checkedAt) === financialDay();
+        const heldRowOnly = !completeDisplay && (peerDisplay || ObservationMemory.heldRowCohort(result?.data));
         // Distinct valid callers retain their incumbent independent response.
         // An older completion cannot mutate the newer singleton's source,
         // household attestation, complete display cohort or last attempt.
@@ -912,6 +940,10 @@ if (!isMainThread) {
           const attempt = failedAttempt(result.check, (olderThanHeld ? 'stale-live-cash-evidence' : result.data.liveOverlay?.reason)
             || (result.data.liveOverlay?.currentPeriodActuals?.transactionCoverage === 'truncated' ? 'posted-window-truncated' : 'current-observation-unavailable'));
           if (job.evidence) attempt.source = null; // A replay is not a new provider check.
+          if (peerDisplay) {
+            job.ownDisplayOnly = true;
+            return finishJob(job, null, result.data);
+          }
           const retained = retainedDisplay(canonical, env, result.check?.householdAccountId || job.householdAccountId, attempt);
           if (retained) { job.displayCheck = retained.check; job.servedRetained = true; return finishJob(job, null, retained.data); }
           // #1715: with no last full picture retained, one held-out row does
