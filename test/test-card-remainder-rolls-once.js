@@ -1,18 +1,15 @@
 'use strict';
-/* An unpaid card remainder rolls over to the next pay period, once (Dale, lead 13 item B; LEAD 14 #1620 7182740397 part
- * 3, mechanics 7194071146). The card ledger is the one authority: when the current pay period opens, a minimum of the
- * period just closed that its own payments met only in part (a known remainder) becomes one carried line in the current
- * period, "carried from" its original date, paid first by this period's payments. The walk and the Bills rows read
- * that same line.
+/* #2440. Unpaid statement minimums keep their original identity until resolved.
+ * The card ledger, Bills and cash walk must use the same remainder.
  *   1. Partly paid (20 of 25): 5.00 is carried; the Bills row says "carried from", 5.00 still due, estimated; the cash
  *      walk deducts it once.
  *   2. Paid this period: like any card minimum, the row keeps the 5.00 planned and shows what was paid as actual (a
  *      5.00 payment marks it paid, a 2.00 payment leaves 3.00), so paying it never puts the cash back into the period's
  *      bill load, Balance After Deductions or the next opening (T3 review of record on #1663, finding 1). Either way
  *      cash counts the carry once.
- *   3. No carry: paid in full, or not paid at all (the remainder is not known).
- *   4. Once: two pay periods later nothing is carried.
- *   5. No carry onto a recorded statement this period (it already includes the past-due amount).
+ *   3. An entirely missed statement stays due. A paid statement stays paid.
+ *   4. The outstanding amount survives quiet paydays without accumulating copies.
+ *   5. A subsequent issuer total is reserved once.
  *   6. Mutants: the carry removed; the carry ignoring this period's payments (a double count); and one per repair.
  *  10. Only a shortfall against a statement minimum rolls (Dale, #821 7551918654; #2379); a shortfall against a planned or
  *      estimated amount, or a confirmed recurring payment row, carries nothing.
@@ -116,14 +113,26 @@ console.log('3. No carry when there is no known remainder');
   const paid = run(world(pay(25, '2026-09-26'), OPTS));
   ok(carriedLines(paid).length === 0 && carriedRows(paid).length === 0, 'paid in full: nothing rolls');
   const none = run(world([], OPTS));
-  ok(carriedLines(none).length === 0 && carriedRows(none).length === 0, 'not paid at all (remainder unknown): nothing rolls');
+  ok(carriedLines(none).length === 1 && carriedRows(none).length === 1
+    && carriedRows(none)[0].remaining === 25 && walked(none) === 2500,
+    'no payment against a confirmed 25 minimum keeps exactly 25 due');
 }
 
-console.log('4. Once: two pay periods later nothing is carried');
+console.log('4. One original obligation survives later paydays');
 {
-  const later = run(world(pay(20, '2026-09-26'), { ...OPTS, asOf: '2026-10-20' }));
-  ok(carriedLines(later).length === 0 && carriedRows(later).length === 0, 'as of 10-20 the 09-25 remainder does not roll again',
-    J(carriedLines(later)));
+  for (const [label, rows, open] of [
+    ['untouched', [], 25],
+    ['part paid before payday', pay(20, '2026-09-26'), 5],
+    ['part paid after payday', pay(20, '2026-10-03'), 5],
+    ['split across paydays', [...pay(20, '2026-09-26'), ...pay(2, '2026-10-03')], 3],
+    ['cleared after payday', pay(25, '2026-10-03'), 0],
+  ]) {
+    const later = run(world(rows, { ...OPTS, asOf: '2026-10-20' }));
+    const lines = carriedRows(later);
+    ok(lines.length === (open ? 1 : 0) && (!open || (lines[0].remaining === open
+      && lines[0].id === 'travel#carried@2026-09-25')) && walked(later) === 100 * open,
+      label + ' leaves one original obligation for ' + open, J(lines.map(b => [b.id,b.remaining,walked(later)])));
+  }
 }
 
 console.log('5. No carry onto a recorded statement this period');
@@ -265,7 +274,7 @@ function compile(from, to, tag, file = FORECAST_FILE) {
   return mod.exports;
 }
 {
-  const noCarry = compile("if (start === currentPeriodStart && previousPeriodStart && !(period.minimums || []).some(m => m.statement)) {",
+  const noCarry = compile("if (previous && start <= currentPeriodStart) {",
     'if (false) {', 'no-carry', MATCHER_FILE);
   const m1 = withEngine(noCarry, () => run(world(pay(20, '2026-09-26'), OPTS)));
   ok(carriedRows(m1).length === 0 && walked(m1) === 0,

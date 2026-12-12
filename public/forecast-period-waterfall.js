@@ -2740,6 +2740,14 @@
             ? opts.operatingPlanNote || 'Current cash evidence is stale; refresh before setting money aside.'
             : !cashKnown ? 'Dated, complete household chequing cash is unavailable.'
               : 'Current-period spending evidence is incomplete; money available from today is unknown.');
+        } else if (coverage.minimumCoverage?.some(m => m.priorMinimums?.length)) {
+          // The dated plan includes each known dollar once. A newer
+          // statement can contain arrears, but its date alone cannot show
+          // whether the old obligation was included. Keep the plan and
+          // decline only the dependent spendable-cash conclusion.
+          const reason = 'Confirm whether the later card minimum includes the earlier amount still owing.';
+          current.fromTodayFunding = { ...todayUnavailable(reason, [failure('card-minimum-overlap-unconfirmed', reason)]),
+            availableNow: null };
         } else if (pendingBillAboveWalk(plan, asOf, current, actuals, sim)) {
           if (heldPublication) return unavailable();
           const reason = 'A pending bill payment may exceed the cash reserved for it.';

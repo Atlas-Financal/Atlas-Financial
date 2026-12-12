@@ -250,14 +250,15 @@ async function main() {
     assert.equal(withBill.packet.forecast.currentPeriodAction.stackBills[0].amount, 40);
   });
 
-  await check('5. negative controls: no spurious carried row when paid, unpaid, unnamed, later, or superseded by a statement', async () => {
+  await check('5. Only outstanding confirmed minimums continue across paydays', async () => {
     const paidInFull = await observeAndLoad(pay(25, '2026-09-26'));
     assert.equal(paidInFull.packet.forecast.currentPeriodAction.billsTotal, 0);
     assert.deepEqual(paidInFull.packet.forecast.currentPeriodAction.bills, []);
 
     const unpaid = await observeAndLoad([]);
-    assert.equal(unpaid.packet.forecast.currentPeriodAction.billsTotal, 0);
-    assert.deepEqual(unpaid.packet.forecast.currentPeriodAction.bills, []);
+    assert.equal(unpaid.packet.forecast.currentPeriodAction.billsTotal, 1);
+    assert.deepEqual(unpaid.packet.forecast.currentPeriodAction.bills.map(b => [b.id, b.remaining]),
+      [['travel#carried@2026-09-25', 25]]);
 
     const unnamed = await observeAndLoad(payUnnamed(20, '2026-09-26'));
     assert.equal(unnamed.packet.forecast.currentPeriodAction.billsTotal, 0);
@@ -268,11 +269,8 @@ async function main() {
     assert.equal(planned.packet.forecast.currentPeriodAction.bills.filter(b => b.id.includes('#carried@')).length, 0);
 
     const twoPeriodsLater = await observeAndLoad(pay(20, '2026-09-26'), { ...OPTS, asOf: '2026-10-20' });
-    assert.equal(
-      twoPeriodsLater.packet.forecast.currentPeriodAction.bills.filter(b => b.id.includes('#carried@')).length,
-      0,
-      'two pay periods later, nothing rolls again',
-    );
+    assert.deepEqual(twoPeriodsLater.packet.forecast.currentPeriodAction.bills.map(b => [b.id, b.remaining]),
+      [['travel#carried@2026-09-25', 5]], 'the assistant retains the original amount still outstanding once');
 
     const withStatement = await observeAndLoad(pay(20, '2026-09-26'), {
       ...OPTS,

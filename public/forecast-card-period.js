@@ -451,6 +451,17 @@
     };
     return { figures, unconfirmedPayments, postedDebits: id => byCard.get(id).debits };
   }
+  // #2440. Only the posted, allocation-aware figure can prevent a
+  // previously settled minimum from reappearing after payday.
+  function closedPayer(packet, start, end, primitives, exclusions) {
+    const payer = periodPayerPayments(packet, start, end, true, primitives, end, exclusions);
+    return id => {
+      if (!cardIdentities.some(([card]) => card === id)) return null;
+      const paid = minimumPayerFigure(payer.figures(id).payerPaid);
+      return paid && Number.isFinite(paid.amount) && ['estimated', 'calculated'].includes(paid.trust)
+        ? Math.round(paid.amount * 100) : null;
+    };
+  }
   // #2473. The observer can prove that *all* rejected rows are ordinary
   // purchases on other cards. Require the same earned window, no ignored
   // currency/payer gap and no conflicting identity. This is not a new
@@ -1866,5 +1877,5 @@
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
   // release here: a hold clears only through the existing rules (an interest marker or category, or the existing posted evidence).
   const heldCardIds = unconfirmedCards => (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card).map(card => card.cardId);
-  return { currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure };
+  return { currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer };
 });

@@ -11,13 +11,14 @@
     CARD_PURCHASE_TWIN_ESTIMATE_REASON, CARD_ROWS_ESTIMATE_BASIS, CARD_STRICT_ESTIMATE_REASONS, DESIGNATED_RESERVE_ID,
     HOUSEHOLD_CHEQUING_IDS, TRANSFER_CATEGORY_LABELS, WEEKLY_ACCOUNT_ID, actualsCoverageState,
     addDays, cardMinimumState, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
+    CardPeriodMovement, cardMoneyCents, expectedCreditLineMinimumCents, incomingCardReversalIdentity, provenInternalMovementForTx,
     classifyCurrentPeriodTransaction, coverageEvidenceComplete, coverageRowFor, definiteNotedCard,
     diffDays, financialDate, groupedRefundShare, householdBudgetSupportingRows, householdCashLocationId,
     isRevolvingCardAccount, isRevolvingCardFinanceCharge, isTdCardPaymentCredit,
     isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
     obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
     savingsDate, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough,
-    transactionPendingState, payingSidePayment,
+    transactionPendingState, payingSidePayment, representedEventEffectiveBy,
 }) {
   // A Bills payment debit and its card-side credit post within this many
   // calendar days of each other. Pairing also needs equal cents, both legs'
@@ -168,6 +169,36 @@
     }
     return result;
   }
+  // The paying side and the closed-statement check share the same
+  // destination evidence. Reading the payer alone never runs the ledger.
+  function payerEvidence(plan, opts) {
+    return {
+      // Incoming deposits count as card reversals only with card identity.
+      incomingCardReversal: incomingCardReversalIdentity,
+      unnotedHouseholdMovement: tx => provenInternalMovementForTx(tx, opts) && !cardPaymentNoteEvidence(tx),
+      // Inferred destination (Dale, #821 7174658128): whether a debit carries a `card payment:` note (a note always wins),
+      // and the minimum Forecast expects per credit line over a window: the plan's own scheduled occurrences (a card's
+      // payment rows, the HELOC's cash leg), read from the plan, never from a settled row, so this reading cannot loop.
+      cardPaymentNote: tx => !!cardPaymentNoteEvidence(tx),
+      // The line the debit's own row names (the observer's payee identity or minimum category), or 'conflict' when two
+      // name different lines: inference may only confirm that line, never pick another (pre-review on #1650).
+      namedDestination: tx => {
+        const named = [...new Set([tx && tx.cardPaymentDestination, tx && tx.minimumCategoryDebt]
+          .filter(v => typeof v === 'string' && v !== ''))];
+        return named.length === 1 ? named[0] : named.length > 1 ? 'conflict' : null;
+      },
+      // A card-side row that reads as a payment or transfer receipt (the categories and kinds the paying side reads as a
+      // payment): only these can be a landing, never a purchase refund.
+      cardPaymentLanding: tx => {
+        if (!tx) return false;
+        const label = normalizeCategoryLabel(tx.categoryLabel);
+        const hint = normalizeCategoryLabel(tx.kindHint || tx.kind);
+        return TRANSFER_CATEGORY_LABELS.has(label) || ['card-payment', 'payment', 'transfer', 'internal-transfer', 'bill-payment'].includes(hint)
+          || tx.cardPaymentIdentity === true || tx.tdCardPaymentIdentity === true || tx.tdCardPaymentCredit === true;
+      },
+      expectedMinimumCents: (from, to) => expectedCreditLineMinimumCents(plan, from, to),
+    };
+  }
   function reconcileCardPurchases(transactions, opts) {
     opts = opts || {};
     const plan = opts.plan || {};
@@ -205,7 +236,8 @@
     const repaymentCarryCandidates = opts.paymentDiagnostics && carryWindow ? new Map() : null;
     const issuerRows = opts.paymentDiagnostics && (plan.obligations || []).filter(row =>
       row?.effect === 'payment' && Array.isArray(row.statementOccurrences)
-      && row.statementOccurrences.some(record => record?.paymentsReflectedThrough));
+      && row.statementOccurrences.some(record => record?.paymentsReflectedThrough
+        || (record?.confidence === 'confirmed' && record.dueDate < asOf && record.minimum > 0)));
     if (opts.paymentDiagnostics && (issuerRows.length || plan.cardMinimumCategoryEvidence?.payments?.length)) {
       paymentAllocations.issuerMinimumsFor = (account, start, end) => {
         const rows = issuerMinimumsByPeriod.get(account + '@' + start);
@@ -997,9 +1029,14 @@
           const period = bucket(row.debtId, occurrence.date);
           const scheduledDate = occurrence.scheduledDate || occurrence.date;
           const reflectedThrough = statementPaymentsReflectedThrough(plan, row.id, scheduledDate);
+          const issuer = occurrence.statement && occurrence.dateConfidence === 'confirmed'
+            ? row.statementOccurrences?.find(s => s?.scheduledDate === scheduledDate) : null;
+          // A voluntary repayment floor may exceed the actual statement. Only
+          // the amount required by the issuer can become past due.
           if (period) (period.minimums = period.minimums || []).push({ id: row.id,
             scheduledDate, date: occurrence.date, cents, covered: 0,
             ...(occurrence.statement ? { statement: true } : {}),
+            ...(issuer ? { issuerCents: savingsCents(issuer.minimum) } : {}),
             ...(reflectedThrough ? { reflectedThrough } : {}) });
         }
       }
@@ -1051,17 +1088,46 @@
       };
       const byLegDate = (a, b) => a.card.tx.date.localeCompare(b.card.tx.date)
         || String(a.card.tx.coverageRef).localeCompare(String(b.card.tx.coverageRef));
+      // The category reader includes independently settled early payments,
+      // including those with no card-side mirror in this period.
+      const satisfied = new Set(cardMinimumState(plan, asOf).payments.filter(p =>
+        p.issuerMinimumStatus === 'satisfied' && p.cashInclusionStatus === 'included'
+        && p.householdPaymentEvidence !== 'conflict').map(p => p.occurrenceKey));
+      // A dated opening may already represent the original obligation
+      // even when the posted row is outside this card's current feed.
+      const represented = Array.isArray(plan.opening?.representedEvents)
+        ? plan.opening.representedEvents.filter(r => r?.id && savingsDate(r.date)
+          && savingsDate(plan.opening.asOf) && plan.opening.asOf <= asOf
+          && representedEventEffectiveBy(r, asOf)) : [];
+      const closedPayers = new Map();
+      const payerSettled = (account, start, due) => {
+        if (!closedPayers.has(start)) {
+          const cycle = spendingCycle(plan, start);
+          if (!cycle || cycle.start !== start || cycle.end >= asOf || packet.coverageStart > start
+              || packet.coverageThrough < cycle.end || packet.observationAsOf !== asOf
+              || !coverageEvidenceComplete(packet.transactionCoverage, packet)) return false;
+          const options = { currentPeriodActuals: packet };
+          closedPayers.set(start, CardPeriodMovement.closedPayer(packet, start, cycle.end, {
+            ...payerEvidence(plan, options), date: savingsDate, money: cardMoneyCents, addDays,
+            payingSidePayment, billsAccountId: BILLS_ACCOUNT_ID, skipParent: skipSplitParent,
+            holdReleaseLeg: tx => pendingHoldReleaseLeg(tx, packet),
+            coverageComplete: value => coverageEvidenceComplete(value, packet),
+          }, paymentAllocations.unpairedLater));
+        }
+        return closedPayers.get(start)(account) >= due;
+      };
       for (const [account, state] of Array.from(cards).sort((a, b) => a[0].localeCompare(b[0]))) {
         const periodList = Array.from(state.periods).sort((a, b) => a[0].localeCompare(b[0]));
-        // The current pay period gets a period of its own (no activity yet) when the one just closed left a known
-        // remainder to carry into it.
-        const previousEntry = periodList.find(([start]) => start === previousPeriodStart);
-        if (previousEntry && currentPeriodStart && !state.periods.has(currentPeriodStart)
-          && ((previousEntry[1].minimums || []).length
-            || repaymentCarryCandidates && previousEntry[1].purchases.length)) {
+        // No activity is needed for a confirmed past-due amount to remain
+        // open. Gaps in the list are quiet periods within the proved window.
+        if (currentPeriodStart && !state.periods.has(currentPeriodStart)
+          && periodList.some(([start, p]) => start < currentPeriodStart
+            && (p.minimums?.some(m => m.issuerCents > 0)
+              || repaymentCarryCandidates && start === previousPeriodStart && p.purchases.length))) {
           state.periods.set(currentPeriodStart, { purchases: [], refunds: [], payments: [], reversals: [], carryOnly: true });
           periodList.push([currentPeriodStart, state.periods.get(currentPeriodStart)]);
         }
+        let previous, priorStart;
         for (const [start, period] of periodList) {
           const purchased = period.purchases.reduce((sum, row) => sum + savingsCents(row.amount), 0);
           state.queue.push(...period.purchases);
@@ -1103,50 +1169,63 @@
             effective.set(pair, pair.card.cents - pair.scheduled - cut);
             if (cut > 0) reversedPairs.add(pair);
           }
-          // An unpaid card remainder rolls over to the next pay period, once (Dale, lead 13 item B; LEAD 14 #1620
-          // 7182740397): when the current pay period opens, each minimum of the period just closed that its own
-          // payments met only in part (a known remainder: 0 < covered < due) becomes one carried line in this period,
-          // "carried from" its original date, ahead of this period's own minimums (oldest due first), so this period's
-          // payments pay it first. Only the immediately previous period rolls, only into the current one, and a carried
-          // line never rolls again. Nothing rolls when the card's occurrence this period is a recorded statement (it
-          // already includes the past-due amount). A card with no activity of its own this period still gets the line.
-          if (start === currentPeriodStart && previousPeriodStart && !(period.minimums || []).some(m => m.statement)) {
-            period.minimums = period.minimums || [];
-            const previous = state.periods.get(previousPeriodStart);
-            const previousKey = paymentPeriodKey(account, previousPeriodStart);
-            const incompleteFirstProof = billsNoteOnlyPeriods.has(previousKey)
-              && (ambiguousPaymentPeriods.has(previousKey)
-                || destinationUnconfirmed.some(leg => periodOf(leg.tx.date) === previousPeriodStart));
-            const priorMinimums = previous?.minimums || [];
-            // Rule 17 (#1765): a single, fully posted, named Bills pair may settle the one closed statement
-            // across payday even when it had no partial payment at close. Keep the original period intact:
-            // publish the late settlement on the carry with the statement's original identity.
-            const latePair = sortedPayments.length === 1 && !excludeMinimum(sortedPayments[0]) ? sortedPayments[0] : null;
-            const priorStatement = priorMinimums.length === 1 ? priorMinimums[0] : null;
-            const lateFullSettlement = priorStatement?.statement && priorStatement.covered === 0
-              && !(priorStatement.reserveCovered > 0) && !period.minimums.length && !reversedOut
-              && !cardIssues.has(account)
-              && !ambiguousPaymentPeriods.has(previousKey) && !ambiguousPaymentPeriods.has(paymentPeriodKey(account, start))
-              && !destinationUnconfirmed.some(leg => [previousPeriodStart, start].includes(periodOf(leg.tx.date)))
-              && latePair && latePair.cash.tx !== latePair.card.tx && latePair.scheduled === 0
-              && latePair.cash.tx.savingsPostingEvidence === 'posted' && latePair.card.tx.savingsPostingEvidence === 'posted'
-              && householdCashLocationId(latePair.cash.tx) === BILLS_ACCOUNT_ID
-              && latePair.cash.tx.date >= start && latePair.card.tx.date >= start
-              && (!priorStatement.reflectedThrough || latePair.cash.tx.date > priorStatement.reflectedThrough)
-              && confirmedCardPaymentNote(latePair, account) && effective.get(latePair) >= priorStatement.cents;
-            for (const m of priorMinimums) {
-              if (incompleteFirstProof) continue;
-              // Grok Bot (rule 17, #1620 7201859819): "partly paid" rests on confirmed card-payment notes only, never on
-              // a transfer's amount: every payment that covered part of it must be noted to this card.
-              // Owner rule (Dale, #821 7551918654): the minimum is what the issuer's statement sets. Only a shortfall
-              // against a statement minimum rolls; a payment below a planned or estimated amount carries nothing (#2379).
-              const knownPartial = m.statement === true && m.covered > 0 && m.covered < m.cents
+          // #2440. Read only the preceding state, never the sum of past
+          // states. A quiet payday does not forgive a confirmed minimum.
+          // Keep its original key and let each settled cent reduce it once.
+          period.minimums = period.minimums || [];
+          if (previous && start <= currentPeriodStart) {
+            const priorKey = paymentPeriodKey(account, priorStart);
+            const prior = previous.minimums || [];
+            const unplaced = destinationUnconfirmed.some(leg => periodOf(leg.tx.date) === priorStart
+              && !leg.tx.cardMinimumOwned && (!notePays(leg) || notePays(leg) === account));
+            const priorAmbiguous = ambiguousPaymentPeriods.has(priorKey);
+            const currentAmbiguous = ambiguousPaymentPeriods.has(paymentPeriodKey(account, start));
+            const only = sortedPayments.length === 1 ? sortedPayments[0] : null;
+            const statement = period.minimums.find(m => m.issuerCents > 0);
+            for (const m of prior) {
+              const due = m.issuerCents;
+              if (!(due > 0) || m.covered >= due || satisfied.has(m.id + '@' + m.scheduledDate)
+                  || represented.some(r => r.id === m.id && (r.date === m.scheduledDate || r.date === m.date))
+                  || m.reserveCovered > 0 || (billsNoteOnlyPeriods.has(priorKey) && (priorAmbiguous || unplaced))) continue;
+              // Rule 17. Partial evidence must be attributable to this
+              // statement. A generic transfer cannot establish a remainder.
+              const knownPartial = m.covered > 0 && m.covered < due
                 && (m.payments || []).length && m.payments.every(part => part.confirmedNote);
-              if (m.carriedFrom || (!knownPartial && !(m === priorStatement && lateFullSettlement))) continue;
-              period.minimums.push({ id: m.id, scheduledDate: m.scheduledDate, date: m.date, cents: m.cents - m.covered,
-                covered: 0, carriedFrom: m.date, carriedInto: start });
+              if (m.covered > 0 && !knownPartial) continue;
+              const missed = m.covered === 0 && !m.partPaid;
+              // Zero in the purchase ledger alone does not prove nonpayment.
+              // An unassigned posted debit may already have settled via #1982.
+              if (missed && (priorAmbiguous || prior.filter(p => p.issuerCents > 0 && !p.carriedFrom).length > 1
+                  || (!m.carriedFrom && cardIssues.has(account))
+                  || (unplaced && !m.carriedFrom && payerSettled(account, priorStart, due)))) continue;
+              let open = due - m.covered;
+              if (statement) {
+                // A later issuer total can overlap an outstanding minimum.
+                // Keep its origin unresolved, never declare it settled by
+                // date alone. Only the uncovered difference needs another
+                // hold. A scheduled estimate cannot absorb any of it.
+                (statement.priorMinimums ||= []).push(...(m.priorMinimums || []), {
+                  obligationId: m.id, scheduledDate: m.scheduledDate, from: m.date, remaining: open / 100 });
+                const overlap = Math.min(open, statement.issuerCents - (statement.overlap || 0));
+                statement.overlap = (statement.overlap || 0) + overlap;
+                open -= overlap;
+                if (!open) continue;
+              }
+              // The evidence needed to settle a previously untouched
+              // statement is stricter than the evidence needed to see it.
+              const eligible = !missed || (!period.minimums.length && !reversedOut
+                && !currentAmbiguous && !destinationUnconfirmed.some(leg => periodOf(leg.tx.date) === start)
+                && only && !excludeMinimum(only) && only.cash.tx !== only.card.tx && only.scheduled === 0
+                && only.cash.tx.savingsPostingEvidence === 'posted' && only.card.tx.savingsPostingEvidence === 'posted'
+                && householdCashLocationId(only.cash.tx) === BILLS_ACCOUNT_ID
+                && only.cash.tx.date >= start && only.card.tx.date >= start && confirmedCardPaymentNote(only, account));
+              period.minimums.push({ id: m.id, scheduledDate: m.scheduledDate, date: m.date, cents: open,
+                issuerCents: open, covered: 0, carriedFrom: m.date, carriedInto: start, partPaid: !missed,
+                held: !eligible, reflectedThrough: m.reflectedThrough, priorMinimums: m.priorMinimums });
             }
           }
+          previous = period;
+          priorStart = start;
           const minimums = (period.minimums || []).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
           let allocatedLater = false;
           for (const pair of sortedPayments) {
@@ -1181,6 +1260,7 @@
               // A carried line is paid down only by a payment noted to this card (Grok Bot, rule 17): an unnamed
               // transfer-to-card is often purchase backfill, so it pays the period's own minimum and purchases instead.
               if (minimum.carriedFrom && !confirmedNote) continue;
+              if (minimum.held) continue;
               // The issuer's minimum still owing already reflects this payment: the
               // cutoff reads the household debit's own date, as the other two readers do.
               if (minimum.reflectedThrough
@@ -1264,7 +1344,7 @@
           }
           // Credit consumes the same posted allocations as Bills when a statement already
           // includes earlier payments. Keep the per-occurrence remainder for pending progress.
-          if (opts.paymentDiagnostics && (allocatedLater || minimums.some(minimum => minimum.reflectedThrough))) {
+          if (opts.paymentDiagnostics && (allocatedLater || minimums.some(minimum => minimum.reflectedThrough || minimum.carriedFrom))) {
             if (allocatedLater) laterMinimumPeriods.add(account + '@' + start);
             issuerMinimumsByPeriod.set(account + '@' + start, minimums.map(minimum => ({
               cutoff: minimum.reflectedThrough || null,
@@ -1306,6 +1386,7 @@
               paymentRefs: (minimum.payments || []).map(part => part.creditRef),
               paymentIndexes: (minimum.payments || []).map(part => paymentIndex.get(part.creditRef)),
               ...(minimum.carriedFrom ? { carriedFrom: minimum.carriedFrom, carriedInto: minimum.carriedInto, debtId: account } : {}),
+              ...(minimum.priorMinimums ? { priorMinimums: minimum.priorMinimums } : {}),
               trust: 'calculated' });
           }
           if (period.carryOnly && !minimums.length) continue;
@@ -2126,6 +2207,7 @@
     }
     return copy;
   };
+  reconcileCardPurchases.payerEvidence = payerEvidence;
   reconcileCardPurchases.payDownCardInterest = payDownCardInterest;
   return reconcileCardPurchases;
 });
