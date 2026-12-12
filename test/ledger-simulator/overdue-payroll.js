@@ -4,6 +4,42 @@ const assert = require('node:assert/strict');
 const { date, ids, providerId, terms, world } = require('./household');
 const { observation } = require('./replay');
 const { loadStackPage } = require('../lib/budget-page-harness');
+const History = require('../../scripts/private-period-history');
+const Archive = require('../../scripts/private-period-history-postgres');
+
+// One salary scheduled each fortnight. The second arrives on time in all
+// three worlds. Only the first receipt can supply the first close.
+async function checkClosedPayday(postingDay) {
+  const input = world(73, 14, []);
+  const salary = input.payload.transactions.find(tx => tx.category_id === ids.Payroll && tx.date === date(0));
+  const bank = input.payload.plaid_accounts.find(a => a.id === providerId('bills'));
+  assert.ok(salary && bank);
+  if (postingDay == null) {
+    bank.balance = ((Math.round(Number(bank.balance) * 100) - terms(73).pay) / 100).toFixed(2);
+    input.payload.transactions = input.payload.transactions.filter(tx => tx !== salary);
+  } else salary.date = date(postingDay);
+  const saved = History.captureClosing(input, { now: () => new Date(date(14) + 'T23:00:00Z') });
+  const before = JSON.stringify(saved);
+  const expected = postingDay == null ? null : 2314.42;
+  const published = saved.content.publication;
+  assert.equal(published.incomeTotal, expected);
+  assert.equal(published.periodBillLoad, 205.20);
+  assert.equal(published.budgetHold, 26.28);
+  if (postingDay == null) {
+    assert.equal(published.incomeTrust, 'unavailable');
+    assert.equal(published.afterBills, null);
+    assert.equal(published.income.find(row => row.id === 'payroll').status, 'planned');
+  }
+  assert.equal(History.replayPublication(saved).incomeTotal, expected);
+  const reading = await observation(73, 14, [], null, input);
+  const page = await loadStackPage({ data: { ...reading.data, periodHistory: [Archive.project(saved)] } });
+  assert.equal(page.status(), 'rendered');
+  assert.equal(page.selectPeriod(date(0)), date(0));
+  const period = page.context().recommendation.payPeriodViews.find(view => view.start === date(0));
+  assert.ok(period.capturedClose);
+  assert.equal(period.stackSummary.income.total.amount, expected);
+  assert.equal(JSON.stringify(saved), before, 'opening a close never changes its evidence');
+}
 
 // #1701, audit item 9. The simulator places the scheduled pay on Fri Oct 9.
 // Supply neither its provider row nor its cash until the invented short pay.
@@ -65,6 +101,7 @@ async function proveOverduePayroll() {
   assert.equal(short.payroll.status, 'received');
   assert.equal(short.period.stackSummary.income.total.amount, 2000);
   assert.match(short.html, /data-source="stackSummary\.income\.dale\.amount">\$2,000</);
+  for (const postingDay of [null, 0, 4]) await checkClosedPayday(postingDay);
 }
 
 module.exports = { proveOverduePayroll };

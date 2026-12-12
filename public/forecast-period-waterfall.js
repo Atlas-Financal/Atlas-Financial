@@ -1336,8 +1336,14 @@
         .filter(stream => stream && !(opts.disabled || []).includes(stream.id))
         .map(stream => planIncomeInvalidReason(stream, window.start, window.end, opts))
         .filter(Boolean);
+      // The live payday assumption is useful for planning. A close may
+      // never record it as a deposit. A held schedule beside a real
+      // unassigned receipt already contributes nothing.
+      const unprovedClosingPay = opts.periodCloseThrough === window.end && (income || []).some(row =>
+        row?.id === 'payroll' && (row.actual == null || row.status !== 'received')
+          && calendarIncomeContribution(row) > 0);
       const incomeLoadUnknown = !planUnavailable && (
-        invalidIncomeReasons.length > 0
+        unprovedClosingPay || invalidIncomeReasons.length > 0
         // #823: a refused one-off replacement is unknown even when its id@date
         // collides with a known modelled row (an owner row named like it).
         || (plan.income || []).some(stream => stream
@@ -1533,6 +1539,8 @@
         ? 'A biweekly income has no valid anchor date (income-unavailable), so period income is not published.'
         : invalidIncomeReasons.includes('income-monthly-day-invalid')
         ? 'Monthly income: this month, date to confirm (income-unavailable), so period income is not published.'
+        : unprovedClosingPay
+        ? 'A scheduled pay deposit was still missing at the close of this period.'
         : incomeLoadUnknown
         ? 'A scheduled receipt in this period has an unknown amount (income-unavailable), so period income is not published.'
         : null;
