@@ -60,6 +60,8 @@
   const paydayScheduleUnavailable = late('paydayScheduleUnavailable');
   // Private handoff of the incumbent Budget walk, never a page calculation.
   const savingsClosingWalks = new WeakMap();
+  const uncertainPayroll = row => row?.id === 'payroll'
+    && row.notReliedUponReason === 'early-inbound-ambiguous' && row.actual == null;
 
   // #2479. Once the observer links a payroll receipt to its scheduled
   // occurrence, it no longer appears among the held early legs. Its actual
@@ -1342,8 +1344,9 @@
       const unprovedClosingPay = opts.periodCloseThrough === window.end && (income || []).some(row =>
         row?.id === 'payroll' && (row.actual == null || row.status !== 'received')
           && calendarIncomeContribution(row) > 0);
+      const uncertainPay = role === 'future' && income.some(uncertainPayroll);
       const incomeLoadUnknown = !planUnavailable && (
-        unprovedClosingPay || invalidIncomeReasons.length > 0
+        unprovedClosingPay || uncertainPay || invalidIncomeReasons.length > 0
         // #823: a refused one-off replacement is unknown even when its id@date
         // collides with a known modelled row (an owner row named like it).
         || (plan.income || []).some(stream => stream
@@ -1541,6 +1544,8 @@
         ? 'Monthly income: this month, date to confirm (income-unavailable), so period income is not published.'
         : unprovedClosingPay
         ? 'A scheduled pay deposit was still missing at the close of this period.'
+        : uncertainPay
+        ? 'A deposit already in cash may be this paycheque.'
         : incomeLoadUnknown
         ? 'A scheduled receipt in this period has an unknown amount (income-unavailable), so period income is not published.'
         : null;
@@ -2639,7 +2644,10 @@
         + ' still encumber household cash; selected-period proposals are withheld until they settle.',
         [failure('pending-cash-unresolved', 'Unresolved pending chequing debits still need protection.', {}, '')]);
     }
-    const end = full.at(-1).end;
+    // A possible overlap with the next pay cannot erase the current
+    // dated cash walk. Keep its full protections and stop before the gap.
+    const limited = current && full.find(p => p.start > current.end && p.income?.some(uncertainPayroll));
+    const end = limited ? current.end : full.at(-1).end;
     let basisTrust = 'calculated', basisTrustExceptCard = 'calculated';
     // A view's remainder trust without its card-target term, while nothing has re-stamped it since (a later coverage
     // estimate is a non-card cause).
@@ -2781,7 +2789,7 @@
             additionalIncomeEvents: walkOpts.additionalIncomeEvents.filter(e => e.date > asOf),
           });
           const forwardSim = simulateModel(plan, asOf, forwardOpts);
-          savingsClosingWalks.set(periods, { sim: forwardSim, periods: ordered,
+          savingsClosingWalks.set(periods, { sim: forwardSim, periods: limited ? [current] : ordered,
             through: end, trust: heldPublication ? 'estimated' : basisTrust,
             ...(heldPublication ? { estimateBasis: 'card-matching-unresolved',
               cardRemainingHouseholdCents: cardRemaining } : {}) });
@@ -2855,14 +2863,14 @@
       // schedule walks forward at the lower, cautious cap, so its later capacity
       // can exceed the truth. Today's available now stays (it is at or below the
       // truth); its proposals and every later payday are withheld.
-      if (cardCoverageTrust(coverage) === 'estimated') {
-        const reason = cardStrictEstimateBasis(coverage) ? coverage.estimateReason
+      if (limited || cardCoverageTrust(coverage) === 'estimated') {
+        const reason = limited ? limited.incomeUnavailableReason : cardStrictEstimateBasis(coverage) ? coverage.estimateReason
           : 'The funding plan beyond today waits until the card payment is confirmed. ' + coverage.estimateReason;
         const today = current && current.fromTodayFunding;
         if (today && today.status !== 'unavailable') {
           Object.assign(today, { contribution: null, cashAfterProposal: null, gap: null, originalPaydayPlan: null,
             proposalReason: reason,
-            ...(cardStrictEstimateBasis(coverage) ? { reason,
+            ...(limited || cardStrictEstimateBasis(coverage) ? { reason,
               periods: today.periods.map(({ payday }) => ({ payday, status: 'unavailable', contribution: null, items: [], reason })),
             } : {}),
             items: (today.items || []).map(item => ({ ...item, contribution: null, cumulativeProposed: null,

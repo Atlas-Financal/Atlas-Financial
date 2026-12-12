@@ -4649,11 +4649,12 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
     .filter(event => event.kind === 'income' && event.amount > 0)
     .sort((left, right) => left.date.localeCompare(right.date));
   const issues = [], unassignedPayroll = new Map();
+  let uncertainNextPayroll = null;
   for (const group of groups) {
     const ids = new Set(group.map(rule => rule.eventId));
     const events = schedule.filter(event => ids.has(event.id));
     const payrollLmMatched = ids.has('payroll') && (input.transactions || []).some(tx => LM_MATCHED.get(tx)?.eventId === 'payroll');
-    if (ids.has('payroll') && !payrollLmMatched && window.complete === true) {
+    if (ids.has('payroll') && !payrollLmMatched) {
       // Keep an employer credit in dated cash when it may be the prior
       // unpaid payday. Beyond the existing late-match window, even a
       // unique credit does not establish an occurrence or use its amount.
@@ -4675,12 +4676,16 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
             || tx.coverageCurrencyConflict || transactionIsTransfer(tx) || explicitPersonalOwnerFromTagsNotes(tx)
             || LM_FOUND_ITEM.has(tx) || noteItemNames(tx.notes).length
             || Forecast.businessDaysAfter(event.date, tx.date) <= PAYROLL_LATE_BUSINESS_DAYS
-            || Forecast.diffDays(event.date, tx.date) > Forecast.diffDays(tx.date, next.date)
             || LM_MATCHED.has(tx) || LM_FOUND_AMBIGUOUS.has(tx) || tx.recurringId != null
             || /early pay for scheduled payday/i.test(tx.notes || '')
-            || (input.transactions || []).filter(other => hasPostedReceipt(other)
-              && String(other.providerTransactionId) === String(tx.providerTransactionId)).length !== 1) continue;
-        unassignedPayroll.set(String(tx.providerTransactionId), event.date);
+            || (input.transactions || []).some(other => other && other !== tx
+              && String(other.providerTransactionId) === String(tx.providerTransactionId))) continue;
+        unassignedPayroll.set(tx, event.date);
+        // At or beyond halfway we cannot rely on another whole salary.
+        // Hold the projection only. Neither payday is marked as received.
+        if (next.date > asOf && Forecast.diffDays(event.date, tx.date) >= Forecast.diffDays(tx.date, next.date)) {
+          uncertainNextPayroll = { id: next.id, date: next.date, earliestPostingDate: tx.date, candidateCount: 1 };
+        }
       }
     }
     const futureDate = events.find(event => event.date > asOf)?.date;
@@ -4769,7 +4774,7 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
     }
     for (const credit of unresolved ? [] : input.transactions || []) {
       if (!native(credit) || !afterPrevious(credit) || !(lunchMoneyDebitAmount(credit.amount) < 0)
-          || unassignedPayroll.has(String(credit.providerTransactionId)) && ids.has('payroll')) continue;
+          || (unassignedPayroll.has(credit) && ids.has('payroll'))) continue;
       const mapping = mappingFor(input.accountMap, credit.providerAccountId);
       if (mapping?.atlasRole !== 'household-cash' || mapping.canonical?.id !== 'chequing-a') continue;
       for (const rule of group) {
@@ -4812,7 +4817,7 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
       issues.push({ id: event.id, date: event.date, reason: 'posted-income-occurrence-unresolved' });
     }
   }
-  return { asOf, status: issues.length ? 'unavailable' : 'ready', issues, unassignedPayroll };
+  return { asOf, status: issues.length ? 'unavailable' : 'ready', issues, unassignedPayroll, uncertainNextPayroll };
 }
 
 function sanitizedEvidenceFingerprint(providerTransactionId) {
@@ -5877,6 +5882,7 @@ function observeCore(input, capture) {
     ...(incomeUncertainty.status === 'unavailable' ? { incomeReconciliation: {
       asOf: incomeUncertainty.asOf, status: incomeUncertainty.status, issues: incomeUncertainty.issues } } : {}),
     sameDayInboundAmbiguity: sanitizedSameDayInboundAmbiguity(hitGroups.ambiguous),
+    ...(incomeUncertainty.uncertainNextPayroll ? { uncertainNextPayroll: incomeUncertainty.uncertainNextPayroll } : {}),
     sameDayDiscrepancies: sameDay,
     reconciliation: result,
   };
@@ -7913,8 +7919,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         && atlasAccountRole(mapping) === 'household-cash'
         && MinimumCategory.precedesMarkedStatement(tx, flags.cardPaymentNoteDestination, payeeDestination)
         ? { cardMinimumBeforeClose: true } : {}),
-      ...(opts.unassignedPayroll?.has(String(tx.providerTransactionId))
-        ? { unassignedPayrollPrior: opts.unassignedPayroll.get(String(tx.providerTransactionId)) } : {}),
+      ...(opts.unassignedPayroll?.has(tx)
+        ? { unassignedPayrollPrior: opts.unassignedPayroll.get(tx) } : {}),
       outgoingETransferIdentity,
       ...(eTransferDescriptor ? { eTransferDescriptor: true } : {}),
       ...(flags.tdCardPaymentIdentity === true ? { tdCardPaymentIdentity: true } : {}),

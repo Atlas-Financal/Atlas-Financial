@@ -1061,14 +1061,13 @@ function refuseNonLiveRepresented(report, historicalOpeningAsOf, liveAsOf, plan)
   return refused;
 }
 
-// Two or more compatible identity-linked credits posted on or before this
-// live opening for one scheduled income occurrence after it. The cash is in
-// the observed balances but which receipt settles the occurrence is not
-// proven, so Forecast withholds that occurrence rather than add it again.
+// Competing candidates for one occurrence, or one unassigned deposit
+// spanning two possible paydays. Observed cash already holds the receipt.
 function earlyIncomeAmbiguityGuards(report, liveAsOf, plan, representedKeys) {
   const out = [];
   const seen = new Set();
-  for (const row of (report && report.sameDayInboundAmbiguity) || []) {
+  const candidates = report?.sameDayInboundAmbiguity || [];
+  for (const row of report?.uncertainNextPayroll ? candidates.concat(report.uncertainNextPayroll) : candidates) {
     if (!row || !row.id || !row.date || !(row.date > liveAsOf)) continue;
     // Only a credit already in the observed opening can be counted twice.
     if (!row.earliestPostingDate || !(row.earliestPostingDate <= liveAsOf)) continue;

@@ -146,7 +146,7 @@ function readGap(asOf, receipts) {
 }
 const prior = readGap('2026-10-22', []);
 const priorSnapshot = JSON.stringify(prior.packet);
-for (let delay = 0; delay <= 7; delay += 1) {
+for (let delay = 0; delay <= 13; delay += 1) {
   const posted = F.addDays(DUE, delay), received = 1375;
   for (const next of [false, true]) {
     const reading = readGap(next ? '2026-11-07' : posted, [[posted, received], ...(next ? [[NEXT, 1400]] : [])]);
@@ -176,6 +176,13 @@ for (let delay = 0; delay <= 7; delay += 1) {
     }
     assert.equal(reading.payroll(NEXT).actual, next ? -1400 : null);
     assert.equal(reading.payroll(NEXT).earlyReceiptLegs, undefined);
+    if (!next && delay >= 7) {
+      assert.equal(reading.view(NEXT).incomeTotal, null, 'do not project a second payday from a midpoint or later receipt');
+      assert.equal(reading.view(NEXT).stackSummary.surplus.amount, null);
+      assert.equal(reading.view(NEXT).budgetHold, 400);
+      assert.equal(reading.payroll(NEXT).status, 'unresolved');
+    }
+    if (next) assert.equal(current.incomeTotal, 1400, 'a distinct new deposit clears the uncertainty');
   }
 }
 const early = readGap('2026-10-27', [['2026-10-27', 1375, { notes: 'early pay for scheduled payday 2026-11-06' }]]);
@@ -188,6 +195,11 @@ for (const raw of [{ is_pending: null }, { recurring_id: 23456 }, { notes: 'item
 }
 assert.ok(held(run([pay('2026-10-13', { id: 91330 }), pay('2026-10-14', { id: 91331 })])),
   'two competing employer receipts keep their hold');
+const reusedId = run([pay('2026-10-13', { id: 91411 }, 'Invented employer', 1375),
+  pay('2026-10-13', { id: 91411, is_pending: null }, 'Invented sender', 2)]);
+assert.ok(held(reusedId), 'a conflicting row with an unknown posting state still owns its transaction ID');
+assert.equal(reusedId.r.packet.transactions.some(tx => tx.unassignedPayrollPrior), false);
+assert.ok(reusedId.r.packet.transactions.length > 0, 'do not lose the packet to an invalid assignment');
 assert.equal(JSON.stringify(prior.packet), priorSnapshot, 'later receipts do not rewrite an earlier reading');
 assert.deepEqual(readGap('2026-10-22', []).packet, prior.packet, 'a replay of the earlier source is unchanged');
 
