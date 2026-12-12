@@ -159,6 +159,9 @@
       + (partial ? dates + plain(bill.payerLabel || '')
         : paidAtFirstEvidence(bill) || (paid && entry?.paidConfirmed === true) ? CHECK
         : paid ? '' : dates + plain(bill.payerLabel || ''))
+      + (paidAtFirstEvidence(bill) && !v.capturedClose && num(bill.actual) && bill.actual > 0
+          && num(headAmount) && bill.actual !== headAmount
+        ? '<dl>' + row('Charge', txMoney(bill.actual)) + '</dl>' : '')
       + (history.length ? '<ul class="stack-sheet-hist">' + history.map(e => {
         const ePaid = e.paidState === 'paid', amount = shownAmount(e, ePaid);
         return '<li>' + `<span class="stack-sheet-txd">${esc(date(historyDay(e)))}</span>`

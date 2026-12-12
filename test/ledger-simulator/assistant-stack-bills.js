@@ -91,6 +91,10 @@ async function proveAssistantStackBills({ served = false } = {}) {
     if (pending) assert.match(sheet, /Oct 12[\s\S]*Bills/i);
   }
   const partial = billPaymentObservation('partial', true).data;
+  const above = await loadStackPage({ data: powerBill(true, 105) });
+  const aboveSheet = above.sandbox.StackSheet.html(above.context(), 'bill:power@2026-10-12').split('stack-sheet-hist')[0];
+  assert.match(aboveSheet, /\$90[\s\S]*aria-label="Paid"[\s\S]*Charge[\s\S]*\$105/);
+  assert.doesNotMatch(aboveSheet, /Payment pending|posted/i);
   const partialPage = await loadStackPage({ data: partial });
   assert.match(partialPage.blockHtml('cards'), /Paid \$31 · Left \$40/);
   const current = Assistant.buildPacket({ data: partial, periods: null, questionsMarkdown: '', env: {} })

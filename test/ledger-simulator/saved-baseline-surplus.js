@@ -132,7 +132,12 @@ async function proveSavedBaselineSurplus() {
     'a legacy balance with a separate above-minimum debit cannot stand in for Surplus');
   assert.equal(legacy.view.stackSummary.surplus.recordedBalance.amount, 790);
   assert.match(legacy.page.blockHtml('waterfall'), /Balance after deductions[\s\S]*\$790[\s\S]*As of Oct/);
-  assert.doesNotMatch(legacy.page.blockHtml('waterfall'), /Surplus after deductions|\$825/);
+  const legacyHtml = legacy.page.blockHtml('waterfall');
+  assert.match(legacyHtml, /data-source="stackSummary.credit.totals.minimumsDue.amount">\$25</);
+  assert.match(legacyHtml, /data-source="stackSummary.bills.other">\$0</);
+  assert.match(legacyHtml, /data-source="stackSummary.bills.mortgage">\$0</);
+  assert.match(legacyHtml, /data-source="stackSummary.surplus.amount" data-unpublished="true"/);
+  assert.doesNotMatch(legacyHtml, /\$825/);
   assert.equal(JSON.stringify(bad), before, 'reading a pre-change record leaves every stored field intact');
 }
 
