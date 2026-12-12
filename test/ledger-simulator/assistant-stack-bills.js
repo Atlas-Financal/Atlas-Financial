@@ -71,13 +71,13 @@ async function proveAssistantStackBills({ served = false } = {}) {
   await compare(powerBill(false), [['power@2026-10-12', 'Invented power', 84, true, 'posted-verified', 'Paid']], served);
   // A short sorted pending payment leaves the remainder. The row keeps the plan and draws neither Paid nor Payment pending.
   await compare(powerBill(true), [['power@2026-10-12', 'Invented power', 90, false, 'pending', null]], served);
-  // A sorted pending payment counts in the estimate and shows pending until posting.
-  await compare(powerBill(true, 90), [['power@2026-10-12', 'Invented power', 90, true, 'sorted-pending', 'Payment pending']], served);
+  // A fully sorted payment counts as paid on both surfaces at first evidence.
+  await compare(powerBill(true, 90), [['power@2026-10-12', 'Invented power', 90, true, 'sorted-pending', 'Paid']], served);
   // A fixed 71 with a posted 31 leaves 40. Its Stack amount still shows the
   // whole plan and its paid check is off, but no payment is pending.
   const { billId, dueOn, billPaymentObservation } = require('./current-bill-payment');
   for (const [data, amount, pending, planned, paid] of [
-    [powerBill(true, 90), '$90', true, false, false],
+    [powerBill(true, 90), '$90', false, false, true],
     [powerBill(true, 90, false), '$90', true, true, false],
     [powerBill(true), '$84', false, false, false],
     [powerBill(false), '$84', false, false, true],

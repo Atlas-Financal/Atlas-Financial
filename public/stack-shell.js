@@ -918,6 +918,7 @@ try {
   }
 
   function applyChrome() {
+    if (!root) return;
     root.classList.add('stack-view');
     // The shell's stylesheet (tokens, pile, header, timeline), then one stylesheet per block, each owned by its block.
     for (const href of ['/budget-stack-fonts.css', '/stack.css', ...ORDER.map(name => `/stack-${name}.css`)]) {

@@ -80,9 +80,11 @@
   // The one rule for what a bill sheet's headline shows (the Bills card reads it, through StackSheet.billHeadline, to
   // know whether the sheet carries a row's estimate): this occurrence's own entry and the amount printed for it, or a
   // null amount (the dash).
-  // A pending payment leaves the bill's schedule readable without a paid check.
+  // The row and its sheet use the same qualified first evidence (OD-089).
+  // This is a household payment mark and never invents a bank posting date.
+  const paidAtFirstEvidence = bill => bill.stackBillPaid === true && bill.stackBillPaymentEvidence === 'sorted-pending';
   const pendingBillEvidence = bill => bill.stackBillPaymentEvidence === 'pending-tied'
-    || bill.stackBillPaymentEvidence === 'sorted-pending' || (bill.stackBillPaymentEvidence === 'pending'
+    || (bill.stackBillPaymentEvidence === 'pending'
       && (bill.paymentPending === true || bill.status === 'pending' || bill.settlement === 'pending'));
   const showBillSchedule = bill => pendingBillEvidence(bill)
     || (bill.stackBillPart !== 'cardMinimum' && bill.stackBillPaid === false
@@ -94,7 +96,9 @@
     const keyed = list.some(e => typeof e.occurrence === 'string');
     const match = keyed ? list.find(e => e.occurrence === identity) : list.find(e => e.date === bill.date);
     const entry = match && match.paidState === bill.paidState && match.date === bill.date ? match : null;
-    return { list, identity, keyed, match, entry, amount: shownAmount(entry, paid) };
+    const amount = paidAtFirstEvidence(bill) && num(bill.stackBillAmount) ? bill.stackBillAmount
+      : pendingBillEvidence(bill) && !bill.stackBillPaid && entry?.amountBasis === 'schedule' ? null : shownAmount(entry, paid);
+    return { list, identity, keyed, match, entry, amount };
   }
   // Active fixed bills only. Forecast already proved the posting and the
   // balance still due; never substitute today's proof into a saved close.
@@ -148,11 +152,13 @@
           + `<div class="stack-sheet-big stack-n${est(observed.plannedTrust, v)}">${amountHtml(observed.planned)}</div>`
           + '<dl>' + row('Unconfirmed payment', txMoney(observed.amount) + ' · ' + date(observed.date), est(observed.trust, v)) + '</dl>'
           : (showBillSchedule(bill) && entry?.amountBasis === 'schedule' && headAmount !== null ? plain('Planned') : '')
-          + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry.trust, v)}">${amountHtml(headAmount)}</div>`)
+          + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry?.trust, v)}">${amountHtml(headAmount)}</div>`)
+      + (pending && !paid && headAmount === null && num(bill.planned) ? plain('Planned ' + money(bill.planned)) : '')
       + (!observed && bill.status === 'to confirm' ? plain('To confirm') : '')
       + (pending ? plain('Payment pending') : '')
       + (partial ? dates + plain(bill.payerLabel || '')
-        : paid ? (entry && entry.paidConfirmed === true ? CHECK : '') : dates + plain(bill.payerLabel || ''))
+        : paidAtFirstEvidence(bill) || (paid && entry?.paidConfirmed === true) ? CHECK
+        : paid ? '' : dates + plain(bill.payerLabel || ''))
       + (history.length ? '<ul class="stack-sheet-hist">' + history.map(e => {
         const ePaid = e.paidState === 'paid', amount = shownAmount(e, ePaid);
         return '<li>' + `<span class="stack-sheet-txd">${esc(date(historyDay(e)))}</span>`

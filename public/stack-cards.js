@@ -151,8 +151,8 @@
     // Forecast's one paid rule (stackBillPaidEvidence): a posted payment of exactly the plan, or one Grok Bot verified
     // with a "bill verified" note (counted at its own amount). The same rows stackSummary.bills.paid sums.
     var exact = r.stackBillPaid === true;
-    // Sorted and tied payments can count in the estimate while they are pending.
-    var pending = evidence === 'pending-tied' || evidence === 'sorted-pending'
+    // OD-089. A fully sorted purchase counts once at first evidence.
+    var pending = evidence === 'pending-tied'
       || (evidence === 'pending' && (r.paymentPending === true || r.status === 'pending' || r.settlement === 'pending'));
     return pending ? 'pending' : exact ? 'paid' : r.stackBillPaid === false ? 'none' : null;
   }
@@ -165,7 +165,7 @@
     var pending = mark === 'pending', exact = mark === 'paid';
     // A pending or unmatched payment counts the plan; a differing posted payment may count above it (the Bills total
     // rule), so it is named from what it is, never "Planned".
-    var name = amountText == null ? null : pending ? 'Bill ' + amountText + ', payment pending' : exact ? 'Paid ' + amountText
+    var name = amountText == null ? null : pending && exact ? 'Bill ' + amountText + ', payment pending' : exact ? 'Paid ' + amountText
       : evidence === 'posted-differs' ? amountText + ', payment not confirmed' : 'Planned ' + amountText;
     // A row's estimate is marked in its tap-in sheet, so the card prints it plain (owner decision, Dale, 2026-11-22), but
     // only when that sheet actually shows this same amount with its estimate marking (StackSheet.billHeadline, the
