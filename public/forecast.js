@@ -850,7 +850,8 @@
           occurrenceKey: row.id + '@' + record.scheduledDate,
           ...(category?.payments.includes(record) ? { minimumConfirmationSource: record.evidence === 'card-payment-note'
             ? 'card-payment-note-and-credit' : record.evidence === 'card-statement-minimum-note'
-              ? 'household-statement-note' : 'household-category' } : {}),
+              ? 'household-statement-note' : record.evidence === 'household-minimum-cohort'
+                ? 'household-minimum-cohort' : 'household-category' } : {}),
           cashPaymentStatus: 'sent', cashPaid: record.amount, cashSentOn: record.postedOn,
           ...(identityCounts.get(record.debitId) > 1 ? { householdPaymentEvidence: 'conflict' } : {}),
           cashInclusionStatus: cashIncluded ? 'included' : 'unconfirmed',
@@ -1457,7 +1458,8 @@
     const payments = [], receipts = [], statementNotes = new Map();
     for (const p of packet.payments) {
       const row = (plan.obligations || []).find(r => r.id === p?.id);
-      const explicit = p?.evidence === 'card-statement-minimum-note';
+      const group = p?.evidence === 'household-minimum-cohort';
+      const explicit = p?.evidence === 'card-statement-minimum-note' || group;
       if (!row || row.effect !== 'payment' || row.nonCash
           || !['triangle', 'mbna', 'tdcc', 'cashback', 'travelvisa'].includes(row.debtId)
           || p.confirmed !== true || p.intent !== 'minimum' || p.pending !== false
@@ -1489,6 +1491,8 @@
       const satisfies = occurrence?.confidence === 'confirmed' && occurrence.amount > 0
         && Math.round(p.amount * 100) >= Math.round(occurrence.amount * 100);
       if (explicit) {
+        if (group && (!satisfies || !occurrence.statement || p.postedOn > due
+          || !['cashback', 'travelvisa', 'tdcc'].includes(row.debtId))) continue;
         CardPeriodMovement?.collectStatementNote(statementNotes, p, occurrence);
         continue;
       }

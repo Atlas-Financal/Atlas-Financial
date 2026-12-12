@@ -33,6 +33,7 @@ async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDown
     if (shape?.previous) row.statementOccurrences.unshift({ ...row.statementOccurrences[0], ...shape.previous });
     if (payDownOnly) example.data.plan.cardPurchaseCoverage.payDownOnly = payDownOnly;
     if (shape && shape.anchor) example.data.plan.income[0].anchor = shape.anchor;
+    if (shape?.opening) example.data.plan.cardPurchaseCoverage.opening.asOf = shape.opening;
     example.data.debts[0].statementCloseDay = closeDay;
     if (peerMinimum != null) {
       Object.assign(example.data.debts[1], { id: 'cashback', label: 'TD Cash Back Visa', statementCloseDay: closeDay });
@@ -72,7 +73,8 @@ async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDown
   const next = views.find(v => rowsOf(v).some(b => b.date === '2026-11-25'));
   const active = views.find(v => v.role === 'active');
   return { active, due, row: due && rowsOf(due).find(b => b.date === dueDate), earlier: earlier && rowsOf(earlier), next: next && rowsOf(next).find(b => b.date === '2026-11-25'), views,
-    coverage: page.context().recommendation.cardPurchaseCoverage, transactions: data.liveOverlay.currentPeriodActuals.transactions };
+    coverage: page.context().recommendation.cardPurchaseCoverage, transactions: data.liveOverlay.currentPeriodActuals.transactions,
+    paymentEvidence: data.plan.cardMinimumCategoryEvidence?.payments || [] };
 }
 const creditLine = v => v.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
 const deductions = v => ({ creditDeduction: creditLine(v).deduction.amount, surplusCredit: v.stackSummary.surplus.terms.credit,
@@ -296,7 +298,9 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   assert.equal(onClose.row.cashPaid, 25);
   assert.equal(creditLine(onClose.due).minimumCovered.value, true);
   for (const amount of [10, 25]) {
-    const separate = await pairRead(pay(amount, '2026-11-09').concat(early));
+    // An equal amount four days away is outside the three-day pairing
+    // window. The adjacent-day case below has two possible receipts.
+    const separate = await pairRead(pay(amount, amount === 25 ? '2026-11-06' : '2026-11-09').concat(early));
     const oldLine = creditLine(earlier(separate));
     assert.equal(oldLine.minimumPaid.amount, amount, 'only the independent earlier debit counts');
     assert.equal(oldLine.minimumCovered.value, amount === 25);
@@ -308,6 +312,64 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   assert.equal(creditLine(laterProved.due).minimumCovered.value, true);
   assert.equal(laterProved.row.cashPaid, 25);
   assert.equal(laterProved.row.cashSentDates.join(), '2026-11-26');
+  // Overlap cases from the independent review. Check the real opening and
+  // an unqualified one so a Bills fallback cannot conceal a disagreement.
+  for (const opening of ['2026-09-25', null]) {
+    const pair = rows => read(rows, { asOf: '2026-11-14', closeDay: 23, peerMinimum: 25,
+      shape: { ...twoStatements, minimumDate: '2026-11-06', opening } });
+    const firstMarked = pay(25, '2026-11-10', 'card payment: Travel Visa' + marker('TD Travel Visa', '2026-10-23'));
+    const repeated = marked(25, '2026-11-10');
+    for (const rows of [firstMarked.concat(early), early.concat(firstMarked), early.concat(repeated)]) {
+      const result = await pair(rows);
+      const line = creditLine(earlier(result));
+      assert.equal(earlierRow(result).householdPaymentStatus, 'paid', 'a repeated payment cannot revoke an earned minimum');
+      assert.equal(line.minimumCovered.value, true);
+      assert.equal(line.minimumPaid.amount, 25);
+      assert.equal(line.paidBack.amount, 50, 'both posted movements remain visible');
+      assert.equal(result.row.status, 'still due');
+      assert.equal(creditLine(result.due).minimumCovered.value, 'unknown');
+    }
+    const wrongNote = pay(25, '2026-11-10', 'card payment: Travel Visa' + marker('TD Cash Back Visa'));
+    const crossed = pay(25, '2026-11-10');
+    crossed[1][0] = 'card2';
+    for (const rows of [wrongNote, crossed]) {
+      const result = await pair(rows);
+      assert.notEqual(earlierRow(result).paidState, 'paid', 'a disputed card cannot satisfy the bill');
+      for (const line of earlier(result).stackSummary.credit.lines.filter(l => ['travelvisa', 'cashback'].includes(l.id)))
+        assert.notEqual(line.minimumCovered.value, true, 'no minimum is proved across conflicting cards');
+    }
+    for (const rows of [pay(25, '2026-11-09').concat(early), early.concat(pay(25, '2026-11-12'))]) {
+      const mixedDates = await pair(rows);
+      assert.equal(earlierRow(mixedDates).householdPaymentStatus, 'paid');
+      assert.equal(creditLine(earlier(mixedDates)).minimumCovered.value, true);
+      assert.equal(creditLine(earlier(mixedDates)).minimumPaid.amount, 25);
+      assert.equal(creditLine(earlier(mixedDates)).paidBack.amount, 50);
+      assert.equal(mixedDates.row.status, 'still due');
+      assert.equal(mixedDates.paymentEvidence.length, 2);
+      assert.ok(mixedDates.paymentEvidence.every(p => p.evidence === 'household-minimum-cohort'
+        && !p.coverageRef && !p.creditRef && !p.receiptId));
+      assert.ok(mixedDates.coverage.issues.some(i => i.code === 'coverage-payment-pair-ambiguous'));
+      assert.equal(mixedDates.coverage.status, 'unavailable', 'no issuer pair or new spending room was manufactured');
+    }
+    for (const firstPayment of [early, pay(25, '2026-11-10')]) {
+      const shortGroup = await pair(firstPayment.concat(pay(25, '2026-11-12').slice(0, 1)));
+      assert.notEqual(creditLine(earlier(shortGroup)).minimumCovered.value, true, 'one receipt cannot prove a closed group');
+      assert.equal(shortGroup.paymentEvidence.length, 0);
+    }
+    const pendingReceipt = pay(25, '2026-11-12');
+    Object.assign(pendingReceipt[1][4], { is_pending: true, status: 'pending' });
+    const otherCard = pay(25, '2026-11-12');
+    otherCard[1][0] = 'card2';
+    for (const secondPayment of [pendingReceipt, otherCard]) {
+      const disputed = await pair(early.concat(secondPayment));
+      assert.equal(disputed.paymentEvidence.length, 0, 'no aggregate proof from pending or mismatched receipts');
+      assert.notEqual(creditLine(earlier(disputed)).minimumCovered.value, true);
+    }
+    const isolated = await pair(firstMarked.concat(crossed));
+    assert.equal(creditLine(earlier(isolated)).minimumCovered.value, true, 'an independent assignment still stands');
+    assert.equal(creditLine(earlier(isolated)).minimumPaid.amount, 25);
+    assert.equal(earlierRow(isolated).paidState, 'paid');
+  }
   const first = '2026-11-24', second = '2026-11-25';
   const bothBefore = marked(10, first).concat(marked(15, second));
   const entirelyAfter = marked(10, '2026-11-27').concat(marked(15, '2026-12-01'));

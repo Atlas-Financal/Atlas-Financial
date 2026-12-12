@@ -46,8 +46,9 @@ function statementNote(text) {
 // date-only fallback. Reuse the strict parser and never expose the note.
 function precedesMarkedStatement(tx, noted, payeeCard) {
   const marker = statementNote(tx.notes);
+  // A disagreement between two named cards must not bypass the guard.
   return !!marker && iso(tx.date) && tx.date < marker.statementDate
-    && [noted, tx.minimumCategoryDebt, payeeCard].includes(marker.card);
+    && [noted, tx.minimumCategoryDebt, payeeCard].some(card => CARD_IDS.has(card));
 }
 
 function observe(input) {
@@ -203,20 +204,40 @@ function observe(input) {
         || (/payment.*revers|revers.*payment/i.test(`${other.payee || ''} ${other.originalName || ''}`)
           && mapping(other)?.canonical?.id === debtId)));
     if (reversed) continue;
-    hits.push({ tx, map, amount, debitId, explicit: assigned, byNote: !!byNote, ...target });
+    hits.push({ tx, map, amount, debitId, explicit: assigned, premature, byNote: !!byNote, ...target });
   }
   for (const hit of hits) {
     const { tx, map, row, original, debitId, byNote, explicit } = hit;
-    // A stable debit cannot confirm several cycles; several debits for one
-    // occurrence are ambiguous in this bounded protocol (no guessed allocation).
+    // A stable debit cannot confirm several cycles. Overlap is admitted
+    // only with a valid assignment or proof shared by the entire group.
+    if (transactions.filter(t => t.providerTransactionId === tx.providerTransactionId && t.pending !== true).length !== 1) continue;
     const cohort = hits.filter(h => h.row.id === row.id && h.original === original);
-    if (transactions.filter(t => t.providerTransactionId === tx.providerTransactionId && t.pending !== true).length !== 1
-        || (cohort.length !== 1 && (!explicit || !cohort.every(h => h.explicit)))) continue;
+    let groupCandidate = false;
+    if (cohort.length > 1) {
+      // A premature marker cannot undo a valid assignment. When all the
+      // early payments qualify for one minimum, the group must still
+      // pass the independent coverage check below.
+      const statements = Array.isArray(row.statementOccurrences)
+        ? row.statementOccurrences.filter(s => s?.scheduledDate === original && s.confidence === 'confirmed') : [];
+      const minimum = statements.length === 1 ? cents(statements[0].minimum) : null;
+      if (cohort.some(h => h.explicit)) {
+        if (!explicit) continue;
+        // A complete named assignment is sufficient on its own. Never
+        // combine an unmarked debit with a short named assignment.
+        if (!cohort.every(h => h.explicit || h.premature)
+            && (!(minimum > 0) || !cohort.some(h => h.explicit && h.amount >= minimum))) continue;
+      } else {
+        if (!(minimum > 0) || hit.amount < minimum
+            || !cohort.every(h => h.byNote && h.amount === hit.amount && h.tx.date <= h.event.date)) continue;
+        groupCandidate = true;
+      }
+    }
     packet.payments.push({ id: row.id, scheduledDate: original, confirmed: true,
       intent: 'minimum', debitId, postedOn: tx.date, amount: tx.amount,
       currency: 'cad', fundingAccountId: map.canonical.id, pending: false, cashIncludedAsOf: asOf,
       movementIdentity: { source: SOURCE, debitId },
       ...(explicit ? { evidence: STATEMENT_NOTE } : byNote ? { evidence: 'card-payment-note', coverageRef: coverageReference(tx), debtId: row.debtId } : {}),
+      ...(groupCandidate ? { groupCandidate: true } : {}),
       ...(verifiedIndependentOwnerDebitIds.length ? { verifiedIndependentOwnerDebitIds } : {}) });
   }
   // Payment pending: one pending categorized debit for one occurrence, with no
@@ -232,16 +253,27 @@ function observe(input) {
   return packet;
 }
 
-// Keep a note candidate only when card coverage paired that debit, by its
-// note, with a posted PAYMENT - THANK YOU credit on the same card; drop the
-// internal join fields either way. Category evidence passes unchanged.
-function qualifyNotePayments(packet, receipts) {
+// A single ordinary note requires its paired receipt. A complete group
+// proves one household minimum only, without claiming individual links.
+// Drop all internal join fields. Category evidence passes unchanged.
+function qualifyNotePayments(packet, receipts, groups = []) {
   if (!packet || !Array.isArray(packet.payments)) return packet;
   const paired = new Set((receipts || []).filter(r => r && r.debitRef && r.card).map(r => r.debitRef + '|' + r.card));
   const payments = [];
   for (const p of packet.payments) {
     if (p?.evidence !== 'card-payment-note') { payments.push(p); continue; }
-    const { coverageRef, debtId, ...kept } = p;
+    const { coverageRef, debtId, groupCandidate, ...kept } = p;
+    if (groupCandidate) {
+      const same = packet.payments.filter(x => x.groupCandidate && x.id === p.id
+        && x.scheduledDate === p.scheduledDate && x.debtId === debtId);
+      const refs = new Set(same.map(x => x.coverageRef));
+      if (same.length > 1 && refs.size === same.length && groups.some(g => g.card === debtId
+          && g.debits.length === same.length && new Set(g.debits).size === same.length
+          && g.debits.every(ref => refs.has(ref)))) {
+        payments.push({ ...kept, evidence: 'household-minimum-cohort' });
+      }
+      continue;
+    }
     if (coverageRef && paired.has(coverageRef + '|' + debtId)) payments.push(kept);
   }
   return { ...packet, payments };

@@ -364,6 +364,7 @@
         const beforeClose = tx.cardMinimumBeforeClose === true && tx.cardMinimumOwned !== true;
         if (!beforeClose && (!owner || owner.account !== cardId || owner.start !== start)) return;
         const bucket = byCard.get(cardId);
+        if (owner?.ambiguous && owner.account === cardId && owner.start === start) bucket.minimumDisputed = true;
         bucket.later = (bucket.later || 0) + value;
       };
       for (const { tx, value, cardId } of assigned) protectMinimum(tx, cardId, value);
@@ -418,7 +419,12 @@
       const postedFigure = paid(id), pendingFigure = paid(id, pending);
       const posted = byCard.get(id);
       if (posted.later && postedFigure.amount != null) {
-        minimumPayerFigures.set(postedFigure, { ...postedFigure, amount: (posted.cents - posted.later) / 100 });
+        // Keep an independent payment on this card. If every candidate
+        // is disputed, the minimum is unknown, not a proved zero.
+        const remaining = posted.cents - posted.later;
+        minimumPayerFigures.set(postedFigure, posted.minimumDisputed && remaining === 0
+          ? { amount: null, trust: 'unavailable', reasons: ['card-payment-unconfirmed'] }
+          : { ...postedFigure, amount: remaining / 100 });
       }
       const figures = { payerPaid: postedFigure, ...(ignoredPaymentLike ? { payerIgnoredPaymentLike: true } : {}),
         ...(pending.cents || pending.gaps.size ? { payerPaidIncludingPending: pendingFigure } : {}),
@@ -1168,6 +1174,9 @@
     // Household evidence for one statement: no issuer-side posting is made.
     for (const [key, group] of statementNotes) {
       if (group.legs.length !== keys.get(key) || !Number.isSafeInteger(group.amount) || group.amount < group.minimum) continue;
+      if (group.legs.some(p => p.evidence === 'household-minimum-cohort')
+          && (group.legs.length < 2 || !group.legs.every(p => p.evidence === 'household-minimum-cohort'
+            && p.amount === group.legs[0].amount && p.fundingAccountId === group.legs[0].fundingAccountId))) continue;
       const { id, scheduledDate } = group.legs[0];
       payments.push(...group.legs);
       receipts.push({ id, date: scheduledDate, effectiveAsOf: asOf });

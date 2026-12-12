@@ -5890,15 +5890,16 @@ function observeCore(input, capture) {
   if (actualsPass.packet?.transactionCoverage === 'complete' && hitGroups.postedBillReceipts.length) {
     assembled.postedBillReceipts = hitGroups.postedBillReceipts;
   }
-  // U4: a noted TD minimum payment stays evidence only if card coverage, on
-  // this observation's own packet, paired it with the card's posted credit.
+  // U4: an ordinary note requires a paired credit. A whole set of equivalent
+  // posted legs may prove one household minimum without an individual link.
   if (assembled.cardMinimumCategoryEvidence) {
     const packet = actualsPass.packet;
+    const groups = [];
     const receipts = (assembled.cardMinimumCategoryEvidence.payments || []).some(p => p?.evidence === 'card-payment-note')
       && packet && Array.isArray(packet.transactions)
-      ? Forecast.cardNotePaymentReceipts(packet.transactions, { plan: input.data && input.data.plan,
+      ? Forecast.cardNotePaymentReceipts(packet.transactions, { plan: input.data && input.data.plan, onMinimumGroup: group => groups.push(group),
         asOf: packet.observationAsOf, packet, debts: input.data && input.data.debts }) : [];
-    assembled.cardMinimumCategoryEvidence = MinimumCategory.qualifyNotePayments(assembled.cardMinimumCategoryEvidence, receipts);
+    assembled.cardMinimumCategoryEvidence = MinimumCategory.qualifyNotePayments(assembled.cardMinimumCategoryEvidence, receipts, groups);
     // The packet's ownership marks follow the qualified evidence, never the provisional.
     restampCardMinimumOwnership(packet, actualsPass.join, input.data && input.data.plan,
       assembled.cardMinimumCategoryEvidence);
