@@ -667,7 +667,7 @@
       // A qualified Bills note already names its card. Keep the existing
       // TD note path for other funding accounts; contradictory notes pay neither.
       const incumbentNotePays = leg => leg.tx.pending === false && leg.tx.tdCardPaymentIdentity === true
-        && leg.tx.cardPaymentNoteByAmount !== true
+        && (leg.tx.cardPaymentNoteByAmount !== true || leg.tx.cardMinimumOwned === true)
         && !cardPaymentDestinationConflict(leg.tx)
         && CARD_PAYMENT_NOTE_CARD_IDS.has(leg.tx.cardPaymentNoteDestination)
         && debtRows.some(d => d.id === leg.tx.cardPaymentNoteDestination) ? leg.tx.cardPaymentNoteDestination : null;

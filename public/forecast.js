@@ -10655,6 +10655,10 @@
     if (!Number.isSafeInteger(proof.amountCents) || proof.amountCents === 0) return null;
     if (typeof proof.cardId !== 'string' || !PAYING_SIDE_NOTE_IDS.has(proof.cardId)) return null;
     if (proof.trust !== 'calculated' && proof.trust !== 'estimated') return null;
+    // Legacy amount-only card suggestions were saved as an estimated
+    // receipt without independent provenance. They cannot become proof
+    // just because the underlying note later disappears.
+    if (proof.cardId !== 'heloc' && proof.trust === 'estimated' && !proof.reason) return null;
     if (proof.reason != null && !proofToken(proof.reason, /^[a-z0-9-]{1,80}$/)) return null;
     const out = { account: proof.account, amountCents: proof.amountCents, cardId: proof.cardId, trust: proof.trust };
     if (coverageRef) out.coverageRef = coverageRef;

@@ -114,6 +114,20 @@ test('a proved $25 payment keeps Paid back, the minimum tick and $92 still owed 
   assert.equal(groceriesSpent(edited.view), 117);
 });
 
+test('an old amount-only suggestion cannot become payment proof after a refresh', async () => {
+  const old = { ...proofOf(proved(ledger())), trust: 'estimated' };
+  assert.equal(old.reason, undefined);
+  for (const notes of ['card payment: Travel Visa (by amount)', null]) {
+    const seen = await publish(ledger(tx => { tx.notes = notes; }), [old]);
+    assert.equal(seen.payer.provedPayerReceipt, undefined);
+    assert.notEqual(seen.line.minimumCovered.value, true);
+    assert.equal(seen.line.minimumPaid.amount, 0);
+    assert.equal(Forecast.carriedPayerReceipt(seen.payer, [old]), null);
+    assert.equal(Forecast.payingSidePayment({ ...seen.payer, provedPayerReceipt: old })?.cardId, null);
+    assert.deepEqual(Forecast.nextProvedPayerReceipts([seen.payer], [old]), []);
+  }
+});
+
 test('removing the note after the receipt was proved still counts it', async () => {
   const proof = proofOf(proved(ledger()));
   const kept = await publish(ledger(tx => { tx.notes = null; }), [proof]);
