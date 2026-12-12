@@ -90,10 +90,13 @@
         'paidBack', 'stillToPayBack', 'toGo', 'minimumPaid', 'currentPurchaseRepayment'].map(key => [key, cardHoldAmount()])),
       targetCovered: cardHoldCheck(), minimumCovered: cardHoldCheck() };
   }
-  function scopedCreditTotals(totals) {
+  // `subtotal` is the partial head's display-only subtotal recomputed over the scoped lines by the one rule (creditHeadTotals): only a
+  // card-local hold passes one, and only over lines the hold left untouched; a shared hold passes none.
+  function scopedCreditTotals(totals, subtotal = null) {
     return Object.fromEntries(Object.entries(totals).map(([key, value]) => {
       if (key === 'completeness') return [key, 'none'];
       if (key === 'reasons') return [key, [cardHoldReason]];
+      if (key === 'currentSubtotal') return [key, subtotal];
       if (/Trust$|^trust$/.test(key)) return [key, 'unavailable'];
       if (typeof value === 'number') return [key, null];
       if (value && Object.hasOwn(value, 'amount')) return [key, cardHoldAmount()];
@@ -144,16 +147,18 @@
       if (credit && (sharedHold || scopedIds.size)) {
         const dated = activity?.start === view.start && activity.end === view.end
           && Array.isArray(activity.cards) ? activity.cards : [];
-        credit = { ...credit,
-          lines: credit.lines.map(line => {
-            if (!sharedHold && !scopedIds.has(line.id)) return line;
-            const held = scopedCreditLine(line, sharedHold ? null : dated.find(card => card.id === line.id));
-            // This establishes what was sent, not how much ultimately
-            // remained paid back or what was owed. Do not reuse it in totals.
-            const sent = sharedHold && view.role === 'active' ? CardPeriodMovement.confirmedPaymentSent(line) : null;
-            return sent ? { ...held, confirmedPaymentSent: sent } : held;
-          }),
-          totals: scopedCreditTotals(credit.totals) };
+        const scopedLines = credit.lines.map(line => {
+          if (!sharedHold && !scopedIds.has(line.id)) return line;
+          const held = scopedCreditLine(line, sharedHold ? null : dated.find(card => card.id === line.id));
+          // This establishes what was sent, not how much ultimately
+          // remained paid back or what was owed. Do not reuse it in totals.
+          const sent = sharedHold && view.role === 'active' ? CardPeriodMovement.confirmedPaymentSent(line) : null;
+          return sent ? { ...held, confirmedPaymentSent: sent } : held;
+        });
+        // A card-local hold leaves an unaffected peer's own published pair as it was, so the partial subtotal over the untouched, fresh
+        // lines survives (the held line never joins it); a shared hold, which invalidates every pair, withholds it.
+        const peerSubtotal = sharedHold ? null : CardPeriodMovement.creditHeadTotals(scopedLines, credit.unconfirmedPayments).currentSubtotal;
+        credit = { ...credit, lines: scopedLines, totals: scopedCreditTotals(credit.totals, peerSubtotal) };
         // Still list the independent and affected rows, but never add dated
         // and current values together into a newly dated Credit deduction.
         creditBreakdown = { basis: 'targets', total: cardHoldAmount(), stillToPayBack: cardHoldAmount(),
@@ -454,7 +459,7 @@
       // current-page fact (spentGoal): the shared fundingBasis.funded (also read by the assistant packet and Next) is unchanged, no cash
       // backing is asserted and no allocation moves. A zero claim for any other reason (spent below the Goal) carries no fact.
       const spentCents = taggedSpend?.status === 'known' && isSavingsFigure(taggedSpend.amount) ? savingsFigureCents(taggedSpend.amount) : null;
-      const spentTheGoal = publishedClaim === 0 && costCents > 0 && spentCents != null && spentCents >= costCents && !taggedSpend.pendingAmount;
+      const reachedGoal = publishedClaim === 0 && costCents > 0 && spentCents != null && spentCents >= costCents;
       // A group's DISPLAYED Goal and Remaining come from its open members only (#2409, Dale #821 7563782364): a finished or inactive sibling
       // supplies no Goal and no Remaining, and each open member's own Remaining (the single-item rule) is floored before summing, so one
       // member's overspend never offsets another's. Display only: the shared funded flag, the badge, the overspend notice, the allocation
@@ -503,10 +508,14 @@
       const doneOn = finishedItem && dated(finishedItem) ? addDays(finishedItem.finishDate || finishedItem.date, 1) : null;
       const completed = doneOn && pourStart && periodEnd && shownOn && doneOn >= pourStart && doneOn <= periodEnd && doneOn <= shownOn
         && costCents > 0 ? { plannedCost: costCents / 100, trust: savingsLinkTarget.goalTrust(plan, memberKeys) } : null;
+      // An open goal can show the same Spent and Goal as its sheet even when a pending part rules out the badge.
+      // Keep that caption separate from spentGoal and never pair the whole tally with a narrower open Goal.
+      const openSpentGoal = role === 'current' && !ownerPaid && !tallyOnly && fundingBasis && reachedGoal;
       return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
         ...(tallyOnly ? { tallyOnly: true } : {}),
         ...(completed ? { completed } : {}),
-        ...(role === 'current' && !ownerPaid && !tallyOnly && fundingBasis && spentTheGoal ? { spentGoal: { plannedCost: costCents / 100 } } : {}),
+        ...(openSpentGoal && !taggedSpend.pendingAmount ? { spentGoal: { plannedCost: costCents / 100 } } : {}),
+        ...(openSpentGoal && taggedSpend.pendingAmount && (!goalDisplay || goalDisplay.sameRoster) ? { showSpentOfGoal: true } : {}),
         // An owner-closed goal is completed in the period holding the close (the existing confirmed day, already bounded above): the
         // same display-only fact, planned goal from the qualified originalCost it already publishes (null when unpublished).
         ...(ownerPaid ? { completed: { plannedCost: costCents > 0 ? costCents / 100 : null, trust: savingsLinkTarget.goalTrust(plan, memberKeys) } } : {}),

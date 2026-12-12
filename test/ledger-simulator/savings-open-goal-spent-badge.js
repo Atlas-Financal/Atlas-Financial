@@ -29,17 +29,65 @@ function debit(day, cents) {
 }
 async function loom(start, cents, day, ...edits) {
   const data = await update(Memory.create(), debit(start, cents), day, 29000, 120, input => edits.forEach(edit => edit(input)));
+  return readGoal(data);
+}
+async function readGoal(data, key = LOOM) {
   const page = await loadStackPage({ data });
+  assert.equal(page.status(), 'rendered');
   const view = page.context().recommendation.payPeriodViews.find(period => period.timelineRole === 'current');
   const savings = view.stackSummary.savings;
-  const detail = (savings.details || []).find(row => row.key === LOOM);
-  const rowHtml = (page.blockHtml('cards').match(new RegExp('<li[^>]*data-stack-sheet="savings:' + LOOM + '"[\\s\\S]*?</li>')) || [''])[0];
-  const terms = new Map([...walk(page.sandbox.StackSheet.html(page.context(), 'savings:' + LOOM)).text.matchAll(/(Goal|Funded|Spent|Remaining) \| ([^|]+?)(?= \||$)/g)]
+  const detail = (savings.details || []).find(row => row.key === key);
+  const rowHtml = (page.blockHtml('cards').match(new RegExp('<li[^>]*data-stack-sheet="savings:' + key + '"[\\s\\S]*?</li>')) || [''])[0];
+  const terms = new Map([...walk(page.sandbox.StackSheet.html(page.context(), 'savings:' + key)).text.matchAll(/(Goal|Funded|Spent|Remaining) \| ([^|]+?)(?= \||$)/g)]
     .map(([, k, v]) => [k, v.trim()]));
   const packet = require('../../scripts/assistant-packet').buildPacket({ data, periods: null, env: {}, questionsMarkdown: '' }).forecast.savingsItems.items
-    .find(item => item.id === LOOM);
-  return { rowText: walk(rowHtml).text.replace(/^Invented loom\s*\|\s*/, ''), badge: /sc-badge/.test(rowHtml), detail, terms, packet,
-    item: savings.items.find(row => row.id === LOOM), total: savings.totals };
+    .find(item => item.id === key);
+  return { rowText: walk(rowHtml).text.replace(/^[^|]+\|\s*/, ''), badge: /sc-badge/.test(rowHtml), detail, terms, packet,
+    item: savings.items.find(row => row.id === key), items: savings.items, total: savings.totals };
+}
+
+// Two different purchases. Only the second is pending, then it can disappear or post.
+const extra = (amount, pending = true) => input => {
+  const first = input.payload.transactions.find(tx => tx.tag_ids?.includes(72102));
+  input.payload.transactions.push({ ...first, id: pending ? 917016 : 917017, payee: 'Invented extra', amount, is_pending: pending });
+};
+async function provePendingCaption() {
+  const memory = Memory.create();
+  const read = (cents, day, edits, key = LOOM, history = 120) => update(memory, debit(1, cents), day, 29000, history, input => {
+    reportedAt(day - 1, 245)(input);
+    edits.forEach(edit => edit(input));
+  }).then(data => readGoal(data, key));
+  // Earlier goal already over on posted spend alone. The 245 reading less the pending 5 leaves 240 for the later goal.
+  const earlier = await read(26000, 3, [extra('5.00'), input => {
+    for (const tx of input.payload.transactions) if (tx.tag_ids?.includes(72102)) tx.tag_ids = [72101];
+  }], 'commitment:kite');
+  assert.equal(earlier.items.find(item => item.id === LOOM).saved, 240);
+  const exact = await read(24685, 3, [extra('5.00')]);
+  const over = await read(24685, 3, [extra('6.00')]);
+  for (const [r, spent] of [[earlier, '$265'], [exact, '$251.85'], [over, '$252.85']]) {
+    assert.deepEqual(['Goal', 'Funded', 'Spent', 'Remaining'].map(k => r.terms.get(k)), ['$251.85', '$0', spent, '$0']);
+    assert.equal(r.rowText, spent + ' spent of $251.85', 'same pair as the sheet, without a badge or extra words');
+    assert.ok(!r.badge && !r.detail.spentGoal && !r.detail.fundingBasis.funded);
+    assert.deepEqual([r.item.saved, r.item.needed, r.total.unallocated], [0, 0, 0]);
+    assert.deepEqual(r.packet.fundingBasis, { plannedCost: 251.85, funded: false });
+    assert.ok(!Object.hasOwn(r.packet, 'showSpentOfGoal'));
+  }
+  const dropped = await read(24685, 4, []);
+  assert.equal(dropped.terms.get('Spent'), '$246.85');
+  assert.equal(dropped.rowText, '$0 | of $251.85', 'below plan with no share returns to funding');
+  const posted = await read(24685, 5, [extra('6.00', false)]);
+  assert.equal(posted.rowText, '✓ | Funded | $252.85 spent of $251.85', 'posted replacement counts once');
+
+  const retained = await read(24685, 6, [extra('6.00', false)], LOOM, 30);
+  assert.match(retained.terms.get('Spent'), /\$252\.85.*as of/);
+  assert.equal(retained.rowText, '—', 'a dated prior tally is not current');
+  const mixed = await read(51000, 14, [extra('5.00'), input => {
+    input.data.plan.groups = [{ id: 'invented-project', label: 'Invented project' }];
+    for (const goal of input.data.plan.commitments) goal.group = 'invented-project';
+  }], 'group:invented-project');
+  assert.equal(mixed.detail.goalDisplay.sameRoster, false);
+  assert.deepEqual([mixed.item.needed, mixed.terms.get('Spent'), mixed.terms.get('Goal')], [0, '$515', '$251.85']);
+  assert.equal(mixed.rowText, '$0 | of $251.85', 'never pair a wider tally with the open members alone');
 }
 async function proveSavingsOpenGoalSpentBadge() {
   for (const [label, cents, spent] of [['exactly the goal', 25185, '$251.85'], ['over the goal', 26000, '$260']]) {
@@ -53,8 +101,10 @@ async function proveSavingsOpenGoalSpentBadge() {
     assert.deepEqual([r.item.saved, r.item.needed], [0, 0], `${label}: allocation unchanged`);
     assert.equal(r.packet?.fundingBasis?.funded, false, `${label}: the assistant packet keeps the shared flag`);
   }
-  // Pending spend is not settled: no badge, no fact.
+  await provePendingCaption();
+  // Pending spend is not settled: caption only, no badge.
   const pending = await loom(1, 25185, 3, reportedAt(2, 290), markPending);
+  assert.equal(pending.rowText, '$251.85 spent of $251.85');
   assert.ok(!pending.badge && !pending.detail?.spentGoal, 'pending spend at the goal is not badged');
   // Below the goal there is still a claim: the display fact is absent and the shared rule alone decides.
   const below = await loom(1, 8000, 3, reportedAt(2, 290));
