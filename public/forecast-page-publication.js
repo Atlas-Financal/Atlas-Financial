@@ -1131,6 +1131,15 @@
       && isStackFigure(unexplained) && unexplained >= 0
       ? (stackCents(view.budgetHold) + stackCents(unexplained)) / 100 : null;
     if (!known) {
+      // A missing historical paycheque cannot erase a separately proved
+      // set of card minimums. Keep the deduction without a Surplus formula.
+      if (historical && view.operatingPlanUnavailable !== true && !isStackFigure(view.incomeTotal)
+          && Array.isArray(cardMinimums) && cardMinimums.length
+          && cardMinimums.every(card => isStackFigure(card?.amount))) {
+        return recorded({ deductions: {
+          credit: cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0) / 100,
+        } });
+      }
       return historical ? recorded() : { amount: null, terms: null, trust: 'unavailable', projected,
         ...(foldedHousehold !== null ? { budgetReserve: foldedHousehold } : {}),
         ...(budgetToConfirm ? { status: 'to-confirm' } : {}),
