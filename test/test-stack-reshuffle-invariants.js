@@ -797,7 +797,7 @@ async function compact(p) {
     });
     const spend = [r.l.spent.amount, r.l.spent.trust];
     if (date === '2026-09-20') assert.deepEqual(spend, [0, 'calculated']);
-    else defect(5, 'old contact promotes zero', spend, [0, 'calculated']);
+    else assert.deepEqual(spend, [null, 'unavailable'], 'a stale card cannot establish zero purchases');
     surfaces(r);
   }
   for (const failed of [false, true]) {
