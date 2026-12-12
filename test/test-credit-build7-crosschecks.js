@@ -112,8 +112,8 @@ const l1 = v1.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
   ok(cents(l1.currentPurchaseRepayment.amount) === 8000 && t.currentSpent.amount === null && t.currentRepaid.amount === null
     && /current-purchase-allocation-unavailable/.test(t.currentRepaid.reasons.join()),
   'Forecast publishes Travel repaid 80 of 89 spent, and withholds both head totals (another listed card has neither figure)', JSON.stringify([l1.currentPurchaseRepayment.amount, t.currentSpent, t.currentRepaid]));
-  ok(p.head === '—' && !p.green && !/\$105|\$89 /.test(p.head) && /\+\$80 \/ \$89/.test(rowOf(p.card)) && !/is-good/.test((p.card.split('<li>').slice(1).find(r => /card:travelvisa/.test(r)) || '')),
-    'the page head reads a dash, never green; the Travel row reads +$80 / $89, plain', p.head + ' | ' + rowOf(p.card));
+  ok(/^\$80 \/ \$89 Subtotal for: [^$]*$/.test(p.head) && !p.green && !/\$105/.test(p.head) && /\+\$80 \/ \$89/.test(rowOf(p.card)) && !/is-good/.test((p.card.split('<li>').slice(1).find(r => /card:travelvisa/.test(r)) || '')),
+    'the page head reads the partial subtotal $80 / $89 with its note (never the old 105 / 89), never green; the Travel row reads +$80 / $89, plain', p.head + ' | ' + rowOf(p.card));
   ok(p.line === '− Credit $25 / $25' && p.row('travelvisa') === '$25 / $25' && !/Paid back \/ Target|Left|Minimum/.test(p.wf),
     'the page Credit line reads $25 / $25 and the dropdown row $25 / $25 since D3c (the planned repayment: the 25 minimum, its 105 payment capped at it; the head keeps $105 / $89 and the deduction stays 9)', p.line);
 }

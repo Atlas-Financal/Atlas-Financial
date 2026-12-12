@@ -475,7 +475,10 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false) {
   // dash when both are withheld, otherwise repaid over spent with a dash for a withheld side.
   const { currentRepaid, currentSpent } = r.s.credit.totals;
   if (currentRepaid.amount === null && currentSpent.amount === null) {
-    assert.match(box.innerHTML, /data-stack-credit-total data-unpublished>—<\/span>/,
+    // Partial result: Forecast's display-only subtotal prints with its note; with none published, a single dash, not a ratio.
+    if (r.s.credit.totals.currentSubtotal) assert.match(box.innerHTML, /data-stack-credit-partial>[\s\S]*data-stack-credit-subtotal>Subtotal for: /,
+      'a partial head prints the subtotal pair with its note');
+    else assert.match(box.innerHTML, /data-stack-credit-total data-unpublished>—<\/span>/,
       'withholding both sides prints a single dash, not a ratio');
   } else {
     const header = plain(capture(box.innerHTML, /data-stack-credit-total>([\s\S]*?)<\/i>/, 'Credit header'));

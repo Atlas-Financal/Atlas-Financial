@@ -233,6 +233,17 @@
     const target = tg && num(tg.amount) && !unknownZero ? tg.amount : null;
     const covered = paid != null && target != null && paid >= target && target > 0 && COVERAGE_TRUST.includes(pb.trust)
       && COVERAGE_TRUST.includes(tg.trust) && !reading.lines.some(line => line && line.status === 'upcoming');
+    // A partial result (the head is withheld whole): Forecast's display-only subtotal over the cards with a fresh complete pair
+    // (currentSubtotal), printed as the pair with a visible note naming those cards by the labels listed below. It is never a
+    // total: no all-paid cue, no bar, and nothing is printed when Forecast publishes none (the dash stays).
+    const sub = paid == null && target == null && t.currentSubtotal && typeof t.currentSubtotal === 'object' ? t.currentSubtotal : null;
+    const subPaid = sub && sub.repaid && num(sub.repaid.amount) ? sub.repaid.amount : null;
+    const subTarget = sub && sub.spent && num(sub.spent.amount) ? sub.spent.amount : null;
+    const subLabels = subPaid != null && subTarget != null && Array.isArray(sub.ids)
+      ? sub.ids.map(id => reading.lines.find(line => line && line.id === id)).map(line => (line && typeof line.label === 'string' ? line.label.trim() : ''))
+      : [];
+    const subNote = subLabels.length && subLabels.every(Boolean)
+      ? `<span class="stack-credit-subtotal" data-stack-credit-subtotal>Subtotal for: ${subLabels.map(esc).join(', ')}</span>` : '';
     const paidClass = 'stack-credit-x' + (covered ? ' is-good' : '');
     return `<section class="stack-credit${open ? ' is-open' : ''}" data-stack-credit>`
       + `<button class="stack-credit-head" type="button" data-stack-credit-toggle aria-expanded="${open}">`
@@ -241,8 +252,10 @@
       + (paid != null || target != null
         ? `<span class="stack-credit-figure stack-n" data-stack-credit-total>${paid != null ? `<span class="${paidClass}">${esc(progressMoney(paid, hidesShortfall(paid, target)))}</span>` : dash}`
           + (target != null ? `<i> / ${esc(progressMoney(target, hidesShortfall(paid, target)))}</i>` : `<i> / ${dash}</i>`) + '</span>'
-        : '<span class="stack-credit-figure stack-n" data-stack-credit-total data-unpublished>—</span>')
-      + '</span><span class="stack-credit-go">' + CHEV + '</span></button>'
+        : subNote
+          ? `<span class="stack-credit-figure stack-n" data-stack-credit-total data-stack-credit-partial><span class="stack-credit-x">${esc(progressMoney(subPaid, hidesShortfall(subPaid, subTarget)))}</span><i> / ${esc(progressMoney(subTarget, hidesShortfall(subPaid, subTarget)))}</i></span>`
+          : '<span class="stack-credit-figure stack-n" data-stack-credit-total data-unpublished>—</span>')
+      + subNote + '</span><span class="stack-credit-go">' + CHEV + '</span></button>'
       // A bar with no ratio to draw (a side withheld, or nothing to pay back) is an empty track, never a guessed fill.
       + ((paid != null && target != null && bar(paid, target, 'stack-credit-bar'))
         || '<span class="stack-credit-bar" aria-hidden="true"><i style="width:0%"></i></span>')

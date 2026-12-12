@@ -1738,6 +1738,17 @@
         trust: weakest(...listedCards.map(line => read(line).trust)), reasons: [] };
     out.currentSpent = sumOf('spent', line => line.spent);
     out.currentRepaid = sumOf('currentPurchaseRepayment', repaidOf);
+    // A partial result's display-only subtotal (owner, Dale, 2026-12-11, #821 7636553906; Dot's FINISH #2307 7636657465): when the head
+    // above is withheld because some listed cards lack a figure, the cards that DO have a fresh, complete repaid/spent pair are summed
+    // over one roster, both sides, and published beside their ids so the page can say which cards it covers. A held card, a retained
+    // (last-known) line, a card missing either figure, an unidentified reversal and an empty roster never enter it: the field is then null.
+    // It never replaces currentSpent/currentRepaid, and nothing but the Credit head's own display reads it.
+    const subtotalCards = listedCards.filter(line => !missing.includes(line) && line.cardActivityHold !== true && !line.activityObservedAt);
+    out.currentSubtotal = missing.length && subtotalCards.length && !reversalHeld
+      ? { ids: subtotalCards.map(line => line.id),
+        spent: { amount: subtotalCards.reduce((sum, line) => sum + cents(line.spent.amount), 0) / 100, trust: weakest(...subtotalCards.map(line => line.spent.trust)) },
+        repaid: { amount: subtotalCards.reduce((sum, line) => sum + cents(repaidOf(line).amount), 0) / 100, trust: weakest(...subtotalCards.map(line => repaidOf(line).trust)) } }
+      : null;
     return out;
   }
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
