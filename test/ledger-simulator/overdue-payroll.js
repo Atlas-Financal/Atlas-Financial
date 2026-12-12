@@ -7,6 +7,44 @@ const { loadStackPage } = require('../lib/budget-page-harness');
 const History = require('../../scripts/private-period-history');
 const Archive = require('../../scripts/private-period-history-postgres');
 
+function closingMinimum(when, amount = 3437, pending = false) {
+  const rows = [
+    { id: 77110, key: 'bills', label: 'Payment, Transfer', cents: amount,
+      payee: 'AB123 TFR-TO C/C', notes: 'card payment: Travel Visa' },
+    { id: 77111, key: 'card', label: 'Credit Card Payment', cents: -amount, payee: 'PAYMENT - THANK YOU' },
+  ].map(row => ({ ...row, when, sync: when, pending }));
+  const input = world(73, 14, [{ start: when, rows,
+    entries: pending ? [] : rows.map(row => ({ id: row.id, key: row.key, day: when, cents: row.cents })) }]);
+  input.data.plan.obligations = input.data.plan.obligations.filter(row => row.id === 'sim-card-minimum');
+  input.data.debts.find(row => row.id === 'travelvisa').statementCloseDay = 23;
+  input.data.plan.bills = [];
+  return input;
+}
+
+// Seed 73 pays 2,314.42. The closed period has daily groceries of 22.05
+// and two card purchases of 2.11 and 2.12. One 34.37 minimum remains
+// part of historical Bills. The next payroll is outside this close.
+function checkPeriodProof() {
+  const capture = (...args) => History.captureClosing(closingMinimum(...args),
+    { now: () => new Date(date(14) + 'T23:00:00Z') });
+  const saved = capture(9);
+  const p = saved.content.publication;
+  assert.equal(p.budgetProgress.income.actual.amount, 2314.42);
+  assert.equal(p.budgetProgress.income.actual.completeness, 'complete');
+  assert.equal(p.budgetProgress.bills.actual.completeness, 'complete');
+  assert.deepEqual(p.budgetProgress.bills.actual.evidence.map(row => [row.actual, row.cashSentDates]),
+    [[34.37, [date(9)]]]);
+  assert.equal(p.budgetHold, 26.28);
+  assert.equal(p.closeStackSurplus.amount, 2253.77);
+  assert.equal(Archive.project(saved).content.publication.closeStackSurplus.amount, 2253.77);
+  for (const rejected of [capture(14), capture(9, 1600), capture(9, 3437, true)]) {
+    const other = rejected.content.publication;
+    assert.notEqual(other.budgetProgress.bills.actual.completeness, 'complete');
+    assert.equal(other.closeStackSurplus, null, 'neither partial, pending nor next-period money completes this close');
+  }
+  assert.equal(History.replayPublication(saved).closeStackSurplus.amount, 2253.77);
+}
+
 // One salary scheduled each fortnight. The second arrives on time in all
 // three worlds. Only the first receipt can supply the first close.
 async function checkClosedPayday(postingDay) {
@@ -102,6 +140,7 @@ async function proveOverduePayroll() {
   assert.equal(short.period.stackSummary.income.total.amount, 2000);
   assert.match(short.html, /data-source="stackSummary\.income\.dale\.amount">\$2,000</);
   for (const postingDay of [null, 0, 4]) await checkClosedPayday(postingDay);
+  checkPeriodProof();
 }
 
 module.exports = { proveOverduePayroll };

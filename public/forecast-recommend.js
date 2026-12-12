@@ -2225,6 +2225,7 @@
       // Its cash sent is distinct from the requirement and issuer satisfaction.
       // Historical progress cannot acquire a payment posted after its boundary.
       const minimums = direction === 'bills' ? cardMinimumState(plan, through, opts) : null;
+      let observedMinimums;
       const countedMinimums = new Set();
       for (const row of rows) {
         if (!row || !savingsDate(row.date) || row.needsDate
@@ -2232,8 +2233,27 @@
         const obligation = direction === 'bills' && row.kind === 'obligation'
           ? (plan?.obligations || []).find(item => item?.id === row.id && item.effect === 'payment') : null;
         const scheduledDate = obligation && statementOccurrenceIdentity(plan, row.id, row.scheduledDate || row.date);
-        const sends = scheduledDate ? minimums.payments.filter(item => item.id === row.id
+        let sends = scheduledDate ? minimums.payments.filter(item => item.id === row.id
           && item.scheduledDate === scheduledDate && item.date === row.date) : [];
+        // A later observation can prove an earlier posting. A category
+        // packet is stamped with the reading date, so the as-of-close
+        // lookup above cannot see it. Use the existing paired receipt
+        // only within its own period, never next payday's money.
+        if (past && complete && !sends.length && scheduledDate && packet.observationAsOf === asOf
+            && row.minimumConfirmationSource === 'card-payment-note-and-credit'
+            && row.cashPaymentStatus === 'sent' && row.householdPaymentStatus === 'paid'
+            && row.issuerMinimumStatus === 'satisfied' && row.cashInclusionStatus === 'included'
+            && row.settlement === 'represented' && row.cashPaid === row.planned && row.cashPaid > 0) {
+          observedMinimums ||= cardMinimumState(plan, asOf, opts);
+          const records = observedMinimums.payments.filter(item => item.id === row.id
+            && item.scheduledDate === scheduledDate && item.date === row.date);
+          const [paid] = records;
+          if (observedMinimums.status === 'ready' && records.length === 1
+              && paid.minimumConfirmationSource === row.minimumConfirmationSource && paid.cashPaid === row.cashPaid
+              && paid.cashInclusionStatus === 'included' && paid.issuerMinimumStatus === 'satisfied'
+              && paid.cashSentOn === row.cashSentOn && savingsDate(paid.cashSentOn)
+              && paid.cashSentOn >= period.start && paid.cashSentOn <= through) sends = records;
+        }
         const nativeMinimum = sends.length || obligation && (row.cashPaymentStatus === 'sent'
           || obligation.sentPayments != null && (!Array.isArray(obligation.sentPayments)
             || obligation.sentPayments.some(item => item?.scheduledDate === scheduledDate)));

@@ -15047,6 +15047,7 @@
       const entry = singleIdentityIncomeReceipt(row.id, row.date, packet, window.start, window.end);
       if (!entry) return row;
       return Object.assign({}, row, { actual: roundCent(entry.actual),
+        ...(row.settlement === 'relied-upon' ? { settlement: 'represented' } : {}),
         historicalReceipt: 'identity-matched' });
     });
   }
