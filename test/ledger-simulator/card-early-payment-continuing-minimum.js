@@ -331,6 +331,25 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   const peerLine = priorView(withoutMirror).stackSummary.credit.lines.find(l => l.id === 'cashback');
   assert.deepEqual([peerLine.spent.amount, peerLine.currentPurchaseRepayment.amount,
     peerLine.currentPurchaseRemainder.amount], [17, null, null], 'no issuer mirror proves no repayment of new spending');
+  const priorPeer = r => {
+    const view = priorView(r), bill = view.bills.find(b => b.id === 'cashback-minimum');
+    const line = view.stackSummary.credit.lines.find(l => l.id === 'cashback');
+    return [bill.actual, bill.paidState, line.minimumPaid.amount, line.minimumCovered.value];
+  };
+  assert.deepEqual(priorPeer(withoutMirror), [null, 'not-paid', 0, false],
+    'a debit owned by the later statement cannot pay the earlier minimum before the mirror arrives');
+  assert.equal(nextCard(withoutMirror).minimumPaid.amount, 33, 'the category still covers its own statement');
+  assert.deepEqual([peerLine.paidBack.amount, peerLine.activity.payments[0].date], [33, day]);
+  const oldOnly = peer(33, '2026-11-15', 'card payment: TD Cash Back Visa');
+  const bothPaid = await together(oldOnly.concat(categorized.slice(0, 1)));
+  assert.deepEqual(priorPeer(bothPaid), [null, 'paid', 33, true], 'a separate earlier payment still pays its own minimum');
+  assert.equal(nextCard(bothPaid).minimumPaid.amount, 33);
+  const earlierPart = peer(10, '2026-11-15', 'card payment: TD Cash Back Visa');
+  const partlyPaid = await together(earlierPart.concat(categorized.slice(0, 1)));
+  assert.deepEqual(priorPeer(partlyPaid), [10, 'not-paid', 10, false], 'only the separate earlier payment counts');
+  const ordinaryDebit = await together(peer(33, '2026-11-15', null).slice(0, 1));
+  assert.deepEqual(priorPeer(ordinaryDebit), [33, 'paid', 33, true], '#1982: a posted debit without later ownership still counts');
+  assert.equal(nextCard(ordinaryDebit).minimumCovered.value, 'unknown');
   const categoryOnly = await read(categorized, { asOf: LIVE.asOf, closeDay: 23, shape: SHIFTED, peerMinimum: 33 });
   assert.equal(nextCard(categoryOnly).minimumCovered.value, true);
   assert.equal(priorView(categoryOnly).stackSummary.credit.lines.find(l => l.id === 'cashback').minimumPaid.amount, 0);

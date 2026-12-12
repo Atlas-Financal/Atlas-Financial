@@ -317,7 +317,7 @@
     if (!cycle) return null;
     const cards = holder.cardsPaid.get(cycle.start).filter(row => row.id === debtId);
     if (cards.length !== 1) return null;
-    const paid = cards[0].payerPaid;
+    const paid = CardPeriodMovement.minimumPayerFigure(cards[0].payerPaid);
     if (!paid || typeof paid.amount !== 'number' || !['calculated', 'estimated'].includes(paid.trust)
       || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')) return null;
     const paidCents = savingsCents(paid.amount);

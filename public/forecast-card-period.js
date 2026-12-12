@@ -208,8 +208,12 @@
     return out.map(entry => ({ tx: entry.tx, value: entry.value, destination: entry.inferred, reason: entry.destination.reason }));
   }
   const repaymentEvidence = new WeakMap();
+  // The card activity and gross payer figure retain the real debit and date.
+  // Bills and Credit alone share this narrower view for minimum coverage.
+  const minimumPayerFigures = new WeakMap();
+  const minimumPayerFigure = posted => minimumPayerFigures.get(posted) || posted;
   // The paying account owns this figure. Card postings, allocations and balances cannot establish who sent a payment.
-  function periodPayerPayments(packet, start, through, observed, primitives, end) {
+  function periodPayerPayments(packet, start, through, observed, primitives, end, unpairedLater) {
     const unconfirmedPayments = [];
     // The HELOC is paid from Bills like a card (Dale, #821 7161929211), so it has a paying-side bucket too.
     const byCard = new Map(cardIdentities.concat([['heloc']]).map(([id]) => [id, { cents: 0, reasons: new Set(), gaps: new Set(), debits: [] }]));
@@ -353,9 +357,17 @@
         && syncRows.filter(other => other?.id === row.id).length === 1);
       const { assigned, unassigned, debitSeen } = walk(byCard, globalGaps);
       payerObserved ||= debitSeen;
+      const protectMinimum = (tx, cardId, value) => {
+        const owner = unpairedLater?.get(tx);
+        if (!owner || owner.account !== cardId || owner.start !== start) return;
+        const bucket = byCard.get(cardId);
+        bucket.later = (bucket.later || 0) + value;
+      };
+      for (const { tx, value, cardId } of assigned) protectMinimum(tx, cardId, value);
       for (const { tx, value, destination, reason } of inferDestinations(packet, start, end || through, assigned, unassigned, byCard, primitives)) {
         if (destination) {
           const bucket = byCard.get(destination.cardId);
+          protectMinimum(tx, destination.cardId, value);
           bucket.cents += value;
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
           bucket.debits.push({ date: tx.date, cents: value, ref: tx.coverageRef });
@@ -401,6 +413,10 @@
       // Cash settlement reads posted payments. Only Credit adds the qualified amount still in flight.
       const pending = inFlight.get(id);
       const postedFigure = paid(id), pendingFigure = paid(id, pending);
+      const posted = byCard.get(id);
+      if (posted.later && postedFigure.amount != null) {
+        minimumPayerFigures.set(postedFigure, { ...postedFigure, amount: (posted.cents - posted.later) / 100 });
+      }
       const figures = { payerPaid: postedFigure, ...(ignoredPaymentLike ? { payerIgnoredPaymentLike: true } : {}),
         ...(pending.cents || pending.gaps.size ? { payerPaidIncludingPending: pendingFigure } : {}),
         ...(id === 'heloc' ? {} : { payerActivity: {
@@ -451,7 +467,7 @@
     const coverage = packetCurrent && ledgerValid && covered(packet.transactionCoverage)
       && date(packet.coverageStart) && date(packet.coverageThrough)
       && packet.coverageStart <= start && packet.coverageThrough >= through;
-    const payer = periodPayerPayments(packet, start, through, windowKnown && through && coverage, primitives, end);
+    const payer = periodPayerPayments(packet, start, through, windowKnown && through && coverage, primitives, end, paymentAllocations?.unpairedLater);
     // The quiet-card zero (currentPurchaseRepayment) needs every outgoing Bills debit in the period accounted for: it is
     // either assigned by an explicit authoritative card note to another card (the note's own destination, not by amount), or Lunch Money marks
     // the row reviewed. The observer's literal bit savingsSpendReviewUncertain === false is the only reviewed evidence; a
@@ -1305,7 +1321,7 @@
         : { amount: null, trust: 'unavailable', reasons: postedReasons.length ? postedReasons : ['paying-account-not-observed'] };
     };
     const postedMinimumPaymentCents = id => {
-      const paid = published(id)?.payerPaid;
+      const paid = minimumPayerFigure(published(id)?.payerPaid);
       if (!paid || typeof paid.amount !== 'number' || !Number.isFinite(paid.amount)) return 0;
       if (Array.isArray(paid.reasons) && paid.reasons.includes('paid-unavailable-counted-as-zero')) return 0;
       const value = cents(paid.amount);
@@ -1486,7 +1502,7 @@
       // OD-056: a qualified pending Bills debit contributes to Paid back at estimated strength until it posts or
       // disappears. OD-088: that pending debit does not cover the minimum. The dropdown's check reads this flag.
       const paidForMinimum = progress;
-      const postedMinimum = postedCoverage(paidForMinimum, published(card.id)?.payerPaid);
+      const postedMinimum = minimumPayerFigure(postedCoverage(paidForMinimum, published(card.id)?.payerPaid));
       const occurrencePaid = split?.occurrencePaid?.get(card.id);
       // The due occurrence may already have its own posted proof. Use that
       // allocation instead of the generic current-window total, never plus it.
@@ -1754,5 +1770,5 @@
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
   // release here: a hold clears only through the existing rules (an interest marker or category, or the existing posted evidence).
   const heldCardIds = unconfirmedCards => (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card).map(card => card.cardId);
-  return { currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent };
+  return { currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure };
 });

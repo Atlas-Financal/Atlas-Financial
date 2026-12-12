@@ -956,6 +956,16 @@
         return !!note && note.destination === account && note.byAmount !== true && !cardPaymentDestinationConflict(tx);
       };
       const laterPayments = laterMinimums(plan, packet, asOf, minimumRows, paid, confirmedCardPaymentNote);
+      // #2439: a category can prove statement ownership before the issuer
+      // mirror arrives. A paired payment already has its allocation. Only an
+      // unpaired owned debit needs protection from the gross payer fallback.
+      if (opts.paymentDiagnostics && laterPayments.size) {
+        const unpaired = new WeakMap();
+        for (const [tx, owner] of laterPayments) {
+          if (tx.minimumCategoryDebt === owner.account && !paid.some(pair => pair.cash.tx === tx)) unpaired.set(tx, owner);
+        }
+        paymentAllocations.unpairedLater = unpaired;
+      }
       const consume = (state, cents, field, kind) => {
         const taken = [];
         while (cents > 0 && state.queue.length) {
