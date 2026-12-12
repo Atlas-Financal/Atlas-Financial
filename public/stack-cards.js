@@ -215,12 +215,13 @@
 
   function billsCard(view) {
     var split = get(view, ['stackSummary', 'bills']) || {};
-    var rows = stackBillRows(view);
+    var rows = split.minimumGapDisplay ? split.minimumGapDisplay.rows : stackBillRows(view);
     var upcoming = upcomingAnnualBills(view);
     // Dale (2026-11-20): "bills needs the paid/owed". The head is Forecast's paid (stackSummary.bills.paid, the
     // checked Bills rows) over the Bills total, as Budget prints spent / budget, and the bar is the shell's one
     // shared drawing ratio of the two, as Budget's. An unpublished paid is a dash and an empty bar, never $0.
-    var paid = money(split.paid), total = money(split.other);
+    var display = split.minimumGapDisplay && split.minimumGapDisplay.other;
+    var paid = money(split.paid), total = money(display ? display.amount : split.other);
     var body = '<ul class="sc-list">' + rows.map(function (r) {
       return stateRow(billName(r.label || r.name) || 'Bill', r, billTarget('bill', r), view);
     }).join('') + upcomingRows(upcoming) + '</ul>';
@@ -229,7 +230,7 @@
     // they stay soft when estimated: the only place that total's trust can show (lead ruling, ATLAS LEAD 12, on
     // pre-review 7074755817; every figure stays tagged).
     return strip('bills', 'Bills', '', paid, total, paid == null ? 0 : fill(split.paid, split.other), rows.length || upcoming.length ? body : '', ' / ', null,
-      isEst(split.paidTrust, split.trust), true);
+      isEst(split.paidTrust, display ? display.trust : split.trust), true);
   }
 
   function budgetCard(view) {

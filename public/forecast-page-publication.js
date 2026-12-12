@@ -633,22 +633,36 @@
         || (parts.localBillsOnly && (view.role !== 'active' || view.capturedClose || view.operatingPlanUnavailable))) return;
     const own = new Set(rows);
     if (!parts.rows.every(mark => own.has(mark.row))) return;
-    for (const mark of parts.rows) {
-      mark.row.stackBillPart = mark.part;
-      if (mark.cents == null) continue;
-      mark.row.stackBillAmount = mark.cents / 100;
-      if (mark.part === 'cardMinimum') mark.row.stackBillDebtId = mark.debtId;
-      const evidence = stackBillPaymentEvidence(mark.row, mark.cents);
-      mark.row.stackBillPaymentEvidence = evidence;
-      mark.row.stackBillPaid = stackBillPaidEvidence(evidence);
-      // A tied pending payment is never more certain than estimated, nor than the plan it is counted at.
-      const plan = billScheduleDisplayTrust(mark.row);
-      const trust = evidence === 'pending-tied' || evidence === 'sorted-pending'
-        ? (plan == null || plan === 'calculated' ? 'estimated' : plan)
-        : stackBillPaidEvidence(evidence) ? mark.row.displayAmountTrust : billScheduleDisplayTrust(mark.row);
-      // Never more certain than the row's own word: no word stays no word.
-      if (trust != null) mark.row.stackBillAmountTrust = trust;
+    for (const mark of parts.rows) markStackBillPart(mark);
+  }
+  function markStackBillPart(mark) {
+    mark.row.stackBillPart = mark.part;
+    if (mark.cents == null) return;
+    mark.row.stackBillAmount = mark.cents / 100;
+    if (mark.part === 'cardMinimum') mark.row.stackBillDebtId = mark.debtId;
+    const evidence = stackBillPaymentEvidence(mark.row, mark.cents);
+    mark.row.stackBillPaymentEvidence = evidence;
+    mark.row.stackBillPaid = stackBillPaidEvidence(evidence);
+    // A tied pending payment is never more certain than estimated, nor than the plan it is counted at.
+    const plan = billScheduleDisplayTrust(mark.row);
+    const trust = evidence === 'pending-tied' || evidence === 'sorted-pending'
+      ? (plan == null || plan === 'calculated' ? 'estimated' : plan)
+      : stackBillPaidEvidence(evidence) ? mark.row.displayAmountTrust : billScheduleDisplayTrust(mark.row);
+    // Never more certain than the row's own word: no word stays no word.
+    if (trust != null) mark.row.stackBillAmountTrust = trust;
+  }
+  function minimumGapBillRows(view, parts) {
+    const marks = new Map(parts.rows.filter(mark => mark.part === 'other').map(mark => [mark.row, mark]));
+    const rows = [];
+    for (const source of view.bills || []) {
+      const mark = marks.get(source);
+      if (!mark) continue;
+      // The Budget renderer gets its own copy. Canonical row marks also feed the assistant.
+      const row = { ...source };
+      markStackBillPart({ ...mark, row });
+      rows.push(row);
     }
+    return rows;
   }
   // Dale, 2026-11-20: "bills needs the paid/owed". stackSummary.bills.paid is
   // the Bills part ('other': no mortgage, no card minimums) that the payment
@@ -695,10 +709,12 @@
     const parts = periodBillLoadPartsByPeriod.get(view);
     const total = view.periodBillLoad;
     const { mortgage, cardMinimums, other } = parts || {};
-    const sums = parts && !parts.localBillsOnly && isStackFigure(total) && view.operatingPlanUnavailable !== true
+    const sums = parts && !parts.localBillsOnly && !parts.minimumGapDisplay && isStackFigure(total) && view.operatingPlanUnavailable !== true
       && stackCents(mortgage) + cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0)
         + stackCents(other) === stackCents(total);
     if (!sums) return { mortgage: null, cardMinimums: null, other: null, trust: 'unavailable',
+      ...(parts?.minimumGapDisplay && !view.capturedClose && !view.operatingPlanUnavailable
+        ? { minimumGapDisplay: { ...parts.minimumGapDisplay, rows: minimumGapBillRows(view, parts) } } : {}),
       reason: !parts && isStackFigure(total) && view.operatingPlanUnavailable !== true ? STACK_BILLS_UNSPLIT : STACK_BILLS_UNAVAILABLE };
     return {
       mortgage,

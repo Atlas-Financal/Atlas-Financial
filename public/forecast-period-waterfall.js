@@ -55,6 +55,7 @@
   const late = name => { let fn; return (...args) => (fn || (fn = lookup[name]))(...args); };
   const estimateUnconfirmedOpeningPeriod = late('estimateUnconfirmedOpeningPeriod');
   const paydayExtraDebtAbsorbable = late('paydayExtraDebtAbsorbable');
+  const unpricedCashCardMinimum = late('unpricedCashCardMinimum');
   const paydayScheduleUnavailable = late('paydayScheduleUnavailable');
   // Private handoff of the incumbent Budget walk, never a page calculation.
   const savingsClosingWalks = new WeakMap();
@@ -803,10 +804,17 @@
       ].filter(Boolean).join(' ') || null,
     };
   }
-  function statementMinimumDisclosure(bills, amountOf, plan, disclosureUnknowns) {
+  function statementMinimumDisclosure(bills, amountOf, plan, disclosureUnknowns, unpriced = false) {
     const context = stackBillPartContext(plan);
     const affected = new Set();
     for (const gap of disclosureUnknowns) {
+      if (unpriced) {
+        if (!unpricedCashCardMinimum(plan, gap, context)
+            || !bills.some(row => row.kind === 'obligation' && row.id === gap.id
+              && row.date === gap.date && row.amountUnknown === true)) return null;
+        affected.add(context.cardOf.get(String(gap.id)));
+        continue;
+      }
       if (gap.carrier !== 'obligation' || gap.reason !== 'statement-occurrence-invalid' || gap.dateUnknown
         || !gap.scheduledDate || !context.cardOf.has(String(gap.id))) return null;
       const matches = (plan.obligations || []).filter(row => row && String(row.id) === String(gap.id));
@@ -844,10 +852,34 @@
     return minimums; // for display only: never disguise this as a complete assigned-bill split
   }
 
+  // Independent slices of assigned rows for display, not an input to the load.
+  function unpricedMinimumBillDisplay(bills, amountOf, plan) {
+    const context = stackBillPartContext(plan), rows = [], groups = { mortgage: [], other: [] };
+    const amount = row => row.scheduledFeeAllowance ? row.scheduledFeeAllowance.periodCost : amountOf(row);
+    for (const row of bills) {
+      const place = stackBillPartOf(row, context);
+      if (!place || place.part === 'cardMinimum') continue;
+      const value = amount(row), c = value == null ? null : savingsCents(value, true);
+      if (c == null || row.amountUnknown) return null;
+      groups[place.part].push({ row, ...place, cents: c });
+    }
+    const minimumGapDisplay = {};
+    for (const [part, marks] of Object.entries(groups)) {
+      const cents = marks.reduce((sum, row) => sum + row.cents, 0);
+      if (!marks.length || !Number.isSafeInteger(cents)) continue;
+      const trust = periodWaterfallTotalTrust(marks.map(mark => mark.row), cents / 100, amount);
+      if (trust === 'unavailable') continue;
+      minimumGapDisplay[part] = { amount: cents / 100, trust };
+      rows.push(...marks);
+    }
+    return { minimumGapDisplay, rows };
+  }
+
   function calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts, opts) {
     opts = opts || {};
     const windows = opts.periodWindows || operatingPayPeriodWindows(plan, asOf);
     if (!windows.length) return { calendarPeriods: [], activeCalendarPeriodId: null };
+    const nextMinimumWindow = windows.find(window => window.role === 'future');
     const cardCoverageReuse = cardCoverageHolderFor(plan, asOf, opts);
     const calendarOpts = Object.assign({}, opts, { periodWindows: windows, cardCoverageReuse });
     const cardCoverage = probeCardCoverage(plan, asOf, calendarOpts);
@@ -1429,9 +1461,15 @@
         : periodAssignedBillParts(assignedBillRows, deductedBillAmount, plan, periodBillLoad, localBillRowsOnly);
       // When a dated statement price alone is malformed, keep the proved
       // peer minima for display. Neither the monetary split nor its trust changes.
-      const displayMinimums = role === 'active' && !planUnavailable && !billLoadParts && billLoadUnknown
-        && !planBillAmountUnknown && !unknownLoadRows.length
-        ? statementMinimumDisclosure(assignedBillRows, deductedBillAmount, plan, windowLoadUnknowns) : null;
+      const mayDisclose = !planUnavailable && !billLoadParts && billLoadUnknown && !planBillAmountUnknown;
+      const unpricedMinimums = mayDisclose && (role === 'active' || window === nextMinimumWindow)
+        && windowLoadUnknowns.length && unknownLoadRows.every(row => row.amountUnknown === true
+          && windowLoadUnknowns.some(gap => gap.carrier === row.kind && gap.id === row.id && gap.date === row.date))
+        ? statementMinimumDisclosure(assignedBillRows, deductedBillAmount, plan, windowLoadUnknowns, true) : null;
+      const displayMinimums = unpricedMinimums || (role === 'active' && mayDisclose && !unknownLoadRows.length
+        ? statementMinimumDisclosure(assignedBillRows, deductedBillAmount, plan, windowLoadUnknowns) : null);
+      const minimumGapParts = unpricedMinimums
+        ? unpricedMinimumBillDisplay(assignedBillRows, deductedBillAmount, plan) : null;
       // The split counts the assigned rows; a completed period publishes their
       // qualified copies, so each mark names the row this view publishes.
       if (billLoadParts && billLoadParts.rows && qualifiedBillCopy) {
@@ -2064,7 +2102,9 @@
                     ? 'Opening this pay period. Carried forward, not income.'
                     : null))))),
       });
-      if (billLoadParts) periodBillLoadPartsByPeriod.set(periods[periods.length - 1], billLoadParts);
+      if (billLoadParts || minimumGapParts) {
+        periodBillLoadPartsByPeriod.set(periods[periods.length - 1], billLoadParts || minimumGapParts);
+      }
       if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
         ...(displayMinimums ? { minimumDisclosure: true } : {}) });
       if (balanceAfterDeductionsTrust !== balanceAfterDeductionsTrustExceptCard) periodBadTrustCardPart.set(periods[periods.length - 1],
