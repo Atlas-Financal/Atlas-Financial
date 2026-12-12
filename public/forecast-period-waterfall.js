@@ -2742,6 +2742,24 @@
             && billInPeriodAssignedLoad(r))
           .reduce((n, r) => n + (r.planned != null ? r.planned : r.amount), 0), 0);
         b.capacity = roundCent(b.capacity + b.billPayments);
+        // A posted bill on the far side of payday still consumes the
+        // due period's plan. Only the cash walk starts after that debit.
+        // Reconcile the different bases without increasing capacity.
+        if (start > asOf && Array.isArray(actuals?.representedActuals) && Array.isArray(actuals.transactions)) {
+          for (const row of p.bills || []) {
+            if (row.kind !== 'bill' || row.payingAccount !== BILLS_ACCOUNT_ID || row.cardPaid || row.cashMinimum
+                || row.settlement !== 'represented' || row.remaining !== 0 || !(row.actual > 0)
+                || row.planned !== row.actual || !billInPeriodAssignedLoad(row) || b.billPaymentIds.includes(row.id)) continue;
+            const links = actuals.representedActuals.filter(hit => hit?.id === row.id && hit.date === row.date);
+            if (links.length !== 1 || !links[0].transactionId || links[0].actual !== row.actual
+                || !savingsDate(links[0].postedOn) || links[0].postedOn > asOf) continue;
+            const txs = actuals.transactions.filter(tx => tx?.id === links[0].transactionId);
+            if (txs.length !== 1 || txs[0].date !== links[0].postedOn || txs[0].amount !== row.actual
+                || txs[0].atlasAccountId !== BILLS_ACCOUNT_ID || txs[0].pending !== false
+                || txs[0].savingsPostingEvidence !== 'posted' || txs[0].currency !== 'cad') continue;
+            b.walkCapacity = roundCent((b.walkCapacity ?? b.capacity) + row.actual);
+          }
+        }
       }
       // Evolve the same Budget walk and serial allocator for a separate
       // current-cash proposal. Keep the income-only payday publication below

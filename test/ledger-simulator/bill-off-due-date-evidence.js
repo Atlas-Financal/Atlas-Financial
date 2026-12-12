@@ -7,6 +7,7 @@ const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 const Memory = require('../../scripts/server-observation-memory');
 const { loadStackPage } = require('../lib/budget-page-harness');
+const H = require('../acceptance/harness');
 const { world, date, providerId, terms } = require('./household');
 const { build } = require('./habits');
 
@@ -117,6 +118,7 @@ function expectSettled(result, postingDay, label) {
 
 async function proveBillOffDueDateEvidence() {
   expectSettled(read('bill-bills', 3), 3, 'due-day control');
+  await proveLinkedPaydayBill();
 
   for (const [habit, day] of [
     ['bill-due-early-2', 1], ['bill-due-early-1', 2], ['bill-due-late-1', 4], ['bill-due-late-2', 5],
@@ -219,6 +221,112 @@ async function proveBillOffDueDateEvidence() {
     'the competing bill has its own earlier linked receipt');
   assert.ok(!competing.packet.representedActuals.some(row => row.id === 'glaze' && row.date === date(5)),
     'neither competing bill can claim the debit');
+}
+
+async function proveLinkedPaydayBill() {
+  const before = '2026-10-22', payday = '2026-10-23', item = 70441, amount = 58, debit = 70401;
+  function phone(asOf, due, postedOn, edit = () => {}) {
+    const w = H.baseWorld(asOf);
+    const pay = (id, date) => H.lm({ id, date, amount: -1400, category: 'Payroll',
+      account: 'chequing-a', payee: 'Invented employer' });
+    w.bills = [{ id: 'phone', label: 'Invented phone', payee: 'Invented phone', frequency: 'monthly',
+      day: Number(due.slice(8)), amount, payingAccount: 'chequing-a', confidence: 'confirmed', rule: { lunchMoneyRecurringIds: [item] } }];
+    const transaction = H.lm({ id: debit, date: postedOn, amount, category: 'Uncategorised',
+      account: 'chequing-a', payee: 'Invented phone', raw: { recurring_id: item, original_name: 'Invented phone' } });
+    w.transactions = [pay(70402, '2026-10-09'), transaction, ...(asOf >= payday ? [pay(70403, payday)] : [])];
+    // The bill already left bank cash. Compared to a recategorization it
+    // never changes the observed cash; the pay period's obligation changes.
+    const bills = w.accounts.find(row => row.id === 'chequing-a');
+    bills.value = 2000 - amount + (asOf >= payday ? 1400 : 0);
+    const matches = { expectedOccurrenceDates: [due], missingTransactionDates: [],
+      foundTransactions: [{ date: postedOn, transactionId: debit }] };
+    const recurring = { providerId: String(item), status: 'reviewed', unavailableFields: [], criteria: {
+      startDate: '2026-08-' + due.slice(8), endDate: null, granularity: 'month', quantity: 1,
+      anchorDate: '2026-08-' + due.slice(8), currency: 'CAD', plaidAccountId: String(bills.providerId), manualAccountId: null,
+    }, matches };
+    w.recurringItems = { status: 'read', read: { unexpectedPaginationEvidence: false,
+      requestedWindow: { startDate: w.windowStart, endDate: asOf }, items: [recurring] } };
+    edit(w, transaction, matches);
+    H.productionOpening(w);
+    const { data } = Live.fromObservation({ data: H.canonicalOf(w, H.planOf(w)), payload: H.rawPayload(w),
+      accountMap: H.accountMapOf(w), identity: H.identityOf(w) });
+    const packet = data.liveOverlay.currentPeriodActuals;
+    const advice = Forecast.recommend(data.plan, asOf, Forecast.budgetRecommendInputs(data));
+    const view = start => advice.payPeriodViews.find(period => period.start === start);
+    const bill = view(due === payday ? payday : '2026-10-09').bills.find(row => row.id === 'phone');
+    return { data, packet, advice, view, bill };
+  }
+  for (const [asOf, due, postedOn] of [[before, payday, before], [payday, payday, before],
+    [payday, payday, '2026-10-20'], [payday, before, payday]]) {
+    const result = phone(asOf, due, postedOn);
+    assert.deepEqual(result.packet.representedActuals.filter(row => row.id === 'phone')
+      .map(row => [row.date, row.postedOn, row.actual, row.occurrenceLink]), [[due, postedOn, amount, 'provider-matched']]);
+    assert.equal(result.bill.status, 'PAID');
+    assert.equal(result.bill.remaining, 0);
+    assert.equal(result.bill.date, due);
+    const posting = result.view(postedOn === payday ? payday : '2026-10-09');
+    assert.equal(posting.householdBudget.some(row => row.id === 'other-spending' && row.spent > 0), false);
+    assert.equal(result.advice.sim.events.some(row => row.id === 'phone' && row.date === due), false);
+    const live = result.view(asOf === payday ? payday : '2026-10-09');
+    const cash = 2000 - amount + 500 + (asOf === payday ? 1400 : 0);
+    assert.equal(live.fromTodayFunding.currentCash, cash);
+    assert.equal(live.fromTodayFunding.availableNow, cash - 400, 'bank balance minus household hold with no second charge');
+    assert.equal(live.stackSummary.cashAssessment.closing, cash - 400);
+    assert.equal(result.view(due === payday ? payday : '2026-10-09').periodBillLoad, amount);
+  }
+  for (const [label, edit] of [
+    ['identifier alone', (w, tx) => { delete w.recurringItems; delete tx.original_name; }],
+    ['no identity link', (w, tx) => { delete w.recurringItems; delete tx.recurring_id; }],
+    ['competing earlier debit', (w, tx) => { delete w.recurringItems; w.transactions.push({ ...tx, id: 70408 }); }],
+    ['unreadable competing amount', (w, tx) => { w.transactions.push({ ...tx, id: 70408, amount: '' }); }],
+    ['unreadable competing row link', (w, tx) => { delete w.recurringItems; w.transactions.push({ ...tx, id: 70408, amount: '' }); }],
+    ['competing direct link', (w, tx) => { delete w.recurringItems; w.transactions.push({ ...tx, id: 70408, date: payday }); }],
+    ['part payment', (w, tx) => { delete w.recurringItems; tx.amount = '25'; }],
+    ['competing second part', (w, tx) => { delete w.recurringItems; w.transactions.push({ ...tx, id: 70408, amount: '4' }); }],
+    ['reused ID', (w, tx) => { delete w.recurringItems; w.transactions.push({ ...tx, is_pending: null, amount: '2' }); }],
+    ['partial merchant name', (w, tx) => { delete w.recurringItems; tx.original_name = 'Invented phone accessory'; }],
+    ['generic processor', (w, tx) => { delete w.recurringItems; tx.original_name = 'STRIPE'; }],
+    ['different recurring item', (w, tx) => { delete w.recurringItems; tx.recurring_id = 77777; }],
+    ['no row link', (_w, tx) => { delete tx.recurring_id; }],
+    ['unmatched occurrence', (_w, _tx, matches) => { matches.missingTransactionDates = [payday]; }],
+    ['stale inventory', w => { w.recurringItems.read.requestedWindow.endDate = '2026-10-20'; }],
+    ['wrong provider account', w => { w.recurringItems.read.items[0].criteria.plaidAccountId = '70555'; }],
+    ['wrong currency', w => { w.recurringItems.read.items[0].criteria.currency = 'USD'; }],
+    ['wrong cadence', w => { w.recurringItems.read.items[0].criteria.quantity = 2; }],
+    ['expired item', w => { w.recurringItems.read.items[0].criteria.endDate = '2026-10-20'; }],
+    ['ambiguous provider link', (_w, _tx, matches) => { matches.foundTransactions.push({ ...matches.foundTransactions[0] }); }],
+    ['missing bank description', (_w, tx) => { delete tx.original_name; }],
+    ['wrong merchant', (_w, tx) => { tx.original_name = 'Invented florist'; }],
+    ['processor only', (_w, tx) => { tx.original_name = 'PAYPAL MSP'; }],
+    ['wrong amount', (_w, tx) => { tx.amount = '60'; }],
+    ['wrong account', (w, tx) => { tx.plaid_account_id = w.accounts.find(row => row.id === 'chequing-b').providerId; }],
+    ['pending posting', (_w, tx) => { tx.is_pending = true; }],
+    ['competing due-day debit', (w, tx) => { w.transactions.push({ ...tx, id: 70404, date: payday }); }],
+  ]) {
+    const held = phone(payday, payday, before, edit);
+    assert.equal(held.bill.status === 'PAID', false, label);
+    assert.equal(held.bill.remaining, amount, label);
+    assert.equal(held.packet.representedActuals.some(row => row.id === 'phone'), false, label);
+  }
+  const historicReceipt = phone(payday, payday, before, (w, tx, matches) => {
+    w.transactions.push({ ...tx, id: 70405, date: '2026-09-23' });
+    matches.expectedOccurrenceDates.push('2026-09-23');
+    matches.foundTransactions.push({ date: '2026-09-23', transactionId: 70405 });
+  });
+  assert.equal(historicReceipt.bill.status, 'PAID', 'a unique residual match survives an older same-day receipt');
+  const left = phone(payday, payday, before, (w, tx) => { delete w.recurringItems; delete tx.recurring_id; });
+  const right = phone(payday, payday, before);
+  const outside = phone(payday, payday, '2026-10-20', w => { delete w.recurringItems; });
+  assert.equal(outside.bill.remaining, amount, 'a row link without a provider occurrence stays in the two-day window');
+  assert.equal(right.view(payday).fromTodayFunding.availableNow - left.view(payday).fromTodayFunding.availableNow, amount);
+  for (const [due, postedOn] of [[payday, before], [before, payday], [payday, '2026-10-21']]) {
+    const direct = phone(payday, due, postedOn, w => { delete w.recurringItems; });
+    assert.equal(direct.bill.status, 'PAID');
+    assert.equal(direct.bill.remaining, 0);
+    assert.deepEqual(direct.packet.representedActuals.filter(row => row.id === 'phone')
+      .map(row => [row.date, row.postedOn, row.actual, row.occurrenceLink]), [[due, postedOn, amount, undefined]]);
+    assert.equal(direct.view(payday).fromTodayFunding.availableNow, right.view(payday).fromTodayFunding.availableNow);
+  }
 }
 
 async function checkServedRow(result, paid) {

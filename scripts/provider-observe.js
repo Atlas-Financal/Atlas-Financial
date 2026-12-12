@@ -3931,7 +3931,10 @@ function recurringWithoutPrivatePayroll(source, itemId) {
 function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, rawRecurring, txWindow,
   recurringSchedules = [], originalTransactions = transactions, payrollAsOf = null) {
   for (const tx of transactions || []) if (tx && typeof tx === 'object') LM_MATCHED.delete(tx);
-  const rules = (identityRules || []).filter(rule => rule && rule.settlementFrom === SETTLEMENT_FROM_LM_MATCHED
+  const linkedPaydayBill = rule => paydayBillRule(rule, plan) && postedWindowIsComplete(txWindow)
+    && realIsoDay(txWindow.startDate) && realIsoDay(txWindow.endDate);
+  const rules = (identityRules || []).filter(rule => rule
+    && (rule.settlementFrom === SETTLEMENT_FROM_LM_MATCHED || linkedPaydayBill(rule))
     && rule.eventId && (rule.direction === 'debit' || rule.direction === 'credit')
     // A rule with its own salary-receipt matcher never takes LM's pairing: two matchers could then settle one
     // arrival on different paydays (Codex P2 on #1292). Payroll is the credit rule Q1 opts in.
@@ -3942,6 +3945,7 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
   if (!rules.length || !plan || !read || !Array.isArray(read.items) || read.unexpectedPaginationEvidence !== false) return applied;
   const isDate = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
   for (const rule of rules) {
+    const paydayBill = linkedPaydayBill(rule);
     const id = ruleLunchMoneyRecurringIds(rule)[0];
     if ((identityRules || []).filter(other => other && ruleLunchMoneyRecurringIds(other).includes(id)).length !== 1) continue;
     const items = read.items.filter(item => item && String(item.providerId) === id);
@@ -3972,6 +3976,7 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
     // occurrence and its line names the bill (linkedBillMisfit), while every
     // occurrence stays due and reserved.
     if (new Set(ids).size !== ids.length) {
+      if (paydayBill) continue;
       for (const tx of linked) LM_MATCHED.set(tx, { eventId: rule.eventId, date: null });
       applied.push({ eventId: rule.eventId, reusedTransaction: true });
       continue;
@@ -4009,6 +4014,31 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
     // amount check: an opening keeps its occurrence settled, while a pair that
     // fails the served-price check supplies no actual (#1510 review
     // 7073788253, blockers 1 and 2: one contract on both matching paths).
+    if (paydayBill) {
+      // Only one residual pairing is readable without a new rule. Every
+      // other matched date needs its unique same-day posting. Neither
+      // nearby dates nor the amount can select the occurrence.
+      const offDay = pairs.filter(({ tx, date }) => tx.date !== date);
+      if (offDay.length !== 1 || new Set(foundTx.map(tx => tx.date)).size !== foundTx.length
+          || foundTx.some((tx, i) => tx.date !== found[i].date)) continue;
+      const [{ tx, date }] = offDay;
+      const criteria = items[0].criteria, span = read.requestedWindow;
+      if (!criteria || criteria.granularity !== 'month' || criteria.quantity !== 1
+          || !realIsoDay(criteria.anchorDate) || criteria.anchorDate.slice(8) !== date.slice(8)
+          || (criteria.startDate != null && (!realIsoDay(criteria.startDate) || criteria.startDate > date))
+          || (criteria.endDate != null && (!realIsoDay(criteria.endDate) || criteria.endDate < date))
+          || String(criteria.currency).toLowerCase() !== 'cad'
+          || (criteria.plaidAccountId == null) === (criteria.manualAccountId == null)
+          || String(criteria.plaidAccountId ?? criteria.manualAccountId) !== String(tx.providerAccountId)
+          || (items[0].unavailableFields || []).length
+          || !realIsoDay(span?.startDate) || !realIsoDay(span?.endDate)
+          || span.startDate > tx.date || span.endDate < tx.date || span.endDate < txWindow.endDate) continue;
+      if (tx.date < txWindow.startDate || tx.date > txWindow.endDate || LM_FOUND_ITEM.get(tx) !== id
+          || !paydayBillDebit(tx, date, rule, plan, accountMap, originalTransactions, 3)) continue;
+      LM_MATCHED.set(tx, { eventId: rule.eventId, date });
+      applied.push({ eventId: rule.eventId, matchedDates: 1 });
+      continue;
+    }
     const consistent = pairs.every(({ tx, date }) => {
       const occ = scheduledOccurrence(plan, rule.eventId, date);
       if (privatePayroll) {
@@ -4038,6 +4068,57 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
 
 const OFF_DUE_BILL_RELATION = 'off-due-bill';
 const OFF_DUE_BILL_DAYS = 2;
+
+// Rule 17, Grok Bot on #2488. The recurring item identifies a
+// bill, not an occurrence. Preserve the due period only for a unique,
+// posted, whole debit straddling payday. Never widen a custom matcher.
+function paydayBillRule(rule, plan) {
+  if (rule.direction !== 'debit' || rule.atlasAccountId !== 'chequing-a' || rule.settlementFrom
+      || rule.postingDateRule || rule.settlesWhen || rule.transactionKind || rule.sameAccountSplitLegs
+      || ruleLunchMoneyRecurringIds(rule).length !== 1) return false;
+  const candidates = (plan?.bills || []).filter(row => row && row.id === rule.eventId);
+  const bill = candidates[0];
+  return candidates.length === 1 && bill.frequency === 'monthly' && bill.payingAccount === rule.atlasAccountId
+    && Number.isFinite(bill.amount) && bill.amount > 0 && Forecast.billAffectsJointCash(bill, plan);
+}
+
+function paydayBillDebit(tx, date, rule, plan, accountMap, originals, days = OFF_DUE_BILL_DAYS) {
+  const [id] = ruleLunchMoneyRecurringIds(rule);
+  const bank = offDueBankDescription(tx), amount = lunchMoneyDebitAmount(tx.amount);
+  const mapping = mappingFor(accountMap, tx.providerAccountId);
+  if (String(tx.recurringId) !== id || !bank || !realIsoDay(date) || !realIsoDay(tx.date)
+      || tx.date === date || Math.abs(Forecast.diffDays(tx.date, date)) > days
+      || mapping?.canonical?.id !== rule.atlasAccountId || !ruleCurrencyQualified(tx, rule)
+      || !offDueBillDebit(tx, mapping, amount, plan) || identityEvidenceExcluded(tx, rule)
+      || aboveRangeIdentityConflict(rule, tx)) return false;
+  const categories = ruleLunchMoneyCategoryIds(rule);
+  if (tx.categoryId != null && categories.length && !categories.includes(String(tx.categoryId))) return false;
+  const originalsForRule = ruleOriginalNamePatterns(rule);
+  const patterns = originalsForRule.length ? originalsForRule : rulePayeePatterns(rule);
+  if (!patterns.some(pattern => anyIdentityFieldMatches([bank], pattern, 'exact'))) return false;
+  const posted = Forecast.spendingCycle(plan, tx.date), due = Forecast.spendingCycle(plan, date);
+  if (!posted || !due || posted.start === due.start) return false;
+  const occurrence = scheduledOccurrence(plan, rule.eventId, date);
+  if (occurrence.length !== 1 || occurrence[0].kind !== 'bill' || !Number.isFinite(occurrence[0].amount)
+      || !(occurrence[0].amount < 0) || Math.abs(amount + occurrence[0].amount) > IDENTITY_AMOUNT_EPSILON) return false;
+  // Unknown posting status, splits and another debit with the same
+  // identity cannot be resolved by comparing amounts.
+  let seen = 0;
+  for (const row of originals) {
+    if (!row) continue;
+    if (String(row.providerTransactionId) === String(tx.providerTransactionId)) { seen++; continue; }
+    // A second full same-day match gets its own claim in the graph.
+    // Both claims must reach it so neither appears uniquely paid.
+    if (row.date === date && hasPostedReceipt(row) && String(row.recurringId) === id
+        && offDueBankDescription(row) === bank && lunchMoneyDebitAmount(row.amount) === amount) continue;
+    if (row.providerAccountId !== tx.providerAccountId
+        || (String(row.recurringId) !== id && offDueBankDescription(row) !== bank)) continue;
+    const rivalAmount = lunchMoneyDebitAmount(row.amount);
+    if ((!realIsoDay(row.date) || Math.abs(Forecast.diffDays(row.date, date)) <= days)
+        && (rivalAmount == null || rivalAmount > 0)) return false;
+  }
+  return seen === 1;
+}
 
 function offDueBillDebit(tx, mapping, amount, plan) {
   if (!mapping?.canonical || atlasAccountRole(mapping) !== 'household-cash'
@@ -4114,13 +4195,19 @@ function addOffDueBillHits(input, rules, billIds, postedIdCount, eventHits) {
     }
 
     for (const [id, tx] of byId) {
-      if (claimed.has(id) || tx.recurringId || LM_FOUND_ITEM.has(tx) || LM_MATCHED.has(tx)
+      if (claimed.has(id) || LM_FOUND_ITEM.has(tx) || LM_MATCHED.has(tx)
         || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)) continue;
+      // A row link may stand on its own corroborating evidence only
+      // when there is no inventory to contradict it. A missing, disputed
+      // or failed provider match in an actual read keeps its hold.
+      const rowLink = tx.recurringId && input.rowLinksOnly === true && paydayBillRule(rule, plan)
+        && rule[RULE_SET_RECURRING_OWNERS]?.get(String(tx.recurringId))?.size === 1;
+      if (tx.recurringId && !rowLink) continue;
       const exactNote = billPaidTie(tx, [rule]);
       const description = offDueBankDescription(tx);
       const earlier = exactNote ? [] : history.filter(prior => prior.account === tx.providerAccountId
         && prior.description === description && prior.postedOn < tx.date);
-      if (!exactNote && (!earlier.length || (originalPatterns.length
+      if (!rowLink && !exactNote && (!earlier.length || (originalPatterns.length
         && !originalPatterns.some(pattern => anyIdentityFieldMatches(identityOriginalNameFields(tx), pattern))))) continue;
       const mapping = mappingFor(accountMap, tx.providerAccountId);
       const amount = lunchMoneyDebitAmount(tx.amount);
@@ -4134,12 +4221,14 @@ function addOffDueBillHits(input, rules, billIds, postedIdCount, eventHits) {
       const dates = scheduleByPosting.get(tx.date).filter(occurrence => occurrence.id === rule.eventId);
       if (dates.length !== 1 || dates[0].date === tx.date) continue;
       const [{ date, amount: scheduledAmount }] = dates;
-      if (!exactNote && !earlier.some(prior => prior.date < date)) continue;
+      if (rowLink) {
+        if (!paydayBillDebit(tx, date, rule, plan, accountMap, input.preCollapseTransactions)) continue;
+      } else if (!exactNote && !earlier.some(prior => prior.date < date)) continue;
       const scheduledDebit = Math.abs(Number(scheduledAmount));
       if (!Number.isFinite(scheduledDebit) || scheduledDebit === 0 || !billDebitWithinRange(rule, amount, scheduledDebit)) continue;
 
       const key = rule.eventId + '@' + date;
-      if (eventHits.get(key)?.some(hit => {
+      if (!rowLink && eventHits.get(key)?.some(hit => {
         const incumbent = byId.get(String(hit.providerTransactionId));
         return hit.postingDateRelation === LM_MATCHED_RELATION || (incumbent
           && (recurringIds.includes(incumbent.recurringId) || recurringIds.includes(LM_FOUND_ITEM.get(incumbent))));
@@ -5793,6 +5882,8 @@ function observeCore(input, capture) {
     : undefined);
   const hitGroups = representedEventHitGroups({
     transactions: collapsed.transactions,
+    rowLinksOnly: input.payload?.recurringItems == null,
+    preCollapseTransactions,
     accountMap: mapDoc,
     plan: planForIdentity,
     identityRules: matchingRules,
