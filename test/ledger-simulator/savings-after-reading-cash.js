@@ -56,12 +56,38 @@ async function read(event, day, ...edits) {
   const card = page.context().recommendation.payPeriodViews.find(view => view.timelineRole === 'current').stackSummary.savings;
   const advice = F.recommend(data.plan, F.budgetAsOf(data), F.budgetRecommendInputs(data));
   return {
+    balance: card.totals.balance,
+    sheet: page.sandbox.StackSheet.html(page.context(), 'savings:commitment:kite'),
     card: new Map(card.items.map(item => [item.id.replace('commitment:', ''), item.saved])),
     native: new Map((advice.savingsFunding.backing.items || []).map(item => [item.id, item.saved])),
     unallocated: card.totals.unallocated,
   };
 }
 async function proveSavingsAfterReadingCash() {
+  // #2415. The 80 left a pot reported at 290. No tag means neither
+  // 251.85 goal has any spending. Date order puts all 210 on the first.
+  const untag = input => {
+    const tx = input.payload.transactions.find(row => row.tag_ids?.includes(72101));
+    tx.tag_ids = [];
+    tx.status = 'unreviewed';
+  };
+  for (const [when, reading, shares, balance, edits] of [
+    ['after reading', reportedAt(4, 290), [210, 0], 290, []],
+    ['before reading', reportedAt(6, 210), [210, 0], 210, []],
+    ['no item links', reportedAt(4, 290), [210, 0], 290, [input => { delete input.accountMap.savingsLinks; }]],
+    ['pending', reportedAt(4, 290), [251.85, 38.15], 290, [markPending]],
+    ['same day', reportedAt(5, 290), [null, null], 290, []],
+  ]) {
+    const got = await read(debit(5, 8000), 6, reading, ...edits, untag);
+    assert.equal(got.balance, balance, when + ': keep the dated bank amount');
+    for (const branch of [got.native, got.card]) {
+      assert.deepEqual(['kite', 'loom'].map(id => branch.get(id) ?? null), shares, when);
+    }
+    assert.equal(got.unallocated, when === 'same day' ? null : 0, when);
+    if (when !== 'no item links') assert.match(got.sheet, /<dt>Spent<\/dt>[^]*?\$0/, when + ': no goal spend');
+  }
+  const separate = await read(debit(5, 8000), 6, reportedAt(4, 700), untag);
+  assert.equal(separate.unallocated, 116.30, '700 less 80 and both goals leaves exactly 116.30');
   const cases = [
     // [label, event, read day, edits, other-goal share (loom) both readers must show]
     ['open card purchase paid after the reading, pool-named', cardPurchase(), 5, [reportedAt(2, 290)], 9.16],

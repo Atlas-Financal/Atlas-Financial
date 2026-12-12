@@ -107,12 +107,11 @@ for (const [state, saved, gap] of [['absent', 500, 100], ['pending', 500, 100],
   assert.deepEqual(gift, [saved, gap], state + ' refund: gift [saved, still to fund]');
   assert.equal(stock, 1000, state + ' refund: dated stock');
 }
-// An unlinked Savings debit is not an item payment: no E term (owner policy:
-// the dated reported stock is used as reported).
+// #2415: a posted withdrawal is gone even without an item link. The
+// dated stock stays 1000 and neither 600 need changes. Only 500 remains.
 {
   const w = world(1000, '2026-10-10', [{ date: '2026-10-12', amount: 500, account: 'savings', category: 'Groceries' }]);
-  const r = engine(w);
-  assert.deepEqual([r.trip, r.gift], [[600, 600], [400, 200]], 'unlinked later Savings debit: shares as reported');
+  expect('unlinked later Savings debit', w, { trip: [500, 600], gift: [0, 600], stock: 1000 });
 }
 
 // --------------------------------------- card charge paid from Savings (E)

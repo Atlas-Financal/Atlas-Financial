@@ -1731,7 +1731,7 @@
     reported ? savingsReportBeforeTaggedDebit.get(reported) : undefined;
   // One account boundary: qualify posted evidence and compare its own cutoff.
   // The incumbent owns pair identity; never reconstruct or adjust a report.
-  function savingsReportedMovementCoherence(plan, day, opts, reported) {
+  function savingsReportedMovementCoherence(plan, day, opts, reported, withdrawals) {
     const packet = currentPeriodActualsPacket(opts), transactions = packet?.transactions;
     const accounts = new Set(reported.accountIds), byId = new Map();
     const unknown = 'A savings movement lacks unique, qualified posted evidence. Balance-cutoff inclusion is unproven; bank backing and new contributions are withheld.';
@@ -1810,11 +1810,22 @@
       const item = savingsItemMember(tx, plan, { packet });
       // The category link must also be the same proved settlement
       // membership that the net backing allocation uses.
+      const settled = savingsItemMember(tx, plan, { packet }, true);
       const linkedCharge = item?.direction === 'charge' && (item.tagged === true
-        || savingsItemMember(tx, plan, { packet }, true)?.occurrenceKey === item.occurrenceKey);
-      if (linkedCharge) {
+        || settled?.occurrenceKey === item.occurrenceKey);
+      // #2415. The posted withdrawal changes available backing even if no
+      // goal owns it. Leave item charges, transfers and card payments with
+      // their existing readers. Never assign this cash to an item or net
+      // it against an unrelated item refund.
+      const direct = !item && !settled && !tx.isLedgerGroup && !tx.coverageCurrencyConflict
+        && !tx.provedPayerReceipt && !payingSidePayment(tx) && !pendingHoldReleaseLeg(tx, packet);
+      if (direct) {
+        const sum = withdrawals.cents + savingsCents(tx.amount);
+        if (sameDay || !ledgerInt(sum)) withdrawals.reason = uncertain;
+        else withdrawals.cents = sum;
+      }
+      if ((linkedCharge || direct) && (sameDay || !savingsReportBeforeTaggedDebit.has(reported))) {
         savingsReportBeforeTaggedDebit.set(reported, sameDay ? 'savings-balance-withdrawal-order-unconfirmed' : null);
-        if (sameDay) break;
       }
     }
     const checked = new Set();
@@ -2056,7 +2067,8 @@
     const reportedKnown = config.status === 'ready' && config.pools.every(p => p.role === 'purpose-reserve')
       && observations?.accounts?.length === 2 && reported?.status === 'ready'
       && Number.isSafeInteger(reported[savingsReportedCents]);
-    const coherenceReason = reportedKnown ? savingsReportedMovementCoherence(plan, day, opts, reported) : null;
+    const withdrawals = { cents: 0, reason: null };
+    const coherenceReason = reportedKnown ? savingsReportedMovementCoherence(plan, day, opts, reported, withdrawals) : null;
     // Requirement knowledge can extend beyond permission to project payroll.
     // Reuse native recurrence and funding rows; do not import a PDF scenario.
     let end = knowledgeHorizon(plan, day, opts).end;
@@ -2212,7 +2224,7 @@
     const itemLiabilities = allocationReason ? { rows: null, reason: null }
       : savingsReportedItemLiabilities(plan, day, opts, reported, coherenceReason,
         new Set(items.filter(item => item.finished).map(item => item.key)));
-    const allocationHold = allocationReason || itemLiabilities.reason;
+    const allocationHold = allocationReason || itemLiabilities.reason || withdrawals.reason;
     const allocationReady = !allocationHold;
     // Decision 1 (owner 2026-10-29): a hold caused only by the movement
     // coherence check (a movement that cannot be uniquely qualified) is
@@ -2237,6 +2249,7 @@
     const ready=!reason; let left=null;
     if (allocationReady) {
       const cardReserves = savingsLinkTarget.cardReserves(plan, day, opts, reported, true);
+      if (withdrawals.cents) itemLiabilities.rows.push({ ref: 'withdrawals-after-balance', cents: withdrawals.cents });
       const pool = savingsLedgerPool({ cashCents: reported[savingsReportedCents], liabilities: itemLiabilities.rows,
         needs: items.map((item, rank) => ({ key: item.key, needDate: item.date, rank, unpaidCents: item.needCents,
           // Finished: no item-attributed reserve. An open goal whose claim already nets its tagged Spent does not hold that same spend
