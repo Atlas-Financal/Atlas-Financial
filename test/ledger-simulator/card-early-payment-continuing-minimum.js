@@ -312,6 +312,61 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   assert.equal(creditLine(laterProved.due).minimumCovered.value, true);
   assert.equal(laterProved.row.cashPaid, 25);
   assert.equal(laterProved.row.cashSentDates.join(), '2026-11-26');
+  // #2488 R1–R4. Two independent $25 debits less one posted issuer
+  // reversal leave exactly $25. A card entry is not a cash refund to Bills.
+  const reversal = (account = 'card', edit = {}) => [account, 25, '2026-11-11', 'purchase',
+    { payee: 'PAYMENT REVERSED', original_name: 'PAYMENT REVERSED', category_name: 'Transfer', ...edit }];
+  const afterReturn = (rows, asOf = '2026-11-12') => read(rows, { asOf, closeDay: 23, peerMinimum: 25,
+    shape: { ...twoStatements, minimumDate: '2026-11-06', opening: '2026-09-25' } });
+  for (const [label, markedEarly, sent, returned] of [
+    ['R3', false, 1, 1], ['R1', true, 2, 1], ['R2', false, 2, 1],
+    ['R4', true, 2, 2], ['both ordinary returned', false, 2, 2], ['one marked returned', true, 1, 1],
+  ]) {
+    const rows = Array.from({ length: sent }, () => markedEarly ? marked(25, '2026-11-10') : pay(25, '2026-11-10')).flat();
+    for (let n = 0; n < returned; n++) rows.push(reversal());
+    const expected = sent > returned;
+    for (const order of [rows, rows.slice().reverse()]) {
+      const result = await afterReturn(order);
+      const line = creditLine(earlier(result));
+      assert.equal(line.minimumCovered.value, expected, label + ': Credit follows net surviving evidence');
+      assert.equal(earlierRow(result).paidState === 'paid', expected, label + ': Bills agrees');
+      assert.equal(line.minimumPaid.amount, expected ? 25 : 0, label);
+      assert.equal(line.postedPaymentSent.amount, sent * 25, label + ': gross cash sent stays visible');
+      assert.equal(creditLine(result.due).minimumCovered.value, 'unknown', label + ': next statement stays open');
+      assert.equal(result.row.status, 'still due');
+      assert.equal(result.coverage.status, 'unavailable', 'an unpaired return cannot free the spending reserve');
+      assert.equal(earlier(result).fromTodayFunding.availableNow, null);
+      assert.ok(!result.paymentEvidence.some(p => p.creditRef || p.receiptId || p.coverageRef));
+    }
+  }
+  const twoPaid = [...pay(25, '2026-11-10'), ...pay(25, '2026-11-10')];
+  const priorPurchase = ['card', 25, '2026-11-09', 'purchase'];
+  for (const category_name of ['Transfer', 'Credit Card Payment']) {
+    const shop = await afterReturn([priorPurchase, ...twoPaid, reversal('card', { category_name })]);
+    assert.equal(earlierRow(shop).paidState, 'paid');
+    assert.equal(creditLine(earlier(shop)).minimumPaid.amount, 25);
+    assert.equal(shop.coverage.payments.reduce((s, p) => s + p.minimumPayment, 0), 25);
+    assert.equal(shop.coverage.payments.reduce((s, p) => s + p.backfill, 0), 0, 'returned cents cannot fund a purchase');
+    assert.equal(earlier(shop).fromTodayFunding.availableNow, null);
+  }
+  const bothKept = await afterReturn([priorPurchase, ...twoPaid]);
+  assert.equal(bothKept.coverage.payments.reduce((s, p) => s + p.backfill, 0), 25);
+  const repaid = await afterReturn([...pay(25, '2026-11-10'), reversal(), ...pay(25, '2026-11-16')], '2026-11-16');
+  assert.equal(earlierRow(repaid).paidState, 'paid', 'an independently verified replacement payment stands');
+  assert.equal(creditLine(earlier(repaid)).minimumPaid.amount, 25);
+  assert.equal(repaid.paymentEvidence.length, 1);
+  assert.equal(repaid.paymentEvidence[0].postedOn, '2026-11-16');
+  const partialReturn = reversal();
+  partialReturn[1] = 10;
+  const uncertain = await afterReturn([...twoPaid, partialReturn]);
+  assert.notEqual(earlierRow(uncertain).paidState, 'paid', 'unequal returns cannot prove a surviving group');
+  assert.notEqual(creditLine(earlier(uncertain)).minimumCovered.value, true);
+  for (const extra of [reversal('card2'), reversal('card', { is_pending: true, status: 'pending' }),
+    ['card', 25, '2026-11-11', 'purchase', { payee: 'Invented grocer' }]]) {
+    const valid = await afterReturn(pay(25, '2026-11-10').concat([extra]));
+    assert.equal(creditLine(earlier(valid)).minimumCovered.value, true, 'a different, pending or ordinary row does not cancel payment');
+    assert.equal(earlierRow(valid).paidState, 'paid');
+  }
   // Overlap cases from the independent review. Check the real opening and
   // an unqualified one so a Bills fallback cannot conceal a disagreement.
   for (const opening of ['2026-09-25', null]) {

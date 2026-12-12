@@ -456,6 +456,10 @@
     // on the card the note names: the issuer's own receipt of that payment
     // (lead dispatch U4, option A). Read by the observer only.
     const notedCreditPairs = [], reversedPairs = new Set(), minimumGroups = [];
+    const issuerReturns = rows.filter(tx => tx?.cardPaymentReversal === true && tx.pending === false
+      && tx.savingsPostingEvidence === 'posted' && tx.accountRole === 'revolving-credit'
+      && unit(tx) && money(tx) > 0 && cardId(tx) && savingsDate(tx.date) && tx.date <= asOf);
+    const returnedAfter = (account, day) => issuerReturns.filter(tx => cardId(tx) === account && tx.date >= day);
     // Any paired payment reversal on the ledger: a twin beside one is never bounded here.
     let paymentReversalSeen = false;
     const derivedPolicy = aggregate ? { rule: CARD_COVERAGE_AGGREGATE_RULE, opening: policy.opening,
@@ -683,7 +687,17 @@
                 && all.every(l => !l.paired && l.tx.pending === false && l.tx.savingsPostingEvidence === 'posted'
                   && !l.tx.isGroup && !l.tx.parentId && !l.tx.paymentAllocation && !l.tx.contradictoryEvidence
                   && !l.tx.pendingPostedAmbiguous && !l.tx.pendingPostedDuplicate && l.tx.date >= origin)) {
-              minimumGroups.push({ card: leg.account, debits: cash.map(c => c.tx.coverageRef) });
+              // The group has one amount per leg. Subtract each posted
+              // issuer return once from this set, without selecting an
+              // individual receipt or assuming any cash came back to Bills.
+              const returns = returnedAfter(leg.account, cash.map(c => c.tx.date).sort()[0]);
+              if (returns.length < cash.length && returns.every(tx => money(tx) === leg.cents
+                  && tx.coverageRef && !refs.includes(tx.coverageRef) && !tx.parentId && !tx.isGroup
+                  && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.contradictoryEvidence
+                  && all.every(l => l.tx.date <= tx.date))
+                  && new Set(returns.map(tx => tx.coverageRef)).size === returns.length) {
+                minimumGroups.push({ card: leg.account, debits: cash.map(c => c.tx.coverageRef), returnCount: returns.length });
+              }
             }
           }
           if (new Set(group.map(cohortSignature)).size !== 1 || new Set(cash.map(cohortSignature)).size !== 1) continue;
@@ -995,6 +1009,15 @@
         return !!note && note.destination === account && note.byAmount !== true && !cardPaymentDestinationConflict(tx);
       };
       const laterPayments = laterMinimums(plan, packet, asOf, minimumRows, paid, confirmedCardPaymentNote);
+      // Without surviving statement evidence the gross debit must not
+      // reappear as a minimum via either the ledger or the payer fallback.
+      for (const pair of paid) {
+        const tx = pair.cash.tx, account = pair.card.account;
+        if (tx.cardMinimumOwned || !issuerReturns.length) continue;
+        const returns = returnedAfter(account, tx.date);
+        if (returns.length) disputedMinimumDebits.set(tx, { account, start: periodOf(tx.date),
+          ambiguous: returns.some(r => money(r) !== pair.cash.cents) });
+      }
       const excludeMinimum = pair => disputedMinimumDebits.has(pair.cash.tx)
         || (pair.cash.tx.cardMinimumBeforeClose === true && pair.cash.tx.cardMinimumOwned !== true);
       // #2439: a category can prove statement ownership before the issuer
@@ -1173,14 +1196,17 @@
             pair.minimumCents = toMinimum; pair.minimumParts = minimumParts;
             if (repaymentCarryCandidates && start === currentPeriodStart)
               pair.confirmedMinimumCents = confirmedNote && !later ? toMinimum : 0;
-            // An excluded payment cannot establish purchase backfill.
-            const { taken, left } = excluded ? { taken: [], left: amount }
+            // A surviving group can prove one minimum without proving
+            // which payment remained. Its gross remainder cannot repay
+            // purchases, prior debt or a second statement.
+            const holdRemainder = excluded || returnedAfter(account, pair.cash.tx.date).length > 0;
+            const { taken, left } = holdRemainder ? { taken: [], left: amount }
               : consume(state, amount, 'covered', 'aggregate-coverage');
             // Household chequing only: a Savings (reserve) funded payment's cents
             // already left the Savings pool, never Balance After Deductions' cash.
             let beyond = left;
             // A carried line is not the period's own minimum: a payment beyond it still meets the card's next minimum early.
-            if (!excluded && payDownOnly.has(account) && left > 0 && !minimums.some(m => !m.carriedFrom)) {
+            if (!holdRemainder && payDownOnly.has(account) && left > 0 && !minimums.some(m => !m.carriedFrom)) {
               const next = minimumRows.filter(row => row.debtId === account)
                 .flatMap(row => obligationOccurrences(row, addDays(start, 1), addDays(start, 120))
                   .map(occurrence => ({ key: row.id + '@' + (occurrence.scheduledDate || occurrence.date),
@@ -1214,7 +1240,7 @@
             }
             const backfill = amount - left;
             used.add(pair.card.tx.coverageRef); used.add(pair.cash.tx.coverageRef);
-            const residualPurpose = left > 0 ? (excluded ? 'other' : 'prior-debt') : null;
+            const residualPurpose = left > 0 ? (holdRemainder ? 'other' : 'prior-debt') : null;
             derivedPolicy.payments.push({ id: pair.card.tx.coverageRef, confirmed: true, derived: true,
               debitRef: pair.cash.tx.coverageRef, creditRef: pair.card.tx.coverageRef,
               allocations: taken.map(part => ({ purchaseRef: part.ref, amount: part.amount })),
@@ -1859,11 +1885,14 @@
       ...(aggregate ? { savingsFunded: issues.length || twinCopy(row) || cardIssues.has(row.accountId) ? null : (savingsFundedByRef.get(row.ref) || 0) / 100 } : {}),
     }]));
     // A payment that a reversal cut (wholly or partly) is not a receipt (Codex P1, #1316).
-    const noteReceipts = notedCreditPairs.filter(pair => !reversedPairs.has(pair))
+    const noteReceipts = notedCreditPairs.filter(pair => !reversedPairs.has(pair)
+      && !returnedAfter(pair.card.account, pair.cash.tx.date).length)
       .map(pair => ({ debitRef: pair.cash.tx.coverageRef, card: pair.card.account }));
     if (!paymentReversalSeen && !reversedPairs.size && !sourceUnconfirmed.length && !purposeUnconfirmed.length
         && !destinationUnconfirmed.length && !pendingPaymentLeg
-        && issues.every(problem => ['coverage-payment-pair-ambiguous', 'coverage-opening-not-pay-period-start'].includes(problem.code))) {
+        && issues.every(problem => ['coverage-payment-pair-ambiguous', 'coverage-opening-not-pay-period-start'].includes(problem.code)
+          || (['coverage-purchase-purpose-unconfirmed', 'coverage-payment-reversal-unconfirmed'].includes(problem.code)
+            && issuerReturns.some(tx => tx.coverageRef && tx.coverageRef === problem.ref)))) {
       for (const group of minimumGroups) if (!cardIssues.has(group.card)) opts.onMinimumGroup(group);
     }
     if (principalDay) lastUnbudgetedPrincipal.set(publication, principalDay);

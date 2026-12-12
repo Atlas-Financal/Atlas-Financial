@@ -33,6 +33,11 @@ function categoryDebt(category) {
 }
 
 const STATEMENT_NOTE = 'card-statement-minimum-note';
+// Existing issuer reversal identity. Only its boolean may leave the
+// observer. A merchant refund or an ordinary purchase is not a return.
+function paymentReversal(tx) {
+  return /payment.*revers|revers.*payment/i.test(`${tx.payee || ''} ${tx.originalName || ''}`);
+}
 function statementNote(text) {
   const lines = typeof text === 'string' ? text.split(/\r?\n/).filter(line => /^\s*minimum:/i.test(line)) : [];
   if (!lines.length) return undefined;
@@ -191,6 +196,9 @@ function observe(input) {
       verifiedIndependentOwnerDebitIds })) continue;
     // A posted reversal of this categorized movement withdraws derived proof.
     // A generic purchase refund is not silently interpreted as a payment reversal.
+    const issuerReturns = transactions.filter(other => other !== tx && other.pending !== true
+      && other.currency === 'cad' && iso(other.date) && other.date >= tx.date && other.date <= asOf
+      && paymentReversal(other) && mapping(other)?.canonical?.id === debtId);
     const reversed = transactions.some(other => other !== tx && other.pending !== true
       && other.currency === 'cad' && iso(other.date) && other.date >= tx.date && other.date <= asOf
       && ((other.minimumCategoryDebt === debtId && other.amount < 0
@@ -200,18 +208,26 @@ function observe(input) {
           // card category outranks that alias for a funding-side return.
           && (!CARD_IDS.has(other.minimumCategoryDebt) || other.minimumCategoryDebt === debtId)
           && mapping(other)?.canonical?.id === map.canonical.id
-          && matchesReversalIdentity?.(other, target.row))
-        || (/payment.*revers|revers.*payment/i.test(`${other.payee || ''} ${other.originalName || ''}`)
-          && mapping(other)?.canonical?.id === debtId)));
+          && matchesReversalIdentity?.(other, target.row))));
     if (reversed) continue;
-    hits.push({ tx, map, amount, debitId, explicit: assigned, premature, byNote: !!byNote, ...target });
+    // A return rejects a single payment. For a closed set of equal
+    // payments only, Forecast can still prove a surviving minimum.
+    if (issuerReturns.some(r => ![r.payee, r.originalName].some(s => /^\s*payment\s+reversed\s*$/i.test(s))
+        || r.pending !== false || isExplicitlyPosted?.(r) !== true
+        || r.contradictoryEvidence || r.isGroup || r.parentId || cents(r.amount) !== amount)) continue;
+    hits.push({ tx, map, amount, debitId, explicit: assigned, premature, byNote: !!byNote,
+      returnCount: issuerReturns.length, ...target });
   }
   for (const hit of hits) {
     const { tx, map, row, original, debitId, byNote, explicit } = hit;
     // A stable debit cannot confirm several cycles. Overlap is admitted
     // only with a valid assignment or proof shared by the entire group.
     if (transactions.filter(t => t.providerTransactionId === tx.providerTransactionId && t.pending !== true).length !== 1) continue;
-    const cohort = hits.filter(h => h.row.id === row.id && h.original === original);
+    const same = hits.filter(h => h.row.id === row.id && h.original === original);
+    // A payment made after the return stands on its own evidence.
+    // Never use the earlier group to absorb that later debit.
+    if (hit.returnCount && same.some(h => !h.returnCount)) continue;
+    const cohort = hit.returnCount ? same : same.filter(h => !h.returnCount);
     let groupCandidate = false;
     if (cohort.length > 1) {
       // A premature marker cannot undo a valid assignment. When all the
@@ -232,12 +248,14 @@ function observe(input) {
         groupCandidate = true;
       }
     }
+    if (hit.returnCount && (!groupCandidate || hit.returnCount >= cohort.length
+        || cohort.some(h => h.returnCount !== hit.returnCount))) continue;
     packet.payments.push({ id: row.id, scheduledDate: original, confirmed: true,
       intent: 'minimum', debitId, postedOn: tx.date, amount: tx.amount,
       currency: 'cad', fundingAccountId: map.canonical.id, pending: false, cashIncludedAsOf: asOf,
       movementIdentity: { source: SOURCE, debitId },
       ...(explicit ? { evidence: STATEMENT_NOTE } : byNote ? { evidence: 'card-payment-note', coverageRef: coverageReference(tx), debtId: row.debtId } : {}),
-      ...(groupCandidate ? { groupCandidate: true } : {}),
+      ...(groupCandidate ? { groupCandidate: true, returnCount: hit.returnCount } : {}),
       ...(verifiedIndependentOwnerDebitIds.length ? { verifiedIndependentOwnerDebitIds } : {}) });
   }
   // Payment pending: one pending categorized debit for one occurrence, with no
@@ -262,14 +280,14 @@ function qualifyNotePayments(packet, receipts, groups = []) {
   const payments = [];
   for (const p of packet.payments) {
     if (p?.evidence !== 'card-payment-note') { payments.push(p); continue; }
-    const { coverageRef, debtId, groupCandidate, ...kept } = p;
+    const { coverageRef, debtId, groupCandidate, returnCount, ...kept } = p;
     if (groupCandidate) {
       const same = packet.payments.filter(x => x.groupCandidate && x.id === p.id
         && x.scheduledDate === p.scheduledDate && x.debtId === debtId);
       const refs = new Set(same.map(x => x.coverageRef));
       if (same.length > 1 && refs.size === same.length && groups.some(g => g.card === debtId
           && g.debits.length === same.length && new Set(g.debits).size === same.length
-          && g.debits.every(ref => refs.has(ref)))) {
+          && g.debits.every(ref => refs.has(ref)) && (g.returnCount || 0) === returnCount)) {
         payments.push({ ...kept, evidence: 'household-minimum-cohort' });
       }
       continue;
@@ -279,4 +297,4 @@ function qualifyNotePayments(packet, receipts, groups = []) {
   return { ...packet, payments };
 }
 
-module.exports = { SOURCE, CATEGORIES, NOTE_CARD_IDS, categoryDebt, precedesMarkedStatement, observe, qualifyNotePayments };
+module.exports = { SOURCE, CATEGORIES, NOTE_CARD_IDS, categoryDebt, paymentReversal, precedesMarkedStatement, observe, qualifyNotePayments };
