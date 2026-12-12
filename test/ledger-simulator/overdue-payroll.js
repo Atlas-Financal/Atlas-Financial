@@ -29,6 +29,7 @@ function checkPeriodProof() {
     { now: () => new Date(date(14) + 'T23:00:00Z') });
   const saved = capture(9);
   const p = saved.content.publication;
+  assert.equal(saved.content.closingState, 'complete-at-capture');
   assert.equal(p.budgetProgress.income.actual.amount, 2314.42);
   assert.equal(p.budgetProgress.income.actual.completeness, 'complete');
   assert.equal(p.budgetProgress.bills.actual.completeness, 'complete');
@@ -40,7 +41,8 @@ function checkPeriodProof() {
   for (const rejected of [capture(14), capture(9, 1600), capture(9, 3437, true)]) {
     const other = rejected.content.publication;
     assert.notEqual(other.budgetProgress.bills.actual.completeness, 'complete');
-    assert.equal(other.closeStackSurplus, null, 'neither partial, pending nor next-period money completes this close');
+    assert.equal(rejected.content.closingState, 'provisional');
+    assert.equal(other.closeStackSurplus, undefined, 'neither partial, pending nor next-period money completes this close');
   }
   assert.equal(History.replayPublication(saved).closeStackSurplus.amount, 2253.77);
 }
