@@ -224,10 +224,12 @@ function observe(input) {
     // only with a valid assignment or proof shared by the entire group.
     if (transactions.filter(t => t.providerTransactionId === tx.providerTransactionId && t.pending !== true).length !== 1) continue;
     const same = hits.filter(h => h.row.id === row.id && h.original === original);
-    // A payment made after the return stands on its own evidence.
-    // Never use the earlier group to absorb that later debit.
-    if (hit.returnCount && same.some(h => !h.returnCount)) continue;
-    const cohort = hit.returnCount ? same : same.filter(h => !h.returnCount);
+    // A replacement can be near enough to compete for the same receipt.
+    // Only equal, eligible notes may be considered together across a return.
+    const newer = same.filter(h => !h.returnCount);
+    const cohort = !newer.length || same.every(h => !h.explicit && h.byNote
+      && h.amount === hit.amount && h.tx.date <= h.event.date) ? same : newer;
+    if (!cohort.includes(hit)) continue;
     let groupCandidate = false;
     if (cohort.length > 1) {
       // A premature marker cannot undo a valid assignment. When all the
@@ -248,8 +250,7 @@ function observe(input) {
         groupCandidate = true;
       }
     }
-    if (hit.returnCount && (!groupCandidate || hit.returnCount >= cohort.length
-        || cohort.some(h => h.returnCount !== hit.returnCount))) continue;
+    if (hit.returnCount && (!groupCandidate || hit.returnCount >= cohort.length)) continue;
     packet.payments.push({ id: row.id, scheduledDate: original, confirmed: true,
       intent: 'minimum', debitId, postedOn: tx.date, amount: tx.amount,
       currency: 'cad', fundingAccountId: map.canonical.id, pending: false, cashIncludedAsOf: asOf,
@@ -284,11 +285,23 @@ function qualifyNotePayments(packet, receipts, groups = []) {
     if (groupCandidate) {
       const same = packet.payments.filter(x => x.groupCandidate && x.id === p.id
         && x.scheduledDate === p.scheduledDate && x.debtId === debtId);
-      const refs = new Set(same.map(x => x.coverageRef));
-      if (same.length > 1 && refs.size === same.length && groups.some(g => g.card === debtId
-          && g.debits.length === same.length && new Set(g.debits).size === same.length
-          && g.debits.every(ref => refs.has(ref)) && (g.returnCount || 0) === returnCount)) {
+      const proved = candidates => {
+        const refs = new Set(candidates.map(x => x.coverageRef));
+        // Each debit sees the later returns. The earliest sees all of
+        // them, so summing those counts would subtract the same return twice.
+        const returns = Math.max(...candidates.map(x => x.returnCount || 0));
+        return candidates.length > 1 && refs.size === candidates.length && groups.some(g => g.card === debtId
+          && g.debits.length === candidates.length && new Set(g.debits).size === candidates.length
+          && g.debits.every(ref => refs.has(ref)) && (g.returnCount || 0) === returns);
+      };
+      if (proved(same)) {
         payments.push({ ...kept, evidence: 'household-minimum-cohort' });
+      } else if (!returnCount && same.some(x => x.returnCount)) {
+        // A later, independently matched payment can stand on its own
+        // when it is outside the earlier receipts' pairing window.
+        const newer = same.filter(x => !x.returnCount);
+        if (newer.length === 1 && coverageRef && paired.has(coverageRef + '|' + debtId)) payments.push(kept);
+        else if (proved(newer)) payments.push({ ...kept, evidence: 'household-minimum-cohort' });
       }
       continue;
     }

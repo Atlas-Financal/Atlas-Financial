@@ -690,11 +690,16 @@
               // The group has one amount per leg. Subtract each posted
               // issuer return once from this set, without selecting an
               // individual receipt or assuming any cash came back to Bills.
-              const returns = returnedAfter(leg.account, cash.map(c => c.tx.date).sort()[0]);
-              if (returns.length < cash.length && returns.every(tx => money(tx) === leg.cents
+              const returns = returnedAfter(leg.account, cash.map(c => c.tx.date).sort()[0])
+                .sort((a, b) => a.date.localeCompare(b.date));
+              // A return can precede a replacement. By the date of each
+              // return there must already be enough posted debits AND
+              // receipts for all returns up to that point.
+              if (returns.length < cash.length && returns.every((tx, index) => money(tx) === leg.cents
                   && tx.coverageRef && !refs.includes(tx.coverageRef) && !tx.parentId && !tx.isGroup
                   && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.contradictoryEvidence
-                  && all.every(l => l.tx.date <= tx.date))
+                  && cash.filter(l => l.tx.date <= tx.date).length > index
+                  && group.filter(l => l.tx.date <= tx.date).length > index)
                   && new Set(returns.map(tx => tx.coverageRef)).size === returns.length) {
                 minimumGroups.push({ card: leg.account, debits: cash.map(c => c.tx.coverageRef), returnCount: returns.length });
               }

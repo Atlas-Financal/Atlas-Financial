@@ -356,6 +356,28 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   assert.equal(creditLine(earlier(repaid)).minimumPaid.amount, 25);
   assert.equal(repaid.paymentEvidence.length, 1);
   assert.equal(repaid.paymentEvidence[0].postedOn, '2026-11-16');
+  // A replacement may post inside the issuer pairing window. Every
+  // receipt is on this card and each possible assignment leaves one
+  // full payment before the due date. No individual link is needed.
+  for (const first of [pay(25, '2026-11-10'), marked(25, '2026-11-10')]) {
+    const replacement = pay(25, '2026-11-12');
+    const rows = [...first, reversal(), ...replacement];
+    for (const order of [rows, rows.slice().reverse()]) {
+      const result = await afterReturn(order);
+      assert.equal(earlierRow(result).paidState, 'paid', 'the replacement survived the return');
+      assert.equal(creditLine(earlier(result)).minimumPaid.amount, 25);
+      assert.equal(creditLine(earlier(result)).minimumCovered.value, true);
+      assert.equal(creditLine(earlier(result)).postedPaymentSent.amount, 50);
+      assert.equal(result.row.status, 'still due');
+      assert.equal(earlier(result).fromTodayFunding.availableNow, null);
+      assert.ok(result.paymentEvidence.every(p => p.evidence === 'household-minimum-cohort'));
+    }
+    const missing = await afterReturn([...first, reversal(), replacement[0]]);
+    assert.notEqual(earlierRow(missing).paidState, 'paid', 'the old receipt alone cannot prove the replacement');
+    assert.notEqual(creditLine(earlier(missing)).minimumCovered.value, true);
+    const tooLate = await afterReturn([first[0], reversal(), replacement[0], replacement[1], replacement[1].slice()]);
+    assert.notEqual(earlierRow(tooLate).paidState, 'paid', 'no card receipt had posted at the time of the return');
+  }
   const partialReturn = reversal();
   partialReturn[1] = 10;
   const uncertain = await afterReturn([...twoPaid, partialReturn]);
