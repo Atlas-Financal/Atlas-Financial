@@ -42,4 +42,11 @@ function capture(data) {
   const clean = JSON.parse(JSON.stringify(data)), time = clean.capturedAt; delete clean.capturedAt;
   return History.capture(clean, { now: () => new Date(time) });
 }
-module.exports = { START, END, NEXT, input, capture };
+// Opt in only when a test needs the scheduled $200 as proved closing income.
+function addPostedPayroll(raw) {
+  raw.identity.rules.push({ eventId: 'payroll', payeePattern: 'Invented employer', atlasAccountId: 'chequing-a', direction: 'credit' });
+  raw.payload.categories.push({ id: 'income', name: 'Payroll', is_income: true });
+  raw.payload.transactions.push({ id: 'salary', account_id: raw.payload.accounts[0].id, date: START,
+    amount: '-200.00', currency: 'cad', category_id: 'income', payee: 'Invented employer', is_pending: false });
+}
+module.exports = { START, END, NEXT, input, capture, addPostedPayroll };

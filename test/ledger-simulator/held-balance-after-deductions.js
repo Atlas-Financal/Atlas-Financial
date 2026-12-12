@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const History = require('../../scripts/private-period-history');
 const Pg = require('../../scripts/private-period-history-postgres');
 const Read = require('../../scripts/period-history-read');
-const { input, START, NEXT } = require('../fixtures/private-period-history-input');
+const { input, START, NEXT, addPostedPayroll } = require('../fixtures/private-period-history-input');
 const { loadHeldStackPage } = require('../lib/budget-page-harness');
 
 async function proveHeldBalanceAfterDeductions() {
@@ -13,10 +13,13 @@ async function proveHeldBalanceAfterDeductions() {
   delete raw.capturedAt;
   delete raw.kind;
   delete raw.periodStart;
+  addPostedPayroll(raw);
   const close = Pg.project(History.captureClosing(raw, { now: () => new Date(at) }));
   close.content.closingState = 'complete-at-capture';
   close.revisionId = 'invented-close';
   const published = close.content.publication;
+  assert.equal(published.incomeTotal, 200);
+  assert.equal(published.income.find(row => row.id === 'payroll').actual, -200);
   assert.equal(typeof published.predictedEndingBalance, 'number');
   const original = await loadHeldStackPage(raw.data, [close]);
   assert.equal(original.selectedKey(), START);

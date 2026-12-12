@@ -20,7 +20,7 @@ const test = require('node:test');
 const { loadHeldStackPage } = require('./lib/budget-page-harness');
 const History = require('../scripts/private-period-history');
 const Pg = require('../scripts/private-period-history-postgres');
-const { START, END, NEXT, input } = require('./fixtures/private-period-history-input');
+const { START, END, NEXT, input, addPostedPayroll } = require('./fixtures/private-period-history-input');
 
 let checks = 0;
 const ok = (value, label, detail) => { assert.ok(value, label + (detail ? " — " + detail : "")); checks++; };
@@ -33,6 +33,7 @@ const at = raw => { const clean = JSON.parse(JSON.stringify(raw)); const time = 
 
 // The close is saved on Feb 16 under a $30 bill.
 const closeRaw = withPlan(input({ day: '2030-02-16', kind: 'closing', periodStart: START }), 30);
+addPostedPayroll(closeRaw);
 delete closeRaw.kind; delete closeRaw.periodStart;
 const [late, lateNow] = at(closeRaw);
 const closing = History.captureClosing(late, { now: lateNow });
