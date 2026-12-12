@@ -23,7 +23,7 @@ const pay = (amount, date, note = 'card payment: Travel Visa') => [
   ['bills', amount, date, 'cash', { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: note }],
   ['card', -amount, date, 'credit', { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }]];
 async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDownOnly = null, shape = null, peerMinimum = null,
-  weeklyPeer = false } = {}) {
+  weeklyPeer = false, recordedDay = null } = {}) {
   const world = loadWorld();
   const x = world(rows, { asOf, twoCards: peerMinimum != null, minimumDate: shape ? shape.minimumDate : '2026-09-25', identity, edit(example) {
     // The one continuing minimum row: monthly on the 25th, open-ended, with the issuer's statement for the next due date (the 26th).
@@ -42,6 +42,14 @@ async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDown
       if (weeklyPeer) {
         example.payload.accounts[1].balance += 500;
         example.data.plan.startingCash.breakdown.find(row => row.id === 'chequing-b').value = 500;
+      }
+      if (recordedDay) {
+        const { hash } = require('node:crypto');
+        const peer = example.data.plan.obligations.at(-1);
+        peer.sentPayments = [{ scheduledDate: shape.scheduled, confirmed: true, intent: 'minimum',
+          debitId: hash('sha256', 'lunchmoney-minimum-category:90103'), postedOn: recordedDay, amount: peerMinimum,
+          currency: 'cad', fundingAccountId: peer.payingAccount, pending: false, cashIncludedAsOf: recordedDay }];
+        example.data.plan.opening.representedEvents = [{ id: peer.id, date: shape.scheduled, effectiveAsOf: recordedDay }];
       }
     }
     for (const account of example.payload.accounts) account.last_fetch = account.plaid_last_successful_update = account.updated_at;
@@ -274,6 +282,19 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
     pair[0][0] = 'weekly';
     return pair;
   };
+  // An already confirmed owner record and a marked payment on the same
+  // day belong to their separate later statements. Moving either posting
+  // to a different day cannot cause a prior minimum to appear paid.
+  for (const recordedDay of [day, '2026-11-25']) {
+    const rows = marked(25, day).concat(peer(33, recordedDay, 'card payment: TD Cash Back Visa'));
+    rows.forEach((r, i) => { r[4].id = 90101 + i; });
+    const proved = await read(rows, { asOf: LIVE.asOf, closeDay: 23, shape: SHIFTED, peerMinimum: 33, recordedDay });
+    assert.deepEqual(priorMinimum(proved), noneBefore, 'the other statement keeps its own debit');
+    const oldPeer = priorView(proved).stackSummary.credit.lines.find(l => l.id === 'cashback');
+    assert.deepEqual([oldPeer.minimumPaid.amount, oldPeer.minimumCovered.value], [0, false]);
+    assert.equal(creditLine(proved.due).minimumCovered.value, true);
+    assert.equal(proved.due.stackSummary.credit.lines.find(l => l.id === 'cashback').minimumPaid.amount, 33);
+  }
   for (const [label, rows, n, weeklyPeer] of [
     ['two payers', marked(25, day).concat(otherPayer(33)), 33, true],
     ['two payers with equal amounts', otherPayer(25).concat(marked(25, day)).reverse(), 25, true],

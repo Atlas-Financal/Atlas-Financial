@@ -82,17 +82,23 @@
   // by the observer for that same card. Counts and cents only veto.
   function laterMinimums(plan, packet, asOf, minimumRows, paid, confirmedCardPaymentNote) {
     const result = new Map();
-    if (packet.cardMinimumOwnership !== 'available' || !Array.isArray(packet.transactions)
-        || !plan.cardMinimumCategoryEvidence?.payments?.length) return result;
+    if (packet.cardMinimumOwnership !== 'available' || !Array.isArray(packet.transactions)) return result;
     const owned = packet.transactions.filter(tx => tx?.cardMinimumOwned === true);
     if (!owned.length) return result;
     const { payments } = cardMinimumState(plan, asOf);
+    // Forecast omits the category source for a verified owner record.
+    // Require its actual occurrence, a uniquely owned posted debit and
+    // an independently reconciled card before reserving that assignment.
+    const ownerRecord = p => p.minimumConfirmationSource == null && p.cashPaymentStatus === 'sent'
+      && minimumRows.some(row => row.id === p.id && Array.isArray(row.sentPayments)
+        && row.sentPayments.some(sent => sent?.scheduledDate === p.scheduledDate && sent.intent === 'minimum'
+          && sent.confirmed === true && sent.pending === false && sent.postedOn === p.cashSentOn));
     postingDay: for (const day of new Set(owned.map(tx => tx.date))) {
       if (!savingsDate(day)) continue;
       const claims = payments.filter(p => p.cashSentOn === day);
       const debits = owned.filter(tx => tx.date === day);
       if (claims.length !== debits.length || claims.some(p =>
-          !['household-statement-note', 'card-payment-note-and-credit', 'household-category'].includes(p.minimumConfirmationSource)
+          (!ownerRecord(p) && !['household-statement-note', 'card-payment-note-and-credit', 'household-category'].includes(p.minimumConfirmationSource))
           || p.cashInclusionStatus !== 'included' || p.issuerMinimumStatus !== 'satisfied'
           || p.householdPaymentEvidence === 'conflict')) continue;
       const cycle = spendingCycle(plan, day);
@@ -109,8 +115,8 @@
         group.payments.push(claim);
       }
       const groups = [...cards.values()];
-      const hasCategory = claims.some(p => p.minimumConfirmationSource === 'household-category');
-      if (groups.length === 1 && !hasCategory) groups[0].debits = debits;
+      const needsPair = claims.some(p => ownerRecord(p) || p.minimumConfirmationSource === 'household-category');
+      if (groups.length === 1 && !needsPair) groups[0].debits = debits;
       else {
         // An explicit statement marker passes card-minimum-category only
         // if its card matches the payment note. With every owned posting
