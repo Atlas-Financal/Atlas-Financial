@@ -10781,6 +10781,9 @@
       return { cardId: null, trust: 'estimated', reason: 'card-payment-destination-conflict' };
     }
     if (PAYING_SIDE_NOTE_IDS.has(note?.destination)) {
+      // A legacy amount-only suggestion cannot identify a card payment.
+      if (note.byAmount === true && note.destination !== 'heloc' && !tx.cardMinimumOwned)
+        return { cardId: null, trust: 'estimated' };
       return { cardId: note.destination, trust: note.byAmount === false ? 'calculated' : 'estimated',
         ...(note.byAmount === null ? { reason: 'card-payment-note-provenance-unconfirmed' } : {}) };
     }

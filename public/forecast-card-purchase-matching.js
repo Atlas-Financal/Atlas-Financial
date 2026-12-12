@@ -667,6 +667,7 @@
       // A qualified Bills note already names its card. Keep the existing
       // TD note path for other funding accounts; contradictory notes pay neither.
       const incumbentNotePays = leg => leg.tx.pending === false && leg.tx.tdCardPaymentIdentity === true
+        && leg.tx.cardPaymentNoteByAmount !== true
         && !cardPaymentDestinationConflict(leg.tx)
         && CARD_PAYMENT_NOTE_CARD_IDS.has(leg.tx.cardPaymentNoteDestination)
         && debtRows.some(d => d.id === leg.tx.cardPaymentNoteDestination) ? leg.tx.cardPaymentNoteDestination : null;
@@ -771,7 +772,13 @@
           // A debit whose note names this card is a payment on the debit's own
           // date, credit or no credit (#1298 review): one date for both paths,
           // so a later credit across an opening rollover cannot count it again.
-          const date = cash.length === 1 && back.length === 1 && notePays(cash[0]) === leg.account
+          // A unique posted receipt can prove the unnamed debit's card
+          // after payday. The debit's actual date still owns the payment.
+          const provedDebit = interchangeable && cash.length === 1 && back.length === 1 && !assignment.has(leg)
+            && cash[0].tx.date >= origin && cash[0].tx.tdCardPaymentIdentity === true
+            && cash[0].tx.savingsPostingEvidence === 'posted' && leg.tx.savingsPostingEvidence === 'posted'
+            && isTdCardPaymentCredit(leg.tx) && periodOf(cash[0].tx.date) !== periodOf(leg.tx.date);
+          const date = cash.length === 1 && back.length === 1 && (provedDebit || notePays(cash[0]) === leg.account)
             ? cash[0].tx.date : leg.tx.date;
           const counted = date >= origin;
           if (cash.length === 1 && back.length === 1) {

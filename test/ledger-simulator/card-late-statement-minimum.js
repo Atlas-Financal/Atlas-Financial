@@ -49,7 +49,7 @@ async function read(world, rows, { newer = false, newerAmount = minimum, confirm
   assert.equal(page.selectedKey(), asOf < '2026-10-16' ? payday : '2026-10-16');
   const { recommendation } = page.context();
   const view = recommendation.payPeriodViews.find(v => v.role === 'active');
-  return { view, rows: view.bills.filter(b => b.carriedRemainder), coverage: recommendation.cardPurchaseCoverage,
+  return { view, views: recommendation.payPeriodViews, rows: view.bills.filter(b => b.carriedRemainder), coverage: recommendation.cardPurchaseCoverage,
     credit: view.stackSummary.credit.lines.find(line => line.id === x.cardId) };
 }
 async function proveLateStatementMinimum() {
@@ -155,6 +155,31 @@ async function proveLateStatementMinimum() {
   const previouslyPaid = await read(world, [debit, receipt]);
   assert.equal(previouslyPaid.rows.length, 0, 'a qualified receipt prevents a second reserve');
   assert.equal(previouslyPaid.view.plannedPeriodClose, 1325);
+  const suggested = await read(world, [[...debit.slice(0, 4),
+    { ...debit[4], notes: 'card payment: Travel Visa (by amount)' }]]);
+  assert.equal(suggested.rows[0].remaining, minimum, 'an amount-derived note is not a confirmed assignment');
+  assert.equal(suggested.view.plannedPeriodClose, noDestination.view.plannedPeriodClose);
+
+  const before = [...debit]; before[2] = '2026-09-30';
+  const after = [...debit]; after[2] = posted;
+  const landing = [...receipt]; landing[2] = payday;
+  for (const [debits, expected] of [
+    [[before, after], [false, false]], [[before], [true, false]], [[after], [false, true]],
+  ]) {
+    for (const order of [[...debits, landing], [landing, ...debits.slice().reverse()]]) {
+      const result = await read(world, order, { newer: true });
+      const periods = ['2026-09-18', payday].map(start => result.views.find(v => v.start === start));
+      for (const [i, v] of periods.entries()) {
+        const line = v.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
+        const invoice = v.bills.find(b => b.date === (i ? '2026-10-06' : priorDue));
+        assert.equal(line.minimumCovered.value === true, expected[i]);
+        assert.equal(invoice.status === 'PAID', expected[i]);
+        assert.equal(line.minimumPaid.amount, expected[i] ? 25 : 0);
+      }
+      assert.equal(result.coverage.payments.length, debits.length === 1 ? 1 : 0,
+        'a receipt spanning payday is eligible for at most one household payment');
+    }
+  }
   const pending = await read(world, [[...debit.slice(0, 4), { ...debit[4], is_pending: true, status: 'pending' }]]);
   assert.equal(pending.rows[0].remaining, 25, 'pending never settles a prior minimum');
   const unclear = await read(world, [debit], { twoCards: true, competing: true });

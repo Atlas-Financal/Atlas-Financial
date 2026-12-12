@@ -27,7 +27,8 @@
     const out = unassigned.map(entry => ({ ...entry, inferred: null }));
     const noteless = out.filter(({ tx, value, destination }) => value > 0 && !destination.reason
       && tx.accountRole === 'household-cash' && (tx.atlasAccountId || tx.account || tx.accountId) === primitives.billsAccountId
-      && typeof primitives.cardPaymentNote === 'function' && !primitives.cardPaymentNote(tx));
+      && typeof primitives.cardPaymentNote === 'function'
+      && (!primitives.cardPaymentNote(tx) || tx.cardPaymentNoteByAmount === true));
     // A debit whose own row names a line may only be confirmed to that line; two names that disagree infer nothing.
     const named = new Map(noteless.map(d => [d, typeof primitives.namedDestination === 'function' ? primitives.namedDestination(d.tx) : null]));
     const allowed = (d, cardId) => !named.get(d) || named.get(d) === cardId;
@@ -63,6 +64,18 @@
     const near = (debit, landing) => landing.cents === -debit.value
       && landing.tx.date >= primitives.addDays(debit.tx.date, -INFER_WINDOW_DAYS)
       && landing.tx.date <= primitives.addDays(debit.tx.date, INFER_WINDOW_DAYS);
+    // Posting windows cross payday. Debits outside this view do not
+    // contribute activity here, but still compete for the same receipt.
+    const outsideClaim = landing => rows.some(tx => {
+      if (!tx || !primitives.date(tx.date) || (tx.date >= start && tx.date <= end)
+          || !['household-cash', 'household-reserve'].includes(tx.accountRole)
+          || primitives.skipParent?.(tx, packet) || primitives.replacedPending?.(tx)) return false;
+      const owner = primitives.payingSidePayment(tx);
+      if (!owner || (owner.cardId && owner.cardId !== landing.cardId)
+          || !near({ tx, value: primitives.money(tx) }, landing)) return false;
+      const ref = originalSentReference(tx);
+      return !(ref && landing.tx.bankTfrReceipt === true && ref !== landing.tx.tfrReference);
+    });
     const nearby = new Map([...assigned, ...noteless].map(d => [d, landings.filter(l => near(d, l))]));
     const reserved = new Set();
     function candidatesFor(debit) {
@@ -115,6 +128,7 @@
       const landing = mine[0];
       if (landing.duplicate || unresolved.some(other => other !== debit && resolved.get(other).includes(landing))) continue;
       if (landing.pending || landing.tx.savingsPostingEvidence !== 'posted') continue;
+      if (outsideClaim(landing)) continue;
       debit.inferred = { cardId: landing.cardId };
     }
     return out.map(entry => ({ tx: entry.tx, value: entry.value, destination: entry.inferred, reason: entry.destination.reason }));

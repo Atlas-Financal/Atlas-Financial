@@ -197,9 +197,10 @@ test('card-side entries do not claim an included payment is excluded', async () 
   }
 });
 
-test('the by-amount note can cover a minimum but retains estimated trust', async () => {
+test('the by-amount note alone cannot cover a minimum', async () => {
   const page = await render(FIRST, [payment(EXACT + ' (by amount)')]);
-  checkPayment(page, 43, 'estimated', 'card-payment-by-amount');
+  checkPayment(page, 0, 'estimated', 'card-payment-destination-unconfirmed');
+  assert.equal(page.credit.unconfirmedPayments[0].amount, 43);
   assert.doesNotMatch(page.sheet('travelvisa'), /data-stack-unconfirmed-payments/);
 });
 
