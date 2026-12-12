@@ -228,7 +228,7 @@ async function proveRecurringTransport() {
   // Exercise the actual raw provider shape on both sides of the boundary.
   // The recurring-items endpoint is unpaginated, unlike transactions.
   const { fetchPayload } = require('./transport');
-  for (const [day, due, posted] of [[13, 14, 13], [14, 14, 13], [14, 13, 14]]) {
+  for (const [day, due, posted] of [[13, 14, 13], [14, 14, 13], [14, 13, 14], [13, 11, 10], [13, 11, 12]]) {
     const row = { id: 77602, key: 'bills', label: 'Telephone', cents: 5800,
       payee: 'Invented phone', when: posted, sync: posted };
     const input = world(73, day, [{ start: posted, rows: [row],
@@ -247,14 +247,15 @@ async function proveRecurringTransport() {
       overrides: {}, matches: { expected_occurrence_dates: [date(due)], missing_transaction_dates: [],
         found_transactions: [{ date: tx.date, transaction_id: tx.id }] },
       created_by: 1, created_at: '2026-08-01T00:00:00Z', updated_at: '2026-10-20T13:00:00Z', source: 'manual' };
-    for (const unexpected of [false, true]) {
-      const reply = { recurring_items: [item], ...(unexpected ? { has_more: false } : {}) };
+    for (const [unexpected, priceConflict] of [[false, false], [true, false], [false, true]]) {
+      const reviewed = priceConflict ? { ...item, transaction_criteria: { ...item.transaction_criteria, amount: '98.00' } } : item;
+      const reply = { recurring_items: [reviewed], ...(unexpected ? { has_more: false } : {}) };
       const payload = await fetchPayload(input.payload, day, null, input.previousWeekly, 120, reply);
       assert.equal(payload.recurringItems.read.unexpectedPaginationEvidence, unexpected);
       const observed = Live.fromObservation({ ...input, payload });
       const linked = observed.data.liveOverlay.currentPeriodActuals.representedActuals.filter(r => r.id === 'phone');
       assert.deepEqual(linked.map(r => [r.date, r.postedOn, r.actual, r.occurrenceLink]),
-        unexpected ? [] : [[date(due), date(posted), 58, 'provider-matched']]);
+        unexpected || priceConflict ? [] : [[date(due), date(posted), 58, 'provider-matched']]);
     }
   }
 }
@@ -278,7 +279,7 @@ async function proveLinkedPaydayBill() {
       foundTransactions: [{ date: postedOn, transactionId: debit }] };
     const recurring = { providerId: String(item), status: 'reviewed', unavailableFields: [], criteria: {
       startDate: '2026-08-' + due.slice(8), endDate: null, granularity: 'month', quantity: 1,
-      anchorDate: '2026-08-' + due.slice(8), currency: 'CAD', plaidAccountId: String(bills.providerId), manualAccountId: null,
+      anchorDate: '2026-08-' + due.slice(8), currency: 'CAD', amount: '58.00', plaidAccountId: String(bills.providerId), manualAccountId: null,
     }, matches };
     w.recurringItems = { status: 'read', read: { unexpectedPaginationEvidence: false,
       requestedWindow: { startDate: w.windowStart, endDate: asOf }, items: [recurring] } };
@@ -293,7 +294,9 @@ async function proveLinkedPaydayBill() {
     return { data, packet, advice, view, bill };
   }
   for (const [asOf, due, postedOn] of [[before, payday, before], [payday, payday, before],
-    [payday, payday, '2026-10-20'], [payday, before, payday]]) {
+    [payday, payday, '2026-10-20'], [payday, before, payday],
+    ['2026-10-19', '2026-10-20', '2026-10-19'], [before, '2026-10-20', '2026-10-21'],
+    [before, '2026-10-19', before]]) {
     const result = phone(asOf, due, postedOn);
     assert.deepEqual(result.packet.representedActuals.filter(row => row.id === 'phone')
       .map(row => [row.date, row.postedOn, row.actual, row.occurrenceLink]), [[due, postedOn, amount, 'provider-matched']]);
@@ -342,6 +345,48 @@ async function proveLinkedPaydayBill() {
     const held = phone(payday, payday, before, edit);
     assert.equal(held.bill.status === 'PAID', false, label);
     assert.equal(held.bill.remaining, amount, label);
+    assert.equal(held.packet.representedActuals.some(row => row.id === 'phone'), false, label);
+  }
+  // One 58 debit already left Bills. The 400 spending allocation is the
+  // only remaining hold. A second reservation would leave 1,984.
+  const dueDay = '2026-10-20';
+  for (const posted of ['2026-10-18', before]) {
+    const direct = phone(before, dueDay, posted, w => { delete w.recurringItems; });
+    const current = direct.view('2026-10-09');
+    assert.equal(direct.bill.status, 'PAID');
+    assert.equal(direct.bill.date, dueDay);
+    assert.equal(current.periodBillLoad, 58);
+    assert.equal(current.stackSummary.surplus.amount, 1400 - 400 - 58);
+    assert.equal(current.fromTodayFunding.availableNow, 2000 - 58 + 500 - 400);
+    assert.equal(current.stackSummary.cashAssessment.closing, 2042);
+    assert.deepEqual(direct.packet.representedActuals.filter(row => row.id === 'phone')
+      .map(row => [row.date, row.postedOn]), [[dueDay, posted]]);
+  }
+  for (const native of [true, false]) {
+    const days = native ? 3 : 2;
+    for (const missingDay of [0, 1, days + 1]) {
+      const result = phone(before, dueDay, before, w => {
+        if (!native) delete w.recurringItems;
+        w.windowStart = '2026-10-' + (20 - days + missingDay);
+        w.transactions = w.transactions.filter(tx => tx.date >= w.windowStart);
+      });
+      assert.equal(result.bill.remaining, missingDay ? 58 : 0, 'check the whole competing debit window');
+    }
+  }
+  for (const [label, edit] of [
+    ['no ledger link', (w, tx) => { delete w.recurringItems; delete tx.recurring_id; }],
+    ['wrong reviewed amount', w => { w.recurringItems.read.items[0].criteria.amount = '98.00'; }],
+    ['unconfirmed recurring inventory', w => { w.recurringItems.status = 'unavailable'; }],
+    ['inventory starts after due date', w => { w.recurringItems.read.requestedWindow.startDate = before; }],
+    ['incomplete item', w => { w.recurringItems.read.items[0].unavailableFields.push('criteria.amount'); }],
+    ['two debits', (w, tx) => { w.transactions.push({ ...tx, id: 70406, date: '2026-10-21' }); }],
+    ['part payment', (_w, tx) => { tx.amount = '29'; }],
+    ['conflicting item', (_w, tx) => { tx.notes = 'item: invented heating'; }],
+    ['still pending', (_w, tx) => { tx.is_pending = true; }],
+  ]) {
+    const held = phone(before, dueDay, before, edit);
+    assert.equal(held.bill.status === 'PAID', false, label);
+    assert.equal(held.bill.remaining, 58, label);
     assert.equal(held.packet.representedActuals.some(row => row.id === 'phone'), false, label);
   }
   const historicReceipt = phone(payday, payday, before, (w, tx, matches) => {

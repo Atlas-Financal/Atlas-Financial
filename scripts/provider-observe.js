@@ -4024,6 +4024,7 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
       const [{ tx, date }] = offDay;
       const criteria = items[0].criteria, span = read.requestedWindow;
       if (!criteria || criteria.granularity !== 'month' || criteria.quantity !== 1
+          || lunchMoneyDebitAmount(criteria.amount) !== lunchMoneyDebitAmount(tx.amount)
           || !realIsoDay(criteria.anchorDate) || criteria.anchorDate.slice(8) !== date.slice(8)
           || (criteria.startDate != null && (!realIsoDay(criteria.startDate) || criteria.startDate > date))
           || (criteria.endDate != null && (!realIsoDay(criteria.endDate) || criteria.endDate < date))
@@ -4032,9 +4033,9 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
           || String(criteria.plaidAccountId ?? criteria.manualAccountId) !== String(tx.providerAccountId)
           || (items[0].unavailableFields || []).length
           || !realIsoDay(span?.startDate) || !realIsoDay(span?.endDate)
-          || span.startDate > tx.date || span.endDate < tx.date || span.endDate < txWindow.endDate) continue;
+          || span.startDate > date || span.startDate > tx.date || span.endDate < tx.date || span.endDate < txWindow.endDate) continue;
       if (tx.date < txWindow.startDate || tx.date > txWindow.endDate || LM_FOUND_ITEM.get(tx) !== id
-          || !paydayBillDebit(tx, date, rule, plan, accountMap, originalTransactions, 3)) continue;
+          || !paydayBillDebit(tx, date, rule, plan, accountMap, originalTransactions, txWindow, 3)) continue;
       LM_MATCHED.set(tx, { eventId: rule.eventId, date });
       applied.push({ eventId: rule.eventId, matchedDates: 1 });
       continue;
@@ -4069,9 +4070,9 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
 const OFF_DUE_BILL_RELATION = 'off-due-bill';
 const OFF_DUE_BILL_DAYS = 2;
 
-// Rule 17, Grok Bot on #2488. The recurring item identifies a
-// bill, not an occurrence. Preserve the due period only for a unique,
-// posted, whole debit straddling payday. Never widen a custom matcher.
+// Rule 17, Grok Bot on #2488. A recurring link identifies the bill.
+// Require one posted whole debit for one occurrence, whether or not a
+// payday separates the two dates. Custom matchers keep their own rules.
 function paydayBillRule(rule, plan) {
   if (rule.direction !== 'debit' || rule.atlasAccountId !== 'chequing-a' || rule.settlementFrom
       || rule.postingDateRule || rule.settlesWhen || rule.transactionKind || rule.sameAccountSplitLegs
@@ -4082,7 +4083,7 @@ function paydayBillRule(rule, plan) {
     && Number.isFinite(bill.amount) && bill.amount > 0 && Forecast.billAffectsJointCash(bill, plan);
 }
 
-function paydayBillDebit(tx, date, rule, plan, accountMap, originals, days = OFF_DUE_BILL_DAYS) {
+function paydayBillDebit(tx, date, rule, plan, accountMap, originals, window, days = OFF_DUE_BILL_DAYS) {
   const [id] = ruleLunchMoneyRecurringIds(rule);
   const bank = offDueBankDescription(tx), amount = lunchMoneyDebitAmount(tx.amount);
   const mapping = mappingFor(accountMap, tx.providerAccountId);
@@ -4096,8 +4097,10 @@ function paydayBillDebit(tx, date, rule, plan, accountMap, originals, days = OFF
   const originalsForRule = ruleOriginalNamePatterns(rule);
   const patterns = originalsForRule.length ? originalsForRule : rulePayeePatterns(rule);
   if (!patterns.some(pattern => anyIdentityFieldMatches([bank], pattern, 'exact'))) return false;
-  const posted = Forecast.spendingCycle(plan, tx.date), due = Forecast.spendingCycle(plan, date);
-  if (!posted || !due || posted.start === due.start) return false;
+  // An observation starting mid-window can hide an earlier competing
+  // debit. A posted early debit still counts before its scheduled day.
+  if (window.startDate > Forecast.addDays(date, -days)
+      || !Forecast.spendingCycle(plan, tx.date) || !Forecast.spendingCycle(plan, date)) return false;
   const occurrence = scheduledOccurrence(plan, rule.eventId, date);
   if (occurrence.length !== 1 || occurrence[0].kind !== 'bill' || !Number.isFinite(occurrence[0].amount)
       || !(occurrence[0].amount < 0) || Math.abs(amount + occurrence[0].amount) > IDENTITY_AMOUNT_EPSILON) return false;
@@ -4222,7 +4225,7 @@ function addOffDueBillHits(input, rules, billIds, postedIdCount, eventHits) {
       if (dates.length !== 1 || dates[0].date === tx.date) continue;
       const [{ date, amount: scheduledAmount }] = dates;
       if (rowLink) {
-        if (!paydayBillDebit(tx, date, rule, plan, accountMap, input.preCollapseTransactions)) continue;
+        if (!paydayBillDebit(tx, date, rule, plan, accountMap, input.preCollapseTransactions, window)) continue;
       } else if (!exactNote && !earlier.some(prior => prior.date < date)) continue;
       const scheduledDebit = Math.abs(Number(scheduledAmount));
       if (!Number.isFinite(scheduledDebit) || scheduledDebit === 0 || !billDebitWithinRange(rule, amount, scheduledDebit)) continue;
