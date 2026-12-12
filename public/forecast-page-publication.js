@@ -85,7 +85,7 @@
     else delete shown.postedPaymentSent;
     shown.activity.payments = line.activity.payments;
     shown.activity.pendingPayments = line.activity.pendingPayments;
-    shown.activity.paymentsAsOf = line.activity.asOf;
+    shown.activity.paymentsAsOf = line.activity.paymentsAsOf || line.activity.asOf;
     return shown;
   }
 
@@ -131,13 +131,17 @@
     return heldCents(balance) !== null && savingsDate(balance.asOf) && balance.asOf <= asOf
       && ['calculated', 'estimated', 'verified'].includes(balance.trust);
   }
+  // Only a line built from this observation can enter memory. A dated
+  // replay can look identical but never receives this process-local mark.
+  const delayedCardReads = new WeakSet();
   // An independent balance still advances when movement coverage thins.
   // Never capture a displayed fallback as a new observation.
   function cardDisplaySnapshot(lines, period, asOf) {
     const balances = lines.filter(line => line.id !== 'heloc' && !line.balance?.observedAt && datedCardBalance(line.balance, asOf))
       .map(({ id, balance }) => ({ id, balance }));
-    const cards = lines.filter(card => !card.activityObservedAt && !card.cardActivityHold && Number.isFinite(card.spent.amount))
-      .map(({ deduction, ...line }) => line);
+    const cards = lines.filter(card => (!card.activityObservedAt || delayedCardReads.has(card))
+      && !card.cardActivityHold && Number.isFinite(card.spent.amount))
+      .map(({ deduction, activityObservedAt, ...line }) => line);
     return { start: period.start, end: period.end, cards, balances };
   }
   // Stock and period activity have separate clocks. Use the latest dated
@@ -170,7 +174,7 @@
   // A dated card total describes the feed, not the day the page loaded.
   // Apply the date after allocation and prior-picture selection. Never change
   // a deduction, re-date a saved close or replace the independent payer read.
-  function dateDelayedCards(credit, view, packet, asOf) {
+  function dateDelayedCards(credit, view, packet, asOf, prior) {
     if (!credit?.lines || view.role !== 'active' || view.capturedClose
         || packet?.observationAsOf !== asOf || !Array.isArray(packet.syncEvidence)
         || !savingsDate(packet.coverageThrough) || !savingsDate(asOf)
@@ -204,12 +208,24 @@
         savingsDate(row.date) && row.date > latest && row.date <= asOf ? row.date : latest, day);
       const outside = chargesThrough < view.start;
       const missing = outside || line.spent?.amount === 0;
+      // A later fetch can return an earlier feed cutoff. Keep the more
+      // recent dated display only if the shorter read adds no contrary
+      // evidence. The current payer, minimum, balance and deduction stand.
+      const held = prior?.start === view.start && prior.end === view.end
+        && prior.cards?.find(card => card.id === line.id);
+      if (held && held.asOf <= asOf && (held.asOf > chargesThrough || (missing && held.asOf === chargesThrough))
+          && Array.isArray(held.activity?.charges) && !cardLineUnconfirmed(line)
+          && heldCardLineStandsIn({ ...line, spent: cardHoldAmount() }, held, credit.unconfirmedPayments)
+          && ((missing && !a.charges?.length)
+            || JSON.stringify(a.charges) === JSON.stringify(held.activity.charges.filter(row => row.date <= chargesThrough)))) {
+        return { ...currentMinimumOnDatedActivity(line, held), balance: line.balance };
+      }
       const cannotCompare = missing || chargesThrough !== day || newer(a.cardSide)
         || newer(a.payments) || newer(a.pendingPayments)
         || line.currentPurchaseRepayment?.amount === 0;
       const spent = dated(line.spent, missing);
       const repaid = dated(line.currentPurchaseRepayment, cannotCompare);
-      return { ...line, spent, currentPurchaseRepayment: repaid,
+      const datedLine = { ...line, spent, currentPurchaseRepayment: repaid,
         currentPurchaseRemainder: CardPeriodMovement.currentPurchaseRemainder(spent, repaid),
         activityObservedAt: day, activity: { ...a, asOf: chargesThrough, paymentsAsOf: a.asOf,
           charges: missing ? null : a.charges },
@@ -219,6 +235,8 @@
         net: dated(line.net, missing), toGo: dated(line.toGo, missing), target: dated(line.target),
         targetCovered: { ...line.targetCovered, trust: cap(line.targetCovered.trust) },
         stillToPayBack: dated(line.stillToPayBack, missing), deduction: dated(line.deduction) };
+      delayedCardReads.add(datedLine);
+      return datedLine;
     });
     if (!changed) return credit;
     // A missing purchase could affect any spending category. Keep every
@@ -322,7 +340,7 @@
         const samePeriod = activity?.start === view.start && activity.end === view.end;
         credit = latestCardBalances(credit, currentLines, samePeriod ? activity : null, asOf);
       }
-      const datedCredit = dateDelayedCards(credit, view, currentPeriodActualsPacket(opts), asOf);
+      const datedCredit = dateDelayedCards(credit, view, currentPeriodActualsPacket(opts), asOf, activity);
       if (datedCredit !== credit && !sharedHold && !scopedIds.size && creditBreakdown?.basis === 'targets') {
         creditBreakdown = stackCreditBreakdown(cardCredit, bills, datedCredit);
       }

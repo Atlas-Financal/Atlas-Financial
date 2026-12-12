@@ -307,11 +307,15 @@ function lastKnownCardActivity(previous, display, current) {
   }
   for (const card of current.cards) {
     const held = cards.get(card.id);
+    // A delayed sync may include newer individually posted charges.
+    // Its evidence date orders the activity. checkedAt orders observations.
+    const through = card.activity?.asOf ?? asOf;
+    if (Forecast.financialDate(through) !== through || through < current.start || through > asOf || through > current.end) continue;
     // A newer reading replaces the held line, except one whose Paid back is withheld only for incomplete payer coverage
     // with the same charges and target: the held line stays to be shown in its place (OD-045; Forecast owns the rule).
-    if (!held || (Date.parse(checkedAt) > Date.parse(held.observedAt) && asOf >= held.asOf
+    if (!held || (Date.parse(checkedAt) > Date.parse(held.observedAt) && through >= held.asOf
       && !Forecast.heldCardLineCoversPayerGap(card, held))) {
-      cards.set(card.id, { ...card, asOf, observedAt: checkedAt });
+      cards.set(card.id, { ...card, asOf: through, observedAt: checkedAt });
     }
   }
   return { context, householdAccountId, start: current.start, end: current.end,

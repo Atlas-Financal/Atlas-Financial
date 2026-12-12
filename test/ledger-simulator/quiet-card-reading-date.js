@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const { date, providerId, world } = require('./household');
 const { observation } = require('./replay');
 const { loadStackPage } = require('../lib/budget-page-harness');
+const F = require('../../public/forecast');
+const Memory = require('../../scripts/server-observation-memory');
 
 const SEED = 37;
 const DAY = 25; // Nov 3. The invented cards' latest statement cycle began Oct 14.
@@ -84,9 +86,40 @@ async function feed({ day = 23, lag, recovered = false, quiet = false, newerFetc
   const view = page.context().recommendation.payPeriodViews.find(v => v.role === 'active');
   const { credit, surplus } = view.stackSummary;
   const line = id => credit.lines.find(row => row.id === id);
-  return { view, line: line(CARD), peer: line('cashback'), totals: credit.totals, surplus,
+  return { data, input, view, line: line(CARD), peer: line('cashback'), totals: credit.totals, surplus,
     groceries: view.householdBudget.find(row => row.id === 'groceries'),
     html: page.blockHtml('credit'), sheet: page.sandbox.StackSheet.html(page.context(), 'card:' + CARD) };
+}
+function checkDelayedMemory(older, newer, empty, fresh) {
+  const memory = Memory.create();
+  const context = 'invented-reading', householdAccountId = 'invented-household';
+  function read({ data, input }, minute) {
+    const checkedAt = F.budgetAsOf(data) + 'T19:0' + minute + ':00.000Z';
+    const payload = { ...input.payload, fetchedAt: checkedAt };
+    const served = memory.withLastKnownCardActivity(context, householdAccountId, checkedAt, data);
+    const advice = F.recommend(served.plan, F.budgetAsOf(served), F.budgetRecommendInputs(served));
+    const snapshot = F.cardActivityForDisplay(served, advice);
+    memory.publish('source', { schema: Memory.SCHEMA, payload }, { context, householdAccountId,
+      lastBudgetAccountId: householdAccountId, credentialSource: 'env', data: served, checkedAt }, undefined, snapshot);
+    const lines = advice.payPeriodViews.find(view => view.role === 'active').stackSummary.credit.lines;
+    return { line: lines.find(row => row.id === CARD), peer: lines.find(row => row.id === 'cashback'),
+      saved: snapshot.cards.find(row => row.id === CARD), prior: served.liveOverlay.lastKnownCardActivity?.cards.find(row => row.id === CARD), checkedAt };
+  }
+  const first = read(older, 1), advanced = read(newer, 2);
+  assert.equal(first.saved.spent.amount, 47.11);
+  assert.equal(advanced.prior.asOf, date(16));
+  assert.equal(advanced.saved.spent.amount, 344.11);
+  for (const attempt of [read(older, 3), read(empty, 4)]) {
+    assert.equal(attempt.prior.asOf, date(22));
+    assert.equal(attempt.line.spent.amount, 344.11, 'a shorter reading cannot erase known charges');
+    assert.equal(attempt.line.activity.asOf, date(22));
+    assert.equal(attempt.line.activityObservedAt, advanced.checkedAt);
+    assert.equal(attempt.saved, undefined, 'displaying a prior amount is not another observation');
+    assert.equal(attempt.peer.spent.trust, 'calculated');
+  }
+  const caught = read(fresh, 5);
+  assert.deepEqual([caught.saved.spent.amount, caught.line.spent.trust, caught.line.activity.asOf],
+    [344.11, 'calculated', date(24)]);
 }
 async function proveDelayedCardActivity() {
   const current = await feed();
@@ -140,6 +173,7 @@ async function proveDelayedCardActivity() {
   assert.deepEqual([caught.line.spent.amount, caught.line.spent.trust, caught.line.activity.asOf],
     [344.11, 'calculated', date(24)], '47.11 plus 47, 48, 49, 50, 51 and 52 exactly once');
   assert.equal(caught.surplus.trust, 'calculated');
+  checkDelayedMemory(await feed({ lag: 16 }), postedBeforeSync, await feed({ quiet: true, lag: 16 }), caught);
 }
 
 async function proveQuietCardReadingDate() {
