@@ -29,10 +29,10 @@
   earlyReceiptSeedOverlap, earlyReceiptSweptSeed, expandEvents, financialDate, finiteRecordedOpening, fundingSequence,
   futurePayPeriodOtherSpend, futureTimelineDaleDepositMaps, heldOutflowCycleSpend, heldOutflowReader, heldRemainder, householdRowSpent,
   historicalBillSettlementEvidence, historicalIncomeRowUnproven, historicalRemainingBills, historicalSettlementProven,
-  historicalUnconfirmedBillsPublication, householdBudgetDigest, householdBudgetGlance, householdBudgetSupportingRows,
+  historicalUnconfirmedBillsPublication, householdBudgetDigest, householdBudgetGlance, householdBudgetSupportingRows, householdCashLocationId,
   incomeAlreadyInPaydayOpening, invalidAdjustedRows, isPaydayBoundaryOpening, isPossibleReplacementPending,
   isRevolvingCardAccount, isSavingsFundedPaydayBill, isSavingsFundedPaydayBillEvent, knowledgeHorizon,
-  lastUnbudgetedPrincipal, lookbackActualsCoverageState, lunchMoneyTargetCarried, manualCardBeyondMinimumCycle, notReliedUponKeySet,
+  lastUnbudgetedPrincipal, lookbackActualsCoverageState, lunchMoneyTargetCarried, manualCardBeyondMinimumCycle, nearDueBillCandidateHeld, notReliedUponKeySet,
   occurrences, oneOffSupersedeRefused, operatingCashExplanation, operatingCashExplanationWindow, operatingEventAmount,
   operatingPayPeriodWindows, otherSpendPayPeriodTarget, otherSpendTargetUndated, otherSpendingEvidenceEligible,
   outflowDates, ownerTargetCategoryAt, ownerTargetMonthly, partlyPaidRemainderAbs, payPeriodTimelineBound,
@@ -2320,6 +2320,31 @@
     }
     return views;
   }
+  // #2481: a possible bill payment can be excluded from household spending
+  // while only its smaller plan is reserved. Use the observer's occurrence
+  // only. A candidate is never permission to settle or resize the bill.
+  function pendingBillAboveWalk(plan, asOf, current, packet, sim) {
+    const linked = Array.isArray(packet?.representedActuals) ? packet.representedActuals : [];
+    return Array.isArray(packet?.transactions) && packet.transactions.some(tx => {
+      if (tx?.pending !== true || tx.id == null || tx.pendingBillCopy || !(tx.amount > 0)
+          || !HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(tx))
+          || !savingsDate(tx.date) || tx.date < current.start || tx.date > asOf) return false;
+      const occurrence = tx.nearDueBillCandidate?.pendingDebit && nearDueBillCandidateHeld(plan, tx)
+        ? tx.nearDueBillCandidate
+        : linked.find(row => row?.pending === true && !row.pendingMismatch && row.transactionId === tx.id);
+      if (!occurrence) return false;
+      const sameBill = row => row?.kind === 'bill' && !row.cardPaid && row.id === occurrence.id
+        && (row.scheduledDate || row.date) === occurrence.date;
+      const bill = (current.bills || []).find(sameBill);
+      if (!bill) return false;
+      const debit = savingsCents(tx.amount), planned = savingsCents(bill.planned);
+      if (debit == null || planned == null) return true;
+      if (debit <= planned) return false;
+      return !sim.events.some(event => sameBill(event) && event.jointCash !== false
+        && savingsCents(-operatingEventAmount(event)) >= debit);
+    });
+  }
+
   function publishBudgetPeriodFundingCore(plan, asOf, periods, opts, movementHold) {
     const viewAsOf = opts.paydayViewAsOf || asOf;
     const coverage = cardCoverageState(plan, asOf, opts);
@@ -2715,6 +2740,11 @@
             ? opts.operatingPlanNote || 'Current cash evidence is stale; refresh before setting money aside.'
             : !cashKnown ? 'Dated, complete household chequing cash is unavailable.'
               : 'Current-period spending evidence is incomplete; money available from today is unknown.');
+        } else if (pendingBillAboveWalk(plan, asOf, current, actuals, sim)) {
+          if (heldPublication) return unavailable();
+          const reason = 'A pending bill payment may exceed the cash reserved for it.';
+          current.fromTodayFunding = { ...todayUnavailable(reason, [failure('pending-bill-exposure-unconfirmed', reason)]),
+            availableNow: null };
         } else {
           // Even on payday, observed consumption has already happened. Do
           // not replay it, or add today's scheduled salary to observed cash.

@@ -366,7 +366,7 @@ try {
       + shortage
       + (a.floorBreachDay ? '<p>Below the protected floor on ' + date(a.floorBreachDay) + '.</p>' : '')
       + (a.backingGapDay ? '<p>Savings is short of its goal costs on ' + date(a.backingGapDay) + '.</p>' : '')
-      + '<p class="stack-cash-note">Operating cash from ' + date(a.start)
+      + '<p class="stack-cash-note">As of ' + date(a.asOf)
       + '. Same-day pay is counted before bills. Surplus measures this period’s income less deductions.</p></details>';
   }
 

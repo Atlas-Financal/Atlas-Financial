@@ -192,16 +192,17 @@ function selectedPublication(advice, period, kind, asOf) {
   // that surplus was published (a figure tagged calculated or estimated, not a recorded snapshot of another capture); a
   // close without it keeps no surplus. The tag is copied as published, never made stronger.
   const surplus = publication.stackSummary && publication.stackSummary.surplus;
-  if (kind === 'closing' && surplus && typeof surplus.amount === 'number' && Number.isFinite(surplus.amount)
+  // A baseline is also the dated fallback for a period with no close. Use
+  // the same four approved output fields. Explicit null distinguishes a new
+  // withheld reading from an old baseline that predates this distinction.
+  const baseline = BASELINES.includes(kind) || kind === 'plan-amendment';
+  if ((kind === 'closing' || baseline) && surplus && typeof surplus.amount === 'number' && Number.isFinite(surplus.amount)
       && (surplus.trust === 'calculated' || surplus.trust === 'estimated') && surplus.basis !== 'last-recorded-snapshot') {
     publication.closeStackSurplus = { amount: surplus.amount,
       basis: typeof surplus.basis === 'string' ? surplus.basis : 'period-formula',
       asOf: /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf) ? surplus.asOf : asOf, trust: surplus.trust };
-  }
-  // Stack Wallet's stackSummary is derived from this same period's published
-  // figures (Forecast publishStackSummary), so it is not saved: the record
-  // keeps exactly the fields it saved before, every earlier contentKey is
-  // unchanged, and a replayed close re-derives it from its saved figures.
+  } else if (baseline) publication.closeStackSurplus = null;
+  // Never retain the Stack summary itself.
   delete publication.stackSummary;
   // Stack Wallet A3's per-bill paidState is derived from each row's own saved
   // fields (Forecast billPaidState), so it is not saved: the record keeps
@@ -424,6 +425,35 @@ function periodsSourceValid(periods) {
   return !!periods && typeof periods === 'object' && Array.isArray(periods.monthly);
 }
 
+// An archive replay cannot recover a ledger budget series or the private
+// payroll selector from its approved input. Use those readings transiently
+// to catch a different answer on the selected period only. Neither the
+// comparison observation nor its recurring inventory enters the candidate.
+function checkPeriodEvidence(source, observation, options, period, publication, asOf) {
+  const budget = source.lunchMoneyBudgets?.status === 'read';
+  const payroll = typeof source.payrollRecurringItemId === 'string' && /^[1-9]\d{0,9}$/.test(source.payrollRecurringItemId)
+    && source.recurringItems?.status === 'read';
+  if (!budget && !payroll) return;
+  let current;
+  try {
+    const payload = { ...observation.payload, ...(budget ? { lunchMoneyBudgets: source.lunchMoneyBudgets } : {}),
+      ...(payroll ? { payrollRecurringItemId: source.payrollRecurringItemId, recurringItems: source.recurringItems } : {}) };
+    const { data } = Live.fromObservation({ ...observation, payload }, options);
+    const day = Operating.asOfFrom(data, {});
+    const inputs = { ...Operating.recommendOpts(data, {}), periods: observation.periods };
+    current = Forecast.recommend(data.plan, day, inputs).payPeriodViews
+      .find(row => row.start === period.start && row.end === period.end);
+    if (day !== asOf) current = null;
+  } catch (_) { fail('history-forecast-capture-failed'); }
+  const targets = row => [row.budgetHold, row.budgetHoldTrust, (row.householdBudget || []).map(item =>
+    [item.id, item.planned, item.plannedPayday, item.plannedWeekly, item.monthly, item.hold, item.trust, item.plannedTrust])];
+  const receipts = row => [row.incomeTotal, row.incomeTrust, (row.income || []).filter(item => item.id === 'payroll')
+    .map(item => [item.date, item.amount, item.actual, item.status, item.settlement])];
+  if (!current || (budget && digest(targets(current)) !== digest(targets(publication)))
+      || (payroll && digest(receipts(current)) !== digest(receipts(publication)))) {
+    fail('history-period-evidence-mismatch');
+  }
+}
 function capture(input, { now = () => new Date() } = {}) {
   // Caller supplies already-read evidence; never accept a credential/environment.
   const clean = safeJson(input);
@@ -443,7 +473,8 @@ function capture(input, { now = () => new Date() } = {}) {
     ? Forecast.spendingCycle(clean.data.plan, date(clean.periodStart)) : null;
   const evidenceInput = { data: clean.data, payload, accountMap: clean.accountMap, identity: clean.identity, periods: clean.periods,
     ...(closingCycle && closingCycle.end ? { closingDay: closingCycle.end } : {}) };
-  let refreshed, normalized, asOf, forecastOptions, advice;
+  let refreshed, normalized, asOf, forecastOptions, advice, observation;
+  const captureOptions = { previousDayClosing: kind === 'closing', periodCapture: true };
   try {
     Observer.assertLiveMap(clean.accountMap, { data: clean.data });
     normalized = Observer.normalizeLunchMoneyPayload(payload);
@@ -452,9 +483,9 @@ function capture(input, { now = () => new Date() } = {}) {
     const derives = Object.hasOwn(clean.payload, 'amountHistory') && !Object.hasOwn(clean.payload, 'amountFixedDerivation');
     // Rebuild the served receipt linkage for this capture. The archive retains
     // the resulting sanitized evidence; the process-local receipt keys stay out.
-    refreshed = Live.fromObservation({ ...evidenceInput, priorPostedBillReceipts: clean.priorPostedBillReceipts,
-      ...(derives ? { payload: { ...payload, amountHistory: clean.payload.amountHistory } } : {}) },
-    { previousDayClosing: kind === 'closing', periodCapture: true });
+    observation = { ...evidenceInput, priorPostedBillReceipts: clean.priorPostedBillReceipts,
+      ...(derives ? { payload: { ...payload, amountHistory: clean.payload.amountHistory } } : {}) };
+    refreshed = Live.fromObservation(observation, captureOptions);
     if (derives) payload.amountFixedDerivation = ObservationMemory.amountFixedDerivation(refreshed.report.derivedAmountFixed);
     // The bill sheet's payment series is a page view, never period history:
     // a captured close keeps no per-bill payment rows (Dale, 2026-11-18).
@@ -485,6 +516,7 @@ function capture(input, { now = () => new Date() } = {}) {
   if (kind === 'plan-amendment' && (!declaredAt || !effectiveFrom)) fail('history-amendment-provenance-required');
   if (['plan-amendment', 'actual-correction'].includes(kind)
       && (typeof clean.reason !== 'string' || !clean.reason.trim())) fail('history-revision-reason-required');
+  if (kind !== 'actual-correction') checkPeriodEvidence(clean.payload, observation, captureOptions, period, publication, asOf);
   const stablePayload = { ...payload }; delete stablePayload.fetchedAt;
   const sourceCompleteness = sourceCompletenessFor({ period, fetchedAt,
     transactionWindow: normalized.transactionWindow, pendingCoverage: normalized.pendingCoverage,

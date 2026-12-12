@@ -22,10 +22,18 @@ function inventedWorld() {
 }
 
 function cashFixture({ price = 500, date = '2026-09-22', income = 100, combined = false,
-  second = 0, floor = 0, missing = false } = {}) {
+  second = 0, floor = 0, missing = false, postedPay = false } = {}) {
   const w = inventedWorld()([], { reserveSavings: combined, identity: { rules: [], billPaymentPayees: [] } });
   const plan = w.data.plan;
   plan.defaults.targetBuffer = floor;
+  if (postedPay) {
+    w.identity.rules.push({ eventId: 'payroll', atlasAccountId: 'chequing-a', direction: 'credit',
+      requiredCurrency: 'cad', requiredPostingEvidence: 'posted', payeePatterns: ['INVENTED EMPLOYER'] });
+    w.payload.transactions.push({ id: 9000123, account_id: 3001, date: '2026-09-18', amount: -1000,
+      payee: 'INVENTED EMPLOYER', category_name: 'Income', is_income: true, is_pending: false,
+      status: 'reviewed', currency: 'cad', notes: null });
+    w.payload.accounts[0].balance += 1000;
+  }
   plan.budget.categories = [];
   const invoice = (id, day, amount) => ({ id, label: 'Invented invoice', frequency: 'once',
     date: day, amount, payingAccount: 'chequing-a', confidence: 'confirmed' });
@@ -89,6 +97,14 @@ async function proveSelectedPeriodCash() {
   assert.equal(assumed.assessment.status, 'shortfall');
   assert.equal(assumed.assessment.recoveryDay, null, 'no invented recovery at period end');
   assert.equal(assumed.assessment.closing, -125);
+  const posted = await read({ combined: true, postedPay: true });
+  const next = posted.views.find(v => v.role === 'future');
+  // 1,500 cash - 25 - 500 + 100 = 1,075. Full eligible 575 sweeps
+  // on the next payday. Add 1,000 only then, ending at 1,500.
+  assert.equal(posted.assessment.closing, 1075);
+  assert.equal(next.stackSummary.cashAssessment.opening, 1075);
+  assert.equal(next.stackSummary.cashAssessment.closing, 1500);
+  assert.equal(next.paydaySweep, 1500);
   const sameDay = await read({ date: '2026-09-25' });
   assert.equal(sameDay.assessment.status, 'covered');
   assert.equal(sameDay.assessment.low, 75);

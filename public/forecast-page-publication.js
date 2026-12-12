@@ -817,19 +817,29 @@
       && (actual.trust === 'calculated' || actual.trust === 'estimated')
       && isStackFigure(actual.amount) && stackCents(actual.amount) === cents);
   }
-  // A completed period with no saved close: its latest recorded baseline snapshot (Dale 2026-12-01, OD-045). A baseline
-  // record of that exact period whose Balance After Deductions is a figure tagged calculated, estimated or untagged; the
-  // latest by capture time wins. Shown dated and no stronger than estimated; never today's rebuild. Kept beside the view
-  // (never saved into the archive).
+  // A completed period with no saved close: its latest usable baseline
+  // (OD-045), dated and no stronger than estimated. A new baseline keeps
+  // Stack Surplus separately, including when it was withheld. Legacy
+  // balances cannot substitute when a separate card excess was deducted.
   const periodRecordedSnapshotByPeriod = new WeakMap();
   function recordPeriodSnapshot(view, records, baselineKinds) {
     let snapshot = null;
     for (const record of records) {
-      const pub = record.content.publication, amount = pub.balanceAfterDeductions, kept = pub.balanceAfterDeductionsTrust;
+      const pub = record.content.publication;
+      const separate = Object.hasOwn(pub, 'closeStackSurplus');
+      const surplus = pub.closeStackSurplus;
+      if (separate) {
+        if (!surplus || !savingsDate(surplus.asOf)
+            || !['period-formula', 'posted-payday-transfer'].includes(surplus.basis)
+            || !['calculated', 'estimated'].includes(surplus.trust)) continue;
+      } else if (pub.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum > 0) continue;
+      const amount = separate ? surplus.amount : pub.balanceAfterDeductions;
+      const kept = separate ? surplus.trust : pub.balanceAfterDeductionsTrust;
       if (baselineKinds.includes(record.content.kind) && typeof amount === 'number' && Number.isFinite(amount)
         && (kept == null || kept === 'calculated' || kept === 'estimated')
         && (!snapshot || String(record.capturedAt) > snapshot.capturedAt)) {
-        snapshot = { amount, trust: 'estimated', capturedAt: record.capturedAt, asOf: financialDate(record.capturedAt) };
+        snapshot = { amount, trust: 'estimated', capturedAt: record.capturedAt,
+          asOf: separate ? surplus.asOf : financialDate(record.capturedAt) };
       }
     }
     if (snapshot) periodRecordedSnapshotByPeriod.set(view, snapshot);

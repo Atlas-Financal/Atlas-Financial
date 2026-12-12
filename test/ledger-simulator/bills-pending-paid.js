@@ -276,6 +276,46 @@ function overPlanPendingProtectsCash() {
   assert.deepEqual([paid.sim.totals.bills, paid.sim.ending, paid.view.billsAccountPeriodBalance.amount], [0, 2380, 1480]);
 }
 
+// A possible bill debit isn't ordinary spending. The 90 plan alone cannot
+// prove 10 is safe to use out of 100 when a pending 120 may still leave.
+function unprotectedPendingExcess() {
+  const read = (day, account, amount, raw = {}) => {
+    H.resetCaptures();
+    const w = world([{ ...POWER, day }], [debit({ pending: true, id: 81070, amount,
+      date: '2026-10-14', account, notes: 'bill paid: Invented power', raw: { recurring_id: 777, ...raw } })]);
+    w.budget = [];
+    w.accounts.find(row => row.id === 'chequing-a').value = 100;
+    w.accounts.find(row => row.id === 'chequing-b').value = 0;
+    const { data, packet, error } = H.dataOf(w);
+    assert.ifError(error);
+    const views = F.recommend(data.plan, F.budgetAsOf(data), F.budgetRecommendInputs(data)).payPeriodViews;
+    const view = views.find(row => row.role === 'active');
+    return { view, packet, today: view.fromTodayFunding, assessment: view.stackSummary.cashAssessment,
+      next: views.find(row => row.role === 'future').stackSummary.cashAssessment };
+  };
+  const early = read(16, 'chequing-a', 120);
+  const other = read(14, 'chequing-b', 120);
+  assert.ok(early.packet.transactions.some(tx => tx.nearDueBillCandidate?.pendingDebit));
+  assert.ok(other.packet.representedActuals.some(row => row.unsortedPending));
+  for (const { view, today, assessment, next } of [early, other]) {
+    assert.deepEqual([today.status, today.availableNow, today.contribution], ['unavailable', null, null]);
+    assert.deepEqual([assessment.status, next.status], ['unknown', 'unknown']);
+    assert.ok(!Object.hasOwn(assessment, 'closing'));
+    const bill = view.bills.find(row => row.id === 'power');
+    assert.deepEqual([bill.planned, bill.remaining, view.stackSummary.surplus.amount], [90, 90, 1310]);
+  }
+  // The separate Bills-only estimate does not lose evidence because of
+  // a possible debit from a different account.
+  assert.equal(other.view.billsAccountPeriodBalance.amount, 10);
+  for (const ok of [read(16, 'chequing-a', 90), read(14, 'chequing-b', 70),
+    read(14, 'chequing-a', 120, { atlasPendingAbsentAt: FETCHED })]) {
+    assert.deepEqual([ok.today.availableNow, ok.assessment.status], [10, 'covered']);
+  }
+  const protectedDebit = read(14, 'chequing-a', 120);
+  assert.deepEqual([protectedDebit.today.availableNow, protectedDebit.assessment.status, protectedDebit.assessment.required],
+    [0, 'shortfall', 20]);
+}
+
 function otherAccountDoesNotSettle() {
   // (h) The same note, but the pending debit left the Weekly account, not Bills: only the debit's own account shows who
   // paid (#1916), so it settles nothing and stays linked, unpaid and marked pending.
@@ -293,6 +333,7 @@ function proveBillsPendingPaid() {
   partialPendingLeavesRemainder();
   overPlanPendingKeepsPlan();
   overPlanPendingProtectsCash();
+  unprotectedPendingExcess();
   otherAccountDoesNotSettle();
   ambiguousPendingClearsNeither();
 }

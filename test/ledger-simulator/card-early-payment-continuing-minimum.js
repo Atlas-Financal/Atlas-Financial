@@ -22,9 +22,9 @@ const ASOF = '2026-10-03', DUE = '2026-10-26', SCHEDULED = '2026-10-25', minimum
 const pay = (amount, date, note = 'card payment: Travel Visa') => [
   ['bills', amount, date, 'cash', { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: note }],
   ['card', -amount, date, 'credit', { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }]];
-async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDownOnly = null, shape = null } = {}) {
+async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDownOnly = null, shape = null, peerMinimum = null } = {}) {
   const world = loadWorld();
-  const x = world(rows, { asOf, minimumDate: shape ? shape.minimumDate : '2026-09-25', identity, edit(example) {
+  const x = world(rows, { asOf, twoCards: peerMinimum != null, minimumDate: shape ? shape.minimumDate : '2026-09-25', identity, edit(example) {
     // The one continuing minimum row: monthly on the 25th, open-ended, with the issuer's statement for the next due date (the 26th).
     const row = example.data.plan.obligations[0];
     delete row.date; delete row.lastDue; row.frequency = 'monthly'; row.day = shape ? shape.day : 25; row.firstDue = shape ? shape.firstDue : '2026-09-25';
@@ -32,6 +32,12 @@ async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDown
     if (payDownOnly) example.data.plan.cardPurchaseCoverage.payDownOnly = payDownOnly;
     if (shape && shape.anchor) example.data.plan.income[0].anchor = shape.anchor;
     example.data.debts[0].statementCloseDay = closeDay;
+    if (peerMinimum != null) {
+      Object.assign(example.data.debts[1], { id: 'cashback', label: 'TD Cash Back Visa', statementCloseDay: closeDay });
+      example.accountMap.mappings.find(m => m.canonical.id === 'mbna').canonical.id = 'cashback';
+      example.data.plan.obligations.push({ ...row, id: 'cashback-minimum', debtId: 'cashback', amount: peerMinimum,
+        statementOccurrences: [{ ...row.statementOccurrences[0], minimum: peerMinimum }] });
+    }
     for (const account of example.payload.accounts) account.last_fetch = account.plaid_last_successful_update = account.updated_at;
   } });
   const { data } = Live.fromObservation(x);
@@ -237,6 +243,47 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
     assert.equal(posting.paidBack.amount, cash.reduce((sum, [, n]) => sum + n, 0), why + ': gross sent stays on its actual dates');
     assert.equal(JSON.stringify(posting.activity.payments.map(p => [p.date, p.amount])), JSON.stringify(cash), why);
   }
+  // Two independently noted payments can share a posting day. Equal cents
+  // and reversed row order must not change which statement owns each debit.
+  const day = '2026-11-26';
+  const peer = (n, date, note = 'card payment: TD Cash Back Visa' + marker('TD Cash Back Visa')) => {
+    const [debit, receipt] = pay(n, date, note);
+    debit[4].payee = debit[4].original_name = 'CD456 TFR-TO C/C';
+    receipt[0] = 'card2';
+    return [debit, receipt];
+  };
+  const withMarker = 'card payment: TD Cash Back Visa (by amount)' + marker('TD Cash Back Visa');
+  for (const [label, rows, n] of [
+    ['different days', marked(25, day).concat(peer(33, second)), 33],
+    ['same day', marked(25, day).concat(peer(33, day)), 33],
+    ['same amount', peer(25, day).concat(marked(25, day)).reverse(), 25],
+    ['statement and paired issuer', marked(25, day).concat(peer(33, day, withMarker)), 33],
+    ['split beside peer', marked(10, day).concat(peer(33, day), marked(15, day)), 33],
+  ]) {
+    const result = await read(rows, { asOf: LIVE.asOf, closeDay: 23, shape: SHIFTED, peerMinimum: n });
+    for (const [card, id, expected] of [['travelvisa', 'travel', 25], ['cashback', 'cashback-minimum', n]]) {
+      const old = priorView(result), bill = old.bills.find(b => b.id === id);
+      const posting = old.stackSummary.credit.lines.find(l => l.id === card);
+      const next = result.due.stackSummary.credit.lines.find(l => l.id === card);
+      const owner = result.due.bills.find(b => b.id === id);
+      assert.deepEqual([bill.status, bill.actual, bill.paidState, posting.minimumPaid.amount, posting.minimumCovered.value],
+        noneBefore, label + ': no duplicate on earlier minimum');
+      assert.deepEqual([owner.householdPaymentStatus, next.minimumPaid.amount, next.minimumCovered.value],
+        ['paid', expected, true], label + ': each note stays on the next statement');
+      assert.equal(posting.paidBack.amount, expected, label + ': gross sent remains on its posting period');
+    }
+  }
+  const nextCard = r => r.due.stackSummary.credit.lines.find(l => l.id === 'cashback');
+  const together = rows => read(marked(25, day).concat(rows),
+    { asOf: LIVE.asOf, closeDay: 23, shape: SHIFTED, peerMinimum: 33 });
+  const unmarked = await together(peer(33, day, null));
+  assert.deepEqual(priorMinimum(unmarked), noneBefore, 'unowned peer cannot consume the first assignment');
+  assert.equal(nextCard(unmarked).minimumCovered.value, 'unknown', 'date and exact amount alone never assign the peer');
+  const inFlight = await together(peer(33, day).map(r => [...r.slice(0, 4), { ...r[4], is_pending: true, status: 'pending' }]));
+  assert.deepEqual(priorMinimum(inFlight), ['planned', null, 'not-paid', null, 'unknown'],
+    'an unavailable ledger cannot reuse the later assignment as gross prior minimum credit');
+  assert.equal(creditLine(inFlight.due).minimumCovered.value, true);
+  assert.equal(nextCard(inFlight).minimumCovered.value, 'unknown');
   // The same row while current. Of 35 paid, 25 belongs to the later minimum
   // and only 10 can cover 50 spent. The earlier unpaid minimum stays reserved.
   const purchase = [['card', 50, '2026-11-22', 'purchase', { payee: 'Invented shop', category_name: 'Groceries' }]];

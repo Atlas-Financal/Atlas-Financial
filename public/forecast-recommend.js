@@ -3661,7 +3661,7 @@
       const first = path.days.find(day => day.cents < 0);
       const last = path.days.at(-1);
       const recovered = first && last.cents >= 0 ? path.days[path.days.findLastIndex(day => day.cents < 0) + 1] : null;
-      const floorDay = path.days.find(day => day.cents < path.floor);
+      const floorDay = path.floor > 0 ? path.days.find(day => day.cents < path.floor) : null;
       const causes = new Set();
       if (first) {
         if (path.opening < 0) causes.add('Opening deficit');
