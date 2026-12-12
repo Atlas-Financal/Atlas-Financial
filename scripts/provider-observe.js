@@ -7267,7 +7267,7 @@ function sanitizedCurrentPeriodActuals(report, opts) {
 // fail. Valid sync fields retain the incumbent qualifier without claiming that
 // all institutions supplied today's activity. ABSENT when there is no
 // usable sync field: that stays as on main (it does not degrade coverage) until the
-// production shape is proven. Only field NAMES and booleans are recorded, never values.
+// production shape is proven. Keep raw sync timestamps and status values private.
 const SYNC_FAILURE_STATUSES = new Set(['error', 'relink', 'inactive', 'not found', 'not supported']);
 function accountSyncEvidence(accounts, mapDoc, endDay) {
   const out = [];
@@ -7302,6 +7302,10 @@ function accountSyncEvidence(accounts, mapDoc, endDay) {
       id: String(mapping.canonical.id),
       role,
       syncEvidence,
+      // The card's age, in household calendar days, is display evidence
+      // only. Preserve the existing qualification and never send raw times.
+      ...(role === 'revolving-credit' && syncEvidence === 'proven' && syncDay < endDay
+        ? { cardLagDays: calendarDaysBetween(syncDay, endDay) } : {}),
       ...(reason ? { reason } : {}),
       fields: { last_fetch: has('lastFetch'), plaid_last_successful_update: has('lastSuccessfulUpdate'), status: has('syncStatus') },
     });

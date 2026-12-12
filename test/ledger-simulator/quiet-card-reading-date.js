@@ -47,7 +47,103 @@ async function show(balanceDay, priorDay = null) {
   return { line, html: rowHtml(CARD), sibling: rowHtml('cashback') };
 }
 
+// #2488 Fable 4. The simulator adds one 2.11 charge to the first card
+// on payday and 2.12 to its peer. Compare the same observed rows with
+// a different card feed date, then let the missing purchases arrive.
+async function feed({ day = 23, lag, recovered = false, quiet = false, newerFetch = false, payDay } = {}) {
+  const charge = (id, key, when, cents) => ({ id, key, when, sync: when, cents, label: 'Groceries', payee: 'Invented shop' });
+  const rows = [charge(9902, 'second', 21, 2100)];
+  if (!quiet) rows.push(charge(9901, 'card', 15, 4500));
+  if (recovered) for (let d = 17; d <= 22; d++) rows.push(charge(9900 + d, 'card', d, 3000 + d * 100));
+  if (payDay != null) {
+    rows.push({ id: 9910, key: 'bills', when: payDay, sync: payDay, cents: 1500, label: 'Payment, Transfer',
+      payee: 'AB123 TFR-TO C/C', notes: 'card payment: Travel Visa' });
+    if (payDay <= 16) rows.push({ id: 9911, key: 'card', when: payDay, sync: payDay, cents: -1500,
+      label: 'Credit Card Payment', payee: 'PAYMENT - THANK YOU' });
+  }
+  const events = [{ start: 15, rows, entries: rows.map(({ id, key, cents, when }) => ({ id, key, cents, day: when })) }];
+  const input = world(SEED, day, events);
+  const source = input.payload.plaid_accounts.find(row => row.id === providerId('card'));
+  if (quiet) {
+    input.payload.transactions = input.payload.transactions.filter(tx => tx.plaid_account_id !== source.id || tx.date < date(14));
+    source.balance = String((Math.round(Number(source.balance) * 100) - 211) / 100);
+  }
+  if (lag != null) {
+    source.balance_last_update = source.last_fetch = date(lag) + 'T17:00:00Z';
+    if (newerFetch) {
+      source.plaid_last_successful_update = source.last_fetch;
+      source.last_fetch = date(day) + 'T17:00:00Z';
+    }
+  }
+  const { data, qualified } = await observation(SEED, day, events, null, input);
+  assert.equal(qualified, true);
+  const packet = data.liveOverlay.currentPeriodActuals;
+  assert.equal(packet.transactionCoverage, 'complete');
+  const page = await loadStackPage({ data, periods: { monthly: [] } });
+  assert.equal(page.status(), 'rendered');
+  const view = page.context().recommendation.payPeriodViews.find(v => v.role === 'active');
+  const { credit, surplus } = view.stackSummary;
+  const line = id => credit.lines.find(row => row.id === id);
+  return { view, line: line(CARD), peer: line('cashback'), totals: credit.totals, surplus,
+    groceries: view.householdBudget.find(row => row.id === 'groceries'),
+    html: page.blockHtml('credit'), sheet: page.sandbox.StackSheet.html(page.context(), 'card:' + CARD) };
+}
+async function proveDelayedCardActivity() {
+  const current = await feed();
+  assert.deepEqual([current.line.spent.amount, current.line.spent.trust], [47.11, 'calculated']);
+  assert.equal(current.surplus.trust, 'calculated');
+  for (const lag of [16, 22]) {
+    const late = await feed({ lag, newerFetch: lag === 22 });
+    assert.deepEqual([late.line.activity.asOf, late.line.spent.amount, late.line.spent.trust],
+      [date(lag), 47.11, 'estimated'], 'current observation must not retime older card activity');
+    assert.equal(late.line.currentPurchaseRepayment.amount, null, 'no fresh zero repayment from delayed evidence');
+    assert.equal(late.line.currentPurchaseRemainder.amount, null);
+    assert.equal(late.peer.activity.asOf, date(23));
+    assert.deepEqual([late.peer.spent.amount, late.peer.spent.trust], [23.12, 'calculated']);
+    assert.deepEqual(Array.from(late.totals.currentSubtotal.ids), ['cashback']);
+    assert.equal(late.totals.currentSubtotal.spent.amount, 23.12);
+    assert.equal(late.groceries.spentTrust, 'estimated');
+    assert.equal(late.view.budgetHoldTrust, 'estimated');
+    assert.equal(late.view.budgetProgress.household.actual.trust, 'estimated');
+    assert.equal(late.view.budgetProgress.household.planned.trust, current.view.budgetProgress.household.planned.trust);
+    assert.equal(late.view.balanceAfterDeductionsTrust, 'estimated');
+    assert.equal(late.surplus.trust, 'estimated');
+    assert.deepEqual([late.view.budgetHold, late.view.plannedPeriodClose, late.surplus.amount],
+      [current.view.budgetHold, current.view.plannedPeriodClose, current.surplus.amount], 'dating alone cannot move money');
+    assert.doesNotMatch(late.html, /data-stack-credit-as-of|as of Oct/i);
+    assert.ok(late.sheet.includes('Charges as of ' + (lag === 16 ? 'Oct 25' : 'Oct 31')));
+  }
+  // The first 2.11 of a posted 15 repays the opening purchase. The
+  // remaining 12.89 repays this period's 47.11 while both reads agree.
+  const pair = await feed({ lag: 16, payDay: 16 });
+  assert.deepEqual([pair.line.currentPurchaseRepayment.amount, pair.line.currentPurchaseRepayment.trust,
+    pair.line.currentPurchaseRemainder.amount], [12.89, 'estimated', 34.22]);
+  assert.deepEqual(Array.from(pair.totals.currentSubtotal.ids), ['cashback']);
+  const advanced = await feed({ lag: 16, payDay: 20 });
+  assert.deepEqual([advanced.line.postedPaymentSent.amount, advanced.line.activity.paymentsAsOf,
+    advanced.line.activity.asOf, advanced.line.currentPurchaseRepayment.amount],
+    [15, date(23), date(16), null], 'a newer debit cannot certify repayment of the older purchase list');
+  const freshZero = await feed({ quiet: true });
+  assert.equal(freshZero.line.spent.amount, 0);
+  const postedBeforeSync = await feed({ lag: 16, recovered: true });
+  assert.deepEqual([postedBeforeSync.line.spent.amount, postedBeforeSync.line.spent.trust],
+    [344.11, 'estimated'], 'individually observed charges outlive a lagging sync timestamp');
+  assert.equal(postedBeforeSync.line.activity.asOf, date(22), 'the newest observed charge is still dated');
+  assert.equal(postedBeforeSync.line.currentPurchaseRepayment.amount, null);
+  for (const lag of [13, 16]) {
+    const silent = await feed({ quiet: true, lag });
+    assert.equal(silent.line.spent.amount, null, 'a stale or preceding-period empty feed is not proof of zero');
+    assert.equal(silent.line.currentPurchaseRepayment.amount, null);
+    assert.equal(silent.peer.spent.amount, 23.12);
+  }
+  const caught = await feed({ day: 24, recovered: true });
+  assert.deepEqual([caught.line.spent.amount, caught.line.spent.trust, caught.line.activity.asOf],
+    [344.11, 'calculated', date(24)], '47.11 plus 47, 48, 49, 50, 51 and 52 exactly once');
+  assert.equal(caught.surplus.trust, 'calculated');
+}
+
 async function proveQuietCardReadingDate() {
+  await proveDelayedCardActivity();
   const stale = await show('2026-10-13');
   assert.equal(stale.line.balance.asOf, '2026-10-13', 'the matched stock takes the actual older balance reading date');
   assert.equal(stale.line.balance.trust, 'estimated', 'a reading before the statement cycle remains estimated');

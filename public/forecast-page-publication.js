@@ -167,6 +167,79 @@
     return { ...credit, lines, totals };
   }
 
+  // A dated card total describes the feed, not the day the page loaded.
+  // Apply the date after allocation and prior-picture selection. Never change
+  // a deduction, re-date a saved close or replace the independent payer read.
+  function dateDelayedCards(credit, view, packet, asOf) {
+    if (!credit?.lines || view.role !== 'active' || view.capturedClose
+        || packet?.observationAsOf !== asOf || !Array.isArray(packet.syncEvidence)
+        || !savingsDate(packet.coverageThrough) || !savingsDate(asOf)
+        || !(view.start <= asOf && asOf <= view.end)) return credit;
+    const delayed = new Map();
+    for (const row of packet.syncEvidence) {
+      if (row?.role !== 'revolving-credit' || row.syncEvidence !== 'proven' || row.reason
+          || !Number.isSafeInteger(row.cardLagDays) || row.cardLagDays <= 0 || row.cardLagDays > 3660000
+          || packet.syncEvidence.filter(other => other?.id === row.id).length !== 1) continue;
+      const day = addDays(packet.coverageThrough, -row.cardLagDays);
+      if (savingsDate(day) && day < asOf) delayed.set(row.id, day);
+    }
+    if (!delayed.size) return credit;
+    const cap = trust => trust == null || trust === 'calculated' || trust === 'verified' ? 'estimated' : trust;
+    const reason = 'card-activity-delayed';
+    const dated = (figure, withhold = false) => {
+      if (!Number.isFinite(figure?.amount)) return figure;
+      const reasons = [...new Set([...(figure.reasons || []), reason])];
+      return withhold ? { amount: null, trust: 'unavailable', reasons } : { ...figure, trust: cap(figure.trust), reasons };
+    };
+    let changed = false;
+    const lines = credit.lines.map(line => {
+      const day = delayed.get(line.id);
+      if (!day || line.cardActivityHold || line.activityObservedAt || !line.activity) return line;
+      changed = true;
+      const a = line.activity;
+      const newer = rows => Array.isArray(rows) && rows.some(row => row.date > day);
+      // A posted purchase can arrive before the account's next success
+      // stamp. Keep the observed rows, but don't treat the gap as synced.
+      const chargesThrough = (a.charges || []).reduce((latest, row) =>
+        savingsDate(row.date) && row.date > latest && row.date <= asOf ? row.date : latest, day);
+      const outside = chargesThrough < view.start;
+      const missing = outside || line.spent?.amount === 0;
+      const cannotCompare = missing || chargesThrough !== day || newer(a.cardSide)
+        || newer(a.payments) || newer(a.pendingPayments)
+        || line.currentPurchaseRepayment?.amount === 0;
+      const spent = dated(line.spent, missing);
+      const repaid = dated(line.currentPurchaseRepayment, cannotCompare);
+      return { ...line, spent, currentPurchaseRepayment: repaid,
+        currentPurchaseRemainder: CardPeriodMovement.currentPurchaseRemainder(spent, repaid),
+        activityObservedAt: day, activity: { ...a, asOf: chargesThrough, paymentsAsOf: a.asOf,
+          charges: missing ? null : a.charges },
+        balance: line.balance?.asOf < asOf ? dated(line.balance) : line.balance,
+        paid: dated(line.paid, outside || line.paid?.amount === 0),
+        ...(missing ? { state: null, stateReasons: [reason], status: null, statusReasons: [reason] } : {}),
+        net: dated(line.net, missing), toGo: dated(line.toGo, missing), target: dated(line.target),
+        targetCovered: { ...line.targetCovered, trust: cap(line.targetCovered.trust) },
+        stillToPayBack: dated(line.stillToPayBack, missing), deduction: dated(line.deduction) };
+    });
+    if (!changed) return credit;
+    // A missing purchase could affect any spending category. Keep every
+    // supported amount and the original plan. Never upgrade an unknown tag.
+    if (Number.isFinite(view.budgetHold)) view.budgetHoldTrust = cap(view.budgetHoldTrust);
+    const hh = view.budgetProgress?.household;
+    if (Number.isFinite(hh?.actual?.amount)) {
+      view.budgetProgress = { ...view.budgetProgress, household: { ...hh,
+        actual: { ...hh.actual, trust: cap(hh.actual.trust) },
+        ...(Number.isFinite(hh.delta?.amount) ? { delta: { ...hh.delta, trust: cap(hh.delta.trust) } } : {}) } };
+    }
+    if (Number.isFinite(view.balanceAfterDeductions)) view.balanceAfterDeductionsTrust = cap(view.balanceAfterDeductionsTrust);
+    if (Array.isArray(view.householdBudget)) view.householdBudget = view.householdBudget.map(row =>
+      Number.isFinite(row.spent) ? { ...row, spentTrust: cap(row.spentTrust ?? row.trust), trust: cap(row.trust) } : row);
+    const totals = credit.totals;
+    const { currentSpent, currentRepaid, currentSubtotal } = CardPeriodMovement.creditHeadTotals(lines, credit.unconfirmedPayments);
+    return { ...credit, lines, totals: { ...totals, trust: cap(totals.trust), target: dated(totals.target),
+      targetCovered: { ...totals.targetCovered, trust: cap(totals.targetCovered.trust) },
+      currentSpent, currentRepaid, currentSubtotal } };
+  }
+
   const cashAssessmentByPeriod = new WeakMap();
   function publishStackSummary(result, plan, asOf, opts) {
     for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
@@ -249,6 +322,11 @@
         const samePeriod = activity?.start === view.start && activity.end === view.end;
         credit = latestCardBalances(credit, currentLines, samePeriod ? activity : null, asOf);
       }
+      const datedCredit = dateDelayedCards(credit, view, currentPeriodActualsPacket(opts), asOf);
+      if (datedCredit !== credit && !sharedHold && !scopedIds.size && creditBreakdown?.basis === 'targets') {
+        creditBreakdown = stackCreditBreakdown(cardCredit, bills, datedCredit);
+      }
+      credit = datedCredit;
       // The payday assumption still serves planning. Once the active payroll is
       // To confirm, its unverified amount cannot support the Stack waterfall.
       const overduePayroll = view.timelineRole === 'current' && (view.income || []).some(row => row
