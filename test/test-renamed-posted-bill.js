@@ -86,7 +86,20 @@ async function paymentIdentityCases() {
     const row = refreshed.report.currentPeriodActuals.transactions.find(tx => tx.amount === 16);
     assert.equal(row?.[evidence], value, `${payee} must exercise its existing published identity`);
     const after = await stackSummary(refreshed.data);
-    if (value === 'mbna') assert.equal(after.credit.totals.minimumsPaid.amount, 41);
+    if (value === 'mbna') {
+      // The prior receipt was for a bill. This edit supplies only a
+      // mutable display name. No card receipt or assignment accompanies it.
+      assert.notEqual(row.originalDescriptionKnown, true);
+      assert.equal(after.credit.totals.minimumsPaid.amount, 25);
+      assert.equal(after.credit.lines.find(line => line.id === 'mbna').minimumPaid.amount, 0);
+      assert.ok(after.credit.totals.minimumsPaid.reasons.includes('card-payment-destination-unconfirmed'));
+      const assigned = Live.fromObservation({ ...input({ payee, notes: 'card payment: MBNA' }, undefined, true),
+        priorPostedBillReceipts: first.report.postedBillReceipts });
+      const confirmed = await stackSummary(assigned.data);
+      assert.equal(confirmed.credit.totals.minimumsPaid.amount, 41);
+      assert.equal(confirmed.credit.lines.find(line => line.id === 'mbna').minimumPaid.amount, 16);
+      assert.equal(confirmed.bills.paid, 0, 'the confirmed debit cannot also settle the previous bill');
+    }
     assert.equal(after.bills.paid, 0, `${payee} must no longer count as a paid bill`);
   }
   console.log('  PASS  a receipt cannot keep its bill match after acquiring a conflicting payment or cash-movement identity');

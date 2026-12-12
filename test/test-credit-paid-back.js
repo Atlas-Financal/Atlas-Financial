@@ -289,6 +289,14 @@ console.log('2b. A reversed card receipt cannot revoke or repeat the named payer
   const y = fx.fixture();
   y.packet.transactions.find(tx => tx.id === 'payment-a').amount = 100;
   const yOpts = { debts: y.debts, currentPeriodActuals: y.packet, cardPeriodBalanceEvidence: y.balanceEvidence, cardLiveOverlay: y.overlay };
+  // This fixture carries an amount-only suggestion. Losing the receiving
+  // posting removes its proof. Exercise a named assignment separately.
+  const inferred = F.recommend(y.plan, y.asOf, yOpts).payPeriodViews.find(v => v.role === 'active')
+    .stackSummary.credit.lines.find(l => l.id === 'travelvisa');
+  assert.deepEqual([inferred.paidBack.amount, inferred.stillToPayBack.amount, inferred.minimumCovered.value],
+    [0, 236, false]);
+  assert.ok(inferred.paidBack.reasons.includes('card-payment-destination-unconfirmed'));
+  y.packet.transactions.find(tx => tx.id === 'cash-leg-a').cardPaymentNoteByAmount = false;
   const yr = F.recommend(y.plan, y.asOf, yOpts);
   const yOld = OLD.recommend(y.plan, y.asOf, yOpts);
   const yv = yr.payPeriodViews.find(v => v.role === 'active');
@@ -297,9 +305,14 @@ console.log('2b. A reversed card receipt cannot revoke or repeat the named payer
     'the posted payer note still repays 100 of the 236 target when the receiving row is reversed');
   const dropTravel = yv.stackSummary.creditBreakdown.rows.find(r => r.debtId === 'travelvisa');
   ok(dropTravel.amount === 136, 'the dropdown reads 136 still to pay back');
-  ok(t.paidToward.amount === travel.paidToward.amount
-    && JSON.stringify(yv.stackSummary.credit.totals.minimumsPaid) === JSON.stringify(view.stackSummary.credit.totals.minimumsPaid)
-    && JSON.stringify(t.minimumCovered) === JSON.stringify(travel.minimumCovered),
+  const control = fx.fixture();
+  control.packet.transactions.find(tx => tx.id === 'cash-leg-a').cardPaymentNoteByAmount = false;
+  const controlSummary = F.recommend(control.plan, control.asOf, { ...yOpts, currentPeriodActuals: control.packet })
+    .payPeriodViews.find(v => v.role === 'active').stackSummary;
+  const named = controlSummary.credit.lines.find(l => l.id === 'travelvisa');
+  ok(t.paidToward.amount === named.paidToward.amount && t.minimumCovered.value === true
+    && JSON.stringify(yv.stackSummary.credit.totals.minimumsPaid) === JSON.stringify(controlSummary.credit.totals.minimumsPaid)
+    && JSON.stringify(t.minimumCovered) === JSON.stringify(named.minimumCovered),
     'reversing the receiving row changes neither the minimum check nor the sum of due cards’ payer payments');
   ok(sameAsMain(yr, yOld), 'the same Credit, Balance After Deductions and scoped Surplus comparison holds with the debit too');
   const pg = render(read, yr);
