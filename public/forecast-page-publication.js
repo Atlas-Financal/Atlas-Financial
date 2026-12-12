@@ -94,6 +94,7 @@
     return Object.fromEntries(Object.entries(totals).map(([key, value]) => {
       if (key === 'completeness') return [key, 'none'];
       if (key === 'reasons') return [key, [cardHoldReason]];
+      if (key === 'currentSubtotal') return [key, null];
       if (/Trust$|^trust$/.test(key)) return [key, 'unavailable'];
       if (typeof value === 'number') return [key, null];
       if (value && Object.hasOwn(value, 'amount')) return [key, cardHoldAmount()];
