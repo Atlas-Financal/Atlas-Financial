@@ -78,6 +78,12 @@ function unconfirmedText(page, id) {
 function headMatchesPublished(card, totals) {
   if (totals.currentSpent.amount === null || totals.currentRepaid.amount === null) {
     assert.equal(totals.currentSpent.amount, null); assert.equal(totals.currentRepaid.amount, null);
+    // A partial result prints Forecast's display-only subtotal pair with its visible note; with none published it is the one dash.
+    const sub = totals.currentSubtotal;
+    if (sub) {
+      assert.match(card, /data-stack-credit-total data-stack-credit-partial>/);
+      return assert.match(card, /data-stack-credit-subtotal>Subtotal for: /);
+    }
     return assert.match(card, /data-stack-credit-total data-unpublished>—</);
   }
   const dollars = amount => '$' + Math.round(amount).toLocaleString('en-US');

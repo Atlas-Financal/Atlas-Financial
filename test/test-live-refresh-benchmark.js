@@ -85,7 +85,9 @@ const snapshots = {
     // Re-pinned for the card sheet's current-purchase remainder (Dot, #2307 7589486562): each non-HELOC Credit line publishes
     // currentPurchaseRemainder (Spent minus current-purchase Paid back, a pass-through of two published fields). Stripping exactly that field
     // (withoutPurchaseRepayment) still reproduces the preceding chain of pins (priorForecast, unchanged), so no other figure moved.
-    forecast: 'ac18ef94cd3a96d5b328862283e1a1505845d7271e402d5bcd2c879c89b04a9c',
+    // Re-pinned for the partial Credit head's display-only subtotal (totals.currentSubtotal, Dot's FINISH #2307 7636657465): stripping exactly that
+    // field (withoutPurchaseRepayment) still reproduces priorForecast, so no other figure moved. The same re-pin applies to the cards and history cases.
+    forecast: 'ba9bad6a006590114f330149b7cd20ee2156c274cf6ee4e254f4742e860953e6',
   },
   cards: {
     data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
@@ -132,7 +134,7 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: 'adde4a1f3459d3d52ae6f0ba6d67d9aa694d7a5ce5541389b6f37f6ae4e53cb0',
+    forecast: 'b998b005ec3772f40f4f747515dc5b7d827080cd236f8604425b10637a221324',
   },
   history: {
     data: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
@@ -179,7 +181,7 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: '7a97f05bb16b6e71bd34fd30b0dbb1fd14eeef37030bdad910f98dce29690e2c',
+    forecast: '30ac12ffb34cadd053fc3788d4bc0e36629af94235eaf7efc2127670cc33eca7',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -195,6 +197,8 @@ function withoutPurchaseRepayment(forecast) {
       // #2281 (a): the Credit head's two new totals (cards' current spending and proved repayment); nothing else changed.
       delete view.stackSummary?.credit?.totals?.currentSpent;
       delete view.stackSummary?.credit?.totals?.currentRepaid;
+      // The partial Credit head's display-only subtotal (Dot's FINISH #2307 7636657465; null unless a result is partial): a new published field only.
+      delete view.stackSummary?.credit?.totals?.currentSubtotal;
       // Other income's receipt list (Other income opens to the receipts it counts): display only, built from the rows and
       // per-row contribution the line already sums. Stripping it as well reproduces the preceding chain of pins.
       if (view.stackSummary?.income?.other) delete view.stackSummary.income.other.items;
