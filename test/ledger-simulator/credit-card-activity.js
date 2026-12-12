@@ -190,7 +190,8 @@ async function proveCreditCardActivity() {
     data.liveOverlay.lastKnownCardActivity = { start: one.view.start, end: one.view.end,
       cards: [{ ...prior, asOf: THROUGH, observedAt: THROUGH + 'T18:00:00Z' }] };
   });
-  assert.match(retained.sheet('travelvisa'), /As of Aug 20/, 'the retained card list keeps its own date');
+  assert.match(retained.sheet('travelvisa'), /Charges as of Aug 20/, 'only the charges are from the earlier reading');
+  assert.equal(retained.line('travelvisa').activity.paymentsAsOf, '2026-08-21');
   assert.match(part(retained.sheet('travelvisa'), 'charges'), /Invented market/);
   assert.doesNotMatch(retained.page.blockHtml('credit'), /As of/);
   const oldKey = one.page.periodKeys().find(s => s < one.view.start);

@@ -318,8 +318,9 @@
     if (!activity) return heading + (line.cardActivityHold === true
       ? '<p>' + dash + '</p>' + (tx.length ? '<details><summary>Earlier card-side evidence</summary>' + list(tx) + '</details>' : '')
       : list(tx));
+    const paymentsAdvanced = activity.paymentsAsOf && activity.paymentsAsOf !== activity.asOf;
     const dated = line.activityObservedAt && !line.cardActivityHold && activity.asOf
-      ? '<p>As of ' + escape(formatDate(activity.asOf)) + '</p>' : '';
+      ? '<p>' + (paymentsAdvanced ? 'Charges as of ' : 'As of ') + escape(formatDate(activity.asOf)) + '</p>' : '';
     // ONE list in date order (owner, 2026-12-10): the card's published charges, attributed posted payments and pending
     // payments, interleaved by date, a posted row before a pending one on the same day, otherwise the order Forecast
     // published (charges, then payments). Only the order is the page's; every row and amount is Forecast's. A withheld

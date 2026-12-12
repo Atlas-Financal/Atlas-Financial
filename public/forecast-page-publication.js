@@ -67,6 +67,28 @@
       /trust$/i.test(k) && (v === 'calculated' || v === 'verified') ? 'estimated' : estimateStackCredit(v)]));
   }
 
+  // Keep the prior purchase pair together. A separate complete payer read
+  // still owns its sent list and the current statement minimum. Neither
+  // grants proof that a given purchase was repaid.
+  function currentMinimumOnDatedActivity(line, held) {
+    const { observedAt, asOf: _asOf, ...datedLine } = held;
+    const shown = { ...estimateStackCredit(datedLine), ...(line.noFeed === true ? { noFeed: true } : {}),
+      deduction: line.deduction, activityObservedAt: observedAt };
+    if (!Array.isArray(line.activity?.payments) || !shown.activity
+        || heldCents(line.paidToward) === null || line.paidToward.reasons?.includes('paid-unavailable-counted-as-zero')
+        || heldCents(line.minimumPaid) === null || typeof line.minimumCovered?.value !== 'boolean') return shown;
+    shown.minimum = line.minimum;
+    shown.minimumCovered = line.minimumCovered;
+    shown.minimumPaid = line.minimumPaid;
+    shown.paidToward = line.paidToward;
+    if (line.postedPaymentSent) shown.postedPaymentSent = line.postedPaymentSent;
+    else delete shown.postedPaymentSent;
+    shown.activity.payments = line.activity.payments;
+    shown.activity.pendingPayments = line.activity.pendingPayments;
+    shown.activity.paymentsAsOf = line.activity.asOf;
+    return shown;
+  }
+
   // Never blank (owner rule): a Credit line whose card's own activity is To confirm (built in card-period's stackCreditLines) is
   // never swapped for an earlier reading of that card.
   const cardLineUnconfirmed = line => !!line && Array.isArray(line.stillToPayBack && line.stillToPayBack.reasons)
@@ -217,8 +239,7 @@
           // #1669's thin card feed and BUILD 7's payer gap, under one rule (heldCardLineStandsIn above).
           const held = candidate && !cardLineUnconfirmed(line) && heldCardLineStandsIn(line, candidate, credit.unconfirmedPayments) ? candidate : null;
           if (!held) return line;
-          const { observedAt, asOf: _asOf, ...datedLine } = held;
-          return { ...estimateStackCredit(datedLine), ...(line.noFeed === true ? { noFeed: true } : {}), deduction: line.deduction, activityObservedAt: observedAt };
+          return currentMinimumOnDatedActivity(line, held);
         }) };
         // The Credit head sums the lines the page shows, a retained line included (OD-052, BUILD 7).
         credit = { ...credit, totals: { ...credit.totals, ...CardPeriodMovement.creditHeadTotals(credit.lines, credit.unconfirmedPayments) } };

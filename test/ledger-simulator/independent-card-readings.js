@@ -149,6 +149,63 @@ async function proveIndependentCardReadings() {
   assert.equal(delayed.credit.totals.currentSpent.trust, 'estimated');
   const caughtUp = await combined(20, 51, 48, 228, 11, 130);
   assert.equal(manual(caughtUp).activityObservedAt, undefined);
+
+  // A delayed card feed and an up-to-date paying account are two
+  // different sources. Retain the earlier spending, not the old unpaid tick.
+  const paidMemory = Memory.create();
+  async function minimumReading(hour, paid, thin, pending = false, readingDay = day) {
+    const checkedAt = readingDay + 'T' + hour + ':00:00Z';
+    const rows = [['card', 22, day, 'purchase', { id: 14201 }]];
+    if (paid) rows.push(['bills', paid, readingDay, 'cash', { id: 14202, payee: 'AB123 TFR-TO C/C',
+      original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: 'card payment: Travel Visa',
+      ...(pending ? { is_pending: true, status: 'pending' } : {}) }]);
+    if (paid && !pending) rows.push(['card', -paid, readingDay, 'credit',
+      { id: 14203, original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }]);
+    const input = world(rows, { identity, asOf: readingDay, minimumDate: '2026-09-25', edit(x) {
+      x.data.plan.obligations[0].statementOccurrences = [{ scheduledDate: '2026-09-25',
+        dueDate: '2026-09-25', minimum: 25, currency: 'cad', confidence: 'confirmed', dateConfidence: 'confirmed' }];
+      Object.assign(x.payload, { tags: [], categories: [], fetchedAt: checkedAt });
+      x.payload.pendingCoverage.truncated = false;
+      x.payload.accounts.forEach(a => { a.last_fetch = checkedAt; });
+      if (thin) delete x.payload.accounts[3].last_fetch;
+      if (pending) x.payload.accounts[0].balance += paid;
+    } });
+    const { data } = Live.fromObservation(input), direct = advise(data);
+    paidMemory.publish('invented', { schema: Memory.SCHEMA, payload: input.payload }, {
+      context, householdAccountId: household, lastBudgetAccountId: household, credentialSource: 'env', data, checkedAt
+    }, undefined, Forecast.cardActivityForDisplay(data, direct));
+    const enriched = paidMemory.withLastKnownCardActivity(context, household, checkedAt, data);
+    const page = await loadStackPage({ data: enriched, periods });
+    const view = page.context().recommendation.payPeriodViews.find(v => v.role === 'active');
+    assert.equal(view.stackSummary.surplus.amount, summary(direct).surplus.amount);
+    const line = peer(view.stackSummary), totals = view.stackSummary.credit.totals;
+    return { line, totals, bill: view.bills.find(row => row.id === 'travel'),
+      sheet: page.sandbox.StackSheet.html(page.context(), 'card:travelvisa').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ') };
+  }
+  const unpaid = await minimumReading(17, 0, false);
+  assert.equal(unpaid.line.minimumCovered.value, false);
+  const inFlight = await minimumReading(18, 25, true, true);
+  assert.notEqual(inFlight.line.minimumCovered.value, true);
+  const part = await minimumReading(19, 10, true);
+  assert.equal(part.line.minimumPaid.amount, 10);
+  assert.equal(part.line.minimumCovered.value, false);
+  assert.equal(part.totals.minimumsPaidCapped.amount, 10);
+  const paid = await minimumReading(20, 25, true, false, '2026-09-21');
+  assert.equal(paid.bill.paidState, 'paid');
+  assert.equal(paid.line.spent.amount, 22);
+  assert.equal(paid.line.activityObservedAt, day + 'T17:00:00Z');
+  assert.equal(paid.line.minimumPaid.amount, 25);
+  assert.equal(paid.line.minimumCovered.value, true);
+  assert.equal(paid.totals.minimumsPaidCapped.amount, 25);
+  assert.equal(paid.totals.minimumsCoveredCount, 1);
+  assert.equal(paid.line.currentPurchaseRepayment.amount, 0, 'a minimum is not automatically a purchase repayment');
+  assert.match(paid.sheet, /Paid this pay period \$25 To the minimum \$25 ✓/);
+  assert.match(paid.sheet, /Payment sent \+\$25/);
+  assert.match(paid.sheet, /Charges as of Sep 20/);
+  assert.match(paid.sheet, /Sep 21 Payment sent \+\$25/);
+  const synced = await minimumReading(21, 25, false, false, '2026-09-21');
+  assert.equal(synced.line.activityObservedAt, undefined);
+  assert.equal(synced.line.minimumCovered.value, true);
 }
 module.exports = { proveIndependentCardReadings };
 if (require.main === module) proveIndependentCardReadings().then(() => console.log('PASS independent readings'),
