@@ -4269,6 +4269,45 @@ function addOffDueBillHits(input, rules, billIds, postedIdCount, eventHits) {
     .flatMap(keys => [...keys].filter(key => !nativeKeys.has(key))));
 }
 
+// The generic issuer descriptor can repeat across cards. It can disqualify
+// an unsafe claim, never identify an occurrence. Keep every competing claim
+// in the graph until its normal ambiguity checks finish (Grok Bot, #2488).
+function unsupportedAnnualFee(hit, ids, txById, input, rules, eventHits) {
+  if (hit.direction !== 'debit' || !ids.length) return false;
+  const bill = input.plan?.bills?.find(row => row?.id === hit.id && row.frequency === 'yearly');
+  if (!bill) return false;
+  const candidates = rules.filter(rule => rule.eventId === hit.id);
+  const tx = txById.get(ids[0]);
+  const generic = text => typeof text === 'string' && /^annual\s+fee$/i.test(text.trim());
+  if (!generic(tx?.originalName) && !generic(tx?.payee) && !candidates.some(rule =>
+    rulePayeePatterns(rule).some(generic) || ruleOriginalNamePatterns(rule).some(generic))) return false;
+  const [occurrence] = scheduledOccurrence(input.plan, hit.id, hit.date);
+  const chargedOnCard = CREDIT_ROLES.has(atlasAccountRole(mappingFor(input.accountMap, tx?.providerAccountId)));
+  if (occurrence?.cardPaid !== true) return chargedOnCard;
+  if (!chargedOnCard) return true;
+  // Some ordinary bill rules select just one of several large debits.
+  // A generic fee requires a single claim before that selection.
+  if (eventHits.get(hit.id + '@' + hit.date)?.length !== 1 || ids.length !== 1 || !hasPostedReceipt(tx)
+      || (input.preCollapseTransactions || input.transactions).filter(row =>
+        row && String(row.providerTransactionId) === ids[0]).length !== 1
+      || tx.isGroup || tx.isLedgerGroup || tx.parentId != null || tx.splitIdentity || tx.pendingPostedAmbiguous
+      || tx.pendingReplacementHit || tx.currency !== 'cad' || tx.currencySettlementUnconfirmed || tx.coverageCurrencyConflict
+      || transactionIsTransfer(tx) || !occurrence.payingAccount || occurrence.payingAccount !== hit.atlasAccountId
+      || lastBillVerification(tx.notes || tx.note) === false
+      || !Number.isFinite(occurrence.amount) || occurrence.amount >= 0 || lunchMoneyDebitAmount(tx.amount) !== -occurrence.amount) return true;
+  const bank = offDueBankDescription(tx);
+  const link = tx.recurringId || LM_FOUND_ITEM.get(tx);
+  return !bank || !candidates.some(rule => {
+    if (rule.direction !== 'debit' || !ruleAccountAccepts(rule, hit.atlasAccountId, tx, input.plan)
+        || !ruleCurrencyQualified(tx, rule) || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)
+        || (link && rule[RULE_SET_RECURRING_OWNERS]?.get(String(link))?.size !== 1)) return false;
+    const originals = ruleOriginalNamePatterns(rule);
+    return (originals.length ? originals : rulePayeePatterns(rule))
+      .some(pattern => anyIdentityFieldMatches([bank], pattern, 'exact'))
+      && (billPaidTie(tx, [rule]) || transactionIdentityEvidence(tx, rule) === 'item-note');
+  });
+}
+
 function representedEventHitGroups(input) {
   const diagnostic = input.salaryDiagnostic;
   const empty = { unique: [], ambiguous: [], postedBillReceipts: [], retainedBillOverlaps: [] };
@@ -4623,7 +4662,7 @@ function representedEventHitGroups(input) {
       }
       continue;
     }
-    uniqueOnce.push(hit);
+    if (!unsupportedAnnualFee(hit, txIds, txById, input, rules, eventHits)) uniqueOnce.push(hit);
   }
   for (const [key, row] of counterpartAmbiguous) {
     if (uniqueOnce.some(hit => hit && hit.id + '@' + hit.date === key)) continue;

@@ -120,6 +120,7 @@ async function proveBillOffDueDateEvidence() {
   expectSettled(read('bill-bills', 3), 3, 'due-day control');
   await proveLinkedPaydayBill();
   await proveRecurringTransport();
+  proveAnnualFeeEvidence();
 
   for (const [habit, day] of [
     ['bill-due-early-2', 1], ['bill-due-early-1', 2], ['bill-due-late-1', 4], ['bill-due-late-2', 5],
@@ -222,6 +223,81 @@ async function proveBillOffDueDateEvidence() {
     'the competing bill has its own earlier linked receipt');
   assert.ok(!competing.packet.representedActuals.some(row => row.id === 'glaze' && row.date === date(5)),
     'neither competing bill can claim the debit');
+}
+
+function annualReading(change = {}, { extra = [], bill = {}, rule = {}, day = 8, alternate = null } = {}) {
+  const rows = change === null ? [] : [{ id: 74011, key: 'card', when: 6, sync: 6, cents: 12000,
+    payee: 'ANNUAL FEE', label: 'Other bank fees', raw: { recurring_id: 74021 }, ...change }, ...extra];
+  const entries = rows.filter(row => !row.pending).map(row => ({ key: row.key, cents: row.cents, day: row.when, id: row.id }));
+  const input = world(73, day, [{ start: 6, rows, entries }]);
+  if (bill) {
+    input.data.plan.bills.push({ id: 'issuer', label: 'Invented card fee', amount: 120, jointCash: false,
+      payingAccount: 'travelvisa', frequency: 'yearly', firstDue: date(6), day: 15, month: 10,
+      savingsGoal: false, confidence: 'confirmed', ...bill });
+    input.identity.rules.push({ eventId: 'issuer', direction: 'debit', atlasAccountId: 'travelvisa',
+      payeePattern: 'ANNUAL FEE', lunchMoneyRecurringIds: ['74021'], lunchMoneyItemNames: ['Blue card fee'], ...rule });
+  }
+  if (alternate) input.identity.rules.push({ eventId: 'issuer', direction: 'debit', atlasAccountId: 'travelvisa',
+    payeePattern: alternate });
+  const { data } = Live.fromObservation(input);
+  assert.equal(data.liveOverlay.applied, true);
+  const result = Forecast.recommend(data.plan, date(day), Forecast.budgetRecommendInputs(data));
+  const view = result.payPeriodViews.find(row => row.role === 'active');
+  return { fee: view.bills.find(row => row.id === 'issuer'), surplus: view.stackSummary.surplus.amount,
+    other: view.householdBudget.find(row => row.id === 'other-spending')?.spent,
+    available: view.fromTodayFunding?.availableNow, reserve: result.cardPurchaseCoverage?.reservedCash };
+}
+
+function proveAnnualFeeEvidence() {
+  const control = annualReading(null, { bill: null });
+  const cents = (before, after) => Math.round((before - after) * 100);
+  // One 120 fee, with either the exact recurring link or a bill-identifying
+  // note. The cash to repay the card stays reserved exactly once.
+  for (const charge of [{}, { raw: {}, notes: 'bill paid: Blue card fee' }, { raw: {}, notes: 'item: Blue card fee' }]) {
+    const result = annualReading(charge);
+    assert.equal(result.fee.stackBillPaid, true);
+    assert.equal(result.fee.remaining, 0);
+    assert.equal(result.other, 0);
+    assert.equal(cents(control.surplus, result.surplus), 12000);
+    assert.equal(cents(control.available, result.available), 12000);
+    assert.equal(cents(result.reserve, control.reserve), 12000);
+  }
+  // An unassigned charge belongs in Other spending. The plan stays
+  // protected independently until the ledger connects the two.
+  for (const [name, change, spent] of [
+    ['no link', { raw: {} }, 120], ['another link', { raw: { recurring_id: 74022 } }, 120],
+    ['conflicting note', { notes: 'item: Another bill' }, 120], ['wrong card', { key: 'second' }, 120],
+    ['wrong merchant', { payee: 'Invented shop' }, 120], ['pending', { pending: true }, 0],
+    ['raised fee', { cents: 12900 }, 129], ['partial fee', { cents: 6000 }, 60],
+  ]) {
+    const result = annualReading(change);
+    assert.equal(result.fee.stackBillPaid, false, name);
+    assert.equal(result.fee.remaining, 120, name);
+    assert.equal(result.other, spent, name);
+    assert.equal(cents(control.surplus, result.surplus), 12000 + spent * 100, name);
+  }
+  assert.equal(annualReading({}, { bill: { payingAccount: 'chequing-a', jointCash: true } }).fee.remaining, 120,
+    'a card debit cannot settle a fee assigned to cash');
+  assert.equal(annualReading({ raw: {} }, { rule: { lunchMoneyRecurringIds: [] } }).fee.remaining, 120,
+    'an exact generic merchant rule alone cannot identify an issuer fee');
+  const repayment = [
+    { id: 74013, key: 'bills', when: 17, sync: 17, cents: 12000, payee: 'AA123 TFR-TO C/C', label: 'Uncategorised' },
+    { id: 74014, key: 'card', when: 17, sync: 17, cents: -12000, payee: 'PAYMENT - THANK YOU', label: 'Uncategorised' },
+  ];
+  const before = annualReading({}, { day: 18 });
+  const after = annualReading({}, { extra: repayment, day: 18 });
+  assert.equal(after.other, 0, 'repayment with both sides posted is not another purchase');
+  assert.equal(after.surplus, before.surplus);
+  assert.equal(cents(before.reserve, after.reserve), 12000);
+  const rival = { id: 74012, key: 'card', cents: 12000, payee: 'ANNUAL FEE', when: 6, sync: 6, label: 'Other bank fees' };
+  assert.equal(annualReading({}, { extra: [rival] }).fee.remaining, 120, 'a competing debit prevents a unique claim');
+  const linkedRival = { ...rival, raw: { recurring_id: 74021 } };
+  assert.equal(annualReading({}, { extra: [linkedRival], rule: { settlesWhen: 'amount-at-least' } }).fee.remaining, 120,
+    'two linked charges cannot be settled by choosing the first one');
+  assert.equal(annualReading({}, { alternate: 'Invented shop' }).fee.remaining, 0,
+    'an unrelated alternative merchant rule is not a competing charge');
+  assert.equal(annualReading({ payee: 'Invented cinema', raw: {} }, { rule: { payeePattern: 'Invented cinema' } })
+    .fee.stackBillPaid, true, 'a distinct yearly subscription keeps its own rule');
 }
 
 async function proveRecurringTransport() {
