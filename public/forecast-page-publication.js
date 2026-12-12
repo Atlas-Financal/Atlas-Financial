@@ -1107,7 +1107,7 @@
     // A completed period's latest recorded snapshot: dated, at most estimated, no formula (Dale 2026-12-01, OD-045).
     const recorded = extra => snapshot?.balanceOnly
       ? { amount: null, terms: null, trust: 'unavailable', projected, reason: STACK_SURPLUS_UNAVAILABLE,
-        recordedBalance: { amount: snapshot.amount, trust: snapshot.trust, asOf: snapshot.asOf } }
+        recordedBalance: { amount: snapshot.amount, trust: snapshot.trust, asOf: snapshot.asOf }, ...extra }
       : ({ amount: snapshot ? snapshot.amount : null, terms: null,
       trust: snapshot ? snapshot.trust : 'unavailable', projected,
       ...(snapshot ? { basis: 'last-recorded-snapshot', asOf: snapshot.asOf, capturedAt: snapshot.capturedAt }

@@ -131,6 +131,8 @@ async function proveSavedBaselineSurplus() {
   assert.equal(legacy.view.stackSummary.surplus.amount, null,
     'a legacy balance with a separate above-minimum debit cannot stand in for Surplus');
   assert.equal(legacy.view.stackSummary.surplus.recordedBalance.amount, 790);
+  assert.equal(legacy.view.stackSummary.surplus.deductions.credit, 25,
+    'the recorded balance leaves the historically supported Credit deduction intact');
   assert.match(legacy.page.blockHtml('waterfall'), /Balance after deductions[\s\S]*\$790[\s\S]*As of Oct/);
   const legacyHtml = legacy.page.blockHtml('waterfall');
   assert.match(legacyHtml, /data-source="stackSummary.credit.totals.minimumsDue.amount">\$25</);
