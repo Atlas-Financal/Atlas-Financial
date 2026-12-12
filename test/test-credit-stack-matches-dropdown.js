@@ -222,11 +222,11 @@ console.log('2. A current pay period: the rows and head read repaid over spent (
     'the published remainder is 136.00 + 0, on the targets basis', JSON.stringify(v.stackSummary.creditBreakdown.stillToPayBack));
   const p = current();
   // #2281 (b): the week fixture carries no purchase allocation, so no card has a proved repayment and Forecast withholds both head totals whole.
-// The head reads a dash (it read $350 / $350.20, plain). The rows read a dash over each card's published spent (they read +$100 / $236 and +$250 / $114).
-// Nothing is green: Cash Back's 250 paid back (over a 114 target) was green before; it is not a proved repayment of what it spent.
-ok(/^Partial/.test(p.head) && p.head.includes('Travel') && p.head.includes('Cash Back') && !p.headGreen
-  && v.stackSummary.credit.totals.currentRepaid.amount === null && v.stackSummary.credit.totals.currentSpent.amount === null,
-  'the partial head names the spending cards and withholds the incomplete total', p.head);
+  // A quiet card can certify its own zero. The incomplete head still
+  // names the other cards and preserves each published purchase amount.
+  ok(/^Partial/.test(p.head) && p.head.includes('Travel · $236 spent') && p.head.includes('Cash Back · $114.20 spent') && !p.headGreen
+    && v.stackSummary.credit.totals.currentRepaid.amount === null && v.stackSummary.credit.totals.currentSpent.amount === null,
+    'the partial head prints each independently known amount to the cent and withholds the incomplete total', p.head);
   ok(p.tiles.get('travelvisa').paid === null && p.tiles.get('travelvisa').target === 236 && p.tiles.get('cashback').paid === null && p.tiles.get('cashback').target === 114
     && !/is-good/.test(p.card),
   'the rows read — / $236 and — / $114, none green', JSON.stringify([...p.tiles]));
