@@ -274,7 +274,8 @@
         // The terms stay: the waterfall reads its independent deductions (Credit, bills) from them.
         surplus.amount = null;
         surplus.trust = 'unavailable';
-        surplus.reason = STACK_SURPLUS_CARD_HOLD;
+        surplus.reason = result.cardPurchaseCoverage?.issues?.some(issue => issue.code === 'coverage-history-incomplete')
+          ? 'The card history is incomplete for this period.' : STACK_SURPLUS_CARD_HOLD;
         if (result.scopedCardRefresh === true && surplus.terms) delete surplus.terms.credit;
       }
       if (overduePayroll && surplus.terms) {

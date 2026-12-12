@@ -4959,7 +4959,12 @@ function postedHistoryDaysForCarriedSettlement(opts) {
   const cashGapStart = cashOpeningFirstGapDay(plan, asOf);
   let cashSpan = 0;
   if (cashGapStart && cashGapStart < ordinaryStart) {
-    cashSpan = readSpanReaching(now, cashGapStart, ordinary, CASH_OPENING_HISTORY_DAYS);
+    // When cash and card coverage share an opening, include that one day in
+    // the same bounded read. Cash only needs the day after it, but card
+    // coverage also needs purchases on the opening day.
+    const sharedOpening = coverageOpening?.confirmed === true && coverageOpening.asOf === plan.opening.asOf;
+    const start = sharedOpening ? coverageOpening.asOf : cashGapStart;
+    cashSpan = readSpanReaching(now, start, ordinary, CASH_OPENING_HISTORY_DAYS);
   }
   if (!earliest && !cashSpan) return ordinary;
   let span = ordinary;
