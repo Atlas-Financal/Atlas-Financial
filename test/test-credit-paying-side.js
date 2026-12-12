@@ -82,6 +82,8 @@ function headMatchesPublished(card, totals) {
     const sub = totals.currentSubtotal;
     if (sub) {
       assert.match(card, /data-stack-credit-total data-stack-credit-partial>/);
+      if (sub.spent.amount === 0 && sub.repaid.amount === 0)
+        return assert.match(card, /data-stack-credit-partial>Partial[\s\S]*data-stack-credit-subtotal>[^<]* spent/);
       return assert.match(card, /data-stack-credit-subtotal>Subtotal for: /);
     }
     return assert.match(card, /data-stack-credit-total data-unpublished>—</);

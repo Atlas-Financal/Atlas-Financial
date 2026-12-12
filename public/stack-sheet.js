@@ -85,7 +85,8 @@
     || bill.stackBillPaymentEvidence === 'sorted-pending' || (bill.stackBillPaymentEvidence === 'pending'
       && (bill.paymentPending === true || bill.status === 'pending' || bill.settlement === 'pending'));
   const showBillSchedule = bill => pendingBillEvidence(bill)
-    || (bill.stackBillPaid === false && bill.stackBillPaymentEvidence === 'pending');
+    || (bill.stackBillPart !== 'cardMinimum' && bill.stackBillPaid === false
+      && bill.stackBillPaymentEvidence === 'pending');
   function billHeadline(bill) {
     const paid = bill.paidState === 'paid' && !showBillSchedule(bill);
     const list = occurrences(bill.id);

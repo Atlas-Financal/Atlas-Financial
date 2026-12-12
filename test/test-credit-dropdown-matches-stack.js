@@ -121,7 +121,8 @@ async function run() {
   const head1 = readCreditHead(page1.blockHtml('credit'));
   // Partial result (Dot's FINISH #2307 7636657465): the head prints Forecast's display-only subtotal of the cards with a complete pair, with the note
   // naming them, and never the old $40 / $120 paid back / target pair (those stay published above as controls).
-  ok(/^\$\d[\d,]* \/ \$\d[\d,]* Subtotal for: /.test(head1.raw) && !/\$40 \/ \$120/.test(head1.raw) && t1.currentSubtotal && t1.currentSubtotal.ids.length > 0,
+  ok(/^Partial.* spent/.test(head1.raw) && !/\$40 \/ \$120/.test(head1.raw) && t1.currentSubtotal
+    && t1.currentSubtotal.spent.amount === 0 && t1.currentSubtotal.ids.length > 0,
     'Credit card header prints the subtotal pair and its note, not the old $40 / $120 (the totals stay withheld)');
 
   const wf1 = page1.sandbox.StackWaterfall.html(ctx1, { creditOpen: true });
@@ -145,7 +146,8 @@ async function run() {
   // 2. Exact minimum paid with unavailable new charges -> Forecast still publishes $0 to pay back (not withheld), and zero "≥".
   console.log('2. Exact minimum paid keeps a published $0 still to pay back, with zero "≥" marks');
   const exactWorld = agg.world([
-    ['bills', 25, null, 'cash', { payee: 'TFR-TO C/C', category_name: 'Credit Card Payment' }],
+    ['bills', 25, null, 'cash', { payee: 'TFR-TO C/C', category_name: 'Credit Card Payment',
+      notes: 'card payment: Travel Visa' }],
   ]);
   const exactData = Live.fromObservation(exactWorld).data;
   exactData.liveOverlay.currentPeriodActuals.syncEvidence.find(r => r.id === 'travelvisa').syncEvidence = 'failed';

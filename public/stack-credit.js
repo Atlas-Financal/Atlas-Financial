@@ -155,7 +155,7 @@
   // A published payment keeps its "+" (Dale, 2026-11-20: "I just need the plus minus there"); OD-033 removed the minus,
   // since the left side is never a net. A bare "$0" for nothing. Chosen by comparing the published figure with zero.
   const signed = r => (r.x > 0 ? '+' + paidMoney(r) : paidMoney(r));
-  const spentName = r => progressMoney(r.target, hidesShortfall(r.x, r.target));
+  const spentName = r => progressMoney(r.target, r.x == null || hidesShortfall(r.x, r.target));
   const figureHtml = (r, onRow) => {
     // Class tokens only, from this file's fixed vocabulary: the tone ('', 'good', 'bad') and the shell's trust treatment
     // (StackBlocks.estClass: now always ''), never a published string.

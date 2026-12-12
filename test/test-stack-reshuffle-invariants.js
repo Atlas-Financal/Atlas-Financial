@@ -476,7 +476,10 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false) {
   const { currentRepaid, currentSpent } = r.s.credit.totals;
   if (currentRepaid.amount === null && currentSpent.amount === null) {
     // Partial result: Forecast's display-only subtotal prints with its note; with none published, a single dash, not a ratio.
-    if (r.s.credit.totals.currentSubtotal) assert.match(box.innerHTML, /data-stack-credit-partial>[\s\S]*data-stack-credit-subtotal>Subtotal for: /,
+    const subtotal = r.s.credit.totals.currentSubtotal;
+    if (subtotal) assert.match(box.innerHTML, subtotal.repaid.amount === 0 && subtotal.spent.amount === 0
+      ? /data-stack-credit-partial>Partial[\s\S]*data-stack-credit-subtotal>[^<]* spent/
+      : /data-stack-credit-partial>[\s\S]*data-stack-credit-subtotal>Subtotal for: /,
       'a partial head prints the subtotal pair with its note');
     else assert.match(box.innerHTML, /data-stack-credit-total data-unpublished>—<\/span>/,
       'withholding both sides prints a single dash, not a ratio');
@@ -502,7 +505,7 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false) {
   // The tile's paid cell prints the capped total exactly, cents included when it is fractional
   // (#2151 repair): rounding it to whole currency could print a partial total as the full due figure.
   assert.equal(cell(html, 'stackSummary.credit.totals.minimumsPaidCapped.amount'),
-    r.s.credit.totals.minimumsPaidCapped.amount);
+    r.s.credit.totals.minimumsPaidCapped.trust === 'unavailable' ? null : r.s.credit.totals.minimumsPaidCapped.amount);
   assert.ok(ids.length);
   for (const id of ids) {
     const line = r.s.credit.lines.find((l) => l.id === id);

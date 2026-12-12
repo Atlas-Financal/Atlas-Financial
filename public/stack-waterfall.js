@@ -298,10 +298,12 @@
     if (capped && typeof capped === 'object') {
       const due = readPath(view, DUE_SOURCE);
       const lines = view.stackSummary?.credit?.lines;
-      if (capped.amount === 0 && due?.amount === 0 && Array.isArray(lines) && lines.length
-          && lines.every(line => !isAmount(line?.minimum?.amount) && !isAmount(line?.minimumPaid?.amount))) {
-        return view.role === 'future' && lines.every(line => line.minimum?.reasons?.includes('no-minimum-due-in-period'))
-          ? '<span class="wf-of">None due</span>' : DASH;
+      if (capped.amount === 0 && due?.amount === 0 && capped.trust === 'unavailable'
+          && Array.isArray(lines) && !lines.some(line => isAmount(line?.minimumPaid?.amount))) {
+        // A published zero due is meaningful. It does not prove an
+        // observed payment of zero. Keep the deduction on its own.
+        return due.trust === 'unavailable' ? DASH : '<span class="wf-of">'
+          + cardCell(view, due.amount, DUE_SOURCE + '.amount', DUE_SOURCE + '.trust', repaymentMoney) + ' due</span>';
       }
       const paidCell = cardCell(view, capped.amount === 0 && capped.trust === 'unavailable' ? null : capped.amount,
         PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', repaymentMoney);

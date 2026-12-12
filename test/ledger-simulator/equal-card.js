@@ -74,12 +74,11 @@ async function proveEqualCardEvidence() {
   pending.entries = pending.entries.filter(entry => entry.id !== lastReceipt.id);
   const before = await replay(seed, day, [pending]);
   assert.ok(before.view.qualified);
-  assert.equal(before.view.amounts.cardPaid, first.cents + second.cents);
-  assert.equal(before.view.trust.cardPaid, 'estimated');
-  assert.deepEqual(before.view.unconfirmedPayments, []);
+  assert.equal(before.view.amounts.cardPaid, first.cents, 'a pending receipt cannot settle the second debit');
+  assert.deepEqual(before.view.unconfirmedPayments, [{ date: date(second.at), cents: second.cents }]);
 
   // The later read loses the pending receipt. The earlier debit still has
-  // its reference on both sides, and only the second debit returns to Credit's hold list.
+  // its reference on both sides, and only the second debit stays on hold.
   const after = (await replay(seed, day + 1, [pending], null, before.raw)).view;
   assert.ok(after.qualified && !after.retained);
   assert.equal(after.amounts.cardPaid, first.cents);

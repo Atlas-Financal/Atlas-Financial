@@ -160,7 +160,11 @@ async function proveZeroFloorWithCoveredSibling() {
     const credit = page.blockHtml('credit');
     // Partial result: Forecast's display-only subtotal (Dot's FINISH #2307 7636657465) prints with its note when a card has a complete pair; else the dash.
     assert.equal([totals.currentSpent.amount, totals.currentRepaid.amount].join(), ',');
-    if (totals.currentSubtotal) assert.match(credit, /data-stack-credit-total data-stack-credit-partial>[\s\S]*?data-stack-credit-subtotal>Subtotal for: /);
+    if (totals.currentSubtotal) {
+      if (totals.currentSubtotal.spent.amount === 0 && totals.currentSubtotal.repaid.amount === 0)
+        assert.match(credit, /data-stack-credit-total data-stack-credit-partial>Partial[\s\S]*?data-stack-credit-subtotal>[^<]* spent/);
+      else assert.match(credit, /data-stack-credit-total data-stack-credit-partial>[\s\S]*?data-stack-credit-subtotal>Subtotal for: /);
+    }
     else assert.match(credit, /data-stack-credit-total data-unpublished>—</);
     assert.equal(credit.split('stack-credit-exp')[0].includes('stack-credit-x is-good'), false);
     const secondRow = view.stackSummary.creditBreakdown.rows.find(row => row.debtId === 'cashback');

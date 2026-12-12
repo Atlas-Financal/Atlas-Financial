@@ -75,7 +75,8 @@ function page(sources, rec, world, start) {
     oldTarget: l.target ? l.target.amount : undefined,
     spendCard: l.id !== 'heloc' && l.state !== 'not-a-spend-card', noFeed: l.noFeed === true }]));
   const totals = (view && view.stackSummary && view.stackSummary.credit && view.stackSummary.credit.totals) || {};
-  out.totals = { capped: totals.minimumsPaidCapped ? totals.minimumsPaidCapped.amount : undefined,
+  out.totals = { capped: totals.minimumsPaidCapped?.trust === 'unavailable' ? null
+    : totals.minimumsPaidCapped ? totals.minimumsPaidCapped.amount : undefined,
     due: totals.minimumsDue ? totals.minimumsDue.amount : undefined,
     currentRepaid: totals.currentRepaid ? totals.currentRepaid.amount : undefined,
     currentSpent: totals.currentSpent ? totals.currentSpent.amount : undefined };
@@ -90,7 +91,7 @@ function read2(card, wf) {
     const fig = text((/<span class="stack-credit-fig stack-n">([\s\S]*?)<\/span><svg/.exec(m[2]) || [])[1] || '');
     // Owner, 2026-12-10: a no-feed or proved-zero-spending row has no pair; it prints "Minimum $X" or nothing, so it carries no
     // paid / spent for this comparison (its dropdown row is checked on its own below).
-    const minimumOnly = fig === '' || /^Minimum /.test(fig);
+    const minimumOnly = fig === '' || fig === '$0 spent' || /^Minimum /.test(fig);
     const [paid, target] = minimumOnly ? [undefined, '—'] : fig.split(' / ');
     if (minimumOnly) { tiles.set(m[1], { paid: null, target: null, minimumOnly: true }); continue; }
     tiles.set(m[1], { paid: paid === '—' ? null : dollars(paid), target: target == null ? 0 : target === '—' ? null : dollars(target) });
@@ -155,7 +156,8 @@ function agree(p, label, expectedDropdownIds, targetCentsHiddenByTileRounding = 
   }
   if (p.totals && p.totals.currentRepaid !== undefined) {
     // A partial result prints Forecast's display-only subtotal pair with its note while both canonical head figures stay withheld.
-    ok(/Subtotal for: /.test(p.head) ? p.totals.currentRepaid == null && p.totals.currentSpent == null && p.head.startsWith('$')
+    ok(/^Partial.* spent/.test(p.head) ? p.totals.currentRepaid == null && p.totals.currentSpent == null
+      : /Subtotal for: /.test(p.head) ? p.totals.currentRepaid == null && p.totals.currentSpent == null && p.head.startsWith('$')
       : p.headPaid === whole(p.totals.currentRepaid) && (p.totals.currentSpent == null ? p.headTarget === null
       : Math.round(p.headTarget * 100) === Math.round(p.totals.currentSpent * 100)),
     `${label}: the head is the published current repaid over current spent (a dash when withheld)`, p.head);
@@ -222,8 +224,9 @@ console.log('2. A current pay period: the rows and head read repaid over spent (
   // #2281 (b): the week fixture carries no purchase allocation, so no card has a proved repayment and Forecast withholds both head totals whole.
 // The head reads a dash (it read $350 / $350.20, plain). The rows read a dash over each card's published spent (they read +$100 / $236 and +$250 / $114).
 // Nothing is green: Cash Back's 250 paid back (over a 114 target) was green before; it is not a proved repayment of what it spent.
-ok(/^\$0 \/ \$0 Subtotal for: Emerald$/.test(p.head) && !p.headGreen && v.stackSummary.credit.totals.currentRepaid.amount === null && v.stackSummary.credit.totals.currentSpent.amount === null,
-  'the head reads the partial subtotal (never the old 350 / 350.20) and stays plain; Forecast withholds both current-spending totals', p.head);
+ok(/^Partial/.test(p.head) && p.head.includes('Travel') && p.head.includes('Cash Back') && !p.headGreen
+  && v.stackSummary.credit.totals.currentRepaid.amount === null && v.stackSummary.credit.totals.currentSpent.amount === null,
+  'the partial head names the spending cards and withholds the incomplete total', p.head);
   ok(p.tiles.get('travelvisa').paid === null && p.tiles.get('travelvisa').target === 236 && p.tiles.get('cashback').paid === null && p.tiles.get('cashback').target === 114
     && !/is-good/.test(p.card),
   'the rows read — / $236 and — / $114, none green', JSON.stringify([...p.tiles]));
@@ -254,7 +257,7 @@ console.log('3. A card over its limit');
   // D3c: the dropdown prints the card's planned repayment (its 25.00 minimum, nothing posted toward it) and the
   // Credit line is the planned-repayment sum $0 / $25; the 165.00 deduction stays in the Surplus, and the stack
   // head's target is still the card's 200.00 target.
-  ok(p.drop.get('mbna').target === 25 && p.drop.get('mbna').paid === 0 && p.line === '− Credit $0 / $25' && /^\$0 \/ \$0 Subtotal for: [^$]*$/.test(p.head),
+  ok(p.drop.get('mbna').target === 25 && p.drop.get('mbna').paid === 0 && p.line === '− Credit $0 / $25' && /^Partial.* spent/.test(p.head),
     'the dropdown prints the card\'s planned $0 / $25 and the Credit line $0 / $25; the stack head is the partial subtotal, never the 200 target (the 200 target above is published but no longer printed there, #2281 b)', JSON.stringify([[...p.drop], p.line, p.head]));
   agree(p, 'over limit', ['mbna', 'travelvisa', 'cashback', 'tdcc', 'triangle']);
 }
@@ -282,7 +285,7 @@ console.log('5. Mutants: each must fail a check above');
   const oldHead = csrc.replace("const pb = t.currentRepaid && typeof t.currentRepaid === 'object' ? t.currentRepaid : null;", 'const pb = t.paidBack;')
     .replace("const tg = t.currentSpent && typeof t.currentSpent === 'object' ? t.currentSpent : null;", 'const tg = t.target;');
   const oh = current(real, file => (file === 'public/stack-credit.js' ? oldHead : read(file)));
-  ok(oldHead !== csrc && /^\$350 \/ \$350.20/.test(oh.head) && /Subtotal for: /.test(current().head) && current().head !== oh.head, 'MUTANT: the head restored to the old paid back over target is caught (it prints $350 / $350.20)', oh.head);
+  ok(oldHead !== csrc && /^\$350 \/ \$350.20/.test(oh.head) && /^Partial/.test(current().head) && current().head !== oh.head, 'MUTANT: the head restored to the old paid back over target is caught (it prints $350 / $350.20)', oh.head);
   const msrc = read('public/forecast-card-period.js');
   const everyLine = msrc.replace('const unseenPaid = coverageLines.filter(line => line.paidBack.amount === null);',
     'const unseenPaid = lines.filter(line => line.paidBack.amount === null);');

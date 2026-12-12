@@ -131,7 +131,7 @@ async function provePartialCreditHeadSubtotal() {
   assert.match(visible('waterfall'), /Budget —/);
   assert.match(visible('cards'), /Budget spent \/ budget —/);
   served.selectPeriod(periods[current + 1].start);
-  assert.match(visible('waterfall'), /Credit None due/);
+  assert.match(visible('waterfall'), /Credit \$0 due/);
   assert.doesNotMatch(visible('credit'), /HELOC \$0/);
   const s = await shapes();
   // (1) Partial: the head figures stay withheld whole, and the head prints the subtotal pair with the visible note, plain ink, no bar, no all-paid cue.

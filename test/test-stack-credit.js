@@ -721,7 +721,7 @@ console.log('5d. the right side of a no-feed card or a proved-zero card is its m
   ok(text(rows[2]) === 'NoFeed Zero Min' && !hasPair(rows[2]), 'a published $0 minimum is not due: empty', text(rows[2]));
   ok(/^NoFeed Unknown —$/.test(text(rows[3])) && /aria-label="not available"/.test(rows[3]) && !hasPair(rows[3]), 'an unknown minimum is a dash, never reassurance', text(rows[3]));
   ok(text(rows[4]) === 'Fed Zero $1,200 Minimum $40' && !hasPair(rows[4]), 'a fed card with proved-zero spending: the minimum, not "$0 / $0"', text(rows[4]));
-  ok(text(rows[5]) === 'Fed Zero Not Due' && !hasPair(rows[5]), 'proved zero and no minimum due: empty', text(rows[5]));
+  ok(text(rows[5]) === 'Fed Zero Not Due $0 spent' && !hasPair(rows[5]), 'proved zero names the observed spending', text(rows[5]));
   ok(hasPair(rows[6]) && !/Minimum/.test(text(rows[6])), 'zero spending that carries a reason (pending) is not proved: it keeps the pair', text(rows[6]));
   ok(!/Minimum/.test(text(rows[7])), 'a held card is not zero: the minimum branch is not taken', text(rows[7]));
   ok(text(rows[8]) === 'Fed Missing — / —', 'a missing spent figure is not zero: the dash pair stays', text(rows[8]));

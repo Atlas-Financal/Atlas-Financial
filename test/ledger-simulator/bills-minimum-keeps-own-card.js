@@ -16,7 +16,8 @@ const receipt = (key, id, cents, extra = {}) => ({ id, key, when: 5, sync: 5,
 const unknown = (key, id, cents = 3100) => receipt(key, id, cents, {
   label: 'Groceries', payee: 'Invented unexplained credit',
 });
-const ownPayment = debit(91101, 4700);
+const ownPayment = debit(91101, 4700, { notes: 'card payment: Travel Visa' });
+const unassigned = debit(91101, 4700);
 const pairedPayment = debit(91104, 3100, { when: 4, sync: 4, payee: 'CD456 TFR-TO C/C' });
 
 async function read(rows, twin = false) {
@@ -63,11 +64,11 @@ async function proveBillsMinimumKeepsOwnCard() {
     assert.equal(JSON.stringify(other.line.minimumCovered), JSON.stringify(base.line.minimumCovered));
     assert.equal(other.bill.remaining, 0, name + ' on another card cannot restore the due amount');
   }
-  const sameUnknown = await read([ownPayment, unknown('card', 91106)]);
-  assert.equal(sameUnknown.bill.remaining, 31, 'same-card purpose-unknown credit retains the incumbent deduction');
-  const sameBoth = await read([ownPayment, purchase('card', 91103), pairedPayment, receipt('card', 91105, 3100), unknown('card', 91106, 1300)]);
-  assert.equal(sameBoth.bill.remaining, 13, 'same-card reconciled and purpose-unknown offsets both stay conservative');
-  const ambiguous = await read([ownPayment, unknown('second', 91106)], true);
+  const sameUnknown = await read([unassigned, unknown('card', 91106)]);
+  assert.equal(sameUnknown.bill.remaining, 47, 'a purpose-unknown credit cannot assign an unnamed debit');
+  const sameBoth = await read([unassigned, purchase('card', 91103), pairedPayment, receipt('card', 91105, 3100), unknown('card', 91106, 1300)]);
+  assert.equal(sameBoth.bill.remaining, 16, 'only the independent 31 payment counts against the 47 minimum');
+  const ambiguous = await read([unassigned, unknown('second', 91106)], true);
   assert.equal(ambiguous.bill.remaining, MINIMUM, 'a debit fitting both cards does not pay either minimum');
   assert.equal(ambiguous.line.minimumCovered.value, false);
 }
