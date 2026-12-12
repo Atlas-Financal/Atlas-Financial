@@ -75,21 +75,10 @@ function closeCandidate(edit) {
     'R2 an older record with no row trust reads, and is not given one');
   }
 
-  // R3 this archive contains no payroll receipt. Keep the legacy record
-  // intact and pin precisely which new closing terms lose their basis.
+  // R3 nothing else changes: main's projection of the same close.
   const strip = content => { const copy = JSON.parse(JSON.stringify(content)); delete copy.engine;
     for (const budget of copy.publication.householdBudget) { delete budget.trust; delete budget.plannedTrust; } return copy; };
-  const expected = structuredClone(MAIN.content);
-  assert.equal(expected.publication.incomeTotal, 200);
-  assert.equal(expected.publication.predictedEndingBalance, 187.66);
-  Object.assign(expected.publication, {
-    incomeTotal: null, incomeTrust: 'unavailable', available: null, afterRemainingBills: null,
-    afterBills: null, afterBillsTrust: 'unavailable', afterHouseholdBudget: null,
-    balanceAfterDeductions: null, balanceAfterDeductionsTrust: 'unavailable',
-    predictedEndingBalance: null, predictedEndingBalanceTerms: null, predictedEndingBalanceIdentity: null,
-    afterDebtRepayment: null, afterBigPurchases: null, projectedEnding: null,
-  });
-  assert.deepEqual(strip(record.content), expected, 'R3 only row trust and terms dependent on unproved pay change');
+  assert.deepEqual(strip(record.content), MAIN.content, 'R3 the stored record equals main\'s apart from the row trust');
   checks++;
 
   // R4 the reprint carries no trust word onto the saved period.

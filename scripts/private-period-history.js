@@ -192,10 +192,12 @@ function selectedPublication(advice, period, kind, asOf) {
   // that surplus was published (a figure tagged calculated or estimated, not a recorded snapshot of another capture); a
   // close without it keeps no surplus. The tag is copied as published, never made stronger.
   const surplus = publication.stackSummary && publication.stackSummary.surplus;
-  // A baseline is also the dated fallback for a period with no close. Use
-  // the same four approved output fields. Explicit null distinguishes a new
-  // withheld reading from an old baseline that predates this distinction.
-  const baseline = BASELINES.includes(kind) || kind === 'plan-amendment';
+  // Keep ordinary baseline records byte-compatible. Only a distinct
+  // amount, a separate dated observation or a withheld result needs
+  // its own field. A closing always keeps its exact published Surplus.
+  const baseline = (BASELINES.includes(kind) || kind === 'plan-amendment')
+    && (surplus?.amount !== publication.balanceAfterDeductions || surplus?.basis === 'posted-payday-transfer'
+      || publication.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum > 0);
   if ((kind === 'closing' || baseline) && surplus && typeof surplus.amount === 'number' && Number.isFinite(surplus.amount)
       && (surplus.trust === 'calculated' || surplus.trust === 'estimated') && surplus.basis !== 'last-recorded-snapshot') {
     publication.closeStackSurplus = { amount: surplus.amount,
@@ -425,13 +427,6 @@ function periodsSourceValid(periods) {
   return !!periods && typeof periods === 'object' && Array.isArray(periods.monthly);
 }
 
-// Pass the existing closing edge to Forecast for capture and exact replay.
-// Projection-only input. No new stored option or change to existing records.
-function periodAdvice(plan, day, inputs, observation) {
-  const edge = observation?.closingDay;
-  return Forecast.recommend(plan, day, edge ? { ...inputs, periodCloseThrough: edge } : inputs);
-}
-
 // An archive replay cannot recover a ledger budget series or the private
 // payroll selector from its approved input. Use those readings transiently
 // to catch a different answer on the selected period only. Neither the
@@ -448,7 +443,7 @@ function checkPeriodEvidence(source, observation, options, period, publication, 
     const { data } = Live.fromObservation({ ...observation, payload }, options);
     const day = Operating.asOfFrom(data, {});
     const inputs = { ...Operating.recommendOpts(data, {}), periods: observation.periods };
-    current = periodAdvice(data.plan, day, inputs, observation).payPeriodViews
+    current = Forecast.recommend(data.plan, day, inputs).payPeriodViews
       .find(row => row.start === period.start && row.end === period.end);
     if (day !== asOf) current = null;
   } catch (_) { fail('history-forecast-capture-failed'); }
@@ -501,7 +496,7 @@ function capture(input, { now = () => new Date() } = {}) {
     forecastOptions = Operating.recommendOpts(refreshed.data, {});
     // Retain the caller's existing monthly source; never borrow today's file on replay.
     forecastOptions.periods = clean.periods;
-    advice = periodAdvice(refreshed.data.plan, asOf, forecastOptions, evidenceInput);
+    advice = Forecast.recommend(refreshed.data.plan, asOf, forecastOptions);
   } catch (_) { fail('history-forecast-capture-failed'); }
   if (asOf > Forecast.financialDate(capturedAt)) fail('history-financial-date-in-future');
   const cycle = Forecast.spendingCycle(refreshed.data.plan, clean.periodStart ? date(clean.periodStart) : asOf);
@@ -881,7 +876,7 @@ function replayPublication(row) {
   }
   if (digest(row.content.engine.files) !== digest(fingerprintFiles(row.content.engine.files.map(file => file.path)))) fail('history-engine-version-unavailable');
   const c = row.content;
-  const advice = periodAdvice(c.evidence.refreshedData.plan, c.asOf, c.evidence.forecastOptions, c.evidence.input);
+  const advice = Forecast.recommend(c.evidence.refreshedData.plan, c.asOf, c.evidence.forecastOptions);
   const actual = selectedPublication(advice, c.period, c.kind, c.asOf);
   if (digest(actual) !== digest(c.publication)) fail('history-replay-mismatch');
   return actual;

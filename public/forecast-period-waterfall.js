@@ -1341,8 +1341,12 @@
       // The live payday assumption is useful for planning. A close may
       // never record it as a deposit. A held schedule beside a real
       // unassigned receipt already contributes nothing.
-      const unprovedClosingPay = opts.periodCloseThrough === window.end && (income || []).some(row =>
-        row?.id === 'payroll' && (row.actual == null || row.status !== 'received')
+      // Only the live payday exception can turn its expired assumption
+      // into apparent income. Preserve older unverified plan estimates
+      // and their unavailable actuals when no such assumption was made.
+      const unprovedClosingPay = (lookback || window.end === asOf) && (income || []).some(row =>
+        row?.id === 'payroll' && row.incomeRecognition === 'owner-policy-2026-09-11-seaspan-payday'
+          && row.settlement === 'relied-upon' && row.actual == null
           && calendarIncomeContribution(row) > 0);
       const uncertainPay = role === 'future' && income.some(uncertainPayroll);
       const incomeLoadUnknown = !planUnavailable && (
