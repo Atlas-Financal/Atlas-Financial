@@ -381,6 +381,7 @@
     get budgetBreakdown() { return budgetBreakdown; },
     get budgetIncomeHoldWithoutPicture() { return budgetIncomeHoldWithoutPicture; },
     get businessDaysAfter() { return businessDaysAfter; },
+    get MISSING_DEPOSIT_BUSINESS_DAYS() { return MISSING_DEPOSIT_BUSINESS_DAYS; },
     get calendarIncomeContribution() { return calendarIncomeContribution; },
     get capitalisingCashMinimumOccurrences() { return capitalisingCashMinimumOccurrences; },
     get CARD_BILLS_SHORTFALL_ESTIMATE_BASIS() { return CARD_BILLS_SHORTFALL_ESTIMATE_BASIS; },

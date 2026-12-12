@@ -350,6 +350,15 @@
     if (!selected) return '<section class="stack-waterfall" data-block="waterfall" data-unpublished="true"></section>';
     const surplus = selected.stackSummary && selected.stackSummary.surplus;
     const amount = surplus && isAmount(surplus.amount) ? surplus.amount : null;
+    const recorded = surplus?.recordedBalance;
+    if (amount === null && selected.lookback && !selected.capturedClose && isAmount(recorded?.amount)
+        && recorded.trust === 'estimated' && /^\d{4}-\d{2}-\d{2}$/.test(recorded.asOf)) {
+      const date = dueFormat.format(new Date(recorded.asOf + 'T12:00:00Z'));
+      return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(selected.start)}">
+  <div class="wf-slab" data-row="recorded-balance"><div class="sl">Balance after deductions</div>
+  <span class="n" data-source="stackSummary.surplus.recordedBalance.amount">${escape(exactMoney(recorded.amount))}</span>
+  <span class="wf-asof">As of ${escape(date)}</span></div></section>`;
+    }
     // A last recorded snapshot is the period's one figure. Today's rebuild never sits beside it: every row reads a dash, so
     // nothing printed for that period adds up to something else (CLAUDE.md: a contradiction between two figures is a stop).
     const snapshot = amount !== null && surplus.basis === 'last-recorded-snapshot';

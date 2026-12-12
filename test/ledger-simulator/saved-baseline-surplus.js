@@ -126,8 +126,14 @@ async function proveSavedBaselineSurplus() {
     assert.equal((await reopen(bad)).view.stackSummary.surplus.amount, null);
   }
   delete bad.content.publication.closeStackSurplus;
-  assert.equal((await reopen(bad)).view.stackSummary.surplus.amount, null,
+  const before = JSON.stringify(bad);
+  const legacy = await reopen(bad);
+  assert.equal(legacy.view.stackSummary.surplus.amount, null,
     'a legacy balance with a separate above-minimum debit cannot stand in for Surplus');
+  assert.equal(legacy.view.stackSummary.surplus.recordedBalance.amount, 790);
+  assert.match(legacy.page.blockHtml('waterfall'), /Balance after deductions[\s\S]*\$790[\s\S]*As of Oct/);
+  assert.doesNotMatch(legacy.page.blockHtml('waterfall'), /Surplus after deductions|\$825/);
+  assert.equal(JSON.stringify(bad), before, 'reading a pre-change record leaves every stored field intact');
 }
 
 module.exports = { proveSavedBaselineSurplus };

@@ -195,9 +195,11 @@ function selectedPublication(advice, period, kind, asOf) {
   // Keep ordinary baseline records byte-compatible. Only a distinct
   // amount, a separate dated observation or a withheld result needs
   // its own field. A closing always keeps its exact published Surplus.
+  const missedPay = publication.income?.some(row => row.id === 'payroll' && row.depositStatus === 'to-confirm'
+    && row.settlement === 'relied-upon' && row.actual == null);
   const baseline = (BASELINES.includes(kind) || kind === 'plan-amendment')
-    && (surplus?.amount !== publication.balanceAfterDeductions || surplus?.basis === 'posted-payday-transfer'
-      || publication.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum > 0);
+    && ((surplus?.amount !== publication.balanceAfterDeductions && !missedPay)
+      || surplus?.basis === 'posted-payday-transfer' || publication.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum > 0);
   if ((kind === 'closing' || baseline) && surplus && typeof surplus.amount === 'number' && Number.isFinite(surplus.amount)
       && (surplus.trust === 'calculated' || surplus.trust === 'estimated') && surplus.basis !== 'last-recorded-snapshot') {
     publication.closeStackSurplus = { amount: surplus.amount,

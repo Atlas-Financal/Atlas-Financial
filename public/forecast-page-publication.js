@@ -8,6 +8,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication(lookup) {
   const {
     addDays, aggregateCommitmentCost, BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, billScheduleDisplayTrust, billsAccountReadingByPublication,
+    businessDaysAfter, MISSING_DEPOSIT_BUSINESS_DAYS,
     billsAccountTransactionsByPublication, calendarIncomeContribution, currentPeriodActualsPacket, historicalIncomeRowUnproven,
     expandEvents, financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
     householdInternalMovements, householdRowSpent, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
@@ -1007,14 +1008,22 @@
         if (!surplus || !savingsDate(surplus.asOf)
             || !['period-formula', 'posted-payday-transfer'].includes(surplus.basis)
             || !['calculated', 'estimated'].includes(surplus.trust)) continue;
-      } else if (pub.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum > 0) continue;
+      }
+      const day = savingsDate(record.content.asOf) ? record.content.asOf : financialDate(record.capturedAt);
+      // A legacy balance can still contain a missing payday. Never
+      // reintroduce that assumption as a recorded Surplus.
+      if (!separate && Array.isArray(pub.income) && pub.income.some(row => row?.id === 'payroll'
+          && row.settlement === 'relied-upon' && row.actual == null && savingsDate(row.date)
+          && row.date >= view.start && row.date <= view.end && savingsDate(day)
+          && businessDaysAfter(row.date, day) >= MISSING_DEPOSIT_BUSINESS_DAYS)) continue;
+      const balanceOnly = !separate && pub.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum > 0;
       const amount = separate ? surplus.amount : pub.balanceAfterDeductions;
       const kept = separate ? surplus.trust : pub.balanceAfterDeductionsTrust;
       if (baselineKinds.includes(record.content.kind) && typeof amount === 'number' && Number.isFinite(amount)
         && (kept == null || kept === 'calculated' || kept === 'estimated')
         && (!snapshot || String(record.capturedAt) > snapshot.capturedAt)) {
         snapshot = { amount, trust: 'estimated', capturedAt: record.capturedAt,
-          asOf: separate ? surplus.asOf : financialDate(record.capturedAt) };
+          asOf: separate ? surplus.asOf : day, ...(balanceOnly ? { balanceOnly: true } : {}) };
       }
     }
     if (snapshot) periodRecordedSnapshotByPeriod.set(view, snapshot);
@@ -1096,7 +1105,10 @@
     const historical = (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose;
     const snapshot = historical ? periodRecordedSnapshotByPeriod.get(view) : undefined;
     // A completed period's latest recorded snapshot: dated, at most estimated, no formula (Dale 2026-12-01, OD-045).
-    const recorded = extra => ({ amount: snapshot ? snapshot.amount : null, terms: null,
+    const recorded = extra => snapshot?.balanceOnly
+      ? { amount: null, terms: null, trust: 'unavailable', projected, reason: STACK_SURPLUS_UNAVAILABLE,
+        recordedBalance: { amount: snapshot.amount, trust: snapshot.trust, asOf: snapshot.asOf } }
+      : ({ amount: snapshot ? snapshot.amount : null, terms: null,
       trust: snapshot ? snapshot.trust : 'unavailable', projected,
       ...(snapshot ? { basis: 'last-recorded-snapshot', asOf: snapshot.asOf, capturedAt: snapshot.capturedAt }
         : { reason: STACK_SURPLUS_UNAVAILABLE }), ...extra });
