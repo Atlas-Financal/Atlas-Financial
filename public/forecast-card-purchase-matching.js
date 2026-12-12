@@ -92,16 +92,16 @@
       const claims = payments.filter(p => p.cashSentOn === day);
       const debits = owned.filter(tx => tx.date === day);
       if (claims.length !== debits.length || claims.some(p =>
-          !['household-statement-note', 'card-payment-note-and-credit'].includes(p.minimumConfirmationSource)
+          !['household-statement-note', 'card-payment-note-and-credit', 'household-category'].includes(p.minimumConfirmationSource)
           || p.cashInclusionStatus !== 'included' || p.issuerMinimumStatus !== 'satisfied'
           || p.householdPaymentEvidence === 'conflict')) continue;
       const cycle = spendingCycle(plan, day);
       if (!cycle || debits.some(tx => tx.pending !== false || tx.savingsPostingEvidence !== 'posted'
-          || householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || !(savingsCents(tx.amount) > 0))) continue;
+          || !HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(tx)) || !(savingsCents(tx.amount) > 0))) continue;
       const cards = new Map();
       for (const claim of claims) {
         const rows = minimumRows.filter(row => row.id === claim.id);
-        if (rows.length !== 1 || rows[0].payingAccount !== BILLS_ACCOUNT_ID) continue postingDay;
+        if (rows.length !== 1 || !HOUSEHOLD_CHEQUING_IDS.includes(rows[0].payingAccount)) continue postingDay;
         const row = rows[0], account = row.debtId;
         if (!cards.has(account)) cards.set(account, { row, claim, payments: [], debits: [] });
         const group = cards.get(account);
@@ -109,24 +109,42 @@
         group.payments.push(claim);
       }
       const groups = [...cards.values()];
-      if (groups.length === 1) groups[0].debits = debits;
+      const hasCategory = claims.some(p => p.minimumConfirmationSource === 'household-category');
+      if (groups.length === 1 && !hasCategory) groups[0].debits = debits;
       else {
         // An explicit statement marker passes card-minimum-category only
         // if its card matches the payment note. With every owned posting
         // proved by that rule, the note names the group even if the card
         // credit has not arrived. No amount-based inference is made here.
-        const allExplicit = claims.every(p => p.minimumConfirmationSource === 'household-statement-note');
+        const allExplicit = claims.every(p => p.minimumConfirmationSource === 'household-statement-note'
+          || p.minimumConfirmationSource === 'household-category');
         for (const tx of debits) {
           const pairs = paid.filter(pair => pair.cash.tx === tx);
+          // An exact category on an owned debit proves its card even
+          // before the mirror arrives. Isolate that peer for the partition
+          // only. Never manufacture a pair, payment or purchase allocation.
+          const categoryGroup = cards.get(tx.minimumCategoryDebt);
+          if (!pairs.length && categoryGroup?.claim.minimumConfirmationSource === 'household-category'
+              && !cardPaymentDestinationConflict(tx)) {
+            categoryGroup.debits.push(tx);
+            continue;
+          }
           if (pairs.length !== 1) continue postingDay;
           const pair = pairs[0], account = pair.card.account, group = cards.get(account);
           if (!group || cardPaymentDestinationConflict(tx)) continue postingDay;
           const onStatement = allExplicit && tx.cardPaymentNoteDestination === account;
-          if (!confirmedCardPaymentNote(pair, account) && !onStatement) continue postingDay;
+          // A category claim must match the observer's exact category on
+          // this owned, paired debit. A label or equal amount never suffices.
+          const categoryClaim = group.claim.minimumConfirmationSource === 'household-category';
+          if (categoryClaim ? tx.minimumCategoryDebt !== account
+            : !confirmedCardPaymentNote(pair, account) && !onStatement) continue postingDay;
           group.debits.push(tx);
         }
       }
       for (const group of groups) {
+        // One card may use a different household payer. Its independently
+        // confirmed statement must not release the other card's old minimum.
+        if (group.debits.some(tx => householdCashLocationId(tx) !== group.row.payingAccount)) continue postingDay;
         const posted = group.debits.reduce((n, tx) => n + savingsCents(tx.amount), 0);
         if (group.payments.length !== group.debits.length || !Number.isSafeInteger(posted)
             || posted !== group.payments.reduce((n, p) => n + savingsCents(p.cashPaid), 0)) continue postingDay;
@@ -866,7 +884,15 @@
           const fromBillsOrSavings = location === BILLS_ACCOUNT_ID || location === DESIGNATED_RESERVE_ID
             || leg.tx.accountRole === 'household-reserve';
           if (legs.cashCredit.includes(leg) || !fromBillsOrSavings) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
-          else destinationUnconfirmed.push(leg);
+          else {
+            destinationUnconfirmed.push(leg);
+            // Today's observed cash already reflects the debit. The
+            // scoped period plan does not prove where it went. A later
+            // statement can reveal that it paid prior principal, so the
+            // same carry guard applies until its destination is known.
+            if (location === BILLS_ACCOUNT_ID && leg.tx.accountRole === 'household-cash'
+                && (!principalDay || leg.tx.date > principalDay)) principalDay = leg.tx.date;
+          }
         }
       }
       // Walk each card's pay periods in order; the queue holds uncovered

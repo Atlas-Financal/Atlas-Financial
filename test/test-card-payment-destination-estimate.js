@@ -134,6 +134,12 @@ console.log('2. Never above the truth, whichever card it paid (or none tracked)'
   check(paidOther.coverage.status === 'ready' && paidOther.coverage.trust === undefined, 'truth B (another card) is calculated');
   degradedShape(degraded2, 'two cards, no note');
   atMostTruth(degraded2, paidOther, 'vs truth B (another card, nothing tracked covered)');
+  for (const reading of [degraded2, paidOther]) {
+    const projected = reading.advice.payPeriodViews.filter(v => v.role === 'future');
+    check(projected.length > 0 && projected.every(v => v.opening == null && v.paydaySweep == null
+      && v.plannedPeriodClose == null && v.stackSummary.cashAssessment.status === 'unknown'),
+    'a possible or known payment of prior principal outside the scoped close cannot fund a later period');
+  }
   check(degraded2.period.fromTodayFunding.availableNow === paidOther.period.fromTodayFunding.availableNow,
     'paying a card with nothing tracked equals the degraded figure: the estimate is tight there');
   // Purchases on both cards: never above either truth.

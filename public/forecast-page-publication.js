@@ -105,6 +105,7 @@
     }));
   }
 
+  const cashAssessmentByPeriod = new WeakMap();
   function publishStackSummary(result, plan, asOf, opts) {
     for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
       if (!view || typeof view !== 'object') continue;
@@ -233,6 +234,7 @@
         income.earlyDeposit = { status: 'to-confirm', planned: [] };
       }
       view.stackSummary = Object.assign(view.stackSummary || {},
+        cashAssessmentByPeriod.has(view) ? { cashAssessment: cashAssessmentByPeriod.get(view) } : {},
         { income, bills, surplus, savings: stackSavings(view, result, asOf, plan, opts),
           billsAccount: stackBillsAccount(view), credit, creditBreakdown });
     }
@@ -1456,6 +1458,6 @@
 
   return {
     billPaidState, budgetSettlementIndependentFacts, heldCardLineCoversPayerGap, otherIncomeReceiptScope, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments,
-    publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown,
+    publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown, cashAssessmentByPeriod,
   };
 });

@@ -393,7 +393,7 @@ function proveStackIncome(view, income) {
 // reasons come from the closed set.
 const SAVINGS_REASONS = new Set(['owner-rule:balance-poured-nearest-due-first', 'balance-current', 'balance-dated', 'balance-carried',
   'balance-unavailable', 'balance-negative', 'rows-items-mismatch', 'pour-stopped-at-unknown-need', 'no-savings-items',
-  'items-two-weeks-after-date-left', 'period-bounds-unknown']);
+  'items-two-weeks-after-date-left', 'period-bounds-unknown', 'savings-transfer-overlap']);
 const isFigure = v => typeof v === 'number' && Number.isFinite(v);
 function proveStackSavings(view, savings) {
   if (!['current', 'next'].includes(view.timelineRole)) {
@@ -462,7 +462,31 @@ function withoutStackSummary(node, seen = new Set(), unconfirmedCardIds = null) 
   if (Object.hasOwn(node, 'cardPurchaseCoverage')) unconfirmedCardIds = new Set((Array.isArray(node.cardPurchaseCoverage?.unconfirmedCards)
     ? node.cardPurchaseCoverage.unconfirmedCards : []).filter(card => card).map(card => String(card.cardId)));
   if (Object.hasOwn(node, 'stackSummary') && Object.hasOwn(node, 'incomeTotal')) {
-    assert.deepEqual(Object.keys(node.stackSummary), ['income', 'bills', 'surplus', 'savings', 'billsAccount', 'credit', 'creditBreakdown'], 'authorized addition: stackSummary carries only proved keys');
+    const keys = ['income', 'bills', 'surplus', 'savings', 'billsAccount', 'credit', 'creditBreakdown'];
+    if (Object.hasOwn(node.stackSummary, 'cashAssessment')) {
+      keys.unshift('cashAssessment');
+      const a = node.stackSummary.cashAssessment;
+      assert.ok(!node.lookback && ['active', 'future'].includes(node.role));
+      assert.equal(a.end, node.end);
+      assert.equal(a.start, node.role === 'active' ? a.asOf : node.start);
+      const fields = ['status', 'trust', 'asOf', 'start', 'end'];
+      if (a.status === 'unknown') {
+        assert.equal(a.trust, 'unknown');
+      } else {
+        fields.push('opening', 'closing', 'firstShortDay', 'lowDay', 'low', 'required', 'recoveryDay', 'floorBreachDay', 'backingGapDay', 'causes');
+        assert.equal(a.trust, 'estimated');
+        assert.ok([a.opening, a.closing, a.low, a.required].every(isFigure));
+        assert.ok(a.low <= a.closing && a.lowDay >= a.start && a.lowDay <= a.end);
+        assert.equal(a.status, a.low >= 0 ? 'covered' : a.closing < 0 ? 'shortfall' : 'temporary');
+        assert.equal(a.required, Math.max(0, -a.low));
+        assert.equal(!!a.firstShortDay, a.low < 0);
+        assert.equal(!!a.recoveryDay, a.status === 'temporary');
+        if (a.firstShortDay) assert.ok(a.firstShortDay >= a.start && a.firstShortDay <= a.lowDay);
+        if (a.recoveryDay) assert.ok(a.recoveryDay > a.lowDay && a.recoveryDay <= a.end);
+      }
+      assert.deepEqual(Object.keys(a), fields, 'operating cash cannot add unproved terms or residual amounts under a hold');
+    }
+    assert.deepEqual(Object.keys(node.stackSummary), keys, 'authorized addition: stackSummary carries only proved keys');
     proveStackIncome(node, node.stackSummary.income);
     proveStackBills(node, node.stackSummary.bills);
     proveStackBillParts(node, node.stackSummary.bills);
@@ -595,6 +619,10 @@ function withoutAuthorizedAdditions(advice) {
 // For flattened trust-tag maps ('.path.to.trust' -> value): the addition's
 // own tags, proved unavailable, are not main's fields.
 function authorizedTagKey(key, value) {
+  if (/\.stackSummary\.cashAssessment\.trust$/.test(key)) {
+    assert.ok(['unknown', 'estimated'].includes(value), 'operating cash projections never assert certainty');
+    return true;
+  }
   if (/\.stackSummary\.income\.(dale|amanda|other|total)\.trust$/.test(key) || /\.stackSummary\.(surplus|bills)\.trust$/.test(key)
     // The Bills paid figure's trust (Dale, 2026-11-20 "bills needs the paid/owed"): proved in proveStackBillParts.
     || /\.stackSummary\.bills\.paidTrust$/.test(key)

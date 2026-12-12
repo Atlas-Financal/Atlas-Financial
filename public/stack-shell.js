@@ -347,8 +347,8 @@ try {
     const a = stale ? null : view.stackSummary?.cashAssessment;
     const words = { covered: 'Covered', shortfall: 'Shortfall', temporary: 'Temporary shortfall' };
     const date = iso => esc(dayLabel(iso));
-    const amount = n => esc(StackBlocks.money(n, { cents: true }));
-    const title = '<span class="stack-cash-title">Projected cash</span>';
+    const moneyText = n => esc(StackBlocks.money(n, { cents: true }));
+    const title = '<span class="stack-cash-title">Cash forecast</span>';
     if (!a || !Object.hasOwn(words, a.status)) {
       return '<details class="stack-cash" data-cash-status="unknown"><summary>' + title
         + '<strong>Unknown</strong></summary><p>There isn’t a complete cash reading for these dates.</p></details>';
@@ -357,12 +357,12 @@ try {
       ? '<p>First short on ' + date(a.firstShortDay) + ' · ' + a.causes.map(esc).join(', ')
         + '. ' + (a.recoveryDay ? 'Covered again on ' + date(a.recoveryDay) + '.' : 'Still short at the end of this period.') + '</p>'
       : '';
-    const metric = (name, value) => '<div><dt>' + name + '</dt><dd>' + amount(value) + '</dd></div>';
+    const metric = (name, value) => '<div><dt>' + name + '</dt><dd>' + moneyText(value) + '</dd></div>';
     return '<details class="stack-cash" data-cash-status="' + a.status + '"><summary>' + title
       + '<strong>' + words[a.status] + '</strong></summary>'
       + '<dl>' + metric('Open · ' + date(a.start), a.opening) + metric('Low · ' + date(a.lowDay), a.low)
       + metric('Close · ' + date(a.end), a.closing) + '</dl>'
-      + (a.firstShortDay ? '<p><b>' + amount(a.required) + ' needed at the low point.</b></p>' : '')
+      + (a.firstShortDay ? '<p><b>' + moneyText(a.required) + ' needed at the low point.</b></p>' : '')
       + shortage
       + (a.floorBreachDay ? '<p>Below the protected floor on ' + date(a.floorBreachDay) + '.</p>' : '')
       + (a.backingGapDay ? '<p>Savings is short of its goal costs on ' + date(a.backingGapDay) + '.</p>' : '')

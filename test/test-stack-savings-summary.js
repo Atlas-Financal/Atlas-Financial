@@ -7,7 +7,7 @@
  * The current and next pay periods publish stackSummary.savings; every other
  * period publishes null (no card).
  *   totals.balance      savingsFunding.stock.reportedStock.amount: both savings
- *                       pool accounts summed (the grand total);
+ *                       pool accounts summed when the reports can be combined;
  *   items[] (one per savingsFunding.rows row, in pour order)
  *     saved             the row's members' pour, min(needed, what is left);
  *     needed            the row's members' needed, summed;
@@ -35,10 +35,9 @@
  *   6. the figures snapshot captures every figure and tag;
  *   8. an item leaves the card from the pay period that contains its date;
  *   9. a bill marked savingsGoal: false is not on the savings list;
- *   7. the card pours the reported total as is (owner ruling, Dale
- *      2026-11-21), including where the Savings allocator holds its own
- *      Saved (a later Savings payment, an unpaid card charge for a goal, one
- *      transfer in both balances).
+ *   7. reported balances survive an unpaid card charge. A proved later
+ *      withdrawal reduces usable cash once. A proved duplicate transfer
+ *      prevents combining two reports until coherent readings arrive.
  *
  * Invented data only. `node test/test-stack-savings-summary.js` */
 const H = require('./acceptance/harness.js');
@@ -422,12 +421,12 @@ console.log('6. The figures snapshot captures every figure and tag');
     'the next period captures its goals and the exhausted remainder, with no balance-only head');
 }
 
-console.log('7. The card pours the reported total as is (owner ruling, Dale 2026-11-21)');
+console.log('7. The reported Savings pot, dated withdrawals and proved transfer overlap');
 {
   // Owner ruling (Dale, 2026-11-21, relayed by the lead on #1493): "For savings, all you need is the total amount in
   // my savings account. That's it. ... Savings amount. Funds. Every savings item in order." The card pours the
-  // reported total of both savings accounts as reported, nearest due first, and adds none of the Savings
-  // allocator's holds; the allocator's own figures keep them. Hand-derived on the invented world of
+  // reported total of both savings accounts, nearest due first. A payment-backing hold alone cannot
+  // erase the reported pot. Hand-derived on the invented world of
   // test-savings-dated-balance-item-liability: a 600 trip due Nov 20 (linked to the Trip category) and a 600 gift
   // due Dec 10, as of Oct 14.
   const TRIP_LINK = { categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
@@ -479,16 +478,51 @@ console.log('7. The card pours the reported total as is (owner ruling, Dale 2026
     && JSON.stringify(goals(unpaid.s)) === JSON.stringify([['commitment:trip', 100, 100], ['commitment:gift', 600, 600]])
     && unpaid.s.totals.balance === 1000 && unpaid.s.totals.unallocated === 300,
     '(a) an unpaid card charge for a goal: the allocator withholds, the card pours the reported total as is', JSON.stringify(pick(unpaid.s)));
-  // (b) One transfer between the two savings accounts held in both reported balances (the repository's fixture): the
-  // allocator withholds; the card pours the reported total, 200, as is: near 60, home 24, far 116 of 170 -> club
-  // 176 / 230, home 24 / 24, nothing left.
+  // (b) ARCHITECTURE.md, Present reported savings earmarks. A 100 transfer moves
+  // 100 from one location to the other. Source before and recipient after
+  // report 100 each. Preserve those reports and the independently known
+  // requirements, but never distribute the same 100 twice or invent a fix.
   {
-    const x = require('./fixtures/savings-transfer-cutoffs')('double-count');
-    const advice = shipped.F.recommend(x.plan, x.asOf, { ...x.opts, debts: x.debts || [] });
-    const s = sav(byRole(advice, 'current')[0]);
-    ok(advice.savingsFunding.goalAllocation.status === 'unavailable' && s.totals.balance === 200
-      && JSON.stringify(goals(s)) === JSON.stringify([['group:club', 176, 230], ['yearly-bill:home-cost', 24, 24]]) && s.totals.unallocated === 0,
-    '(b) one transfer in both balances: the allocator withholds, the card pours the reported 200 as is', JSON.stringify(pick(s)));
+    const read = (mode, engine = shipped) => {
+      const x = require('./fixtures/savings-transfer-cutoffs')(mode);
+      return engine.F.recommend(x.plan, x.asOf, { ...x.opts, debts: x.debts || [] });
+    };
+    const held = s => same(s, { items: [['group:club', null, null, 'unavailable'], ['yearly-bill:home-cost', null, null, 'unavailable']],
+      totals: [null, null, null, null, 'unavailable'] }) && s.totals.reasons.includes('savings-transfer-overlap');
+    for (const mode of ['double-count', 'opposite-direction']) {
+      const advice = read(mode), funding = advice.savingsFunding;
+      const dates = mode === 'double-count' ? ['2026-10-06', '2026-10-08'] : ['2026-10-08', '2026-10-06'];
+      ok(funding.goalAllocation.status === 'unavailable' && funding.stock.reportedStock.amount === 200
+        && advice.savingsInventory.reportedStock.amount === 200
+        && JSON.stringify(funding.stock.reportedStock.balanceDates.map(row => row.date)) === JSON.stringify(dates)
+        && JSON.stringify(funding.rows.map(row => [row.key, row.needed])) === JSON.stringify([['group:club', 230], ['yearly-bill:home-cost', 24]]),
+      mode + ': reports, dates and native requirements survive');
+      for (const role of ['current', 'next']) {
+        const s = sav(byRole(advice, role)[0]);
+        ok(held(s), mode + ' ' + role + ': shares and Unallocated stay unknown, both rows stay visible', JSON.stringify(pick(s)));
+      }
+    }
+    // Both coherent readings conserve 100 = 60 + 24 + 16. An ambiguous
+    // reference or one equal cutoff cannot prove a duplicate, preserving
+    // the original 200 = 60 + 24 + 116 control. Genuine zero remains zero.
+    for (const [mode, total, club, home, trust] of [
+      ['both-before', 100, 76, 24, 'estimated'], ['both-after', 100, 76, 24, 'calculated'],
+      ['same-day-one', 200, 176, 24, 'estimated'], ['ambiguous-reference', 200, 176, 24, 'estimated'],
+      ['unrelated-mixed', 119, 95, 24, 'estimated'], ['zero', 0, 0, 0, 'estimated'],
+    ]) {
+      const advice = read(mode);
+      for (const role of ['current', 'next']) {
+        const s = sav(byRole(advice, role)[0]);
+        ok(advice.savingsFunding.goalAllocation.status === 'ready' && same(s, {
+          items: [['group:club', club, 230, trust], ['yearly-bill:home-cost', home, 24, trust]],
+          totals: [total, total, 254, 0, trust],
+        }), mode + ' ' + role + ': use the independently reported pot once', JSON.stringify(pick(s)));
+      }
+    }
+    const ignoreOverlap = mutant('const funds = savingsLinkTarget.reportedFundsAfterTaggedDebit(stock);',
+      'const funds = undefined;', 'ignore proved transfer overlap');
+    const double = sav(byRole(read('double-count', ignoreOverlap), 'current')[0]);
+    ok(!held(double) && double.totals.saved === 200, 'mutant caught: allocating both sides of the same transfer');
   }
   // Control: no purchase, the same 1,000 as is: trip 600, gift 400, nothing left.
   const none = engine(shipped, linked(1000, '2026-10-10', []));

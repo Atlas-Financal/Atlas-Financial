@@ -14,7 +14,7 @@
   else root.ForecastRecommend = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastRecommend({
   OWNER_HIGHEST_INTEREST_POLICY,
-  publishBudgetPeriodFundingCore, savingsClosingWalks,
+  publishBudgetPeriodFundingCore, savingsClosingWalks, cashAssessmentByPeriod,
   BILLS_ACCOUNT_ID, CALENDAR_MONTH_DAYS, CARD_ESTIMATE_CAUSE, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
   DALE_PAYROLL_REGIME_FROM, EPSILON, EXTRA_FACILITY_HEADROOM, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
   REFUND_LABELS, actualsCoverageState, addDays, applyCapturedPeriodHistory, assetRows, atLeast, below,
@@ -3627,8 +3627,7 @@
       const unknown = { status: 'unknown', trust: 'unknown', asOf, start, end };
       // Derived for the Stack only, like its other summary fields. A saved
       // record must not persist a projection made on a later reading.
-      const summary = view.stackSummary ??= {};
-      summary.cashAssessment = unknown;
+      cashAssessmentByPeriod.set(view, unknown);
       if (!supported || !savingsDate(start) || !savingsDate(end) || end < start || end > walk.through
           || view.householdActualsUnavailable || view.operatingPlanUnavailable || view.currentCashUnconfirmed
           || view.balanceAfterDeductions == null || view.plannedPeriodClose == null
@@ -3674,14 +3673,14 @@
         }
         if (!causes.size) causes.add('Daily budget and commitments');
       }
-      summary.cashAssessment = {
+      cashAssessmentByPeriod.set(view, {
         status: !first ? 'covered' : recovered ? 'temporary' : 'shortfall', trust: 'estimated',
         asOf, start, end, opening: path.opening / 100, closing: last.cents / 100,
         firstShortDay: first?.date || null, lowDay: low.date, low: low.cents / 100,
         required: Math.max(0, -low.cents) / 100, recoveryDay: recovered?.date || null,
         floorBreachDay: floorDay?.date || null, backingGapDay: path.backingGap || null,
         causes: [...causes],
-      };
+      });
       previousPeriodClose = last.cents;
       previous = view;
     }

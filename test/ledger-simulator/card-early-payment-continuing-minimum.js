@@ -22,7 +22,8 @@ const ASOF = '2026-10-03', DUE = '2026-10-26', SCHEDULED = '2026-10-25', minimum
 const pay = (amount, date, note = 'card payment: Travel Visa') => [
   ['bills', amount, date, 'cash', { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: note }],
   ['card', -amount, date, 'credit', { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }]];
-async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDownOnly = null, shape = null, peerMinimum = null } = {}) {
+async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDownOnly = null, shape = null, peerMinimum = null,
+  weeklyPeer = false } = {}) {
   const world = loadWorld();
   const x = world(rows, { asOf, twoCards: peerMinimum != null, minimumDate: shape ? shape.minimumDate : '2026-09-25', identity, edit(example) {
     // The one continuing minimum row: monthly on the 25th, open-ended, with the issuer's statement for the next due date (the 26th).
@@ -36,10 +37,21 @@ async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDown
       Object.assign(example.data.debts[1], { id: 'cashback', label: 'TD Cash Back Visa', statementCloseDay: closeDay });
       example.accountMap.mappings.find(m => m.canonical.id === 'mbna').canonical.id = 'cashback';
       example.data.plan.obligations.push({ ...row, id: 'cashback-minimum', debtId: 'cashback', amount: peerMinimum,
+        ...(weeklyPeer ? { payingAccount: 'chequing-b' } : {}),
         statementOccurrences: [{ ...row.statementOccurrences[0], minimum: peerMinimum }] });
+      if (weeklyPeer) {
+        example.payload.accounts[1].balance += 500;
+        example.data.plan.startingCash.breakdown.find(row => row.id === 'chequing-b').value = 500;
+      }
     }
     for (const account of example.payload.accounts) account.last_fetch = account.plaid_last_successful_update = account.updated_at;
   } });
+  if (x.payload.transactions.some(tx => tx.category_id === 9001)) {
+    x.payload.categories = [{ id: 9001, name: 'Minimum payment - TD Cash Back Visa', is_income: false,
+      is_group: false, exclude_from_totals: true, exclude_from_budget: true }];
+    x.identity = { ...identity, rules: [{ eventId: 'cashback-minimum', payeePattern: 'CD456 TFR-TO C/C',
+      atlasAccountId: 'chequing-a', direction: 'debit' }] };
+  }
   const { data } = Live.fromObservation(x);
   const page = await loadStackPage({ data });
   assert.equal(page.status(), 'rendered');
@@ -252,16 +264,29 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
     receipt[0] = 'card2';
     return [debit, receipt];
   };
+  // One owned debit has a statement note and the peer has an exact
+  // confirmed minimum category, with no card or statement note.
+  const categorized = peer(33, day, null);
+  Object.assign(categorized[0][4], { category_id: 9001, category_name: 'Minimum payment - TD Cash Back Visa' });
   const withMarker = 'card payment: TD Cash Back Visa (by amount)' + marker('TD Cash Back Visa');
-  for (const [label, rows, n] of [
+  const otherPayer = n => {
+    const pair = peer(n, day);
+    pair[0][0] = 'weekly';
+    return pair;
+  };
+  for (const [label, rows, n, weeklyPeer] of [
+    ['two payers', marked(25, day).concat(otherPayer(33)), 33, true],
+    ['two payers with equal amounts', otherPayer(25).concat(marked(25, day)).reverse(), 25, true],
     ['different days', marked(25, day).concat(peer(33, second)), 33],
     ['same day', marked(25, day).concat(peer(33, day)), 33],
+    ['category beside note', marked(25, day).concat(categorized), 33],
+    ['category beside qualified statement', pay(25, day, 'card payment: Travel Visa (by amount)' + marker()).concat(categorized), 33],
     ['same amount', peer(25, day).concat(marked(25, day)).reverse(), 25],
     ['statement and paired issuer', marked(25, day).concat(peer(33, day, withMarker)), 33],
     ['exact statement ownership without a mirror', marked(25, day).concat(peer(33, day, withMarker).slice(0, 1)), 33],
     ['split beside peer', marked(10, day).concat(peer(33, day), marked(15, day)), 33],
   ]) {
-    const result = await read(rows, { asOf: LIVE.asOf, closeDay: 23, shape: SHIFTED, peerMinimum: n });
+    const result = await read(rows, { asOf: LIVE.asOf, closeDay: 23, shape: SHIFTED, peerMinimum: n, weeklyPeer });
     for (const [card, id, expected] of [['travelvisa', 'travel', 25], ['cashback', 'cashback-minimum', n]]) {
       const old = priorView(result), bill = old.bills.find(b => b.id === id);
       const posting = old.stackSummary.credit.lines.find(l => l.id === card);
@@ -277,6 +302,22 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   const nextCard = r => r.due.stackSummary.credit.lines.find(l => l.id === 'cashback');
   const together = rows => read(marked(25, day).concat(rows),
     { asOf: LIVE.asOf, closeDay: 23, shape: SHIFTED, peerMinimum: 33 });
+  const withoutMirror = await read(marked(25, day).concat(categorized.slice(0, 1),
+    [['card2', 17, '2026-11-20', 'purchase']]), { asOf: day, closeDay: 23, shape: SHIFTED, peerMinimum: 33 });
+  assert.deepEqual(priorMinimum(withoutMirror), ['still due', null, 'not-paid', 0, false],
+    'a missing peer credit cannot erase the independently paired statement');
+  assert.equal(creditLine(withoutMirror.due).minimumCovered.value, true, 'the owned statement stays paid');
+  const peerLine = priorView(withoutMirror).stackSummary.credit.lines.find(l => l.id === 'cashback');
+  assert.deepEqual([peerLine.spent.amount, peerLine.currentPurchaseRepayment.amount,
+    peerLine.currentPurchaseRemainder.amount], [17, null, null], 'no issuer mirror proves no repayment of new spending');
+  const categoryOnly = await read(categorized, { asOf: LIVE.asOf, closeDay: 23, shape: SHIFTED, peerMinimum: 33 });
+  assert.equal(nextCard(categoryOnly).minimumCovered.value, true);
+  assert.equal(priorView(categoryOnly).stackSummary.credit.lines.find(l => l.id === 'cashback').minimumPaid.amount, 0);
+  const labelOnly = peer(33, day, null);
+  labelOnly[0][4].category_name = categorized[0][4].category_name;
+  const unqualified = await together(labelOnly);
+  assert.equal(nextCard(unqualified).minimumCovered.value, 'unknown', 'the category label alone grants no allocation');
+  assert.deepEqual(priorMinimum(unqualified), noneBefore, 'an unowned row cannot disturb the independent note');
   const unmarked = await together(peer(33, day, null));
   assert.deepEqual(priorMinimum(unmarked), noneBefore, 'unowned peer cannot consume the first assignment');
   assert.equal(nextCard(unmarked).minimumCovered.value, 'unknown', 'date and exact amount alone never assign the peer');

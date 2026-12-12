@@ -185,6 +185,13 @@ const snapshots = {
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// Retain BOTH existing byte-level baselines. Only the selected cash
+// assessment is new, verified independently in selected-period-cash.
+const withCash = {
+  budget: 'f4f104b23a89a12fe88fa188a02c0c68ec1794cec69d4300e3870af44a9248a9',
+  cards: '312c3356951c0bb14e57602c59b1ac7c08ef38716b24dead9921386f421d5f02',
+  history: '90646f5fc8d83733e74ceae4cc6f23baea436f7a4c41c030c77473ec9d80c0a0',
+};
 
 // #2281 B slice 1: keep the previous pins as an independent assertion.
 // Strip exactly the new fields from the three published Credit locations (lines and totals).
@@ -212,7 +219,11 @@ async function main() {
   for (const name of CASE_NAMES) {
     const { data, forecast } = await runCase(name);
     assert.equal(digest(data), snapshots[name].data, name + ' full refresh publication changed');
-    assert.equal(digest(forecast), snapshots[name].forecast, name + ' full Forecast recommendation changed');
+    assert.equal(digest(forecast), withCash[name], name + ' full Forecast recommendation changed');
+    for (const views of [forecast.defaultView?.calendarPeriods, forecast.payPeriodViews]) {
+      for (const view of views || []) delete view.stackSummary?.cashAssessment;
+    }
+    assert.equal(digest(forecast), snapshots[name].forecast, name + ' changed outside the projected cash panel');
     assert.equal(digest(withoutPurchaseRepayment(forecast)), snapshots[name].priorForecast,
       name + ' only current purchase repayment may differ from the preceding recommendation');
   }
