@@ -90,11 +90,13 @@
         'paidBack', 'stillToPayBack', 'toGo', 'minimumPaid', 'currentPurchaseRepayment'].map(key => [key, cardHoldAmount()])),
       targetCovered: cardHoldCheck(), minimumCovered: cardHoldCheck() };
   }
-  function scopedCreditTotals(totals) {
+  // `subtotal` is the partial head's display-only subtotal recomputed over the scoped lines by the one rule (creditHeadTotals): only a
+  // card-local hold passes one, and only over lines the hold left untouched; a shared hold passes none.
+  function scopedCreditTotals(totals, subtotal = null) {
     return Object.fromEntries(Object.entries(totals).map(([key, value]) => {
       if (key === 'completeness') return [key, 'none'];
       if (key === 'reasons') return [key, [cardHoldReason]];
-      if (key === 'currentSubtotal') return [key, null];
+      if (key === 'currentSubtotal') return [key, subtotal];
       if (/Trust$|^trust$/.test(key)) return [key, 'unavailable'];
       if (typeof value === 'number') return [key, null];
       if (value && Object.hasOwn(value, 'amount')) return [key, cardHoldAmount()];
@@ -145,16 +147,18 @@
       if (credit && (sharedHold || scopedIds.size)) {
         const dated = activity?.start === view.start && activity.end === view.end
           && Array.isArray(activity.cards) ? activity.cards : [];
-        credit = { ...credit,
-          lines: credit.lines.map(line => {
-            if (!sharedHold && !scopedIds.has(line.id)) return line;
-            const held = scopedCreditLine(line, sharedHold ? null : dated.find(card => card.id === line.id));
-            // This establishes what was sent, not how much ultimately
-            // remained paid back or what was owed. Do not reuse it in totals.
-            const sent = sharedHold && view.role === 'active' ? CardPeriodMovement.confirmedPaymentSent(line) : null;
-            return sent ? { ...held, confirmedPaymentSent: sent } : held;
-          }),
-          totals: scopedCreditTotals(credit.totals) };
+        const scopedLines = credit.lines.map(line => {
+          if (!sharedHold && !scopedIds.has(line.id)) return line;
+          const held = scopedCreditLine(line, sharedHold ? null : dated.find(card => card.id === line.id));
+          // This establishes what was sent, not how much ultimately
+          // remained paid back or what was owed. Do not reuse it in totals.
+          const sent = sharedHold && view.role === 'active' ? CardPeriodMovement.confirmedPaymentSent(line) : null;
+          return sent ? { ...held, confirmedPaymentSent: sent } : held;
+        });
+        // A card-local hold leaves an unaffected peer's own published pair as it was, so the partial subtotal over the untouched, fresh
+        // lines survives (the held line never joins it); a shared hold, which invalidates every pair, withholds it.
+        const peerSubtotal = sharedHold ? null : CardPeriodMovement.creditHeadTotals(scopedLines, credit.unconfirmedPayments).currentSubtotal;
+        credit = { ...credit, lines: scopedLines, totals: scopedCreditTotals(credit.totals, peerSubtotal) };
         // Still list the independent and affected rows, but never add dated
         // and current values together into a newly dated Credit deduction.
         creditBreakdown = { basis: 'targets', total: cardHoldAmount(), stillToPayBack: cardHoldAmount(),

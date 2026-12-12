@@ -55,6 +55,41 @@ const shown = html => ({
   green: /is-good/.test(html), bar: (/<span class="stack-credit-bar"[^>]*><i style="width:([\d.]+)%/.exec(html) || [])[1] || null });
 const text = html => (html || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
+// A card-local hold beside an unaffected, fresh peer (the production display-scope input, as in card-held-budget-spent.js): the held card is
+// excluded and the peer's own published pair survives. A shared hold (an unpaired Bills debit) invalidates every pair: dash, no note.
+const Forecast = require('../../public/forecast');
+const heldPending = { is_pending: true, status: 'pending' };
+const nativeGroup = (account, key, value) => [
+  [account, value, null, 'purchase', { ...heldPending, plaid_metadata: { transaction_id: 'invented-' + key + '-authorization' } }],
+  ...[1, 2].map(i => [account, value + i, null, 'purchase', { plaid_metadata: { transaction_id: 'invented-' + key + '-posted-' + i,
+    pending_transaction_id: 'invented-' + key + '-authorization' } }]),
+];
+async function serveHeld(rows, { shared = false } = {}) {
+  const world = loadWorld();
+  const input = world(rows, { asOf: '2026-09-20', twoCards: true, identity, edit(f) {
+    f.data.plan.budget.categories.push({ id: 'restaurants', label: 'Restaurants', class: 'discretionary', plannedPayday: 75, plannedWeekly: 35, confidence: 'confirmed', from: ['Restaurants'] });
+    f.data.debts.push({ ...f.data.debts[0], id: 'triangle', label: 'Independent invented card', balance: 220, rate: 0, limit: 1000 });
+    f.accountMap.mappings.push({ providerAccountId: '3007', canonical: { collection: 'debts', id: 'triangle' }, atlasRole: 'revolving-credit' });
+    f.payload.accounts.push({ ...f.payload.accounts[3], id: 3007, name: 'Independent invented card', balance: 220 });
+    f.payload.transactions.push({ id: 7770001, account_id: 3007, date: '2026-09-19', amount: 8, payee: 'Invented transit', category_name: 'Groceries', currency: 'cad', is_pending: false, status: 'reviewed' });
+    f.payload.tags = []; f.payload.categories = []; f.payload.pendingCoverage.truncated = false;
+    f.payload.accounts[0].balance = 623;
+    f.payload.accounts[3].balance = 400 + rows.filter(r => r[0] === 'card' && !r[4]?.is_pending).reduce((a, r) => a + r[1], 0);
+    f.payload.accounts[4].balance = 160 + rows.filter(r => r[0] === 'card2' && !r[4]?.is_pending).reduce((a, r) => a + r[1], 0);
+    for (const i of [3, 4]) f.payload.accounts[i].balance_last_update = '2026-09-17T17:00:00Z';
+    f.payload.accounts.forEach(a => { a.last_fetch = f.asOf + 'T17:00:00Z'; });
+    f.payload.transactions.push({ id: 7770003, account_id: 3002, date: f.asOf, amount: 12, payee: 'Invented diner', category_name: 'Restaurants', currency: 'cad', is_pending: false, status: 'reviewed' });
+  } });
+  const { data } = Live.fromObservation(input);
+  data.liveOverlay.scopedCardRefresh = true;
+  const page = await loadStackPage({ data, periods: { monthly: [] } });
+  assert.equal(page.status(), 'rendered');
+  const view = page.context().recommendation.payPeriodViews.find(row => row.role === 'active');
+  const totals = view.stackSummary.credit.totals;
+  return { sub: totals.currentSubtotal, spent: totals.currentSpent.amount, repaid: totals.currentRepaid.amount,
+    heldIds: view.stackSummary.credit.lines.filter(l => l.cardActivityHold === true).map(l => l.id), ...shown(page.blockHtml('credit')), text: text(shown(page.blockHtml('credit')).pair) };
+}
+
 async function shapes() {
   const partial = await serve([purchase], {});
   const zero = await serve([], {});
@@ -63,6 +98,8 @@ async function shapes() {
   const out = {};
   for (const [name, r] of Object.entries({ partial, zero, two, disputed }))
     out[name] = { sub: r.totals.currentSubtotal, spent: r.totals.currentSpent.amount, repaid: r.totals.currentRepaid.amount, ...shown(r.html), text: text(shown(r.html).pair) };
+  out.local = await serveHeld([...nativeGroup('card', 'one', 40), ['card2', 21, null, 'purchase']]);
+  out.shared = await serveHeld([['card', 60, null, 'purchase'], ['weekly', -20, null, 'cash']]);
   out.unit = {
     partial: subOf([A, B, lineOf('c', fig(null, 'unavailable', ['x']), unavailable)]).currentSubtotal,
     complete: subOf([A, B]).currentSubtotal,
@@ -96,6 +133,16 @@ async function provePartialCreditHeadSubtotal() {
   assert.equal(s.disputed.sub, null);
   assert.equal(s.disputed.note, null);
   assert.equal(s.disputed.text, '—');
+  // (3b) A card-local hold beside an unaffected fresh peer: the peer-only subtotal survives (never the held card), the canonical head stays withheld.
+  assert.equal(JSON.stringify(s.local.heldIds), '["travelvisa"]');
+  assert.deepEqual(JSON.parse(JSON.stringify(s.local.sub)), { ids: ['triangle'], spent: { amount: 8, trust: 'calculated' }, repaid: { amount: 0, trust: 'estimated' } });
+  assert.deepEqual([s.local.spent, s.local.repaid], [null, null]);
+  assert.equal(s.local.note, 'Subtotal for: Independent invented card');
+  assert.equal(s.local.green, false);
+  // A shared hold invalidates every pair: the dash and no note.
+  assert.equal(s.shared.sub, null);
+  assert.equal(s.shared.note, null);
+  assert.equal(s.shared.text, '—');
   // (4) Forecast-side controls over one roster.
   assert.deepEqual(JSON.parse(JSON.stringify(s.unit.partial)), { ids: ['a', 'b'], spent: { amount: 80, trust: 'calculated' }, repaid: { amount: 12, trust: 'calculated' } });
   assert.equal(s.unit.complete, null, 'a complete head carries no subtotal');
@@ -114,16 +161,18 @@ async function provePartialCreditHeadSubtotal() {
     'retained line joins': ["&& line.cardActivityHold !== true && !line.activityObservedAt", "&& line.cardActivityHold !== true"],
     'published on a complete head': ["out.currentSubtotal = missing.length && subtotalCards.length", "out.currentSubtotal = subtotalCards.length"],
     'published under an unresolved return': ["subtotalCards.length && !reversalHeld", "subtotalCards.length"],
+    'local hold erases the peer subtotal': ['public/forecast-page-publication.js', "sharedHold ? null : CardPeriodMovement.creditHeadTotals(scopedLines, credit.unconfirmedPayments).currentSubtotal", "null"],
     'repaid summed from the wrong side': ["amount: subtotalCards.reduce((sum, line) => sum + cents(repaidOf(line).amount), 0) / 100", "amount: subtotalCards.reduce((sum, line) => sum + cents(line.spent.amount), 0) / 100"],
   };
-  for (const [name, [from, to]] of Object.entries(mutants)) {
-    const ran = mutantRun(from, to);
+  for (const [name, spec] of Object.entries(mutants)) {
+    const [file, from, to] = spec.length === 3 ? spec : ['public/forecast-card-period.js', ...spec];
+    const ran = mutantRun(from, to, file);
     assert.equal(typeof ran, 'object', 'MUTANT ' + name + ' ran: ' + ran);
     assert.notEqual(JSON.stringify(ran), baseline, 'MUTANT ' + name + ' is caught');
   }
 }
-function mutantRun(from, to) {
-  const target = path.resolve(__dirname, '..', '..', 'public', 'forecast-card-period.js');
+function mutantRun(from, to, file = 'public/forecast-card-period.js') {
+  const target = path.resolve(__dirname, '..', '..', file);
   const code = `
     const Module = require('node:module'), fs = require('node:fs');
     const target = ${JSON.stringify(target)}, from = ${JSON.stringify(from)}, to = ${JSON.stringify(to)};
