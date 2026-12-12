@@ -12,7 +12,7 @@ const { observation } = require('./replay');
 // A Bills debit of 35.12 fits both; one of 33.62 or 34.12 fits only Travel. None carries a note or a card receipt.
 //   * 35.12 + 33.62: both compete for the Travel minimum, so neither counts (main counted 33.62 toward Travel);
 //   * 33.62 + 34.12: two debits for the Travel minimum: neither (control);
-//   * 33.62 alone: counted toward Travel, estimated (control).
+//   * 33.62 alone also lacks qualifying evidence (#2488).
 // Read through the published Credit lines of the active period. Invented household only.
 const SEED = 73, DAY = 3;
 const CARD_PAYMENT = { payee: 'ZZ123 TFR-TO C/C', raw: { original_name: 'ZZ123 TFR-TO C/C' } };
@@ -45,8 +45,8 @@ async function proveSharedMinimumDebits() {
   assert.equal(bothTravel.travel.paidBack.amount, 0, 'control: two debits for the Travel minimum: neither');
 
   const alone = await credit([3362]);
-  assert.equal(alone.travel.paidBack.amount, 33.62, 'control: 33.62 alone counts toward Travel');
-  assert.ok(alone.travel.paidBack.reasons.includes('card-payment-inferred-by-minimum'));
+  assert.equal(alone.travel.paidBack.amount, 0, 'even a single amount match remains unassigned');
+  assert.equal(alone.travel.minimumCovered.value, false);
   assert.equal(alone.travel.paidBack.trust, 'estimated', 'no stronger than estimated');
 }
 

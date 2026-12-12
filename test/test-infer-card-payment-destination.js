@@ -1,14 +1,8 @@
 'use strict';
-/* Atlas infers a Bills payment's destination card when it carries no `card payment:` note (owner, Dale, #821 7174658128,
- * amending rule 17 for this case). The paying side's one reader (periodPayerPayments) now names the line for an un-noted
- * debit when exactly one line fits:
- *   1. Two-sided: a row of the opposite amount on exactly one card or HELOC account within ±3 days. Posted landing:
- *      calculated; pending landing: estimated. One to one; a note-tied payment's landing is reserved for it first.
- *   2. Expected amount: otherwise, within the larger of $1 and 1% of a minimum the plan schedules for exactly one line in
- *      the period: estimated.
- *   3. Ambiguity (two lines, two debits for one landing, two debits for one line's minimum) attributes nothing.
- *   4. A note always wins; internal household movements stay excluded; a line the debit's own row names is the only line
- *      inference may confirm; only a payment or transfer receipt (never a refund) is a landing.
+/* #2488: a ledger assignment or uniquely linked posted issuer receipt
+ * can name the card. A pending landing, minimum fit or similar purchase
+ * cannot turn the debit into a repayment. Ambiguity stays unassigned.
+ * Only a qualifying payment or transfer receipt can establish a landing.
  * The Credit line's Paid back, its minimum check and (through the same reading) the HELOC settlement all follow.
  * Invented data only: the #1641 fixture world (test/fixtures/card-posted-period-movement-data.js), as of 2026-08-20, a
  * HELOC minimum of 210 and a Travel card minimum of 20, both due 2026-08-22. Expectations are written by hand. */
@@ -73,9 +67,9 @@ test('1. two-sided: an un-noted debit with one HELOC landing counts toward the H
   assert.equal(posted.heloc.minimumCovered.value, true, 'and it covers the 210 minimum');
   assert.equal(posted.unassigned, '[]', 'nothing left unassigned');
   const pending = await read([debit(300), landing('heloc', 300, { pending: true })]);
-  assert.equal(pending.heloc.paidBack.amount, 300, 'pending landing: counted');
-  assert.equal(pending.heloc.paidBack.trust, 'estimated', 'pending landing: estimated');
-  assert.ok(pending.heloc.paidBack.reasons.includes('card-payment-inferred-pending-landing'));
+  assert.equal(pending.heloc.paidBack.amount, 0, 'a pending landing cannot settle a minimum');
+  assert.equal(pending.heloc.minimumCovered.value, false);
+  assert.equal(pending.unassigned, '[300]');
   const card = await read([debit(75), landing('travelvisa', 75)]);
   assert.equal(card.travel.paidBack.amount, 75, 'a spend card the same way');
 });
@@ -88,20 +82,14 @@ test('1b. the window is ±3 days: day 3 counts, day 4 does not', async () => {
   assert.equal(four.unassigned, '[300]');
 });
 
-test('2. expected amount: no landing, within the tolerance of exactly one line\'s minimum, counts at estimated', async () => {
-  const heloc = await read([debit(210)]);
-  assert.equal(heloc.heloc.paidBack.amount, 210, 'the HELOC minimum 210');
-  assert.equal(heloc.heloc.paidBack.trust, 'estimated');
-  assert.ok(heloc.heloc.paidBack.reasons.includes('card-payment-inferred-by-minimum'));
-  const edge = await read([debit(212.1)]);
-  assert.equal(edge.heloc.paidBack.amount, 212.1, '1% of 210 is 2.10: 212.10 counts');
-  const past = await read([debit(212.11)]);
-  assert.equal(past.heloc.paidBack.amount, 0, '212.11 does not');
-  assert.equal(past.unassigned, '[212.11]');
-  const travel = await read([debit(21)]);
-  assert.equal(travel.travel.paidBack.amount, 21, 'the Travel minimum 20: $1 tolerance, 21 counts');
-  const travelPast = await read([debit(21.01)]);
-  assert.equal(travelPast.travel.paidBack.amount, 0, '21.01 does not');
+test('2. a unique minimum, even exact, is not evidence of a card payment', async () => {
+  for (const amount of [20, 21, 21.01, 210, 212.1, 212.11]) {
+    const r = await read([debit(amount)]);
+    assert.deepEqual([r.travel.paidBack.amount, r.heloc.paidBack.amount, r.unassigned],
+      [0, 0, JSON.stringify([amount])]);
+    assert.equal(r.travel.minimumCovered.value, false);
+    assert.equal(r.heloc.minimumCovered.value, false);
+  }
 });
 
 test('OD-044 infers only a Bills debit and keeps other unnoted transfers unassigned (#1869)', async () => {
@@ -112,7 +100,8 @@ test('OD-044 infers only a Bills debit and keeps other unnoted transfers unassig
       [0, false, JSON.stringify([amount])], 'the Weekly debit has no ledger destination');
     const bills = await read([debit(amount), ...receipts]);
     assert.deepEqual([bills.travel.paidBack.amount, bills.travel.minimumCovered.value, bills.unassigned],
-      [amount, true, '[]'], 'the otherwise identical Bills debit pays the one eligible card');
+      receipts.length ? [amount, true, '[]'] : [0, false, JSON.stringify([amount])],
+      'only Bills with a qualified receipt counts');
   }
 
   const noted = await read([debit(75, { ...weekly, notes: 'card payment: HELOC' }), landing('travelvisa', 75)]);
@@ -125,12 +114,13 @@ test('2b. the expected minimum is the carried one (future minimums carry the lat
   const carried = plan => { plan.obligations.find(o => o.debtId === 'travelvisa').statementOccurrences =
     [{ scheduledDate: '2026-07-22', dueDate: '2026-07-22', minimum: 35, currency: 'cad', confidence: 'confirmed' }]; };
   const at = await read([debit(35)], undefined, carried);
-  assert.equal(at.travel.paidBack.amount, 35, 'an un-noted 35 matches the carried minimum: counted toward Travel');
-  assert.ok(at.travel.paidBack.reasons.includes('card-payment-inferred-by-minimum'));
+  assert.equal(at.travel.minimum.amount, 35, 'the carried amount is still planned');
+  assert.equal(at.travel.paidBack.amount, 0);
+  assert.equal(at.unassigned, '[35]');
   const plan = await read([debit(20)], undefined, carried);
   assert.equal(plan.travel.paidBack.amount, 0, 'the old plan amount 20 no longer matches');
   assert.equal(plan.unassigned, '[20]');
-  // Mutant: the carry removed from the one occurrence reader; the 35 no longer matches, which the first check rejects.
+  // The statement still sets the plan, independently of any payment.
   const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
   const source = readForecastSource(FILE);
   const anchor = '      if (prior && !statement) {\n';
@@ -140,7 +130,7 @@ test('2b. the expected minimum is the carried one (future minimums carry the lat
   mod.paths = Module._nodeModulePaths(path.dirname(FILE));
   mod._compile(source.replace(anchor, '      if (false) {\n'), FILE.replace(/\.js$/, '-no-carry.js'));
   const mutant = await read([debit(35)], mod.exports, carried);
-  assert.equal(mutant.travel.paidBack.amount, 0, 'MUTANT (no carry): the 35 is not matched');
+  assert.notEqual(mutant.travel.minimum.amount, 35, 'MUTANT: the carried minimum disappeared');
 });
 
 test('3. ambiguity attributes nothing', async () => {
@@ -170,8 +160,8 @@ test('3b. a debit that fits two minimums still competes for each (#1831, OD-044)
   assert.equal(bothFirst.travel.paidBack.amount, 0, 'control: two debits that fit only Travel: neither');
   assert.equal(bothFirst.unassigned, '[99.25,100.25]');
   const alone = await read([debit(99.25)], null, close);
-  assert.equal(alone.travel.paidBack.amount, 99.25, 'control: 99.25 alone fits only Travel: counted there, estimated');
-  assert.ok(alone.travel.paidBack.reasons.includes('card-payment-inferred-by-minimum'));
+  assert.equal(alone.travel.paidBack.amount, 0, 'a unique amount is still insufficient');
+  assert.equal(alone.unassigned, '[99.25]');
   const bothLines = await read([debit(100.75)], null, close);
   assert.deepEqual([bothLines.travel.paidBack.amount, bothLines.heloc.paidBack.amount], [0, 0],
     'control: 100.75 alone fits both minimums: neither');
@@ -219,10 +209,9 @@ test('3d. separate bank references distinguish same-day payments and preserve th
   const first = sent('QA101'), second = sent('QB202');
   const posted = received('QA101'), pending = received('QB202', { pending: true });
   const both = await read([pending, first, posted, second]);
-  assert.equal(both.travel.paidBack.amount, 40);
+  assert.equal(both.travel.paidBack.amount, 20);
   assert.equal(both.travel.paidBack.trust, 'estimated');
-  assert.ok(both.travel.paidBack.reasons.includes('card-payment-inferred-pending-landing'));
-  assert.equal(both.unassigned, '[]');
+  assert.equal(both.unassigned, '[20]');
 
   const dropped = await read([first, second, posted]);
   assert.equal(dropped.travel.paidBack.amount, 20);
@@ -381,15 +370,12 @@ test('7. a posted receipt that already accounts for a minimum is never used agai
   const noted = await read([debit(20, { id: 'a', notes: 'card payment: Travel Visa' }), debit(20.5, { id: 'b' }), landing('travelvisa', 20)]);
   assert.equal(noted.travel.paidBack.amount, 20);
   assert.equal(noted.unassigned, '[20.5]');
-  // The 20.50 debit alone still fits the minimum and counts at estimated.
   const alone = await read([debit(20.5, { id: 'b' })]);
-  assert.equal(alone.travel.paidBack.amount, 20.5);
-  assert.equal(alone.travel.paidBack.trust, 'estimated');
-  assert.ok(alone.travel.paidBack.reasons.includes('card-payment-inferred-by-minimum'));
-  // The receipt may arrive pending: it still backs its own debit, and the minimum is still taken once.
+  assert.equal(alone.travel.paidBack.amount, 0);
+  assert.equal(alone.unassigned, '[20.5]');
   const pending = await read([debit(20, { id: 'a' }), debit(20.5, { id: 'b' }), landing('travelvisa', 20, { pending: true })]);
-  assert.equal(pending.travel.paidBack.amount, 20);
-  assert.equal(pending.unassigned, '[20.5]');
+  assert.equal(pending.travel.paidBack.amount, 0);
+  assert.equal(pending.unassigned, '[20,20.5]');
   // An independent payment with its own receipt still counts beside it (a different amount, own receipt).
   const extra = await read([debit(20, { id: 'a' }), debit(75, { id: 'c' }), landing('travelvisa', 20), landing('travelvisa', 75)]);
   assert.equal(extra.travel.paidBack.amount, 95, 'each receipt counts exactly once');
@@ -410,9 +396,10 @@ test('7. a posted receipt that already accounts for a minimum is never used agai
   const parts = await read([debit(11, { id: 'a' }), debit(9, { id: 'c' }), debit(20.5, { id: 'b' }), landing('travelvisa', 11), landing('travelvisa', 9)]);
   assert.equal(parts.travel.paidBack.amount, 20, 'the two receipted payments count once each');
   assert.equal(parts.unassigned, '[20.5]');
-  // Part of a minimum is not all of it: a receipted 9 leaves the minimum open, so a lone unnoted 20 still counts (estimated).
+  // Partial receipt evidence cannot justify a second unassigned transfer.
   const partial = await read([debit(9, { id: 'a' }), debit(20, { id: 'b' }), landing('travelvisa', 9)]);
-  assert.equal(partial.travel.paidBack.amount, 29);
+  assert.equal(partial.travel.paidBack.amount, 9);
+  assert.equal(partial.unassigned, '[20]');
   // Noted and receipted evidence are summed (#1862, review round 2): a noted 11 and a receipted 9 cover the 20 minimum.
   const mixed = await read([debit(11, { id: 'a', notes: 'card payment: Travel Visa' }), debit(9, { id: 'c' }), debit(20.5, { id: 'b' }), landing('travelvisa', 9)]);
   assert.equal(mixed.travel.paidBack.amount, 20);
@@ -432,8 +419,8 @@ test('7. a posted receipt that already accounts for a minimum is never used agai
   // Another line's minimum is untouched: the receipt-backed Travel debit does not take the HELOC minimum.
   const other = await read([debit(20, { id: 'a' }), debit(210, { id: 'h' }), landing('travelvisa', 20)]);
   assert.equal(other.travel.paidBack.amount, 20);
-  assert.equal(other.heloc.paidBack.amount, 210, 'the HELOC minimum is still met by its own debit');
-  assert.equal(other.unassigned, '[]');
+  assert.equal(other.heloc.paidBack.amount, 0, 'the HELOC has no qualifying evidence');
+  assert.equal(other.unassigned, '[210]');
 });
 
 test('7b. the same on the HELOC: Credit and Bills each count the receipt-backed 210 once (#1862)', async () => {
@@ -445,39 +432,30 @@ test('7b. the same on the HELOC: Credit and Bills each count the receipt-backed 
   assert.equal((view.bills || []).find(b => b.id === 'heloc-minimum').status, 'PAID', 'Bills: the minimum is settled by that one payment');
 });
 
-test('8. mutant: without the receipt-backed minimum being taken, 40.50 is counted, which test 7 rejects (#1862)', async () => {
-  const FILE = path.join(__dirname, '..', 'public', 'forecast-card-period.js');
-  const source = fs.readFileSync(FILE, 'utf8');
-  const from = '      for (const o of noteless) if (o.inferred) covered.set(';
-  assert.equal(source.split(from).length, 2, 'anchor found exactly once');
-  const mod = new Module(FILE, module);
-  mod.filename = FILE;
-  mod.paths = Module._nodeModulePaths(path.dirname(FILE));
-  mod._compile(source.replace(from, '      for (const o of []) if (o.inferred) covered.set('), FILE.replace(/\.js$/, '-reuse-receipt.js'));
-  const resolved = require.resolve('../public/forecast-card-period.js');
-  const real = require.cache[resolved].exports, keep = { ...real };
-  Object.assign(real, mod.exports);
-  try {
-    const r = await read([debit(20, { id: 'a' }), debit(20.5, { id: 'b' }), landing('travelvisa', 20)], Forecast);
-    assert.equal(r.travel.paidBack.amount, 40.5, 'MUTANT: the receipt is used twice');
-    assert.equal(r.unassigned, '[]');
-    const over = await read([debit(25, { id: 'a' }), debit(20.5, { id: 'b' }), landing('travelvisa', 25)], Forecast);
-    assert.equal(over.travel.paidBack.amount, 45.5, 'MUTANT: the overpayment leaves the minimum open');
-    const parts = await read([debit(11, { id: 'a' }), debit(9, { id: 'c' }), debit(20.5, { id: 'b' }), landing('travelvisa', 11), landing('travelvisa', 9)], Forecast);
-    assert.equal(parts.travel.paidBack.amount, 40.5, 'MUTANT: the cumulative payments leave the minimum open');
-  } finally { Object.assign(real, keep); }
-  // Second mutant: the noted debits left out of the covered total.
-  const noted = '      for (const a of assigned) if (a.value > 0) covered.set(';
-  assert.equal(source.split(noted).length, 2, 'noted anchor found exactly once');
-  const mod2 = new Module(FILE, module);
-  mod2.filename = FILE;
-  mod2.paths = Module._nodeModulePaths(path.dirname(FILE));
-  mod2._compile(source.replace(noted, '      for (const a of []) if (a.value > 0) covered.set('), FILE.replace(/.js$/, '-no-noted.js'));
-  Object.assign(real, mod2.exports);
-  try {
-    const mixed = await read([debit(11, { id: 'a', notes: 'card payment: Travel Visa' }), debit(9, { id: 'c' }), debit(20.5, { id: 'b' }), landing('travelvisa', 9)], Forecast);
-    assert.equal(mixed.travel.paidBack.amount, 40.5, 'MUTANT: the noted 11 is not summed with the receipted 9');
-  } finally { Object.assign(real, keep); }
+test('8. restoring guessed destinations or counting a pending receipt breaks the proof', async () => {
+  const file = require.resolve('../public/forecast-card-period.js');
+  const source = fs.readFileSync(file, 'utf8');
+  const real = require.cache[file].exports, keep = { ...real };
+  for (const [label, from, to, rows] of [
+    ['unassigned minimum', 'if (mine.length !== 1) continue;',
+      "if (!mine.length) { debit.inferred = { cardId: 'travelvisa' }; continue; }",
+      [debit(20)]],
+    ['pending issuer', "if (landing.pending || landing.tx.savingsPostingEvidence !== 'posted') continue;", '',
+      [debit(20), landing('travelvisa', 20, { pending: true })]],
+  ]) {
+    const control = await read(rows);
+    assert.equal(control.travel.minimumCovered.value, false, label);
+    assert.equal(source.split(from).length, 2);
+    const mutant = new Module(file, module);
+    mutant.filename = file;
+    mutant.paths = Module._nodeModulePaths(path.dirname(file));
+    mutant._compile(source.replace(from, to), file);
+    Object.assign(real, mutant.exports);
+    try {
+      const r = await read(rows, Forecast);
+      assert.equal(r.travel.minimumCovered.value, true, 'MUTANT wrongly releases the minimum: ' + label);
+    } finally { Object.assign(real, keep); }
+  }
 });
 
 test('9. a covered minimum is no evidence about where an ambiguous debit landed (OD-044, #1831)', async () => {
@@ -495,21 +473,4 @@ test('9. a covered minimum is no evidence about where an ambiguous debit landed 
   // Single candidate: a covered line still vetoes reuse (#1862), so a second debit of that amount is not inferred.
   const single = await read([noted, debit(20.5, { id: 'u' })], null);
   assert.equal(single.travel.paidBack.amount, 35, 'a covered minimum is not counted a second time');
-  // Mutant: candidates filtered by the covered veto before the ambiguity check.
-  const FILE = path.join(__dirname, '..', 'public', 'forecast-card-period.js');
-  const source = fs.readFileSync(FILE, 'utf8');
-  const from = 'amounts.some(amount => Math.abs(d.value - amount) <= INFER_TOLERANCE(amount)));\n        if (!fitting.length) continue;';
-  assert.equal(source.split(from).length, 2, 'filter anchor found exactly once');
-  const mod = new Module(FILE, module);
-  mod.filename = FILE;
-  mod.paths = Module._nodeModulePaths(path.dirname(FILE));
-  mod._compile(source.replace(from, 'amounts.some(amount => !taken(cardId, amount) && Math.abs(d.value - amount) <= INFER_TOLERANCE(amount)));\n        if (!fitting.length) continue;'),
-    FILE.replace(/\.js$/, '-filter-first.js'));
-  const resolved = require.resolve('../public/forecast-card-period.js');
-  const real = require.cache[resolved].exports, keep = { ...real };
-  Object.assign(real, mod.exports);
-  try {
-    const m = await read([noted, debit(20, { id: 'u' })], Forecast, equal);
-    assert.equal(m.heloc.paidBack.amount, 20, 'MUTANT: the covered Travel line is dropped first, so the HELOC takes the 20');
-  } finally { Object.assign(real, keep); }
 });

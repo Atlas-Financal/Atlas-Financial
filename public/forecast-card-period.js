@@ -17,29 +17,11 @@
   const BALANCE_VERDICTS = ['stale', 'current', 'not-assessed', 'undated', 'after-as-of'];
   const cardIdentities = [['travelvisa', 'Travel'], ['cashback', 'Cash Back'], ['tdcc', 'Emerald'],
     ['triangle', 'Triangle'], ['mbna', 'Amazon Mastercard']];
-  // Inferred destination (owner, Dale, #821 7174658128, amending rule 17 for this case): a posted Bills debit
-  // that the paying side calls a card payment but that carries no `card payment:` note (and no conflicting destination)
-  // counts toward a card or the HELOC when one of two rules names exactly one line. A note always wins; internal household
-  // movements are excluded before this runs (unnotedHouseholdMovement). Read only: a landing is read as evidence, nothing
-  // on the card side changes.
-  //   1. Two-sided: a row on exactly one card or HELOC account of the opposite amount, posted or pending (not replaced by its
-  //      posted twin), dated within INFER_WINDOW_DAYS of the debit. Pairing is one to one; a landing that pairs with a
-  //      note-tied debit is reserved for it first. Trust: calculated on a posted landing, estimated on a pending one.
-  //   2. Expected amount: otherwise, the debit is within INFER_TOLERANCE (the larger of $1 and 1%) of a scheduled minimum
-  //      Forecast expects for exactly one line in the period (primitives.expectedMinimumCents, the plan's own scheduled
-  //      occurrences, so the HELOC settlement and Paid back read one figure). Trust: estimated.
-  //   Ambiguity (two lines, two debits for one landing, or two debits for one line's minimum) attributes nothing.
-  //   A payment counts once: a minimum is taken once the debits already attributed to the line (note or receipt) cover it (#1862).
-  // Returns every unassigned debit with its inferred destination, or null to stay unassigned.
+  // #2488: only an assignment or one uniquely linked posted receipt
+  // establishes the destination. Pending receipts can still compete.
+  // A minimum or nearby purchase is never payment evidence. We cannot
+  // prove freshness for every possible recipient here, so emit no hint.
   const INFER_WINDOW_DAYS = 3;
-  //   3. Near purchase (owner, Dale, 2026-12-01, #1967; "Dale said yes" recorded on #821 2026-12-06): an unnoted Bills debit
-  //      counts toward a card when, on the SAME DAY as the debit, exactly one card shows exactly one pending purchase that is
-  //      between $0 and NEAR_PURCHASE_TOLERANCE_CENTS ($5) less than the debit, both ends inclusive: a household member
-  //      rounding up a payment that backfills a recent purchase. Two candidate cards, two purchases on one card, two debits
-  //      for one purchase, or a debit that also fits another line's expected minimum (an exact-fit tie) count toward nothing.
-  //      A note always wins, a receipt (rule 1) or an expected minimum (rule 2) is read first. Trust: estimated.
-  const NEAR_PURCHASE_TOLERANCE_CENTS = 500;
-  const INFER_TOLERANCE = cents => Math.max(100, Math.round(Math.abs(cents) * 0.01));
   function inferDestinations(packet, start, end, assigned, unassigned, byCard, primitives) {
     const originalSentReference = tx => tx.originalDescriptionKnown === true && tx.tfrDirection === 'TO' && tx.tfrReference;
     const out = unassigned.map(entry => ({ ...entry, inferred: null }));
@@ -82,7 +64,6 @@
       && landing.tx.date >= primitives.addDays(debit.tx.date, -INFER_WINDOW_DAYS)
       && landing.tx.date <= primitives.addDays(debit.tx.date, INFER_WINDOW_DAYS);
     const nearby = new Map([...assigned, ...noteless].map(d => [d, landings.filter(l => near(d, l))]));
-    const competed = new Set(noteless.filter(d => nearby.get(d).length > 0));
     const reserved = new Set();
     function candidatesFor(debit) {
       const mine = nearby.get(debit).filter(l => !reserved.has(l)
@@ -133,77 +114,8 @@
       if (mine.length !== 1) continue;
       const landing = mine[0];
       if (landing.duplicate || unresolved.some(other => other !== debit && resolved.get(other).includes(landing))) continue;
-      debit.inferred = { cardId: landing.cardId, ...(landing.pending ? { reason: 'card-payment-inferred-pending-landing' } : {}) };
-    }
-    // Rule 2.
-    const fits = new Map();
-    const expected = typeof primitives.expectedMinimumCents === 'function' ? primitives.expectedMinimumCents(start, end) : null;
-    if (expected instanceof Map) {
-      // OD-044: every eligible debit is recorded against each card minimum it fits before uniqueness is tested (#1831).
-      // A debit that fits two cards counts toward neither, and it still competes for each card it fits, so a second
-      // debit on one of those cards is never left as that card's only candidate.
-      const byLine = new Map();
-      // ONE covered total per line: every debit already attributed to it by any evidence (its own note, or its own receipt
-      // through rule 1, posted or pending), counted once each and fixed before this rule runs, so the result does not depend
-      // on debit order and adding evidence to a debit never makes another debit count.
-      const covered = new Map();
-      for (const a of assigned) if (a.value > 0) covered.set(a.cardId, (covered.get(a.cardId) || 0) + a.value);
-      for (const o of noteless) if (o.inferred) covered.set(o.inferred.cardId, (covered.get(o.inferred.cardId) || 0) + o.value);
-      const open = new Set();
-      for (const d of noteless) {
-        if (d.inferred || competed.has(d) || named.get(d) === 'conflict') continue;
-        // An explicit e-transfer descriptor vetoes amount-only inference.
-        // The exact note and two-sided evidence are already handled above.
-        if (d.tx.eTransferDescriptor === true || d.tx.outgoingETransferIdentity === true) continue;
-        // A minimum is taken once the line's covered total reaches it less the tolerance (#1862): no unnoted debit is then
-        // inferred toward it, so each payment and receipt counts exactly once, an overpayment included.
-        const taken = (cardId, amount) => covered.has(cardId) && covered.get(cardId) >= amount - INFER_TOLERANCE(amount);
-        // Ambiguity is assessed over every line the debit fits, covered or not (OD-044: two candidate cards count it toward
-        // nothing). A covered total is no evidence about where this debit landed; it only vetoes the single chosen line.
-        const fitting = [...expected].filter(([cardId, amounts]) => byCard.has(cardId) && allowed(d, cardId)
-          && amounts.some(amount => Math.abs(d.value - amount) <= INFER_TOLERANCE(amount)));
-        if (!fitting.length) continue;
-        const lines = fitting.map(([cardId]) => cardId);
-        fits.set(d, lines);
-        for (const cardId of lines) byLine.set(cardId, (byLine.get(cardId) || []).concat([d]));
-        if (fitting.length === 1 && fitting[0][1].some(amount => !taken(fitting[0][0], amount) && Math.abs(d.value - amount) <= INFER_TOLERANCE(amount))) open.add(d);
-      }
-      for (const [d, lines] of fits) {
-        if (lines.length !== 1 || byLine.get(lines[0]).length !== 1 || !open.has(d)) continue;
-        d.inferred = { cardId: lines[0], reason: 'card-payment-inferred-by-minimum' };
-      }
-    }
-    // Rule 3: a debit that no receipt or minimum placed, near a same-day pending purchase on exactly one card.
-    const purchases = rows.filter(tx => tx && tx.accountRole === 'revolving-credit' && tx.pending === true
-      && tx.contradictoryEvidence !== true && tx.pendingPostedDuplicate !== true && tx.pendingPostedAmbiguous !== true
-      && tx.isGroup !== true && !(typeof primitives.cardPaymentLanding === 'function' && primitives.cardPaymentLanding(tx))
-      && !(typeof primitives.skipParent === 'function' && primitives.skipParent(tx, packet))
-      && !primitives.replacedPending?.(tx)
-      // A released authorization hold and a fuel pre-authorization are not purchases (#1711; Codex on #2230).
-      && primitives.holdReleaseLeg?.(tx) !== true && primitives.hasExplicitFuelEvidence?.(tx) !== true && primitives.isConfirmedFuelMerchant?.(tx) !== true
-      && byCard.has(tx.atlasAccountId || tx.account) && primitives.date(tx.date))
-      .map(tx => ({ tx, cardId: tx.atlasAccountId || tx.account, cents: primitives.money(tx) }))
-      .filter(row => Number.isSafeInteger(row.cents) && row.cents > 0);
-    const nearPurchase = new Map(), claims = new Map();
-    for (const d of noteless) {
-      if ((d.inferred && d.inferred.reason !== 'card-payment-inferred-by-minimum') || competed.has(d) || named.get(d) === 'conflict') continue;
-      if (d.tx.eTransferDescriptor === true || d.tx.outgoingETransferIdentity === true) continue;
-      const hits = purchases.filter(p => p.tx.date === d.tx.date && allowed(d, p.cardId)
-        && d.value - p.cents >= 0 && d.value - p.cents <= NEAR_PURCHASE_TOLERANCE_CENTS);
-      nearPurchase.set(d, hits);
-      for (const hit of hits) claims.set(hit, (claims.get(hit) || 0) + 1);
-    }
-    for (const [d, hits] of nearPurchase) {
-      if (d.inferred || hits.length !== 1 || claims.get(hits[0]) !== 1) continue;
-      const lines = fits.get(d) || [];
-      if (lines.some(cardId => cardId !== hits[0].cardId)) continue;
-      d.inferred = { cardId: hits[0].cardId, reason: 'card-payment-inferred-by-pending-purchase' };
-    }
-    // An exact-fit tie: rule 2 named a line by the debit's expected minimum while a near pending purchase names another
-    // card. Two candidates count toward nothing, so the minimum-based inference is withdrawn too.
-    for (const [d, hits] of nearPurchase) {
-      if (d.inferred && d.inferred.reason === 'card-payment-inferred-by-minimum'
-          && hits.length > 0 && hits.some(hit => hit.cardId !== d.inferred.cardId)) d.inferred = null;
+      if (landing.pending || landing.tx.savingsPostingEvidence !== 'posted') continue;
+      debit.inferred = { cardId: landing.cardId };
     }
     return out.map(entry => ({ tx: entry.tx, value: entry.value, destination: entry.inferred, reason: entry.destination.reason }));
   }
@@ -260,7 +172,17 @@
           if (buckets === byCard && outgoing && !primitives.replacedPending?.(tx)) ignoredPaymentLike = true;
           continue;
         }
-        const destination = primitives.payingSidePayment(tx);
+        let destination = primitives.payingSidePayment(tx);
+        // The minimum observer can already own a posted, categorized debit
+        // without an issuer mirror. Preserve that decision, including the
+        // later-statement exclusion, without matching the amount again.
+        if (destination?.cardId === null && !destination.reason && tx.pending === false
+            && tx.savingsPostingEvidence === 'posted' && packet.cardMinimumOwnership === 'available'
+            && tx.cardMinimumOwned === true && !tx.cardMinimumUnknown && !tx.cardMinimumDisagreement
+            && tx.accountRole === 'household-cash' && buckets.has(tx.minimumCategoryDebt)
+            && primitives.namedDestination?.(tx) === tx.minimumCategoryDebt) {
+          destination = { cardId: tx.minimumCategoryDebt, trust: 'estimated', reason: 'household-category' };
+        }
         if (!destination && !pending && buckets === byCard && outgoing) ignoredPaymentLike = true;
         if (destination && (!pending || buckets.has(destination.cardId))) {
           candidates.push({ tx, destination, id, keys, pending });

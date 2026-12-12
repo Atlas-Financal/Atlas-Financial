@@ -29,9 +29,10 @@ function pair(amount = minimum, note = 'card payment: Travel Visa') {
   ];
 }
 async function read(world, rows, { newer = false, newerAmount = minimum, confirmed = true, reflected = false,
-  twoCards = false, twoPrior = false, competing = false, represented = null } = {}) {
-  const x = world(rows, { asOf: posted, minimumDate: priorDue, identity, twoCards, edit(example) {
+  twoCards = false, twoPrior = false, competing = false, represented = null, manual = false, asOf = posted } = {}) {
+  const x = world(rows, { asOf, minimumDate: priorDue, identity, twoCards, edit(example) {
     const row = example.data.plan.obligations[0];
+    if (manual) example.data.plan.cardPurchaseCoverage.payDownOnly = [row.debtId];
     const statement = date => ({ scheduledDate: date, dueDate: date, minimum, currency: 'cad', confidence: 'confirmed' });
     if (confirmed) row.statementOccurrences = [{ ...statement(priorDue), ...(reflected ? { paymentsReflectedThrough: posted } : {}) }];
     if (twoPrior) example.data.plan.obligations.push({ ...row, id: 'another-invented-statement', date: '2026-09-27',
@@ -45,7 +46,7 @@ async function read(world, rows, { newer = false, newerAmount = minimum, confirm
   const { data } = Live.fromObservation(x);
   const page = await loadStackPage({ data });
   assert.equal(page.status(), 'rendered');
-  assert.equal(page.selectedKey(), payday);
+  assert.equal(page.selectedKey(), asOf < '2026-10-16' ? payday : '2026-10-16');
   const { recommendation } = page.context();
   const view = recommendation.payPeriodViews.find(v => v.role === 'active');
   return { view, rows: view.bills.filter(b => b.carriedRemainder), coverage: recommendation.cardPurchaseCoverage,
@@ -123,16 +124,36 @@ async function proveLateStatementMinimum() {
   unsettled(twoPrior, 'one late receipt cannot settle either of two prior statements');
   const twoPairs = await read(world, [purchase, ...pair(), ...pair(10)]);
   assert.equal(twoPairs.coverage.payments.length, 2, 'both pairs are accepted');
-  assert.equal(twoPairs.rows.length, 1, 'one visible minimum remains until assignment is proved');
-  unsettled(twoPairs, 'two accepted pairs are not the single late settlement case');
+  assert.equal(twoPairs.rows[0].remaining, 0, 'a second proved payment does not revoke the first');
+  assert.equal(twoPairs.coverage.payments.reduce((sum, p) => sum + p.minimumPayment, 0), minimum);
+  const split = await read(world, [...pair(10), ...pair(15)]);
+  assert.equal(split.rows[0].remaining, 0, 'two qualifying payments satisfy the same late minimum');
+  assert.equal(split.credit.minimumPaid.amount, 25);
+  assert.equal(split.view.plannedPeriodClose, 1325);
+  const manual = await read(world, [pair()[0]], { manual: true });
+  assert.equal(manual.rows[0].remaining, 0, 'a qualified named manual card payment needs no synthetic mirror');
+  assert.equal(manual.view.plannedPeriodClose, 1325);
+  const late = await read(world, pair(30), { newer: true, newerAmount: 30, asOf: '2026-10-21' });
+  assert.equal(late.rows.length, 0, 'do not book uncertain arrears as another invoice');
+  assert.equal(late.coverage.unresolvedArrears[0].maximumAdditional, 25,
+    'settling the later total alone does not prove that it included the earlier debt');
+  assert.equal(late.view.fromTodayFunding.availableNow, null);
+  const proved = await read(world, pair(30), { newer: true, newerAmount: 30,
+    asOf: '2026-10-21', represented: payday });
+  assert.equal(proved.coverage.unresolvedArrears, undefined, 'independent original confirmation removes the bound');
   const newer = await read(world, pair(), { newer: true });
   // Distinguish posted payer proof from the purchase ledger. A zero in
   // the latter does not prove an absence of payment.
   const debit = pair(minimum, null)[0];
   debit[2] = '2026-09-26';
-  const previouslyPaid = await read(world, [debit]);
-  assert.equal(previouslyPaid.coverage.minimumCoverage.find(m => m.date === priorDue).covered, 0);
-  assert.equal(previouslyPaid.rows.length, 0, '#1982 qualifying posted debit cannot be reserved again');
+  const noDestination = await read(world, [debit]);
+  assert.equal(noDestination.coverage.minimumCoverage.find(m => m.date === priorDue).covered, 0);
+  assert.equal(noDestination.rows[0].remaining, minimum, 'the prior debit amount alone cannot settle the minimum');
+  assert.equal(noDestination.view.plannedPeriodClose, 1300, 'cash left once and the obligation stays open');
+  const receipt = pair()[1];
+  receipt[2] = debit[2];
+  const previouslyPaid = await read(world, [debit, receipt]);
+  assert.equal(previouslyPaid.rows.length, 0, 'a qualified receipt prevents a second reserve');
   assert.equal(previouslyPaid.view.plannedPeriodClose, 1325);
   const pending = await read(world, [[...debit.slice(0, 4), { ...debit[4], is_pending: true, status: 'pending' }]]);
   assert.equal(pending.rows[0].remaining, 25, 'pending never settles a prior minimum');
@@ -146,8 +167,10 @@ async function proveLateStatementMinimum() {
   assert.equal(recorded.priorMinimums[0].from, priorDue);
   assert.equal(recorded.priorMinimums[0].remaining, minimum, 'a newer date cannot itself prove the old amount paid');
   assert.equal(lower.view.fromTodayFunding.availableNow, null, 'unknown overlap is not spending permission');
+  assert.equal(lower.coverage.unresolvedArrears[0].maximumAdditional, 10, 'only the overlapping 10 is uncertain');
   const confirmed = await read(world, [], { newer: true, newerAmount: 10, represented: payday });
   assert.equal(confirmed.rows.length, 0, 'a represented old minimum is no longer outstanding');
+  assert.equal(confirmed.coverage.unresolvedArrears, undefined);
   assert.equal(confirmed.view.plannedPeriodClose, 1340, 'only the confirmed new 10 is due');
   const future = await read(world, [], { represented: '2026-10-04' });
   assert.equal(future.rows[0].remaining, 25, 'future confirmation cannot release today');

@@ -406,6 +406,36 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
       assert.equal(peerLine.spent.amount, 8, 'the independent peer purchase stays visible');
     }
   }
+  // The issuer and Bills legs of a paired return settle only their own
+  // card. A clearly identified pending payment also holds only its card.
+  const peerNote = 'card payment: TD Cash Back Visa';
+  const peerPayment = (date, note, account = 'card2', pending = false) => pay(47, date, note)
+    .map(([leg, amount, postedOn, kind, tx]) => [leg === 'card' ? account : leg, amount, postedOn, kind,
+      { ...tx, category_name: 'Credit Card Payment', ...(pending ? { is_pending: true, status: 'pending' } : {}) }]);
+  const peerIssuerReturn = ['card2', 47, '2026-11-10', 'purchase',
+    { payee: 'PAYMENT REVERSED', original_name: 'PAYMENT REVERSED', category_name: 'Credit Card Payment' }];
+  const peerCashReturn = ['bills', -47, '2026-11-10', 'cash',
+    { payee: 'CD456 TFR-FR C/C', original_name: 'CD456 TFR-FR C/C', category_name: 'Credit Card Payment', notes: peerNote }];
+  const peerPosted = peerPayment('2026-11-09', peerNote);
+  for (const [name, extra, covered] of [
+    ['paired return on another card', [...peerPosted, peerIssuerReturn, peerCashReturn], true],
+    ['named pending payment on another card', peerPayment('2026-11-12', peerNote, 'card2', true), true],
+    ['cash return without its issuer posting', [...peerPosted, peerCashReturn], false],
+    ['pending payer note without its issuer posting', peerPayment('2026-11-12', peerNote, 'card2', true).slice(0, 1), false],
+    ['pending transfer without its destination', peerPayment('2026-11-12', null, 'card2', true), false],
+    ['pending payment on this card', peerPayment('2026-11-12', 'card payment: Travel Visa', 'card', true), false],
+  ]) {
+    const result = await afterReturn([...replacementRows, ...extra]);
+    const period = earlier(result);
+    const line = creditLine(period);
+    assert.equal(earlierRow(result).paidState === 'paid', covered, name + ': Bills');
+    assert.equal(line.minimumCovered.value === true, covered, name + ': Credit');
+    assert.equal(result.paymentEvidence.filter(p => p.id === 'travel').length, covered ? 2 : 0);
+    assert.equal(line.postedPaymentSent.amount, 50, name + ': preserve gross payments');
+    assert.equal(period.fromTodayFunding.availableNow, null, name + ': the spending hold stays');
+    assert.equal(creditLine(result.due).minimumCovered.value, 'unknown', name + ': no new statement paid');
+    if (covered) assert.equal(line.minimumPaid.amount, 25, name);
+  }
   const partialReturn = reversal();
   partialReturn[1] = 10;
   const uncertain = await afterReturn([...twoPaid, partialReturn]);
@@ -588,7 +618,7 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   const partlyPaid = await together(earlierPart.concat(categorized.slice(0, 1)));
   assert.deepEqual(priorPeer(partlyPaid), [10, 'not-paid', 10, false], 'only the separate earlier payment counts');
   const ordinaryDebit = await together(peer(33, '2026-11-15', null).slice(0, 1));
-  assert.deepEqual(priorPeer(ordinaryDebit), [33, 'paid', 33, true], '#1982: a posted debit without later ownership still counts');
+  assert.deepEqual(priorPeer(ordinaryDebit), [null, 'not-paid', 0, false], 'the amount alone cannot prove a destination');
   assert.equal(nextCard(ordinaryDebit).minimumCovered.value, 'unknown');
   const categoryOnly = await read(categorized, { asOf: LIVE.asOf, closeDay: 23, shape: SHIFTED, peerMinimum: 33 });
   assert.equal(nextCard(categoryOnly).minimumCovered.value, true);

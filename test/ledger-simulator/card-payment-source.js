@@ -31,13 +31,14 @@ async function creditFor(payer, amount, { receipt = false, note } = {}) {
 
 async function proveCardPaymentSource() {
   // An unnoted Weekly debit cannot take either OD-044 inference route.
-  // Replacing just its source with Bills makes the same evidence eligible.
+  // Bills may use an independently qualified posting, never the amount alone.
   for (const [amount, receipt, trust] of [[20, false, 'estimated'], [75, true, 'calculated']]) {
     const fromOther = await creditFor('weekly', amount, { receipt });
     assert.deepEqual([fromOther.paid, fromOther.covered, fromOther.unassigned],
       [0, false, [{ date: date(DAY), amount }]], 'unassigned debit from Weekly, receipt=' + receipt);
     assert.deepEqual(await creditFor('bills', amount, { receipt }), {
-      paid: amount, covered: true, trust, unassigned: [],
+      paid: receipt ? amount : 0, covered: receipt, trust,
+      unassigned: receipt ? [] : [{ date: date(DAY), amount }],
     }, 'Bills is eligible, receipt=' + receipt);
   }
   assert.deepEqual(await creditFor('weekly', MINIMUM, { note: 'card payment: Travel Visa' }), {

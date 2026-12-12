@@ -1,9 +1,7 @@
 'use strict';
-// #1982 (owner, Dale 2026-12-01: "Yes on #1982 ... release the minimum and mark it estimated. While the debit is pending,
-// keep the cash reserved"; Grok Bot Rule 17 rulings of 2026-12-02). Once a debit has POSTED out of Bills and Credit counts
-// it toward the card, Bills must not present the same minimum as still due; a pending payer debit keeps its reserve.
-// Invented ledger through the real Stack shell; literal expectations written from the rule. The Bills account's closing
-// balance is the independent figure: a released minimum leaves the account once (the debit), never twice.
+// #2488 supersedes amount-only #1982. An unassigned debit has left Bills
+// exactly once. The minimum remains reserved until a ledger assignment or
+// unique posted issuer receipt identifies its destination. Invented data.
 const assert = require('node:assert/strict');
 const { account, world } = require('./household');
 const { observation } = require('./replay');
@@ -36,17 +34,12 @@ async function proveBillsMinimumFollowsPayingSide() {
   const none = await read([]);
   assert.deepEqual([none.due, none.covered], [MINIMUM, false], 'control: no payment, the minimum is due');
 
-  // 1. A posted debit that fits exactly one confirmed minimum (no note, link or receipt): Credit counts it at estimated
-  // strength and Bills releases the minimum; the account leaves the 20 once (same close as the unpaid minimum).
-  const inferred = await read([debit(9101, 2000)]);
-  assert.deepEqual([inferred.paid, inferred.paidTrust, inferred.covered], [20, 'estimated', true], 'Credit counts it at estimated');
-  assert.equal(inferred.due, 0, 'Bills releases the minimum once the debit has posted');
-  assert.equal(inferred.close, none.close, 'the 20 leaves the Bills account once, not twice');
-
-  // 2. A posted debit larger than the minimum with a unique PENDING issuer receipt: the minimum is covered.
+  const amountOnly = await read([debit(9101, 2000)]);
+  assert.deepEqual([amountOnly.paid, amountOnly.covered, amountOnly.due], [0, false, MINIMUM]);
+  assert.equal(amountOnly.close, none.close - 20, 'cash has left once and the minimum remains reserved');
   const pendingReceipt = await read([debit(9102, 6200), receipt(9103, 6200, { pending: true })]);
-  assert.deepEqual([pendingReceipt.paid, pendingReceipt.covered, pendingReceipt.due], [62, true, 0]);
-  assert.equal(pendingReceipt.close, none.close - 42, 'the 42 beyond the minimum leaves too; the 20 once');
+  assert.deepEqual([pendingReceipt.paid, pendingReceipt.covered, pendingReceipt.due], [0, false, MINIMUM]);
+  assert.equal(pendingReceipt.close, none.close - 62, 'a pending receipt grants no additional spending room');
 
   // 3. The posted-receipt control is unchanged: paid in full, nothing due.
   const postedReceipt = await read([debit(9104, 6200), receipt(9105, 6200)]);
@@ -78,11 +71,9 @@ async function proveBillsMinimumFollowsPayingSide() {
   const weekly = await read([debit(9301, 2000, { key: 'weekly', notes: 'card payment: Travel Visa' })]);
   assert.deepEqual([weekly.paid, weekly.paidTrust, weekly.due], [20, 'calculated', MINIMUM], 'a noted debit from another household account never releases the Bills minimum');
 
-  // 8. Two cards with the same minimum, one 20 debit with no note: it fits both (Rule 2), so it counts toward neither
-  // (rule 17, OD-044) and Bills keeps the minimum due for both. Control: when the second card's minimum is 31 the same
-  // debit fits one card only, so it is that card's payment and Bills releases it: the two candidates above are real fits.
+  // Neither a unique match nor a tie establishes the destination.
   const fitsOne = await read([debit(9302, 2000)], MINIMUM, true, 31);
-  assert.deepEqual([fitsOne.paid, fitsOne.due, fitsOne.otherPaid, fitsOne.otherCovered], [20, 0, 0, false], 'control: the debit fits exactly one card');
+  assert.deepEqual([fitsOne.paid, fitsOne.due, fitsOne.otherPaid, fitsOne.otherCovered], [0, MINIMUM, 0, false], 'even a unique minimum match gives no release');
   const twin = await read([debit(9302, 2000)], MINIMUM, true);
   assert.deepEqual([twin.paid, twin.due, twin.covered, twin.otherPaid, twin.otherCovered], [0, MINIMUM, false, 0, false],
     'two candidate cards by minimum: Credit counts it toward neither and Bills keeps the minimum');

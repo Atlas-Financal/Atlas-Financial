@@ -45,12 +45,10 @@ async function proveExternalTransferMinimum() {
   assert.equal(noted.minimumCovered.value, true);
   assert.equal(noted.paidBack.trust, 'calculated');
 
-  // A displayed payee alone cannot veto a qualifying bank descriptor.
+  // Neither the editable payee nor a generic bank descriptor proves a card.
   const ordinary = await read({ payee: 'INTERAC E-TRANSFER SENT', raw: { original_name: 'ZZ123 TFR-TO C/C' } });
-  assert.equal(ordinary.paidBack.amount, debit.cents / 100, 'an eligible card debit can still match the minimum');
-  assert.equal(ordinary.minimumCovered.value, true);
-  assert.ok(ordinary.paidBack.reasons.includes('card-payment-inferred-by-minimum'));
-  assert.equal(ordinary.paidBack.trust, 'estimated');
+  assert.equal(ordinary.paidBack.amount, 0);
+  assert.equal(ordinary.minimumCovered.value, false);
 }
 
 module.exports = { proveExternalTransferMinimum };

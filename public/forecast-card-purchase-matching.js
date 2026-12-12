@@ -274,6 +274,7 @@
     // unconfirmed: applied to no card, listed To confirm (see the pairing below).
     const destinationUnconfirmed = [];
     let pendingPaymentLeg = false;
+    const minimumMovementHolds = new Set();
     // Posted card credits whose purpose (payment or refund) is unconfirmed:
     // counted as neither, so no purchase is covered and no minimum is paid.
     const purposeUnconfirmed = [];
@@ -497,6 +498,7 @@
     const derivedPolicy = aggregate ? { rule: CARD_COVERAGE_AGGREGATE_RULE, opening: policy.opening,
       payments: [], refunds: [], reversals: [] } : null;
     const aggregatePeriods = [], minimumCoverage = [], savingsFundedByRef = new Map();
+    const unresolvedArrears = new Map();
     // Grok Bot (Plan #6, 1795043398.586159; lead, 2026-11-19): the part of a
     // pay-down (manual) card payment above that card's minimum in its pay
     // period, or the whole payment when no minimum is due, left household
@@ -754,6 +756,7 @@
         }
         return assigned;
       };
+      const pendingMirrors = new Map();
       const pairLegs = (cardLegs, cashLegs, reserveLegs, missing, onMissing, interchangeable = false) => {
         const pairs = [];
         const assignment = interchangeable ? interchangeableAssignment(cardLegs, cashLegs, reserveLegs) : new Map();
@@ -772,6 +775,9 @@
             ? cash[0].tx.date : leg.tx.date;
           const counted = date >= origin;
           if (cash.length === 1 && back.length === 1) {
+            if (interchangeable && leg.tx.pending === true && cash[0].tx.pending === true
+                && definiteNotedCard(cash[0].tx) === leg.account
+                && cardPaymentNoteEvidence(cash[0].tx)?.byAmount !== true) pendingMirrors.set(cash[0], leg);
             // A posted debit whose own note names exactly this card, beside a
             // card receipt that is still pending, is not claimed by that
             // pending receipt: it stays free for its note to count it once
@@ -956,10 +962,29 @@
           pair.scheduled = pair.card.cents;
         } else pair.scheduled = scheduled;
       }
-      pendingPaymentLeg = [...legs.cardCredit, ...legs.cardDebit, ...legs.cashDebit, ...legs.cashCredit, ...legs.reserveDebit]
-        .some(leg => leg.tx.pending !== false);
+      const pendingIssuer = [...legs.cardCredit, ...legs.cardDebit].filter(leg => leg.tx.pending !== false);
+      const pendingPayer = [...legs.cashDebit, ...legs.cashCredit, ...legs.reserveDebit].filter(leg => leg.tx.pending !== false);
+      pendingPaymentLeg = pendingIssuer.length > 0 || pendingPayer.length > 0;
+      if (pendingPaymentLeg && minimumGroups.length) {
+        // Scope only a pending row with a reliable card identity. The
+        // payer note can narrow a hold, never count an in-flight payment.
+        const soundPending = tx => tx.pending === true && tx.savingsPostingEvidence === 'pending'
+          && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.contradictoryEvidence
+          && !tx.isGroup && !tx.parentId && !cardPaymentDestinationConflict(tx);
+        for (const { tx, account } of pendingIssuer) {
+          minimumMovementHolds.add(soundPending(tx) ? account : null);
+        }
+        for (const cash of pendingPayer) {
+          // Pending packets may retain the card name without the
+          // note provenance flag. Use the existing unique mirror
+          // to corroborate the name, solely for the hold scope.
+          const mirror = pendingMirrors.get(cash);
+          minimumMovementHolds.add(mirror && soundPending(cash.tx) && soundPending(mirror.tx) ? mirror.account : null);
+        }
+      }
       const reversed = pairLegs(legs.cardDebit, legs.cashCredit, [], 'coverage-payment-reversal-unconfirmed').filter(fundedLeg(false));
       if (reversed.length) paymentReversalSeen = true;
+      for (const pair of reversed) minimumMovementHolds.add(pair.card.account);
       // An unpaired posted payment leg on Bills, Weekly or Savings has an
       // unknown destination (Atlas partial review, #849). Dale's direction
       // (lead dispatch 2026-11-18): one unconfirmed card payment never blanks
@@ -1180,7 +1205,7 @@
               && !leg.tx.cardMinimumOwned && (!notePays(leg) || notePays(leg) === account));
             const priorAmbiguous = ambiguousPaymentPeriods.has(priorKey);
             const currentAmbiguous = ambiguousPaymentPeriods.has(paymentPeriodKey(account, start));
-            const only = sortedPayments.length === 1 ? sortedPayments[0] : null;
+            // Payment eligibility is checked independently for each posted pair below.
             const statement = period.minimums.find(m => m.issuerCents > 0);
             for (const m of prior) {
               const due = m.issuerCents;
@@ -1207,21 +1232,23 @@
                 (statement.priorMinimums ||= []).push(...(m.priorMinimums || []), {
                   obligationId: m.id, scheduledDate: m.scheduledDate, from: m.date, remaining: open / 100 });
                 const overlap = Math.min(open, statement.issuerCents - (statement.overlap || 0));
+                // Keep the unresolved bound even after a payment covers
+                // the newer statement. Recompute from the original proof.
+                const key = m.id + '@' + m.scheduledDate;
+                if (overlap && !unresolvedArrears.has(key)) unresolvedArrears.set(key, {
+                  obligationId: m.id, scheduledDate: m.scheduledDate, dueDate: m.date,
+                  maximumAdditional: overlap / 100, debtId: account });
                 statement.overlap = (statement.overlap || 0) + overlap;
                 open -= overlap;
                 if (!open) continue;
               }
               // The evidence needed to settle a previously untouched
               // statement is stricter than the evidence needed to see it.
-              const eligible = !missed || (!period.minimums.length && !reversedOut
-                && !currentAmbiguous && !destinationUnconfirmed.some(leg => periodOf(leg.tx.date) === start)
-                && only && !excludeMinimum(only) && only.cash.tx !== only.card.tx && only.scheduled === 0
-                && only.cash.tx.savingsPostingEvidence === 'posted' && only.card.tx.savingsPostingEvidence === 'posted'
-                && householdCashLocationId(only.cash.tx) === BILLS_ACCOUNT_ID
-                && only.cash.tx.date >= start && only.card.tx.date >= start && confirmedCardPaymentNote(only, account));
+              const held = missed && (reversedOut > 0 || currentAmbiguous
+                || destinationUnconfirmed.some(leg => periodOf(leg.tx.date) === start));
               period.minimums.push({ id: m.id, scheduledDate: m.scheduledDate, date: m.date, cents: open,
                 issuerCents: open, covered: 0, carriedFrom: m.date, carriedInto: start, partPaid: !missed,
-                held: !eligible, reflectedThrough: m.reflectedThrough, priorMinimums: m.priorMinimums });
+                held, missed, reflectedThrough: m.reflectedThrough, priorMinimums: m.priorMinimums });
             }
           }
           previous = period;
@@ -1261,6 +1288,13 @@
               // transfer-to-card is often purchase backfill, so it pays the period's own minimum and purchases instead.
               if (minimum.carriedFrom && !confirmedNote) continue;
               if (minimum.held) continue;
+              // Split payments count independently. Only a pay-down-only
+              // card can use its existing single-leg payment identity.
+              if (minimum.missed && (pair.scheduled !== 0
+                  || (pair.cash.tx === pair.card.tx && !payDownOnly.has(account))
+                  || pair.cash.tx.savingsPostingEvidence !== 'posted' || pair.card.tx.savingsPostingEvidence !== 'posted'
+                  || householdCashLocationId(pair.cash.tx) !== BILLS_ACCOUNT_ID
+                  || pair.cash.tx.date < start || pair.card.tx.date < start)) continue;
               // The issuer's minimum still owing already reflects this payment: the
               // cutoff reads the household debit's own date, as the other two readers do.
               if (minimum.reflectedThrough
@@ -1911,6 +1945,7 @@
       reason: !issues.length ? null : aggregate
         ? 'Confirm the card-coverage opening, transaction units, and the account and direction of each card payment before using available cash.'
         : 'Confirm the card-coverage opening, transaction units and explicit purchase/payment links before using available cash.',
+      ...(unresolvedArrears.size ? { unresolvedArrears: [...unresolvedArrears.values()] } : {}),
       ...(aggregate ? { rule: CARD_COVERAGE_AGGREGATE_RULE, periods: aggregatePeriods,
         payDownBeyondMinimum: payDownBeyond.map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })),
         minimumCoverage: minimumCoverage.map(({ paymentRefs, paymentIndexes, ...row }) => ({ ...row,
@@ -1974,10 +2009,10 @@
     const noteReceipts = notedCreditPairs.filter(pair => !reversedPairs.has(pair)
       && !returnedAfter(pair.card.account, pair.cash.tx.date).length)
       .map(pair => ({ debitRef: pair.cash.tx.coverageRef, card: pair.card.account }));
-    if (!paymentReversalSeen && !reversedPairs.size && !purposeUnconfirmed.length
-        && !destinationUnconfirmed.length && !pendingPaymentLeg) {
+    if (!purposeUnconfirmed.length && !destinationUnconfirmed.length && !minimumMovementHolds.has(null)) {
       for (const group of minimumGroups) {
-        if (cardIssues.has(group.card) || sourceUnconfirmed.some(leg => !leg.account || leg.account === group.card)) continue;
+        if (cardIssues.has(group.card) || minimumMovementHolds.has(group.card)
+            || sourceUnconfirmed.some(leg => !leg.account || leg.account === group.card)) continue;
         // A missing payer on another issuer card cannot compete with the
         // debits already named to this card. Only ignore the issue on
         // that exact receipt, never a conflicting or unassigned cash leg.
