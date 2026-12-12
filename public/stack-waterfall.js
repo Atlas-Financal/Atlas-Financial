@@ -28,8 +28,8 @@
  *                  the sum of the dropdown's rows (D3c, owner, 2026-12-03). Each dropdown row reads its card's
  *                  planned repayment (the period minimum) and the posted paying-side amount paid toward it,
  *                  capped at that minimum (the line's minimumPaid), from the selected period. The Surplus's own
- *                  Credit term (stackSummary.surplus.terms.credit) is unchanged; it is no longer this line's
- *                  figure. A view with no published minimums total (a close saved before D3c) keeps its saved
+ *                  Credit term is printed separately when it differs from the minimums due.
+ *                  A view with no published minimums total (a close saved before D3c) keeps its saved
  *                  line: totals.paidBack over the Credit term.
  *   Savings items  stackSummary.surplus.terms.savingsItemSpending, when published and nonzero
  *   Surplus        stackSummary.surplus.amount
@@ -370,10 +370,18 @@
     }
     const open = state.creditOpen === true;
     const cards = snapshot ? '' : creditRows(ctx, view);
+    // Paid / due describes the minimums. Only Forecast knows what the
+    // period actually deducts after purchases and payments overlap.
+    const creditTerm = readPath(view, LINE_SOURCES.credit);
+    const due = readPath(view, DUE_SOURCE)?.amount;
+    const paid = readPath(view, PAID_SOURCE);
+    const difference = !snapshot && paid && typeof paid === 'object' && isAmount(readPath(view, LINE_SOURCES.surplus))
+      && isAmount(creditTerm) && isAmount(due) && creditTerm !== due
+      ? '<div class="wf-credit-deduction">Deducted ' + amountCell(view, 'credit') + '</div>' : '';
     const credit = `<li class="wf-line wf-credit ${open ? 'open' : ''}" data-row="credit">
       <button type="button" class="wf-toggle" data-wf-toggle="credit" aria-expanded="${open}"${cards ? '' : ' disabled'}>
         <span class="op" aria-hidden="true">−</span><span class="lab">${mark('credit')}Credit</span>${snapshot ? amountCell(view, 'credit') + DASH : creditFigure(view)}</button>
-      <ul class="wf-cards"${open ? '' : ' hidden'}>${cards}</ul></li>`;
+      ${difference}<ul class="wf-cards"${open ? '' : ' hidden'}>${cards}</ul></li>`;
     const sheetKey = mortgageSheetKey(view);
     const mortgage = sheetKey
       ? `<li class="wf-line wf-tap" data-row="mortgage"><button type="button" class="wf-toggle" data-stack-sheet="${escape(sheetKey)}">

@@ -121,7 +121,18 @@ async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum
   const tile = text(html.match(/<li class="wf-line wf-credit[\s\S]*?<\/button>/)[0]);
   const line = id => view.stackSummary.credit.lines.find(row => row.id === id);
   const surplus = text(html.match(/<div class="wf-slab" data-row="surplus">[\s\S]*?<\/section>/)?.[0] || '');
-  return { view, views: ctx.recommendation.payPeriodViews, line, rowOf, tile, surplus };
+  const deduction = body => text(body.match(/<div class="wf-credit-deduction">[\s\S]*?<\/div>/)?.[0] || '');
+  assert.equal(deduction(html), deduction(page.blockHtml('waterfall')), 'the deduction is visible before opening Credit');
+  const totals = view.stackSummary.credit?.totals;
+  if (deduction(html) && totals) {
+    const saved = totals.minimumsPaidCapped;
+    try {
+      delete totals.minimumsPaidCapped;
+      assert.equal(deduction(page.sandbox.StackWaterfall.html(ctx, { creditOpen: true })), '',
+        'a legacy paid / deduction pair does not repeat its deduction');
+    } finally { totals.minimumsPaidCapped = saved; }
+  }
+  return { view, views: ctx.recommendation.payPeriodViews, line, rowOf, tile, surplus, deduction: deduction(html) };
 }
 
 async function proveCreditDropdownPlannedRepayment() {
@@ -132,6 +143,7 @@ async function proveCreditDropdownPlannedRepayment() {
   // Surplus 1,000 − 150 hold − 20 minimum still counted (#2138) = 830.
   const before = await read(world, [purchase]);
   assert.equal(before.line('travelvisa').minimum.amount, 20);
+  assert.equal(before.deduction, '', 'no repeated amount when the full minimum is deducted');
   assert.equal(before.line('travelvisa').minimumPaid.amount, 0, 'case 1: nothing paid toward the minimum yet');
   assert.equal(before.line('travelvisa').minimumCovered.value, false);
   assert.equal(before.view.stackSummary.credit.totals.minimumsDue.amount, 20);
@@ -149,6 +161,7 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.match(after.rowOf('travelvisa'), /Invented travelvisa \$20 \/ \$20$/, 'case 1: the row is $20 / $20 after the payment');
   assert.match(after.tile, /^− Credit \$20 \/ \$20$/, 'case 1: the tile line is still $20 in total');
   assert.equal(after.view.stackSummary.surplus.amount, 850, 'case 1: Surplus 1,000 − 150 = 850 after the payment');
+  assert.equal(after.deduction, 'Deducted $0', 'the zero deduction is real even when the minimum was paid');
   assert.equal(after.view.stackSummary.surplus.amount - before.view.stackSummary.surplus.amount, 20,
     'case 1: the Surplus rises by the 20 minimum, no more');
 
@@ -168,6 +181,7 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.match(two.rowOf('mbna'), /Invented mbna \$0 \/ \$35$/, 'case 2: card B reads $0 / $35');
   assert.match(two.tile, /^− Credit \$20 \/ \$55$/, 'case 2: the tile line is $20 / $55');
   assert.equal(two.view.stackSummary.surplus.amount, 815, 'case 2: Surplus 1,000 − 150 − 35 = 815; only A\'s coverage released cash');
+  assert.equal(two.deduction, 'Deducted $35', 'the visible credit deduction completes 1,000 − 150 − 35 = 815');
 
   // Case 3: a pending payment of the full 20 does not flip the line (paid back still shows it, marked
   // pending, as before; the planned-repayment figure counts posted evidence only).
