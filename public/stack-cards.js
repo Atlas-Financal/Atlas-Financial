@@ -368,6 +368,10 @@
         if (facts.mixedRoster && facts.spentText != null) under = null;
         return fundedRow(i.label, i.trust, under, target);
       }
+      // Current sheet pair only. Pending spend can reach the Goal without qualifying for a badge.
+      if (sheetDetail && sheetDetail.showSpentOfGoal === true && facts && !facts.mixedRoster && facts.spentText != null && goal != null) {
+        return row(i.label, null, null, i.trust, null, target, false, facts.spentText + ' spent of ' + goal);
+      }
       // A known funded figure with an unpublished goal keeps the grammar, with the goal slot dashed: never the remaining need.
       return row(i.label, funded, goal == null ? '\u2014' : goal, i.trust, null, target, false, null, ' of ');
     }).join('');

@@ -459,7 +459,7 @@
       // current-page fact (spentGoal): the shared fundingBasis.funded (also read by the assistant packet and Next) is unchanged, no cash
       // backing is asserted and no allocation moves. A zero claim for any other reason (spent below the Goal) carries no fact.
       const spentCents = taggedSpend?.status === 'known' && isSavingsFigure(taggedSpend.amount) ? savingsFigureCents(taggedSpend.amount) : null;
-      const spentTheGoal = publishedClaim === 0 && costCents > 0 && spentCents != null && spentCents >= costCents && !taggedSpend.pendingAmount;
+      const reachedGoal = publishedClaim === 0 && costCents > 0 && spentCents != null && spentCents >= costCents;
       // A group's DISPLAYED Goal and Remaining come from its open members only (#2409, Dale #821 7563782364): a finished or inactive sibling
       // supplies no Goal and no Remaining, and each open member's own Remaining (the single-item rule) is floored before summing, so one
       // member's overspend never offsets another's. Display only: the shared funded flag, the badge, the overspend notice, the allocation
@@ -508,10 +508,14 @@
       const doneOn = finishedItem && dated(finishedItem) ? addDays(finishedItem.finishDate || finishedItem.date, 1) : null;
       const completed = doneOn && pourStart && periodEnd && shownOn && doneOn >= pourStart && doneOn <= periodEnd && doneOn <= shownOn
         && costCents > 0 ? { plannedCost: costCents / 100, trust: savingsLinkTarget.goalTrust(plan, memberKeys) } : null;
+      // An open goal can show the same Spent and Goal as its sheet even when a pending part rules out the badge.
+      // Keep that caption separate from spentGoal and never pair the whole tally with a narrower open Goal.
+      const openSpentGoal = role === 'current' && !ownerPaid && !tallyOnly && fundingBasis && reachedGoal;
       return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
         ...(tallyOnly ? { tallyOnly: true } : {}),
         ...(completed ? { completed } : {}),
-        ...(role === 'current' && !ownerPaid && !tallyOnly && fundingBasis && spentTheGoal ? { spentGoal: { plannedCost: costCents / 100 } } : {}),
+        ...(openSpentGoal && !taggedSpend.pendingAmount ? { spentGoal: { plannedCost: costCents / 100 } } : {}),
+        ...(openSpentGoal && taggedSpend.pendingAmount && (!goalDisplay || goalDisplay.sameRoster) ? { showSpentOfGoal: true } : {}),
         // An owner-closed goal is completed in the period holding the close (the existing confirmed day, already bounded above): the
         // same display-only fact, planned goal from the qualified originalCost it already publishes (null when unpublished).
         ...(ownerPaid ? { completed: { plannedCost: costCents > 0 ? costCents / 100 : null, trust: savingsLinkTarget.goalTrust(plan, memberKeys) } } : {}),
