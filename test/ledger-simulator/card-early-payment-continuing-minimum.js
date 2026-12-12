@@ -258,6 +258,7 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
     ['same day', marked(25, day).concat(peer(33, day)), 33],
     ['same amount', peer(25, day).concat(marked(25, day)).reverse(), 25],
     ['statement and paired issuer', marked(25, day).concat(peer(33, day, withMarker)), 33],
+    ['exact statement ownership without a mirror', marked(25, day).concat(peer(33, day, withMarker).slice(0, 1)), 33],
     ['split beside peer', marked(10, day).concat(peer(33, day), marked(15, day)), 33],
   ]) {
     const result = await read(rows, { asOf: LIVE.asOf, closeDay: 23, shape: SHIFTED, peerMinimum: n });
@@ -279,6 +280,8 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   const unmarked = await together(peer(33, day, null));
   assert.deepEqual(priorMinimum(unmarked), noneBefore, 'unowned peer cannot consume the first assignment');
   assert.equal(nextCard(unmarked).minimumCovered.value, 'unknown', 'date and exact amount alone never assign the peer');
+  const guessed = await together(peer(33, day, 'card payment: TD Cash Back Visa (by amount)').slice(0, 1));
+  assert.equal(nextCard(guessed).minimumCovered.value, 'unknown', 'no marker or mirror means no assignment from amount');
   const inFlight = await together(peer(33, day).map(r => [...r.slice(0, 4), { ...r[4], is_pending: true, status: 'pending' }]));
   assert.deepEqual(priorMinimum(inFlight), ['planned', null, 'not-paid', null, 'unknown'],
     'an unavailable ledger cannot reuse the later assignment as gross prior minimum credit');

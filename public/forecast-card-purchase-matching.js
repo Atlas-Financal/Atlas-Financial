@@ -78,8 +78,8 @@
   // #2439. The observer marks owned debits without exposing their identities.
   // A single occurrence can own the whole posting day. For multiple
   // occurrences, partition by the reconciled card. Each posted debit must
-  // have a conflict-free card note or an explicit statement marker plus
-  // its already paired, posted issuer mirror. Counts and cents only veto.
+  // have a conflict-free card note or a statement allocation already qualified
+  // by the observer for that same card. Counts and cents only veto.
   function laterMinimums(plan, packet, asOf, minimumRows, paid, confirmedCardPaymentNote) {
     const result = new Map();
     if (packet.cardMinimumOwnership !== 'available' || !Array.isArray(packet.transactions)
@@ -111,15 +111,18 @@
       const groups = [...cards.values()];
       if (groups.length === 1) groups[0].debits = debits;
       else {
+        // An explicit statement marker passes card-minimum-category only
+        // if its card matches the payment note. With every owned posting
+        // proved by that rule, the note names the group even if the card
+        // credit has not arrived. No amount-based inference is made here.
+        const allExplicit = claims.every(p => p.minimumConfirmationSource === 'household-statement-note');
         for (const tx of debits) {
           const pairs = paid.filter(pair => pair.cash.tx === tx);
           if (pairs.length !== 1) continue postingDay;
           const pair = pairs[0], account = pair.card.account, group = cards.get(account);
           if (!group || cardPaymentDestinationConflict(tx)) continue postingDay;
-          const statementAndMirror = claims.every(p => p.minimumConfirmationSource === 'household-statement-note')
-            && pair.card.tx !== tx && pair.card.tx.pending === false && pair.card.tx.savingsPostingEvidence === 'posted'
-            && tx.cardPaymentNoteDestination === account;
-          if (!confirmedCardPaymentNote(pair, account) && !statementAndMirror) continue postingDay;
+          const onStatement = allExplicit && tx.cardPaymentNoteDestination === account;
+          if (!confirmedCardPaymentNote(pair, account) && !onStatement) continue postingDay;
           group.debits.push(tx);
         }
       }
