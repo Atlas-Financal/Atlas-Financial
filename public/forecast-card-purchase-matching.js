@@ -772,7 +772,7 @@
               // any individual receipt link. A genuinely incomplete group
               // must not recover a paid tick from gross activity alone.
               if (cash.some(c => c.tx.cardMinimumBeforeClose === true)
-                  || (cash.length > 1 && cash.every(c => notePays(c) === leg.account))) {
+                  || cash.filter(c => notePays(c) === leg.account).length > 1) {
                 for (const candidate of cash) if (candidate.tx.cardMinimumOwned !== true
                     && notePays(candidate) === leg.account) {
                   disputedMinimumDebits.set(candidate.tx, { account: leg.account,
@@ -1893,12 +1893,20 @@
     const noteReceipts = notedCreditPairs.filter(pair => !reversedPairs.has(pair)
       && !returnedAfter(pair.card.account, pair.cash.tx.date).length)
       .map(pair => ({ debitRef: pair.cash.tx.coverageRef, card: pair.card.account }));
-    if (!paymentReversalSeen && !reversedPairs.size && !sourceUnconfirmed.length && !purposeUnconfirmed.length
-        && !destinationUnconfirmed.length && !pendingPaymentLeg
-        && issues.every(problem => ['coverage-payment-pair-ambiguous', 'coverage-opening-not-pay-period-start'].includes(problem.code)
+    if (!paymentReversalSeen && !reversedPairs.size && !purposeUnconfirmed.length
+        && !destinationUnconfirmed.length && !pendingPaymentLeg) {
+      for (const group of minimumGroups) {
+        if (cardIssues.has(group.card) || sourceUnconfirmed.some(leg => !leg.account || leg.account === group.card)) continue;
+        // A missing payer on another issuer card cannot compete with the
+        // debits already named to this card. Only ignore the issue on
+        // that exact receipt, never a conflicting or unassigned cash leg.
+        const supported = issues.every(problem => ['coverage-payment-pair-ambiguous', 'coverage-opening-not-pay-period-start'].includes(problem.code)
+          || (problem.code === 'coverage-payment-source-unconfirmed' && problem.ref
+            && sourceUnconfirmed.some(leg => leg.tx.coverageRef === problem.ref))
           || (['coverage-purchase-purpose-unconfirmed', 'coverage-payment-reversal-unconfirmed'].includes(problem.code)
-            && issuerReturns.some(tx => tx.coverageRef && tx.coverageRef === problem.ref)))) {
-      for (const group of minimumGroups) if (!cardIssues.has(group.card)) opts.onMinimumGroup(group);
+            && issuerReturns.some(tx => tx.coverageRef && tx.coverageRef === problem.ref)));
+        if (supported) opts.onMinimumGroup(group);
+      }
     }
     if (principalDay) lastUnbudgetedPrincipal.set(publication, principalDay);
     if (!paymentLinks) return { publication, annotations, householdVisibleRefs: visibleRefs, notedCreditPairs: noteReceipts,

@@ -378,6 +378,34 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
     const tooLate = await afterReturn([first[0], reversal(), replacement[0], replacement[1], replacement[1].slice()]);
     assert.notEqual(earlierRow(tooLate).paidState, 'paid', 'no card receipt had posted at the time of the return');
   }
+  // The replacement leaves one $25 Travel payment after a $25 return.
+  // A $47 issuer receipt on a different card cannot use those named debits.
+  const replacementRows = [...pay(25, '2026-11-10'), reversal(), ...pay(25, '2026-11-12')];
+  const missingPayer = ['card2', -47, '2026-11-12', 'credit',
+    { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }];
+  const sharedDebit = ['bills', 25, '2026-11-12', 'cash',
+    { payee: 'CD456 TFR-TO C/C', original_name: 'CD456 TFR-TO C/C', category_name: 'Transfer' }];
+  const peerPurchase = ['card2', 8, '2026-11-09', 'purchase'];
+  for (const [name, extra, covered] of [
+    ['different-card issuer receipt', [missingPayer], true],
+    ['same-card issuer receipt', [['card', ...missingPayer.slice(1)]], false],
+    ['different-card issuer receipt and unassigned Bills debit', [missingPayer, sharedDebit], false],
+  ]) {
+    const result = await afterReturn([...replacementRows, peerPurchase, ...extra]);
+    const line = creditLine(earlier(result));
+    assert.equal(earlierRow(result).paidState === 'paid', covered, name + ': Bills');
+    assert.equal(line.minimumCovered.value === true, covered, name + ': Credit');
+    assert.equal(result.paymentEvidence.filter(p => p.id === 'travel').length, covered ? 2 : 0,
+      name + ': only a qualified cohort receives minimum evidence');
+    assert.equal(line.postedPaymentSent.amount, 50, name + ': both original debits remain in gross cash');
+    assert.equal(result.coverage.status, 'unavailable', name + ': no spending reserve is released');
+    if (covered) {
+      assert.equal(line.minimumPaid.amount, 25, 'the surviving minimum excludes the returned $25');
+      const peerLine = earlier(result).stackSummary.credit.lines.find(l => l.id === 'cashback');
+      assert.equal(peerLine.paidBack.amount, 0, 'the unlinked issuer receipt is not a payment');
+      assert.equal(peerLine.spent.amount, 8, 'the independent peer purchase stays visible');
+    }
+  }
   const partialReturn = reversal();
   partialReturn[1] = 10;
   const uncertain = await afterReturn([...twoPaid, partialReturn]);

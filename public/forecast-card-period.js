@@ -1232,9 +1232,16 @@
     const hasUnassignedReversal = unconfirmedPayments.some(payment => payment.amount < 0);
     // Unassigned transfers affect the head and cards with a positive repayment target. Their amounts stay unallocated.
     const unassignedReasons = unconfirmedPayments.map(payment => payment.reason).filter(Boolean);
-    const withUnassignedPayments = figure => unconfirmedPayments.length
-      ? { ...figure, trust: weakest(figure.trust, 'estimated'),
-        reasons: [...new Set(figure.reasons.concat('card-payment-destination-unconfirmed', unassignedReasons))] } : figure;
+    const withUnassignedPayments = figure => {
+      if (!unconfirmedPayments.length) return figure;
+      const qualify = value => ({ ...value, trust: weakest(value.trust, 'estimated'),
+        reasons: [...new Set(value.reasons.concat('card-payment-destination-unconfirmed', unassignedReasons))] });
+      const result = qualify(figure);
+      // Qualifying gross activity creates a new object. Preserve the
+      // separate, allocation-aware minimum that belongs to that reading.
+      if (minimumPayerFigures.has(figure)) minimumPayerFigures.set(result, qualify(minimumPayerFigures.get(figure)));
+      return result;
+    };
     const minimumIsDue = minimum => cents(minimum.amount) > 0;
     const split = bills && Array.isArray(bills.cardMinimums) ? bills : null;
     const splitTrust = split && typeof split.trust === 'string' && split.trust ? split.trust : 'unavailable';
