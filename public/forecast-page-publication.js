@@ -283,6 +283,7 @@
     const cents = pendingOutflowCents == null ? null : savingsFigureCents(stock.amount) - pendingOutflowCents;
     if (!Number.isSafeInteger(cents) || cents < 0) return { cents: null, pourCents: null, trust: 'unavailable', reason: 'balance-negative' };
     const funds = savingsLinkTarget.reportedFundsAfterTaggedDebit(stock);
+    if (funds === 'savings-transfer-overlap') return { cents: null, pourCents: null, trust: 'unavailable', reason: funds };
     return { cents, pourCents: funds === undefined ? cents
       : Number.isSafeInteger(funds) ? Math.max(0, funds) : null,
       trust: fresh[stock.freshness], reason: 'balance-' + stock.freshness,

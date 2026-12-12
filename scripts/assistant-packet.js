@@ -490,6 +490,14 @@ function projectStackBills(advice) {
   if (!Array.isArray(view?.bills)) return null;
   return stackBillRows(view).map(row => {
     const mark = billPaymentMark(row);
+    // The active fixed-bill row keeps its scheduled amount. Its posted
+    // partial is already in the action's actual and remaining fields.
+    // Keep the existing evidence vocabulary and never claim a full payment.
+    const postedPartial = view.role === 'active' && !view.capturedClose && row.kind === 'bill'
+      && row.stackBillPaymentEvidence === 'pending' && row.stackBillPaid === false
+      && row.paymentState === 'partly-paid' && row.partlyPaidRemainder === true
+      && row.settlement === 'represented' && row.shortfallTrust === 'calculated' && !row.paymentPending
+      && Number.isFinite(row.actual) && row.actual > 0 && Number.isFinite(row.remaining) && row.remaining > 0;
     return {
       id: clipPacketText(row.id, 80),
       label: clipPacketText(row.label || row.name, 120),
@@ -497,7 +505,7 @@ function projectStackBills(advice) {
       amount: Number.isFinite(row.stackBillAmount) ? row.stackBillAmount : null,
       amountTrust: row.stackBillAmountTrust ?? null,
       stackBillPaid: typeof row.stackBillPaid === 'boolean' ? row.stackBillPaid : null,
-      stackBillPaymentEvidence: row.stackBillPaymentEvidence ?? null,
+      stackBillPaymentEvidence: postedPartial ? 'posted-differs' : row.stackBillPaymentEvidence ?? null,
       paidCheck: mark === null ? null : mark === 'paid',
     };
   });

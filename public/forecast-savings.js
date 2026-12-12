@@ -703,8 +703,8 @@
       const tag = purchase?.linkRefs.filter(ref => tagRefs.has(ref)) || [];
       const sameItem = tag.length === 1 && (row.linkRefs.includes(tag[0])
         || !!row.occurrenceKey && row.occurrenceKey === purchase.occurrenceKey);
-      // The complete, reconciled group attests the relationship. Existing
-      // signed-amount and excess rules still decide the amount to publish.
+      // The complete, reconciled group attests the relationship. Test its
+      // signed total before the occurrence combines other same-tag purchases.
       const total = parts.reduce((sum, tx) => sum + (savingsCents(tx.amount, true) ?? NaN), 0);
       const proved = parent?.isGroup === true && parent.isLedgerGroup === true && !parent.groupMembersIncomplete
         && parts.includes(refund) && posted(charge) && charge.date <= refund.date
@@ -713,7 +713,12 @@
         && purchase?.direction === 'charge' && (purchase.state === 'posted'
           || purchase.reason === 'conflicting-links' && rawByRef.get(purchase.transactionRef)?.tagPostingState === 'posted') && sameItem;
       if (!proved) Object.assign(row, { state: 'unresolved', reason: 'refund-unlinked', occurrenceKey: null });
-      else if (row.state === 'posted' && !row.linkRefs.includes(tag[0])) row.linkRefs.push(tag[0]);
+      else {
+        if (row.state === 'posted' && !row.linkRefs.includes(tag[0])) row.linkRefs.push(tag[0]);
+        // Exactly one posted purchase. Its refunds in aggregate cannot
+        // consume a different purchase to make an excess look resolved.
+        if (total < 0) Object.assign(row, { state: 'unresolved', reason: 'refund-exceeds-charges', occurrenceKey: null });
+      }
     }
   }
 
@@ -818,7 +823,8 @@
           || isTdCardPaymentCredit(tx) || isTdRewardsRedemptionCredit(tx) || payingSidePayment(tx)?.cardId
           || provenInternalMovementForTx(tx, { currentPeriodActuals: packet })) continue;
       const retailAccount = ['household-cash', 'household-reserve', 'household-external', 'revolving-credit'].includes(tx.accountRole);
-      const extraState = input.reason === 'conflicting-links' && row.direction === (tx.amount > 0 ? 'charge' : 'refund')
+      const extraState = row.reason !== 'refund-exceeds-charges' && input.reason === 'conflicting-links'
+        && row.direction === (tx.amount > 0 ? 'charge' : 'refund')
         && ['posted', 'pending'].includes(input.tagPostingState) && input.tagPostingState === tx.savingsPostingEvidence
         ? input.tagPostingState : null;
       const state = extraState || row.state;
@@ -2194,12 +2200,15 @@
       :pendingMovement?'Pending savings movement withholds backing and contributions; known posted stock is retained.'
       :coherenceReason ? coherenceReason
       :unresolved.length?'Unresolved protected requirements withhold allocation and contributions; no date or priority is invented.':null;
+    // Keep each dated report intact. A proved double representation of
+    // the same transfer also disqualifies the Stack's combined balance.
+    const overlap = reportedKnown ? savingsReportedStockOverlap(opts, reported, day) : null;
+    if (overlap) savingsReportBeforeTaggedDebit.set(reported, 'savings-transfer-overlap');
     const allocationReason = itemCardHold && config.status === 'ready' ? itemCardHold
       : config.status !== 'ready' ? config.reason : carried ? SAVINGS_CARRIED_REASON : !reportedKnown
       ? 'Both savings accounts require valid dated reported CAD cents evidence.'
       : observations.accounts.some(row => row.value < 0) ? 'Negative savings stock remains a protected deficit.'
-      : savingsReportedStockOverlap(opts, reported, day)
-        || (unresolved.length ? 'Unresolved protected requirements withhold allocation; no date or priority is invented.' : null);
+      : overlap || (unresolved.length ? 'Unresolved protected requirements withhold allocation; no date or priority is invented.' : null);
     const itemLiabilities = allocationReason ? { rows: null, reason: null }
       : savingsReportedItemLiabilities(plan, day, opts, reported, coherenceReason,
         new Set(items.filter(item => item.finished).map(item => item.key)));

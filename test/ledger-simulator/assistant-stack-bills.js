@@ -73,6 +73,21 @@ async function proveAssistantStackBills({ served = false } = {}) {
   await compare(powerBill(true), [['power@2026-10-12', 'Invented power', 90, false, 'pending', null]], served);
   // A sorted pending payment that covers the plan is paid, with no Pending mark.
   await compare(powerBill(true, 90), [['power@2026-10-12', 'Invented power', 90, true, 'sorted-pending', 'Paid']], served);
+  // A fixed 71 with a posted 31 leaves 40. Its Stack amount still shows the
+  // whole plan and its paid check is off, but no payment is pending.
+  const { billId, dueOn, billPaymentObservation } = require('./current-bill-payment');
+  const partial = billPaymentObservation('partial', true).data;
+  const partialPage = await loadStackPage({ data: partial });
+  assert.match(partialPage.blockHtml('cards'), /Paid \$31 · Left \$40/);
+  const current = Assistant.buildPacket({ data: partial, periods: null, questionsMarkdown: '', env: {} })
+    .forecast.currentPeriodAction;
+  const posted = current.bills.find(row => row.id === billId && row.date === dueOn);
+  assert.deepEqual([posted.actual, posted.remaining, posted.settlement], [31, 40, 'represented']);
+  const stack = current.stackBills.find(row => row.id === billId && row.date === dueOn);
+  assert.deepEqual([stack.amount, stack.stackBillPaid, stack.paidCheck, stack.stackBillPaymentEvidence],
+    [71, false, false, 'posted-differs']);
+  assert.deepEqual(Object.keys(stack).sort(), ['amount', 'amountTrust', 'date', 'id', 'label', 'paidCheck',
+    'stackBillPaid', 'stackBillPaymentEvidence'], 'no new fields');
   const missingPrice = powerBill(false);
   missingPrice.plan.bills.push({ id: 'unpriced', label: 'Invented unpriced bill', frequency: 'once',
     date: '2026-10-19', amount: null, confidence: 'unknown', payingAccount: 'chequing-a' });

@@ -10,7 +10,7 @@
     CARD_PAYMENT_SOURCE_ESTIMATE_BASIS, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
     CARD_PURCHASE_TWIN_ESTIMATE_REASON, CARD_ROWS_ESTIMATE_BASIS, CARD_STRICT_ESTIMATE_REASONS, DESIGNATED_RESERVE_ID,
     HOUSEHOLD_CHEQUING_IDS, TRANSFER_CATEGORY_LABELS, WEEKLY_ACCOUNT_ID, actualsCoverageState,
-    addDays, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
+    addDays, cardMinimumState, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
     classifyCurrentPeriodTransaction, coverageEvidenceComplete, coverageRowFor, definiteNotedCard,
     diffDays, financialDate, groupedRefundShare, householdBudgetSupportingRows, householdCashLocationId,
     isRevolvingCardAccount, isRevolvingCardFinanceCharge, isTdCardPaymentCredit,
@@ -75,6 +75,43 @@
     return row;
   }
 
+  // #2439. The observer marks the actual debit as owned by Forecast's
+  // minimum contract without disclosing its identity. Read that ownership
+  // only when the entire owned set on the posting day has ONE proved
+  // statement destination. Counts and cents can veto the set, never name
+  // a debit. An ordinary payment, ambiguous note or partial proof cannot
+  // acquire an allocation here.
+  function laterMinimums(plan, packet, asOf, minimumRows) {
+    const result = new Map();
+    if (packet.cardMinimumOwnership !== 'available' || !Array.isArray(packet.transactions)
+        || !plan.cardMinimumCategoryEvidence?.payments?.length) return result;
+    const owned = packet.transactions.filter(tx => tx?.cardMinimumOwned === true);
+    if (!owned.length) return result;
+    const { payments } = cardMinimumState(plan, asOf);
+    for (const day of new Set(owned.map(tx => tx.date))) {
+      if (!savingsDate(day)) continue;
+      const claims = payments.filter(p => p.cashSentOn === day);
+      const debits = owned.filter(tx => tx.date === day);
+      if (claims.length !== debits.length || claims.some(p => p.occurrenceKey !== claims[0].occurrenceKey
+          || !['household-statement-note', 'card-payment-note-and-credit'].includes(p.minimumConfirmationSource)
+          || p.cashInclusionStatus !== 'included' || p.issuerMinimumStatus !== 'satisfied'
+          || p.householdPaymentEvidence === 'conflict')) continue;
+      const claim = claims[0], cycle = spendingCycle(plan, day);
+      if (!cycle || claim.date <= cycle.end) continue;
+      const rows = minimumRows.filter(row => row.id === claim.id);
+      if (rows.length !== 1 || rows[0].payingAccount !== BILLS_ACCOUNT_ID) continue;
+      const statement = obligationOccurrences(rows[0], claim.date, claim.date)
+        .find(occ => occ.statement && occ.scheduledDate === claim.scheduledDate);
+      const cents = savingsCents(statement?.amount);
+      if (!(cents > 0) || debits.some(tx => tx.pending !== false || tx.savingsPostingEvidence !== 'posted'
+          || householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || !(savingsCents(tx.amount) > 0))) continue;
+      const posted = debits.reduce((n, tx) => n + savingsCents(tx.amount), 0);
+      if (!Number.isSafeInteger(posted) || posted !== claims.reduce((n, p) => n + savingsCents(p.cashPaid), 0)) continue;
+      for (const tx of debits) result.set(tx, { account: rows[0].debtId, start: cycle.start, cents,
+        key: claim.occurrenceKey, obligationId: claim.id, scheduledDate: claim.scheduledDate });
+    }
+    return result;
+  }
   function reconcileCardPurchases(transactions, opts) {
     opts = opts || {};
     const plan = opts.plan || {};
@@ -112,7 +149,7 @@
     const issuerRows = opts.paymentDiagnostics && (plan.obligations || []).filter(row =>
       row?.effect === 'payment' && Array.isArray(row.statementOccurrences)
       && row.statementOccurrences.some(record => record?.paymentsReflectedThrough));
-    if (issuerRows?.length) {
+    if (opts.paymentDiagnostics && (issuerRows.length || plan.cardMinimumCategoryEvidence?.payments?.length)) {
       paymentAllocations.issuerMinimumsFor = (account, start, end) => {
         const rows = issuerMinimumsByPeriod.get(account + '@' + start);
         if (rows !== undefined) return rows;
@@ -746,6 +783,7 @@
       const minimumRows = (plan.obligations || []).filter(row => row && row.effect === 'payment'
         && row.debtId != null && !row.nonCash && isRevolvingCardAccount({ account: row.debtId }));
       const minimumIds = new Set(minimumRows.map(row => row.id));
+      const laterPayments = laterMinimums(plan, packet, asOf, minimumRows);
       const scheduledByTx = new Map(), representedTotal = new Map();
       for (const entry of Array.isArray(packet.representedActuals) ? packet.representedActuals : []) {
         if (!entry) continue;
@@ -967,6 +1005,7 @@
             }
           }
           const minimums = (period.minimums || []).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+          let allocatedLater = false;
           for (const pair of sortedPayments) {
             let amount = effective.get(pair), toMinimum = 0;
             const minimumParts = [];
@@ -978,7 +1017,22 @@
             // (`reserveCovered`) and only the issuer-minimum export Credit reads adds it back.
             const reserveFunded = householdCashLocationId(pair.cash.tx) !== BILLS_ACCOUNT_ID;
             let reserveTaken = 0;
-            for (const minimum of minimums) {
+            // A debit already assigned to the next statement cannot pay a
+            // prior minimum just because both dates share a pay period.
+            // Consume only the statement's remaining cents before purchases.
+            const assigned = laterPayments.get(pair.cash.tx);
+            const later = assigned && assigned.account === account && assigned.start === start
+              && minimums.some(m => !m.carriedFrom) && minimums.every(m => m.date < pair.cash.tx.date)
+              && !reversedOut && !pair.scheduled;
+            if (later) {
+              allocatedLater = true;
+              const open = earlyMet.get(assigned.key) ?? assigned.cents;
+              toMinimum = Math.min(amount, open);
+              earlyMet.set(assigned.key, open - toMinimum);
+              if (toMinimum) minimumParts.push({ obligationId: assigned.obligationId,
+                scheduledDate: assigned.scheduledDate, amount: toMinimum / 100 });
+            }
+            for (const minimum of later ? [] : minimums) {
               if (reserveFunded && !confirmedNote) continue;
               // A carried line is paid down only by a payment noted to this card (Grok Bot, rule 17): an unnamed
               // transfer-to-card is often purchase backfill, so it pays the period's own minimum and purchases instead.
@@ -1002,7 +1056,7 @@
             amount -= toMinimum;
             pair.minimumCents = toMinimum; pair.minimumParts = minimumParts;
             if (repaymentCarryCandidates && start === currentPeriodStart)
-              pair.confirmedMinimumCents = confirmedNote ? toMinimum : 0;
+              pair.confirmedMinimumCents = confirmedNote && !later ? toMinimum : 0;
             const { taken, left } = consume(state, amount, 'covered', 'aggregate-coverage');
             // Household chequing only: a Savings (reserve) funded payment's cents
             // already left the Savings pool, never Balance After Deductions' cash.
@@ -1060,7 +1114,7 @@
           }
           // Credit consumes the same posted allocations as Bills when a statement already
           // includes earlier payments. Keep the per-occurrence remainder for pending progress.
-          if (issuerRows?.length && minimums.some(minimum => minimum.reflectedThrough)) {
+          if (opts.paymentDiagnostics && (allocatedLater || minimums.some(minimum => minimum.reflectedThrough))) {
             issuerMinimumsByPeriod.set(account + '@' + start, minimums.map(minimum => ({
               cutoff: minimum.reflectedThrough || null,
               remaining: Math.max(0, minimum.cents - minimum.covered - (minimum.reserveCovered || 0))

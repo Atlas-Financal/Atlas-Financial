@@ -206,6 +206,57 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   const shiftedSingle = await shiftedRead(pay(minimum, '2026-11-26'));
   assert.equal(creditLine(shiftedSingle.due).minimumCovered.value, true, 'a single full payment in that period reads covered too');
   assert.equal(creditLine((await shiftedRead([])).due).minimumCovered.value, 'unknown', 'no payment: unobserved');
+  // #2439: the shifted period holds both the old due day (17th) and a later
+  // debit assigned to the next statement. Check BOTH readers of the old row.
+  const priorView = result => result.views.find(v => v.start === '2026-11-13');
+  const priorMinimum = result => {
+    const view = priorView(result), bill = view.bills.find(b => b.id === 'travel'), line = creditLine(view);
+    return [bill.status, bill.actual, bill.paidState, line.minimumPaid.amount, line.minimumCovered.value];
+  };
+  const noneBefore = priorMinimum(await shiftedRead([]));
+  assert.deepEqual(noneBefore, ['planned', null, 'not-paid', 0, false]);
+  const marked = (amount, date) => pay(amount, date, 'card payment: Travel Visa' + marker());
+  const first = '2026-11-24', second = '2026-11-25';
+  const bothBefore = marked(10, first).concat(marked(15, second));
+  const entirelyAfter = marked(10, '2026-11-27').concat(marked(15, '2026-12-01'));
+  for (const [why, result, cash] of [
+    ['split across periods', shifted, [['2026-11-26', 10]]],
+    ['single qualified note', shiftedSingle, [['2026-11-26', 25]]],
+    ['marked', await shiftedRead(marked(25, first)), [[first, 25]]],
+    ['split', await shiftedRead(bothBefore), [[first, 10], [second, 15]]],
+    ['same-day split', await shiftedRead(marked(10, first).concat(marked(15, first))), [[first, 10], [first, 15]]],
+    ['owning period now current', await read(bothBefore, { shape: SHIFTED, asOf: '2026-12-19', closeDay: 23 }), [[first, 10], [second, 15]]],
+    ['excess', await shiftedRead(marked(35, first)), [[first, 35]]],
+    ['both after', await shiftedRead(entirelyAfter), []],
+  ]) {
+    assert.deepEqual(priorMinimum(result), noneBefore, why + ': old minimum is untouched in Bills and Credit');
+    assert.equal(result.row.householdPaymentStatus, 'paid', why);
+    assert.equal(creditLine(result.due).minimumPaid.amount, 25, why);
+    assert.equal(creditLine(result.due).minimumCovered.value, true, why);
+    const posting = creditLine(priorView(result));
+    assert.equal(posting.paidBack.amount, cash.reduce((sum, [, n]) => sum + n, 0), why + ': gross sent stays on its actual dates');
+    assert.equal(JSON.stringify(posting.activity.payments.map(p => [p.date, p.amount])), JSON.stringify(cash), why);
+  }
+  // The same row while current. Of 35 paid, 25 belongs to the later minimum
+  // and only 10 can cover 50 spent. The earlier unpaid minimum stays reserved.
+  const purchase = [['card', 50, '2026-11-22', 'purchase', { payee: 'Invented shop', category_name: 'Groceries' }]];
+  const current = await read(marked(35, second).concat(purchase), { shape: SHIFTED, asOf: '2026-11-26', closeDay: 23 });
+  const posted = creditLine(current.active);
+  assert.deepEqual(priorMinimum(current), ['still due', null, 'not-paid', 0, false]);
+  assert.deepEqual([posted.paidBack.amount, posted.currentPurchaseRepayment.amount, posted.spent.amount,
+    posted.currentPurchaseRemainder.amount, posted.deduction.amount], [35, 10, 50, 40, 25]);
+  assert.equal(creditLine(current.due).minimumCovered.value, true);
+  // A separate earlier payment still covers its own minimum. Mixed notes and
+  // ordinary unallocated transfers retain the incumbent result.
+  const distinct = await shiftedRead(pay(25, '2026-11-15').concat(marked(25, second)));
+  assert.equal(creditLine(priorView(distinct)).minimumCovered.value, true);
+  assert.equal(creditLine(distinct.due).minimumCovered.value, true);
+  const mixed = await shiftedRead(marked(10, first).concat(pay(15, second)));
+  const ordinary = await shiftedRead(pay(10, first).concat(pay(15, second)));
+  assert.deepEqual(priorMinimum(mixed), priorMinimum(ordinary));
+  assert.equal(creditLine(priorView(ordinary)).minimumPaid.amount, 25);
+  assert.equal(creditLine(mixed.due).minimumCovered.value, 'unknown');
+  assert.equal(creditLine(ordinary.due).minimumCovered.value, 'unknown');
   // (6) Without the statement record the occurrence is only estimated, so no payment status is established (the shape this rework replaces).
   const estimated = await read(pay(minimum, ASOF), { statement: false });
   assert.notEqual(estimated.row && estimated.row.householdPaymentStatus, 'paid', 'an estimated occurrence is not marked paid');
