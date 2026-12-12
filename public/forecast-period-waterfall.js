@@ -1344,7 +1344,7 @@
       // Only the live payday exception can turn its expired assumption
       // into apparent income. Preserve older unverified plan estimates
       // and their unavailable actuals when no such assumption was made.
-      const unprovedClosingPay = (lookback || window.end === asOf) && (income || []).some(row =>
+      const unprovedClosingPay = (lookback || window.end === opts.periodCloseThrough) && (income || []).some(row =>
         row?.id === 'payroll' && row.incomeRecognition === 'owner-policy-2026-09-11-seaspan-payday'
           && row.settlement === 'relied-upon' && row.actual == null
           && calendarIncomeContribution(row) > 0);

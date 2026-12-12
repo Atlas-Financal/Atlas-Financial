@@ -429,6 +429,14 @@ function periodsSourceValid(periods) {
   return !!periods && typeof periods === 'object' && Array.isArray(periods.monthly);
 }
 
+// An observation taken on the closing edge can still have an active
+// calendar row. Only a close uses the stored edge in that case. A live
+// Budget on the last day must keep its independent funding assessment.
+function periodAdvice(plan, day, inputs, observation) {
+  const edge = observation?.closingDay;
+  return Forecast.recommend(plan, day, edge && edge === day ? { ...inputs, periodCloseThrough: edge } : inputs);
+}
+
 // An archive replay cannot recover a ledger budget series or the private
 // payroll selector from its approved input. Use those readings transiently
 // to catch a different answer on the selected period only. Neither the
@@ -445,7 +453,7 @@ function checkPeriodEvidence(source, observation, options, period, publication, 
     const { data } = Live.fromObservation({ ...observation, payload }, options);
     const day = Operating.asOfFrom(data, {});
     const inputs = { ...Operating.recommendOpts(data, {}), periods: observation.periods };
-    current = Forecast.recommend(data.plan, day, inputs).payPeriodViews
+    current = periodAdvice(data.plan, day, inputs, observation).payPeriodViews
       .find(row => row.start === period.start && row.end === period.end);
     if (day !== asOf) current = null;
   } catch (_) { fail('history-forecast-capture-failed'); }
@@ -498,7 +506,7 @@ function capture(input, { now = () => new Date() } = {}) {
     forecastOptions = Operating.recommendOpts(refreshed.data, {});
     // Retain the caller's existing monthly source; never borrow today's file on replay.
     forecastOptions.periods = clean.periods;
-    advice = Forecast.recommend(refreshed.data.plan, asOf, forecastOptions);
+    advice = periodAdvice(refreshed.data.plan, asOf, forecastOptions, evidenceInput);
   } catch (_) { fail('history-forecast-capture-failed'); }
   if (asOf > Forecast.financialDate(capturedAt)) fail('history-financial-date-in-future');
   const cycle = Forecast.spendingCycle(refreshed.data.plan, clean.periodStart ? date(clean.periodStart) : asOf);
@@ -878,7 +886,7 @@ function replayPublication(row) {
   }
   if (digest(row.content.engine.files) !== digest(fingerprintFiles(row.content.engine.files.map(file => file.path)))) fail('history-engine-version-unavailable');
   const c = row.content;
-  const advice = Forecast.recommend(c.evidence.refreshedData.plan, c.asOf, c.evidence.forecastOptions);
+  const advice = periodAdvice(c.evidence.refreshedData.plan, c.asOf, c.evidence.forecastOptions, c.evidence.input);
   const actual = selectedPublication(advice, c.period, c.kind, c.asOf);
   if (digest(actual) !== digest(c.publication)) fail('history-replay-mismatch');
   return actual;
