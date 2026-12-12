@@ -32,22 +32,28 @@ async function read(transactions, { exact = false } = {}) {
 
 async function proveUnconfirmedBillDetail() {
   const baseline = await read([]);
-  const changed = await read([pay(41.27)]);
-  assert.match(changed.html, /Unconfirmed payment/, 'known posted debit appears as unconfirmed in the actual bill sheet');
-  assert.match(changed.html, /\$41\.27/);
-  assert.match(changed.html, /Oct 12/);
-  assert.match(changed.html, /\$90/);
-  assert.doesNotMatch(changed.html.split('<ul')[0], /aria-label="Paid"/);
-  assert.equal(changed.row.stackBillAmount, 90);
-  assert.equal(changed.row.stackBillPaid, false);
-  assert.equal(changed.view.balanceAfterDeductions, baseline.view.balanceAfterDeductions);
-  assert.equal(changed.other?.spent, baseline.other?.spent);
+  const partial = await read([pay(41.27)]);
+  assert.equal(partial.row.paymentState, 'partly-paid');
+  assert.match(partial.html, /stack-sheet-big[^>]*>\$41</);
+  assert.doesNotMatch(partial.html, /Unconfirmed payment/);
+  assert.equal(partial.row.unconfirmedPaymentDetail, undefined);
+  assert.equal(partial.row.stackBillAmount, 90);
+  assert.equal(partial.view.balanceAfterDeductions, baseline.view.balanceAfterDeductions);
+  assert.equal(partial.other?.spent, baseline.other?.spent);
+  const excess = await read([pay(102.34)]);
+  assert.equal(excess.row.excess, 12.34);
+  assert.match(excess.html, /stack-sheet-big[^>]*>\$102</);
+  assert.doesNotMatch(excess.html, /Unconfirmed payment/);
+  assert.equal(excess.row.unconfirmedPaymentDetail, undefined);
+  assert.doesNotMatch(excess.html.split('<ul')[0], /aria-label="Paid"/);
 
   const mismatch = await read([pay(41.27, recurring)], { exact: true });
   const tx = mismatch.packet.transactions.find(tx => tx.date === '2026-10-12' && tx.amount === 41.27);
   assert.equal(tx.linkedBillMisfit?.check, 'amount', 'the observer rejected only the amount');
   assert.equal(tx.representedBill, false, 'the rejected debit was not consumed by the bill');
-  assert.match(mismatch.html, /Unconfirmed payment<\/dt><dd[^>]*>\$41\.27 · Oct 12/);
+  assert.match(mismatch.html, /Unconfirmed payment<\/dt><dd[^>]*>\$41\.27 · Oct 12/,
+    'the amount-refused posting appears as unconfirmed in the actual bill sheet');
+  assert.match(mismatch.html, /stack-sheet-big[^>]*>\$90</, 'keep the scheduled amount as the headline');
   assert.equal(mismatch.row.stackBillAmount, 90);
   assert.equal(mismatch.other.spent, 41.27, 'keeps counting the rejected debit where it already counted');
   assert.equal(mismatch.view.balanceAfterDeductions, baseline.view.balanceAfterDeductions - 41.27);

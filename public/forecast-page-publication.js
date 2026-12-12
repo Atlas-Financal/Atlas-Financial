@@ -1225,11 +1225,12 @@
       || !savingsDate(asOf) || !savingsDate(packet.coverageStart) || !savingsDate(packet.coverageThrough)
       || packet.coverageThrough < asOf || !complete(packet.transactionCoverage) || !complete(packet.pendingCoverage)
       || packet.currencyUnconfirmed?.length || !Array.isArray(packet.transactions)
-      || !Array.isArray(packet.representedActuals) || typeof postedLink !== 'function') return;
+      || !Array.isArray(packet.representedActuals) || typeof postedLink !== 'function') return result;
     const view = result.payPeriodViews?.find(period => period?.role === 'active');
-    if (!view || view.capturedClose || view.operatingPlanUnavailable || !Array.isArray(view.bills)) return;
+    if (!view || view.capturedClose || view.operatingPlanUnavailable || !Array.isArray(view.bills)) return result;
     for (const row of view.bills) {
       if (row?.kind !== 'bill' || row.cardPaid === true || row.partlyPaidRemainder === true
+        || row.paymentState === 'partly-paid' || row.excess > 0 || row.status === 'pending'
         || row.stackBillPart !== 'other' || row.stackBillPaid !== false) continue;
       const planned = row.planned ?? row.amount;
       if (typeof planned !== 'number' || !Number.isFinite(planned) || planned <= 0) continue;
@@ -1271,6 +1272,7 @@
       row.unconfirmedPaymentDetail = { date: tx.date, amount: roundCent(tx.amount),
         trust: 'calculated', planned: roundCent(planned), plannedTrust: billScheduleDisplayTrust(row) };
     }
+    return result;
   }
 
   // Stack Wallet bill history (owner ask, Dale, 2026-11-20; lead ruling: one

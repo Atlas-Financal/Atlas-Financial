@@ -11384,10 +11384,7 @@
     try {
       recommendationReads = openRecommendationReads(plan, asOf, opts);
       const result = publishReconMatchesSpent(publishBillHistory(publishBillPaidStates(publishStackSummary(recommend(plan, asOf, opts), plan, asOf, opts))));
-      if (!estimatedDisplay) {
-        publishUnconfirmedBillPayments(result, asOf, opts, budgetBillPostedLink);
-        return result;
-      }
+      if (!estimatedDisplay) return publishUnconfirmedBillPayments(result, asOf, opts, budgetBillPostedLink);
       // These are inputs when the caller re-simulates with an override.
       const { simOptions, planOptions, ...published } = result;
       return { ...estimateRetainedFigures(published), simOptions, planOptions };

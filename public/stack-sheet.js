@@ -101,7 +101,8 @@
   }
   function billHtml(bill, kicker, v) {
     const observed = kicker === 'Bill' && v.role === 'active' && !v.capturedClose
-      ? bill.unconfirmedPaymentDetail : null;
+      && bill.paymentState !== 'partly-paid' && bill.partlyPaidRemainder !== true && !(bill.excess > 0)
+      && bill.status !== 'pending' ? bill.unconfirmedPaymentDetail : null;
     const paid = !observed && bill.paidState === 'paid';
     // This occurrence's entry, found by identity (a statement may have moved its date; a coinciding date never borrows
     // another occurrence). Only a history that publishes no identity at all falls back to the date. The entry is shown
@@ -135,8 +136,9 @@
       : plain(occurrenceDate, ' stack-n');
     return head(kicker, (window.StackBlocks.billName ? window.StackBlocks.billName(bill.label) : bill.label) || '')
       + (partial ? '<dl>' + row('Paid', partial.paid) + row('Left', partial.left) + '</dl>'
-        : observed ? '<dl>' + row('Planned', money(observed.planned), est(observed.plannedTrust, v))
-          + row('Unconfirmed payment', txMoney(observed.amount) + ' · ' + date(observed.date), est(observed.trust, v)) + '</dl>'
+        : observed ? plain('Planned')
+          + `<div class="stack-sheet-big stack-n${est(observed.plannedTrust, v)}">${amountHtml(observed.planned)}</div>`
+          + '<dl>' + row('Unconfirmed payment', txMoney(observed.amount) + ' · ' + date(observed.date), est(observed.trust, v)) + '</dl>'
           : `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry.trust, v)}">${amountHtml(headAmount)}</div>`)
       + (!observed && bill.status === 'to confirm' ? plain('To confirm') : '')
       + (partial ? dates + plain(bill.payerLabel || '')
