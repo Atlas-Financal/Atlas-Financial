@@ -42,6 +42,14 @@ function statementNote(text) {
   return card ? { card, statementDate: match[2] } : null;
 }
 
+// An explicit marker can rule out the default allocation without proving
+// an alternative one. Reuse the strict parser and never expose the note.
+function precedesMarkedStatement(tx, noted, payeeCard) {
+  const marker = statementNote(tx.notes);
+  return !!marker && iso(tx.date) && tx.date < marker.statementDate
+    && [noted, tx.minimumCategoryDebt, payeeCard].includes(marker.card);
+}
+
 function observe(input) {
   const { plan, accountMap, asOf, transactionWindow: window, pendingCoverage,
     transactions = [], matchesIdentity, matchesPendingIdentity, matchesReversalIdentity, alreadyAllocated, cycleOpensOn,
@@ -232,4 +240,4 @@ function qualifyNotePayments(packet, receipts) {
   return { ...packet, payments };
 }
 
-module.exports = { SOURCE, CATEGORIES, NOTE_CARD_IDS, categoryDebt, observe, qualifyNotePayments };
+module.exports = { SOURCE, CATEGORIES, NOTE_CARD_IDS, categoryDebt, precedesMarkedStatement, observe, qualifyNotePayments };

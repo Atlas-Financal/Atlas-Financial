@@ -956,6 +956,7 @@
         return !!note && note.destination === account && note.byAmount !== true && !cardPaymentDestinationConflict(tx);
       };
       const laterPayments = laterMinimums(plan, packet, asOf, minimumRows, paid, confirmedCardPaymentNote);
+      const beforeMarkedClose = pair => pair.cash.tx.cardMinimumBeforeClose === true && pair.cash.tx.cardMinimumOwned !== true;
       // #2439: a category can prove statement ownership before the issuer
       // mirror arrives. A paired payment already has its allocation. Only an
       // unpaired owned debit needs protection from the gross payer fallback.
@@ -1052,7 +1053,7 @@
             // Rule 17 (#1765): a single, fully posted, named Bills pair may settle the one closed statement
             // across payday even when it had no partial payment at close. Keep the original period intact:
             // publish the late settlement on the carry with the statement's original identity.
-            const latePair = sortedPayments.length === 1 ? sortedPayments[0] : null;
+            const latePair = sortedPayments.length === 1 && !beforeMarkedClose(sortedPayments[0]) ? sortedPayments[0] : null;
             const priorStatement = priorMinimums.length === 1 ? priorMinimums[0] : null;
             const lateFullSettlement = priorStatement?.statement && priorStatement.covered === 0
               && !(priorStatement.reserveCovered > 0) && !period.minimums.length && !reversedOut
@@ -1094,6 +1095,7 @@
             // A debit already assigned to the next statement cannot pay a
             // prior minimum just because both dates share a pay period.
             // Consume only the statement's remaining cents before purchases.
+            const beforeClose = beforeMarkedClose(pair);
             const assigned = laterPayments.get(pair.cash.tx);
             const later = assigned && assigned.account === account && assigned.start === start
               && minimums.some(m => !m.carriedFrom) && minimums.every(m => m.date < pair.cash.tx.date)
@@ -1106,7 +1108,7 @@
               if (toMinimum) minimumParts.push({ obligationId: assigned.obligationId,
                 scheduledDate: assigned.scheduledDate, amount: toMinimum / 100 });
             }
-            for (const minimum of later ? [] : minimums) {
+            for (const minimum of later || beforeClose ? [] : minimums) {
               if (reserveFunded && !confirmedNote) continue;
               // A carried line is paid down only by a payment noted to this card (Grok Bot, rule 17): an unnamed
               // transfer-to-card is often purchase backfill, so it pays the period's own minimum and purchases instead.
@@ -1131,12 +1133,15 @@
             pair.minimumCents = toMinimum; pair.minimumParts = minimumParts;
             if (repaymentCarryCandidates && start === currentPeriodStart)
               pair.confirmedMinimumCents = confirmedNote && !later ? toMinimum : 0;
-            const { taken, left } = consume(state, amount, 'covered', 'aggregate-coverage');
+            // A pre-close marker cannot prove any statement. It also cannot
+            // turn a payment earmarked for a minimum into purchase backfill.
+            const { taken, left } = beforeClose ? { taken: [], left: amount }
+              : consume(state, amount, 'covered', 'aggregate-coverage');
             // Household chequing only: a Savings (reserve) funded payment's cents
             // already left the Savings pool, never Balance After Deductions' cash.
             let beyond = left;
             // A carried line is not the period's own minimum: a payment beyond it still meets the card's next minimum early.
-            if (payDownOnly.has(account) && left > 0 && !minimums.some(m => !m.carriedFrom)) {
+            if (!beforeClose && payDownOnly.has(account) && left > 0 && !minimums.some(m => !m.carriedFrom)) {
               const next = minimumRows.filter(row => row.debtId === account)
                 .flatMap(row => obligationOccurrences(row, addDays(start, 1), addDays(start, 120))
                   .map(occurrence => ({ key: row.id + '@' + (occurrence.scheduledDate || occurrence.date),
@@ -1170,14 +1175,15 @@
             }
             const backfill = amount - left;
             used.add(pair.card.tx.coverageRef); used.add(pair.cash.tx.coverageRef);
+            const residualPurpose = left > 0 ? (beforeClose ? 'other' : 'prior-debt') : null;
             derivedPolicy.payments.push({ id: pair.card.tx.coverageRef, confirmed: true, derived: true,
               debitRef: pair.cash.tx.coverageRef, creditRef: pair.card.tx.coverageRef,
               allocations: taken.map(part => ({ purchaseRef: part.ref, amount: part.amount })),
               otherAmount: (left + pair.scheduled + toMinimum) / 100,
-              otherPurpose: left > 0 ? 'prior-debt' : pair.scheduled + toMinimum > 0 ? 'required-payment' : null });
+              otherPurpose: residualPurpose || (pair.scheduled + toMinimum > 0 ? 'required-payment' : null) });
             payments.push(withCoverageCard({ id: pair.card.tx.coverageRef, date: pair.card.tx.date, accountLabel: label(account),
               status: 'reconciled', amount: pair.card.cents / 100, backfill: backfill / 100,
-              cardPayment: left / 100, otherPurpose: left > 0 ? 'prior-debt' : null,
+              cardPayment: left / 100, otherPurpose: residualPurpose,
               ...(pair.scheduled > 0 ? { scheduledPayment: pair.scheduled / 100 } : {}),
               minimumPayment: toMinimum / 100, minimumOccurrences: minimumParts,
               ...(effective.get(pair) !== pair.card.cents - pair.scheduled

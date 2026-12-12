@@ -359,7 +359,10 @@
       payerObserved ||= debitSeen;
       const protectMinimum = (tx, cardId, value) => {
         const owner = unpairedLater?.get(tx);
-        if (!owner || owner.account !== cardId || owner.start !== start) return;
+        // A premature marker rules out this debit even without an issuer
+        // credit. Keep it in gross activity. An independent owner record wins.
+        const beforeClose = tx.cardMinimumBeforeClose === true && tx.cardMinimumOwned !== true;
+        if (!beforeClose && (!owner || owner.account !== cardId || owner.start !== start)) return;
         const bucket = byCard.get(cardId);
         bucket.later = (bucket.later || 0) + value;
       };

@@ -30,6 +30,7 @@ async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDown
     const row = example.data.plan.obligations[0];
     delete row.date; delete row.lastDue; row.frequency = 'monthly'; row.day = shape ? shape.day : 25; row.firstDue = shape ? shape.firstDue : '2026-09-25';
     if (statement) row.statementOccurrences = [{ scheduledDate: shape ? shape.scheduled : SCHEDULED, dueDate: shape ? shape.due : DUE, minimum, currency: 'cad', confidence: 'confirmed', dateConfidence: 'confirmed' }];
+    if (shape?.previous) row.statementOccurrences.unshift({ ...row.statementOccurrences[0], ...shape.previous });
     if (payDownOnly) example.data.plan.cardPurchaseCoverage.payDownOnly = payDownOnly;
     if (shape && shape.anchor) example.data.plan.income[0].anchor = shape.anchor;
     example.data.debts[0].statementCloseDay = closeDay;
@@ -70,7 +71,8 @@ async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDown
   const earlier = views.find(v => v.role === 'active');
   const next = views.find(v => rowsOf(v).some(b => b.date === '2026-11-25'));
   const active = views.find(v => v.role === 'active');
-  return { active, due, row: due && rowsOf(due).find(b => b.date === dueDate), earlier: earlier && rowsOf(earlier), next: next && rowsOf(next).find(b => b.date === '2026-11-25'), views };
+  return { active, due, row: due && rowsOf(due).find(b => b.date === dueDate), earlier: earlier && rowsOf(earlier), next: next && rowsOf(next).find(b => b.date === '2026-11-25'), views,
+    coverage: page.context().recommendation.cardPurchaseCoverage, transactions: data.liveOverlay.currentPeriodActuals.transactions };
 }
 const creditLine = v => v.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
 const deductions = v => ({ creditDeduction: creditLine(v).deduction.amount, surplusCredit: v.stackSummary.surplus.terms.credit,
@@ -242,6 +244,42 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   const noneBefore = priorMinimum(await shiftedRead([]));
   assert.deepEqual(noneBefore, ['planned', null, 'not-paid', 0, false]);
   const marked = (amount, date) => pay(amount, date, 'card payment: Travel Visa' + marker());
+  // #2488 C1/A6. A payment on the 10th names the statement closing on
+  // the 23rd. The observation cannot assign it to that statement yet.
+  // Its gross debit belongs to the 10th, but none belongs to the 18th.
+  const twoStatements = { ...LIVE, previous: { scheduledDate: '2026-11-17', dueDate: '2026-11-18' } };
+  const pairRead = rows => liveRead(rows, { shape: twoStatements });
+  const early = marked(25, '2026-11-10');
+  for (const rows of [early, early.slice(0, 1)]) {
+    const result = await pairRead(rows);
+    const oldLine = creditLine(earlier(result));
+    assert.equal(earlierRow(result).paidState, 'not-paid');
+    assert.equal(oldLine.minimumCovered.value, false, 'a pre-close marker cannot pay the earlier statement');
+    assert.equal(oldLine.minimumPaid.amount, 0);
+    assert.equal(result.row.status, 'still due');
+    assert.equal(creditLine(result.due).minimumCovered.value, 'unknown');
+    assert.equal(oldLine.paidBack.amount, 25);
+    assert.equal(oldLine.activity.payments[0].date, '2026-11-10');
+    assert.equal(result.coverage.minimumCoverage.find(m => m.date === '2026-11-18').covered, 0);
+    if (rows.length === 2) {
+      assert.equal(result.coverage.payments[0].minimumPayment, 0);
+      assert.equal(result.coverage.payments[0].minimumOccurrences.length, 0);
+    }
+    assert.equal(result.transactions[0].cardMinimumBeforeClose, true);
+    assert.equal(JSON.stringify(result.transactions).includes('2026-11-23'), false, 'marker date stays private');
+  }
+  for (const amount of [10, 25]) {
+    const separate = await pairRead(pay(amount, '2026-11-09').concat(early));
+    const oldLine = creditLine(earlier(separate));
+    assert.equal(oldLine.minimumPaid.amount, amount, 'only the independent earlier debit counts');
+    assert.equal(oldLine.minimumCovered.value, amount === 25);
+    assert.equal(oldLine.paidBack.amount, amount + 25);
+    assert.equal(separate.transactions.filter(tx => tx.cardMinimumBeforeClose).length, 1);
+  }
+  const laterProved = await pairRead(early.concat(marked(25, '2026-11-26')));
+  assert.equal(creditLine(earlier(laterProved)).minimumPaid.amount, 0);
+  assert.equal(creditLine(laterProved.due).minimumCovered.value, true);
+  assert.equal(laterProved.row.cashPaid, 25);
   const first = '2026-11-24', second = '2026-11-25';
   const bothBefore = marked(10, first).concat(marked(15, second));
   const entirelyAfter = marked(10, '2026-11-27').concat(marked(15, '2026-12-01'));

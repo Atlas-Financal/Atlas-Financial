@@ -7836,6 +7836,11 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       amazonMerchant: flags.amazonMerchant,
       cardPaymentIdentity: flags.cardPaymentIdentity,
       ...(amount > 0 && tx.pending !== true ? cardMinimumFlags(cardMinimumMark(tx)) : {}),
+      // Only a veto travels with the debit, never the requested statement date.
+      ...(amount > 0 && tx.pending === false && savingsPostingEvidence === 'posted'
+        && atlasAccountRole(mapping) === 'household-cash'
+        && MinimumCategory.precedesMarkedStatement(tx, flags.cardPaymentNoteDestination, payeeDestination)
+        ? { cardMinimumBeforeClose: true } : {}),
       outgoingETransferIdentity,
       ...(eTransferDescriptor ? { eTransferDescriptor: true } : {}),
       ...(flags.tdCardPaymentIdentity === true ? { tdCardPaymentIdentity: true } : {}),
