@@ -851,8 +851,10 @@ function linkedBillMisfitIds(collapsed, opts, linkedLocalIds, existingLocalId) {
       continue;
     }
     if (ids.length !== 1) continue;
-    const check = linkedBillFirstFailedCheck(tx, owners, plan, mapDoc);
-    if (check) out.set(localId, { id: ids[0], label: billLabel(ids[0]), check });
+    const refusal = linkedBillFirstFailedCheck(tx, owners, plan, mapDoc);
+    if (refusal) out.set(localId, { id: ids[0], label: billLabel(ids[0]), check: refusal.check,
+      ...(moneyOut && items.length <= 1 && refusal.occurrenceDate
+        ? { occurrenceDate: refusal.occurrenceDate } : {}) });
   }
   return out;
 }
@@ -863,6 +865,7 @@ function linkedBillFirstFailedCheck(tx, rules, plan, mapDoc) {
   const amount = lunchMoneyDebitAmount(tx.amount);
   const order = ['account', 'currency', 'direction', 'date', 'amount'];
   let best = null;
+  const amountDates = new Set();
   for (const rule of rules) {
     let failed = null;
     if (!accountId || (rule.atlasAccountId && accountId !== rule.atlasAccountId)) failed = 'account';
@@ -876,11 +879,15 @@ function linkedBillFirstFailedCheck(tx, rules, plan, mapDoc) {
       if (!dates.length) failed = 'date';
       else if (!dates.some(date => linkedBillAmountFits(rule, amount, scheduledOccurrence(plan, rule.eventId, date)))) {
         failed = 'amount';
+        for (const date of dates) amountDates.add(date);
       } else return null;
     }
     if (best == null || order.indexOf(failed) > order.indexOf(best)) best = failed;
   }
-  return best;
+  // Additional display hint only: keep the incumbent refusal and attach an
+  // occurrence only when all qualifying date paths point to the same one.
+  return best && { check: best, occurrenceDate: best === 'amount' && amountDates.size === 1
+    ? amountDates.values().next().value : null };
 }
 
 function linkedBillAmountFits(rule, amount, scheduled) {
