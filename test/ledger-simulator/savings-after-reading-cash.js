@@ -58,6 +58,7 @@ async function read(event, day, ...edits) {
   return {
     balance: card.totals.balance,
     sheet: page.sandbox.StackSheet.html(page.context(), 'savings:commitment:kite'),
+    cardGoal: page.sandbox.StackSheet.html(page.context(), 'savings:commitment:loom'),
     card: new Map(card.items.map(item => [item.id.replace('commitment:', ''), item.saved])),
     native: new Map((advice.savingsFunding.backing.items || []).map(item => [item.id, item.saved])),
     unallocated: card.totals.unallocated,
@@ -88,6 +89,74 @@ async function proveSavingsAfterReadingCash() {
   }
   const separate = await read(debit(5, 8000), 6, reportedAt(4, 700), untag);
   assert.equal(separate.unallocated, 116.30, '700 less 80 and both goals leaves exactly 116.30');
+  // #2415: 28.99 actually left Savings on day 3 regardless of which
+  // purchases it covered. A tag changes the record, never that debit.
+  const plain = input => {
+    for (const tx of input.payload.transactions) { tx.tag_ids = []; tx.status = 'unreviewed'; }
+  };
+  const partial = input => {
+    const tx = input.payload.transactions.find(t => t.tag_ids?.includes(72102));
+    tx.amount = 10;
+    const account = input.payload.plaid_accounts.find(a => a.id === providerId('card'));
+    account.balance = (Number(account.balance) - 18.99).toFixed(2);
+  };
+  const both = (got, expected, why) => {
+    for (const branch of [got.native, got.card]) {
+      assert.deepEqual(['kite', 'loom'].map(id => branch.get(id) ?? null), expected, why);
+    }
+  };
+  for (const [name, edits, spent] of [['none', [plain], '$0'], ['no links', [plain, input => { delete input.accountMap.savingsLinks; }]],
+    ['partial', [partial], '$10'], ['full', [], '$28.99'], ['partial, unpooled', [partial, unpool], '$10']]) {
+    const earlier = await read(cardPurchase(), 6, reportedAt(2, 290), ...edits);
+    const later = await read(cardPurchase(), 6, reportedAt(4, 261.01), ...edits);
+    for (const result of [earlier, later]) both(result, [251.85, 9.16], name + ': 290 - 28.99 - 251.85');
+    assert.deepEqual([earlier.balance, later.balance], [290, 261.01], name + ': bank readings unchanged');
+    if (spent) assert.ok(earlier.cardGoal.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').includes('Spent ' + spent + ' Remaining'),
+      name + ': only the tagged purchase counts as goal spending');
+  }
+  const unordered = await read(cardPurchase(), 6, reportedAt(3, 290), plain);
+  assert.equal(unordered.balance, 290);
+  both(unordered, [null, null], 'no guess about a same-day debit with no goal allocation');
+  both(await read(cardPurchase(), 6, reportedAt(2, 250)), [221.01, 0],
+    'the later goal cannot keep a debit in the pot for an earlier one: 250 - 28.99');
+  const onlyPayment = cardPurchase();
+  const purchaseIds = onlyPayment.purchases[0].ids;
+  for (const key of ['rows', 'entries']) onlyPayment[key] = onlyPayment[key].filter(row => !purchaseIds.includes(row.id));
+  onlyPayment.purchases = [];
+  both(await read(onlyPayment, 6, reportedAt(2, 290)), [251.85, 9.16],
+    'a posted card payment with zero purchase allocations still left the pot');
+  const inFlight = cardPurchase();
+  const pairIds = inFlight.transfers.flatMap(t => [t.debit, t.receipt]);
+  both(await read(inFlight, 6, reportedAt(2, 290), plain, input => {
+    for (const tx of input.payload.transactions) if (pairIds.includes(tx.id)) {
+      tx.is_pending = true;
+      tx.status = 'pending';
+    }
+  }), [251.85, 38.15], 'a pending payment is not a posted withdrawal');
+  const mixed = await read(cardPurchase(), 6, reportedAt(2, 290), input => {
+    const tx = input.payload.transactions.find(t => t.tag_ids?.includes(72102));
+    input.payload.transactions.push({ ...tx, id: 788888, plaid_account_id: providerId('pool'),
+      date: date(4), amount: 4, tag_ids: [] });
+  });
+  both(mixed, [251.85, 5.16], '290 - 4 direct - 28.99 tagged card - 251.85, each once');
+  // Both legs of a proved transfer out of Savings. Leave the transaction
+  // out of the goal register and keep its real posting date (day 4).
+  const outgoing = () => {
+    const event = build(37, 'park-return', 1);
+    const move = event.transfers.find(m => m.from === 'pool' && m.to === 'bills');
+    for (const key of ['rows', 'entries']) {
+      event[key] = event[key].filter(row => row.id === move.debit || row.id === move.receipt)
+        .map(row => ({ ...row, cents: Math.sign(row.cents) * 8000, tags: [] }));
+    }
+    event.purchases = [];
+    event.transfers = [{ ...move, cents: 8000 }];
+    return event;
+  };
+  for (const reading of [reportedAt(3, 290), reportedAt(5, 210)]) {
+    const got = await read(outgoing(), 6, reading);
+    both(got, [210, 0], 'paired bank movement leaves Savings once');
+    assert.match(got.sheet, /<dt>Spent<\/dt>[^]*?\$0/);
+  }
   const cases = [
     // [label, event, read day, edits, other-goal share (loom) both readers must show]
     ['open card purchase paid after the reading, pool-named', cardPurchase(), 5, [reportedAt(2, 290)], 9.16],

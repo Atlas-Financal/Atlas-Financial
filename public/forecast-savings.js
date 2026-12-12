@@ -1475,7 +1475,11 @@
       const cutoff = dates.get(householdCashLocationId(leg));
       // A proved payment from Savings on or after the balance date is NOT in the reported stock. Keep it apart from the item's own reserve:
       // a finished goal holds no reserve of its own but still owes this payment once (Codex P1 on #2395). Same-day order is unknown.
-      if (leg && !duplicate && leg.pending === false && savingsDate(cutoff) && !datedLiabilities && leg.date >= cutoff) {
+      // When Stack reads the net allocation, the pool has already charged
+      // this payment. Do not hold its linked portion again at the goal.
+      const netted = leg && savingsDate(cutoff) && leg.date > cutoff
+        && Number.isSafeInteger(savingsReportBeforeTaggedDebit.get(reported));
+      if (leg && !duplicate && leg.pending === false && savingsDate(cutoff) && !datedLiabilities && !netted && leg.date >= cutoff) {
         for (const part of payment.allocations || []) {
           const target = purchases.get(part.purchaseRef);
           if (!target) continue;
@@ -1487,7 +1491,7 @@
       }
       // Backing also deducts approved dated liabilities; Stack uses its own
       // reported-stock basis, so only a debit reflected by that date releases.
-      if (!leg || duplicate || leg.pending !== false || !savingsDate(cutoff) || (!datedLiabilities && leg.date > cutoff)) continue;
+      if (!leg || duplicate || leg.pending !== false || !savingsDate(cutoff) || (!datedLiabilities && !netted && leg.date > cutoff)) continue;
       for (const part of payment.allocations || []) {
         const reserve = purchases.get(part.purchaseRef);
         if (!reserve) continue;
@@ -1805,8 +1809,23 @@
       const sameDay = balanceDate(accountId) === tx?.date;
       if (!accounts.has(accountId) || !qualified(tx, accountId) || (!sameDay && inclusion(tx, accountId) !== false)
           || !(savingsCents(tx.amount, true) > 0) || tx.isGroup || tx.parentId != null
-          || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate
-          || isInternalHouseholdTransfer(tx) || isTdCardPaymentIdentity(tx)) continue;
+          || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate) continue;
+      // Only a proved pair can take money out through a transfer. Both
+      // accounts in the pot remain under the existing paired-cutoff rule.
+      const movement = provenInternalMovementForTx(tx, opts)?.movement;
+      if (movement) {
+        const credit = byId.get(movement.destinationTransactionId)?.[0];
+        if (movement.sourceTransactionId !== String(tx.id) || movement.sourceAccountId !== accountId
+            || !HOUSEHOLD_CHEQUING_IDS.includes(movement.destinationAccountId)
+            || accounts.has(movement.destinationAccountId) || !qualified(credit, movement.destinationAccountId)
+            || savingsCents(credit.amount, true) !== -savingsCents(tx.amount)
+            || savingsCents(movement.amount) !== savingsCents(tx.amount)) continue;
+      } else if (isInternalHouseholdTransfer(tx) || isTdCardPaymentIdentity(tx) || payingSidePayment(tx) || tx.provedPayerReceipt) {
+        // This is only a candidate. The card ledger must confirm the debit
+        // independently of a tag, name, amount or payment-like description.
+        if (tx.coverageRef && !tx.isLedgerGroup && !tx.coverageCurrencyConflict) withdrawals.cardDebits.add(tx);
+        continue;
+      }
       const item = savingsItemMember(tx, plan, { packet });
       // The category link must also be the same proved settlement
       // membership that the net backing allocation uses.
@@ -1818,7 +1837,7 @@
       // their existing readers. Never assign this cash to an item or net
       // it against an unrelated item refund.
       const direct = !item && !settled && !tx.isLedgerGroup && !tx.coverageCurrencyConflict
-        && !tx.provedPayerReceipt && !payingSidePayment(tx) && !pendingHoldReleaseLeg(tx, packet);
+        && !pendingHoldReleaseLeg(tx, packet);
       if (direct) {
         const sum = withdrawals.cents + savingsCents(tx.amount);
         if (sameDay || !ledgerInt(sum)) withdrawals.reason = uncertain;
@@ -1939,7 +1958,7 @@
   // (conservative). A posted linked refund to Savings after the date offsets only that
   // account's direct and card-payment amounts. Any row that cannot be placed against its account's
   // balance date withholds the goal allocation; it is never a zero.
-  function savingsReportedItemLiabilities(plan, day, opts, reported, withheld, finishedKeys) {
+  function savingsReportedItemLiabilities(plan, day, opts, reported, withheld, finishedKeys, cardDebits) {
     const packet = currentPeriodActualsPacket(opts), transactions = packet?.transactions;
     // A finished goal's tagged transactions are only its record (Dale, #821 7563806796): the observed balance alone funds the
     // goals that remain, so money attributed to a finished occurrence is not subtracted from it again.
@@ -1949,7 +1968,7 @@
     const members = savingsItemMembership(plan, packet, true);
     const rows = [];
     const looseMembers = savingsItemMembership(plan, packet, 'unpooled-card');
-    if (!members || !(members.size || looseMembers?.size) || !Array.isArray(transactions)) return { rows, reason: null };
+    if (!(members?.size || looseMembers?.size || cardDebits.size) || !Array.isArray(transactions)) return { rows, reason: null };
     const hold = { rows: null, reason: withheld
       || 'A linked item payment from Savings cannot be placed against the Savings balance date. Goal allocation is withheld.' };
     const accounts = new Set(reported.accountIds);
@@ -1985,8 +2004,9 @@
       }
     }
     const paid = new Map();
-    if (cardRefs.size || unpooledRefs.size) {
-      const recon = reconcileCardPurchases(transactions, { plan, asOf: day, packet, debts: opts && opts.debts });
+    if (cardRefs.size || unpooledRefs.size || cardDebits.size) {
+      const recon = reconcileCardPurchases(transactions, { plan, asOf: day, packet, debts: opts && opts.debts,
+        paymentDiagnostics: cardDebits.size > 0 });
       const payments = recon?.coveragePolicy?.payments;
       const reserveDebitAfter = transactions.some(tx => {
         if (!tx || !(savingsCents(tx.amount, true) > 0)) return false;
@@ -1997,12 +2017,13 @@
       // Without the aggregate ledger's payment allocations, a Savings debit on
       // or after the balance date may be an item card payment: withhold.
       // Otherwise no card leg is attributed and the direct rows still apply.
-      if (!Array.isArray(payments) && reserveDebitAfter) return hold;
+      if (!Array.isArray(payments) && reserveDebitAfter && (cardRefs.size || unpooledRefs.size)) return hold;
+      let otherCardCents = 0;
       for (const payment of Array.isArray(payments) ? payments : []) {
         const parts = (payment?.allocations || []).filter(part => cardRefs.has(part?.purchaseRef));
         // An unpooled goal's card purchase never holds: it counts only when this proved payment leg is a Savings debit after its reading.
         const loose = (payment?.allocations || []).filter(part => unpooledRefs.has(part?.purchaseRef) && !cardRefs.has(part?.purchaseRef));
-        if (!parts.length && !loose.length) continue;
+        if (!parts.length && !loose.length && !cardDebits.size) continue;
         const legs = transactions.filter(tx => tx && tx.coverageRef === payment.debitRef);
         if (legs.length !== 1) { if (parts.length) return hold; continue; }
         const leg = legs[0];
@@ -2012,12 +2033,32 @@
         if (leg.date < cutoff) continue;
         // Same-day order against the reading is unknown (the card path holds it too): never publish a native amount for it.
         if (leg.date === cutoff && loose.length) return hold;
+        let linked = 0;
         for (const part of parts.concat(loose)) {
           const cents = savingsCents(part.amount);
           if (cents == null || cents < 0) { if (cardRefs.has(part?.purchaseRef)) return hold; continue; }
+          linked += cents;
           paid.set(id, (paid.get(id) || 0) + cents);
         }
+        // #2415. The debit is physical cash. Only its already-attributed
+        // part is in paid, so keep the rest outside item and refund totals.
+        if (!cardDebits.has(leg) || payment.confirmed !== true || payment.derived !== true
+            || recon.paymentAllocations?.get(payment.creditRef)?.status !== 'reconciled'
+            || savingsItemMember(leg, plan, { packet }, true)) continue;
+        const rest = savingsCents(leg.amount) - linked;
+        // Even a fully tagged payment must reduce the pot BEFORE its
+        // first goal. Its own goal can be later in the allocation order.
+        if (leg.date > cutoff && !savingsReportBeforeTaggedDebit.has(reported))
+          savingsReportBeforeTaggedDebit.set(reported, null);
+        if (rest === 0) continue;
+        if (leg.date === cutoff) {
+          savingsReportBeforeTaggedDebit.set(reported, 'savings-balance-withdrawal-order-unconfirmed');
+          return hold;
+        }
+        if (rest < 0 || !ledgerInt(otherCardCents + rest)) return hold;
+        otherCardCents += rest;
       }
+      if (otherCardCents) rows.push({ ref: 'other-card-payments-after-balance', cents: otherCardCents });
     }
     // One E row per Savings account: its linked item money out on or after
     // the balance date (direct and card-payment legs), less linked refunds in
@@ -2067,7 +2108,7 @@
     const reportedKnown = config.status === 'ready' && config.pools.every(p => p.role === 'purpose-reserve')
       && observations?.accounts?.length === 2 && reported?.status === 'ready'
       && Number.isSafeInteger(reported[savingsReportedCents]);
-    const withdrawals = { cents: 0, reason: null };
+    const withdrawals = { cents: 0, reason: null, cardDebits: new Set() };
     const coherenceReason = reportedKnown ? savingsReportedMovementCoherence(plan, day, opts, reported, withdrawals) : null;
     // Requirement knowledge can extend beyond permission to project payroll.
     // Reuse native recurrence and funding rows; do not import a PDF scenario.
@@ -2223,7 +2264,7 @@
       : overlap || (unresolved.length ? 'Unresolved protected requirements withhold allocation; no date or priority is invented.' : null);
     const itemLiabilities = allocationReason ? { rows: null, reason: null }
       : savingsReportedItemLiabilities(plan, day, opts, reported, coherenceReason,
-        new Set(items.filter(item => item.finished).map(item => item.key)));
+        new Set(items.filter(item => item.finished).map(item => item.key)), withdrawals.cardDebits);
     const allocationHold = allocationReason || itemLiabilities.reason || withdrawals.reason;
     const allocationReady = !allocationHold;
     // Decision 1 (owner 2026-10-29): a hold caused only by the movement

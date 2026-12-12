@@ -24,8 +24,12 @@ function publish(input) {
 }
 function saved(packet) { return packet.backing.items.map(row => [row.id, row.saved]); }
 // Independent invented requirements, in order: 6000, 2400, 17000 cents.
-// The current source contract allocates reports, never reconstructed transfers.
-function reportedExpected(input) {
+// #2415: the report is immutable. Only a proved debit later than the
+// reading reduces its available backing. A same-day cutoff has no order.
+function reportedExpected(input, mode) {
+  if (['boundary-withdraw-before', 'boundary-debit-before'].includes(mode)) return [0, 0, 0]; // 100 - 100
+  if (mode === 'boundary-fee-before') return [60, 24, 14.75]; // 100 - 1.25 - 60 - 24
+  if (/^boundary-(withdraw|debit|fee)-same(-current)?$/.test(mode)) return null;
   const values = input.plan.savingsPoolObservation.accounts.map(row => row.value);
   if (values.some(value => typeof value !== 'number' || !Number.isFinite(value))) return null;
   const total = values.reduce((sum,value) => sum + Math.round(value * 100), 0);
@@ -59,10 +63,13 @@ test('paired reserve transfer across opposite cutoffs cannot allocate the same 1
   assert.deepEqual(packet.rows.map(row => row.needed), [230, 24]);
   assert.equal(packet.period.proposal, null);
 });
-for (const row of transferCutoffs.boundaryCases) test(row.name + ' retains reported earmarks and separately qualifies payment backing', () => {
+for (const row of transferCutoffs.boundaryCases) test(row.name + ' preserves the dated report and qualifies allocation separately', () => {
   const input = transferCutoffs(row.name), advice = publish(input), packet = advice.savingsFunding;
-  assert.equal(packet.goalAllocation.status, 'ready');
-  assert.deepEqual(packet.backing.items.map(item => item.saved), reportedExpected(input));
+  const expected = reportedExpected(input, row.name);
+  assert.equal(advice.savingsInventory.reportedStock.amount,
+    ['neither', 'zero-row'].includes(row.kind) ? 119 : row.value, 'the reported amount itself never changes');
+  assert.equal(packet.goalAllocation.status, expected ? 'ready' : 'unavailable');
+  assert.deepEqual(packet.backing.items.map(item => item.saved), expected || [null, null, null]);
   assert.deepEqual(packet.rows.map(item => item.needed), [230, 24]);
   assert.deepEqual(packet.goalAllocation.balanceDates, input.plan.savingsPoolObservation.accounts
     .map(item => ({ accountId: item.accountId, date: item.evidenceDate })));
@@ -254,7 +261,7 @@ test('reported earmarks publish through independent movement holds; genuine dupl
     const input = transferCutoffs(mode), advice = publish(input);
     const packet = F.savingsFundingPublication(advice.savingsFunding, { asOf: input.asOf, advice });
     assert.ok(packet, 'the shared Forecast publication remains accepted');
-    const expected = mode === 'double-count' ? null : reportedExpected(input);
+    const expected = mode === 'double-count' ? null : reportedExpected(input, mode);
     // What the previous page printed (its Saved stamps, the Needed amounts and the inventory facts) is Forecast's published
     // goal allocation and requirement; the page was removed with the previous page (C1 S7).
     assert.deepEqual(packet.backing.items.map(item => item.saved), expected || [null, null, null]);
