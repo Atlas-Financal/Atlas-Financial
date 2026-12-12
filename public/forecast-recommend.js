@@ -2158,7 +2158,7 @@
 
   // Read-only progress from incumbent calendar rows and coverage. Settlement,
   // classification, funding, deductions and the cash walk remain unchanged.
-  function budgetPeriodProgress(plan, asOf, period, opts) {
+  function budgetPeriodProgress(plan, asOf, period, opts, receiptCoverage) {
     opts = opts || {};
     const incomeGate = incomeReconciliationState(plan, asOf);
     const fundingAvailable = incomeGate.status !== 'unavailable';
@@ -2248,7 +2248,17 @@
           const records = observedMinimums.payments.filter(item => item.id === row.id
             && item.scheduledDate === scheduledDate && item.date === row.date);
           const [paid] = records;
+          // The receiving side has its own date. A debit at the end of
+          // the period cannot borrow issuer satisfaction from tomorrow.
+          receiptCoverage ||= cardCoverageState(plan, asOf, opts);
+          const paired = (receiptCoverage.payments || []).filter(payment =>
+            payment.minimumOccurrences?.some(part => part.obligationId === row.id
+              && part.scheduledDate === scheduledDate));
           if (observedMinimums.status === 'ready' && records.length === 1
+              && receiptCoverage.status === 'ready' && paired.length === 1
+              && paired[0].status === 'reconciled' && paired[0].minimumOccurrences.length === 1
+              && paired[0].amount === row.cashPaid && paired[0].minimumOccurrences[0].amount === row.cashPaid
+              && savingsDate(paired[0].date) && paired[0].date >= period.start && paired[0].date <= through
               && paid.minimumConfirmationSource === row.minimumConfirmationSource && paid.cashPaid === row.cashPaid
               && paid.cashInclusionStatus === 'included' && paid.issuerMinimumStatus === 'satisfied'
               && paid.cashSentOn === row.cashSentOn && savingsDate(paid.cashSentOn)
@@ -2742,10 +2752,10 @@
       else delete row.billPaymentVerified;
     }
   }
-  function publishBudgetPeriodProgress(plan, asOf, periods, opts) {
+  function publishBudgetPeriodProgress(plan, asOf, periods, opts, receiptCoverage) {
     for (const period of periods || []) {
       period.budgetProgressAsOf = asOf;
-      period.budgetProgress = budgetPeriodProgress(plan, asOf, period, opts);
+      period.budgetProgress = budgetPeriodProgress(plan, asOf, period, opts, receiptCoverage);
     }
   }
 
@@ -3370,7 +3380,8 @@
       const payPeriodTimelinePack = composePayPeriodTimeline(
         pastPeriodViews, defaultView.calendarPeriods, timelineFuturePeriods, timelineBound);
       publishBudgetPeriodFunding(plan, asOf, payPeriodTimelinePack.views, paydayOpts);
-      publishBudgetPeriodProgress(plan, asOf, payPeriodTimelinePack.views, paydayOpts);
+      const periodCoverage = cardCoverageState(plan, asOf, paydayOpts);
+      publishBudgetPeriodProgress(plan, asOf, payPeriodTimelinePack.views, paydayOpts, periodCoverage);
       publishBudgetBillDisplayTrust(asOf, payPeriodTimelinePack.views, paydayOpts);
       applyCapturedPeriodHistory(payPeriodTimelinePack.views, base.periodHistory, base.periodHistoryStatus);
       prependSavedOnlyCloses(payPeriodTimelinePack, base.periodHistory);
@@ -3578,8 +3589,7 @@
           ? { cardMinimumPayments: cardMinimumState(plan, asOf, paydayOpts) } : {}),
         ...(planOptions.scheduledAmounts
           ? { scheduledAmounts: planOptions.scheduledAmounts } : {}),
-        ...(cardCoverageState(plan, asOf, paydayOpts).status !== 'incumbent'
-          ? { cardPurchaseCoverage: cardCoverageState(plan, asOf, paydayOpts) } : {}),
+        ...(periodCoverage.status !== 'incumbent' ? { cardPurchaseCoverage: periodCoverage } : {}),
         mode, weekly: mode === null || cardStrictEstimateBasis(walkCoverage) ? null : weeklyCap,
         ...(mode === null ? { weeklyReason: failedCheck.label } : {}),
         effectiveFrom, buffer: declaredPlanAmountOk(buffer) ? buffer : null, gap, sim: viewSim, zero: zeroSim,

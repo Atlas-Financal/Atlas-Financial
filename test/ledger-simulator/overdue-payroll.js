@@ -7,14 +7,14 @@ const { loadStackPage } = require('../lib/budget-page-harness');
 const History = require('../../scripts/private-period-history');
 const Archive = require('../../scripts/private-period-history-postgres');
 
-function closingMinimum(when, amount = 3437, pending = false) {
+function closingMinimum(when, amount = 3437, pending = false, received = when) {
   const rows = [
     { id: 77110, key: 'bills', label: 'Payment, Transfer', cents: amount,
       payee: 'AB123 TFR-TO C/C', notes: 'card payment: Travel Visa' },
     { id: 77111, key: 'card', label: 'Credit Card Payment', cents: -amount, payee: 'PAYMENT - THANK YOU' },
-  ].map(row => ({ ...row, when, sync: when, pending }));
+  ].map(row => ({ ...row, when: row.key === 'card' ? received : when, sync: row.key === 'card' ? received : when, pending }));
   const input = world(73, 14, [{ start: when, rows,
-    entries: pending ? [] : rows.map(row => ({ id: row.id, key: row.key, day: when, cents: row.cents })) }]);
+    entries: pending ? [] : rows.map(row => ({ id: row.id, key: row.key, day: row.when, cents: row.cents })) }]);
   input.data.plan.obligations = input.data.plan.obligations.filter(row => row.id === 'sim-card-minimum');
   input.data.debts.find(row => row.id === 'travelvisa').statementCloseDay = 23;
   input.data.plan.bills = [];
@@ -38,7 +38,8 @@ function checkPeriodProof() {
   assert.equal(p.budgetHold, 26.28);
   assert.equal(p.closeStackSurplus.amount, 2253.77);
   assert.equal(Archive.project(saved).content.publication.closeStackSurplus.amount, 2253.77);
-  for (const rejected of [capture(14), capture(9, 1600), capture(9, 3437, true)]) {
+  assert.equal(capture(9, 3437, false, 10).content.publication.closeStackSurplus.amount, 2253.77);
+  for (const rejected of [capture(14), capture(9, 1600), capture(9, 3437, true), capture(13, 3437, false, 14)]) {
     const other = rejected.content.publication;
     assert.notEqual(other.budgetProgress.bills.actual.completeness, 'complete');
     assert.equal(rejected.content.closingState, 'provisional');

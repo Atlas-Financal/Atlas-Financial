@@ -26,13 +26,14 @@ const F = require('../public/forecast');
 const History = require('../scripts/private-period-history');
 const Pg = require('../scripts/private-period-history-postgres');
 const { loadStackPage } = require('./lib/budget-page-harness');
-const { START, END, input } = require('./fixtures/private-period-history-input');
+const { START, END, input, addPostedPayroll } = require('./fixtures/private-period-history-input');
 
 let checks = 0;
 const ok = (value, label) => { assert.ok(value, label); checks++; };
 const at = raw => { const c = JSON.parse(JSON.stringify(raw)); const t = c.capturedAt; delete c.capturedAt; return [c, () => new Date(t)]; };
 const closingFor = (day, periodStart) => {
   const raw = input({ day, kind: 'closing', periodStart });
+  if (periodStart === START) addPostedPayroll(raw);
   delete raw.kind; delete raw.periodStart;
   const [clean, now] = at(raw);
   return Pg.project(History.captureClosing(clean, { now }));
