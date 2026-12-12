@@ -1311,7 +1311,11 @@
       let trust = periodWaterfallTotalTrust(lines[line], amount, row => row.amount);
       if (view.lookback === true && trust === 'calculated' && lines[line].some(historicalIncomeRowUnproven)) trust = 'estimated';
       if (periodCap && TRUST_RANK[periodCap] > (TRUST_RANK[trust] ?? 2)) trust = periodCap;
-      out[line] = { amount, trust };
+      const unassignedPayroll = line === 'dale' && amount === 0 && lines[line].some(row =>
+        row.toConfirm === true && row.notReliedUponReason === 'unassigned-posted-payroll-receipt');
+      out[line] = unassignedPayroll
+        ? { amount: null, trust: 'unavailable', reason: 'The posted deposit has no confirmed payroll occurrence.' }
+        : { amount, trust };
       cents += Math.round(amount * 100);
     }
     if (cents !== Math.round(total * 100)) {

@@ -568,12 +568,14 @@ async function proveOverduePayroll() {
     return { data, page, view, payroll: view.income.find(row => row.id === 'payroll') };
   }
 
-  function expectWaterfall(page, incomeCents, label) {
+  function expectWaterfall(page, incomeCents, label, { dale = incomeCents, other } = {}) {
     // Only $300 groceries and $100 restaurants in the invented fixture.
     const surplusCents = incomeCents == null ? null : incomeCents - (30_000 + 10_000);
     const markup = page.blockHtml('waterfall');
     const sourced = new Map(cells(markup).map(cell => [cell.source, cell]));
-    for (const [key, amount] of [['dale', incomeCents], ['total', incomeCents], ['surplus', surplusCents]]) {
+    const expected = [['dale', dale], ['total', incomeCents], ['surplus', surplusCents]];
+    if (other !== undefined) expected.push(['other', other]);
+    for (const [key, amount] of expected) {
       const cell = sourced.get(W.LINE_SOURCES[key]);
       assert.ok(cell, label + ' ' + key);
       assert.equal(cell.unpublished, amount == null, label + ' ' + key);
@@ -622,7 +624,14 @@ async function proveOverduePayroll() {
   }
 
   const beyond = await render('2026-10-14', [credit('2026-10-13', 1350)]);
-  expectWaterfall(beyond.page, null, 'out-of-window credit without recurring qualification');
+  assert.equal(beyond.data.liveOverlay.operatingPlan, 'live');
+  assert.equal(beyond.payroll.status, 'unresolved');
+  assert.equal(beyond.payroll.actual, null);
+  assert.equal(beyond.data.liveOverlay.currentPeriodActuals.representedActuals.some(row => row.id === 'payroll'), false);
+  assert.deepEqual(Array.from(beyond.view.income.filter(row => row.otherIncome), row => [row.date, row.actual]),
+    [['2026-10-13', 1350]], 'the unassigned deposit stays on its posting date exactly once');
+  expectWaterfall(beyond.page, 135_000, 'unassigned employer credit contributes as Other income',
+    { dale: null, other: 135_000 });
   const unknown = await render('2026-10-14', [], { unknown: true });
   expectWaterfall(unknown.page, null, 'unknown scheduled income');
   const ambiguous = await render('2026-10-27', [

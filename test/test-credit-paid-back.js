@@ -172,10 +172,11 @@ const sameAsMain = (rec, old) => rec.payPeriodViews.length === old.payPeriodView
     expected = { amount: null, terms: deductions, trust: 'unavailable', projected: prior.projected,
       reason: 'Surplus after deductions is unavailable: a term it sums (income, a bills part or the Household budget) is withheld for this period.' };
   }
-  // #1980: a card coverage hold publishes no surplus amount (its terms stay), whatever main published.
+  // This fixture has a Bills backing gap. Keep the exact reason, unavailable
+  // amount and independent deductions on every affected future view.
   if (rec.cardCoverageUnavailable === true && prior && v.role !== 'lookback') {
     if (!unreceivedOverdueStackPayroll(v)) expected = { ...prior, amount: null, trust: 'unavailable',
-      reason: 'Surplus after deductions is unavailable: a card purchase is not yet matched and no earlier reliable picture is saved.' };
+      reason: 'The Bills balance cannot confirm card coverage.' };
   }
   return JSON.stringify([v.balanceAfterDeductions, v.balanceAfterDeductionsTrust, v.predictedEndingBalanceTerms, v.stackSummary && v.stackSummary.surplus])
     === JSON.stringify([o.balanceAfterDeductions, o.balanceAfterDeductionsTrust, o.predictedEndingBalanceTerms, expected])

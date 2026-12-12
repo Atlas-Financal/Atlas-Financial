@@ -129,7 +129,12 @@
       if (landing.duplicate || unresolved.some(other => other !== debit && resolved.get(other).includes(landing))) continue;
       if (landing.pending || landing.tx.savingsPostingEvidence !== 'posted') continue;
       if (outsideClaim(landing)) continue;
-      debit.inferred = { cardId: landing.cardId };
+      // A legacy amount-based note is never the proof. Only this unique
+      // posted receipt can establish the payment. Preserve the conservative
+      // trust of an agreeing suggestion without letting it choose the card.
+      const suggested = debit.tx.cardPaymentNoteByAmount === true
+        && debit.tx.cardPaymentNoteDestination === landing.cardId;
+      debit.inferred = { cardId: landing.cardId, ...(suggested ? { reason: 'card-payment-by-amount' } : {}) };
     }
     return out.map(entry => ({ tx: entry.tx, value: entry.value, destination: entry.inferred, reason: entry.destination.reason }));
   }

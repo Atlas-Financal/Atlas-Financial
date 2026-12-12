@@ -149,6 +149,10 @@ const priorSnapshot = JSON.stringify(prior.packet);
 for (let delay = 0; delay <= 13; delay += 1) {
   const posted = F.addDays(DUE, delay), received = 1375;
   for (const next of [false, true]) {
+    // Each case is a different household journal. Reuse a close only
+    // within the same case, never between alternate posting histories.
+    H.resetCaptures();
+    if (next) readGap(posted, [[posted, received]]);
     const reading = readGap(next ? '2026-11-07' : posted, [[posted, received], ...(next ? [[NEXT, 1400]] : [])]);
     assert.equal(reading.data.liveOverlay.operatingPlan, 'live');
     assert.equal(Memory.planWithheld(reading.data), false);
@@ -182,9 +186,23 @@ for (let delay = 0; delay <= 13; delay += 1) {
       assert.equal(reading.view(NEXT).budgetHold, 400);
       assert.equal(reading.payroll(NEXT).status, 'unresolved');
     }
-    if (next) assert.equal(current.incomeTotal, 1400, 'a distinct new deposit clears the uncertainty');
+    if (next) {
+      assert.equal(current.incomeTotal, 1400, 'a distinct new deposit clears the uncertainty');
+      const archive = H.capturedRecords();
+      if (archive.some(row => row.content.kind === 'closing' && row.content.period.start === DUE)) {
+        const replay = readGap('2026-11-07', [[posted, received], [NEXT, 1400]]);
+        assert.ok(replay.view(DUE).capturedClose);
+        assert.equal(replay.view(DUE).incomeTotal, received);
+        if (delay >= 4) {
+          assert.notEqual(replay.payroll(DUE).status, 'received');
+          assert.equal(replay.payroll(DUE).actual, null);
+        }
+        assert.deepEqual(H.capturedRecords(), archive, 'a repeat refresh cannot replace the saved close');
+      }
+    }
   }
 }
+H.resetCaptures();
 const early = readGap('2026-10-27', [['2026-10-27', 1375, { notes: 'early pay for scheduled payday 2026-11-06' }]]);
 assert.deepEqual(early.packet.representedActuals.filter(row => row.id === 'payroll' && row.date === NEXT)
   .map(row => [row.date, row.postedOn, row.actual]), [[NEXT, '2026-10-27', -1375]]);
