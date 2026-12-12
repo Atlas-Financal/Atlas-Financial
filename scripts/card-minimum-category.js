@@ -42,8 +42,8 @@ function statementNote(text) {
   return card ? { card, statementDate: match[2] } : null;
 }
 
-// An explicit marker can rule out the default allocation without proving
-// an alternative one. Reuse the strict parser and never expose the note.
+// An unqualified early debit must not settle a minimum by a second,
+// date-only fallback. Reuse the strict parser and never expose the note.
 function precedesMarkedStatement(tx, noted, payeeCard) {
   const marker = statementNote(tx.notes);
   return !!marker && iso(tx.date) && tx.date < marker.statementDate
@@ -121,6 +121,12 @@ function observe(input) {
     // The marker assigns purpose to an already identified paying-side card debit.
     if (explicit && ((payeeCard && payeeCard !== explicit.card)
         || ![noted, byCategory, payeeCard].includes(explicit.card))) continue;
+    // Dale, 2026-12-12: a not-yet-closed statement cannot take a
+    // qualifying payment away from the current minimum. Keep the card
+    // conflict checks above, and require the ordinary evidence below.
+    const premature = !!explicit && tx.date < explicit.statementDate;
+    if (premature && !byCategory && !byNote) continue;
+    const assigned = !!explicit && !premature;
     if (!debtId || (tx.pending === true && !pendingCandidate) || tx.contradictoryEvidence === true
         || tx.isGroup || tx.parentId || tx.currency !== 'cad' || tx.isIncome === true
         || !(amount > 0) || !iso(tx.date) || tx.date > asOf || tx.date < window.startDate
@@ -143,15 +149,16 @@ function observe(input) {
     const compatible = [];
     for (const row of rows) {
       // The note names the card; its identity is proved by coverage's pairing.
-      if (!explicit && !byNote && !(pendingCandidate
+      if (!assigned && !byNote && !(pendingCandidate
         ? typeof matchesPendingIdentity === 'function' && matchesPendingIdentity(tx, row)
         : matchesIdentity(tx, row))) continue;
       const debt = (plan.debts || []).find(d => d.id === debtId);
       for (const event of events.filter(e => e.id === row.id && e.kind === 'obligation')) {
         if (tx.date < cycleOpensOn(event.date, debt?.statementCloseDay)
             || tx.date > Forecast.addDays(event.date, 7)) continue;
+        if (premature && tx.date > event.date) continue;
         const original = event.scheduledDate || event.date;
-        if (explicit) {
+        if (assigned) {
           const close = statementCloseForDue?.(original, debt?.statementCloseDay);
           // A moved due date must not change which cycle the note names.
           // If the schedule and effective due point to different closes, the
@@ -196,7 +203,7 @@ function observe(input) {
         || (/payment.*revers|revers.*payment/i.test(`${other.payee || ''} ${other.originalName || ''}`)
           && mapping(other)?.canonical?.id === debtId)));
     if (reversed) continue;
-    hits.push({ tx, map, amount, debitId, explicit: !!explicit, byNote: !!byNote, ...target });
+    hits.push({ tx, map, amount, debitId, explicit: assigned, byNote: !!byNote, ...target });
   }
   for (const hit of hits) {
     const { tx, map, row, original, debitId, byNote, explicit } = hit;

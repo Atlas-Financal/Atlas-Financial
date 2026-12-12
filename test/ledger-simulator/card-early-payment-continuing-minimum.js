@@ -244,30 +244,57 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   const noneBefore = priorMinimum(await shiftedRead([]));
   assert.deepEqual(noneBefore, ['planned', null, 'not-paid', 0, false]);
   const marked = (amount, date) => pay(amount, date, 'card payment: Travel Visa' + marker());
-  // #2488 C1/A6. A payment on the 10th names the statement closing on
-  // the 23rd. The observation cannot assign it to that statement yet.
-  // Its gross debit belongs to the 10th, but none belongs to the 18th.
+  // #2488 C1/A6. Dale, 2026-12-12: a premature marker cannot move a
+  // qualifying early payment away from the current due date.
   const twoStatements = { ...LIVE, previous: { scheduledDate: '2026-11-17', dueDate: '2026-11-18' } };
   const pairRead = rows => liveRead(rows, { shape: twoStatements });
   const early = marked(25, '2026-11-10');
-  for (const rows of [early, early.slice(0, 1)]) {
+  const earlierPaid = result => {
+    const line = creditLine(earlier(result));
+    return [earlierRow(result).householdPaymentStatus, earlierRow(result).cashPaid,
+      line.minimumCovered.value, line.minimumPaid.amount, line.paidBack.amount];
+  };
+  for (const rows of [early, pay(25, '2026-11-10'), pay(25, '2026-11-10',
+    'card payment: Travel Visa' + marker('TD Travel Visa', '2026-12-23'))]) {
     const result = await pairRead(rows);
     const oldLine = creditLine(earlier(result));
-    assert.equal(earlierRow(result).paidState, 'not-paid');
-    assert.equal(oldLine.minimumCovered.value, false, 'a pre-close marker cannot pay the earlier statement');
-    assert.equal(oldLine.minimumPaid.amount, 0);
+    assert.deepEqual(earlierPaid(result), ['paid', 25, true, 25, 25], 'early debit belongs to the current minimum once');
     assert.equal(result.row.status, 'still due');
     assert.equal(creditLine(result.due).minimumCovered.value, 'unknown');
     assert.equal(oldLine.paidBack.amount, 25);
     assert.equal(oldLine.activity.payments[0].date, '2026-11-10');
-    assert.equal(result.coverage.minimumCoverage.find(m => m.date === '2026-11-18').covered, 0);
-    if (rows.length === 2) {
-      assert.equal(result.coverage.payments[0].minimumPayment, 0);
-      assert.equal(result.coverage.payments[0].minimumOccurrences.length, 0);
-    }
-    assert.equal(result.transactions[0].cardMinimumBeforeClose, true);
+    assert.equal(result.coverage.minimumCoverage.find(m => m.date === '2026-11-18').covered, 25);
+    assert.equal(result.coverage.payments[0].minimumPayment, 25);
+    assert.equal(result.coverage.payments[0].minimumOccurrences.length, 1);
+    assert.equal(result.coverage.payments[0].minimumOccurrences[0].scheduledDate, '2026-11-17');
     assert.equal(JSON.stringify(result.transactions).includes('2026-11-23'), false, 'marker date stays private');
   }
+  const noIssuer = await pairRead(early.slice(0, 1));
+  assert.notEqual(earlierRow(noIssuer).householdPaymentStatus, 'paid');
+  assert.notEqual(creditLine(earlier(noIssuer)).minimumCovered.value, true, 'a premature marker supplies no missing proof');
+  assert.equal(creditLine(earlier(noIssuer)).paidBack.amount, 25);
+  const currentPart = await pairRead(marked(10, '2026-11-10'));
+  assert.notEqual(earlierRow(currentPart).householdPaymentStatus, 'paid');
+  assert.equal(creditLine(earlier(currentPart)).minimumPaid.amount, 10, 'a proved partial counts without marking paid');
+  assert.equal(creditLine(earlier(currentPart)).minimumCovered.value, false);
+  const onDue = await pairRead(marked(50, '2026-11-18'));
+  assert.deepEqual(earlierPaid(onDue), ['paid', 50, true, 25, 50]);
+  assert.equal(onDue.row.status, 'still due');
+  const late = await pairRead(marked(25, '2026-11-19'));
+  assert.equal(creditLine(earlier(late)).minimumCovered.value, false, 'no reassignment after the due date');
+  assert.equal(late.row.status, 'still due');
+  const earlyPending = await pairRead(early.map(([account, value, date, kind, tx]) =>
+    [account, value, date, kind, { ...tx, is_pending: true, status: 'pending' }]));
+  assert.notEqual(earlierRow(earlyPending).householdPaymentStatus, 'paid');
+  assert.notEqual(creditLine(earlier(earlyPending)).minimumCovered.value, true);
+  const cancelled = await pairRead(early.concat([['card', 25, '2026-11-11', 'purchase',
+    { payee: 'PAYMENT REVERSED', original_name: 'PAYMENT REVERSED', category_name: 'Transfer' }]]));
+  assert.notEqual(earlierRow(cancelled).householdPaymentStatus, 'paid');
+  assert.notEqual(creditLine(earlier(cancelled)).minimumCovered.value, true);
+  const onClose = await pairRead(marked(25, '2026-11-23'));
+  assert.notEqual(creditLine(earlier(onClose)).minimumCovered.value, true);
+  assert.equal(onClose.row.cashPaid, 25);
+  assert.equal(creditLine(onClose.due).minimumCovered.value, true);
   for (const amount of [10, 25]) {
     const separate = await pairRead(pay(amount, '2026-11-09').concat(early));
     const oldLine = creditLine(earlier(separate));
@@ -277,9 +304,10 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
     assert.equal(separate.transactions.filter(tx => tx.cardMinimumBeforeClose).length, 1);
   }
   const laterProved = await pairRead(early.concat(marked(25, '2026-11-26')));
-  assert.equal(creditLine(earlier(laterProved)).minimumPaid.amount, 0);
+  assert.deepEqual(earlierPaid(laterProved), ['paid', 25, true, 25, 25]);
   assert.equal(creditLine(laterProved.due).minimumCovered.value, true);
   assert.equal(laterProved.row.cashPaid, 25);
+  assert.equal(laterProved.row.cashSentDates.join(), '2026-11-26');
   const first = '2026-11-24', second = '2026-11-25';
   const bothBefore = marked(10, first).concat(marked(15, second));
   const entirelyAfter = marked(10, '2026-11-27').concat(marked(15, '2026-12-01'));

@@ -7221,7 +7221,18 @@ function restampCardMinimumOwnership(packet, join, plan, evidence) {
     if (!tx) continue;
     for (const flag of CARD_MINIMUM_FLAGS) delete tx[flag];
     if (!(Number(tx.amount) > 0) || tx.pending === true) continue;
-    Object.assign(tx, cardMinimumFlags(ownership.mark(providerIds.get(tx.id))));
+    const providerId = providerIds.get(tx.id);
+    const mark = ownership.mark(providerId);
+    Object.assign(tx, cardMinimumFlags(mark));
+    // A partial payment can have a qualified ordinary note and receipt
+    // without owning a whole minimum. Let the usual progress reader count
+    // only that proven debit. Never remove a conflict or pending hold.
+    if (tx.cardMinimumBeforeClose === true && !mark && ownership.status === 'available'
+        && providerId != null && providerId !== '') {
+      const debit = crypto.hash('sha256', MinimumCategory.SOURCE + ':' + providerId);
+      if (evidence?.payments?.some(p => p.debitId === debit && p.evidence === 'card-payment-note'))
+        delete tx.cardMinimumBeforeClose;
+    }
   }
   packet.cardMinimumOwnership = ownership.status;
   if (ownership.unreadable.length) packet.cardMinimumUnreadable = ownership.unreadable;
