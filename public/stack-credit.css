@@ -14,6 +14,8 @@ html.stack-view .stack-credit.is-open .stack-credit-head { align-items: start; }
 html.stack-view .stack-credit-hd {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "t f" "s f"; align-items: center; column-gap: 10px;
 }
+/* A partial head (Forecast's display-only subtotal): the note spans its own row under the pair while collapsed too; the open rule below still wins when expanded. */
+html.stack-view .stack-credit-hd.is-partial { grid-template-areas: "t f" "s s"; }
 html.stack-view .stack-credit.is-open .stack-credit-hd { grid-template-columns: minmax(0, 1fr); grid-template-areas: "t" "f" "s"; }
 /* No visible descriptor under the name (Dale, 2026-11-20); the words stay for a screen reader only. */
 html.stack-view .stack-credit-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
