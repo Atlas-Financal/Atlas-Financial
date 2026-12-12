@@ -1646,18 +1646,7 @@
         totals.minimumsCoveredTrust = 'unavailable';
       }
     }
-    // The balance total is over the spend cards' snapshots (HELOC excluded, as
-    // above), with the weakest trust: a stale snapshot is counted and keeps the
-    // total estimated; only a card with no snapshot at all is excluded.
-    const withBalance = spendLines.filter(line => line.balance.amount !== null);
-    const noBalance = spendLines.filter(line => line.balance.amount === null).map(line => line.id);
-    totals.balance = !withBalance.length
-      ? { amount: null, trust: 'unavailable', completeness: 'none', excluded: noBalance,
-        reasons: [...new Set(spendLines.flatMap(line => line.balance.reasons))] }
-      : { amount: withBalance.reduce((sum, line) => sum + cents(line.balance.amount), 0) / 100,
-        trust: weakest(...withBalance.map(line => line.balance.trust)),
-        completeness: noBalance.length ? 'partial' : 'complete', excluded: noBalance,
-        reasons: noBalance.length ? ['some-balances-unavailable'] : [] };
+    totals.balance = cardBalanceTotal(lines);
     // The Credit deduction over every listed line, the HELOC included (the same membership as the minimums due): withheld
     // (amount null) when any line's deduction is, never a partial sum.
     const offDeduction = lines.filter(line => line.deduction.amount === null);
@@ -1668,6 +1657,20 @@
         reasons: [...new Set(lines.flatMap(line => line.deduction.reasons))] };
     Object.assign(totals, creditHeadTotals(lines, unconfirmedPayments));
     return { lines, totals, unconfirmedPayments };
+  }
+  // The initial publication and a display updated with newer snapshots
+  // must use the same membership, missing-card list and weakest trust.
+  function cardBalanceTotal(lines) {
+    const cards = lines.filter(line => line.id !== 'heloc');
+    const known = cards.filter(line => cents(line.balance?.amount) !== null);
+    const excluded = cards.filter(line => cents(line.balance?.amount) === null).map(line => line.id);
+    return !known.length
+      ? { amount: null, trust: 'unavailable', completeness: 'none', excluded,
+        reasons: [...new Set(cards.flatMap(line => line.balance?.reasons || []))] }
+      : { amount: known.reduce((sum, line) => sum + cents(line.balance.amount), 0) / 100,
+        trust: weakest(...known.map(line => line.balance.trust)),
+        completeness: excluded.length ? 'partial' : 'complete', excluded,
+        reasons: excluded.length ? ['some-balances-unavailable'] : [] };
   }
   function hasOpenCreditTarget(line) {
     const target = cents(line.target.amount);
@@ -1773,5 +1776,5 @@
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
   // release here: a hold clears only through the existing rules (an interest marker or category, or the existing posted evidence).
   const heldCardIds = unconfirmedCards => (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card).map(card => card.cardId);
-  return { currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure };
+  return { currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure };
 });

@@ -138,7 +138,11 @@
       }
       return balance === line.balance ? line : { ...line, balance };
     });
-    return { ...credit, lines };
+    // A scoped coverage hold deliberately suppresses totals. Only rebuild
+    // an admitted balance summary, never lift a hold or change spending.
+    const totals = credit.totals.balance?.completeness
+      ? { ...credit.totals, balance: CardPeriodMovement.cardBalanceTotal(lines) } : credit.totals;
+    return { ...credit, lines, totals };
   }
 
   const cashAssessmentByPeriod = new WeakMap();

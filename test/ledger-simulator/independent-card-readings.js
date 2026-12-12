@@ -83,7 +83,22 @@ async function proveIndependentCardReadings() {
   }
   const warm = await read(18, 22, 38, 190);
   assert.equal(warm.s.credit.totals.currentSubtotal.spent.amount, 60);
+  // The stock total is independent of purchase repayment, and excludes
+  // the line of credit. Calculate expected values from the fixture.
+  const checkBalance = (summary, expected, trust) => {
+    const { balance } = summary.credit.totals;
+    const shown = summary.credit.lines.filter(line => line.id !== 'heloc' && line.balance.amount !== null);
+    assert.equal(balance.amount, expected, 'total uses the latest snapshot for each card');
+    assert.equal(balance.amount, shown.reduce((sum, line) => sum + line.balance.amount, 0));
+    assert.equal(balance.trust, trust);
+    assert.equal(balance.completeness, 'partial');
+    assert.equal(balance.excluded.includes('heloc'), false);
+    assert.equal(balance.excluded.includes('mbna'), false);
+    assert.equal(balance.excluded.includes('travelvisa'), false);
+  };
+  checkBalance(warm.s, 422 + 190, 'calculated');
   const thin = await read(19, 42, null, 209);
+  checkBalance(thin.s, 442 + 209, 'calculated');
   assert.equal(manual(thin.s).balance.amount, 209, 'new balance survives even while the transaction feed is delayed');
   assert.equal(manual(thin.s).balance.trust, 'calculated');
   assert.match(thin.html, /\$209/);
@@ -97,6 +112,7 @@ async function proveIndependentCardReadings() {
   assert.equal(manual(older.s).balance.asOf, day);
   assert.equal(manual(older.s).balance.trust, 'estimated');
   assert.equal(manual(older.s).balance.observedAt, thin.checkedAt);
+  checkBalance(older.s, 451 + 209, 'estimated');
   assert.equal(manual(older.s).activityObservedAt, warm.checkedAt);
   assert.equal(older.s.credit.totals.currentSubtotal.spent.amount, 51);
   for (const [key, id] of [[context, household + 1], [{ accountMap: 'different' }, household]]) {
@@ -104,11 +120,13 @@ async function proveIndependentCardReadings() {
     assert.equal(other.liveOverlay.lastKnownCardActivity, undefined);
   }
   const recovered = await read(21, 51, 48, 228);
+  checkBalance(recovered.s, 451 + 228, 'calculated');
   assert.equal(manual(recovered.s).balance.amount, 228);
   assert.equal(manual(recovered.s).activityObservedAt, undefined);
   assert.equal(manual(recovered.s).spent.amount, 48);
   assert.equal(recovered.s.credit.totals.currentSubtotal.spent.amount, 99);
   const next = await read(22, 28, null, 238, '2026-10-02', '2026-10-02');
+  checkBalance(next.s, 428 + 238, 'calculated');
   assert.equal(manual(next.s).spent.amount, null, 'neither last period spending nor a synthetic zero');
   assert.equal(manual(next.s).balance.amount, 238);
   assert.equal(next.served.liveOverlay.lastKnownCardActivity, undefined);
