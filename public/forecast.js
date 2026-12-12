@@ -11384,7 +11384,7 @@
     try {
       recommendationReads = openRecommendationReads(plan, asOf, opts);
       const result = publishReconMatchesSpent(publishBillHistory(publishBillPaidStates(publishStackSummary(recommend(plan, asOf, opts), plan, asOf, opts))));
-      if (!estimatedDisplay) return result;
+      if (!estimatedDisplay) return publishUnconfirmedBillPayments(result, asOf, opts, budgetBillPostedLink);
       // These are inputs when the caller re-simulates with an override.
       const { simOptions, planOptions, ...published } = result;
       return { ...estimateRetainedFigures(published), simOptions, planOptions };
@@ -18504,7 +18504,7 @@
     ? require('./forecast-bills') : root.ForecastBills);
 
   const {
-    billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates, recordPeriodSnapshot,
+    billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments, recordPeriodSnapshot,
     publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-page-publication') : root.ForecastPagePublication);
