@@ -24,7 +24,7 @@
   cashWalkDate, classifyCurrentPeriodTransaction, commitmentCashDate, commitmentFlexibility,
   commitmentSettledBy, completeCashAtMorning, completedPayPeriodWindows, composeBalanceAfterDeductionsTerms,
   confidenceOrEstimated, confirmedHouseholdAmount, coverageListedOnce, coveringSpan, currentPeriodActualsPacket, 
-  debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, earlyReceiptCloseReason, earlyReceiptOpeningSeed,
+  debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, earlyReceiptCloseReason, earlyReceiptLegAccount, earlyReceiptOpeningSeed,
   earlyReceiptSeedOverlap, earlyReceiptSweptSeed, expandEvents, financialDate, finiteRecordedOpening, fundingSequence,
   futurePayPeriodOtherSpend, futureTimelineDaleDepositMaps, heldOutflowCycleSpend, heldOutflowReader, heldRemainder, householdRowSpent,
   historicalBillSettlementEvidence, historicalIncomeRowUnproven, historicalRemainingBills, historicalSettlementProven,
@@ -40,7 +40,7 @@
   periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodDisplayedBillAbs,
   periodPaidBillDisclosure, periodWaterfallBillLoad, periodWaterfallCombinedTrust, periodWaterfallTotalTrust,
   planCategoryTargetInvalid, planIncomeInvalidReason, planInputUnknowns, planSpendPaydayFunding,
-  postedAccountMovements, probeCardCoverage, publishedCurrentBalanceAmount, publishedVisaPayments,
+  postedAccountMovements, probeCardCoverage, singleIdentityIncomeReceipt, publishedCurrentBalanceAmount, publishedVisaPayments,
   qualifyHistoricalBillSettlement, qualifyHistoricalScheduledIncome, readyCardReserveCents, readyCloseCardReserveCents,
   reconTxFrom, reconcileCardPurchases, representedActualMap, representedKeySet, reserveFundingState,
   resolveDalePayrollWalk, resolvePaydayPeriodOpening, revolvingCardsGlance, roundCent, runningLeftoverFromAlloc,
@@ -875,6 +875,29 @@
     return { minimumGapDisplay, rows };
   }
 
+  // #2479 (Dot's FINISH, #2307 7660662760): an occurrence an identity already proved is not held, so it never carried the early-receipt
+  // leg that earlyReceiptSeedOverlap reads. When the packet links it to exactly one posted receipt dated BEFORE the occurrence, that
+  // receipt is its one leg, and the close and the carry then remove only what the exact opening provably holds (inside), add it in full
+  // when it is provably outside, and withhold when membership is unproven. Rows, dates, settlement and Surplus are kept: the leg is
+  // attached only to a row that has none, and never in a sealed lookback window (its recorded close stays).
+  function attachProvenEarlyLegs(byWindow, windows, asOf, opts) {
+    const packet = currentPeriodActualsPacket(opts);
+    if (!packet || !Array.isArray(packet.transactions)) return;
+    for (const window of windows || []) {
+      if (!window || window.role === 'lookback') continue;
+      for (const row of (byWindow && byWindow[window.id]) || []) {
+        if (!row || !row.id || !row.date || Array.isArray(row.earlyReceiptLegs)) continue;
+        const contribution = calendarIncomeContribution(row);
+        if (!(contribution > 0)) continue;
+        // The unique-claim proof: one entry, one posted transaction claimed once, equal amount. The window start is the farthest run-up.
+        const entry = singleIdentityIncomeReceipt(row.id, row.date, packet, addDays(row.date, -100), asOf);
+        const tx = entry && packet.transactions.find(t => t && String(t.id) === String(entry.transactionId));
+        if (!tx || !(tx.date < row.date)) continue;
+        row.earlyReceiptLegs = [{ date: tx.date, amount: roundCent(Math.min(Math.abs(Number(entry.actual)), contribution)),
+          pending: false, account: earlyReceiptLegAccount(tx) }];
+      }
+    }
+  }
   function calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts, opts) {
     opts = opts || {};
     const windows = opts.periodWindows || operatingPayPeriodWindows(plan, asOf);
@@ -966,6 +989,7 @@
       }
     }
     const incomeByWindow = calendarIncomeSections(plan, asOf, windows, opts);
+    attachProvenEarlyLegs(incomeByWindow, windows, asOf, opts);
     // ATLAS-026: the incumbent qualified exclusion selectors, computed
     // once per recommend. An occurrence is excluded from reliance only
     // when one of these sets contains it — raw plan-list entries that the
