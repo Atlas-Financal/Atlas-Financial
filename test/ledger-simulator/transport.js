@@ -100,7 +100,7 @@ function targetFor(source, day, name) {
   return faults[name]?.target?.(day) ?? 410000 + day;
 }
 // historyDays: the read span; a case that drives the live span passes it (default: the 120-day read).
-async function fetchPayload(source, day, faultName, previousWeekly, historyDays = 120) {
+async function fetchPayload(source, day, faultName, previousWeekly, historyDays = 120, recurringReply) {
   const p = structuredClone(source),
     f = faults[faultName];
   const targetId = targetFor(source, day, faultName);
@@ -144,7 +144,7 @@ async function fetchPayload(source, day, faultName, previousWeekly, historyDays 
       case 'tags':
         return { tags: p.tags };
       case 'recurring_items':
-        return { recurring_items: [], has_more: false };
+        return recurringReply ?? { recurring_items: [], has_more: false };
       case 'settings':
       case 'summary':
         return {};

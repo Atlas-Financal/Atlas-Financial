@@ -119,6 +119,7 @@ function expectSettled(result, postingDay, label) {
 async function proveBillOffDueDateEvidence() {
   expectSettled(read('bill-bills', 3), 3, 'due-day control');
   await proveLinkedPaydayBill();
+  await proveRecurringTransport();
 
   for (const [habit, day] of [
     ['bill-due-early-2', 1], ['bill-due-early-1', 2], ['bill-due-late-1', 4], ['bill-due-late-2', 5],
@@ -221,6 +222,41 @@ async function proveBillOffDueDateEvidence() {
     'the competing bill has its own earlier linked receipt');
   assert.ok(!competing.packet.representedActuals.some(row => row.id === 'glaze' && row.date === date(5)),
     'neither competing bill can claim the debit');
+}
+
+async function proveRecurringTransport() {
+  // Exercise the actual raw provider shape on both sides of the boundary.
+  // The recurring-items endpoint is unpaginated, unlike transactions.
+  const { fetchPayload } = require('./transport');
+  for (const [day, due, posted] of [[13, 14, 13], [14, 14, 13], [14, 13, 14]]) {
+    const row = { id: 77602, key: 'bills', label: 'Telephone', cents: 5800,
+      payee: 'Invented phone', when: posted, sync: posted };
+    const input = world(73, day, [{ start: posted, rows: [row],
+      entries: [{ id: row.id, key: row.key, cents: row.cents, day: posted }] }]);
+    const tx = input.payload.transactions.find(t => t.id === row.id);
+    tx.recurring_id = 77601;
+    const bill = { id: 'phone', label: 'Invented phone', amount: 58,
+      payingAccount: 'chequing-a', frequency: 'monthly', day: Number(date(due).slice(8)), confidence: 'confirmed' };
+    input.data.plan.bills.push(bill);
+    input.identity.rules.push({ eventId: bill.id, direction: 'debit', atlasAccountId: bill.payingAccount,
+      payeePattern: row.payee, lunchMoneyRecurringIds: [String(tx.recurring_id)] });
+    const anchor = '2026-08-' + date(due).slice(8);
+    const item = { id: tx.recurring_id, status: 'reviewed', description: row.payee,
+      transaction_criteria: { start_date: anchor, end_date: null, granularity: 'month', quantity: 1, anchor_date: anchor,
+        currency: 'cad', payee: tx.payee, amount: tx.amount, plaid_account_id: tx.plaid_account_id, manual_account_id: null },
+      overrides: {}, matches: { expected_occurrence_dates: [date(due)], missing_transaction_dates: [],
+        found_transactions: [{ date: tx.date, transaction_id: tx.id }] },
+      created_by: 1, created_at: '2026-08-01T00:00:00Z', updated_at: '2026-10-20T13:00:00Z', source: 'manual' };
+    for (const unexpected of [false, true]) {
+      const reply = { recurring_items: [item], ...(unexpected ? { has_more: false } : {}) };
+      const payload = await fetchPayload(input.payload, day, null, input.previousWeekly, 120, reply);
+      assert.equal(payload.recurringItems.read.unexpectedPaginationEvidence, unexpected);
+      const observed = Live.fromObservation({ ...input, payload });
+      const linked = observed.data.liveOverlay.currentPeriodActuals.representedActuals.filter(r => r.id === 'phone');
+      assert.deepEqual(linked.map(r => [r.date, r.postedOn, r.actual, r.occurrenceLink]),
+        unexpected ? [] : [[date(due), date(posted), 58, 'provider-matched']]);
+    }
+  }
 }
 
 async function proveLinkedPaydayBill() {
