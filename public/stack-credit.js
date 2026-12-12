@@ -172,7 +172,11 @@
   const balanceShown = line => line.id !== 'heloc' && !paidOfSpent(line) && amountOf(line.balance) != null;
   // Its screen-reader name says what the bare number measures (Atlas on #1454): "Last balance $X".
   // The visible text stays the number alone; role="img" makes the name the one announcement.
-  const balanceAttrs = line => `role="img" aria-label="Last balance ${esc(money(amountOf(line.balance)))}"`;
+  const balanceMoney = line => {
+    const value = amountOf(line.balance);
+    return progressMoney(value, (value < 0 && value > -0.5) || roundedToZero(line.target?.overLimitBy));
+  };
+  const balanceAttrs = line => `role="img" aria-label="Last balance ${esc(balanceMoney(line))}"`;
 
   // Owner (Dale, 2026-12-10; #821 7573426758, 7573481997; B5 ruling #2307 7573909703): a card with no transaction feed, or a fed
   // card whose period spending is PROVED zero (published $0, no reasons, not held), has no paid back / spent pair to show. Its
@@ -188,13 +192,13 @@
   function minimumFigureHtml(line, view) {
     const published = amountOf(line.minimum);
     const reasons = line.minimum && Array.isArray(line.minimum.reasons) ? line.minimum.reasons : [];
-    if (published > 0) return `<span class="stack-credit-mn${est(view, trustOf(line.minimum))}">Minimum ${esc(repaymentMoney(published))}</span>`;
+    if (published > 0) return `<span class="stack-credit-mn${est(view, trustOf(line.minimum))}">Minimum ${esc(progressMoney(published, hidesShortfall(amountOf(line.minimumPaid), published)))}</span>`;
     return published === 0 || (published == null && reasons.includes('no-minimum-due-in-period')) ? '' : dash;
   }
   // The card's reported balance under its name: the published fact at its own trust, never in the pair or a total. A card
   // with no published balance (another period, none reported) has no second line, never a dash or a $0. The credit line has none.
   const balanceLineHtml = (line, view) => line.id !== 'heloc' && amountOf(line.balance) != null
-    ? `<small class="stack-credit-bal${est(view, trustOf(line.balance))}" data-stack-credit-row-balance ${balanceAttrs(line)}>${esc(money(amountOf(line.balance)))}</small>` : '';
+    ? `<small class="stack-credit-bal${est(view, trustOf(line.balance))}" data-stack-credit-row-balance ${balanceAttrs(line)}>${esc(balanceMoney(line))}</small>` : '';
 
   function holdNote(line, date) {
     if (line.cardActivityHold !== true) return '';
@@ -268,16 +272,16 @@
   // "Minimum" (with its ✓ when covered, "Not due this period" when no minimum is due), "Paid back" (the row's X), "Over the limit by"
   // (only when the card is over), and "Target", each Forecast's published figure; then the dated transactions.
   // "Over the limit by": Forecast's published part of the target, printed only when the card is over (a positive amount).
-  const overLimitRow = (line, view, rowHtml, soft, formatMoney) => {
+  const overLimitRow = (line, view, rowHtml, soft) => {
     const by = line.target && typeof line.target === 'object' ? amountOf({ amount: line.target.overLimitBy }) : null;
-    return by != null && by > 0 ? rowHtml('Over the limit by', soft(formatMoney(by), est(view, trustOf(line.target)))) : '';
+    return by != null && by > 0 ? rowHtml('Over the limit by', soft(repaymentMoney(by), est(view, trustOf(line.target)))) : '';
   };
   // "Target": the published repayment target with its own trust; a withheld target is a dash.
   const targetRow = (line, view, rowHtml, soft) => {
     const target = amountOf(line.target);
     // The plain published target; an unknown zero is the dash, never "$0".
     return rowHtml('Target', target != null && !isUnknownZero(line.target)
-      ? soft(repaymentMoney(target), est(view, trustOf(line.target))) : dash);
+      ? soft(progressMoney(target, target === amountOf(line.minimum) && hidesShortfall(amountOf(line.minimumPaid), target)), est(view, trustOf(line.target))) : dash);
   };
   function unconfirmedPaymentsHtml(payments, h) {
     const noticed = Array.isArray(payments) ? payments.filter(payment => payment.silentDestination !== true) : [];
@@ -357,12 +361,12 @@
     // Posted payments only (Forecast's qualified paying-side total, passed through as postedPaymentSent): a pending payment
     // is never in it. Not published (an estimate, a gap, nothing sent) prints the dash, never $0.
     const sent = amountOf(line.postedPaymentSent);
-    out += rowHtml('Paid this pay period', sent != null ? soft(formatMoney(sent), est(view, trustOf(line.postedPaymentSent))) : dash);
+    out += rowHtml('Paid this pay period', sent != null ? soft(progressMoney(sent, hidesShortfall(sent, r.min)), est(view, trustOf(line.postedPaymentSent))) : dash);
     // The part of the payments that went to the minimum is Forecast's minimumPaid; the tick is the existing published
     // coverage flag (posted payments only). A minimum not due and an unknown one stay different.
     const toMinimum = amountOf(line.minimumPaid);
     out += rowHtml('To the minimum', r.min != null
-      ? (toMinimum != null ? soft(repaymentMoney(toMinimum), est(view, trustOf(line.minimumPaid))) : dash)
+      ? (toMinimum != null ? soft(progressMoney(toMinimum, hidesShortfall(toMinimum, r.min)), est(view, trustOf(line.minimumPaid))) : dash)
         + (r.ok ? ' ' + soft('✓', r.tickSoft) : '')
       : r.notDue ? 'Not due this period' : dash);
     if (r.x != null) out += rowHtml('Paid back', (r.paidPending ? PENDING_MARK : '')
@@ -371,7 +375,7 @@
     // stillToPayBack, which counts every payment against the whole repayment target). Withheld or absent prints the dash, never $0.
     out += rowHtml('Still to pay back', still != null
       ? soft(together ? groupMoney(still) : repaymentMoney(still), est(view, trustOf(line.currentPurchaseRemainder))) : dash);
-    out += overLimitRow(line, view, rowHtml, soft, formatMoney);
+    out += overLimitRow(line, view, rowHtml, soft);
     // The Target row only where it says something the Spent row does not: hidden when both qualified figures are present and equal.
     const target = amountOf(line.target), spent = amountOf(line.spent);
     const repeats = target != null && spent != null && !isUnknownZero(line.target) && sameFigure(target, spent)
@@ -394,7 +398,7 @@
         : rowHtml('Minimum', r.notDue ? 'Not due this period' : dash))
       + (!heloc && r.x != null ? rowHtml(r.sentOnly ? 'Confirmed payment sent' : 'Paid back',
         (r.paidPending ? PENDING_MARK : '') + soft(paidMoney(r), est(view, trustOf(r.sentOnly ? line.confirmedPaymentSent : r.repaidCurrent ? line.currentPurchaseRepayment : line.paidBack)))) : '')
-      + (heloc ? '' : overLimitRow(line, view, rowHtml, soft, formatMoney) + targetRow(line, view, rowHtml, soft))
+      + (heloc ? '' : overLimitRow(line, view, rowHtml, soft) + targetRow(line, view, rowHtml, soft))
       + (heloc ? '' : tailRows(line, r, view, rowHtml, soft));
   }
   function sheetHtml(line, h, view) {
@@ -410,7 +414,7 @@
       + (line.cardActivityHold === true ? '<p>' + escape(holdNote(line, formatDate)) + '</p>' : '')
       + (r.x != null || r.target != null || r.min != null || !balanceShown(line)
         ? `<div class="stack-sheet-big stack-credit-big stack-n">${figureHtml(r)}</div>`
-        : `<div class="stack-sheet-big stack-n${est(view, trustOf(line.balance))}" data-stack-credit-balance ${balanceAttrs(line)}>${escape(formatMoney(amountOf(line.balance)))}</div>`)
+        : `<div class="stack-sheet-big stack-n${est(view, trustOf(line.balance))}" data-stack-credit-balance ${balanceAttrs(line)}>${escape(balanceMoney(line))}</div>`)
       + '<dl>' + (heloc || line.cardActivityHold === true ? oldRows(line, r, view, rowHtml, soft, formatMoney, heloc) : cardRows(line, r, view, rowHtml, soft, formatMoney))
       + '</dl>'
       + (heloc ? '' : cardTransactionsHtml(line, tx, h) + unconfirmedPaymentsHtml(view?.stackSummary?.credit?.unconfirmedPayments, h));

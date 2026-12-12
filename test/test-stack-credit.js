@@ -755,7 +755,8 @@ console.log('5d. the right side of a no-feed card or a proved-zero card is its m
   ok(missingIsZero !== src && run(missingIsZero) === false, 'MUTANT: a missing spent figure read as zero is caught');
   const headNoFeedBlind = src.replace("line && line.id !== 'heloc' && !unobservedNoFeed(line) && isUnknownZero(line.target)", "line && line.id !== 'heloc' && isUnknownZero(line.target)");
   ok(headNoFeedBlind !== src && /\$0 \/ —$/.test(headFor([fedLine, nfLine], headNoFeedBlind)), 'MUTANT: a head that lets a no-feed card\'s unknown-zero target dash the total is caught');
-  const balInPair = src.replace("return `<span class=\"stack-credit-mn${est(view, trustOf(line.minimum))}\">Minimum ${esc(repaymentMoney(published))}</span>`;", "return `<span class=\"stack-credit-mn\">Minimum ${esc(repaymentMoney(amountOf(line.balance) || published))}</span>`;");
+  const balInPair = src.replace('progressMoney(published, hidesShortfall(amountOf(line.minimumPaid), published))',
+    'repaymentMoney(amountOf(line.balance) || published)');
   ok(balInPair !== src && run(balInPair) === false, 'MUTANT: the balance read as the right-hand figure ("owed") is caught');
 }
 

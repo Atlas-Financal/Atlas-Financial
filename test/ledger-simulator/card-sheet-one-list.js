@@ -41,7 +41,33 @@ async function proveCardSheetOneList() {
   assert.match(text(small.sheet('travelvisa')), /Spent this pay period \$7 .*Target \$20/, 'a Target above Spent is shown');
   assert.doesNotMatch(words, /Target/, 'a Target equal to Spent is hidden');
 
-  // The head and the card row are unchanged: the new words live only in the sheet.
+  // A whole-dollar rendering must not turn a short payment into a full
+  // one, or turn either sign of a real balance into zero.
+  for (const [balance, shown] of [[0.37, '$0.37'], [-0.37, '−$0.37'], [100.37, '$100.37'], [0, '$0']]) {
+    const short = await render([{ ...R.named, amount: 19.64 }, { ...R.receipt, amount: -19.64 }], data => {
+      const card = data.debts.find(c => c.id === 'travelvisa');
+      card.balance = balance;
+      card.limit = 100;
+      data.liveOverlay.overlays.find(row => row.locator === 'debts:travelvisa' && row.field === 'balance').proposedValue = balance;
+    });
+    const line = short.line('travelvisa'), cardHtml = short.page.blockHtml('credit');
+    const details = text(short.sheet('travelvisa'));
+    assert.equal(line.minimumCovered.value, false);
+    assert.equal(line.minimumPaid.amount, 19.64);
+    assert.match(details, /Paid this pay period \$19\.64 To the minimum \$19\.64 /);
+    assert.doesNotMatch(details, /To the minimum [^ ]+ ✓/);
+    assert.ok(text(cardHtml).includes('Travel ' + shown + ' Minimum $20'));
+    assert.ok(cardHtml.includes('aria-label="Last balance ' + shown + '"'));
+    if (balance > 100) assert.match(details, /Over the limit by \$0\.37/);
+  }
+
+  const fractionalDue = await render([{ ...R.named, amount: 20 }, { ...R.receipt, amount: -20 }], data => {
+    data.plan.obligations.find(o => o.debtId === 'travelvisa').amount = 20.37;
+  });
+  assert.match(text(fractionalDue.page.blockHtml('credit')), /Minimum \$20\.37/);
+  assert.match(text(fractionalDue.sheet('travelvisa')), /To the minimum \$20 .*Target \$20\.37/);
+  assert.equal(fractionalDue.line('travelvisa').minimumCovered.value, false);
+  // The detail labels belong only on the sheet.
   assert.doesNotMatch(text(mixed.page.blockHtml('credit')), /Spent this pay period|Paid this pay period|To the minimum/, 'the head and rows carry none of the sheet\'s words');
 }
 
