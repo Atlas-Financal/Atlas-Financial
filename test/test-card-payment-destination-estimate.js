@@ -275,7 +275,10 @@ console.log('8. The assistant packet: forward walks withheld, the rest estimated
   const credit = p.current.creditRepayments;
   const paid = credit.lines.find(row => row.id === 'travelvisa');
   check(credit.trust === 'estimated' && est(credit), 'Credit repayments disclose the coverage estimate');
-  check(paid.paidBack === 0 && paid.paidBackTrust === 'estimated', 'the zero allocated to this card is not an exact no-payment verdict');
+  const generic = degraded.period.stackSummary.credit.lines.find(row => row.id === 'travelvisa').paidBack;
+  check(generic.amount === 0 && generic.trust === 'estimated', 'the generic allocation remains an estimated zero');
+  check(paid.paidBack === null && paid.paidBackTrust === 'unavailable' && paid.target === null,
+    'no payment is attributed to unobserved purchases');
   check(!Object.hasOwn(credit, 'unconfirmedPaymentCount'), 'an ordinary unassigned Bills transfer stays silent as on the page');
   const savingsRows = [purchase, cashLeg(105, {}, 'savings')];
   const options = { reserveSavings: true, savingsOpening: 300 };
@@ -293,9 +296,12 @@ console.log('8. The assistant packet: forward walks withheld, the rest estimated
   }).current.creditRepayments, { status: 'unavailable', reason: 'pin-unavailable' },
   'settlement withholding takes precedence over the count and estimate');
   const resolved = packetOf([purchase, cashLeg(105, { notes: TRAVEL })]).current.creditRepayments;
+  const assigned = run(world([purchase, cashLeg(105, { notes: TRAVEL })])).period.stackSummary.credit;
+  check(assigned.lines.find(row => row.id === 'travelvisa').paidBack.amount === 105,
+    'a resolved transfer counts on its own card');
   check(!resolved.cardCoverageEstimate && !Object.hasOwn(resolved, 'unconfirmedPaymentCount')
-    && resolved.lines.find(row => row.id === 'travelvisa').paidBack === 105,
-  'a resolved transfer counts on its own card and no disclosure remains');
+    && resolved.lines.find(row => row.id === 'travelvisa').paidBack === null,
+    'the destination is resolved but purchase repayment is still unproved');
   check(!JSON.stringify(p).includes('AB123') && !/coverageRef/.test(JSON.stringify(p.forecast)), 'no provider reference reaches the packet');
   // Packet tag audit against the withheld twin; packet numbers against the truth.
   const flat = (o, pre = '', m = {}) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) {

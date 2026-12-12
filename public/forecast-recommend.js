@@ -3641,7 +3641,10 @@
         // Without a combined Savings ledger, only the published future
         // sweeps leave this walk. There is no assumed active-period sweep.
         const sweep = previous?.role === 'future' ? savingsCents(previous.paydaySweep) : 0;
-        if (sweep == null) { supported = false; continue; }
+        // The planned remainder can include an elapsed salary missing
+        // from the actual opening. Do not mix the two cash bases. No
+        // change to the scheduled sweep or to the period's Surplus.
+        if (sweep == null || (sweep > 0 && sweep !== previousPeriodClose)) { supported = false; continue; }
         swept += sweep;
         const days = sim.daily.filter(day => day.date >= start && day.date <= end)
           .map(day => ({ date: day.date, cents: Number.isFinite(day.balance) ? Math.round(day.balance * 100) - swept : null }));

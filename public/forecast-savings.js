@@ -2827,12 +2827,16 @@
       // Budget assessment. The pot is never added to operating cash. The
       // next sweep is on a later day and cannot affect this slice. Do not
       // publish a path if a later reconciliation invalidates its close.
-      if (context.operatingPaths && !estimate && !cardBasis) {
+      // Savings may hypothesize an elapsed receipt at the close, but
+      // operating cash cannot assume either its arrival or a recovery
+      // date. A following sweep built on that hypothesis is unsupported.
+      if (context.operatingPaths && !estimate && !cardBasis && (current || !planning.unreceivedCents)) {
         const opening = current ? savingsCents(sim.weeks?.[0]?.opening, true) : previousClose.operating;
         const periodDays = path.daily.filter(day => day.date >= period.start && day.date <= period.end);
         context.operatingPaths.set(period.end, {
           opening, sweep: arrived, floor,
-          days: periodDays.map(day => ({ date: day.date, cents: day.operating })),
+          days: periodDays.map(day => ({ date: day.date, cents: day.operating
+            - (day.date >= planning.end ? planning.unreceivedCents : 0) })),
           backingGap: periodDays.find(day => day.pot < 0)?.date || null,
         });
       }

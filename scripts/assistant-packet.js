@@ -1223,7 +1223,8 @@ function currentCreditRepayments(credit) {
     status: 'ok',
     source: 'Forecast.payPeriodViews.stackSummary.credit.lines',
     ...(unconfirmedPaymentCount ? { unconfirmedPaymentCount } : {}),
-    lines: lines.map(({ id, label, paidBack, target, cardActivityHold, cardActivityAsOf, confirmedPaymentSent }) => {
+    lines: lines.map(({ id, label, paidBack, target, cardActivityHold, cardActivityAsOf, confirmedPaymentSent,
+      state, spent, currentPurchaseRepayment }) => {
       if (cardActivityHold === true) {
         // The hosted Budget page can show the dated card reading; this
         // packet's current-only fields must not repeat it as the new reading.
@@ -1234,7 +1235,21 @@ function currentCreditRepayments(credit) {
           ...(cardActivityAsOf
             ? { retainedAsOf: cardActivityAsOf } : {}) };
       }
-      // Stack withholds a zero target when Forecast could not establish new charges.
+      // Match the current Credit row (StackCredit.readLine). A payment of
+      // prior debt is not repayment of this period's spending. The existing
+      // target slot carries that same row's divisor, never a fallback minimum.
+      if (id !== 'heloc' && state !== 'not-a-spend-card') {
+        const charges = Number.isFinite(spent?.amount) ? money(spent.amount) : null;
+        const repaid = charges != null && Number.isFinite(currentPurchaseRepayment?.amount)
+          ? money(currentPurchaseRepayment.amount) : null;
+        return {
+          id, label, paidBack: repaid,
+          paidBackTrust: repaid == null ? 'unavailable' : currentPurchaseRepayment.trust,
+          paidBackIncludesPending: false,
+          target: charges, newChargesUnavailable: charges == null,
+        };
+      }
+      // The facility retains its separate transfer and target measures.
       const chargesUnknown = target?.reasons?.includes('new-charges-unavailable') === true;
       return {
         id, label,

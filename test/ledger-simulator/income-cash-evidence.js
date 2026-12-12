@@ -73,6 +73,11 @@ function proveIncomeAmounts() {
     assert.ok(sim.events.every(e => Number.isFinite(e.amount)));
   }
   assert.equal(walk(plan({ amount: 65 }), { incomeOccurrenceAdjust: () => ({ amount: null }) }).shortfall, 35);
+  for (const amount of [false, 'bad', [], undefined]) {
+    held(walk(plan({ amount })));
+    assert.equal(walk(plan({ amount }), { incomeOccurrenceAdjust: () => ({ amount: 65 }) }).ending, -35);
+    assert.equal(walk(plan({ amount }), { incomeOccurrenceAdjust: () => ({ omit: true }) }).ending, -100);
+  }
   const early = plan({});
   early.opening.representedEvents.push({ id: 'pay', date: payday, effectiveAsOf: start, postedOn: start });
   assert.equal(walk(early).shortfall, 100, 'qualified deposit is already inside opening cash');

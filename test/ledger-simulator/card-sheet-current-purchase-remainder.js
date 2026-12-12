@@ -13,7 +13,7 @@ const { loadStackPage } = require('../lib/budget-page-harness');
 const text = html => html.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 const fig = (amount, trust = 'calculated', reasons = []) => ({ amount, trust, reasons });
 
-async function served(purpose, edit) {
+function paymentObservation(purpose, edit) {
   const fixture = require('../fixtures/card-purchase-coverage-data');
   const Live = require('../../scripts/live-plan');
   const x = fixture('backfill');
@@ -24,12 +24,22 @@ async function served(purpose, edit) {
   if (purpose) fixture.confirm(x, 'invented-purpose', 80002, 80003,
     purpose === 'purchases' ? [[80001, 80]] : [], purpose === 'purchases' ? 0 : 80,
     purpose === 'purchases' ? null : 'prior-debt');
-  const page = await loadStackPage({ data: Live.fromObservation(x).data });
+  return { data: Live.fromObservation(x).data, cardId: x.cardId };
+}
+
+async function served(purpose, edit) {
+  const { data, cardId } = paymentObservation(purpose, edit);
+  const page = await loadStackPage({ data });
   assert.equal(page.status(), 'rendered');
   const ctx = page.context();
   const view = ctx.recommendation.payPeriodViews.find(v => v.start === page.selectedKey());
-  const line = view.stackSummary.credit.lines.find(row => row.id === x.cardId);
-  return { line, sheet: text(page.sandbox.StackSheet.html(ctx, 'card:' + x.cardId)),
+  const line = view.stackSummary.credit.lines.find(row => row.id === cardId);
+  const packet = require('../../scripts/assistant-packet').buildPacket({ data, periods: null, questionsMarkdown: '', env: {} });
+  const answer = packet.current.creditRepayments.lines.find(row => row.id === cardId);
+  assert.deepEqual(Object.keys(answer).sort(), ['id', 'label', 'newChargesUnavailable', 'paidBack',
+    'paidBackIncludesPending', 'paidBackTrust', 'target'], 'the answer adds no fields');
+  const pair = [answer.paidBack, answer.target, answer.paidBackTrust, answer.paidBackIncludesPending];
+  return { line, pair, sheet: text(page.sandbox.StackSheet.html(ctx, 'card:' + cardId)),
     cardRow: text(page.blockHtml('credit')) };
 }
 
@@ -38,6 +48,7 @@ async function proveCardSheetCurrentPurchaseRemainder() {
   //    Expected by hand: Paid back 0, so Still to pay back is 80 - 0 = 80. The broader stillToPayBack (target minus ALL payments)
   //    reads 0 here, which is what the sheet used to print under "Paid back $0".
   const prior = await served('prior-debt');
+  assert.deepEqual(prior.pair, [0, 80, 'calculated', false], 'prior debt did not repay current spending');
   assert.equal(prior.line.spent.amount, 80, 'invented spend');
   assert.equal(prior.line.currentPurchaseRepayment.amount, 0, 'a payment proved to be prior debt repaid none of this period');
   assert.equal(prior.line.currentPurchaseRemainder.amount, 80, 'the published remainder is spent minus current-purchase paid back');
@@ -47,12 +58,14 @@ async function proveCardSheetCurrentPurchaseRemainder() {
 
   // 2. The same payment proved to repay the purchase: Still to pay back is a known zero from two known inputs.
   const current = await served('purchases');
+  assert.deepEqual(current.pair, [80, 80, 'calculated', false], 'this allocation repaid current spending');
   assert.equal(current.line.currentPurchaseRepayment.amount, 80);
   assert.equal(current.line.currentPurchaseRemainder.amount, 0, 'a proved zero (80 - 80), not a manufactured one');
   assert.match(current.sheet, /Paid back \$80 Still to pay back \$0\b/, 'prints the proved zero: ' + current.sheet);
 
   // 3. An unallocated payment: the repayment is unknown, so the remainder is withheld (a dash), never a zero.
   const ambiguous = await served(null);
+  assert.deepEqual(ambiguous.pair, [null, 80, 'unavailable', false], 'unallocated is not zero and not paid');
   assert.equal(ambiguous.line.currentPurchaseRemainder.amount, null, 'withheld while the repayment is unknown');
   assert.equal(ambiguous.line.currentPurchaseRemainder.trust, 'unavailable');
   assert.ok(ambiguous.line.currentPurchaseRemainder.reasons.includes('current-purchase-remainder-unavailable'));
@@ -90,5 +103,5 @@ async function proveCardSheetCurrentPurchaseRemainder() {
   }
 }
 
-module.exports = { proveCardSheetCurrentPurchaseRemainder };
+module.exports = { proveCardSheetCurrentPurchaseRemainder, paymentObservation };
 if (require.main === module) proveCardSheetCurrentPurchaseRemainder().catch(error => { console.error(error); process.exitCode = 1; });

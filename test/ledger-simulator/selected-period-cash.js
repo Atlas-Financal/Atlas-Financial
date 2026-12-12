@@ -65,15 +65,12 @@ async function proveSelectedPeriodCash() {
     assert.match(get(), /\$55 needed at the low point/);
     assert.match(get(), /Sep 22.*Bills.*Sep 25/);
     const next = views.find(v => v.role === 'future');
-    if (combined) {
-      // The combined projection places the expected unobserved pay at
-      // period end. It sweeps the full 545 at the boundary, irrespective
-      // of the earlier shortfall. The next pay adds another 1,000.
-      assert.equal(a.closing, 1045);
-      assert.equal(next.stackSummary.cashAssessment.closing, 1500);
-    } else assert.equal(a.closing, 45);
+    assert.equal(a.closing, 45, 'unobserved prior pay does not arrive at close');
+    if (combined) assert.equal(next.stackSummary.cashAssessment.status, 'unknown',
+      'a sweep based on an assumed receipt has no dated cash proof');
+    else assert.equal(next.stackSummary.cashAssessment.closing, 1045);
     page.selectPeriod(next.start);
-    assert.match(get(), /Covered/);
+    assert.match(get(), combined ? /Unknown/ : /Covered/);
     assert.doesNotMatch(get(), /Temporary shortfall/);
     const prior = views.find(v => v.lookback);
     if (prior) {
@@ -85,6 +82,13 @@ async function proveSelectedPeriodCash() {
   assert.equal(unpaid.assessment.status, 'shortfall');
   assert.equal(unpaid.assessment.required, 25);
   assert.equal(unpaid.assessment.recoveryDay, null);
+  const later = unpaid.views.filter(v => v.role === 'future');
+  assert.equal(later[0].stackSummary.cashAssessment.closing, 975);
+  assert.equal(later[1].stackSummary.cashAssessment.status, 'unknown', 'different opening behind the sweep');
+  const assumed = await read({ combined: true, price: 600, income: 0 });
+  assert.equal(assumed.assessment.status, 'shortfall');
+  assert.equal(assumed.assessment.recoveryDay, null, 'no invented recovery at period end');
+  assert.equal(assumed.assessment.closing, -125);
   const sameDay = await read({ date: '2026-09-25' });
   assert.equal(sameDay.assessment.status, 'covered');
   assert.equal(sameDay.assessment.low, 75);

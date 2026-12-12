@@ -3275,11 +3275,8 @@
     }
     // H2-12: a yearly income stream on a day its month never has is unknown, not silently dropped.
     if (impossibleYearlyDates(stream, start, end).size > 0) return 'plan-date-invalid';
-    const override = incomeOverrideState(opts || {}, stream.id);
-    const monthly = stream.scenarioMonthly ? stream.scenarioMonthly[(opts && opts.scenario) || 'expected'] : null;
-    const ownAmountUsed = !override.present && !override.invalid && monthly == null;
-    if (ownAmountUsed && stream.amount != null && scheduledAmountValue(stream.amount) == null
-        && occurrences(stream, start, end).length) return 'plan-amount-invalid';
+    // Prices depend on the occurrence. The walk and the waterfall each
+    // check the effective receipt after an omission or replacement.
     return null;
   }
 

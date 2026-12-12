@@ -140,7 +140,10 @@ function directRecommend(x, eff) {
 }
 
 test('packet: live Credit repayments withhold with the Budget settlement gate', async () => {
-  const { data } = require('./fixtures/figures-inputs/card-hold-release.json');
+  // Use a proved current-purchase allocation. A posted transfer alone no
+  // longer establishes a positive repayment on the Credit row.
+  const { paymentObservation } = require('./ledger-simulator/card-sheet-current-purchase-remainder');
+  const { data } = paymentObservation('purchases');
   const packetFor = data => Assistant.buildPacket({ data, periods: null, questionsMarkdown: '', env: {} });
   const normal = packetFor(data);
   assert.equal(normal.current.creditRepayments.status, 'ok');

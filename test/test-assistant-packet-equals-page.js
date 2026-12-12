@@ -290,11 +290,12 @@ async function checkHeldStackBills() {
     };
     const released = repayments('card-hold-release');
     const card = released.find(line => line.id === 'travelvisa');
-    ok(card?.paidBack === 105 && card.target === 25 && card.newChargesUnavailable,
-      'the packet copies the current Credit payment and published nonzero target');
+    ok(card?.paidBack === null && card.target === null && card.newChargesUnavailable
+      && card.paidBackTrust === 'unavailable',
+      'the generic payment and minimum cannot stand in for unobserved card progress');
     const unknown = released.find(line => line.id === 'cashback');
-    ok(unknown?.paidBack === 0 && unknown.target === null && unknown.newChargesUnavailable,
-      'a known zero payment survives beside an unavailable Credit target');
+    ok(unknown?.paidBack === null && unknown.target === null && unknown.newChargesUnavailable,
+      'no observed spending means no invented zero toward purchases');
     const heloc = released.find(line => line.id === 'heloc');
     ok(heloc?.target === 0 && !heloc.newChargesUnavailable, 'a known zero target stays zero');
     const held = repayments('card-paid-held').find(line => line.id === 'travelvisa');
