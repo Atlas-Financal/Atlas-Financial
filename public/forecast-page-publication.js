@@ -105,6 +105,42 @@
     }));
   }
 
+  function datedCardBalance(balance, asOf) {
+    return heldCents(balance) !== null && savingsDate(balance.asOf) && balance.asOf <= asOf
+      && ['calculated', 'estimated', 'verified'].includes(balance.trust);
+  }
+  // An independent balance still advances when movement coverage thins.
+  // Never capture a displayed fallback as a new observation.
+  function cardDisplaySnapshot(lines, period, asOf) {
+    const balances = lines.filter(line => line.id !== 'heloc' && !line.balance?.observedAt && datedCardBalance(line.balance, asOf))
+      .map(({ id, balance }) => ({ id, balance }));
+    const cards = lines.filter(card => !card.activityObservedAt && !card.cardActivityHold && Number.isFinite(card.spent.amount))
+      .map(({ deduction, ...line }) => line);
+    return { start: period.start, end: period.end, cards, balances };
+  }
+  // Stock and period activity have separate clocks. Use the latest dated
+  // balance for display only, after deductions and totals have been decided.
+  function latestCardBalances(credit, currentLines, activity, asOf) {
+    const prior = Array.isArray(activity?.balances) ? activity.balances : [];
+    const lines = credit.lines.map((line, i) => {
+      if (line.id === 'heloc' || currentLines[i]?.id !== line.id) return line;
+      const current = currentLines[i].balance;
+      const held = prior.find(row => row?.id === line.id);
+      let balance = current;
+      const dated = datedCardBalance(current, asOf);
+      if (datedCardBalance(held?.balance, asOf) && Number.isFinite(Date.parse(held.observedAt))
+        && (!dated || held.balance.asOf > current.asOf)) {
+        balance = { ...held.balance, trust: 'estimated', observedAt: held.observedAt };
+      } else if (!dated && line.activityObservedAt && datedCardBalance(line.balance, asOf)) {
+        balance = { ...line.balance, trust: 'estimated', observedAt: line.activityObservedAt };
+      } else if (!dated && line.cardActivityHold) {
+        return line;
+      }
+      return balance === line.balance ? line : { ...line, balance };
+    });
+    return { ...credit, lines };
+  }
+
   const cashAssessmentByPeriod = new WeakMap();
   function publishStackSummary(result, plan, asOf, opts) {
     for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
@@ -131,6 +167,7 @@
         periodCardCreditByPeriod.set(view, cardCredit);
       }
       let credit = cardCredit?.credit || null;
+      const currentLines = credit?.lines;
       let creditBreakdown = stackCreditBreakdown(cardCredit, bills);
       const activity = opts?.lastKnownCardActivity;
       // Keep the current deduction and its trust. If the dropdown cannot
@@ -177,6 +214,10 @@
         // The Credit head sums the lines the page shows, a retained line included (OD-052, BUILD 7).
         credit = { ...credit, totals: { ...credit.totals, ...CardPeriodMovement.creditHeadTotals(credit.lines, credit.unconfirmedPayments) } };
         creditBreakdown = stackCreditBreakdown(cardCredit, bills, credit);
+      }
+      if (credit && view.role === 'active' && !view.capturedClose && (credit.lines !== currentLines || activity)) {
+        const samePeriod = activity?.start === view.start && activity.end === view.end;
+        credit = latestCardBalances(credit, currentLines, samePeriod ? activity : null, asOf);
       }
       // The payday assumption still serves planning. Once the active payroll is
       // To confirm, its unverified amount cannot support the Stack waterfall.
@@ -1457,7 +1498,7 @@
   }
 
   return {
-    billPaidState, budgetSettlementIndependentFacts, heldCardLineCoversPayerGap, otherIncomeReceiptScope, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments,
+    billPaidState, budgetSettlementIndependentFacts, cardDisplaySnapshot, heldCardLineCoversPayerGap, otherIncomeReceiptScope, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments,
     publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown, cashAssessmentByPeriod,
   };
 });

@@ -296,6 +296,15 @@ function lastKnownCardActivity(previous, display, current) {
     && previous.start === current.start && previous.end === current.end;
   const cards = new Map((samePeriod ? previous.cards : []).map(card => [card.id, card]));
   const asOf = Forecast.budgetAsOf(data);
+  // Keep the most recent dated balance separately from the last coherent
+  // activity row. A newer fetch can return an older account snapshot.
+  const balances = new Map((samePeriod ? previous.balances || [] : []).map(row => [row.id, row]));
+  for (const { id, balance } of current.balances || []) {
+    const prior = balances.get(id);
+    if (!prior || (Date.parse(checkedAt) > Date.parse(prior.observedAt) && balance.asOf >= prior.balance.asOf)) {
+      balances.set(id, { id, balance: structuredClone(balance), observedAt: checkedAt });
+    }
+  }
   for (const card of current.cards) {
     const held = cards.get(card.id);
     // A newer reading replaces the held line, except one whose Paid back is withheld only for incomplete payer coverage
@@ -305,7 +314,8 @@ function lastKnownCardActivity(previous, display, current) {
       cards.set(card.id, { ...card, asOf, observedAt: checkedAt });
     }
   }
-  return { context, householdAccountId, start: current.start, end: current.end, cards: [...cards.values()] };
+  return { context, householdAccountId, start: current.start, end: current.end,
+    cards: [...cards.values()], balances: [...balances.values()] };
 }
 
 function compatibleSavingsDisplay(previous, current) {
@@ -526,9 +536,11 @@ function create() {
       const period = Forecast.spendingCycle(data.plan, asOf);
       if (!period || period.start !== held.start || period.end !== held.end) return data;
       const cards = held.cards.filter(card => card.asOf <= asOf && Date.parse(card.observedAt) < Date.parse(checkedAt));
-      if (!cards.length) return data;
+      const balances = held.balances.filter(row => row.balance.asOf <= asOf && Date.parse(row.observedAt) < Date.parse(checkedAt));
+      if (!cards.length && !balances.length) return data;
       return { ...data, liveOverlay: { ...data.liveOverlay,
-        lastKnownCardActivity: structuredClone({ start: held.start, end: held.end, cards }) } };
+        lastKnownCardActivity: structuredClone({ start: held.start, end: held.end, cards,
+          ...(balances.length ? { balances } : {}) }) } };
     },
     noteAttempt(context, attempt) {
       if (slot?.display && isDeepStrictEqual(slot.display.context, context)) slot.display.attempt = structuredClone(attempt);

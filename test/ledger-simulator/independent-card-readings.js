@@ -1,0 +1,137 @@
+'use strict';
+// Independent clocks, invented accounts. The balance observation and the
+// complete transaction feed can arrive on different reads of the same card.
+const assert = require('node:assert/strict');
+const Memory = require('../../scripts/server-observation-memory');
+const Forecast = require('../../public/forecast');
+const Live = require('../../scripts/live-plan');
+const { loadStackPage } = require('../lib/budget-page-harness');
+const identity = { rules: [], billPaymentPayees: [] };
+const context = { accountMap: 'invented', categoryMapping: [] };
+const household = 3121, day = '2026-09-20';
+
+function fixture() {
+  const registry = require.resolve('../../docs/connectivity/transaction-identity.json');
+  const source = require.resolve('../fixtures/card-backfill-data');
+  const world = require.resolve('../fixtures/card-coverage-aggregate-world');
+  const previous = [registry, source, world].map(id => require.cache[id]);
+  require.cache[registry] = { id: registry, loaded: true, exports: identity };
+  try { return require(world).world; }
+  finally {
+    [registry, source, world].forEach((id, i) => {
+      if (previous[i]) require.cache[id] = previous[i];
+      else delete require.cache[id];
+    });
+  }
+}
+
+async function proveIndependentCardReadings() {
+  const memory = Memory.create(), world = fixture(), periods = { monthly: [] };
+  const advise = data => Forecast.recommend(data.plan, Forecast.budgetAsOf(data), Forecast.budgetRecommendInputs(data, { periods }));
+  const summary = advice => advice.payPeriodViews.find(row => row.role === 'active').stackSummary;
+  const manual = s => s.credit.lines.find(line => line.id === 'mbna');
+  const peer = s => s.credit.lines.find(line => line.id === 'travelvisa');
+  async function read(hour, firstSpend, secondSpend, secondBalance, balanceDate = day, asOf = day, paid = null) {
+    const checkedAt = asOf + 'T' + hour + ':00:00Z';
+    const rows = [['card', firstSpend, asOf, 'purchase', { id: 11201 }]];
+    if (paid != null) rows.push(
+      ['bills', paid, asOf, 'cash', { id: 11203, payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C',
+        category_name: 'Transfer', notes: 'card payment: Travel Visa' }],
+      ['card', -paid, asOf, 'credit', { id: 11204, original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }]);
+    if (secondSpend != null) rows.push(['card2', secondSpend, asOf, 'purchase', { id: 11202 }]);
+    const input = world(rows, { asOf, identity, twoCards: true, windowStart: '2026-09-18', edit(x) {
+      x.data.plan.obligations.length = 0;
+      x.data.debts[1].balance = 30;
+      const p = x.payload;
+      // Provide the remaining fed cards so the complete combined figures
+      // can be tested separately from the deliberately partial roster.
+      if (paid != null) for (const [i, id] of ['cashback', 'tdcc'].entries()) {
+        const account = 3040 + i, label = 'Invented peer ' + i;
+        x.data.debts.push({ ...x.data.debts[0], id, label, balance: 50 });
+        x.accountMap.mappings.push({ providerAccountId: String(account),
+          canonical: { collection: 'debts', id }, atlasRole: 'revolving-credit' });
+        p.accounts.push({ ...p.accounts[3], id: account, name: label, balance: 65 + i });
+        p.transactions.push({ id: 70000 + i, account_id: account, date: asOf, amount: 15 + i, payee: 'Invented grocer',
+          category_name: 'Groceries', currency: 'cad', is_pending: false, status: 'reviewed' });
+      }
+      Object.assign(p, { tags: [], categories: [], fetchedAt: checkedAt });
+      p.pendingCoverage.truncated = false;
+      p.accounts.forEach(a => { a.last_fetch = checkedAt; });
+      const second = p.accounts[4];
+      second.balance = secondBalance;
+      if (secondSpend == null) delete second.last_fetch;
+      second.balance_last_update = second.updated_at = balanceDate + 'T17:00:00Z';
+    } });
+    const { data } = Live.fromObservation(input), current = advise(data);
+    const activity = Forecast.cardActivityForDisplay(data, current);
+    memory.publish('invented', { schema: Memory.SCHEMA, payload: input.payload }, {
+      context, householdAccountId: household, lastBudgetAccountId: household, credentialSource: 'env', data, checkedAt
+    }, undefined, activity);
+    const served = memory.withLastKnownCardActivity(context, household, checkedAt, data);
+    const page = await loadStackPage({ data: served, periods });
+    assert.equal(page.status(), 'rendered');
+    const s = summary(page.context().recommendation);
+    // Retained display data must not change cash, the income plan or any
+    // other section relative to the direct result of the same new read.
+    for (const field of ['bills', 'income', 'billsAccount', 'savings', 'surplus', 'cashAssessment'])
+      assert.deepEqual(JSON.parse(JSON.stringify(s[field])), JSON.parse(JSON.stringify(summary(current)[field])), field);
+    assert.equal(peer(s).spent.amount, firstSpend);
+    assert.equal(peer(s).balance.amount, 400 + firstSpend - (paid ?? 0));
+    assert.equal(s.income.total.amount, 1000);
+    assert.equal(s.cashAssessment.status, 'covered');
+    return { s, served, checkedAt, data, html: page.blockHtml('credit') };
+  }
+  const warm = await read(18, 22, 38, 190);
+  assert.equal(warm.s.credit.totals.currentSubtotal.spent.amount, 60);
+  const thin = await read(19, 42, null, 209);
+  assert.equal(manual(thin.s).balance.amount, 209, 'new balance survives even while the transaction feed is delayed');
+  assert.equal(manual(thin.s).balance.trust, 'calculated');
+  assert.match(thin.html, /\$209/);
+  assert.equal(manual(thin.s).spent.amount, 38);
+  assert.equal(manual(thin.s).activityObservedAt, warm.checkedAt);
+  assert.equal(manual(thin.s).spent.trust, 'estimated');
+  assert.equal(thin.s.credit.totals.currentSubtotal.spent.amount, 42, 'only fresh pairs enter the partial subtotal');
+  assert.equal(thin.s.credit.totals.currentSubtotal.ids.join(), 'travelvisa');
+  const older = await read(20, 51, null, 211, '2026-09-18');
+  assert.equal(manual(older.s).balance.amount, 209, 'a later poll with an older balance cannot rewind the card');
+  assert.equal(manual(older.s).balance.asOf, day);
+  assert.equal(manual(older.s).balance.trust, 'estimated');
+  assert.equal(manual(older.s).balance.observedAt, thin.checkedAt);
+  assert.equal(manual(older.s).activityObservedAt, warm.checkedAt);
+  assert.equal(older.s.credit.totals.currentSubtotal.spent.amount, 51);
+  for (const [key, id] of [[context, household + 1], [{ accountMap: 'different' }, household]]) {
+    const other = memory.withLastKnownCardActivity(key, id, older.checkedAt, older.data);
+    assert.equal(other.liveOverlay.lastKnownCardActivity, undefined);
+  }
+  const recovered = await read(21, 51, 48, 228);
+  assert.equal(manual(recovered.s).balance.amount, 228);
+  assert.equal(manual(recovered.s).activityObservedAt, undefined);
+  assert.equal(manual(recovered.s).spent.amount, 48);
+  assert.equal(recovered.s.credit.totals.currentSubtotal.spent.amount, 99);
+  const next = await read(22, 28, null, 238, '2026-10-02', '2026-10-02');
+  assert.equal(manual(next.s).spent.amount, null, 'neither last period spending nor a synthetic zero');
+  assert.equal(manual(next.s).balance.amount, 238);
+  assert.equal(next.served.liveOverlay.lastKnownCardActivity, undefined);
+
+  // Another period, now with a full roster. The extra peers contribute
+  // 15 + 16 of spending. Only the first card has a purchase repayment.
+  const following = '2026-10-03';
+  const combined = async (hour, a, b, balance, paid, expected) => {
+    const { s } = await read(hour, a, b, balance, following, following, paid);
+    const totals = s.credit.totals;
+    assert.equal(totals.currentSubtotal, null);
+    assert.equal(totals.currentSpent.amount, expected);
+    assert.equal(totals.currentRepaid.amount, paid);
+    assert.equal(manual(s).balance.amount, balance);
+    return s;
+  };
+  await combined(18, 22, 38, 190, 8, 91);
+  const delayed = await combined(19, 42, null, 209, 9, 111);
+  assert.equal(manual(delayed).activityObservedAt, following + 'T18:00:00Z');
+  assert.equal(delayed.credit.totals.currentSpent.trust, 'estimated');
+  const caughtUp = await combined(20, 51, 48, 228, 11, 130);
+  assert.equal(manual(caughtUp).activityObservedAt, undefined);
+}
+module.exports = { proveIndependentCardReadings };
+if (require.main === module) proveIndependentCardReadings().then(() => console.log('PASS independent readings'),
+  error => { console.error(error); process.exitCode = 1; });

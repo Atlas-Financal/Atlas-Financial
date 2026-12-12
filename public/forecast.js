@@ -496,9 +496,7 @@
     if (!period || !CardPeriodMovement || !Array.isArray(data.debts)) return null;
     advice ||= recommendWithIncomeTxFacts(data.plan, asOf, budgetRecommendInputs(data));
     const view = advice.payPeriodViews.find(row => row.start === period.start && row.end === period.end);
-    const cards = (view?.stackSummary?.credit?.lines || []).filter(card => Number.isFinite(card.spent.amount))
-      .map(({ deduction, ...line }) => line);
-    return { start: period.start, end: period.end, cards };
+    return cardDisplaySnapshot(view?.stackSummary?.credit?.lines || [], period, asOf);
   }
   // Stack Wallet A6b: the Credit lines (paid back of spent, status, the card's
   // minimum from the period's published bills split, minimum covered).
@@ -18503,7 +18501,7 @@
     ? require('./forecast-bills') : root.ForecastBills);
 
   const {
-    billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments, recordPeriodSnapshot,
+    billPaidState, cardDisplaySnapshot, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments, recordPeriodSnapshot,
     publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-page-publication') : root.ForecastPagePublication);
