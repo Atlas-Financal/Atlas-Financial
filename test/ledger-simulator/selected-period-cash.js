@@ -70,6 +70,8 @@ async function proveSelectedPeriodCash() {
     assert.equal(a.recoveryDay, '2026-09-25');
     assert.equal(a.trust, 'estimated');
     assert.match(get(), /Temporary shortfall/);
+    assert.match(get().split('</summary>')[0], /From Sep 22 · up to \$55 short/,
+      'before opening details, show the first short day and the full gap');
     assert.match(get(), /\$55 needed at the low point/);
     assert.match(get(), /Sep 22.*Bills.*Sep 25/);
     const next = views.find(v => v.role === 'future');

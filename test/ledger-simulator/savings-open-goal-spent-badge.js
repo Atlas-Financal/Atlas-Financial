@@ -1,7 +1,7 @@
 'use strict';
 
 // Dot (#2307 7585636653), narrowed by Dot's #2422 ruling: an OPEN goal whose exact roster has qualified, settled tagged Spent at or above its
-// positive published Goal, with its own published remaining claim ZERO, reads Funded with Spent of Goal on the CURRENT page only. This is a
+// positive published Goal, with its own published remaining claim ZERO, reads Spent or Over goal. This is a
 // separate display fact (spentGoal): the shared fundingBasis.funded (read by the assistant packet and Next) is unchanged, as are the sheet,
 // allocations and totals. Invented figures: kite and loom 251.85; loom is tagged 72102; a tagged Savings debit to loom is read before it is due.
 const assert = require('node:assert/strict');
@@ -42,7 +42,7 @@ async function readGoal(data, key = LOOM) {
     .map(([, k, v]) => [k, v.trim()]));
   const packet = require('../../scripts/assistant-packet').buildPacket({ data, periods: null, env: {}, questionsMarkdown: '' }).forecast.savingsItems.items
     .find(item => item.id === key);
-  return { rowText: walk(rowHtml).text.replace(/^[^|]+\|\s*/, ''), badge: /sc-badge/.test(rowHtml), detail, terms, packet,
+  return { sheet: page.sandbox.StackSheet.html(page.context(), 'savings:' + key), rowText: walk(rowHtml).text.replace(/^[^|]+\|\s*/, ''), badge: /sc-badge/.test(rowHtml), detail, terms, packet,
     item: savings.items.find(row => row.id === key), items: savings.items, total: savings.totals };
 }
 
@@ -76,7 +76,7 @@ async function provePendingCaption() {
   assert.equal(dropped.terms.get('Spent'), '$246.85');
   assert.equal(dropped.rowText, '$0 | of $251.85', 'below plan with no share returns to funding');
   const posted = await read(24685, 5, [extra('6.00', false)]);
-  assert.equal(posted.rowText, '✓ | Funded | $252.85 spent of $251.85', 'posted replacement counts once');
+  assert.equal(posted.rowText, 'Over goal | $252.85 spent of $251.85', 'posted replacement counts once');
 
   const retained = await read(24685, 6, [extra('6.00', false)], LOOM, 30);
   assert.match(retained.terms.get('Spent'), /\$252\.85.*as of/);
@@ -92,8 +92,10 @@ async function provePendingCaption() {
 async function proveSavingsOpenGoalSpentBadge() {
   for (const [label, cents, spent] of [['exactly the goal', 25185, '$251.85'], ['over the goal', 26000, '$260']]) {
     const r = await loom(1, cents, 3, reportedAt(2, 290));
-    assert.equal(r.rowText, `✓ | Funded | ${spent} spent of $251.85`, `${label}: the current card row reads Funded with Spent of Goal`);
-    assert.ok(r.badge, `${label}: badge rendered`);
+    const state = cents > 25185 ? 'Over goal' : 'Spent';
+    assert.equal(r.rowText, `${state} | ${spent} spent of $251.85`);
+    assert.ok(!r.badge, `${label}: spending does not show the Funded badge`);
+    assert.equal(r.sheet.includes('>Over goal<'), state === 'Over goal');
     assert.equal(r.detail.fundingBasis.funded, false, `${label}: the shared funded flag is unchanged`);
     assert.equal(r.detail.spentGoal.plannedCost, 251.85, `${label}: the separate display fact carries the Goal`);
     assert.equal(r.terms.get('Funded'), '$0', `${label}: the sheet's Funded is unchanged`);
@@ -116,7 +118,7 @@ async function proveSavingsOpenGoalSpentBadge() {
   // Open is required: an owner-closed goal is not an open goal (no row, no fact).
   const closed = await loom(1, 25185, 3, reportedAt(2, 290), input => { input.data.plan.commitments.find(row => row.id === 'loom').settledOn = date(2); });
   assert.ok(!closed.detail?.spentGoal && !/Funded/.test(closed.rowText), 'an owner-closed goal carries no spent-goal fact and no Funded row (its own Completed state is separate)');
-  // The current page only: the Next period keeps the shared flag (no fact, original row).
+  // Next may repeat the spending label from the same observation and goal roster.
   const nextRow = await (async () => {
     const memory = Memory.create();
     await update(memory, debit(1, 25185), 0, 29000);
@@ -127,7 +129,8 @@ async function proveSavingsOpenGoalSpentBadge() {
     return { present: html.length > 0, text: walk(html).text, badge: /sc-badge/.test(html) };
   })();
   assert.ok(nextRow.present, 'the Next row for the goal is rendered (the control is not vacuous)');
-  assert.ok(!nextRow.badge && !/Funded/.test(nextRow.text), 'the Next period keeps the shared flag: no spent-goal badge: ' + nextRow.text);
+  assert.equal(nextRow.text, 'Invented loom | Spent | $251.85 spent of $251.85');
+  assert.ok(!nextRow.badge);
   // Spend dated on the reading day is held by the card: nothing is badged.
   const held = await loom(2, 25185, 2, reportedAt(2, 290));
   assert.ok(!held.badge && !held.detail?.spentGoal, 'held evidence is not badged');

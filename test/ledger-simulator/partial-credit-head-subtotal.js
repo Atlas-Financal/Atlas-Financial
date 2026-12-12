@@ -114,6 +114,25 @@ async function shapes() {
 }
 
 async function provePartialCreditHeadSubtotal() {
+  // A quiet peer's subtotal cannot conceal another card's proved charges.
+  // Missing past activity and unsupported future minimums are not zero.
+  const demo = require('../fixtures/figures-inputs/stack-card-summary.json');
+  assert.ok(demo.invented);
+  const served = await loadStackPage({ data: demo.data, periods: demo.periods });
+  const periods = served.context().recommendation.payPeriodViews;
+  const current = periods.findIndex(v => v.role === 'active');
+  const visible = block => served.blockHtml(block).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const credit = visible('credit');
+  assert.match(credit, /Partial Cash Back · \$114\.20 spent/);
+  assert.match(credit, /Emerald .*?\$0 spent/);
+  assert.match(credit, /HELOC —/);
+  assert.doesNotMatch(credit, /\$0 \/ \$0/);
+  served.selectPeriod(periods[current - 1].start);
+  assert.match(visible('waterfall'), /Budget —/);
+  assert.match(visible('cards'), /Budget spent \/ budget —/);
+  served.selectPeriod(periods[current + 1].start);
+  assert.match(visible('waterfall'), /Credit None due/);
+  assert.doesNotMatch(visible('credit'), /HELOC \$0/);
   const s = await shapes();
   // (1) Partial: the head figures stay withheld whole, and the head prints the subtotal pair with the visible note, plain ink, no bar, no all-paid cue.
   assert.deepEqual([s.partial.spent, s.partial.repaid], [null, null], 'the canonical head figures stay withheld');
@@ -125,9 +144,9 @@ async function provePartialCreditHeadSubtotal() {
   // Two cards on the roster, in order.
   assert.equal(s.two.note, 'Subtotal for: Invented travelvisa, Invented mbna');
   assert.equal(s.two.text, '$0 / $40');
-  // (2) Zero control: a card with a proved-zero pair prints $0 / $0 with the note and is never green.
-  assert.equal(s.zero.text, '$0 / $0');
-  assert.equal(s.zero.note, 'Subtotal for: Invented travelvisa');
+  // A verified quiet card cannot make the whole list look paid.
+  assert.equal(s.zero.text, 'Partial');
+  assert.equal(s.zero.note, 'Invented travelvisa · $0 spent');
   assert.equal(s.zero.green, false);
   // (3) Disputed destination: an unnamed Bills debit leaves the card's repaid unavailable, so no pair is eligible: the dash and no note.
   assert.equal(s.disputed.sub, null);

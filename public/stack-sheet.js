@@ -80,8 +80,14 @@
   // The one rule for what a bill sheet's headline shows (the Bills card reads it, through StackSheet.billHeadline, to
   // know whether the sheet carries a row's estimate): this occurrence's own entry and the amount printed for it, or a
   // null amount (the dash).
+  // A pending payment leaves the bill's schedule readable without a paid check.
+  const pendingBillEvidence = bill => bill.stackBillPaymentEvidence === 'pending-tied'
+    || bill.stackBillPaymentEvidence === 'sorted-pending' || (bill.stackBillPaymentEvidence === 'pending'
+      && (bill.paymentPending === true || bill.status === 'pending' || bill.settlement === 'pending'));
+  const showBillSchedule = bill => pendingBillEvidence(bill)
+    || (bill.stackBillPaid === false && bill.stackBillPaymentEvidence === 'pending');
   function billHeadline(bill) {
-    const paid = bill.paidState === 'paid';
+    const paid = bill.paidState === 'paid' && !showBillSchedule(bill);
     const list = occurrences(bill.id);
     const identity = rowOccurrence(bill);
     const keyed = list.some(e => typeof e.occurrence === 'string');
@@ -103,7 +109,8 @@
     const observed = kicker === 'Bill' && v.role === 'active' && !v.capturedClose
       && bill.paymentState !== 'partly-paid' && bill.partlyPaidRemainder !== true && !(bill.excess > 0)
       && bill.status !== 'pending' ? bill.unconfirmedPaymentDetail : null;
-    const paid = !observed && bill.paidState === 'paid';
+    const pending = pendingBillEvidence(bill);
+    const paid = !observed && !showBillSchedule(bill) && bill.paidState === 'paid';
     // This occurrence's entry, found by identity (a statement may have moved its date; a coinciding date never borrows
     // another occurrence). Only a history that publishes no identity at all falls back to the date. The entry is shown
     // only when it describes this same copy of the occurrence: the row's own date and paid state. A saved close's copy
@@ -139,8 +146,10 @@
         : observed ? plain('Planned')
           + `<div class="stack-sheet-big stack-n${est(observed.plannedTrust, v)}">${amountHtml(observed.planned)}</div>`
           + '<dl>' + row('Unconfirmed payment', txMoney(observed.amount) + ' · ' + date(observed.date), est(observed.trust, v)) + '</dl>'
-          : `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry.trust, v)}">${amountHtml(headAmount)}</div>`)
+          : (showBillSchedule(bill) && entry?.amountBasis === 'schedule' && headAmount !== null ? plain('Planned') : '')
+          + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry.trust, v)}">${amountHtml(headAmount)}</div>`)
       + (!observed && bill.status === 'to confirm' ? plain('To confirm') : '')
+      + (pending ? plain('Payment pending') : '')
       + (partial ? dates + plain(bill.payerLabel || '')
         : paid ? (entry && entry.paidConfirmed === true ? CHECK : '') : dates + plain(bill.payerLabel || ''))
       + (history.length ? '<ul class="stack-sheet-hist">' + history.map(e => {
@@ -149,6 +158,13 @@
           + `<span class="stack-sheet-txa stack-n${amount === null ? '' : est(e.trust, v)}">${amountHtml(amount)}</span>`
           + `<span class="stack-sheet-histck">${ePaid && e.paidConfirmed === true ? CHECK : ''}</span></li>`;
       }).join('') + '</ul>' : '');
+  }
+
+  function spentGoalLabel(item, spend) {
+    const goal = item.spentGoal?.plannedCost;
+    if (item.goalDisplay?.sameRoster === false || spend?.status !== 'known' || spend.retainedAsOf
+        || !num(goal) || !num(spend.amount)) return null;
+    return spend.amount > goal ? 'Over goal' : 'Spent';
   }
 
   function savingsHtml(item, v) {
@@ -201,6 +217,7 @@
         + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
         + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
         : '')
+      + (spentGoalLabel(item, spend) === 'Over goal' ? plain('Over goal') : '')
       + spendHtml(spend, item.itemFunding, paid ? '' : goalRow + row('Funded', num(funds) ? txMoney(funds) : item.itemFunding ? '\u2014' : null))
       + members;
   }
@@ -247,8 +264,7 @@
       plannedText: basis ? (item.goalDisplay ? (num(item.goalDisplay.plannedCost) ? txMoney(item.goalDisplay.plannedCost) : null) : txMoney(basis.plannedCost)) : null,
       // The open Goal and the whole-group Spent are different rosters when a sibling left the Goal: the caption never pairs them.
       mixedRoster: !!(item.goalDisplay && item.goalDisplay.sameRoster === false),
-      // Current-page display fact: an open goal spent at or above its Goal with nothing left to claim (separate from the shared funded flag).
-      spentGoal: basis && item.spentGoal && num(item.spentGoal.plannedCost) && !retainedAsOf && spent != null,
+      spentGoalLabel: basis ? spentGoalLabel(item, spend) : null,
       completedText: item.completed && num(item.completed.plannedCost) ? txMoney(item.completed.plannedCost) : null };
   }
 

@@ -119,7 +119,8 @@
     // OD-033: X reads Forecast's published paidBack. Green only when Forecast
     // publishes targetCovered true (paid back has reached the target), never from the minimum alone (Neon REPORT 4). No red:
     // what is left is the card's Still to pay back, in the Credit dropdown.
-    const toward = amountOf(line.paidBack);
+    const toward = amountOf(line.paidBack) === 0 && line.paidBack?.reasons?.includes('paid-unavailable-counted-as-zero')
+      ? null : amountOf(line.paidBack);
     if (toward != null) out.x = toward;
     else if (line.cardActivityHold === true) {
       out.x = amountOf(line.confirmedPaymentSent);
@@ -193,6 +194,9 @@
     const published = amountOf(line.minimum);
     const reasons = line.minimum && Array.isArray(line.minimum.reasons) ? line.minimum.reasons : [];
     if (published > 0) return `<span class="stack-credit-mn${est(view, trustOf(line.minimum))}">Minimum ${esc(progressMoney(published, hidesShortfall(amountOf(line.minimumPaid), published)))}</span>`;
+    if (provedZeroSpent(line) && (published === 0 || reasons.includes('no-minimum-due-in-period'))) {
+      return '<span class="stack-credit-mn">$0 spent</span>';
+    }
     return published === 0 || (published == null && reasons.includes('no-minimum-due-in-period')) ? '' : dash;
   }
   // The card's reported balance under its name: the published fact at its own trust, never in the pair or a total. A card
@@ -243,11 +247,20 @@
     const sub = paid == null && target == null && t.currentSubtotal && typeof t.currentSubtotal === 'object' ? t.currentSubtotal : null;
     const subPaid = sub && sub.repaid && num(sub.repaid.amount) ? sub.repaid.amount : null;
     const subTarget = sub && sub.spent && num(sub.spent.amount) ? sub.spent.amount : null;
+    // A zero from only the quiet cards cannot speak for purchases on
+    // the excluded cards. Keep the named observation beneath the head.
+    const quietOnly = subPaid === 0 && subTarget === 0;
     const subLabels = subPaid != null && subTarget != null && Array.isArray(sub.ids)
       ? sub.ids.map(id => reading.lines.find(line => line && line.id === id)).map(line => (line && typeof line.label === 'string' ? line.label.trim() : ''))
       : [];
+    const otherSpending = quietOnly && subLabels.length ? reading.lines.filter(line => line && line.id !== 'heloc'
+      && !sub.ids.includes(line.id) && line.cardActivityHold !== true && amountOf(line.spent) > 0
+      && COVERAGE_TRUST.includes(trustOf(line.spent))).map(line =>
+        esc(line.label) + ' · ' + esc(progressMoney(amountOf(line.spent), true)) + ' spent') : [];
     const subNote = subLabels.length && subLabels.every(Boolean)
-      ? `<span class="stack-credit-subtotal" data-stack-credit-subtotal>Subtotal for: ${subLabels.map(esc).join(', ')}</span>` : '';
+      ? '<span class="stack-credit-subtotal" data-stack-credit-subtotal>' + (quietOnly
+        ? (otherSpending.length ? otherSpending.join('<br>') : subLabels.map(esc).join(', ') + ' · $0 spent')
+        : 'Subtotal for: ' + subLabels.map(esc).join(', ')) + '</span>' : '';
     const paidClass = 'stack-credit-x' + (covered ? ' is-good' : '');
     return `<section class="stack-credit${open ? ' is-open' : ''}" data-stack-credit>`
       + `<button class="stack-credit-head" type="button" data-stack-credit-toggle aria-expanded="${open}">`
@@ -256,6 +269,8 @@
       + (paid != null || target != null
         ? `<span class="stack-credit-figure stack-n" data-stack-credit-total>${paid != null ? `<span class="${paidClass}">${esc(progressMoney(paid, hidesShortfall(paid, target)))}</span>` : dash}`
           + (target != null ? `<i> / ${esc(progressMoney(target, hidesShortfall(paid, target)))}</i>` : `<i> / ${dash}</i>`) + '</span>'
+        : subNote && quietOnly
+          ? '<span class="stack-credit-figure stack-n" data-stack-credit-total data-stack-credit-partial>Partial</span>'
         : subNote
           ? `<span class="stack-credit-figure stack-n" data-stack-credit-total data-stack-credit-partial><span class="stack-credit-x">${esc(progressMoney(subPaid, hidesShortfall(subPaid, subTarget)))}</span><i> / ${esc(progressMoney(subTarget, hidesShortfall(subPaid, subTarget)))}</i></span>`
           : '<span class="stack-credit-figure stack-n" data-stack-credit-total data-unpublished>—</span>')

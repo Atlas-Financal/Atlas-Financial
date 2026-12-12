@@ -300,11 +300,14 @@ try {
     return 'as of ' + asOfDay.format(when) + ', ' + (onTheHour ? asOfHour : asOfTime).format(when);
   }
 
-  function timelineHtml() {
+  function timelineHtml(hideCash) {
     const list = views(), now = currentKey(list);
     const chips = list.map(view => {
       const key = keyOf(view), amount = surplusOf(view), neg = amount != null && amount < 0;
       const surplus = view.stackSummary && view.stackSummary.surplus;
+      const risk = !hideCash && !view.lookback && !view.capturedClose
+        && ['shortfall', 'temporary'].includes(view.stackSummary?.cashAssessment?.status);
+      const warning = risk ? '<span class="stack-chip-gap" role="img" aria-label="Cash shortfall">!</span>' : '';
       const current = key === now;
       // Owner direction (Dale, 2026-11-20 walk): no dashed or dotted outline on a future period; every chip has the
       // design's plain fill. A period with no published surplus shows a dash (F8), never $0 and never a blank, in the
@@ -315,7 +318,7 @@ try {
       return `<button class="stack-chip${neg ? ' is-neg' : ''}${current ? ' is-now' : ''}" type="button"`
         + ` data-stack-period="${esc(key)}" aria-pressed="${key === state.selectedPeriodKey}"`
         + `${current ? ' aria-current="date"' : ''}>`
-        + `<span class="stack-chip-date">${esc(dayLabel(view.start))}</span>`
+        + `<span class="stack-chip-date">${esc(dayLabel(view.start))}${warning}</span>`
         + value
         + '</button>';
     }).join('');
@@ -349,17 +352,25 @@ try {
     const date = iso => esc(dayLabel(iso));
     const moneyText = n => esc(StackBlocks.money(n, { cents: true }));
     const title = '<span class="stack-cash-title">Cash forecast</span>';
-    if (!a || !Object.hasOwn(words, a.status)) {
+    if (!a || !Object.hasOwn(words, a.status) || (a.status !== 'covered'
+        && (!a.firstShortDay || !Number.isFinite(a.required) || a.required <= 0))) {
+      const unresolved = !stale && view.fromTodayFunding?.unresolvedArrears;
+      const reason = Array.isArray(unresolved) && unresolved.length
+        ? unresolved.map(m => '<p>Up to ' + moneyText(m.maximumAdditional) + ' from ' + date(m.dueDate)
+          + ' may already be in the later minimum.</p>').join('')
+        : '<p>There isn’t a complete cash reading for these dates.</p>';
       return '<details class="stack-cash" data-cash-status="unknown"><summary>' + title
-        + '<strong>Unknown</strong></summary><p>There isn’t a complete cash reading for these dates.</p></details>';
+        + '<strong>Unknown</strong></summary>' + reason + '</details>';
     }
     const shortage = a.firstShortDay
-      ? '<p>First short on ' + date(a.firstShortDay) + ' · ' + a.causes.map(esc).join(', ')
+      ? '<p>First short on ' + date(a.firstShortDay) + ' · ' + (a.causes || []).map(esc).join(', ')
         + '. ' + (a.recoveryDay ? 'Covered again on ' + date(a.recoveryDay) + '.' : 'Still short at the end of this period.') + '</p>'
       : '';
     const metric = (name, value) => '<div><dt>' + name + '</dt><dd>' + moneyText(value) + '</dd></div>';
-    return '<details class="stack-cash" data-cash-status="' + a.status + '"><summary>' + title
-      + '<strong>' + words[a.status] + '</strong></summary>'
+    const need = a.firstShortDay ? '<span class="stack-short-when">From ' + date(a.firstShortDay)
+      + ' · up to ' + moneyText(a.required) + ' short</span>' : '';
+    return '<details class="stack-cash" data-cash-status="' + a.status + '"><summary><span class="stack-cash-heading">'
+      + '<span class="stack-cash-line">' + title + '<strong>' + words[a.status] + '</strong></span>' + need + '</span></summary>'
       + '<dl>' + metric('Open · ' + date(a.start), a.opening) + metric('Low · ' + date(a.lowDay), a.low)
       + metric('Close · ' + date(a.end), a.closing) + '</dl>'
       + (a.firstShortDay ? '<p><b>' + moneyText(a.required) + ' needed at the low point.</b></p>' : '')
@@ -560,7 +571,7 @@ try {
     else if (refreshCashEvidence || restoreCash) drawCashEvidence(el);
     const timeline = el.querySelector('[data-stack-block="timeline"]');
     const anchor = anchorOf(timeline.querySelector('[data-stack-chips]'));
-    timeline.innerHTML = timelineHtml();
+    timeline.innerHTML = timelineHtml(hideCash || !!overlay?.retainedRefresh || state.heldPaydayKey != null);
     placeRow(timeline.querySelector('[data-stack-chips]'), anchor);
     el.querySelector('[data-stack-period-head]').innerHTML = periodHeadHtml();
     const operating = el.querySelector('[data-stack-operating-cash]');

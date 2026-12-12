@@ -5,14 +5,14 @@ const Assistant = require('../../scripts/assistant-packet');
 const H = require('../acceptance/harness');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
-function powerBill(pending, amount = 84) {
+function powerBill(pending, amount = 84, sorted = true) {
   const world = H.baseWorld();
   world.bills = [{ id: 'power', label: 'Invented power', amount: 90, frequency: 'monthly', day: 12,
-    confidence: 'confirmed', payee: 'Invented power',
+    confidence: 'confirmed', payee: 'Invented power', payingAccount: 'chequing-a',
     rule: { lunchMoneyRecurringIds: ['777'], lunchMoneyItemNames: ['Invented power'] } }];
   const pay = (date, paid, extra) => H.lm({ date, amount: paid, category: 'Utilities',
     account: 'chequing-a', payee: 'Invented power', ...extra });
-  world.transactions = [pay('2026-09-12', 90), pay('2026-10-12', amount, { pending, notes: 'bill paid: Invented power' })];
+  world.transactions = [pay('2026-09-12', 90), pay('2026-10-12', amount, { pending, ...(sorted ? { notes: 'bill paid: Invented power' } : { category: 'Groceries' }) })];
   const { data, error } = H.dataOf(world);
   assert.equal(error, null);
   return data;
@@ -71,11 +71,25 @@ async function proveAssistantStackBills({ served = false } = {}) {
   await compare(powerBill(false), [['power@2026-10-12', 'Invented power', 84, true, 'posted-verified', 'Paid']], served);
   // A short sorted pending payment leaves the remainder. The row keeps the plan and draws neither Paid nor Payment pending.
   await compare(powerBill(true), [['power@2026-10-12', 'Invented power', 90, false, 'pending', null]], served);
-  // A sorted pending payment that covers the plan is paid, with no Pending mark.
-  await compare(powerBill(true, 90), [['power@2026-10-12', 'Invented power', 90, true, 'sorted-pending', 'Paid']], served);
+  // A sorted pending payment counts in the estimate and shows pending until posting.
+  await compare(powerBill(true, 90), [['power@2026-10-12', 'Invented power', 90, true, 'sorted-pending', 'Payment pending']], served);
   // A fixed 71 with a posted 31 leaves 40. Its Stack amount still shows the
   // whole plan and its paid check is off, but no payment is pending.
   const { billId, dueOn, billPaymentObservation } = require('./current-bill-payment');
+  for (const [data, amount, pending, planned, paid] of [
+    [powerBill(true, 90), '$90', true, false, false],
+    [powerBill(true, 90, false), '$90', true, true, false],
+    [powerBill(true), '$84', false, false, false],
+    [powerBill(false), '$84', false, false, true],
+  ]) {
+    const page = await loadStackPage({ data });
+    const sheet = page.sandbox.StackSheet.html(page.context(), 'bill:power@2026-10-12').split('stack-sheet-hist')[0];
+    assert.ok(sheet.includes(amount));
+    assert.equal(sheet.includes('aria-label="Paid"'), paid);
+    assert.equal(sheet.includes('Payment pending'), pending);
+    assert.equal(sheet.includes('Planned'), planned);
+    if (pending) assert.match(sheet, /Oct 12[\s\S]*Bills/i);
+  }
   const partial = billPaymentObservation('partial', true).data;
   const partialPage = await loadStackPage({ data: partial });
   assert.match(partialPage.blockHtml('cards'), /Paid \$31 · Left \$40/);

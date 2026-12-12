@@ -155,6 +155,10 @@
     // A fixed internal path from the table above (the keys are literals in this file; a key not in it prints no source).
     const source = lineSource(view, key);
     const value = readPath(view, source);
+    if (key === 'budget' && value === 0 && source === 'budgetHold'
+        && (view.lookback || view.timelineRole === 'past') && !view.capturedClose
+        && view.budgetProgress?.household?.actual?.trust === 'unavailable'
+        && view.budgetProgress?.household?.planned?.amount == null) return DASH;
     return isAmount(value)
       ? `<span class="n${est(view, trustSource(view, key))}" data-source="${source}">${escape(exactMoney(value, signed))}</span>`
       : `<span class="n" data-source="${source}" data-unpublished="true"></span>`;
@@ -293,7 +297,14 @@
     const capped = readPath(view, PAID_SOURCE);
     if (capped && typeof capped === 'object') {
       const due = readPath(view, DUE_SOURCE);
-      const paidCell = cardCell(view, capped.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', repaymentMoney);
+      const lines = view.stackSummary?.credit?.lines;
+      if (capped.amount === 0 && due?.amount === 0 && Array.isArray(lines) && lines.length
+          && lines.every(line => !isAmount(line?.minimum?.amount) && !isAmount(line?.minimumPaid?.amount))) {
+        return view.role === 'future' && lines.every(line => line.minimum?.reasons?.includes('no-minimum-due-in-period'))
+          ? '<span class="wf-of">None due</span>' : DASH;
+      }
+      const paidCell = cardCell(view, capped.amount === 0 && capped.trust === 'unavailable' ? null : capped.amount,
+        PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', repaymentMoney);
       const dueCell = cardCell(view, due?.amount, DUE_SOURCE + '.amount', DUE_SOURCE + '.trust', repaymentMoney);
       return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${dueCell}</span>`;
     }

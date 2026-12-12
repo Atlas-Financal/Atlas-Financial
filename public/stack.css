@@ -110,6 +110,11 @@ html.stack-view .stack-root .stack-chip.is-neg[aria-pressed="true"] { background
 html.stack-view .stack-chip[aria-pressed="true"] .stack-chip-date,
 html.stack-view .stack-chip[aria-pressed="true"] .stack-chip-value.is-neg { color: inherit; }
 html.stack-view .stack-chip[aria-pressed="true"] .stack-chip-date { opacity: .7; }
+html.stack-view .stack-chip-date:has(.stack-chip-gap) { opacity: 1 !important; }
+html.stack-view .stack-chip-gap {
+  margin-left: 4px; border-radius: 50%; background: #ffd09c; color: #402000;
+  display: inline-grid; place-items: center; width: 14px; height: 14px; font-size: 12px; font-weight: 800;
+}
 
 /* Block 2's frame: the white block that holds the shell's period header and the waterfall block's own content. */
 html.stack-view .stack-wf-block { background: var(--stack-wf); color: var(--stack-on); padding: 22px 8px 50px; }
@@ -125,6 +130,9 @@ html.stack-view .stack-cash summary {
   min-height: 44px; gap: 8px; font-weight: 550;
 }
 html.stack-view .stack-cash summary::-webkit-details-marker { display: none; }
+html.stack-view .stack-cash-heading { flex: 1; min-width: 0; padding: 10px 0; }
+html.stack-view .stack-cash-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+html.stack-view .stack-short-when { display: block; margin-top: 5px; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
 html.stack-view .stack-cash summary::after {
   content: ""; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
   width: 6px; height: 6px; transform: rotate(45deg); flex: none; margin: -3px 1px 0 3px;
@@ -134,6 +142,8 @@ html.stack-view .stack-cash strong { text-align: right; margin-left: auto; }
 html.stack-view .stack-cash[data-cash-status="covered"] strong { color: #196146; }
 html.stack-view .stack-cash[data-cash-status="temporary"] strong { color: #874807; }
 html.stack-view .stack-cash[data-cash-status="shortfall"] strong { color: #a42e21; }
+html.stack-view .stack-cash:has(.stack-short-when) { background: #ffe6ca; color: #492609; }
+html.stack-view .stack-cash:has(.stack-short-when) strong { color: #76360a; }
 html.stack-view .stack-cash dl { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px 0; border-top: 1px solid var(--stack-on-line); margin: 0; }
 html.stack-view .stack-cash dl div { flex: 1 0 auto; }
 html.stack-view .stack-cash dt, html.stack-view .stack-cash-note { color: var(--stack-on2); font-size: 12px; }
