@@ -983,6 +983,14 @@ const App = (() => {
             throw error;
           });
           if (response === null || retryTimedOutRead()) return;
+          if (response.status === 401 && current()) {
+            isolateShell();
+            notice.className = 'note-box is-loading';
+            notice.textContent = 'Sign in to view Budget.';
+            finish();
+            location.href = '/login';
+            return;
+          }
           const refreshState = response.headers?.get('X-Atlas-Refresh-State');
           const admitted = refreshState !== 'running'
             && response.headers?.get('X-Atlas-Observation-Qualified') === 'true'
@@ -1111,6 +1119,18 @@ const App = (() => {
       // path with no pending settlement (initialData passes early: true) takes it; every other read, including the one
       // after a settlement outcome, is a fresh request, and an unused early request is cancelled.
       const wants = [SettlementSave.initialData(ordinaryRead => {
+        // Only after the settlement reader has confirmed an ordinary
+        // read, let the already displayed, dated Budget remain navigable
+        // while the manual request is awaiting its response. This never
+        // installs or qualifies any new data.
+        if (forceRefresh && ordinaryRead?.early === true && DATA?.liveOverlay?.applied === true
+            && DATA.liveOverlay.operatingPlan === 'live' && DATA.meta?.asOf
+            && DATA.liveOverlay.observedAt && document.documentElement?.classList?.contains('stack-view')) {
+          restoreShell();
+          notice.className = 'note-box';
+          notice.textContent = 'Refreshing… ';
+          notice.append(cancel);
+        }
         const early = typeof window !== 'undefined' ? window.AtlasEarlyData : null;
         const usable = !forceRefresh && ordinaryRead?.early === true && early && typeof early.take === 'function';
         if (!usable) early?.discard?.();
@@ -1124,7 +1144,7 @@ const App = (() => {
           response = fresh();
         }
         return response.then(async r => {
-          if (r.status === 401) { location.href = '/login'; throw new Error('auth'); }
+          if (r.status === 401) { isolateShell(); location.href = '/login'; throw new Error('auth'); }
           if (!r.ok) throw new Error('data unavailable');
           backgroundRefresh = r.headers?.get('X-Atlas-Refresh-State') === 'running'
             || forceRefresh && r.status === 202;
@@ -1200,6 +1220,7 @@ const App = (() => {
       }).catch(err => {
         if (publicationStarted) publicationFailed = true;
         if (err.message === 'auth') return;
+        isolateShell();
         controller.abort();
         notice.className = 'note-box crit';
         notice.textContent = publicationFailed

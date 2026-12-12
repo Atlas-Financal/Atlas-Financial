@@ -46,6 +46,16 @@ html.stack-view [data-boot-notice][data-force-refresh].is-loading {
 }
 html.stack-view .stack-refresh-status { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
 html.stack-view .stack-refresh-status:empty { display: none; }
+/* The first-load and error screens own the viewport. A background
+   check leaves the usable Budget and its period buttons in reach. */
+html.stack-view [data-boot-notice].note-box:not(.is-loading):not(.crit) {
+  position: static; inset: auto; z-index: auto; margin: 8px auto 0; width: 100%;
+  padding: 6px 10px; flex-direction: row; flex-wrap: wrap; gap: 4px 12px;
+  border-radius: 12px; background: var(--stack-panel); color: var(--stack-ink); font-size: 14px;
+}
+html.stack-view [data-boot-notice].note-box:not(.is-loading):not(.crit) > button {
+  min-height: 44px; padding: 6px 12px;
+}
 html.stack-view .stack-payday-marker { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
 html.stack-view .stack-payday-marker:empty { display: none; }
 html.stack-view .stack-root .stack-refresh,
