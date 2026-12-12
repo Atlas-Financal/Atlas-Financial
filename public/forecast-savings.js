@@ -2814,6 +2814,19 @@
       if (!closing) return hold('The selected native closing date is unavailable.');
       const previousClose = priorClose; priorClose = closing;
       const arrived = transfers.get(period.start) || 0;
+      // #2485. Save just this period's conserved operating path for the
+      // Budget assessment. The pot is never added to operating cash. The
+      // next sweep is on a later day and cannot affect this slice. Do not
+      // publish a path if a later reconciliation invalidates its close.
+      if (context.operatingPaths && !estimate && !cardBasis) {
+        const opening = current ? savingsCents(sim.weeks?.[0]?.opening, true) : previousClose.operating;
+        const periodDays = path.daily.filter(day => day.date >= period.start && day.date <= period.end);
+        context.operatingPaths.set(period.end, {
+          opening, sweep: arrived, floor,
+          days: periodDays.map(day => ({ date: day.date, cents: day.operating })),
+          backingGap: periodDays.find(day => day.pot < 0)?.date || null,
+        });
+      }
       const nativeClosing = savingsCents(days.find(d => d.date === period.end).balance, true);
       const diagnostics = { signedSavings: closing.pot / 100, operatingResidual: closing.operating / 100,
         nativeOperatingCash: nativeClosing / 100, qualifiedOperatingCash: closing.qualifiedCash / 100,

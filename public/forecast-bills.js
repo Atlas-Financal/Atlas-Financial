@@ -6,7 +6,7 @@
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastBills = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastBills({
-    addDays, billCashPayingAccount, billFundingAccount, billIsHouseholdObligation, billNeedsDate,
+    BILLS_ACCOUNT_ID, householdCashLocationId, addDays, billCashPayingAccount, billFundingAccount, billIsHouseholdObligation, billNeedsDate,
     billOffPaydayWaterfall, billPaymentVerified, billScheduleDisplayTrust, calendarBillScheduleDate,
     capitalisingCashMinimumOccurrences, cardCoverageHolderFor, cardCoverageHolderMatches,
     cardMinimumPendingKeys, CardPeriodMovement, cardPeriodMovements, confidenceOrEstimated,
@@ -69,6 +69,34 @@
   // A posted bill payment and the pending copy it replaced are one payment (OD-089): the duplicate flag on that pair does
   // not make the Bills close untrusted, and a sorted pending bill payment (below) or that pending copy is not an
   // unassigned pending Bills debit. Every other duplicate still does.
+  // #2481: a sorted pending bill is still in posted cash. Protect the larger
+  // debit once in the operating walk, on a copy of the scheduled event.
+  // Calendar settlement and assigned Bills/Surplus keep the owner's plan.
+  function withPendingBillCashHolds(plan, start, events, opts) {
+    const packet = currentPeriodActualsPacket(opts);
+    if (plan.opening?.asOf !== start || packet?.observationAsOf !== start
+        || !Array.isArray(packet.transactions) || !Array.isArray(packet.representedActuals)
+        || !packet.representedActuals.some(row => row?.sortedPending === true)) return events;
+    return events.map(event => {
+      if (event.kind !== 'bill' || event.jointCash === false || event.cardPaid
+          || event.partlyPaidRemainder || event.reserveFunding || event.date > start) return event;
+      const pending = sortedPendingBillActual(opts, event);
+      if (!pending || !pending.transactionId || pending.unsortedPending === true) return event;
+      const planned = savingsCents(-event.amount), held = savingsCents(pending.actual);
+      if (!(planned > 0 && held > planned)) return event;
+      // Follow the observer's existing transaction ID, never infer a match
+      // from a name or price. A posted payment supersedes its pending copy.
+      const rows = packet.transactions.filter(tx => tx?.id === pending.transactionId);
+      const tx = rows[0];
+      if (rows.length !== 1 || householdCashLocationId(tx) !== BILLS_ACCOUNT_ID
+          || settlesSortedPendingBill(packet, tx) !== 'sorted' || tx.pendingPostedAmbiguous
+          || tx.pendingPostedDuplicate || tx.contradictoryEvidence || tx.coverageCurrencyConflict
+          || !['cad', 'CAD'].includes(tx.currency) || !savingsDate(tx.date) || tx.date > start
+          || tx.date !== pending.postedOn || savingsCents(tx.amount) !== held) return event;
+      return { ...event, amount: -held / 100, confidence: 'estimated', pendingBillHold: true };
+    });
+  }
+
   function pendingBillReplacement(tx) {
     return !!tx && tx.pendingPostedDuplicate === true && tx.pendingPostedAmbiguous !== true && tx.contradictoryEvidence !== true
       && ((tx.pending !== true && tx.representedBill === true) || tx.pendingBillCopy === true);
@@ -1014,6 +1042,6 @@
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, pendingBillReplacement, unpricedCashCardMinimum,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, pendingBillReplacement, withPendingBillCashHolds, unpricedCashCardMinimum,
   };
 });

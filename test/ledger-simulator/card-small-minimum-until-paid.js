@@ -55,8 +55,8 @@ function postedPayment(amount) {
   ];
 }
 
-function read(world, minimum, rows) {
-  const input = world(rows, { identity: { rules: [], billPaymentPayees: [] }, edit(candidate) {
+function read(world, minimum, rows, options = {}) {
+  const input = world(rows, { ...options, identity: { rules: [], billPaymentPayees: [] }, edit(candidate) {
     candidate.data.plan.obligations[0].amount = minimum;
     for (const account of candidate.payload.accounts) {
       account.last_fetch = candidate.asOf + 'T17:00:00Z';
@@ -68,7 +68,7 @@ function read(world, minimum, rows) {
   const view = advice.payPeriodViews.find(row => row.role === 'active');
   const line = view.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
   const bill = view.bills.find(row => row.id === 'travel');
-  return { view, line, bill };
+  return { view, line, bill, next: advice.payPeriodViews.filter(row => row.role === 'future') };
 }
 
 // A figure the page did not publish (null, undefined, NaN) is not a settled zero. Convert only a finite number.
@@ -137,6 +137,25 @@ function proveSmallCardMinimumUntilPaid() {
   for (const got of [plain(25, []), plain(25, postedPayment(24.63)), plain(25, postedPayment(25))]) {
     assert.equal(cents(got.view.balanceAfterDeductions), cents(1000 - 25 - 150), 'purchase-free Surplus is 1,000 - 25 - 150 = 825 in every payment state');
   }
+
+  // #2482. The scoped plan is 500 + 1,000 - 25 - 150 = 1,325. Paying
+  // 60 leaves at most 1,290 for the next opening. Without a term proving
+  // that extra 35, never sweep 1,325 (or revive it in a later period).
+  assert.equal(plain(25, postedPayment(25)).next[0].opening, 1325);
+  for (const reserveSavings of [false, true]) {
+    const excess = read(world, 25, postedPayment(60), { reserveSavings });
+    assert.equal(excess.view.stackSummary.surplus.amount, 825);
+    assert.equal(excess.view.plannedPeriodClose, 1325, 'the scoped close still foots');
+    assert.ok(excess.next.length > 1);
+    for (const period of excess.next) {
+      assert.equal(period.opening, null, 'unreconciled principal cannot seed another period');
+      assert.equal(period.paydaySweep, null, 'no sweep inferred from a lost opening');
+    }
+  }
+  assert.equal(withBuy(25, postedPayment(60)).next[0].opening, 1350,
+    'a payment allocated to the minimum and a budgeted purchase has no loose principal');
+  assert.equal(withBuy(25, postedPayment(180)).next[0].opening, null,
+    'principal after the minimum and purchase are covered still blocks carry');
 }
 
 module.exports = { proveSmallCardMinimumUntilPaid };

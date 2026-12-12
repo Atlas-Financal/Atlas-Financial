@@ -25,13 +25,14 @@
   commitmentSettledBy, completeCashAtMorning, completedPayPeriodWindows, composeBalanceAfterDeductionsTerms,
   confidenceOrEstimated, confirmedHouseholdAmount, coverageListedOnce, coveringSpan, currentPeriodActualsPacket, 
   debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, earlyReceiptCloseReason, earlyReceiptOpeningSeed,
+  earlyReceiptLegAccount, earlyReceiptLegMembership, singleIdentityIncomeReceipt,
   earlyReceiptSeedOverlap, earlyReceiptSweptSeed, expandEvents, financialDate, finiteRecordedOpening, fundingSequence,
   futurePayPeriodOtherSpend, futureTimelineDaleDepositMaps, heldOutflowCycleSpend, heldOutflowReader, heldRemainder, householdRowSpent,
   historicalBillSettlementEvidence, historicalIncomeRowUnproven, historicalRemainingBills, historicalSettlementProven,
   historicalUnconfirmedBillsPublication, householdBudgetDigest, householdBudgetGlance, householdBudgetSupportingRows,
   incomeAlreadyInPaydayOpening, invalidAdjustedRows, isPaydayBoundaryOpening, isPossibleReplacementPending,
   isRevolvingCardAccount, isSavingsFundedPaydayBill, isSavingsFundedPaydayBillEvent, knowledgeHorizon,
-  lookbackActualsCoverageState, lunchMoneyTargetCarried, manualCardBeyondMinimumCycle, notReliedUponKeySet,
+  lastUnbudgetedPrincipal, lookbackActualsCoverageState, lunchMoneyTargetCarried, manualCardBeyondMinimumCycle, notReliedUponKeySet,
   occurrences, oneOffSupersedeRefused, operatingCashExplanation, operatingCashExplanationWindow, operatingEventAmount,
   operatingPayPeriodWindows, otherSpendPayPeriodTarget, otherSpendTargetUndated, otherSpendingEvidenceEligible,
   outflowDates, ownerTargetCategoryAt, ownerTargetMonthly, partlyPaidRemainderAbs, payPeriodTimelineBound,
@@ -59,6 +60,36 @@
   const paydayScheduleUnavailable = late('paydayScheduleUnavailable');
   // Private handoff of the incumbent Budget walk, never a page calculation.
   const savingsClosingWalks = new WeakMap();
+
+  // #2479. Once the observer links a payroll receipt to its scheduled
+  // occurrence, it no longer appears among the held early legs. Its actual
+  // posting day still decides whether the cash seed already includes it.
+  // Keep the link private to the close, leaving the calendar row unchanged.
+  function matchedEarlyPayrollOverlap(row, seed, packet) {
+    if (row?.id !== 'payroll' || row.settlement !== 'represented'
+        || !Array.isArray(packet?.representedActuals)) return null;
+    const entries = packet.representedActuals.filter(r => r && r.id === row.id && r.date === row.date);
+    const txs = Array.isArray(packet.transactions) ? packet.transactions : [];
+    const early = entries.find(r => (r.postedOn && r.postedOn < row.date)
+      || (r.transactionId != null && txs.some(tx => tx?.id != null && String(tx.id) === String(r.transactionId)
+        && tx.date < row.date)));
+    if (!early) return null;
+    const unknown = { inside: 0, unproven: true };
+    const day = early.postedOn;
+    if (!savingsDate(day) || day >= row.date || early.pending === true
+        || singleIdentityIncomeReceipt(row.id, row.date, packet, day, day) !== early) return unknown;
+    const tx = txs.find(t => t?.id != null && String(t.id) === String(early.transactionId));
+    const account = earlyReceiptLegAccount(tx);
+    const cents = savingsCents(early.actual, true);
+    if (tx.date !== day || cents == null || cents >= 0 || cents !== savingsCents(row.actual, true)
+        || cents !== savingsCents(tx.amount, true) || tx.pending !== false
+        || tx.savingsPostingEvidence !== 'posted' || tx.accountRole !== 'household-cash'
+        || !HOUSEHOLD_CHEQUING_IDS.includes(account) || tx.currency !== 'cad'
+        || tx.coverageCurrencyConflict === true || tx.pendingPostedAmbiguous === true) return unknown;
+    const membership = earlyReceiptLegMembership({ date: day, pending: false, account }, seed);
+    return { inside: membership === 'inside' ? -cents / 100 : 0, unproven: membership === 'unproven' };
+  }
+
   // Backing checks for pending card purchases that no longer enter Budget Spent.
   const budgetGroupFundingChecks = new WeakMap();
   // #2460 (Dot's FINISH, #2307 7614239630): a native group credit the group proof already calls unmatched, whose category is blank,
@@ -1351,12 +1382,13 @@
         if (planUnavailable) continue;
         // not-relied-upon is live-cash settlement. It must not drop
         // period income from the payday-boundary income term.
-        // Held early legs the close's seed provably holds are not added
+        // Early receipts the close's seed provably holds are not added
         // again; an unproven one withholds the close (earlyReceiptLegMembership).
         const addOnce = () => {
           const contribution = calendarIncomeContribution(row);
-          if (!(contribution > 0) || !row || !Array.isArray(row.earlyReceiptLegs)) return contribution;
-          const overlap = earlyReceiptSeedOverlap(row, legSeed);
+          if (!(contribution > 0) && row?.settlement !== 'represented') return contribution;
+          const overlap = matchedEarlyPayrollOverlap(row, legSeed, currentPeriodActualsPacket(opts))
+            || earlyReceiptSeedOverlap(row, legSeed);
           if (overlap.unproven) earlyReceiptUnproven = true;
           return Math.max(0, contribution - overlap.inside);
         };
@@ -1870,6 +1902,14 @@
             // Q6 (Atlas 6541992380 (3)): a qualified scoped close whose cash
             // carry has no inspectable reconciliation term is not carried.
             previousEnding = activeCardClose && activeCardClose.carryReason ? null : plannedCloseCash;
+            // A ready purchase ledger can also leave principal outside the
+            // scoped close (#2482). Preserve Surplus and close, but refuse
+            // to spend that cash again, including via the fallback walk.
+            const principalDay = cardCoverage.status === 'ready' && lastUnbudgetedPrincipal(cardCoverage);
+            if (principalDay && (!openingAsOf || principalDay >= openingAsOf)) {
+              previousEnding = null;
+              openingChainLost = true;
+            }
             // An unproven early leg leaves this close's cash unresolved: no
             // later opening may come from it or from the fallback walk.
             if (earlyReceiptUnproven) { previousEnding = null; openingChainLost = true; }

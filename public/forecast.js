@@ -94,6 +94,7 @@
     get coverageEvidenceComplete() { return coverageEvidenceComplete; },
     get coverageRowFor() { return coverageRowFor; },
     get coverageRowCard() { return reconcileCardPurchases.coverageRowCard; },
+    get lastUnbudgetedPrincipal() { return reconcileCardPurchases.lastUnbudgetedPrincipal; },
     get coveringSpan() { return coveringSpan; },
     get currentPeriodActualsPacket() { return currentPeriodActualsPacket; },
     get currentPeriodInflows() { return currentPeriodInflows; },
@@ -105,6 +106,7 @@
     get definiteNotedCard() { return definiteNotedCard; },
     get DESIGNATED_RESERVE_ID() { return DESIGNATED_RESERVE_ID; },
     get drawnOn() { return drawnOn; },
+    get earlyReceiptLegAccount() { return earlyReceiptLegAccount; },
     get earlyReceiptSeedOverlap() { return earlyReceiptSeedOverlap; },
     get emptyCategoryActuals() { return emptyCategoryActuals; },
     get expandEventsForDebtWalk() { return expandEventsForDebtWalk; },
@@ -3253,12 +3255,8 @@
   // The cadences `occurrences()` can expand. Any other value (a capital
   // letter, a trailing space, a typo, blank, a number) yields no dates.
   const PLAN_FREQUENCIES = new Set(['once', 'biweekly', 'monthly', 'quarterly', 'yearly']);
-  // Why an income stream cannot be quantified from its own declaration, or
-  // null when it can (or declares nothing to judge). The amount is read as
-  // all scheduled amounts are: a finite number or a non-blank numeric string.
-  // The own `amount` is judged only when it is the amount `streamAmount`
-  // uses: an override (valid or not; an invalid one is named elsewhere) or a
-  // scenario monthly figure takes precedence over it.
+  // The calendar checks active declarations here. A missing amount can
+  // still have a per-occurrence basis, checked separately in each walk.
   function planIncomeInvalidReason(stream, start, end, opts) {
     if (!PLAN_FREQUENCIES.has(stream.frequency)) return 'plan-frequency-invalid';
     // An unusable day or anchor matters only in the cadence term active in this window.
@@ -3329,32 +3327,30 @@
           reason: priced ? priced.reason : 'scheduled-amount-unknown' });
       }
     }
-    // #723: an income stream whose household override is not a real number
-    // has no quantifiable amount. It must not read as a declared zero in the
-    // walk (streamAmount is null; the payroll regime's NaN is skipped), so
-    // name it unknown here and every walk consumer withholds, exactly as it
-    // does for an unknown scheduled outflow.
-    for (const s of plan.income || []) {
-      if (!s || disabled.has(s.id) || !incomeOverrideState(opts, s.id).invalid) continue;
-      const dates = occurrences(s, start, end);
-      if (!dates.length) continue;
-      unknowns.push({ carrier: 'income', id: s.id || null, date: dates[0],
-        reason: 'income-override-invalid' });
-    }
-    // #821 audit finding 17 (slice 2): an income stream whose frequency the
-    // engine cannot expand, or whose declared amount is not a real amount,
-    // has no quantifiable receipts. `occurrences()` returns no dates for an
-    // unknown frequency, so before this a mistyped income frequency dropped
-    // the whole stream to $0 and a payroll typo read as a confident negative
-    // balance. A boolean or array amount was coerced by Number() ($1, or the
-    // array's one element). Named unknown from the window start, as an
-    // unreadable receipt could fall on any day. Disabled rows and rows that
-    // declare no amount (scenarioMonthly carries it) are unchanged.
+    // #2480: judge only missing receipts that would enter this walk. Keep
+    // #723's strict override rule and #821's invalid schedule reasons.
     for (const s of plan.income || []) {
       if (!s || disabled.has(s.id)) continue;
       const reason = planIncomeInvalidReason(s, start, end, opts);
-      if (!reason) continue;
-      unknowns.push({ carrier: 'income', id: s.id || null, date: start, reason });
+      if (reason) unknowns.push({ carrier: 'income', id: s.id || null, date: start, reason });
+      const per = streamAmount(s, opts, plan);
+      if (per != null && opts.incomeOccurrenceAdjust == null) continue;
+      const badOverride = incomeOverrideState(opts, s.id).invalid;
+      // #823 owns a refused replacement even when its declared price is readable.
+      if (!badOverride && (reason || (oneOffSupersedeRefused(plan, s) && scheduledAmountValue(s.amount) != null))) continue;
+      const excluded = opts.keepRepresented ? null : notReliedUponKeySet(plan, opts, start);
+      const { incomeOccurrenceAdjust } = resolveDalePayrollWalk(opts);
+      for (const date of occurrences(s, start, end)) {
+        if (!badOverride) {
+          const key = s.id + '@' + date;
+          if (excluded && (represented.has(key) || excluded.has(key))) continue;
+          const adj = typeof incomeOccurrenceAdjust === 'function' ? incomeOccurrenceAdjust(s, date, per) : null;
+          if (adj?.omit || (adj?.amount == null ? per != null : Number.isFinite(adj.amount) && adj.amount >= 0)) continue;
+        }
+        unknowns.push({ carrier: 'income', id: s.id || null, date,
+          reason: badOverride ? 'income-override-invalid' : 'plan-amount-invalid' });
+        break;
+      }
     }
     for (const o of plan.obligations || []) {
       if (!o) continue;
@@ -4158,25 +4154,20 @@
       : { present: true, invalid: true, value: null };
   }
 
-  // plan, when supplied, lets a conflicting #823 supersede refuse; a
-  // malformed declaration refuses on the row alone.
-  function streamAmount(stream, opts, plan) { if (!stream || typeof stream !== 'object') return null; // #2042: a null or non-object income entry has no quantifiable amount; it reads as unknown, never throws on stream.id
+  function streamAmount(stream, opts, plan) {
+    if (!stream || typeof stream !== 'object') return null;
     if (declaresOneOffSupersede(stream)
-        && (!oneOffSupersedeShapeKey(stream) || (plan && oneOffSupersedeRefused(plan, stream)))) {
-      return null;
-    }
-    // #723: an override is a real finite number or it is nothing usable.
-    // Text, empty, true, NaN and the like never become income and never
-    // read as zero: the stream's amount is unknown (null), which every
-    // period view already withholds on.
+        && (!oneOffSupersedeShapeKey(stream) || (plan && oneOffSupersedeRefused(plan, stream)))) return null;
+    // #723 overrides stay strictly numeric. Parse the selected scheduled
+    // amount once before any scaling or addition (#2480).
     const override = incomeOverrideState(opts, stream.id);
     if (override.invalid) return null;
-    let monthly = null;
-    if (override.present) monthly = override.value;
-    else if (stream.scenarioMonthly) monthly = stream.scenarioMonthly[opts.scenario || 'expected'];
-    if (monthly == null) return stream.amount; // fixed amount (no scenarioMonthly / override)
-    // A monthly figure paid bi-weekly arrives as 26ths of a year's worth.
-    return stream.frequency === 'biweekly' ? monthly * 12 / 26 : monthly;
+    const monthly = override.value ?? stream.scenarioMonthly?.[opts?.scenario || 'expected'];
+    if (monthly == null) return scheduledAmountValue(stream.amount);
+    const amount = scheduledAmountValue(monthly);
+    if (amount == null || stream.frequency !== 'biweekly') return amount;
+    const per = amount * 12 / 26;
+    return Number.isFinite(per) ? per : null;
   }
 
   // Utility-account credit on a recurring bill. This is not chequing
@@ -4559,14 +4550,16 @@
     // no amount and never enters the public numeric event stream. Its
     // insertion position is recorded where source selection omits it.
     const omissions = debtTrace ? new Map() : null;
-    for (const s of plan.income) { if (!s || typeof s !== 'object') continue; // #2042: a null or non-object income entry is skipped at the source; it contributes no event and never reaches occurrences()
+    const adjustIncome = typeof opts.incomeOccurrenceAdjust === 'function';
+    for (const s of plan.income) {
+      if (!s || typeof s !== 'object') continue; // #2042: malformed entry
       const per = streamAmount(s, opts, plan);
-      if (!per && typeof opts.incomeOccurrenceAdjust !== 'function') continue;
+      if (!per && !adjustIncome) continue;
       for (const date of occurrences(s, start, end)) {
         let amount = per;
         let confidence = s.confidence;
         let invalidAdjustment = false;
-        if (typeof opts.incomeOccurrenceAdjust === 'function') {
+        if (adjustIncome) {
           const adj = opts.incomeOccurrenceAdjust(s, date, per);
           if (adj && adj.omit) continue;
           if (adj && adj.amount != null) {
@@ -4999,6 +4992,7 @@
     });
   }
 
+
   /* ------------------------------------------------------------- simulate */
   // opts adds:
   //   weeklyVariable — spread evenly across the 7 days of each week
@@ -5025,8 +5019,13 @@
     const end = addDays(asOf, days - 1);
     // A card minimum the card ledger covered with a posted payment already
     // left cash in the opening; only an uncovered remainder is walked (A4).
-    const events = withCoveredCardMinimums(plan, asOf, expandEvents(plan, start, end, opts),
+    // Invalid substitutions remain in the calendar for reconciliation, but
+    // must never enter cash arithmetic, even with a readable original.
+    const numericEvents = [];
+    for (const event of expandEvents(plan, start, end, opts)) if (!invalidAdjustedEvents.has(event)) numericEvents.push(event);
+    const scheduled = withCoveredCardMinimums(plan, asOf, numericEvents,
       { ...opts, cardCoverageReuse: coverageHolder }, { start, end });
+    const events = withPendingBillCashHolds(plan, start, scheduled, opts);
     const dailyVariable = (opts.weeklyVariable || 0) / 7;
     // Calendar month, the same 365.25/12 identity budgetBreakdown uses.
     const reservedDaily = currentRegimeMonthly(plan) * 12 / 365.25;
@@ -5239,7 +5238,11 @@
   function publishUnavailableCashWalk(sim, state, field) {
     if (state.status !== 'unavailable') return sim;
     const cashFields = ['opening', 'closing', 'low', 'requiredClosing', 'measuredOpening'];
+    // #2483: both slices retain a full walk from the same unresolved opening.
+    const nested = field === 'incomeReconciliation' && sim.knowledge;
     return { ...sim, status: 'unavailable', reason: state.reason,
+      ...(nested ? { knowledge: { ...nested, status: 'unavailable', reason: state.reason, [field]: state,
+        min: { date: null, balance: null }, ending: null } } : {}),
       [field]: state, ending: null, min: { date: null, balance: null },
       shortfall: null, additionalCashRequired: null, breachesBuffer: null,
       endingSurplus: null, extraDebtCapacity: null,
@@ -5267,16 +5270,8 @@
   function publishMinimumCashWalk(sim, minimums) {
     return publishUnavailableCashWalk(sim, minimums, 'cardMinimumPayments');
   }
-  // ATLAS-077: the generic unavailable wrapper leaves totals intact,
-  // which would publish an understated carrier total as if complete.
-  // The scheduled-amount state additionally withholds the totals (and
-  // week rows) of exactly the affected carriers; independently known
-  // totals — income, the unaffected carriers — are retained.
-  // The totals a state's unknowns actually feed: an obligation event
-  // lands in totals.obligations, except a non-cash (capitalising) row,
-  // whose events are kind 'noncash' and land in totals.noncash —
-  // nulling the wrong field leaves the affected total publishing a
-  // seemingly complete zero (B1).
+  // ATLAS-077: withhold only affected totals. Capitalising obligations
+  // feed noncash, so an unreadable one cannot publish a noncash zero.
   function scheduledAmountAffectedFields(plan, unknowns) {
     const fields = new Set();
     for (const u of unknowns || []) {
@@ -5318,6 +5313,13 @@
     if (knowledge && knowledge.start && knowledge.end) {
       const knowledgeState = scheduledAmountState(plan, knowledge.start, knowledge.end, opts);
       if (knowledgeState.status === 'unavailable') {
+        // A later slice inherits its opening from the preceding walk. A
+        // missing receipt before that slice affects cash, not its own income.
+        for (const u of knowledgeState.unknowns) {
+          if (u.carrier !== 'income' || u.date >= sim.start || state.status === 'unavailable') continue;
+          out = publishUnavailableCashWalk(out, knowledgeState, 'scheduledAmounts');
+          break;
+        }
         const affected = scheduledAmountAffectedFields(plan, knowledgeState.unknowns);
         const totals = knowledge.totals ? { ...knowledge.totals } : knowledge.totals;
         if (totals) for (const field of affected) totals[field] = null;
@@ -6518,7 +6520,7 @@
       // estimated planned cost can pull a contribution forward or drive a
       // future gap, so the live row's Slice 1 stamp must not be reused for
       // them. Weakest of every dated planned cost's confidence, the undated
-      // protected floor's confidence, the cash-walk income confidences, and
+      // protected floor's confidence, cash-walk income and pending bill holds, and
       // the live row's own trust (identity 'calculated' when no live row
       // exists, since the incumbent leg then does not apply). plan.js
       // reprints this tag only; it never derives trust page-side. A supplied
@@ -6528,7 +6530,7 @@
           trajectoryEventsStatus(costs),
           trajectoryEventsStatus(seq.filter(row => row && !row.date && row.flexibility !== 'optional')),
           plannedCostTrustWordStatus(costs.concat(seq.filter(row => row && !row.date && row.flexibility !== 'optional'))),
-          trajectoryEventsStatus((sim.events || []).filter(e => e && e.kind === 'income')),
+          trajectoryEventsStatus((sim.events || []).filter(e => e && (e.kind === 'income' || e.pendingBillHold))),
           liveRowTrust || 'calculated',
           hasSpendingBasis ? spendingBasis.status : 'calculated'];
         // Lead dispatch 2026-11-18 (Dale): an unconfirmed card-payment
@@ -9903,7 +9905,7 @@
     if (!unproven || !publication || publication.plannedPeriodClose != null) return publication;
     return { ...publication, plannedPeriodCloseReason: EARLY_RECEIPT_MEMBERSHIP_REASON };
   }
-  const EARLY_RECEIPT_MEMBERSHIP_REASON = 'The planned period close is unavailable: an early salary receipt held To confirm '
+  const EARLY_RECEIPT_MEMBERSHIP_REASON = 'The planned period close is unavailable: an early salary receipt '
     + 'may already be inside the cash this close starts from (early-receipt-membership-unproven).';
 
   function calendarIncomeContribution(row) {
@@ -18499,7 +18501,7 @@
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, pendingBillReplacement,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, pendingBillReplacement, withPendingBillCashHolds,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-bills') : root.ForecastBills);
 

@@ -66,6 +66,10 @@
   }
   // Keep canonical account proof in-process. Published coverage rows retain only their display labels.
   const coverageRowCards = new WeakMap();
+  // Only a dated opening can prove that an extra principal payment has
+  // already reduced the cash being carried. Use the payer's day, which can
+  // differ from the card credit's day. No extra transaction data is published.
+  const lastUnbudgetedPrincipal = new WeakMap();
   function withCoverageCard(row, card) {
     if (card) coverageRowCards.set(row, card);
     return row;
@@ -372,6 +376,7 @@
     // unexpected row holds only its own card To confirm, and the payment that
     // left Bills is still deducted (LEAD 15 ruling 4, #1965 7363360899).
     const payDownBeyond = [];
+    let principalDay = null;
     // Lead blocker on #1394: an early payment (no minimum in its own pay
     // period) first meets the card's next minimum occurrence, which the next
     // period still reserves; only the rest is beyond it. Each next occurrence
@@ -1024,6 +1029,12 @@
               // row this period. That row holds only its own effect (cardIssue); it never hides this payment.
               payDownBeyond.push({ account, accountLabel: label(account), date: pair.cash.tx.date, cents: beyond });
             }
+            // #2482. A pay-down-only card already has a separate deduction.
+            // Other cards' residual principal is outside both the period
+            // minimum and purchase holds. Savings payments never use this cash.
+            if (left > 0 && !payDownOnly.has(account) && pair.cash.tx.accountRole === 'household-cash'
+                && HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(pair.cash.tx))
+                && (!principalDay || pair.cash.tx.date > principalDay)) principalDay = pair.cash.tx.date;
             // #843 finding 11: purchase cents a Savings leg paid. Those cents
             // already left the Savings pool; Bills never pays them.
             if (householdCashLocationId(pair.cash.tx) === DESIGNATED_RESERVE_ID || pair.cash.tx.accountRole === 'household-reserve') {
@@ -1676,6 +1687,7 @@
     // A payment that a reversal cut (wholly or partly) is not a receipt (Codex P1, #1316).
     const noteReceipts = notedCreditPairs.filter(pair => !reversedPairs.has(pair))
       .map(pair => ({ debitRef: pair.cash.tx.coverageRef, card: pair.card.account }));
+    if (principalDay) lastUnbudgetedPrincipal.set(publication, principalDay);
     if (!paymentLinks) return { publication, annotations, householdVisibleRefs: visibleRefs, notedCreditPairs: noteReceipts,
       ...(derivedPolicy ? { coveragePolicy: derivedPolicy } : {}) };
     // Diagnostic identity is independent of the allocator's iteration order.
@@ -1874,8 +1886,10 @@
   }
 
   reconcileCardPurchases.coverageRowCard = row => coverageRowCards.get(row);
+  reconcileCardPurchases.lastUnbudgetedPrincipal = coverage => lastUnbudgetedPrincipal.get(coverage);
   reconcileCardPurchases.clonePublication = (source, coverageRowTransactions) => {
     const copy = structuredClone(source);
+    if (lastUnbudgetedPrincipal.has(source)) lastUnbudgetedPrincipal.set(copy, lastUnbudgetedPrincipal.get(source));
     for (const key of ['payments', 'toConfirm']) {
       for (const [i, row] of (source[key] || []).entries()) {
         withCoverageCard(copy[key][i], coverageRowCards.get(row));

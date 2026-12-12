@@ -225,6 +225,57 @@ function overPlanPendingKeepsPlan() {
   assert.deepEqual([p.paid, p.surplus, p.billsEnd], [90, 910, 1480]);
 }
 
+// #2481. The Bills-only close starts at 2000. The joint walk starts at 2500.
+// Both must protect the same pending debit, while the assigned plan stays 90.
+function overPlanPendingProtectsCash() {
+  const read = (day, txs, billsCash = 2000, otherCash = 500) => {
+    H.resetCaptures();
+    const w = world([{ ...POWER, day }], txs);
+    w.accounts.find(row => row.id === 'chequing-a').value = billsCash;
+    w.accounts.find(row => row.id === 'chequing-b').value = otherCash;
+    const { data, error } = H.dataOf(w);
+    assert.equal(error, null);
+    const asOf = F.budgetAsOf(data), opts = F.budgetRecommendInputs(data);
+    const plan = data.plan, before = JSON.stringify([plan, opts.currentPeriodActuals]);
+    const view = F.recommend(plan, asOf, opts).payPeriodViews.find(row => row.role === 'active');
+    const walk = (packet = opts.currentPeriodActuals) => F.simulate(plan, asOf, {
+      ...opts, currentPeriodActuals: packet, horizonDays: 9, viewDays: 3, weeklyVariable: 0 });
+    const sim = walk();
+    assert.equal(JSON.stringify([plan, opts.currentPeriodActuals]), before);
+    return { view, sim, today: view.fromTodayFunding, walk, packet: opts.currentPeriodActuals };
+  };
+  for (const day of [12, 14]) {
+    const pending = debit({ pending: true, id: 81051, amount: 120, date: '2026-10-' + day,
+      notes: 'bill paid: Invented power' });
+    const { view, sim, today } = read(day, [pending]);
+    // Carried and due-today occurrences both reserve 120 once. No household
+    // allowance is passed to simulate. From today also holds the 400 budget.
+    assert.deepEqual([today.currentCash, today.operatingBills, today.requiredOperatingCash, today.availableNow],
+      [2500, 120, 520, 1980]);
+    assert.equal(today.trust, 'estimated');
+    assert.deepEqual([sim.daily[0].balance, sim.min.balance, sim.ending, sim.weeks[0].bills, sim.totals.bills, sim.totals.variable],
+      [2380, 2380, 2380, 120, 120, 0]);
+    assert.deepEqual([view.stackSummary.bills.paid, view.stackSummary.surplus.amount, view.billsAccountPeriodBalance.amount],
+      [90, 910, 1480]);
+  }
+  const pending = debit({ pending: true, id: 81052, amount: 120, raw: { recurring_id: 777 } });
+  const low = read(12, [pending], 100, 0);
+  assert.deepEqual([low.sim.shortfall, low.today.operatingShortfall, low.today.availableNow], [20, 420, 0]);
+  // Only the already-bound pending debit can raise the hold. Each
+  // unqualified variant leaves the ordinary 90 scheduled bill in the walk.
+  for (const change of [{ amount: 120.001 }, { date: null }, { currency: 'usd' },
+    { pendingBillCopy: true }, { pendingPostedAmbiguous: true }]) {
+    const packet = structuredClone(low.packet);
+    Object.assign(packet.transactions.find(tx => tx.pending), change);
+    assert.equal(low.walk(packet).totals.bills, 90);
+  }
+  const paid = read(12, [pending, debit({ id: 81053, amount: 120, raw: {
+    recurring_id: 777, pending_transaction_id: '81052' } })], 1880);
+  // The posted balance is 120 lower. Neither the pending copy nor the
+  // schedule debits it again, so both closing estimates stay put.
+  assert.deepEqual([paid.sim.totals.bills, paid.sim.ending, paid.view.billsAccountPeriodBalance.amount], [0, 2380, 1480]);
+}
+
 function otherAccountDoesNotSettle() {
   // (h) The same note, but the pending debit left the Weekly account, not Bills: only the debit's own account shows who
   // paid (#1916), so it settles nothing and stays linked, unpaid and marked pending.
@@ -241,6 +292,7 @@ function proveBillsPendingPaid() {
   postedReplacesPendingOnce();
   partialPendingLeavesRemainder();
   overPlanPendingKeepsPlan();
+  overPlanPendingProtectsCash();
   otherAccountDoesNotSettle();
   ambiguousPendingClearsNeither();
 }

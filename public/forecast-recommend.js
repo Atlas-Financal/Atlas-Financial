@@ -2118,14 +2118,10 @@
       result.binding = null;
       result.bindingIsReal = result.holds = null;
       result.gap = null;
-      // #1724: with an income amount unknown, "infeasible" is a verdict the
-      // walk never reached: the record names "protected principal" with no
-      // amount, or a shortfall walked as if that income were zero. Publish it
-      // as unknown, as #1787 does for the pending twin: no mode, no infeasible
-      // record, and the reason. A shortfall measured beside an unknown date
-      // or outflow, with income readable, keeps its verdict.
+      // #1724 / #2480: skipping an unknown receipt can leave either a gap
+      // or an apparently healthy plan. Neither is a supported verdict.
       const incomeUnknown = opts.scheduledAmounts.unknowns?.some(u => u && u.carrier === 'income');
-      if (result.mode === 'infeasible' && incomeUnknown) {
+      if (incomeUnknown) {
         result.mode = null;
         result.infeasible = null;
         result.weeklyReason = note;
@@ -3339,6 +3335,7 @@
       applyCapturedPeriodHistory(payPeriodTimelinePack.views, base.periodHistory, base.periodHistoryStatus);
       prependSavedOnlyCloses(payPeriodTimelinePack, base.periodHistory);
       publishBudgetPeriodBankCheck(plan, paydayOpts.paydayViewAsOf || asOf, payPeriodTimelinePack.views, paydayOpts, base.periodHistory);
+      const operatingPaths = new Map();
       let savingsFunding, savingsSchedule = planSpendFunding;
       if (plan.savingsEarmarks?.allocationPolicy != null) {
         // Reuse the funding built before the waterfalls (S1 repair: the
@@ -3415,10 +3412,18 @@
         savingsFunding.periodViews = payPeriodTimelinePack.views.map(period => ({ id: period.id, start: period.start,
           end: period.end, role: period.timelineRole, funding: period.plannedCostFunding, progress: period.budgetProgress }));
         const closingSavings = savingsClosingProjection(savingsFunding,
-          { ...savingsClosingWalks.get(payPeriodTimelinePack.views), currentPlanning: savingsPlanning.current,
+          { ...savingsClosingWalks.get(payPeriodTimelinePack.views), currentPlanning: savingsPlanning.current, operatingPaths,
             plan, settlementEvidence: paydayOpts.settlementEvidence,
             reliefIndex: savingsReliefIndex(plan, asOf, paydayOpts),
             openingQualified: Number.isSafeInteger(paydayOpts.s1CurrentBillsStockCents) }, asOf);
+        // A withheld close cannot support a cash claim either. A known
+        // backing gap with a conserved path is a distinct Savings fact.
+        for (const [end, path] of operatingPaths) {
+          const closing = closingSavings.get(end);
+          if (closing?.status !== 'ready' && !(path.backingGap && closing?.diagnostics?.signedSavings < 0)) {
+            operatingPaths.delete(end);
+          }
+        }
         // A location reprint of this same native walk and serial schedule. New
         // projected top-ups move cash between locations; expenses remain once.
         const projectionShell = { source: 'Forecast.savingsFundingTimeline', asOf, currency: 'CAD',
@@ -3527,7 +3532,7 @@
             reason: 'This closing period lies beyond the supported native cash and income projection.' };
         }
       }
-      return qualifyCoverageLoss(withholdCurrentOperatingClaims({
+      const qualified = qualifyCoverageLoss(withholdCurrentOperatingClaims({
         ...(savingsFunding ? { savingsFunding } : {}),
         ...(cardMinimumState(plan, asOf, paydayOpts).status !== 'incumbent'
           ? { cardMinimumPayments: cardMinimumState(plan, asOf, paydayOpts) } : {}),
@@ -3595,6 +3600,87 @@
         bindingIsReal: below(next.min.balance, buffer),
         holds: mode === null ? null : protectedAtCap.feasible,
       }, planOptions, plan), plan, asOf, planOptions, horizon.days, weeklyCap);
+      publishCashAssessments(qualified, asOf, savingsClosingWalks.get(payPeriodTimelinePack.views),
+        savingsFunding ? operatingPaths : null);
+      return qualified;
+    }
+  }
+
+  // A Budget projection, not a second plan. Use the selected-budget walk
+  // (never the weekly recommendation) and require a contiguous run of days.
+  // The active period covers today onward. Past closes are immutable.
+  function publishCashAssessments(result, asOf, walk, operatingPaths) {
+    const views = result.payPeriodViews || [];
+    const current = views.find(view => view.role === 'active');
+    const sim = walk?.sim;
+    const cash = current?.fromTodayFunding;
+    let supported = !!sim && !walk.estimateBasis && ['estimated', 'calculated'].includes(walk.trust)
+      && ['ready', 'funding-gap'].includes(cash?.status) && cash.cashAsOf === asOf
+      && result.sim?.incomeReconciliation?.status !== 'unavailable' && result.sim?.openingCash?.status !== 'unavailable';
+    let previousPeriodClose = null;
+    let previous = null;
+    let swept = 0;
+    for (const view of views) {
+      if (view.lookback || !['active', 'future'].includes(view.role)) continue;
+      const start = view === current ? asOf : view.start;
+      const end = view.end;
+      const unknown = { status: 'unknown', trust: 'unknown', asOf, start, end };
+      // Derived for the Stack only, like its other summary fields. A saved
+      // record must not persist a projection made on a later reading.
+      const summary = view.stackSummary ??= {};
+      summary.cashAssessment = unknown;
+      if (!supported || !savingsDate(start) || !savingsDate(end) || end < start || end > walk.through
+          || view.householdActualsUnavailable || view.operatingPlanUnavailable || view.currentCashUnconfirmed
+          || view.balanceAfterDeductions == null || view.plannedPeriodClose == null
+          || (view !== current && (!previous || addDays(previous.end, 1) !== start || !view.openingKnown))) {
+        supported = false;
+        continue;
+      }
+      let path = operatingPaths?.get(end);
+      if (!operatingPaths) {
+        // Without a combined Savings ledger, only the published future
+        // sweeps leave this walk. There is no assumed active-period sweep.
+        const sweep = previous?.role === 'future' ? savingsCents(previous.paydaySweep) : 0;
+        if (sweep == null) { supported = false; continue; }
+        swept += sweep;
+        const days = sim.daily.filter(day => day.date >= start && day.date <= end)
+          .map(day => ({ date: day.date, cents: Number.isFinite(day.balance) ? Math.round(day.balance * 100) - swept : null }));
+        path = { opening: previous ? previousPeriodClose : savingsCents(sim.weeks?.[0]?.opening, true),
+          sweep, floor: savingsCents(simulationCashFloor(sim), true), days };
+      }
+      if (!path || !Number.isSafeInteger(path.opening) || !Number.isSafeInteger(path.floor)
+          || path.days.length !== diffDays(start, end) + 1
+          || path.days.some((day, index) => day.date !== addDays(start, index) || !Number.isSafeInteger(day.cents))) {
+        supported = false;
+        continue;
+      }
+      const low = path.days.reduce((a, b) => a.cents <= b.cents ? a : b);
+      const first = path.days.find(day => day.cents < 0);
+      const last = path.days.at(-1);
+      const recovered = first && last.cents >= 0 ? path.days[path.days.findLastIndex(day => day.cents < 0) + 1] : null;
+      const floorDay = path.days.find(day => day.cents < path.floor);
+      const causes = new Set();
+      if (first) {
+        if (path.opening < 0) causes.add('Opening deficit');
+        if (path.sweep > 0) causes.add('Savings sweep');
+        for (const event of sim.events) {
+          const day = cashWalkDate(event, asOf);
+          if (day !== first.date || event.amount >= 0 || event.kind === 'noncash' || event.reserveFunding) continue;
+          causes.add(({ bill: 'Bills', obligation: 'Debt payments', commitment: 'Planned expenses',
+            reserve: 'Reserves' })[event.kind] || 'Other deductions');
+        }
+        if (!causes.size) causes.add('Daily budget and commitments');
+      }
+      summary.cashAssessment = {
+        status: !first ? 'covered' : recovered ? 'temporary' : 'shortfall', trust: 'estimated',
+        asOf, start, end, opening: path.opening / 100, closing: last.cents / 100,
+        firstShortDay: first?.date || null, lowDay: low.date, low: low.cents / 100,
+        required: Math.max(0, -low.cents) / 100, recoveryDay: recovered?.date || null,
+        floorBreachDay: floorDay?.date || null, backingGapDay: path.backingGap || null,
+        causes: [...causes],
+      };
+      previousPeriodClose = last.cents;
+      previous = view;
     }
   }
 

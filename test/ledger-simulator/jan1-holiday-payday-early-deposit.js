@@ -14,13 +14,9 @@
 //   3. An unmarked early deposit dated 2026-12-31 counts once — never as extra
 //      2026 income and never doubled across the 2027-01-01 close, 2027-01-15
 //      opening/sweep, or savings closing chain (identical to an on-time
-//      2027-01-01 deposit with the same posted cash). For an explicitly marked
-//      early deposit (case 5), this proof checks only the 2026-12-18 income
-//      total, 2027-01-01 payroll status, 2027-01-01 income row, and 2027-01-15
-//      payroll amount (with live operating plan); the marked path's period
-//      close and savings schedule are a known production defect routed as an
-//      adjacent finding (PR #2262 Additional finding 1) and are not asserted
-//      here.
+//      2027-01-01 deposit with the same posted cash). A marked early deposit
+//      (case 5) also counts once at the Jan 1 close. Savings still requires
+//      independent receipt qualification before carrying that cash.
 //
 // Invented data only; no household figures, payees, or accounts.
 const assert = require('node:assert/strict');
@@ -376,10 +372,7 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
 // Part 3: an unmarked early deposit dated 2026-12-31 counts once across the
 // year boundary (never added to 2026 income and never doubled in 2027
 // closes/sweeps or savings schedule), while 2027 pay uses the 2027 CRA
-// contribution table. Case 5 checks only the explicitly marked early deposit's
-// live plan, Dec 18 income total, Jan 1 payroll status, Jan 1 income row, and
-// Jan 15 payroll amount; its close and savings schedule are a known production
-// defect (PR #2262 Additional finding 1) and are not asserted here.
+// contribution table.
 async function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay }) {
   const OPEN_BILLS = 500;
   const OPEN_SAVINGS = 500;
@@ -590,16 +583,11 @@ async function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay
   assert.equal(pendingEarly.c29Total, null, 'pending early credit withholds savings schedule');
 
   // 5. Explicitly marked early deposit via exact dated note (early pay for
-  //    scheduled payday 2027-01-01) with an off-schedule actual amount: checks
-  //    only the live operating plan, Dec 18 income total, Jan 1 payroll status,
-  //    Jan 1 Stack income row (actual once, never actual + scheduled), and
-  //    Jan 15 payroll amount (2027 CRA table) on both Dec 31 and Jan 1.
-  //    The marked path's Jan 1 period close and savings schedule are a known
-  //    production defect routed as PR #2262 Additional finding 1 and are not
-  //    asserted here.
+  //    scheduled payday 2027-01-01) with an off-schedule actual amount.
+  //    #2479: the prior-day credit is already in the Jan 1 morning balance.
   const actualEarly = roundCent(jan1.net - 25.5);
   const note = 'early pay for scheduled payday ' + JAN1_PAYDAY;
-  for (const asOf of [OLD_YEAR_END, JAN1_PAYDAY]) {
+  for (const asOf of [OLD_YEAR_END, JAN1_PAYDAY, AS_OF_JAN5]) {
     const marked = runWorld(OLD_YEAR_END, {
       asOf,
       bills: roundCent(OPEN_BILLS + priorPay + actualEarly),
@@ -613,6 +601,10 @@ async function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay
       asOf + ': Jan 1 shows actual pay once, never actual plus scheduled');
     assert.equal(marked.jan15Payroll.amount, jan15.net,
       asOf + ': Jan 15 pay uses the 2027 CRA contribution table');
+    if (asOf >= JAN1_PAYDAY) {
+      assert.equal(marked.jan1Close, roundCent(OPEN_BILLS + priorPay + actualEarly),
+        asOf + ': marked pay is already in the opening and cannot increase the close again');
+    }
   }
 }
 

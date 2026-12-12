@@ -1,0 +1,102 @@
+'use strict';
+
+// #2484, #2485 and #2300: a period can end ahead and still go short.
+// Only the invented amounts below are used to derive the expectations.
+const assert = require('node:assert/strict');
+const Live = require('../../scripts/live-plan');
+const { loadStackPage } = require('../lib/budget-page-harness');
+
+function inventedWorld() {
+  const registry = require.resolve('../../docs/connectivity/transaction-identity.json');
+  const fixture = require.resolve('../fixtures/card-coverage-aggregate-world');
+  const source = require.resolve('../fixtures/card-backfill-data');
+  const prior = [registry, fixture, source].map(id => [id, require.cache[id]]);
+  require.cache[registry] = { id: registry, loaded: true, exports: { rules: [], billPaymentPayees: [] } };
+  try {
+    delete require.cache[fixture];
+    delete require.cache[source];
+    return require(fixture).world;
+  } finally {
+    for (const [id, entry] of prior) if (entry) require.cache[id] = entry; else delete require.cache[id];
+  }
+}
+
+function cashFixture({ price = 500, date = '2026-09-22', income = 100, combined = false,
+  second = 0, floor = 0, missing = false } = {}) {
+  const w = inventedWorld()([], { reserveSavings: combined, identity: { rules: [], billPaymentPayees: [] } });
+  const plan = w.data.plan;
+  plan.defaults.targetBuffer = floor;
+  plan.budget.categories = [];
+  const invoice = (id, day, amount) => ({ id, label: 'Invented invoice', frequency: 'once',
+    date: day, amount, payingAccount: 'chequing-a', confidence: 'confirmed' });
+  plan.bills.push(invoice('fixture-invoice', date, price));
+  if (second) plan.bills.push(invoice('fixture-next', '2026-09-24', second));
+  if (income) plan.income.push({ id: 'fixture-later', label: 'Invented receipt', frequency: 'once',
+    date: '2026-09-25', amount: income, depositAccount: 'chequing-a', confidence: 'confirmed' });
+  if (missing) delete plan.bills.at(-1).amount;
+  const observed = Live.fromObservation(w);
+  assert.ifError(observed.error);
+  return observed.data;
+}
+
+async function proveSelectedPeriodCash() {
+  const read = async options => {
+    const page = await loadStackPage({ data: cashFixture(options) });
+    assert.equal(page.status(), 'rendered');
+    const get = () => page.document.__root.querySelector('[data-stack-operating-cash]').innerHTML;
+    const views = page.context().recommendation.payPeriodViews;
+    const view = views.find(v => v.role === 'active');
+    return { get, view, assessment: view.stackSummary.cashAssessment, views, page };
+  };
+  // 500 opening, 25 minimum, two bills of 500 + 30, then 100 in.
+  // First dip -25; low -55; recovery +45. Surplus includes the period's
+  // payroll of 1000, independent from currently spendable operating cash.
+  for (const combined of [false, true]) {
+    const { get, assessment: a, page, views, view } = await read({ second: 30, combined });
+    assert.equal(view.stackSummary.surplus.amount, 545);
+    assert.equal(a.status, 'temporary');
+    assert.equal(a.firstShortDay, '2026-09-22');
+    assert.equal(a.lowDay, '2026-09-24');
+    assert.equal(a.low, -55);
+    assert.equal(a.required, 55);
+    assert.equal(a.recoveryDay, '2026-09-25');
+    assert.equal(a.trust, 'estimated');
+    assert.match(get(), /Temporary shortfall/);
+    assert.match(get(), /\$55 needed at the low point/);
+    assert.match(get(), /Sep 22.*Bills.*Sep 25/);
+    const next = views.find(v => v.role === 'future');
+    if (combined) {
+      // The combined projection places the expected unobserved pay at
+      // period end. It sweeps the full 545 at the boundary, irrespective
+      // of the earlier shortfall. The next pay adds another 1,000.
+      assert.equal(a.closing, 1045);
+      assert.equal(next.stackSummary.cashAssessment.closing, 1500);
+    } else assert.equal(a.closing, 45);
+    page.selectPeriod(next.start);
+    assert.match(get(), /Covered/);
+    assert.doesNotMatch(get(), /Temporary shortfall/);
+    const prior = views.find(v => v.lookback);
+    if (prior) {
+      page.selectPeriod(prior.start);
+      assert.equal(get(), '', 'a live projection cannot replace a saved close');
+    }
+  }
+  const unpaid = await read({ income: 0 });
+  assert.equal(unpaid.assessment.status, 'shortfall');
+  assert.equal(unpaid.assessment.required, 25);
+  assert.equal(unpaid.assessment.recoveryDay, null);
+  const sameDay = await read({ date: '2026-09-25' });
+  assert.equal(sameDay.assessment.status, 'covered');
+  assert.equal(sameDay.assessment.low, 75);
+  const exact = await read({ price: 475, income: 0, floor: 10 });
+  assert.equal(exact.assessment.status, 'covered', 'a floor breach is not an operating deficit');
+  assert.equal(exact.assessment.low, 0);
+  assert.equal(exact.assessment.floorBreachDay, '2026-09-22');
+  const held = await read({ missing: true });
+  assert.equal(held.assessment.status, 'unknown');
+  assert.match(held.get(), /Unknown/);
+  assert.doesNotMatch(held.get(), /\$|Covered|Shortfall/);
+}
+
+module.exports = { proveSelectedPeriodCash, cashFixture };
+if (require.main === module) proveSelectedPeriodCash().then(() => console.log('PASS selected period cash'));

@@ -340,6 +340,36 @@ try {
       + (chip ? `<span class="stack-period-chip" data-stack-period-now${chip === 'This pay period' ? ' data-stack-current-label' : ''}>${esc(chip)}</span>` : '');
   }
 
+  // The marker above the timeline belongs to payday. This separate line
+  // follows the selected period and consumes only Forecast's dated verdict.
+  function operatingCashHtml(view, stale) {
+    if (!view || view.lookback || view.timelineRole === 'past' || view.capturedClose) return '';
+    const a = stale ? null : view.stackSummary?.cashAssessment;
+    const words = { covered: 'Covered', shortfall: 'Shortfall', temporary: 'Temporary shortfall' };
+    const date = iso => esc(dayLabel(iso));
+    const amount = n => esc(StackBlocks.money(n, { cents: true }));
+    const title = '<span class="stack-cash-title">Projected cash</span>';
+    if (!a || !Object.hasOwn(words, a.status)) {
+      return '<details class="stack-cash" data-cash-status="unknown"><summary>' + title
+        + '<strong>Unknown</strong></summary><p>There isn’t a complete cash reading for these dates.</p></details>';
+    }
+    const shortage = a.firstShortDay
+      ? '<p>First short on ' + date(a.firstShortDay) + ' · ' + a.causes.map(esc).join(', ')
+        + '. ' + (a.recoveryDay ? 'Covered again on ' + date(a.recoveryDay) + '.' : 'Still short at the end of this period.') + '</p>'
+      : '';
+    const metric = (name, value) => '<div><dt>' + name + '</dt><dd>' + amount(value) + '</dd></div>';
+    return '<details class="stack-cash" data-cash-status="' + a.status + '"><summary>' + title
+      + '<strong>' + words[a.status] + '</strong></summary>'
+      + '<dl>' + metric('Open · ' + date(a.start), a.opening) + metric('Low · ' + date(a.lowDay), a.low)
+      + metric('Close · ' + date(a.end), a.closing) + '</dl>'
+      + (a.firstShortDay ? '<p><b>' + amount(a.required) + ' needed at the low point.</b></p>' : '')
+      + shortage
+      + (a.floorBreachDay ? '<p>Below the protected floor on ' + date(a.floorBreachDay) + '.</p>' : '')
+      + (a.backingGapDay ? '<p>Savings is short of its goal costs on ' + date(a.backingGapDay) + '.</p>' : '')
+      + '<p class="stack-cash-note">Operating cash from ' + date(a.start)
+      + '. Same-day pay is counted before bills. Surplus measures this period’s income less deductions.</p></details>';
+  }
+
   function context() {
     return { data: state.data, plan: state.data && state.data.plan, recommendation: state.recommendation,
       selectedPeriodKey: state.selectedPeriodKey, Forecast: typeof Forecast !== 'undefined' ? Forecast : null };
@@ -396,6 +426,7 @@ try {
       // The waterfall sits under the shell's period header (range and when-label) in one white block; the block
       // renders only its own content into the div. Cards and credit render into their own sections.
       + '<section class="stack-block stack-wf-block"><header class="stack-period-head" data-stack-period-head></header>'
+      + '<div data-stack-operating-cash></div>'
       + '<div data-stack-block="waterfall"></div></section>'
       + '<section class="stack-block stack-bare" data-stack-block="cards"></section>'
       + '<section class="stack-block stack-bare" data-stack-block="credit"></section></div>'
@@ -532,6 +563,13 @@ try {
     timeline.innerHTML = timelineHtml();
     placeRow(timeline.querySelector('[data-stack-chips]'), anchor);
     el.querySelector('[data-stack-period-head]').innerHTML = periodHeadHtml();
+    const operating = el.querySelector('[data-stack-operating-cash]');
+    if (operating) {
+      const selected = views().find(v => keyOf(v) === state.selectedPeriodKey);
+      const html = saved || state.settlementFacts ? '' : operatingCashHtml(selected,
+        hideCash || !!overlay?.retainedRefresh || state.heldPaydayKey != null);
+      if (operating.innerHTML !== html) operating.innerHTML = html;
+    }
     const ctx = { ...context(), paydayMarker: marker };
     let markerPlaced = false;
     for (const name of ORDER) {
