@@ -1215,6 +1215,64 @@
     }
     return result;
   }
+  // One fresh, observed debit beside the plan. This projection runs after
+  // bill loads, paid state and cash are published; none reads it back.
+  function publishUnconfirmedBillPayments(result, asOf, opts, postedLink) {
+    const packet = currentPeriodActualsPacket(opts);
+    const complete = value => value === 'complete' || (value?.complete === true
+      && value.truncated !== true && (value.status == null || value.status === 'complete'));
+    if (!packet || packet.schema !== 'atlas-current-period-actuals/v1' || packet.observationAsOf !== asOf
+      || !savingsDate(asOf) || !savingsDate(packet.coverageStart) || !savingsDate(packet.coverageThrough)
+      || packet.coverageThrough < asOf || !complete(packet.transactionCoverage) || !complete(packet.pendingCoverage)
+      || packet.currencyUnconfirmed?.length || !Array.isArray(packet.transactions)
+      || !Array.isArray(packet.representedActuals) || typeof postedLink !== 'function') return;
+    const view = result.payPeriodViews?.find(period => period?.role === 'active');
+    if (!view || view.capturedClose || view.operatingPlanUnavailable || !Array.isArray(view.bills)) return;
+    for (const row of view.bills) {
+      if (row?.kind !== 'bill' || row.cardPaid === true || row.partlyPaidRemainder === true
+        || row.stackBillPart !== 'other' || row.stackBillPaid !== false) continue;
+      const planned = row.planned ?? row.amount;
+      if (typeof planned !== 'number' || !Number.isFinite(planned) || planned <= 0) continue;
+      const occurrence = billOccurrenceIdentity(row);
+      const scheduled = occurrence.slice(row.id.length + 1);
+      if (!savingsDate(scheduled) || scheduled < view.start || scheduled > view.end) continue;
+      const claims = packet.representedActuals.filter(item => item?.id === row.id
+        && (item.date === row.date || item.date === scheduled));
+      const candidates = packet.transactions.filter(tx =>
+        ((tx?.linkedBillMisfit?.id === row.id || tx?.linkedBillMisfit?.otherId === row.id)
+          && tx.date >= view.start && tx.date <= view.end)
+        || (tx?.nearDueBillCandidate?.id === row.id && tx.nearDueBillCandidate.date === scheduled));
+      let tx;
+      if (row.stackBillPaymentEvidence === 'posted-differs' && claims.length === 1 && candidates.length === 0) {
+        const claim = claims[0];
+        const link = postedLink(row, asOf, opts);
+        if (link && !link.verified && !link.tied) {
+          const ids = [...new Set([claim.transactionId, ...(claim.transactionIds || [])].filter(Boolean))];
+          if (ids.length !== 1) continue;
+          const found = packet.transactions.filter(candidate => candidate?.id === ids[0]);
+          if (found.length === 1) tx = found[0];
+        }
+      } else if (row.stackBillPaymentEvidence === 'none' && claims.length === 0 && candidates.length === 1) {
+        const [candidate] = candidates;
+        const misfit = candidate.linkedBillMisfit;
+        if (misfit?.check === 'amount' && misfit.occurrenceDate === scheduled
+          && !packet.representedActuals.some(item => item?.transactionId === candidate.id
+            || (Array.isArray(item?.transactionIds) && item.transactionIds.includes(candidate.id)))
+          && packet.transactions.filter(item => item?.id === candidate.id).length === 1) tx = candidate;
+      }
+      if (!tx || !tx.id || tx.pending !== false || tx.pendingPostedAmbiguous === true
+        || tx.pendingPostedDuplicate === true || tx.contradictoryEvidence === true
+        || tx.coverageCurrencyConflict === true || tx.billVerifiedNote === true
+        || typeof tx.currency !== 'string' || tx.currency.trim().toLowerCase() !== 'cad'
+        || !savingsDate(tx.date) || tx.date < view.start || tx.date > view.end
+        || tx.date < packet.coverageStart || tx.date > asOf
+        || typeof tx.amount !== 'number' || !Number.isFinite(tx.amount) || tx.amount <= 0
+        || roundCent(tx.amount) === roundCent(planned)) continue;
+      row.unconfirmedPaymentDetail = { date: tx.date, amount: roundCent(tx.amount),
+        trust: 'calculated', planned: roundCent(planned), plannedTrust: billScheduleDisplayTrust(row) };
+    }
+  }
+
   // Stack Wallet bill history (owner ask, Dale, 2026-11-20; lead ruling: one
   // authority, the page does no cross-period join). For each bill id, every
   // occurrence in the published pay periods (past, current and future), newest
@@ -1375,7 +1433,7 @@
   }
 
   return {
-    billPaidState, budgetSettlementIndependentFacts, heldCardLineCoversPayerGap, otherIncomeReceiptScope, publishBillHistory, publishBillPaidStates,
+    billPaidState, budgetSettlementIndependentFacts, heldCardLineCoversPayerGap, otherIncomeReceiptScope, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments,
     publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown,
   };
 });
