@@ -854,11 +854,11 @@
       for (const leg of [...legs.cashDebit, ...legs.reserveDebit]) {
         const account = notePays(leg);
         if (leg.paired || leg.tx.date < origin || !account) continue;
-        // A posted receipt left without a source on another card can
-        // contradict an otherwise unpaired note. Veto only, never use
-        // proximity to assign money to the other card.
-        if (leg.tx.cardMinimumOwned !== true && sourceUnconfirmed.some(other =>
-          other.account !== account && isTdCardPaymentCredit(other.tx) && near(other, leg))) {
+        // An unrelated receipt on another card cannot override a valid
+        // payer note (OD-044). If the opening itself cannot support the
+        // minimum walk, a note alone cannot restore a tick through the
+        // gross payer fallback. An independent allocation still stands.
+        if (leg.tx.cardMinimumOwned !== true && (!validOpening || periodOf(origin) !== origin)) {
           disputedMinimumDebits.set(leg.tx, { account, start: periodOf(leg.tx.date), ambiguous: true });
         }
         leg.paired = true;

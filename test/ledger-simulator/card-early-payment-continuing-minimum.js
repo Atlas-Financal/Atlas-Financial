@@ -334,6 +334,13 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
     crossed[1][0] = 'card2';
     for (const rows of [wrongNote, crossed]) {
       const result = await pair(rows);
+      if (rows === crossed && opening) {
+        assert.equal(earlierRow(result).paidState, 'paid', 'an unrelated receipt cannot revoke a supported payer note');
+        assert.equal(creditLine(earlier(result)).minimumCovered.value, true);
+        assert.equal(earlier(result).stackSummary.credit.lines.find(l => l.id === 'cashback').minimumCovered.value, false);
+        assert.ok(result.coverage.toConfirm.some(i => i.basis === 'card-payment-source-unconfirmed'));
+        continue;
+      }
       assert.notEqual(earlierRow(result).paidState, 'paid', 'a disputed card cannot satisfy the bill');
       for (const line of earlier(result).stackSummary.credit.lines.filter(l => ['travelvisa', 'cashback'].includes(l.id)))
         assert.notEqual(line.minimumCovered.value, true, 'no minimum is proved across conflicting cards');
