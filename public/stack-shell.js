@@ -351,7 +351,7 @@ try {
     const words = { covered: 'Covered', shortfall: 'Shortfall', temporary: 'Temporary shortfall' };
     const date = iso => esc(dayLabel(iso));
     const moneyText = n => esc(StackBlocks.money(n, { cents: true }));
-    const title = '<span class="stack-cash-title">Cash forecast</span>';
+    const title = '<span class="stack-cash-title">' + (a?.scope === 'bills' ? 'Bills account' : 'Cash forecast') + '</span>';
     if (!a || !Object.hasOwn(words, a.status) || (a.status !== 'covered'
         && (!a.firstShortDay || !Number.isFinite(a.required) || a.required <= 0))) {
       const unresolved = !stale && view.fromTodayFunding?.unresolvedArrears;
@@ -363,17 +363,18 @@ try {
         + '<strong>Unknown</strong></summary>' + reason + '</details>';
     }
     const shortage = a.firstShortDay
-      ? '<p>First short on ' + date(a.firstShortDay) + ' · ' + (a.causes || []).map(esc).join(', ')
-        + '. ' + (a.recoveryDay ? 'Covered again on ' + date(a.recoveryDay) + '.' : 'Still short at the end of this period.') + '</p>'
+      ? '<p>' + (a.bounded ? 'Short by ' : 'First short on ') + date(a.firstShortDay) + ' · ' + (a.causes || []).map(esc).join(', ')
+        + '. ' + (a.recoveryDay ? (a.bounded ? 'Covered again by ' : 'Covered again on ') + date(a.recoveryDay) + '.' : 'Still short at the end of this period.') + '</p>'
       : '';
     const metric = (name, value) => '<div><dt>' + name + '</dt><dd>' + moneyText(value) + '</dd></div>';
-    const need = a.firstShortDay ? '<span class="stack-short-when">From ' + date(a.firstShortDay)
-      + ' · up to ' + moneyText(a.required) + ' short</span>' : '';
+    const need = a.firstShortDay ? '<span class="stack-short-when">' + (a.bounded ? 'By ' + date(a.lowDay) : 'From ' + date(a.firstShortDay))
+      + (a.bounded ? ' · at least ' : ' · up to ') + moneyText(a.required) + ' short</span>' : '';
     return '<details class="stack-cash" data-cash-status="' + a.status + '"><summary><span class="stack-cash-heading">'
       + '<span class="stack-cash-line">' + title + '<strong>' + words[a.status] + '</strong></span>' + need + '</span></summary>'
-      + '<dl>' + metric('Open · ' + date(a.start), a.opening) + metric('Low · ' + date(a.lowDay), a.low)
+      + '<dl>' + metric('Open · ' + date(a.start), a.opening) + metric((a.bounded ? 'By ' : 'Low · ') + date(a.lowDay), a.low)
       + metric('Close · ' + date(a.end), a.closing) + '</dl>'
-      + (a.firstShortDay ? '<p><b>' + moneyText(a.required) + ' needed at the low point.</b></p>' : '')
+      + (a.firstShortDay && !a.bounded ? '<p><b>' + moneyText(a.required) + ' needed at the low point.</b></p>' : '')
+      + (a.household ? '<p>Both accounts combined close at ' + moneyText(a.household.closing) + '.</p>' : '')
       + shortage
       + (a.floorBreachDay ? '<p>Below the protected floor on ' + date(a.floorBreachDay) + '.</p>' : '')
       + (a.backingGapDay ? '<p>Savings is short of its goal costs on ' + date(a.backingGapDay) + '.</p>' : '')

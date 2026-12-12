@@ -142,7 +142,7 @@ html.stack-view .stack-cash summary {
 html.stack-view .stack-cash summary::-webkit-details-marker { display: none; }
 html.stack-view .stack-cash-heading { flex: 1; min-width: 0; padding: 10px 0; }
 html.stack-view .stack-cash-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
-html.stack-view .stack-short-when { display: block; margin-top: 5px; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
+html.stack-view .stack-short-when { display: block; margin-top: 5px; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; text-wrap: balance; }
 html.stack-view .stack-cash summary::after {
   content: ""; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
   width: 6px; height: 6px; transform: rotate(45deg); flex: none; margin: -3px 1px 0 3px;

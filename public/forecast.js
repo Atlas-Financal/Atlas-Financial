@@ -13213,8 +13213,8 @@
     const additionalCardCash = coverage.status === 'ready' && finite(coverage.reservedCash)
       ? roundCent(Math.max(0, coverage.reservedCash - categoryCardCash)) : coverage.status === 'incumbent' ? 0 : null;
     let futureIncome = 0, remainingBills = 0, otherOutflows = sortedPendingOut; // a sorted pending bill payment: out of Bills at posting
-    const futureCashKeys = new Set(), evidence = [], coveredMinimums = [];
-    const addCash = (key, amount, kind, source) => {
+    const futureCashKeys = new Set(), evidence = [], coveredMinimums = [], datedCash = [];
+    const addCash = (key, amount, kind, source, date) => {
       if (futureCashKeys.has(key)) { issue('future-cash-identity-reused', 'A remaining cash occurrence is duplicated.'); return; }
       futureCashKeys.add(key);
       if (!finite(amount) || amount < 0) { issue('remaining-cash-unknown', 'A remaining cash requirement is unknown.'); return; }
@@ -13222,6 +13222,7 @@
       else if (kind === 'bill') remainingBills = roundCent(remainingBills + amount);
       else otherOutflows = roundCent(otherOutflows + amount);
       evidence.push({ kind, amount, source });
+      if (amount > 0) datedCash.push({ date, amount: kind === 'income' ? amount : -amount });
     };
     // The calendar owns joint household costs, not an account's stock.
     // An explicit other cash payer does not imply a new Bills transfer.
@@ -13343,7 +13344,7 @@
         if (!['confirmed', 'estimated'].includes(row.confidence) && amount !== 0) {
           issue('remaining-cash-unknown', 'The confidence of a remaining bill cash requirement is unknown.'); continue;
         }
-        addCash((row.occurrenceKey || row.id + '@' + row.date), amount, 'bill', 'Forecast.calendarBillSections');
+        addCash((row.occurrenceKey || row.id + '@' + row.date), amount, 'bill', 'Forecast.calendarBillSections', row.date);
       }
       const events = expandEvents(plan, day, cycle.end, opts);
       const representedIncome = representedKeySet(plan, opts, day);
@@ -13364,12 +13365,12 @@
           if (!['confirmed', 'estimated'].includes(event.confidence)) {
             issue('income-unavailable', 'A future income amount is not qualified by the existing plan.'); continue;
           }
-          addCash(event.id + '@' + event.date, event.amount, 'income', 'Forecast.expandEvents');
+          addCash(event.id + '@' + event.date, event.amount, 'income', 'Forecast.expandEvents', event.date);
         } else if (['commitment', 'reserve'].includes(event.kind) && event.jointCash !== false) {
           const amount = -operatingEventAmount(event);
           if (event.kind === 'commitment' && amount !== 0
             && !billsCashScope((plan.commitments || []).find(row => row.id === event.id) || event)) continue;
-          if (amount > 0) addCash(event.id + '@' + event.date, amount, 'other', 'Forecast.expandEvents');
+          if (amount > 0) addCash(event.id + '@' + event.date, amount, 'other', 'Forecast.expandEvents', event.date);
         }
       }
     }
@@ -13394,7 +13395,9 @@
     billsAccountTransactionsByPublication.set(publication, billsAccountLedgerTransactions(packet, cycle, day, posted, opts));
     const outsidePosted = cycle && posted && posted.complete !== true && packet ? postedAccountMovements(plan, BILLS_ACCOUNT_ID, { start: cycle.start, through }, { ...opts, billsOutsideOmission: true }) : null; // #2433: Bills-only proof when every omitted row is outside Bills; the strict `posted` (list, issues) is unchanged
     let newerMovements = false; for (const row of (outsidePosted && outsidePosted.movements) || []) if (cashDate && row.date > cashDate) newerMovements = true;
-    billsAccountReadingByPublication.set(publication, { observed: observedRows.length > 0, outsideOmission: outsidePosted && outsidePosted.complete === true ? { newerMovements } : null });
+    // Only this in-memory reading retains the schedule behind its total.
+    billsAccountReadingByPublication.set(publication, { observed: observedRows.length > 0, datedCash, sortedPendingOut,
+      outsideOmission: outsidePosted && outsidePosted.complete === true ? { newerMovements } : null });
     return publication;
   }
 

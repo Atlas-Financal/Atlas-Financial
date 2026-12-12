@@ -14,7 +14,7 @@
   else root.ForecastRecommend = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastRecommend({
   OWNER_HIGHEST_INTEREST_POLICY,
-  publishBudgetPeriodFundingCore, savingsClosingWalks, cashAssessmentByPeriod,
+  publishBudgetPeriodFundingCore, savingsClosingWalks, cashAssessmentByPeriod, billsAccountReadingByPublication,
   BILLS_ACCOUNT_ID, CALENDAR_MONTH_DAYS, CARD_ESTIMATE_CAUSE, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
   DALE_PAYROLL_REGIME_FROM, EPSILON, EXTRA_FACILITY_HEADROOM, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
   REFUND_LABELS, actualsCoverageState, addDays, applyCapturedPeriodHistory, assetRows, atLeast, below,
@@ -3606,6 +3606,44 @@
     }
   }
 
+  // A positive household total can still leave the account paying the
+  // bills short. Use only amounts already accepted by the Bills close.
+  // A cash transfer is already in the bank balances. No second deduction.
+  function billsCashRisk(view, household) {
+    const b = view.billsAccountPeriodBalance;
+    const evidence = billsAccountReadingByPublication.get(b);
+    if (!evidence?.observed || !Array.isArray(evidence.datedCash) || b.status !== 'ready'
+        || b.accountId !== BILLS_ACCOUNT_ID || b.asOf !== household.asOf || b.observedAsOf !== b.asOf
+        || b.start !== view.start || b.end !== view.end) return null;
+    const open = savingsCents(b.observedCash, true), close = savingsCents(b.amount, true);
+    const undated = [evidence.sortedPendingOut, b.household?.remaining, b.additionalCardCash].map(n => savingsCents(n));
+    if (open == null || close == null || undated.some(n => n == null)) return null;
+    const changes = new Map([[b.asOf, 0], [b.end, 0]]);
+    for (const event of evidence.datedCash) {
+      const cents = savingsCents(event.amount, true);
+      if (cents == null || !savingsDate(event.date) || event.date > b.end) return null;
+      const date = event.date < b.asOf ? b.asOf : event.date;
+      changes.set(date, (changes.get(date) || 0) + cents);
+    }
+    // Undated holds can prove a deficit by the close, but cannot prove
+    // the first instant of a shortage or a precise earlier recovery.
+    const holds = undated.reduce((n, value) => n + value, 0);
+    let balance = open;
+    const days = [...changes.keys()].sort().map(date => {
+      balance += changes.get(date);
+      return { date, cents: balance - (date === b.end ? holds : 0) };
+    });
+    if (days.some(d => !Number.isSafeInteger(d.cents)) || days.at(-1).cents !== close) return null;
+    const first = days.find(d => d.cents < 0);
+    if (!first) return null;
+    const low = days.reduce((a, d) => d.cents < a.cents ? d : a);
+    const recovery = close < 0 ? null : days[days.findLastIndex(d => d.cents < 0) + 1].date;
+    return { scope: 'bills', status: recovery ? 'temporary' : 'shortfall', trust: 'estimated',
+      asOf: b.asOf, start: b.asOf, end: b.end, opening: open / 100, closing: close / 100,
+      firstShortDay: first.date, lowDay: low.date, low: low.cents / 100, required: -low.cents / 100,
+      recoveryDay: holds && recovery ? b.end : recovery, bounded: holds > 0, causes: ['Bills account'], household };
+  }
+
   // A Budget projection, not a second plan. Use the selected-budget walk
   // (never the weekly recommendation) and require a contiguous run of days.
   // The active period covers today onward. Past closes are immutable.
@@ -3673,14 +3711,16 @@
         }
         if (!causes.size) causes.add('Daily budget and commitments');
       }
-      cashAssessmentByPeriod.set(view, {
+      const household = {
         status: !first ? 'covered' : recovered ? 'temporary' : 'shortfall', trust: 'estimated',
         asOf, start, end, opening: path.opening / 100, closing: last.cents / 100,
         firstShortDay: first?.date || null, lowDay: low.date, low: low.cents / 100,
         required: Math.max(0, -low.cents) / 100, recoveryDay: recovered?.date || null,
         floorBreachDay: floorDay?.date || null, backingGapDay: path.backingGap || null,
         causes: [...causes],
-      });
+      };
+      const account = !first && view === current ? billsCashRisk(view, household) : null;
+      cashAssessmentByPeriod.set(view, account || household);
       previousPeriodClose = last.cents;
       previous = view;
     }

@@ -22,8 +22,9 @@ function inventedWorld() {
 }
 
 function cashFixture({ price = 500, date = '2026-09-22', income = 100, combined = false,
-  second = 0, floor = 0, missing = false, postedPay = false } = {}) {
+  second = 0, floor = 0, missing = false, postedPay = false, weeklyCash = 0 } = {}) {
   const w = inventedWorld()([], { reserveSavings: combined, identity: { rules: [], billPaymentPayees: [] } });
+  if (weeklyCash) w.payload.accounts[1].balance = weeklyCash;
   const plan = w.data.plan;
   plan.defaults.targetBuffer = floor;
   if (postedPay) {
@@ -114,6 +115,27 @@ async function proveSelectedPeriodCash() {
   assert.equal(exact.assessment.status, 'covered', 'a floor breach is not an operating deficit');
   assert.equal(exact.assessment.low, 0);
   assert.equal(exact.assessment.floorBreachDay, '2026-09-22');
+  // Money already in the other account cannot pay an invoice from Bills.
+  // The transfer between the two is never itself household spending.
+  for (const income of [0, 100]) {
+    const split = await read({ second: 30, income, weeklyCash: 700 });
+    assert.equal(split.view.billsAccountPeriodBalance.amount, income - 55);
+    const risk = split.assessment;
+    assert.equal(risk.status, income ? 'temporary' : 'shortfall');
+    assert.equal(risk.scope, 'bills');
+    assert.equal(risk.firstShortDay, '2026-09-22');
+    assert.equal(risk.lowDay, '2026-09-24');
+    assert.equal(risk.required, 55);
+    assert.equal(risk.recoveryDay, income ? '2026-09-25' : null);
+    assert.equal(risk.household.closing, 645 + income);
+    assert.equal(risk.household.status, 'covered');
+    assert.match(split.get().split('</summary>')[0], /Bills account.*Sep 22.*\$55/);
+    assert.doesNotMatch(split.get().split('</summary>')[0], /Covered/);
+    split.page.selectPeriod(split.views.find(v => v.role === 'future').start);
+    assert.doesNotMatch(split.get(), /From Sep 22/);
+  }
+  const noGap = await read({ weeklyCash: 700, price: 475, income: 0 });
+  assert.equal(noGap.assessment.status, 'covered', 'Bills can reach exactly zero without a shortfall');
   const held = await read({ missing: true });
   assert.equal(held.assessment.status, 'unknown');
   assert.match(held.get(), /Unknown/);
