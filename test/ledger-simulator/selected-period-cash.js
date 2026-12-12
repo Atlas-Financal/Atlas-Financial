@@ -22,9 +22,13 @@ function inventedWorld() {
 }
 
 function cashFixture({ price = 500, date = '2026-09-22', income = 100, combined = false,
-  second = 0, floor = 0, missing = false, postedPay = false, weeklyCash = 0 } = {}) {
+  second = 0, floor = 0, missing = false, postedPay = false, weeklyCash = 0, lag = null } = {}) {
   const w = inventedWorld()([], { reserveSavings: combined, identity: { rules: [], billPaymentPayees: [] } });
   if (weeklyCash) w.payload.accounts[1].balance = weeklyCash;
+  if (lag != null) {
+    const cash = w.payload.accounts[lag];
+    cash.updated_at = cash.balance_last_update = cash.last_fetch = '2026-09-19T17:00:00Z';
+  }
   const plan = w.data.plan;
   plan.defaults.targetBuffer = floor;
   if (postedPay) {
@@ -57,6 +61,24 @@ async function proveSelectedPeriodCash() {
     const view = views.find(v => v.role === 'active');
     return { get, view, assessment: view.stackSummary.cashAssessment, views, page };
   };
+  // Pay 1,000 plus 100 coming, less two invoices and a 25 minimum.
+  // Yesterday's smaller or larger bank stock never changes that identity.
+  for (const lag of [0, 1]) {
+    const { get, view, assessment, page } = await read({ second: 30, postedPay: true, lag });
+    assert.equal(view.stackSummary.surplus.amount, 545);
+    assert.equal(view.stackSummary.surplus.trust, 'estimated');
+    assert.equal(view.balanceAfterDeductions, null, 'no cash authority from independent Surplus');
+    assert.equal(view.fromTodayFunding.availableNow, null);
+    assert.equal(page.context().recommendation.paydayAllocation.spendPermission, null);
+    assert.equal(assessment.status, 'unknown');
+    assert.match(get(), lag === 0 ? /Bills account is a day behind/ : /spending account is a day behind/);
+    assert.doesNotMatch(get(), /card purchase is not yet matched/i);
+    const missing = await read({ second: 30, postedPay: true, missing: true, lag });
+    assert.equal(missing.view.stackSummary.surplus.amount, null, 'a genuinely unknown bill still holds the total');
+  }
+  const caughtUp = await read({ second: 30, postedPay: true });
+  assert.equal(caughtUp.assessment.status, 'covered');
+  assert.equal(caughtUp.view.fromTodayFunding.availableNow, 945);
   // 500 opening, 25 minimum, two bills of 500 + 30, then 100 in.
   // First dip -25; low -55; recovery +45. Surplus includes the period's
   // payroll of 1000, independent from currently spendable operating cash.

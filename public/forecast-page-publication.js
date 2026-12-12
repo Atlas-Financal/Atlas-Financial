@@ -259,6 +259,7 @@
   }
 
   const cashAssessmentByPeriod = new WeakMap();
+  const laggedPeriodTerms = new WeakMap();
   function publishStackSummary(result, plan, asOf, opts) {
     for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
       if (!view || typeof view !== 'object') continue;
@@ -367,12 +368,15 @@
       // replaced it, so the surplus is withheld, never a figure that a pay-down
       // card's new purchase could push above what the last good read supports.
       // A lookback period is already closed: today's unmatched purchase cannot move it, so it keeps its figure.
-      if (result && result.cardCoverageUnavailable === true && view.role !== 'lookback') {
+      if (result && result.cardCoverageUnavailable === true && view.role !== 'lookback' && !laggedPeriodTerms.has(view)) {
         // The terms stay: the waterfall reads its independent deductions (Credit, bills) from them.
         surplus.amount = null;
         surplus.trust = 'unavailable';
-        surplus.reason = result.cardPurchaseCoverage?.issues?.some(issue => issue.code === 'coverage-history-incomplete')
-          ? 'The card history is incomplete for this period.' : STACK_SURPLUS_CARD_HOLD;
+        const issues = result.cardPurchaseCoverage?.issues || [];
+        surplus.reason = issues.some(issue => issue.code === 'coverage-history-incomplete')
+          ? 'The card history is incomplete for this period.'
+          : issues.length === 1 && issues[0].code === 'coverage-bills-backing-unconfirmed'
+            ? 'The Bills balance cannot confirm card coverage.' : STACK_SURPLUS_CARD_HOLD;
         if (result.scopedCardRefresh === true && surplus.terms) delete surplus.terms.credit;
       }
       if (overduePayroll && surplus.terms) {
@@ -1080,13 +1084,14 @@
       }
       return { amount: null, terms: null, trust: 'unavailable', projected: false, reason: STACK_SURPLUS_UNAVAILABLE };
     }
-    const terms = view.predictedEndingBalanceTerms;
+    const lagged = laggedPeriodTerms.get(view);
+    const terms = lagged || view.predictedEndingBalanceTerms;
     const item = terms && isStackFigure(terms.savingsItemSpending) ? terms.savingsItemSpending : 0;
     const unexplained = view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0;
     const { mortgage, cardMinimums, other } = bills || {};
     const known = isStackFigure(view.incomeTotal) && isStackFigure(view.budgetHold)
       && isStackFigure(other) && isStackFigure(mortgage) && Array.isArray(cardMinimums)
-      && isStackFigure(view.balanceAfterDeductions) && isStackFigure(unexplained) && unexplained >= 0
+      && isStackFigure(lagged?.balanceAfterDeductions ?? view.balanceAfterDeductions) && isStackFigure(unexplained) && unexplained >= 0
       && !!terms && view.operatingPlanUnavailable !== true;
     const historical = (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose;
     const snapshot = historical ? periodRecordedSnapshotByPeriod.get(view) : undefined;
@@ -1143,7 +1148,7 @@
         household: (stackCents(view.budgetHold) + stackCents(unexplained)) / 100,
         mortgage, credit: creditCents / 100,
         ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}) },
-      trust: view.balanceAfterDeductionsTrust || 'calculated',
+      trust: lagged ? 'estimated' : view.balanceAfterDeductionsTrust || 'calculated',
       projected,
     };
   }
@@ -1627,6 +1632,6 @@
 
   return {
     billPaidState, budgetSettlementIndependentFacts, cardDisplaySnapshot, heldCardLineCoversPayerGap, otherIncomeReceiptScope, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments,
-    publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown, cashAssessmentByPeriod,
+    publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown, cashAssessmentByPeriod, laggedPeriodTerms,
   };
 });

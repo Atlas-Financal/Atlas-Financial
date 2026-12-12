@@ -358,6 +358,8 @@ try {
       const reason = Array.isArray(unresolved) && unresolved.length
         ? unresolved.map(m => '<p>Up to ' + moneyText(m.maximumAdditional) + ' from ' + date(m.dueDate)
           + ' may already be in the later minimum.</p>').join('')
+        : a?.laggingAccount === 'chequing-a' ? '<p>The Bills account is a day behind.</p>'
+        : a?.laggingAccount === 'chequing-b' ? '<p>The spending account is a day behind.</p>'
         : '<p>There isn’t a complete cash reading for these dates.</p>';
       return '<details class="stack-cash" data-cash-status="unknown"><summary>' + title
         + '<strong>Unknown</strong></summary>' + reason + '</details>';

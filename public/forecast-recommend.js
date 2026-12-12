@@ -14,7 +14,7 @@
   else root.ForecastRecommend = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastRecommend({
   OWNER_HIGHEST_INTEREST_POLICY,
-  publishBudgetPeriodFundingCore, savingsClosingWalks, cashAssessmentByPeriod, billsAccountReadingByPublication,
+  publishBudgetPeriodFundingCore, savingsClosingWalks, cashAssessmentByPeriod, laggedPeriodTerms, billsAccountReadingByPublication,
   BILLS_ACCOUNT_ID, CALENDAR_MONTH_DAYS, CARD_ESTIMATE_CAUSE, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
   DALE_PAYROLL_REGIME_FROM, EPSILON, EXTRA_FACILITY_HEADROOM, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
   REFUND_LABELS, actualsCoverageState, addDays, applyCapturedPeriodHistory, assetRows, atLeast, below,
@@ -1945,6 +1945,26 @@
       result.paydayAllocation.weeklyCap = null;
     }
     if (scopedCardRefresh || lagOpening) {
+      // The period's earned income less its deductions does not use
+      // opening cash. Preserve only its reconciled terms for the page.
+      // Cash, transfer and spending permissions still lose their basis.
+      const period = result.payPeriodViews?.find(row => row.role === 'active');
+      const terms = period?.predictedEndingBalanceTerms;
+      const packet = currentPeriodActualsPacket(opts);
+      const backingOnly = opts.openingCash?.accounts?.includes(BILLS_ACCOUNT_ID)
+        && result.cardPurchaseCoverage?.issues?.length === 1
+        && result.cardPurchaseCoverage.issues[0]?.code === 'coverage-bills-backing-unconfirmed';
+      if (lagOpening && opts.openingCash.accounts?.length === 1 && !scopedCardRefresh
+          && (!cardUnknown || backingOnly) && !scheduledUnknown
+          && result.cardMinimumPayments?.status !== 'unavailable' && opts.incomeReconciliation?.status !== 'unavailable'
+          && packet?.transactionCoverage === 'complete' && packet.pendingCoverage === 'complete'
+          && packet.observationAsOf === opts.openingCash.asOf
+          && plan?.startingCash?.breakdown?.some(row => row?.id === opts.openingCash.accounts[0]
+            && row.laggedBehind === true && row.laggedEvidenceDate === addDays(packet.observationAsOf, -1))
+          && !period?.capturedClose && !period?.householdActualsUnavailable
+          && terms?.closes === true && Number.isFinite(period.balanceAfterDeductions)
+          && terms.balanceAfterDeductions === period.balanceAfterDeductions
+          && period.balanceAfterDeductionsTrust !== 'unavailable') laggedPeriodTerms.set(period, terms);
       // A qualified new source can publish its independent evidence. None of
       // the balance, reserve or permission aliases that rely on the unresolved
       // card movement may look current. Preserve dated closes and observed cash.
@@ -3663,6 +3683,10 @@
       const start = view === current ? asOf : view.start;
       const end = view.end;
       const unknown = { status: 'unknown', trust: 'unknown', asOf, start, end };
+      if (view === current && result.openingCash?.lagOnly === true && result.openingCash.accounts?.length === 1) {
+        const [account] = result.openingCash.accounts;
+        if (account === BILLS_ACCOUNT_ID || account === 'chequing-b') unknown.laggingAccount = account;
+      }
       // Derived for the Stack only, like its other summary fields. A saved
       // record must not persist a projection made on a later reading.
       cashAssessmentByPeriod.set(view, unknown);

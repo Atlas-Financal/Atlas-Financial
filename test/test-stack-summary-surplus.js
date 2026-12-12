@@ -63,7 +63,7 @@ const SOURCE = readForecastPageProbe();
 const compile = (sources, name) => compileForecastPageProbe(sources, module, name);
 const CENTS = '    const cents = stackCents(view.incomeTotal) - billCents - stackCents(view.budgetHold) - stackCents(item);';
 const BILL_CENTS = '    const billCents = stackCents(other) + stackCents(mortgage) + creditCents;';
-const SURPLUS_TRUST = "      trust: view.balanceAfterDeductionsTrust || 'calculated',";
+const SURPLUS_TRUST = "      trust: lagged ? 'estimated' : view.balanceAfterDeductionsTrust || 'calculated',";
 const MORTGAGE_IDS = "      mortgageIds: new Set(obligations.filter(o => o.debtId === 'mortgage' || o.id === 'mortgage').map(o => String(o.id))),";
 const CARD_OF = "        && isStackCreditLine(o.debtId)).map(o => [String(o.id), String(o.debtId)])),";
 const OTHER = '    const otherCents = totalCents - mortgageCents - minimumsCents;';
@@ -82,7 +82,7 @@ const copies = {
   helocInOther: compile(replaceOnce(SOURCE, HELOC_LINE, '    const line = context.cardOf.get(id);', 'heloc in other'), 'heloc-in-other'),
   otherIsTotal: compile(replaceOnce(SOURCE, OTHER, '    const otherCents = totalCents;', 'other is total'), 'other-is-total'),
   ignoresWithheld: compile(replaceOnce(SOURCE, '    if (!known) {\n      return historical ?', '    if (false) {\n      return historical ?', 'ignores withheld'), 'ignores-withheld'),
-  fixedTrust: compile(replaceOnce(SOURCE, SURPLUS_TRUST, SURPLUS_TRUST.replace("view.balanceAfterDeductionsTrust || 'calculated'", "'calculated'"), 'fixed trust'), 'fixed-trust'),
+  fixedTrust: compile(replaceOnce(SOURCE, SURPLUS_TRUST, "      trust: 'calculated',", 'fixed trust'), 'fixed-trust'),
   ignoresHistory: compile(replaceOnce(SOURCE, '!historicalStackSurplusKnown(view, billCents)', 'false', 'ignores historical qualification'), 'ignores-history'),
   projectedFromRole: compile(replaceOnce(SOURCE, "    const projected = view.evidenceState === 'projected';", "    const projected = view.timelineRole === 'future';", 'projected role'), 'projected-role'),
 };
