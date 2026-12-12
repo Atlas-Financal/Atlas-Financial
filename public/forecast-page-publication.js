@@ -331,7 +331,8 @@
       // To confirm, its unverified amount cannot support the Stack waterfall.
       const overduePayroll = view.timelineRole === 'current' && (view.income || []).some(row => row
         && row.incomeRecognition === 'owner-policy-2026-09-11-seaspan-payday'
-        && row.depositStatus === 'to-confirm' && row.actual == null);
+        && row.depositStatus === 'to-confirm' && row.actual == null
+        && !(row.toConfirm && row.notReliedUponReason === 'unassigned-posted-payroll-receipt'));
       const stackIncomeView = overduePayroll ? { ...view, incomeTotal: null } : view;
       const actual = paydayTransferSurplus(view, plan, asOf, opts);
       if (actual) {

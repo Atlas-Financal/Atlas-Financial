@@ -91,12 +91,13 @@ console.log('2. What the hold-off still covers: live, To confirm, estimated, not
     '(c) a payroll rule with an at-least settlement mode: live, not settled');
 }
 
-console.log('3. Outside the hold-off: still holds, as on main');
+console.log('3. A lone posted gap and competing credit have different effects');
 {
   ok(!serve(['2026-10-22', '2026-10-24'], { amounts: { '2026-10-24': 300 } }).live,
     'a late credit that is not the exact pay, beside an early one, still holds the plan');
-  ok(!serve(['2026-10-27'], { rule: { settlesWhen: 'exact-scheduled-amount' } }).live,
-    'two business days late under a non-plain rule still holds the plan');
+  const gap = serve(['2026-10-27'], { rule: { settlesWhen: 'exact-scheduled-amount' } });
+  ok(gap.live && same(gap.settled, ['2026-10-09@2026-10-09']) && gap.pay === 'unresolved',
+    'a lone later posting can stay unassigned without qualifying as a settlement or holding the plan');
 }
 
 if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }

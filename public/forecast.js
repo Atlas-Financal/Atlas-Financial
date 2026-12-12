@@ -11177,7 +11177,7 @@
       return false;
     }
     if (cls.kind === 'transfer' && !isExternalCashDepositIdentity(tx)) return false;
-    if (txMatchesScheduledIncome(tx, plan, opts)) return false;
+    if (!savingsDate(tx.unassignedPayrollPrior) && txMatchesScheduledIncome(tx, plan, opts)) return false;
     // Automatic path: TD ATM deposit into household-cash, with no same-day
     // cash withdrawal of the same amount. A matching ATM W/D is ambiguous
     // (own cash redeposited) and fails closed to the Lunch Money Income path.
@@ -11480,12 +11480,10 @@
       }
     }
     const packet = currentPeriodActualsPacket(opts);
-    // Read only below: the twin ids and, since a credit identity the packet
-    // carries more than once is conflicted evidence that never settles an
-    // expected row, the count of each identity.
+    // A duplicate credit identity cannot settle an expected receipt.
     const { duplicateIds, idCounts } = calendarIncomeTxFacts(packet);
     const linkedIds = representedIncomeTransactionIds(opts, plan);
-    const actualCandidates = [];
+    const actualCandidates = [], unassignedPayrollDates = new Set();
     // The same credits, also over one run-up before the span: an early salary
     // credit there is already in this span's opening cash.
     const runUpCandidates = [];
@@ -11502,12 +11500,13 @@
         if (skipSplitParent(tx, packet)) continue;
         if (tx.id != null && duplicateIds.has(String(tx.id)) && tx.pending === true) continue;
         if (tx.id != null && linkedIds.has(String(tx.id))) continue;
-        if (tx.date < span.start) {
-          if (isGenuineOtherIncomeTransaction(tx, plan, opts)) runUpCandidates.push(tx);
-          continue;
+        if (isGenuineOtherIncomeTransaction(tx, plan, opts)) {
+          if (tx.date >= span.start) actualCandidates.push(tx);
+          // An unassigned deposit is dated cash, never an early-pay leg.
+          if (!savingsDate(tx.unassignedPayrollPrior)) runUpCandidates.push(tx);
+          else if (tx.date >= span.start) unassignedPayrollDates.add(tx.unassignedPayrollPrior);
         }
-        if (isGenuineOtherIncomeTransaction(tx, plan, opts)) { actualCandidates.push(tx); runUpCandidates.push(tx); }
-        else if (tx.id != null && tx.pending !== true && idCounts.get(String(tx.id)) === 1
+        else if (tx.date >= span.start && tx.id != null && tx.pending !== true && idCounts.get(String(tx.id)) === 1
             && isExpectedIncomeSettlementCredit(tx, plan, opts)) settlementCredits.push(tx);
       }
     }
@@ -11556,7 +11555,8 @@
       pairedTxIds.add(ids[0]);
       attachObservedOtherIncome(item.row, matches[0], asOf, cashAsOf, 'identity-qualified-receipt');
     }
-    const unlinked = () => actualCandidates.filter(tx => !(tx.id != null && pairedTxIds.has(String(tx.id))));
+    const unlinked = () => actualCandidates.filter(tx => !savingsDate(tx.unassignedPayrollPrior)
+      && !(tx.id != null && pairedTxIds.has(String(tx.id))));
     const open = expected.filter(item => item.row.reconciledFrom == null);
     // An invalid occurrence adjustment is not a planned amount; the
     // stream's own scheduled amount is the only one an exact match may use.
@@ -11827,6 +11827,12 @@
       // legs (earlyReceiptInOpening) so a leg already inside the opening is
       // not added again.
       for (const row of out[id]) {
+        // Exclude the unproved assumption beside the posted amount.
+        if (row?.id === 'payroll' && unassignedPayrollDates.has(row.date)
+            && row.actual == null && row.status !== 'received') {
+          Object.assign(row, { status: 'unresolved', settlement: 'not-relied-upon', alreadyInCash: false,
+            remaining: 0, notReliedUpon: true, notReliedUponReason: 'unassigned-posted-payroll-receipt', toConfirm: true });
+        }
         const legs = row && row.id && scheduledIncomeHeldLegs.get(row.id + '@' + row.date);
         if (legs) row.earlyReceiptLegs = legs;
       }

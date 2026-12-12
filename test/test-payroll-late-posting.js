@@ -12,8 +12,9 @@
  * payday just before it, when nothing claimed that payday, is that payday's
  * late posting. Since the lead's 2026-11-18 dispatch the matcher settles that
  * payday from it, at its actual amount, exactly as on time; it is never the next pay. Business
- * days are Forecast's (Monday to Friday, no holiday calendar). A second
- * qualifying credit, a credit two business days late, or a credit not explicitly posted still holds the plan exactly as before.
+ * days are Forecast's (Monday to Friday, no holiday calendar). A single
+ * identified posting further into the gap can count as dated cash without
+ * settling an occurrence. Competing or non-posted evidence keeps its hold.
  *
  * Path: invented raw Lunch Money payload -> scripts/live-plan.js (acceptance
  * harness) -> served data -> Forecast.recommend. Invented schedule: biweekly
@@ -21,7 +22,9 @@
  * expected value is hand-derived from that schedule.
  * `node test/test-payroll-late-posting.js`
  */
+const assert = require('node:assert/strict');
 const H = require('./acceptance/harness.js');
+const Memory = require('../scripts/server-observation-memory');
 const F = require('../public/forecast.js');
 
 let failures = 0;
@@ -98,7 +101,9 @@ ok(held(run([pay('2026-10-09'), pay('2026-10-12')])), 'an extra credit after a p
 // absorbed as its late pay (main holds this case too).
 ok(held(run([pay('2026-10-09', { id: 91101 }), pay('2026-10-09', { id: 91102 }), pay('2026-10-12', { id: 91103 })])),
   'a late credit after a payday whose own receipts compete holds the plan');
-ok(held(run([pay('2026-10-13')])), 'a pay two business days late (Tuesday) holds the plan');
+const outsideMatch = run([pay('2026-10-13')]);
+ok(live(outsideMatch) && outsideMatch.r.packet.representedActuals.every(row => row.id !== 'payroll'),
+  'a unique Tuesday receipt keeps the plan live without settling payroll');
 ok(held(run([pay('2026-10-12', { is_pending: null })])), 'a late credit not explicitly posted holds the plan');
 
 // Lead dispatch 2026-11-18: the late credit now settles the payday at its actual amount, exactly as on time. Hand-
@@ -124,6 +129,67 @@ ok(held(run([pay('2026-10-12', { id: 91402 }), pay('2026-10-12', { id: 91401 })]
 const unidentified = run([pay('2026-10-12', undefined, 'Invented stranger')]);
 const unidentifiedMain = 'unchanged from main: this hold reads payroll-identified credits only';
 ok(unidentified.operatingPlan === 'live', 'an unidentified credit was never read by this hold, and still is not (' + unidentifiedMain + ')');
+
+// The observed accounts hold 2,500 plus posted credits. The Budget holds
+// 400 and no bills, so Available now is the posted total less 400 once.
+const DUE = '2026-10-23', NEXT = '2026-11-06';
+function readGap(asOf, receipts) {
+  const w = H.baseWorld(asOf);
+  w.identityRules[0].earlyPayrollNote = true;
+  w.transactions = [pay('2026-10-09', { id: 91500 }), ...receipts.map(([date, amount, raw], i) =>
+    pay(date, { id: 91501 + i, ...raw }, 'Invented employer', amount))];
+  w.accounts.find(row => row.id === 'chequing-a').value += receipts.reduce((sum, [, amount]) => sum + amount, 0);
+  const { data, packet } = H.dataOf(w);
+  const advice = F.recommend(data.plan, asOf, F.budgetRecommendInputs(data));
+  const view = start => advice.payPeriodViews.find(period => period.start === start);
+  return { data, packet, view, payroll: date => view(date).income.find(row => row.id === 'payroll') };
+}
+const prior = readGap('2026-10-22', []);
+const priorSnapshot = JSON.stringify(prior.packet);
+for (let delay = 0; delay <= 7; delay += 1) {
+  const posted = F.addDays(DUE, delay), received = 1375;
+  for (const next of [false, true]) {
+    const reading = readGap(next ? '2026-11-07' : posted, [[posted, received], ...(next ? [[NEXT, 1400]] : [])]);
+    assert.equal(reading.data.liveOverlay.operatingPlan, 'live');
+    assert.equal(Memory.planWithheld(reading.data), false);
+    assert.equal(Memory.completeTransactionCohort(reading.data), true);
+    const current = reading.view(next ? NEXT : DUE);
+    const postedCash = 2500 + received + (next ? 1400 : 0);
+    assert.equal(current.fromTodayFunding.currentCash, postedCash);
+    assert.equal(current.fromTodayFunding.availableNow, postedCash - 400);
+    assert.equal(reading.view(DUE).incomeTotal, received, 'schedule and receipt never both count');
+    assert.equal(reading.view(DUE).stackSummary.income.total.amount, received);
+    if (!next) assert.equal(current.stackSummary.surplus.amount, received - 400, 'use the deposit less the Budget once');
+    assert.deepEqual(reading.packet.representedActuals.filter(row => row.id === 'payroll')
+      .map(row => [row.date, row.postedOn, row.actual]), [
+      ['2026-10-09', '2026-10-09', -1400],
+      ...(delay <= 3 ? [[DUE, posted, -received]] : []),
+      ...(next ? [[NEXT, NEXT, -1400]] : []),
+    ]);
+    if (delay <= 3) {
+      assert.equal(reading.payroll(DUE).actual, -received);
+    } else {
+      assert.equal(reading.payroll(DUE).status, 'unresolved');
+      assert.equal(reading.payroll(DUE).actual, null);
+      assert.deepEqual(reading.view(DUE).income.filter(row => row.otherIncome).map(row => [row.date, row.actual]),
+        [[posted, received]], 'retain the original deposit date exactly once');
+    }
+    assert.equal(reading.payroll(NEXT).actual, next ? -1400 : null);
+    assert.equal(reading.payroll(NEXT).earlyReceiptLegs, undefined);
+  }
+}
+const early = readGap('2026-10-27', [['2026-10-27', 1375, { notes: 'early pay for scheduled payday 2026-11-06' }]]);
+assert.deepEqual(early.packet.representedActuals.filter(row => row.id === 'payroll' && row.date === NEXT)
+  .map(row => [row.date, row.postedOn, row.actual]), [[NEXT, '2026-10-27', -1375]]);
+assert.equal(early.packet.transactions.some(row => row.unassignedPayrollPrior), false);
+for (const raw of [{ is_pending: null }, { recurring_id: 23456 }, { notes: 'item: unrelated' }]) {
+  const conflict = run([pay('2026-10-13', raw)]);
+  assert.equal(conflict.r.packet.transactions.some(row => row.unassignedPayrollPrior), false);
+}
+assert.ok(held(run([pay('2026-10-13', { id: 91330 }), pay('2026-10-14', { id: 91331 })])),
+  'two competing employer receipts keep their hold');
+assert.equal(JSON.stringify(prior.packet), priorSnapshot, 'later receipts do not rewrite an earlier reading');
+assert.deepEqual(readGap('2026-10-22', []).packet, prior.packet, 'a replay of the earlier source is unchanged');
 
 if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }
 console.log('\nAll payroll late-posting checks passed.');
