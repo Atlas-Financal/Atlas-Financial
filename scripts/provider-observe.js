@@ -5840,9 +5840,8 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
     && /^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)(?:\s|$)/i.test(tx.originalName.trim()));
   if (!returns.length) return mates;
   if (!plan || !Array.isArray(plan.bills)) return mates;
-  const start = paydayFromPlan(plan, asOf);
-  if (!start || !realIsoDay(window.startDate) || window.startDate > start) return mates;
-  const eligible = tx => hasPostedReceipt(tx) && realIsoDay(tx.date) && tx.date >= start && tx.date <= asOf
+  if (!realIsoDay(window.startDate)) return mates;
+  const eligible = tx => hasPostedReceipt(tx) && realIsoDay(tx.date) && tx.date >= window.startDate && tx.date <= asOf
     && tx.currency === 'cad' && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed
     && !tx.isGroup && !tx.parentId && !tx.splitIdentity && !tx.pendingPostedAmbiguous
     && !tx.minimumCategoryDebt && !transactionIsTransfer(tx) && !provedPayerReceiptClaims.has(tx)
@@ -5860,7 +5859,13 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
     const earlier = transactions.filter(tx => same(tx) && tx.amount === -credit.amount && tx.date <= credit.date);
     if (earlier.length !== 1 || !eligible(earlier[0]) || earlier[0].date === credit.date) continue;
     const debit = earlier[0];
+    // Use the original debit's pay period on every refresh. A later
+    // return affects that occurrence only, never a new-period bill.
+    const start = paydayFromPlan(plan, debit.date);
+    if (!start || window.startDate > start || aboveRangeIdentityConflict(owner[0], debit)
+        || aboveRangeIdentityConflict(owner[0], credit)) continue;
     const accepted = hits.filter(hit => hit.id === owner[0].eventId && hit.date >= start && hit.date <= asOf
+      && paydayFromPlan(plan, hit.date) === start
       && hit.providerAccountId === debit.providerAccountId && hit.observedAmount === debit.amount
       && ['chequing-a', 'chequing-b'].includes(hit.atlasAccountId) && candidateTransactionIds(hit).length === 1);
     if (accepted.length !== 1) continue;

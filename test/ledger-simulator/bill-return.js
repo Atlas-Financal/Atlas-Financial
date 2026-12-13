@@ -28,14 +28,14 @@ const returned = transaction(81002, RETURN_DAY, -BILL_AMOUNT, {
 const retry = transaction(81003, READ_DAY, BILL_AMOUNT);
 const competingDebit = transaction(81004, '2026-10-11', BILL_AMOUNT);
 
-function observe({ transactions, found, billsCash, otherCash = 500 }) {
-  const world = H.baseWorld(READ_DAY);
+function observe({ transactions, found, billsCash, otherCash = 500, asOf: readDay = READ_DAY, dueDate = DUE }) {
+  const world = H.baseWorld(readDay);
   const billsAccount = world.accounts.find(account => account.id === 'chequing-a');
   billsAccount.value = billsCash;
   world.accounts.find(account => account.id === 'chequing-b').value = otherCash;
   world.bills = [{
     id: BILL_ID, label: PAYEE, payee: PAYEE, payingAccount: 'chequing-a',
-    amount: BILL_AMOUNT, frequency: 'monthly', day: 12, confidence: 'confirmed',
+    amount: BILL_AMOUNT, frequency: 'monthly', day: Number(dueDate.slice(-2)), confidence: 'confirmed',
     rule: { lunchMoneyRecurringIds: [String(ITEM_ID)], settlementFrom: 'lunchmoney-matched-occurrences' },
   }];
   world.transactions = [
@@ -47,15 +47,15 @@ function observe({ transactions, found, billsCash, otherCash = 500 }) {
     status: 'read',
     read: {
       unexpectedPaginationEvidence: false,
-      requestedWindow: { startDate: world.windowStart, endDate: READ_DAY },
+      requestedWindow: { startDate: world.windowStart, endDate: readDay },
       items: [{
         providerId: String(ITEM_ID), status: 'reviewed', unavailableFields: [],
         criteria: { startDate: '2026-08-12', endDate: null, granularity: 'month', quantity: 1,
           anchorDate: '2026-08-12', currency: 'CAD', amount: '90.00',
           plaidAccountId: String(billsAccount.providerId), manualAccountId: null },
         matches: {
-          expectedOccurrenceDates: [DUE],
-          missingTransactionDates: found.length === 0 ? [DUE] : [],
+          expectedOccurrenceDates: [dueDate],
+          missingTransactionDates: found.length === 0 ? [dueDate] : [],
           foundTransactions: found.map(tx => ({ date: tx.date, transactionId: tx.id })),
         },
       }],
@@ -72,9 +72,11 @@ function observe({ transactions, found, billsCash, otherCash = 500 }) {
   assert.equal(packet.transactionCoverage, 'complete');
 
   const asOf = Forecast.budgetAsOf(data);
-  assert.equal(asOf, READ_DAY);
+  assert.equal(asOf, readDay);
   const opts = Forecast.budgetRecommendInputs(data);
-  const period = Forecast.recommend(data.plan, asOf, opts).payPeriodViews.find(view => view.role === 'active');
+  const periods = Forecast.recommend(data.plan, asOf, opts).payPeriodViews;
+  if (readDay !== READ_DAY) return periods;
+  const period = periods.find(view => view.role === 'active');
   assert.equal(period.start, PERIOD_START);
   const bill = period.bills.find(row => row.id === BILL_ID);
   assert.ok(bill);
@@ -189,6 +191,32 @@ function proveBillReturn() {
     check({ transactions, found: [debit], billsCash: 1910 }, paid(DUE), {
       ...settledPlan, surplus: 820,
     });
+  });
+
+  test('a later read cannot restore a returned payment or carry it into a new period', () => {
+    for (const day of ['2026-10-12', '2026-10-22']) {
+      const original = { ...debit, date: day };
+      const reversal = { ...returned, date: day === DUE ? RETURN_DAY : '2026-10-23' };
+      const periods = observe({ transactions: [original, reversal], found: [original], billsCash: 2000,
+        asOf: '2026-10-24', dueDate: day });
+      const oldBill = periods.find(v => v.start === PERIOD_START).bills.find(bill => bill.id === BILL_ID);
+      assert.equal(oldBill.stackBillPaid, false);
+      assert.equal(oldBill.remaining, 90);
+      assert.ok(!periods.find(v => v.role === 'active').bills.some(bill => bill.id === BILL_ID));
+    }
+  });
+
+  test('a competing bill identity on a credit cannot withdraw payment proof', () => {
+    check({ transactions: [debit, { ...returned, notes: 'bill paid: Invented heat' }], found: [debit], billsCash: 2000 },
+      paid(DUE), { ...settledPlan, billsClose: 1600, currentCash: 2500, availableNow: 2100, forecastEnd: 2500 });
+  });
+
+  test('two competing returns cannot both claim the debit or pick a winner by row order', () => {
+    const duplicate = { ...returned, id: 81006 };
+    for (const transactions of [[debit, returned, duplicate], [duplicate, returned, debit]]) {
+      const result = observe({ transactions, found: [debit], billsCash: 2090 });
+      assert.deepEqual(result.payment, paid(DUE));
+    }
   });
 
   test('a pending return cannot undo a posted bill debit', () => {
