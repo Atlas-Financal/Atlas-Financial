@@ -246,6 +246,35 @@ function proveSmallCardMinimumUntilPaid() {
   assert.equal(uncertain.view.stackSummary.surplus.terms.credit, 25, 'no second deduction for a guessed excess');
   assert.equal(uncertain.line.paymentAboveSpending, undefined);
 
+  // #2496. Two verified transfers cover spending in one
+  // period. 1500 opening plus income less 50 cash and 125 transferred
+  // leaves 1325, with neither another minimum nor a reserve to subtract.
+  const instalment = (amount, day) => postedPayment(amount).map(([id, value, , ...rest]) => [id, value, day, ...rest]);
+  const first = [['card', 100, '2026-09-22', 'purchase'], ['bills', 50, '2026-09-25', 'purchase'],
+    ...instalment(40, '2026-09-27')];
+  const [debit, receipt] = instalment(85, '2026-09-29');
+  const split = (rows, due = 25) => read(world, due, rows,
+    { asOf: '2026-10-01', reserveSavings: true, received: true });
+  for (const due of [25, null]) {
+    for (const order of [[...first, debit, receipt], [receipt, debit, ...first.slice().reverse()]]) {
+      const result = split(order, due);
+      assert.equal(result.view.paydaySweep, 1325);
+      assert.equal(result.view.stackSummary.surplus.amount, 825);
+      assert.equal(result.view.billsAccountPeriodBalance.amount, 1325);
+      assert.equal(result.line.paidBack.amount, 125);
+      assert.equal(result.next[0].opening, 0);
+    }
+  }
+  for (const tail of [[debit], [debit, [receipt[0], -84.99, ...receipt.slice(2)]],
+    [debit, [...receipt.slice(0, 4), { ...receipt[4], is_pending: true }]],
+    [[...debit.slice(0, 4), { ...debit[4], notes: null }]],
+    [debit, receipt, ['card', 85, '2026-09-30', 'purchase',
+      { payee: 'PAYMENT REVERSED', original_name: 'PAYMENT REVERSED', category_name: 'Transfer' }]]]) {
+    const result = split([...first, ...tail]);
+    assert.equal(result.view.paydaySweep, null, 'a missing, unmatched, pending, unnamed or reversed leg grants no transfer');
+    assert.equal(result.next[0].opening, null);
+  }
+
   // A rounded repayment does not enlarge the original purchase. If a
   // larger minimum is due, only its remaining balance is still payable.
   for (const [due, credit, remaining] of [[null, 2.55, 0], [25, 2.55, 0], [68, 2.55, 0], [100, 32.55, 30]]) {

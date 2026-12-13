@@ -3252,6 +3252,27 @@
               || packet.currencyUnconfirmed != null && (!Array.isArray(packet.currencyUnconfirmed)
                 || packet.currencyUnconfirmed.length)) return null;
           const unique = new Map(), movements = householdInternalMovementIndex(paydayOpts);
+          // A second instalment or a payment with no minimum due can
+          // still be a proved debit to this card. Reuse the reconciler's
+          // own posted, unreversed note/receipt pairs once per reading.
+          let cardReceipts;
+          const hasCardReceipt = tx => {
+            if (!tx.coverageRef || !tx.cardPaymentNoteDestination || tx.cardPaymentNoteByAmount === true) return false;
+            if (!cardReceipts) {
+              cardReceipts = new Map();
+              let match;
+              try {
+                match = reconcileCardPurchases(packet.transactions, { plan, asOf, packet,
+                  debts: paydayOpts.debts, observedCash: paydayOpts.observedCash, cardLiveOverlay: paydayOpts.cardLiveOverlay });
+              } catch { return false; }
+              if (match?.publication?.status === 'ready' && !match.publication.unresolvedArrears?.length) {
+                for (const pair of match.notedCreditPairs || []) {
+                  cardReceipts.set(pair.debitRef, cardReceipts.has(pair.debitRef) ? null : pair.card);
+                }
+              }
+            }
+            return cardReceipts.get(tx.coverageRef) === tx.cardPaymentNoteDestination;
+          };
           const reserves = new Set(combinedSavings ? (plan.savingsEarmarks?.pools || []).map(p => p.accountId)
             : ['savings', 'savings-dont-touch']);
           let flow = 0;
@@ -3286,10 +3307,11 @@
             }
             unique.set(String(tx.id), tx);
             if (!operating || tx.date < s1RiskWindow.start) continue;
-            // A bank-identified card payment already owned by the
-            // minimum is an operating debit, never a move to Savings.
+            // The same debit can be proved by the minimum or the matched
+            // receipt. It enters the cash walk only once, on its bank date.
             const paidCard = id === BILLS_ACCOUNT_ID && tx.amount > 0
-              && tx.cardMinimumOwned === true && isTdCardPaymentIdentity(tx);
+              && isTdCardPaymentIdentity(tx)
+              && (tx.cardMinimumOwned === true || hasCardReceipt(tx));
             if (tx.pending !== false || tx.savingsPostingEvidence !== 'posted'
                 || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.contradictoryEvidence
                 || (isInternalHouseholdTransfer(tx) && !paidCard)
