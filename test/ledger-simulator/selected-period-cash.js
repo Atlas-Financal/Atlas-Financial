@@ -23,7 +23,8 @@ function inventedWorld() {
 
 function cashFixture({ price = 500, date = '2026-09-22', income = 100, combined = false,
   second = 0, floor = 0, missing = false, postedPay = false, weeklyCash = 0, lag = null,
-  openingWeekly = 0, debit = 0, peerDebit = false, futureBill = 0, benefit = false } = {}) {
+  openingWeekly = 0, debit = 0, peerDebit = false, futureBill = 0, benefit = false,
+  transferred = 0, toWeekly = false } = {}) {
   const w = inventedWorld()([], { reserveSavings: combined, identity: { rules: [], billPaymentPayees: [] } });
   if (weeklyCash) w.payload.accounts[1].balance = weeklyCash;
   if (lag != null) {
@@ -46,6 +47,15 @@ function cashFixture({ price = 500, date = '2026-09-22', income = 100, combined 
       payee: 'INVENTED EMPLOYER', category_name: 'Income', is_income: true, is_pending: false,
       status: 'reviewed', currency: 'cad', notes: null });
     w.payload.accounts[0].balance += 1000;
+  }
+  if (transferred) {
+    for (const [account, amount, direction] of [[0, transferred, 'TO'], [toWeekly ? 1 : 2, -transferred, 'FR']]) {
+      const row = w.payload.accounts[account];
+      w.payload.transactions.push({ id: 9000130 + account, account_id: row.id, date: '2026-09-18',
+        amount, payee: 'BB201 TFR-' + direction + ' Invented peer', category_name: 'Transfer',
+        is_pending: false, status: 'reviewed', currency: 'cad' });
+      row.balance -= amount;
+    }
   }
   plan.budget.categories = [];
   const invoice = (id, day, amount) => ({ id, label: 'Invented invoice', frequency: 'once',
@@ -110,11 +120,10 @@ async function proveSelectedPeriodCash() {
     assert.match(get(), /Sep 22.*Bills.*Sep 25/);
     const next = views.find(v => v.role === 'future');
     assert.equal(a.closing, 45, 'unobserved prior pay does not arrive at close');
-    if (combined) assert.equal(next.stackSummary.cashAssessment.status, 'unknown',
+    assert.equal(next.stackSummary.cashAssessment.status, 'unknown',
       'a sweep based on an assumed receipt has no dated cash proof');
-    else assert.equal(next.stackSummary.cashAssessment.closing, 1045);
     page.selectPeriod(next.start);
-    assert.match(get(), combined ? /Unknown/ : /Covered/);
+    assert.match(get(), /Unknown/);
     assert.doesNotMatch(get(), /Temporary shortfall/);
     const prior = views.find(v => v.lookback);
     if (prior) {
@@ -127,7 +136,7 @@ async function proveSelectedPeriodCash() {
   assert.equal(unpaid.assessment.required, 25);
   assert.equal(unpaid.assessment.recoveryDay, null);
   const later = unpaid.views.filter(v => v.role === 'future');
-  assert.equal(later[0].stackSummary.cashAssessment.closing, 975);
+  assert.equal(later[0].stackSummary.cashAssessment.status, 'unknown', 'no assumed zero transfer after missing pay');
   assert.equal(later[1].stackSummary.cashAssessment.status, 'unknown', 'different opening behind the sweep');
   const assumed = await read({ combined: true, price: 600, income: 0 });
   assert.equal(assumed.assessment.status, 'shortfall');
@@ -172,6 +181,31 @@ async function proveSelectedPeriodCash() {
     assert.equal(gap.status, 'shortfall');
     assert.equal(gap.firstShortDay, '2026-10-04');
     assert.equal(gap.required, 100);
+    const masked = await read({ ...funded, combined, futureBill: 1100 });
+    const laterBills = masked.views.find(v => v.role === 'future');
+    const uncovered = laterBills.stackSummary.cashAssessment;
+    assert.equal(uncovered.status, 'shortfall');
+    assert.equal(uncovered.scope, 'bills');
+    assert.equal(uncovered.required, 100);
+    assert.equal(uncovered.household.closing, 600);
+    masked.page.selectPeriod(laterBills.start);
+    assert.match(masked.get().split('</summary>')[0], /Bills account.*Oct 4.*\$100/);
+    const moved = await read({ postedPay: true, combined, transferred: 500, futureBill: 1100 });
+    assert.equal(moved.assessment.closing, 575);
+    assert.equal(moved.view.paydaySweep, 575, 'the earlier transfer is already out of Bills');
+    assert.equal(moved.views.find(v => v.role === 'future').stackSummary.cashAssessment.required, 100);
+    const shifted = await read({ ...funded, combined, transferred: 20, toWeekly: true });
+    assert.equal(shifted.assessment.closing, 1775, 'moving money between chequing accounts changes no household cash');
+    assert.equal(shifted.view.paydaySweep, 1055);
+    assert.equal(shifted.views.find(v => v.role === 'future').stackSummary.cashAssessment.opening, 720);
+    for (const variant of [{ openingWeekly: 0.01 },
+      { weeklyCash: 20, openingWeekly: 20, debit: 20, peerDebit: true }]) {
+      const noSplit = await read({ postedPay: true, combined, futureBill: 1100, ...variant });
+      assert.equal(noSplit.view.fromTodayFunding.status, 'ready', 'the independent current funding read survives');
+      assert.equal(noSplit.assessment.status, combined && variant.openingWeekly === 0.01 ? 'unknown' : 'covered');
+      assert.equal(noSplit.view.paydaySweep, null);
+      assert.equal(noSplit.views.find(v => v.role === 'future').stackSummary.cashAssessment.status, 'unknown');
+    }
   }
   const spent = await read({ ...funded, debit: 20 });
   assert.equal(spent.view.paydaySweep, 1055);

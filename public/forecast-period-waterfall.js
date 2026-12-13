@@ -1825,12 +1825,13 @@
           if (liveRemainder) activeBillsReading = billsAccountPeriodBalance(plan, asOf, calendarOpts);
           const agrees = value => liveRemainder && Number.isSafeInteger(value) && activeBillsReading?.status === 'ready'
             && savingsCents(activeBillsReading.amount, true) === value;
-          if (Object.hasOwn(opts, 's1CurrentBillsStockCents')) {
+          const combined = Object.hasOwn(opts, 's1CurrentBillsStockCents');
+          if (combined || opts.livePayday) {
             // Seed from current Bills, which already contains every observed
             // inflow and transfer. Apply this waterfall's remaining deductions
             // once, then the current receipt-qualified future credit. Original
             // current-period display fields keep their existing snapshot basis.
-            const stock = opts.s1CurrentBillsStockCents;
+            const stock = combined ? opts.s1CurrentBillsStockCents : splitCash?.billsCents;
             const remainingBudgetKnown = budget.items.every(row =>
               savingsCents(row.hold) != null && savingsCents(row.spent, true) != null);
             // PA-4a-2b: under a card hold, card spend is not relieved as if
@@ -1881,19 +1882,23 @@
             const overlap = goalPayments.filter(p => p.date >= asOf && p.date <= window.end)
               .reduce((sum, p) => sum + periodWaterfallBillLoad(assignedBillRows.filter(b =>
                 b.id === p.id && b.date === p.date), asOf, 'cutover-opening', deductedBillAmount), 0);
-            let credit = opts.s1CurrentBoundaryCreditCents;
+            let credit = combined ? opts.s1CurrentBoundaryCreditCents : 0;
             // With no current credit permission, an independent zero-receipt
             // tail can still establish Bills. Otherwise the seam is unknown.
             const creditKnown = Number.isSafeInteger(credit) || incomeTotal === 0;
             let seed = Number.isSafeInteger(stock) && remainingBudget != null && incomeKnown && !stockLegUnproven
               && periodBillLoad != null && !goalOverlapUnknown && !annualSavingsUnknown && sweepIncomeKnown && creditKnown
               ? stock + Math.round((futureIncomeAdded - remainingBills + overlap) * 100) - remainingBudget - (credit || 0) : null;
-            if (Number.isSafeInteger(credit) && Number.isSafeInteger(seed) && agrees(seed + credit)) {
+            if (opts.livePayday && Number.isSafeInteger(credit) && Number.isSafeInteger(seed)
+                && agrees(seed + credit)) {
               const remaining = seed + credit;
               credit = Math.max(0, remaining);
               paydaySweep = credit / 100;
               seed = remaining - credit;
             }
+            // An unknown first transfer is not a zero transfer. The
+            // independently dated active view remains useful either way.
+            if (opts.livePayday && paydaySweep == null) seed = null;
             // A receipt-qualified pooled entitlement cannot draw from another
             // account to make this Bills-only seam work. Preserve its current
             // funding disclosure, but withhold the dependent projection.
@@ -1975,11 +1980,7 @@
                 const split = finite(bills) && rows.every(finite)
                   && others.every(id => !present(id) || finite(rowOf(id)))
                   && roundCent(rows.reduce((sum, r) => sum + Number(r.value), 0)) === roundCent(opening);
-                if (splitCash && !splitCash.peerMoved && !separateRoute && agrees(Math.round(previousEnding * 100) - splitCash.peerCents)) {
-                  previousEnding = (Math.round(previousEnding * 100) - splitCash.peerCents) / 100;
-                  splitBillsStockTrust = startingCashRowTrust(bills);
-                  carrySeed = carrySeed && { ...carrySeed, accounts: [BILLS_ACCOUNT_ID] };
-                } else if (split) {
+                if (split) {
                   previousEnding = roundCent(previousEnding - (opening - Number(bills.value)));
                   splitBillsStockTrust = startingCashRowTrust(bills);
                   // The carry keeps only the Bills share of the opening.
@@ -1996,11 +1997,7 @@
             // the split, the recorded Bills stock), income, bills, budget
             // and the annual provision it deducts.
             if (previousEnding != null) {
-              if (agrees(Math.round(previousEnding * 100)) && !splitCash.peerMoved && !openingChainLost) {
-                paydaySweep = Math.max(0, previousEnding);
-                previousEnding = Math.min(0, previousEnding);
-              }
-              carriedLegSeed = paydaySweep > 0 ? earlyReceiptSweptSeed(carrySeed) : carrySeed;
+              carriedLegSeed = carrySeed;
               carryTrust = periodWaterfallCombinedTrust(splitBillsStockTrust || activeOpeningTrust,
                 plannedTermsTrust, annualSavingsNeedTrust);
             }

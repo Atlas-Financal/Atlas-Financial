@@ -2844,7 +2844,7 @@
         && period.cardMatchingEstimate.paydaySweep : period.paydaySweep;
       const publishedSweep = typeof sweepValue === 'number'
         ? savingsCents(sweepValue) : null;
-      if (!current && publishedSweep == null) {
+      if (!current && (publishedSweep == null || (context.livePayday && !transfers.has(period.start)))) {
         for (const dependent of ordered.slice(index)) result.set(dependent.end, {
           status: 'unavailable', reason: 'The shared Bills sweep is unavailable.',
           stock: null, items: [], rows: [], actualSaved: null, trust: 'unknown',
@@ -2853,24 +2853,23 @@
           moneyMovementPermission: 'not-granted' });
         return labelEstimates();
       }
-      let eligible = current && publishedSweep == null ? net + overlap - saved - transferred
+      let eligible = current && publishedSweep == null && !context.livePayday ? net + overlap - saved - transferred
         : publishedSweep;
-      if (!Number.isSafeInteger(eligible)) return hold('A native period surplus is unavailable.');
-      eligible = Math.max(0, eligible);
-      if (!Number.isSafeInteger(eligible)) return hold('Projected contribution cents exceed exact arithmetic.');
+      const unknownTransfer = current && context.livePayday && eligible == null;
+      if (!unknownTransfer && !Number.isSafeInteger(eligible)) return hold('A native period surplus is unavailable.');
+      if (!unknownTransfer) eligible = Math.max(0, eligible);
       // Future periods consume the published S1 sweep unchanged. Owner
       // 2026-10-16: the current PLANNING contribution does not inherit the
       // bank-transfer cash-floor cap. Negative net remains in the operating
       // walk and signed diagnostics; it never authorizes a reverse transfer.
       const preClose = path.daily.find(d => d.date === period.end);
       if (!preClose) return hold('The selected native closing date is unavailable.');
-      if (!Number.isSafeInteger(eligible)) return hold('Projected contribution cents exceed exact arithmetic.');
       // The full eligible surplus sweeps on the next period's payday (its
       // start date), never at this period's own close and never reduced by a
       // later period's operating need. Future income is never used before it
       // lands: the sweep is this period's own settled surplus only.
       const next = ordered[index + 1];
-      if (next && next.start > period.end) transfers.set(next.start, eligible);
+      if (next && next.start > period.end && !unknownTransfer) transfers.set(next.start, eligible);
       path = walk(transfers);
       if (!path) return hold('The Savings ledger cannot conserve supported cash cents.');
       const closing = path.daily.find(d => d.date === period.end);

@@ -3207,8 +3207,14 @@
       const combinedSavings = plan.savingsEarmarks?.allocationPolicy != null;
       // For a live forecast the balances are today's. The payday opening
       // is older. Reconcile the intervening postings before using the split.
+      // The morning transfer is tied to the recurring paycheck. A
+      // zero-value calendar anchor alone does not imply a new deposit.
+      const nextPayday = s1RiskWindow && addDays(s1RiskWindow.end, 1);
+      paydayOpts.livePayday = paydayOpts.operatingPlan === 'live' && !!nextPayday
+        && expandEvents(plan, nextPayday, nextPayday, { ...paydayOpts, keepRepresented: true })
+          .some(row => row.id === 'payroll' && row.kind === 'income' && row.amount > 0);
       paydayOpts.paydayCashSplit = null;
-      if (combinedSavings || paydayOpts.operatingPlan === 'live') {
+      if (combinedSavings || paydayOpts.livePayday) {
         const billsStock = (() => {
           const cash = s1QualifiedCash;
           if (!cash) return null;
@@ -3243,8 +3249,9 @@
               || packet.currencyUnconfirmed != null && (!Array.isArray(packet.currencyUnconfirmed)
                 || packet.currencyUnconfirmed.length)) return null;
           const unique = new Map(), movements = householdInternalMovementIndex(paydayOpts);
-          const reserves = new Set((plan.savingsEarmarks?.pools || []).map(p => p.accountId));
-          let flow = 0, peerMoved = false;
+          const reserves = new Set(combinedSavings ? (plan.savingsEarmarks?.pools || []).map(p => p.accountId)
+            : ['savings', 'savings-dont-touch']);
+          let flow = 0;
           for (const tx of packet.transactions) {
             if (!tx || !savingsDate(tx.date) || tx.date > asOf
                 || !(typeof tx.id === 'string' && tx.id.trim() === tx.id && tx.id.length
@@ -3256,8 +3263,17 @@
             const id = aliases[0];
             if (aliases.some(a => a !== id) || !id && tx.accountRole !== 'household-external') return null;
             const operating = HOUSEHOLD_CHEQUING_IDS.includes(id);
+            // In a plan without earmarks, Savings may still be mapped
+            // as household cash. Only accept the paired, posted receipt
+            // of a Bills transfer. Its amount never enters operating cash.
+            const destination = !combinedSavings && id === 'savings' && tx.pending === false
+              && tx.savingsPostingEvidence === 'posted' && movements.byTxId.get(String(tx.id));
+            const savingsReceipt = destination?.role === 'destination'
+              && destination.movement.sourceAccountId === BILLS_ACCOUNT_ID
+              && destination.movement.destinationAccountId === id
+              && destination.movement.provenance?.evidence === 'td-tfr-reference-pair';
             if (operating && tx.accountRole !== 'household-cash'
-                || tx.accountRole === 'household-cash' && !operating
+                || tx.accountRole === 'household-cash' && !operating && !savingsReceipt
                 || tx.accountRole === 'household-reserve' && !reserves.has(id)
                 || !['household-cash', 'household-reserve', 'revolving-credit', 'household-external'].includes(tx.accountRole)) return null;
             const prior = unique.get(String(tx.id));
@@ -3277,7 +3293,6 @@
             // The skip sits after every strict check above, so a pending,
             // unpaired or otherwise defective parent still poisons the stock.
             if (skipSplitParent(tx, packet)) continue;
-            if (id !== BILLS_ACCOUNT_ID && cents(tx.amount) !== 0) peerMoved = true;
             flow -= cents(tx.amount);
             if (!Number.isSafeInteger(flow)) return null;
           }
@@ -3293,8 +3308,9 @@
             const total = [...cash.values()].reduce((a, b) => a + b, 0);
             if (basis == null || !Number.isSafeInteger(total) || basis + flow !== total) return null;
             paydayOpts.s1CurrentBillsStockReconciled = true;
-            if (paydayOpts.operatingPlan === 'live' && paydayOpts.observedCash?.complete) {
-              paydayOpts.paydayCashSplit = { peerCents: total - cash.get(BILLS_ACCOUNT_ID), peerMoved };
+            if (paydayOpts.livePayday && paydayOpts.observedCash?.complete) {
+              paydayOpts.paydayCashSplit = { billsCents: cash.get(BILLS_ACCOUNT_ID),
+                peerCents: total - cash.get(BILLS_ACCOUNT_ID) };
             }
           }
           return cash.get(BILLS_ACCOUNT_ID);
@@ -3475,7 +3491,7 @@
           { ...savingsClosingWalks.get(payPeriodTimelinePack.views), currentPlanning: savingsPlanning.current, operatingPaths,
             plan, settlementEvidence: paydayOpts.settlementEvidence,
             reliefIndex: savingsReliefIndex(plan, asOf, paydayOpts),
-            openingQualified: Number.isSafeInteger(paydayOpts.s1CurrentBillsStockCents) }, asOf);
+            livePayday: paydayOpts.livePayday, openingQualified: Number.isSafeInteger(paydayOpts.s1CurrentBillsStockCents) }, asOf);
         // A withheld close cannot support a cash claim either. A known
         // backing gap with a conserved path is a distinct Savings fact.
         for (const [end, path] of operatingPaths) {
@@ -3660,7 +3676,7 @@
         holds: mode === null ? null : protectedAtCap.feasible,
       }, planOptions, plan), plan, asOf, planOptions, horizon.days, weeklyCap);
       publishCashAssessments(qualified, asOf, savingsClosingWalks.get(payPeriodTimelinePack.views),
-        savingsFunding ? operatingPaths : null, paydayOpts.paydayCashSplit);
+        savingsFunding ? operatingPaths : null, paydayOpts);
       return qualified;
     }
   }
@@ -3706,7 +3722,8 @@
   // A Budget projection, not a second plan. Use the selected-budget walk
   // (never the weekly recommendation) and require a contiguous run of days.
   // The active period covers today onward. Past closes are immutable.
-  function publishCashAssessments(result, asOf, walk, operatingPaths, split) {
+  function publishCashAssessments(result, asOf, walk, operatingPaths, paydayOpts) {
+    const split = paydayOpts.paydayCashSplit;
     const views = result.payPeriodViews || [];
     const current = views.find(view => view.role === 'active');
     const sim = walk?.sim;
@@ -3740,7 +3757,7 @@
       if (!operatingPaths) {
         // A transfer belongs to the preceding close. Exclude the separate
         // spending balance when comparing it with the pooled daily path.
-        const sweep = previous && (previous.role === 'future' || previous.paydaySweep != null)
+        const sweep = previous && (previous.role === 'future' || paydayOpts.livePayday)
           ? savingsCents(previous.paydaySweep) : 0;
         const peer = current?.paydaySweep != null && split ? split.peerCents : 0;
         if (sweep == null || (sweep > 0 && sweep !== previousPeriodClose - peer)) { supported = false; continue; }
@@ -3781,7 +3798,22 @@
         floorBreachDay: floorDay?.date || null, backingGapDay: path.backingGap || null,
         causes: [...causes],
       };
-      const account = !first && view === current ? billsCashRisk(view, household) : null;
+      let account = !first && view === current ? billsCashRisk(view, household) : null;
+      // A positive household balance can mask a future Bills shortage.
+      // Use a constant separate balance only when the account-specific
+      // opening and close both reconcile and no separate flow intervenes.
+      if (!first && view !== current && split?.peerCents > 0 && current?.paydaySweep != null
+          && view.paydaySweep != null && low.cents < split.peerCents
+          && savingsCents(view.opening, true) === path.opening - split.peerCents
+          && savingsCents(view.plannedPeriodClose, true) === last.cents - split.peerCents) {
+        const short = path.days.find(d => d.cents < split.peerCents);
+        const recovery = path.days[path.days.findLastIndex(d => d.cents < split.peerCents) + 1];
+        account = { scope: 'bills', status: recovery ? 'temporary' : 'shortfall', trust: 'estimated',
+          asOf, start, end, opening: view.opening, closing: view.plannedPeriodClose,
+          firstShortDay: short.date, lowDay: low.date, low: (low.cents - split.peerCents) / 100,
+          required: (split.peerCents - low.cents) / 100, recoveryDay: recovery?.date || null,
+          causes: ['Bills account'], household };
+      }
       cashAssessmentByPeriod.set(view, account || household);
       previousPeriodClose = last.cents;
       previous = view;
