@@ -4794,8 +4794,17 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
       // unique credit does not establish an occurrence or use its amount.
       // Only existing employer evidence can put the second salary in doubt.
       // Reuse the approved near-payday exclusions even outside its date window.
+      // Grok Q2. An alias on the original deposit or an appended numeric
+      // reference can flag duplicate risk. This never earns a settlement.
+      const employerAlias = (tx, rule) => {
+        const fields = identityPayeeFields(tx).concat(identityOriginalNameFields(tx))
+          .filter(value => typeof value === 'string');
+        const names = fields.concat(fields.map(value => value.trim().replace(/\s+\d+$/, '')));
+        return Array.isArray(rule.salaryReceiptPayeePatterns) && rule.salaryReceiptPayeePatterns
+          .some(alias => anyIdentityFieldMatches(names, alias, 'exact'));
+      };
       const salaryCandidate = (tx, rule) => nearPaydayRule(rule)
-        ? nearPaydayEarly.some(hit => hit.tx === tx && hit.rule === rule && hit.salaryEvidence === true)
+        ? nearPaydayEarly.some(hit => hit.tx === tx && hit.rule === rule && (hit.salaryEvidence || employerAlias(tx, rule)))
         : rule.transactionKind !== 'transfer' && salaryDescriptionEligible(tx)
           && ['payee', 'original-name'].includes(transactionIdentityEvidence(tx, rule));
       const posted = (input.transactions || []).filter(tx => native(tx) && hasPostedReceipt(tx)
@@ -4809,7 +4818,8 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
             || (input.plan.opening?.representedEvents || []).some(row => row?.id === event.id
               && row.date === event.date && (row.effectiveAsOf || input.plan.opening.asOf) <= asOf)) continue;
         const candidates = posted.filter(tx => tx.date > event.date && tx.date < next.date
-          && (group !== salary || Math.abs(lunchMoneyDebitAmount(tx.amount)) >= event.amount / 2 - IDENTITY_AMOUNT_EPSILON));
+          && (group !== salary || event.date >= Forecast.spendingCycle(input.plan, tx.date)?.start
+            || Math.abs(lunchMoneyDebitAmount(tx.amount)) >= event.amount / 2 - IDENTITY_AMOUNT_EPSILON));
         if (candidates.length !== 1) continue;
         const [tx] = candidates;
         if (!tx.isIncome || tx.isGroup || tx.parentId != null || tx.splitIdentity || tx.isLedgerGroup
@@ -4821,13 +4831,15 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
               || !group.some(rule => rule.eventId === event.id && salaryCandidate(tx, rule))
               || rules.some(rule => !salaryIds.has(rule.eventId) && matchesIdentityFields(tx, rule))))
             || LM_MATCHED.has(tx) || LM_FOUND_AMBIGUOUS.has(tx) || tx.recurringId != null
-            || /early pay for scheduled payday/i.test(tx.notes || '')
+            || (group === payroll && /early pay for scheduled payday/i.test(tx.notes || ''))
             || (input.transactions || []).some(other => other && other !== tx
               && String(other.providerTransactionId) === String(tx.providerTransactionId))) continue;
         // At or beyond halfway we cannot rely on another whole salary.
         // Hold the projection only. Neither payday is marked as received.
-        const overlapsNext = Forecast.diffDays(event.date, tx.date) >= Forecast.diffDays(tx.date, next.date)
-          && (group !== salary || Math.abs(lunchMoneyDebitAmount(tx.amount)) >= next.amount / 2 - IDENTITY_AMOUNT_EPSILON);
+        const namesNext = group === salary && String(tx.notes || '').split(/\r?\n/)
+          .some(line => line.trim().toLowerCase() === 'early pay for scheduled payday ' + next.date);
+        const overlapsNext = namesNext || (Forecast.diffDays(event.date, tx.date) >= Forecast.diffDays(tx.date, next.date)
+          && (group !== salary || Math.abs(lunchMoneyDebitAmount(tx.amount)) >= next.amount / 2 - IDENTITY_AMOUNT_EPSILON));
         unassignedPayroll.set(tx, { unassignedPayrollPrior: event.date,
           ...(group === salary ? { unassignedSalaryStream: event.id } : {}),
           ...(group === salary && overlapsNext ? { unassignedSalaryNext: next.date } : {}) });

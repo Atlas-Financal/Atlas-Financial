@@ -31,6 +31,13 @@ async function read(txs, { asOf = '2027-01-20', anchor = '2027-01-15', near = fa
     const account = w.accounts.find(a => a.providerId === tx.plaid_account_id);
     if (tx.is_pending === false) account.value -= Number(tx.amount);
   }
+  // The harness uses today's balances as canonical cash. Supply a
+  // separate payday reading so the close never seeds from today's cash.
+  if (anchor === '2027-01-15') {
+    const beforePayday = txs.filter(t => t.date < anchor && t.is_pending === false);
+    const opening = beforePayday.reduce((n, t) => n - Number(t.amount), 2500);
+    w.planPatch = plan => { plan.opening.paydaySnapshot = { periodStart: anchor, asOf: anchor, opening }; };
+  }
   const { data, packet, error } = H.dataOf(w);
   assert.ifError(error);
   const page = await loadStackPage({ data });
@@ -60,6 +67,28 @@ async function check() {
     assert.match(html, /Deficit after deductions/);
   }
 
+  const before = await read([paid, credit('2027-01-14', 700)], { asOf: '2027-01-18' });
+  assert.equal(before.current.opening, 3200);
+  assert.equal(before.current.fromTodayFunding.currentCash, 5350);
+  assert.equal(before.current.incomeTotal, 2150);
+  assert.equal(before.current.plannedPeriodClose, 2200, 'the earlier posting is already in the opening');
+  for (const amount of [349, 350, 700, 1400]) {
+    const { current } = await read([paid, credit('2027-01-19', amount)]);
+    assert.equal(current.opening, 2500);
+    assert.equal(current.incomeTotal, 2150 + amount);
+    assert.equal(current.plannedPeriodClose, 2500 + 2150 + amount - 2750 - 400);
+    assert.equal(current.stackSummary.surplus.amount, 2150 + amount - 2750 - 400);
+  }
+  for (const [payee, extra] of [[salary + ' 0123', {}], ['Renamed payer', { originalName: salary }],
+    [salary, { notes: 'early pay for scheduled payday 2027-01-31' }]]) {
+    const { current, flags } = await read([paid, credit('2027-01-22', 700, payee, extra)],
+      { asOf: '2027-01-22', near: true });
+    assert.equal(flags.length, 1);
+    assert.equal(current.incomeTotal, 2850);
+    assert.equal(current.plannedPeriodClose, 2200);
+    assert.equal(current.income.find(row => row.id === 'amandaSalary15').actual, null);
+    if (extra.notes) assert.equal(flags[0].unassignedSalaryNext, '2027-01-31');
+  }
   const missing = await read([paid]);
   assert.equal(missing.current.incomeTotal, 2850);
   assert.equal(missing.current.budgetProgress.income.actual.amount, 2150);

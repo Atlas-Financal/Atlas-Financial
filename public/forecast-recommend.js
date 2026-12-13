@@ -3210,7 +3210,10 @@
       // The morning transfer is tied to the recurring paycheck. A
       // zero-value calendar anchor alone does not imply a new deposit.
       const nextPayday = s1RiskWindow && addDays(s1RiskWindow.end, 1);
+      // The live transfer requires a dated bank observation. Older
+      // planning-only packets have no transaction window to reconcile.
       paydayOpts.livePayday = paydayOpts.operatingPlan === 'live' && !!nextPayday
+        && !!currentPeriodActualsPacket(paydayOpts)?.transactionWindow
         && expandEvents(plan, nextPayday, nextPayday, { ...paydayOpts, keepRepresented: true })
           .some(row => row.id === 'payroll' && row.kind === 'income' && row.amount > 0);
       paydayOpts.paydayCashSplit = null;
@@ -3379,6 +3382,7 @@
               // This signed NET seam adjustment never changes observed cash or
               // grants a transfer. The existing future sweep consumer is intact.
               paydayOpts.s1CurrentBoundaryCreditCents = creditCents - fp.unreceivedCents;
+              paydayOpts.s1UnreceivedCents = fp.unreceivedCents;
               // Decision 1: openings and sweeps derived from an estimated
               // basis carry the estimated tag end-to-end.
               if (['reported-balance-movement-hold', 'reported-balance-movement-and-card-matching']

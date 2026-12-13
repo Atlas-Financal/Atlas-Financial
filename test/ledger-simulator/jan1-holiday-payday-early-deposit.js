@@ -381,14 +381,14 @@ async function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay
 
   // Hand-derived cash chain (no bills/spending in this isolated world):
   //   Jan 1 close  = Bills cash after both paycheques (counted once)
-  //   Jan 15 open  = Bills before Jan 1 pay (after sweeping Jan 1 surplus = jan1.net)
-  //   Jan 15 sweep = Jan 15 open + Jan 15 pay
-  //   Jan 15 savings closing: stock = OPEN_SAVINGS + jan1.net, operatingCash = Jan 15 sweep
-  //   Jan 29 savings closing: stock = OPEN_SAVINGS + jan1.net + Jan 15 sweep, operatingCash = jan29.net
+  //   Jan 15 open  = zero after moving the entire positive Bills remainder.
+  //   Jan 15 pay is entirely for the new period, then moves on Jan 29.
+  //   Jan 15 savings closing: stock = OPEN_SAVINGS + BILLS_AFTER_BOTH, operatingCash = jan15.net
+  //   Jan 29 savings closing: stock = OPEN_SAVINGS + BILLS_AFTER_BOTH + jan15.net, operatingCash = jan29.net
   //   Total household cash at Jan 29 close = OPEN_SAVINGS + OPEN_BILLS + priorPay + jan1 + jan15 + jan29.
-  const expectedJan15Opening = BILLS_AFTER_PRIOR;
+  const expectedJan15Opening = 0;
   const expectedJan15Sweep = roundCent(expectedJan15Opening + jan15.net);
-  const expectedC15Stock = roundCent(OPEN_SAVINGS + jan1.net);
+  const expectedC15Stock = roundCent(OPEN_SAVINGS + BILLS_AFTER_BOTH);
   const expectedC15Op = expectedJan15Sweep;
   const expectedC29Stock = roundCent(expectedC15Stock + expectedJan15Sweep);
   const expectedC29Total = roundCent(OPEN_SAVINGS + BILLS_AFTER_BOTH + jan15.net + jan29.net);

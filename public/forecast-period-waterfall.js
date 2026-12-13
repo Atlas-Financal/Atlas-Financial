@@ -1820,8 +1820,9 @@
           // and the independently routed Bills estimate. Neither is cash
           // permission. An assumed elapsed receipt cannot fund a transfer.
           const liveRemainder = splitCash && !separateRoute && !openingChainLost && !earlyReceiptUnproven
-            && !income.some(row => row.date <= asOf && row.actual == null && calendarIncomeContribution(row) > 0)
-            && !opts.s1CurrentBoundaryCreditEstimated && cardCoverage.status === 'ready';
+            && (Number.isSafeInteger(opts.s1UnreceivedCents)
+              || !income.some(row => row.date <= asOf && row.actual == null && calendarIncomeContribution(row) > 0))
+            && !opts.s1CurrentBoundaryCreditEstimated && ['incumbent', 'ready'].includes(cardCoverage.status);
           if (liveRemainder) activeBillsReading = billsAccountPeriodBalance(plan, asOf, calendarOpts);
           const agrees = value => liveRemainder && Number.isSafeInteger(value) && activeBillsReading?.status === 'ready'
             && savingsCents(activeBillsReading.amount, true) === value;
@@ -1891,10 +1892,13 @@
               ? stock + Math.round((futureIncomeAdded - remainingBills + overlap) * 100) - remainingBudget - (credit || 0) : null;
             if (opts.livePayday && Number.isSafeInteger(credit) && Number.isSafeInteger(seed)
                 && agrees(seed + credit)) {
-              const remaining = seed + credit;
-              credit = Math.max(0, remaining);
-              paydaySweep = credit / 100;
-              seed = remaining - credit;
+              // Savings can project a qualified salary by the close. The
+              // operating path separately excludes an unobserved deposit.
+              const expected = opts.s1UnreceivedCents || 0;
+              const remaining = seed + credit + expected;
+              paydaySweep = Math.max(0, remaining) / 100;
+              credit = Math.max(0, remaining) - expected;
+              seed = Math.min(0, remaining);
             }
             // An unknown first transfer is not a zero transfer. The
             // independently dated active view remains useful either way.

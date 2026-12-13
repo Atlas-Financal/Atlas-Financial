@@ -11507,7 +11507,7 @@
           if (tx.date >= span.start) actualCandidates.push(tx);
           // An unassigned deposit is dated cash, never an early-pay leg.
           if (!savingsDate(tx.unassignedPayrollPrior)) runUpCandidates.push(tx);
-          else if (tx.date >= span.start) {
+          else {
             unassignedPayrollDates.add((tx.unassignedSalaryStream || 'payroll') + '@' + tx.unassignedPayrollPrior);
             if (savingsDate(tx.unassignedSalaryNext)) unassignedPayrollDates.add('amanda@' + tx.unassignedSalaryNext);
           }
