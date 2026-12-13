@@ -218,9 +218,9 @@ ok(!!travelRow && !/Already counted above/.test(text(live.wf)) && !/data-row="al
 const cardRows = (live.card.match(/<li>[\s\S]*?<\/li>/g) || []).map(text);
 const travelCard = cardRows.find(r => /\/ \$236\b/.test(r)), cashCard = cardRows.find(r => /\/ \$114\b/.test(r));
 // A suggestion by amount does not establish card progress. The older paid-back fields remain controls.
-ok(!!travelCard && /^Invented travelvisa — \/ \$236$|— \/ \$236$/.test(travelCard) && !!cashCard && /— \/ \$114$/.test(cashCard)
+ok(!!travelCard && /^Invented travelvisa — \/ \$236$|— \/ \$236$/.test(travelCard) && !!cashCard && /— \/ \$114\.20$/.test(cashCard)
   && !cardRows.some(r => /(?:^|\s)\$100 \/|\$250 \//.test(r)),
-  'the Credit card rows read repaid / spent: "— / $236" and "— / $114" (no proved repayment, spending published)', JSON.stringify(cardRows));
+  'the Credit card rows read repaid / spent: "— / $236" and "— / $114.20" (no proved repayment, spending published)', JSON.stringify(cardRows));
 const rowHtml = id => (live.card.match(new RegExp('<li><button class="stack-credit-line" type="button" data-stack-sheet="card:' + id + '">[\\s\\S]*?</li>')) || [''])[0];
 ok(!/is-good/.test(rowHtml('cashback')) && !/is-good/.test(rowHtml('travelvisa')),
   'no green without a proved repayment: Cash Back (250 paid back over a 114 target, before) and Travel are both plain', '');

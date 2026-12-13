@@ -49,9 +49,9 @@ async function renderCard(pending) {
   ok(pend.card.paidBack.reasons.includes('includes-pending') && pend.card.paidBack.amount === 20 && pend.card.minimumCovered.value === false,
     'control: Forecast publishes paidBack $20 with includes-pending, and the minimum stays not yet paid (OD-088)',
     JSON.stringify({ amount: pend.card.paidBack.amount, reasons: pend.card.paidBack.reasons, covered: pend.card.minimumCovered.value }));
-  ok(pend.card.currentPurchaseRepayment.amount === null && /— \/ \$2$/.test(pend.rowText.replace(/^.*Invented card \w+ /, '')) && !/\$20|\u2026/.test(pend.rowText)
+  ok(pend.card.currentPurchaseRepayment.amount === null && /— \/ \$2\.11$/.test(pend.rowText.replace(/^.*Invented card \w+ /, '')) && !/\$20|\u2026/.test(pend.rowText)
     && !/pending/i.test(pend.row) && !pend.row.includes('stack-credit-pend'),
-  'Credit row reads "— / $2" (no proved repayment) with no pending mark and no paying-side $20', pend.rowText);
+  'Credit row reads "— / $2.11" (no proved repayment) with no pending mark and no paying-side $20', pend.rowText);
   ok(!/Minimum covered|stack-credit-tick/.test(pend.row),
     'Credit row prints no Minimum covered check (owner, Dale, 2026-12-02)');
   const pendingFigures = pend.sheet.split('<dl>')[1].split('</dl>')[0];
