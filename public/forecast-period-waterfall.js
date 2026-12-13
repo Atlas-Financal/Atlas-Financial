@@ -25,7 +25,7 @@
   commitmentSettledBy, completeCashAtMorning, completedPayPeriodWindows, composeBalanceAfterDeductionsTerms,
   confidenceOrEstimated, confirmedHouseholdAmount, coverageListedOnce, coveringSpan, currentPeriodActualsPacket, 
   debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, earlyReceiptCloseReason, earlyReceiptOpeningSeed,
-  qualifiedEarlyPayrollLeg, earlyReceiptLegMembership,
+  singleIdentityIncomeReceipt, earlyReceiptLegAccount, earlyReceiptLegMembership,
   earlyReceiptSeedOverlap, earlyReceiptSweptSeed, expandEvents, financialDate, finiteRecordedOpening, fundingSequence,
   futurePayPeriodOtherSpend, futureTimelineDaleDepositMaps, heldOutflowCycleSpend, heldOutflowReader, heldRemainder, householdRowSpent,
   historicalBillSettlementEvidence, historicalIncomeRowUnproven, historicalRemainingBills, historicalSettlementProven,
@@ -42,7 +42,7 @@
   periodPaidBillDisclosure, periodWaterfallBillLoad, periodWaterfallCombinedTrust, periodWaterfallTotalTrust,
   planCategoryTargetInvalid, planIncomeInvalidReason, planInputUnknowns, planSpendPaydayFunding,
   postedAccountMovements, probeCardCoverage, publishedCurrentBalanceAmount, publishedVisaPayments,
-  qualifyHistoricalBillSettlement, qualifyHistoricalScheduledIncome, readyCardReserveCents, readyCloseCardReserveCents,
+  qualifyHistoricalBillSettlement, readyCardReserveCents, readyCloseCardReserveCents,
   reconTxFrom, reconcileCardPurchases, representedActualMap, representedKeySet, reserveFundingState,
   resolveDalePayrollWalk, resolvePaydayPeriodOpening, revolvingCardsGlance, roundCent, runningLeftoverFromAlloc,
   savingsCents, savingsDailyBackingContexts, savingsDate, savingsEarmarksEnabled, savingsItemCycleSpend,
@@ -62,6 +62,63 @@
   const savingsClosingWalks = new WeakMap();
   const uncertainPayroll = row => row?.id === 'payroll'
     && row.notReliedUponReason === 'early-inbound-ambiguous' && row.actual == null;
+
+  // Only an existing, uniquely assigned posted payroll receipt qualifies.
+  // Its posting date belongs to cash. Its scheduled date owns Income.
+  function qualifiedEarlyPayrollLeg(row, entry, packet) {
+    const day = entry?.postedOn;
+    if (row.id !== 'payroll' || !savingsDate(day) || day >= row.date || entry.pending === true
+        || singleIdentityIncomeReceipt(row.id, row.date, packet, day, day) !== entry) return null;
+    const tx = packet.transactions.find(t => t?.id != null && String(t.id) === String(entry.transactionId));
+    const account = earlyReceiptLegAccount(tx);
+    const cents = savingsCents(entry.actual, true);
+    if (tx.date !== day || cents == null || cents >= 0 || cents !== savingsCents(tx.amount, true)
+        || tx.pending !== false || tx.savingsPostingEvidence !== 'posted' || tx.accountRole !== 'household-cash'
+        || !HOUSEHOLD_CHEQUING_IDS.includes(account) || tx.currency !== 'cad'
+        || tx.coverageCurrencyConflict === true || tx.pendingPostedAmbiguous === true
+        || tx.pendingPostedDuplicate === true || tx.contradictoryEvidence === true) return null;
+    return { date: day, pending: false, account, cents };
+  }
+
+  // A completed window's scheduled income occurrence takes the observer's
+  // own identity-matched receipt for that exact occurrence (the
+  // representedActuals the current period already reads), one to one, and
+  // only when the window's posted coverage is complete. Other Income keeps
+  // its own pairing. No amount-only match: an unmatched occurrence stays
+  // planned, so its period's income actual stays Unknown.
+  function qualifyHistoricalScheduledIncome(rows, window, opts) {
+    if (!Array.isArray(rows) || !rows.length || !window || !window.start || !window.end) return rows;
+    const coverage = lookbackActualsCoverageState(window.start, window.end, opts);
+    if (coverage.remainingClaim !== 'precise') return rows;
+    const packet = currentPeriodActualsPacket(opts);
+    // The lookback selector tolerates an absent coverage start; a received
+    // promotion needs bounded evidence for the whole completed window, the
+    // same standard budgetPeriodProgress applies to the income aggregate.
+    if (!packet || !savingsDate(packet.coverageStart) || !savingsDate(packet.coverageThrough)
+      || packet.coverageStart > window.start || packet.coverageThrough < window.end) return rows;
+    return rows.map(row => {
+      if (!row || row.otherIncome === true || row.incomeClass === 'other' || !row.id || !row.date) return row;
+      if (row.actual != null && isFinite(Number(row.actual))) return row;
+      if (row.notReliedUpon === true || row.status === 'unresolved') return row;
+      if (row.date < window.start || row.date > window.end) return row;
+      let entry = singleIdentityIncomeReceipt(row.id, row.date, packet, window.start, window.end);
+      if (!entry && row.id === 'payroll' && row.date === window.start && Array.isArray(packet.representedActuals)) {
+        // The first day's salary may have posted before the period.
+        // Require coverage of the receipt itself as well as the period.
+        const early = packet.representedActuals.find(item => item?.id === row.id && item.date === row.date);
+        const read = packet.transactionWindow;
+        if (read?.complete === true && read.hasMore === false && read.truncated === false
+            && savingsDate(read.startDate) && savingsDate(read.endDate) && savingsDate(packet.observationAsOf)
+            && read.endDate <= packet.observationAsOf && read.endDate >= window.end
+            && early?.postedOn >= read.startDate && early.postedOn >= packet.coverageStart
+            && qualifiedEarlyPayrollLeg(row, early, packet)) entry = early;
+      }
+      if (!entry) return row;
+      return Object.assign({}, row, { actual: roundCent(entry.actual),
+        ...(row.settlement === 'relied-upon' ? { settlement: 'represented' } : {}),
+        historicalReceipt: 'identity-matched' });
+    });
+  }
 
   // #2479. Once the observer links a payroll receipt to its scheduled
   // occurrence, it no longer appears among the held early legs. Its actual
@@ -3043,7 +3100,7 @@
   }
 
   return {
-    calendarHouseholdBudget, plannedPeriodClosePublication, calendarPeriodWaterfalls, sealHistoricalBillRow,
+    qualifyHistoricalScheduledIncome, calendarHouseholdBudget, plannedPeriodClosePublication, calendarPeriodWaterfalls, sealHistoricalBillRow,
     planDefaultView, planPastPeriodViews, publishBudgetPeriodFundingCore, savingsClosingWalks,
   };
 });

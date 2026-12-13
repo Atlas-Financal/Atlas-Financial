@@ -63,7 +63,7 @@ const SOURCE = readForecastPageProbe();
 const compile = (sources, name) => compileForecastPageProbe(sources, module, name);
 const CENTS = '    const cents = stackCents(view.incomeTotal) - billCents - stackCents(view.budgetHold) - stackCents(item);';
 const BILL_CENTS = '    const billCents = stackCents(other) + stackCents(mortgage) + creditCents;';
-const SURPLUS_TRUST = "      trust: lagged ? 'estimated' : view.balanceAfterDeductionsTrust || 'calculated',";
+const SURPLUS_TRUST = "      trust: lagged || planTerms ? 'estimated' : view.balanceAfterDeductionsTrust || 'calculated',";
 const MORTGAGE_IDS = "      mortgageIds: new Set(obligations.filter(o => o.debtId === 'mortgage' || o.id === 'mortgage').map(o => String(o.id))),";
 const CARD_OF = "        && isStackCreditLine(o.debtId)).map(o => [String(o.id), String(o.debtId)])),";
 const OTHER = '    const otherCents = totalCents - mortgageCents - minimumsCents;';
