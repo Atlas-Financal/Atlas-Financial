@@ -821,6 +821,11 @@ function linkedBillMisfitIds(collapsed, opts, linkedLocalIds, existingLocalId) {
     if (!localId || (linkedLocalIds && linkedLocalIds.has(localId))) continue;
     const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
     const items = noteItemNames(tx.notes);
+    const conflict = opts.conflictingBillLinks?.get(tx);
+    if (conflict) {
+      out.set(localId, { ...conflict, label: billLabel(conflict.id), otherLabel: billLabel(conflict.otherId), check: 'links disagree' });
+      continue;
+    }
     const byRecurring = rules.filter(rule => linkedTo && ruleLunchMoneyRecurringIds(rule).includes(linkedTo));
     const byItem = rules.filter(rule => items.length === 1 && ruleLunchMoneyItemNames(rule).includes(items[0]));
     const owners = byRecurring.concat(byItem.filter(rule => !byRecurring.includes(rule)));

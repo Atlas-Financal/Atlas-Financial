@@ -1762,7 +1762,9 @@
       } else if (row.stackBillPaymentEvidence === 'none' && claims.length === 0 && candidates.length === 1) {
         const [candidate] = candidates;
         const misfit = candidate.linkedBillMisfit;
-        if (misfit?.check === 'amount' && misfit.occurrenceDate === scheduled
+        const conflict = misfit?.check === 'links disagree' && misfit.otherId && misfit.id !== misfit.otherId
+          && view.bills.filter(bill => bill?.id === row.id).length === 1;
+        if ((conflict || (misfit?.check === 'amount' && misfit.occurrenceDate === scheduled))
           && !packet.representedActuals.some(item => item?.transactionId === candidate.id
             || (Array.isArray(item?.transactionIds) && item.transactionIds.includes(candidate.id)))
           && packet.transactions.filter(item => item?.id === candidate.id).length === 1) tx = candidate;
@@ -1773,8 +1775,14 @@
         || typeof tx.currency !== 'string' || tx.currency.trim().toLowerCase() !== 'cad'
         || !savingsDate(tx.date) || tx.date < view.start || tx.date > view.end
         || tx.date < packet.coverageStart || tx.date > asOf
-        || typeof tx.amount !== 'number' || !Number.isFinite(tx.amount) || tx.amount <= 0
-        || roundCent(tx.amount) === roundCent(planned)) continue;
+        || typeof tx.amount !== 'number' || !Number.isFinite(tx.amount) || tx.amount <= 0) continue;
+      if (tx.linkedBillMisfit?.check === 'links disagree') {
+        const conflict = tx.linkedBillMisfit;
+        const other = conflict.id === row.id ? conflict.otherLabel : conflict.label;
+        if (typeof other === 'string' && other.trim()) row.paymentConflictWith = other;
+        continue;
+      }
+      if (roundCent(tx.amount) === roundCent(planned)) continue;
       row.unconfirmedPaymentDetail = { date: tx.date, amount: roundCent(tx.amount),
         trust: 'calculated', planned: roundCent(planned), plannedTrust: billScheduleDisplayTrust(row) };
     }

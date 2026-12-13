@@ -46,10 +46,11 @@ function world(bills, txs) {
   return w;
 }
 
-function picture(w, fixedIds = []) {
+function picture(w, fixedIds = [], inspect) {
   H.resetCaptures();
   const { data, packet, error } = H.dataOf(w);
   assert.equal(error, null);
+  if (inspect) inspect(packet, data);
   // Rule 17 (#1832): history derives no fixed flag, so a fixed bill carries it on the served plan directly, as the
   // bill-paid proofs do.
   for (const id of fixedIds) data.plan.bills.find(row => row.id === id).amountFixed = true;
@@ -325,7 +326,89 @@ function otherAccountDoesNotSettle() {
   assert.deepEqual([p.paid, p.surplus], [0, 910]);
 }
 
-function proveBillsPendingPaid() {
+function conflictingRead({ day, link, found = 902, reverse = false, partial = false, native = false, pending = false }) {
+  const scheduled = (id, due, series) => ({
+    id, label: 'Invented ' + id, payee: 'Invented ' + id + ' company',
+    amount: 58, frequency: 'monthly', day: due, confidence: 'confirmed',
+    rule: { lunchMoneyRecurringIds: [String(series)], ...(native ? { settlementFrom: 'lunchmoney-matched-occurrences' } : {}),
+      postingDateRule: pending ? 'covers-early-or-due-on-or-before-posting' : 'due-or-up-to-two-days-after',
+      requiredCurrency: 'cad', requiredPostingEvidence: 'posted' },
+  });
+  const bills = [scheduled('moved', 14, 901), scheduled('peer', 12, 902)];
+  const date = '2026-10-' + day;
+  const row = debit({ id: 81080, date, amount: 58, payee: 'Invented transfer',
+    raw: { recurring_id: link } });
+  const rows = [row];
+  if (pending) {
+    rows.unshift(debit({ id: row.id, date, pending: true, amount: 58, raw: { recurring_id: 901 } }));
+  }
+  const w = world(reverse ? bills.reverse() : bills, rows);
+  w.accounts.find(a => a.id === 'chequing-a').value -= 58;
+  w.recurringItems = { status: 'read', read: {
+    unexpectedPaginationEvidence: partial,
+    requestedWindow: { startDate: w.windowStart, endDate: w.asOf },
+    items: bills.map(b => {
+      const providerId = b.rule.lunchMoneyRecurringIds[0];
+      const due = '2026-10-' + b.day;
+      const listed = Number(providerId) === found;
+      return { providerId, status: 'reviewed', unavailableFields: [],
+        criteria: { startDate: due, endDate: null, granularity: 'month', quantity: 1, anchorDate: due,
+          currency: 'CAD', plaidAccountId: String(row.plaid_account_id), manualAccountId: null },
+        matches: { expectedOccurrenceDates: [due], missingTransactionDates: listed ? [] : [due],
+          foundTransactions: listed ? [{ date, transactionId: row.id }] : [] } };
+    }),
+  } };
+  let debitRow, reading;
+  const snapshot = picture(w, [], (packet, data) => {
+    reading = data;
+    const debits = packet.transactions.filter(t => !t.pending && t.atlasAccountId === 'chequing-a' && t.amount === 58);
+    assert.equal(debits.length, 1, 'one posted debit in cash');
+    debitRow = debits[0];
+  });
+  return { ...snapshot, debit: debitRow, reading };
+}
+
+async function conflictingRecurringEvidence() {
+  for (const reverse of [false, true]) {
+    for (const day of [13, 14]) {
+      const conflict = conflictingRead({ day, link: 901, reverse });
+      assert.deepEqual(conflict.actuals, [], 'a row and an occurrence naming different bills settle neither');
+      for (const bill of Object.values(conflict.bills)) {
+        assert.equal(bill.paid, false);
+        assert.equal(bill.verified, false);
+        assert.equal(bill.remaining, 58);
+      }
+      assert.equal(conflict.debit.representedBill, false);
+      assert.equal(conflict.billsEnd, 1426, '2000 less 58 already out, 400 budget and both 58 obligations');
+      assert.equal(conflict.surplus, 826, '1400 less 400 budget, 116 scheduled and the disputed 58 once');
+      assert.deepEqual(conflict.debit.linkedBillMisfit, {
+        id: 'moved', label: 'Invented moved', otherId: 'peer', otherLabel: 'Invented peer', check: 'links disagree',
+      });
+      if (!reverse && day === 14) {
+        const page = await require('../lib/budget-page-harness').loadStackPage({ data: conflict.reading });
+        assert.equal(page.status(), 'rendered');
+        for (const [key, other] of [['peer@2026-10-12', 'moved'], ['moved@2026-10-14', 'peer']]) {
+          const html = page.sandbox.StackSheet.html(page.context(), 'bill:' + key);
+          assert.ok(html.includes('Payment also linked to Invented ' + other));
+        }
+      }
+      const match = conflictingRead({ day, link: 902, reverse });
+      assert.equal(match.bills.peer.evidence, 'posted-verified');
+      assert.equal(match.bills.moved.paid, false);
+      assert.equal(match.billsEnd, 1484);
+      assert.deepEqual(conflictingRead({ day, link: null, reverse }).actuals, [], 'no new settlement from a missing row link');
+    }
+    const inherited = conflictingRead({ day: 14, link: 901, reverse, pending: true });
+    assert.deepEqual(inherited.actuals, [], 'a pending predecessor cannot overrule conflicting posted links');
+    const native = conflictingRead({ day: 14, link: 901, reverse, native: true });
+    assert.deepEqual(native.actuals, [], 'the native rule cannot choose between two different bill links');
+    const truncated = conflictingRead({ day: 14, link: 901, reverse, partial: true });
+    assert.equal(truncated.bills.moved.evidence, 'posted-verified', 'incomplete item listings have no new authority');
+  }
+}
+
+async function proveBillsPendingPaid() {
+  await conflictingRecurringEvidence();
   sortedPendingCountsAsPaid();
   unsortedPendingDoesNotClear();
   mismatchPendingDoesNotClear();
@@ -349,6 +432,5 @@ module.exports = {
 };
 
 if (require.main === module) {
-  proveBillsPendingPaid();
-  console.log('PASS bills-pending-paid');
+  proveBillsPendingPaid().then(() => console.log('PASS bills-pending-paid'));
 }

@@ -154,7 +154,9 @@
           : (showBillSchedule(bill) && entry?.amountBasis === 'schedule' && headAmount !== null ? plain('Planned') : '')
           + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry?.trust, v)}">${amountHtml(headAmount)}</div>`)
       + (pending && !paid && headAmount === null && num(bill.planned) ? plain('Planned ' + money(bill.planned)) : '')
-      + (!observed && bill.status === 'to confirm' ? plain('To confirm') : '')
+      + (!paid && v.role === 'active' && !v.capturedClose && bill.paymentConflictWith
+        ? plain('Payment also linked to ' + bill.paymentConflictWith)
+        : !observed && bill.status === 'to confirm' ? plain('To confirm') : '')
       + (pending ? plain('Payment pending') : '')
       + (partial ? dates + plain(bill.payerLabel || '')
         : paidAtFirstEvidence(bill) || (paid && entry?.paidConfirmed === true) ? CHECK

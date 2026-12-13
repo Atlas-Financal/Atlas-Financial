@@ -2119,10 +2119,19 @@ const LM_FOUND_ITEM = new WeakMap();
 // A posted row a complete read lists ambiguously (twice under one item, or under two items): no tie, as above, and for
 // the above-range bill tie a conflict, never the same as no listing (ChatGPT (Atlas) P1 on #1740 7251190889).
 const LM_FOUND_AMBIGUOUS = new WeakSet();
-function stampRecurringFoundTransactions(transactions, rawRecurring) {
-  for (const tx of transactions || []) if (tx && typeof tx === 'object') { LM_FOUND_ITEM.delete(tx); LM_FOUND_AMBIGUOUS.delete(tx); }
+// A complete item read can contradict a transaction's own series link.
+// Only distinct, uniquely configured bill owners can establish this veto.
+// It never supplies a payment identity or changes the recorded debit.
+const conflictingBillLinks = new WeakMap();
+function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan) {
+  for (const tx of transactions || []) if (tx && typeof tx === 'object') {
+    LM_FOUND_ITEM.delete(tx);
+    LM_FOUND_AMBIGUOUS.delete(tx);
+    conflictingBillLinks.delete(tx);
+  }
   const read = rawRecurring && rawRecurring.status === 'read' ? rawRecurring.read : null;
   if (!read || !Array.isArray(read.items) || read.unexpectedPaginationEvidence !== false) return;
+  const ruleOwners = rules.find(rule => rule?.[RULE_SET_RECURRING_OWNERS])?.[RULE_SET_RECURRING_OWNERS];
   const owners = new Map();
   for (const item of read.items) {
     const found = item && item.matches && Array.isArray(item.matches.foundTransactions) ? item.matches.foundTransactions : null;
@@ -2141,6 +2150,15 @@ function stampRecurringFoundTransactions(transactions, rawRecurring) {
     const itemId = owners.get(String(tx.providerTransactionId));
     if (itemId) LM_FOUND_ITEM.set(tx, itemId);
     else if (itemId === null) LM_FOUND_AMBIGUOUS.add(tx);
+    const linked = String(tx.recurringId ?? '').trim();
+    if (!linked || !itemId || linked === itemId || !(lunchMoneyDebitAmount(tx.amount) > 0)) continue;
+    const linkedOwners = ruleOwners?.get(linked);
+    const foundOwners = ruleOwners?.get(itemId);
+    if (linkedOwners?.size !== 1 || foundOwners?.size !== 1) continue;
+    const [id] = linkedOwners, [otherId] = foundOwners;
+    if (id !== otherId && [id, otherId].every(name => plan?.bills?.some(bill => bill?.id === name))) {
+      conflictingBillLinks.set(tx, { id, otherId });
+    }
   }
 }
 // A pending row is tied only by the note line (lead 13 on Grok Bot's 10:13 MST finding): no recurring-match path is
@@ -2160,6 +2178,7 @@ function ruleAccountAccepts(rule, accountId, tx, plan, tied) {
   return tied === true || billPaidTie(tx, [rule]);
 }
 function billPaidTie(tx, rules) {
+  if (conflictingBillLinks.has(tx)) return false;
   if (!tx || !Array.isArray(rules) || !rules.length) return false;
   if (tx.pending !== true) {
     const linked = tx.recurringId == null ? '' : String(tx.recurringId).trim();
@@ -2406,6 +2425,7 @@ function claimProvedPayerReceipts(transactions, proofs, accountMap, plan) {
 // Pending-bill disclosure and replacement inheritance can find an identity
 // here. Only a posted receipt can settle it.
 function transactionIdentityEvidence(tx, rule, previouslyProvedPayee = false, readRetainedRecurring = false) {
+  if (conflictingBillLinks.has(tx)) return null;
   if (!tx || !rule) return null;
   // Settlement respects the payer claim. The cash overlap probe can read an explicit recurring link.
   const payerClaimed = provedPayerReceiptClaims.has(tx);
@@ -3778,6 +3798,7 @@ function stampPendingReplacementHits(preTransactions, collapsedTransactions, inp
     )) {
       survivors[0].ownerConfirmedFuel = true;
     }
+    if (conflictingBillLinks.has(survivors[0])) continue;
     const hits = collectIdentityHits(link.pending, input, rules, payeeRulesByHit).filter(hit =>
       hit && hit.settlesWhen !== SETTLES_WHEN_TWO_LEG_SUM
       && hit.sameAccountSplitLegs !== true
@@ -5954,7 +5975,7 @@ function observeCore(input, capture) {
     debts: (input.data && input.data.debts) || [],
   });
   claimProvedPayerReceipts(collapsed.transactions, input.provedPayerReceipts, mapDoc, input.data && input.data.plan);
-  stampRecurringFoundTransactions(collapsed.transactions, input.payload && input.payload.recurringItems);
+  stampRecurringFoundTransactions(collapsed.transactions, input.payload && input.payload.recurringItems, identityRules, planForIdentity);
   const scheduleTrustAsOf = householdFinancialDate(input, observations);
   const matchingRules = withPrivatePayrollItem(identityRules, input.payload?.payrollRecurringItemId);
   stampLunchMoneyMatched(collapsed.transactions, matchingRules, planForIdentity, mapDoc,
@@ -8318,6 +8339,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     asOf,
   }, linkedLocalIds, existingLocalId, representedActuals, nearDueBills);
   const linkedMisfits = linkedBillMisfitIds(collapsed, {
+    conflictingBillLinks,
     identityRules: opts.identityRules,
     planForIdentity: opts.planForIdentity,
     plan: opts.plan,
