@@ -1150,7 +1150,9 @@
     // and receipt matches, include proved interest in period progress.
     const charges = evidence.paidCharges;
     if (evidence.fullCoverage && charges?.purchased === againstPurchases
-        && charges.total === cents(spent.amount) && charges.paid === Math.min(sent, charges.total)) {
+        // Pending rows can increase displayed spending. The payment
+        // stays capped at posted charges and never covers those rows.
+        && charges.total <= cents(spent.amount) && charges.paid === Math.min(sent, charges.total)) {
       againstPurchases = charges.paid;
     }
     const trust = weakest(spent.trust, card.payerPaid.trust);

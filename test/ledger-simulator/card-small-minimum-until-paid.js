@@ -408,8 +408,10 @@ function proveSmallCardMinimumUntilPaid() {
       const rows = [...(food ? [charge(food)] : []), ...(fee ? [interest(fee)] : []),
         ...instalment(sent, '2026-09-20'), ...(pending ? [['card', pending, '2026-09-27', 'purchase',
           { is_pending: true, status: 'pending' }]] : [])];
-      const { view, bill } = current(rows, { cutoff, limit });
+      const { view, bill, line } = current(rows, { cutoff, limit });
       const label = [food, fee, sent, pending].join('/');
+      assert.equal(line.currentPurchaseRepayment.amount, food + fee, label + ' posted repayment stays intact');
+      assert.equal(line.currentPurchaseRemainder.amount, pending, label + ' pending spending alone remains');
       assert.equal(bill.remaining, 25, label);
       assert.equal(view.billsAccountPeriodBalance.amount, close, label);
       assert.equal(view.plannedPeriodClose, close, label);

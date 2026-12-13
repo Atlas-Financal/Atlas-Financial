@@ -250,6 +250,12 @@ async function proveCreditDropdownPlannedRepayment() {
       paid.sheet('travelvisa'));
     assert.equal(paid.rowOf('travelvisa'), sent < 100 ? 'Travel $90 / $100' : 'Travel Minimum $0 / $24');
   }
+  const pendingCent = await read(world, [...datedPayment(100, '2026-09-19'),
+    ['card', 80, '2026-09-21', 'purchase'],
+    ['card', 20, '2026-09-22', 'purchase', { payee: 'INTEREST CHARGES', category_name: 'Interest' }],
+    ['card', 0.01, '2026-09-22', 'purchase', { is_pending: true, status: 'pending' }]], issuerOpts);
+  assert.ok(pendingCent.sheet('travelvisa').includes('Spent $100.01 Paid back $100.00 Still owing $24.00 Transactions'),
+    pendingCent.sheet('travelvisa'));
   const issuer = await read(world, [...preCutoff, ...postCutoff], issuerOpts);
   assert.equal(issuer.line('travelvisa').stillToPayBack.amount, 8, 'the issuer minimum still has eight left');
   assert.equal(issuer.line('travelvisa').minimumPaid.amount, 16, 'the payment already reflected does not fill the paid numerator');
