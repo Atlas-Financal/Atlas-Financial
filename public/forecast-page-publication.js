@@ -73,6 +73,9 @@
     'paying-side-rows-uninspected']);
   function heldCardLineStandsIn(line, held, unconfirmedPayments) {
     if (!heldLineComplete(line, held)) return false;
+    // A credit that could be a refund or a receipt is evidence against
+    // the old net amount, even when no other purchase has appeared.
+    if (line.spent?.reasons?.includes('card-credit-purpose-unconfirmed')) return false;
     const reasons = [].concat((line.paidBack && line.paidBack.reasons) || [], (line.stillToPayBack && line.stillToPayBack.reasons) || []);
     if (reasons.some(reason => PAYING_SIDE_CONTRADICTIONS.has(reason))
       || (unconfirmedPayments || []).some(payment => payment && (payment.amount < 0 || payment.reason === 'card-payment-destination-conflict'))) return false;

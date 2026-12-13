@@ -175,6 +175,26 @@ function membersAgree(r, label) {
     'a new $12 charge: the current 104, nothing retained', JSON.stringify(newer.line.stillToPayBack));
   membersAgree(newer, 'newer');
 
+  // An unresolved credit is new evidence even without a new purchase.
+  for (const interest of [false, true]) {
+    const added = [['card', -10, day, 'purchase', { id: 88111 }]];
+    if (interest) added.push(['card', 9, day, 'purchase', {
+      id: 88112, payee: 'INTEREST CHARGES', category_name: 'Interest',
+    }]);
+    const refreshed = warmThen({ added });
+    const card = read(refreshed.data).line;
+    assert.deepEqual(card.spent, read(refreshed.thin.data).line.spent);
+    assert.equal(card.spent.amount, null);
+    assert.equal(card.activity.charges.filter(row => row.kind === 'interest').length, interest ? 1 : 0);
+  }
+  // With a genuine sync gap, two matching charges still cannot be
+  // replaced by one older charge just because their dates and amounts tie.
+  const thinTwin = warmThen({ cardSync: false, added: [
+    ['card', 37, '2026-09-19', 'purchase', { id: 88110 }],
+  ] });
+  assert.equal(read(thinTwin.data).line.transactions.filter(t => t.amount === 37).length, 2);
+  assert.equal(read(thinTwin.data).line.spent.amount, null);
+
   // A credit whose purpose is unknown cannot hide a separate posted purchase.
   for (const [amount, date] of [[200, day], [37, '2026-09-19']]) {
     const refresh = warmThen({ added: [
@@ -270,8 +290,8 @@ function membersAgree(r, label) {
   const pay = (amount, date) => [['bills', amount, date, 'cash'], ['card', -amount, date, 'credit']];
   const rolled = world(pay(20, '2026-09-26'), { asOf: '2026-10-05', minimumDate: '2026-09-25' });
   const o = Live.fromObservation(rolled).data;
-  const completedOf = F => {
-    const base = { debts: o.debts, currentPeriodActuals: o.liveOverlay.currentPeriodActuals };
+  const completedOf = (F, data = o) => {
+    const base = { debts: data.debts, currentPeriodActuals: data.liveOverlay.currentPeriodActuals };
     const line = F.recommend(o.plan, rolled.asOf, base).payPeriodViews.find(v => v.start === '2026-09-18').stackSummary.credit.lines.find(l => l.id === 'travelvisa');
     const fig = amount => ({ amount, trust: 'calculated', reasons: [] });
     // A formerly retained reading for that period, with different figures (invented): 117 charged, nothing paid back.
@@ -283,14 +303,23 @@ function membersAgree(r, label) {
     return { line: v.stackSummary.credit.lines.find(l => l.id === 'travelvisa'), b: v.stackSummary.creditBreakdown, v, before: line };
   };
   const real = completedOf(engine(read2));
-  ok(real.before.spent.amount === null && real.v.role === 'lookback', 'control: the completed period\'s Travel charges are withheld, so a swap would apply without the gate');
+  ok(real.before.spent.amount === null && real.v.role === 'lookback', 'control: the completed period\'s Travel charges are withheld with an unlinked credit');
   ok(!real.line.activityObservedAt && real.line.stillToPayBack.amount === 5 && real.b.basis === 'minimums'
     && real.b.rows.find(r => r.debtId === 'travelvisa').amount === 5 && real.b.stillToPayBack.amount === 5 && cents(real.b.total) === 2500,
     'the completed row keeps Forecast\'s published 5 (25 − 20), the Credit line 5 over the 25 minimum', JSON.stringify([real.b.rows, real.b.total]));
   const publicationPath = 'public/' + PAGE_PUBLICATION_SCRIPT;
   const fsrc = readForecastPagePublicationSource();
   const ungated = fsrc.replace("creditBreakdown && creditBreakdown.basis === 'targets' && activity?.start", 'creditBreakdown && activity?.start');
-  const mut = completedOf(engine(file => (file === publicationPath ? ungated : read2(file))));
+  // The unlinked credit above now vetoes retention independently. Isolate
+  // the completed-period gate with a noted payer and a thin card feed.
+  const thinClose = world([['bills', 20, '2026-09-26', 'cash', { notes: 'card payment: Travel Visa' }]],
+    { asOf: rolled.asOf, minimumDate: '2026-09-25' });
+  delete thinClose.payload.accounts.find(a => a.id === 3004).last_fetch;
+  const thinData = Live.fromObservation(thinClose).data;
+  const control = completedOf(engine(read2), thinData);
+  assert.equal(control.line.stillToPayBack.amount, 5);
+  assert.ok(!control.line.activityObservedAt);
+  const mut = completedOf(engine(file => (file === publicationPath ? ungated : read2(file))), thinData);
   ok(ungated !== fsrc && mut.line.activityObservedAt && mut.b.rows.find(r => r.debtId === 'travelvisa').amount === 117,
     'MUTANT: without the gate the completed period takes the retained 117, which the check above rejects');
 
