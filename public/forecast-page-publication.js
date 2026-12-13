@@ -11,7 +11,7 @@
     businessDaysAfter, MISSING_DEPOSIT_BUSINESS_DAYS,
     billsAccountTransactionsByPublication, calendarIncomeContribution, currentPeriodActualsPacket, historicalIncomeRowUnproven,
     expandEvents, financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
-    householdInternalMovements, householdRowSpent, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
+    householdInternalMovements, householdRowSpent, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff, skipSplitParent,
   } = lookup;
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
   // reshaped by Dale to Income − Bills − Budget − Mortgage − Credit). The one
@@ -523,6 +523,43 @@
     return Number.isSafeInteger(margin) && margin > 0 ? margin : null;
   }
 
+  // For the guarantee below, the reported pot must still be a lower
+  // bound. Never increase it for a refund. Check each reserve separately
+  // and count debits on the reading day, when the sequence is unknown.
+  function savingsFloorIntact(stock, asOf, opts) {
+    const packet = currentPeriodActualsPacket(opts);
+    if (stock?.pendingState !== 'clear' || !Array.isArray(stock.balanceDates)
+        || !stock.balanceDates.length || stock.balanceDates.some(row => !row?.accountId)
+        || packet?.observationAsOf !== asOf || packet.transactionCoverage !== 'complete'
+        || packet.pendingCoverage !== 'complete' || packet.savingsMovementUnconfirmed?.length !== 0
+        || !savingsDate(packet.coverageStart) || packet.coverageThrough !== asOf || !Array.isArray(packet.transactions)) return false;
+    const dates = new Map(stock.balanceDates.map(row => [row.accountId, row.date]));
+    if (dates.size !== stock.balanceDates.length || [...dates.values()].some(date =>
+      !savingsDate(date) || date < packet.coverageStart || date > asOf)) return false;
+    const seen = new Set(), outflow = new Map();
+    for (const tx of packet.transactions) {
+      const id = tx?.atlasAccountId;
+      if (!tx || (tx.account && tx.account !== id && dates.has(tx.account))) return false;
+      if (!dates.has(id)) {
+        if (tx?.accountRole === 'household-reserve') return false;
+        continue;
+      }
+      if (!savingsDate(tx.date) || tx.date > asOf || tx.accountRole !== 'household-reserve'
+          || (tx.account && tx.account !== id) || (tx.accountId && tx.accountId !== id)
+          || tx.currency !== 'cad' || !isSavingsFigure(tx.amount) || !tx.coverageRef || seen.has(tx.coverageRef)) return false;
+      seen.add(tx.coverageRef);
+      const cutoff = dates.get(id);
+      if (tx.date < cutoff) continue;
+      if (tx.pending !== false || tx.savingsPostingEvidence !== 'posted' || tx.pendingPostedAmbiguous
+          || tx.pendingPostedDuplicate || tx.contradictoryEvidence || tx.coverageCurrencyConflict) return false;
+      if (skipSplitParent(tx, packet) || (tx.date === cutoff && tx.amount < 0)) continue;
+      const cents = (outflow.get(id) || 0) + savingsFigureCents(tx.amount);
+      if (!Number.isSafeInteger(cents)) return false;
+      outflow.set(id, cents);
+    }
+    return [...outflow.values()].every(cents => cents <= 0);
+  }
+
   function stackSavings(view, result, asOf, plan, opts, atBalance = false) {
     const role = view.timelineRole;
     if (role !== 'current' && role !== 'next') return null;
@@ -628,7 +665,8 @@
           && item.commitmentCost?.taggedSpend?.status === 'withheld' && cap?.status === 'known'
           && item.trust === 'calculated' && isSavingsFigure(cap.amount) && cap.amount > 0
           && Number.isSafeInteger(savingsFigureCents(cap.amount)) && !gone.has(item.key)
-          && item.inactive !== true && !item.neededRange && reserveCents(item.key) === 0) {
+          && item.inactive !== true && !item.neededRange && reserveCents(item.key) === 0
+          && (boundedHold || savingsFloorIntact(funding?.stock?.reportedStock, asOf, opts))) {
         reasons.push('pour-stopped-at-unknown-need');
         boundedHold = true;
         left = Math.max(0, left - savingsFigureCents(cap.amount));
@@ -1138,7 +1176,10 @@
     const alreadyPosted = original?.basis === 'posted-payday-transfer';
     if (original && !alreadyPosted && original.basis !== 'period-formula') return null;
     const inWindow = date => typeof date === 'string' && date >= day && date <= lastDay;
-    const proved = view.capturedClose && inWindow(view.paydayTransferDate) && Number.isFinite(view.balanceAfterDeductions)
+    // Match the archive's paydayTransferAmount contract. A date on an
+    // estimated planning balance does not prove a transfer.
+    const proved = view.capturedClose && inWindow(view.paydayTransferDate) && view.balanceAfterDeductionsTrust === 'calculated'
+      && Number.isFinite(view.balanceAfterDeductions) && view.balanceAfterDeductions > 0
       ? published(view.balanceAfterDeductions, view.paydayTransferDate) : null;
     const archivedRevision = proved && Date.parse(view.paydayTransferReadAt) > Date.parse(view.budgetCloseReadAt);
     const saved = alreadyPosted && !archivedRevision ? null : proved;

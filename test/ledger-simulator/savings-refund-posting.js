@@ -90,6 +90,25 @@ async function proveIndependentGoals() {
       if (amount == null) assert.doesNotMatch(text, /Funded|\$0\b/);
     }
   }
+  // The cost bounds remaining need. It cannot bound a larger debit
+  // that posted after the reading. Do not rely on a possible refund.
+  for (const status of ['unknown', 'pending']) {
+    H.resetCaptures();
+    const stale = refundWorld(status);
+    Object.assign(stale.commitments[0], { sinkingFund: true, amount: 500 });
+    stale.accounts.find(row => row.id === 'savings').value = 1100;
+    stale.transactions[1].amount = 700;
+    stale.transactions[2].amount = -800;
+    const observed = H.dataOf(stale);
+    assert.ifError(observed.error);
+    const shown = await loadStackPage({ data: observed.data });
+    const savings = shown.context().recommendation.payPeriodViews.find(v => v.role === 'active').stackSummary.savings;
+    // A pending refund is excluded. Where the debit is independently
+    // settled there are exactly 400 left. Unknown posting stays held.
+    assert.equal(savings.items.find(row => row.id === 'commitment:gift').saved, status === 'pending' ? 400 : null);
+    assert.equal(savings.totals.unallocated, status === 'pending' ? 0 : null);
+    assert.doesNotMatch(shown.blockHtml('cards'), /Invented gift[^]*?\$600[^<]*<i> of \$600/);
+  }
   // A nominal cost with unknown confidence supplies no ceiling.
   H.resetCaptures();
   const unproved = refundWorld('absent');

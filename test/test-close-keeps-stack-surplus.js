@@ -97,6 +97,17 @@ test('a legacy close whose posted payday transfer is retained still shows that p
   assert.equal(surplus.basis, 'posted-payday-transfer');
 });
 
+test('a transfer date cannot promote an estimated planning balance to actual Surplus', async () => {
+  const record = withDifferentBad(savedClose(), pub => {
+    delete pub.closeStackSurplus;
+    pub.balanceAfterDeductionsTrust = 'estimated';
+  });
+  assert.equal(record.content.publication.paydayTransferDate, NEW);
+  const { surplus } = await reopened(record);
+  assert.notEqual(surplus.basis, 'posted-payday-transfer');
+  assert.equal(surplus.amount, null);
+});
+
 test('a saved surplus never reads more certain than it was saved', async () => {
   const record = withDifferentBad(savedClose(), pub => { pub.closeStackSurplus.trust = 'estimated'; });
   assert.equal((await reopened(record)).surplus.trust, 'estimated');
