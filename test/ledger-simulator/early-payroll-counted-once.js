@@ -1,0 +1,176 @@
+'use strict';
+
+// #2479 (Dot's FINISH, #2307 7660662760; plan 7660571661). A paycheque that an identity already links to its occurrence, posted BEFORE that
+// occurrence's date, is inside a recorded payday opening taken on the occurrence's morning. The period close adds the occurrence's income
+// again, so the early twin closes one whole paycheque above the on-time twin on the same bank cash. The repair attaches the one uniquely
+// linked, posted receipt as the occurrence's early leg (the leg every held early credit already carries), so the existing membership and
+// overlap reader (earlyReceiptSeedOverlap) removes only what the exact opening provably holds at the close and at the carry. Nothing else
+// moves: the income row, its date and settlement, Surplus, Balance After Deductions and the saved (lookback) periods read as before.
+//
+// Invented household from test/acceptance/harness.js, through the real observer (Live.fromObservation via H.dataOf) and Forecast.recommend.
+// Biweekly 1400 payroll from 2026-10-09 into Bills; the recorded opening is the 2026-10-09 payday snapshot; the page is read on 2026-10-24
+// (period 2026-10-23..11-05). Expected figures are hand arithmetic from the invented inputs:
+//   Bills holds 3800 on the read day in every twin. On time (posted 10-23, after the snapshot morning): opening 1100 + paycheque 1400 = 2500.
+//   Early (posted 10-20, 10-21 or 10-22): the snapshot morning already holds it: opening 2500, add 0, close 2500. Before the repair it added
+//   the paycheque again: 3900.
+// Controls that must NOT change (each equals the reading before the repair): no early identity rule, a pending early credit, two competing
+// credits, a receipt into an account outside the household opening, a missing packet and a duplicated packet row. Nothing is guessed: where
+// the link is not unique no cents are removed.
+//
+// SCOPE: this proves the Budget period waterfall close (the one the page prints). The Savings planning chain (next-period sweep, in
+// forecast-savings.js) reads the same receipt through its own inclusion reconciliation and stays withheld for the early twin exactly as it
+// did before; that is a separate outcome and is not claimed here.
+const assert = require('node:assert/strict');
+const Module = require('node:module');
+const H = require('../acceptance/harness');
+const F = require('../../public/forecast.js');
+const nextPeriod = require('./early-payroll-next-period-world');
+const { readForecastEngineSource, compileForecastEngineSource } = require('../lib/engine-source');
+
+const EARLY = 'covers-early-or-due-on-or-before-posting';
+const AS = '2026-10-24';
+const PAY = 1400;
+
+function world(post, { rule = true, account = null, pending = false } = {}) {
+  const w = H.baseWorld(AS);
+  w.accounts = w.accounts.filter(a => !a.held);
+  const savings = w.accounts.find(a => a.id === 'savings');
+  savings.reserve = false; savings.role = 'household-cash'; savings.value = 0;
+  w.accounts.find(a => a.id === 'chequing-a').value = 3800;
+  w.accounts.find(a => a.id === 'chequing-b').value = 100;
+  w.budget = [];
+  w.windowStart = '2026-10-01';
+  w.planPatch = plan => {
+    plan.opening = { asOf: '2026-10-09', representedEvents: [] };
+    for (const row of plan.startingCash.breakdown) {
+      row.value = row.id === 'chequing-a' ? 1000 : row.id === 'savings' ? 0 : 100;
+      row.evidenceDate = '2026-10-09';
+    }
+  };
+  w.transactions = [H.lm({ date: '2026-10-09', amount: -PAY, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
+  for (const date of [].concat(post)) {
+    w.transactions.push(H.lm({ date, amount: -PAY, category: 'Payroll', account: account || 'chequing-a', payee: 'Invented employer', pending }));
+  }
+  w.identityRules = w.identityRules.map(r => (r.eventId === 'payroll' && rule
+    ? { ...r, postingDateRule: EARLY, earlyPayLookaheadDays: 3, ...(account ? { atlasAccountId: account } : {}) } : r));
+  return w;
+}
+
+// One reading of the active period: the cash walk's terms, the income row, and the figures that must not move.
+function read(w, { engine = F, packet: mode = 'served' } = {}) {
+  const { data, packet, error } = H.dataOf(w);
+  assert.ok(!error, 'the invented observation is applied');
+  let actuals = packet;
+  if (mode === 'missing') actuals = null;
+  if (mode === 'duplicate-entry') actuals = { ...packet, representedActuals: packet.representedActuals.concat(packet.representedActuals.filter(e => e.date === '2026-10-23')) };
+  if (mode === 'duplicate') actuals = { ...packet, transactions: packet.transactions.concat(packet.transactions.filter(t => t.date === '2026-10-20')) };
+  const advice = engine.recommend(data.plan, AS, { debts: data.debts, targetBuffer: 0, currentPeriodActuals: actuals });
+  const view = advice.payPeriodViews.find(v => v.role === 'active');
+  assert.ok(view, 'the active period is published');
+  const row = (view.income || [])[0] || {};
+  const terms = view.plannedPeriodCloseTerms || {};
+  return { opening: view.opening, added: terms.incomeAdded, close: view.plannedPeriodClose, closeWithheld: view.plannedPeriodClose == null,
+    row: [row.settlement, row.status, row.alreadyInCash, row.actual], surplus: view.stackSummary.surplus.amount, bad: view.balanceAfterDeductions };
+}
+const ROW_PAID = ['represented', 'received', true, -PAY];
+const ROW_RELIED = ['relied-upon', 'relied-upon', false, null];
+
+// The mutants: the same engine with one line of the repair changed (an anchor that must occur exactly once).
+function mutant(from, to, label) {
+  const source = readForecastEngineSource();
+  const parts = source.split(from);
+  assert.equal(parts.length, 2, 'mutant anchor occurs exactly once: ' + label);
+  return compileForecastEngineSource(parts.join(to), module, require.resolve('../../public/forecast.js').replace(/\.js$/, '-mutant.js'));
+}
+
+async function proveEarlyPayrollCountedOnce() {
+  const onTime = read(world('2026-10-23'));
+  assert.deepEqual([onTime.opening, onTime.added, onTime.close], [1100, PAY, 2500], 'control: on time reads opening 1100 + paycheque 1400 = 2500');
+  assert.deepEqual(onTime.row, ROW_PAID);
+
+  // The twins: the close is the on-time close, the paycheque is added only when the opening does not hold it, and nothing else moves.
+  for (const [label, date] of [['1 day early', '2026-10-22'], ['2 days early', '2026-10-21'], ['3 days early', '2026-10-20']]) {
+    const early = read(world(date));
+    assert.deepEqual([early.opening, early.added, early.close], [2500, 0, 2500], label + ': the opening already holds the pay, nothing is added again, close 2500');
+    assert.equal(early.close, onTime.close, label + ': the close equals the on-time close');
+    assert.deepEqual(early.row, onTime.row, label + ': the income row, its date and settlement are unchanged');
+    assert.equal(early.surplus, onTime.surplus, label + ': Surplus is unchanged');
+    assert.equal(early.bad, onTime.bad, label + ': Balance After Deductions is unchanged');
+  }
+
+  // Controls: each reads exactly as it did before the repair (hand-checked against main on 64edfb27).
+  const same = (label, got, want) => assert.deepEqual(got, want, label);
+  const noRule = read(world('2026-10-20', { rule: false }));
+  same('no early identity rule: unchanged (relied upon, close 2500)', [noRule.opening, noRule.added, noRule.close, noRule.row], [2500, 0, 2500, ROW_RELIED]);
+  const pending = read(world('2026-10-20', { pending: true }));
+  same('a pending early credit: the close stays withheld', [pending.opening, pending.close, pending.closeWithheld, pending.row], [null, null, true, ROW_RELIED]);
+  const ambiguous = read(world(['2026-10-20', '2026-10-21']));
+  same('two competing early credits: nothing is claimed, unchanged', [ambiguous.opening, ambiguous.added, ambiguous.close, ambiguous.row], [3900, 0, 3900, ROW_RELIED]);
+  const other = read(world('2026-10-20', { account: 'savings' }));
+  same('a receipt into an account outside the household opening: added in full, as on time', [other.opening, other.added, other.close, other.row], [1100, PAY, 2500, ROW_PAID]);
+  const missing = read(world('2026-10-20'), { packet: 'missing' });
+  same('no packet: no cents are removed, unchanged', [missing.opening, missing.added, missing.close], [2500, PAY, 3900]);
+  // Missing proof is not invented: with no packet nothing is known, so the reading is the unchanged fallback (the paycheque is added from the
+  // plan, never removed). A duplicated receipt row is different: the observer DID record the receipt for this occurrence, so the receipt is
+  // qualified but cannot be proved unique; the leg is attached UNPROVEN and the dependent close is withheld rather than adding it again.
+  const duplicate = read(world('2026-10-20'), { packet: 'duplicate' });
+  same('a duplicated receipt row: qualified but not unique, the close is withheld, never doubled', [duplicate.opening, duplicate.close, duplicate.closeWithheld, duplicate.row], [2500, null, true, ROW_PAID]);
+
+  // Mutants: each way to break the repair turns the twin red.
+  const early = world('2026-10-20');
+  const noLeg = mutant("row.earlyReceiptLegs = [tx && tx.date < row.date", "row.earlyReceiptLegsUnused = [tx && tx.date < row.date", 'drop the leg');
+  assert.equal(read(early, { engine: noLeg }).close, 3900, 'mutant (no leg attached): the early twin doubles again');
+  const afterOnly = mutant('tx && tx.date < row.date\n', 'tx && tx.date > row.date\n', 'only a later receipt');
+  assert.notEqual(read(early, { engine: afterOnly }).close, 2500, 'mutant (a proven leg only for a later receipt): the early twin no longer reads the on-time close');
+  const noLink = mutant("const entry = recorded.length === 1 && singleIdentityIncomeReceipt(row.id, row.date, packet, addDays(row.date, -100), asOf);", "const entry = recorded[0] && { transactionId: packet.transactions.find(t => t.date === recorded[0].postedOn).id, actual: recorded[0].actual };", 'no unique link');
+  assert.notEqual(read(early, { engine: noLink, packet: 'duplicate' }).close, null, 'mutant (the unique-link proof dropped): a duplicated receipt row is wrongly treated as proven, no longer withheld');
+  const wrongSeed = mutant("pending: false, account: earlyReceiptLegAccount(tx) }", "pending: false, account: null }", 'unknown account');
+  assert.equal(read(early, { engine: wrongSeed }).closeWithheld, true, 'mutant (account unknown): membership is unproven and the close is withheld, never doubled');
+  const noSettlementGuard = mutant("row.settlement !== 'represented' || ", '', 'accepted rows only');
+  assert.equal(read(world('2026-10-20', { rule: false }), { engine: noSettlementGuard }).close, 2500, 'a row no identity accepted has no represented receipt entry either, so even without the settlement guard it is given no leg');
+  const noFallback = mutant("row.earlyReceiptLegs = [tx && tx.date < row.date", "if (!(tx && tx.date < row.date)) continue; row.earlyReceiptLegs = [tx && tx.date < row.date", 'no unproven fallback');
+  assert.equal(read(world('2026-10-20'), { engine: noFallback, packet: 'duplicate' }).close, 3900, 'mutant (the unproven leg dropped): the duplicated row doubles again');
+
+  // The identity window is the observer's: the helper reads the one representedActuals entry the observer already linked by id and date, and
+  // the 100-day start (Forecast's own furthest salary run-up, SCHEDULED_INCOME_RUN_UP_MAX_DAYS; the observer's own look-back is 62) only
+  // bounds the receipt's date. A receipt 60 days before the occurrence (inside the observer's reach) is the only kind a link can name, and a
+  // credit the observer did not link is never attached: two otherwise identical credits give no leg at all.
+  const farEarly = read(world('2026-10-05'));
+  assert.deepEqual([farEarly.added, farEarly.close, farEarly.row], [PAY, 2500, ROW_RELIED], 'a receipt outside the early-pay look-ahead is not linked by the observer: the row stays relied upon, no leg is attached, the reading is the unchanged one');
+
+  // Two recorded entries for the one occurrence. The observer itself refuses to represent such an occurrence (the two-competing-credits control
+  // above reads relied upon), so this is pinned at the served path: if a packet still carried two entries, the row is represented and the
+  // opening already holds the receipt, so the dependent close is withheld, never doubled. A missing packet stays the distinct unchanged read.
+  const twoEntries = read(world('2026-10-20'), { packet: 'duplicate-entry' });
+  same('two recorded entries for the occurrence: represented, but not unique, the close is withheld', [twoEntries.opening, twoEntries.close, twoEntries.closeWithheld, twoEntries.row], [2500, null, true, ROW_PAID]);
+  const noUnprovenForTwo = mutant("e.date === row.date && e.postedOn < row.date);\n        if (!(contribution > 0) || !recorded.length) continue;", "e.date === row.date && e.postedOn < row.date);\n        if (!(contribution > 0) || recorded.length !== 1) continue;", 'skip duplicates');
+  assert.equal(read(world('2026-10-20'), { engine: noUnprovenForTwo, packet: 'duplicate-entry' }).close, 3900, 'mutant (two entries skipped): the early twin doubles again');
+
+  // The NEXT period (the Budget next opening, the carry and the sweep), one invented savings-pool household read through the real observer.
+  const ctl = nextPeriod.run(null, { bills: 2500 });  // the next occurrence not yet posted: the ambiguous (held) twin below is NOT a parity pass
+  assert.deepEqual([ctl.p3Opening, ctl.p3Sweep, ctl.c3Stock, ctl.c3OpCash, ctl.c4Stock, ctl.c4Total], [1500, 2500, 1500, 2500, 4000, 5000], 'control: next opening 1500, sweep 2500, carry 1500 + 2500, later stock 4000, total 5000');
+  const held = nextPeriod.run('2026-10-14', { bills: 3500 });
+  assert.equal(held.p3Close, null, 'an early receipt for the NEXT occurrence, held To confirm (not an accepted row), on the unmodified head: the dependent close is withheld');
+  assert.ok(/early-receipt-membership-unproven/.test(held.p3Reason), 'the withholding names its reason');
+  assert.ok([held.p3Opening, held.p3Sweep, held.c3Stock, held.c3OpCash, held.c4Stock, held.c4Total].every(v => !Number.isFinite(v)), 'its next opening, sweep and carry are withheld, never one paycheque too high');
+  assert.deepEqual(held.p3Legs, [[{ date: '2026-10-14', amount: 1000, pending: false, account: 'chequing-a' }]], 'the held receipt rides as the occurrence leg');
+  // The QUALIFIED pair: the same household read on 2026-10-20, whose active period (10-16) occurrence the identity accepts, posted on time
+  // (10-16) or early (10-14 or 10-13). Bills holds 3500 either way (500 plus three paycheques).
+  const qOn = nextPeriod.run('2026-10-16', { bills: 3500, asOf: '2026-10-20' });
+  assert.deepEqual([qOn.active.opening, qOn.active.close, qOn.active.row[0], qOn.active.legs[0]], [2500, 3500, 'represented', null], 'qualified on time: opening 2500 + paycheque 1000 = close 3500');
+  assert.deepEqual([qOn.next.opening, qOn.next.sweep, qOn.next.close], [2500, 3500, 3500], 'qualified on time: Budget next opening 2500, sweep 3500, next close 3500');
+  assert.equal(qOn.savingsInclusionUnreconciled, false, 'qualified on time: the Savings planning basis reconciles income and receipts');
+  for (const date of ['2026-10-14', '2026-10-13']) {
+    const q = nextPeriod.run(date, { bills: 3500, asOf: '2026-10-20' });
+    assert.deepEqual([q.active.opening, q.active.close, q.active.row[0]], [3500, 3500, 'represented'], date + ' qualified early: the snapshot holds the pay, the active close is the on-time close 3500, nothing is added again');
+    assert.equal(q.active.legs[0] && q.active.legs[0].length, 1, date + ' qualified early: the one proven leg is attached');
+    // The carry path is NOT reached on the early side: the Budget next opening, sweep and next close are withheld, because the Savings planning
+    // basis (forecast-savings.js) reports "Current income and receipt inclusion do not reconcile" for a receipt dated before the current
+    // period start. Pinned as the upstream condition (open follow-up); withheld is the safe side, never one paycheque too high.
+    assert.ok([q.next.opening, q.next.sweep, q.next.close].every(v => !Number.isFinite(v)), date + ' qualified early: next opening, sweep and close are withheld upstream');
+    assert.equal(q.savingsInclusionUnreconciled, true, date + ' qualified early: the pinned upstream condition is the Savings planning inclusion reconciliation');
+  }
+  console.log('PASS early payroll counted once: twins, controls and mutants');
+}
+module.exports = { proveEarlyPayrollCountedOnce };
+if (require.main === module) proveEarlyPayrollCountedOnce().then(() => {}, e => { console.error(e); process.exit(1); });

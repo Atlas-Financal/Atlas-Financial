@@ -299,7 +299,7 @@
     get attachPaydayCarryover() { return attachPaydayCarryover; },
     get bigPurchasesGlance() { return bigPurchasesGlance; },
     get budgetRowRemaining() { return budgetRowRemaining; },
-    get calendarIncomeSections() { return calendarIncomeSections; }, get singleIdentityIncomeReceipt() { return singleIdentityIncomeReceipt; },
+    get calendarIncomeSections() { return calendarIncomeSections; }, get singleIdentityIncomeReceipt() { return singleIdentityIncomeReceipt; }, get earlyReceiptLegAccount() { return earlyReceiptLegAccount; },
     get calendarPeriodPurchases() { return calendarPeriodPurchases; }, get householdIncomeAmount() { return householdIncomeAmount; },
     get calendarPeriodWaterfallsLate() { return (...args) => calendarPeriodWaterfalls(...args); },
     get cardCoverageAnnotation() { return cardCoverageAnnotation; },

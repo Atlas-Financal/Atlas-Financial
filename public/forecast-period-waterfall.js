@@ -24,7 +24,7 @@
   cashWalkDate, classifyCurrentPeriodTransaction, commitmentCashDate, commitmentFlexibility,
   commitmentSettledBy, completeCashAtMorning, completedPayPeriodWindows, composeBalanceAfterDeductionsTerms,
   confidenceOrEstimated, confirmedHouseholdAmount, coverageListedOnce, coveringSpan, currentPeriodActualsPacket, 
-  debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, earlyReceiptCloseReason, earlyReceiptOpeningSeed,
+  debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, earlyReceiptCloseReason, earlyReceiptLegAccount, earlyReceiptOpeningSeed,
   earlyReceiptSeedOverlap, earlyReceiptSweptSeed, expandEvents, financialDate, finiteRecordedOpening, fundingSequence,
   futurePayPeriodOtherSpend, futureTimelineDaleDepositMaps, heldOutflowCycleSpend, heldOutflowReader, heldRemainder, householdRowSpent,
   historicalBillSettlementEvidence, historicalIncomeRowUnproven, historicalRemainingBills, historicalSettlementProven,
@@ -40,7 +40,7 @@
   periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodDisplayedBillAbs,
   periodPaidBillDisclosure, periodWaterfallBillLoad, periodWaterfallCombinedTrust, periodWaterfallTotalTrust,
   planCategoryTargetInvalid, planIncomeInvalidReason, planInputUnknowns, planSpendPaydayFunding,
-  postedAccountMovements, probeCardCoverage, publishedCurrentBalanceAmount, publishedVisaPayments,
+  postedAccountMovements, probeCardCoverage, singleIdentityIncomeReceipt, publishedCurrentBalanceAmount, publishedVisaPayments,
   qualifyHistoricalBillSettlement, qualifyHistoricalScheduledIncome, readyCardReserveCents, readyCloseCardReserveCents,
   reconTxFrom, reconcileCardPurchases, representedActualMap, representedKeySet, reserveFundingState,
   resolveDalePayrollWalk, resolvePaydayPeriodOpening, revolvingCardsGlance, roundCent, runningLeftoverFromAlloc,
@@ -875,6 +875,36 @@
     return { minimumGapDisplay, rows };
   }
 
+  // #2479 (Dot's FINISH, #2307 7660662760; pre-ready proofs 7661243635): an occurrence an identity already proved is not held, so it never
+  // carried the early-receipt leg that earlyReceiptSeedOverlap reads. For an ACCEPTED occurrence (settlement 'represented', the observer's own
+  // link) whose receipt was posted BEFORE the occurrence date, that receipt is its one leg, and the close and the carry then remove only what
+  // the exact opening provably holds (inside), add it in full when it is provably outside, and withhold when membership is unproven.
+  //  - The link is the observer's: this reads its representedActuals entry (id and date) and never matches a credit of its own. The unique
+  //    proof is singleIdentityIncomeReceipt (one entry, one posted transaction claimed once, equal amount). Its window start of 100 days is
+  //    Forecast's own furthest salary run-up (SCHEDULED_INCOME_RUN_UP_MAX_DAYS) and is above the observer's 62-day look-back, so it never
+  //    excludes a receipt the observer can link and never admits one it did not: the entry decides, the start only bounds the date.
+  //  - A recorded early receipt whose uniqueness cannot be proven (a duplicated transaction row, or two recorded entries for the one occurrence) becomes an UNPROVEN leg, so the dependent close and carry
+  //    withhold instead of adding the paycheque again. No receipt recorded at all (no entry) is unchanged.
+  //  - Rows that are not accepted, rows that already hold legs and sealed lookback windows are never touched.
+  function attachProvenEarlyLegs(byWindow, windows, asOf, opts) {
+    const packet = currentPeriodActualsPacket(opts);
+    if (!packet || !Array.isArray(packet.transactions) || !Array.isArray(packet.representedActuals)) return;
+    for (const window of windows || []) {
+      if (!window || window.role === 'lookback') continue;
+      for (const row of (byWindow && byWindow[window.id]) || []) {
+        if (!row || !row.id || !row.date || row.settlement !== 'represented' || Array.isArray(row.earlyReceiptLegs)) continue;
+        const contribution = calendarIncomeContribution(row);
+        const recorded = packet.representedActuals.filter(e => e && e.id === row.id && e.date === row.date && e.postedOn < row.date);
+        if (!(contribution > 0) || !recorded.length) continue;
+        const amount = roundCent(Math.min(Math.abs(Number(recorded[0].actual)), contribution));
+        const entry = recorded.length === 1 && singleIdentityIncomeReceipt(row.id, row.date, packet, addDays(row.date, -100), asOf);
+        const tx = entry && packet.transactions.find(t => t && String(t.id) === String(entry.transactionId));
+        row.earlyReceiptLegs = [tx && tx.date < row.date
+          ? { date: tx.date, amount, pending: false, account: earlyReceiptLegAccount(tx) }
+          : { date: recorded[0].postedOn, amount, pending: null, account: null }];
+      }
+    }
+  }
   function calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts, opts) {
     opts = opts || {};
     const windows = opts.periodWindows || operatingPayPeriodWindows(plan, asOf);
@@ -966,6 +996,7 @@
       }
     }
     const incomeByWindow = calendarIncomeSections(plan, asOf, windows, opts);
+    attachProvenEarlyLegs(incomeByWindow, windows, asOf, opts);
     // ATLAS-026: the incumbent qualified exclusion selectors, computed
     // once per recommend. An occurrence is excluded from reliance only
     // when one of these sets contains it — raw plan-list entries that the
