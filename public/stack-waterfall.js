@@ -356,7 +356,9 @@
     const budget = revision ? '<p>Budget spent<strong>' + escape(exactMoney(revision.originalBudget)) + '</strong></p>'
       + revision.rows.map(item => '<p>' + escape(item.label) + '<strong>' + escape(exactMoney(item.original)) + '</strong></p>').join('') : '';
     if (!original && !budget) return '';
-    return '<details class="wf-original" data-original-close><summary>Original close</summary>'
+    const update = revision ? '<p class="wf-asof" data-budget-updated>Budget updated '
+      + escape(dueFormat.format(new Date(revision.asOf + 'T12:00:00Z'))) + '</p>' : '';
+    return update + '<details class="wf-original" data-original-close><summary>Original close</summary>'
       + original + budget + '</details>';
   }
 

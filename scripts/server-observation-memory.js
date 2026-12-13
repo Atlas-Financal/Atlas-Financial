@@ -533,6 +533,12 @@ function create() {
         ...(openings ? { savingsItemOpenings: structuredClone(openings) } : {}) } };
     },
     withLastKnownCardActivity(context, householdAccountId, checkedAt, data) {
+      const budget = slot?.previousBudget;
+      if (budget?.review && budget.householdAccountId === householdAccountId && isDeepStrictEqual(budget.context, context)
+          && data?.liveOverlay?.applied && !data.liveOverlay.retainedRefresh && checkedAt === data.liveOverlay.fetchedAt
+          && checkedAt === budget.checkedAt && !planWithheld(data)) {
+        data = { ...data, liveOverlay: { ...data.liveOverlay, previousBudgetReview: structuredClone(budget.review) } };
+      }
       const held = slot?.cardActivity;
       if (!held || held.householdAccountId !== householdAccountId || !isDeepStrictEqual(held.context, context)
         || data?.liveOverlay?.applied !== true || planWithheld(data)) return data;
@@ -593,10 +599,16 @@ function create() {
         cardActivity = lastKnownCardActivity(cardActivity, retained, activity);
       const receipts = evidence.postedBillReceipts?.length ? structuredClone(evidence.postedBillReceipts) : null;
       const postedBills = receipts && billContext ? { ...billContext, receipts } : null;
+      let previousBudget = kept?.householdAccountId === clearDisplay?.householdAccountId ? slot?.previousBudget : null;
+      if (retained && clearDisplay === retained) {
+        try {
+          previousBudget = require('./previous-budget-evidence').advance(previousBudget, retained, activity, evidence.payload);
+        } catch (_) { previousBudget = null; } // A historical gap cannot block the live display.
+      }
       slot = { context, evidence: { schema: SCHEMA, payload: sourceInputs(evidence.payload),
         ...(receipts ? { postedBillReceipts: receipts } : {}) }, postedBills,
         sourceHouseholdAccountId: retained?.credentialSource === 'env' ? retained.householdAccountId : null,
-        display: nextDisplay, clearDisplay, cardActivity, savingsItemOpenings };
+        display: nextDisplay, clearDisplay, cardActivity, savingsItemOpenings, previousBudget };
     },
   });
 }

@@ -86,6 +86,9 @@ test('a later proved sweep replaces the formula on screen only, with the close o
   }
   const stale = await surplusOf(documentOf(reading(MIDNIGHT, LATER_SWEEP), [record]));
   assert.equal(stale.amount, saved.amount);
+  const incomplete = documentOf(reading(RELOAD, LATER_SWEEP), [record]);
+  incomplete.liveOverlay.currentPeriodActuals.transactionCoverage = 'incomplete';
+  assert.equal((await surplusOf(incomplete)).amount, saved.amount);
 });
 
 test('one posted leg alone (the Bills debit or the savings receipt) is not proof of a surplus', async () => {

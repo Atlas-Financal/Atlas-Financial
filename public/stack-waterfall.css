@@ -104,6 +104,7 @@ html.stack-view .stack-waterfall .wf-card .wf-card-ratio {
   white-space: nowrap;
 }
 
+html.stack-view .stack-waterfall [data-budget-updated] { margin: 10px 14px 0; font-size: 14px; }
 html.stack-view .stack-waterfall .wf-original { margin: 0 14px; font-size: 14px; }
 html.stack-view .stack-waterfall .wf-original summary { cursor: pointer; padding: 14px 0; font-weight: 600; }
 html.stack-view .stack-waterfall .wf-original p { display: flex; justify-content: space-between; gap: 10px; margin: 0; padding-bottom: 10px; overflow-wrap: anywhere; }

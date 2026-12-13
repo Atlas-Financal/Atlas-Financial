@@ -499,7 +499,7 @@
     if (!period || !CardPeriodMovement || !Array.isArray(data.debts)) return null;
     advice ||= recommendWithIncomeTxFacts(data.plan, asOf, budgetRecommendInputs(data));
     const view = advice.payPeriodViews.find(row => row.start === period.start && row.end === period.end);
-    return cardDisplaySnapshot(view?.stackSummary?.credit?.lines || [], period, asOf);
+    return cardDisplaySnapshot(view?.stackSummary?.credit?.lines || [], period, asOf, advice.payPeriodViews);
   }
   // Stack Wallet A6b: the Credit lines (paid back of spent, status, the card's
   // minimum from the period's published bills split, minimum covered).

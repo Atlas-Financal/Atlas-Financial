@@ -137,13 +137,23 @@
   const delayedCardReads = new WeakSet();
   // An independent balance still advances when movement coverage thins.
   // Never capture a displayed fallback as a new observation.
-  function cardDisplaySnapshot(lines, period, asOf) {
+  function cardDisplaySnapshot(lines, period, asOf, views) {
     const balances = lines.filter(line => line.id !== 'heloc' && !line.balance?.observedAt && datedCardBalance(line.balance, asOf))
       .map(({ id, balance }) => ({ id, balance }));
     const cards = lines.filter(card => (!card.activityObservedAt || delayedCardReads.has(card))
       && !card.cardActivityHold && Number.isFinite(card.spent.amount))
       .map(({ deduction, activityObservedAt, ...line }) => line);
-    return { start: period.start, end: period.end, cards, balances };
+    // Reuse the worker's Forecast result. Only the private observation
+    // slot receives these local row references. No second Forecast walk.
+    const prior = views?.find(row => row.end === addDays(period.start, -1) && !row.capturedClose);
+    const budget = prior?.householdBudget?.filter(item => !item.informational && item.reconMatchesSpent === true
+      && !item.withheldReason && !item.projected && !item.alsoCounted?.length && Number.isFinite(item.spent)
+      && item.spent === item.hold && Number.isFinite(item.planned)).map(item => ({
+        id: item.id, planned: item.planned, spent: item.spent,
+        entries: (item.recon || []).filter(reconRowCounted).map(({ id, date, amount }) => ({ id, date, amount })),
+      }));
+    return { start: period.start, end: period.end, cards, balances,
+      ...(budget?.length ? { previousBudget: { start: prior.start, end: prior.end, budget } } : {}) };
   }
   // Stock and period activity have separate clocks. Use the latest dated
   // balance for display only, after deductions and totals have been decided.
@@ -363,7 +373,8 @@
         view.paydayTransferDate = actual.asOf;
         view.predictedEndingBalanceTerms = null;
       }
-      const surplus = actual || stackSurplus(view, bills);
+      const saved = actual || stackSurplus(view, bills);
+      const surplus = revisedBudget(view, saved, opts, asOf) || saved;
       // #1980: a card purchase Forecast cannot match holds the whole operating
       // answer. The page reaches this view only when no earlier reliable picture
       // replaced it, so the surplus is withheld, never a figure that a pay-down
@@ -1056,6 +1067,8 @@
     const sealedAt = view.paydayTransferReadAt ?? (proved ? null : view.capturedClose?.capturedAt);
     if (view.capturedClose && !(Date.parse(opts?.paydayTransferReadAt) > Date.parse(sealedAt))) return saved;
     const window = opts?.currentPeriodActuals?.transactionWindow;
+    // A missing posted row could change the earliest sweep or its total.
+    if (view.capturedClose && view.closeStackSurplus && opts?.currentPeriodActuals?.transactionCoverage !== 'complete') return saved;
     if (!window || window.complete !== true || window.hasMore || window.truncated
         || !(window.startDate <= day && day <= window.endDate)) return saved;
     // Use the ledger's posted movement once. Its pairing already resolves card
@@ -1079,6 +1092,40 @@
       .reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
     return Number.isSafeInteger(cents) ? published(cents / 100, transferDate) : null;
   }
+  // Apply a proved difference only to this read of the closed Budget.
+  // The archive, bank balances, live period and cash walk remain unchanged.
+  function revisedBudget(view, saved, opts, asOf) {
+    const proof = opts?.previousBudgetReview;
+    if (!view.capturedClose || !proof || opts.periodHistoryStatus?.status === 'unavailable'
+        || view.start !== proof.start || view.end !== proof.end || !Array.isArray(proof.rows)
+        || proof.originalReadAt !== view.paydayTransferReadAt
+        || !(Date.parse(opts.paydayTransferReadAt) > Date.parse(proof.originalReadAt))
+        || !Array.isArray(view.householdBudget) || !Number.isFinite(view.budgetHold)
+        || !Number.isFinite(saved?.amount) || !['period-formula', 'posted-payday-transfer'].includes(saved.basis)) return null;
+    const rows = [], changes = new Map();
+    let delta = 0, latest = '';
+    for (const item of proof.rows) {
+      if (!item || typeof item.id !== 'string' || changes.has(item.id) || !savingsDate(item.asOf)
+          || item.asOf <= view.end || item.asOf > asOf || !Number.isFinite(item.spent) || item.spent < 0) return null;
+      const matches = view.householdBudget.filter(row => row?.id === item.id);
+      const old = matches[0];
+      if (matches.length !== 1 || !Number.isFinite(old.spent) || old.spent !== old.hold
+          || old.spent !== item.original || old.planned !== item.planned || old.projected) continue;
+      changes.set(item.id, item.spent);
+      delta += Math.round(item.spent * 100) - Math.round(old.spent * 100);
+      rows.push({ label: old.label || old.id, original: old.spent });
+      if (item.asOf > latest) latest = item.asOf;
+    }
+    const budget = Math.round(view.budgetHold * 100) + delta;
+    if (!rows.length || !Number.isSafeInteger(budget) || budget < 0) return null;
+    view.budgetRevision = { originalBudget: view.budgetHold, rows, asOf: latest };
+    view.householdBudget = view.householdBudget.map(row => changes.has(row.id)
+      ? { ...row, spent: changes.get(row.id), hold: changes.get(row.id) } : row);
+    view.budgetHold = budget / 100;
+    if (saved.basis === 'posted-payday-transfer') return saved;
+    return { ...saved, amount: (Math.round(saved.amount * 100) - delta) / 100, asOf: latest };
+  }
+
   function stackSurplus(view, bills) {
     const projected = view.evidenceState === 'projected';
     // OD-099: a saved close reads the exact surplus it saved, never a rebuild and never Balance After Deductions. A close

@@ -1,0 +1,130 @@
+'use strict';
+
+// A late debit and a card authorization in the same category. All purchase
+// dates, arrival days and amounts come from the invented economic journal.
+const assert = require('node:assert/strict');
+const Forecast = require('../../public/forecast');
+const Memory = require('../../scripts/server-observation-memory');
+const History = require('../../scripts/private-period-history');
+const Pg = require('../../scripts/private-period-history-postgres');
+const Reader = require('../../scripts/period-history-read');
+const { observation } = require('./replay');
+const { world, date } = require('./household');
+const { loadStackPage } = require('../lib/budget-page-harness');
+
+const stamp = n => date(n) + 'T18:00:00.000Z';
+const setup = { start: 0, rows: [], entries: [], configure(w) { w.bills = []; w.obligations = []; } };
+function charge(id, key, cents, when, sync, fields = {}) {
+  return { id, key, cents, when, sync, label: 'Groceries', payee: 'Invented shop', ...fields };
+}
+const late = charge(930001, 'weekly', 20000, 12, 17, { payee: 'Invented orchard' });
+const pending = charge(930002, 'card', 8000, 13, 13, { pending: true, until: 18,
+  raw: { plaid_metadata: { transaction_id: 'auth-one' } } });
+const final = charge(930003, 'card', 9145, 15, 15, {
+  raw: { plaid_metadata: { transaction_id: 'final-one', pending_transaction_id: 'auth-one' } } });
+
+async function read(day, rows, edit, at = stamp(day)) {
+  const entries = rows.filter(row => !row.pending).map(({ id, key, cents, when }) => ({ id, key, cents, day: when }));
+  const events = [setup, { start: 0, entries, rows }];
+  const input = world(73, day, events);
+  input.payload.fetchedAt = at;
+  if (edit) edit(input);
+  const result = await observation(73, day, events, null, input);
+  assert.ok(result.qualified);
+  return { ...result, input: { ...input, periods: [] } };
+}
+
+function session() {
+  const memory = Memory.create();
+  return (reading, household = 'invented', context = 'same-plan') => {
+    const { data, payload } = reading, checkedAt = payload.fetchedAt;
+    memory.publish(context, { schema: Memory.SCHEMA, payload }, {
+      context, householdAccountId: household, lastBudgetAccountId: household,
+      credentialSource: 'env', checkedAt, data,
+    }, undefined, Forecast.cardActivityForDisplay(data));
+    return memory.withLastKnownCardActivity(context, household, checkedAt, data);
+  };
+}
+
+function save(reading) {
+  const candidate = History.captureClosing(reading.input, { now: () => new Date(date(14) + 'T19:00:00Z') });
+  const original = Pg.project(candidate);
+  const saved = structuredClone(original);
+  const row = Reader.served(original);
+  row.content.publication = { ...row.content.publication, paydayTransferReadAt: original.content.provenance.fetchedAt };
+  const served = structuredClone(row);
+  return { row, unchanged() { assert.deepEqual(original, saved); assert.deepEqual(row, served); } };
+}
+
+async function show(data, archive) {
+  const page = await loadStackPage({ data: { ...data, periodHistory: [archive.row] } });
+  assert.equal(page.status(), 'rendered');
+  const views = page.context().recommendation.payPeriodViews;
+  const old = views.find(v => v.start === date(0)), current = views.find(v => v.start === date(14));
+  assert.ok(old.capturedClose);
+  page.selectPeriod(old.start);
+  const groceries = v => v.householdBudget.find(row => row.id === 'groceries').spent;
+  archive.unchanged();
+  return { closed: [groceries(old), old.budgetHold, old.stackSummary.surplus.amount],
+    current: [groceries(current), current.budgetHold, current.stackSummary.surplus.amount],
+    cash: [current.stackSummary.billsAccount.now.amount, current.bankCheck.closing.balance,
+      current.bankCheck.gap, current.bankCheck.countedOut, current.opening],
+    original: old.closeStackSurplus.amount, html: page.blockHtml('waterfall') };
+}
+
+async function proveLateRowAfterClose() {
+  const original = await read(14, [late]), recorded = save(original), publish = session();
+  const initial = await show(publish(original), recorded);
+  assert.deepEqual(initial.closed, [26.28, 26.28, 2288.14]);
+  const onTime = save(await read(14, [{ ...late, sync: 12 }]));
+  const received = await read(17, [late]);
+  const control = await show(received.data, onTime);
+  const updated = await show(publish(received), recorded);
+  assert.deepEqual(updated.closed, [226.28, 226.28, 2088.14]);
+  assert.deepEqual(updated.closed, control.closed);
+  assert.deepEqual(updated.current, control.current);
+  assert.deepEqual(updated.cash, control.cash);
+  assert.equal(updated.original, 2288.14);
+  assert.match(updated.html, /data-original-close/);
+  assert.match(updated.html, /Budget updated Oct 26/);
+  for (const next of [await read(17, [late], null, date(17) + 'T18:30:00Z'), await read(18, [late]),
+    await read(19, [{ ...late, until: 19 }])]) {
+    assert.deepEqual((await show(publish(next), recorded)).closed, updated.closed, 'one delivery, one correction');
+  }
+  assert.deepEqual((await show(session()(received), recorded)).closed, initial.closed, 'cold totals cannot prove membership');
+  const changed = session();
+  changed(original);
+  assert.equal(changed(received, 'another').liveOverlay.previousBudgetReview, undefined);
+
+  const hold = await read(14, [pending, final]), held = save(hold);
+  const before = await show(hold.data, held);
+  assert.deepEqual(before.closed, [106.28, 106.28, 2208.14]);
+  const linked = session();
+  linked(hold);
+  const post = await read(15, [pending, final]);
+  const after = await show(linked(post), held);
+  assert.deepEqual(after.closed, initial.closed);
+  assert.deepEqual(after.current, (await show(post.data, held)).current, 'the actual charge stays in the new Budget');
+  for (const events of [[pending], [pending, { ...final, raw: {} }], [pending, { ...final, payee: 'Different shop' }],
+    [pending, final, charge(930004, 'card', 700, 15, 15), charge(930005, 'card', -700, 15, 15)]]) {
+    const ambiguous = session();
+    ambiguous(hold);
+    const attempt = await read(18, events);
+    assert.deepEqual((await show(ambiguous(attempt), held)).closed, before.closed, 'no proof of replacement');
+  }
+  const together = session();
+  const both = [pending, late, { ...final, sync: 17 }];
+  const first = await read(14, both), mixed = save(first);
+  together(first);
+  const arrived = await read(17, both);
+  const combined = await show(together(arrived), mixed);
+  assert.deepEqual(combined.closed, updated.closed, 'add 200, release 80, count neither twice');
+  assert.deepEqual((await show(together(await read(18, both)), mixed)).closed, updated.closed);
+  const partial = session();
+  partial(first);
+  const short = structuredClone(arrived);
+  short.data.liveOverlay.currentPeriodActuals.transactionWindow.startDate = date(11);
+  assert.deepEqual((await show(partial(short), mixed)).closed, before.closed);
+}
+
+module.exports = { proveLateRowAfterClose };
