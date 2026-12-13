@@ -65,12 +65,30 @@ const close = rows => {
 }
 // Conservation: across every payment size the money leaves Bills exactly once,
 // leaving the unpaid minimum, unpaid purchases and unused groceries protected.
-for (const amount of [0, 5, 20, 25, 50, 79.99, 80, 80.01, 105, 125]) {
+// Hand ledger in cents. Start with 500, an 80 purchase and 70 still
+// unspent. The dated cash check separately protects the unpaid minimum.
+// Once paid, each additional cent sent up to 80 replaces a held cent.
+// Above 80 it actually reduces the remaining balance.
+for (const [amount, stillDue, stillReserved, closing] of [
+  [0, 2500, 8000, 32500], [5, 2000, 7500, 33000], [20, 500, 6000, 34500],
+  [25, 0, 5500, 35000], [50, 0, 3000, 35000], [79.99, 0, 1, 35000],
+  [80, 0, 0, 35000], [80.01, 0, 0, 34999], [105, 0, 0, 32500], [125, 0, 0, 30500],
+]) {
   const rows = amount ? [purchase, ...pay('bills', amount)] : [purchase];
   const { s, bills } = close(rows);
   const sent = Math.round(amount * 100);
-  const stillDue = Math.max(0, 2500 - sent);
-  const stillReserved = Math.max(0, 8000 - sent);
+  assert.equal(Math.round(bills.amount * 100), closing, amount + ': independent close');
+  const payment = s.coverage.payments[0];
+  if (sent) {
+    assert.equal(s.coverage.payments.length, 1);
+    const applied = payment.purchases.reduce((sum, part) => sum + Math.round(part.amount * 100), 0);
+    const shared = Math.round((payment.minimumOverlap || 0) * 100);
+    assert.equal(applied, Math.round(payment.backfill * 100));
+    assert.equal(applied + shared + stillReserved, 8000, 'all purchase cents accounted for');
+    assert.equal(Math.round(payment.minimumPayment * 100) + applied + Math.round(payment.cardPayment * 100), sent,
+      'shared cents are inside the minimum and never added to cash sent');
+    assert.ok(shared <= Math.round(payment.minimumPayment * 100));
+  }
   assert.equal(Math.round(s.coverage.reservedCash * 100), stillReserved, amount + ': unpaid purchases only');
   assert.equal(bills.observedCash, 500 - amount, amount + ': posted cash');
   assert.equal(Math.round(bills.amount * 100), 50000 - sent - stillDue - stillReserved - 7000, amount + ': cash counted once');

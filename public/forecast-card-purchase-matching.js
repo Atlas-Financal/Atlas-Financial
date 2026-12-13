@@ -1430,7 +1430,6 @@
               allocations: taken.map(part => ({ purchaseRef: part.ref, amount: part.amount })),
               otherAmount: (left + pair.scheduled + toMinimum) / 100,
               otherPurpose: residualPurpose || (pair.scheduled + toMinimum > 0 ? 'required-payment' : null) });
-            if (shareable) sharedMinimums.push({ record: derivedPolicy.payments.at(-1), shareable });
             payments.push(withCoverageCard({ id: pair.card.tx.coverageRef, date: pair.card.tx.date, accountLabel: label(account),
               status: 'reconciled', amount: pair.card.cents / 100, backfill: backfill / 100,
               cardPayment: left / 100, otherPurpose: residualPurpose,
@@ -1439,6 +1438,7 @@
               ...(effective.get(pair) !== pair.card.cents - pair.scheduled
                 ? { reversed: (pair.card.cents - pair.scheduled - effective.get(pair)) / 100 } : {}),
               purchases: taken.map(({ cents, ...part }) => part), satisfiesMinimum: false, basis: 'aggregate-pay-period' }, account));
+            if (shareable) sharedMinimums.push({ record: derivedPolicy.payments.at(-1), payment: payments.at(-1), shareable });
             paymentLinks?.set(pair.card.tx.coverageRef, { index: payments.length - 1,
               refs: [pair.cash.tx.coverageRef, pair.card.tx.coverageRef, ...taken.map(part => part.ref)] });
           }
@@ -1453,7 +1453,7 @@
           }
           // Only release the part still protected after ordinary allocations.
           // This is a reserve offset, never a second payment or cash receipt.
-          for (const { record, shareable } of sharedMinimums) {
+          for (const { record, payment, shareable } of sharedMinimums) {
             let sharedMinimum = shareable;
             for (const row of period.purchases) {
               const take = Math.min(sharedMinimum, remainingCents(row));
@@ -1472,6 +1472,9 @@
               sharedMinimum -= take;
               if (!sharedMinimum) break;
             }
+            // purchases and backfill describe the exclusive part of the
+            // debit. This overlap is already included in minimumPayment.
+            if (shareable > sharedMinimum) payment.minimumOverlap = (shareable - sharedMinimum) / 100;
             state.queue = state.queue.filter(row => remainingCents(row) > 0);
           }
           if (ownPeriod && !allocatedLater && minimums.every(m => m.covered === m.cents) && !state.queue.length) {
