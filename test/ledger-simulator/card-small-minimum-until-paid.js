@@ -1,21 +1,8 @@
 'use strict';
 
-// #2035 / OD-088. A small confirmed card minimum is owed in full until a posted payment pays it. Its size never rounds it away.
-// A pending payment leaves it standing. A posted part leaves the exact remainder, to the cent. A posted full payment clears it once.
-//
-// Invented card-coverage world, the one card-minimum-until-paid.js uses. Hand arithmetic from these inputs, not read back
-// from Forecast: income 1,000.00, groceries hold 150.00 (the 100.00 purchase sits inside it), opening 500.00.
-// Surplus = income − what the minimum still owes − hold. Close = opening + Surplus.
-//   Minimum 25.00
-//     (a) no payment                   owes 25.00   Surplus 1,000 − 25.00 − 150 = 825.00   close 1,325.00
-//     (b) pending payment of 25.00     owes 25.00   Surplus 825.00
-//     (c) posted payment of 24.63      owes  0.37   Surplus 1,000 − 0.37 − 150 = 849.63   close 1,349.63
-//     (d) posted payment of 25.00      owes  0.00   Surplus 1,000 − 150 = 850.00          close 1,350.00
-//   Minimum 0.37 (the whole minimum is under one dollar)
-//     (e) no payment                   owes  0.37   Surplus 849.63
-//     (f) posted payment of 0.37       owes  0.00   Surplus 850.00
-// Before OD-088 the Credit adjustment cancelled the whole minimum before any payment, so (a), (b), (c) and (e) all
-// published Surplus 850.00 and a card with 0.37 still owed read as paid.
+// #2496. The grocery hold of 150 includes the 100 purchase.
+// Smaller minimums on that card do not increase the planned cost.
+// Posted evidence alone reduces what is owed, to the cent.
 const assert = require('node:assert/strict');
 const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
@@ -109,8 +96,8 @@ function proveSmallCardMinimumUntilPaid() {
   const plain = (minimum, rows) => read(world, minimum, rows);
 
   const surplusOf = (label, got, owed) => {
-    const surplus = 1000 - owed - 150;
-    assert.equal(cents(got.view.balanceAfterDeductions), cents(surplus), label + ': Surplus is 1,000 - ' + owed + ' - 150');
+    const surplus = 1000 - 150;
+    assert.equal(cents(got.view.balanceAfterDeductions), cents(surplus), label + ': Surplus is 1,000 - 150');
     assert.equal(cents(got.view.stackSummary.surplus.amount), cents(surplus), label + ': the Stack Surplus agrees');
     assert.equal(cents(got.view.plannedPeriodClose), cents(OPENING + surplus), label + ': close is 500 + Surplus');
     assert.equal(cents(got.bill.remaining), cents(owed), label + ': Bills shows what is still owed');
@@ -130,14 +117,14 @@ function proveSmallCardMinimumUntilPaid() {
   assert.equal(pending.bill.status, 'still due');
   const partial = withBuy(25, postedPayment(24.63));
   surplusOf('(c) posted 24.63 of 25.00', partial, 0.37);
-  assert.equal(cents(partial.view.balanceAfterDeductions), 84963, 'the 0.37 left is not rounded away');
+  assert.equal(cents(partial.view.balanceAfterDeductions), 85000, 'the 0.37 remains owed, already inside the hold');
   const full = withBuy(25, postedPayment(25));
   surplusOf('(d) posted 25.00', full, 0);
   assert.equal(full.bill.status, 'PAID');
   assert.equal(full.line.deduction.amount, 0, 'the cleared minimum is not deducted again');
   const tiny = withBuy(0.37, []);
   surplusOf('(e) sub-dollar minimum, no payment', tiny, 0.37);
-  assert.equal(cents(tiny.view.balanceAfterDeductions), 84963);
+  assert.equal(cents(tiny.view.balanceAfterDeductions), 85000);
   const tinyPaid = withBuy(0.37, postedPayment(0.37));
   surplusOf('(f) sub-dollar minimum, posted', tinyPaid, 0);
 
@@ -166,6 +153,18 @@ function proveSmallCardMinimumUntilPaid() {
   assert.equal(missing.next[0].opening, null, 'an unproved paycheck cannot support a transfer');
   for (const reserveSavings of [false, true]) {
     const verified = rows => read(world, 25, rows, { reserveSavings, received: true });
+    const higher = read(world, 150, [purchase], { reserveSavings, received: true });
+    assert.equal(higher.view.stackSummary.surplus.terms.credit, 50, '150 due less 100 already in Budget');
+    assert.equal(higher.view.stackSummary.surplus.amount, 800);
+    assert.equal(higher.bill.remaining, 150);
+    assert.equal(higher.line.minimumCovered.value, false);
+    const unpaid = verified([purchase]);
+    assert.equal(unpaid.view.stackSummary.surplus.terms.credit, 0);
+    assert.equal(unpaid.view.stackSummary.surplus.amount, 850);
+    assert.equal(unpaid.bill.remaining, 25);
+    assert.equal(unpaid.line.minimumCovered.value, false);
+    assert.equal(unpaid.view.cardPurchaseCoverage.reservedCash, 100);
+    assert.equal(unpaid.view.paydaySweep, 1325, 'planning overlap alone cannot release cash for a transfer');
     const minimum = verified(postedPayment(25));
     assert.equal(minimum.view.stackSummary.surplus.terms.credit, 25, 'minimum alone costs 25');
     assert.equal(minimum.view.stackSummary.surplus.amount, 825, '1000 less 150 for groceries and 25 for Credit');

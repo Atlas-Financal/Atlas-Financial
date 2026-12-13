@@ -1,8 +1,5 @@
 'use strict';
-// Superseded by D12 / OD-088. #1829 followed desk ruling (E): a purchase already in the Budget satisfied the card
-// minimum, so the close dropped that minimum. OD-088 keeps an unpaid minimum in the close until a posted payment
-// lands. The purchase does not cancel it. This suite now expects that rule. The hand-ledger proof is the simulator
-// case (invented card-coverage world, every figure worked by hand).
+// #2496. Same-card grocery spending overlaps the planned minimum, without settling it.
 // Invented data only. `node test/test-card-minimum-close-once.js`
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -45,14 +42,13 @@ function active(rows, synced = true) {
 {
   const [v] = active([['card', 80, null, 'purchase']]);
   const terms = v.plannedPeriodCloseTerms;
-  ok(!Object.hasOwn(terms, 'cardRepaymentAdjustment')
-    && !Object.hasOwn(v.predictedEndingBalanceTerms, 'cardRepaymentAdjustment'),
-    'an unpaid minimum beside a budgeted purchase is not cancelled by a credit adjustment', JSON.stringify(terms));
-  ok(terms.identity === 'opening-plus-income-minus-bills-budget-and-annual-savings',
-    'the close identity keeps the minimum inside the bill load', terms.identity);
-  const sum = terms.opening + terms.incomeAdded - terms.periodBillLoad - terms.budgetHold - terms.annualSavingsNeed;
+  ok(terms.cardRepaymentAdjustment === -25 && v.predictedEndingBalanceTerms.cardRepaymentAdjustment === -25,
+    'one 25 offset leaves the original bill intact', JSON.stringify(terms));
+  ok(terms.identity === 'opening-plus-income-minus-bills-budget-and-annual-savings-and-card-repayment-adjustment',
+    'the close names the adjustment', terms.identity);
+  const sum = terms.opening - terms.cardRepaymentAdjustment + terms.incomeAdded - terms.periodBillLoad - terms.budgetHold - terms.annualSavingsNeed;
   ok(Math.round(sum * 100) === Math.round(v.plannedPeriodClose * 100), 'the close terms sum to the close', String(sum));
-  ok(v.plannedPeriodClose === 1325, 'the close is 500 + 1,000 − 25 − 150 = 1,325.00', String(v.plannedPeriodClose));
+  ok(v.plannedPeriodClose === 1350, 'the close is 500 + 1,000 − 150 = 1,350.00', String(v.plannedPeriodClose));
 }
 {
   const [v] = active([]);

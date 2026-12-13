@@ -12,6 +12,9 @@
   // when another movement is unresolved. Keep it out of ordinary line
   // fields and aggregates; only the shared display hold may read it.
   const provedSentByLine = new WeakMap();
+  // Private planning evidence only. Never a payment or a cash movement.
+  const budgetedPurchases = new WeakSet();
+  const currentMinimumCards = new WeakMap();
   const purchaseCarryByCard = new WeakMap();
   const confirmedPaymentSent = line => provedSentByLine.get(line) || null;
   const BALANCE_VERDICTS = ['stale', 'current', 'not-assessed', 'undated', 'after-as-of'];
@@ -729,6 +732,11 @@
           if (role === 'current') card.pending.push(published);
           continue;
         }
+        if (role === 'current' && kind === 'charge' && value > 0 && classification?.kind === 'spend'
+            && classification.householdSpending === true && !classification.tagged && !classification.needsConfirmation
+            && !tx.representedBill && tx.pending === false && tx.savingsPostingEvidence === 'posted'
+            && !replaced && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.contradictoryEvidence)
+          budgetedPurchases.add(published);
         card.posted.push(published);
         if (value == null) { issues.push('transaction-amount-unqualified'); continue; }
         total += value;
@@ -1165,6 +1173,8 @@
   function earlyMinimumPayments(minimums, start, cycleOf, expectedMinimums) {
     const result = new Map();
     const billRows = minimumBillRows.get(minimums) || [];
+    const ownMinimums = new Set();
+    currentMinimumCards.set(result, ownMinimums);
     for (const { debtId } of minimums) {
       const rows = billRows.filter(part => part.debtId === debtId);
       // A proof withdrawn for one occurrence of this card (Bills' paymentReversed) makes the card's combined minimum verdict unknown,
@@ -1175,6 +1185,7 @@
       }
       if (rows.length !== 1) continue;
       const { row } = rows[0];
+      if (row && !row.carriedRemainder && row.date >= start) ownMinimums.add(String(debtId));
       // These fields come from Forecast.minimumPaymentFor, not from a card
       // amount, pending row, or an inferred matching date.
       if (!['paid', 'partial'].includes(row.householdPaymentStatus)
@@ -1371,8 +1382,8 @@
       const value = cents(paid.amount);
       return value != null && value > 0 ? value : 0;
     };
-    // The part of the minimum still reserved because counted charges spilled onto it and no posted payment has cancelled
-    // that spill. target − countedOffset − beyondNetted stays equal to the deduction: countedOffset gives those cents back.
+    // Retain the part of a minimum without a verified payment or an
+    // overlapping budgeted purchase. Settlement remains independent.
     const unpaidMinimumSpill = (targetCents, countedCents, minimumCents, cardId, occurrenceMinimumPaid) => {
       const countedKnown = countedCents > 0 ? countedCents : 0;
       const above = Math.max(0, targetCents - minimumCents);
@@ -1386,8 +1397,22 @@
       // The occurrence payment may already include the generic debit. Count
       // the larger proved coverage, not the sum of the two views of it.
       const occurrenceCents = cents(occurrenceMinimumPaid?.amount) || 0;
-      const ordinaryKept = spill - Math.min(spill, genericPaid);
-      const kept = spill - Math.min(spill, Math.max(genericPaid, occurrenceCents));
+      // #2496. A budgeted purchase on this card and its current
+      // minimum share the same planned payment. Count that overlap once,
+      // whether or not a payment has arrived. Keep other cards, arrears,
+      // pending charges, and Savings-backed purchases out of this proof.
+      const source = published(cardId);
+      let planned = 0;
+      if (spill && publication.role === 'current' && currentMinimumCards.get(split?.occurrencePaid)?.has(String(cardId))
+          && issuerLeft === null && !scoped(cardId) && !hasUnassignedReversal
+          && source?.postedCoverage === 'complete-provider-response') {
+        for (const row of source.posted) {
+          if (budgetedPurchases.has(row) || row.kind === 'refund') planned += cents(row.amount);
+        }
+        planned = Math.max(0, Math.min(planned, spill));
+      }
+      const ordinaryKept = spill - Math.min(spill, Math.max(genericPaid, planned));
+      const kept = spill - Math.min(spill, Math.max(genericPaid, occurrenceCents, planned));
       return { kept, trust: kept < ordinaryKept ? occurrenceMinimumPaid.trust : 'calculated' };
     };
     const beyondOf = id => {
@@ -1445,8 +1470,8 @@
       const { kept, trust: spillTrust } = unpaidMinimumSpill(targetCents, countedCents || 0, minimumCents, card.id, occurrenceMinimumPaid);
       const amount = due - netted + kept;
       // The two parts of target − deduction, published so a reader can show them without subtracting totals (OD-033; desk,
-      // Plan #6: no catch-all offset): countedOffset = min(target, alreadyCounted) less the unpaid minimum spill those
-      // charges no longer cancel (OD-088); beyondNetted = the part of the cash paid beyond the minimum netted here.
+      // Plan #6: no catch-all offset): countedOffset = min(target, alreadyCounted) less any unproved overlap those
+      // charges cannot offset; beyondNetted = the part of the cash paid beyond the minimum netted here.
       // target − countedOffset − beyondNetted = amount, per line.
       const offset = Math.min(targetCents, countedCents || 0) - kept;
       return { amount: amount / 100,

@@ -1,20 +1,8 @@
 'use strict';
 
-// #1829 is superseded by D12 / OD-088. Desk ruling (E) treated a card purchase already in the Budget as satisfying
-// the minimum, so the planned close dropped the minimum beside those purchases. OD-088: an unpaid minimum due in the
-// pay period counts against the close until a posted payment lands. The purchase does not cancel it. On the invented
-// card-coverage world (opening 500.00, income 1,000.00, one 25.00 card minimum, a 150.00 groceries hold), every
-// expected figure below is hand arithmetic on that ledger, with no payment yet:
-//
-//   no card purchase   close 500 + 1,000 − 25 − 150 = 1,325.00
-//   80.00 purchase     the 80.00 sits inside the 150.00 hold and does not pay the minimum:
-//                      close 500 + 1,000 − 25 − 150 = 1,325.00 (ruling (E) had dropped the 25.00 and closed at 1,350.00)
-//   10.00 purchase     the 10.00 does not reduce the unpaid minimum:
-//                      close 500 + 1,000 − 25 − 150 = 1,325.00 (ruling (E) had kept only 15.00 and closed at 1,335.00)
-//   300.00 purchase    the hold rises to the 300.00 spent, and the unpaid minimum still counts:
-//                      close 500 + 1,000 − 300 − 25 = 1,175.00 (ruling (E) had closed at 1,200.00)
-//
-// The next period opens from that close, and the close is the opening plus Balance After Deductions.
+// #2496. Income 1000 plus opening 500 less the larger of the 150 hold
+// and grocery spending. Only the minimum above spending costs extra.
+// The card still owes its minimum until a payment actually posts.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -64,15 +52,16 @@ function proveCardMinimumCloseOnce() {
   const world = inventedWorld();
   for (const [purchase, hold, close] of [
     [0, GROCERIES, OPENING + INCOME - MINIMUM - GROCERIES],
-    [80, GROCERIES, OPENING + INCOME - MINIMUM - GROCERIES],
-    [10, GROCERIES, OPENING + INCOME - MINIMUM - GROCERIES],
-    [300, 300, OPENING + INCOME - 300 - MINIMUM],
+    [80, GROCERIES, 1350],
+    [10, GROCERIES, 1335],
+    [300, 300, 1200],
   ]) {
     const name = '#1829 with a ' + purchase + '.00 card purchase';
     const { active, next } = read(world, purchase);
     assert.equal(active.plannedPeriodCloseTerms.opening, OPENING, name + ': the invented opening');
     assert.equal(active.plannedPeriodCloseTerms.budgetHold, hold, name + ': the groceries hold');
-    assert.equal(active.plannedPeriodClose, close, name + ': the unpaid minimum still counts (hand arithmetic)');
+    assert.equal(active.bills.find(b => b.id === 'travel').remaining, MINIMUM);
+    assert.equal(active.plannedPeriodClose, close, name + ': the plan deducts the overlap once');
     assert.equal(active.plannedPeriodClose, OPENING + active.balanceAfterDeductions,
       name + ': the close is the opening plus Balance After Deductions');
     assert.equal(next.plannedPeriodCloseTerms.opening, close, name + ': the next period opens from that close');

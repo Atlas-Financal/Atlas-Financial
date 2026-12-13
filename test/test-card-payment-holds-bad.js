@@ -1,15 +1,8 @@
 'use strict';
-// #1723, read with OD-088. Pay 1,000; a 25 card minimum due today; 300 of card grocery purchases, all of
-// them in the Household budget hold. The unpaid minimum still counts: Balance After Deductions and the
-// Stack surplus are 1,000 − 300 − 25 = 675. A posted payment cancels only the part of that minimum it
-// covers (20 leaves 695; the minimum or more leaves 700). The card-side receipt is an unconfirmed credit.
-// Atlas matches nothing (rule 17): Spent stays withheld, and the bounded deduction does not take the
-// minimum off a second time.
-//
-// Path: the invented observation -> the real live plan -> Forecast.recommend ->
-// the real Stack page scripts (the waterfall). The simulator case
-// card-payment-holds-bad proves the same ledger in the gate. Invented household only.
-// `node test/test-card-payment-holds-bad.js`
+// #2496. With income 1000 and 300 of posted purchases already in
+// Budget, the 25 minimum costs no additional planned cash. Surplus is
+// 700 before or after payment. Another 50 purchase reduces it to 650.
+// Unclassified credits cannot prove repayment or reduce purchases.
 const assert = require('node:assert/strict');
 const Live = require('../scripts/live-plan');
 const { loadStackPage } = require('./lib/budget-page-harness');
@@ -34,8 +27,8 @@ const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expecte
 const text = h => (h || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
 const MINIMUM = 25;
-const RESERVED = 1000 - 300 - MINIMUM;
-const released = amount => 1000 - 300 - Math.max(0, MINIMUM - Math.min(amount, MINIMUM));
+const RESERVED = 1000 - 300;
+
 const PURCHASES = [['card', 300, null, 'purchase']];
 const payment = amount => [['bills', amount, null, 'cash'], ['card', -amount, null, 'credit']];
 
@@ -59,18 +52,18 @@ async function serve(rows) {
 (async () => {
   console.log('1. No payment yet');
   const none = await serve(PURCHASES);
-  eq([none.bad, none.surplus], [RESERVED, RESERVED], 'both figures keep the unpaid minimum: 1,000 − 300 − 25 = 675');
-  eq(none.surplusLine, 'Surplus after deductions +$675', 'the Stack waterfall prints that surplus');
+  eq([none.bad, none.surplus], [RESERVED, RESERVED], 'the shop includes the planned minimum: 1,000 − 300 = 700');
+  eq(none.surplusLine, 'Surplus after deductions +$700', 'the Stack waterfall prints that surplus');
 
   // 300 returns the card to exactly its stored balance (ChatGPT Stand-in, #1845 blocker 1): the dated exact MATCH is proven since #1849.
   for (const amount of [20, 25, 100, 300]) {
-    const expected = released(amount);
+    const expected = RESERVED;
     console.log(`2. A ${amount} card payment posts, nothing else changed`);
     const paid = await serve([...PURCHASES, ...payment(amount)]);
     eq(paid.spent, null, 'the unconfirmed card-side credit still withholds Spent (nothing matched)');
     eq([paid.bad, paid.surplus], [expected, expected], 'the posted payment cancels only the minimum it covers');
     eq(paid.surplusLine, 'Surplus after deductions +$' + expected, 'the waterfall surplus is that figure');
-    eq(paid.close - none.close, expected - RESERVED, 'the Bills close moves with the released minimum');
+    eq(paid.close - none.close, expected - RESERVED, 'payment does not deduct the minimum again');
   }
 
   console.log('3. The bounded deduction is never surer than its inputs (ChatGPT Stand-in, #1845 blocker 2)');

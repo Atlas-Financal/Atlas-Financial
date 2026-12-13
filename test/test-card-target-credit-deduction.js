@@ -8,8 +8,8 @@
  *   due       = max(0, target − charges already counted above)          (a refund never hands cash back: floored)
  *   deduction = due + the unpaid minimum those charges spilled onto
  *             − min(paid beyond the minimum, max(0, due − minimum))
- * OD-088 amends ruling (E): counted charges offset above the minimum first, and the spill onto the minimum stays
- * in the deduction until a posted payment cancels it. A card with nothing counted above is unchanged.
+ * #2496. Posted household purchases on the same card offset the planned
+ * minimum. Without that evidence the previous unpaid reserve still applies.
  * Balance After Deductions takes one named term, cardRepaymentAdjustment = Σ deductions − Σ minimums (the bills already hold
  * the minimums). Surplus keeps its identity: Surplus = BAD + held outflows + cash paid beyond a minimum, the same Credit term
  * in both. Current and upcoming views only; a completed view keeps its remainder.
@@ -120,9 +120,7 @@ function advise(rows, engine = F, extra = {}) {
 }
 const active = r => r.payPeriodViews.find(p => p.role === 'active') || r.payPeriodViews.find(p => p.evidenceState === 'live');
 {
-  // An 80 grocery purchase on the card: target max(25, 80) = 80, all already in the groceries hold. The whole
-  // 25 minimum spills onto that purchase. No payment has posted, so OD-088 keeps it: 1,000 − 25 − 150 = 825,
-  // and the cancelling adjustment is absent. Ruling (E) had released the 25 (850, adjustment −25).
+  // Budget includes 80 of groceries. The 25 stays due but adds no planned cost.
   const rows = [['card', 80, null, 'purchase']];
   const observed = { edit: x => {
     synced(x);
@@ -130,25 +128,23 @@ const active = r => r.payPeriodViews.find(p => p.role === 'active') || r.payPeri
   } };
   const r = advise(rows, F, observed), v = active(r), old = active(advise(rows, OLD, observed));
   ok(cents(old.balanceAfterDeductions) === 82500, 'main: 825.00 (the 25 minimum and the 80 purchase both deducted)');
-  ok(cents(v.balanceAfterDeductions) === 82500 && !Object.hasOwn(v.predictedEndingBalanceTerms, 'cardRepaymentAdjustment')
-    && v.predictedEndingBalanceTerms.closes === true, 'the unpaid minimum still counts beside the purchase: 825.00, no cancelling adjustment, terms close',
+  ok(cents(v.balanceAfterDeductions) === 85000 && v.predictedEndingBalanceTerms.cardRepaymentAdjustment === -25
+    && v.predictedEndingBalanceTerms.closes === true, 'the 80 shop overlaps the minimum: 850.00, terms close',
     JSON.stringify(v.predictedEndingBalanceTerms));
   const s = v.stackSummary.surplus, b = v.stackSummary.creditBreakdown;
-  ok(cents(s.amount) === cents(v.balanceAfterDeductions) && s.terms.credit === 25,
-    'Surplus = Balance After Deductions (nothing held, nothing beyond), its Credit term the unpaid 25.00 minimum');
-  ok(b && b.rows[0].debtId === 'travelvisa' && cents(b.rows[0].amount) === 8000 && b.rows.slice(1).every(r => r.amount === null && r.trust === 'unavailable') && !Object.hasOwn(b, 'alreadyCounted') && b.total === 25,
-    'the dropdown (OD-033): Travel still to pay back 80.00 (nothing paid back), no "Already counted above" row (Dale, 7121410691), Credit 25.00', JSON.stringify(b));
+  ok(cents(s.amount) === cents(v.balanceAfterDeductions) && s.terms.credit === 0,
+    'Surplus = Balance After Deductions (nothing held, nothing beyond), no duplicate Credit deduction');
+  ok(b && b.rows[0].debtId === 'travelvisa' && cents(b.rows[0].amount) === 8000 && b.rows.slice(1).every(r => r.amount === null && r.trust === 'unavailable') && !Object.hasOwn(b, 'alreadyCounted') && b.total === 0,
+    'the dropdown (OD-033): Travel still to pay back 80.00 (nothing paid back), no "Already counted above" row (Dale, 7121410691), Credit 0.00', JSON.stringify(b));
   const line = v.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
   ok(cents(line.stillToPayBack.amount) === cents(b.rows[0].amount) && cents(line.target.amount) === 8000 && cents(line.paidToward.amount) === 0,
     'the dropdown row is the Credit tile\'s Still to pay back, one figure: its 80.00 target less 0.00 paid back');
 }
 {
-  // Plus 9.00 of interest (not counted above): target 89, counted 80. The 80 covers the 64 above the minimum
-  // and spills 16 onto it; the uncovered 9 is the rest of that minimum. No payment, so the deduction is the
-  // whole 25: 1,000 − 25 − 150 = 825. Ruling (E) had kept only the 9 (841, card term −16).
+  // Interest adds 9 beyond the 80 already planned, leaving 841.
   const v = active(advise([['card', 80, null, 'purchase'], ['card', 9, null, 'purchase', { payee: 'INTEREST CHARGES', category_name: 'Interest' }]]));
-  ok(cents(v.balanceAfterDeductions) === 82500 && cents(v.stackSummary.surplus.terms.credit) === 2500,
-    'the unpaid minimum stays reserved beside the interest: Credit 25.00, Balance After Deductions 825.00', JSON.stringify([v.balanceAfterDeductions, v.stackSummary.surplus.terms]));
+  ok(cents(v.balanceAfterDeductions) === 84100 && cents(v.stackSummary.surplus.terms.credit) === 900,
+    '80 is inside the grocery hold: Credit 9.00, Balance After Deductions 841.00', JSON.stringify([v.balanceAfterDeductions, v.stackSummary.surplus.terms]));
 }
 {
   // No card activity: the target is the minimum, so the remainder and its terms are main's exactly. The card's provider
@@ -272,10 +268,10 @@ console.log('5. Consumers carry the signed card term as published (review 710664
     return out;
   };
   const interest = n => ['card', n, null, 'purchase', { payee: 'INTEREST CHARGES', category_name: 'Interest' }];
-  // Invented: income 1,000, the 25 minimum, groceries 150. Purchase 80: the unpaid minimum stays, no card
-  // term, 825 (OD-088). Interest 40: target 40, nothing counted above, term +15, 810. Interest 25: target 25
+  // Invented: income 1,000, the 25 minimum, groceries 150. Purchase 80: the same-card minimum overlaps spending, card
+  // term -25, 850. Interest 40: target 40, nothing counted above, term +15, 810. Interest 25: target 25
   // equals the minimum, no term, 825.
-  for (const [name, rows, term, bad] of [['purchase 80', [['card', 80, null, 'purchase']], null, 82500],
+  for (const [name, rows, term, bad] of [['purchase 80', [['card', 80, null, 'purchase']], -2500, 85000],
     ['interest 40', [interest(40)], 1500, 81000], ['interest 25', [interest(25)], null, 82500]]) {
     const x = world(rows, { edit: synced });
     const o = Live.fromObservation(x);
@@ -366,14 +362,13 @@ console.log('7. Already counted above agrees with what the Household budget hold
     JSON.stringify([holdOf(ref, 'groceries'), rl.deduction]));
   // #1723: with the card's evidence proven (dated), the unconfirmed credit is the only gap. It can only lower Spent, so the
   // known rows bound the deduction: the target is at most 100.00 (the purchase), all of it already counted above by the hold.
-  // OD-088: that credit is not a posted payment, so the 25.00 it spilled onto stays reserved, estimated. Spent stays
-  // withheld and the credit stays unmatched (rule 17).
+  // The credit stays unmatched. The grocery alone covers the planned amount.
   const bounded = active(advise([['card', 100, null, 'purchase'], ['card', -100, null, 'refund']]));
   const bl = travel(bounded);
   ok(cents(holdOf(bounded, 'groceries')) === 10000 && bl.spent.amount === null && bl.spent.reasons.includes('card-credit-purpose-unconfirmed')
-    && cents(bl.deduction.alreadyCounted) === 10000 && cents(bl.deduction.target) === 10000 && cents(bl.deduction.amount) === 2500
+    && cents(bl.deduction.alreadyCounted) === 10000 && cents(bl.deduction.target) === 10000 && cents(bl.deduction.amount) === 0 && bl.minimumCovered.value !== true
     && bl.deduction.trust === 'estimated',
-    'a standalone refund, card proven: Spent stays withheld; the unconfirmed credit does not cancel the unpaid 25.00 minimum, estimated',
+    'a standalone refund, card proven: Spent stays withheld; the budgeted purchase offsets the planned minimum without proving payment',
     JSON.stringify([holdOf(bounded, 'groceries'), bl.spent, bl.deduction]));
   // A group-parent row (the one form the hold nets): the card withholds its coverage and deducts its whole target.
   const grp = active(advise([['card', 100, null, 'purchase', { is_group: true }]]));

@@ -122,8 +122,8 @@ async function run() {
   const drop1 = readWaterfallDropdown(wf1);
   assert.deepEqual([...drop1.keys()], ['mbna']);
   assert.deepEqual(drop1.get('mbna'), { text: 'Amazon Mastercard Minimum $40 / $120', paid: 40, target: 120 });
-  ok(text(wf1).includes('− Credit $80 Amazon Mastercard Minimum $40 / $120')
-    && !/wf-credit-deduction|Deducted/.test(wf1), 'the equation prints 80 with one separate open minimum');
+  ok(text(wf1).includes('− Credit $0 Amazon Mastercard Minimum $40 / $120')
+    && !/wf-credit-deduction|Deducted/.test(wf1), 'the 120 shop covers the planning line while 80 remains payable');
 
   // 2. Exact minimum paid with unavailable new charges -> Forecast still publishes $0 to pay back (not withheld), and zero "≥".
   console.log('2. Exact minimum paid keeps a published $0 still to pay back, with zero "≥" marks');

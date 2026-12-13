@@ -267,6 +267,7 @@
     // apart from a still-unresolved carry (see unconfirmedCards below). An undated row has no period: null, held cautiously.
     const cardIssues = new Map();
     const pendingUnsortedCards = new Set();
+    const periodInterest = new Map();
     const pendingPurchaseCycleStart = aggregate ? spendingCycle(plan, asOf)?.start : null;
     const cardIssue = (account, code, period, ref) => {
       if (!account) { issue(code, ref); return; }
@@ -429,6 +430,12 @@
       if (!account || !(amount > 0) || paymentLike(tx)) continue;
       if (payDownInterest(tx)) continue;
       const cls = classifyCurrentPeriodTransaction(tx, plan, { packet });
+      // Interest is part of this card's target but not a grocery purchase.
+      // A payment that covers it cannot also be excess principal.
+      if (cls.kind === 'interest' && pendingPurchaseCycleStart && tx.pending === false
+          && tx.savingsPostingEvidence === 'posted' && spendingCycle(plan, tx.date)?.start === pendingPurchaseCycleStart) {
+        periodInterest.set(account, (periodInterest.get(account) || 0) + amount);
+      }
       const pendingMatchingCardPaidBill = tx.pending === true
         && (tx.pendingMatchingCardPaidBill === true
           || cls.reason === 'pending-matching-card-paid-bill')
@@ -1276,7 +1283,7 @@
           // #2496. Only a closed set of verified Bills payments against this
           // period's ordinary purchases can establish excess principal. Never
           // apply that shortcut to an older hold or a scheduled allocation.
-          const cashTarget = Math.max(purchased, minimums[0]?.cents ?? 0);
+          const cashTarget = Math.max(purchased + (periodInterest.get(account) || 0), minimums[0]?.cents ?? 0);
           // OD-044. A qualified, unambiguous posted note already proves
           // the destination. Its later issuer mirror is the same debit.
           const confirmedDestination = pair => pair.cash.tx !== pair.card.tx

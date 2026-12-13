@@ -9,9 +9,8 @@
 //   Target = max(minimum 25, new charges 65, over-limit 0) = 65; Still to pay back = 65 − 0 = 65.
 //   Purchase reserve = 65 (the redemption pays none of it).
 //   The 65.00 purchase is already in the 150.00 groceries hold. It spills onto the whole 25.00 minimum.
-//   No posted payment cancels that spill (OD-088), and the redemption is not a payment, so the deduction
-//   stays 25.00 and the card term is 0.
-//   Balance After Deductions = 1,000 − 25 − 150 = 825, the same as with no redemption.
+//   Budget includes the purchase, so the planned deduction is zero.
+//   Income 1,000 less 150 leaves 850, with or without the redemption.
 //   Ruling E cancelled that minimum (card term −25) and published 850.
 //
 // A pending redemption, or a credit without the bank's redemption description, still withholds Spent.
@@ -69,7 +68,7 @@ function read(world, rows, cardBalance) {
 function proveRewardsRedemptionCardTarget() {
   const world = inventedWorld();
   // 1,000 − 25 minimum − 150 groceries. The 65 purchase is inside the hold and does not cancel the unpaid minimum.
-  const bad = INCOME - MINIMUM - GROCERIES;
+  const bad = INCOME - GROCERIES;
   for (const [name, rows] of [['no redemption (control)', []], ['a posted 20.00 rewards redemption', [redemption()]]]) {
     const { view, line } = read(world, [purchase, ...rows]);
     assert.equal(line.spent.amount, PURCHASE, name + ': Spent is the purchase only');

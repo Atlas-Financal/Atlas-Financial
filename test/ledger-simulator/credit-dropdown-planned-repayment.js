@@ -136,8 +136,8 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(before.view.stackSummary.credit.totals.minimumsDue.amount, 20);
   assert.equal(before.view.stackSummary.credit.totals.minimumsPaidCapped.amount, 0);
   assert.equal(before.rowOf('travelvisa'), 'Travel $0 / $100');
-  assert.equal(before.tile, '− Credit $20');
-  assert.equal(before.view.stackSummary.surplus.amount, 830, 'case 1: Surplus 1,000 − 150 − 20 = 830 before the payment');
+  assert.equal(before.tile, '− Credit $0');
+  assert.equal(before.view.stackSummary.surplus.amount, 850, 'case 1: the shop is already inside the 150 hold');
 
   // Then a 100 payment to the card posts, paired to it: the paid figure is the capped 20, never 100,
   // and the Surplus rises by exactly the 20 minimum the payment absorbed (#2138's arithmetic).
@@ -149,8 +149,8 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(after.rowOf('travelvisa'), null, 'no spending or minimum remains');
   assert.equal(after.tile, '− Credit $0', 'the zero deduction stays visible');
   assert.equal(after.view.stackSummary.surplus.amount, 850, 'case 1: Surplus 1,000 − 150 = 850 after the payment');
-  assert.equal(after.view.stackSummary.surplus.amount - before.view.stackSummary.surplus.amount, 20,
-    'case 1: the Surplus rises by the 20 minimum, no more');
+  assert.equal(after.view.stackSummary.surplus.amount - before.view.stackSummary.surplus.amount, 0,
+    'case 1: the payment changes the minimum status, not Surplus');
 
   // Dale's example. Budget already counts the full 200. The 150 goes to Travel and meets its 20 minimum.
   const progress = await read(world, [['card', 200, null, 'purchase'], ...postedPayment(150)]);
@@ -205,7 +205,8 @@ async function proveCreditDropdownPlannedRepayment() {
     const uncertain = await read(world, [purchase, unsupported]);
     assert.equal(uncertain.line('travelvisa').currentPurchaseRepayment.amount, null);
     assert.equal(uncertain.rowOf('travelvisa'), 'Travel — / $100', 'retain known spend beside an unknown repayment');
-    assert.equal(uncertain.tile, '− Credit $20');
+    assert.equal(uncertain.tile, '− Credit $0', 'the confirmed purchase already covers the planning line');
+    assert.notEqual(uncertain.line('travelvisa').minimumCovered.value, true, 'the payment itself remains unproved');
   }
 
   // Case 5: a partial posted paired payment of 12 against the 20 minimum: paid-so-far 12 of 20,
@@ -302,9 +303,9 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(earlyLine.deduction.amount, 0, 'the Credit deduction agrees with the published Surplus term');
   const partlyEarly = await read(world, [countedPurchase, ...priorPair(12)], { ...dueWindow, earlyPayment: 12 });
   assert.equal(partlyEarly.line('travelvisa').minimumCovered.value, false);
-  assert.equal(partlyEarly.line('travelvisa').deduction.amount, 88, 'only the proved part of the spill is cancelled');
+  assert.equal(partlyEarly.line('travelvisa').deduction.amount, 0, 'the current purchase covers the planning amount even with only 12 paid early');
   const unconfirmedEarly = await read(world, [countedPurchase, ...priorPair(100)], { ...dueWindow, earlyPayment: 100, confirmed: false });
-  assert.equal(unconfirmedEarly.line('travelvisa').deduction.amount, 100, 'unconfirmed evidence cancels no spill');
+  assert.equal(unconfirmedEarly.line('travelvisa').deduction.amount, 0, 'the budgeted purchase alone establishes the overlap');
   const noSpill = await read(world, priorPair(100), { ...dueWindow, earlyPayment: 100 });
   assert.equal(noSpill.line('travelvisa').deduction.amount, 100, 'the no-charge period outflow is unchanged');
 

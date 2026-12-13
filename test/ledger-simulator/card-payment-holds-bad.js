@@ -1,18 +1,9 @@
 'use strict';
 
-// #1723, read with OD-088. The payment's card-side receipt arrives as a credit whose purpose is unconfirmed
-// (it could be a refund), which withholds Spent. The deduction stays bounded by the card's known rows, estimated.
-// It must not fall back to the minimum as if none of the purchases were counted, on top of the minimum OD-088
-// already reserves. Atlas still matches nothing (rule 17).
-//
-// Hand arithmetic, not read back from Forecast:
-//   pay 1,000; card minimum 25; card purchases 300, all of them in the Household budget hold.
-//   Before a payment the unpaid minimum still counts: 1,000 − 300 − 25 = 675.
-//   A posted 20 cancels 20 of that minimum: 1,000 − 300 − 5 = 695.
-//   A posted payment of the minimum or more cancels it once: 1,000 − 300 = 700.
-//   The unconfirmed receipt does not take another 25 off those figures.
-//   A further 50 purchase is spending: 675 − 50 = 625.
-// Invented household only.
+// #2496. With income 1000 and 300 of posted purchases already in
+// Budget, the 25 minimum costs no additional planned cash. Surplus is
+// 700 before or after payment. Another 50 purchase reduces it to 650.
+// Unclassified credits cannot prove repayment or reduce purchases.
 const assert = require('node:assert/strict');
 const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
@@ -37,8 +28,8 @@ function loadInventedWorld() {
 
 const world = loadInventedWorld();
 const PAY = 1000, MINIMUM = 25, PURCHASES = 300;
-const RESERVED = PAY - PURCHASES - MINIMUM;
-const released = amount => PAY - PURCHASES - Math.max(0, MINIMUM - Math.min(amount, MINIMUM));
+const RESERVED = PAY - PURCHASES;
+
 const BILLS = 2000;
 
 // Hand-written rows: [account, amount, date, kind, extra]. A card payment is the
@@ -70,24 +61,24 @@ function proveCardPaymentHoldsBad() {
   assert.deepEqual([none.income, none.bills, none.hold], [PAY, MINIMUM, PURCHASES],
     'the hand-written ledger reaches Forecast as written');
   assert.deepEqual([none.bad, none.surplus], [RESERVED, RESERVED],
-    'the unpaid minimum still counts beside purchases already in the budget: 1,000 − 300 − 25 = 675');
+    'budgeted spending absorbs the minimum: 1,000 − 300 = 700');
 
   // PURCHASES returns the card to exactly its stored balance (ChatGPT Stand-in, #1845 blocker 1; proven since #1849).
   for (const amount of [MINIMUM - 5, MINIMUM, 100, PURCHASES]) {
-    const expected = released(amount);
+    const expected = RESERVED;
     // The card-side receipt as the ledger reads it when its purpose is not confirmed.
     const paid = read([...purchases(), ...payment(amount)]);
     assert.deepEqual([paid.spent.amount, paid.spent.reasons.includes('card-credit-purpose-unconfirmed')], [null, true],
       `the ${amount} receipt stays an unconfirmed credit, and Spent stays withheld (nothing is matched)`);
     assert.deepEqual([paid.bad, paid.surplus], [expected, expected],
-      `a posted ${amount} cancels only the minimum it covers, and the unconfirmed receipt takes nothing more`);
+      `a posted ${amount} leaves the budgeted purchase counted just once`);
     assert.deepEqual([paid.deduction.trust, paid.trust], ['estimated', 'estimated'], 'and both say they rest on an estimate');
-    assert.equal(paid.close - none.close, expected - RESERVED, `the close moves with the released minimum (${amount})`);
+    assert.equal(paid.close - none.close, expected - RESERVED, `the close is unchanged (${amount})`);
 
     // The same payment with its card-side receipt confirmed as a payment by the ledger.
     const confirmed = read([...purchases(), ...payment(amount, { kind: 'card-payment' })]);
     assert.deepEqual([confirmed.bad, confirmed.surplus], [expected, expected],
-      `a confirmed ${amount} payment releases the same minimum`);
+      `a confirmed ${amount} payment also leaves the plan unchanged`);
   }
 
   const more = read(purchases(50));
