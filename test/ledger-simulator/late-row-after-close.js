@@ -113,6 +113,8 @@ async function proveLateRowAfterClose() {
   const after = await show(linked(post), held);
   assert.deepEqual(after.closed, initial.closed);
   assert.deepEqual(after.current, (await show(post.data, held)).current, 'the actual charge stays in the new Budget');
+  assert.equal(linked(await read(16, [pending])).liveOverlay.previousBudgetReview, undefined,
+    'if the bank shows the authorization again without the posting, withdraw the correction');
   for (const events of [[pending], [pending, { ...final, raw: {} }], [pending, { ...final, payee: 'Different shop' }],
     [pending, final, charge(930004, 'card', 700, 15, 15), charge(930005, 'card', -700, 15, 15)]]) {
     const ambiguous = session();
@@ -126,6 +128,9 @@ async function proveLateRowAfterClose() {
   together(first);
   const arrived = await read(17, both);
   const combined = await show(together(arrived), mixed);
+  assert.equal(combined.original, 2208.14);
+  assert.match(combined.html, /Original close/);
+  assert.deepEqual(combined.cash, (await show(arrived.data, mixed)).cash);
   assert.deepEqual(combined.closed, updated.closed, 'add 200, release 80, count neither twice');
   assert.deepEqual((await show(together(await read(18, both)), mixed)).closed, updated.closed);
   const partial = session();

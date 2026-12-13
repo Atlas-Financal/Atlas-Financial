@@ -4,6 +4,9 @@
 // credential store or restart/deploy survival promise.
 const { isDeepStrictEqual } = require('node:util');
 const Forecast = require('../public/forecast');
+// The refresh key includes loaded modules. Load the comparison before
+// taking that key so the first qualified response can be reused.
+const PreviousBudget = require('./previous-budget-evidence');
 const SCHEMA = 'atlas-provider-observation-memory/v1';
 const ACCOUNT = 'id name display_name institution_name institution type subtype type_name currency balance available_balance available credit_limit limit updated_at balance_as_of balance_last_update date_last_fetched last_fetch plaid_last_successful_update status'.split(' ');
 const CATEGORY = 'id name display_name is_income exclude_from_totals exclude_from_budget is_group is_group_parent archived is_archived group_id'.split(' ');
@@ -602,7 +605,7 @@ function create() {
       let previousBudget = kept?.householdAccountId === clearDisplay?.householdAccountId ? slot?.previousBudget : null;
       if (retained && clearDisplay === retained) {
         try {
-          previousBudget = require('./previous-budget-evidence').advance(previousBudget, retained, activity, evidence.payload);
+          previousBudget = PreviousBudget.advance(previousBudget, retained, activity, evidence.payload);
         } catch (_) { previousBudget = null; } // A historical gap cannot block the live display.
       }
       slot = { context, evidence: { schema: SCHEMA, payload: sourceInputs(evidence.payload),

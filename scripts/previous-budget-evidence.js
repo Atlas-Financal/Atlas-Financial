@@ -4,7 +4,6 @@
 // contains totals, not identities. Never try to infer membership from a
 // difference between totals. Only anonymous category figures leave here.
 const { isDeepStrictEqual } = require('node:util');
-const Observer = require('./provider-observe');
 
 function indexBy(items, key) {
   const out = new Map();
@@ -50,6 +49,7 @@ function read(data, activity, payload) {
 // bank rows, not account numbers or provider IDs. Two opposing entries
 // would be invisible in the balance difference alone.
 function otherCardRows(rows, account, ref, start) {
+  const Observer = require('./provider-observe');
   const checks = rows.filter(row => row.providerAccountId === account && row.date >= start
     && Observer.cardCoverageReference(row) !== ref).map(row => JSON.stringify([
       Observer.cardCoverageReference(row), row.date, row.amount, row.currency, row.savingsPostingEvidence,
@@ -64,6 +64,7 @@ function pendingProof(budget, payload, start) {
   }
   const proof = new Map();
   if (pending.size) {
+    const Observer = require('./provider-observe');
     const rows = Observer.normalizeLunchMoneyPayload(payload).transactions;
     const originals = indexBy(rows, Observer.cardCoverageReference);
     for (const ref of pending) {
@@ -93,6 +94,7 @@ function replaced(old, ref, base, next, payload) {
   if (next.transactions.some(tx => tx !== post && tx.atlasAccountId === old.account
       && (tx.date > before.asOf || (tx.originalMerchant === old.merchant && tx.date >= base.start)))) return false;
   if (!base.proof.has(ref)) return false;
+  const Observer = require('./provider-observe');
   const bank = Observer.normalizeLunchMoneyPayload(payload).transactions;
   const matches = bank.filter(tx => Observer.cardCoverageReference(tx) === ref);
   const postings = matches.filter(tx => tx.savingsPostingEvidence === 'posted');
@@ -122,8 +124,24 @@ function advance(previous, display, activity, payload) {
   const verified = new Map(previous.verified);
   for (const [id, initial] of base.budget) {
     const current = next.budget.get(id);
-    if (!current || current.planned !== initial.planned) continue;
+    if (!current || current.planned !== initial.planned) {
+      verified.delete(id);
+      continue;
+    }
     const prior = verified.get(id)?.reading || initial;
+    const replacements = new Map(verified.get(id)?.replacements || []);
+    // An independently proved posting can age out of a read. A changed
+    // posting, duplicate claim or returning hold is different evidence.
+    if ([...replacements].some(([ref, previousPost]) => {
+      if (!next.byRef.has(ref)) return false;
+      const post = next.byRef.get(ref);
+      return !post || post.savingsPostingEvidence !== 'posted' || post.amount !== previousPost.amount
+        || post.date !== previousPost.date || post.originalMerchant !== previousPost.merchant
+        || post.atlasAccountId !== previousPost.account || post.categoryLabel !== previousPost.category;
+    })) {
+      verified.delete(id);
+      continue;
+    }
     // Losing a row alone says nothing. A changed or reassigned row is
     // a contradiction, so do not keep a correction that used it.
     if (verified.has(id) && [...prior.entries].some(([ref, old]) =>
@@ -136,8 +154,11 @@ function advance(previous, display, activity, payload) {
     for (const [ref, old] of prior.entries) {
       const entry = current.entries.get(ref);
       if (entry && isDeepStrictEqual(old, entry)) continue;
-      if (!entry && replaced(old, ref, base, next, payload)) released.push(old.amount);
-      else { unresolved = true; break; }
+      if (!entry && replaced(old, ref, base, next, payload)) {
+        const post = next.byRef.get(ref);
+        replacements.set(ref, { ...old, date: post.date, amount: post.amount });
+        released.push(old.amount);
+      } else { unresolved = true; break; }
     }
     if (unresolved) continue;
     for (const [ref, entry] of current.entries) {
@@ -154,7 +175,7 @@ function advance(previous, display, activity, payload) {
     if (unresolved || (!added.length && !released.length)) continue;
     const cents = values => values.reduce((sum, value) => sum + Math.round(value * 100), 0);
     if (cents([current.spent, ...released]) !== cents([prior.spent, ...added])) continue;
-    verified.set(id, { reading: current, change: { id, original: initial.spent, planned: initial.planned,
+    verified.set(id, { reading: current, replacements, change: { id, original: initial.spent, planned: initial.planned,
       spent: current.spent, asOf: next.asOf } });
   }
   const rows = [...verified.values()].map(row => row.change);
