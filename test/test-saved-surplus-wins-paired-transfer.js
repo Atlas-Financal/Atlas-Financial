@@ -1,6 +1,6 @@
 'use strict';
 // Two defects in how a past period's surplus is sourced (invented data only):
-//  1. A saved close's own surplus (OD-099) always wins, even over a later live posted transfer in the window.
+//  1. A saved transfer still wins. A saved formula can precede a newly proved transfer.
 //  2. A transfer surplus counts only when both sides of the Bills-to-savings transfer are posted and paired (rule 17).
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -58,6 +58,34 @@ test('the saved close surplus wins over a later live posted transfer in the wind
   record.content.publication.paydayTransferReadAt = MIDNIGHT;
   const surplus = await surplusOf(documentOf(reading(RELOAD, LATER_SWEEP), [record]));
   assert.equal(surplus.amount, SAVED_SWEEP);
+});
+
+test('a later proved sweep replaces the formula on screen only, with the close one tap away', async () => {
+  const record = savedClose(0);
+  record.content.publication.paydayTransferReadAt = MIDNIGHT;
+  const before = structuredClone(record);
+  const saved = record.content.publication.closeStackSurplus;
+  assert.equal(saved.basis, 'period-formula');
+  assert.notEqual(saved.amount, LATER_SWEEP);
+  const live = documentOf(reading(RELOAD, LATER_SWEEP), [record]);
+  const page = await loadStackPage({ data: live });
+  page.selectPeriod(CLOSING);
+  const view = page.context().recommendation.payPeriodViews.find(p => p.start === CLOSING);
+  assert.equal(view.stackSummary.surplus.amount, LATER_SWEEP);
+  assert.equal(view.stackSummary.surplus.basis, 'posted-payday-transfer');
+  assert.equal(view.stackSummary.surplus.asOf, NEW);
+  assert.equal(view.closeStackSurplus.amount, saved.amount);
+  assert.deepEqual(record, before);
+  const html = page.blockHtml('waterfall');
+  assert.match(html, /Transferred Oct 23/);
+  assert.match(html, /<details[^>]*data-original-close/);
+  assert.ok(html.includes(saved.asOf), 'the saved figure keeps its original date');
+  for (const legs of ['savings', 'bills']) {
+    const one = await surplusOf(documentOf(reading(RELOAD, LATER_SWEEP, legs), [record]));
+    assert.equal(one.amount, saved.amount, legs);
+  }
+  const stale = await surplusOf(documentOf(reading(MIDNIGHT, LATER_SWEEP), [record]));
+  assert.equal(stale.amount, saved.amount);
 });
 
 test('one posted leg alone (the Bills debit or the savings receipt) is not proof of a surplus', async () => {

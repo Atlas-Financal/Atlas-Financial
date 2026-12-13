@@ -344,6 +344,22 @@
       + categories + '</section>';
   }
 
+  // The saved amounts and dates come directly from the closing record.
+  // Only a later, qualified difference gets a disclosure.
+  function originalClose(view) {
+    const saved = view.closeStackSurplus, latest = view.stackSummary?.surplus;
+    const revision = view.budgetRevision;
+    const transfer = latest?.basis === 'posted-payday-transfer' && saved?.basis === 'period-formula';
+    if (!view.capturedClose || (!revision && !transfer)) return '';
+    const original = saved && isAmount(saved.amount) && /^\d{4}-\d{2}-\d{2}$/.test(saved.asOf)
+      ? '<p>Surplus · ' + escape(saved.asOf) + '<strong>' + escape(exactMoney(saved.amount)) + '</strong></p>' : '';
+    const budget = revision ? '<p>Budget spent<strong>' + escape(exactMoney(revision.originalBudget)) + '</strong></p>'
+      + revision.rows.map(item => '<p>' + escape(item.label) + '<strong>' + escape(exactMoney(item.original)) + '</strong></p>').join('') : '';
+    if (!original && !budget) return '';
+    return '<details class="wf-original" data-original-close><summary>Original close</summary>'
+      + original + budget + '</details>';
+  }
+
   function html(ctx, state) {
     if (ctx?.settlementFacts) return settlementFactsHtml(ctx.settlementFacts);
     const selected = selectedView(ctx);
@@ -375,7 +391,7 @@
       const date = dueFormat.format(new Date(surplus.asOf + 'T12:00:00Z'));
       return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(view.start)}">
   <div class="wf-slab" data-row="surplus"><div class="sl">${word}</div>${amountCell(view, 'surplus', { signed: true })}
-  <span class="wf-asof" data-source="stackSummary.surplus.asOf">Transferred ${escape(date)}</span></div></section>`;
+  <span class="wf-asof" data-source="stackSummary.surplus.asOf">Transferred ${escape(date)}</span></div>${originalClose(view)}</section>`;
     }
     const open = state.creditOpen === true;
     const cards = snapshot ? '' : creditRows(ctx, view);
@@ -429,7 +445,7 @@
     ${mortgage}
     ${credit}${savingsItem}
   </ul>
-  <div class="wf-slab${deficit ? ' neg' : ''}" data-row="surplus"><div class="sl"><span aria-hidden="true">=</span> ${word}</div>${amountCell(view, 'surplus', { signed: true })}${dash}${asOf}</div>${priorBalance}
+  <div class="wf-slab${deficit ? ' neg' : ''}" data-row="surplus"><div class="sl"><span aria-hidden="true">=</span> ${word}</div>${amountCell(view, 'surplus', { signed: true })}${dash}${asOf}</div>${priorBalance}${originalClose(view)}
 </section>`;
   }
 

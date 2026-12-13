@@ -1042,11 +1042,9 @@
     const lastDay = addDays(day, PAYDAY_TRANSFER_WINDOW_DAYS);
     const published = (amount, transferDate) => ({ amount, asOf: transferDate, basis: 'posted-payday-transfer', projected: false,
       terms: null, trust: 'calculated' });
-    // A close that saved its own surplus (OD-099) reads that field in stackSurplus, never this retained balance. A close
-    // without it still shows the surplus its posted payday transfer proved (Dale: the next payday morning's Bills-to-savings
-    // move, or up to 3 days later); nothing reconstructed or retained beyond that transfer is published.
-    // The saved field always wins (OD-099): no later live read replaces it.
-    if (view.capturedClose && view.closeStackSurplus) return null;
+    // A saved transfer already proved what went to Savings. A saved formula
+    // can precede the actual sweep. Preserve it separately in the close.
+    if (view.capturedClose && view.closeStackSurplus && view.closeStackSurplus.basis !== 'period-formula') return null;
     const inWindow = date => typeof date === 'string' && date >= day && date <= lastDay;
     const proved = view.capturedClose && inWindow(view.paydayTransferDate) && Number.isFinite(view.balanceAfterDeductions)
       ? published(view.balanceAfterDeductions, view.paydayTransferDate) : null;
