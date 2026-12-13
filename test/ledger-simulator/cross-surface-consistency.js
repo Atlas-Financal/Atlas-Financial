@@ -52,7 +52,10 @@ function expected(paid, held = 0, bounded = true) {
   // (OD-088). Fallback (no card-side evidence): the whole minimum.
   const deduction = bounded ? Math.max(0, MINIMUM - paid) : MINIMUM;
   return { paid, remaining, billsNow, held, deficit: INCOME - PURCHASE - deduction - held,
-    billsClose: billsNow - remaining - PURCHASE, covered: remaining === 0 };
+    // #2496: the matched debit already left Bills and funds the same
+    // purchase, so only its outstanding part still needs cash.
+    householdRemaining: PURCHASE - paid,
+    billsClose: billsNow - remaining - (PURCHASE - paid), covered: remaining === 0 };
 }
 
 function dollarsToCents(value, label) {
@@ -259,7 +262,7 @@ function agree(record, e) {
   all('remaining', e.remaining, remaining, ['bills', 'billsClose', 'walk', 'assistant', 'assistantClose']);
   all('billsClose', e.billsClose, billsClose, ['published', 'assistant']);
   assert.equal(billsClose.observedCash, e.billsNow, 'billsClose.observedCash');
-  assert.equal(billsClose.householdRemaining, PURCHASE, 'billsClose.householdRemaining');
+  assert.equal(billsClose.householdRemaining, e.householdRemaining, 'billsClose.householdRemaining');
   all('billsClose', 0, billsClose, ['futureIncome', 'otherOutflows', 'additionalCardCash']);
   all('trust', 'estimated', trust,
     ['publishedDeficit', 'publishedStack', 'assistantDeficit', 'assistantStack', 'assistantBillsClose', 'publishedBillsClose']);
