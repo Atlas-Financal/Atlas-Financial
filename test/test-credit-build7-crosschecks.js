@@ -8,11 +8,11 @@
  *
  *   1. The repaired card receipt and one payer debit: a posted issuer receipt of 105 on the card and the 105 Bills debit that
  *      funded it are one payment. Spent 89; target max(25, 89, 0) = 89; Paid back 105 once; Still to pay back 0; covered.
- *      The partial head shows 89 / 89 for this card. The $9 Credit deduction is shown in the equation;
- *      the fully covered card has no remaining item in the dropdown.
+ *      The partial head shows 89 / 89 for this card. The $25 Credit deduction ($9 interest and $16 extra paid) is shown in the equation;
+ *      the dropdown shows the full payment against purchases.
  *   2. A real Budget offset, reconciled independently: the 80 purchase sits in the groceries Spent the hold deducts, so the
  *      deduction is 89 - 80 = 9. The Surplus is worked from its own terms: 1,000 - 0 (other bills) - 150 (hold) - 0
- *      (mortgage) - 9 (Credit) = 841, and the printed waterfall cells add up to the printed Surplus.
+ *      (mortgage) - 25 (Credit) = 825, and the printed waterfall cells add up to the printed Surplus.
  *   3. A completed period beside a retained current-period reading: today 10-05, the 09-18 period completed with its 25
  *      minimum paid 20. Its Credit deduction stays 25, with a $20 / $25 open minimum; the retained
  *      reading for the current period never replaces the completed period's figures.
@@ -101,7 +101,7 @@ const l1 = v1.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
     && t.targetCovered.value === true, 'the head totals: Paid back 105 over target 89, over the one card with something to pay back, covered');
   const b = v1.stackSummary.creditBreakdown;
   ok(b.basis === 'targets' && b.rows[0].debtId === 'travelvisa' && b.rows[0].amount === 0 && b.rows.slice(1).every(r => r.amount === null)
-    && b.stillToPayBack.amount === 0 && cents(b.total) === 900, 'the breakdown: Travel 0 still, line total 0, deduction 9');
+    && b.stillToPayBack.amount === 0 && cents(b.total) === 2500, 'the breakdown: Travel 0 still, line total 0, deduction 9 + 16');
   const p = page(one.rec, one.data, v1.start);
   // A $105 posted debit is capped at the $89 charged to Travel. It covers the $25
   // minimum once. Other listed cards have unknown activity, so this is a subtotal.
@@ -110,11 +110,11 @@ const l1 = v1.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
     && l1.minimumPaid.amount === 25 && l1.minimumCovered.value === true && t.currentSpent.amount === null
     && t.currentRepaid.amount === null && t.currentRepaid.reasons.includes('current-purchase-allocation-unavailable'),
     'the $105 payment covers $89 of card progress and its $25 minimum; the full portfolio pair remains unavailable');
-  ok(p.head === '$89 / $89 Subtotal' && !p.green && text(travelRow).endsWith(' $89 / $89') && travelRow.includes('data-stack-credit-row-balance')
+  ok(p.head === '$89 / $89 Subtotal' && !p.green && text(travelRow).endsWith(' $105 / $89') && travelRow.includes('data-stack-credit-row-balance')
     && p.card.split('stack-credit-exp')[1].includes('Subtotal for Invented travelvisa'),
     'the head identifies a subtotal without an all-cards-covered cue, and the expanded list identifies Travel', p.head);
-  ok(p.line === '− Credit $9' && p.row('travelvisa') === undefined,
-    'only $9 enters the equation and the fully covered Travel row is omitted from the still-owing list', p.line);
+  ok(p.line === '− Credit $25' && p.row('travelvisa') === '$105 / $89',
+    '$9 interest plus $16 extra enters the equation and the dropdown shows the full payment against spending', p.line);
 }
 
 console.log('2. A real Budget offset, reconciled independently against the deduction and the Surplus');
@@ -128,18 +128,18 @@ console.log('2. A real Budget offset, reconciled independently against the deduc
     'the deduction is 89 - 80 (the offset already counted above) - 0 = 9', JSON.stringify(d));
   const s = v1.stackSummary.surplus, terms = s.terms;
   ok(cents(terms.income) === 100000 && cents(terms.bills) === 0 && cents(terms.household) === 15000 && cents(terms.mortgage) === 0
-    && cents(terms.credit) === 900 && cents(s.amount) === 84100,
-    'Surplus by hand: 1,000 - 0 - 150 - 0 - 9 = 841, its Credit term the deduction', JSON.stringify(s));
+    && cents(d.beyondMinimumPaid) === 1600 && cents(terms.credit) === 10500 - 8000 && cents(s.amount) === 82500,
+    'Surplus by hand: 1,000 - 0 - 150 - 0 - (105 - 80) = 825', JSON.stringify(s));
   ok(cents(s.amount) === cents(terms.income) - cents(terms.bills) - cents(terms.household) - cents(terms.mortgage) - cents(terms.credit),
     'the Surplus closes on its own published terms');
-  ok(cents(v1.balanceAfterDeductions) === 84100 && cents(v1.predictedEndingBalanceTerms.cardRepaymentAdjustment) === -1600,
+  ok(cents(v1.balanceAfterDeductions) === 82500 && cents(v1.predictedEndingBalanceTerms.cardRepaymentAdjustment) === -1600,
     'Balance After Deductions agrees: the bills hold the 25 minimum, so the card term is 9 - 25 = -16');
   const p = page(one.rec, one.data, v1.start);
   const printed = ['stackSummary.income.total.amount', 'stackSummary.bills.other', 'stackSummary.surplus.terms.household',
     'stackSummary.bills.mortgage', 'stackSummary.surplus.terms.credit'].map(p.cell);
-  ok(printed.every(Number.isFinite) && printed[4] === 9
+  ok(printed.every(Number.isFinite) && printed[4] === 25
     && p.cell('stackSummary.surplus.amount') === printed[0] - printed.slice(1).reduce((a, x) => a + x, 0)
-    && p.cell('stackSummary.surplus.amount') === 841, 'the printed waterfall adds up: income less Bills, Budget, Mortgage and the published 9 Credit deduction is the printed Surplus 841',
+    && p.cell('stackSummary.surplus.amount') === 825, 'the printed waterfall adds up: income less Bills, Budget, Mortgage and the published 25 Credit deduction is the printed Surplus 825',
     JSON.stringify(printed));
 }
 

@@ -45,8 +45,26 @@
     return !!held && [held.target, held.stillToPayBack, held.paidBack].every(figure => heldCents(figure) !== null)
       && heldCents(line && line.minimum) === heldCents(held.minimum);
   }
+  // Display veto only. Consume each dated purchase once so an identical
+  // second purchase is visible even when a separate credit hides net Spent.
+  function hasNewPostedCharge(line, held) {
+    const charges = rows => (Array.isArray(rows) ? rows : []).filter(row =>
+      row?.kind === 'charge' && !row.pending && Number.isFinite(row.amount));
+    const key = row => JSON.stringify([row.date, row.name, Math.round(row.amount * 100)]);
+    const counts = new Map();
+    for (const row of charges(held.transactions)) {
+      const id = key(row);
+      counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    for (const row of charges(line.transactions)) {
+      const id = key(row);
+      if (!counts.get(id)) return true;
+      counts.set(id, counts.get(id) - 1);
+    }
+    return false;
+  }
   function heldCardLineCoversPayerGap(line, held) {
-    return heldLineComplete(line, held) && payerGapOnly(line && line.paidBack)
+    return heldLineComplete(line, held) && payerGapOnly(line && line.paidBack) && !hasNewPostedCharge(line, held)
       && heldCents(line.spent) !== null && heldCents(line.spent) === heldCents(held.spent)
       && heldCents(line.target) !== null && heldCents(line.target) === heldCents(held.target);
   }
@@ -59,7 +77,7 @@
     if (reasons.some(reason => PAYING_SIDE_CONTRADICTIONS.has(reason))
       || (unconfirmedPayments || []).some(payment => payment && (payment.amount < 0 || payment.reason === 'card-payment-destination-conflict'))) return false;
     if (line.spent.amount !== null) return heldCardLineCoversPayerGap(line, held);
-    return heldCents(line.paidBack) !== null || payerGapOnly(line.paidBack);
+    return !hasNewPostedCharge(line, held) && (heldCents(line.paidBack) !== null || payerGapOnly(line.paidBack));
   }
   function estimateStackCredit(node) {
     if (Array.isArray(node)) return node.map(estimateStackCredit);

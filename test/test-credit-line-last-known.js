@@ -53,9 +53,9 @@ const context = { accountMap: 'invented map', categoryMapping: [] };
 const household = 4021;
 const day = '2026-09-20';
 
-function observation(hour, { cardSync = true, extra = false, reversal = false, payerSyncFailed = false, unreadablePayerRow = false,
+function observation(hour, { cardSync = true, added = [], extra = false, reversal = false, payerSyncFailed = false, unreadablePayerRow = false,
   payerNote = 'card payment: Travel Visa', payerEdit = null, unassignedReversal = false, minimum = null, transactionsNull = false } = {}) {
-  const input = world([['card', 80, '2026-09-18', 'purchase', { id: 88101 }], ['card', 37, '2026-09-19', 'purchase', { id: 88102 }],
+  const input = world([...added, ['card', 80, '2026-09-18', 'purchase', { id: 88101 }], ['card', 37, '2026-09-19', 'purchase', { id: 88102 }],
     ['bills', 25, day, 'cash', { id: 88103, notes: payerNote }],
     ...(reversal ? [['bills', -25, day, 'cash', { id: 88106, notes: 'card payment: Travel Visa' }]] : []),
     ...(unassignedReversal ? [['bills', -25, day, 'cash', { id: 88107 }]] : []),
@@ -175,6 +175,24 @@ function membersAgree(r, label) {
     'a new $12 charge: the current 104, nothing retained', JSON.stringify(newer.line.stillToPayBack));
   membersAgree(newer, 'newer');
 
+  // A credit whose purpose is unknown cannot hide a separate posted purchase.
+  for (const [amount, date] of [[200, day], [37, '2026-09-19']]) {
+    const refresh = warmThen({ added: [
+      ['card', amount, date, 'purchase', { id: 88110 }],
+      ['card', -10, day, 'purchase', { id: 88111 }],
+    ] });
+    const current = read(refresh.thin.data);
+    const warm = read(refresh.data);
+    assert.deepEqual(warm.line.transactions, current.line.transactions);
+    assert.deepEqual(warm.line.transactions.filter(t => t.kind === 'charge').map(t => t.amount).sort((a, b) => a - b),
+      [80, 37, amount].sort((a, b) => a - b));
+    assert.equal(warm.line.spent.amount, null);
+    assert.ok(warm.line.spent.reasons.includes('card-credit-purpose-unconfirmed'));
+    assert.equal(warm.line.transactions.find(t => t.kind === 'credit-unconfirmed').amount, -10);
+    assert.deepEqual(warm.s.creditBreakdown, current.s.creditBreakdown);
+    assert.deepEqual(warm.s.surplus, current.s.surplus);
+  }
+
   console.log('4. Contradictory evidence is not papered over');
   const reversed = read(warmThen({ reversal: true }).data);
   ok(!reversed.line.activityObservedAt && reversed.line.paidBack.reasons.includes('payment-direction-unresolved')
@@ -201,8 +219,10 @@ function membersAgree(r, label) {
   const payerPage = await loadStackPage({ data: payerCase.data });
   const payerWf = payerPage.sandbox.StackWaterfall.html(payerPage.context(), { creditOpen: true });
   ok(/data-stack-credit-total data-unpublished>— \/ —</.test(payerPage.blockHtml('credit'))
-    && /data-source="stackSummary\.surplus\.terms\.credit">\$25</.test(payerWf),
-    'the unconfirmed payer read preserves the unknown head and the independent $25 deduction');
+    && /data-source="stackSummary\.surplus\.terms\.credit">\$0</.test(payerWf)
+    && payer.s.surplus.terms.household === 150 && payerCold.line.spent.amount === 117
+    && payerCold.line.minimum.amount === 25 && payerCold.line.minimumCovered.value === 'unknown',
+    'the $117 of budgeted purchases absorb the $25 reserve without proving the minimum paid');
   // Never carried across changed charges, a reversal, a cold start or another household; newer complete data replaces it.
   const changed = read(warmThen({ payerSyncFailed: true, extra: true }).data);
   ok(!changed.line.activityObservedAt && changed.s.creditBreakdown.stillToPayBack.amount === null, 'a payer gap with changed charges (129): not carried, a dash');
