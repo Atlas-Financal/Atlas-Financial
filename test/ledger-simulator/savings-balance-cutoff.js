@@ -31,6 +31,7 @@ async function read(balanceDate, cash, account = 'savings', tagged = true) {
   const ctx = page.context();
   const view = ctx.recommendation.payPeriodViews.find(v => v.start === page.selectedKey());
   return { savings: view.stackSummary.savings, dated: view.stackSummary.savingsAtBalance, text: page.blockHtml('cards'),
+    cash: page.document.__root.querySelector('[data-stack-operating-cash]').innerHTML,
     details: page.sandbox.StackSheet.html(ctx, 'savings:commitment:trip') };
 }
 
@@ -55,13 +56,17 @@ async function proveSavingsBalanceCutoff() {
         const first = sameDay.text.match(/data-stack-sheet="savings:commitment:trip"[\s\S]*?<\/li>/)[0];
         // Worst case: the balance excludes the 420 withdrawal. The
         // remaining 180 claim fits in 960 - 420, but not in 540 - 420.
-        assert.equal(first.includes('sc-badge'), stock === 960);
+        assert.equal(first.includes('data-saved-funding'), stock !== 960);
         if (stock === 960) assert.match(first, /Funded[\s\S]*\$420 spent of \$600/);
-        else assert.match(first, /\$180[\s\S]* of \$600/);
+        else {
+          assert.match(first, /Funded at last balance[\s\S]*\$420 spent of \$600/);
+          assert.doesNotMatch(first, /✓|>Funded</, 'no confirmation without support under either order');
+        }
       }
       assert.ok(sameDay.dated, 'the bank balance can explain the dated allocation independently');
       assert.match(sameDay.text, /Reported balances|Balance · Oct 12/);
       assert.equal(sameDay.dated.totals.unallocated, null);
+      assert.match(sameDay.cash, /Cash until payday[\s\S]*Unknown[\s\S]*balance includes it yet/);
       assert.doesNotMatch(sameDay.text, /Unallocated/);
       assert.match(sameDay.details, /From bank balance/);
       assert.match(badge, /\$600/, 'a known goal remains readable');

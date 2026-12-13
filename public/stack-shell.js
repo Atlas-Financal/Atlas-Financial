@@ -362,6 +362,10 @@ try {
           + ' may already be in the later minimum.</p>').join('')
         : a?.laggingAccount === 'chequing-a' ? '<p>The Bills account is a day behind.</p>'
         : a?.laggingAccount === 'chequing-b' ? '<p>The spending account is a day behind.</p>'
+        : current && state.heldPaydayKey == null && !state.undatedRefresh
+            && view.stackSummary?.savingsAtBalance && view.fromTodayFunding?.status === 'unavailable'
+            && view.stackSummary.savings?.totals?.reasons?.includes('savings-balance-withdrawal-order-unconfirmed')
+          ? '<p>A Savings withdrawal and the balance are dated the same day. Atlas can’t tell if the balance includes it yet.</p>'
         : stale && state.data?.liveOverlay?.retainedRefresh
           ? '<p>The last refresh didn’t finish. Atlas can’t check for a shortfall until balances update.</p>'
           : '<p>Atlas needs a balance for each day to check for a shortfall.</p>';

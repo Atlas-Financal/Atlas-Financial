@@ -375,6 +375,15 @@
         if (facts.mixedRoster && facts.spentText != null) under = null;
         return fundedRow(i.label, i.trust, under, target);
       }
+      // The last reported balance can cover the claim even if today's
+      // funding is unresolved. Date the badge and omit the current tick.
+      if (dated && facts?.basisFunded === true && !facts.mixedRoster && facts.spentText != null && goal != null) {
+        var at = dated.balanceDates.length === 1 ? 'Funded · ' + day(dated.balanceDates[0]) : 'Funded at last balance';
+        return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target)
+          + '><span><b class="sc-n">' + esc(i.label) + '</b></span>'
+          + '<span class="sc-a sc-fd"><b class="sc-badge" data-saved-funding>' + esc(at) + '</b><small class="sc-fd-under">'
+          + esc(facts.spentText + ' spent of ' + goal) + '</small></span>' + (target ? RCV : '') + '</li>';
+      }
       // Current sheet pair only. Pending spend can reach the Goal without qualifying for a badge.
       if (sheetDetail && sheetDetail.showSpentOfGoal === true && facts && !facts.mixedRoster && facts.spentText != null && goal != null) {
         if (facts.exceedsGoal) {
