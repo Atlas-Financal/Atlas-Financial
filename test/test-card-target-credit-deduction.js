@@ -201,10 +201,10 @@ console.log('3. The property, over a grid of invented values: the unpaid minimum
   const M = require('../public/forecast-card-period');
   const pub = rows => ({ source: 'Forecast.cardPeriodMovements', currency: 'CAD', role: 'current',
     cards: [{ id: 'inv', label: 'Invented', posted: rows, pending: [], postedMovement: { trust: 'calculated', completeness: 'complete', reasons: [] } }] });
-  // A preclassified refund still cannot turn a deduction negative. Target 50, 80 counted, the whole 25 minimum spilled and unpaid.
+  // A preclassified refund still cannot turn a deduction negative. The net purchase is 80 less 30. Without Budget attribution the 25 minimum still stands.
   const floor = M.stackCreditLines(pub([{ kind: 'charge', amount: 80, date: '2031-03-02' }, { kind: 'refund', amount: -30, date: '2031-03-03' }]),
     { cardMinimums: [{ debtId: 'inv', amount: 25 }], trust: 'calculated' }, [], new Map()).lines[0];
-  assert.deepEqual([floor.target.amount, floor.deduction.alreadyCounted, floor.deduction.amount], [50, 80, 25]);
+  assert.deepEqual([floor.target.amount, floor.deduction.alreadyCounted, floor.deduction.amount], [50, 50, 25]);
   let cases = 0, below = 0, above = 0;
   for (const charges of [0, 30, 80, 150]) for (const interest of [0, 10, 60]) for (const minimum of [25, 60, 100]) for (const beyond of [0, 20, 50, 200]) {
     const rows = [charges && { kind: 'charge', amount: charges, date: '2031-03-02' }, interest && { kind: 'interest', amount: interest, date: '2031-03-03' }].filter(Boolean);

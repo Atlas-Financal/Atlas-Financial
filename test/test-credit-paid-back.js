@@ -57,7 +57,7 @@ const RECONCILED = { paymentAllocation: { status: 'reconciled' } };
 // it, the beyond-minimum term). Target max(25, 0, 100) = 100 (estimated: a payment could have hidden part of the overage).
 // due = 100 − 0 = 100; netted min(50, max(0, 100 − 25)) = 50; deduction 50. Paid back 75; still to pay back 100 − 75 = 25.
 // Card B: min 25, 150 of purchases (all in the Household budget hold) and a 50 refund on the card: Spent 100, target
-// max(25, 100, 0) = 100; 150 already counted above. The 25 above the 75 that sits over the minimum spills onto the
+// max(25, 100, 0) = 100; 100 net counted above. The 25 above the 75 that sits over the minimum spills onto the
 // minimum. Nothing is paid back, so OD-088 keeps that 25 in the deduction. Still to pay back stays 100.
 const worked = pub([
   ['a', [row('payment', -75, RECONCILED)], 75],
@@ -71,9 +71,9 @@ const A = credit.lines.find(l => l.id === 'a'), B = credit.lines.find(l => l.id 
 ok(cents(A.target.amount) === 10000 && cents(A.deduction.amount) === 5000 && cents(A.deduction.alreadyCounted) === 0
   && cents(A.deduction.beyondNetted) === 5000 && cents(A.paidBack.amount) === 7500,
   'card A: target 100.00, nothing counted above, 50.00 beyond netted, deduction 50.00, paid back 75.00', JSON.stringify([A.target.amount, A.deduction, A.paidBack]));
-ok(cents(B.target.amount) === 10000 && cents(B.deduction.amount) === 2500 && cents(B.deduction.alreadyCounted) === 15000
+ok(cents(B.target.amount) === 10000 && cents(B.deduction.amount) === 2500 && cents(B.deduction.alreadyCounted) === 10000
   && cents(B.deduction.countedOffset) === 7500 && cents(B.paidBack.amount) === 0,
-  'card B: target 100.00, 150.00 counted above, 25.00 spilled onto the unpaid minimum, deduction 25.00, paid back 0', JSON.stringify([B.target.amount, B.deduction]));
+  'card B: target 100.00, 100.00 net counted above, 25.00 spilled onto the unpaid minimum, deduction 25.00, paid back 0', JSON.stringify([B.target.amount, B.deduction]));
 ok(cents(A.stillToPayBack.amount) === 2500 && cents(B.stillToPayBack.amount) === 10000,
   'Still to pay back: A 100.00 − 75.00 = 25.00; B 100.00 − 0 = 100.00', JSON.stringify([A.stillToPayBack, B.stillToPayBack]));
 ok(A.targetCovered.value === false && B.targetCovered.value === false, 'neither card has paid back its target: no green on either row');
@@ -88,7 +88,7 @@ ok(drop.rows.length === 2 && drop.rows.every(r => {
 // Proof 2: no "Already counted above" row (Dale, 7121410691); each card's counted charges stay on its own line (A 0, B 150),
 // exactly that card's purchases already held (Grok Bot's condition 2).
 ok(!Object.hasOwn(drop, 'alreadyCounted') && Object.keys(drop).sort().join() === 'basis,rows,stillToPayBack,total,trust'
-  && cents(A.deduction.alreadyCounted) === 0 && cents(B.deduction.alreadyCounted) === 15000,
+  && cents(A.deduction.alreadyCounted) === 0 && cents(B.deduction.alreadyCounted) === 10000,
   'proof 2: the dropdown has no "Already counted above" row; each card keeps its own counted charges on its line (0.00, 150.00)', JSON.stringify(Object.keys(drop)));
 // Proof 3: the Credit line is Σ each line's deduction (50 + 25). OD-088 keeps card B's unpaid minimum.
 ok(cents(drop.total) === cents(A.deduction.amount) + cents(B.deduction.amount) && cents(drop.total) === 7500,

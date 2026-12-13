@@ -1416,7 +1416,11 @@
       const source = published(cardId);
       let planned = 0;
       const shareable = currentMinimumCards.get(split?.occurrencePaid)?.get(String(cardId));
-      if (spill && publication.role === 'current' && shareable > 0
+      // A cutoff by itself doesn't change planned spending. But if
+      // posted payer cash exceeds what the issuer applied here, keep
+      // the issuer's independent remainder (#2443).
+      const reflectedPayment = issuerLeft !== null && grossPaid > genericPaid;
+      if (spill && !reflectedPayment && publication.role === 'current' && shareable > 0
           && !scoped(cardId) && !hasUnassignedReversal
           && source?.postedCoverage === 'complete-provider-response') {
         for (const row of source.posted) {
