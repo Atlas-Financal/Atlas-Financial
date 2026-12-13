@@ -8,7 +8,7 @@
 const F = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 
-function run(pay2Date, { bills = 2500, pending = false, account = 3001, amount = 1000, asOf = '2026-10-15' } = {}) {
+function run(pay2Date, { bills = 2500, pending = false, account = 3001, amount = 1000, asOf = '2026-10-15', budget = false, alter } = {}) {
   const pay1 = { id: 9101, account_id: 3001, date: '2026-09-18', amount: -1000, payee: 'INVENTED PAYROLL CO', category_name: 'Income', is_income: true, is_pending: false, status: 'reviewed', currency: 'cad', notes: null };
   const pay3 = pay2Date && { id: 9103, account_id: account, date: pay2Date, amount: -amount, payee: 'INVENTED PAYROLL CO', category_name: 'Income', is_income: true, is_pending: pending, status: 'reviewed', currency: 'cad', notes: null };
   const obs = Live.fromObservation({
@@ -73,14 +73,19 @@ function run(pay2Date, { bills = 2500, pending = false, account = 3001, amount =
       transactions: [pay1, { ...pay1, id: 9102, date: '2026-10-02' }, ...(pay3 ? [pay3] : [])],
     },
   });
-  const a = F.recommend(obs.data.plan, asOf, { debts: [], currentPeriodActuals: obs.data.liveOverlay.currentPeriodActuals, weeklyVariable: 0 });
+  require('node:assert/strict').equal(obs.data.liveOverlay.applied, true);
+  const packet = obs.data.liveOverlay.currentPeriodActuals;
+  if (alter) alter(packet, packet.transactions.find(t => t.date === pay2Date));
+  const a = F.recommend(obs.data.plan, asOf, budget ? F.budgetRecommendInputs(obs.data) : { debts: [], currentPeriodActuals: obs.data.liveOverlay.currentPeriodActuals, weeklyVariable: 0 });
   const p2 = a.payPeriodViews.find(v => v.start === '2026-10-02');
   const p3 = a.payPeriodViews.find(v => v.start === '2026-10-16');
   const closing = s => { try { return closingOf(s) || {}; } catch (e) { return {}; } };
   const closingOf = s => F.savingsFundingPublication(a.savingsFunding, { asOf, advice: a, periodId: a.savingsFunding.periodViews.find(v => v.start === s).id }).forecastClosing;
   const c3 = closing('2026-10-16'), c4 = closing('2026-10-30');
   const active = a.payPeriodViews.find(v => v.start === '2026-10-16'), next = a.payPeriodViews.find(v => v.start === '2026-10-30');
-  return { savingsInclusionUnreconciled: /Current income and receipt inclusion do not reconcile/.test(JSON.stringify(a.savingsFunding || {})), active: { opening: active.opening, close: active.plannedPeriodClose, legs: (active.income || []).map(r => r.earlyReceiptLegs || null), row: (active.income || []).map(r => r.settlement) }, next: { opening: next.opening, sweep: next.paydaySweep, close: next.plannedPeriodClose }, p3Reason: String(p3.plannedPeriodCloseReason || ''), p3Close: p3.plannedPeriodClose, p3Legs: (p3.income || []).map(r => r.earlyReceiptLegs || null), p2Surplus: p2.stackSummary.surplus, p3Opening: p3.opening, p3Sweep: p3.paydaySweep, c3Stock: c3.stock, c3OpCash: c3.operatingCash, c4Stock: c4.stock, c4Total: c4.stock + c4.operatingCash };
+  return { ...(budget ? { data: obs.data, fundingStatus: a.savingsFunding.status,
+    moneyMovementPermission: a.savingsFunding.moneyMovementPermission } : {}),
+    savingsInclusionUnreconciled: /Current income and receipt inclusion do not reconcile/.test(JSON.stringify(a.savingsFunding || {})), active: { opening: active.opening, close: active.plannedPeriodClose, legs: (active.income || []).map(r => r.earlyReceiptLegs || null), row: (active.income || []).map(r => r.settlement) }, next: { opening: next.opening, sweep: next.paydaySweep, close: next.plannedPeriodClose }, p3Reason: String(p3.plannedPeriodCloseReason || ''), p3Close: p3.plannedPeriodClose, p3Legs: (p3.income || []).map(r => r.earlyReceiptLegs || null), p2Surplus: p2.stackSummary.surplus, p3Opening: p3.opening, p3Sweep: p3.paydaySweep, c3Stock: c3.stock, c3OpCash: c3.operatingCash, c4Stock: c4.stock, c4Total: c4.stock + c4.operatingCash };
 }
 
 

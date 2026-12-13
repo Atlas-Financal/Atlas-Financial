@@ -15,14 +15,13 @@
 // credits, a receipt into an account outside the household opening, a missing packet and a duplicated packet row. Nothing is guessed: where
 // the link is not unique no cents are removed.
 //
-// SCOPE: this proves the Budget period waterfall close (the one the page prints). The Savings planning chain (next-period sweep, in
-// forecast-savings.js) reads the same receipt through its own inclusion reconciliation and stays withheld for the early twin exactly as it
-// did before; that is a separate outcome and is not claimed here.
+// The next-period controls also check the Budget sweep and Savings carry.
 const assert = require('node:assert/strict');
 const Module = require('node:module');
 const H = require('../acceptance/harness');
 const F = require('../../public/forecast.js');
 const nextPeriod = require('./early-payroll-next-period-world');
+const { loadStackPage } = require('../lib/budget-page-harness');
 const { readForecastEngineSource, compileForecastEngineSource } = require('../lib/engine-source');
 
 const EARLY = 'covers-early-or-due-on-or-before-posting';
@@ -129,9 +128,14 @@ async function proveEarlyPayrollCountedOnce() {
   const wrongSeed = mutant('const account = earlyReceiptLegAccount(tx);\n    const cents = savingsCents(entry.actual, true);',
     'const account = null;\n    const cents = savingsCents(entry.actual, true);', 'unknown account');
   assert.equal(read(early, { engine: wrongSeed }).closeWithheld, true, 'unknown account withholds the dependent close');
-  const noSettlementGuard = mutant("row?.id !== 'payroll' || row.settlement !== 'represented'", "row?.id !== 'payroll'", 'accepted rows only');
+  const noSettlementGuard = mutant("row?.id !== 'payroll' || row.settlement !== 'represented'",
+    "row?.id !== 'payroll' || row.settlement === 'represented'", 'reject the qualified occurrence');
+  assert.equal(read(early, { engine: noSettlementGuard }).close, 3900, 'rejecting the represented occurrence doubles the close');
+  const wrongAmount = mutant('leg.cents !== savingsCents(row.actual, true)',
+    'leg.cents !== savingsCents(row.actual, true) + 1', 'wrong calendar amount');
+  assert.equal(read(early, { engine: wrongAmount }).close, null, 'a one-cent discrepancy withholds the close');
   assert.equal(read(world('2026-10-20', { rule: false }), { engine: noSettlementGuard }).close, 2500,
-    'without a represented receipt removing the status guard still cannot change the close');
+    'the unlinked control keeps its original close');
   const noFallback = mutant('if (overlap.unproven) earlyReceiptUnproven = true;', '', 'ignore unresolved evidence');
   assert.equal(read(world('2026-10-20'), { engine: noFallback, packet: 'duplicate' }).close, 3900, 'mutant (the unproven leg dropped): the duplicated row doubles again');
 
@@ -168,11 +172,50 @@ async function proveEarlyPayrollCountedOnce() {
     const q = nextPeriod.run(date, { bills: 3500, asOf: '2026-10-20' });
     assert.deepEqual([q.active.opening, q.active.close, q.active.row[0]], [3500, 3500, 'represented'], date + ' qualified early: the snapshot holds the pay, the active close is the on-time close 3500, nothing is added again');
     assert.equal(q.active.legs[0] ?? null, null, date + ' early receipt stays private to the close');
-    // The carry path is NOT reached on the early side: the Budget next opening, sweep and next close are withheld, because the Savings planning
-    // basis (forecast-savings.js) reports "Current income and receipt inclusion do not reconcile" for a receipt dated before the current
-    // period start. Pinned as the upstream condition (open follow-up); withheld is the safe side, never one paycheque too high.
-    assert.ok([q.next.opening, q.next.sweep, q.next.close].every(v => !Number.isFinite(v)), date + ' qualified early: next opening, sweep and close are withheld upstream');
-    assert.equal(q.savingsInclusionUnreconciled, true, date + ' qualified early: the pinned upstream condition is the Savings planning inclusion reconciliation');
+    assert.deepEqual(q.next, qOn.next, date + ' same qualified calendar projection as on payday');
+    assert.equal(q.savingsInclusionUnreconciled, false);
+    assert.deepEqual([q.c4Stock, q.c4Total], [1500, 5000]);
+  }
+  // Exercise the Budget page inputs separately from the calendar-only
+  // projection above. Bills holds 500 + three 1000 deposits. The full
+  // 3500 moves to the existing 500 pot, then one new 1000 pay arrives.
+  for (const date of ['2026-10-16', '2026-10-15', '2026-10-14', '2026-10-13']) {
+    const page = nextPeriod.run(date, { bills: 3500, asOf: '2026-10-20', budget: true });
+    assert.equal(page.moneyMovementPermission, 'not-granted');
+    assert.equal(page.fundingStatus, date === '2026-10-16' ? 'ready' : 'unavailable',
+      'planning proof alone never upgrades the separate funding decision');
+    if (date === '2026-10-14' || date === '2026-10-16') {
+      const stack = await loadStackPage({ data: page.data });
+      assert.equal(stack.status(), 'rendered');
+      assert.equal(stack.selectedKey(), '2026-10-16');
+      const views = stack.context().recommendation.payPeriodViews;
+      const active = views.find(v => v.start === '2026-10-16');
+      const next = views.find(v => v.start === '2026-10-30');
+      assert.deepEqual([active.plannedPeriodClose, active.paydaySweep, active.stackSummary.income.total.amount],
+        [3500, 3500, 1000], 'the page sweeps the existing remainder once');
+      assert.equal(stack.selectPeriod(next.start), '2026-10-30');
+      assert.deepEqual([next.opening, next.plannedPeriodClose, next.stackSummary.income.total.amount],
+        [0, 1000, 1000], 'the next period starts clear and counts the new pay once');
+      assert.equal(stack.errors.length, 0);
+    }
+    assert.deepEqual([page.active.close, page.p3Sweep, page.next.opening, page.next.close, page.c4Stock, page.c4Total],
+      [3500, 3500, 0, 1000, 4000, 5000], date + ' one receipt, one Bills sweep, conserved combined cash');
+  }
+  // A shorter or contradictory window cannot prove that the debit-free
+  // Bills stock contains the early pay. Earlier deposits are never substitutes.
+  for (const [label, alter] of [
+    ['late start', p => { p.transactionWindow.startDate = '2026-10-15'; }],
+    ['future coverage', p => { p.transactionWindow.endDate = '2026-10-21'; }],
+    ['truncated', p => { p.transactionWindow.truncated = true; }],
+    ['more pages', p => { p.transactionWindow.hasMore = true; }],
+    ['incomplete', p => { p.transactionWindow.complete = false; }],
+    ['conflicting currency', (p, t) => { t.coverageCurrencyConflict = true; }],
+    ['duplicate row', (p, t) => { p.transactions.push({ ...t }); }],
+    ['competing claim', (p, t) => { p.representedActuals.push({ id: 'other', date: t.date, transactionId: t.id }); }],
+  ]) {
+    const held = nextPeriod.run('2026-10-14', { bills: 3500, asOf: '2026-10-20', budget: true, alter });
+    assert.equal(held.next.opening, null, label);
+    assert.equal(held.p3Sweep, null, label);
   }
   console.log('PASS early payroll counted once: twins, controls and mutants');
 }

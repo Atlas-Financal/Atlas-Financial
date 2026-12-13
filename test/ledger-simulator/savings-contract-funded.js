@@ -39,6 +39,11 @@ async function proveSavingsFundedTransition() {
   assert.equal(held.text, 'Invented loom | Spent | $251.85 spent of $251.85');
   assert.doesNotMatch(held.row, /sc-badge|✓|Funded|Completed/);
   assert.equal(held.completed, false);
+  const later = (await reading({ day: 2, opening: 55000, event: debit(1, 25185, 72102) })).goal('loom');
+  assert.equal(later.item.needed, 0);
+  assert.equal(later.detail.fundingBasis.funded, false);
+  assert.equal(later.text, held.text);
+  assert.deepEqual(later.terms, held.terms);
   const event = debit(1, 25185, 72102);
   const tx = event.rows.find(row => row.tags?.includes(72102));
   tx.pending = true;
@@ -46,6 +51,10 @@ async function proveSavingsFundedTransition() {
   const pending = (await reading({ day: 2, opening: 55000, event })).goal('loom');
   assert.equal(pending.text, 'Invented loom | $251.85 spent of $251.85');
   assert.doesNotMatch(pending.row, /sc-badge/);
+  assert.equal(pending.completed, false);
+  assert.equal(pending.item.needed, 0);
+  assert.equal(pending.detail.fundingBasis.funded, false);
+  assert.deepEqual(pending.terms, later.terms);
 }
 
 module.exports = { proveSavingsFundedTransition };

@@ -3100,7 +3100,7 @@
   }
 
   return {
-    qualifyHistoricalScheduledIncome, calendarHouseholdBudget, plannedPeriodClosePublication, calendarPeriodWaterfalls, sealHistoricalBillRow,
+    qualifiedEarlyPayrollLeg, qualifyHistoricalScheduledIncome, calendarHouseholdBudget, plannedPeriodClosePublication, calendarPeriodWaterfalls, sealHistoricalBillRow,
     planDefaultView, planPastPeriodViews, publishBudgetPeriodFundingCore, savingsClosingWalks,
   };
 });

@@ -7,7 +7,8 @@
   factory.publicExports = ['savingsLinkTarget', 'savingsItemLedger', 'savingsInventory', 'savingsFundingTimeline', 'savingsDailyFunding', 'savingsEarmarksState'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastSavings = factory;
-})(typeof window !== 'undefined' ? window : globalThis, function createForecastSavings({
+})(typeof window !== 'undefined' ? window : globalThis, function createForecastSavings(lookup) {
+  const {
   BILLS_ACCOUNT_ID, CARD_COVERAGE_AGGREGATE_RULE, DESIGNATED_RESERVE_ID, HOUSEHOLD_CHEQUING_IDS,
   SAVINGS_ALIAS, SAVINGS_INSTRUCTIONS_HELD, addDays, aggregateCommitmentCost: aggregateNativeCommitmentCost, below,
   billBelongsOnPaydayWaterfall, billOccurrencePricingValid, billOccurrenceRequirementUnknown,
@@ -32,7 +33,7 @@
   simulate, simulationCashFloor, skipSplitParent, spendableHouseholdCash, spendingCycle,
   timelinePayPeriodWindows, transactionCoverageStatus, txMatchesScheduledIncome,
   unavailableCommitmentCost, withholdCommitmentCost, yearlyCardPaidSearchEnd,
-}) {
+  } = lookup;
 
   function savingsCents(value, signed) {
     if (typeof value !== 'number' || !Number.isFinite(value) || (value < 0 && !signed)) return null;
@@ -3012,6 +3013,7 @@
       .every(Number.isSafeInteger)) return unknown('Current planning cents are unavailable.');
     const represented = representedKeySet(plan, opts, day);
     const used = new Set();
+    let earlyReceived = 0;
     let unreceivedCents = 0, calendarReceivedWithoutReceipt = 0, matchedIncome = 0;
     for (const row of current.income || []) {
       const amount = savingsCents(row.amount);
@@ -3035,6 +3037,23 @@
         if (!Number.isSafeInteger(received) || received !== amount
           || receipts.some(tx => used.has(String(tx.id)))) return unknown('Current income receipt identity is ambiguous.');
         receipts.forEach(tx => used.add(String(tx.id)));
+        // This receipt belongs to the payday being planned but was posted
+        // before it. Bills stock already includes the cash. Reconcile only
+        // this row, never widen the posting window or change funding evidence.
+        if (row.id === 'payroll' && receipts.some(tx => tx.date < current.start)) {
+          const read = packet.transactionWindow;
+          const leg = actuals.length === 1 && lookup.qualifiedEarlyPayrollLeg(row, actuals[0], packet);
+          if (!leg || leg.account !== BILLS_ACCOUNT_ID || receipts.length !== 1
+              || row.date !== current.start || row.settlement !== 'represented' || row.alreadyInCash !== true
+              || read?.complete !== true || read.hasMore !== false || read.truncated !== false
+              || !savingsDate(read.startDate) || read.startDate > leg.date || read.endDate !== day
+              || leg.date < packet.coverageStart || packet.coverageThrough !== day
+              || received !== -leg.cents || savingsCents(row.actual, true) !== leg.cents
+              || !txMatchesScheduledIncome(receipts[0], plan, opts) || isInternalHouseholdTransfer(receipts[0])) {
+            return unknown('Early payroll inclusion is unproved.');
+          }
+          earlyReceived += received;
+        }
         matchedIncome += received;
       } else if (row.date <= day) {
         if (actuals.length || represented.has(row.id + '@' + row.date)
@@ -3060,8 +3079,9 @@
           calendarReceivedWithoutReceipt += amount;
       }
     }
-    if (matchedIncome !== evidencedIncome
-        || nativeReceived - evidencedIncome !== calendarReceivedWithoutReceipt
+    const planningReceipts = evidencedIncome + earlyReceived;
+    if (!Number.isSafeInteger(planningReceipts) || matchedIncome !== planningReceipts
+        || nativeReceived - planningReceipts !== calendarReceivedWithoutReceipt
         || ![unreceivedCents, matchedIncome, calendarReceivedWithoutReceipt].every(Number.isSafeInteger)) {
       return unknown('Current income and receipt inclusion do not reconcile.');
     }
