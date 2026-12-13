@@ -18,9 +18,29 @@
     scheduledAmountUnknowns, scheduledInputState, settlementOpeningDate, spendingCycle,
     stackBillPartContext, trustWeakenedConfidence, windowContainingDate,
 }) {
+  // Compare the full plan entry, including any exceptions. A matching
+  // date, label or amount alone cannot identify a repeated instruction.
+  function samePlanEntry(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object'
+        || Array.isArray(a) !== Array.isArray(b)) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length
+      && keys.every(k => Object.hasOwn(b, k) && samePlanEntry(a[k], b[k]));
+  }
+
   // An unreadable biweekly term must reach the undated-bill gate only on its own side of a cutover.
   function* qualifiedBillTerms(bills, start, end, disabled) {
+    const seen = new Map();
     for (const bill of bills || []) {
+      // Collapse exact replays before expansion, never a different row
+      // with a conflicting price or a later occurrence of this schedule.
+      if (typeof bill?.id === 'string' && bill.id.trim()) {
+        const matches = seen.get(bill.id);
+        if (!matches) seen.set(bill.id, [bill]);
+        else if (matches.some(row => samePlanEntry(row, bill))) continue;
+        else matches.push(bill);
+      }
       const prior = bill?.timingBefore;
       const badPrior = prior?.frequency === 'biweekly' && billNeedsDate(prior);
       const badCurrent = bill?.frequency === 'biweekly' && billNeedsDate(bill);

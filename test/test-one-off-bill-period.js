@@ -421,9 +421,45 @@ function checkSameDebtSweep() {
   ok(stoodIn > 0, 'positive control: the sweep includes rows that print a stood-in due', String(stoodIn));
 }
 
+// A replay of the same plan entry is still one bill. The weekly limit
+// must be computed from the same obligations the household can see.
+async function checkRepeatedPlanRows() {
+  async function read(change) {
+    const data = served({ day: 20 }, { date: '2026-09-24' });
+    change(data.plan.bills);
+    const original = JSON.stringify(data);
+    const page = await loadStackPage({ data });
+    assert.equal(page.status(), 'rendered');
+    assert.equal(JSON.stringify(data), original);
+    const answer = page.context().recommendation;
+    const view = answer.payPeriodViews.find(v => v.role === 'active');
+    const bills = answer.sim.events.filter(e => e.kind === 'bill');
+    const outflow = bills.filter(e => e.date <= '2026-09-24')
+      .reduce((sum, e) => sum - Math.round(e.amount * 100), 0);
+    return { total: view.totalBillsThisPeriod, weekly: answer.weekly, outflow,
+      events: Array.from(bills, e => [e.date, e.id, e.amount]),
+      daily: Array.from(answer.sim.daily, row => [row.date, row.balance]) };
+  }
+  const base = await read(() => {});
+  assert.ok(Number.isFinite(base.weekly));
+  assert.equal(base.total, 643.94);
+  assert.equal(base.outflow, 16000 + 28394 + 20000);
+  assert.ok(base.events.filter(e => e[1] === 'phone').length > 1, 'later monthly occurrences remain');
+  for (const i of [0, 1]) {
+    const repeat = await read(rows => rows.push({ ...rows[i] }, Object.fromEntries(Object.entries(rows[i]).reverse())));
+    assert.deepEqual(repeat, base, 'repeat delivery does not change the cash walk or weekly limit');
+  }
+  const separate = await read(rows => rows.push({ ...rows[1], id: 'other-invented-bill' }));
+  assert.equal(separate.outflow, 64394 + 28394);
+  assert.equal(separate.total, 927.88);
+  assert.ok(separate.weekly < base.weekly, 'a genuinely separate expense still costs money');
+  ok(true, 'duplicate monthly and one-off bill rows keep Budget and the daily cash walk aligned');
+}
+
 async function main() {
   await checkBoundaryDates();
   if (process.argv.includes('--tz-probe')) return;
+  await checkRepeatedPlanRows();
   await checkStandIns();
   for (const zone of ['Pacific/Kiritimati', 'Pacific/Pago_Pago', 'America/Vancouver']) {
     execFileSync(process.execPath, [__filename, '--tz-probe'], { env: { ...process.env, TZ: zone } });
