@@ -29,8 +29,16 @@ function pair(amount = minimum, note = 'card payment: Travel Visa') {
   ];
 }
 async function read(world, rows, { newer = false, newerAmount = minimum, confirmed = true, reflected = false,
-  twoCards = false, twoPrior = false, competing = false, represented = null, manual = false, asOf = posted } = {}) {
-  const x = world(rows, { asOf, minimumDate: priorDue, identity, twoCards, edit(example) {
+  withSavings = false, twoCards = false, twoPrior = false, competing = false, represented = null, manual = false, asOf = posted } = {}) {
+  const x = world(rows, { asOf, minimumDate: priorDue, identity, twoCards,
+    ...(withSavings ? { reserveSavings: true, savingsOpening: 50 } : {}), edit(example) {
+    if (withSavings) {
+      const plan = example.data.plan;
+      plan.groups = [{ id: 'club', label: 'Invented club', planSpendSummary: true }];
+      plan.commitments = [{ id:'first', label:'Invented trip', group:'club', date:'2026-10-24', amount:500, confidence:'confirmed', adjustable:false, sinkingFund:true },
+        { id:'second', label:'Invented gift', group:'club', date:'2026-11-02', amount:70, confidence:'confirmed', adjustable:false, sinkingFund:true }];
+      plan.savingsEarmarks.pools[0].goalRefs = [{kind:'group',id:'club'}];
+    }
     const row = example.data.plan.obligations[0];
     if (manual) example.data.plan.cardPurchaseCoverage.payDownOnly = [row.debtId];
     const statement = date => ({ scheduledDate: date, dueDate: date, minimum, currency: 'cad', confidence: 'confirmed' });
@@ -49,7 +57,7 @@ async function read(world, rows, { newer = false, newerAmount = minimum, confirm
   assert.equal(page.selectedKey(), asOf < '2026-10-16' ? payday : '2026-10-16');
   const { recommendation } = page.context();
   const view = recommendation.payPeriodViews.find(v => v.role === 'active');
-  return { view, plan: data.plan, sim: recommendation.sim, schedule: recommendation.planSpendPaydayFunding, views: recommendation.payPeriodViews, rows: view.bills.filter(b => b.carriedRemainder), coverage: recommendation.cardPurchaseCoverage,
+  return { view, savings: recommendation.savingsFunding, plan: data.plan, sim: recommendation.sim, schedule: recommendation.planSpendPaydayFunding, views: recommendation.payPeriodViews, rows: view.bills.filter(b => b.carriedRemainder), coverage: recommendation.cardPurchaseCoverage,
     credit: view.stackSummary.credit.lines.find(line => line.id === x.cardId) };
 }
 async function proveLateStatementMinimum() {
@@ -202,6 +210,24 @@ async function proveLateStatementMinimum() {
   assert.deepEqual(roster.costs.map(c => [c.id, c.date, c.baseRequirement, c.nextContribution]),
     [['invented-goal', '2026-10-30', 70, null]], 'uncertainty about cash preserves the independent requirement');
   assert.equal(lower.coverage.unresolvedArrears[0].maximumAdditional, 10, 'only the overlapping 10 is uncertain');
+  // Savings and the payday schedule share the same unresolved expense.
+  // The 50 already saved and 570 of goals are independent of that gap.
+  const savingsCases = [
+    [{}, 325], [{ newer: true, newerAmount: 10 }, null],
+    [{ newer: true, newerAmount: 10, represented: payday }, 340],
+  ];
+  for (const [input, expected] of savingsCases) {
+    const { schedule, savings } = await read(world, [], { withSavings: true, ...input });
+    assert.equal(savings.rows[0].saved, 50);
+    assert.equal(savings.rows[0].needed, 570);
+    assert.equal(schedule.status, expected === null ? 'unavailable' : 'ready');
+    assert.equal(savings.period.availableNow, expected);
+    assert.equal(savings.period.proposal, expected);
+    if (expected === null) {
+      assert.equal(savings.period.status, 'unavailable');
+      assert.equal(savings.period.reason, schedule.reason);
+    }
+  }
   const confirmed = await read(world, [], { newer: true, newerAmount: 10, represented: payday });
   assert.equal(confirmed.rows.length, 0, 'a represented old minimum is no longer outstanding');
   assert.equal(confirmed.coverage.unresolvedArrears, undefined);

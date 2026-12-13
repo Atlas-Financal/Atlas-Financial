@@ -3259,6 +3259,10 @@
     const seq = fundingSequence(plan, day, opts);
     if (seq.some(c => c.flexibility !== 'optional' && c.date && c.date < day && (c.need ?? c.bounds?.floor) > 0)) return unknown('Unpaid past requirements remain protected until evidenced settlement.');
     const coverage = cardCoverageState(plan, day, opts);
+    // The same unresolved minimum that blocks the payday schedule
+    // also blocks this period's proposal. Keep the goal rows in shell.
+    if (coverage.unresolvedArrears?.length)
+      return unknown('Confirm whether the later card minimum includes the earlier amount still owing.');
     if (cardStrictEstimateBasis(coverage)) return unknown(coverage.estimateReason);
     // PA-4a-2b: an eligible matching-only card hold may still supply a private
     // ESTIMATED planning basis. Every other card hold returns here unchanged.
