@@ -226,14 +226,15 @@ const slabInk = (page, amount) => page.evaluate(value => {
       await openWaterfallCredit(page);
       // Forecast still dates the fixture's card-minimum row, but the dropdown prints no date, check, caption or second line:
       // each card row is the name and its paid / total, the name clear of the figure.
-      const rows = await page.$$eval('.stack-waterfall .wf-card', els => els.map(el => {
+      const rows = await page.$$eval('.stack-waterfall [data-row="credit"] [data-row="card"]', els => els.map(el => {
         const b = el.querySelector('b'), a = el.querySelector('.wf-amt');
         const br = b.getBoundingClientRect(), ar = a.getBoundingClientRect();
-        return { text: el.innerText.replace(/\s+/g, ' ').trim(), extras: el.querySelectorAll('.wf-due, .wf-check, .wf-card-detail, small').length,
+        return { text: el.innerText.replace(/\s+/g, ' ').trim(), extras: el.querySelectorAll('.wf-due, .wf-check, .wf-card-detail').length,
+          kind: el.querySelector('small')?.textContent,
           clear: br.right <= ar.left };
       }));
-      ok(rows.length >= 1 && rows.every(r => r.extras === 0 && r.clear && !/Minimum|Left|Paid back|Target|[A-Z][a-z]{2} \d{1,2}\b|✓/.test(r.text)),
-        'every card row is the name and paid / total with no date, check, label or second line, clear of the amount', JSON.stringify(rows));
+      ok(rows.length >= 1 && rows.every(r => r.extras === 0 && r.clear && (!r.kind || r.kind === 'Minimum') && !/Left|Paid back|Target|[A-Z][a-z]{2} \d{1,2}\b|✓/.test(r.text)),
+        'every card row is the name and paid / total with no date, check or repeated explanation, clear of the amount', JSON.stringify(rows));
       ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'no horizontal page scroll at 390');
       ok(errors.length === 0, 'no page errors', errors.join('; '));
       await page.close();

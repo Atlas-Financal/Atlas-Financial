@@ -46,7 +46,14 @@ const partial = { ...none, currentSubtotal: { ids: ['a', 'b'], spent: fig(80), r
         const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
         const css = ['stack.css', 'stack-credit.css'].map(f => read('public/' + f)).join('\n');
         await page.setContent(`<!doctype html><html class="stack-view"><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body><div id="stack-root">${markup(partial)}</div></body></html>`);
-        if (open) await page.evaluate(() => document.querySelector('[data-stack-credit]').classList.add('is-open'));
+        if (open) await page.evaluate(() => {
+          document.querySelector('[data-stack-credit]').classList.add('is-open');
+          document.querySelector('.stack-credit-exp').removeAttribute('inert');
+        });
+        const head = await page.locator('[data-stack-credit-toggle]').innerText();
+        assert.match(head, /Subtotal/);
+        assert.doesNotMatch(head, /Invented Card/);
+        assert.equal(await page.locator('.stack-credit-exp').evaluate(el => el.hasAttribute('inert')), !open);
         const box = sel => page.$eval(sel, el => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height }; });
         const title = await box('.stack-credit-title'), pair = await box('[data-stack-credit-total]'), note = await box('[data-stack-credit-subtotal]');
         const label = `${width}px ${open ? 'expanded' : 'collapsed'}`;
@@ -54,7 +61,7 @@ const partial = { ...none, currentSubtotal: { ids: ['a', 'b'], spent: fig(80), r
         assert.ok(note.left <= title.left + 1, label + ': the note starts at the left edge, under the head, not in the pair column', JSON.stringify({ title, note }));
         assert.ok(note.right <= width, label + ': the note stays inside the card (wraps, no overflow)');
         const noteText = await page.$eval('[data-stack-credit-subtotal]', el => el.innerText);
-        assert.equal(noteText, 'Subtotal for: Invented Card A, Invented Card B with a rather long wrapping name');
+        assert.equal(noteText, 'Subtotal for Invented Card A, Invented Card B with a rather long wrapping name');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, label + ': no horizontal overflow');
         checks += 4;
         console.log('  PASS  ' + label);

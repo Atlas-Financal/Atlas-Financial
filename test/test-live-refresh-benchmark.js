@@ -193,6 +193,29 @@ const withCash = {
   history: '90646f5fc8d83733e74ceae4cc6f23baea436f7a4c41c030c77473ec9d80c0a0',
 };
 
+// Compare each entire new publication before restoring the preceding
+// shape. Only the minimum remainder and one hold explanation changed
+// in these invented readings. Every earlier amount and pin still applies.
+const withCardProgress = {
+  budget: '50debde6811bbc119ff1d12e0da34776b989283beb552a4e939fdb71df638ca9',
+  cards: 'c166d27ebdcf5d1c0c7d1b01e39914c95c51713675c83864f4bf6e26ae7b0cd0',
+  history: '4a50c976a494ad09d76653b1c577c84d81a31e20aa701ac6915fa5edebf33e53',
+};
+
+function previousCardPresentation(forecast) {
+  const copy = JSON.parse(JSON.stringify(forecast));
+  for (const views of [copy.defaultView?.calendarPeriods, copy.pastPeriodViews, copy.payPeriodViews]) {
+    for (const view of views || []) {
+      const summary = view.stackSummary;
+      for (const line of summary?.credit?.lines || []) delete line.minimumRemainder;
+      if (summary?.surplus?.reason === 'The Bills balance cannot confirm card coverage.') {
+        summary.surplus.reason = 'Surplus after deductions is unavailable: a card purchase is not yet matched and no earlier reliable picture is saved.';
+      }
+    }
+  }
+  return copy;
+}
+
 // #2281 B slice 1: keep the previous pins as an independent assertion.
 // Strip exactly the new fields from the three published Credit locations (lines and totals).
 function withoutPurchaseRepayment(forecast) {
@@ -217,8 +240,10 @@ function withoutPurchaseRepayment(forecast) {
 async function main() {
   assert.deepStrictEqual(CASE_NAMES.slice().sort(), Object.keys(snapshots).sort());
   for (const name of CASE_NAMES) {
-    const { data, forecast } = await runCase(name);
+    const { data, forecast: current } = await runCase(name);
     assert.equal(digest(data), snapshots[name].data, name + ' full refresh publication changed');
+    assert.equal(digest(current), withCardProgress[name], name + ' full card progress publication changed');
+    const forecast = previousCardPresentation(current);
     assert.equal(digest(forecast), withCash[name], name + ' full Forecast recommendation changed');
     for (const views of [forecast.defaultView?.calendarPeriods, forecast.payPeriodViews]) {
       for (const view of views || []) delete view.stackSummary?.cashAssessment;

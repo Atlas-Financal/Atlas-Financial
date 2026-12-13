@@ -8,19 +8,42 @@ const fixture = require('./fixtures/figures-inputs/stack-card-summary.json');
 async function check(data) {
   const { page, errors, close } = await openBudget(data, { view: 'stack' });
   try {
-    let rows, receipt;
+    let rows;
     await page.locator('[data-stack-card="budget"] > summary').click();
     await page.locator('[data-stack-sheet="budget:groceries"]:visible').click();
     rows = await page.locator('.stack-sheet-tx li:visible').allInnerTexts();
     await page.locator('[data-stack-sheet-close]').click();
     await page.locator('[data-stack-credit-toggle]').click();
     await page.locator('[data-stack-sheet="card:travelvisa"]:visible').click();
-    const evidence = page.locator('.stack-sheet [data-credit-card-side-evidence] > summary');
-    if (await evidence.count()) await evidence.click();
-    receipt = await page.locator('.stack-sheet .is-pay:visible').filter({ hasText: '+$100' }).innerText();
-    assert.equal(receipt, 'Aug 18\nPayment - thank you\nCard-side receipt\n+$100');
+    // The old data has a receipt without qualified payer activity.
+    // Do not turn that into a payment.
+    assert.equal(await page.locator('.stack-sheet .is-sent').count(), 0);
+    assert.match((await page.locator('.stack-sheet').innerText()).replace(/\s+/g, ' '), /Spent — Paid back — Still owing —/);
     assert.deepEqual(errors, []);
     return rows.filter(row => row.endsWith('$212.40') || row.endsWith('$96.15')).sort();
+  } finally {
+    await close();
+  }
+}
+
+async function checkCardDetail() {
+  const { serve } = require('./ledger-simulator/partial-credit-head-subtotal');
+  const reading = await serve([
+    ['card', 200, '2026-10-03', 'purchase', { payee: 'Invented grocer' }],
+    ['bills', 150, '2026-10-04', 'cash', { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C',
+      category_name: 'Transfer', notes: 'card payment: Travel Visa' }],
+    ['card', -150, '2026-10-04', 'credit', { original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }],
+  ]);
+  const { page, errors, close } = await openBudget(reading.page.context().data, { view: 'stack' });
+  try {
+    await page.locator('[data-stack-credit-toggle]').click();
+    await page.locator('[data-stack-sheet="card:travelvisa"]:visible').click();
+    const sheet = page.locator('.stack-sheet');
+    const text = (await sheet.innerText()).replace(/\s+/g, ' ');
+    assert.match(text, /Spent \$200 Paid back \$150 Still owing \$50/);
+    const rows = (await sheet.locator('li:visible').allInnerTexts()).map(row => row.replace(/\s+/g, ' '));
+    assert.deepEqual(rows, ['Oct 3 Invented grocer $200', 'Oct 4 Payment sent +$150']);
+    assert.deepEqual(errors, []);
   } finally {
     await close();
   }
@@ -86,6 +109,7 @@ async function main() {
   Object.assign(noPayee, { originalMerchant: '  CLOUD BASKET POS  ', displayedNote: 'Green ribbon' });
   const expected = ['Aug 16\nPaper Kite Market\n$212.40', 'Aug 19\nCLOUD BASKET POS\n$96.15'];
   assert.deepEqual(await check(data), expected);
+  await checkCardDetail();
   await checkShoppingDetail();
   await checkRefundDetail();
   console.log('PASS Budget names, dates, amounts and Credit receipts');

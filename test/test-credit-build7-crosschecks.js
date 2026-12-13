@@ -8,14 +8,14 @@
  *
  *   1. The repaired card receipt and one payer debit: a posted issuer receipt of 105 on the card and the 105 Bills debit that
  *      funded it are one payment. Spent 89; target max(25, 89, 0) = 89; Paid back 105 once; Still to pay back 0; covered.
- *      The head reads Paid back over target over the cards with something to pay back (105 / 89), green; the Credit line
- *      reads the dropdown's 0 over the deduction 9; the dropdown row is 0.
+ *      The partial head shows 89 / 89 for this card. The $9 Credit deduction is shown in the equation;
+ *      the fully covered card has no remaining item in the dropdown.
  *   2. A real Budget offset, reconciled independently: the 80 purchase sits in the groceries Spent the hold deducts, so the
  *      deduction is 89 - 80 = 9. The Surplus is worked from its own terms: 1,000 - 0 (other bills) - 150 (hold) - 0
  *      (mortgage) - 9 (Credit) = 841, and the printed waterfall cells add up to the printed Surplus.
  *   3. A completed period beside a retained current-period reading: today 10-05, the 09-18 period completed with its 25
- *      minimum paid 20. Its Credit term stays the minimum (25) and its dropdown prints the published remainder (5); a retained
- *      reading for the current period never reaches the completed view, which shows no retained line.
+ *      minimum paid 20. Its Credit deduction stays 25, with a $20 / $25 open minimum; the retained
+ *      reading for the current period never replaces the completed period's figures.
  *
  * Invented data only. `node test/test-credit-build7-crosschecks.js`
  */
@@ -60,10 +60,9 @@ function page(rec, data, start) {
     const m = new RegExp('data-source="' + source.replace(/\./g, '\\.') + '"( data-unpublished="true")?>([^<]*)<').exec(wf);
     return !m ? undefined : m[1] ? null : dollars(m[2]);
   };
-  // A dropdown row is the card's name and "paid / total" only (owner, Dale, 2026-12-02): row(id) is the figure text after the name.
   const row = id => {
     const m = new RegExp('data-debt-id="' + id + '">([\\s\\S]*?)</li>').exec(wf);
-    return m ? text(m[1].split('</b></span>')[1] || '') : undefined;
+    return m ? text(/<span class="wf-card-ratio">([\s\S]*)/.exec(m[1])?.[1] || '') : undefined;
   };
   return { card: card.innerHTML, wf, cell, row,
     head: text((/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span><span class="stack-credit-go"/.exec(card.innerHTML) || [])[1] || ''),
@@ -104,18 +103,18 @@ const l1 = v1.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
   ok(b.basis === 'targets' && b.rows[0].debtId === 'travelvisa' && b.rows[0].amount === 0 && b.rows.slice(1).every(r => r.amount === null)
     && b.stillToPayBack.amount === 0 && cents(b.total) === 900, 'the breakdown: Travel 0 still, line total 0, deduction 9');
   const p = page(one.rec, one.data, v1.start);
-  // CONTROL (the old reading, kept as the published figures it came from): Forecast still publishes Paid back 105 over target 89, covered (asserted above).
-  // #2281 (b): the stack no longer prints them. Its Travel row reads the proved repayment of current spending, 80 of the 89 spent (105 paid; the
-  // purchase is 80, the 9 interest is not a purchase), plain ink; the head's two totals are withheld whole because the other listed cards carry
-  // neither figure in this invented world, so the head prints one dash and is never green.
-  const rowOf = html => text((html.split('<li>').slice(1).find(r => /data-stack-sheet="card:travelvisa"/.test(r)) || ''));
-  ok(cents(l1.currentPurchaseRepayment.amount) === 8000 && t.currentSpent.amount === null && t.currentRepaid.amount === null
-    && /current-purchase-allocation-unavailable/.test(t.currentRepaid.reasons.join()),
-  'Forecast publishes Travel repaid 80 of 89 spent, and withholds both head totals (another listed card has neither figure)', JSON.stringify([l1.currentPurchaseRepayment.amount, t.currentSpent, t.currentRepaid]));
-  ok(/^\$80 \/ \$89 Subtotal for: [^$]*$/.test(p.head) && !p.green && !/\$105/.test(p.head) && /\+\$80 \/ \$89/.test(rowOf(p.card)) && !/is-good/.test((p.card.split('<li>').slice(1).find(r => /card:travelvisa/.test(r)) || '')),
-    'the page head reads the partial subtotal $80 / $89 with its note (never the old 105 / 89), never green; the Travel row reads +$80 / $89, plain', p.head + ' | ' + rowOf(p.card));
-  ok(p.line === '− Credit $25 / $25' && p.row('travelvisa') === '$25 / $25' && !/Paid back \/ Target|Left|Minimum/.test(p.wf),
-    'the page Credit line reads $25 / $25 and the dropdown row $25 / $25 since D3c (the planned repayment: the 25 minimum, its 105 payment capped at it; the head keeps $105 / $89 and the deduction stays 9)', p.line);
+  // A $105 posted debit is capped at the $89 charged to Travel. It covers the $25
+  // minimum once. Other listed cards have unknown activity, so this is a subtotal.
+  const travelRow = p.card.split('<li>').find(row => row.includes('data-stack-sheet="card:travelvisa"'));
+  ok(cents(l1.currentPurchaseRepayment.amount) === 8900 && l1.currentPurchaseRemainder.amount === 0
+    && l1.minimumPaid.amount === 25 && l1.minimumCovered.value === true && t.currentSpent.amount === null
+    && t.currentRepaid.amount === null && t.currentRepaid.reasons.includes('current-purchase-allocation-unavailable'),
+    'the $105 payment covers $89 of card progress and its $25 minimum; the full portfolio pair remains unavailable');
+  ok(p.head === '$89 / $89 Subtotal' && !p.green && text(travelRow).includes('+$89 / $89')
+    && p.card.split('stack-credit-exp')[1].includes('Subtotal for Invented travelvisa'),
+    'the head identifies a subtotal without an all-cards-covered cue, and the expanded list identifies Travel', p.head);
+  ok(p.line === '− Credit $9' && p.row('travelvisa') === undefined,
+    'only $9 enters the equation and the fully covered Travel row is omitted from the still-owing list', p.line);
 }
 
 console.log('2. A real Budget offset, reconciled independently against the deduction and the Surplus');
@@ -136,10 +135,10 @@ console.log('2. A real Budget offset, reconciled independently against the deduc
   ok(cents(v1.balanceAfterDeductions) === 84100 && cents(v1.predictedEndingBalanceTerms.cardRepaymentAdjustment) === -1600,
     'Balance After Deductions agrees: the bills hold the 25 minimum, so the card term is 9 - 25 = -16');
   const p = page(one.rec, one.data, v1.start);
-  const printed = ['stackSummary.income.total.amount', 'stackSummary.bills.other', 'stackSummary.surplus.terms.household', 'stackSummary.bills.mortgage'].map(p.cell);
-  // Since D3c the Credit line prints the planned-repayment sum (§1), not the deduction, so the printed
-  // reconciliation closes on the published Credit term asserted above, not on a cell of the Credit line.
-  ok(printed.every(Number.isFinite) && p.cell('stackSummary.surplus.amount') === printed[0] - printed.slice(1).reduce((a, x) => a + x, 0) - terms.credit
+  const printed = ['stackSummary.income.total.amount', 'stackSummary.bills.other', 'stackSummary.surplus.terms.household',
+    'stackSummary.bills.mortgage', 'stackSummary.surplus.terms.credit'].map(p.cell);
+  ok(printed.every(Number.isFinite) && printed[4] === 9
+    && p.cell('stackSummary.surplus.amount') === printed[0] - printed.slice(1).reduce((a, x) => a + x, 0)
     && p.cell('stackSummary.surplus.amount') === 841, 'the printed waterfall adds up: income less Bills, Budget, Mortgage and the published 9 Credit deduction is the printed Surplus 841',
     JSON.stringify(printed));
 }
@@ -168,8 +167,9 @@ console.log('3. A completed period beside a retained current-period reading');
       && cents(v.stackSummary.surplus.deductions.credit) === 2500,
       `${label}: the completed Credit term stays the 25 minimum, and the dropdown prints the published remainder 5`);
     const p = page(r.rec, r.data, '2026-09-18');
-    ok(p.row('travelvisa') === '$20 / $25' && !/stackSummary\.bills\.cardMinimums/.test(p.wf) && p.line === '− Credit $20 / $25' && p.head === '—' && !p.green,
-      `${label}: the page prints the dropdown row $20 / $25 (no remainder, no minimum) and the Credit line $20 / $25; the stack head reads a dash, since a completed period carries no proved current-spending repayment (#2281 b; it read $20 / $25 before)`, p.line + ' | ' + p.head);
+    ok(p.row('travelvisa') === '$20 / $25' && p.cell('stackSummary.surplus.deductions.credit') === 25
+      && p.line === '− Credit $25' && p.head === '— / —' && !p.green,
+      label + ': the $25 historical deduction and $20/$25 minimum remain independent of unknown period activity', p.line + ' | ' + p.head);
   }
   // Control: the retained reading did reach the current view, so the completed view's refusal is not vacuous.
   const cur = withHeld.rec.payPeriodViews.find(v => v.role === 'active');

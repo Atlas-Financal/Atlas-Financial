@@ -122,7 +122,7 @@ console.log('2. waterfall, an actual period with mixed trust');
 {
   const { fns } = load();
   const html = waterfall(fns, context(view('actual')));
-  ok(estSources(html) === '' && allSources(html).split(',').length === 14,
+  ok(estSources(html) === '' && allSources(html).split(',').length === 11,
     'Amanda, Total income, Budget and the Surplus (published estimated) draw like every other row', estSources(html));
 }
 
@@ -130,82 +130,81 @@ console.log('3. waterfall, a projected period');
 {
   const { fns } = load();
   const html = waterfall(fns, context(view('projected')));
-  ok(estSources(html) === '' && allSources(html).split(',').length === 14, 'no printed figure is drawn differently in a projected period', estSources(html));
+  ok(estSources(html) === '' && allSources(html).split(',').length === 11, 'no printed figure is drawn differently in a projected period', estSources(html));
 }
 
-console.log('4. credit card and its sheet (the design\'s "X / minimum"): estimated fields draw plain');
+console.log('4. Credit card and its sheet draw each published figure plainly');
 {
   const { fns, win } = load();
   const el = container();
   fns.credit(el, context(view('actual')));
   const rows = el.innerHTML.split('<li>').slice(1);
-  const softIn = h => classed(h).filter(e => e.cls.includes('stack-est')).map(e => e.cls.find(c => /^stack-credit-/.test(c))).sort().join(',');
-  ok(!/stack-est/.test(el.innerHTML), 'no estimate class anywhere on the card');
-  ok(softIn(rows[0]) === '' && softIn(rows[1]) === '',
-    'Blue Visa (all calculated) and Green Card (spent, toGo and minimum estimated) draw the same way', softIn(rows[1]));
+  ok(rows.length === 2 && rows.every(row => /stack-credit-x/.test(row) && !/stack-est/.test(row)),
+    'both card rows print the published pair without estimate styling');
   ok(!/estimated/i.test(el.innerHTML), 'no "estimated" in any name or label');
   const el2 = container();
   fns.credit(el2, context(view('actual'), 'estimated'));
-  ok(/data-stack-credit-total><span class="stack-credit-x">\$500<\/span>/.test(el2.innerHTML) && !/stack-est/.test(el2.innerHTML) && /class="stack-credit-bar"/.test(el2.innerHTML),
-    'estimated totals: the paid figure and the bar draw in normal type');
+  ok(/data-stack-credit-total><span class="stack-credit-x">\$500<\/span><i> \/ \$660<\/i>/.test(el2.innerHTML)
+    && !/stack-est/.test(el2.innerHTML) && /class="stack-credit-bar"/.test(el2.innerHTML),
+    'estimated totals: one $500 / $660 pair and a plain bar');
   const ctx = context(view('actual'));
   const green = win.StackSheet.html(ctx, 'card:cashback');
-  ok(/stack-credit-x[^"]*"[^>]*>\+\$100</.test(green) && /<dt>Spent this pay period<\/dt><dd class="stack-n"><span class="">\$260<\/span>/.test(green)
-    && /<dt>Paid back<\/dt><dd class="stack-n"><span class="">\$100<\/span>/.test(green) && /<dt>To the minimum<\/dt><dd class="stack-n"><span class="">\$10<\/span><\/dd>/.test(green),
-  'Green Card sheet: the estimated figures draw exactly as the calculated "Paid back"');
+  ok(/<dt>Spent<\/dt><dd class="stack-n">\$260<\/dd>/.test(green)
+    && /<dt>Paid back<\/dt><dd class="stack-n">\$100<\/dd>/.test(green)
+    && /<dt>Still owing<\/dt><dd class="stack-n">\$160<\/dd>/.test(green)
+    && !/stack-est|<dt>To the minimum|✓/.test(green), 'the sheet prints three published spending figures in normal type');
   ok(!/stack-est/.test(win.StackSheet.html(ctx, 'card:travelvisa')), 'Blue Visa sheet: no estimate class');
-  const projected = context(view('projected'));
   const pEl = container();
-  fns.credit(pEl, projected);
-  ok(!/stack-est/.test(pEl.innerHTML) && pEl.innerHTML.split('<li>').slice(1).every(r => /stack-credit-x/.test(r) || /stack-credit-dash/.test(r)),
-    'a projected period: every line still prints its figure or a dash, in normal type');
+  fns.credit(pEl, context(view('projected')));
+  ok(!/stack-est/.test(pEl.innerHTML) && pEl.innerHTML.split('<li>').slice(1)
+    .every(row => /stack-credit-x/.test(row) || /stack-credit-dash/.test(row)),
+    'a projected period: every line still prints its figure or a dash in normal type');
 }
 
-console.log('4b. the covered ✓ always shows when covered, drawn plain whatever its evidence (Atlas on #1444)');
+console.log('4b. spending coverage uses the repayment and spending operands');
 {
-  // The same covered line, its paid and spent published calculated, then with paid estimated (an unconfirmed payment
-  // allocation), then in a projected period.
   const { fns, win } = load();
-  const line = (paidTrust, spentTrust) => [{ id: 'travelvisa', label: 'Blue Visa', paid: fig(400, paidTrust), spent: fig(400, spentTrust),
-    minimum: fig(25, 'calculated'), toGo: fig(0, 'calculated'), status: 'paid-back', minimumCovered: { value: true, trust: 'calculated' }, transactions: [] }];
-  const render = (v, lines) => {
-    const ctx = context(v);
-    ctx.Forecast = { ...ctx.Forecast, stackCreditLines: () => ({ lines: withTargets(lines), totals: { paid: 400, spent: 400, trust: 'calculated', completeness: 'complete', excluded: [], reasons: [] } }) };
+  const trial = (state, paidTrust, spentTrust) => {
+    const ctx = context(view(state));
+    const line = [{ id: 'travelvisa', label: 'Blue Visa', paid: fig(400, paidTrust), spent: fig(400, spentTrust),
+      minimum: fig(25, 'calculated'), toGo: fig(0, 'calculated'), status: state === 'projected' ? 'upcoming' : 'paid-back',
+      minimumCovered: { value: true, trust: 'calculated' }, transactions: [] }];
+    ctx.Forecast = { ...ctx.Forecast, stackCreditLines: () => ({ lines: withTargets(line), totals: {} }) };
     const el = container(); fns.credit(el, ctx);
     return { row: el.innerHTML.split('<li>')[1], sheet: win.StackSheet.html(ctx, 'card:travelvisa') };
   };
-  const firm = render(view('actual'), line('calculated', 'calculated'));
-  ok(!/stack-credit-tick|Minimum covered/.test(firm.row) && /<dd class="stack-n"><span class="">\$25<\/span> <span class="">✓<\/span><\/dd>/.test(firm.sheet),
-    'calculated paid and spent: the row prints no tick and the sheet\'s Minimum row has its ✓, plain');
-  for (const [label, r] of [['estimated paid', render(view('actual'), line('estimated', 'calculated'))],
-    ['a projected period', render(view('projected'), line('calculated', 'calculated'))]]) {
-    ok(!/stack-credit-tick|Minimum covered/.test(r.row)
-      && /<span class="">✓<\/span>/.test(r.sheet) && /stack-credit-x is-good"[^>]*>\+\$400</.test(r.row),
-      `${label}: the row prints no tick, the sheet's ✓ still shows (covered), plain`);
-    ok(!/estimated/i.test(r.row.replace(/<[^>]*>/g, ' ') + r.sheet.replace(/<[^>]*>/g, ' ')), `${label}: no word "estimated" is added`);
+  for (const [description, state, paid, spent, green] of [
+    ['calculated', 'actual', 'calculated', 'calculated', true],
+    ['estimated repayment', 'actual', 'estimated', 'calculated', true],
+    ['estimated spending', 'actual', 'calculated', 'estimated', true],
+    ['upcoming', 'projected', 'calculated', 'calculated', false],
+  ]) {
+    const { row, sheet } = trial(state, paid, spent);
+    ok(/stack-credit-x[^"]*"[^>]*>\+\$400</.test(row) && /\/ \$400<\/i>/.test(row)
+      && row.includes('stack-credit-x is-good') === green, description + ': coverage cue follows its own two usable operands');
+    ok(!/stack-est|stack-credit-tick|estimated|✓/.test(row + sheet)
+      && /<dt>Still owing<\/dt><dd class="stack-n">\$0<\/dd>/.test(sheet),
+      description + ': no styling or coverage caption replaces the published amount');
   }
-  // An estimated spent: the figure X and the ✓ both draw plain.
-  const spentSoft = render(view('actual'), line('calculated', 'estimated'));
-  ok(!/stack-credit-tick|Minimum covered/.test(spentSoft.row) && /stack-credit-x is-good"[^>]*>\+\$400</.test(spentSoft.row)
-    && /<span class="">✓<\/span>/.test(spentSoft.sheet), 'estimated spent: the figure and the sheet\'s ✓ draw plain');
 }
 
-console.log('4c. the sheet\'s minimum amount and its ✓ draw plain whatever their trust (Codex on #1475)');
+console.log('4c. minimum-only detail uses three separately published figures');
 {
   const { win } = load();
-  const sheet = (v, minTrust, covTrust) => {
-    const ctx = context(v);
-    const line = [{ id: 'travelvisa', label: 'Blue Visa', paid: fig(100, 'calculated'), spent: fig(100, 'calculated'), minimum: fig(30, minTrust), minimumPaid: fig(30, minTrust),
-      toGo: fig(0, 'calculated'), status: 'paid-back', minimumCovered: { value: true, trust: covTrust }, transactions: [] }];
-    ctx.Forecast = { ...ctx.Forecast, stackCreditLines: () => ({ lines: withTargets(line), totals: { paid: 100, spent: 100, trust: 'calculated', completeness: 'complete', excluded: [], reasons: [] } }) };
-    return win.StackSheet.html(ctx, 'card:travelvisa');
-  };
-  const minRow = h => (/<dt>To the minimum<\/dt><dd class="stack-n">([\s\S]*?)<\/dd>/.exec(h) || [])[1];
-  const PLAIN = '<span class="">$30</span> <span class="">✓</span>';
-  ok(minRow(sheet(view('actual'), 'estimated', 'calculated')) === PLAIN, 'an estimated minimum amount: the amount and the ✓ draw plain');
-  ok(minRow(sheet(view('actual'), 'calculated', 'estimated')) === PLAIN, 'estimated coverage alone: both draw plain');
-  ok(minRow(sheet(view('projected'), 'calculated', 'calculated')) === PLAIN, 'a projected period: both draw plain');
-  ok(minRow(sheet(view('actual'), 'calculated', 'calculated')) === PLAIN, 'calculated minimum and coverage: the same plain markup');
+  for (const [state, minTrust, repaymentTrust] of [
+    ['actual', 'calculated', 'calculated'], ['actual', 'estimated', 'calculated'],
+    ['actual', 'calculated', 'estimated'], ['projected', 'calculated', 'calculated'],
+  ]) {
+    const ctx = context(view(state));
+    const line = [{ id: 'travelvisa', label: 'Blue Visa', paid: fig(10, repaymentTrust), spent: fig(0, 'calculated'),
+      minimum: fig(30, minTrust), minimumPaid: fig(10, repaymentTrust), minimumRemainder: fig(20, repaymentTrust),
+      minimumCovered: { value: false, trust: repaymentTrust }, transactions: [] }];
+    ctx.Forecast = { ...ctx.Forecast, stackCreditLines: () => ({ lines: withTargets(line), totals: {} }) };
+    const sheet = win.StackSheet.html(ctx, 'card:travelvisa');
+    const rows = [...sheet.matchAll(/<dt>([^<]+)<\/dt><dd class="stack-n">([^<]+)<\/dd>/g)].map(m => [m[1], m[2]]);
+    assert.deepEqual(rows, [['Minimum', '$30'], ['Paid back', '$10'], ['Still owing', '$20']]);
+    ok(!/stack-est|✓/.test(sheet), state + ' minimum-only amounts draw plainly (' + minTrust + ', ' + repaymentTrust + ')');
+  }
 }
 
 console.log('5. bill and budget sheets');
@@ -497,7 +496,10 @@ console.log('7. one rule, read by every block');
   ok(/estClass\(\) \{ return ''; \}/.test(shell), 'the one treatment is empty (owner decision, Dale, 2026-11-23)');
   for (const f of ['waterfall', 'cards', 'credit', 'sheet']) {
     const src = read(`public/stack-${f}.js`).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-    ok(/estClass|isEstimated/.test(src) && !/=== 'estimated'|evidenceState === 'projected'/.test(src),
+    // Historical balance provenance uses its declared trust to choose
+    // a dated reading. The amount itself still uses the shell's styling.
+    const styleSource = f === 'waterfall' ? src.replace("recorded.trust === 'estimated'", '') : src;
+    ok(/estClass|isEstimated/.test(src) && !/=== 'estimated'|evidenceState === 'projected'/.test(styleSource),
       `stack-${f}.js uses the shell's rule and decides no trust itself`);
   }
 }
@@ -523,8 +525,13 @@ console.log('8. no explanatory text anywhere on the page (owner, 2026-11-20)');
   for (const v of [view('actual'), view('projected'), withheld(view('actual')), negative(view('actual'))]) {
     for (const completeness of ['complete', 'partial', 'none']) {
       const ctx = context(v);
-      ctx.Forecast = { ...ctx.Forecast, stackCreditLines: () => ({ lines: withTargets(more), totals: { paid: 500, spent: 660, trust: 'calculated',
-        completeness, excluded: completeness === 'complete' ? [] : ['tdcc'], reasons: ['x'] } }) };
+      const complete = completeness === 'complete';
+      const subtotal = completeness === 'partial';
+      ctx.Forecast = { ...ctx.Forecast, stackCreditLines: () => ({ lines: withTargets(more), totals: {
+        currentRepaid: fig(complete ? 505 : null, complete ? 'calculated' : 'unavailable'),
+        currentSpent: fig(complete ? 669 : null, complete ? 'calculated' : 'unavailable'),
+        ...(subtotal ? { currentSubtotal: { repaid: fig(400, 'calculated'), spent: fig(400, 'calculated'), ids: ['travelvisa'] } } : {}),
+      } }) };
       const wf = container(); fns.waterfall(wf, ctx); texts.push(wf.innerHTML);
       const cr = container(); fns.credit(cr, ctx); texts.push(cr.innerHTML);
       const cd = container(); fns.cards(cd, ctx); texts.push(cd.innerHTML);
@@ -540,11 +547,12 @@ console.log('8. no explanatory text anywhere on the page (owner, 2026-11-20)');
     'D', 'A', '$']);
   const leftover = html => {
     let t = text(html).replace(/&amp;/g, '&').replace(/&#39;|&rsquo;/g, '’');
+    t = t.split('Subtotal for Blue Visa').join(' ');
     for (const n of names) t = t.split(n).join(' ');
     // the two head subtitles, exactly (no other wording); the Credit one names its two figures (OD-052)
-    t = t.split('repaid current purchases / current purchases').join(' ').split('spent / budget').join(' ');
+    t = t.split('paid back / spent this pay period').join(' ').split('spent / budget').join(' ');
     // the design's Credit wording (Dale, 2026-11-20, the Credit Minimum mock-up), exactly: the row lines and the sheet rows
-    for (const phrase of ['New charges', 'Spent this pay period', 'Paid this pay period', 'To the minimum', 'Still to pay back', 'Over the limit by', 'Target', 'Paid back', 'Not due this period']) t = t.split(phrase).join(' ');
+    for (const phrase of ['Paid back', 'Still owing', 'Subtotal']) t = t.split(phrase).join(' ');
     t = t.replace(/[−+-]?\$[\d,]+(\.\d\d)?/g, ' ').replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}( \u2013 ((Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) )?\d{1,2})?\b/g, ' ')
       .replace(/[✓=−+\/—·]/g, ' ');
     return t.split(/\s+/).filter(w => w && !PAGE.has(w));
@@ -555,7 +563,7 @@ console.log('8. no explanatory text anywhere on the page (owner, 2026-11-20)');
   ok(texts.length === 156 && words.length === 0, 'the rendered Stack blocks and sheets hold only names, numbers and ✓', words.join(' | '));
   const control = leftover('<p>Paid back $5 to go Upcoming excludes Red Card Covered ✓ Not yet unavailable Due Mar 5 Comes out of Chequing Paid in full Minimum met Not due this period Paid onto it</p>');
   ok(['Upcoming', 'excludes', 'unavailable', 'Due', 'Comes', 'out', 'full', 'met', 'onto', 'to', 'go', 'Covered', 'yet'].every(w => control.includes(w))
-    && !control.includes('back') && !control.includes('Not due') && !control.includes('period'),
+    && !control.includes('back') && control.includes('period'),
     'control: other status, reason and label words (including the old "Paid onto it", "to go", "Covered" and "Not yet") are caught as leftovers; only the design\'s exact Credit phrases ("Paid back", OD-033) pass', control.join(' '));
 }
 

@@ -395,12 +395,8 @@ function waterfall(view, html) {
     ['stackSummary.surplus.terms.credit', t.credit]
   ];
   if (t.savingsItemSpending) terms.push(['stackSummary.surplus.terms.savingsItemSpending', t.savingsItemSpending]);
-  // Since D3c the Credit line prints the planned-repayment totals, not the deduction, so the Credit term is
-  // no longer a printed cell: it still enters the arithmetic from its published value (asserted finite here),
-  // and the printed check covers the remaining terms and the Surplus itself.
   const printed = terms.map(([key, raw]) => {
     assert.ok(Number.isFinite(raw), key);
-    if (key === 'stackSummary.surplus.terms.credit') return cents(raw);
     const value = cell(html, key);
     assert.equal(cents(value), cents(raw), key);
     return cents(value);
@@ -438,13 +434,13 @@ function cardTile(html, line) {
   if (provedZero || (line.noFeed === true && spent.amount === null)) {
     const min = line.minimum && typeof line.minimum.amount === 'number' ? line.minimum.amount : null;
     const dueNone = min === 0 || (min === null && (line.minimum?.reasons || []).includes('no-minimum-due-in-period'));
-    assert.equal(figure, min > 0 ? 'Minimum ' + shown(min) : dueNone ? '' : '—', 'rendered minimum-only right side');
+    assert.equal(figure, min > 0 ? 'Minimum ' + shown(min) : dueNone ? (provedZero ? '$0 spent' : '') : '—', 'rendered minimum-only right side');
     return;
   }
   const paidText = repaid.amount === null ? '—' : (repaid.amount > 0 ? '+' : '') + shown(repaid.amount);
   const spentText = spent.amount === null ? ' / —' : spent.amount === 0 ? '' : ' / ' + shown(spent.amount);
   assert.equal(figure, paidText + spentText, 'rendered repaid / spent');
-  const current = trust => ['calculated', 'verified'].includes(trust);
+  const current = trust => ['calculated', 'verified', 'estimated'].includes(trust);
   const green = repaid.amount !== null && spent.amount !== null && spent.amount > 0 && repaid.amount >= spent.amount
     && current(repaid.trust) && current(spent.trust) && line.status !== 'upcoming';
   assert.equal(card.includes('stack-credit-x is-good'), green, 'rendered payoff claim');
@@ -471,24 +467,35 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false) {
   assert.equal(r.s.credit.totals.target.amount, headTarget, 'head target is the sum of the displayed lines');
   if (r.s.credit.totals.paidBack.amount !== null)
     assert.equal(r.s.credit.totals.paidBack.amount, sum(open, 'paidBack'), 'head paid back is the sum of the displayed lines');
-  // #2281 (b): the head prints the published current-spending totals (the published paid back / target totals above stay as controls): a single
-  // dash when both are withheld, otherwise repaid over spent with a dash for a withheld side.
-  const { currentRepaid, currentSpent } = r.s.credit.totals;
+  // The head prints a single current spending pair. A subtotal has
+  // declared members and cannot claim a bar for the missing rows.
+  const { currentRepaid, currentSpent, currentSubtotal } = r.s.credit.totals;
+  const head = box.innerHTML.split('</button>')[0];
+  assert.equal((head.match(/data-stack-credit-total/g) || []).length, 1, 'one Credit header pair');
   if (currentRepaid.amount === null && currentSpent.amount === null) {
-    // Partial result: Forecast's display-only subtotal prints with its note; with none published, a single dash, not a ratio.
-    const subtotal = r.s.credit.totals.currentSubtotal;
-    if (subtotal) assert.match(box.innerHTML, subtotal.repaid.amount === 0 && subtotal.spent.amount === 0
-      ? /data-stack-credit-partial>Partial[\s\S]*data-stack-credit-subtotal>[^<]* spent/
-      : /data-stack-credit-partial>[\s\S]*data-stack-credit-subtotal>Subtotal for: /,
-      'a partial head prints the subtotal pair with its note');
-    else assert.match(box.innerHTML, /data-stack-credit-total data-unpublished>—<\/span>/,
-      'withholding both sides prints a single dash, not a ratio');
+    const sub = currentSubtotal;
+    const quiet = sub && sub.repaid.amount === 0 && sub.spent.amount === 0;
+    if (sub && !quiet) {
+      const header = plain(capture(head, /data-stack-credit-total data-stack-credit-partial>([\s\S]*?)<\/small>/, 'subtotal pair'));
+      assert.equal(header, shown(sub.repaid.amount) + ' / ' + shown(sub.spent.amount) + ' Subtotal');
+      const labels = sub.ids.map(id => {
+        const marker = 'data-stack-sheet="card:' + id + '"';
+        const tile = box.innerHTML.split('<li>').find(row => row.includes(marker));
+        return capture(tile, /<b>([^<]+)<\/b>/, id + ' subtotal member name');
+      });
+      const note = capture(box.innerHTML, /data-stack-credit-subtotal>([^<]*)<\/span>/, 'subtotal membership');
+      assert.equal(note, 'Subtotal for ' + labels.join(', '), 'only the published subtotal members are named');
+    } else {
+      assert.match(head, /data-stack-credit-total data-unpublished>— \/ —<\/span>/);
+      if (quiet) assert.match(box.innerHTML, /data-stack-credit-subtotal>Some repayments are unknown</);
+    }
   } else {
-    const header = plain(capture(box.innerHTML, /data-stack-credit-total>([\s\S]*?)<\/i>/, 'Credit header'));
-    assert.equal(header, (currentRepaid.amount === null ? '—' : shown(currentRepaid.amount)) + ' / ' + (currentSpent.amount === null ? '—' : shown(currentSpent.amount)));
+    const header = plain(capture(head, /data-stack-credit-total>([\s\S]*?)<\/i>/, 'Credit header'));
+    assert.equal(header, shown(currentRepaid.amount) + ' / ' + shown(currentSpent.amount));
+    assert.doesNotMatch(head, /data-stack-credit-partial/);
   }
-  // Since D3c the Credit line is the capped paid total over the minimums due; the breakdown total still sums the dropdown rows.
-  // A card the stack prints a dash for keeps a dash row beside them (never $0) and is no part of the total, as of the head.
+  // The Forecast breakdown still reconciles even when there is no
+  // supported spending pair or unpaid minimum to show in the drawer.
   const openIds = new Set(open.map((l) => l.id));
   for (const row of breakdown.rows) {
     const line = r.s.credit.lines.find(l => l.id === row.debtId);
@@ -502,10 +509,7 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false) {
   const rowsSum = counted.some((row) => row.amount === null) ? null
     : counted.reduce((a, row) => a + cents(row.amount), 0) / 100;
   assert.equal(breakdown.stillToPayBack.amount, rowsSum, 'line total is the sum of the dropdown rows');
-  // The tile's paid cell prints the capped total exactly, cents included when it is fractional
-  // (#2151 repair): rounding it to whole currency could print a partial total as the full due figure.
-  assert.equal(cell(html, 'stackSummary.credit.totals.minimumsPaidCapped.amount'),
-    r.s.credit.totals.minimumsPaidCapped.trust === 'unavailable' ? null : r.s.credit.totals.minimumsPaidCapped.amount);
+  assert.doesNotMatch(html, /data-source="stackSummary\.credit\.totals\.minimums(?:PaidCapped|Due)\.amount"/);
   assert.ok(ids.length);
   for (const id of ids) {
     const line = r.s.credit.lines.find((l) => l.id === id);
@@ -513,24 +517,33 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false) {
     cardTile(box.innerHTML, line);
     const sheet = renderer.StackSheet.html(r.ctx, 'card:' + id);
     assert.ok(sheet, id + ' sheet');
-    const spend = sheet.match(/<dt>Spent this pay period<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/);
-    assert.equal(
-      spend ? plain(spend[1]) : null,
-      line.spent.amount === null ? null : shown(line.spent.amount),
-      id + ' sheet spend'
-    );
-    const drop = capture(
-      html,
-      new RegExp('(<li[^>]*data-debt-id="' + id + '"[^>]*>[\\s\\S]*?</li>)'),
-      id + ' dropdown'
-    );
-    assert.equal(/Minimum|Left|✓|wf-check|wf-due/.test(drop), false, id + ' dropdown prints no check, descriptor or date');
-    const index = breakdown.rows.findIndex((row) => row.debtId === id);
-    assert.ok(index >= 0, id + ' breakdown');
-    const row = breakdown.rows[index];
+    const figures = [...sheet.matchAll(/<dt>(Spent|Minimum|Paid back|Still owing)<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/g)];
+    const minimumOnly = figures[0]?.[1] === 'Minimum';
+    assert.deepEqual(figures.map(m => m[1]), [minimumOnly ? 'Minimum' : 'Spent', 'Paid back', 'Still owing']);
+    const operands = minimumOnly ? [line.minimum, line.minimumPaid, line.minimumRemainder]
+      : [line.spent, line.currentPurchaseRepayment, line.currentPurchaseRemainder];
+    for (const [i, actual] of figures.entries()) {
+      if (operands[i]?.amount == null) assert.equal(plain(actual[2]), '—', id + ' sheet unknown ' + actual[1]);
+      else assert.equal(cents(Number(plain(actual[2]).replace(/[$,]/g, ''))), cents(operands[i].amount), id + ' sheet ' + actual[1]);
+    }
+    const drop = html.match(new RegExp('(<li[^>]*data-debt-id="' + id + '"[^>]*>[\\s\\S]*?</li>)'))?.[1];
+    const owedSpending = id !== 'heloc' && line.spent.amount > 0 && line.currentPurchaseRemainder?.amount !== 0;
+    const owedMinimum = line.minimumCovered?.value !== true
+      && (line.minimum?.amount > 0 || line.minimum?.reasons?.includes('minimum-amount-unqualified'));
+    assert.equal(Boolean(drop), Boolean(owedSpending || owedMinimum), id + ' dropdown requires owing current spending or minimum');
+    if (drop) {
+      assert.doesNotMatch(drop, /Left|✓|wf-check|wf-due|creditBreakdown\.rows/);
+      assert.equal(drop.includes('>Minimum</small>'), !owedSpending);
+      const lineIndex = r.s.credit.lines.indexOf(line);
+      for (const field of owedSpending ? ['currentPurchaseRepayment', 'spent'] : ['minimumPaid', 'minimum']) {
+        const source = 'stackSummary.credit.lines.' + lineIndex + '.' + field + '.amount';
+        if (line[field]?.amount == null) assert.ok(drop.includes('data-source="' + source + '" data-unpublished="true"'));
+        else assert.equal(cell(drop, source), line[field].amount);
+      }
+    }
+    const row = breakdown.rows.find(row => row.debtId === id);
+    assert.ok(row, id + ' engine breakdown');
     assert.deepEqual([row.amount, row.trust], [line.stillToPayBack.amount, line.stillToPayBack.trust]);
-    // The remainder stays published for the Credit line; the dropdown row no longer prints it.
-    assert.equal(drop.includes('creditBreakdown.rows'), false, id + ' dropdown prints no remainder');
     const d = line.deduction;
     if (d.amount !== null) {
       // The deduction's parts add up on the target it used. That is the line's target, except where only an unconfirmed
@@ -858,16 +871,14 @@ async function compact(p) {
     cardTile(page.blockHtml('credit'), line);
     const html = page.sandbox.StackWaterfall.html(ctx, { creditOpen: true });
     const drop = capture(html, /(<li[^>]*data-debt-id="travelvisa"[\s\S]*?<\/li>)/, 'historical dropdown');
-    // Finding 9, fixed by BUILD 7: the completed period's dropdown prints no remainder, and since D3c its
-    // Credit line reads the 20 paid toward the planned repayments over the 25 minimums due (the historical
-    // cash deduction, the 25 minimum, stays published in the Surplus deductions, asserted below).
+    // A proved completed-period minimum keeps its own repayment pair while
+    // the equation publishes only the independently saved deduction.
     const index = historical.stackSummary.creditBreakdown.rows.findIndex((row) => row.debtId === 'travelvisa');
-    assert.equal(historical.stackSummary.creditBreakdown.basis, 'minimums', name + ': completed period keeps the minimums basis');
-    assert.equal(historical.stackSummary.creditBreakdown.rows[index].amount, 5, name + ': Forecast still publishes the completed period remainder (25 − 20 = 5)');
-    assert.ok(!/creditBreakdown.rows|Left/.test(drop), name + ': the completed dropdown prints no remainder (owner, Dale, 2026-12-02)');
-    assert.ok(!/stackSummary\.bills\.cardMinimums/.test(drop), name + ': completed dropdown no longer falls back to the minimum');
-    assert.equal(cell(html, 'stackSummary.credit.totals.minimumsPaidCapped.amount'), 20, name + ': completed Credit line paid toward the planned repayments');
-    assert.equal(cell(html, 'stackSummary.credit.totals.minimumsDue.amount'), 25, name + ': completed Credit line planned repayments total');
+    assert.equal(historical.stackSummary.creditBreakdown.basis, 'minimums');
+    assert.equal(historical.stackSummary.creditBreakdown.rows[index].amount, 5);
+    assert.match(drop, /minimumPaid\.amount">\$20<.*minimum\.amount">\$25</);
+    assert.doesNotMatch(drop, /creditBreakdown\.rows|Left|stackSummary\.bills\.cardMinimums/);
+    assert.doesNotMatch(html, /data-source="stackSummary\.credit\.totals\.minimums(?:PaidCapped|Due)\.amount"/);
     assert.equal(historical.stackSummary.surplus.terms, null, name + ': the unsupported completed Surplus has no formula');
     assert.equal(historical.stackSummary.surplus.deductions.credit, 25, name + ': Forecast preserves the independent Credit deduction');
   }

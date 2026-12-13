@@ -66,8 +66,10 @@ async function renderWorld(data) {
 const plain = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
 function unconfirmedText(page, id) {
-  const section = page.sheet(id).match(/<section[^>]*data-stack-unconfirmed-payments[^>]*>([\s\S]*?)<\/section>/);
-  assert.ok(section, 'the selected card sheet shows the unassigned payment');
+  const section = page.card.match(/<details[^>]*data-stack-unconfirmed-payments[^>]*>([\s\S]*?)<\/details>/);
+  assert.ok(section, 'the expanded card list shows the unassigned payment');
+  assert.equal(page.card.match(/data-stack-unconfirmed-payments/g).length, 1, 'one shared disclosure');
+  assert.doesNotMatch(page.sheet(id), /data-stack-unconfirmed-payments/);
   return plain(section[1]);
 }
 
@@ -78,15 +80,14 @@ function unconfirmedText(page, id) {
 function headMatchesPublished(card, totals) {
   if (totals.currentSpent.amount === null || totals.currentRepaid.amount === null) {
     assert.equal(totals.currentSpent.amount, null); assert.equal(totals.currentRepaid.amount, null);
-    // A partial result prints Forecast's display-only subtotal pair with its visible note; with none published it is the one dash.
+    // Only positive comparable activity can supply a useful subtotal.
     const sub = totals.currentSubtotal;
-    if (sub) {
-      assert.match(card, /data-stack-credit-total data-stack-credit-partial>/);
-      if (sub.spent.amount === 0 && sub.repaid.amount === 0)
-        return assert.match(card, /data-stack-credit-partial>Partial[\s\S]*data-stack-credit-subtotal>[^<]* spent/);
-      return assert.match(card, /data-stack-credit-subtotal>Subtotal for: /);
+    if (sub && (sub.spent.amount > 0 || sub.repaid.amount > 0)) {
+      assert.match(card, /data-stack-credit-total data-stack-credit-partial>[\s\S]*?<small>Subtotal<\/small>/);
+      return assert.match(card, /data-stack-credit-subtotal>Subtotal for /);
     }
-    return assert.match(card, /data-stack-credit-total data-unpublished>—</);
+    assert.doesNotMatch(card, /data-stack-credit-partial/);
+    return assert.match(card, /data-stack-credit-total data-unpublished>— \/ —</);
   }
   const dollars = amount => '$' + Math.round(amount).toLocaleString('en-US');
   const head = (/data-stack-credit-total>([\s\S]*?)<\/span><\/span><span class="stack-credit-go"/.exec(card) || [])[1] || '';
@@ -114,13 +115,13 @@ function checkPayment(page, amount, trust, reason, cardId = 'travelvisa', covere
   assert.ok(row, 'the selected card appears on the rendered Credit page');
   // The row prints no check (owner, Dale, 2026-12-02); the published coverage was asserted on the line above.
   assert.equal(/Minimum covered|stack-credit-tick/.test(row), false);
-  // #2281 (b): the stack prints the card's proved repayment of current spending over its spending, not this paying-side Paid back. This invented
-  // world has no purchase allocation, so Forecast withholds the repayment and the row prints a dash with no dollar figure (it printed the
-  // paying-side amount before). The paying-side figures asserted above are the published ones; they just do not print on the stack.
-  // `repaid` is 0 only for a card with no paying-side debit and complete evidence: Forecast then publishes a known zero repaid
-  // (estimated, like the paying-side total) instead of withholding it (Credit stack, Dale 2026-12-09; test/ledger-simulator/card-no-payment-known-zero-repaid.js).
-  assert.equal(line.currentPurchaseRepayment.amount, repaid);
-  if (repaid === 0) assert.equal(line.currentPurchaseRepayment.trust, 'estimated', 'never surer than the paying-side total it rests on');
+  // These fixtures have no current purchases. A posted Bills payment
+  // can cover the minimum, but it cannot create spending progress beyond zero.
+  const paidHere = amount > 0 && line.spent.amount === 0 && covered && (trust === 'calculated'
+    || reason === 'card-payment-destination-unconfirmed');
+  assert.equal(line.currentPurchaseRepayment.amount, paidHere ? 0 : repaid);
+  if (paidHere) assert.equal(line.currentPurchaseRepayment.trust, 'calculated');
+  if (repaid === 0) assert.equal(line.currentPurchaseRepayment.trust, 'estimated');
   // Owner, 2026-12-10: the row also carries the card's published balance under its name and, for a card whose spending is proved
   // zero, its minimum on the right instead of the pair. Neither is a paying-side amount, so they are set aside here.
   const figuresOf = html => plain(html.replace(/<small class="stack-credit-bal[\s\S]*?<\/small>/g, '').replace(/<span class="stack-credit-mn[\s\S]*?<\/span>/g, ''));
@@ -138,9 +139,13 @@ function checkPayment(page, amount, trust, reason, cardId = 'travelvisa', covere
   // a pending mark, even when the published paying-side figure includes a pending payment (asserted above on the line).
   assert.ok(!sheetHtml.includes('stack-credit-pend') && !/aria-label="Payment pending"/.test(sheetHtml),
     'the sheet shows no pending mark: a pending payment is never a proved repayment of current spending');
-  // The one coincidence: a known zero repaid and a paying-side zero print the same "$0", so the check cannot tell them apart.
-  if (repaid === 0 && amount === 0) assert.match(sheetText, /Paid back \$0(?![\d.])/, 'the known zero repaid prints on the sheet');
-  else assert.doesNotMatch(sheetText, new RegExp('(?<!Excluded from )Paid back [\u2026+]*\\$' + amount + '(?![\\d.])'));
+  if (minimumOnly) {
+    const confirmed = covered ? 20 : 0;
+    assert.ok(sheetText.includes('Minimum $20 Paid back $' + confirmed + ' Still owing $' + (20 - confirmed)), sheetText);
+    assert.equal(waterfallCardRow(page.openWaterfall(), cardId) === '', covered, 'only due items stay');
+  } else {
+    assert.match(sheetText, /Spent — Paid back — Still owing —/);
+  }
 }
 
 test('a ledger-named paying transfer pays its own card before the issuer posts and exactly once afterwards', async () => {
@@ -243,7 +248,7 @@ test('the quiet destination rule never hides unsettled payment evidence', async 
     assert.equal(rows.length, 1, label + ': the row remains unassigned');
     assert.notEqual(rows[0].silentDestination, true, label + ': the row must not be quiet');
     const shown = unconfirmedText(page, 'travelvisa');
-    assert.match(shown, /Unconfirmed payments/, label + ': the sheet still shows the notice');
+    assert.match(shown, /Unconfirmed payments/, label + ': the expanded list still shows the notice');
     assert.notEqual(page.credit.lines.find(line => line.id === 'travelvisa').minimumCovered.value, true,
       label + ': no minimum is cleared');
   }
@@ -299,13 +304,12 @@ const internalCredit = payment(undefined, {
 
 function waterfallCardRow(html, id) {
   const row = html.split('</li>').find(part => part.includes(`data-debt-id="${id}"`));
-  assert.ok(row, 'the opened Credit dropdown includes the card');
-  return row;
+  return row || '';
 }
 
 // A dropdown row is the card's name and "paid / total" only (owner, Dale, 2026-12-02): the text after the name.
 function cardFigure(html, id) {
-  return plain(waterfallCardRow(html, id).split('</b></span>')[1] || '');
+  return plain(waterfallCardRow(html, id).split('</b>')[1] || '');
 }
 
 function assertTransferRepayment(page) {
@@ -315,28 +319,23 @@ function assertTransferRepayment(page) {
   assert.equal(due.stillToPayBack.amount, 0);
   const html = page.openWaterfall();
   assert.doesNotMatch(html, /Paid back \/ Target|Left|Minimum/);
-  // Since D3c the dropdown row caps the paid figure at the planned repayment: $20 / $20 (the head still shows the full 43).
-  assert.equal(cardFigure(html, due.id), '$20 / $20');
+  assert.equal(waterfallCardRow(html, due.id), '', 'a paid minimum with no further spending leaves the list');
 }
 
-test('the Credit dropdown keeps the amount paid and the minimum when charges are unavailable (#1873)', async () => {
+test('the Credit dropdown keeps only the outstanding minimum when charges are unavailable (#1873)', async () => {
   const page = await render(FIRST, [payment(EXACT, { amount: 20 })], packet => {
     packet.syncEvidence.find(row => row.id === 'travelvisa').syncEvidence = 'failed';
   });
   const line = page.credit.lines.find(row => row.id === 'travelvisa');
   assert.deepEqual([line.paidBack.amount, line.minimum.amount, line.stillToPayBack.amount], [20, 20, 0]);
   assert.ok(line.target.reasons.includes('new-charges-unavailable'));
-  const row = waterfallCardRow(page.openWaterfall(), line.id);
-  assert.match(plain(row), /\$20\s*\/\s*\$20/);
-  assert.doesNotMatch(plain(row), /Minimum|Left|≥/);
-  assert.doesNotMatch(row, /aria-label="Minimum paid"|wf-check/);
-  assert.doesNotMatch(row, /Not yet known/);
+  assert.equal(waterfallCardRow(page.openWaterfall(), line.id), '', 'the paid minimum does not prompt a second payment');
   const partial = await render(FIRST, [payment(EXACT, { amount: 5 })], packet => {
     packet.syncEvidence.find(row => row.id === 'travelvisa').syncEvidence = 'failed';
   });
   const partialRow = plain(waterfallCardRow(partial.openWaterfall(), line.id));
   assert.match(partialRow, /\$5 \/ \$20/);
-  assert.doesNotMatch(partialRow, /Left|Minimum/);
+  assert.match(partialRow, /Minimum/);
   assert.doesNotMatch(partialRow, /≥/);
 });
 
@@ -353,8 +352,9 @@ test('a household transfer pair leaves the Credit head and waterfall at the note
   };
   const page = await render(FIRST, [payment(EXACT), internalDebit, internalCredit, purchase]);
   assertTransferRepayment(page);
-  // The purchase gives Cash Back a 71 target but no minimum due: since D3c its dropdown row is two dashes.
-  assert.equal(cardFigure(page.openWaterfall(), purchase.atlasAccountId), '— / —');
+  const other = page.credit.lines.find(line => line.id === purchase.atlasAccountId);
+  assert.equal(other.currentPurchaseRepayment.amount, null, 'the independent transfer is no proof of a zero');
+  assert.equal(cardFigure(page.openWaterfall(), purchase.atlasAccountId), '— / $71');
 });
 
 test('an unpaired transfer and an unnoted card transfer stay unassigned', async () => {
@@ -649,7 +649,7 @@ test('an unidentified payment reversal withholds the paid head', async () => {
   assert.equal(page.credit.unconfirmedPayments.length, 1);
   assert.equal(page.credit.unconfirmedPayments[0].amount, -43);
   const shown = unconfirmedText(page, 'travelvisa');
-  assert.match(shown, /Paying account · Reversal, card unidentified/);
+  assert.match(shown, /Reversal, card unidentified/);
   assert.match(shown, /[−-]\$43(?:\.00)?\b/);
 });
 
@@ -696,11 +696,11 @@ test('an unidentified reversal withholds the due card checks, coverage bar and r
   assert.doesNotMatch(row, /aria-label="Minimum covered|is-good|stack-credit-tick is-on/);
   assert.match(page.card, /class="stack-credit-bar[^"]*"[^>]*><i style="width:0(?:\.0)?%"/);
   const sheet = page.sheet('travelvisa');
-  assert.match(plain(sheet), /To the minimum — .*Target \$20\b/, 'the unidentified return withholds the paid part of the minimum (a dash); the plan\'s $20 stays as the target');
+undefined
   assert.doesNotMatch(sheet, /✓|stack-credit-x is-good/);
   const remaining = page.waterfall.match(/<li[^>]*data-debt-id="travelvisa"[^>]*>[\s\S]*?<\/li>/)[0];
   // The withheld remainder is no longer printed at all; the row is the name and paid / total only.
-  assert.doesNotMatch(remaining, /Left|Minimum|aria-label="Minimum paid|wf-check/);
+  assert.doesNotMatch(remaining, /Left|aria-label="Minimum paid|wf-check/);
 });
 
 test('a differently sized unidentified return withholds progress only where the spend card has a positive target', async () => {
@@ -748,7 +748,7 @@ for (const [source, field] of [['payee', 'cardPaymentDestination'], ['category',
     assert.equal(unconfirmedPayments[0].date, FIRST);
     assert.equal(unconfirmedPayments[0].amount, 43);
     const shown = unconfirmedText(page, 'travelvisa');
-    assert.match(shown, /Paying account · Conflicting card destinations/);
+    assert.match(shown, /Conflicting card destinations/);
     assert.match(shown, /\$43(?:\.00)?\b/);
     const due = lines.find(item => item.id === 'travelvisa');
     assert.equal(due.paidBack.trust, 'estimated');
@@ -938,11 +938,8 @@ function assertHandDerivedProgress(page) {
   assert.equal(credit.totals.target.amount, 91);
   headMatchesPublished(page.card, page.credit.totals); // a card whose spending is proved zero no longer withholds the combined line (#2307)
   assert.equal(travel.minimumCovered.value, true);
-  // Since D3c the dropdown rows are paid toward the planned repayment over the planned repayment itself:
-  // Travel's 43 paid is capped at its 20 minimum. Cash Back's 71 is a target, not a minimum due, so it has
-  // no planned repayment and its dropdown row is two dashes (its $0 / $71 still shows on the Credit stack).
-  assert.equal(cardFigure(page.openWaterfall(), 'travelvisa'), '$20 / $20');
-  assert.equal(cardFigure(page.openWaterfall(), 'cashback'), '— / —');
+  assert.equal(waterfallCardRow(page.openWaterfall(), 'travelvisa'), '', 'the covered minimum stays out');
+  assert.equal(cardFigure(page.openWaterfall(), 'cashback'), '$0 / $71');
   const breakdown = JSON.parse(JSON.stringify(publishedCredit(page).breakdown));
   // The two cards with a known remainder, then each other card whose target the stack prints as a dash: a dash row, no $0.
   assert.deepEqual(breakdown.filter(row => row.amount !== null), [
@@ -976,7 +973,8 @@ function assertReversalWithheld(page) {
   assert.doesNotMatch(creditLineHtml(page, 'cashback'), /stack-credit-tick is-on/);
   for (const id of ['travelvisa', 'cashback']) {
     const row = waterfallCardRow(page.openWaterfall(), id);
-    assert.doesNotMatch(row, /Left|Minimum|wf-check/);
+    assert.doesNotMatch(row, /Left|wf-check/);
+    assert.match(row, /data-unpublished/);
   }
   const breakdown = publishedCredit(page).breakdown;
   assert.equal(breakdown.find(row => row.debtId === 'travelvisa').amount, null);

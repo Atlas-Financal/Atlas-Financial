@@ -145,10 +145,11 @@ async function conflictingClassificationCases() {
     const budgetWithDebit = budget + postedHold;
     const surplus = 1000 - 16 - budgetWithDebit - 95 - credit;
     const page = await rendered(after.data, [0, 16, budgetWithDebit, surplus]);
-    // The Credit deduction (${credit} here) is pinned by the surplus remainder rendered() asserts above;
-    // since D3c the waterfall's Credit line prints the planned-repayment totals (this world's $25 minimum, paid).
-    assert.match(page.blockHtml('waterfall'),
-      /data-source="stackSummary\.credit\.totals\.minimumsDue\.amount">\$25</);
+    // The waterfall prints the deduction the independent equation used.
+    const waterfall = page.blockHtml('waterfall');
+    const deduction = waterfall.match(/data-source="stackSummary\.surplus\.terms\.credit">\$([\d.]+)</);
+    assert.equal(Number(deduction?.[1]), credit, 'the equation prints its actual Credit deduction');
+    assert.doesNotMatch(waterfall, /data-source="stackSummary\.credit\.totals\.minimumsDue\.amount"/);
     console.log(`  PASS  ${reason} leaves the bill unpaid in Stack`);
   }
 }

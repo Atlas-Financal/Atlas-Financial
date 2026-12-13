@@ -14,13 +14,15 @@ function data(large, multiple) {
     const first = d.plan.obligations.find(x => x.id === 'card-minimum');
     d.plan.obligations.push({ ...first, id: 'second-invented-minimum', day: 23 });
   }
-  if (large) {
+  // Leave part of the minimum unpaid. A settled card rightly leaves
+  // this dropdown and cannot exercise its two-column layout.
+  {
     const minimum = d.plan.obligations.find(x => x.id === 'card-minimum');
-    minimum.amount = 1000;
+    if (large) minimum.amount = 2345.67;
     const debt = d.debts.find(x => x.id === minimum.debtId);
-    debt.balance = 2000; debt.limit = 4000;
+    debt.balance = 3000; debt.limit = 4000;
     d.liveOverlay.currentPeriodActuals.transactions.push({ id: 'invented-paying', coverageRef: 'invented-paying',
-      date: '2026-08-18', amount: 1000, currency: 'cad', pending: false, accountRole: 'household-cash',
+      date: '2026-08-18', amount: large ? 1234.56 : 5, currency: 'cad', pending: false, accountRole: 'household-cash',
       atlasAccountId: 'chequing-a', categoryLabel: 'Credit Card Payment', kindHint: 'payment',
       cardPaymentIdentity: true, cardPaymentNoteDestination: debt.id, savingsPostingEvidence: 'posted' });
   }
@@ -28,7 +30,7 @@ function data(large, multiple) {
 }
 
 async function open(browser, large, multiple = false) {
-  const page = await browser.newPage({ viewport: { width: 375, height: 900 }, reducedMotion: 'reduce' });
+  const page = await browser.newPage({ viewport: { width: large ? 320 : 375, height: 900 }, reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', route => {
@@ -56,14 +58,16 @@ async function geometry(page) {
     const name = row.querySelector('.wf-name b');
     const figures = [...row.querySelectorAll('.wf-card-figures .n:not([data-unpublished])')];
     const nameRects = ink(name), figureRects = figures.flatMap(ink);
+    const labels = [...nameRects, ...[...row.querySelectorAll('.wf-name small')].flatMap(ink)];
     const box = row.getBoundingClientRect();
     const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-    const all = [...nameRects, ...figureRects];
+    const all = [...labels, ...figureRects];
     return { measured: nameRects.length > 0 && figures.length >= 2 && figureRects.length >= 2,
       nameLines: new Set(nameRects.map(x => Math.round(x.top))).size,
-      collision: nameRects.some(a => figureRects.some(b => hit(a, b))),
+      collision: labels.some(a => figureRects.some(b => hit(a, b))),
       clipped: all.some(x => x.left < box.left - .5 || x.right > box.right + .5 || x.top < box.top - .5 || x.bottom > box.bottom + .5),
-      amounts: figures.map(x => x.textContent.trim()), extras: row.querySelectorAll('.wf-due, .wf-check, .wf-card-detail, small').length,
+      amounts: figures.map(x => x.textContent.trim()), extras: row.querySelectorAll('.wf-due, .wf-check, .wf-card-detail').length,
+      kind: row.querySelector('small')?.textContent,
       scroll: document.documentElement.scrollWidth > document.documentElement.clientWidth };
   });
 }
@@ -79,7 +83,8 @@ async function geometry(page) {
       assert.equal(got.clipped, false, 'card text must stay inside its row');
       assert.equal(got.scroll, false, 'no horizontal scroll');
       if (!large) assert.equal(got.nameLines, 1, 'short card name stays on one line');
-      if (large) assert.ok(got.amounts.some(x => /1,000/.test(x)), 'the actual large published amount is printed');
+      assert.deepEqual(got.amounts, large ? ['$1,234.56', '$2,345.67'] : ['$5', '$60']);
+      assert.equal(got.kind, 'Minimum', 'a minimum is identified when no purchase pair is available');
       assert.equal(got.extras, 0, 'a card row is its name and paid / total only: no date, check or second line');
       assert.deepEqual(errors, []);
       if (large) {

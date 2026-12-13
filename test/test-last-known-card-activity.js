@@ -128,17 +128,19 @@ if (threads.isMainThread) (async () => {
     const page = await loadStackPage({ data });
     assert.equal(page.status(), 'rendered');
     const sheet = page.sandbox.StackSheet.html(page.context(), `card:${cardId}`);
-    assert.match(sheet, /<dt>Spent this pay period<\/dt><dd[^>]*><span class="">\$117<\/span>/);
-    // The Target row would only repeat Spent here (both published and equal), so it is hidden; the figure stays on the head and row.
-    assert.doesNotMatch(sheet, /<dt>Target<\/dt>/);
-    assert.doesNotMatch(sheet, /Not yet known/);
+    assert.deepEqual([...sheet.matchAll(/<dt>(.*?)<\/dt><dd[^>]*>([^<]*)<\/dd>/g)].map(m => [m[1], m[2]]),
+      [['Spent', '$117'], ['Paid back', '$0'], ['Still owing', '$117']], name);
+    assert.match(sheet, /As of Sep 20/);
+    assert.doesNotMatch(sheet, /<dt>Target<\/dt>|Not yet known/);
     assert.match(page.blockHtml('credit'), /data-stack-sheet="card:travelvisa"[^]*?\/ \$117/);
-    assert.match(page.blockHtml('waterfall'), /data-debt-id="travelvisa"[^]*?stackSummary\.credit\.lines\.\d+\.minimum\.amount">\$25/, `${name}: the dropdown row prints the retained card's planned repayment (its 25 minimum; the 117 target stays on the sheet and stack)`);
-    // #2281 (b): the retained card has no proved repayment of current spending, so both current-spending head totals are withheld and the
-    // head reads one dash (it read $0 / $117). The retained 117 still reaches the card's row and sheet (asserted above) and totals.target (by hand, above).
-    assert.match(page.blockHtml('credit'), /data-stack-credit-total data-unpublished>—</, `${name}: the head reads a dash (a held card carries no proved repayment)`);
-    assert.equal(held.view.stackSummary.credit.totals.currentRepaid.amount, null, `${name}: Forecast withholds the repaid total`);
-    assert.match(page.blockHtml('waterfall'), /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$0</, `${name}: the Credit line's paid toward the planned repayments is $0`);
+    const wf = page.blockHtml('waterfall');
+    const travel = wf.match(/data-debt-id="travelvisa"[\s\S]*?<\/li>/)?.[0] || '';
+    assert.match(travel, /currentPurchaseRepayment\.amount">\$0<[\s\S]*?spent\.amount">\$117</, name);
+    assert.equal(totals.currentRepaid.amount, null, name);
+    assert.equal(totals.currentSpent.amount, null, name);
+    assert.match(page.blockHtml('credit'), /data-stack-credit-total data-unpublished>— \/ —</, name);
+    if (name === 'missing sync') assert.match(wf, /data-source="stackSummary\.surplus\.terms\.credit">\$25</, name);
+    else assert.match(wf, /data-source="stackSummary\.surplus\.terms\.credit" data-unpublished="true"/, name);
 
     const spentKey = `period.${held.view.start}.stackCard.${cardId}.spent`;
     const snapshot = buildFiguresSnapshot(data, []);

@@ -127,12 +127,12 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
     const head = await textOf(page, '[data-stack-credit-toggle]');
     ok(/^Credit/.test(head), 'the card is titled Credit', head);
     if (stub) {
-      ok(/^Credit repaid current purchases \/ current purchases \$500 \/ \$660$/.test(head) && !!(await page.$('.stack-credit-bar')),
+      ok(/^Credit paid back \/ spent this pay period \$500 \/ \$660$/.test(head) && !!(await page.$('.stack-credit-bar')),
         'the published repaid over spent (#2281 b; it read the paid toward the minimums over the minimums due), whatever the totals\' completeness', head);
     } else {
       const complete = await page.evaluate(() => !!document.querySelector('[data-stack-credit-total]'));
-      ok(/^Credit repaid current purchases \/ current purchases (\u2014|\$[\d,.]+)( \/ (\$[\d,.]+|\u2014))?$/.test(head),
-        'the head is "Credit", its subtitle and the total paid back over the total target (OD-052; a dash when withheld)', head);
+      ok(/^Credit paid back \/ spent this pay period (\u2014|\$[\d,.]+)( \/ (\$[\d,.]+|\u2014))?$/.test(head),
+        'the head is "Credit", its subtitle and period repayment over spending with missing figures held', head);
     }
     ok(!(await page.$('[data-stack-credit-excludes]')), 'no "excludes" line');
 
@@ -169,12 +169,9 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
     await page.click('[data-stack-sheet="card:travelvisa"]');
     await page.waitForSelector('.stack-sheet');
     const sheet = await textOf(page, '.stack-sheet');
-    if (stub) ok(/Blue Visa \+\$400 \/ \$\d+ Spent this pay period \$400 Paid this pay period \$400 To the minimum \$25 ✓ Paid back \$400 Still to pay back \$0 Target \$25/.test(sheet) && /Payment thank you \+\$400/.test(sheet) && !/estimated|calculated|≈/i.test(sheet),
-      'the sheet prints the line\'s "X / minimum", its rows, payments with +, no tag', sheet);
-    if (stub) {
-      const big = await page.$eval('.stack-sheet-big', el => ({ size: getComputedStyle(el).fontSize, x: getComputedStyle(el.querySelector('.stack-credit-x')).color }));
-      ok(big.size === '64px' && big.x === 'rgb(15, 122, 67)', 'the sheet\'s big figure is 64px and green for a covered card', JSON.stringify(big));
-    }
+    ok(!await page.$('.stack-sheet-big'), 'no repeated headline above the three card figures');
+    if (stub) ok(/Blue Visa Spent \$400 Paid back \$400 Still owing \$0/.test(sheet) && /Payment thank you \+\$400/.test(sheet)
+      && !/estimated|calculated|≈/i.test(sheet), 'the card sheet prints the period figures and the underlying payment', sheet);
     await page.keyboard.press('Escape');
     ok(!(await page.$('.stack-sheet')), 'Escape closes the sheet');
     ok(await page.evaluate(() => document.activeElement && document.activeElement.getAttribute('data-stack-sheet') === 'card:travelvisa'),
@@ -199,10 +196,9 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       ok(mutedOf === '500', 'the "/ min" is the lighter weight');
       await fp.click('[data-stack-sheet="card:travelvisa"]');
       await fp.waitForSelector('.stack-sheet');
-      const big = await fp.$eval('.stack-sheet-big', el => ({ size: getComputedStyle(el).fontSize, x: getComputedStyle(el.querySelector('.stack-credit-x')).color, t: el.innerText.replace(/\s+/g, ' ').trim() }));
-      ok(big.size === '64px' && big.x === 'rgb(15, 122, 67)' && big.t === '+$400 / $400', 'the sheet\'s big figure is the same "repaid / spent", 64px and green', JSON.stringify(big));
+      ok(!await fp.$('.stack-sheet-big'), 'the pair stays on the card row');
       const sh = await textOf(fp, '.stack-sheet');
-      ok(/Spent this pay period \$400 Paid this pay period \$400 To the minimum \$25 ✓ Paid back \$400 Still to pay back \$0 Target \$25/.test(sh), 'the sheet rows: Spent this pay period, Paid this pay period, To the minimum with its ✓, Paid back, Still to pay back, Target', sh);
+      ok(/Spent \$400 Paid back \$400 Still owing \$0/.test(sh), 'the three card figures agree with the journal', sh);
       // A pending row: dimmed, with a drawn hollow dot named "pending" (rule B5: no printed word); posted rows have none.
       const dots = await fp.$$eval('.stack-sheet-tx li', els => els.map(li => {
         const d = li.querySelector('.stack-sheet-txp');
@@ -226,12 +222,12 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
         ok(Boolean(afterSummary) === hasTransactions, `390px transaction heading after summary: ${id}`);
         await fp.keyboard.press('Escape');
       };
-      await assertSheetOrder('travelvisa', ['Spent this pay period', 'Paid this pay period', 'To the minimum', 'Paid back', 'Still to pay back', 'Target'], true);
-      await assertSheetOrder('cashback', ['Spent this pay period', 'Paid this pay period', 'To the minimum', 'Paid back', 'Still to pay back', 'Over the limit by'], true);
-      await assertSheetOrder('heloc', ['Minimum'], false);
+      await assertSheetOrder('travelvisa', ['Spent', 'Paid back', 'Still owing'], true);
+      await assertSheetOrder('cashback', ['Spent', 'Paid back', 'Still owing'], true);
+      await assertSheetOrder('heloc', ['Minimum', 'Paid back', 'Still owing'], false);
       await fp.click('[data-stack-sheet="card:tdcc"]');
       await fp.waitForSelector('.stack-sheet');
-      ok(/Red Card \u2014 \/ \u2014 .*To the minimum \u2014 .*Target \$15/.test(await textOf(fp, '.stack-sheet')), 'an unpublished paid and spent: "— / —", the paid part of the minimum a dash (coverage unknown) and the plan\'s target');
+      ok(/Red Card Spent — Paid back — Still owing —/.test(await textOf(fp, '.stack-sheet')), 'absent spending and payments remain unavailable');
       ok(forced.errors.length === 0, 'no page errors', forced.errors.join('; '));
       await fp.close();
     }
