@@ -25,7 +25,7 @@ try {
 const period = '2026-09-18';
 const cardNames = ['Invented card A', 'Invented card B'];
 
-function inventedData(paid = 0) {
+function inventedData(paid = 0, unlinkedCredit = false) {
   const rows = [
     ['card', 47, null, 'purchase'],
     ['card2', 19, null, 'purchase'],
@@ -44,7 +44,8 @@ function inventedData(paid = 0) {
         // Fixed protocol token for the synthetic card; the displayed name is invented.
         notes: 'card payment: Travel Visa',
       }],
-      ['card', -paid, null, 'credit', { category_name: 'Transfer' }],
+      // An additional credit with unknown purpose withholds the spending pair.
+      ...(unlinkedCredit ? [['card', -paid, null, 'credit', { category_name: 'Transfer' }]] : []),
     );
   }
   const input = world(rows, { twoCards: true, reserveSavings: true, savingsOpening: 800, identity: IDENTITY, edit(w) {
@@ -130,7 +131,7 @@ async function render(data, mutant) {
   return { html: block.innerHTML, publication: view?.stackSummary?.surplus, credit: view.stackSummary.credit };
 }
 
-function check({ html, publication, credit }, paid = 0, extra = 0) {
+function check({ html, publication, credit }, paid = 0, extra = 0, unlinkedCredit = false) {
   assert.ok(publication?.terms, 'Forecast published a qualified equation');
   const rows = [...html.matchAll(/<li class="wf-line[^"]*" data-row="([^"]+)">([\s\S]*?)<\/li>/g)]
     .map(([, key, body]) => ({ key, body: key === 'credit' || key === 'other' ? body.split('</button>')[0] : body,
@@ -168,15 +169,24 @@ function check({ html, publication, credit }, paid = 0, extra = 0) {
   assert.equal(publishedCents(first.minimumPaid.amount, 'first minimum paid'), paid);
   assert.equal(first.minimumCovered.value, paid === 4700);
   const cardRows = [...html.matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)].map(match => match[1]);
-  const names = paid === 4700 ? ['Amazon Mastercard'] : ['Travel', 'Amazon Mastercard'];
+  const rounded = extra > 0 && !unlinkedCredit;
+  if (paid) {
+    assert.equal(first.postedPaymentSent.amount, (paid + extra) / 100);
+    assert.equal(first.spent.amount, unlinkedCredit ? null : 47);
+    assert.equal(first.currentPurchaseRepayment.amount, unlinkedCredit ? null : 47);
+    if (unlinkedCredit) assert.ok(first.spent.reasons.includes('card-credit-purpose-unconfirmed'));
+  }
+  assert.equal(first.paymentAboveSpending?.amount, rounded ? 60 : undefined);
+  const names = paid === 4700 && !rounded ? ['Amazon Mastercard'] : ['Travel', 'Amazon Mastercard'];
   assert.deepEqual(cardRows.map(row => /<b>([^<]+)<\/b>/.exec(row)?.[1]), names,
     'Credit dropdown shows each open card exactly once under its Forecast name');
   const cardPairs = cardRows.map(row => amounts(row, 2, 'Credit dropdown row'));
   // The second card spent 19 and owes a 28 minimum. Its purchase progress and its deduction differ.
-  assert.deepEqual(cardPairs, paid === 4700 ? [[0, 1900]] : [[0, 4700], [0, 1900]],
+  assert.deepEqual(cardPairs, rounded ? [[6000, 4700], [0, 1900]] : paid === 4700 ? [[0, 1900]] : [[0, 4700], [0, 1900]],
     'Credit dropdown prints the open spending pairs');
-  for (const body of cardRows) {
-    assert.match(body, /data-source="stackSummary\.credit\.lines\.\d+\.currentPurchaseRepayment\.amount"/);
+  for (const [index, body] of cardRows.entries()) {
+    if (rounded && index === 0) assert.match(body, /data-source="stackSummary\.credit\.lines\.\d+\.paymentAboveSpending\.amount"/);
+    else assert.match(body, /data-source="stackSummary\.credit\.lines\.\d+\.currentPurchaseRepayment\.amount"/);
     assert.match(body, /data-source="stackSummary\.credit\.lines\.\d+\.spent\.amount"/);
   }
 
@@ -220,6 +230,8 @@ async function run() {
   }
   check(await render(inventedData(47)), 4700);
   check(await render(inventedData(60)), 4700, 1300);
+  check(await render(inventedData(47, true)), 4700, 0, true);
+  check(await render(inventedData(60, true)), 4700, 1300, true);
   console.log('Waterfall reconciles before and after the posted payment. All four renderer mutants rejected.');
 }
 

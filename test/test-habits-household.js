@@ -474,11 +474,13 @@ try {
   // A dated negative Bills balance preserves independent card coverage.
   const noCharges = observe('2026-09-20', []);
   assertUnprovedOpening(noCharges.advice);
+  assert.equal(noCharges.period.paydaySweep, null);
   const payroll = observe('2026-09-20', [['bills', -1000, '2026-09-18', 'cash',
     { payee: 'Invented employer', category_name: 'Payroll' }]], input => {
     input.identity.rules.push({ eventId: 'payroll', payeePattern: 'Invented employer', atlasAccountId: 'chequing-a', direction: 'credit' });
   });
   assert.equal(payroll.period.plannedPeriodClose, 1325);
+  assert.equal(payroll.period.paydaySweep, 1325);
   assert.equal(payroll.advice.payPeriodViews.find(view => view.timelineOffset === 1).opening, 0,
     'with observed pay, the positive Bills remainder is swept before the next opening');
   const shortfall = observe('2026-09-20', [], input => {
