@@ -331,7 +331,11 @@
   function sheetHtml(line, h, view) {
     const { esc: escape, date: formatDate, head } = h;
     const payment = line.paymentAboveSpending || line.currentPurchaseRepayment;
-    const together = [line.spent, payment, line.currentPurchaseRemainder].map(amountOf);
+    // Spending may be fully repaid while a larger minimum is still
+    // open. Show Forecast's remaining obligation alongside the full debit.
+    const left = line.paymentAboveSpending && line.minimumCovered?.value === false
+      ? line.stillToPayBack : line.currentPurchaseRemainder;
+    const together = [line.spent, payment, left].map(amountOf);
     const exact = together.every(num) && together.some(n => !Number.isInteger(n));
     const item = (label, figure) => {
       const value = amountOf(figure);
@@ -344,7 +348,7 @@
     const rows = onlyMinimum
       ? item('Minimum', line.minimum) + item('Paid back', line.minimumPaid) + item('Still owing', line.minimumRemainder)
       : item('Spent', line.spent) + item('Paid back', payment)
-        + item('Still owing', line.currentPurchaseRemainder);
+        + item('Still owing', left);
     return head('Credit', line.label || '')
       + (line.cardActivityHold === true ? '<p>' + escape(holdNote(line, formatDate)) + '</p>' : '')
       + '<dl>' + rows + '</dl>'

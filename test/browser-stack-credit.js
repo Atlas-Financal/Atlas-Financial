@@ -95,6 +95,7 @@ const STUB = `;(function (F) {
 const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.html': 'text/html', '.woff2': 'font/woff2' };
 async function open(browser, { width = 390, theme = 'light', force = false, reading = null } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 1000 }, colorScheme: theme, reducedMotion: 'reduce' });
+  if (reading?.meta?.asOf) await page.clock.setFixedTime(new Date(reading.meta.asOf + 'T19:00:00Z'));
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
@@ -151,6 +152,18 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       await p.click(card);
       assert.deepEqual(await p.locator('.stack-sheet dd').allTextContents(), spent === 67
         ? ['$67', '$70', '$0'] : ['$67.45', '$70.00', '$0.00']);
+      assert.deepEqual(faults, []);
+      await p.close();
+    }
+    {
+      const { page: p, errors: faults } = await open(browser, { width: 360, reading: roundedPaymentReading(67.45, 100) });
+      await p.click('[data-wf-toggle="credit"]', { timeout: 5000 });
+      assert.equal(await textOf(p, '[data-debt-id="travelvisa"] .wf-card-ratio'), '$70 / $100');
+      await p.click('[data-stack-credit-toggle]');
+      const card = '[data-stack-sheet="card:travelvisa"]';
+      assert.equal(await textOf(p, card + ' .stack-credit-fig'), '$70 / $67.45');
+      await p.click(card);
+      assert.deepEqual(await p.locator('.stack-sheet dd').allTextContents(), ['$67.45', '$70.00', '$30.00']);
       assert.deepEqual(faults, []);
       await p.close();
     }

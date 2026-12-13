@@ -68,12 +68,15 @@ const printedOf = row => row.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(
 
 console.log('1. Open minimums only on cards without spending');
 {
-  const { html, rows } = render(view());
+  assertOpenRows(render(view()));
+}
+function assertOpenRows({ html, rows }) {
   assert.deepEqual(Object.keys(rows), ['cardB', 'cardD', 'heloc']);
   for (const [id, pair] of [['cardB', '$1 / $30'], ['cardD', '— / $15'], ['heloc', '— / $210']]) {
     assert.equal(printedOf(rows[id]), 'Forecast ' + id + ' Minimum ' + pair);
   }
-  ok(!CHECK.test(html) && !/wf-due|wf-caption|paid-caption/.test(html), 'no duplicated status, dates or captions');
+  assert.doesNotMatch(html, CHECK);
+  assert.doesNotMatch(html, /wf-due|wf-caption|paid-caption/);
 }
 
 console.log('2. Covered rows stay hidden and missing readings keep their fallback');
@@ -128,10 +131,14 @@ console.log('4. Mutants are caught');
   const src = read('public/stack-waterfall.js');
   const anchor = '<span class="wf-card-ratio">';
   assert.equal(src.split(anchor).length, 3, 'fallback and normal row');
-  for (const [label, injected] of [['Left', 'Left '], ['duplicate minimum', 'Minimum '], ['check', '✓ ']]) {
+  for (const [label, injected] of [
+    ['Left', 'Left '], ['duplicate minimum', 'Minimum '], ['check', '✓ '],
+    ['silent paid tick', '<span class="wf-check" aria-hidden="true"></span>'],
+    ['screen-reader paid claim', '<span role="img" aria-label="Minimum paid"></span>'],
+  ]) {
     const mutated = src.replaceAll(anchor, anchor + injected);
-    const row = render(view(), { source: mutated }).rows.cardB;
-    assert.throws(() => assert.equal(printedOf(row), 'Forecast cardB Minimum $1 / $30'), assert.AssertionError, label);
+    const output = render(view(), { source: mutated });
+    assert.throws(() => assertOpenRows(output), assert.AssertionError, label);
   }
 }
 

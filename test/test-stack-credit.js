@@ -586,11 +586,11 @@ console.log('5b. mutants: the checks above must catch each of these (a failing m
   const run = mutant => { try { return Object.values(states(mutant)).every(Boolean); } catch (e) { return false; } };
   ok(run(src) === true, 'control: the real source passes every state check');
   // A spend-card sheet cannot use the minimum or the old debt target as its remainder.
-  const owingFromTarget = src.replace("item('Still owing', line.currentPurchaseRemainder)", "item('Still owing', line.stillToPayBack)");
+  const owingFromTarget = src.replace("item('Still owing', left)", "item('Still owing', line.stillToPayBack)");
   ok(owingFromTarget !== src && !run(owingFromTarget), 'MUTANT: a target-based remainder changes the independent sheet figures');
   const minimumAsPosted = src.replace("item('Paid back', payment)", "item('Paid back', line.minimumPaid)");
   ok(minimumAsPosted !== src && !run(minimumAsPosted), 'MUTANT: reporting minimum payments as period payment progress is caught');
-  const falseOwing = src.replace("item('Still owing', line.currentPurchaseRemainder)", "item('Still owing', { amount: 0 })");
+  const falseOwing = src.replace("item('Still owing', left)", "item('Still owing', { amount: 0 })");
   ok(falseOwing !== src && !run(falseOwing), 'MUTANT: a missing or positive remainder shown as zero is caught');
   // Signs belong to actual transaction entries; both positive and zero list progress are unsigned.
   const value = 'esc(paidMoney(r))';

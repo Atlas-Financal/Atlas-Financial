@@ -220,7 +220,7 @@
       const spent = line.spent?.amount;
       const openMinimum = line.minimumCovered?.value !== true && (line.minimum?.amount > 0
         || line.minimum?.reasons?.includes('minimum-amount-unqualified'));
-      const progress = spent > 0 && line.id !== 'heloc' && (line.currentPurchaseRemainder?.amount !== 0 || !!line.paymentAboveSpending);
+      const progress = spent > 0 && line.id !== 'heloc' && (line.currentPurchaseRemainder?.amount !== 0 || (!openMinimum && !!line.paymentAboveSpending));
       if (!progress && !openMinimum) return '';
       const path = 'stackSummary.credit.lines.' + index;
       const figure = field => {

@@ -1632,7 +1632,9 @@
         ...(publication.role === 'current' && !future && !hasUnassignedReversal
           && occurrencePaid?.reversed !== true && postedPaymentSent?.trust === 'calculated'
           && cents(spent.amount) > 0 && cents(currentRepayment.amount) === cents(spent.amount)
-          && cents(postedPaymentSent.amount) > cents(spent.amount) && beyondOf(card.id) > 0
+          && cents(postedPaymentSent.amount) > cents(spent.amount)
+          && (beyondOf(card.id) > 0 || (minimumPaid.trust === 'calculated'
+            && cents(minimumPaid.amount) === cents(postedPaymentSent.amount)))
           ? { paymentAboveSpending: postedPaymentSent } : {}),
         currentPurchaseRepayment: currentRepayment,
         ...(card.id !== 'heloc' ? { currentPurchaseRemainder: currentPurchaseRemainder(spent, currentRepayment) } : {}),
