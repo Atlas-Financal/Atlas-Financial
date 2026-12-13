@@ -44,7 +44,7 @@ function served(lastDay) {
   return d;
 }
 
-async function open(browser, { start, lastDay = null, expectBillsNow = false }) {
+async function open(browser, { start, lastDay = null, expectBillsNow = false, reading = null }) {
   const page = await browser.newPage({ viewport: { width: 390, height: 1400 }, reducedMotion: 'reduce' });
   const errors = [];
   let dataRequests = 0;
@@ -53,7 +53,7 @@ async function open(browser, { start, lastDay = null, expectBillsNow = false }) 
   await page.route('**/*', route => {
     const u = new URL(route.request().url());
     if (u.origin !== 'http://stack.test') return route.abort();
-    if (u.pathname === '/data.json') { dataRequests++; return route.fulfill({ json: served(lastDay) }); }
+    if (u.pathname === '/data.json') { dataRequests++; return route.fulfill({ json: reading || served(lastDay) }); }
     if (['/periods.json', '/balance-history.json', '/running-build.json'].includes(u.pathname)) return route.fulfill({ json: null });
     const file = path.join(root, 'public', u.pathname === '/' ? 'index.html' : u.pathname.slice(1));
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return route.fulfill({ status: 404, body: '' });
@@ -93,6 +93,37 @@ async function pass(page, to) {
 (async () => {
   const browser = await chromium.launch();
   try {
+    for (const trigger of ['minute', 'pageshow', 'visibilitychange']) {
+      const reading = require('./ledger-simulator/card-small-minimum-until-paid').roundedPaymentReading(67);
+      const { page, errors, requests } = await open(browser, { start: '2026-10-01', reading });
+      await page.click('[data-budget-cash-how]');
+      const panel = page.locator('[data-stack-operating-cash]');
+      ok((await panel.innerText()).includes('Covered'), trigger + ': valid on the closing day');
+      if (trigger === 'minute') {
+        await page.click('[data-budget-cash-back]');
+        await page.click('[data-stack-period="2026-09-04"]', { timeout: 2000 });
+        await page.click('[data-budget-cash-how]');
+        const stamp = page.locator('[data-stack-balance-date]');
+        ok(await stamp.isVisible() && (await stamp.innerText()).includes('Oct 1')
+          && !(await panel.innerText()).includes('Covered'), 'past selection dates the separate balance without borrowing cash status');
+        await page.click('[data-budget-cash-back]');
+        await page.click('[data-stack-period="2026-09-18"]');
+        await page.click('[data-budget-cash-how]');
+        ok(await stamp.isHidden() && (await panel.innerText()).includes('Covered'), 'returning to current restores coverage');
+      }
+      await page.clock.setFixedTime(MORNING('2026-10-02'));
+      if (trigger === 'minute') await page.clock.runFor(61000);
+      else await page.evaluate(name => {
+        if (name === 'pageshow') window.dispatchEvent(new PageTransitionEvent(name, { persisted: true }));
+        else document.dispatchEvent(new Event(name));
+      }, trigger);
+      const dated = await panel.innerText();
+      ok(dated.includes('Unknown') && dated.includes('Oct 1') && !dated.includes('Covered'), trigger + ': old coverage expired');
+      await page.click('[data-budget-cash-back]');
+      await page.click('[data-budget-cash-how]');
+      ok((await panel.innerText()).includes('Unknown') && requests() === 1 && !errors.length, trigger + ': still dated on reopen, no data read');
+      await page.close();
+    }
     console.log('1. Payday: the ended pay period stops saying "This pay period"');
     {
       const { page, errors, requests } = await open(browser, { start: '2026-08-27', lastDay: '2026-08-27' });

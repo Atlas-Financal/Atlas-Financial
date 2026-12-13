@@ -629,6 +629,8 @@ function markPageDated(loadedDay) {
     const root = typeof document !== 'undefined' && document.documentElement;
     if (!root || typeof root.setAttribute !== 'function') return;
     root.setAttribute('data-page-day-passed', loadedDay);
+    if (typeof document.dispatchEvent === 'function' && typeof Event === 'function')
+      document.dispatchEvent(new Event('atlas-page-dated'));
     const label = new Date(loadedDay + 'T12:00:00Z').toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
     // A chip that already reads a dated "As of" keeps its older evidence day.
     const chip = typeof document.querySelector === 'function' ? document.querySelector('.blend-now') : null;

@@ -347,6 +347,13 @@ try {
   // The existing balance and bills below it still describe today.
   function operatingCashHtml(view, stale) {
     if (!view || view.lookback || view.timelineRole === 'past' || view.capturedClose) return '';
+    const expired = root?.getAttribute?.('data-page-day-passed');
+    if (expired) {
+      const date = dayLabel(state.data?.meta?.asOf) || dayLabel(expired);
+      return '<section class="stack-cash" data-cash-status="unknown">'
+        + '<h3 class="stack-cash-line"><span class="stack-cash-title">Cash forecast</span><strong>Unknown</strong></h3>'
+        + '<p>Reading from ' + esc(date) + '. Reload for today.</p></section>';
+    }
     const a = stale ? null : view.stackSummary?.cashAssessment;
     const words = { covered: 'Covered', shortfall: 'Shortfall', temporary: 'Temporary shortfall' };
     const date = iso => esc(dayLabel(iso));
@@ -412,6 +419,15 @@ try {
     (open ? panel.querySelector('[data-budget-cash-back]') : trigger).focus();
   }
 
+  // Expire an already-open forecast too. Leave the selected period,
+  // focus, balances and sheet in place. No fetch or timer of our own.
+  document.addEventListener?.('atlas-page-dated', () => {
+    const panel = document.getElementById(CASH_EVIDENCE_ID);
+    const operating = panel?.querySelector('[data-stack-operating-cash]');
+    if (!operating || !operating.firstElementChild) return;
+    operating.innerHTML = operatingCashHtml(views().find(v => keyOf(v) === state.selectedPeriodKey), true);
+  });
+
   function drawCashEvidence(el) {
     if (typeof budgetCashInfoButtonHtml !== 'function' || typeof paydayInstructionShellHtml !== 'function') return;
     const liveOverlay = state.data?.liveOverlay;
@@ -423,6 +439,7 @@ try {
     controls.innerHTML = budgetCashInfoButtonHtml(!!liveOverlay?.retainedRefresh, CASH_EVIDENCE_ID, !panel.hidden);
     panel.innerHTML = '<button type="button" class="budget-cash-back" data-budget-cash-back>‹ Back to overview</button>'
       + '<div data-stack-operating-cash></div>'
+      + '<div data-stack-balance-date class="stack-cash-period"></div>'
       + paydayInstructionShellHtml(state.recommendation, null, null, liveOverlay, { onlyMoneyAndBills: true });
     if (triggerFocused) controls.querySelector('button').focus();
     if (panelFocused) panel.querySelector('[data-budget-cash-back]').focus();
@@ -588,6 +605,12 @@ try {
     const operating = el.querySelector('#' + CASH_EVIDENCE_ID).querySelector('[data-stack-operating-cash]');
     if (operating) {
       const selected = views().find(v => keyOf(v) === state.selectedPeriodKey);
+      const balanceDate = operating.parentElement?.querySelector?.('[data-stack-balance-date]');
+      if (balanceDate) {
+        const reading = dayLabel(state.data?.meta?.asOf);
+        balanceDate.hidden = hideCash || selected?.role === 'active';
+        balanceDate.textContent = reading ? 'Balance and bills · ' + reading : 'Balance and bills · Date unknown';
+      }
       const html = hideCash ? '' : operatingCashHtml(selected, !!overlay?.retainedRefresh || state.heldPaydayKey != null);
       if (operating.innerHTML !== html) operating.innerHTML = html;
     }
