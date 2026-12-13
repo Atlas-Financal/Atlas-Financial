@@ -89,6 +89,23 @@ async function check() {
     assert.equal(current.income.find(row => row.id === 'amandaSalary15').actual, null);
     if (extra.notes) assert.equal(flags[0].unassignedSalaryNext, '2027-01-31');
   }
+  // Neither direct-payee credit establishes a payday. Both posted
+  // receipts still belong in cash, each on its own date, exactly once.
+  const distinct = [credit('2027-01-19', 700), credit('2027-01-22', 700)];
+  for (const order of [distinct, [...distinct].reverse()]) {
+    const { current, flags } = await read([paid, ...order], { asOf: '2027-01-22' });
+    assert.equal(flags.length, 2);
+    assert.equal(current.fromTodayFunding.currentCash, 6050);
+    assert.equal(current.incomeTotal, 3550);
+    assert.equal(current.plannedPeriodClose, 2900);
+    assert.equal(current.stackSummary.income.amanda.amount, null);
+    assert.equal(current.stackSummary.income.other.amount, 1400);
+  }
+  const renamed = await read([paid, credit('2027-01-22', 700, 'Changed name', { originalName: salary })],
+    { asOf: '2027-01-22' });
+  assert.equal(renamed.flags.length, 1);
+  assert.equal(renamed.current.plannedPeriodClose, 2200);
+  assert.equal(renamed.current.stackSummary.income.amanda.amount, null);
   const missing = await read([paid]);
   assert.equal(missing.current.incomeTotal, 2850);
   assert.equal(missing.current.budgetProgress.income.actual.amount, 2150);

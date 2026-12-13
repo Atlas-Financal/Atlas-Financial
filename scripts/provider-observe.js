@@ -4800,13 +4800,16 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
         const fields = identityPayeeFields(tx).concat(identityOriginalNameFields(tx))
           .filter(value => typeof value === 'string');
         const names = fields.concat(fields.map(value => value.trim().replace(/\s+\d+$/, '')));
-        return Array.isArray(rule.salaryReceiptPayeePatterns) && rule.salaryReceiptPayeePatterns
-          .some(alias => anyIdentityFieldMatches(names, alias, 'exact'));
+        const aliases = nearPaydayRule(rule) ? rule.salaryReceiptPayeePatterns : rulePayeePatterns(rule);
+        return Array.isArray(aliases) && aliases.some(alias => anyIdentityFieldMatches(names, alias, 'exact'));
       };
       const salaryCandidate = (tx, rule) => nearPaydayRule(rule)
         ? nearPaydayEarly.some(hit => hit.tx === tx && hit.rule === rule && (hit.salaryEvidence || employerAlias(tx, rule)))
         : rule.transactionKind !== 'transfer' && salaryDescriptionEligible(tx)
-          && ['payee', 'original-name'].includes(transactionIdentityEvidence(tx, rule));
+          && (['payee', 'original-name'].includes(transactionIdentityEvidence(tx, rule))
+            || (!identityEvidenceExcluded(tx, rule) && !ruleOriginalNamePatterns(rule).length
+              && !ruleLunchMoneyCategoryIds(rule).length && !ruleLunchMoneyRecurringIds(rule).length
+              && !ruleLunchMoneyItemNames(rule).length && employerAlias(tx, rule)));
       const posted = (input.transactions || []).filter(tx => native(tx) && hasPostedReceipt(tx)
         && lunchMoneyDebitAmount(tx.amount) < 0
         && mappingFor(input.accountMap, tx.providerAccountId)?.canonical?.id === 'chequing-a'
@@ -4820,9 +4823,12 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
         const candidates = posted.filter(tx => tx.date > event.date && tx.date < next.date
           && (group !== salary || event.date >= Forecast.spendingCycle(input.plan, tx.date)?.start
             || Math.abs(lunchMoneyDebitAmount(tx.amount)) >= event.amount / 2 - IDENTITY_AMOUNT_EPSILON));
-        if (candidates.length !== 1) continue;
-        const [tx] = candidates;
-        if (!tx.isIncome || tx.isGroup || tx.parentId != null || tx.splitIdentity || tx.isLedgerGroup
+        // Distinct posted second-earner deposits on different days are
+        // dated cash even if none establishes a payday. Keep competing
+        // same-day rows and the primary payroll under their existing hold.
+        if (!candidates.length || (candidates.length > 1 && (group !== salary
+            || new Set(candidates.map(tx => tx.date)).size !== candidates.length))) continue;
+        if (candidates.some(tx => !tx.isIncome || tx.isGroup || tx.parentId != null || tx.splitIdentity || tx.isLedgerGroup
             || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.pendingReplacementHit
             || tx.coverageCurrencyConflict || transactionIsTransfer(tx) || explicitPersonalOwnerFromTagsNotes(tx)
             || LM_FOUND_ITEM.has(tx) || noteItemNames(tx.notes).length
@@ -4833,18 +4839,20 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
             || LM_MATCHED.has(tx) || LM_FOUND_AMBIGUOUS.has(tx) || tx.recurringId != null
             || (group === payroll && /early pay for scheduled payday/i.test(tx.notes || ''))
             || (input.transactions || []).some(other => other && other !== tx
-              && String(other.providerTransactionId) === String(tx.providerTransactionId))) continue;
-        // At or beyond halfway we cannot rely on another whole salary.
-        // Hold the projection only. Neither payday is marked as received.
-        const namesNext = group === salary && String(tx.notes || '').split(/\r?\n/)
-          .some(line => line.trim().toLowerCase() === 'early pay for scheduled payday ' + next.date);
-        const overlapsNext = namesNext || (Forecast.diffDays(event.date, tx.date) >= Forecast.diffDays(tx.date, next.date)
-          && (group !== salary || Math.abs(lunchMoneyDebitAmount(tx.amount)) >= next.amount / 2 - IDENTITY_AMOUNT_EPSILON));
-        unassignedPayroll.set(tx, { unassignedPayrollPrior: event.date,
-          ...(group === salary ? { unassignedSalaryStream: event.id } : {}),
-          ...(group === salary && overlapsNext ? { unassignedSalaryNext: next.date } : {}) });
-        if (next.date > asOf && overlapsNext) {
-          uncertainPaydays.push({ id: next.id, date: next.date, earliestPostingDate: tx.date, candidateCount: 1 });
+              && String(other.providerTransactionId) === String(tx.providerTransactionId)))) continue;
+        for (const tx of candidates) {
+          // At or beyond halfway we cannot rely on another whole salary.
+          // Hold the projection only. Neither payday is marked as received.
+          const namesNext = group === salary && String(tx.notes || '').split(/\r?\n/)
+            .some(line => line.trim().toLowerCase() === 'early pay for scheduled payday ' + next.date);
+          const overlapsNext = namesNext || (Forecast.diffDays(event.date, tx.date) >= Forecast.diffDays(tx.date, next.date)
+            && (group !== salary || Math.abs(lunchMoneyDebitAmount(tx.amount)) >= next.amount / 2 - IDENTITY_AMOUNT_EPSILON));
+          unassignedPayroll.set(tx, { unassignedPayrollPrior: event.date,
+            ...(group === salary ? { unassignedSalaryStream: event.id } : {}),
+            ...(group === salary && overlapsNext ? { unassignedSalaryNext: next.date } : {}) });
+          if (next.date > asOf && overlapsNext) {
+            uncertainPaydays.push({ id: next.id, date: next.date, earliestPostingDate: tx.date, candidateCount: candidates.length });
+          }
         }
       }
     }
