@@ -114,8 +114,17 @@ function hasBrowser() {
     H.expect(r.settled.length === 0, `neither bill settles (got ${JSON.stringify(r.settled)})`);
     H.expect(r.txs.some(t => t.linkedBillMisfit && t.linkedBillMisfit.check === 'links disagree'), 'a links-disagree marker');
   });
-  await report('engine: a near-due linked row is named on its bill, not given a misfit line', async () => {
+  // #2491 (Dot's FINISH, #2307 7666143169; Grok Bot's rule, #2307 7666018025): a debit carrying the rule's own native recurring ID, posted
+  // within two days of the due date, is the payment for that occurrence and settles it once. Before #2491 the two-days-late row here
+  // was held To confirm; the held reading stays for the third day, which the off-due window does not reach.
+  await report('engine: a linked row two days off the due date settles its bill once, with no misfit line', async () => {
     const r = engine(world({ row: { date: '2026-10-14' } }));
+    H.expect(r.settled.length === 1 && r.settled[0].id === 'water', `water settles (got ${JSON.stringify(r.settled)})`);
+    H.expect(r.txs.every(t => !t.nearDueBillCandidate && !t.linkedBillMisfit), 'no candidate or misfit marker');
+  });
+  await report('engine: a near-due linked row is named on its bill, not given a misfit line', async () => {
+    const r = engine(world({ row: { date: '2026-10-15' } }));
+    H.expect(r.settled.length === 0, `neither bill settles (got ${JSON.stringify(r.settled)})`);
     H.expect(r.txs.length === 1 && r.txs[0].nearDueBillCandidate && r.txs[0].nearDueBillCandidate.id === 'water',
       `held as water's to-confirm candidate (got ${JSON.stringify(r.txs.map(t => t.nearDueBillCandidate))})`);
     H.expect(r.txs.every(t => !t.linkedBillMisfit), 'no misfit marker');
