@@ -557,6 +557,7 @@ function readSavingsMarkerInput(raw) {
   return new Set(ids.map(String));
 }
 
+const issuerFeeReversal = Symbol('issuerFeeReversal');
 function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
   if (!raw || !isTrustworthyTransactionId(raw.id)) fail('Lunch Money transaction is missing a stable id.');
   const accountId = lunchMoneyTransactionAccountId(raw);
@@ -575,6 +576,11 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
   const markerInput = opts?.savingsMarkerAccountIds?.has(String(accountId)) ? readSavingsMarkerInput(raw) : null;
   return {
     ...(markerInput ? { [savingsMarkerInput]: markerInput } : {}),
+    // Never infer issuer text from an edited payee or a manual entry.
+    ...(typeof raw.original_name === 'string' && /^ANNUAL FEE REVERSAL$/i.test(raw.original_name.trim())
+      && raw.manual_account_id == null && (raw.source == null || raw.source === 'plaid')
+      && raw.plaid_account_id != null && String(raw.plaid_account_id) === String(accountId)
+      ? { [issuerFeeReversal]: true } : {}),
     provider: 'lunchmoney',
     providerTransactionId: String(raw.id),
     providerAccountId: accountId != null ? String(accountId) : null,
@@ -6379,6 +6385,9 @@ function transactionLooksSanitized(tx) {
   if (Object.hasOwn(tx, 'tfrCounterpartyAccountId')
       && (typeof tx.tfrCounterpartyAccountId !== 'string'
         || !/^[a-z][a-z0-9-]{0,63}$/.test(tx.tfrCounterpartyAccountId))) return false;
+  if (Object.hasOwn(tx, 'annualFeeReversalOf') && (typeof tx.annualFeeReversalOf !== 'string'
+      || !/^pc-[0-9a-f]{24}$/.test(tx.annualFeeReversalOf) || tx.accountRole !== 'revolving-credit'
+      || tx.pending !== false || tx.savingsPostingEvidence !== 'posted' || !(tx.amount < 0))) return false;
   if (Object.hasOwn(tx, 'billReturnMate') && (typeof tx.billReturnMate !== 'string' || !/^tx-[1-9]\d*$/.test(tx.billReturnMate)
       || tx.billReturnMate === tx.id || tx.pending !== false || tx.savingsPostingEvidence !== 'posted')) return false;
   if (Object.hasOwn(tx, 'bankTfrReceipt') && tx.bankTfrReceipt !== true) return false;
@@ -6959,6 +6968,43 @@ const {
   scheduledOccurrence,
   stampRuleSetClaims,
 });
+
+// #2491. An issuer fee reversal is evidence about one charge only.
+// Keep the bank descriptor private. The page gets only the existing
+// opaque purchase reference, never a new settlement or payment.
+function linkAnnualFeeCredits(packet, source, localId, plan) {
+  if (packet.transactionCoverage !== 'complete' || !postedWindowIsComplete(packet.transactionWindow)) return;
+  const descriptor = row => typeof row.originalName === 'string' ? row.originalName.trim().toUpperCase() : '';
+  const credits = source.filter(row => row.amount < 0 && descriptor(row) === 'ANNUAL FEE REVERSAL');
+  if (!credits.length) return;
+  const rows = new Map(packet.transactions.map(row => [row.id, row]));
+  const eligible = tx => hasPostedReceipt(tx) && realIsoDay(tx.date) && tx.date >= packet.coverageStart
+    && tx.date <= packet.coverageThrough && tx.date <= packet.observationAsOf
+    && tx.currency === 'cad' && !tx.isGroup && !tx.isLedgerGroup && !tx.parentId && !tx.splitIdentity
+    && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.coverageCurrencyConflict
+    && !tx.currencySettlementUnconfirmed && !transactionIsTransfer(tx) && !conflictingBillLinks.has(tx);
+  for (const credit of credits) {
+    if (!credit[issuerFeeReversal] || !eligible(credit) || credit.recurringId || credit.minimumCategoryDebt
+        || noteItemNames(credit.notes).length || billPaidNoteNames(credit.notes).length) continue;
+    const same = row => row.providerAccountId === credit.providerAccountId;
+    if (credits.filter(same).length !== 1) continue;
+    const fees = source.filter(row => same(row) && row.amount > 0 && row.date <= credit.date
+      && descriptor(row) === 'ANNUAL FEE');
+    if (fees.length !== 1) continue;
+    const [fee] = fees;
+    if (!eligible(fee) || fee.date >= credit.date || -credit.amount > fee.amount) continue;
+    const charge = rows.get(localId(fee.providerTransactionId));
+    const refund = rows.get(localId(credit.providerTransactionId));
+    if (!charge?.coverageRef || !charge.representedBill || !refund?.coverageRef || refund.representedBill
+        || charge.accountRole !== 'revolving-credit' || refund.atlasAccountId !== charge.atlasAccountId
+        || refund.cardPaymentIdentity || refund.tdRewardsRedemptionCredit || refund.cardPaymentNoteDestination) continue;
+    const matches = packet.representedActuals.filter(row => row.transactionId === charge.id && !row.pending
+      && row.actual === charge.amount && row.postedOn === charge.date);
+    if (matches.length !== 1 || !plan?.bills?.some(bill => bill?.id === matches[0].id
+        && bill.frequency === 'yearly' && bill.payingAccount === charge.atlasAccountId)) continue;
+    refund.annualFeeReversalOf = charge.coverageRef;
+  }
+}
 
 function cardCoverageReference(tx) {
   if (!tx || !tx.providerAccountId || !tx.providerTransactionId) return null;
@@ -8851,6 +8897,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       droppedCategoryRows: droppedCategoryRows.map(row => ({ date: row.date, categoryId: row.categoryId, reason: row.reason })),
     } : {}),
   };
+  linkAnnualFeeCredits(packet, collapsed, existingLocalId, opts.plan);
   let qualified = true;
   if (!currentPeriodActualsLooksSanitized(packet)) {
     qualified = false;

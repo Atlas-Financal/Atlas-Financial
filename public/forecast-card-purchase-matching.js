@@ -604,6 +604,19 @@
           // one is unchanged.
           else if (cents < 0 && counted && !isRevolvingCardFinanceCharge(tx)
             && !(tx.pending === false && isTdRewardsRedemptionCredit(tx))) {
+            // An issuer reversal can reduce only its own posted annual
+            // fee. Use the existing per-purchase refund cap, never FIFO.
+            if (tx.annualFeeReversalOf) {
+              const original = purchases.get(tx.annualFeeReversalOf);
+              const charge = byRef.get(tx.annualFeeReversalOf);
+              if (original?.accountId === account && charge?.representedBill === true
+                  && !original.pending && original.date < tx.date && -cents <= money(charge)
+                  && tx.pending === false && tx.savingsPostingEvidence === 'posted'
+                  && charge.savingsPostingEvidence === 'posted') {
+                refundRows.push({ tx, account, cents: -cents, original });
+                continue;
+              }
+            }
             // Category refunds use the same ledger link as the household budget hold.
             const cls = classifyCurrentPeriodTransaction(tx, plan, { packet });
             const asCharge = classifyCurrentPeriodTransaction({ ...tx, amount: -tx.amount }, plan, { packet });
@@ -1183,22 +1196,30 @@
           const priorOutstanding = state.queue.length > 0;
           state.queue.push(...period.purchases);
           let refunded = 0, paidIn = 0, reversedOut = 0;
+          const applyLinkedRefund = refund => {
+            // It may already be paid or resolved; never move that unused credit
+            // to a different purchase (including an older one on this card).
+            const index = state.queue.indexOf(refund.original);
+            if (index >= 0) {
+              const take = Math.min(refund.cents, remainingCents(refund.original));
+              if (take > 0) {
+                refund.original.refunded = (savingsCents(refund.original.refunded) + take) / 100;
+                refund.original.audit.push({ kind: 'aggregate-refund', amount: take / 100 });
+                refunded += take;
+                used.add(refund.tx.coverageRef);
+                acceptedRefunds.set(refund.tx.coverageRef, { account: refund.account, cents: take, originalDate: refund.original.date });
+              }
+              if (remainingCents(refund.original) <= 0) state.queue.splice(index, 1);
+            }
+          };
+          // A later fee reversal must not move a prior payment to an
+          // unrelated purchase. Apply it only to the unpaid fee, after
+          // earlier payments and before any strictly later repayment.
+          const feeCredits = [];
           for (const refund of period.refunds.sort((a, b) => a.tx.date.localeCompare(b.tx.date))) {
             if (refund.original) {
-              // It may already be paid or resolved; never move that unused credit
-              // to a different purchase (including an older one on this card).
-              const index = state.queue.indexOf(refund.original);
-              if (index >= 0) {
-                const take = Math.min(refund.cents, remainingCents(refund.original));
-                if (take > 0) {
-                  refund.original.refunded = (savingsCents(refund.original.refunded) + take) / 100;
-                  refund.original.audit.push({ kind: 'aggregate-refund', amount: take / 100 });
-                  refunded += take;
-                  used.add(refund.tx.coverageRef);
-                  acceptedRefunds.set(refund.tx.coverageRef, { account: refund.account, cents: take, originalDate: refund.original.date });
-                }
-                if (remainingCents(refund.original) <= 0) state.queue.splice(index, 1);
-              }
+              if (refund.tx.annualFeeReversalOf) feeCredits.push(refund);
+              else applyLinkedRefund(refund);
               continue;
             }
             consume(state, refund.cents, 'refunded', 'aggregate-refund');
@@ -1315,6 +1336,7 @@
           const sharedMinimums = [];
           let unmatchedPrincipalDay = null;
           for (const pair of sortedPayments) {
+            while (feeCredits.length && feeCredits[0].tx.date < pair.card.tx.date) applyLinkedRefund(feeCredits.shift());
             let amount = effective.get(pair), toMinimum = 0, shareable = 0;
             const minimumParts = [];
             const confirmedNote = confirmedCardPaymentNote(pair, account);
@@ -1480,6 +1502,7 @@
             if (shareable > sharedMinimum) payment.minimumOverlap = (shareable - sharedMinimum) / 100;
             state.queue = state.queue.filter(row => remainingCents(row) > 0);
           }
+          for (const refund of feeCredits) applyLinkedRefund(refund);
           // A remaining issuer minimum is still reserved separately.
           // Only the part actually applied can overlap posted payments.
           // Keep the transfer hold on cutoff cases even when we can

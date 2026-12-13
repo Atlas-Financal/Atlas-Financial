@@ -243,7 +243,10 @@ function annualReading(change = {}, { extra = [], bill = {}, rule = {}, day = 8,
   assert.equal(data.liveOverlay.applied, true);
   const result = Forecast.recommend(data.plan, date(day), Forecast.budgetRecommendInputs(data));
   const view = result.payPeriodViews.find(row => row.role === 'active');
-  return { fee: view.bills.find(row => row.id === 'issuer'), surplus: view.stackSummary.surplus.amount,
+  const card = view.stackSummary.credit.lines.find(line => line.id === 'travelvisa');
+  return { cardSpent: card.spent.amount, paidBack: card.paidBack.amount,
+    matchedFee: data.liveOverlay.currentPeriodActuals.transactions.some(tx => !!tx.annualFeeReversalOf),
+    fee: view.bills.find(row => row.id === 'issuer'), surplus: view.stackSummary.surplus.amount,
     other: view.householdBudget.find(row => row.id === 'other-spending')?.spent,
     available: view.fromTodayFunding?.availableNow, reserve: result.cardPurchaseCoverage?.reservedCash };
 }
@@ -291,6 +294,62 @@ function proveAnnualFeeEvidence() {
   assert.equal(cents(before.reserve, after.reserve), 12000);
   const rival = { id: 74012, key: 'card', cents: 12000, payee: 'ANNUAL FEE', when: 6, sync: 6, label: 'Other bank fees' };
   assert.equal(annualReading({}, { extra: [rival] }).fee.remaining, 120, 'a competing debit prevents a unique claim');
+  // A reversal corrects only the original card reserve. It doesn't
+  // prove another bill is due, a cash payment or an unrelated refund.
+  const reversal = (changes = {}) => ({
+    id: 74015, key: 'card', when: 7, sync: 7, cents: -12000,
+    payee: 'ANNUAL FEE REVERSAL', label: 'Other bank fees',
+    raw: { original_name: 'ANNUAL FEE REVERSAL' }, ...changes,
+  });
+  for (const reversed of [12000, 6000, 1]) {
+    const reading = annualReading({}, { extra: [reversal({ cents: -reversed })] });
+    assert.equal(cents(reading.reserve, control.reserve), 12000 - reversed, 'only remaining fee stays reserved');
+    assert.equal(reading.fee.stackBillPaid, true);
+    assert.equal(reading.fee.remaining, 0);
+    assert.equal(reading.other, 0);
+    assert.equal(reading.matchedFee, true);
+    assert.equal(cents(reading.cardSpent, control.cardSpent), 12000 - reversed);
+    assert.equal(cents(control.available, reading.available), 12000 - reversed);
+    assert.equal(cents(control.surplus, reading.surplus), 12000, 'scheduled fee and unrelated minimum stay unchanged');
+    assert.equal(reading.paidBack, control.paidBack);
+  }
+  const held = annualReading({});
+  const anotherFee = { ...rival, when: 5, sync: 5, payee: 'ANNUAL FEE', raw: { recurring_id: 74021 } };
+  for (const [name, credit, extras = []] of [
+    ['ordinary credit', reversal({ payee: 'Shop credit', raw: { original_name: 'CREDIT' } })],
+    ['manual account', reversal({ raw: { original_name: 'ANNUAL FEE REVERSAL',
+      plaid_account_id: null, manual_account_id: providerId('card') } })],
+    ['generic account', reversal({ raw: { original_name: 'ANNUAL FEE REVERSAL',
+      plaid_account_id: null, account_id: providerId('card') } })],
+    ['manual import', reversal({ raw: { original_name: 'ANNUAL FEE REVERSAL', source: 'manual' } })],
+    ['payee alone', reversal({ raw: { original_name: 'REFUND' } })],
+    ['merchant descriptor', reversal({ raw: { original_name: 'SHOP ANNUAL FEE REVERSAL' } })],
+    ['wrong card', reversal({ key: 'second' })],
+    ['earlier', reversal({ when: 5, sync: 5 })],
+    ['same date', reversal({ when: 6, sync: 6 })],
+    ['above fee', reversal({ cents: -13000 })],
+    ['two credits', reversal(), [reversal({ id: 74016 })]],
+    ['two possible fees', reversal(), [anotherFee]],
+  ]) {
+    const before = extras.length && extras[0] === anotherFee ? annualReading({}, { extra: extras }) : held;
+    const after = annualReading({}, { extra: [...extras, credit] });
+    assert.equal(after.matchedFee, false, name);
+    assert.equal(after.reserve, before.reserve, name + ' cannot release an annual fee reserve');
+  }
+  assert.equal(annualReading({}, { extra: [reversal({ pending: true })] }).matchedFee, false);
+  assert.equal(annualReading({}, { bill: null, extra: [reversal()] }).matchedFee, false);
+  // A payment has already covered the first 2.11 shop and 117.89
+  // of the fee. Only the final 2.11 is still reserved for this fee.
+  const later = reversal({ when: 18, sync: 18 });
+  const repaid = annualReading({}, { day: 19, extra: repayment });
+  for (const extra of [[...repayment, later], [later, ...repayment]]) {
+    const net = annualReading({}, { day: 19, extra });
+    assert.equal(cents(repaid.reserve, net.reserve), 211, 'do not move a prior repayment onto the next shop');
+  }
+  const fullyPaid = repayment.map(row => ({ ...row, cents: Math.sign(row.cents) * 12211 }));
+  const paidOnly = annualReading({}, { day: 19, extra: fullyPaid });
+  const returnedAfterPay = annualReading({}, { day: 19, extra: [...fullyPaid, later] });
+  assert.equal(returnedAfterPay.reserve, paidOnly.reserve, 'no reserve to release after full repayment');
   const linkedRival = { ...rival, raw: { recurring_id: 74021 } };
   assert.equal(annualReading({}, { extra: [linkedRival], rule: { settlesWhen: 'amount-at-least' } }).fee.remaining, 120,
     'two linked charges cannot be settled by choosing the first one');

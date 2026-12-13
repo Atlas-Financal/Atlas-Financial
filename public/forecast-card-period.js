@@ -14,6 +14,7 @@
   const provedSentByLine = new WeakMap();
   // Private planning evidence only. Never a payment or a cash movement.
   const budgetedPurchases = new WeakSet();
+  const annualFeeRefunds = new WeakSet();
   const currentMinimumCards = new WeakMap();
   const purchaseCarryByCard = new WeakMap();
   const confirmedPaymentSent = line => provedSentByLine.get(line) || null;
@@ -710,6 +711,9 @@
           ...(kind === 'charge' && classification?.tagged === true ? { potFunded: true } : {}),
           ...(chargeCategoryUnconfirmed ? { chargeCategoryUnconfirmed,
             otherChargeCounted: primitives.otherChargeCounted?.(tx) === true } : {}) };
+        // A fee reversal lowers this card's net charges, not the separate
+        // household purchases available to overlap its minimum.
+        if (matchedRefund && tx.annualFeeReversalOf) annualFeeRefunds.add(published);
         const allocation = paymentAllocations?.get(tx.coverageRef);
         if (id !== 'heloc' && (allocation || kind === 'payment' || kind === 'credit-unconfirmed')) {
           // Diagnostic proof is local to these exact legs. Unknown legacy
@@ -1439,7 +1443,7 @@
           && !scoped(cardId) && !hasUnassignedReversal
           && source?.postedCoverage === 'complete-provider-response') {
         for (const row of source.posted) {
-          if (budgetedPurchases.has(row) || row.kind === 'refund') planned += cents(row.amount);
+          if (budgetedPurchases.has(row) || (row.kind === 'refund' && !annualFeeRefunds.has(row))) planned += cents(row.amount);
         }
         planned = Math.max(0, Math.min(planned, spill, shareable));
       }
