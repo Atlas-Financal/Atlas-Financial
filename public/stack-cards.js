@@ -365,7 +365,8 @@
         return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target)
           + '><span><b class="sc-n">' + esc(i.label) + '</b></span>' + spentLine + (target ? RCV : '') + '</li>';
       }
-      if (funded == null) return row(i.label, null, null, null, null, target);
+      if (funded == null) return row(i.label, null, null, null, null, target, false,
+        goal != null && i.saved === null && i.needed != null ? 'Goal ' + goal : null);
       // Fully funded on Forecast's published claim (fundingBasis.funded, read as published, never recomputed here): the dark Funded
       // badge with Spent of Goal beneath. No published Spent: no amount line at all, no zero and no new word. Never sticky: the next reading's flag decides (Dot, #2307 7565006251).
       if ((!dated || detail?.fundedEitherOrder === true) && facts && facts.basisFunded === true && goal != null) {

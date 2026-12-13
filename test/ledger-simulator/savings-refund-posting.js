@@ -52,7 +52,61 @@ function refundWorld(state) {
   return w;
 }
 
+// The first refund exceeds its purchase. Even if none of that goal
+// is paid, it needs at most 500. Test the next two claims against
+// balances immediately above and below both funding boundaries.
+async function proveIndependentGoals() {
+  for (const [balance, gift, course] of [
+    [1400, 600, 300], [1399.99, 600, null], [1300, 600, null], [1100, 600, null],
+    [1099.99, null, null], [1099, null, null], [900, null, null], [500, null, null],
+  ]) {
+    H.resetCaptures();
+    const w = refundWorld('absent');
+    w.accounts.find(row => row.id === 'savings').value = balance;
+    Object.assign(w.commitments[0], { sinkingFund: true, amount: 500 });
+    w.commitments.push({ id: 'course', label: 'Invented course', date: '2026-12-20', amount: 300,
+      confidence: 'confirmed', sinkingFund: true });
+    const [income, purchase] = w.transactions;
+    purchase.amount = 100;
+    const excessive = { ...purchase, id: 934101, date: '2026-10-13', amount: -250 };
+    w.transactions = [income, ...grouped([purchase, excessive])];
+    const { data, error } = H.dataOf(w);
+    assert.ifError(error);
+    const page = await loadStackPage({ data });
+    assert.equal(page.status(), 'rendered');
+    const advice = page.context().recommendation;
+    const publication = advice.payPeriodViews.find(v => v.role === 'active').stackSummary.savings;
+    assert.equal(advice.savingsFunding.backing.status, 'unavailable');
+    assert.equal(publication.totals.balance, balance);
+    for (const key of ['unallocated', 'saved', 'needed']) assert.equal(publication.totals[key], null);
+    const item = id => publication.items.find(row => row.id === 'commitment:' + id);
+    assert.equal(item('trip').saved, null);
+    for (const [id, target, amount] of [['gift', 600, gift], ['course', 300, course]]) {
+      const row = item(id);
+      assert.equal(row.needed, target);
+      assert.equal(row.saved, amount);
+      const text = page.blockHtml('cards').split('Invented ' + id)[1].split('</li>')[0].replace(/<[^>]+>/g, '');
+      assert.ok(text.includes(amount == null ? 'Goal $' + target : '$' + amount + ' of $' + target));
+      if (amount == null) assert.doesNotMatch(text, /Funded|\$0\b/);
+    }
+  }
+  // A nominal cost with unknown confidence supplies no ceiling.
+  H.resetCaptures();
+  const unproved = refundWorld('absent');
+  Object.assign(unproved.commitments[0], { sinkingFund: true, amount: 500, confidence: 'unknown' });
+  unproved.accounts.find(row => row.id === 'savings').value = 1400;
+  const result = H.dataOf(unproved);
+  assert.ifError(result.error);
+  const page = await loadStackPage({ data: result.data });
+  const active = page.context().recommendation.payPeriodViews.find(v => v.role === 'active');
+  const held = active.stackSummary.savings;
+  assert.equal(held.items.find(row => row.id === 'commitment:gift').saved, null);
+  assert.equal(held.totals.unallocated, null);
+  H.resetCaptures();
+}
+
 async function proveSavingsRefundPosting() {
+  await proveIndependentGoals();
   // A dated 1,000 less a later 500 purchase leaves 500. After the 200 refund
   // settles, 700 is available, limited to the separate goal's 600 target.
   for (const [state, saved] of [['absent', 500], ['pending', 500], ['unlinked', 500], ['posted', 600], ['posted-untagged', 600]]) {

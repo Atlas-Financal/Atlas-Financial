@@ -612,12 +612,29 @@
     let left = coherent ? (atBalance ? balance.cents : balance.pourCents) : null;
     const margin = atBalance ? datedBadgeMargin(funding.stock.reportedStock, asOf, opts) : null;
     const backed = new Set();
+    // If a tagged tally fails, its own positive, confirmed goal can
+    // still cap what that item needs. Reserve the whole cap and publish
+    // only later shares fully covered even then. The total and spare
+    // cash stay unknown, including when that item has left the card.
+    let boundedHold = false;
     let running = atBalance ? 'estimated' : balance.trust;
     for (const [i, { item }] of order.entries()) {
       position.set(item && item.key, i);
       const need = gone.has(item?.key) ? 0 : item?.needed;
       const known = left !== null && item && typeof item.date === 'string' && isSavingsFigure(need)
         && need >= 0 && Object.hasOwn(STACK_TRUST_RANK, item.trust);
+      const cap = item?.commitmentCost?.originalCost;
+      if (!known && !atBalance && left !== null && bounded && need === null && savingsDate(item?.date)
+          && item.commitmentCost?.taggedSpend?.status === 'withheld' && cap?.status === 'known'
+          && item.trust === 'calculated' && isSavingsFigure(cap.amount) && cap.amount > 0
+          && Number.isSafeInteger(savingsFigureCents(cap.amount)) && !gone.has(item.key)
+          && item.inactive !== true && !item.neededRange && reserveCents(item.key) === 0) {
+        reasons.push('pour-stopped-at-unknown-need');
+        boundedHold = true;
+        left = Math.max(0, left - savingsFigureCents(cap.amount));
+        poured.set(item.key, null);
+        continue;
+      }
       if (!known) { if (left !== null) reasons.push('pour-stopped-at-unknown-need'); left = null; poured.set(item && item.key, null); continue; }
       const needed = savingsFigureCents(need);
       const share = savingsLinkTarget.poolShare(needed, left, reserveCents(item.key));
@@ -625,7 +642,7 @@
       left = share.left;
       if (margin !== null && left >= margin && share.saved === needed) backed.add(item.key);
       running = stackWeakerTrust(running, item.trust);
-      poured.set(item.key, { saved: share.saved, needed, trust: running });
+      poured.set(item.key, { saved: boundedHold && share.saved !== needed ? null : share.saved, needed, trust: running });
     }
     // An item gone from the pour but still on the card sorts first, by date
     // (each is dated before every item still in the pour).
@@ -637,12 +654,13 @@
       const pouring = members.filter(key => !gone.has(key));
       const parts = (Array.isArray(row.members) ? pouring : [undefined]).map(key => poured.get(key));
       const known = coherent && parts.length > 0 && parts.every(Boolean);
+      const amountKnown = known && parts.every(p => p.saved !== null);
       const first = Math.min(...members.map(key => position.has(key) ? position.get(key) : Infinity));
       if (members.length && !pouring.length) afterDate.add(row.key);
       return { first, item: { id: row.key, label: typeof row.label === 'string' ? row.label : row.key,
-        saved: known ? parts.reduce((s, p) => s + p.saved, 0) / 100 : null,
+        saved: amountKnown ? parts.reduce((s, p) => s + p.saved, 0) / 100 : null,
         needed: known ? parts.reduce((s, p) => s + p.needed, 0) / 100 : null,
-        trust: known ? parts.reduce((t, p) => stackWeakerTrust(t, p.trust), balance.trust) : 'unavailable' } };
+        trust: amountKnown ? parts.reduce((t, p) => stackWeakerTrust(t, p.trust), balance.trust) : 'unavailable' } };
     }).sort((a, b) => a.first - b.first).map(entry => entry.item);
     // The rows that still share the pour carry the card's figures; a row whose
     // items are all gone from the pour shows its tally only.
@@ -652,7 +670,7 @@
     // When no row still in the pour is visible, unpaid members off the card
     // still participate in it. The head shows the reported balance itself.
     const allDue = coherent && !pourOut.length && (offCardPouring || afterDate.size > 0);
-    const complete = allDue ? left !== null : pourOut.length > 0 && pourOut.every(item => item.saved !== null);
+    const complete = !boundedHold && (allDue ? left !== null : pourOut.length > 0 && pourOut.every(item => item.saved !== null));
     if (!out.length && !allDue) reasons.push('no-savings-items');
     // Next uses today's tagged evidence for its visible roster too. Only
     // Current exposes full sheet details and owner-paid rows.
