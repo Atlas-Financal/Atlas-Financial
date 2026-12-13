@@ -6061,23 +6061,21 @@
     });
     const income = incomeReconciliationState(plan, asOf);
     if (income.status === 'unavailable') return unavailableWithRoster(income.reason);
-    // Every contribution is measured against a walk seeded by the opening;
-    // an unknown chequing opening makes the whole schedule unknown.
+    // Each contribution depends on the opening and the cash walk.
     const openingCash = openingCashState(plan);
     if (openingCash.status === 'unavailable') return unavailableWithRoster(openingCash.reason);
     if (!plan || !asOf || !sim || sim.start !== asOf || !Array.isArray(sim.daily)
         || !Array.isArray(sim.events) || !Array.isArray(seq)) {
       return unavailable('Funding plan unavailable.');
     }
-    // Public simulate already classifies its exact walk options. Preserve
-    // that withholding when a page asks for the funding schedule directly.
+    // Keep known costs and dates when the cash walk cannot support a contribution.
     if (sim.scheduledAmounts?.status === 'unavailable') {
       return unavailableWithRoster(sim.scheduledAmounts.reason);
     }
-    if (sim.cardPurchaseCoverage && sim.cardPurchaseCoverage.status === 'unavailable') {
-      // A hold rejects allocation, not the independently known price/date roster.
-      return unavailableWithRoster(sim.cardPurchaseCoverage.reason);
-    }
+    const cardCash = sim.cardPurchaseCoverage;
+    if (cardCash?.status === 'unavailable') return unavailableWithRoster(cardCash.reason);
+    if (cardCash?.unresolvedArrears?.length)
+      return unavailableWithRoster('Confirm whether the later card minimum includes the earlier amount still owing.');
     if (savingsCombinedPolicy(plan?.savingsEarmarks?.allocationPolicy, asOf)) seq = [...seq]
       .sort((a,b)=>(a.date||'\uffff').localeCompare(b.date||'\uffff')||a.rank-b.rank||a.id.localeCompare(b.id));
     const reserves = savingsEarmarksEnabled(plan) ? sim.reserveFunding : null;

@@ -49,7 +49,7 @@ async function read(world, rows, { newer = false, newerAmount = minimum, confirm
   assert.equal(page.selectedKey(), asOf < '2026-10-16' ? payday : '2026-10-16');
   const { recommendation } = page.context();
   const view = recommendation.payPeriodViews.find(v => v.role === 'active');
-  return { view, views: recommendation.payPeriodViews, rows: view.bills.filter(b => b.carriedRemainder), coverage: recommendation.cardPurchaseCoverage,
+  return { view, plan: data.plan, sim: recommendation.sim, schedule: recommendation.planSpendPaydayFunding, views: recommendation.payPeriodViews, rows: view.bills.filter(b => b.carriedRemainder), coverage: recommendation.cardPurchaseCoverage,
     credit: view.stackSummary.credit.lines.find(line => line.id === x.cardId) };
 }
 async function proveLateStatementMinimum() {
@@ -192,10 +192,21 @@ async function proveLateStatementMinimum() {
   assert.equal(recorded.priorMinimums[0].from, priorDue);
   assert.equal(recorded.priorMinimums[0].remaining, minimum, 'a newer date cannot itself prove the old amount paid');
   assert.equal(lower.view.fromTodayFunding.availableNow, null, 'unknown overlap is not spending permission');
+  assert.equal(lower.schedule.status, 'unavailable', 'uncertain arrears cannot publish a calculated funding capacity');
+  assert.equal(lower.schedule.paydays.length, 0, 'no speculative contributions');
+  assert.equal(lower.schedule.gap, null);
+  const roster = require('../../public/forecast').planSpendPaydayFunding(lower.plan, posted, lower.sim, [
+    { id: 'invented-goal', date: '2026-10-30', label: 'Invented goal', bounds: { floor: 70 }, confidence: 'confirmed' },
+  ]);
+  assert.equal(roster.status, 'unavailable');
+  assert.deepEqual(roster.costs.map(c => [c.id, c.date, c.baseRequirement, c.nextContribution]),
+    [['invented-goal', '2026-10-30', 70, null]], 'uncertainty about cash preserves the independent requirement');
   assert.equal(lower.coverage.unresolvedArrears[0].maximumAdditional, 10, 'only the overlapping 10 is uncertain');
   const confirmed = await read(world, [], { newer: true, newerAmount: 10, represented: payday });
   assert.equal(confirmed.rows.length, 0, 'a represented old minimum is no longer outstanding');
   assert.equal(confirmed.coverage.unresolvedArrears, undefined);
+  assert.equal(confirmed.schedule.status, 'ready', 'settling the earlier obligation restores the funding calculation');
+  assert.ok(confirmed.schedule.paydays.length > 0);
   assert.equal(confirmed.view.plannedPeriodClose, 1340, 'only the confirmed new 10 is due');
   const future = await read(world, [], { represented: '2026-10-04' });
   assert.equal(future.rows[0].remaining, 25, 'future confirmation cannot release today');
