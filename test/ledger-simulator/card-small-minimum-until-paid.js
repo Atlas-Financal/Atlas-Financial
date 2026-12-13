@@ -46,6 +46,7 @@ function read(world, minimum, rows, options = {}) {
   const input = world(rows, { ...options, identity: { rules: [], billPaymentPayees: [] }, edit(candidate) {
     if (minimum === null) candidate.data.plan.obligations = [];
     else candidate.data.plan.obligations[0].amount = minimum;
+    if (options.limit != null) candidate.data.debts[0].limit = options.limit;
     if (options.mixed) candidate.data.plan.budget.categories = [
       { id: 'groceries', label: 'Groceries', class: 'essential', from: ['Groceries'], plannedPayday: 90, plannedWeekly: 45, confidence: 'confirmed' },
       { id: 'fuel', label: 'Fuel', class: 'essential', from: ['Fuel'], plannedPayday: 60, plannedWeekly: 30, confidence: 'confirmed' },
@@ -274,6 +275,22 @@ function proveSmallCardMinimumUntilPaid() {
     assert.equal(result.next[0].opening, null);
   }
 
+  // 1,500 minus 70 sent and 82.55 of unused groceries leaves
+  // 1,347.45 in Bills. That is not all transferable when the plan
+  // still reserves more for a card. The following opening depends on it.
+  for (const [limit, missingSync, close, transfer] of [
+    [2000, false, 1347.45, 1347.45], [300, false, 1320, null], [2000, true, 1325, null],
+  ]) {
+    const result = read(world, 25, [['card', 67.45, '2026-09-22', 'purchase'],
+      ...postedPayment(70).map(([id, value, , ...rest]) => [id, value, '2026-09-29', ...rest])],
+      { asOf: '2026-10-01', received: true, reserveSavings: true, limit, missingSync });
+    assert.equal(result.view.plannedPeriodClose, close);
+    assert.equal(result.view.billsAccountPeriodBalance.amount, 1347.45);
+    assert.equal(result.view.stackSummary.surplus.amount, close - OPENING);
+    assert.equal(result.view.paydaySweep, transfer, 'a transfer cannot exceed the planned remainder');
+    assert.equal(result.next[0].opening, transfer == null ? null : 0);
+  }
+
   // A rounded repayment does not enlarge the original purchase. If a
   // larger minimum is due, only its remaining balance is still payable.
   for (const [due, credit, remaining] of [[null, 2.55, 0], [25, 2.55, 0], [68, 2.55, 0], [100, 32.55, 30]]) {
@@ -316,8 +333,8 @@ function proveSmallCardMinimumUntilPaid() {
   }
 }
 
-function roundedPaymentReading(groceries) {
-  return read(loadWorld(), 25, [['card', groceries, '2026-09-22', 'purchase'],
+function roundedPaymentReading(groceries, due = 25) {
+  return read(loadWorld(), due, [['card', groceries, '2026-09-22', 'purchase'],
     ...postedPayment(70).map(([id, value, , ...rest]) => [id, value, '2026-09-29', ...rest])],
     { asOf: '2026-10-01', reserveSavings: true, received: true }).data;
 }

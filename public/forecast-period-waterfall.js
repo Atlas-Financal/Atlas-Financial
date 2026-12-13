@@ -1898,9 +1898,18 @@
               // operating path separately excludes an unobserved deposit.
               const expected = opts.s1UnreceivedCents || 0;
               const remaining = seed + credit + expected;
-              paydaySweep = Math.max(0, remaining) / 100;
-              credit = Math.max(0, remaining) - expected;
-              seed = Math.min(0, remaining);
+              // A balance-derived transfer cannot spend a card reserve
+              // still present in the plan. Compare like-for-like Bills
+              // remainders after restoring Savings-funded costs. Keep
+              // both readings, but don't invent a transfer or an opening.
+              const planned = savingsCents(availableRemainder, true);
+              const exceedsCardPlan = remaining > 0 && cardAdjusts && cardCredit.creditCents > 0
+                && Number.isSafeInteger(planned) && remaining > planned;
+              if (!exceedsCardPlan) {
+                paydaySweep = Math.max(0, remaining) / 100;
+                credit = Math.max(0, remaining) - expected;
+                seed = Math.min(0, remaining);
+              }
             }
             // An unknown first transfer is not a zero transfer. The
             // independently dated active view remains useful either way.
