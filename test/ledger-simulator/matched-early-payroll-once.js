@@ -12,7 +12,7 @@ const Recurring = require('../../scripts/provider-recurring-items');
 
 const PRIOR = '2026-10-09', EARLY = '2026-10-22', DUE = '2026-10-23', NEXT = '2026-11-06';
 const AS_OF = '2026-10-27';
-function observed(postedOn, { bill = 3500, actual = 1400, native = false } = {}) {
+function observed(postedOn, { bill = 3500, actual = 1400, native = false, outside = false } = {}) {
   const w = H.baseWorld(AS_OF);
   w.windowStart = '2026-10-01';
   w.budget = [];
@@ -22,9 +22,18 @@ function observed(postedOn, { bill = 3500, actual = 1400, native = false } = {})
   w.identityRules[0].earlyPayrollNote = true;
   w.bills = [{ id: 'test-bill', label: 'Invented bill', frequency: 'monthly', day: 29,
     amount: bill, confidence: 'confirmed', payingAccount: 'chequing-a' }];
+  if (outside) {
+    const destination = w.accounts.find(row => row.id === 'savings');
+    Object.assign(destination, { reserve: false, role: 'household-cash', value: 0,
+      raw: { balance: String(actual) } });
+    w.accounts[0].raw.balance = '2000';
+    w.identityRules[0].atlasAccountId = destination.id;
+    w.identityRules[0].postingDateRule = 'covers-early-or-due-on-or-before-posting';
+    w.identityRules[0].earlyPayLookaheadDays = 3;
+  }
   w.transactions = [
     H.lm({ id: 101, date: PRIOR, amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
-    H.lm({ id: 102, date: postedOn, amount: -actual, category: 'Payroll', account: 'chequing-a',
+    H.lm({ id: 102, date: postedOn, amount: -actual, category: 'Payroll', account: outside ? 'savings' : 'chequing-a',
       payee: native ? 'Invented renamed deposit' : 'Invented employer',
       notes: !native && postedOn === EARLY ? 'early pay for scheduled payday ' + DUE : null,
       raw: native ? { recurring_id: 301 } : {} }),
@@ -88,6 +97,17 @@ async function proveMatchedEarlyPayrollOnce() {
         [close, firstTransfer, nextOpening, sweep]);
     }
   }
+
+  // A credit in Savings does not prove that money arrived in either
+  // chequing account. Keep the known Income row and hold the cash close.
+  const outside = observed(EARLY, { outside: true });
+  const [separate] = forecast(outside);
+  assert.equal(separate.role, 'active');
+  assert.ok(!separate.capturedClose);
+  assert.equal(separate.stackSummary.income.total.amount, 1400);
+  assert.equal(separate.incomeAdded, null);
+  assert.equal(separate.plannedPeriodClose, null);
+  assert.match(separate.plannedPeriodCloseReason, /early-receipt-membership-unproven/);
 
   const original = observed(EARLY);
   const page = await loadStackPage({ data: original });

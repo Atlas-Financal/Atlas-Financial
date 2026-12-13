@@ -25,7 +25,7 @@
   commitmentSettledBy, completeCashAtMorning, completedPayPeriodWindows, composeBalanceAfterDeductionsTerms,
   confidenceOrEstimated, confirmedHouseholdAmount, coverageListedOnce, coveringSpan, currentPeriodActualsPacket, 
   debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, earlyReceiptCloseReason, earlyReceiptOpeningSeed,
-  earlyReceiptLegAccount, earlyReceiptLegMembership, singleIdentityIncomeReceipt,
+  qualifiedEarlyPayrollLeg, earlyReceiptLegMembership,
   earlyReceiptSeedOverlap, earlyReceiptSweptSeed, expandEvents, financialDate, finiteRecordedOpening, fundingSequence,
   futurePayPeriodOtherSpend, futureTimelineDaleDepositMaps, heldOutflowCycleSpend, heldOutflowReader, heldRemainder, householdRowSpent,
   historicalBillSettlementEvidence, historicalIncomeRowUnproven, historicalRemainingBills, historicalSettlementProven,
@@ -77,19 +77,10 @@
         && tx.date < row.date)));
     if (!early) return null;
     const unknown = { inside: 0, unproven: true };
-    const day = early.postedOn;
-    if (!savingsDate(day) || day >= row.date || early.pending === true
-        || singleIdentityIncomeReceipt(row.id, row.date, packet, day, day) !== early) return unknown;
-    const tx = txs.find(t => t?.id != null && String(t.id) === String(early.transactionId));
-    const account = earlyReceiptLegAccount(tx);
-    const cents = savingsCents(early.actual, true);
-    if (tx.date !== day || cents == null || cents >= 0 || cents !== savingsCents(row.actual, true)
-        || cents !== savingsCents(tx.amount, true) || tx.pending !== false
-        || tx.savingsPostingEvidence !== 'posted' || tx.accountRole !== 'household-cash'
-        || !HOUSEHOLD_CHEQUING_IDS.includes(account) || tx.currency !== 'cad'
-        || tx.coverageCurrencyConflict === true || tx.pendingPostedAmbiguous === true) return unknown;
-    const membership = earlyReceiptLegMembership({ date: day, pending: false, account }, seed);
-    return { inside: membership === 'inside' ? -cents / 100 : 0, unproven: membership === 'unproven' };
+    const leg = qualifiedEarlyPayrollLeg(row, early, packet);
+    if (!leg || leg.cents !== savingsCents(row.actual, true)) return unknown;
+    const membership = earlyReceiptLegMembership(leg, seed);
+    return { inside: membership === 'inside' ? -leg.cents / 100 : 0, unproven: membership === 'unproven' };
   }
 
   // Backing checks for pending card purchases that no longer enter Budget Spent.

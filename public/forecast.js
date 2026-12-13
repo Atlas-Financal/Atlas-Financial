@@ -109,7 +109,7 @@
     get definiteNotedCard() { return definiteNotedCard; },
     get DESIGNATED_RESERVE_ID() { return DESIGNATED_RESERVE_ID; },
     get drawnOn() { return drawnOn; },
-    get earlyReceiptLegAccount() { return earlyReceiptLegAccount; },
+    get qualifiedEarlyPayrollLeg() { return qualifiedEarlyPayrollLeg; },
     get earlyReceiptSeedOverlap() { return earlyReceiptSeedOverlap; },
     get emptyCategoryActuals() { return emptyCategoryActuals; },
     get expandEventsForDebtWalk() { return expandEventsForDebtWalk; },
@@ -15026,6 +15026,23 @@
     return entry;
   }
 
+  // Only an existing, uniquely assigned posted payroll receipt qualifies.
+  // Its posting date belongs to cash. Its scheduled date owns Income.
+  function qualifiedEarlyPayrollLeg(row, entry, packet) {
+    const day = entry?.postedOn;
+    if (row.id !== 'payroll' || !savingsDate(day) || day >= row.date || entry.pending === true
+        || singleIdentityIncomeReceipt(row.id, row.date, packet, day, day) !== entry) return null;
+    const tx = packet.transactions.find(t => t?.id != null && String(t.id) === String(entry.transactionId));
+    const account = earlyReceiptLegAccount(tx);
+    const cents = savingsCents(entry.actual, true);
+    if (tx.date !== day || cents == null || cents >= 0 || cents !== savingsCents(tx.amount, true)
+        || tx.pending !== false || tx.savingsPostingEvidence !== 'posted' || tx.accountRole !== 'household-cash'
+        || !HOUSEHOLD_CHEQUING_IDS.includes(account) || tx.currency !== 'cad'
+        || tx.coverageCurrencyConflict === true || tx.pendingPostedAmbiguous === true
+        || tx.pendingPostedDuplicate === true || tx.contradictoryEvidence === true) return null;
+    return { date: day, pending: false, account, cents };
+  }
+
   // A completed window's scheduled income occurrence takes the observer's
   // own identity-matched receipt for that exact occurrence (the
   // representedActuals the current period already reads), one to one, and
@@ -15047,7 +15064,13 @@
       if (row.actual != null && isFinite(Number(row.actual))) return row;
       if (row.notReliedUpon === true || row.status === 'unresolved') return row;
       if (row.date < window.start || row.date > window.end) return row;
-      const entry = singleIdentityIncomeReceipt(row.id, row.date, packet, window.start, window.end);
+      let entry = singleIdentityIncomeReceipt(row.id, row.date, packet, window.start, window.end);
+      if (!entry && row.id === 'payroll' && row.date === window.start && Array.isArray(packet.representedActuals)) {
+        // The first day's salary may have posted before the period.
+        // Require coverage of the receipt itself as well as the period.
+        const early = packet.representedActuals.find(item => item?.id === row.id && item.date === row.date);
+        if (early?.postedOn >= packet.coverageStart && qualifiedEarlyPayrollLeg(row, early, packet)) entry = early;
+      }
       if (!entry) return row;
       return Object.assign({}, row, { actual: roundCent(entry.actual),
         ...(row.settlement === 'relied-upon' ? { settlement: 'represented' } : {}),

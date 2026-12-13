@@ -109,7 +109,58 @@ async function readStack(day, receiptCents = 0) {
   return { period, payroll: period.income.find(row => row.id === 'payroll'), html: page.blockHtml('waterfall') };
 }
 
+async function checkEarlyClosing() {
+  for (const offset of [-3, -2, -1, 0]) {
+    const input = closingMinimum(9);
+    const salary = input.payload.transactions.find(tx => tx.category_id === ids.Payroll && tx.date === date(0));
+    salary.date = date(offset);
+    const rule = input.identity.rules.find(r => r.eventId === 'payroll');
+    rule.postingDateRule = 'covers-early-or-due-on-or-before-posting';
+    rule.earlyPayLookaheadDays = 3;
+    const saved = History.captureClosing(input, { now: () => new Date(date(14) + 'T23:00:00Z') });
+    const before = JSON.stringify(saved);
+    assert.equal(saved.content.closingState, 'complete-at-capture');
+    const close = saved.content.publication;
+    // One scheduled salary, less 34.37 of bills and 26.28 of spending.
+    assert.equal(close.incomeTotal, 2314.42);
+    assert.equal(close.budgetProgress.income.actual.amount, 2314.42);
+    assert.equal(close.closeStackSurplus.amount, 2253.77);
+    assert.equal(History.replayPublication(saved).closeStackSurplus.amount, 2253.77);
+    const reading = await observation(73, 14, [], null, input);
+    const page = await loadStackPage({ data: { ...reading.data, periodHistory: [Archive.project(saved)] } });
+    assert.equal(page.status(), 'rendered');
+    assert.equal(page.selectPeriod(date(0)), date(0));
+    const reopened = page.context().recommendation.payPeriodViews.find(v => v.start === date(0));
+    assert.ok(reopened.capturedClose);
+    assert.equal(reopened.stackSummary.income.total.amount, 2314.42);
+    assert.equal(reopened.stackSummary.surplus.amount, 2253.77);
+    if (offset === -1) {
+      // Rebuild without a saved record to challenge each evidence guard.
+      const F = require('../../public/forecast');
+      for (const [label, change] of [
+        ['missing coverage', packet => { packet.coverageStart = date(0); }],
+        ['duplicate', (packet, link) => packet.representedActuals.push({ ...link })],
+        ['missing posting day', (packet, link) => { delete link.postedOn; }],
+        ['pending', (packet, link, tx) => { tx.pending = true; }],
+        ['conflicting account', (packet, link, tx) => { tx.account = 'chequing-b'; }],
+        ['currency', (packet, link, tx) => { tx.currency = 'usd'; }],
+      ]) {
+        const data = structuredClone(reading.data);
+        const packet = data.liveOverlay.currentPeriodActuals;
+        const link = packet.representedActuals.find(row => row.id === 'payroll' && row.date === date(0));
+        const tx = packet.transactions.find(row => row.id === link.transactionId);
+        change(packet, link, tx);
+        const rebuilt = F.recommend(data.plan, date(14), F.budgetRecommendInputs(data)).payPeriodViews
+          .find(view => view.start === date(0));
+        assert.equal(rebuilt.incomeTotal, null, label);
+      }
+    }
+    assert.equal(JSON.stringify(saved), before);
+  }
+}
+
 async function proveOverduePayroll() {
+  await checkEarlyClosing();
   const grace = await readStack(3);
   assert.equal(grace.payroll.actual, null);
   assert.equal(grace.payroll.depositStatus, undefined);
