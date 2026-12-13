@@ -3326,12 +3326,21 @@
     // Native Budget already raises its hold to observed overspending. Receipts
     // proven to have landed outside operating cash are already located savings,
     // not a second operating transfer quota. Match native income evidence only.
-    let alreadySavedIncome = 0;
+    let alreadySavedIncome = 0, payrollReceiptUnproved = false;
     for (const row of current.income || []) {
       const ids = new Set((row.recon || []).map(r => String(r.id)));
       for (const represented of packet.representedActuals || []) if (represented.id === row.id
           && represented.date === row.date && represented.transactionId != null) ids.add(String(represented.transactionId));
       const receipts = Array.from(ids).map(id => unique.get(id)).filter(tx => tx && tx.amount < 0);
+      // Funding requires posted evidence inside this window. A payroll
+      // receipt before it can support the separate plan, but an equal
+      // deposit for another payday cannot stand in for that receipt.
+      if (row.id === 'payroll' && row.settlement === 'represented') {
+        const receipt = lookup.singleIdentityIncomeReceipt(row.id, row.date, packet, cycle.start, day);
+        if (!receipt || receipts.length !== 1 || receipt.pending === true
+            || (receipt.postedOn != null && receipt.postedOn !== receipts[0].date)
+            || savingsCents(receipt.actual, true) !== savingsCents(row.actual, true)) payrollReceiptUnproved = true;
+      }
       const saved = receipts.filter(tx => accounts.has(String(tx.atlasAccountId || tx.accountId || tx.account)));
       if (!saved.length) continue;
       if (receipts.some(tx => tx.pending === true) || receipts.reduce((sum, tx) => sum - savingsCents(tx.amount, true), 0) !== savingsCents(row.amount)) {
@@ -3381,7 +3390,7 @@
     // until that pay is proven, never counting the paycheque as backed.
     const heldIncomeReceipt = (current.income || [])
       .some(row => row && row.notReliedUponReason === 'possible-scheduled-income-receipt');
-    if (heldIncomeReceipt || nativeReceived !== evidencedIncome) return unknown('Native received income does not reconcile to the complete posted receipt evidence.');
+    if (heldIncomeReceipt || payrollReceiptUnproved || nativeReceived !== evidencedIncome) return unknown('Native received income does not reconcile to the complete posted receipt evidence.');
     const entitlement = nativePeriodSurplus - alreadySavedIncome, remainingEntitlement = Math.max(0, entitlement - transferred);
     if (!Number.isSafeInteger(entitlement) || !Number.isSafeInteger(remainingEntitlement)) return unknown('Period cents exceed exact arithmetic.');
     const daily = new Map(), incomes = new Map();

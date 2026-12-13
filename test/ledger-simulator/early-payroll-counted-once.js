@@ -201,6 +201,58 @@ async function proveEarlyPayrollCountedOnce() {
     assert.deepEqual([page.active.close, page.p3Sweep, page.next.opening, page.next.close, page.c4Stock, page.c4Total],
       [3500, 3500, 0, 1000, 4000, 5000], date + ' one receipt, one Bills sweep, conserved combined cash');
   }
+  // The current salary posted before this window. An identical deposit
+  // in the window belongs to NEXT payday and cannot replace its receipt.
+  for (const currentDate of ['2026-10-14', '2026-10-16']) {
+    for (const nextAmount of [1000, 950, 1050]) {
+      const paired = nextPeriod.run(currentDate, { asOf: '2026-10-29', bills: 3500 + nextAmount, budget: true, nextAmount });
+      const receipts = paired.data.liveOverlay.currentPeriodActuals.representedActuals.filter(r => r.id === 'payroll');
+      assert.deepEqual(receipts.slice(-2).map(r => [r.date, r.postedOn, r.actual]),
+        [['2026-10-16', currentDate, -1000], ['2026-10-30', '2026-10-28', -nextAmount]]);
+      assert.notEqual(receipts.at(-2).transactionId, receipts.at(-1).transactionId);
+      assert.equal(paired.fundingStatus, 'unavailable', 'a later payday cannot authorize current funding');
+      assert.deepEqual(paired.currentFunding, [null, null, null]);
+      assert.deepEqual([paired.stock, paired.backing, paired.moneyMovementPermission], [500, 'ready', 'not-granted']);
+      assert.deepEqual([paired.active.close, paired.p3Sweep, paired.next.opening], [3500, null, null]);
+      const stack = await loadStackPage({ data: paired.data });
+      assert.equal(stack.status(), 'rendered');
+      const advice = stack.context().recommendation;
+      const active = advice.payPeriodViews.find(v => v.start === '2026-10-16');
+      assert.deepEqual([active.stackSummary.income.total.amount, active.stackSummary.surplus.amount,
+        active.plannedPeriodClose, active.paydaySweep, advice.savingsFunding.period.availableNow],
+        [1000, 1000, 3500, null, null], 'independent income and close survive the funding hold');
+      assert.equal(stack.errors.length, 0);
+    }
+  }
+  // The direct funding reader has no optional planning context. It must
+  // enforce the same receipt identity rule even if the amounts still tie.
+  const direct = data => F.savingsDailyFunding(data.plan, data.debts, data.meta.asOf, F.budgetRecommendInputs(data));
+  const baseline = nextPeriod.run('2026-10-16', { asOf: '2026-10-29', bills: 3500, budget: true });
+  assert.equal(direct(baseline.data).period.availableNow, 1000, 'ordinary current receipt still qualifies');
+  for (const [label, change] of [
+    ['unchanged', () => {}],
+    ['missing receipt ID', entry => { delete entry.transactionId; }],
+    ['next receipt ID', (entry, entries) => { entry.transactionId = entries.at(-1).transactionId; }],
+    ['duplicate receipt', (entry, entries) => { entries.push({ ...entry }); }],
+    ['missing assignment', (entry, entries) => { entries.splice(entries.indexOf(entry), 1); }],
+  ]) {
+    const paired = nextPeriod.run('2026-10-14', {
+      asOf: '2026-10-29', bills: 4500, budget: true, nextAmount: 1000,
+      alter(packet) {
+        const entries = packet.representedActuals;
+        change(entries.find(e => e.date === '2026-10-16'), entries);
+      },
+    });
+    const funding = direct(paired.data);
+    assert.equal(funding.status, 'unavailable', label);
+    assert.equal(funding.period.availableNow, null, label);
+    assert.equal(funding.stock.amount, 500, label);
+    assert.equal(paired.p3Sweep, null, label);
+  }
+  // Once the second payday starts, its already posted deposit is in
+  // Bills exactly once. No transfer has actually been made in this fixture.
+  const rolled = nextPeriod.run('2026-10-14', { asOf: '2026-10-30', bills: 4500, budget: true, nextAmount: 1000 });
+  assert.deepEqual([rolled.next.opening, rolled.next.close, rolled.stock], [4500, 4500, 500]);
   // A shorter or contradictory window cannot prove that the debit-free
   // Bills stock contains the early pay. Earlier deposits are never substitutes.
   for (const [label, alter] of [

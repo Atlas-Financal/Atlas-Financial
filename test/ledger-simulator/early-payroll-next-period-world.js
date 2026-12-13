@@ -8,7 +8,7 @@
 const F = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 
-function run(pay2Date, { bills = 2500, pending = false, account = 3001, amount = 1000, asOf = '2026-10-15', budget = false, alter } = {}) {
+function run(pay2Date, { bills = 2500, pending = false, account = 3001, amount = 1000, asOf = '2026-10-15', budget = false, nextAmount = null, alter } = {}) {
   const pay1 = { id: 9101, account_id: 3001, date: '2026-09-18', amount: -1000, payee: 'INVENTED PAYROLL CO', category_name: 'Income', is_income: true, is_pending: false, status: 'reviewed', currency: 'cad', notes: null };
   const pay3 = pay2Date && { id: 9103, account_id: account, date: pay2Date, amount: -amount, payee: 'INVENTED PAYROLL CO', category_name: 'Income', is_income: true, is_pending: pending, status: 'reviewed', currency: 'cad', notes: null };
   const obs = Live.fromObservation({
@@ -70,7 +70,8 @@ function run(pay2Date, { bills = 2500, pending = false, account = 3001, amount =
         { id: 3003, name: 'Savings', type: 'cash', subtype: 'savings', currency: 'cad', balance: 500, updated_at: asOf + 'T17:00:00Z', balance_last_update: asOf + 'T17:00:00Z' },
         { id: 3006, name: 'Reserve', type: 'cash', subtype: 'savings', currency: 'cad', balance: 0, updated_at: asOf + 'T17:00:00Z', balance_last_update: asOf + 'T17:00:00Z' },
       ],
-      transactions: [pay1, { ...pay1, id: 9102, date: '2026-10-02' }, ...(pay3 ? [pay3] : [])],
+      transactions: [pay1, { ...pay1, id: 9102, date: '2026-10-02' }, ...(pay3 ? [pay3] : []),
+        ...(nextAmount == null ? [] : [{ ...pay1, id: 9104, date: '2026-10-28', amount: -nextAmount }])],
     },
   });
   require('node:assert/strict').equal(obs.data.liveOverlay.applied, true);
@@ -84,6 +85,8 @@ function run(pay2Date, { bills = 2500, pending = false, account = 3001, amount =
   const c3 = closing('2026-10-16'), c4 = closing('2026-10-30');
   const active = a.payPeriodViews.find(v => v.start === '2026-10-16'), next = a.payPeriodViews.find(v => v.start === '2026-10-30');
   return { ...(budget ? { data: obs.data, fundingStatus: a.savingsFunding.status,
+    stock: a.savingsFunding.stock.amount, backing: a.savingsFunding.backing.status,
+    currentFunding: ['entitlement', 'availableNow', 'proposal'].map(key => a.savingsFunding.period[key]),
     moneyMovementPermission: a.savingsFunding.moneyMovementPermission } : {}),
     savingsInclusionUnreconciled: /Current income and receipt inclusion do not reconcile/.test(JSON.stringify(a.savingsFunding || {})), active: { opening: active.opening, close: active.plannedPeriodClose, legs: (active.income || []).map(r => r.earlyReceiptLegs || null), row: (active.income || []).map(r => r.settlement) }, next: { opening: next.opening, sweep: next.paydaySweep, close: next.plannedPeriodClose }, p3Reason: String(p3.plannedPeriodCloseReason || ''), p3Close: p3.plannedPeriodClose, p3Legs: (p3.income || []).map(r => r.earlyReceiptLegs || null), p2Surplus: p2.stackSummary.surplus, p3Opening: p3.opening, p3Sweep: p3.paydaySweep, c3Stock: c3.stock, c3OpCash: c3.operatingCash, c4Stock: c4.stock, c4Total: c4.stock + c4.operatingCash };
 }
