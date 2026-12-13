@@ -345,7 +345,7 @@ test('new payday resets transfer quota by cycle identity; old savings stock carr
   input.plan.opening.representedEvents = [{ id: 'payroll', date: input.asOf }];
   input.opts.currentPeriodActuals.coverageStart = input.asOf;
   input.opts.currentPeriodActuals.representedActuals.push({ id: 'payroll', date: input.asOf,
-    actual: 200, transactionId: 'income-2' });
+    actual: -200, transactionId: 'income-2' });
   input.opts.currentPeriodActuals.transactions.push({ id: 'income-2', date: input.asOf, amount: -200,
     pending: false, isIncome: true, currency: 'CAD', incomeId: 'payroll',
     atlasAccountId: 'chequing-a', accountRole: 'household-cash', displayedPayee: 'Invented next payroll' });
@@ -354,6 +354,10 @@ test('new payday resets transfer quota by cycle identity; old savings stock carr
   const out = run(input); period(out, 80, 0, 80, 80, 55);
   assert.equal(out.period.start, '2026-10-16');
   assert.equal(cents(out.stock.amount), 19900); assert.equal(cents(out.period.unassigned), 2500);
+  // A credit stays negative in both the account row and the observer receipt.
+  // A contradictory sign must not let the same magnitude authorize funding.
+  input.opts.currentPeriodActuals.representedActuals.at(-1).actual = 200;
+  fundingUnknown(run(input));
 });
 test('spending saved money on household costs after a full transfer cannot reset entitlement', () => {
   const input = transfer(fixture(), 80);
@@ -497,7 +501,7 @@ test('unlinked receipt cannot count once as scheduled payroll and again as other
 });
 test('known physical income differing from native received-income amount closes the money claim', () => {
   const input = fixture(); input.opts.currentPeriodActuals.transactions[0].amount = -195;
-  input.opts.currentPeriodActuals.representedActuals[0].actual = 195;
+  input.opts.currentPeriodActuals.representedActuals[0].actual = -195;
   input.plan.startingCash.breakdown[0].value -= 5;
   fundingUnknown(run(input));
 });

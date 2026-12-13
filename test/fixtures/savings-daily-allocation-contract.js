@@ -53,7 +53,7 @@ function fixture() {
         pendingCoverage: 'complete', transactionCoverage: { complete: true },
         savingsMovementUnconfirmed: [],
         savingsFetchCoverage: { complete: true, startDate: '2026-10-02', endDate: AS_OF },
-        representedActuals: [{ id: 'payroll', date: '2026-10-02', actual: 200, transactionId: 'income-1' }], transactions: [
+        representedActuals: [{ id: 'payroll', date: '2026-10-02', actual: -200, transactionId: 'income-1' }], transactions: [
           { id: 'income-1', date: '2026-10-02', amount: -200, pending: false, isIncome: true,
             savingsPostingEvidence: 'posted',
             atlasAccountId: 'chequing-a', accountRole: 'household-cash', currency: 'CAD',
@@ -101,7 +101,7 @@ function monthBoundaryFixture() {
   input.plan.opening.representedEvents = [{ id: 'payroll', date: '2026-10-30' }];
   input.opts.currentPeriodActuals.coverageStart = '2026-10-30';
   input.opts.currentPeriodActuals.savingsFetchCoverage.startDate = '2026-10-30';
-  input.opts.currentPeriodActuals.representedActuals.push({ id: 'payroll', date: '2026-10-30', actual: 200, transactionId: 'month-income' });
+  input.opts.currentPeriodActuals.representedActuals.push({ id: 'payroll', date: '2026-10-30', actual: -200, transactionId: 'month-income' });
   input.opts.currentPeriodActuals.transactions.push(
     { id: 'month-income', date: '2026-10-30', amount: -200, currency: 'CAD', pending: false,
       isIncome: true, atlasAccountId: 'chequing-a', accountRole: 'household-cash', displayedPayee: 'Invented month payroll' },
