@@ -31,7 +31,7 @@ async function read(balanceDate, cash, account = 'savings', tagged = true) {
   const ctx = page.context();
   const view = ctx.recommendation.payPeriodViews.find(v => v.start === page.selectedKey());
   return { savings: view.stackSummary.savings, dated: view.stackSummary.savingsAtBalance, text: page.blockHtml('cards'),
-    cash: page.document.__root.querySelector('[data-stack-operating-cash]').innerHTML,
+    cash: page.document.__root.querySelector('#stack-budget-today-evidence').querySelector('[data-stack-operating-cash]').innerHTML,
     details: page.sandbox.StackSheet.html(ctx, 'savings:commitment:trip') };
 }
 

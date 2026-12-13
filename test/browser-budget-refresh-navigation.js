@@ -49,7 +49,20 @@ async function check(browser, width, expired = false) {
   });
   try {
     await page.goto(origin);
-    await page.locator('[data-cash-status] summary').waitFor();
+    const info = page.locator('[data-budget-cash-how]');
+    const panel = page.locator('#stack-budget-today-evidence');
+    const forecast = panel.locator('[data-cash-status]');
+    await info.waitFor();
+    assert.equal(await page.locator('.stack-wf-block [data-stack-operating-cash]').count(), 0);
+    assert.equal(await panel.isVisible(), false);
+    await info.click();
+    await forecast.waitFor();
+    assert.equal(await page.locator('[data-cash-status]').count(), 1);
+    assert.equal(await forecast.locator('summary').count(), 0);
+    assert.equal(await info.getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    assert.equal(await panel.isVisible(), false);
+    assert.equal(await info.evaluate(el => document.activeElement === el), true);
     const chips = page.locator('[data-stack-period]');
     const now = await chips.evaluateAll(rows => rows.findIndex(row => row.getAttribute('aria-current') === 'date'));
     assert.ok(now >= 0);
@@ -62,6 +75,11 @@ async function check(browser, width, expired = false) {
     assert.equal(await next.evaluate(el => !!el.closest('[inert]')), false, 'the installed Budget must remain usable');
     await next.click({ timeout: 2500 });
     assert.equal(await next.getAttribute('aria-pressed'), 'true');
+    await info.click();
+    assert.equal(await forecast.locator('.stack-cash-period').innerText(),
+      await page.locator('.stack-period-range').innerText());
+    await panel.locator('[data-budget-cash-back]').click();
+    assert.equal(await info.getAttribute('aria-expanded'), 'false');
     accept();
     await page.waitForFunction(() => document.querySelector('[data-boot-notice]')?.textContent.includes('background'));
     await chips.nth(now).click({ timeout: 2500 });

@@ -77,7 +77,11 @@ async function proveSelectedPeriodCash() {
   const read = async options => {
     const page = await loadStackPage({ data: cashFixture(options) });
     assert.equal(page.status(), 'rendered');
-    const get = () => page.document.__root.querySelector('[data-stack-operating-cash]').innerHTML;
+    const root = page.document.__root;
+    const panel = root.querySelector('#stack-budget-today-evidence');
+    assert.doesNotMatch(root.innerHTML, /data-stack-operating-cash/, 'no cash row in the Budget overview');
+    assert.match(panel.innerHTML, /data-stack-operating-cash/);
+    const get = () => panel.querySelector('[data-stack-operating-cash]').innerHTML;
     const views = page.context().recommendation.payPeriodViews;
     const view = views.find(v => v.role === 'active');
     return { get, view, assessment: view.stackSummary.cashAssessment, views, page };
@@ -114,9 +118,9 @@ async function proveSelectedPeriodCash() {
     assert.equal(a.recoveryDay, '2026-09-25');
     assert.equal(a.trust, 'estimated');
     assert.match(get(), /Temporary shortfall/);
-    assert.match(get().split('</summary>')[0], /From Sep 22 · up to \$55 short/,
-      'before opening details, show the first short day and the full gap');
-    assert.match(get(), /\$55 needed at the low point/);
+    assert.doesNotMatch(get(), /<details|<summary/, 'the info button is the only tap the forecast needs');
+    assert.match(get(), /From Sep 22 · up to \$55 short/);
+    assert.match(get(), /Low · Sep 24.*\$55/);
     assert.match(get(), /Sep 22.*Bills.*Sep 25/);
     const next = views.find(v => v.role === 'future');
     assert.equal(a.closing, 45, 'unobserved prior pay does not arrive at close');
@@ -189,7 +193,7 @@ async function proveSelectedPeriodCash() {
     assert.equal(uncovered.required, 100);
     assert.equal(uncovered.household.closing, 600);
     masked.page.selectPeriod(laterBills.start);
-    assert.match(masked.get().split('</summary>')[0], /Bills account.*Oct 4.*\$100/);
+    assert.match(masked.get(), /Bills account.*Oct 4.*\$100/);
     const moved = await read({ postedPay: true, combined, transferred: 500, futureBill: 1100 });
     assert.equal(moved.assessment.closing, 575);
     assert.equal(moved.view.paydaySweep, 575, 'the earlier transfer is already out of Bills');
@@ -240,8 +244,8 @@ async function proveSelectedPeriodCash() {
     assert.equal(risk.recoveryDay, income ? '2026-09-25' : null);
     assert.equal(risk.household.closing, 645 + income);
     assert.equal(risk.household.status, 'covered');
-    assert.match(split.get().split('</summary>')[0], /Bills account.*Sep 22.*\$55/);
-    assert.doesNotMatch(split.get().split('</summary>')[0], /Covered/);
+    assert.match(split.get(), /Bills account.*Sep 22.*\$55/);
+    assert.doesNotMatch(split.get(), /<strong>Covered/);
     split.page.selectPeriod(split.views.find(v => v.role === 'future').start);
     assert.doesNotMatch(split.get(), /From Sep 22/);
   }
