@@ -2842,7 +2842,7 @@
       // withheld; the close reads the typed estimated sweep beside it.
       const sweepValue = cardBasis ? period.cardMatchingEstimate?.trust === 'estimated'
         && period.cardMatchingEstimate.paydaySweep : period.paydaySweep;
-      const publishedSweep = !current && typeof sweepValue === 'number'
+      const publishedSweep = typeof sweepValue === 'number'
         ? savingsCents(sweepValue) : null;
       if (!current && publishedSweep == null) {
         for (const dependent of ordered.slice(index)) result.set(dependent.end, {
@@ -2853,7 +2853,7 @@
           moneyMovementPermission: 'not-granted' });
         return labelEstimates();
       }
-      let eligible = current ? net + overlap - saved - transferred
+      let eligible = current && publishedSweep == null ? net + overlap - saved - transferred
         : publishedSweep;
       if (!Number.isSafeInteger(eligible)) return hold('A native period surplus is unavailable.');
       eligible = Math.max(0, eligible);
@@ -2885,7 +2885,7 @@
       // operating cash cannot assume either its arrival or a recovery
       // date. A following sweep built on that hypothesis is unsupported.
       if (context.operatingPaths && !estimate && !cardBasis && (current || !planning.unreceivedCents)) {
-        const opening = current ? savingsCents(sim.weeks?.[0]?.opening, true) : previousClose.operating;
+        const opening = current ? savingsCents(sim.weeks?.[0]?.opening, true) : previousClose.operating - arrived;
         const periodDays = path.daily.filter(day => day.date >= period.start && day.date <= period.end);
         context.operatingPaths.set(period.end, {
           opening, sweep: arrived, floor,

@@ -3204,8 +3204,12 @@
           return cash;
       })();
       paydayOpts.s1BillsStockQualifiedCents = s1QualifiedCash ? s1QualifiedCash.get(BILLS_ACCOUNT_ID) : null;
-      if (plan.savingsEarmarks?.allocationPolicy != null) {
-        paydayOpts.s1CurrentBillsStockCents = (() => {
+      const combinedSavings = plan.savingsEarmarks?.allocationPolicy != null;
+      // For a live forecast the balances are today's. The payday opening
+      // is older. Reconcile the intervening postings before using the split.
+      paydayOpts.paydayCashSplit = null;
+      if (combinedSavings || paydayOpts.operatingPlan === 'live') {
+        const billsStock = (() => {
           const cash = s1QualifiedCash;
           if (!cash) return null;
           const packet = currentPeriodActualsPacket(paydayOpts);
@@ -3240,7 +3244,7 @@
                 || packet.currencyUnconfirmed.length)) return null;
           const unique = new Map(), movements = householdInternalMovementIndex(paydayOpts);
           const reserves = new Set((plan.savingsEarmarks?.pools || []).map(p => p.accountId));
-          let flow = 0;
+          let flow = 0, peerMoved = false;
           for (const tx of packet.transactions) {
             if (!tx || !savingsDate(tx.date) || tx.date > asOf
                 || !(typeof tx.id === 'string' && tx.id.trim() === tx.id && tx.id.length
@@ -3273,6 +3277,7 @@
             // The skip sits after every strict check above, so a pending,
             // unpaired or otherwise defective parent still poisons the stock.
             if (skipSplitParent(tx, packet)) continue;
+            if (id !== BILLS_ACCOUNT_ID && cents(tx.amount) !== 0) peerMoved = true;
             flow -= cents(tx.amount);
             if (!Number.isSafeInteger(flow)) return null;
           }
@@ -3288,9 +3293,13 @@
             const total = [...cash.values()].reduce((a, b) => a + b, 0);
             if (basis == null || !Number.isSafeInteger(total) || basis + flow !== total) return null;
             paydayOpts.s1CurrentBillsStockReconciled = true;
+            if (paydayOpts.operatingPlan === 'live' && paydayOpts.observedCash?.complete) {
+              paydayOpts.paydayCashSplit = { peerCents: total - cash.get(BILLS_ACCOUNT_ID), peerMoved };
+            }
           }
           return cash.get(BILLS_ACCOUNT_ID);
         })();
+        if (combinedSavings) paydayOpts.s1CurrentBillsStockCents = billsStock;
       }
       let earlySavingsFunding;
       const savingsPlanning = {};
@@ -3651,7 +3660,7 @@
         holds: mode === null ? null : protectedAtCap.feasible,
       }, planOptions, plan), plan, asOf, planOptions, horizon.days, weeklyCap);
       publishCashAssessments(qualified, asOf, savingsClosingWalks.get(payPeriodTimelinePack.views),
-        savingsFunding ? operatingPaths : null);
+        savingsFunding ? operatingPaths : null, paydayOpts.paydayCashSplit);
       return qualified;
     }
   }
@@ -3697,7 +3706,7 @@
   // A Budget projection, not a second plan. Use the selected-budget walk
   // (never the weekly recommendation) and require a contiguous run of days.
   // The active period covers today onward. Past closes are immutable.
-  function publishCashAssessments(result, asOf, walk, operatingPaths) {
+  function publishCashAssessments(result, asOf, walk, operatingPaths, split) {
     const views = result.payPeriodViews || [];
     const current = views.find(view => view.role === 'active');
     const sim = walk?.sim;
@@ -3729,17 +3738,16 @@
       }
       let path = operatingPaths?.get(end);
       if (!operatingPaths) {
-        // Without a combined Savings ledger, only the published future
-        // sweeps leave this walk. There is no assumed active-period sweep.
-        const sweep = previous?.role === 'future' ? savingsCents(previous.paydaySweep) : 0;
-        // The planned remainder can include an elapsed salary missing
-        // from the actual opening. Do not mix the two cash bases. No
-        // change to the scheduled sweep or to the period's Surplus.
-        if (sweep == null || (sweep > 0 && sweep !== previousPeriodClose)) { supported = false; continue; }
+        // A transfer belongs to the preceding close. Exclude the separate
+        // spending balance when comparing it with the pooled daily path.
+        const sweep = previous && (previous.role === 'future' || previous.paydaySweep != null)
+          ? savingsCents(previous.paydaySweep) : 0;
+        const peer = current?.paydaySweep != null && split ? split.peerCents : 0;
+        if (sweep == null || (sweep > 0 && sweep !== previousPeriodClose - peer)) { supported = false; continue; }
         swept += sweep;
         const days = sim.daily.filter(day => day.date >= start && day.date <= end)
           .map(day => ({ date: day.date, cents: Number.isFinite(day.balance) ? Math.round(day.balance * 100) - swept : null }));
-        path = { opening: previous ? previousPeriodClose : savingsCents(sim.weeks?.[0]?.opening, true),
+        path = { opening: previous ? previousPeriodClose - sweep : savingsCents(sim.weeks?.[0]?.opening, true),
           sweep, floor: savingsCents(simulationCashFloor(sim), true), days };
       }
       if (!path || !Number.isSafeInteger(path.opening) || !Number.isSafeInteger(path.floor)

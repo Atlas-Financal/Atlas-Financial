@@ -22,7 +22,8 @@ function inventedWorld() {
 }
 
 function cashFixture({ price = 500, date = '2026-09-22', income = 100, combined = false,
-  second = 0, floor = 0, missing = false, postedPay = false, weeklyCash = 0, lag = null } = {}) {
+  second = 0, floor = 0, missing = false, postedPay = false, weeklyCash = 0, lag = null,
+  openingWeekly = 0, debit = 0, peerDebit = false, futureBill = 0, benefit = false } = {}) {
   const w = inventedWorld()([], { reserveSavings: combined, identity: { rules: [], billPaymentPayees: [] } });
   if (weeklyCash) w.payload.accounts[1].balance = weeklyCash;
   if (lag != null) {
@@ -30,6 +31,13 @@ function cashFixture({ price = 500, date = '2026-09-22', income = 100, combined 
     cash.updated_at = cash.balance_last_update = cash.last_fetch = '2026-09-19T17:00:00Z';
   }
   const plan = w.data.plan;
+  if (openingWeekly) plan.startingCash.breakdown.find(row => row.id === 'chequing-b').value = openingWeekly;
+  if (debit) {
+    const account = w.payload.accounts[peerDebit ? 1 : 0];
+    w.payload.transactions.push({ id: 9000124, account_id: account.id, date: '2026-09-19', amount: debit,
+      payee: 'Invented household debit', category_name: 'Other', is_pending: false, status: 'reviewed', currency: 'cad' });
+    account.balance -= debit;
+  }
   plan.defaults.targetBuffer = floor;
   if (postedPay) {
     w.identity.rules.push({ eventId: 'payroll', atlasAccountId: 'chequing-a', direction: 'credit',
@@ -43,6 +51,9 @@ function cashFixture({ price = 500, date = '2026-09-22', income = 100, combined 
   const invoice = (id, day, amount) => ({ id, label: 'Invented invoice', frequency: 'once',
     date: day, amount, payingAccount: 'chequing-a', confidence: 'confirmed' });
   plan.bills.push(invoice('fixture-invoice', date, price));
+  if (futureBill) plan.bills.push(invoice('future-bill', '2026-10-04', futureBill));
+  if (benefit) plan.income.push({ id: 'childBenefit', label: 'Invented benefit', frequency: 'once',
+    date: '2026-10-04', amount: 30, depositAccount: 'chequing-b', confidence: 'confirmed' });
   if (second) plan.bills.push(invoice('fixture-next', '2026-09-24', second));
   if (income) plan.income.push({ id: 'fixture-later', label: 'Invented receipt', frequency: 'once',
     date: '2026-09-25', amount: income, depositAccount: 'chequing-a', confidence: 'confirmed' });
@@ -124,12 +135,56 @@ async function proveSelectedPeriodCash() {
   assert.equal(assumed.assessment.closing, -125);
   const posted = await read({ combined: true, postedPay: true });
   const next = posted.views.find(v => v.role === 'future');
-  // 1,500 cash - 25 - 500 + 100 = 1,075. Full eligible 575 sweeps
-  // on the next payday. Add 1,000 only then, ending at 1,500.
+  // Dale, Dec 12. Move the prior Bills remainder on the first payday,
+  // too. The 1,000 new pay stays in Bills. Never transfer Weekly cash.
   assert.equal(posted.assessment.closing, 1075);
-  assert.equal(next.stackSummary.cashAssessment.opening, 1075);
-  assert.equal(next.stackSummary.cashAssessment.closing, 1500);
-  assert.equal(next.paydaySweep, 1500);
+  assert.equal(posted.view.paydaySweep, 1075);
+  assert.equal(next.stackSummary.cashAssessment.opening, 0);
+  assert.equal(next.stackSummary.cashAssessment.closing, 1000);
+  assert.equal(next.paydaySweep, 1000);
+  const funded = { postedPay: true, weeklyCash: 700, openingWeekly: 700 };
+  for (const combined of [false, true]) {
+    const split = await read({ ...funded, combined });
+    const [first, following] = split.views.filter(v => v.role === 'future');
+    assert.equal(split.view.stackSummary.surplus.amount, 575, 'current period plan still excludes opening cash');
+    assert.equal(split.assessment.closing, 1775);
+    assert.equal(split.view.paydaySweep, 1075);
+    for (const future of [first, following]) {
+      assert.equal(future.opening, 0);
+      assert.equal(future.stackSummary.cashAssessment.status, 'covered');
+      assert.equal(future.stackSummary.cashAssessment.opening, 700);
+      assert.equal(future.stackSummary.cashAssessment.closing, 1700);
+      split.page.selectPeriod(future.start);
+      assert.match(split.get(), /Covered/);
+    }
+    if (combined) {
+      const { recommendation: advice, Forecast } = split.page.context();
+      const closing = period => Forecast.savingsFundingPublication(advice.savingsFunding, {
+        asOf: advice.savingsFunding.asOf, advice, periodId: period.id }).forecastClosing;
+      assert.equal(closing(first).contribution, 1075);
+      assert.equal(closing(following).stock, 2075);
+    }
+    const short = await read({ ...funded, combined, price: 2350 });
+    assert.equal(short.view.paydaySweep, 0);
+    assert.equal(short.views.find(v => v.role === 'future').opening, -775);
+    const nextShort = await read({ postedPay: true, combined, futureBill: 1100 });
+    const gap = nextShort.views.find(v => v.role === 'future').stackSummary.cashAssessment;
+    assert.equal(gap.status, 'shortfall');
+    assert.equal(gap.firstShortDay, '2026-10-04');
+    assert.equal(gap.required, 100);
+  }
+  const spent = await read({ ...funded, debit: 20 });
+  assert.equal(spent.view.paydaySweep, 1055);
+  for (const variant of [{ weeklyCash: 700.01 }, { debit: 20, peerDebit: true }]) {
+    const pending = await read({ ...funded, ...variant });
+    assert.equal(pending.assessment.status, 'covered');
+    assert.equal(pending.views.find(v => v.role === 'future').stackSummary.cashAssessment.status, 'unknown');
+  }
+  const separate = await read({ ...funded, benefit: true });
+  const [routed, dependent] = separate.views.filter(v => v.role === 'future');
+  assert.equal(routed.stackSummary.cashAssessment.closing, 1730);
+  assert.equal(routed.paydaySweep, null, 'a benefit arriving in Weekly cannot enter the Bills transfer');
+  assert.equal(dependent.stackSummary.cashAssessment.status, 'unknown');
   const sameDay = await read({ date: '2026-09-25' });
   assert.equal(sameDay.assessment.status, 'covered');
   assert.equal(sameDay.assessment.low, 75);

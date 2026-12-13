@@ -124,6 +124,7 @@
     get historicalIncomePerMonth() { return historicalIncomePerMonth; },
     get historicalIncomeRowUnproven() { return historicalIncomeRowUnproven; },
     get HOUSEHOLD_CHEQUING_IDS() { return HOUSEHOLD_CHEQUING_IDS; },
+    get incomeDepositAccountId() { return incomeDepositAccountId; },
     get householdBudgetSupportingRows() { return householdBudgetSupportingRows; },
     get householdCashLocationId() { return householdCashLocationId; },
     get householdChequingOpeningRows() { return householdChequingOpeningRows; },
