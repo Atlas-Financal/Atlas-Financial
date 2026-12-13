@@ -31,7 +31,7 @@ async function checkShoppingDetail() {
   const { page, errors, close } = await openBudget(shoppingData(), { view: 'stack' });
   try {
     await page.locator('[data-stack-card="budget"] > summary').click();
-    await page.locator('[data-stack-sheet="budget:shopping"]:visible').click();
+    await page.locator('[data-stack-sheet="budget:other-spending"]:visible').click();
     const sheet = page.locator('.stack-sheet');
     assert.deepEqual(await sheet.locator('dl + ul li:visible').allInnerTexts(), ['Oct 12\nInvented shop one\n$31']);
     const headings = sheet.getByRole('heading', { name: /^Also counted in / });

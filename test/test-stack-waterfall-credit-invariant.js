@@ -53,8 +53,7 @@ function inventedData(paid = 0) {
       w.data.debts[i].label = label;
       w.payload.accounts[3 + i].name = label;
     }
-    // Make unused schema card roles observed, so only the two due cards have
-    // dropdown rows. Otherwise a missing issuer reading would add dash rows.
+    // Keep the unused card roles observed and quiet.
     for (const [i, id] of ['cashback', 'tdcc', 'triangle'].entries()) {
       const name = 'Invented inactive card ' + i;
       w.data.debts.push({ ...w.data.debts[0], id, label: name, balance: 0 });
@@ -128,10 +127,10 @@ async function render(data, mutant) {
   block.listeners.click[0]({ target: { closest: s => s === '[data-wf-toggle="credit"]' ? { disabled: false } : null } });
   assert.match(block.innerHTML, /<ul class="wf-cards">/, 'real waterfall click opens the list');
   const view = page.context().recommendation.payPeriodViews.find(v => v.start === period);
-  return { html: block.innerHTML, publication: view?.stackSummary?.surplus };
+  return { html: block.innerHTML, publication: view?.stackSummary?.surplus, credit: view.stackSummary.credit };
 }
 
-function check({ html, publication }, paid = 0) {
+function check({ html, publication, credit }, paid = 0) {
   assert.ok(publication?.terms, 'Forecast published a qualified equation');
   const rows = [...html.matchAll(/<li class="wf-line[^"]*" data-row="([^"]+)">([\s\S]*?)<\/li>/g)]
     .map(([, key, body]) => ({ key, body: key === 'credit' || key === 'other' ? body.split('</button>')[0] : body,
@@ -159,22 +158,33 @@ function check({ html, publication }, paid = 0) {
   assert.ok(deductions.every(row => row.op === '−'), 'every deduction prints the subtraction operator');
 
   const creditRow = deductions.find(row => row.key === 'credit');
-  const pair = amounts(creditRow.body, 2, 'Credit line');
-  assert.deepEqual(pair, [paid, 7500], 'Credit line prints capped paid over planned minimum');
+  assert.doesNotMatch(html, /wf-credit-deduction|Deducted/, 'no repeated Credit deduction');
+  assert.match(creditRow.body, /data-source="stackSummary\.surplus\.terms\.credit"/);
+  assert.deepEqual(amounts(creditRow.body, 1, 'Credit line'), [7500 - paid], 'Credit line prints only the actual deduction');
+  // Both planned minimums remain in Forecast. A's posted payment releases its spill once, capped at 47.
+  assert.equal(publishedCents(credit.totals.minimumsDue.amount, 'minimums due'), 7500);
+  assert.equal(publishedCents(credit.totals.minimumsPaidCapped.amount, 'minimums paid'), paid);
+  const first = credit.lines.find(line => line.id === 'travelvisa');
+  assert.equal(publishedCents(first.minimumPaid.amount, 'first minimum paid'), paid);
+  assert.equal(first.minimumCovered.value, paid === 4700);
   const cardRows = [...html.matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)].map(match => match[1]);
-  assert.deepEqual(cardRows.map(row => /<b>([^<]+)<\/b>/.exec(row)?.[1]), cardNames,
-    'Credit dropdown shows each due card exactly once');
+  const names = paid === 4700 ? ['Amazon Mastercard'] : ['Travel', 'Amazon Mastercard'];
+  assert.deepEqual(cardRows.map(row => /<b>([^<]+)<\/b>/.exec(row)?.[1]), names,
+    'Credit dropdown shows each open card exactly once under its Forecast name');
   const cardPairs = cardRows.map(row => amounts(row, 2, 'Credit dropdown row'));
-  assert.deepEqual(cardPairs, [[paid, 4700], [0, 2800]], 'Credit dropdown prints each expected paid / planned pair');
-  assert.deepEqual(pair, [sum(cardPairs.map(x => x[0])), sum(cardPairs.map(x => x[1]))],
-    'both visible Credit line sides equal the sums of their dropdown sides');
+  // The second card spent 19 and owes a 28 minimum. Its purchase progress and its deduction differ.
+  assert.deepEqual(cardPairs, paid === 4700 ? [[0, 1900]] : [[0, 4700], [0, 1900]],
+    'Credit dropdown prints the open spending pairs');
+  for (const body of cardRows) {
+    assert.match(body, /data-source="stackSummary\.credit\.lines\.\d+\.currentPurchaseRepayment\.amount"/);
+    assert.match(body, /data-source="stackSummary\.credit\.lines\.\d+\.spent\.amount"/);
+  }
 
   const printedDeductions = deductions.map((row, i) => {
     const [, term, hand] = expected[i];
     // In this fixture the Budget already contains the qualifying card
     // purchases, so a posted payment cancels that minimum once (OD-088).
-    // The planned repayment display still shows the whole plan after payment.
-    const actual = row === creditRow ? pair[1] - pair[0] : amounts(row.body, 1, term)[0];
+    const actual = amounts(row.body, 1, term)[0];
     assert.equal(actual, hand, term + ': visible deduction equals the hand calculation');
     assert.equal(actual, publishedCents(publication.terms[term], term), term + ': visible deduction equals the published term');
     return actual;
@@ -191,12 +201,14 @@ const mutants = [
   { name: 'one cent added to the printed Budget row', old: 'const value = readPath(view, source);',
     replacement: "const value = readPath(view, source) + (key === 'budget' ? 0.01 : 0);",
     message: /household: visible deduction equals the hand calculation/ },
-  { name: 'a different denominator printed on the Credit line', old: ': creditFigure(view)}</button>',
-    replacement: ": creditFigure(view).replace('$75<', '$76<')}</button>",
-    message: /Credit line prints capped paid over planned minimum/ },
-  { name: 'the second due Credit dropdown row disappears', old: 'rows.map(row => {\n      const lineIndex',
-    replacement: 'rows.slice(0, 1).map(row => {\n      const lineIndex',
-    message: /Credit dropdown shows each due card exactly once/ },
+  { name: 'the Credit deduction is misprinted', old: "const lineAmount = cell('credit')",
+    replacement: "const lineAmount = cell('credit').replace('$75<', '$76<')",
+    message: /Credit line prints only the actual deduction/ },
+  { name: 'the second open Credit dropdown row disappears', old: 'return lines.map((line, index) => {',
+    replacement: 'return lines.slice(0, 1).map((line, index) => {',
+    message: /Credit dropdown shows each open card exactly once/ },
+  { name: 'minimum substituted for spending', old: "figure(progress ? 'spent' : 'minimum')",
+    replacement: "figure('minimum')", message: /Credit dropdown prints the open spending pairs/ },
 ];
 
 async function run() {
@@ -206,13 +218,8 @@ async function run() {
     const result = await render(data, mutant);
     assert.throws(() => check(result), mutant.message, mutant.name + ' must fail the unchanged proof');
   }
-  console.log('Stack waterfall and Credit agree term by term; all three renderer mutants rejected.');
-  // #2151 is not in the starting base. Run this independent proof explicitly
-  // on a composed/landed head until D3c publishes the planned repayment pair.
-  if (process.argv.includes('--planned-repayment')) {
-    check(await render(inventedData(60)), 4700);
-    console.log('Posted excess is capped for the planned minimum, then excluded from the unpaid Credit term.');
-  }
+  check(await render(inventedData(60)), 4700);
+  console.log('Waterfall reconciles before and after the posted payment. All four renderer mutants rejected.');
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });

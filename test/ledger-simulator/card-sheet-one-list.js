@@ -16,7 +16,7 @@ async function proveCardSheetOneList() {
   const mixed = await render([R.named, R.receipt, R.purchase, R.interest, cafe]);
   const sheet = mixed.sheet('travelvisa'), words = text(sheet);
   // The owner's rows, each Forecast's published figure.
-  assert.match(words, /Spent this pay period \$53 Paid this pay period \$43 To the minimum \$20 ✓/, 'the owner\'s rows, in his order: ' + words);
+  assert.match(words, /Spent \$53 Paid back \$43 Still owing \$10 Transactions/, 'one summary and one transaction list');
   assert.doesNotMatch(words, /New charges|Charges out|Payments in|Card-side|Confirmed payment sent/, 'none of the old sections or words remain');
   assert.equal(mixed.line('travelvisa').postedPaymentSent.amount, 43, 'Paid this pay period is the posted paying-side total, unchanged');
   // ONE list, in date order; on the same day a posted row comes before a pending one.
@@ -33,12 +33,13 @@ async function proveCardSheetOneList() {
   const pendingPay = await render([{ ...R.named, pending: true }, R.purchase]);
   const pendingSheet = pendingPay.sheet('travelvisa');
   assert.equal(pendingPay.line('travelvisa').postedPaymentSent, undefined, 'a pending payment publishes no posted total');
-  assert.match(pendingSheet, /<dt>Paid this pay period<\/dt><dd[^>]*><span class="stack-credit-dash"/, 'Paid this pay period is the dash, never $0 or the pending amount');
+  assert.match(pendingSheet, /<dt>Paid back<\/dt><dd[^>]*><span class="stack-credit-dash"/, 'Paid this pay period is the dash, never $0 or the pending amount');
   assert.doesNotMatch(text(pendingSheet), /✓/, 'a pending payment earns no tick');
 
-  // The Target row only where it says something Spent does not.
+  // Credit only repeats the period figures. A higher minimum stays in the upper dropdown.
   const small = await render([R.named, R.receipt, R.interest]);
-  assert.match(text(small.sheet('travelvisa')), /Spent this pay period \$7 .*Target \$20/, 'a Target above Spent is shown');
+  assert.match(text(small.sheet('travelvisa')), /Spent \$7 Paid back \$7 Still owing \$0/);
+  assert.doesNotMatch(text(small.sheet('travelvisa')), /Target|minimum/i);
   assert.doesNotMatch(words, /Target/, 'a Target equal to Spent is hidden');
 
   // A whole-dollar rendering must not turn a short payment into a full
@@ -54,18 +55,18 @@ async function proveCardSheetOneList() {
     const details = text(short.sheet('travelvisa'));
     assert.equal(line.minimumCovered.value, false);
     assert.equal(line.minimumPaid.amount, 19.64);
-    assert.match(details, /Paid this pay period \$19\.64 To the minimum \$19\.64 /);
+    assert.match(details, /Minimum \$20 Paid back \$19\.64 Still owing \$0\.36/);
     assert.doesNotMatch(details, /To the minimum [^ ]+ ✓/);
     assert.ok(text(cardHtml).includes('Travel ' + shown + ' Minimum $20'));
     assert.ok(cardHtml.includes('aria-label="Last balance ' + shown + '"'));
-    if (balance > 100) assert.match(details, /Over the limit by \$0\.37/);
+    assert.doesNotMatch(details, /Over the limit by|Target/);
   }
 
   const fractionalDue = await render([{ ...R.named, amount: 20 }, { ...R.receipt, amount: -20 }], data => {
     data.plan.obligations.find(o => o.debtId === 'travelvisa').amount = 20.37;
   });
   assert.match(text(fractionalDue.page.blockHtml('credit')), /Minimum \$20\.37/);
-  assert.match(text(fractionalDue.sheet('travelvisa')), /To the minimum \$20 .*Target \$20\.37/);
+  assert.match(text(fractionalDue.sheet('travelvisa')), /Minimum \$20\.37 Paid back \$20 Still owing \$0\.37/);
   assert.equal(fractionalDue.line('travelvisa').minimumCovered.value, false);
   // The detail labels belong only on the sheet.
   assert.doesNotMatch(text(mixed.page.blockHtml('credit')), /Spent this pay period|Paid this pay period|To the minimum/, 'the head and rows carry none of the sheet\'s words');

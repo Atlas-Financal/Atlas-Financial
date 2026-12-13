@@ -419,10 +419,20 @@
         income.earlyDeposit = { status: 'to-confirm', planned: [] };
       }
       const closedBudget = savedBudgetFigures(view, opts);
+      const budgetRows = budgetListRows(view);
+      const savings = stackSavings(view, result, asOf, plan, opts);
+      // A bank reading and a withdrawal can have the same date without
+      // proving their order. The dated allocation is useful for viewing
+      // goals. It cannot release payment backing, cash or contributions.
+      const dated = savings?.totals?.reasons?.includes('savings-balance-withdrawal-order-unconfirmed')
+        && Number.isFinite(savings.totals.balance)
+        ? stackSavings(view, result, asOf, plan, opts, true) : null;
       view.stackSummary = Object.assign(view.stackSummary || {},
+        dated ? { savingsAtBalance: dated } : {},
         closedBudget ? { closedBudget } : {},
+        budgetRows ? { budgetRows } : {},
         cashAssessmentByPeriod.has(view) ? { cashAssessment: cashAssessmentByPeriod.get(view) } : {},
-        { income, bills, surplus, savings: stackSavings(view, result, asOf, plan, opts),
+        { income, bills, surplus, savings,
           billsAccount: stackBillsAccount(view), credit, creditBreakdown });
     }
     return result;
@@ -479,7 +489,7 @@
       ...(funds === null ? { pourReason: 'savings-balance-before-posted-item-debit' }
         : typeof funds === 'string' ? { pourReason: funds } : {}) };
   }
-  function stackSavings(view, result, asOf, plan, opts) {
+  function stackSavings(view, result, asOf, plan, opts, atBalance = false) {
     const role = view.timelineRole;
     if (role !== 'current' && role !== 'next') return null;
     const funding = result && result.savingsFunding && typeof result.savingsFunding === 'object' ? result.savingsFunding : null;
@@ -562,7 +572,11 @@
         return da < db ? -1 : da > db ? 1 : a.rank - b.rank;
       });
     const poured = new Map(), position = new Map();
-    let left = coherent ? balance.pourCents : null, running = balance.trust;
+    const balanceDates = atBalance ? funding?.stock?.reportedStock?.balanceDates?.map(row => row.date) : null;
+    if (atBalance && (!coherent || !balanceDates?.length || !balanceDates.every(savingsDate)
+        || balance.pourReason !== 'savings-balance-withdrawal-order-unconfirmed')) return null;
+    let left = coherent ? (atBalance ? balance.cents : balance.pourCents) : null;
+    let running = atBalance ? 'estimated' : balance.trust;
     for (const [i, { item }] of order.entries()) {
       position.set(item && item.key, i);
       const need = gone.has(item?.key) ? 0 : item?.needed;
@@ -741,13 +755,14 @@
       && balance.cents !== null && balance.trust !== 'unavailable';
     return savingsLinkTarget.bindStackCardReserves({
       items: out,
+      ...(atBalance ? { balanceDates: [...new Set(balanceDates)].sort() } : {}),
       ...(details.length ? role === 'next' ? { rowDetails: details } : { details } : {}),
       totals: {
         balance: coherent && balance.cents !== null ? balance.cents / 100 : null,
         ...(allDue || ownerClosedRoster ? { balanceHeadTrust: balance.trust } : {}),
         saved: complete ? pourOut.reduce((s, item) => s + savingsFigureCents(item.saved), 0) / 100 : null,
         needed: complete ? pourOut.reduce((s, item) => s + savingsFigureCents(item.needed), 0) / 100 : null,
-        unallocated: complete && left !== null ? left / 100 : null,
+        unallocated: !atBalance && complete && left !== null ? left / 100 : null,
         trust: complete ? running : 'unavailable',
         reasons,
       },
@@ -1094,6 +1109,38 @@
       .reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
     return Number.isSafeInteger(cents) ? published(cents / 100, transferDate) : null;
   }
+  // Shopping has no separate budget. Keep its purchases reachable in
+  // Other spending without recategorizing the ledger or moving a reserve.
+  function budgetListRows(view) {
+    const items = view.householdBudget;
+    if (!Array.isArray(items)) return null;
+    const shopping = items.find(row => row?.id === 'shopping');
+    if (!shopping || shopping.planned > 0) return null;
+    const rest = items.filter(row => row !== shopping);
+    const amount = householdRowSpent(shopping);
+    if (amount === 0 && !shopping.recon?.length && !shopping.groupsToConfirm?.length) return rest;
+    const other = rest.find(row => row?.id === 'other-spending');
+    const sources = other ? [other, shopping] : [shopping];
+    const known = sources.every(row => Number.isFinite(row.spent) && !row.withheldReason);
+    if (!known && other) {
+      // Do not lose a good observation when its neighbour is missing.
+      return rest.concat({ ...shopping, id: 'other-activity', label: 'Other purchases' });
+    }
+    const spent = known ? roundCent(sources.reduce((sum, row) => sum + householdRowSpent(row), 0)) : null;
+    const planned = other?.planned ?? null;
+    const comparable = Number.isFinite(planned) && spent !== null && !view.lookback;
+    const merged = { ...(other || { trust: shopping.trust, projected: shopping.projected,
+      ...(shopping.withheldReason ? { withheldReason: shopping.withheldReason } : {}) }),
+      id: 'other-spending', label: 'Other spending',
+      planned, spent, remaining: comparable ? roundCent(Math.max(0, planned - spent)) : null,
+      overspend: comparable ? roundCent(Math.max(0, spent - planned)) : null,
+      recon: sources.flatMap(row => row.recon || []), pendingRecon: sources.flatMap(row => row.pendingRecon || []),
+      groupsToConfirm: sources.flatMap(row => row.groupsToConfirm || []),
+      alsoCounted: sources.flatMap(row => row.alsoCounted || []) };
+    merged.reconMatchesSpent = reconMatchesSpent(merged);
+    return rest.filter(row => row !== other).concat(merged);
+  }
+
   // A close has no live budgetProgress. Reconcile its own dated category
   // rows to the period total, retaining the saved plan and confidence.
   function savedBudgetFigures(view, opts) {

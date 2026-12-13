@@ -1,7 +1,7 @@
 'use strict';
 // Credit stack, partial combined line (owner, Dale, 2026-12-11, #821 7636553906; Dot's FINISH #2307 7636657465): when the head's repaid /
 // spent pair is withheld because some listed cards lack a figure, Forecast publishes a display-only subtotal over the cards that have a
-// fresh, complete pair (one roster, both sides) and the Credit head prints that pair with the visible note "Subtotal for: {the cards}".
+// fresh, complete pair (one roster, both sides) and the Credit head prints that pair with the visible note "Subtotal for {the cards}".
 // A subtotal is never a total: no all-paid cue, no bar, the canonical head figures stay withheld, and a held, retained, incomplete,
 // disputed-destination or unresolved-return case prints the existing dash and no note. Invented data only (cards by letter in unit shapes).
 const assert = require('node:assert/strict');
@@ -123,7 +123,9 @@ async function provePartialCreditHeadSubtotal() {
   const current = periods.findIndex(v => v.role === 'active');
   const visible = block => served.blockHtml(block).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   const credit = visible('credit');
-  assert.match(credit, /Partial Cash Back · \$114\.20 spent/);
+  assert.match(credit, /Some repayments are unknown/);
+  assert.match(credit, /Cash Back .*?\/ \$114/);
+  assert.doesNotMatch(served.blockHtml('credit').split('</button>')[0], /Cash Back|Travel|Partial/);
   assert.match(credit, /Emerald .*?\$0 spent/);
   assert.match(credit, /HELOC —/);
   assert.doesNotMatch(credit, /\$0 \/ \$0/);
@@ -131,37 +133,37 @@ async function provePartialCreditHeadSubtotal() {
   assert.match(visible('waterfall'), /Budget —/);
   assert.match(visible('cards'), /Budget spent \/ budget —/);
   served.selectPeriod(periods[current + 1].start);
-  assert.match(visible('waterfall'), /Credit \$0 due/);
+  assert.match(visible('waterfall'), /Credit \$0/);
   assert.doesNotMatch(visible('credit'), /HELOC \$0/);
   const s = await shapes();
   // (1) Partial: the head figures stay withheld whole, and the head prints the subtotal pair with the visible note, plain ink, no bar, no all-paid cue.
   assert.deepEqual([s.partial.spent, s.partial.repaid], [null, null], 'the canonical head figures stay withheld');
   assert.deepEqual(JSON.parse(JSON.stringify(s.partial.sub)), { ids: ['travelvisa'], spent: { amount: 40, trust: 'calculated' }, repaid: { amount: 0, trust: 'estimated' } });
-  assert.equal(s.partial.note, 'Subtotal for: Invented travelvisa', 'the note names the included card by its on-screen label');
-  assert.equal(s.partial.text, '$0 / $40');
+  assert.equal(s.partial.note, 'Subtotal for Invented travelvisa', 'the note names the included card by its on-screen label');
+  assert.equal(s.partial.text, '$0 / $40 Subtotal');
   assert.equal(s.partial.green, false, 'no all-paid cue on a subtotal');
   assert.equal(s.partial.bar, '0', 'no bar fill on a subtotal');
   // Two cards on the roster, in order.
-  assert.equal(s.two.note, 'Subtotal for: Invented travelvisa, Invented mbna');
-  assert.equal(s.two.text, '$0 / $40');
+  assert.equal(s.two.note, 'Subtotal for Invented travelvisa, Invented mbna');
+  assert.equal(s.two.text, '$0 / $40 Subtotal');
   // A verified quiet card cannot make the whole list look paid.
-  assert.equal(s.zero.text, 'Partial');
-  assert.equal(s.zero.note, 'Invented travelvisa · $0 spent');
+  assert.equal(s.zero.text, '— / —');
+  assert.equal(s.zero.note, 'Some repayments are unknown');
   assert.equal(s.zero.green, false);
   // (3) Disputed destination: an unnamed Bills debit leaves the card's repaid unavailable, so no pair is eligible: the dash and no note.
   assert.equal(s.disputed.sub, null);
   assert.equal(s.disputed.note, null);
-  assert.equal(s.disputed.text, '—');
+  assert.equal(s.disputed.text, '— / —');
   // (3b) A card-local hold beside an unaffected fresh peer: the peer-only subtotal survives (never the held card), the canonical head stays withheld.
   assert.equal(JSON.stringify(s.local.heldIds), '["travelvisa"]');
   assert.deepEqual(JSON.parse(JSON.stringify(s.local.sub)), { ids: ['triangle'], spent: { amount: 8, trust: 'calculated' }, repaid: { amount: 0, trust: 'estimated' } });
   assert.deepEqual([s.local.spent, s.local.repaid], [null, null]);
-  assert.equal(s.local.note, 'Subtotal for: Independent invented card');
+  assert.equal(s.local.note, 'Subtotal for Independent invented card');
   assert.equal(s.local.green, false);
   // A shared hold invalidates every pair: the dash and no note.
   assert.equal(s.shared.sub, null);
   assert.equal(s.shared.note, null);
-  assert.equal(s.shared.text, '—');
+  assert.equal(s.shared.text, '— / —');
   // (4) Forecast-side controls over one roster.
   assert.deepEqual(JSON.parse(JSON.stringify(s.unit.partial)), { ids: ['a', 'b'], spent: { amount: 80, trust: 'calculated' }, repaid: { amount: 12, trust: 'calculated' } });
   assert.equal(s.unit.complete, null, 'a complete head carries no subtotal');

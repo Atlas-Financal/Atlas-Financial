@@ -208,7 +208,8 @@
     const cost = item.commitmentCost;
     const linkedPaid = cost.paid?.status === 'known' && cost.observedLinked?.amount === cost.paid.amount;
     const over = linkedPaid && cost.overspend?.status === 'known' ? cost.overspend.amount : null;
-    const funds = item.itemFunding ? item.itemFunding.funded.amount : v.stackSummary.savings.items.find(entry => entry.id === item.key)?.saved;
+    const savings = v.stackSummary.savingsAtBalance || v.stackSummary.savings;
+    const funds = item.itemFunding ? item.itemFunding.funded.amount : savings.items.find(entry => entry.id === item.key)?.saved;
     const planned = cost.originalCost?.status === 'known' ? cost.originalCost.amount : null;
     // Goal: the planned cost Forecast publishes for the item (fundingBasis, #2249). An item with no tagged spending has no spend to
     // shrink its need, so its goal is the one its card row carries. A tagged item with no published planned cost has no goal
@@ -216,13 +217,14 @@
     // A mixed group prints the page-only open-member Goal (goalDisplay, #2409), withheld when unknown; the shared fundingBasis is untouched.
     const goal = item.goalDisplay ? item.goalDisplay.plannedCost
       : num(item.fundingBasis?.plannedCost) ? item.fundingBasis.plannedCost
-      : item.itemFunding ? null : v.stackSummary.savings.items.find(entry => entry.id === item.key)?.needed;
+      : item.itemFunding ? null : savings.items.find(entry => entry.id === item.key)?.needed;
     const goalRow = row('Goal', num(goal) ? txMoney(goal) : '\u2014');
     const spend = spendOf(item);
     const members = spend?.status === 'known' ? '' : item.memberDetails.map(member =>
       `<h4>${esc(member.label)}</h4>${spendHtml(spendOf(member))}`).join('');
     const paid = item.ownerPaid || item.linkedPaid;
     return head('Savings', item.label)
+      + (savings.balanceDates ? plain('From bank balance · ' + savings.balanceDates.map(date).join(' / ')) : '')
       + (paid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
         + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
         + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
@@ -363,11 +365,12 @@
       return bill ? { kind, html: billHtml(bill, kind === 'mortgage' ? 'Mortgage' : 'Bill', v) } : null;
     }
     if (kind === 'budget') {
-      const item = (Array.isArray(v.householdBudget) ? v.householdBudget : []).find(b => b && b.id === id);
+      const list = v.stackSummary?.budgetRows || v.householdBudget;
+      const item = (Array.isArray(list) ? list : []).find(b => b && b.id === id);
       return item ? { kind, html: budgetHtml(item, v) } : null;
     }
     if (kind === 'savings') {
-      const item = v.stackSummary?.savings?.details?.find(row => row.key === id);
+      const item = (v.stackSummary?.savingsAtBalance || v.stackSummary?.savings)?.details?.find(row => row.key === id);
       return item ? { kind, html: savingsHtml(item, v) } : null;
     }
     if (kind === 'card') {

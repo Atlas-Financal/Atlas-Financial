@@ -104,8 +104,8 @@ async function proveIndependentCardPurchase() {
   assert.equal(pick(held.lines).activity.charges.length, 1);
   assert.equal(pick(held.lines).activity.payments.length, 1);
   const sheet = held.page.sandbox.StackSheet.html(held.page.context(), 'card:travelvisa').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
-  assert.match(sheet, /Spent this pay period \$22 Paid this pay period \$8/);
-  assert.match(sheet, /Paid back \$8 Still to pay back \$14/);
+  assert.match(sheet, /Spent \$22 Paid back \$8 Still owing \$14/);
+  assert.match(sheet, /Payment sent \+\$8/);
   const replay = async edit => {
     const data = structuredClone(held.page.context().data);
     edit(data.liveOverlay.currentPeriodActuals);

@@ -2,8 +2,8 @@
 // Other income opens to the receipts it counts (display only). Invented data only.
 //   - Forecast publishes stackSummary.income.other.items from the same classed rows and per-row contribution; the counted
 //     entries sum, in cents, to the published Other income line (a second income-flagged category counts like the first);
-//   - a held receipt publishes counted: null and To confirm, never a zero or an uncounted amount;
-//   - no ledger name publishes no name; the item line is shown as text, escaped; nothing else from a note is published;
+//   - the left side prints one escaped label in priority order: name, item note, date;
+//   - a held receipt has no counted amount and prints a dash, never a zero or a conflicting number;
 //   - a detail that does not sum is withheld, the line stays; the page prints only what is published.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -62,23 +62,38 @@ const view = items => ({ id: 'p', start: '2026-10-09', timelineRole: 'current', 
   bills: { mortgage: 0, cardMinimums: [], other: 0, trust: 'calculated' },
   surplus: { amount: 1700, terms: { income: 1700, bills: 0, household: 0, mortgage: 0, credit: 0 }, trust: 'calculated', projected: false } } });
 const ctx = v => ({ data: { debts: [] }, plan: {}, recommendation: { payPeriodViews: [v] }, selectedPeriodKey: null, Forecast: null });
-const rowsOf = html => [...html.matchAll(/<li class="wf-card wf-receipt" data-row="other-item">([\s\S]*?)<\/li>/g)].map(m => m[1].replace(/<[^>]+>/g, '|').replace(/\|+/g, '|'));
+const receiptRows = html => [...html.matchAll(/<li class="wf-card wf-receipt" data-row="other-item">([\s\S]*?)<\/li>/g)].map(m => ({
+  label: m[1].match(/<span class="wf-name">([^<]*)<\/span>/)?.[1],
+  right: m[1].split('<span class="wf-card-figures">')[1],
+}));
 {
   const items = [
-    { date: '2026-10-12', name: 'Invented payer', note: 'Birthday <b>gift</b>', counted: 300 },
-    { date: '2026-10-14', counted: null, toConfirm: true },
+    { date: '2026-10-12', name: 'Invented <b>payer</b>', note: 'Birthday gift', counted: 300 },
+    { date: '2026-10-14', name: 'Held receipt', counted: null, toConfirm: true },
   ];
   const html = W.html(ctx(view(items)), {});
   assert.ok(/data-wf-toggle="other"/.test(html) && /aria-expanded="false"/.test(html));
-  const rows = rowsOf(html);
+  const rows = receiptRows(html);
   assert.equal(rows.length, 2);
-  assert.ok(rows[0].includes('Birthday &lt;b&gt;gift&lt;/b&gt;') && !/<b>/.test(html.replace(/<(?:\/)?b class="sc[^>]*>/g, '')), 'note is escaped text');
-  assert.ok(/to confirm/.test(rows[1]) && /not available/.test(html.match(/data-row="other-item">[\s\S]*?to confirm[\s\S]*?<\/li>/)[0]), 'held receipt: To confirm and a dash');
-  assert.ok(!/\$0(?!\d)|\$0\.00/.test(rows[1]), 'held receipt never prints a zero');
-  assert.ok(!/Invented payer.*Invented payer/.test(rows.join()), 'name printed once');
-  const noName = W.html(ctx(view([{ date: '2026-10-12', counted: 300 }])), {});
-  assert.ok(!/Other income[^<]*<\/span>[\s\S]*Other income/.test(rowsOf(noName).join()), 'no invented payee for a missing name');
-  assert.ok(/data-wf-toggle="other"/.test(noName));
+  assert.equal(rows[0].label, 'Invented &lt;b&gt;payer&lt;/b&gt;', 'a name is one escaped label');
+  assert.match(rows[0].right, /data-source="stackSummary\.income\.other\.items\.0\.counted">\$300(?:\.00)?</);
+  assert.doesNotMatch(html, /Birthday gift|Oct 12|<b>payer<\/b>/, 'a named receipt adds no secondary text or markup');
+  assert.equal(rows[1].label, 'Held receipt');
+  assert.match(rows[1].right, /aria-label="not available">—</, 'a held receipt has a dash');
+  assert.doesNotMatch(rows[1].right, /\$\d|to confirm/, 'no invented amount or status caption in the receipt list');
+
+  const fallback = item => receiptRows(W.html(ctx(view([item])), {}))[0];
+  const note = fallback({ date: '2026-10-12', name: '   ', note: 'Birthday <b>gift</b>', counted: 300 });
+  assert.equal(note.label, 'Birthday &lt;b&gt;gift&lt;/b&gt;', 'the item note is the entire label when the name is absent');
+  assert.match(note.right, />\$300(?:\.00)?</);
+  const dated = fallback({ date: '2026-10-12', counted: 300 });
+  assert.equal(dated.label, 'Oct 12', 'the date is the fallback when there is no name or item note');
+  assert.match(dated.right, />\$300(?:\.00)?</);
+  const held = fallback({ date: '2026-10-12', counted: 999, toConfirm: true });
+  assert.equal(held.label, dated.label);
+  assert.match(held.right, /aria-label="not available"/);
+  assert.doesNotMatch(held.right, /\$999/, 'a held flag vetoes even a conflicting number');
+  assert.equal(fallback({ counted: 300 }).label, 'Other income', 'no invented payer or date');
   // opening
   const container = { innerHTML: '', handlers: [], addEventListener(t, f) { this.handlers.push([t, f]); } };
   W.render(container, ctx(view(items)));
@@ -122,9 +137,11 @@ const rowsOf = html => [...html.matchAll(/<li class="wf-card wf-receipt" data-ro
   assert.equal(first.note, undefined, 'a deposit with no item line publishes no note');
   assert.equal(first.name, 'Invented gift giver');
   assert.ok(second.note && Array.from(second.note).length <= 60 && !/[\u0000-\u001f]/.test(second.note), 'the displayed field is bounded and clean');
-  // and the DOM prints only name and the item line, whatever else an item carries
-  const html = W.html(ctx(view([{ date: '2026-10-12', name: 'Invented payer', note: 'Invented item', counted: 300, notes: 'RAW SECRET NOTE', bankDescription: 'RAW BANK TEXT', rawNote: 'RAW' }])), {});
-  assert.ok(!/RAW/.test(html) && /Invented item/.test(html), 'the page prints the item line and nothing else from a row');
+  // The receipt list takes only the authorized fallback fields.
+  const html = W.html(ctx(view([{ date: '2026-10-12', name: 'Invented payer', note: 'Invented item', counted: 300,
+    notes: 'RAW SECRET NOTE', bankDescription: 'RAW BANK TEXT', rawNote: 'RAW' }])), {});
+  assert.equal(receiptRows(html)[0].label, 'Invented payer');
+  assert.doesNotMatch(html, /RAW|Invented item|Oct 12/, 'no raw text or duplicate context accompanies the name');
 }
 // 4 a detail that does not sum is withheld by Forecast, the line stays (mutant: remove the parity check)
 {

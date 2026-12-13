@@ -34,12 +34,12 @@ async function proveCreditRowBalanceAndMinimum() {
   const balanceOf = id => /<small class="stack-credit-bal[^"]*" data-stack-credit-row-balance role="img" aria-label="Last balance ([^"]*)">([^<]*)<\/small>/.exec(c.row(id)) || [];
   const money = amount => '$' + Math.round(amount).toLocaleString('en-US');
 
-  // (1) A fed card with observed spending: name, its published balance beneath, and the unchanged pair on the right.
+  // (1) A fed card with observed spending: name and period pair, no all-time balance in the middle.
   for (const id of ['travelvisa', 'cashback']) {
     const line = c.line(id), row = c.row(id);
     assert.ok(line.spent.amount > 0, id + ' has observed spending');
-    assert.equal(balanceOf(id)[2], money(line.balance.amount), id + ': the balance beneath the name is the published balance');
-    assert.ok(row.indexOf('<b>') < row.indexOf('stack-credit-bal') && row.indexOf('stack-credit-bal') < row.indexOf('stack-credit-fig'), id + ': name, then balance, then the right side');
+    assert.doesNotMatch(row, /data-stack-credit-row-balance/);
+    assert.ok(row.indexOf('<b>') < row.indexOf('stack-credit-fig'), id + ': card name then progress');
     assert.match(c.plain(row), new RegExp(`\\$0 / ${money(line.spent.amount).replace('$', '\\$')}$`), id + ': the pair is paid back / spent');
     assert.match(row, /aria-label="Spent \$\d+"/, id + ': the spent side has a spoken name');
     assert.doesNotMatch(row, /Minimum/, id + ': a card with spending prints no minimum');

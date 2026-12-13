@@ -14,8 +14,6 @@ html.stack-view .stack-credit.is-open .stack-credit-head { align-items: start; }
 html.stack-view .stack-credit-hd {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "t f" "s f"; align-items: center; column-gap: 10px;
 }
-/* A partial head (Forecast's display-only subtotal): the note spans its own row under the pair while collapsed too; the open rule below still wins when expanded. */
-html.stack-view .stack-credit-hd.is-partial { grid-template-areas: "t f" "s s"; }
 html.stack-view .stack-credit.is-open .stack-credit-hd { grid-template-columns: minmax(0, 1fr); grid-template-areas: "t" "f" "s"; }
 /* No visible descriptor under the name (Dale, 2026-11-20); the words stay for a screen reader only. */
 html.stack-view .stack-credit-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
@@ -24,7 +22,10 @@ html.stack-view .stack-credit-figure { grid-area: f; font-size: 24px; font-weigh
 html.stack-view .stack-credit.is-open .stack-credit-figure { font-size: 52px; margin-top: 6px; }
 html.stack-view .stack-credit-figure[data-unpublished] { font-size: 14.4px; font-weight: 600; color: var(--stack-on2); }
 html.stack-view .stack-credit.is-open .stack-credit-figure[data-unpublished] { font-size: 26px; }
-/* The partial head's note: visible, wrapping, under the pair (never an all-paid cue). */
+html.stack-view .stack-credit-issues { margin-top: 10px; font-size: 14px; }
+html.stack-view .stack-credit-issues summary { cursor: pointer; padding: 12px 0; }
+html.stack-view .stack-credit-figure small { display: block; font: 600 12px/1.3 system-ui,sans-serif; letter-spacing: normal; text-align: right; }
+html.stack-view .stack-credit-exp .stack-credit-subtotal { display: block; margin-top: 12px; }
 html.stack-view .stack-credit-subtotal { grid-area: s; font-size: 12.5px; font-weight: 600; line-height: 1.3; color: var(--stack-on2); overflow-wrap: anywhere; }
 html.stack-view .stack-credit-figure i { font-style: normal; font-size: .6em; font-weight: 600; color: var(--stack-on2); }
 html.stack-view .stack-credit-go {

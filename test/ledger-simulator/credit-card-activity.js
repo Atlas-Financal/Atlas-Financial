@@ -100,7 +100,8 @@ async function proveCurrentPurchaseRepayment() {
   assert.equal(old.line.spent.amount, current.line.spent.amount, 'the period purchase cost is the same in both');
   assert.equal(old.line.currentPurchaseRepayment?.amount, 0, 'a payment proved to be prior debt did not repay the new charge');
   assert.equal(current.line.currentPurchaseRepayment?.amount, 80, 'the proved current purchase paid once');
-  assert.equal(ambiguous.line.currentPurchaseRepayment?.amount ?? null, null, 'an unallocated payment is not a proved zero');
+  assert.equal(ambiguous.line.postedPaymentSent.amount, 80);
+  assert.equal(ambiguous.line.currentPurchaseRepayment.amount, 80, 'a proved payment to this card counts without purchase-level instructions');
   assert.equal(old.line.minimumPaid.amount, current.line.minimumPaid.amount, 'the new statistic cannot pay the minimum');
   assert.equal(old.line.deduction.amount, current.line.deduction.amount, 'does not replace the independent deduction');
   assert.equal(old.view.stackSummary.surplus.amount, current.view.stackSummary.surplus.amount);

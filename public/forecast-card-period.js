@@ -581,7 +581,7 @@
       if ((!independent && (packet?.cardCoverageUnconfirmed || []).length) || (packet?.currencyUnconfirmed || []).length)
         issues.push('transaction-evidence-unconfirmed');
       const allocationPayers = new Map();
-      repaymentEvidence.set(card, { debits: payer.postedDebits(id), allocationPayers });
+      repaymentEvidence.set(card, { debits: payer.postedDebits(id), allocationPayers, fullCoverage });
       const seen = new Set();
       const postingIssues = [];
       let total = 0;
@@ -1052,8 +1052,9 @@
     return { amount: (spentCents - repaidCents) / 100, trust: weakest(spent.trust, repaid.trust),
       reasons: [].concat(spent.reasons || [], repaid.reasons || []).filter((r, i, all) => all.indexOf(r) === i) };
   }
-  // This uses only the existing exact purchase allocations. Generic amounts
-  // sent, the minimum and the repayment target do not establish what was paid.
+  // Payment progress for this period is independent of the issuer's
+  // allocation. The same posted dollars can satisfy the card minimum.
+  // Cap each card separately so an extra payment never covers a peer.
   function currentPurchaseRepayment(card, publication, spent, held, anyUnconfirmedPayment = true) {
     const date = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
     const unavailable = { amount: null, trust: 'unavailable', reasons: ['current-purchase-allocation-unavailable'] };
@@ -1062,6 +1063,22 @@
       || cents(card.payerPaid?.amount) === null) return unavailable;
     const evidence = repaymentEvidence.get(card);
     if (!evidence) return unavailable;
+    const posted = postedPaymentFigure(publication, card.payerPaid);
+    // Never turn an explicit allocation elsewhere into a second claim.
+    // With such a split, keep the exact receipt-by-receipt proof below.
+    const assignedElsewhere = (card.posted || []).some(row => {
+      const part = row.paymentAllocation;
+      return part && (part.kind === 'reversal' || part.otherPurpose === 'prior-debt' || part.otherPurpose === 'other'
+        || part.purchases?.some(item => item.date < publication.start || item.date > publication.through));
+    });
+    // Supplemental readings beside an incomplete window must retain
+    // the exact two-sided proof below, even for a named debit.
+    if (posted && evidence.fullCoverage && !assignedElsewhere && cents(spent.amount) >= 0) {
+      const trust = weakest(spent.trust, posted.trust);
+      if (trust !== 'unavailable') return {
+        amount: Math.min(cents(posted.amount), cents(spent.amount)) / 100, trust, reasons: [],
+      };
+    }
     if (!evidence.debits.length) {
       // No paying-side debit at all. A known zero is only proved when the period's payer evidence is complete (a payer
       // total exists, so no coverage, destination or direction gap stands) and it says exactly "no confirmed payment":
@@ -1562,15 +1579,16 @@
       const { paidPosted, chargesCounted, creditBound, potFunded, ...shown } = card;
       // A hand-entered-statement card has no transaction feed of its own (the publication's own flag, passed through unchanged):
       // its spending is never observed, so the Credit head leaves it out and its row shows the minimum, never a spent figure.
-      // The qualified posted paying-side total, passed through unchanged under its own name for the card sheet's "Paid this pay
-      // period" row (display only; posted payments only, never a pending one; present only where the same proof as
-      // confirmedPaymentSent holds). It is not repayment progress and no aggregate reads it; the shared display hold keeps
-      // rebuilding held lines without it.
+      // Keep the full posted payment even when progress stops at this
+      // period's purchases. The transaction list shows the whole debit.
       const postedSent = !scoped(card.id) ? published(card.id)?.payerPaid : null;
       const postedPaymentSent = postedPaymentFigure(publication, postedSent);
       const currentRepayment = currentPurchaseRepayment(published(card.id), publication, spent,
-        scoped(card.id) || unconfirmedPayments.some(row => row.silentDestination !== true), unconfirmedPayments.length > 0);
+        scoped(card.id) || hasUnassignedReversal || (!postedPaymentSent && unconfirmedPayments.some(row => row.silentDestination !== true)),
+        unconfirmedPayments.length > 0);
       const line = { ...shown, ...(postedPaymentSent ? { postedPaymentSent } : {}), ...(published(card.id)?.manualStatement === true ? { noFeed: true } : {}), balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
+        ...(minimum.amount > 0 && (card.id === 'heloc' || !spent?.amount)
+          ? { minimumRemainder: currentPurchaseRemainder(minimum, minimumPaid) } : {}),
         currentPurchaseRepayment: currentRepayment,
         ...(card.id !== 'heloc' ? { currentPurchaseRemainder: currentPurchaseRemainder(spent, currentRepayment) } : {}),
         minimumCovered: { value: covered,

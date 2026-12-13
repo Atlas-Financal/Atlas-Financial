@@ -24,13 +24,8 @@
  *                  otherwise (a saved close, an unknown residual) it reads budgetHold itself,
  *                  the hold the surplus deducts
  *   Mortgage       stackSummary.bills.mortgage
- *   Credit         stackSummary.credit.totals.minimumsPaidCapped / stackSummary.credit.totals.minimumsDue:
- *                  the sum of the dropdown's rows (D3c, owner, 2026-12-03). Each dropdown row reads its card's
- *                  planned repayment (the period minimum) and the posted paying-side amount paid toward it,
- *                  capped at that minimum (the line's minimumPaid), from the selected period. The Surplus's own
- *                  Credit term is printed separately when it differs from the minimums due.
- *                  A view with no published minimums total (a close saved before D3c) keeps its saved
- *                  line: totals.paidBack over the Credit term.
+ *   Credit         The actual Forecast deduction. Its dropdown shows cards
+ *                  still owing, using paid back / spent, or a due minimum.
  *   Savings items  stackSummary.surplus.terms.savingsItemSpending, when published and nonzero
  *   Surplus        stackSummary.surplus.amount
  *
@@ -191,10 +186,11 @@
     const rows = items.map((item, i) => {
       const when = typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date)
         ? dueFormat.format(new Date(item.date + 'T12:00:00Z')) : '';
-      const name = [item.name, item.note].filter(part => typeof part === 'string' && part).join(' \u00b7 ');
-      const shown = item.toConfirm === true ? `<span class="wf-status">to confirm</span>${DASH}`
-        : isAmount(item.counted) ? `<span class="n" data-source="${base}${i}.counted">${escape(exactMoney(item.counted, false))}</span>` : DASH;
-      return `<li class="wf-card wf-receipt" data-row="other-item"><span class="wf-name">${escape(name)}${name && when ? ' \u00b7 ' : ''}${escape(when)}</span>`
+      const name = [item.name, item.note].find(part => typeof part === 'string' && part.trim())?.trim()
+        || when || 'Other income';
+      const shown = item.toConfirm === true || !isAmount(item.counted) ? DASH
+        : `<span class="n" data-source="${base}${i}.counted">${escape(exactMoney(item.counted, false))}</span>`;
+      return `<li class="wf-card wf-receipt" data-row="other-item"><span class="wf-name">${escape(name)}</span>`
         + `<span class="wf-card-figures">${shown}</span></li>`;
     }).join('');
     return `<li class="wf-line wf-credit wf-other ${open ? 'open' : ''}" data-row="other">
@@ -209,113 +205,34 @@
   // The short month-and-day format the surplus rows use for their dates (the card rows print no date).
   const dueFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
-  // The minimums due in the selected pay period, exactly Forecast's cardMinimums: a card with no minimum due in the
-  // period has no row (owner, Dale, 2026-11-20).
+  // The equation reads Forecast's deduction. Open it for the unpaid
+  // portion of each card's own period activity, including a minimum-only bill.
   function creditRows(ctx, view) {
-    const breakdown = view.stackSummary ? view.stackSummary.creditBreakdown : null;
     const lines = view.stackSummary?.credit?.lines;
-    if (Array.isArray(breakdown?.rows) || Array.isArray(lines)) {
-      const details = targetRows(ctx, view, breakdown?.rows || [], lines || []);
-      if (details) return details;
+    if (!Array.isArray(lines)) {
+      const minimums = view.stackSummary?.bills?.cardMinimums;
+      return Array.isArray(minimums) ? minimums.filter(item => item && item.amount !== 0).map(item =>
+        `<li class="wf-card" data-row="card" data-debt-id="${escape(item.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, item.debtId))}</b></span>`
+        + `<span class="wf-amt wf-card-figures"><span class="wf-card-ratio">${DASH} <i aria-hidden="true"> / </i> ${DASH}</span></span></li>`).join('') : '';
     }
-    const cards = view.stackSummary && view.stackSummary.bills ? view.stackSummary.bills.cardMinimums : null;
-    if (!Array.isArray(cards)) return '';
-    // Review finding on #2123 (CHATGPT2, 2c6f3b0f): this fallback names only the Bills minimum, which is neither the
-    // published paid-back value nor the published total. Every Credit row keeps the paid / total shape, so with no
-    // published Credit line the card's paid and total are two dashes, never the minimum.
-    return cards.map(card => `<li class="wf-card" data-row="card" data-debt-id="${escape(card && card.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, card && card.debtId))}</b></span>`
-      + `<span class="wf-amt wf-card-figures"><span class="wf-card-ratio">${DASH} <i aria-hidden="true"> / </i> ${DASH}</span></span></li>`).join('');
-  }
-
-  const PAID_SOURCE = 'stackSummary.credit.totals.minimumsPaidCapped';
-  const DUE_SOURCE = 'stackSummary.credit.totals.minimumsDue';
-  const cardCell = (view, amount, source, trust, format = repaymentMoney) => isAmount(amount)
-    ? `<span class="n${est(view, trust)}" data-source="${source}">${escape(format(amount))}</span>`
-    : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
-  // Match stack-credit.js: a $0 target published only because new charges are unknown prints as a dash, never $0.
-  const isUnknownZero = target => !!target && target.amount === 0 && Array.isArray(target.reasons)
-    && target.reasons.includes('new-charges-unavailable');
-
-  // A held card can have a separately published receipt, not a settled repayment total.
-  const paidField = line => !isAmount(line.paidBack?.amount) && line.cardActivityHold === true
-    && isAmount(line.confirmedPaymentSent?.amount) && line.confirmedPaymentSent.amount > 0
-    ? 'confirmedPaymentSent' : 'paidBack';
-
-  // Each figure can be known independently, read directly from the Credit stack's published values.
-  function targetRows(ctx, view, breakdownRows, lines) {
-    const rows = [...breakdownRows];
-    for (const line of lines) {
-      if (line && (line[paidField(line)]?.amount > 0 || line.minimum?.amount > 0 || line.target?.amount > 0)
-        && !rows.some(row => row?.debtId === line.id))
-        rows.push({ debtId: line.id });
-    }
-    // Each row is the card's name and "paid / total" and nothing else (owner, Dale, 2026-12-02: no descriptors, no header
-    // label, no Minimum, no Left, no check, no date). Since D3c (owner, Dale, 2026-12-03) the row's two figures are the
-    // card's planned repayment (its published minimum for the period) and what has been paid toward it: Forecast's
-    // minimumPaid, the posted paying-side amount capped at that minimum, so a pending payment and an unpaired receipt
-    // leave the paid cell unpublished. A published $0 minimum prints as $0 (an exact zero, not an unknown); a card
-    // whose minimum is unpublished has no planned repayment to print, and a card with no published line has neither
-    // figure: two dashes. A line published before D3c carries no minimumPaid field at all: it keeps the figures it
-    // was published with, paid back over target. Presence is the key, never the amount: a minimumPaid that is
-    // present with its amount withheld stays on the D3c figures, its paid cell a dash. A line under the
-    // card-activity hold whose target the hold withheld is the one exception: it keeps the legacy figures,
-    // paid back over a target row that stays unpublished. A held line whose published picture stands — its
-    // target published — reads the same D3c figures as any other card: the rows carry no hold note
-    // (owner, Dale, 2026-12-02; LEAD ruling (a2), 2026-12-05).
-    return rows.map(row => {
-      const lineIndex = lines.findIndex(line => line && line.id === row?.debtId);
-      const line = lines[lineIndex];
-      let figure;
-      if (line && line.minimumPaid && typeof line.minimumPaid === 'object' && paidField(line) !== 'confirmedPaymentSent'
-        && (line.cardActivityHold !== true || isAmount(line.target?.amount))) {
-        const path = `stackSummary.credit.lines.${lineIndex}`;
-        const planned = isAmount(line.minimum?.amount) ? line.minimum.amount : null;
-        const paid = planned === null ? null : line.minimumPaid?.amount;
-        figure = `<span class="wf-card-ratio">${cardCell(view, paid, `${path}.minimumPaid.amount`, `${path}.minimumPaid.trust`, repaymentMoney)} <i aria-hidden="true"> / </i> ${cardCell(view, planned, `${path}.minimum.amount`, `${path}.minimum.trust`, repaymentMoney)}</span>`;
-      } else if (line) {
-        const path = `stackSummary.credit.lines.${lineIndex}`;
-        const cell = (field, format) => cardCell(view,
-          field === 'target' && isUnknownZero(line.target) ? null : line[field]?.amount,
-          `${path}.${field}.amount`, `${path}.${field}.trust`, repaymentMoney);
-        figure = `<span class="wf-card-ratio">${cell(paidField(line))} <i aria-hidden="true"> / </i> ${cell('target')}</span>`;
-      } else {
-        figure = `<span class="wf-card-ratio">${DASH} <i aria-hidden="true"> / </i> ${DASH}</span>`;
-      }
-      return `<li class="wf-card" data-row="card" data-debt-id="${escape(row && row.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, row && row.debtId))}</b></span>`
-        + `<span class="wf-amt wf-card-figures">${figure}</span></li>`;
+    return lines.map((line, index) => {
+      if (!line) return '';
+      const spent = line.spent?.amount;
+      const openMinimum = line.minimum?.amount > 0 && line.minimumCovered?.value !== true;
+      const progress = spent > 0 && line.id !== 'heloc' && line.currentPurchaseRemainder?.amount !== 0;
+      if (!progress && !openMinimum) return '';
+      const path = 'stackSummary.credit.lines.' + index;
+      const figure = field => {
+        const value = line[field]?.amount;
+        if (!isAmount(value)) return DASH;
+        return `<span class="n${est(view, path + '.' + field + '.trust')}" data-source="${path}.${field}.amount">${escape(repaymentMoney(value))}</span>`;
+      };
+      const paid = figure(progress ? 'currentPurchaseRepayment' : 'minimumPaid');
+      const due = figure(progress ? 'spent' : 'minimum');
+      const label = line.label || cardLabel(ctx, line.id);
+      return `<li class="wf-card" data-row="card" data-debt-id="${escape(line.id)}"><span class="wf-name"><b>${escape(label)}</b>${progress ? '' : '<small>Minimum</small>'}</span>`
+        + `<span class="wf-amt wf-card-figures"><span class="wf-card-ratio">${paid} <i aria-hidden="true"> / </i> ${due}</span></span></li>`;
     }).join('');
-  }
-
-  // The tile line is the sum of the dropdown's rows (D3c): what has been paid toward the period's planned
-  // card repayments, capped per card, over the sum of those planned repayments — both published totals, so
-  // the line and its rows cannot disagree. The D3c figures key on the one total only D3c publishes,
-  // minimumsPaidCapped: a view saved before D3c carries minimumsDue (published earlier) but no capped total
-  // and no per-line minimumPaid, so it keeps the line it was saved with: paid back over the Surplus's Credit
-  // term, a dash after the slash when that term is withheld. A capped total that is present but withheld
-  // (its amount null) is a D3c view: the paid cell stays a dash, never the saved paid-back figure.
-  function creditFigure(view) {
-    const capped = readPath(view, PAID_SOURCE);
-    if (capped && typeof capped === 'object') {
-      const due = readPath(view, DUE_SOURCE);
-      const lines = view.stackSummary?.credit?.lines;
-      if (capped.amount === 0 && due?.amount === 0 && capped.trust === 'unavailable'
-          && Array.isArray(lines) && !lines.some(line => isAmount(line?.minimumPaid?.amount))) {
-        // A published zero due is meaningful. It does not prove an
-        // observed payment of zero. Keep the deduction on its own.
-        return due.trust === 'unavailable' ? DASH : '<span class="wf-of">'
-          + cardCell(view, due.amount, DUE_SOURCE + '.amount', DUE_SOURCE + '.trust', repaymentMoney) + ' due</span>';
-      }
-      const paidCell = cardCell(view, capped.amount === 0 && capped.trust === 'unavailable' ? null : capped.amount,
-        PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', repaymentMoney);
-      const dueCell = cardCell(view, due?.amount, DUE_SOURCE + '.amount', DUE_SOURCE + '.trust', repaymentMoney);
-      return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${dueCell}</span>`;
-    }
-    const paid = readPath(view, 'stackSummary.credit.totals.paidBack');
-    if (!paid || typeof paid !== 'object') return amountCell(view, 'credit');
-    const paidCell = cardCell(view, paid.amount, 'stackSummary.credit.totals.paidBack.amount', 'stackSummary.credit.totals.paidBack.trust', money);
-    // A withheld deduction (the Surplus unavailable) is a dash after the slash, never a dangling slash.
-    const deduction = isAmount(readPath(view, lineSource(view, 'credit'))) ? '' : DASH;
-    return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${amountCell(view, 'credit')}${deduction}</span>`;
   }
 
   // The waterfall's Mortgage line opens the mortgage sheet (owner, Dale, 2026-11-20: no Mortgage card; the line stays
@@ -397,18 +314,11 @@
     }
     const open = state.creditOpen === true;
     const cards = snapshot ? '' : creditRows(ctx, view);
-    // Paid / due describes the minimums. Only Forecast knows what the
-    // period actually deducts after purchases and payments overlap.
-    const creditTerm = readPath(view, LINE_SOURCES.credit);
-    const due = readPath(view, DUE_SOURCE)?.amount;
-    const paid = readPath(view, PAID_SOURCE);
-    const difference = !snapshot && paid && typeof paid === 'object' && isAmount(readPath(view, LINE_SOURCES.surplus))
-      && isAmount(creditTerm) && isAmount(due) && creditTerm !== due
-      ? '<div class="wf-credit-deduction">Deducted ' + amountCell(view, 'credit') + '</div>' : '';
+    const lineAmount = cell('credit') + (!snapshot && !isAmount(readPath(view, lineSource(view, 'credit'))) ? DASH : '');
     const credit = `<li class="wf-line wf-credit ${open ? 'open' : ''}" data-row="credit">
       <button type="button" class="wf-toggle" data-wf-toggle="credit" aria-expanded="${open}"${cards ? '' : ' disabled'}>
-        <span class="op" aria-hidden="true">−</span><span class="lab">${mark('credit')}Credit</span>${snapshot ? amountCell(view, 'credit') + DASH : creditFigure(view)}</button>
-      ${difference}<ul class="wf-cards"${open ? '' : ' hidden'}>${cards}</ul></li>`;
+        <span class="op" aria-hidden="true">−</span><span class="lab">${mark('credit')}Credit</span>${lineAmount}</button>
+      <ul class="wf-cards"${open ? '' : ' hidden'}>${cards}</ul></li>`;
     const sheetKey = mortgageSheetKey(view);
     const mortgage = sheetKey
       ? `<li class="wf-line wf-tap" data-row="mortgage"><button type="button" class="wf-toggle" data-stack-sheet="${escape(sheetKey)}">

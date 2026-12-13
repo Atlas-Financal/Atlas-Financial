@@ -30,7 +30,7 @@ async function read(balanceDate, cash, account = 'savings', tagged = true) {
   assert.equal(page.status(), 'rendered');
   const ctx = page.context();
   const view = ctx.recommendation.payPeriodViews.find(v => v.start === page.selectedKey());
-  return { savings: view.stackSummary.savings, text: page.blockHtml('cards'),
+  return { savings: view.stackSummary.savings, dated: view.stackSummary.savingsAtBalance, text: page.blockHtml('cards'),
     details: page.sandbox.StackSheet.html(ctx, 'savings:commitment:trip') };
 }
 
@@ -51,6 +51,12 @@ async function proveSavingsBalanceCutoff() {
       const badge = sameDay.text.match(/data-stack-sheet="savings:commitment:tools"[\s\S]*?<\/li>/)?.[0];
       assert.ok(badge, 'the next goal remains on Savings');
       assert.doesNotMatch(badge, /sc-badge/, 'the next goal cannot claim it is funded');
+      assert.ok(sameDay.dated, 'the bank balance can explain the dated allocation independently');
+      assert.match(sameDay.text, /Reported balances|Balance · Oct 12/);
+      assert.equal(sameDay.dated.totals.unallocated, null);
+      assert.doesNotMatch(sameDay.text, /Unallocated/);
+      assert.match(sameDay.details, /From bank balance/);
+      assert.match(badge, /\$600/, 'a known goal remains readable');
       assert.ok(sameDay.savings.totals.reasons.includes('savings-balance-withdrawal-order-unconfirmed'));
     }
   }
@@ -65,6 +71,7 @@ async function proveSavingsBalanceCutoff() {
   assert.equal(categoryIncluded.savings.items.find(row => row.id === 'commitment:tools').saved, 360,
     'a later bank reading already includes the withdrawal');
   const after = await read('2026-10-13', 540);
+  assert.equal(after.dated, undefined, 'a later balance no longer needs the dated fallback');
   assert.equal(after.savings.totals.balance, 540, 'the newer reading is unchanged');
   assert.equal(after.savings.items.find(row => row.id === 'commitment:tools').saved, 360,
     'the debit already included in the bank reading is never deducted again');

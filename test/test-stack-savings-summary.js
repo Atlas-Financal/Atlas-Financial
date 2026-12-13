@@ -77,7 +77,7 @@ const CUTOFF = "    return isCommitment && occurrenceKey === 'christmas-2026@202
 const shipped = copy(SOURCE, 'shipped');
 const copies = {
   shipped,
-  without: { F: compile(replaceOnce(SOURCE, ' savings: stackSavings(view, result, asOf, plan, opts),', '', 'pass off'), 'without') },
+  without: { F: compile(replaceOnce(SOURCE, '{ income, bills, surplus, savings,', '{ income, bills, surplus,', 'pass off'), 'without') },
   farthestFirst: mutant(ORDER, '        return da < db ? 1 : da > db ? -1 : a.rank - b.rank;', 'farthest first'),
   tiesReversed: mutant(ORDER, '        return da < db ? -1 : da > db ? 1 : b.rank - a.rank;', 'ties reversed'),
   noCap: mutant('    const saved = Math.min(unpaid, left - reserved);', '    const saved = unpaid;', 'no cap'),
@@ -85,7 +85,7 @@ const copies = {
     '      if (!known) { poured.set(item && item.key, null); continue; }', 'skip unknown'),
   staleCalculated: mutant("    const fresh = { current: 'calculated', dated: 'estimated', carried: 'estimated' };",
     "    const fresh = { current: 'calculated', dated: 'calculated', carried: 'calculated' };", 'stale calculated'),
-  noUnallocated: mutant('        unallocated: complete && left !== null ? left / 100 : null,', '        unallocated: null,', 'no unallocated'),
+  noUnallocated: mutant('        unallocated: !atBalance && complete && left !== null ? left / 100 : null,', '        unallocated: null,', 'no unallocated'),
   oneAccount: mutant('    const stock = funding && funding.stock && funding.stock.reportedStock;',
     "    const first = funding && funding.stock && funding.stock.reportedStock;\n"
     + "    const stock = first && { ...first, amount: first.amount - 24 };", 'one account'),

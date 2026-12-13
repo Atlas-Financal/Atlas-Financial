@@ -199,7 +199,7 @@ async function proveIndependentCardReadings() {
   assert.equal(paid.totals.minimumsPaidCapped.amount, 25);
   assert.equal(paid.totals.minimumsCoveredCount, 1);
   assert.equal(paid.line.currentPurchaseRepayment.amount, 0, 'a minimum is not automatically a purchase repayment');
-  assert.match(paid.sheet, /Paid this pay period \$25 To the minimum \$25 ✓/);
+  assert.match(paid.sheet, /Spent \$22 Paid back \$0 Still owing \$22/);
   assert.match(paid.sheet, /Payment sent \+\$25/);
   assert.match(paid.sheet, /Charges as of Sep 20/);
   assert.match(paid.sheet, /Sep 21 Payment sent \+\$25/);

@@ -181,42 +181,11 @@
         : exact ? '<span class="sc-check" role="img" aria-label="Paid">\u2713</span>' : '') + '</span>' + (target ? RCV : '') + '</li>';
   }
 
-  // Upcoming annual bills (#2093; lead ruling B5, display only). The old page printed the Travel Visa annual fee under
-  // Bills when it falls in a LATER period, once, as a plain row; the Stack page lost it with the page. Forecast publishes
-  // them (recommendation.upcomingAnnualBills: the bills marked savingsGoal: false, which are not on the Savings list); the
-  // page prints the published label, date and amount and computes nothing. An unpublished amount is a dash, never $0.
-  //   - a duplicated identity is published unresolved: no occurrence is picked, "Date unavailable";
-  //   - an occurrence inside the selected period already prints once in its native Bills rows, so the entry steps aside;
-  //   - a completed period, or an unavailable publication, prints nothing;
-  //   - the entry carries no period figure: it never enters the card's paid / total.
-  function upcomingAnnualBills(view) {
-    var pub = buildCtx && buildCtx.recommendation && buildCtx.recommendation.upcomingAnnualBills;
-    if (!pub || pub.status !== 'ready' || !Array.isArray(pub.items)) return [];
-    if (view.timelineRole === 'past' || view.capturedClose) return [];
-    var out = [];
-    pub.items.forEach(function (item) {
-      if (!item || item.id == null) return;
-      var label = billName(item.label) || 'Annual bill';
-      var date = !item.duplicate && typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : null;
-      if (date && view.start && view.end && date >= view.start && date <= view.end) return;
-      out.push({ id: String(item.id), label: label, amount: item.duplicate ? null : isNum(item.amount) ? item.amount : null,
-        when: date ? (typeof fmtDateFull === 'function' ? fmtDateFull(date) : date) : 'Date unavailable' });
-    });
-    return out;
-  }
-  function upcomingRows(entries) {
-    if (!entries.length) return '';
-    return '<li class="sc-sub" role="presentation">Upcoming annual bills</li>' + entries.map(function (e) {
-      var amountText = money(e.amount);
-      return '<li class="sc-row sc-annual" data-stack-annual-bill="' + esc(e.id) + '"><span class="sc-n">' + esc(e.label) +
-        '<small class="sc-when">' + esc(e.when) + '</small></span><span class="sc-a">' + (amountText == null ? DASH : esc(amountText)) + '</span></li>';
-    }).join('');
-  }
+  // Bills only appear in the pay period that owns the occurrence.
 
   function billsCard(view) {
     var split = get(view, ['stackSummary', 'bills']) || {};
     var rows = split.minimumGapDisplay ? split.minimumGapDisplay.rows : stackBillRows(view);
-    var upcoming = upcomingAnnualBills(view);
     // Dale (2026-11-20): "bills needs the paid/owed". The head is Forecast's paid (stackSummary.bills.paid, the
     // checked Bills rows) over the Bills total, as Budget prints spent / budget, and the bar is the shell's one
     // shared drawing ratio of the two, as Budget's. An unpublished paid is a dash and an empty bar, never $0.
@@ -225,13 +194,13 @@
     var total = money(display ? display.amount : split.other);
     var body = '<ul class="sc-list">' + rows.map(function (r) {
       return stateRow(billName(r.label || r.name) || 'Bill', r, billTarget('bill', r), view);
-    }).join('') + upcomingRows(upcoming) + '</ul>';
+    }).join('') + '</ul>';
     // No greyed bill amounts on the rows (owner decision, Dale, 2026-11-22): an estimated bill amount keeps its published
     // trust and is drawn soft in its tap-in sheet (stack-sheet.js). The head (paid / total) and its bar have no sheet, so
     // they stay soft when estimated: the only place that total's trust can show (lead ruling, ATLAS LEAD 12, on
     // pre-review 7074755817; every figure stays tagged).
     var countedPending = rows.some(function (r) { return r.stackBillPaid === true && billPaymentMark(r) === 'pending'; });
-    return strip('bills', 'Bills', countedPending && paid != null ? 'Includes pending' : '', paid, total, paid == null ? 0 : fill(split.paid, split.other), rows.length || upcoming.length ? body : '', ' / ', null,
+    return strip('bills', 'Bills', countedPending && paid != null ? 'Includes pending' : '', paid, total, paid == null ? 0 : fill(split.paid, split.other), rows.length ? body : '', ' / ', null,
       isEst(split.paidTrust, display ? display.trust : split.trust), true);
   }
 
@@ -241,7 +210,8 @@
     var noHistory = (view.lookback || view.timelineRole === 'past') && !view.capturedClose
       && hh.actual?.trust === 'unavailable' && !isNum(planned);
     if (noHistory && spent === 0) spent = null;
-    var cats = (Array.isArray(view.householdBudget) ? view.householdBudget : []).filter(function (c) {
+    var list = view.stackSummary?.budgetRows || view.householdBudget;
+    var cats = (Array.isArray(list) ? list : []).filter(function (c) {
       return c && !c.informational && c.label;
     });
     // Forecast withholds the original plan (household.planned.amount null) for a completed period
@@ -299,7 +269,8 @@
     return detail && buildCtx && sheet && typeof sheet.savingsRowFacts === 'function' ? sheet.savingsRowFacts(buildCtx, detail) : null;
   }
   function savingsCard(view) {
-    var sv = get(view, ['stackSummary', 'savings']);
+    var dated = view.stackSummary?.savingsAtBalance;
+    var sv = dated || get(view, ['stackSummary', 'savings']);
     if (!sv || typeof sv !== 'object') return '';
     var items = Array.isArray(sv.items) ? sv.items.filter(function (i) { return i && i.label; }) : [];
     var details = new Map((sv.details || []).map(function (item) { return [item.key, item]; }));
@@ -389,7 +360,7 @@
       if (funded == null) return row(i.label, null, null, null, null, target);
       // Fully funded on Forecast's published claim (fundingBasis.funded, read as published, never recomputed here): the dark Funded
       // badge with Spent of Goal beneath. No published Spent: no amount line at all, no zero and no new word. Never sticky: the next reading's flag decides (Dot, #2307 7565006251).
-      if (facts && facts.basisFunded === true && goal != null) {
+      if (!dated && facts && facts.basisFunded === true && goal != null) {
         var under = facts.spentText != null ? facts.spentText + ' spent of ' + goal
           : facts.retainedLine ? funded + ' funded \u00b7 ' + facts.retainedLine : null;
         // #2409: the open Goal and the whole-group Spent are different rosters: never print them as one pair (Dot, #2307 7594598005).
@@ -406,10 +377,14 @@
     var completedRows = finishedGoals.concat(closedGoals).join('');
     var completedGroup = completedRows ? '<li class="sc-row"><details class="sc-completed"><summary><b>COMPLETED</b></summary>' +
       '<ul class="sc-list">' + completedRows + '</ul></details></li>' : '';
-    var body = '<ul class="sc-list">' + openRows + paidRows + completedGroup + (isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
+    var body = '<ul class="sc-list">' + openRows + paidRows + completedGroup + (!dated && isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
     if (t.balanceHeadTrust) // no row is still in the pour (#1802: tally-only rows may remain listed)
       return strip('savings', 'Savings', 'Balance', money(t.balance), null, 0, body, null, null, isEst(t.balanceHeadTrust), true);
-    return strip('savings', 'Savings', '', known ? saved : null, known ? needed : null,
+    var balanceLabel = dated ? (dated.balanceDates.length === 1
+      ? 'Balance · ' + new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(dated.balanceDates[0] + 'T12:00:00Z'))
+      : 'Reported balances') : '';
+    if (!known && isNum(t.balance)) return strip('savings', 'Savings', balanceLabel || 'Balance', money(t.balance), null, 0, body, null, null, headEst, true);
+    return strip('savings', 'Savings', balanceLabel, known ? saved : null, known ? needed : null,
       known ? fill(t.saved, t.needed) : 0, body, ' / ', null, headEst, true);
   }
 

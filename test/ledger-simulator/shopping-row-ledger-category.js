@@ -1,18 +1,17 @@
 'use strict';
 
-// #1760 (Dale, #821, 2026-11-30: "both"): a purchase the ledger files under
-// Shopping is in the Shopping row, not Other spending, and an owner tag or
-// note on it also counts it toward that person's guilt-free allowance.
-// Neither overrides the other, and the household total counts it once.
+// A purchase filed under Shopping stays in its ledger category. On Budget
+// an untargeted Shopping row lists its activity under Other spending, and
+// an owner tag or note still counts toward the person's allowance once.
 //
 // Atlas only reads (rule 17): the category, tag and note all come from the
 // invented ledger rows below. Invented household only; every figure is
-// reasoned by hand from the purchases (31, 29, 11 and 17), never read back
-// from the code under test.
+// reasoned by hand from invented purchases, never read back from the code
+// under test.
 //
 // The case drives the invented ledger through the production provider reader
 // (Live.fromObservation), Forecast, and the real Stack page scripts (the
-// Budget card and the Shopping row's sheet), the path a household reads.
+// Budget card and the Other spending sheet), the path a household reads.
 const assert = require('node:assert/strict');
 const H = require('../acceptance/harness');
 const Forecast = require('../../public/forecast');
@@ -57,7 +56,7 @@ function world() {
   return w;
 }
 
-function shoppingData() {
+function shoppingData(edit = () => {}) {
   H.resetCaptures();
   const input = world();
   const tagged = input.transactions.find(tx => tx.id === 700002);
@@ -66,6 +65,7 @@ function shoppingData() {
   const noPayee = input.transactions.find(tx => tx.id === 700003);
   delete noPayee.payee;
   noPayee.notes = 'item: Green ribbon\n' + noPayee.notes;
+  edit(input);
   const { data, error } = H.dataOf(input);
   assert.equal(error, null, 'the live overlay is applied');
   return data;
@@ -79,13 +79,13 @@ async function proveShoppingRowLedgerCategory() {
   const rows = current.householdBudget || [];
   const row = id => rows.find(r => r && r.id === id);
 
-  // Both facts count in the row-level figures (Dale, 2026-11-30, #1760: "both"). Hand-reasoned from the purchases:
+  // The display change preserves the underlying row-level figures. Hand-reasoned from the purchases:
   //   Shopping row    = 31 + 29 + 11 = 71 (the ledger files all three under Shopping)
   //   Dale allowance  = 29 (tagged Shopping) + 13 (tagged Household) = 42; the tagged Groceries 17 is never guilt-free
   //   Amanda          = 11 (noted Shopping)
   //   Groceries row   = 17 (the ledger files it under Groceries); Household row = 13
   const shopping = row('shopping'), dale = row('dale-guilt-free'), amanda = row('amanda-guilt-free'), groceries = row('groceries'), household = row('household');
-  assert.ok(shopping, 'the Shopping row is published (old behaviour: no row, the purchase sat in Other spending)');
+  assert.ok(shopping, 'Forecast retains the ledger category row behind the Budget display');
   assert.equal(shopping.spent, SHOPPING + DALE_TAGGED + AMANDA_NOTED, 'the Shopping row counts every purchase the ledger files under Shopping');
   assert.equal(dale.spent, DALE_TAGGED + HOUSEHOLD_TAGGED, 'the Dale tag counts the Shopping 29 and the Household 13 toward Dale, and never the Groceries 17');
   assert.equal(household.spent, HOUSEHOLD_TAGGED, 'the Household row counts the tagged Household purchase');
@@ -110,7 +110,7 @@ async function proveShoppingRowLedgerCategory() {
     'the published household actual counts the five purchases once, not ' + naive);
 
   // The row's own list and hold: what it counts itself. The hold feeds Balance After Deductions, so it counts once too.
-  const ids = list => (list || []).map(r => Number(r.amount)).sort((a, b) => a - b);
+  const ids = list => Array.from(list || [], r => Number(r.amount)).sort((a, b) => a - b);
   assert.deepEqual(ids(shopping.recon), [SHOPPING], 'Shopping lists, as its own, the purchase no one else counts');
   assert.equal(shopping.hold, SHOPPING, 'Shopping holds only what it counts itself');
   assert.equal(shopping.reconMatchesSpent, true, 'the list plus the also-counted list reconcile to Spent');
@@ -132,23 +132,32 @@ async function proveShoppingRowLedgerCategory() {
     [150 - DALE_TAGGED, 150 - AMANDA_NOTED, 90 - GROCERY_TAGGED, 60 - HOUSEHOLD_TAGGED, -SHOPPING],
     'what each row has left counts each purchase once');
 
-  // The page a household reads: the Budget card lists the Shopping row, and its sheet lists the purchases.
+  // The displayed rows use the same cash evidence and keep each purchase
+  // visible, including the allowance entries that are counted elsewhere.
   const page = await loadStackPage({ data });
   assert.equal(page.status(), 'rendered');
   assert.ok(page.periodKeys().includes('2026-10-09'));
   if (page.selectedKey() !== '2026-10-09') page.selectPeriod('2026-10-09');
   const ctx = page.context();
   const cards = page.blockHtml('cards');
-  assert.ok(cards.includes('data-stack-sheet="budget:shopping"'), 'the Budget card has a Shopping row to open');
-  const sheet = page.sandbox.StackSheet.html(ctx, 'budget:shopping');
-  assert.ok(sheet, 'the Shopping row opens');
+  assert.doesNotMatch(cards, /data-stack-sheet="budget:shopping"|>Shopping</, 'an untargeted category has no Shopping bucket on Budget');
+  assert.match(cards, /data-stack-sheet="budget:other-spending"/);
+  const presentation = ctx.recommendation.payPeriodViews.find(v => v.start === '2026-10-09').stackSummary.budgetRows;
+  const displayed = presentation.find(r => r.id === 'other-spending');
+  assert.equal(presentation.some(r => r.id === 'shopping'), false);
+  assert.equal(displayed.spent, SHOPPING, 'Other spending counts the $31 once and retains the allowance cross-references');
+  assert.deepEqual(ids(displayed.recon), [SHOPPING]);
+  assert.deepEqual(ids(displayed.alsoCounted), [AMANDA_NOTED, DALE_TAGGED]);
+  assert.equal(displayed.reconMatchesSpent, true);
+  const sheet = page.sandbox.StackSheet.html(ctx, 'budget:other-spending');
+  assert.match(sheet, /Other spending/, 'the Other spending sheet opens');
   assert.ok(sheet.includes('Invented shop one'), 'the sheet lists the untagged Shopping purchase');
   const alsoAt = sheet.indexOf('Also counted in Dale guilt-free spending');
   assert.ok(alsoAt > sheet.indexOf('Invented shop one'), 'the sheet names the Dale allowance under the counted list');
   assert.ok(sheet.indexOf('Invented shop two') > alsoAt, 'the Dale-tagged purchase is listed under that name');
   assert.ok(sheet.includes('Also counted in Amanda guilt-free spending') && sheet.includes('Invented shop three'),
     'the Amanda-noted purchase is listed under the Amanda allowance');
-  assert.ok(!sheet.includes('Invented grocer'), 'a Groceries purchase is never in the Shopping sheet');
+  assert.ok(!sheet.includes('Invented grocer'), 'a Groceries purchase is never in the Other spending sheet');
   const daleSheet = page.sandbox.StackSheet.html(ctx, 'budget:dale-guilt-free');
   assert.ok(daleSheet.includes('Invented shop two') && !daleSheet.includes('Invented shop one'),
     'the Dale sheet lists its own counted purchase, not the untagged Shopping one');
@@ -157,6 +166,34 @@ async function proveShoppingRowLedgerCategory() {
     'the Dale sheet lists the tagged Household purchase apart, under the row that counts it');
   assert.ok(!daleSheet.includes('Invented grocer') && !daleSheet.includes('Also counted in Groceries'),
     'a Groceries purchase is never in a guilt-free sheet, whatever its tag');
+  const mixed = shoppingData(w => {
+    w.transactions.push(H.lm({ id: 700006, date: '2026-10-13', amount: 19, payee: 'Invented unrelated shop',
+      account: 'chequing-b', category: 'Uncategorised' }));
+  });
+  const mixedPage = await loadStackPage({ data: mixed });
+  assert.equal(mixedPage.status(), 'rendered');
+  const mixedCtx = mixedPage.context();
+  const mixedPeriod = mixedCtx.recommendation.payPeriodViews.find(v => v.start === '2026-10-09');
+  const merged = mixedPeriod.stackSummary.budgetRows.find(r => r.id === 'other-spending');
+  assert.deepEqual(ids(merged.recon), [19, SHOPPING]);
+  assert.deepEqual(ids(merged.alsoCounted), [AMANDA_NOTED, DALE_TAGGED]);
+  assert.equal(merged.spent, 50, 'the unrelated $19 and unassigned Shopping $31 are counted once in the same row');
+  assert.equal(mixedPeriod.budgetProgress.household.actual.amount, 120, 'the extra purchase is the only increase to household spending');
+  const mixedSheet = mixedPage.sandbox.StackSheet.html(mixedCtx, 'budget:other-spending');
+  assert.match(mixedSheet, /Invented unrelated shop/);
+  assert.match(mixedSheet, /Invented shop one/);
+
+  const noPurchases = shoppingData(w => {
+    w.transactions = w.transactions.filter(tx => tx.category_id !== 301);
+  });
+  const emptyPage = await loadStackPage({ data: noPurchases });
+  assert.equal(emptyPage.status(), 'rendered');
+  assert.doesNotMatch(emptyPage.blockHtml('cards'), /data-stack-sheet="budget:shopping"/);
+  const empty = emptyPage.context().recommendation.payPeriodViews.find(v => v.start === '2026-10-09');
+  assert.equal(empty.budgetProgress.household.actual.amount, 30, 'the two independent category purchases still count');
+  const ledgerRows = data.liveOverlay.currentPeriodActuals.transactions;
+  assert.deepEqual(ids(ledgerRows.filter(tx => tx.categoryLabel === 'Shopping')), [AMANDA_NOTED, DALE_TAGGED, SHOPPING],
+    'the observed ledger rows retain their category and amount');
   return { counted: COUNTED_ONCE };
 }
 
@@ -164,6 +201,6 @@ module.exports = { proveShoppingRowLedgerCategory, shoppingData };
 
 if (require.main === module)
   proveShoppingRowLedgerCategory().then(
-    r => console.log('#1760 Shopping row follows the ledger category', JSON.stringify(r)),
+    r => console.log('Untargeted Shopping appears under Other spending without changing the ledger category', JSON.stringify(r)),
     e => { console.error(e.stack); process.exitCode = 1; }
   );

@@ -1,6 +1,6 @@
 'use strict';
 
-// The card sheet's "Still to pay back" (owner, 2026-12-10; Dot's ruling, #2307 7589486562, built as the lead released it): the sheet
+// The card sheet's "Still owing" (owner, 2026-12-10; Dot's ruling, #2307 7589486562, built as the lead released it): the sheet
 // prints ONE current-purchase remainder, this period's Spent minus the current-purchase Paid back, from the same qualified period at
 // the weaker input trust, and withholds it (a dash, never a zero) when either input is unknown, held, incompatible or out of range.
 // Before, the row printed the broader stillToPayBack, which counts EVERY payment against the whole repayment target: a payment that
@@ -45,7 +45,7 @@ async function served(purpose, edit) {
 
 async function proveCardSheetCurrentPurchaseRemainder() {
   // 1. A payment that went to the earlier balance: 80 spent on this period's purchase, 80 paid, none of it against the purchase.
-  //    Expected by hand: Paid back 0, so Still to pay back is 80 - 0 = 80. The broader stillToPayBack (target minus ALL payments)
+  //    Expected by hand: Paid back 0, so Still owing is 80 - 0 = 80. The broader stillToPayBack (target minus ALL payments)
   //    reads 0 here, which is what the sheet used to print under "Paid back $0".
   const prior = await served('prior-debt');
   assert.deepEqual(prior.pair, [0, 80, 'calculated', false], 'prior debt did not repay current spending');
@@ -53,24 +53,22 @@ async function proveCardSheetCurrentPurchaseRemainder() {
   assert.equal(prior.line.currentPurchaseRepayment.amount, 0, 'a payment proved to be prior debt repaid none of this period');
   assert.equal(prior.line.currentPurchaseRemainder.amount, 80, 'the published remainder is spent minus current-purchase paid back');
   assert.equal(prior.line.currentPurchaseRemainder.trust, 'calculated', 'at the weaker input trust');
-  assert.match(prior.sheet, /Paid back \$0 Still to pay back \$80\b/, 'the sheet prints the current-purchase remainder: ' + prior.sheet);
+  assert.match(prior.sheet, /Paid back \$0 Still owing \$80\b/, 'the sheet prints the current-purchase remainder: ' + prior.sheet);
   assert.notEqual(prior.line.stillToPayBack.amount, 80, 'control: the broader stillToPayBack is a different figure here (it counts every payment)');
 
-  // 2. The same payment proved to repay the purchase: Still to pay back is a known zero from two known inputs.
+  // 2. The same payment proved to repay the purchase: Still owing is a known zero from two known inputs.
   const current = await served('purchases');
   assert.deepEqual(current.pair, [80, 80, 'calculated', false], 'this allocation repaid current spending');
   assert.equal(current.line.currentPurchaseRepayment.amount, 80);
   assert.equal(current.line.currentPurchaseRemainder.amount, 0, 'a proved zero (80 - 80), not a manufactured one');
-  assert.match(current.sheet, /Paid back \$80 Still to pay back \$0\b/, 'prints the proved zero: ' + current.sheet);
+  assert.match(current.sheet, /Paid back \$80 Still owing \$0\b/, 'prints the proved zero: ' + current.sheet);
 
-  // 3. An unallocated payment: the repayment is unknown, so the remainder is withheld (a dash), never a zero.
-  const ambiguous = await served(null);
-  assert.deepEqual(ambiguous.pair, [null, 80, 'unavailable', false], 'unallocated is not zero and not paid');
-  assert.equal(ambiguous.line.currentPurchaseRemainder.amount, null, 'withheld while the repayment is unknown');
-  assert.equal(ambiguous.line.currentPurchaseRemainder.trust, 'unavailable');
-  assert.ok(ambiguous.line.currentPurchaseRemainder.reasons.includes('current-purchase-remainder-unavailable'));
-  assert.match(ambiguous.sheet, /Still to pay back —/, 'prints the dash: ' + ambiguous.sheet);
-  assert.doesNotMatch(ambiguous.sheet, /Still to pay back \$/, 'never a dollar figure');
+  // The payment has a proved destination even without per-purchase instructions.
+  const byCard = await served(null);
+  assert.deepEqual(byCard.pair, [80, 80, 'calculated', false]);
+  assert.equal(byCard.line.currentPurchaseRemainder.amount, 0);
+  assert.match(byCard.sheet, /Spent \$80 Paid back \$80 Still owing \$0\b/);
+  assert.doesNotMatch(byCard.sheet, /To the minimum|Target|Over the limit/);
 
   // 4. The head, Paid back and the broader published figures are unchanged by the new field (it only adds one).
   assert.equal(prior.line.paidBack.amount, current.line.paidBack.amount, 'the generic posted payment is the same in both');
