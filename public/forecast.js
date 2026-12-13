@@ -15069,7 +15069,12 @@
         // The first day's salary may have posted before the period.
         // Require coverage of the receipt itself as well as the period.
         const early = packet.representedActuals.find(item => item?.id === row.id && item.date === row.date);
-        if (early?.postedOn >= packet.coverageStart && qualifiedEarlyPayrollLeg(row, early, packet)) entry = early;
+        const read = packet.transactionWindow;
+        if (read?.complete === true && read.hasMore === false && read.truncated === false
+            && savingsDate(read.startDate) && savingsDate(read.endDate) && savingsDate(packet.observationAsOf)
+            && read.endDate <= packet.observationAsOf && read.endDate >= window.end
+            && early?.postedOn >= read.startDate && early.postedOn >= packet.coverageStart
+            && qualifiedEarlyPayrollLeg(row, early, packet)) entry = early;
       }
       if (!entry) return row;
       return Object.assign({}, row, { actual: roundCent(entry.actual),

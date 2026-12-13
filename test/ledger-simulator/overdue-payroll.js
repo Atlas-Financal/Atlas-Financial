@@ -135,6 +135,19 @@ async function checkEarlyClosing() {
     assert.equal(reopened.stackSummary.income.total.amount, 2314.42);
     assert.equal(reopened.stackSummary.surplus.amount, 2253.77);
     if (offset === -1) {
+      const contradictory = structuredClone(input);
+      contradictory.payload.transactionWindow.endDate = date(15);
+      const held = History.captureClosing(contradictory, { now: () => new Date(date(14) + 'T23:00:00Z') });
+      assert.equal(held.content.closingState, 'provisional');
+      assert.ok(held.content.sourceCompleteness.reasons.includes('transport:posted-window-contradictory'));
+      assert.equal(held.content.publication.incomeTotal, null);
+      assert.equal(History.replayPublication(held).incomeTotal, null);
+      const heldPage = await loadStackPage({ data: { ...reading.data, periodHistory: [Archive.project(held)] } });
+      assert.equal(heldPage.status(), 'rendered');
+      assert.equal(heldPage.selectPeriod(date(0)), date(0));
+      const prior = heldPage.context().recommendation.payPeriodViews.find(v => v.start === date(0));
+      assert.ok(prior.capturedClose);
+      assert.equal(prior.stackSummary.income.total.amount, null);
       // Rebuild without a saved record to challenge each evidence guard.
       const F = require('../../public/forecast');
       for (const [label, change] of [
