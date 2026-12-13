@@ -79,8 +79,11 @@ async function provePendingReceiptPostedPayment() {
     assert.equal(barePending.view.amounts[field], bareAbsent.view.amounts[field], field + ': unnoted control is unchanged');
   }
   // The cash left in both cases. The unnamed debit has no posted
-  // destination yet, so only that case still reserves the minimum.
-  assert.equal(barePending.view.amounts.billsEnd, absent.view.amounts.billsEnd - AMOUNT * 100);
+  // destination yet. It must protect both the 20 minimum and the
+  // 2.11 purchase that the named debit already covers (#2496).
+  assert.equal(absent.ledger.reservedCash, 2.12, 'independent purchase stays protected');
+  assert.equal(barePending.ledger.reservedCash, 4.23);
+  assert.equal(barePending.view.amounts.billsEnd, absent.view.amounts.billsEnd - AMOUNT * 100 - 211);
   assert.equal(barePending.covered, false);
   assert.equal((await read([bare, receipt(false)])).covered, true);
 }

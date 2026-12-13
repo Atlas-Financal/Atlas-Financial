@@ -1277,6 +1277,10 @@
           // period's ordinary purchases can establish excess principal. Never
           // apply that shortcut to an older hold or a scheduled allocation.
           const cashTarget = Math.max(purchased, minimums[0]?.cents ?? 0);
+          // OD-044. A qualified, unambiguous posted note already proves
+          // the destination. Its later issuer mirror is the same debit.
+          const confirmedDestination = pair => pair.cash.tx !== pair.card.tx
+            || incumbentNotePays(pair.cash) === account;
           const ownPeriod = start === currentPeriodStart && purchased > 0 && !priorOutstanding && !issues.length
             && !payDownOnly.has(account) && !cardIssues.has(account)
             && !period.refunds.length && !period.reversals.length
@@ -1285,7 +1289,7 @@
             && minimums.length <= 1 && minimums.every(m => !m.carriedFrom && !m.missed && !m.held && !m.reflectedThrough)
             && paidIn > cashTarget
             && period.purchases.every(ordinaryPurchase)
-            && sortedPayments.every(pair => !pair.scheduled && pair.cash.tx !== pair.card.tx
+            && sortedPayments.every(pair => !pair.scheduled && confirmedDestination(pair)
               && householdCashLocationId(pair.cash.tx) === BILLS_ACCOUNT_ID
               && pair.cash.tx.savingsPostingEvidence === 'posted' && pair.card.tx.savingsPostingEvidence === 'posted'
               && periodOf(pair.cash.tx.date) === start && periodOf(pair.card.tx.date) === start
@@ -1351,7 +1355,7 @@
               // a different payday's debit or a returned payment.
               if (!minimum.carriedFrom && !minimum.missed && !pair.scheduled
                   && !reversedOut && !returnedAfter(account, pair.cash.tx.date).length
-                  && pair.cash.tx !== pair.card.tx && !payDownOnly.has(account)
+                  && confirmedDestination(pair) && !payDownOnly.has(account)
                   && periodOf(pair.cash.tx.date) === start && periodOf(pair.card.tx.date) === start
                   && pair.cash.tx.savingsPostingEvidence === 'posted' && pair.card.tx.savingsPostingEvidence === 'posted')
                 shareable += take;
