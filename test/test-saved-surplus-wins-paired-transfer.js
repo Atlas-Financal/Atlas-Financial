@@ -89,6 +89,11 @@ test('a later proved sweep replaces the formula on screen only, with the close o
   const incomplete = documentOf(reading(RELOAD, LATER_SWEEP), [record]);
   incomplete.liveOverlay.currentPeriodActuals.transactionCoverage = 'incomplete';
   assert.equal((await surplusOf(incomplete)).amount, saved.amount);
+  const legacy = structuredClone(incomplete);
+  delete legacy.periodHistory[0].content.publication.closeStackSurplus;
+  assert.notEqual((await surplusOf(legacy)).basis, 'posted-payday-transfer');
+  legacy.periodHistory = [];
+  assert.notEqual((await surplusOf(legacy)).basis, 'posted-payday-transfer');
 });
 
 test('one posted leg alone (the Bills debit or the savings receipt) is not proof of a surplus', async () => {

@@ -66,6 +66,7 @@ async function show(data, archive) {
   const groceries = v => v.householdBudget.find(row => row.id === 'groceries').spent;
   archive.unchanged();
   return { closed: [groceries(old), old.budgetHold, old.stackSummary.surplus.amount],
+    header: old.stackSummary.closedBudget?.actual?.amount, plan: old.stackSummary.closedBudget?.planned?.amount,
     current: [groceries(current), current.budgetHold, current.stackSummary.surplus.amount],
     cash: [current.stackSummary.billsAccount.now.amount, current.bankCheck.closing.balance,
       current.bankCheck.gap, current.bankCheck.countedOut, current.opening],
@@ -81,6 +82,13 @@ async function proveLateRowAfterClose() {
   const control = await show(received.data, onTime);
   const updated = await show(publish(received), recorded);
   assert.deepEqual(updated.closed, [226.28, 226.28, 2088.14]);
+  assert.equal(updated.header, 226.28, 'the Budget headline agrees with the rows');
+  assert.equal(updated.plan, initial.plan, 'the saved plan has not changed');
+  assert.ok(Number.isFinite(updated.plan));
+  const missing = structuredClone(recorded.row);
+  missing.content.publication.householdBudget[0].spent = null;
+  assert.equal((await show(received.data, { row: missing, unchanged() {} })).header, undefined,
+    'a partial saved total cannot be reported as the whole Budget');
   assert.deepEqual(updated.closed, control.closed);
   assert.deepEqual(updated.current, control.current);
   assert.deepEqual(updated.cash, control.cash);
@@ -103,6 +111,10 @@ async function proveLateRowAfterClose() {
   const existing = session();
   existing(await read(14, [{ ...late, sync: 12 }]));
   assert.equal(existing(moved).liveOverlay.previousBudgetReview, undefined, 'an old row moved to a new category is not new spending');
+  const rekeyed = session();
+  rekeyed(await read(14, [{ ...late, sync: 12 }]));
+  const renamed = await read(18, [{ ...late, id: 930020, label: 'Restaurants' }]);
+  assert.equal(rekeyed(renamed).liveOverlay.previousBudgetReview, undefined, 'a new ID cannot bypass the old purchase check');
 
   const hold = await read(14, [pending, final]), held = save(hold);
   const before = await show(hold.data, held);
@@ -140,8 +152,8 @@ async function proveLateRowAfterClose() {
   assert.deepEqual((await show(partial(short), mixed)).closed, before.closed);
   const unproved = session();
   unproved(first);
-  const missing = await read(18, [pending, late]);
-  assert.deepEqual((await show(unproved(missing), mixed)).closed, before.closed, 'a net increase cannot retire an absent hold');
+  const vanished = await read(18, [pending, late]);
+  assert.deepEqual((await show(unproved(vanished), mixed)).closed, before.closed, 'a net increase cannot retire an absent hold');
 
   // The actual savings transfer sets Surplus. It carries a newer read
   // date than the original close and cannot suppress the spending update.
@@ -152,6 +164,7 @@ async function proveLateRowAfterClose() {
   observed(start);
   const settled = await show(observed(end), swept);
   assert.deepEqual(settled.closed, [226.28, 226.28, 93.37]);
+  assert.equal(settled.header, 226.28, 'the Budget still shows spending when a transfer is the true Surplus');
   assert.equal(settled.original, 2208.14);
   assert.match(settled.html, /Transferred Oct 23/);
   assert.match(settled.html, /Budget updated Oct 26/);

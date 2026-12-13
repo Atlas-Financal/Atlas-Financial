@@ -418,7 +418,9 @@
       } else if (opts?.retainedEarlyDepositNotice === true && view.role === 'active') {
         income.earlyDeposit = { status: 'to-confirm', planned: [] };
       }
+      const closedBudget = savedBudgetFigures(view, opts);
       view.stackSummary = Object.assign(view.stackSummary || {},
+        closedBudget ? { closedBudget } : {},
         cashAssessmentByPeriod.has(view) ? { cashAssessment: cashAssessmentByPeriod.get(view) } : {},
         { income, bills, surplus, savings: stackSavings(view, result, asOf, plan, opts),
           billsAccount: stackBillsAccount(view), credit, creditBreakdown });
@@ -1068,7 +1070,7 @@
     if (view.capturedClose && !(Date.parse(opts?.paydayTransferReadAt) > Date.parse(sealedAt))) return saved;
     const window = opts?.currentPeriodActuals?.transactionWindow;
     // A missing posted row could change the earliest sweep or its total.
-    if (view.capturedClose && view.closeStackSurplus && opts?.currentPeriodActuals?.transactionCoverage !== 'complete') return saved;
+    if (opts?.currentPeriodActuals?.transactionCoverage !== 'complete') return saved;
     if (!window || window.complete !== true || window.hasMore || window.truncated
         || !(window.startDate <= day && day <= window.endDate)) return saved;
     // Use the ledger's posted movement once. Its pairing already resolves card
@@ -1092,6 +1094,34 @@
       .reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
     return Number.isSafeInteger(cents) ? published(cents / 100, transferDate) : null;
   }
+  // A close has no live budgetProgress. Reconcile its own dated category
+  // rows to the period total, retaining the saved plan and confidence.
+  function savedBudgetFigures(view, opts) {
+    if (!view.capturedClose || view.budgetHoldTrust === 'unavailable' || !Array.isArray(opts?.periodHistory) || !view.householdBudget?.length
+        || !Number.isFinite(view.budgetHold)) return null;
+    const source = opts.periodHistory.find(record => record?.capturedAt === view.capturedClose.capturedAt
+      && record.content?.kind === 'closing' && record.content.period?.start === view.start
+      && record.content.period?.end === view.end)?.content.publication?.householdBudget;
+    if (!Array.isArray(source) || source.length !== view.householdBudget.length) return null;
+    const seen = new Set();
+    let spent = 0, planned = 0, estimate = view.budgetHoldTrust === 'estimated';
+    for (const [i, row] of source.entries()) {
+      const actual = view.householdBudget[i];
+      if (!row?.id || seen.has(row.id) || row.id !== actual?.id || row.projected
+          || !Number.isFinite(row.planned) || row.planned < 0 || !Number.isFinite(row.spent)
+          || !Number.isFinite(actual.spent) || actual.hold !== actual.spent
+          || !['calculated', 'estimated'].includes(row.trust)
+          || !['calculated', 'estimated'].includes(row.plannedTrust ?? row.trust)) return null;
+      seen.add(row.id);
+      estimate ||= row.trust === 'estimated' || row.plannedTrust === 'estimated';
+      spent += Math.round(actual.spent * 100);
+      planned += Math.round(row.planned * 100);
+    }
+    if (!Number.isSafeInteger(planned) || !Number.isSafeInteger(spent) || Math.round(view.budgetHold * 100) !== spent) return null;
+    const trust = estimate ? 'estimated' : 'calculated';
+    return { actual: { amount: spent / 100, trust }, planned: { amount: planned / 100, trust } };
+  }
+
   // Apply a proved difference only to this read of the closed Budget.
   // The archive, bank balances, live period and cash walk remain unchanged.
   function revisedBudget(view, saved, opts, asOf) {

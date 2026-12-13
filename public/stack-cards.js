@@ -236,7 +236,7 @@
   }
 
   function budgetCard(view) {
-    var hh = get(view, ['budgetProgress', 'household']) || {};
+    var hh = (view.capturedClose ? get(view, ['stackSummary', 'closedBudget']) : get(view, ['budgetProgress', 'household'])) || {};
     var spent = get(hh, ['actual', 'amount']), planned = get(hh, ['planned', 'amount']);
     var noHistory = (view.lookback || view.timelineRole === 'past') && !view.capturedClose
       && hh.actual?.trust === 'unavailable' && !isNum(planned);

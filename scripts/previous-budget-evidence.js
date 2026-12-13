@@ -106,6 +106,22 @@ function replaced(old, ref, base, next, payload) {
       && tx.plaidTransactionId === final.plaidPendingTransactionId && tx.date === old.date));
 }
 
+// A different reference can accompany a category edit. A matching
+// signature is only a reason to withhold a claim, never to attribute it.
+function purchaseKeys(observation, prior) {
+  const keys = new Set(prior);
+  for (const row of observation.transactions) {
+    if (row.date >= observation.start && row.date <= observation.end && row.accountRole === 'household-cash') {
+      keys.add(purchaseKey(row.atlasAccountId, row.date, row.originalMerchant, row.amount));
+    }
+  }
+  return keys;
+}
+
+function purchaseKey(account, date, merchant, amount) {
+  return require('node:crypto').hash('sha256', JSON.stringify([account, date, merchant, amount]));
+}
+
 function advance(previous, display, activity, payload) {
   const { data, checkedAt, householdAccountId, context } = display;
   if (!householdAccountId || display.credentialSource !== 'env' || display.lastBudgetAccountId !== householdAccountId
@@ -117,7 +133,7 @@ function advance(previous, display, activity, payload) {
     const { start, end, budget, balances, asOf } = next;
     return { context, householdAccountId, start, end, checkedAt,
       base: { start, end, budget, balances, asOf, checkedAt, proof: pendingProof(budget, payload, start) },
-      seen: new Set(next.byRef.keys()), verified: new Map() };
+      seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map() };
   }
   if (!(Date.parse(checkedAt) > Date.parse(previous.checkedAt))) return previous;
   const { base } = previous;
@@ -167,6 +183,7 @@ function advance(previous, display, activity, payload) {
       // is not evidence of a new debit.
       if (previous.seen.has(ref) || entry.pending || !(entry.amount > 0)
           || entry.role !== 'household-cash' || !entry.merchant
+          || previous.purchases.has(purchaseKey(entry.account, entry.date, entry.merchant, entry.amount))
           || [...next.byRef].some(([key, row]) => key !== ref && row?.date === entry.date
             && row.atlasAccountId === entry.account && row.originalMerchant === entry.merchant
             && row.amount === entry.amount)) { unresolved = true; break; }
@@ -182,7 +199,7 @@ function advance(previous, display, activity, payload) {
   const review = rows.length ? { start: base.start, end: base.end, originalReadAt: base.checkedAt, rows } : null;
   const seen = new Set(previous.seen);
   for (const ref of next.byRef.keys()) seen.add(ref);
-  return { ...previous, seen, verified, review, checkedAt };
+  return { ...previous, seen, purchases: purchaseKeys(next, previous.purchases), verified, review, checkedAt };
 }
 
 module.exports = { advance };
