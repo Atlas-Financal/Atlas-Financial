@@ -1,6 +1,6 @@
 'use strict';
 // #1875 / OD-055. Invented provider observation -> real Stack mount. A 100 purchase
-// less a single 45 posted pair leaves 55. The historical cash reserve is separately 80.
+// less a single 45 posted pair leaves 55. Under #2496 that same 55 is reserved, since the payment also met the minimum.
 const assert = require('node:assert/strict');
 const Live = require('../../scripts/live-plan');
 const { loadStackPage } = require('../lib/budget-page-harness');
@@ -78,7 +78,7 @@ async function proveUnpaidCardPurchaseCarry() {
   const settled = await read(world, NEXT, [purchase, ...paid(100)]);
   assert.deepEqual([settled.line.target.amount, settled.line.stillToPayBack.amount], [0, 0]);
   assert.doesNotMatch(settled.sheet, /Earlier purchases to repay/);
-  assert.equal(settled.coverage.earlierPeriods.remaining, 25, 'cash reserve is not card repayment principal');
+  assert.equal(settled.coverage.earlierPeriods, null, 'a paid purchase leaves no prior reserve');
 
   const stale = await read(world, NEXT, history, { stale: true });
   assert.notEqual(stale.line.balance.asOf, NEXT);
@@ -94,9 +94,10 @@ async function proveUnpaidCardPurchaseCarry() {
   const next = await read(world, NEXT, history);
   assert.equal(next.line.spent.amount, 0);
   assert.equal(next.line.paidBack.amount, 0);
-  assert.equal(next.coverage.earlierPeriods.remaining, 80);
+  assert.equal(next.coverage.earlierPeriods.remaining, 55);
+  // Opening 500 less 45 already paid, less the 55 still held, plus 850 this period.
   assert.deepEqual([next.line.deduction.amount, next.view.stackSummary.surplus.amount, next.view.plannedPeriodClose],
-    [0, 850, 1225], 'no second cash deduction for a prior purchase');
+    [0, 850, 1250], 'no second cash deduction for a prior purchase');
   assert.deepEqual([next.line.target.amount, next.line.stillToPayBack.amount, / \/ \$55<\/i>/.test(next.row)],
     [55, 55, false], 'one prior unpaid purchase remainder reaches Forecast without becoming new spending');
   assert.equal(next.line.target.priorPurchaseRemaining, 55);
