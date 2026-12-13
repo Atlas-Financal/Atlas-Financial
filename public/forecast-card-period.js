@@ -987,9 +987,13 @@
       // D10 is a detail publication, not a new input to the period figures.
       // Use the same active rows as Spent. Card-side receipts, rewards and
       // unidentified credits are separate evidence, not paying-side activity.
+      // A credit of unknown purpose can change net Spent, but cannot
+      // invalidate separate purchases. Keep the same active rows, never
+      // replaced holds, and retain the usual gap when no charge is known.
+      const showCharges = spent.amount !== null || (creditOnly && posted.some(row => row.kind === 'charge'));
       const activity = card.payerActivity && {
         asOf: pub.through || null,
-        charges: spent.amount === null ? null : rows.filter(outgoing).map(transactionOf).sort(byDate),
+        charges: showCharges ? rows.filter(outgoing).map(transactionOf).sort(byDate) : null,
         payments: card.payerActivity.posted,
         pendingPayments: pub.role === 'current' ? card.payerActivity.pending : null,
         cardSide: rows.filter(row => !outgoing(row)).map(transactionOf).sort(byDate),

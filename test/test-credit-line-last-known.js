@@ -191,6 +191,16 @@ function membersAgree(r, label) {
     assert.equal(warm.line.transactions.find(t => t.kind === 'credit-unconfirmed').amount, -10);
     assert.deepEqual(warm.s.creditBreakdown, current.s.creditBreakdown);
     assert.deepEqual(warm.s.surplus, current.s.surplus);
+    for (const data of [refresh.data, refresh.thin.data]) {
+      const rendered = await loadStackPage({ data });
+      const sheet = rendered.sandbox.StackSheet.html(rendered.context(), 'card:travelvisa')
+        .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+      assert.match(sheet, /Spent —/);
+      assert.equal(sheet.split('Invented grocer').length - 1, 3);
+      assert.equal(sheet.split('Invented grocer $' + amount).length - 1, amount === 37 ? 2 : 1);
+      assert.equal(sheet.split('Payment sent').length - 1, 1);
+      assert.doesNotMatch(sheet, /\$10\b/);
+    }
   }
 
   console.log('4. Contradictory evidence is not papered over');
