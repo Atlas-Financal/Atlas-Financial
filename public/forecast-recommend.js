@@ -3742,6 +3742,17 @@
     let previousPeriodClose = null;
     let previous = null;
     let swept = 0;
+    // The daily walk keeps protected card money in the bank balance
+    // and names it in the floor. The Bills remainder has already set it
+    // aside. Compare the two independent reserves before excluding it.
+    const liveSweep = current?.paydaySweep != null && !!split;
+    const peer = liveSweep ? split.peerCents : 0;
+    const bills = current?.billsAccountPeriodBalance;
+    const cardHold = bills?.status === 'ready' && sim?.cardPurchaseCoverage?.status === 'ready'
+      ? savingsCents(bills.household?.requiredCashFloor) : null;
+    const floorCents = savingsCents(sim?.requiredCashFloor), bufferCents = savingsCents(sim?.buffer);
+    const reserved = cardHold > 0 && floorCents != null && bufferCents != null
+      && floorCents - bufferCents === cardHold ? cardHold : null;
     for (const view of views) {
       if (view.lookback || !['active', 'future'].includes(view.role)) continue;
       const start = view === current ? asOf : view.start;
@@ -3767,8 +3778,7 @@
         // spending balance when comparing it with the pooled daily path.
         const sweep = previous && (previous.role === 'future' || paydayOpts.livePayday)
           ? savingsCents(previous.paydaySweep) : 0;
-        const peer = current?.paydaySweep != null && split ? split.peerCents : 0;
-        if (sweep == null || (sweep > 0 && sweep !== previousPeriodClose - peer)) { supported = false; continue; }
+        if (sweep == null || (!liveSweep && sweep > 0 && sweep !== previousPeriodClose)) { supported = false; continue; }
         swept += sweep;
         const days = sim.daily.filter(day => day.date >= start && day.date <= end)
           .map(day => ({ date: day.date, cents: Number.isFinite(day.balance) ? Math.round(day.balance * 100) - swept : null }));
@@ -3780,6 +3790,22 @@
           || path.days.some((day, index) => day.date !== addDays(start, index) || !Number.isSafeInteger(day.cents))) {
         supported = false;
         continue;
+      }
+      // Do not let the prior card reserve reappear as free cash after
+      // payday. Require the same difference at both ends. Never adjust
+      // a saved close, Savings credit, bank reading or spending limit.
+      const bankClose = path.days.at(-1).cents;
+      if (liveSweep && previous) {
+        const accountOpening = savingsCents(view.opening, true);
+        if (accountOpening == null) { supported = false; continue; }
+        const difference = path.opening - peer - accountOpening;
+        if (difference !== 0) {
+          const accountClose = savingsCents(view.plannedPeriodClose, true);
+          if (difference !== reserved || path.floor < difference || accountClose == null
+              || bankClose - peer - accountClose !== difference) { supported = false; continue; }
+          path = { ...path, opening: path.opening - difference, floor: path.floor - difference,
+            days: path.days.map(day => ({ ...day, cents: day.cents - difference })) };
+        }
       }
       const low = path.days.reduce((a, b) => a.cents <= b.cents ? a : b);
       const first = path.days.find(day => day.cents < 0);
@@ -3823,7 +3849,7 @@
           causes: ['Bills account'], household };
       }
       cashAssessmentByPeriod.set(view, account || household);
-      previousPeriodClose = last.cents;
+      previousPeriodClose = bankClose;
       previous = view;
     }
   }

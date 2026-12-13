@@ -58,6 +58,8 @@ function postedPayment(amount) {
 function read(world, minimum, rows, options = {}) {
   const input = world(rows, { ...options, identity: { rules: [], billPaymentPayees: [] }, edit(candidate) {
     candidate.data.plan.obligations[0].amount = minimum;
+    if (options.followingBill) candidate.data.plan.bills.push({ id: 'following-bill', label: 'Invented bill',
+      frequency: 'once', date: '2026-10-04', amount: options.followingBill, payingAccount: 'chequing-a', confidence: 'confirmed' });
     for (const account of candidate.payload.accounts) {
       account.last_fetch = candidate.asOf + 'T17:00:00Z';
       account.plaid_last_successful_update = candidate.asOf + 'T17:00:00Z';
@@ -169,6 +171,22 @@ function proveSmallCardMinimumUntilPaid() {
     const budgeted = verified([purchase, ...postedPayment(60)]);
     assert.equal(budgeted.view.plannedPeriodClose, 1350);
     assert.equal(budgeted.next[0].opening, 0, 'no loose principal after a payment allocated to a budgeted purchase');
+    // Of the 60 payment, 25 met the minimum and 35 funds the
+    // purchase. The remaining 65 stays protected in the bank, so after
+    // moving 1,325 the next payday starts with zero available in Bills.
+    for (const [followingBill, status, closing] of [[900, 'shortfall', -50], [850, 'covered', 0], [850.01, 'shortfall', -0.01]]) {
+      const observed = read(world, 25, [purchase, ...postedPayment(60)], { reserveSavings, received: true, followingBill });
+      assert.equal(observed.view.paydaySweep, 1325);
+      assert.equal(observed.view.billsAccountPeriodBalance.household.requiredCashFloor, 65);
+      const [next, later] = observed.next;
+      const path = next.stackSummary.cashAssessment;
+      assert.equal(path.opening, 0);
+      assert.equal(path.status, status);
+      assert.equal(path.closing, closing, 'new pay 1000 less the new bill and 150 household hold');
+      assert.equal(path.required, Math.max(0, -closing));
+      assert.equal(later.stackSummary.cashAssessment.closing, Math.round((850 + closing) * 100) / 100,
+        'the 65 already protected is not reserved a second time');
+    }
     const principal = verified([purchase, ...postedPayment(180)]);
     assert.equal(principal.view.paydaySweep, null);
     assert.equal(principal.next[0].opening, null, 'principal beyond the minimum and purchase still blocks carry');
