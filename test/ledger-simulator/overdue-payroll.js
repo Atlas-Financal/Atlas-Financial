@@ -129,9 +129,9 @@ async function proveOverduePayroll() {
   assert.match(late.html, /Surplus after deductions<\/div>[^\n]*class="wf-dash"[^>]*>\u2014<\/span>/u);
   assert.equal(late.period.stackSummary.surplus.terms?.credit, late.period.stackSummary.creditBreakdown.total,
     'the overdue payroll hold keeps the independently published Credit deduction');
-  // Credit is the three unpaid minimums: 34.37 + 11.03 + 80.90 = 126.30. The day-0 groceries (2.11 and 2.12)
-  // are already in Budget. The printed deduction retains its cents.
-  assert.match(late.html, /data-source="stackSummary\.surplus\.terms\.credit">\$126\.30</);
+  // The three unpaid minimums total 34.37 + 11.03 + 80.90 = 126.30. The day-0 groceries (2.11 and 2.12)
+  // are already in Budget, leaving 122.07 of additional planned cost.
+  assert.match(late.html, /data-source="stackSummary\.surplus\.terms\.credit">\$122\.07</);
   assert.equal(late.period.stackSummary.credit.totals.minimumsDue.amount, 126.30);
   assert.equal(late.period.stackSummary.credit.totals.minimumsPaidCapped.amount, 0);
 

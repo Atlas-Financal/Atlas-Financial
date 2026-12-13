@@ -98,11 +98,11 @@ async function proveCashRefusalPresentation() {
     live.active.available, live.active.fromTodayFunding.availableNow, live.active.plannedPeriodClose].every(value => value == null),
     'mixed withholds every figure built on the withheld opening cash (no mixed-day sum)');
   assert.equal(liveSummary.cashAssessment.status, 'unknown');
-  // Seed 73, in cents. Pay less two invoices, five allowances and three minimums.
-  const result = 231442 - (1314 + 6576) - (30000 + 3 * 2713 + 10000) - (3437 + 8090 + 1103);
+  // Seed 73, in cents. Pay less two invoices, five allowances and three minimums less 2.11 and 2.12 inside Budget.
+  const result = 231442 - (1314 + 6576) - (30000 + 3 * 2713 + 10000) - (3437 + 8090 + 1103 - 211 - 212);
   assert.equal(liveSummary.surplus.amount, result / 100);
   assert.equal(liveSummary.surplus.trust, 'estimated');
-  assert.match(live.waterfall, /data-source="stackSummary\.surplus\.amount">\+\$1,627\.83<\/span>/u);
+  assert.match(live.waterfall, /data-source="stackSummary\.surplus\.amount">\+\$1,632\.06<\/span>/u);
   assert.ok(Number.isFinite(live.next.stackSummary.surplus.amount), 'mixed keeps the next chip printing');
   assert.equal(live.next.opening, null, 'mixed withholds the next opening, projected from unconfirmed cash');
   assert.match(live.trust, /A required spendable-cash balance is dated before today/,
