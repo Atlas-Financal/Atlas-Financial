@@ -4114,9 +4114,16 @@ function addOffDueBillHits(input, rules, billIds, postedIdCount, eventHits) {
     }
 
     for (const [id, tx] of byId) {
-      if (claimed.has(id) || tx.recurringId || LM_FOUND_ITEM.has(tx) || LM_MATCHED.has(tx)
+      // #2491 (Dot's FINISH, #2307 7666143169): a posted debit's own native recurring ID, exactly equal to this rule's
+      // single configured recurring ID and uniquely owned by it, is itself the recurring-item link, so it needs no earlier
+      // receipt or item read to re-prove it. Any other native ID (different, shared, or on a rule with several ids) is
+      // still skipped here and never falls through to the note or history proofs.
+      const linkedId = tx.recurringId == null ? '' : String(tx.recurringId).trim();
+      const directLink = !!linkedId && recurringIds.length === 1 && linkedId === recurringIds[0]
+        && rule[RULE_SET_RECURRING_OWNERS]?.get(linkedId)?.size === 1;
+      if (claimed.has(id) || (tx.recurringId && !directLink) || LM_FOUND_ITEM.has(tx) || LM_MATCHED.has(tx)
         || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)) continue;
-      const exactNote = billPaidTie(tx, [rule]);
+      const exactNote = billPaidTie(tx, [rule]) || directLink;
       const description = offDueBankDescription(tx);
       const earlier = exactNote ? [] : history.filter(prior => prior.account === tx.providerAccountId
         && prior.description === description && prior.postedOn < tx.date);
