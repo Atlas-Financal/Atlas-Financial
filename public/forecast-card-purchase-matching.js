@@ -1281,7 +1281,14 @@
           // the destination. Its later issuer mirror is the same debit.
           const confirmedDestination = pair => pair.cash.tx !== pair.card.tx
             || incumbentNotePays(pair.cash) === account;
-          const ownPeriod = start === currentPeriodStart && purchased > 0 && !priorOutstanding && !issues.length
+          // A payment alone proves cash left Bills, not the total spent.
+          // With a missing card feed the Credit fallback still reserves
+          // the minimum. Do not also classify a guessed excess as debt.
+          const ownSync = Array.isArray(packet?.syncEvidence) ? packet.syncEvidence.filter(row => row?.id === account) : [];
+          const ownPeriod = ownSync.length === 1 && ownSync[0].role === 'revolving-credit'
+            && ownSync[0].syncEvidence === 'proven' && !ownSync[0].reason
+            && (ownSync[0].fields?.last_fetch === true || ownSync[0].fields?.plaid_last_successful_update === true)
+            && start === currentPeriodStart && purchased > 0 && !priorOutstanding && !issues.length
             && !payDownOnly.has(account) && !cardIssues.has(account)
             && !period.refunds.length && !period.reversals.length
             && !ambiguousPaymentPeriods.has(paymentPeriodKey(account, start))

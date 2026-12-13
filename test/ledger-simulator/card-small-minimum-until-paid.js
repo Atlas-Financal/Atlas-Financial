@@ -66,6 +66,11 @@ function read(world, minimum, rows, options = {}) {
     if (options.followingBill) candidate.data.plan.bills.push({ id: 'following-bill', label: 'Invented bill',
       frequency: 'once', date: '2026-10-04', amount: options.followingBill, payingAccount: 'chequing-a', confidence: 'confirmed' });
     for (const account of candidate.payload.accounts) {
+      if (options.missingSync && account.id === 3004) {
+        delete account.last_fetch;
+        delete account.plaid_last_successful_update;
+        continue;
+      }
       account.last_fetch = candidate.asOf + 'T17:00:00Z';
       account.plaid_last_successful_update = candidate.asOf + 'T17:00:00Z';
     }
@@ -232,6 +237,14 @@ function proveSmallCardMinimumUntilPaid() {
     assert.equal(principal.view.paydaySweep, 1270, '1500 less the verified 180 debit and 50 groceries remaining');
     assert.equal(principal.next[0].opening, 0, 'the 80 above target was deducted once');
   }
+
+  // Same observed Bills debit. Without dated card activity the purchase
+  // total is unavailable and Credit already retains the minimum.
+  const uncertain = read(world, 25, [purchase, ...postedPayment(125)],
+    { received: true, missingSync: true });
+  assert.equal(uncertain.view.manualCardPaymentsBeyondMinimum?.spendingCardExcess, undefined);
+  assert.equal(uncertain.view.stackSummary.surplus.terms.credit, 25, 'no second deduction for a guessed excess');
+  assert.equal(uncertain.line.paymentAboveSpending, undefined);
 
   // A rounded repayment does not enlarge the original purchase. If a
   // larger minimum is due, only its remaining balance is still payable.
