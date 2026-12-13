@@ -256,7 +256,8 @@
           bucket.cents += value;
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
           if (destination.trust === 'estimated') bucket.reasons.add(destination.reason || 'card-payment-by-amount');
-          bucket.debits?.push({ date: tx.date, cents: value, ref: tx.coverageRef });
+          bucket.debits?.push({ date: tx.date, cents: value, ref: tx.coverageRef,
+            bills: aliases[0] === primitives.billsAccountId });
           assigned.push({ tx, value, cardId: destination.cardId });
         }
       }
@@ -315,7 +316,8 @@
           protectMinimum(tx, destination.cardId, value);
           bucket.cents += value;
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
-          bucket.debits.push({ date: tx.date, cents: value, ref: tx.coverageRef });
+          bucket.debits.push({ date: tx.date, cents: value, ref: tx.coverageRef,
+            bills: (tx.atlasAccountId || tx.account || tx.accountId) === primitives.billsAccountId });
           if (destination.reason) bucket.reasons.add(destination.reason);
         } else {
           // OD-028: a qualified ordinary outgoing Bills payment with no card
@@ -1074,7 +1076,8 @@
     });
     // Supplemental readings beside an incomplete window must retain
     // the exact two-sided proof below, even for a named debit.
-    if (posted && evidence.fullCoverage && !assignedElsewhere && !evidence.laterMinimum
+    if (posted && evidence.fullCoverage && evidence.debits.length && evidence.debits.every(d => d.bills)
+      && !assignedElsewhere && !evidence.laterMinimum
       && !minimumPayerFigures.has(card.payerPaid) && cents(spent.amount) >= 0) {
       const trust = weakest(spent.trust, posted.trust);
       if (trust !== 'unavailable') return {

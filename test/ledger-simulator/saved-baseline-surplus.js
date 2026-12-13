@@ -135,7 +135,7 @@ async function proveSavedBaselineSurplus() {
     'the recorded balance leaves the historically supported Credit deduction intact');
   assert.match(legacy.page.blockHtml('waterfall'), /Balance after deductions[\s\S]*\$790[\s\S]*As of Oct/);
   const legacyHtml = legacy.page.blockHtml('waterfall');
-  assert.match(legacyHtml, /data-source="stackSummary.credit.totals.minimumsDue.amount">\$25</);
+  assert.match(legacyHtml, /data-source="stackSummary.surplus.deductions.credit">\$25</);
   assert.match(legacyHtml, /data-source="stackSummary.bills.other">\$0</);
   assert.match(legacyHtml, /data-source="stackSummary.bills.mortgage">\$0</);
   assert.match(legacyHtml, /data-source="stackSummary.surplus.amount" data-unpublished="true"/);

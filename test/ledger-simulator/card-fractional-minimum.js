@@ -60,7 +60,9 @@ async function proveFractionalMinimumDoesNotHidePeer() {
     assert.deepEqual(record(mixed.peer[key]), record(valid.peer[key]), 'retain exact peer ' + key);
   }
   assert.equal(row(mixed, peer), row(valid, peer), 'served peer row and trust match valid control');
-  assert.match(mixed.sheet(peer), /✓/, 'the peer remains checked');
+  assert.equal(row(mixed, peer), '', 'the covered minimum drops out');
+  assert.match(mixed.sheet(peer).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '),
+    /Minimum \$24 Paid back \$24 Still owing \$0/, 'the paid peer keeps its full progress');
   assert.equal(mixed.bad.minimum.amount, null, 'fractional cents are not rounded into a known amount');
   assert.equal(mixed.bad.minimum.trust, 'unavailable');
   assert.ok(!mixed.bad.minimum.reasons.includes('no-minimum-due-in-period'), 'unknown is not no minimum due');

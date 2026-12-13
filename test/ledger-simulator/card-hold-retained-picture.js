@@ -170,7 +170,7 @@ async function checkRefreshAndReplay(multi = false) {
       assert.equal(Object.hasOwn(Snapshot.pageOptions(clear, periods).cardLiveOverlay, 'scopedCardRefresh'), false);
       const unapplied = { ...scoped, liveOverlay: { ...scoped.liveOverlay, applied: false } };
       assert.equal(Snapshot.pageOptions(unapplied, periods).cardLiveOverlay, null, 'an unapplied overlay cannot admit scope');
-      assert.doesNotMatch(page.blockHtml('credit'), /Purchases to confirm|As of|<small(?! class="stack-credit-bal)/);
+      assert.doesNotMatch(page.blockHtml('credit'), /Purchases to confirm|As of|<small(?! class="stack-credit-bal|>Subtotal<\/small>)/);
       const shell = page.document.getElementById('stack-root');
       assert.match(shell.querySelector('[data-stack-updated]').textContent, /Sep.*20/);
       assert.match(shell.querySelector('[data-stack-refresh-status]').textContent, /Purchases to confirm|purchases to confirm/);
@@ -244,7 +244,7 @@ async function checkRefreshAndReplay(multi = false) {
       assert.equal(nativePage.status(), 'rendered');
       assert.match(nativePage.document.getElementById('stack-root')
         .querySelector('[data-stack-updated]').textContent, /Sep.*20/);
-      assert.doesNotMatch(nativePage.blockHtml('credit'), /<small(?! class="stack-credit-bal)|As of|Purchases to confirm/);
+      assert.doesNotMatch(nativePage.blockHtml('credit'), /<small(?! class="stack-credit-bal|>Subtotal<\/small>)|As of|Purchases to confirm/);
       for (const [reason, change] of [
         ['native account disagreement', input => { input.payload.transactions[2].account_id = 3007; }],
         ['shared destination', input => { input.payload.transactions.push({ ...input.payload.transactions[2],
@@ -428,9 +428,8 @@ async function checkRefreshAndReplay(multi = false) {
           assert.match(cardHtml, /stack-credit-of.*not available/);
           assert.doesNotMatch(cardHtml, /Paid back|is-good/);
           const dropdown = page.blockHtml('waterfall').split('data-debt-id="triangle"')[1]?.split('</li>')[0] || '';
-          assert.match(dropdown, /confirmedPaymentSent\.amount"[^>]*>\$8</, 'the dropdown reads the same confirmed payment');
-          assert.match(dropdown, /target\.amount" data-unpublished="true"/, 'the dropdown does not print an exact target');
-          assert.equal((dropdown.match(/\$8\b/g) || []).length, 1, 'the dropdown displays the payment once');
+          assert.doesNotMatch(dropdown, /target\.amount"|\$8\b/, 'no payment-only row in the money due list');
+          assert.equal((cardHtml.match(/Confirmed payment sent \$8/g) || []).length, 1, 'one named payment on the card');
           const answer = buildPacket({ data: published, periods: { monthly: [] }, questionsMarkdown: '' })
             .current.creditRepayments.lines.find(row => row.id === 'triangle');
           assert.equal(answer.confirmedPaymentSent, 8);

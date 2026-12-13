@@ -218,13 +218,14 @@
     return lines.map((line, index) => {
       if (!line) return '';
       const spent = line.spent?.amount;
-      const openMinimum = line.minimum?.amount > 0 && line.minimumCovered?.value !== true;
+      const openMinimum = line.minimumCovered?.value !== true && (line.minimum?.amount > 0
+        || line.minimum?.reasons?.includes('minimum-amount-unqualified'));
       const progress = spent > 0 && line.id !== 'heloc' && line.currentPurchaseRemainder?.amount !== 0;
       if (!progress && !openMinimum) return '';
       const path = 'stackSummary.credit.lines.' + index;
       const figure = field => {
         const value = line[field]?.amount;
-        if (!isAmount(value)) return DASH;
+        if (!isAmount(value)) return `<span data-source="${path}.${field}.amount" data-unpublished="true">${DASH}</span>`;
         return `<span class="n${est(view, path + '.' + field + '.trust')}" data-source="${path}.${field}.amount">${escape(repaymentMoney(value))}</span>`;
       };
       const paid = figure(progress ? 'currentPurchaseRepayment' : 'minimumPaid');
