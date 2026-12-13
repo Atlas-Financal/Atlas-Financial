@@ -96,6 +96,7 @@
     get coverageEvidenceComplete() { return coverageEvidenceComplete; },
     get coverageRowFor() { return coverageRowFor; },
     get coverageRowCard() { return reconcileCardPurchases.coverageRowCard; },
+    get independentCardPlan() { return reconcileCardPurchases.independentCardPlan; },
     get lastUnbudgetedPrincipal() { return reconcileCardPurchases.lastUnbudgetedPrincipal; },
     get coveringSpan() { return coveringSpan; },
     get currentPeriodActualsPacket() { return currentPeriodActualsPacket; },

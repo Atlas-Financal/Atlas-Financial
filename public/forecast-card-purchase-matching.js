@@ -71,6 +71,7 @@
   // already reduced the cash being carried. Use the payer's day, which can
   // differ from the card credit's day. No extra transaction data is published.
   const lastUnbudgetedPrincipal = new WeakMap();
+  const independentCardPlans = new WeakMap();
   function withCoverageCard(row, card) {
     if (card) coverageRowCards.set(row, card);
     return row;
@@ -520,6 +521,7 @@
     // left Bills is still deducted (LEAD 15 ruling 4, #1965 7363360899).
     const payDownBeyond = [];
     let principalDay = null;
+    let independentPlan = null;
     // Lead blocker on #1394: an early payment (no minimum in its own pay
     // period) first meets the card's next minimum occurrence, which the next
     // period still reserves; only the rest is beyond it. Each next occurrence
@@ -718,6 +720,7 @@
         leg.tx.savingsPostingEvidence ?? null, leg.tx.tdCardPaymentIdentity ?? null, leg.tx.cardPaymentNoteDestination ?? null,
         leg.tx.cardPaymentNoteByAmount ?? null, leg.tx.cardPaymentDestination ?? null, leg.tx.minimumCategoryDebt ?? null,
         leg.tx.parentId ?? null, leg.tx.paymentAllocation ? 1 : 0, leg.tx.contradictoryEvidence ? 1 : 0]);
+      const namedGroups = [];
       const interchangeableAssignment = (cardLegs, cashLegs, reserveLegs) => {
         const assigned = new Map();
         const allCash = [...cashLegs, ...reserveLegs];
@@ -730,12 +733,12 @@
           if (group.length !== cash.length) continue;
           // Mutual: every debit matches exactly this group of receipts and no other.
           if (!cash.every(c => { const back = cardLegs.filter(other => matches(other, c)); return back.length === group.length && group.every(g => back.includes(g)); })) continue;
-          // Household minimum only (Dale and Grok G2, #2488). In this
+          // Household minimum evidence (Dale and Grok G2, #2488). In this
           // closed graph every possible pairing names the same card.
           // Preserve the whole debit set, never pick a receipt for a
           // debit. The ordinary pairing rule below still requires the
           // same day and remains authoritative for individual links.
-          if (opts.onMinimumGroup && group[0] === leg
+          if (group[0] === leg && (opts.onMinimumGroup || cash.every(c => c.tx.cardMinimumOwned === true))
               && group.every(g => g.account === leg.account && isTdCardPaymentCredit(g.tx))
               && cash.every(c => notePays(c) === leg.account && c.tx.cardPaymentNoteDestination === leg.account
                 && c.tx.cardPaymentNoteByAmount === false && c.account === cash[0].account
@@ -760,7 +763,14 @@
                   && cash.filter(l => l.tx.date <= tx.date).length > index
                   && group.filter(l => l.tx.date <= tx.date).length > index)
                   && new Set(returns.map(tx => tx.coverageRef)).size === returns.length) {
-                minimumGroups.push({ card: leg.account, debits: cash.map(c => c.tx.coverageRef), returnCount: returns.length });
+                if (opts.onMinimumGroup) {
+                  minimumGroups.push({ card: leg.account, debits: cash.map(c => c.tx.coverageRef), returnCount: returns.length });
+                }
+                // Retain the set, never a pairing. Only already qualified
+                // minimum debits can support the separate plan check.
+                if (!returns.length && cash.every(c => c.tx.cardMinimumOwned === true && c.account === BILLS_ACCOUNT_ID)) {
+                  namedGroups.push({ account: leg.account, cash, receipts: group });
+                }
               }
             }
           }
@@ -1533,6 +1543,24 @@
             // Another card's or period's unproved principal still blocks the transfer.
             principalDay = unmatchedPrincipalDay;
           }
+          // When every posted dollar already sits inside this period's
+          // budget, changing which receipt belongs to which named debit
+          // cannot change the deduction. Cash and settlement stay held.
+          const named = namedGroups.length === 1 && namedGroups[0];
+          if (named && named.account === account && start === currentPeriodStart
+              && !priorOutstanding && !interest && !allocatedLater && !cutoffMinimum
+              && minimums.length === 1 && !minimums[0].held && !minimums[0].carriedFrom && !minimums[0].missed
+              && minimums[0].covered === minimums[0].cents && minimums[0].cents > 0
+              && paidIn > 0 && paidIn <= purchased && period.purchases.every(ordinaryPurchase)
+              && !period.refunds.length && !period.reversals.length
+              && ownSync.length === 1 && ownSync[0].role === 'revolving-credit' && ownSync[0].syncEvidence === 'proven' && !ownSync[0].reason
+              && (ownSync[0].fields?.last_fetch === true || ownSync[0].fields?.plaid_last_successful_update === true)
+              && (ownSync[0].cardLagDays == null || ownSync[0].cardLagDays === 0)
+              && sortedPayments.length === named.cash.length
+              && sortedPayments.every(p => !p.scheduled && named.cash.includes(p.cash) && !laterPayments.has(p.cash.tx))
+              && [...named.cash, ...named.receipts].every(l => periodOf(l.tx.date) === start)) {
+            independentPlan = { account, start, purchased, paidIn, receipts: new Set(named.receipts.map(r => r.tx.coverageRef)) };
+          }
           const shortfall = state.queue.reduce((sum, row) => sum + Math.max(0, remainingCents(row)), 0);
           if (repaymentCarryCandidates && start === previousPeriodStart && purchased > 0) {
             // Use the observed purchase cohort and gross settled card payments. The minimum-first
@@ -2166,6 +2194,14 @@
         if (supported) opts.onMinimumGroup(group);
       }
     }
+    if (independentPlan && !principalDay && !cardIssues.size && !pendingPaymentLeg && !pendingUnsortedCards.size
+        && !purposeUnconfirmed.length && !destinationUnconfirmed.length && !sourceUnconfirmed.length
+        && !minimumMovementHolds.size && issues.length === independentPlan.receipts.size
+        && issues.every(i => i.code === 'coverage-payment-pair-ambiguous' && independentPlan.receipts.has(i.ref))
+        && new Set(issues.map(i => i.ref)).size === issues.length) {
+      const { account, start, purchased, paidIn } = independentPlan;
+      independentCardPlans.set(publication, { account, start, purchased, paidIn });
+    }
     if (principalDay) lastUnbudgetedPrincipal.set(publication, principalDay);
     if (!paymentLinks) return { publication, annotations, householdVisibleRefs: visibleRefs, notedCreditPairs: noteReceipts,
       ...(derivedPolicy ? { coveragePolicy: derivedPolicy } : {}) };
@@ -2370,9 +2406,11 @@
   }
 
   reconcileCardPurchases.coverageRowCard = row => coverageRowCards.get(row);
+  reconcileCardPurchases.independentCardPlan = coverage => independentCardPlans.get(coverage);
   reconcileCardPurchases.lastUnbudgetedPrincipal = coverage => lastUnbudgetedPrincipal.get(coverage);
   reconcileCardPurchases.clonePublication = (source, coverageRowTransactions) => {
     const copy = structuredClone(source);
+    if (independentCardPlans.has(source)) independentCardPlans.set(copy, independentCardPlans.get(source));
     if (lastUnbudgetedPrincipal.has(source)) lastUnbudgetedPrincipal.set(copy, lastUnbudgetedPrincipal.get(source));
     for (const key of ['payments', 'toConfirm']) {
       for (const [i, row] of (source[key] || []).entries()) {

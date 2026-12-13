@@ -46,9 +46,9 @@ function read(world, minimum, rows, options = {}) {
   const input = world(rows, { ...options, identity: { rules: [], billPaymentPayees: [] }, edit(candidate) {
     if (minimum === null) candidate.data.plan.obligations = [];
     else candidate.data.plan.obligations[0].amount = minimum;
-    if (options.cutoff) candidate.data.plan.obligations[0].statementOccurrences = [{
+    if (options.cutoff || options.statement) candidate.data.plan.obligations[0].statementOccurrences = [{
       scheduledDate: '2026-10-01', dueDate: '2026-10-01', minimum,
-      paymentsReflectedThrough: options.cutoff, currency: 'cad', confidence: 'confirmed',
+      ...(options.cutoff ? { paymentsReflectedThrough: options.cutoff } : {}), currency: 'cad', confidence: 'confirmed',
     }];
     if (options.limit != null) candidate.data.debts[0].limit = options.limit;
     if (options.mixed) candidate.data.plan.budget.categories = [
@@ -65,6 +65,10 @@ function read(world, minimum, rows, options = {}) {
       }
       account.last_fetch = candidate.asOf + 'T17:00:00Z';
       account.plaid_last_successful_update = candidate.asOf + 'T17:00:00Z';
+      if (options.staleCard && account.id === 3004) {
+        account.last_fetch = account.plaid_last_successful_update = account.updated_at =
+          account.balance_last_update = '2026-09-26T17:00:00Z';
+      }
     }
   } });
   if (options.received) {
@@ -301,6 +305,57 @@ function proveSmallCardMinimumUntilPaid() {
     { payee: 'INTEREST CHARGES', category_name: 'Interest' }];
   const current = (rows, options = {}) => read(world, 25, rows,
     { asOf: '2026-10-01', received: true, reserveSavings: true, ...options });
+  // One confirmed statement. Two independent $25 debit notes name
+  // this card. The receipt links are ambiguous but no possible pairing
+  // changes what is inside the $150 household allowance.
+  const grouped = [charge(80), ...instalment(25, '2026-09-25'), ...instalment(25, '2026-09-27')];
+  const groupedRead = (rows, options = {}) => current(rows, { statement: true, ...options });
+  for (const rows of [grouped, grouped.slice().reverse()]) {
+    const result = groupedRead(rows);
+    const { view, line, bill } = result;
+    const scopedData = { ...result.data, liveOverlay: { ...result.data.liveOverlay, scopedCardRefresh: true } };
+    const scoped = Forecast.recommend(scopedData.plan, Forecast.budgetAsOf(scopedData), Forecast.budgetRecommendInputs(scopedData));
+    const active = scoped.payPeriodViews.find(p => p.role === 'active');
+    assert.equal(scoped.sharedCardRefresh, true);
+    assert.equal(active.stackSummary.surplus.amount, 850, 'server-scoped page retains the same independent plan');
+    assert.equal(active.balanceAfterDeductions, null);
+    assert.equal(active.plannedPeriodClose, null);
+    assert.equal(active.billsAccountPeriodBalance.amount, null);
+    assert.equal(active.fromTodayFunding.availableNow, null);
+    assert.equal(active.paydaySweep, null);
+    assert.ok(active.stackSummary.credit.lines.every(l => l.cardActivityHold === true));
+    assert.equal(line.minimumCovered.value, true);
+    assert.equal(line.minimumPaid.amount, 25);
+    assert.equal(line.paidBack.amount, 50);
+    assert.equal(line.currentPurchaseRemainder.amount, 30);
+    assert.equal(bill.status, 'PAID');
+    assert.equal(view.stackSummary.surplus.amount, 850, '1000 income less 150, independent of receipt ordering');
+    assert.equal(view.stackSummary.surplus.terms.credit, 0);
+    assert.equal(view.stackSummary.surplus.trust, 'estimated');
+    assert.equal(view.billsAccountPeriodBalance.amount, null);
+    assert.equal(view.fromTodayFunding.availableNow, null);
+    assert.equal(view.paydaySweep, null);
+    assert.equal(result.next[0].opening, null);
+    assert.equal(view.cardPurchaseCoverage.status, 'unavailable');
+    assert.deepEqual(line.activity.payments.map(tx => tx.date).sort(), ['2026-09-25', '2026-09-27']);
+  }
+  const unnamed = grouped.map(row => row[0] === 'bills' ? [...row.slice(0, 4), { ...row[4], notes: null }] : row);
+  const unresolved = groupedRead(unnamed);
+  assert.notEqual(unresolved.line.minimumCovered.value, true);
+  assert.equal(unresolved.view.stackSummary.surplus.amount, null, 'amount alone cannot prove a destination');
+  for (const [rows, opts] of [
+    [[charge(49.99), ...grouped.slice(1)]], [grouped.slice(1)], [grouped, { statement: false }],
+    [grouped, { missingSync: true }], [grouped, { staleCard: true }], [[...grouped, interest(5)]],
+    [[...grouped, pendingPayment(25)]],
+    [[...grouped, ['bills', 25, '2026-09-26', 'cash']]],
+    [[...grouped, ['card', 25, '2026-09-29', 'purchase',
+      { payee: 'PAYMENT REVERSED', original_name: 'PAYMENT REVERSED', category_name: 'Transfer' }]]],
+    [[...grouped, ['card', -10, '2026-09-29', 'refund']]],
+  ]) {
+    assert.equal(groupedRead(rows, opts).view.stackSummary.surplus.amount, null,
+      'extra principal, missing proof and other gaps stay held');
+  }
+
   const linked = [
     ['card', 25, '2026-09-24', 'purchase', { id: 991000, is_group_parent: true }],
     [...charge(50), { id: 991001, group_parent_id: 991000 }],

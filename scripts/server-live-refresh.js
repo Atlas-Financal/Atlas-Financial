@@ -170,7 +170,11 @@ if (!isMainThread) {
                 const scope = scoped.cardPurchaseCoverage?.refreshHoldCards;
                 const shared = scoped.sharedCardRefresh === true;
                 if (scoped.scopedCardRefresh === true && current?.balanceAfterDeductions === null
-                  && current.stackSummary?.surplus?.amount === null
+                  && (current.stackSummary?.surplus?.amount === null
+                    || (current.stackSummary?.surplus?.basis === 'independent-budgeted-card-payments'
+                      && Number.isFinite(current.stackSummary.surplus.amount)
+                      && current.stackSummary.surplus.amount === advice.payPeriodViews.find(view => view.role === 'active')?.stackSummary?.surplus?.amount
+                      && current.fromTodayFunding?.availableNow === null && current.paydaySweep === null))
                   && (shared ? !lines || lines.every(line => line.cardActivityHold === true)
                     : scope?.every(card => lines?.some(line => line.id === card.cardId && line.cardActivityHold === true)))) {
                   data = candidate;

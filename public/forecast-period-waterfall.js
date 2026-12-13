@@ -18,7 +18,7 @@
   billOccurrenceRequirementUnknown, billOffPaydayWaterfall, billPricedPerOccurrence, billRowsAmountUnknown,
   billsAccountPeriodBalance, incomeDepositAccountId, budgetAllowanceDays, budgetRowRemaining, budgetSavingsCashSeed, calendarBillSections,
   calendarIncomeContribution, calendarIncomeSections, calendarOccurrenceRepresented, calendarPeriodPurchases,
-  cardCoverageAnnotation, cardCoverageHolderFor, cardCoverageState, cardCoverageTrust, cardEstimateCause,
+  independentCardPlan, cardCoverageAnnotation, cardCoverageHolderFor, cardCoverageState, cardCoverageTrust, cardEstimateCause,
   cardMatchEstimateEligible, cardMatchPeriodRemaining, cardMatchQualification, cardMinimumState,
   cardMinimumUnreadableNames, cardReserveShortfallDisclosure, cardStrictEstimateBasis, cardTargetBeyondMinimum,
   cashWalkDate, classifyCurrentPeriodTransaction, commitmentCashDate, commitmentFlexibility,
@@ -919,6 +919,7 @@
     const cardCoverage = probeCardCoverage(plan, asOf, calendarOpts);
     const scopedRefresh = calendarOpts.cardLiveOverlay?.scopedCardRefresh === true
       && cardCoverage.status === 'unavailable';
+    const independent = scopedRefresh && independentCardPlan(cardCoverage);
     const scopedCards = scopedRefresh && cardCoverage.cardMinimumPayments?.status !== 'unavailable'
       ? cardCoverage.refreshHoldCards || [] : [];
     const calendar = calendarBillSections(plan, asOf, calendarOpts);
@@ -1159,7 +1160,9 @@
           budgetOpts.cycle = picked.cycle;
         }
       }
-      if (role === 'active' && scopedRefresh) {
+      // An ambiguity confined to individual receipts of fully named
+      // payments cannot change independently observed category spending.
+      if (role === 'active' && scopedRefresh && independent?.start !== window.start) {
         budgetOpts.scopedCardCategories = scopedCards.filter(card => card.periodStart === budgetOpts.cycle?.start)
           .map(card => card.budgetRow);
         // Without exact-card proof, hold the planning terms as before.
@@ -1597,10 +1600,11 @@
           cardCoverage.unconfirmedCards || [], displayMinimums) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
       const cardAdjustmentCents = !lookback && scopedRefresh ? null : cardAdjusts ? cardCredit.adjustmentCents : 0;
-      const afterHouseholdBudget = afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null
-        && budget.hold != null && cardAdjustmentCents != null
+      const remainderWith = adjustment => afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null
+        && budget.hold != null && adjustment != null
         ? roundCent(afterBills - budget.hold - itemSpend.cents / 100 - heldSpend.cents / 100 - beyondMinimum.cents / 100
-          - cardAdjustmentCents / 100) : null;
+          - adjustment / 100) : null;
+      const afterHouseholdBudget = remainderWith(cardAdjustmentCents);
       const budgetHoldTermTrust = typeof budget.hold === 'number' && Number.isFinite(budget.hold)
         ? (budget.coverageLost === true ? 'unavailable'
           : budget.holdTrust === 'estimated' ? 'estimated' : 'calculated') : 'unavailable';
@@ -1646,16 +1650,21 @@
       // never calculated merely because the amount is numeric.
       const annualSavingsNeedTrust = periodWaterfallTotalTrust(
         annualSavingsWindowEvents, annualSavingsNeed, annualSavingsNeedAmount);
-      const predictedEndingBalanceTerms = composeBalanceAfterDeductionsTerms(
+      const termsWith = (balance, adjustment) => composeBalanceAfterDeductionsTerms(
         incomeTotal,
         periodBillLoad,
         planUnavailable ? null : budget.hold,
-        balanceAfterDeductions,
+        balance,
         itemSpend?.cents > 0 ? itemSpend.cents / 100 : 0,
         heldSpend?.cents > 0 ? heldSpend.cents / 100 : 0,
         beyondMinimum?.cents > 0 ? beyondMinimum.cents / 100 : 0,
-        cardAdjustmentCents ? cardAdjustmentCents / 100 : 0
+        adjustment ? adjustment / 100 : 0
       );
+      const predictedEndingBalanceTerms = termsWith(balanceAfterDeductions, cardAdjustmentCents);
+      // The display proof never enters the cash walk, repayment or opening.
+      const independentTerms = independent?.start === window.start && role === 'active' && cardAdjusts
+        && balanceAfterDeductionsTrustExceptCard !== 'unavailable' && cardCredit.remainderTrust !== 'unavailable'
+        ? termsWith(remainderWith(cardCredit.adjustmentCents), cardCredit.adjustmentCents) : null;
       const cashAfterBills = !planUnavailable && paydayBoundaryOpening
         && incomeAdded != null && closeBillLoad != null
         ? roundCent((Number(opening) || 0) + incomeAdded - closeBillLoad)
@@ -2213,6 +2222,7 @@
       // the spending card target. Include it once in the Stack Credit term,
       // leaving category spending and the amount still owed unchanged.
       if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
+        ...(independentTerms ? { independentTerms } : {}),
         ...(role === 'active' && cardAdjusts && beyondMinimum?.spendingCardExcess && Number.isSafeInteger(cardCredit.creditCents)
           ? { creditCents: cardCredit.creditCents + beyondMinimum.spendingCardExcess } : {}),
         ...(displayMinimums ? { minimumDisclosure: true } : {}) });

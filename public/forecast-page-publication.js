@@ -11,7 +11,7 @@
     businessDaysAfter, MISSING_DEPOSIT_BUSINESS_DAYS,
     billsAccountTransactionsByPublication, calendarIncomeContribution, currentPeriodActualsPacket, historicalIncomeRowUnproven,
     expandEvents, financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
-    householdInternalMovements, householdRowSpent, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff, skipSplitParent,
+    householdInternalMovements, householdRowSpent, independentCardPlan, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff, skipSplitParent,
   } = lookup;
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
   // reshaped by Dale to Income − Bills − Budget − Mortgage − Credit). The one
@@ -399,14 +399,35 @@
         view.paydayTransferDate = actual.asOf;
         view.predictedEndingBalanceTerms = null;
       }
-      const saved = actual || stackSurplus(view, bills);
+      const planTerms = result?.scopedCardRefresh && !view.householdActualsUnavailable
+        && opts?.openingCash?.status !== 'unavailable' && opts?.scheduledAmounts?.status !== 'unavailable'
+        && result.cardMinimumPayments?.status !== 'unavailable' && opts?.incomeReconciliation?.status !== 'unavailable'
+        ? cardCredit?.independentTerms : null;
+      const saved = actual || stackSurplus(view, bills, planTerms);
       const surplus = revisedBudget(view, saved, opts, asOf) || saved;
       // #1980: a card purchase Forecast cannot match holds the whole operating
       // answer. The page reaches this view only when no earlier reliable picture
       // replaced it, so the surplus is withheld, never a figure that a pay-down
       // card's new purchase could push above what the last good read supports.
       // A lookback period is already closed: today's unmatched purchase cannot move it, so it keeps its figure.
-      if (result && result.cardCoverageUnavailable === true && view.role !== 'lookback' && !laggedPeriodTerms.has(view)) {
+      // A closed group of named payments can leave only the receipt
+      // links unknown. Read the engine's private proof and its existing
+      // figures. Never restore a cash projection or a transfer from it.
+      const proof = result?.cardCoverageUnavailable && view.role === 'active'
+        && !view.capturedClose && independentCardPlan(result.cardPurchaseCoverage);
+      const provedLine = proof && proof.start === view.start && currentLines?.find(line => line.id === proof.account);
+      const independent = provedLine && cardCredit?.adjusts && provedLine.minimumCovered?.value === true
+        && provedLine.deduction?.amount === 0 && provedLine.deduction.trust === 'calculated'
+        && stackCents(provedLine.spent?.amount) === proof.purchased
+        && stackCents(provedLine.currentPurchaseRepayment?.amount) === proof.paidIn
+        && (planTerms || view.predictedEndingBalanceTerms)?.closes === true && Number.isFinite(surplus.amount)
+        && (planTerms?.balanceAfterDeductions ?? view.balanceAfterDeductions) === surplus.amount
+        && surplus.trust !== 'unavailable' && !actual;
+      if (independent) {
+        surplus.trust = 'estimated';
+        surplus.basis = 'independent-budgeted-card-payments';
+      }
+      if (result && result.cardCoverageUnavailable === true && view.role !== 'lookback' && !laggedPeriodTerms.has(view) && !independent) {
         // The terms stay: the waterfall reads its independent deductions (Credit, bills) from them.
         surplus.amount = null;
         surplus.trust = 'unavailable';
@@ -1363,7 +1384,7 @@
     return { ...saved, amount: (Math.round(saved.amount * 100) - delta) / 100, asOf: latest };
   }
 
-  function stackSurplus(view, bills) {
+  function stackSurplus(view, bills, planTerms) {
     const projected = view.evidenceState === 'projected';
     // OD-099: a saved close reads the exact surplus it saved, never a rebuild and never Balance After Deductions. A close
     // with none (every legacy close) leaves it unavailable. Its saved tag is read as saved, never stronger.
@@ -1376,13 +1397,13 @@
       return { amount: null, terms: null, trust: 'unavailable', projected: false, reason: STACK_SURPLUS_UNAVAILABLE };
     }
     const lagged = laggedPeriodTerms.get(view);
-    const terms = lagged || view.predictedEndingBalanceTerms;
+    const terms = lagged || planTerms || view.predictedEndingBalanceTerms;
     const item = terms && isStackFigure(terms.savingsItemSpending) ? terms.savingsItemSpending : 0;
     const unexplained = view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0;
     const { mortgage, cardMinimums, other } = bills || {};
     const known = isStackFigure(view.incomeTotal) && isStackFigure(view.budgetHold)
       && isStackFigure(other) && isStackFigure(mortgage) && Array.isArray(cardMinimums)
-      && isStackFigure(lagged?.balanceAfterDeductions ?? view.balanceAfterDeductions) && isStackFigure(unexplained) && unexplained >= 0
+      && isStackFigure(lagged?.balanceAfterDeductions ?? planTerms?.balanceAfterDeductions ?? view.balanceAfterDeductions) && isStackFigure(unexplained) && unexplained >= 0
       && !!terms && view.operatingPlanUnavailable !== true;
     const historical = (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose;
     const snapshot = historical ? periodRecordedSnapshotByPeriod.get(view) : undefined;
@@ -1451,7 +1472,7 @@
         household: (stackCents(view.budgetHold) + stackCents(unexplained)) / 100,
         mortgage, credit: creditCents / 100,
         ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}) },
-      trust: lagged ? 'estimated' : view.balanceAfterDeductionsTrust || 'calculated',
+      trust: lagged || planTerms ? 'estimated' : view.balanceAfterDeductionsTrust || 'calculated',
       projected,
     };
   }
