@@ -331,9 +331,9 @@
   function sheetHtml(line, h, view) {
     const { esc: escape, date: formatDate, head } = h;
     const payment = line.paymentAboveSpending || line.currentPurchaseRepayment;
-    // Spending may be fully repaid while a larger minimum is still
-    // open. Show Forecast's remaining obligation alongside the full debit.
-    const left = line.paymentAboveSpending && line.minimumCovered?.value === false
+    // A statement minimum can still be open when payments equal or
+    // exceed spending. Use Forecast's remaining obligation in either case.
+    const left = line.currentPurchaseRemainder?.amount === 0 && line.minimumCovered?.value === false
       ? line.stillToPayBack : line.currentPurchaseRemainder;
     const together = [line.spent, payment, left].map(amountOf);
     const exact = together.every(num) && together.some(n => !Number.isInteger(n));

@@ -120,7 +120,8 @@ async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum
   assert.doesNotMatch(html, /wf-credit-deduction|Deducted/, 'no second Credit deduction');
   const line = id => view.stackSummary.credit.lines.find(row => row.id === id);
   const surplus = text(html.match(/<div class="wf-slab" data-row="surplus">[\s\S]*?<\/section>/)?.[0] || '');
-  return { view, views: ctx.recommendation.payPeriodViews, line, rowOf, tile, surplus };
+  const sheet = id => text(page.sandbox.StackSheet.html(ctx, 'card:' + id));
+  return { sheet, view, views: ctx.recommendation.payPeriodViews, line, rowOf, tile, surplus };
 }
 
 async function proveCreditDropdownPlannedRepayment() {
@@ -224,6 +225,17 @@ async function proveCreditDropdownPlannedRepayment() {
   const preCutoff = datedPayment(17, '2026-09-19');
   const postCutoff = datedPayment(16, '2026-09-21');
   const issuerOpts = { minimum: 24, asOf: '2026-09-22', issuerCutoff: '2026-09-20' };
+  // The issuer has already reflected the first payment. Even an exact
+  // match to this period's spending cannot settle the remaining minimum.
+  for (const sent of [80, 100]) {
+    const paid = await read(world, [...datedPayment(sent, '2026-09-19'),
+      ['card', 80, '2026-09-22', 'purchase']], issuerOpts);
+    assert.equal(paid.line('travelvisa').currentPurchaseRemainder.amount, 0);
+    assert.equal(paid.line('travelvisa').minimumCovered.value, false);
+    assert.equal(paid.rowOf('travelvisa'), 'Travel Minimum $0 / $24');
+    assert.ok(paid.sheet('travelvisa').includes('Spent $80 Paid back $' + sent + ' Still owing $24 Transactions'),
+      paid.sheet('travelvisa'));
+  }
   const issuer = await read(world, [...preCutoff, ...postCutoff], issuerOpts);
   assert.equal(issuer.line('travelvisa').stillToPayBack.amount, 8, 'the issuer minimum still has eight left');
   assert.equal(issuer.line('travelvisa').minimumPaid.amount, 16, 'the payment already reflected does not fill the paid numerator');
