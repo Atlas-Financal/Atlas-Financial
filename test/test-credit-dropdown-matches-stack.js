@@ -119,7 +119,10 @@ async function run() {
     && JSON.stringify(t1.currentSpent.reasons) === JSON.stringify(t1.currentRepaid.reasons) && t1.currentSpent.reasons.length > 0,
   'Forecast withholds both current-spending totals together, for the same reasons (one set of cards behind both)');
   const head1 = readCreditHead(page1.blockHtml('credit'));
-  ok(head1.raw === '—' && head1.paid === null && head1.target === null, 'Credit card header prints one dash (it printed $40 / $120 before #2281 b)');
+  // Partial result (Dot's FINISH #2307 7636657465): the head prints Forecast's display-only subtotal of the cards with a complete pair, with the note
+  // naming them, and never the old $40 / $120 paid back / target pair (those stay published above as controls).
+  ok(/^\$\d[\d,]* \/ \$\d[\d,]* Subtotal for: /.test(head1.raw) && !/\$40 \/ \$120/.test(head1.raw) && t1.currentSubtotal && t1.currentSubtotal.ids.length > 0,
+    'Credit card header prints the subtotal pair and its note, not the old $40 / $120 (the totals stay withheld)');
 
   const wf1 = page1.sandbox.StackWaterfall.html(ctx1, { creditOpen: true });
   ok(!/≥/.test(wf1), 'zero ≥ marks in the Credit dropdown (scenario 1)');

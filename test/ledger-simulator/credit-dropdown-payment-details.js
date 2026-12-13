@@ -158,7 +158,10 @@ async function proveZeroFloorWithCoveredSibling() {
     // #2281 (b): the published coverage above is the control. The stack head prints the current-spending totals, withheld here (the second card has no
     // spent figure), so it reads one dash and is green in neither case (it was green for the quiet case when it read the published coverage).
     const credit = page.blockHtml('credit');
-    assert.match(credit, /data-stack-credit-total data-unpublished>—</);
+    // Partial result: Forecast's display-only subtotal (Dot's FINISH #2307 7636657465) prints with its note when a card has a complete pair; else the dash.
+    assert.equal([totals.currentSpent.amount, totals.currentRepaid.amount].join(), ',');
+    if (totals.currentSubtotal) assert.match(credit, /data-stack-credit-total data-stack-credit-partial>[\s\S]*?data-stack-credit-subtotal>Subtotal for: /);
+    else assert.match(credit, /data-stack-credit-total data-unpublished>—</);
     assert.equal(credit.split('stack-credit-exp')[0].includes('stack-credit-x is-good'), false);
     const secondRow = view.stackSummary.creditBreakdown.rows.find(row => row.debtId === 'cashback');
     // Its target is a zero only because new charges are unknown (a dash in the stack): the card keeps a dash row either way.

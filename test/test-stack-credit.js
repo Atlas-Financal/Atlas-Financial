@@ -277,6 +277,17 @@ console.log('2b. the head: total paid back / total target from Forecast\'s total
   ok(!/is-good/.test(head(headOf(undefined, covered))), 'the same totals in an upcoming period: no green');
   ok(!/is-good/.test(head(headOf(undefined, { ...covered, currentRepaid: fig2(350, 'unavailable') }, CURRENT))),
     'covered on trust unavailable: no green');
+  // The partial head's subtotal (Dot's FINISH #2307 7636657465): printed only when both head sides are withheld, as a pair with the visible
+  // note naming the included cards by their listed labels; never green, never a bar fill; the complete head ignores a stray subtotal.
+  const sub = { ids: ['travelvisa'], spent: fig2(100), repaid: fig2(100) };
+  const none = { ...probe, currentRepaid: fig2(null, 'unavailable'), currentSpent: fig2(null, 'unavailable') };
+  const partialHtml = headOf(undefined, { ...none, currentSubtotal: sub }, CURRENT);
+  ok(/data-stack-credit-subtotal>Subtotal for: Blue Visa</.test(head(partialHtml)) && /\$100<\/span><i> \/ \$100/.test(head(partialHtml)),
+    'a partial head prints the subtotal pair and the visible note naming the included card');
+  ok(!/is-good/.test(head(partialHtml)) && /width:0%/.test(head(partialHtml)), 'a fully repaid subtotal is never green and draws no bar');
+  ok(!/data-stack-credit-subtotal/.test(head(headOf(undefined, { ...probe, currentSubtotal: sub }, CURRENT))), 'a complete head ignores a stray subtotal');
+  ok(!/data-stack-credit-subtotal/.test(head(headOf(undefined, { ...none, currentSubtotal: { ...sub, ids: ['gone'] } }, CURRENT))) && /—/.test(head(headOf(undefined, { ...none, currentSubtotal: { ...sub, ids: ['gone'] } }, CURRENT))),
+    'a subtotal naming a card that is not listed prints the dash and no note');
   // One card overpaid, another short: the sum reaches the target but Forecast does not publish it covered, so no green.
   // CONTROL (the old assertion's inputs, kept): the old paid back / target / covered flag no longer reach the head at all.
   const oldOnly = headOf(undefined, { ...probe, paidBack: fig2(900), targetCovered: { value: true, trust: 'calculated', reasons: [] } }, CURRENT);
