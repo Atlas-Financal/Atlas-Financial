@@ -1513,25 +1513,25 @@
   // allocated, and no issue is raised. A posted or owner-recorded payment for
   // the same occurrence wins, so a payment is never both pending and sent.
   // Returns the set of id@due keys the row builder reads.
-  function cardMinimumPendingKeys(plan, asOf) {
+  function cardMinimumPendingKeys(plan, asOf, list = 'pendingPayments', field = 'pendingOn') {
     const keys = new Set();
     const packet = plan?.cardMinimumCategoryEvidence;
     const day = value => typeof value === 'string' && ISO_CALENDAR_DATE.test(value)
       && new Date(value + 'T00:00:00Z').toISOString().slice(0, 10) === value;
     if (packet?.source !== 'lunchmoney-minimum-category' || !day(packet.asOf) || !day(asOf)
-        || packet.asOf > asOf || !Array.isArray(packet.pendingPayments)) return keys;
+        || packet.asOf > asOf || !Array.isArray(packet[list])) return keys;
     const posted = minimumCategoryEvidence(plan, asOf);
     const counts = new Map();
-    for (const p of packet.pendingPayments) counts.set(p?.id + '@' + p?.scheduledDate, (counts.get(p?.id + '@' + p?.scheduledDate) || 0) + 1);
-    for (const p of packet.pendingPayments) {
+    for (const p of packet[list]) counts.set(p?.id + '@' + p?.scheduledDate, (counts.get(p?.id + '@' + p?.scheduledDate) || 0) + 1);
+    for (const p of packet[list]) {
       const row = (plan.obligations || []).find(r => r && r.id === p?.id);
       if (!row || row.effect !== 'payment' || row.nonCash
           || !['triangle', 'mbna', 'tdcc', 'cashback', 'travelvisa'].includes(row.debtId)
-          || !day(p.scheduledDate) || !day(p.pendingOn) || p.pendingOn > packet.asOf
+          || !day(p.scheduledDate) || !day(p[field]) || p[field] > packet.asOf
           || counts.get(p.id + '@' + p.scheduledDate) !== 1
           || occurrences(row, p.scheduledDate, p.scheduledDate).length !== 1
-          || (Array.isArray(row.sentPayments) && row.sentPayments.some(o => o && o.scheduledDate === p.scheduledDate))
-          || (posted?.payments || []).some(o => o.id === p.id && o.scheduledDate === p.scheduledDate)) continue;
+          || (list === 'pendingPayments' && (Array.isArray(row.sentPayments) && row.sentPayments.some(o => o && o.scheduledDate === p.scheduledDate)
+          || (posted?.payments || []).some(o => o.id === p.id && o.scheduledDate === p.scheduledDate)))) continue;
       keys.add(p.id + '@' + statementOccurrenceDate(plan, p.id, p.scheduledDate));
     }
     return keys;

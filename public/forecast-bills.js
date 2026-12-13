@@ -569,6 +569,10 @@
     const pendingMinimum = !paid && !inside && !sent && !pendingLinked
       && event.kind === 'obligation' && event.effect === 'payment'
       && cardMinimumPendingKeys(plan, asOf).has(event.id + '@' + due);
+    // The proof for this exact card occurrence was withdrawn by a later qualifying reversal: Bills keeps its own verdict (the
+    // minimum stays due); Credit reads this flag and shows no paid check from the gross paying-side cash.
+    const paymentReversed = !paid && !inside && !pendingLinked && event.kind === 'obligation' && event.effect === 'payment'
+      && cardMinimumPendingKeys(plan, asOf, 'reversedPayments', 'reversedOn').has(event.id + '@' + due);
     // A minimum the card ledger already covered with a posted payment: that
     // cash left Bills once, in posted cash, so only an uncovered remainder
     // stays due. The planned amount must equal the ledger's due.
@@ -614,6 +618,7 @@
           remaining: (minimumCovered.due - minimumCovered.covered) / 100, minimumCoverage: minimumCovered.evidence } : {}),
       ...(trustedBasis ? { settlementBasis: trustedBasis } : {}),
       ...(pendingLinked ? { paymentPending: true } : {}),
+      ...(paymentReversed ? { paymentReversed: true } : {}),
       ...(pendingMinimum && !minimumCovered ? { status: 'pending', paymentPending: true } : {}),
       ...(partlyPaid && !sent && !minimumCovered && !trustedBasis ? partlyPaid : {}),
       ...occurrenceTrustFields(event),

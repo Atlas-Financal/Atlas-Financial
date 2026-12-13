@@ -175,7 +175,7 @@ function observe(input) {
       verifiedIndependentOwnerDebitIds })) continue;
     // A posted reversal of this categorized movement withdraws derived proof.
     // A generic purchase refund is not silently interpreted as a payment reversal.
-    const reversed = transactions.some(other => other !== tx && other.pending !== true
+    const reversal = transactions.find(other => other !== tx && other.pending !== true
       && other.currency === 'cad' && iso(other.date) && other.date >= tx.date && other.date <= asOf
       && ((other.minimumCategoryDebt === debtId && other.amount < 0
         && mapping(other)?.canonical?.id === map.canonical.id)
@@ -187,7 +187,15 @@ function observe(input) {
           && matchesReversalIdentity?.(other, target.row))
         || (/payment.*revers|revers.*payment/i.test(`${other.payee || ''} ${other.originalName || ''}`)
           && mapping(other)?.canonical?.id === debtId)));
-    if (reversed) continue;
+    if (reversal) {
+      // Proof withdrawn for this card row and occurrence only: no debit or reversal identity, no amount, no text
+      // (Forecast.cardMinimumPendingKeys reads it like pendingPayments). Present only when a withdrawal exists.
+      const reversals = packet.reversedPayments = packet.reversedPayments || [];
+      const seen = reversals.find(r => r.id === target.row.id && r.scheduledDate === target.original);
+      if (!seen) reversals.push({ id: target.row.id, scheduledDate: target.original, reversedOn: reversal.date });
+      else if (reversal.date > seen.reversedOn) seen.reversedOn = reversal.date;
+      continue;
+    }
     hits.push({ tx, map, amount, debitId, explicit: !!explicit, byNote: !!byNote, ...target });
   }
   for (const hit of hits) {
