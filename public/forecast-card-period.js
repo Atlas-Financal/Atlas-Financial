@@ -933,6 +933,9 @@
           if (row.pending) spentReasons.push('includes-pending');
         } else if (row.kind === 'charge' || row.kind === 'interest' || row.kind === 'refund') {
           spentCents += value;
+          // Only a credit matched to a purchase in this period reaches
+          // this branch. Reduce the counted cost as well as the target.
+          if (row.kind === 'refund') chargeCents += value;
           // A charge is a household purchase, a card-paid bill or a savings item (the classifier's spend / bill / savings-item):
           // each is already deducted above the Credit line (the Household budget hold, the bills, the item term), except a
           // savings-tagged charge its item's pot pays (#1804, #1893): nothing above deducts it, so it is kept apart.
@@ -958,6 +961,7 @@
         : figure(spentCents / 100, spentTrust, spentReasons);
       // The charges inside Spent that are already deducted above (desk ruling (E), #1573): read on the same rows as Spent,
       // so withheld exactly when Spent is. Internal to this module, like paidPosted: stackCreditLines reads it.
+      chargeCents = Math.max(0, chargeCents);
       const chargesCounted = blocked(spentReasons) ? figure(null, null, gaps.concat(spentReasons))
         : figure(chargeCents / 100, spentTrust, spentReasons);
       // #1723: a card credit whose purpose is unconfirmed (a payment's receipt, or a refund) withholds Spent, but it can only
@@ -1170,10 +1174,10 @@
   function rememberMinimumBillRows(minimums, rows) {
     if (minimums.length) minimumBillRows.set(minimums, rows.filter(part => part?.part === 'cardMinimum'));
   }
-  function earlyMinimumPayments(minimums, start, cycleOf, expectedMinimums) {
+  function earlyMinimumPayments(minimums, start, cycleOf, expectedMinimums, unresolvedArrears) {
     const result = new Map();
     const billRows = minimumBillRows.get(minimums) || [];
-    const ownMinimums = new Set();
+    const ownMinimums = new Map();
     currentMinimumCards.set(result, ownMinimums);
     for (const { debtId } of minimums) {
       const rows = billRows.filter(part => part.debtId === debtId);
@@ -1183,9 +1187,17 @@
         result.set(String(debtId), { amount: null, trust: 'unavailable', reasons: ['card-payment-reversed'], reversed: true });
         continue;
       }
+      // Keep the prior obligation protected, whether shown separately
+      // or possibly rolled into the issuer's new total. Only a single
+      // current minimum can share this period's purchase plan.
+      const current = rows.filter(p => p.row && !p.row.carriedRemainder && p.row.date >= start);
+      if (current.length === 1 && Number.isSafeInteger(current[0].cents)) {
+        const held = (unresolvedArrears || []).filter(m => m.debtId === debtId)
+          .reduce((sum, m) => sum + (cents(m.maximumAdditional) ?? current[0].cents), 0);
+        ownMinimums.set(String(debtId), Math.max(0, current[0].cents - held));
+      }
       if (rows.length !== 1) continue;
       const { row } = rows[0];
-      if (row && !row.carriedRemainder && row.date >= start) ownMinimums.add(String(debtId));
       // These fields come from Forecast.minimumPaymentFor, not from a card
       // amount, pending row, or an inferred matching date.
       if (!['paid', 'partial'].includes(row.householdPaymentStatus)
@@ -1403,13 +1415,14 @@
       // pending charges, and Savings-backed purchases out of this proof.
       const source = published(cardId);
       let planned = 0;
-      if (spill && publication.role === 'current' && currentMinimumCards.get(split?.occurrencePaid)?.has(String(cardId))
-          && issuerLeft === null && !scoped(cardId) && !hasUnassignedReversal
+      const shareable = currentMinimumCards.get(split?.occurrencePaid)?.get(String(cardId));
+      if (spill && publication.role === 'current' && shareable > 0
+          && !scoped(cardId) && !hasUnassignedReversal
           && source?.postedCoverage === 'complete-provider-response') {
         for (const row of source.posted) {
           if (budgetedPurchases.has(row) || row.kind === 'refund') planned += cents(row.amount);
         }
-        planned = Math.max(0, Math.min(planned, spill));
+        planned = Math.max(0, Math.min(planned, spill, shareable));
       }
       const ordinaryKept = spill - Math.min(spill, Math.max(genericPaid, planned));
       const kept = spill - Math.min(spill, Math.max(genericPaid, occurrenceCents, planned));
@@ -1466,7 +1479,12 @@
       }
       const potOffset = Math.max(0, cents(target.amount) - targetCents);
       const due = Math.max(0, targetCents - (countedCents || 0));
-      const netted = Math.min(beyond, Math.max(0, due - minimumCents));
+      // Spending-card excess is measured after interest. Only a larger
+      // over-limit requirement can still overlap that cash.
+      const alreadyMet = split?.spendingExcess?.has(card.id)
+        ? Math.max(minimumCents, cents(target.newCharges) || 0) : null;
+      const netted = Math.min(due, beyond, Math.max(0,
+        alreadyMet === null ? due - minimumCents : targetCents - alreadyMet));
       const { kept, trust: spillTrust } = unpaidMinimumSpill(targetCents, countedCents || 0, minimumCents, card.id, occurrenceMinimumPaid);
       const amount = due - netted + kept;
       // The two parts of target − deduction, published so a reader can show them without subtracting totals (OD-033; desk,

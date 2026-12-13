@@ -46,6 +46,10 @@ function read(world, minimum, rows, options = {}) {
   const input = world(rows, { ...options, identity: { rules: [], billPaymentPayees: [] }, edit(candidate) {
     if (minimum === null) candidate.data.plan.obligations = [];
     else candidate.data.plan.obligations[0].amount = minimum;
+    if (options.cutoff) candidate.data.plan.obligations[0].statementOccurrences = [{
+      scheduledDate: '2026-10-01', dueDate: '2026-10-01', minimum,
+      paymentsReflectedThrough: options.cutoff, currency: 'cad', confidence: 'confirmed',
+    }];
     if (options.limit != null) candidate.data.debts[0].limit = options.limit;
     if (options.mixed) candidate.data.plan.budget.categories = [
       { id: 'groceries', label: 'Groceries', class: 'essential', from: ['Groceries'], plannedPayday: 90, plannedWeekly: 45, confidence: 'confirmed' },
@@ -289,6 +293,39 @@ function proveSmallCardMinimumUntilPaid() {
     assert.equal(result.view.stackSummary.surplus.amount, close - OPENING);
     assert.equal(result.view.paydaySweep, transfer, 'a transfer cannot exceed the planned remainder');
     assert.equal(result.next[0].opening, transfer == null ? null : 0);
+  }
+
+  // One economic ledger, independent of the order or grouping of deliveries.
+  const charge = amount => ['card', amount, '2026-09-22', 'purchase'];
+  const interest = amount => ['card', amount, '2026-09-26', 'purchase',
+    { payee: 'INTEREST CHARGES', category_name: 'Interest' }];
+  const current = (rows, options = {}) => read(world, 25, rows,
+    { asOf: '2026-10-01', received: true, reserveSavings: true, ...options });
+  const linked = [
+    ['card', 25, '2026-09-24', 'purchase', { id: 991000, is_group_parent: true }],
+    [...charge(50), { id: 991001, group_parent_id: 991000 }],
+    ['card', -25, '2026-09-24', 'refund', { id: 991002, group_parent_id: 991000 }],
+  ];
+  for (const items of [linked, [charge(25)]]) {
+    const { view, line } = current([...items, interest(20)]);
+    assert.equal(line.spent.amount, 45);
+    assert.equal(line.minimumCovered.value, false);
+    assert.equal(view.stackSummary.surplus.terms.credit, 20, 'the net 25 in Budget cannot erase interest');
+    assert.equal(view.stackSummary.surplus.amount, 830);
+  }
+  for (const payment of [instalment(165, '2026-09-29'),
+    [...instalment(135, '2026-09-27'), ...instalment(30, '2026-09-29')]]) {
+    const { view, line } = current([charge(80), interest(60), ...payment]);
+    assert.equal(line.deduction.amount, 60);
+    assert.equal(view.manualCardPaymentsBeyondMinimum.spendingCardExcess, 25);
+    assert.equal(view.stackSummary.surplus.amount, 765, '1000 less 150, 60 interest and 25 extra principal');
+    assert.equal(view.plannedPeriodClose, 1265);
+  }
+  for (const cutoff of [null, '2026-09-21']) {
+    const { view, line, bill } = current([charge(80)], { cutoff });
+    assert.equal(view.stackSummary.surplus.amount, 850, 'a cutoff alone changes no planned dollars');
+    assert.equal(line.minimumCovered.value, false);
+    assert.equal(bill.remaining, 25);
   }
 
   // A rounded repayment does not enlarge the original purchase. If a

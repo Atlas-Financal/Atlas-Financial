@@ -2053,10 +2053,7 @@
     return row.commitmentCost ? { ...copy, commitmentCost: unavailableCommitmentCost(asOf) } : copy;
   }
 
-  // Grok Bot (Plan #6, 1795043398.586159): manual-card (MBNA, Triangle)
-  // payments beyond the minimum on this cycle, as the card ledger allocated
-  // them (reconcileCardPurchases' payDownBeyondMinimum). Read, never
-  // recomputed: one authority. Posted cash debits dated in the cycle only.
+  // Sum only dated, reconciled excess payments in this cycle (Plan #6).
   function manualCardBeyondMinimumCycle(coverage, cycle, asOf) {
     const out = { cents: 0, rows: [] };
     if (!coverage || !cycle || !savingsDate(cycle.start)) return out;
@@ -2068,7 +2065,10 @@
       if (cents == null) return null;
       if (!(cents > 0)) continue;
       out.cents += cents;
-      if (row.spendingCardExcess === true) out.spendingCardExcess = (out.spendingCardExcess || 0) + cents;
+      if (row.spendingCardExcess === true) {
+        out.spendingCardExcess = (out.spendingCardExcess || 0) + cents;
+        (out.spendingCards ||= new Set()).add(row.account);
+      }
       const entry = byCard.get(row.account) || { account: row.account, accountLabel: row.accountLabel || null, cents: 0, count: 0 };
       entry.cents += cents; entry.count += 1;
       byCard.set(row.account, entry);
@@ -12744,14 +12744,13 @@
   // takes: Credit − the card minimums the bills already deduct, in cents (either sign). A card minimum the publication has
   // no line for keeps its minimum as its deduction (no evidence of more), so with no card evidence the adjustment is 0 and
   // the remainder is main's. A withheld deduction withholds the adjustment (null): never zero, never more certain.
-  // Grok Bot's conditions on netting cash paid beyond a minimum (Plan #6, relayed by the lead): (1) only a POSTED payment
-  // already tied to that card counts (the card ledger's payDownBeyondMinimum: posted household-cash debits it paired to the
-  // card); (2) only within the cycle the target belongs to, never an earlier one; (3) a payment already counted elsewhere
-  // is not netted again (the part paying the minimum is the bill; payDownBeyondMinimum holds only the part beyond it). The
-  // cycle is this one bound: the target's own pay-period window. Grok Bot (Plan #6): "Yes, the pay period works as 'the
-  // cycle' for #1573, since the target is set per pay period."
+  // Plan #6: only posted cash tied to this card and pay period can
+  // offset a deduction. Preserve its purpose and any unresolved arrears.
+  // The actual payment and its dated cash movement never change.
   function cardTargetBeyondMinimum(cardCoverage, window, asOf) {
-    return window ? manualCardBeyondMinimumCycle(cardCoverage, { start: window.start, end: window.end }, asOf) : null;
+    const terms = window && manualCardBeyondMinimumCycle(cardCoverage, window, asOf);
+    if (terms) terms.unresolvedArrears = cardCoverage?.unresolvedArrears;
+    return terms;
   }
   // The trust the Credit deduction lends Balance After Deductions and the Surplus (#1573 review 7106640633; the lead's
   // option (c)): the weakest deduction of the lines that can carry uncertainty. Each card the household holds counts,
@@ -12790,8 +12789,9 @@
     const shownMinimums = minimums || displayMinimums;
     const split = shownMinimums ? { cardMinimums: minimums ? minimums.map(card => ({ debtId: card.debtId, amount: card.amount })) : shownMinimums,
       trust: minimums ? splitTrust || 'calculated' : 'unavailable', displayOnly: !minimums,
+      spendingExcess: beyondMinimum?.spendingCards,
       occurrencePaid: CardPeriodMovement.earlyMinimumPayments(shownMinimums, window.start,
-        spendingCycle.bind(null, plan), expectedCreditLineMinimumCents.bind(null, plan)) } : null;
+        spendingCycle.bind(null, plan), expectedCreditLineMinimumCents.bind(null, plan), beyondMinimum?.unresolvedArrears) } : null;
     const beyond = new Map();
     for (const row of (beyondMinimum && Array.isArray(beyondMinimum.rows) ? beyondMinimum.rows : [])) {
       const c = savingsCents(row && row.amount, true);

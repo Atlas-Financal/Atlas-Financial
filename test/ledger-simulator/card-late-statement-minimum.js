@@ -29,7 +29,7 @@ function pair(amount = minimum, note = 'card payment: Travel Visa') {
   ];
 }
 async function read(world, rows, { newer = false, newerAmount = minimum, confirmed = true, reflected = false,
-  withSavings = false, twoCards = false, twoPrior = false, competing = false, represented = null, manual = false, asOf = posted } = {}) {
+  plannedOnly = false, withSavings = false, twoCards = false, twoPrior = false, competing = false, represented = null, manual = false, asOf = posted } = {}) {
   const x = world(rows, { asOf, minimumDate: priorDue, identity, twoCards,
     ...(withSavings ? { reserveSavings: true, savingsOpening: 50 } : {}), edit(example) {
     if (withSavings) {
@@ -46,7 +46,7 @@ async function read(world, rows, { newer = false, newerAmount = minimum, confirm
     if (twoPrior) example.data.plan.obligations.push({ ...row, id: 'another-invented-statement', date: '2026-09-27',
       statementOccurrences: [statement('2026-09-27')] });
     if (newer) example.data.plan.obligations.push({ ...row, id: 'new-invented-statement', date: '2026-10-06',
-      statementOccurrences: [{ ...statement('2026-10-06'), minimum: newerAmount }] });
+      statementOccurrences: plannedOnly ? [] : [{ ...statement('2026-10-06'), minimum: newerAmount }] });
     if (competing) example.data.plan.obligations.push({ ...row, id: 'second-minimum', debtId: 'mbna' });
     if (represented) example.data.plan.opening.representedEvents = [{ id: row.id, date: priorDue, effectiveAsOf: represented }];
     for (const account of example.payload.accounts) account.last_fetch = account.plaid_last_successful_update = account.updated_at;
@@ -193,6 +193,20 @@ async function proveLateStatementMinimum() {
   const unclear = await read(world, [debit], { twoCards: true, competing: true });
   assert.equal(unclear.rows.length, 2, 'a shared undirected debit cannot clear either statement');
   assert.ok(unclear.rows.every(row => row.remaining === 25));
+  // A current grocery purchase offsets only the current minimum. The
+  // older 25 stays protected with or without a combined issuer amount.
+  for (const plannedOnly of [true, false]) {
+    const result = await read(world, [['card', 80, '2026-10-03', 'purchase']], { newer: true, plannedOnly });
+    assert.equal(result.credit.minimum.amount, plannedOnly ? 50 : 25);
+    assert.equal(result.view.stackSummary.surplus.terms.credit, 25);
+    assert.equal(result.view.stackSummary.surplus.amount, 825, '1000 less 150 Budget and 25 earlier minimum');
+    assert.notEqual(result.credit.minimumCovered.value, true);
+    if (!plannedOnly) {
+      assert.equal(result.coverage.unresolvedArrears[0].maximumAdditional, 25);
+      assert.equal(result.view.fromTodayFunding.availableNow, null);
+      assert.equal(result.view.paydaySweep, null);
+    }
+  }
   const lower = await read(world, [], { newer: true, newerAmount: 10 });
   assert.equal(lower.rows[0].remaining, 15, 'only the excess over a newer issuer total needs a separate hold');
   assert.equal(lower.view.plannedPeriodClose, 1325, 'the earlier 25 is protected once, not 25 plus 10');
