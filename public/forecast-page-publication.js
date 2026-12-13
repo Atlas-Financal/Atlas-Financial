@@ -1762,7 +1762,8 @@
       } else if (row.stackBillPaymentEvidence === 'none' && claims.length === 0 && candidates.length === 1) {
         const [candidate] = candidates;
         const misfit = candidate.linkedBillMisfit;
-        const conflict = misfit?.check === 'links disagree' && misfit.otherId && misfit.id !== misfit.otherId
+        const conflict = ((misfit?.check === 'links disagree' && misfit.otherId && misfit.id !== misfit.otherId)
+          || misfit?.check === 'account' || misfit?.check === 'category')
           && view.bills.filter(bill => bill?.id === row.id).length === 1;
         if ((conflict || (misfit?.check === 'amount' && misfit.occurrenceDate === scheduled))
           && !packet.representedActuals.some(item => item?.transactionId === candidate.id
@@ -1776,10 +1777,21 @@
         || !savingsDate(tx.date) || tx.date < view.start || tx.date > view.end
         || tx.date < packet.coverageStart || tx.date > asOf
         || typeof tx.amount !== 'number' || !Number.isFinite(tx.amount) || tx.amount <= 0) continue;
+      if (tx.linkedBillMisfit?.check === 'account') {
+        row.paymentConflict = { reason: 'account' };
+        continue;
+      }
+      if (tx.linkedBillMisfit?.check === 'category') {
+        const { categoryName, confirmedCategoryName } = tx.linkedBillMisfit;
+        row.paymentConflict = categoryName
+          ? { reason: 'renamed', name: categoryName }
+          : { reason: 'removed', name: confirmedCategoryName || null };
+        continue;
+      }
       if (tx.linkedBillMisfit?.check === 'links disagree') {
         const conflict = tx.linkedBillMisfit;
         const other = conflict.id === row.id ? conflict.otherLabel : conflict.label;
-        if (typeof other === 'string' && other.trim()) row.paymentConflictWith = other;
+        if (typeof other === 'string' && other.trim()) row.paymentConflict = { reason: 'links', name: other };
         continue;
       }
       if (tx.billVerifiedNote === true || roundCent(tx.amount) === roundCent(planned)) continue;

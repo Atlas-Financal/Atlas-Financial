@@ -3,8 +3,8 @@
 // 2026-11-17). A posted row whose Lunch Money recurring link, or single
 // "item:" note, names one bill whose rule rejects the row (account, date,
 // amount, ...) is kept cautious: no payee fallback, neither bill settles, the
-// payment counts once as money out to confirm, and its row carries one
-// neutral line "Linked to <bill> but doesn't fit (<check>)".
+// payment counts once as money out to confirm. The Stack page names
+// an account, category or competing bill only inside the affected sheet.
 //
 // Invented household from test/acceptance/harness.js, through the real
 // observer and Forecast, then the real Budget page in headless Chromium when
@@ -210,48 +210,46 @@ function hasBrowser() {
   if (!hasBrowser() || process.env.ATLAS_SKIP_BROWSER === '1') {
     console.log('  SKIP  rendered-page cases: Playwright Chromium is not available here');
   } else {
-    await report('page: the misfit row prints one neutral line naming the bill and the check', () =>
+    // Stack keeps the summary quiet. Open the affected bill itself.
+    async function inspectBill(p, id, expected, paid = false) {
+      const card = p.page.locator('[data-stack-card="bills"]');
+      if (await card.getAttribute('open') === null) await card.locator('summary').click();
+      const row = card.locator('[data-stack-sheet^="bill:' + id + '@"]');
+      H.expect(await row.count() === 1, id + ' has one bill row');
+      H.expect(!!(await row.locator('.sc-ck').innerHTML()) === paid, id + ' settlement check');
+      await row.click();
+      const sheet = p.page.locator('[data-kind="bill"][role="dialog"]');
+      await sheet.waitFor({ state: 'visible' });
+      const details = await sheet.innerText();
+      H.expectIncludes(details, 'Invented ' + id, 'the correct bill opens');
+      if (expected) {
+        H.expect(H.occurrences(details, expected) === 1, 'one conflict explanation on the affected bill');
+        H.expect(await sheet.locator('.stack-sheet-plain').filter({ hasText: expected }).count() === 1,
+          'the explanation is neutral');
+      } else {
+        H.expectNoMatch(details, /Payment (also linked|from a different|category)/, 'no conflict');
+      }
+      await sheet.locator('[data-stack-sheet-close]').click();
+    }
+    await report('page: a different account settles neither bill', () =>
       H.withBudget(MISFITS[0].world(), async p => {
-        const s = await H.snap(p);
-        H.expect(H.occurrences(s.household, "Linked to Invented water but doesn't fit (account)") === 1,
-          'one neutral line on the row');
-        H.expect(await p.page.locator('[data-tx-linked-misfit="water"]').evaluate(e => e.className) === 'household-budget-tx-note',
-          'the line uses the neutral note style, not the alert style');
-        // Grok condition 2: both bills read To confirm while the misfit stands.
-        for (const label of ['Invented water', 'Invented power']) {
-          H.expectMatch(H.bill(s, label), /To confirm/, `${label} reads To confirm`);
-          H.expectNoMatch(H.bill(s, label), /\bPaid\b/, `${label} is not Paid`);
-        }
+        await inspectBill(p, 'water', 'Payment from a different account');
+        await inspectBill(p, 'power', null);
       }));
-    await report('page: the cross-linked payment names both bills in the same note', () =>
+    await report('page: each disputed bill names its peer and neither shows a paid check', () =>
       H.withBudget(crossLinked(), async p => {
-        const s = await H.snap(p);
-        H.expect(H.occurrences(s.household, "Linked to Invented water and Invented power but doesn't fit (links disagree)") === 1,
-          'one note naming both bills');
-      }));
-    await report('page: the renamed category is named in the same note', () =>
-      H.withBudget(renamedCategory(), async p => {
-        const s = await H.snap(p);
-        H.expect(H.occurrences(s.household, "Linked to Invented power but doesn't fit (category \u201cInvented utilities renamed\u201d)") === 1,
-          'one note naming the category');
-      }));
-    await report('page: a removed category names the last confirmed name, else reads plainly removed', async () => {
-      await H.withBudget(removedCategory({ id: '9302', name: 'Invented natural gas' }), async p => {
-        const s = await H.snap(p);
-        H.expect(H.occurrences(s.household, "Linked to Invented power but doesn't fit (category \u201cInvented natural gas\u201d removed)") === 1,
-          'one note naming the removed category');
-      });
-      await H.withBudget(removedCategory('9302'), async p => {
-        const s = await H.snap(p);
-        H.expect(H.occurrences(s.household, "Linked to Invented power but doesn't fit (category removed)") === 1,
-          'one plain removed note');
-      });
+        await inspectBill(p, 'water', 'Payment also linked to Invented power');
+        await inspectBill(p, 'power', 'Payment also linked to Invented water');
+      }, { width: 390 }));
+    await report('page: the renamed category is named inside the bill', () =>
+      H.withBudget(renamedCategory(), p => inspectBill(p, 'power', 'Payment category changed to “Invented utilities renamed”')));
+    await report('page: the removed category names its last confirmed name if available', async () => {
+      await H.withBudget(removedCategory({ id: '9302', name: 'Invented natural gas' }),
+        p => inspectBill(p, 'power', 'Payment category “Invented natural gas” removed'));
+      await H.withBudget(removedCategory('9302'), p => inspectBill(p, 'power', 'Payment category removed'));
     });
-    await report('page: control: a fitting row prints no misfit line', () =>
-      H.withBudget(world(), async p => {
-        const s = await H.snap(p);
-        H.expectExcludes(s.all, "but doesn't fit", 'no misfit line');
-      }));
+    await report('page: the correct bill shows a paid check and no conflict', () =>
+      H.withBudget(world(), p => inspectBill(p, 'water', null, true)));
     await H.closeBrowser();
   }
   console.log(failures ? `\n${failures} failure(s)` : '\nall cases pass');

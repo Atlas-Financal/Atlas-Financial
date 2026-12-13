@@ -110,6 +110,14 @@
     const print = value => Number.isInteger(value) ? money(value) : txMoney(value);
     return { paid: print(bill.actual), left: print(bill.remaining) };
   }
+  function billConflictText(conflict) {
+    if (conflict?.reason === 'links') return 'Payment also linked to ' + conflict.name;
+    if (conflict?.reason === 'account') return 'Payment from a different account';
+    if (conflict?.reason === 'renamed') return 'Payment category changed to “' + conflict.name + '”';
+    if (conflict?.reason === 'removed') return conflict.name
+      ? 'Payment category “' + conflict.name + '” removed' : 'Payment category removed';
+    return '';
+  }
   function billHtml(bill, kicker, v) {
     const observed = kicker === 'Bill' && v.role === 'active' && !v.capturedClose
       && bill.paymentState !== 'partly-paid' && bill.partlyPaidRemainder !== true && !(bill.excess > 0)
@@ -154,8 +162,8 @@
           : (showBillSchedule(bill) && entry?.amountBasis === 'schedule' && headAmount !== null ? plain('Planned') : '')
           + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry?.trust, v)}">${amountHtml(headAmount)}</div>`)
       + (pending && !paid && headAmount === null && num(bill.planned) ? plain('Planned ' + money(bill.planned)) : '')
-      + (!paid && v.role === 'active' && !v.capturedClose && bill.paymentConflictWith
-        ? plain('Payment also linked to ' + bill.paymentConflictWith)
+      + (!paid && v.role === 'active' && !v.capturedClose && bill.paymentConflict
+        ? plain(billConflictText(bill.paymentConflict))
         : !observed && bill.status === 'to confirm' ? plain('To confirm') : '')
       + (pending ? plain('Payment pending') : '')
       + (partial ? dates + plain(bill.payerLabel || '')
