@@ -110,6 +110,24 @@ function evidenceFor(report, id) {
   const pendingBoth = await fetched([[pending]], [pending]);
   eq(pendingBoth.transactions.filter(t => t.id === 5003).length, 1, 'pending in both queries: one copy');
 
+  // Only the completed, later query establishes a revised amount.
+  for (const [first, second] of [[15, 16], [16, 15]]) {
+    const got = await fetched([[{ ...pending, amount: first }]], [{ ...pending, amount: second }]);
+    eq(got.transactions.map(t => t.amount), [second], 'one revised hold from the later query');
+    eq(observeWith(got.transactions).report.currentPeriodActuals.transactionCoverage, 'complete',
+      'the revised amount does not block unrelated figures');
+    const sameRead = await fetched([[{ ...pending, amount: first }], [{ ...pending, amount: second }]]);
+    const { report } = observeWith(sameRead.transactions);
+    eq(evidenceFor(report, 5003).map(e => [e.transition, e.disagreeingFields]),
+      [['pending-duplicate-conflict', ['amount']]], 'conflicting holds reach the identity check in both orders');
+    eq(report.collapsedTransactions.some(t => t.providerTransactionId === '5003'), false,
+      'neither disputed amount becomes spending');
+    eq(report.currentPeriodActuals.transactionCoverage, 'incomplete', 'pending conflict cannot certify coverage');
+  }
+
+  const moved = await fetched([[pending]], [{ ...pending, account_id: 3002, amount: 16 }]);
+  eq(moved.transactions.length, 2, 'a change of account cannot be resolved as a revised amount');
+
   // Posted/pending union: the window has it posted, the pending query still
   // has it pending. The first (posted) copy is kept, as before.
   const union = await fetched([[row(5004, 30)]], [row(5004, 30, { is_pending: true })]);

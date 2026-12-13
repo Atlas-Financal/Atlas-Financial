@@ -24,6 +24,7 @@
  */
 
 const fs = require('fs');
+const { isDeepStrictEqual } = require('node:util');
 const path = require('path');
 const http = require('http');
 const https = require('https');
@@ -908,8 +909,9 @@ function classifyPendingCoverage(raw) {
 // Merge the paginated window with the pending universe. The same provider
 // id legitimately appears in both (a pending row, or a pending/posted union
 // across the two queries). A later copy is dropped when it is byte-identical
-// to a kept copy, or when it is pending (a second pending copy is never
-// counted twice). A later posted copy is always kept, whatever arrived
+// to a kept copy or is pending behind an already posted row. Keep distinct
+// pending copies for the same conflict checks as direct fixture input.
+// A later distinct posted copy is always kept, whatever arrived
 // first, so collapseByProviderTransactionId decides: a pending/posted pair
 // becomes one posted row, and two different posted records for one id are a
 // posted duplicate with incomplete coverage, exactly as for direct fixture
@@ -918,10 +920,11 @@ function rawPosted(tx) {
   return tx.is_pending !== true;
 }
 
-function mergeTransactionsById(primary, extra) {
+function mergeTransactionsById(primary, extra, pendingUniverseIdentified) {
   const out = [];
   const kept = new Map();
-  for (const tx of [].concat(primary || [], extra || [])) {
+  const all = [].concat(primary || [], extra || []);
+  for (const [index, tx] of all.entries()) {
     if (!tx || !isTrustworthyTransactionId(tx.id)) {
       out.push(tx);
       continue;
@@ -929,13 +932,23 @@ function mergeTransactionsById(primary, extra) {
     const id = String(tx.id);
     const copies = kept.get(id);
     if (!copies) {
-      kept.set(id, [{ tx, text: JSON.stringify(tx) }]);
+      kept.set(id, [{ tx, text: JSON.stringify(tx), index: out.length }]);
       out.push(tx);
       continue;
     }
     const text = JSON.stringify(tx);
     if (copies.some(copy => copy.text === text)) continue;
-    if (!rawPosted(tx)) continue;
+    if (!rawPosted(tx) && copies.some(copy => rawPosted(copy.tx))) continue;
+    // The complete pending query starts after the dated read finishes.
+    // Only a revised amount for the same hold can supersede it. Within
+    // one query, or if identity fields changed, order proves nothing.
+    if (pendingUniverseIdentified && index >= (primary || []).length && copies.length === 1
+        && !rawPosted(tx) && !rawPosted(copies[0].tx)
+        && lunchMoneyDebitAmount(tx.amount) > 0 && lunchMoneyDebitAmount(copies[0].tx.amount) > 0
+        && isDeepStrictEqual({ ...copies[0].tx, amount: tx.amount }, tx)) {
+      out[copies[0].index] = tx;
+      continue;
+    }
     copies.push({ tx, text });
     out.push(tx);
   }
@@ -1133,7 +1146,7 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
     if (plaidId) activePlaidIds.add(plaidId);
     return true;
   });
-  const transactions = mergeTransactionsById(txPage.transactions, pendingPage.transactions).map(tx => {
+  const transactions = mergeTransactionsById(txPage.transactions, pendingPage.transactions, pendingUniverseIdentified).map(tx => {
     if (!tx || typeof tx !== 'object' || Array.isArray(tx)) return tx;
     const absent = txPage.complete === true && pendingUniverseIdentified && tx.is_pending === true
       && isTrustworthyTransactionId(tx.id) && !activePendingIds.has(String(tx.id))
