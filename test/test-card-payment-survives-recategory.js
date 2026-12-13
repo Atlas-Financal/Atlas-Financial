@@ -78,24 +78,20 @@ function assertKeepsPayment(page) {
   assert.equal(page.line.minimumCovered.value, true);
   // The rows print no check and no "Left" (owner, Dale, 2026-12-02): the published coverage and $92 stay on the line above.
   assert.equal(page.row.includes('Minimum covered'), false);
-  // #2281 (b): the row prints proved repayment of current spending over spent. The $25 payment is proved onto the card (published Paid back, above)
-  // but not against a current purchase, so the row reads a dash over the published $117 spent (it read +$25 / $117 before); the $25 does not print.
-  assert.equal(page.row.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), 'Invented travelvisa $517 — / $117');
-  assert.doesNotMatch(page.row, /\$25/);
+  // Both views show the proved payment over spending. Only the supported card enters the subtotal.
+  assert.equal(page.row.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), 'Invented travelvisa $517 $25 / $117');
   assert.ok(page.drop, 'the waterfall lists the card');
-  assert.match(page.drop, /lines\.\d+\.minimumPaid\.amount">\$25<\/span>[\s\S]*lines\.\d+\.minimum\.amount">\$25<\/span>/);
+  assert.match(page.drop, /lines\.\d+\.currentPurchaseRepayment\.amount">\$25<\/span>[\s\S]*lines\.\d+\.spent\.amount">\$117<\/span>/);
   assert.doesNotMatch(page.drop, /Left|Minimum|\$92/);
-  // BUILD 7 (OD-052, OD-057): the carried receipt counts once in the head (by hand: $25 paid back of the $117
-  // target; $92 still to pay back), and the Surplus still takes the deduction. Since D3c the dropdown row and
-  // the Credit line print the planned repayment instead: the $25 payment covers the $25 minimum in full.
   const s = page.view.stackSummary;
   assert.equal(s.credit.totals.paidBack.amount, 25);
   assert.equal(s.credit.totals.target.amount, 117);
-  // The head prints the current-spending totals; withheld here, it is one dash (it read $25 / $117, the published paid back over target above).
+  // A subtotal must never imply complete repayment evidence.
   assert.equal(s.credit.totals.currentRepaid.amount, null);
-  assert.match(page.tile, /data-stack-credit-total data-unpublished>—</);
+  assert.match(page.tile, /data-stack-credit-total data-stack-credit-partial><span[^>]*>\$25<\/span><i> \/ \$117<\/i> <small>Subtotal<\/small>/);
   assert.equal(s.creditBreakdown.stillToPayBack.amount, 92);
-  assert.match(page.water, /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$25</);
+  assert.equal(s.credit.totals.minimumsPaidCapped.amount, 25);
+  assert.match(page.water, /data-source="stackSummary\.surplus\.terms\.credit">\$0</);
   assert.equal(s.surplus.terms.credit, s.creditBreakdown.total);
 }
 
@@ -185,9 +181,9 @@ test('a reversal still removes the proved payment', async () => {
   // BUILD 7: the reversal withholds the head's paid side and the Credit line's paid figure (dashes), never $0.
   assert.equal(page.view.stackSummary.credit.totals.paidBack.amount, null);
   assert.equal(page.view.stackSummary.creditBreakdown.stillToPayBack.amount, null);
-  // #2281 (b): the head prints the withheld current-spending totals as one dash (it printed a dash over the target before).
-  assert.match(page.tile, /data-stack-credit-total data-unpublished>—</);
-  assert.match(page.water, /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount" data-unpublished="true">/);
+  assert.match(page.tile, /data-stack-credit-total data-unpublished>— \/ —</);
+  assert.match(page.drop, /currentPurchaseRepayment\.amount" data-unpublished="true">/);
+  assert.match(page.drop, /spent\.amount">\$117</);
 });
 
 test('restoring the category return ahead of the proved receipt drops Paid back', async () => {

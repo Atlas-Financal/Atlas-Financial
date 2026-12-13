@@ -32,8 +32,8 @@ async function render(asOf, paid, { ordinary = false, both = false, planned = fa
   const billRows = view.bills.filter(row => row.stackBillPart === 'cardMinimum' && row.stackBillDebtId === id);
   const html = page.sandbox.StackWaterfall.html(ctx, { creditOpen: true });
   const begin = html.indexOf(`data-debt-id="${id}"`);
-  assert.ok(begin >= 0, 'the card is present in the real Stack waterfall');
-  const row = html.slice(begin, html.indexOf('</li>', begin));
+  assert.equal(begin >= 0, billRows.length > 0, 'only an open minimum puts this inactive card in the dropdown');
+  const row = begin < 0 ? '' : html.slice(begin, html.indexOf('</li>', begin));
   const date = row.replace(/<[^>]*>/g, ' ').match(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}\b/)?.[0] || null;
   return { page, ctx, view, billRows, date, id };
 }

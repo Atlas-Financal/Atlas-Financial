@@ -130,7 +130,7 @@ async function render(data, mutant) {
   return { html: block.innerHTML, publication: view?.stackSummary?.surplus, credit: view.stackSummary.credit };
 }
 
-function check({ html, publication, credit }, paid = 0) {
+function check({ html, publication, credit }, paid = 0, extra = 0) {
   assert.ok(publication?.terms, 'Forecast published a qualified equation');
   const rows = [...html.matchAll(/<li class="wf-line[^"]*" data-row="([^"]+)">([\s\S]*?)<\/li>/g)]
     .map(([, key, body]) => ({ key, body: key === 'credit' || key === 'other' ? body.split('</button>')[0] : body,
@@ -151,7 +151,7 @@ function check({ html, publication, credit }, paid = 0) {
     ['bills', 'bills', 8957],
     ['budget', 'household', 15612],
     ['mortgage', 'mortgage', 34726],
-    ['credit', 'credit', 7500 - paid],
+    ['credit', 'credit', 900 + extra],
     ['savings-item', 'savingsItemSpending', 1937],
   ];
   assert.deepEqual(deductions.map(row => row.key), expected.map(item => item[0]), 'every printed deduction appears exactly once');
@@ -160,8 +160,8 @@ function check({ html, publication, credit }, paid = 0) {
   const creditRow = deductions.find(row => row.key === 'credit');
   assert.doesNotMatch(html, /wf-credit-deduction|Deducted/, 'no repeated Credit deduction');
   assert.match(creditRow.body, /data-source="stackSummary\.surplus\.terms\.credit"/);
-  assert.deepEqual(amounts(creditRow.body, 1, 'Credit line'), [7500 - paid], 'Credit line prints only the actual deduction');
-  // Both planned minimums remain in Forecast. A's posted payment releases its spill once, capped at 47.
+  assert.deepEqual(amounts(creditRow.body, 1, 'Credit line'), [900 + extra], 'Credit line prints only the actual deduction');
+  // Both minimums remain due until paid. Budget covers 47 and 19, leaving 28 - 19 to reserve. Paying 60 on 47 adds 13 of principal.
   assert.equal(publishedCents(credit.totals.minimumsDue.amount, 'minimums due'), 7500);
   assert.equal(publishedCents(credit.totals.minimumsPaidCapped.amount, 'minimums paid'), paid);
   const first = credit.lines.find(line => line.id === 'travelvisa');
@@ -183,7 +183,7 @@ function check({ html, publication, credit }, paid = 0) {
   const printedDeductions = deductions.map((row, i) => {
     const [, term, hand] = expected[i];
     // In this fixture the Budget already contains the qualifying card
-    // purchases, so a posted payment cancels that minimum once (OD-088).
+    // purchases, so the minimum overlaps even before a payment posts.
     const actual = amounts(row.body, 1, term)[0];
     assert.equal(actual, hand, term + ': visible deduction equals the hand calculation');
     assert.equal(actual, publishedCents(publication.terms[term], term), term + ': visible deduction equals the published term');
@@ -193,7 +193,7 @@ function check({ html, publication, credit }, paid = 0) {
   assert.ok(slab && /Surplus after deductions/.test(slab), 'published Surplus slab is visible');
   const [surplus] = amounts(slab, 1, 'Surplus after deductions');
   assert.equal(total - sum(printedDeductions), surplus, 'visible income minus visible deductions equals visible Surplus');
-  assert.equal(surplus, 38577 + paid, 'hand Surplus includes the 6.12 posted debit once inside Budget');
+  assert.equal(surplus, 45177 - extra, 'hand Surplus includes the 6.12 posted debit once inside Budget');
   assert.equal(surplus, publishedCents(publication.amount, 'Surplus amount'));
 }
 
@@ -202,7 +202,7 @@ const mutants = [
     replacement: "const value = readPath(view, source) + (key === 'budget' ? 0.01 : 0);",
     message: /household: visible deduction equals the hand calculation/ },
   { name: 'the Credit deduction is misprinted', old: "const lineAmount = cell('credit')",
-    replacement: "const lineAmount = cell('credit').replace('$75<', '$76<')",
+    replacement: "const lineAmount = cell('credit').replace('$9<', '$10<')",
     message: /Credit line prints only the actual deduction/ },
   { name: 'the second open Credit dropdown row disappears', old: 'return lines.map((line, index) => {',
     replacement: 'return lines.slice(0, 1).map((line, index) => {',
@@ -218,7 +218,8 @@ async function run() {
     const result = await render(data, mutant);
     assert.throws(() => check(result), mutant.message, mutant.name + ' must fail the unchanged proof');
   }
-  check(await render(inventedData(60)), 4700);
+  check(await render(inventedData(47)), 4700);
+  check(await render(inventedData(60)), 4700, 1300);
   console.log('Waterfall reconciles before and after the posted payment. All four renderer mutants rejected.');
 }
 

@@ -1,15 +1,8 @@
 'use strict';
-/* #1979 (owner rule, Dale, 2026-12-01: "drop all the bullshit it should be clean and it should match the credit stack"): the Credit
- * card sheet, the card row and the Credit head print the plain published target, with no "≥", no word and no symbol. The one
- * exception is a target that is $0 only because Forecast cannot establish the period's new charges (published amount 0 with
- * the reason new-charges-unavailable): that prints the dash, never a false "$0".
- *
- *   1. An invented card with a $47 purchase, an unlinked $16 merchant credit and no payment, with a $25 minimum: Forecast
- *      publishes a target of 25 (reason new-charges-unavailable). The sheet, the row and the head print the plain $25.
- *   2. The same card with no minimum: the published target is 0 only because charges are unknown. The sheet, the row, the sheet
- *      headline and the head show the dash, never "$0", and the row keeps no bare "/ $0" divisor.
- *   3. Control: a published complete target prints plainly.
- *   4. Mutant: a Credit block that renders "≥" is caught by the no-"≥" check.
+/* #1979. Forecast retains the planning target. The simplified Credit sheet shows
+ * Spent, Paid back and Still owing. An unlinked merchant credit leaves current
+ * spending unknown with or without a minimum. No figure should imply zero.
+ * Mutant: a Credit block that renders "≥" is caught by the no-"≥" check.
  *
  * The page path is the real one (the provider reader, Forecast, the Stack shell and Credit block); nothing is computed here.
  * Invented data only. `node test/test-credit-target-unknown-not-zero.js`
@@ -43,24 +36,22 @@ async function scenario(hasMinimum) {
   const active = ctx.recommendation.payPeriodViews.find(view => view.role === 'active');
   const card = active.stackSummary.credit.lines.find(line => line.id === input.cardId);
   const sheet = page.sandbox.StackSheet.html(ctx, 'card:' + input.cardId);
-  const target = /<dt>Target<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(sheet)[1];
+  const owing = /<dt>Still owing<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(sheet)[1];
   const credit = page.blockHtml('credit');
   const head = /data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span><span class="stack-credit-go"/.exec(credit);
   const row = /stack-credit-fig[^>]*>([\s\S]*?)<\/span><svg class="stack-chev"/.exec(credit);
-  return { card, sheet, target: visible(target), head: head ? visible(head[1]) : '', row: row ? visible(row[1]) : '',
+  return { card, sheet, owing: visible(owing), head: head ? visible(head[1]) : '', row: row ? visible(row[1]) : '',
     credit, page, ctx, cardId: input.cardId };
 }
 
 (async () => {
   const noBound = x => !/≥/.test(x);
-  console.log('1. Unknown new charges, a $25 minimum: the plain published target prints');
+  console.log('1. Unknown new charges, a $25 minimum: only Forecast retains the planning minimum');
   const a = await scenario(true);
   ok(a.card.target.amount === 25 && a.card.target.newCharges === null && a.card.target.reasons.includes('new-charges-unavailable'),
     'Forecast publishes a target of 25 with new-charges-unavailable', JSON.stringify(a.card.target));
-  ok(a.target === '$25', 'the card sheet Target reads the plain "$25"', a.target);
-  // #2281 (b): the head and row print current spending, not the target, so the plain $25 stays on the sheet only (above). This card's purchases are
-  // unconfirmed (spent unavailable) and no payment is proved against them, so the row reads a dash over a dash and the head one dash: never "$0", never "$25".
-  ok(a.head === '—' && !/\$/.test(a.head), 'the Credit head reads one dash, not the old "/ $25"', a.head);
+  ok(a.owing === '—' && !a.sheet.includes('<dt>Target</dt>'), 'unknown spending keeps Still owing unavailable', a.owing);
+  ok(a.head === '— / —', 'both unknown figures stay unavailable', a.head);
   const rowNoBalance = a.row.replace(/ \$[\d,]+(?= — \/ —$)/, ''); // Owner, 2026-12-10: the card's balance sits under its name
   ok(/— \/ —$/.test(a.row) && !/\$/.test(rowNoBalance), 'the Credit row reads "— / —", not the old "/ $25"', a.row);
   ok(noBound(a.sheet) && noBound(a.credit), 'no "≥" anywhere on the sheet or the Credit block');
@@ -69,24 +60,19 @@ async function scenario(hasMinimum) {
   const b = await scenario(false);
   ok(b.card.target.amount === 0 && b.card.target.reasons.includes('new-charges-unavailable'),
     'Forecast publishes a target of 0 with new-charges-unavailable', JSON.stringify(b.card.target));
-  ok(b.target === '—', 'the card sheet Target is the unavailable dash', b.target);
+  ok(b.owing === '—', 'Still owing is unavailable', b.owing);
   const zeroTarget = /\/ ?\$0(?![\d.])/;
   ok(noBound(b.sheet) && noBound(b.credit), 'no "≥" anywhere on the sheet or the Credit block');
-  ok(!zeroTarget.test(b.target) && !zeroTarget.test(b.head) && !zeroTarget.test(b.row), 'no "$0" target on the sheet, the row or the head', [b.target, b.head, b.row].join(' | '));
-  ok(b.head === '—' && /\/ —$/.test(b.row), 'the Credit head shows its one dash and the row a dash after the slash', b.head + ' | ' + b.row);
-  // #2281 (b): with neither a repaid nor a spent figure to print, the sheet's headline is the card's last balance (the existing rule: a card with
-  // nothing else to print shows it), not a figure over zero. The Target row above stays the dash.
-  const big = /stack-sheet-big[^>]*>([\s\S]*?)<\/div>/.exec(b.sheet);
-  ok(big && !/\/ \$0\b/.test(visible(big[1])) && !/≥/.test(visible(big[1])) && /data-stack-credit-balance/.test(b.sheet),
-    'the sheet headline is never a "$0" target: with nothing repaid or spent to print, it is the last balance', big && visible(big[1]));
+  ok(!zeroTarget.test(b.owing) && !zeroTarget.test(b.head) && !zeroTarget.test(b.row), 'no "$0" target on the sheet, the row or the head', [b.owing, b.head, b.row].join(' | '));
+  ok(b.head === '— / —' && /\/ —$/.test(b.row), 'the Credit head shows both dashes and the row a dash after the slash', b.head + ' | ' + b.row);
+  ok(/data-stack-credit-row-balance/.test(b.credit), 'the separate balance is preserved');
 
-  console.log('3. Control: a published complete target prints exactly');
+  console.log('3. A published spent amount prints exactly');
   {
     const line = a.card;
-    // The block memoises its reading per context object: a fresh context reads the edited publication.
-    line.target = { ...line.target, amount: 47, newCharges: 47, reasons: [] };
-    const exact = visible(/<dt>Target<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(a.page.sandbox.StackSheet.html({ ...a.ctx }, 'card:' + a.cardId))[1]);
-    ok(exact === '$47', 'a complete published target prints "$47"', exact);
+    line.spent = { amount: 47, trust: 'calculated', reasons: [] };
+    const exact = visible(/<dt>Spent<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/.exec(a.page.sandbox.StackSheet.html({ ...a.ctx }, 'card:' + a.cardId))[1]);
+    ok(exact === '$47', 'a complete published spend prints exactly', exact);
   }
 
   console.log('4. Mutant: a Credit block that renders a "≥" is caught');
@@ -101,14 +87,14 @@ async function scenario(hasMinimum) {
     const fs = require('node:fs');
     const original = fs.readFileSync;
     const target = path.resolve(__dirname, '..', 'public', 'stack-credit.js');
-    const anchor = '${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}';
+    const anchor = '> / ${esc(spentName(r))}</i>';
     let replacements = 0;
     fs.readFileSync = function (file, ...args) {
       const text = original.call(this, file, ...args);
       if (typeof file !== 'string' || path.resolve(file) !== target || typeof text !== 'string') return text;
       return text.replaceAll(anchor, match => {
         replacements++;
-        return '≥ ' + match;
+        return match.replace('/ ', '/ ≥ ');
       });
     };
     let mutated;

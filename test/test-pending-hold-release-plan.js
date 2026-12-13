@@ -82,12 +82,13 @@ const superseded = run(world([...base, exactHold, finalPosted]));
 const finalOnly = run(world([...base, finalPosted]));
 {
   // #1711, the hidden distinct authorization: a 40 hold beside a posted 38 of the same description was taken as the
-  // same purchase (within the larger of 20% and $25). It is not provably the same purchase: both count, as the
-  // unconsumed hold does in section 4 (38 + 40 = 78 reserved, 80 + 38 + 40 = 158 spent).
+  // same purchase (within the larger of 20% and $25). It is not provably the same purchase: both count, without treating the pending hold as posted.
+  // Posted purchases are 80 + 38. The 105 payment also covers the 25 minimum.
+  // That leaves 13 posted and the separate 40 hold to reserve.
   const distinct = run(world([...base, ['card', 40, '2026-09-19', 'purchase', { ...pend, ...described }], finalPosted]));
   ok(F.pendingHoldReleases(distinct.packet).superseded.length === 0, '#1711: a 40 hold is not superseded by a posted 38');
-  ok(distinct.coverage.reservedCash === 78 && distinct.period.householdBudget[0].spent === 158,
-    '#1711: both count: 38 + 40 = 78 reserved, 80 + 38 + 40 = 158 spent',
+  ok(distinct.coverage.reservedCash === 53 && distinct.period.householdBudget[0].spent === 158,
+    '#1711: both count: 118 - 105 + 40 = 53 reserved, 80 + 38 + 40 = 158 spent',
     JSON.stringify({ reserve: distinct.coverage.reservedCash, spent: distinct.period.householdBudget[0].spent }));
 }
 ok(superseded.coverage.status === 'ready' && !issues(superseded).some(c => /purpose-unconfirmed/.test(c)), 'coverage is ready',
@@ -101,6 +102,8 @@ ok(reading(superseded) === reading(finalOnly), 'coverage, budget, period actuals
 
 console.log('4. Controls: what is not consumed still counts or withholds as before');
 const lone = run(world([...base, hold, real]));
+ok(lone.coverage.reservedCash === control.coverage.reservedCash + 40,
+  'a second pending charge adds its full value to the reserve');
 ok(lone.coverage.reservedCash === 78 && lone.period.householdBudget[0].spent === 158,
   'a pending hold with no release still counts and is reserved: 38 + 40 = 78 reserved, 80 + 38 + 40 = 158 spent',
   JSON.stringify({ reserve: lone.coverage.reservedCash, spent: lone.period.householdBudget[0].spent }));

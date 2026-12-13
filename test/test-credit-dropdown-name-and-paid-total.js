@@ -65,7 +65,7 @@ const LINES = withTargets([
 const EXPECT_DROPDOWN = ['Invented Alpha $40 / $60', 'Invented Bravo $0 / $30', 'Invented Charlie Minimum — / $20'];
 // Repaid over spent (#2281 b): Alpha 40 of 60, Bravo 0 of 30, Charlie neither published. The old published paid back / target stay on the lines as controls.
 // Owner, 2026-12-10: a card's published balance sits under its name (Charlie's is the only one published here); the pair is unchanged.
-const EXPECT_STACK = ['Invented Alpha +$40 / $60', 'Invented Bravo $0 / $30', 'Invented Charlie $812 — / —'];
+const EXPECT_STACK = ['Invented Alpha $40 / $60', 'Invented Bravo $0 / $30', 'Invented Charlie $812 — / —'];
 // The balance is the only second line a Credit row may carry; no reading date, note or other small text.
 const withoutBalance = list => list.replace(/<small class="stack-credit-bal[\s\S]*?<\/small>/g, '');
 const onlyBalanceSmall = list => (list.match(/<small/g) || []).length === (list.match(/<small class="stack-credit-bal/g) || []).length;
@@ -116,7 +116,7 @@ console.log('1. The Credit dropdown: each card is its name and "paid / total", n
   ok(!/Paid back \/ Target/.test(opened) && !/data-row="paid-caption"/.test(opened), 'no header label above the cards');
 }
 
-console.log('2. The Credit stack\'s open rows: the same, plus no check, balance snapshot or reading date');
+console.log('2. The Credit stack\'s open rows: the same, with published balances and no check or reading date');
 {
   const { html, rows } = stackRows();
   ok(JSON.stringify(rows) === JSON.stringify(EXPECT_STACK), 'the three invented rows read exactly "name paid / total"', JSON.stringify(rows));

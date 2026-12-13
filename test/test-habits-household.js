@@ -217,7 +217,7 @@ try {
     assert.deepEqual([minimum.actual, minimum.remaining, minimum.minimumCoverage.covered], [paid, 0, 70]);
     assert.equal(active.predictedEndingBalance, remainder, 'every dollar of the HELOC debit is deducted once');
     assert.equal(active.plannedPeriodClose, close);
-    assert.equal(advice.payPeriodViews.find(view => view.timelineOffset === 1).opening, close);
+    assertUnprovedOpening(advice);
     assert.equal(active.predictedEndingBalanceTerms.heldOutflowSpending, excess);
     assert.equal(active.plannedPeriodCloseTerms.heldOutflowSpending, excess);
     assert.equal(active.heldOutflowsToConfirm.total, excess);
@@ -255,7 +255,15 @@ try {
   assert.equal(laterPayer.provedPayerReceipt.coverageRef, proofs[0].coverageRef);
   assert.equal(laterPayer.coverageRef, proofs[0].coverageRef);
 
-  function assertHelocCash(result, { bank, movements, paid, covered, held, close, nextOpening = close }) {
+  // No receipt for the elapsed salary. The planned close cannot supply a cash opening.
+  function assertUnprovedOpening(advice) {
+    const next = advice.payPeriodViews.find(view => view.timelineOffset === 1);
+    assert.equal(next.opening, null);
+    assert.equal(next.openingKnown, false);
+    assert.equal(next.incomeTotal, 1000, 'independent scheduled income stays visible');
+  }
+
+  function assertHelocCash(result, { bank, movements, paid, covered, held, close }) {
     const { period: view, advice } = result;
     assert.equal(view.liveCurrentBalance, bank);
     assert.equal(view.postedBillsAccountMovements.complete, true);
@@ -270,7 +278,7 @@ try {
     assert.deepEqual(view.heldOutflowsToConfirm?.recon.map(row => row.amount) ?? [], held ? [held] : []);
     assert.equal(view.predictedEndingBalance, close - 500);
     assert.equal(view.plannedPeriodClose, close);
-    assert.equal(advice.payPeriodViews.find(row => row.timelineOffset === 1).opening, nextOpening);
+    assertUnprovedOpening(advice);
   }
 
   // Bank cash after the debit, plus payroll $1,000, less Travel Visa $25
@@ -459,13 +467,20 @@ try {
   }
   assert.deepEqual(taggedCosts[1], taggedCosts[0]);
   assert.deepEqual(taggedCosts[2], taggedCosts[0]);
-  const mixedCash = { ...sameDebit, nextOpening: null };
-  assertHelocCash(taggedBefore, { ...mixedCash, held: 0, close: 500 + 1000 - 25 - 150 - 164 - 70 });
-  assertHelocCash(taggedAfter, { ...mixedCash, held: 0, close: 500 + 1000 - 25 - 150 - 164 - 70 });
-  assertHelocCash(taggedNoLink, { ...mixedCash, close: 500 + 1000 - 25 - 150 - 164 - 164 });
+  assertHelocCash(taggedBefore, { ...sameDebit, held: 0, close: 500 + 1000 - 25 - 150 - 164 - 70 });
+  assertHelocCash(taggedAfter, { ...sameDebit, held: 0, close: 500 + 1000 - 25 - 150 - 164 - 70 });
+  assertHelocCash(taggedNoLink, { ...sameDebit, close: 500 + 1000 - 25 - 150 - 164 - 164 });
 
   // A dated negative Bills balance preserves independent card coverage.
   const noCharges = observe('2026-09-20', []);
+  assertUnprovedOpening(noCharges.advice);
+  const payroll = observe('2026-09-20', [['bills', -1000, '2026-09-18', 'cash',
+    { payee: 'Invented employer', category_name: 'Payroll' }]], input => {
+    input.identity.rules.push({ eventId: 'payroll', payeePattern: 'Invented employer', atlasAccountId: 'chequing-a', direction: 'credit' });
+  });
+  assert.equal(payroll.period.plannedPeriodClose, 1325);
+  assert.equal(payroll.advice.payPeriodViews.find(view => view.timelineOffset === 1).opening, 0,
+    'with observed pay, the positive Bills remainder is swept before the next opening');
   const shortfall = observe('2026-09-20', [], input => {
     input.payload.accounts[0].balance = -4;
   });

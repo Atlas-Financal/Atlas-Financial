@@ -118,7 +118,9 @@ for (const [label, asOf] of [['boundary day (the first day after the period clos
 }
 check('closed period: an unmatched paycheque is still held after its period closes', () => {
   const { current: closed } = periods('2026-10-30', [pay({ payee: 'DIRECT DEP' }), pay({ date: '2026-10-23' })]);
-  assert.equal(closed.balanceAfterDeductions, 1400, 'one paycheque, never 2,800');
+  assert.equal(closed.balanceAfterDeductions, null, 'unmatched pay cannot establish a closed balance');
+  assert.equal(closed.stackSummary.income.total.trust, 'unavailable');
+  assert.equal(counted(closed).length, 0);
   assert.equal(held(closed).length, 1);
 });
 
@@ -128,11 +130,12 @@ check('equal timestamp: an unmatched credit on the same day as a matched pay is 
   const { current } = periods('2026-10-14', [pay({}), pay({ amount: -100, payee: 'Invented refund co' })]);
   assert.equal(current.balanceAfterDeductions, 1100);
 });
-check('repeat: two consecutive unmatched paycheques each count once in their own period', () => {
-  // As of Oct 23 the Oct 9 period is closed: it reports observed spend (0),
-  // so its result is the one paycheque, 1,400, never 2,800.
+check('repeat: two consecutive unmatched paycheques stay separate across periods', () => {
+  // The first period closed without proof. Only the current payday can still use its plan.
   const { current: closed, next: now } = periods('2026-10-23', [pay({ payee: 'DIRECT DEP' }), pay({ date: '2026-10-23', payee: 'DIRECT DEP' })]);
-  assert.equal(closed.balanceAfterDeductions, 1400, 'closed period: one paycheque');
+  assert.equal(closed.balanceAfterDeductions, null);
+  assert.equal(closed.stackSummary.income.total.amount, null);
+  assert.equal(counted(closed).length, 0);
   assert.equal(now.balanceAfterDeductions, 1000, 'current period: one paycheque less the budget');
   assert.equal(held(closed).length + held(now).length, 2, 'each unmatched credit is To confirm');
 });

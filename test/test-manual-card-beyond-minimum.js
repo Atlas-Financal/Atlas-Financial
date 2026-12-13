@@ -103,9 +103,24 @@ console.log('\n=== the term\'s cycle is the card ledger\'s pay period ===');
   const boundary = ['bills', 60, '2026-10-01', 'cash', { payee: 'MBNA M/C', category_name: 'DEBT&PAYMENTS' }];
   const r = run(card('mbna', [boundary], { asOf: '2026-10-03', minimumDate: '2026-10-01' }));
   const first = r.advice.payPeriodViews.find(view => view.start === '2026-09-18');
-  ok(first && first.predictedEndingBalanceTerms && first.predictedEndingBalanceTerms.manualCardPaymentBeyondMinimum === 35
+  ok(first && first.manualCardPaymentsBeyondMinimum.total === 35
+    && first.predictedEndingBalanceTerms === null && first.balanceAfterDeductions === null
     && term(r) === undefined, 'a payment on the period\'s last day counts in that period only',
-  JSON.stringify([first && first.predictedEndingBalanceTerms, term(r)]));
+  JSON.stringify([first && first.manualCardPaymentsBeyondMinimum, term(r)]));
+  const identity = { rules: [
+    { eventId: 'payroll', payeePattern: 'Invented employer', atlasAccountId: 'chequing-a', direction: 'credit' }
+  ] };
+  for (const [payee, paid] of [['Invented employer', true], ['Unrelated credit', false]]) {
+    const salary = ['bills', -1000, '2026-09-18', 'cash', { payee, original_name: payee, category_name: 'Payroll' }];
+    for (const include of [true, false]) {
+      const observed = run(card('mbna', include ? [salary, boundary] : [salary],
+        { asOf: '2026-10-03', minimumDate: '2026-10-01', identity }));
+      const prior = observed.advice.payPeriodViews.find(view => view.start === '2026-09-18');
+      ok(prior.balanceAfterDeductions === (paid ? (include ? 940 : 975) : null)
+        && prior.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum === (paid && include ? 35 : undefined),
+        payee + (include ? ' with boundary payment' : ' without boundary payment') + ' respects payroll proof and counts excess once');
+    }
+  }
 }
 
 console.log('\n=== interest is not purchase activity (CHATGPT2 finding on #2122) ===');
@@ -161,8 +176,9 @@ const twoPeriods = run(card('mbna', [earlier], { asOf: '2026-10-03', minimumDate
 ok(term(twoPeriods) === undefined, 'a payment in an earlier pay period is not this period\'s term',
   JSON.stringify(twoPeriods.coverage.payDownBeyondMinimum));
 const past = twoPeriods.advice.payPeriodViews.find(view => view.start === '2026-09-18');
-ok(past && past.predictedEndingBalanceTerms && past.predictedEndingBalanceTerms.manualCardPaymentBeyondMinimum === 35,
-  'it is the earlier period\'s term, once', JSON.stringify(past && past.predictedEndingBalanceTerms));
+ok(past && past.manualCardPaymentsBeyondMinimum.total === 35
+    && past.manualCardPaymentsBeyondMinimum.rows[0].count === 1 && past.predictedEndingBalanceTerms === null,
+  'only the earlier period records the excess, even without proved income', JSON.stringify(past && past.predictedEndingBalanceTerms));
 
 // The archived term?s page coverage is in ledger-simulator/cold-employer-saved-close.js.
 console.log('\n=== the stored period history: the term set grows; an older record still verifies ===');
