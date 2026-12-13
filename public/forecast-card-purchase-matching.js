@@ -1266,8 +1266,9 @@
           priorStart = start;
           const minimums = (period.minimums || []).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
           let allocatedLater = false;
+          const sharedMinimums = [];
           for (const pair of sortedPayments) {
-            let amount = effective.get(pair), toMinimum = 0;
+            let amount = effective.get(pair), toMinimum = 0, shareable = 0;
             const minimumParts = [];
             const confirmedNote = confirmedCardPaymentNote(pair, account);
             // #1916 (Grok Bot, rule 17, 2026-12-02): only the debit's own account shows who paid, and only a debit
@@ -1319,6 +1320,15 @@
               const take = Math.min(amount - toMinimum, minimum.cents - minimum.covered);
               if (take <= 0) continue;
               minimum.covered += take; toMinimum += take;
+              // #2496. A posted Bills payment can satisfy this period's
+              // minimum and its purchases. Never borrow an older statement,
+              // a different payday's debit or a returned payment.
+              if (!minimum.carriedFrom && !minimum.missed && !pair.scheduled
+                  && !reversedOut && !returnedAfter(account, pair.cash.tx.date).length
+                  && pair.cash.tx !== pair.card.tx && !payDownOnly.has(account)
+                  && periodOf(pair.cash.tx.date) === start && periodOf(pair.card.tx.date) === start
+                  && pair.cash.tx.savingsPostingEvidence === 'posted' && pair.card.tx.savingsPostingEvidence === 'posted')
+                shareable += take;
               (minimum.payments = minimum.payments || []).push({ creditRef: pair.card.tx.coverageRef, cents: take, confirmedNote });
               minimumParts.push({ obligationId: minimum.id, scheduledDate: minimum.scheduledDate, amount: take / 100 });
             }
@@ -1376,6 +1386,7 @@
               allocations: taken.map(part => ({ purchaseRef: part.ref, amount: part.amount })),
               otherAmount: (left + pair.scheduled + toMinimum) / 100,
               otherPurpose: residualPurpose || (pair.scheduled + toMinimum > 0 ? 'required-payment' : null) });
+            if (shareable) sharedMinimums.push({ record: derivedPolicy.payments.at(-1), shareable });
             payments.push(withCoverageCard({ id: pair.card.tx.coverageRef, date: pair.card.tx.date, accountLabel: label(account),
               status: 'reconciled', amount: pair.card.cents / 100, backfill: backfill / 100,
               cardPayment: left / 100, otherPurpose: residualPurpose,
@@ -1395,6 +1406,32 @@
               cutoff: minimum.reflectedThrough || null,
               remaining: Math.max(0, minimum.cents - minimum.covered - (minimum.reserveCovered || 0))
             })));
+          }
+          // Only release the part still protected after ordinary allocations.
+          // This is a reserve offset, never a second payment or cash receipt.
+          for (const { record, shareable } of sharedMinimums) {
+            let sharedMinimum = shareable;
+            for (const row of period.purchases) {
+              const take = Math.min(sharedMinimum, remainingCents(row));
+              if (take <= 0) continue;
+              const tx = byRef.get(row.ref);
+              const kind = classifyCurrentPeriodTransaction(tx, plan, { packet });
+              if (tx?.pending !== false || tx.savingsPostingEvidence !== 'posted' || tx.representedBill
+                  || kind.kind !== 'spend' || !kind.householdSpending || kind.tagged || kind.needsConfirmation) continue;
+              row.covered = (savingsCents(row.covered) + take) / 100;
+              row.audit.push({ kind: 'minimum-overlap', amount: take / 100 });
+              // Reclassify this part of the actual debit in the Bills
+              // funding breakdown. Its cash allocation must still sum to
+              // the observed payment, including any older principal.
+              const part = record.allocations.find(p => p.purchaseRef === row.ref);
+              if (part) part.amount = (savingsCents(part.amount) + take) / 100;
+              else record.allocations.push({ purchaseRef: row.ref, amount: take / 100 });
+              record.otherAmount = (savingsCents(record.otherAmount) - take) / 100;
+              if (!record.otherAmount) record.otherPurpose = null;
+              sharedMinimum -= take;
+              if (!sharedMinimum) break;
+            }
+            state.queue = state.queue.filter(row => remainingCents(row) > 0);
           }
           const shortfall = state.queue.reduce((sum, row) => sum + Math.max(0, remainingCents(row)), 0);
           if (repaymentCarryCandidates && start === previousPeriodStart && purchased > 0) {

@@ -168,16 +168,21 @@ function proveSmallCardMinimumUntilPaid() {
       assert.equal(period.opening, null, 'unreconciled principal cannot seed another period');
       assert.equal(period.paydaySweep, null, 'no sweep inferred from a lost opening');
     }
+    const paid = read(world, 100, [purchase, ...postedPayment(100)], { reserveSavings, received: true });
+    assert.equal(paid.view.cardPurchaseCoverage.reservedCash, 0, 'one verified 100 covers the 100 purchase and minimum');
+    assert.equal(paid.view.billsAccountPeriodBalance.household.cardFunding, 100);
+    assert.equal(paid.view.paydaySweep, 1350, '1500 less the 100 debit and 50 unspent groceries');
+    assert.equal(paid.next[0].opening, 0);
     const budgeted = verified([purchase, ...postedPayment(60)]);
     assert.equal(budgeted.view.plannedPeriodClose, 1350);
     assert.equal(budgeted.next[0].opening, 0, 'no loose principal after a payment allocated to a budgeted purchase');
-    // Of the 60 payment, 25 met the minimum and 35 funds the
-    // purchase. The remaining 65 stays protected in the bank, so after
-    // moving 1,325 the next payday starts with zero available in Bills.
+    // #2496. All 60 funds the purchase and also satisfies the 25 minimum.
+    // Bills holds 40 for the purchase plus 50 unspent groceries.
+    // The transfer is 1,500 - 60 - 40 - 50 = 1,350.
     for (const [followingBill, status, closing] of [[900, 'shortfall', -50], [850, 'covered', 0], [850.01, 'shortfall', -0.01]]) {
       const observed = read(world, 25, [purchase, ...postedPayment(60)], { reserveSavings, received: true, followingBill });
-      assert.equal(observed.view.paydaySweep, 1325);
-      assert.equal(observed.view.billsAccountPeriodBalance.household.requiredCashFloor, 65);
+      assert.equal(observed.view.paydaySweep, 1350);
+      assert.equal(observed.view.billsAccountPeriodBalance.household.requiredCashFloor, 40);
       const [next, later] = observed.next;
       const path = next.stackSummary.cashAssessment;
       assert.equal(path.opening, 0);
@@ -185,7 +190,7 @@ function proveSmallCardMinimumUntilPaid() {
       assert.equal(path.closing, closing, 'new pay 1000 less the new bill and 150 household hold');
       assert.equal(path.required, Math.max(0, -closing));
       assert.equal(later.stackSummary.cashAssessment.closing, Math.round((850 + closing) * 100) / 100,
-        'the 65 already protected is not reserved a second time');
+        'the 40 already protected is not reserved a second time');
     }
     const principal = verified([purchase, ...postedPayment(180)]);
     assert.equal(principal.view.paydaySweep, null);

@@ -41,12 +41,9 @@ const cardScoped = (state, card, code, why, periods = ['2026-09-18'], carried = 
 // Available now = Bills cash - 25 minimum - remaining groceries - uncovered reserve.
 const available = (state, value, why) => assert.equal(state.period.fromTodayFunding.availableNow, value, why);
 
-// Owner amendment (lead, #787, amends 6641053911): per card and period the
-// required inflow is the minimum due in the period plus net new purchases.
-// Payments apply to (1) the minimum occurrence, (2) purchases, (3) existing
-// debt. The card ledger publishes "minimum covered by payment X"; every Bills
-// consumer reads that fact from one holder (Astra A4), so a covered minimum is
-// deducted once, by the posted payment itself.
+// #2496. Minimum proof and payment allocations still identify one debit.
+// A verified Bills payment also reduces the same period's purchase hold.
+// Unpaid minimums remain due separately (OD-088).
 
 // REPORT 6 Part B: a category match alone never releases purchase coverage.
 {
@@ -85,22 +82,22 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   assert.deepEqual(none.coverage.minimumCoverage.map(m => [m.obligationId, m.due, m.covered, m.status]),
     [['travel', 25, 0, 'to-confirm']]);
   const short = run(world([['card', 80, null, 'purchase'], ['bills', 20, null, 'cash'], ['card', -20, null, 'credit']]));
-  ready(short, 80, 'payment below the minimum covers no purchase');
+  ready(short, 60, 'twenty posted covers twenty of spending');
   assert.deepEqual(short.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[20, 'partial']]);
   assert.equal(short.coverage.payments[0].minimumPayment, 20);
   assert.equal(short.coverage.payments[0].backfill, 0);
   const exact = run(world([['card', 80, null, 'purchase'], ['bills', 25, null, 'cash'], ['card', -25, null, 'credit']]));
-  ready(exact, 80, 'payment equal to the minimum covers no purchase');
+  ready(exact, 55, 'the same twenty-five covers spending and the minimum');
   assert.deepEqual(exact.coverage.minimumCoverage.map(m => [m.covered, m.status, m.paymentIds]),
     [[25, 'covered-by-payment', ['coverage-payment-1']]], 'the minimum is covered by payment 1');
   const over = run(world([['card', 80, null, 'purchase'], ['bills', 50, null, 'cash'], ['card', -50, null, 'credit']]));
-  ready(over, 55, 'the rest after the minimum covers purchases');
+  ready(over, 30, 'all fifty paid reduces the purchase reserve');
   assert.deepEqual([over.coverage.payments[0].minimumPayment, over.coverage.payments[0].backfill,
     over.coverage.payments[0].cardPayment], [25, 25, 0]);
   // Two payments: the first pays the minimum, the second only purchases.
   const two = run(world([['card', 80, null, 'purchase'], ['bills', 10, '2026-09-18', 'cash'], ['card', -10, '2026-09-18', 'credit'],
     ['bills', 40, null, 'cash'], ['card', -40, null, 'credit']]));
-  ready(two, 55, 'minimum fills across payments in date order');
+  ready(two, 30, 'ten plus forty reduces the purchase reserve once');
   assert.deepEqual(two.coverage.payments.map(p => [p.minimumPayment, p.backfill]), [[10, 0], [15, 25]]);
 }
 // 1. Payments equal to minimum plus purchases: everything covered.
@@ -126,20 +123,33 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 // 3. Payments below: the shortfall stays protected and carries forward.
 {
   const s = run(world([['card', 80, null, 'purchase'], ['bills', 55, null, 'cash'], ['card', -55, null, 'credit']]));
-  ready(s, 50, 'payment below');
-  available(s, 445 - 0 - 70 - 50, 'payment below: its first 25 covered the minimum (A4; main 300)');
+  ready(s, 25, '80 spent less 55 paid');
+  available(s, 445 - 0 - 70 - 25, 'only 25 of the purchase remains protected');
   assert.equal(s.coverage.active.length, 1);
-  assert.equal(s.coverage.active[0].remaining, 50);
+  assert.equal(s.coverage.active[0].remaining, 25);
   const p = s.coverage.periods.find(row => row.start === '2026-09-18');
-  assert.deepEqual([p.minimumDue, p.minimumCovered, p.purchases, p.payments, p.uncoveredCarried], [25, 25, 80, 55, 50]);
+  assert.deepEqual([p.minimumDue, p.minimumCovered, p.purchases, p.payments, p.uncoveredCarried], [25, 25, 80, 55, 25]);
   const base = [['card', 80, '2026-09-20', 'purchase'], ['bills', 55, '2026-09-20', 'cash'], ['card', -55, '2026-09-20', 'credit']];
   const carry = run(world(base, { asOf: '2026-10-04', minimumDate: '2026-09-20' }));
-  ready(carry, 50, 'shortfall carries into the next period');
-  assert.equal(carry.coverage.earlierPeriods.remaining, 50, 'published as an earlier-period carry');
+  ready(carry, 25, 'shortfall carries into the next period');
+  assert.equal(carry.coverage.earlierPeriods.remaining, 25, 'published as an earlier-period carry');
   const later = run(world([...base, ['bills', 50, '2026-10-03', 'cash'], ['card', -50, '2026-10-03', 'credit']],
     { asOf: '2026-10-04', minimumDate: '2026-09-20' }));
   ready(later, 0, 'later payment covers the carry');
-  assert.equal(later.coverage.payments[1].backfill, 50);
+  assert.equal(later.coverage.payments[1].backfill, 25);
+  assert.equal(later.coverage.payments[1].cardPayment, 25);
+}
+// A current minimum never unlocks an old purchase. Only the current
+// purchases share these 25, regardless of the delivery order.
+for (const current of [0, 25, 75]) {
+  const rows = [['card', 40, '2026-09-22', 'purchase'],
+    ['bills', 25, '2026-10-04', 'cash'], ['card', -25, '2026-10-04', 'credit']];
+  if (current) rows.push(['card', current, '2026-10-03', 'purchase']);
+  for (const order of [rows, rows.slice().reverse()]) {
+    const observed = run(world(order, { asOf: '2026-10-04' }));
+    ready(observed, 40 + Math.max(0, current - 25), 'current minimum respects the old hold');
+    assert.equal(observed.coverage.earlierPeriods.remaining, 40);
+  }
 }
 // 4. A refund reduces the period's purchases.
 {
@@ -327,19 +337,16 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   withheld(run(world([['card', 80, null, 'purchase'], ['bills', 20, null, 'cash'], ['card', -20, null, 'credit']]), represent('travel', 25)),
     'coverage-payment-scheduled-overlap-unresolved', 'a represented amount above the pair is unresolved');
 }
-// 11. Conservation through Forecast's published Bills path. Each snapshot's
-// observed Bills cash and card debt follow from the rows; the Bills period end
-// (cash - 25 minimum - remaining household hold - uncovered reserve) plus any
-// excess repaid toward existing debt (and, until #841, the covered minimum)
-// equals the no-activity value 500 - 25 - 150
-// = 325 in every state, so no purchase is deducted twice against the hold.
+// 11. Bills holds 150 for groceries plus any unpaid minimum.
+// After a verified payment, only dollars above the 80 spent reduce
+// the 350 remainder further. Check against observed cash and debt.
 {
   const snapshots = [
     ['none', [], 500, 400, 0, 0],
     ['purchase', [['card', 80, null, 'purchase']], 500, 480, 80, 0],
-    ['partial', [['card', 80, null, 'purchase'], ['bills', 55, null, 'cash'], ['card', -55, null, 'credit']], 445, 425, 50, 0],
-    ['full', [['card', 80, null, 'purchase'], ['bills', 105, null, 'cash'], ['card', -105, null, 'credit']], 395, 375, 0, 0],
-    ['above', [['card', 80, null, 'purchase'], ['bills', 125, null, 'cash'], ['card', -125, null, 'credit']], 375, 355, 0, 20],
+    ['partial', [['card', 80, null, 'purchase'], ['bills', 55, null, 'cash'], ['card', -55, null, 'credit']], 445, 425, 25, 0],
+    ['full', [['card', 80, null, 'purchase'], ['bills', 105, null, 'cash'], ['card', -105, null, 'credit']], 395, 375, 0, 25],
+    ['above', [['card', 80, null, 'purchase'], ['bills', 125, null, 'cash'], ['card', -125, null, 'credit']], 375, 355, 0, 45],
     ['refund', provedRefund(80, 12), 500, 468, 68, 0],
   ];
   for (const [name, rows, cash, debt, reserve, excess] of snapshots) {
@@ -350,10 +357,8 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     const bills = s.period.billsAccountPeriodBalance;
     assert.equal(bills.status, 'ready', name + ': ' + JSON.stringify(bills.issues));
     // The linked refund reduces both spending and reserve to 68; 82 of the 150 allowance remains.
-    // Astra A4: the Bills row consumes minimumCoverage[], so a covered
-    // minimum is no longer deducted a second time (main pinned
-    // bills + excess + minimumCovered = 325, the interim double deduction).
-    assert.equal(bills.amount + excess, 325, name + ': Bills period end conserves');
+    const stillDue = ['none', 'purchase', 'refund'].includes(name) ? 25 : 0;
+    assert.equal(bills.amount + excess, 500 - 150 - stillDue, name + ': Bills period end conserves');
     assert.equal(s.period.fromTodayFunding.availableNow, bills.amount, name + ': one published available figure');
     assert.equal(s.period.predictedEndingBalance, s.period.balanceAfterDeductions, name + ': income-led ending published');
   }
@@ -521,7 +526,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     ['bills', 25, null, 'cash', { id: 9201, parent_id: 9200, category_name: 'Transfer' }],
     ['card', -25, null, 'credit', { id: 9202, parent_id: 9200, category_name: 'Transfer' }],
   ]));
-  ready(twoChildSpendingGroup, 25, 'two-child payment group on spending card still pairs (covers minimum first)');
+  ready(twoChildSpendingGroup, 0, 'verified group covers the purchase and the minimum');
   assert.equal(twoChildSpendingGroup.coverage.payments.length, 1, 'two-child spending payment group: one payment paired');
   assert.deepEqual(twoChildSpendingGroup.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[25, 'covered-by-payment']],
     'two-child spending payment group: pays the minimum');
