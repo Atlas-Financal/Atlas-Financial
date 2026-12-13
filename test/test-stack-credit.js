@@ -588,7 +588,7 @@ console.log('5b. mutants: the checks above must catch each of these (a failing m
   // A spend-card sheet cannot use the minimum or the old debt target as its remainder.
   const owingFromTarget = src.replace("item('Still owing', line.currentPurchaseRemainder)", "item('Still owing', line.stillToPayBack)");
   ok(owingFromTarget !== src && !run(owingFromTarget), 'MUTANT: a target-based remainder changes the independent sheet figures');
-  const minimumAsPosted = src.replace("item('Paid back', line.currentPurchaseRepayment)", "item('Paid back', line.minimumPaid)");
+  const minimumAsPosted = src.replace("item('Paid back', payment)", "item('Paid back', line.minimumPaid)");
   ok(minimumAsPosted !== src && !run(minimumAsPosted), 'MUTANT: reporting minimum payments as period payment progress is caught');
   const falseOwing = src.replace("item('Still owing', line.currentPurchaseRemainder)", "item('Still owing', { amount: 0 })");
   ok(falseOwing !== src && !run(falseOwing), 'MUTANT: a missing or positive remainder shown as zero is caught');
@@ -614,7 +614,7 @@ console.log('5b. mutants: the checks above must catch each of these (a failing m
   const feedNoPair = src.replace("amountOf(line.spent) === 0\n    && COVERAGE_TRUST.includes(trustOf(line.spent)) && Array.isArray(line.spent.reasons) && line.spent.reasons.length === 0", "!(amountOf(line.spent) > 0)");
   ok(feedNoPair !== src && run(feedNoPair) === false, 'MUTANT: a held or missing spent figure read as proved zero is caught');
   // Paid back is the proved repayment of current spending (#2303), never line.paid (which counts a pending payment).
-  const paidWithPending = src.replace('const repaid = amountOf(line.currentPurchaseRepayment);', 'const repaid = amountOf(line.paid);');
+  const paidWithPending = src.replace('const repaid = amountOf(payment);', 'const repaid = amountOf(line.paid);');
   ok(paidWithPending !== src && run(paidWithPending) === false, 'MUTANT: Paid back read from line.paid (pending counted) is caught');
   // The defect on Dale's live screenshot: the old 'to-go' branch (X = the published toGo, red) restored.
   const toGoBack = src.replace('out.repaidCurrent = true;',
@@ -675,7 +675,7 @@ console.log('5b. a row without a card ledger reads the published paidToward in n
   const { fns: oldFns } = load(old);
   const el2 = container(); oldFns.credit(el2, ctx);
   ok(text(el2.innerHTML.split('<li>').slice(1)[1]) === 'Manual Card — / —', 'MUTANT: a row that ignores the published repayment reads a dash for the manual card, which the check above rejects');
-  const soft = src.replace('out.xSoft = est(view, trustOf(line.currentPurchaseRepayment));', "out.xSoft = ' stack-est';");
+  const soft = src.replace('out.xSoft = est(view, trustOf(payment));', "out.xSoft = ' stack-est';");
   const { fns: softFns } = load(soft);
   const el3 = container(); softFns.credit(el3, ctx);
   ok(soft !== src && /stack-est/.test(el3.innerHTML.split('<li>').slice(1)[1].split('stack-credit-of')[0]), 'MUTANT: soft styling on the repaid figure is caught (Dale: normal font)');
@@ -892,8 +892,8 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
       'one published figure per row even when the old target is withheld: ' + id);
   }
   const src = read('public/stack-credit.js');
-  const mutant = src.replace("item('Spent', line.spent) + item('Paid back', line.currentPurchaseRepayment)",
-    "item('Paid back', line.currentPurchaseRepayment) + item('Spent', line.spent)");
+  const mutant = src.replace("item('Spent', line.spent) + item('Paid back', payment)",
+    "item('Paid back', payment) + item('Spent', line.spent)");
   ok(mutant !== src && ordered(load(mutant).win.StackSheet.html(ctx, 'card:overlim')) === 'Paid back / Spent / Still owing',
     'the sheet order oracle detects a swapped pair');
 

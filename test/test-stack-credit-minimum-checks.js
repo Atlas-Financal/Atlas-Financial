@@ -1,13 +1,7 @@
 'use strict';
-/* The waterfall's Credit dropdown (owner, Dale, 2026-12-02): "just the owed and total for every line item". Each row is the card's name
- * and "paid / total" and nothing else: no check mark, no Minimum, no Left, no caption, no date. This supersedes the 2026-11-20
- * rule that a paid minimum draws a check here; the published coverage still reaches the card sheet.
- *
- *   - Its rows are the selected period's published credit lines with a minimum, payment or target (falling back to
- *     stackSummary.bills.cardMinimums when no lines are published): a card with nothing due, paid or targeted has no row.
- *   - No row carries a check, whatever coverage and trust Forecast publishes, in any period.
- *   - Amounts and the Credit total are unchanged.
- *
+/* Credit only shows open minimums on cards with no period spending.
+ * Each row identifies the minimum and prints paid / due, with a dash
+ * for unavailable evidence. No check, extra caption or date.
  * Driven through the rendered waterfall with the real shell, waterfall and Credit block. Invented ids, names and amounts.
  * node test/test-stack-credit-minimum-checks.js
  */
@@ -41,7 +35,7 @@ const fig = (amount, trust = 'calculated') => ({ amount, trust, reasons: [] });
 const covered = (value, trust = 'calculated') => ({ value, trust, reasons: [] });
 // Since D3c the row prints the line's minimumPaid over its minimum: the stub derives minimumPaid the way
 // Forecast publishes it — withheld when coverage is unknown, otherwise the paid amount capped at the minimum.
-const line = (id, cov, minimumAmount = 10, paidAmount = 1) => ({ id, label: 'Forecast ' + id, paid: fig(paidAmount), spent: fig(1), net: fig(0), minimum: fig(minimumAmount), toGo: fig(0),
+const line = (id, cov, minimumAmount = 10, paidAmount = 1) => ({ id, label: 'Forecast ' + id, paid: fig(paidAmount), spent: fig(0), currentPurchaseRemainder: fig(0), net: fig(0), minimum: fig(minimumAmount), toGo: fig(0),
   minimumPaid: cov.value === 'unknown' || paidAmount == null ? fig(null, 'unavailable') : fig(Math.min(paidAmount, minimumAmount)),
   paidBack: fig(paidAmount), target: fig(minimumAmount), stillToPayBack: fig(0),
   state: 'x', status: 'paid-back', minimumCovered: cov, balance: fig(null), transactions: [] });
@@ -70,30 +64,19 @@ function render(v, { lines = LINES, source } = {}) {
   return { html: el.innerHTML, rows };
 }
 const CHECK = /wf-check|✓|Minimum paid|Minimum covered/;
-const DESCRIPTOR = /Minimum|Left|Paid back|Target|Owed|✓/;
 const printedOf = row => row.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
-console.log('1. Only the minimums due this pay period');
-{
-  const { rows } = render(view());
-  ok(JSON.stringify(Object.keys(rows)) === '["cardA","cardB","cardD","cardE","heloc"]', 'the rows are exactly the period\'s cardMinimums, in order',
-    JSON.stringify(Object.keys(rows)));
-  ok(!('cardC' in rows), 'a card with no minimum due this period has no row, even with a covered check published');
-}
-
-console.log('2. No check mark and no descriptor, whatever coverage Forecast publishes (owner, Dale, 2026-12-02)');
+console.log('1. Open minimums only on cards without spending');
 {
   const { html, rows } = render(view());
-  for (const id of ['cardA', 'cardB', 'cardD', 'cardE', 'heloc']) {
-    ok(!CHECK.test(rows[id]) && !DESCRIPTOR.test(printedOf(rows[id])), `${id}: the row prints no check and no descriptor`, printedOf(rows[id]));
+  assert.deepEqual(Object.keys(rows), ['cardB', 'cardD', 'heloc']);
+  for (const [id, pair] of [['cardB', '$1 / $30'], ['cardD', '— / $15'], ['heloc', '— / $210']]) {
+    assert.equal(printedOf(rows[id]), 'Forecast ' + id + ' Minimum ' + pair);
   }
-  ok(!CHECK.test(html) && !DESCRIPTOR.test(printedOf(html.split('wf-credit')[1] || '').replace(/Credit/, '')), 'no check and no descriptor anywhere in the dropdown');
-    ok(printedOf(rows.cardA).endsWith(' $1 / $25') && printedOf(rows.cardB).endsWith(' $1 / $30') && printedOf(rows.heloc).endsWith(' — / $210'),
-    'each row keeps its published paid toward the minimum and its planned minimum and nothing else (the HELOC\'s coverage is unknown, so its paid cell is a dash)', JSON.stringify([rows.cardA, rows.cardB, rows.heloc].map(printedOf)));
-  ok(!/wf-due|wf-caption|paid-caption/.test(html), 'no date, caption or header label');
+  ok(!CHECK.test(html) && !/wf-due|wf-caption|paid-caption/.test(html), 'no duplicated status, dates or captions');
 }
 
-console.log('3. Covered, projected and future periods print the same rows');
+console.log('2. Covered rows stay hidden and missing readings keep their fallback');
 {
   ok(!CHECK.test(render(view({ timelineRole: 'future' })).html), 'a future period: no check');
   ok(!CHECK.test(render(view({ evidenceState: 'projected' })).html), 'a projected period: no check');
@@ -127,29 +110,29 @@ console.log('3. Covered, projected and future periods print the same rows');
     const v = view();
     v.stackSummary.creditBreakdown = { rows: [{ debtId: card.id, amount: left, trust }] };
     const row = render(v, { lines: [card] }).rows.cardA;
+    if (coveredState === true) {
+      assert.equal(row, undefined, 'a paid minimum alone is quiet');
+      continue;
+    }
     const printed = printedOf(row);
     assert.ok(printed.endsWith(' ' + expected), printed);
-    assert.ok(!DESCRIPTOR.test(printed) && !CHECK.test(row), 'no descriptor or check on ' + printed);
+    assert.equal(printed, 'Forecast cardA Minimum ' + expected);
+    assert.ok(!CHECK.test(row));
   }
   checks++;
-  console.log('  PASS  seven published minimumPaid / minimum pairs print as "paid / total" and nothing else');
+  console.log('  PASS  seven minimum cases preserve cents, unknowns and paid-row suppression');
 }
 
 console.log('4. Mutants are caught');
 {
   const src = read('public/stack-waterfall.js');
-  // A restored "Minimum" label, a restored "Left" label and a restored caption each print a descriptor the checks above reject.
-  const left = src.replace("repaymentMoney)}</span>`;",
-    "repaymentMoney)}</span><small>Left</small>`;");
-  assert.notEqual(left, src, 'the Left mutant applies');
-  ok(DESCRIPTOR.test(printedOf(render(view(), { source: left }).rows.cardA)), 'a restored "Left" label is caught');
-  const minimum = src.replace("repaymentMoney)}</span>`;",
-    "repaymentMoney)}</span><small>Minimum</small>`;");
-  assert.notEqual(minimum, src, 'the Minimum mutant applies');
-  ok(DESCRIPTOR.test(printedOf(render(view(), { source: minimum }).rows.cardA)), 'a restored "Minimum" label is caught');
-  const checkBack = src.replace("<span class=\"wf-amt wf-card-figures\">${figure}</span></li>`;", "<span class=\"wf-amt wf-card-figures\">${figure}<span class=\"wf-check\" role=\"img\" aria-label=\"Minimum paid\">\\u2713</span></span></li>`;");
-  assert.notEqual(checkBack, src, 'the check mutant applies');
-  ok(CHECK.test(render(view(), { source: checkBack }).rows.cardA), 'a restored check mark is caught');
+  const anchor = '<span class="wf-card-ratio">';
+  assert.equal(src.split(anchor).length, 3, 'fallback and normal row');
+  for (const [label, injected] of [['Left', 'Left '], ['duplicate minimum', 'Minimum '], ['check', '✓ ']]) {
+    const mutated = src.replaceAll(anchor, anchor + injected);
+    const row = render(view(), { source: mutated }).rows.cardB;
+    assert.throws(() => assert.equal(printedOf(row), 'Forecast cardB Minimum $1 / $30'), assert.AssertionError, label);
+  }
 }
 
 console.log(`\nAll ${checks} credit minimum check checks passed`);

@@ -123,8 +123,38 @@ function stripFirstDueStubs(advice) {
 }
 function frozenEq(r, frozenR, label = 'frozen monetary/null publications') {
   frozenR = stripFirstDueStubs(JSON.parse(JSON.stringify(frozenR)));
-  if (r.cardPurchaseCoverage?.status !== 'unavailable') return eq(incumbentNumbers(r), numbers(frozenBad(frozenR)), label);
+
   const current = incumbentNumbers(r), frozen = numbers(frozenBad(frozenR));
+  // BASE treated two scheduled paycheques in this fixture as income
+  // after the period closed. Neither has a receipt. Change only those
+  // exact expectations and keep comparing every other numeric path.
+  for (const list of ['pastPeriodViews', 'payPeriodViews']) {
+    for (const start of ['2026-08-28', '2026-09-11']) {
+      const i = frozenR[list].findIndex(period => period.start === start);
+      assert.ok(i >= 0);
+      const period = r[list][i];
+      assert.equal(period.start, start);
+      assert.equal(period.income.length, 1);
+      const [pay] = period.income;
+      assert.equal(pay.id, 'payroll');
+      assert.equal(pay.planned, 1000);
+      assert.equal(pay.actual, null);
+      assert.equal(pay.settlement, 'relied-upon');
+      const path = '/' + list + '/' + i + '/';
+      for (const field of ['incomeTotal', 'available']) {
+        assert.equal(frozen[path + field], 1000);
+        frozen[path + field] = null;
+      }
+      const terms = path + 'predictedEndingBalanceTerms';
+      assert.equal(frozen[terms + '/periodIncome'], 1000);
+      assert.equal(frozen[terms + '/householdBudgetHold'], 0);
+      delete frozen[terms + '/periodIncome'];
+      delete frozen[terms + '/householdBudgetHold'];
+      frozen[terms] = null;
+      frozen[path + 'predictedEndingBalanceIdentity'] = null;
+    }
+  }
+  if (r.cardPurchaseCoverage?.status !== 'unavailable') return eq(current, frozen, label);
   const chain = /^\/(payPeriodViews|defaultView\/calendarPeriods)\/(\d+)\/(opening|openingAsOf|openingSource|currentBalance|incomeAdded|leftover\/currentBalance)$/;
   const projected = (list, index) => {
     const p = list === 'payPeriodViews' ? r.payPeriodViews[index] : r.defaultView.calendarPeriods[index];

@@ -27,21 +27,24 @@ const close = rows => {
   assert.equal(bills.amount, 325);
 }
 // Covered exactly: the 25 left Bills once, in posted cash (475). The minimum is
-// Paid with the payment as evidence and is not deducted again: 475 - 150 = 325.
+// Paid. The same transfer funds 25 of the 80 purchase, leaving 55 to
+// repay plus 70 of unspent groceries. Bills ends at 475 - 55 - 70 = 350.
 {
   const { bills } = close([purchase, ...pay('bills', 25)]);
   assert.equal(bills.observedCash, 475);
   assert.equal(bills.remainingBills, 0, 'a covered minimum is not still due');
   assert.deepEqual(bills.coveredMinimums.map(m => [m.id, m.status, m.due, m.covered, m.remaining, m.paymentIds]),
     [['travel', 'paid', 25, 25, 0, ['coverage-payment-1']]]);
-  assert.equal(bills.amount, 325, 'no double deduction (main closed at 300)');
+  assert.equal(bills.household.remaining, 125);
+  assert.equal(bills.amount, 350, 'the minimum and the purchase share the same transfer');
 }
-// Partial: 20 paid leaves only the 5 remainder due: 480 - 5 - 150 = 325.
+// Partial: 20 paid leaves only the 5 remainder due: 480 - 5 - (60 + 70) = 345.
 {
   const { bills } = close([purchase, ...pay('bills', 20)]);
   assert.equal(bills.remainingBills, 5, 'only the uncovered remainder stays due');
   assert.deepEqual(bills.coveredMinimums.map(m => [m.status, m.covered, m.remaining]), [['partial', 20, 5]]);
-  assert.equal(bills.amount, 325, 'main closed at 305');
+  assert.equal(bills.household.remaining, 130);
+  assert.equal(bills.amount, 345, 'the posted part funds 20 of the purchase');
 }
 // Full payment of minimum + purchases from Bills: 395 cash, the 80 is
 // household funding already made (hold 150 - 80 = 70): 395 - 0 - 70 = 325.
@@ -61,13 +64,16 @@ const close = rows => {
   assert.equal(bills.amount, 405);
 }
 // Conservation: across every payment size the money leaves Bills exactly once,
-// so the close equals the no-payment close (Bills-funded cases).
-for (const amount of [0, 5, 20, 25, 50, 105, 125]) {
+// leaving the unpaid minimum, unpaid purchases and unused groceries protected.
+for (const amount of [0, 5, 20, 25, 50, 79.99, 80, 80.01, 105, 125]) {
   const rows = amount ? [purchase, ...pay('bills', amount)] : [purchase];
   const { s, bills } = close(rows);
-  const excess = s.coverage.payments.reduce((sum, p) => sum + (p.cardPayment || 0), 0);
+  const sent = Math.round(amount * 100);
+  const stillDue = Math.max(0, 2500 - sent);
+  const stillReserved = Math.max(0, 8000 - sent);
+  assert.equal(Math.round(s.coverage.reservedCash * 100), stillReserved, amount + ': unpaid purchases only');
   assert.equal(bills.observedCash, 500 - amount, amount + ': posted cash');
-  assert.equal(Math.round((bills.amount + excess) * 100), 32500, amount + ': cash counted once');
+  assert.equal(Math.round(bills.amount * 100), 50000 - sent - stillDue - stillReserved - 7000, amount + ': cash counted once');
   // Every consumer agrees: the Bills close, its calendar, the from-today walk
   // and the period-view Bills list. Any one still deducting a covered minimum
   // fails here.

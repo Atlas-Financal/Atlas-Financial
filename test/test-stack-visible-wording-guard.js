@@ -158,7 +158,7 @@ async function scan(state = {}, mutation) {
   const creditDrop = waterfall.match(/<ul class="wf-cards"[^>]*>([\s\S]*?)<\/ul>/)?.[1];
   const creditStack = credit.match(/<ul class="stack-credit-list"[^>]*>([\s\S]*?)<\/ul>/)?.[1];
   assert.equal(printed(creditDrop ?? '', true), 'Invented Card $19 / $53', 'waterfall Credit descriptors');
-  assert.equal(printed(creditStack ?? '', true), 'Invented Card +$19 / $53', 'Stack Credit descriptors');
+  assert.equal(printed(creditStack ?? '', true), 'Invented Card $19 / $53', 'Stack Credit descriptors');
   // Open every tap target from the actual output through the real sheet
   // dispatcher. Presence checks make an empty/broken renderer fail, not pass.
   const targets = [...new Set([...(`${waterfall}${cards}${credit}`).matchAll(/data-stack-sheet="([^"]+)"/g)].map(m => m[1]))];
@@ -179,11 +179,11 @@ test('Stack prints only approved wording across the published and scoped-hold vi
 test('Visible wording and Credit descriptor mutations fail at the affected surface', async () => {
   const mutants = [
     ['stack-waterfall.js', "'Other income', cell('other')", "'Other income estimated', cell('other')", /waterfall: only approved visible wording/],
-    ['stack-cards.js', "strip('savings', 'Savings', '',", "strip('savings', 'Savings calculated', '',", /cards: only approved visible wording/],
+    ['stack-cards.js', "strip('savings', 'Savings', balanceLabel, known ? saved", "strip('savings', 'Savings calculated', balanceLabel, known ? saved", /cards: only approved visible wording/],
     ['stack-sheet.js', "return head('Budget', item.label || '')", "return head('Budget', item.label + ' pending')", /budget sheet: only approved visible wording/],
     ['stack-sheet.js', "return head('Savings', item.label)", "return head('Savings', item.label) + '<span>to</span><span>confirm</span>'", /savings sheet: only approved visible wording/],
-    ['stack-cards.js', "strip('savings', 'Savings', '',", "strip('savings', 'Savings Pending', '',", /cards: only approved visible wording/],
-    ['stack-waterfall.js', '${figure}</span></li>`;', 'Minimum ${figure}</span></li>`;', /waterfall Credit descriptors/],
+    ['stack-cards.js', "strip('savings', 'Savings', balanceLabel, known ? saved", "strip('savings', 'Savings Pending', balanceLabel, known ? saved", /cards: only approved visible wording/],
+    ['stack-waterfall.js', '${due}</span></span></li>`;', 'Minimum ${due}</span></span></li>`;', /waterfall Credit descriptors/],
     ['stack-credit.js', '<b>${esc(line.label)}</b>', '<b>${esc(line.label)} Target</b>', /Stack Credit descriptors/],
   ];
   for (const [file, anchor, replacement, failure] of mutants) {

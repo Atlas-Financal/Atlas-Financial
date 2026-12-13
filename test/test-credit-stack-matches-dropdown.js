@@ -129,7 +129,7 @@ function agree(p, label, expectedDropdownIds) {
     // A no-feed card, or a card whose published spending is proved zero, prints its minimum instead of the pair (owner, 2026-12-10).
     if (t.minimumOnly) { ok(fig.noFeed || fig.spent === 0, `${label}: ${id}'s row is minimum-only only for a no-feed card or proved-zero spending`, JSON.stringify([fig, t])); continue; }
     ok(!fig.noFeed && fig.spent !== 0, `${label}: ${id} (no-feed or zero spending) does not print a pair`, JSON.stringify([fig, t]));
-    ok(t.paid === whole(fig.repaid) && t.target === (fig.spent === 0 ? 0 : whole(fig.spent)),
+    ok(t.paid === whole(fig.repaid) && t.target === (fig.repaid == null ? fig.spent : whole(fig.spent)),
       `${label}: ${id}'s row is its published repaid over its published spent`, JSON.stringify([fig, t]));
   }
   if (p.totals && p.totals.currentRepaid !== undefined) {
@@ -197,7 +197,7 @@ console.log('2. The current period keeps supported spending beside unknown repay
     && /data-stack-credit-subtotal>Some repayments are unknown</.test(p.card),
     'a quiet card alone cannot supply the aggregate spending pair', p.head);
   ok(p.tiles.get('travelvisa').paid === null && p.tiles.get('travelvisa').target === 236
-    && p.tiles.get('cashback').paid === null && p.tiles.get('cashback').target === 114 && !/is-good/.test(p.card),
+    && p.tiles.get('cashback').paid === null && p.tiles.get('cashback').target === 114.2 && !/is-good/.test(p.card),
     'unsupported repayment stays unknown and plain in both Credit rows', JSON.stringify([...p.tiles]));
   ok(!p.descriptors && text(p.wf).includes('Travel — / $236 Cash Back — / $114.20'),
     'the dropdown preserves precise spending while repayment is unavailable', JSON.stringify([...p.drop]));

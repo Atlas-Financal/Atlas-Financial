@@ -119,6 +119,26 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH });
   try {
+    // One payment meets the minimum and funds the same grocery purchase.
+    // The visible equation must not subtract the 25 a second time.
+    const aggregate = require('./fixtures/card-coverage-aggregate-world');
+    for (const width of [360, 1440]) {
+      const snapshot = aggregate.run(aggregate.world([
+        ['card', 80, null, 'purchase'],
+        ['bills', 25, null, 'cash', { notes: 'card payment: Travel Visa',
+          payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer' }],
+        ['card', -25, null, 'credit', { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }],
+      ], { identity: { rules: [], billPaymentPayees: [] }, edit(x) {
+        for (const a of x.payload.accounts) a.last_fetch = a.plaid_last_successful_update = a.updated_at;
+      } }));
+      const { page: p, errors: faults } = await open(browser, { width, reading: snapshot.observed.data });
+      assert.equal(await textOf(p, '[data-row="credit"] > button'), '− Credit $0');
+      assert.match(await textOf(p, '#stack-root'), /Surplus after deductions \+\$850/);
+      await p.click('[data-wf-toggle="credit"]', { timeout: 5000 });
+      assert.equal(await textOf(p, '[data-debt-id="travelvisa"] .wf-card-ratio'), '$25 / $80');
+      assert.deepEqual(faults, []);
+      await p.close();
+    }
     const { roundedPaymentReading } = require('./ledger-simulator/card-small-minimum-until-paid');
     for (const [width, spent] of [[360, 67], [390, 67.45], [1440, 67]]) {
       const { page: p, errors: faults } = await open(browser, { width, reading: roundedPaymentReading(spent) });

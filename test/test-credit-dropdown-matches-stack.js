@@ -233,7 +233,7 @@ async function run() {
 
   // Mutant D restores the legacy paid-back / target row, treating a held zero bound as payable.
   const mutantDSrc = wfSrc.replace('if (!progress && !openMinimum) return', 'if (!(line.paidBack?.amount > 0)) return')
-    .replace("figure(progress ? 'currentPurchaseRepayment' : 'minimumPaid')", "figure('paidBack')")
+    .replace("figure(progress ? (line.paymentAboveSpending ? 'paymentAboveSpending' : 'currentPurchaseRepayment') : 'minimumPaid')", "figure('paidBack')")
     .replace("figure(progress ? 'spent' : 'minimum')", "figure('target')");
   assert.notEqual(mutantDSrc, wfSrc, 'mutant D modifies stack-waterfall.js');
   vm.runInContext(mutantDSrc, page4.sandbox);

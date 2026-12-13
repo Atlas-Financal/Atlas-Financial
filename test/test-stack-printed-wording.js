@@ -70,7 +70,7 @@ const creditProof = async mutant => {
       .match(/<li class="wf-card"[^>]+data-debt-id="invented-blue">[\s\S]*?<\/li>/)?.[0],
   ];
   assert.ok(rows.every(Boolean), 'both Credit rows exist');
-  assert.deepEqual(rows.map(stripMarkup), ['Invented Blue Card $407 +$27 / $83', 'Invented Blue Card $27 / $83'],
+  assert.deepEqual(rows.map(stripMarkup), ['Invented Blue Card $407 $27 / $83', 'Invented Blue Card $27 / $83'],
     'Credit rows print only the name and paid / total');
   const labels = rows.flatMap(html => [...html.matchAll(/(?:aria-label|title)="([^"]*)"/g)].map(match => match[1]));
   assert.doesNotMatch(labels.join(' '), trustWords, 'Credit accessible labels do not expose trust words');
@@ -78,8 +78,8 @@ const creditProof = async mutant => {
 
 test('Credit dropdown and stack rows keep plain paid / total on a held, estimated card', async () => {
   await creditProof();
-  const waterfall = '${cell(\'target\')}</span>`';
-  const stack = '${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}</i>`';
+  const waterfall = '${due}</span></span></li>`';
+  const stack = '${esc(spentName(r))}</i>`';
   const name = '<b>${esc(line.label)}</b></span>';
   for (const [mutation, message] of [
     [['stack-waterfall.js', waterfall, waterfall.replace('</span>', ' calculated</span>')], /only the name and paid \/ total/],

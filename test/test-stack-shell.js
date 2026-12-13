@@ -177,9 +177,9 @@ console.log('7. The one money format: whole dollars, printed by StackBlocks.mone
   const optIns = BLOCKS.flatMap(n => (read(`public/stack-${n}.js`).match(/fixedCents: true/g) || []).map(() => n));
   ok(JSON.stringify(optIns) === JSON.stringify(['credit']), 'fixedCents: true is used once, by the credit sheet group, and nowhere else', optIns.join(', '));
   const cuts = BLOCKS.flatMap(n => (read(`public/stack-${n}.js`).match(/cents: true/g) || []).map(() => n));
-  ok(JSON.stringify(cuts) === JSON.stringify(['waterfall', 'cards', 'cards', 'cards', 'sheet']),
-    'the five named formatting points include the Bills account narrow cents exception', cuts.join(', '));
-  // Cards request cents only for Bills-account transactions, the Budget reserve
+  ok(JSON.stringify(cuts) === JSON.stringify(['waterfall', 'cards', 'cards', 'cards', 'cards', 'sheet']),
+    'the six named formatting points include the Bills account narrow cents exception', cuts.join(', '));
+  // Cards request cents only for Bills-account transactions, the Budget reserve and its breakdown
   // and a nonzero Bills balance that would otherwise print as zero.
   const cardsSrc = read('public/stack-cards.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   const txMoneyFn = /function txMoney\([^)]*\)\s*\{[^}]*\}/.exec(cardsSrc);
@@ -190,8 +190,9 @@ console.log('7. The one money format: whole dollars, printed by StackBlocks.mone
   const centsUses = (cardsSrc.match(/cents: true/g) || []).length;
   const reserveCents = cardsSrc.includes('money(reserveFigure, { cents: true })');
   const bankCents = /var now = isNum\(amount\) && amount !== 0 && amount > -0\.5 && amount < 0\.5\s*\? root\.StackBlocks\.money\(amount, \{ cents: true \}\) : money\(amount\)/.test(cardsSrc);
-  ok(centsUses === 3 && reserveCents && bankCents,
-    'only transaction, reserve and narrow nonzero Bills balance use cents: true', String(centsUses));
+  const breakdownCents = /function explanation\(label, amount\)[^}]*money\(amount, \{ cents: true/.test(cardsSrc);
+  ok(centsUses === 4 && reserveCents && bankCents && breakdownCents,
+    'only transaction, reserve, category breakdown and narrow nonzero Bills balance use cents: true', String(centsUses));
 }
 
 console.log('8. a sheet holds the page still (the browser proof is test/browser-stack-sheet-scroll.js, local; iOS Safari bug, owner phone, 2026-11-20)');

@@ -439,7 +439,7 @@ function cardTile(html, line) {
   }
   // #2281 (b): a spend card's tile is its published proved repayment of current spending over its published spent: a dash for a withheld
   // figure, no slash when nothing was spent. Green only when repaid has reached a spent above zero on a current trust in a non-upcoming period.
-  const repaid = line.currentPurchaseRepayment, spent = line.spent;
+  const repaid = line.paymentAboveSpending || line.currentPurchaseRepayment, spent = line.spent;
   // Owner, 2026-12-10: proved-zero spending (published $0, no reasons, not held) prints the card's published minimum (or nothing) instead of a pair.
   const provedZero = spent.amount === 0 && !(spent.reasons || []).length && line.cardActivityHold !== true && ['calculated', 'verified', 'estimated'].includes(spent.trust);
   if (provedZero || (line.noFeed === true && spent.amount === null)) {
@@ -448,8 +448,12 @@ function cardTile(html, line) {
     assert.equal(figure, min > 0 ? 'Minimum ' + shown(min) : dueNone ? '' : '—', 'rendered minimum-only right side');
     return;
   }
-  const paidText = repaid.amount === null ? '—' : shown(repaid.amount);
-  const spentText = spent.amount === null ? ' / —' : spent.amount === 0 ? '' : ' / ' + shown(spent.amount);
+  const precise = line.paymentAboveSpending || repaid.amount === null
+    || (repaid.amount < spent.amount && Math.round(repaid.amount) === Math.round(spent.amount));
+  const progress = v => v !== null && !Number.isInteger(v) && (precise || (v > 0 && v < 0.5))
+    ? '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : shown(v);
+  const paidText = repaid.amount === null ? '—' : progress(repaid.amount);
+  const spentText = spent.amount === null ? ' / —' : spent.amount === 0 ? '' : ' / ' + progress(spent.amount);
   assert.equal(figure, paidText + spentText, 'rendered repaid / spent');
   const current = trust => ['calculated', 'verified', 'estimated'].includes(trust);
   const green = repaid.amount !== null && spent.amount !== null && spent.amount > 0 && repaid.amount >= spent.amount
