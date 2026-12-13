@@ -486,6 +486,19 @@ function withoutStackSummary(node, seen = new Set(), unconfirmedCardIds = null) 
       }
       assert.deepEqual(Object.keys(a), fields, 'operating cash cannot add unproved terms or residual amounts under a hold');
     }
+    if (Object.hasOwn(node.stackSummary, 'categoryOverage')) {
+      keys.unshift('categoryOverage');
+      const extra = node.stackSummary.categoryOverage;
+      const h = node.budgetProgress.household;
+      assert.equal(node.role, 'active');
+      assert.ok(!node.capturedClose && isFigure(extra) && extra > 0);
+      const cents = amount => Math.round(amount * 100);
+      const rows = node.householdBudget.filter(row => !row.informational);
+      assert.equal(cents(extra), cents(node.budgetHold) - cents(h.planned.amount));
+      assert.equal(cents(extra), rows.reduce((n, row) => n + cents(row.overspend ?? 0), 0));
+      assert.equal(cents(node.budgetHold), cents(h.actual.amount)
+        + rows.reduce((n, row) => n + Math.max(0, cents(row.remaining ?? 0)), 0));
+    }
     assert.deepEqual(Object.keys(node.stackSummary), keys, 'authorized addition: stackSummary carries only proved keys');
     proveStackIncome(node, node.stackSummary.income);
     proveStackBills(node, node.stackSummary.bills);

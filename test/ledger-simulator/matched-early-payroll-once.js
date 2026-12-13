@@ -65,13 +65,13 @@ function forecast(data) {
 }
 
 async function proveMatchedEarlyPayrollOnce() {
-  // Opening after prior pay 2000 + one receipt − one bill. Next adds 1400,
-  // then sweeps only a positive remainder. No projected payroll oracle here.
-  for (const [bill, actual, close, surplus, sweep] of [
-    [3500, 1400, -100, -2100, 1300],
-    [3500, 1375.26, -124.74, -2124.74, 1275.26],
-    [500, 1400, 2900, 900, 4300],
-    [4900, 1400, -1500, -3500, 0],
+  // 2000 + one receipt − one bill. Move a positive remainder to Savings
+  // on the next payday, then retain that payday's new 1400 in Bills.
+  for (const [bill, actual, close, surplus, firstTransfer, nextOpening, sweep] of [
+    [3500, 1400, -100, -2100, 0, -100, 1300],
+    [3500, 1375.26, -124.74, -2124.74, 0, -124.74, 1275.26],
+    [500, 1400, 2900, 900, 2900, 0, 1400],
+    [4900, 1400, -1500, -3500, 0, -1500, 0],
   ]) {
     for (const [postedOn, native] of [[DUE, false], ['2026-10-26', false], [EARLY, false], [EARLY, true]]) {
       const data = observed(postedOn, { bill, actual, native });
@@ -84,7 +84,8 @@ async function proveMatchedEarlyPayrollOnce() {
       assert.equal(active.stackSummary.income.total.amount, actual);
       assert.equal(active.stackSummary.surplus.amount, surplus);
       assert.equal(active.incomeAdded, postedOn === EARLY ? 0 : actual);
-      assert.deepEqual([active.plannedPeriodClose, next.opening, next.paydaySweep], [close, close, sweep]);
+      assert.deepEqual([active.plannedPeriodClose, active.paydaySweep, next.opening, next.paydaySweep],
+        [close, firstTransfer, nextOpening, sweep]);
     }
   }
 
