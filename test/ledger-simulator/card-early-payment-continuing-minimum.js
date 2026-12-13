@@ -84,8 +84,8 @@ const deductions = v => ({ creditDeduction: creditLine(v).deduction.amount, surp
 const pick = r => r && [r.householdPaymentStatus ?? null, r.cashPaid ?? null, r.cashSentDates ?? null, r.cashInclusionStatus ?? null, r.additionalCashRequired ?? null];
 
 // #2489. The issuer's remaining minimum already includes payments
-// through its confirmed cutoff. A later unlinked return cannot reopen
-// those dollars. With no separating evidence, neither debit is certain.
+// through its confirmed cutoff. Keeping that observation is not a
+// transaction link. An unpaired return cannot authorize spending.
 async function proveStatementReturnBoundary() {
   const dec = '2026-12-12', jan = '2027-01-12';
   const returned = ['card', 25, '2027-01-05', 'purchase',
@@ -103,8 +103,18 @@ async function proveStatementReturnBoundary() {
     const before = await read(rows, opts);
     assert.equal(creditLine(before.due).minimumCovered.value, true);
     assert.deepEqual(before.paymentEvidence.map(p => p.scheduledDate).sort(), separated ? [jan] : [dec, jan]);
+    // A return before the second debit cannot invalidate that later debit.
+    // Its identity remains unresolved, including beside a zero issuer balance.
+    const between = await read([...rows, [...returned.slice(0, 2), '2026-12-20', ...returned.slice(3)]], opts);
+    assert.equal(creditLine(between.due).minimumCovered.value, true);
+    assert.equal(between.coverage.status, 'unavailable');
+    assert.equal(between.active.fromTodayFunding.availableNow, null);
+    assert.equal(between.active.paydaySweep, null);
     for (const order of [[...rows, returned], [returned, ...rows.slice().reverse()]]) {
       const result = await read(order, opts);
+      assert.equal(result.coverage.status, 'unavailable');
+      assert.equal(result.active.fromTodayFunding.availableNow, null);
+      assert.equal(result.active.paydaySweep, null);
       assert.deepEqual(result.withdrawn.map(p => p.scheduledDate).sort(), separated ? [jan] : [dec, jan]);
       assert.equal(creditLine(result.due).minimumCovered.value, 'unknown');
       assert.equal(creditLine(result.due).minimumPaid.amount, null);
