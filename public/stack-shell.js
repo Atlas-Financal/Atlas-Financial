@@ -443,7 +443,7 @@ try {
       + '<span data-stack-cash-info></span></div></header>'
       + '<p class="stack-refresh-status" data-stack-refresh-status role="status"></p>'
       + '<p class="stack-payday-marker" data-stack-payday-marker role="status"></p>'
-      + '<section id="' + CASH_EVIDENCE_ID + '" class="stack-cash-evidence" aria-label="Cash forecast, current balance and bills" hidden></section>'
+      + '<section id="' + CASH_EVIDENCE_ID + '" class="stack-cash-evidence" aria-label="Cash forecast, balance and bills" hidden></section>'
       + '<div class="stack-pile" data-stack-pile><section class="stack-block stack-tl" data-stack-block="timeline"'
       + ' aria-label="Pay periods"></section>'
       // The waterfall sits under the shell's period header (range and when-label) in one white block; the block

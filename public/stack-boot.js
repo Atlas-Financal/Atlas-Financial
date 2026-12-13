@@ -661,7 +661,7 @@ function paydayInstructionShellHtml(advice, period, schedule, liveOverlay, { onl
 }
 
 function budgetCashInfoButtonHtml(retained, evidenceId, evidenceOpen) {
-  return `<button type="button" class="budget-cash-how" data-budget-cash-how aria-controls="${evidenceId}" aria-expanded="${evidenceOpen}"><span aria-hidden="true">ⓘ</span><span class="budget-cash-sr">${retained ? 'Dated balance and funding details' : 'Current balance and funding details'}</span></button>`;
+  return `<button type="button" class="budget-cash-how" data-budget-cash-how aria-controls="${evidenceId}" aria-expanded="${evidenceOpen}"><span aria-hidden="true">ⓘ</span><span class="budget-cash-sr">Cash forecast, ${retained ? 'dated' : 'current'} balance and bills</span></button>`;
 }
 
 if (typeof App !== 'undefined') {

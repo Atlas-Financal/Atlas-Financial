@@ -133,14 +133,14 @@ async function pageProof() {
     eq(updatedLine(syncStack), 'as of Aug 18, 11:30 a.m.', label + ': with the sync instant known, the line carries its date and hour');
     eq(updatedLine(noSyncRetained), 'as of Aug 20, 11 a.m.', label + ': without it, the retained cohort\'s own complete-observation instant dates the view, so a dated view is never shown without a line');
     eq(syncAll, noSyncAll, label + ': only the Last updated line differs; every other byte the Stack prints is unchanged');
-    yes(cashControls(syncStack).includes('Dated balance and funding details'), label + ': the dated balance disclosure stays');
+    yes(cashControls(syncStack).includes('Cash forecast, dated balance and bills'), label + ': the dated balance disclosure stays');
     yes(!syncAll.includes('Available to fund now'), label + ': retained funding not claimed as now');
   }
   const heldStack = await renderStack(dated);
   const heldAll = everything(heldStack);
   yes(!NO_BANNER.test(heldAll), 'actual Budget path shows the retained state with no banner');
   eq(updatedLine(heldStack), 'as of Aug 20, 11 a.m.','original household date and hour shown: the small Last updated line dates the retained figures');
-  yes(cashControls(heldStack).includes('Dated balance and funding details'), 'Budget balance disclosure dated');
+  yes(cashControls(heldStack).includes('Cash forecast, dated balance and bills'), 'Budget balance disclosure dated');
   yes(!heldAll.includes('Available to fund now'), 'retained funding not claimed as now');
   const chip = heldStack.sandbox.formatSiteAsOfChip(dated, null);
   yes(chip.includes('latest complete refresh') && chip.includes('Aug 20, 2026') && !chip.includes('live Lunch Money overlay'), 'site chip dates retained data rather than live chrome');
