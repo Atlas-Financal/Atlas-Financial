@@ -218,7 +218,7 @@ async function proveNewCategoriesById() {
   // 14. Mapping a category never changes what the household sets aside. A 12.34 purchase on a second card counts once
   // either way: the Budget hold and Surplus are the same unmapped and mapped, so Credit still offsets the charge the
   // dedicated row holds. Surplus: pay 2,314.42 − kiln 65.76 − bell 13.14 − card minimum 34.37 − second minimum 11.03 −
-  // line minimum 80.90 − hold 493.73 (the 481.39 base plus the 12.34) = 1,615.49.
+  // line minimum 80.90 − hold 493.73 + 4.23 of base groceries inside the two minimums = 1,619.72.
   const onCard = async (rows, name = 'Invented sailing') => {
     const ev = { start: 3, rows: [{ id: 775002, key: 'second', cents: 1234, payee: 'Invented merchant', label: 'Uncategorized', when: 3, sync: 3,
       raw: { category_id: 9901 } }], entries: [{ id: 775002, key: 'second', cents: 1234, day: 3 }],
@@ -236,10 +236,10 @@ async function proveNewCategoriesById() {
   const cardUnmapped = await onCard(null);
   const cardMapped = await onCard([{ rowId: 'sailing', categoryIds: [9901] }]);
   assert.equal(cardUnmapped.hold, 49373, 'unmapped: the Budget hold is 481.39 + 12.34');
-  assert.equal(cardUnmapped.surplus, 161549, 'unmapped: Surplus is 1,615.49');
+  assert.equal(cardUnmapped.surplus, 161972, 'unmapped: Surplus is 1,619.72');
   assert.equal(cardMapped.spent, 12.34, 'mapped: the 12.34 is on its own row');
   assert.equal(cardMapped.hold, 49373, 'mapped: the Budget hold is the same');
-  assert.equal(cardMapped.surplus, 161549, 'mapped: Surplus is the same (old behaviour: 1,614.18, the charge deducted again through Credit)');
+  assert.equal(cardMapped.surplus, 161972, 'mapped: Surplus is unchanged by naming the category');
   // Controls: the account and evidence decide. A card purchase under a label that resembles a card's interest stays out of Budget
   // mapped or not (hold unchanged at 481.39, no row), and one under a merely bill-like label keeps its mapped row.
   const interestUnmapped = await onCard(null, 'Interest charge');

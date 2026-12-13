@@ -19,9 +19,7 @@
 //   - control: a marker that does not bind to the shown balance, or is dated after the page day, is refused.
 //
 // Expected figures come from the invented rows (the purchase and the minimum), never from the code under test.
-// OD-088: the 2.11 grocery is already in the household budget. It does not cancel the unpaid 34.42 minimum.
-// A card-side receipt with no posted paying-side debit does not cancel it either. Ruling E had reduced the
-// deduction to 34.42 − 2.11 = 32.31.
+// #2496. The planned minimum above 2.11 of budgeted spending is 32.31.
 const assert = require('node:assert/strict');
 const { date, providerId, world } = require('./household');
 const { observation } = require('./replay');
@@ -80,9 +78,9 @@ async function proveCardMatchProvenDate() {
   assert.equal(cardOverlay(charged).length, 1, 'precondition: the changed balance is an overlay row');
   const held = period(charged);
   assert.equal(held.line.spent.amount, PURCHASE);
-  // The 2.11 is counted in the hold. No posted payment has cancelled the minimum, so the deduction stays 34.42.
-  assert.equal(held.line.deduction.amount, MINIMUM,
-    'precondition: the purchase already held in the household budget does not cancel the unpaid minimum');
+  // The 2.11 is counted in the hold. It offsets 2.11 of the planned 34.42.
+  assert.equal(held.line.deduction.amount, 32.31,
+    'precondition: the dated purchase offsets only the planned amount');
 
   // The exact-balance payment: a MATCH with a proven date, no overlay row.
   const paid = await read({ payment: true });
@@ -106,11 +104,11 @@ async function proveCardMatchProvenDate() {
   assert.equal(refused.line.spent.amount, null);
   assert.ok(refused.line.spent.reasons.includes('account-date-evidence-unavailable'),
     'control: an unproven MATCH date is still refused');
-  // Both readings keep the unpaid 34.42. The purchase cancels none of it, so the fallback is not a further 2.11.
+  // The undated control cannot claim the 2.11 offset.
   assert.equal(refused.line.deduction.amount, MINIMUM,
     'control: the fallback deducts the full minimum, as Revised A1 intends');
-  assert.equal(cents(held.bad) - cents(refused.bad), 0,
-    'control: the dated reading keeps that same unpaid minimum, so the fallback is not stricter by the purchase');
+  assert.equal(cents(held.bad) - cents(refused.bad), 211,
+    'control: the verified reading restores the 2.11 offset');
 
   // Control: a marker carried in saved data is never reused.
   const carried = await read({ payment: true, undated: true, carriedMarker: true });
