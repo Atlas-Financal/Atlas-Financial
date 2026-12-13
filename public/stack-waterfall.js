@@ -267,7 +267,8 @@
   function originalClose(view) {
     const saved = view.closeStackSurplus, latest = view.stackSummary?.surplus;
     const revision = view.budgetRevision;
-    const transfer = latest?.basis === 'posted-payday-transfer' && saved?.basis === 'period-formula';
+    const transfer = latest?.basis === 'posted-payday-transfer' && (saved?.basis === 'period-formula'
+      || (saved?.basis === latest.basis && (saved.amount !== latest.amount || saved.asOf !== latest.asOf)));
     if (!view.capturedClose || (!revision && !transfer)) return '';
     const original = saved && isAmount(saved.amount) && /^\d{4}-\d{2}-\d{2}$/.test(saved.asOf)
       ? '<p>Surplus · ' + escape(saved.asOf) + '<strong>' + escape(exactMoney(saved.amount)) + '</strong></p>' : '';

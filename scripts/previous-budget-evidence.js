@@ -14,6 +14,27 @@ function indexBy(items, key) {
   return out;
 }
 
+// These references live only in this household's observation slot. Compare
+// the two sides of each Forecast-qualified pair before returning totals.
+function transferEvidence(transfer, byId, byRef) {
+  if (!transfer?.pairs?.length) return null;
+  const entries = new Map(), used = new Set();
+  let cents = 0;
+  for (const [out, into, amount] of transfer.pairs) {
+    const debit = byId.get(out), credit = byId.get(into);
+    if (!(amount > 0) || debit?.amount !== amount || credit?.amount !== -amount) return null;
+    for (const row of [debit, credit]) {
+      if (row.date !== transfer.date || row.savingsPostingEvidence !== 'posted' || row.currency !== 'cad'
+          || !row.coverageRef || byRef.get(row.coverageRef) !== row || used.has(row.coverageRef)) return null;
+      used.add(row.coverageRef);
+    }
+    entries.set(debit.coverageRef, { credit: credit.coverageRef, amount });
+    cents += Math.round(amount * 100);
+  }
+  return Number.isSafeInteger(cents) && cents / 100 === transfer.total
+    ? { entries, date: transfer.date, total: transfer.total } : null;
+}
+
 function read(data, activity, payload) {
   const period = activity?.previousBudget, packet = data.liveOverlay?.currentPeriodActuals;
   const window = packet?.transactionWindow;
@@ -42,6 +63,7 @@ function read(data, activity, payload) {
   }
   const balances = new Map((activity.balances || []).map(row => [row.id, row.balance]));
   return { start: period.start, end: period.end, budget, balances, byRef, transactions,
+    transfer: transferEvidence(period.transfer, byId, byRef),
     asOf: packet.observationAsOf, checkedAt: payload.fetchedAt };
 }
 
@@ -132,7 +154,7 @@ function advance(previous, display, activity, payload) {
   if (!same || previous.start !== next.start || previous.end !== next.end) {
     const { start, end, budget, balances, asOf } = next;
     return { context, householdAccountId, start, end, checkedAt,
-      base: { start, end, budget, balances, asOf, checkedAt, proof: pendingProof(budget, payload, start) },
+      base: { start, end, budget, balances, asOf, checkedAt, transfer: next.transfer, proof: pendingProof(budget, payload, start) },
       seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map() };
   }
   if (!(Date.parse(checkedAt) > Date.parse(previous.checkedAt))) return previous;
@@ -196,7 +218,12 @@ function advance(previous, display, activity, payload) {
       spent: current.spent, asOf: next.asOf } });
   }
   const rows = [...verified.values()].map(row => row.change);
-  const review = rows.length ? { start: base.start, end: base.end, originalReadAt: base.checkedAt, rows } : null;
+  const old = base.transfer, now = next.transfer;
+  const addedPair = old && now && old.date === now.date && now.total > old.total
+    && now.entries.size > old.entries.size
+    && [...old.entries].every(([ref, pair]) => isDeepStrictEqual(now.entries.get(ref), pair));
+  const review = rows.length || addedPair ? { start: base.start, end: base.end, originalReadAt: base.checkedAt, rows,
+    ...(addedPair ? { transfer: { date: now.date, original: old.total, total: now.total } } : {}) } : null;
   const seen = new Set(previous.seen);
   for (const ref of next.byRef.keys()) seen.add(ref);
   return { ...previous, seen, purchases: purchaseKeys(next, previous.purchases), verified, review, checkedAt };

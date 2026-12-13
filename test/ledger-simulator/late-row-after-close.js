@@ -168,6 +168,31 @@ async function proveLateRowAfterClose() {
   assert.equal(settled.original, 2208.14);
   assert.match(settled.html, /Transferred Oct 23/);
   assert.match(settled.html, /Budget updated Oct 26/);
+
+  // The original 93.37 was already proved at close. A later read can
+  // add another pair without making the new period pay for it twice.
+  const originalPair = move.map(tx => ({ ...tx, sync: 14 }));
+  const additional = [charge(930013, 'bills', 2000, 14, 17, { label: 'Transfer', payee: 'AB812 TFR-TO ACCT' }),
+    charge(930014, 'pool', -2000, 14, 17, { label: 'Transfer', payee: 'AB812 TFR-FR ACCT' })];
+  const initialPair = await read(14, originalPair), kept = save(initialPair), see = session();
+  const onPayday = await show(see(initialPair), kept);
+  assert.equal(onPayday.original, 93.37);
+  const later = await read(17, [...originalPair, ...additional]);
+  const corrected = await show(see(later), kept);
+  assert.equal(corrected.closed[2], 113.37);
+  assert.equal(corrected.original, 93.37);
+  assert.match(corrected.html, /data-original-close[^]*?\$93\.37/);
+  const once = await show(later.data, kept);
+  assert.deepEqual(corrected.cash, once.cash);
+  assert.deepEqual(corrected.current, once.current);
+  assert.equal(once.closed[2], 93.37, 'without original pair evidence, keep the saved amount');
+  assert.equal((await show(see(later), kept)).closed[2], 113.37);
+  const other = session();
+  other(initialPair);
+  const replacedPair = originalPair.map(tx => ({ ...tx, id: tx.id + 1000 }));
+  const replacement = await read(17, [...replacedPair, ...additional]);
+  assert.equal((await show(other(replacement), kept)).closed[2], 93.37, 'equal totals cannot establish the original identities');
+  kept.unchanged();
 }
 
 module.exports = { proveLateRowAfterClose };

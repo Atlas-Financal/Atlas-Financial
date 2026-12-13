@@ -137,7 +137,7 @@
   const delayedCardReads = new WeakSet();
   // An independent balance still advances when movement coverage thins.
   // Never capture a displayed fallback as a new observation.
-  function cardDisplaySnapshot(lines, period, asOf, views) {
+  function cardDisplaySnapshot(lines, period, asOf, views, data) {
     const balances = lines.filter(line => line.id !== 'heloc' && !line.balance?.observedAt && datedCardBalance(line.balance, asOf))
       .map(({ id, balance }) => ({ id, balance }));
     const cards = lines.filter(card => (!card.activityObservedAt || delayedCardReads.has(card))
@@ -152,8 +152,13 @@
         id: item.id, planned: item.planned, spent: item.spent,
         entries: (item.recon || []).filter(reconRowCounted).map(({ id, date, amount }) => ({ id, date, amount })),
       }));
+    const actual = prior?.stackSummary?.surplus;
+    const transferred = actual?.basis === 'posted-payday-transfer' && actual.trust === 'calculated'
+      ? paydayPairs(data.plan, data.liveOverlay).filter(row => row.date === actual.asOf)
+        .map(row => [row.sourceTransactionId, row.destinationTransactionId, row.amount]) : [];
     return { start: period.start, end: period.end, cards, balances,
-      ...(budget?.length ? { previousBudget: { start: prior.start, end: prior.end, budget } } : {}) };
+      ...(budget?.length || transferred.length ? { previousBudget: { start: prior.start, end: prior.end, budget: budget || [],
+        ...(transferred.length ? { transfer: { date: actual.asOf, total: actual.amount, pairs: transferred } } : {}) } } : {}) };
   }
   // Stock and period activity have separate clocks. Use the latest dated
   // balance for display only, after deductions and totals have been decided.
@@ -1097,6 +1102,11 @@
   // leaves the chip blank. The earliest move in the window is the closing
   // transfer; moves on that one date sum, as before.
   const PAYDAY_TRANSFER_WINDOW_DAYS = 3;
+  function paydayPairs(plan, opts) {
+    return householdInternalMovements(plan, opts).filter(row => row.destinationTransactionId != null
+      && row.provenance?.evidence === 'td-tfr-reference-pair'
+      && row.sourceAccountId === BILLS_ACCOUNT_ID && row.destinationAccountId === DESIGNATED_RESERVE_ID);
+  }
   function paydayTransferSurplus(view, plan, asOf, opts) {
     if (!(view.timelineRole === 'past' || view.lookback === true)) return null;
     const day = addDays(view.end, 1);
@@ -1104,13 +1114,20 @@
     const lastDay = addDays(day, PAYDAY_TRANSFER_WINDOW_DAYS);
     const published = (amount, transferDate) => ({ amount, asOf: transferDate, basis: 'posted-payday-transfer', projected: false,
       terms: null, trust: 'calculated' });
-    // A saved transfer already proved what went to Savings. A saved formula
-    // can precede the actual sweep. Preserve it separately in the close.
-    if (view.capturedClose && view.closeStackSurplus && view.closeStackSurplus.basis !== 'period-formula') return null;
+    // A different amount alone cannot displace a saved transfer. A complete
+    // reread can prove an additional pair alongside every original pair.
+    const original = view.capturedClose && view.closeStackSurplus;
+    const alreadyPosted = original?.basis === 'posted-payday-transfer';
+    if (original && !alreadyPosted && original.basis !== 'period-formula') return null;
     const inWindow = date => typeof date === 'string' && date >= day && date <= lastDay;
     const proved = view.capturedClose && inWindow(view.paydayTransferDate) && Number.isFinite(view.balanceAfterDeductions)
       ? published(view.balanceAfterDeductions, view.paydayTransferDate) : null;
-    const saved = proved;
+    const archivedRevision = proved && Date.parse(view.paydayTransferReadAt) > Date.parse(view.budgetCloseReadAt);
+    const saved = alreadyPosted && !archivedRevision ? null : proved;
+    const review = opts?.previousBudgetReview, extra = review?.transfer;
+    if (alreadyPosted && (!extra || original.trust !== 'calculated' || review.start !== view.start || review.end !== view.end
+        || review.originalReadAt !== (view.budgetCloseReadAt ?? view.paydayTransferReadAt)
+        || extra.date !== original.asOf || extra.original !== original.amount || !(extra.total > original.amount))) return saved;
     // Only a later qualified observation can replace a sealed result, even if the
     // original had no transfer — and only with an earlier pair or a same-day
     // correction, never with a later pair while the earlier proof stands.
@@ -1126,9 +1143,7 @@
     // notes, directions, duplicate identities and conflicting counterparties. Both sides of the Bills-to-savings
     // transfer must be posted and paired (Grok Bot, rule 17): a Bills debit whose receiving side is only inferred
     // from a learned destination (no destination transaction) is not proof of a surplus.
-    const paired = householdInternalMovements(plan, opts).filter(row => inWindow(row.date)
-      && row.destinationTransactionId != null && row.provenance?.evidence === 'td-tfr-reference-pair'
-      && row.sourceAccountId === BILLS_ACCOUNT_ID && row.destinationAccountId === DESIGNATED_RESERVE_ID);
+    const paired = paydayPairs(plan, opts).filter(row => inWindow(row.date));
     if (!paired.length) return saved;
     // The earliest move in the window closes the period; a later move in the
     // window cannot replace it, and the window must cover the move's own date.
@@ -1138,10 +1153,11 @@
     // in-window pair does not replace it. Only a superseding archive
     // correction moves the proved date; a same-day correction (same date, new
     // amount) and an even earlier pair (the earliest-move rule) still apply.
-    if (proved && transferDate > view.paydayTransferDate) return proved;
+    if (proved && transferDate > view.paydayTransferDate) return saved;
     const cents = paired.filter(row => row.date === transferDate)
       .reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
-    return Number.isSafeInteger(cents) ? published(cents / 100, transferDate) : null;
+    if (alreadyPosted && (transferDate !== extra.date || cents / 100 !== extra.total)) return saved;
+    return Number.isSafeInteger(cents) ? published(cents / 100, transferDate) : saved;
   }
   // An overrun belongs to its own category. Explain the higher reserve
   // only when both independent readings agree to the cent. No new limit,
