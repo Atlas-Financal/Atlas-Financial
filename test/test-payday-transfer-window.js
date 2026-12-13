@@ -1,8 +1,8 @@
 'use strict';
 // #1796: Dale's window decision (#821 comment 7431852402, 2026-12-05 04:27 UTC):
 // a paired, posted Bills-to-savings move dated on payday or up to 3 days after
-// it counts as the closing surplus of the period that payday closes; anything
-// later leaves that period's chip blank. Invented data only.
+// it counts as the closing surplus of the period that payday closes. A
+// later transfer cannot replace a supported formula. Invented data only.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const History = require('../scripts/private-period-history');
@@ -49,9 +49,11 @@ test('a paired transfer on payday+3 counts as the closing surplus', async () => 
   assert.equal(surplus.asOf, DAY3);
 });
 
-test('a paired transfer on payday+4 leaves the chip blank', async () => {
+test('payday+4 is outside the transfer window and leaves the independent formula alone', async () => {
   const surplus = await surplusOf(reading(DAY4, DAY4));
-  assert.equal(surplus.amount, null);
+  const without = await surplusOf(reading(DAY4, DAY4, 0));
+  assert.equal(surplus.amount, INCOME, 'no purchases or bills reduced the closed period income');
+  assert.deepEqual(structuredClone(surplus), structuredClone(without));
   assert.notEqual(surplus.basis, 'posted-payday-transfer');
 });
 

@@ -95,6 +95,14 @@ async function proveLateRowAfterClose() {
   const changed = session();
   changed(original);
   assert.equal(changed(received, 'another').liveOverlay.previousBudgetReview, undefined);
+  const edited = session();
+  edited(original);
+  edited(received);
+  const moved = await read(18, [{ ...late, label: 'Restaurants' }]);
+  assert.equal(edited(moved).liveOverlay.previousBudgetReview, undefined, 'a category edit contradicts the first attribution');
+  const existing = session();
+  existing(await read(14, [{ ...late, sync: 12 }]));
+  assert.equal(existing(moved).liveOverlay.previousBudgetReview, undefined, 'an old row moved to a new category is not new spending');
 
   const hold = await read(14, [pending, final]), held = save(hold);
   const before = await show(hold.data, held);
@@ -125,6 +133,23 @@ async function proveLateRowAfterClose() {
   const short = structuredClone(arrived);
   short.data.liveOverlay.currentPeriodActuals.transactionWindow.startDate = date(11);
   assert.deepEqual((await show(partial(short), mixed)).closed, before.closed);
+  const unproved = session();
+  unproved(first);
+  const missing = await read(18, [pending, late]);
+  assert.deepEqual((await show(unproved(missing), mixed)).closed, before.closed, 'a net increase cannot retire an absent hold');
+
+  // The actual savings transfer sets Surplus. It carries a newer read
+  // date than the original close and cannot suppress the spending update.
+  const move = [charge(930011, 'bills', 9337, 14, 17, { label: 'Transfer', payee: 'AB811 TFR-TO ACCT' }),
+    charge(930012, 'pool', -9337, 14, 17, { label: 'Transfer', payee: 'AB811 TFR-FR ACCT' })];
+  const start = await read(14, [...both, ...move]), swept = save(start);
+  const end = await read(17, [...both, ...move]), observed = session();
+  observed(start);
+  const settled = await show(observed(end), swept);
+  assert.deepEqual(settled.closed, [226.28, 226.28, 93.37]);
+  assert.equal(settled.original, 2208.14);
+  assert.match(settled.html, /Transferred Oct 23/);
+  assert.match(settled.html, /Budget updated Oct 26/);
 }
 
 module.exports = { proveLateRowAfterClose };

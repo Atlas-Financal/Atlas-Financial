@@ -38,7 +38,7 @@ const ok = (cond, label, detail = '') => {
 
 const { withoutAuthorizedAdditions } = require('./forecast-authorized-additions');
 const SOURCE = readForecastPageProbe();
-const GUARD = "      if (result && result.cardCoverageUnavailable === true && view.role !== 'lookback') {";
+const GUARD = "      if (result && result.cardCoverageUnavailable === true && view.role !== 'lookback' && !laggedPeriodTerms.has(view)) {";
 const mutant = compileForecastPageProbe(replaceOnce(SOURCE, GUARD, '      if (false) {', 'guard off'), module, 'no-card-hold-guard');
 
 // The pay-down purchase plus a credit into Bills from no known card: the second row cannot be scoped to one card.

@@ -1098,7 +1098,7 @@
     const proof = opts?.previousBudgetReview;
     if (!view.capturedClose || !proof || opts.periodHistoryStatus?.status === 'unavailable'
         || view.start !== proof.start || view.end !== proof.end || !Array.isArray(proof.rows)
-        || proof.originalReadAt !== view.paydayTransferReadAt
+        || proof.originalReadAt !== (view.budgetCloseReadAt ?? view.paydayTransferReadAt)
         || !(Date.parse(opts.paydayTransferReadAt) > Date.parse(proof.originalReadAt))
         || !Array.isArray(view.householdBudget) || !Number.isFinite(view.budgetHold)
         || !Number.isFinite(saved?.amount) || !['period-formula', 'posted-payday-transfer'].includes(saved.basis)) return null;

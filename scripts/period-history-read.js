@@ -61,6 +61,9 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
           if (close && close.content.period.end === correction.period.end && paydayCorrection(correction)) {
             const { balanceAfterDeductions, paydayTransferDate } = correction.publication;
             close.content.publication = { ...close.content.publication, balanceAfterDeductions,
+              // A later savings transfer has its own observation time.
+              // Keep the original time for the independent Budget check.
+              budgetCloseReadAt: close.content.publication.budgetCloseReadAt ?? close.content.publication.paydayTransferReadAt,
               afterHouseholdBudget: balanceAfterDeductions, balanceAfterDeductionsTrust: 'calculated',
               predictedEndingBalanceTerms: null, paydayTransferDate, paydayTransferReadAt: correction.provenance.fetchedAt };
           }
