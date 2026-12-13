@@ -1283,7 +1283,9 @@
           // #2496. Only a closed set of verified Bills payments against this
           // period's ordinary purchases can establish excess principal. Never
           // apply that shortcut to an older hold or a scheduled allocation.
-          const cashTarget = Math.max(purchased + (periodInterest.get(account) || 0), minimums[0]?.cents ?? 0);
+          const interest = periodInterest.get(account) || 0;
+          const cutoffMinimum = minimums[0]?.reflectedThrough ? minimums[0] : null;
+          const cashTarget = Math.max(purchased + interest, minimums[0]?.cents ?? 0);
           // OD-044. A qualified, unambiguous posted note already proves
           // the destination. Its later issuer mirror is the same debit.
           const confirmedDestination = pair => pair.cash.tx !== pair.card.tx
@@ -1300,8 +1302,8 @@
             && !period.refunds.length && !period.reversals.length
             && !ambiguousPaymentPeriods.has(paymentPeriodKey(account, start))
             && !billsNoteOnlyPeriods.has(paymentPeriodKey(account, start))
-            && minimums.length <= 1 && minimums.every(m => !m.carriedFrom && !m.missed && !m.held && !m.reflectedThrough)
-            && paidIn > cashTarget
+            && minimums.length <= 1 && minimums.every(m => !m.carriedFrom && !m.missed && !m.held)
+            && (cutoffMinimum ? !interest && paidIn > purchased : paidIn > cashTarget)
             && period.purchases.every(ordinaryPurchase)
             && sortedPayments.every(pair => !pair.scheduled && confirmedDestination(pair)
               && householdCashLocationId(pair.cash.tx) === BILLS_ACCOUNT_ID
@@ -1477,18 +1479,26 @@
             if (shareable > sharedMinimum) payment.minimumOverlap = (shareable - sharedMinimum) / 100;
             state.queue = state.queue.filter(row => remainingCents(row) > 0);
           }
-          if (ownPeriod && !allocatedLater && minimums.every(m => m.covered === m.cents) && !state.queue.length) {
+          // A remaining issuer minimum is still reserved separately.
+          // Only the part actually applied can overlap posted payments.
+          // Keep the transfer hold on cutoff cases even when we can
+          // account for the extra cash in projected Surplus.
+          const targetPaid = cutoffMinimum ? Math.max(purchased, cutoffMinimum.covered) : cashTarget;
+          const excessProven = ownPeriod && !allocatedLater && !state.queue.length && paidIn > targetPaid
+            && minimums.every(m => m === cutoffMinimum || m.covered === m.cents);
+          if (excessProven) {
             // Date the excess on the debit that actually crossed the target.
             // The cash stock already includes it. Only the income-led close
             // needs the extra deduction, via the existing principal term.
-            let needed = cashTarget;
+            let needed = targetPaid;
             for (const pair of sortedPayments.slice().sort((a, b) => a.cash.tx.date.localeCompare(b.cash.tx.date))) {
               const applied = Math.min(pair.card.cents, needed);
               needed -= applied;
               if (pair.card.cents > applied) payDownBeyond.push({ account, accountLabel: label(account),
                 date: pair.cash.tx.date, spendingCardExcess: true, cents: pair.card.cents - applied });
             }
-          } else if (unmatchedPrincipalDay && (!principalDay || unmatchedPrincipalDay > principalDay)) {
+          }
+          if ((!excessProven || cutoffMinimum) && unmatchedPrincipalDay && (!principalDay || unmatchedPrincipalDay > principalDay)) {
             // Another card's or period's unproved principal still blocks the transfer.
             principalDay = unmatchedPrincipalDay;
           }

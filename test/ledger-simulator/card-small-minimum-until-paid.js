@@ -328,6 +328,39 @@ function proveSmallCardMinimumUntilPaid() {
     assert.equal(bill.remaining, 25);
   }
 
+  // Spending and payments are compared across the pay period. The
+  // statement cutoff controls only which debits can settle its minimum.
+  const cutoff = '2026-09-21';
+  for (const [spent, before, after, due, extra] of [
+    [80, 25, 0, 25, 0], [80, 10, 15, 10, 0], [80, 0, 25, 0, 0],
+    [80, 100, 0, 25, 20], [80, 90, 10, 15, 20], [80, 75, 25, 0, 20],
+    [80, 0, 100, 0, 20], [10, 100, 0, 25, 90], [10, 80, 20, 5, 80],
+  ]) {
+    for (const day of ['2026-09-19', '2026-09-22']) {
+      const { view, line, bill } = current([['card', spent, day, 'purchase'],
+        ...(before ? instalment(before, '2026-09-20') : []),
+        ...(after ? instalment(after, '2026-09-29') : [])], { cutoff });
+      const label = [day, spent, before, after].join('/');
+      assert.equal(line.paidBack.amount, before + after, label);
+      assert.equal(line.currentPurchaseRepayment.amount, Math.min(spent, before + after), label);
+      assert.equal(line.currentPurchaseRemainder.amount, Math.max(0, spent - before - after), label);
+      assert.equal(bill.remaining, due, label);
+      assert.equal(line.minimumPaid.amount, 25 - due, label);
+      assert.equal(view.cardPurchaseCoverage.reservedCash, Math.max(0, spent - before - after), label);
+      assert.equal(view.manualCardPaymentsBeyondMinimum?.spendingCardExcess ?? 0, extra, label);
+      if (extra) assert.equal(line.paymentAboveSpending.amount, before + after, label);
+      if (before === 100 && after === 0) assert.equal(view.paydaySweep, null, 'retain the independent transfer hold');
+      const cost = Math.max(due, 25 - spent) + extra;
+      assert.equal(view.stackSummary.surplus.terms.credit, cost, label);
+      assert.equal(view.stackSummary.surplus.amount, 850 - cost, label);
+      // Independently reconcile Bills from the opening, payroll, actual
+      // outflow, unspent budget, unpaid purchases and issuer remainder.
+      const cash = 1500 - before - after - (150 - spent) - Math.max(0, spent - before - after) - due;
+      assert.equal(view.billsAccountPeriodBalance.amount, cash, label);
+      assert.equal(view.plannedPeriodClose, cash, label);
+    }
+  }
+
   // A rounded repayment does not enlarge the original purchase. If a
   // larger minimum is due, only its remaining balance is still payable.
   for (const [due, credit, remaining] of [[null, 2.55, 0], [25, 2.55, 0], [68, 2.55, 0], [100, 32.55, 30]]) {
