@@ -924,7 +924,14 @@ function mergeTransactionsById(primary, extra, pendingUniverseIdentified) {
   const out = [];
   const kept = new Map();
   const all = [].concat(primary || [], extra || []);
-  for (const [index, tx] of all.entries()) {
+  for (const [index, raw] of all.entries()) {
+    // A provider cannot assert absence or create a conflict with our
+    // private acquisition stamp. Strip it before comparing either copy.
+    let tx = raw;
+    if (raw && typeof raw === 'object' && !Array.isArray(raw) && Object.hasOwn(raw, 'atlasPendingAbsentAt')) {
+      tx = { ...raw };
+      delete tx.atlasPendingAbsentAt;
+    }
     if (!tx || !isTrustworthyTransactionId(tx.id)) {
       out.push(tx);
       continue;
@@ -1151,13 +1158,7 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
     const absent = txPage.complete === true && pendingUniverseIdentified && tx.is_pending === true
       && isTrustworthyTransactionId(tx.id) && !activePendingIds.has(String(tx.id))
       && !activePlaidIds.has(plaidTransactionIdFromRaw(tx));
-    if (!absent && !Object.hasOwn(tx, 'atlasPendingAbsentAt')) return tx;
-    // Only the acquisition can write this private evidence; the provider's
-    // transaction cannot assert its own absence from a later read.
-    const stamped = { ...tx };
-    delete stamped.atlasPendingAbsentAt;
-    if (absent) stamped.atlasPendingAbsentAt = now;
-    return stamped;
+    return absent ? { ...tx, atlasPendingAbsentAt: now } : tx;
   });
   return {
     provider: 'lunchmoney',
