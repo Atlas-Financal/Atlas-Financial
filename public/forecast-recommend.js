@@ -30,7 +30,7 @@
   firstEligibleYearlyCardPaidOccurrence, isYearlyCardPaidBill, yearlyCardPaidSearchEnd,
   fundingSequence, heldRemainder, householdRowSpent, historicalIncomePerMonth, householdChequingOpeningRows,
   householdInternalMovementIndex, householdInternalMovements, incomeReceivedAmount, incomeReconciliationState,
-  isCarriedBillRow, isDalePayrollStream, isInternalHouseholdTransfer, isJointCashOutflow, isOverdueProtectedItem,
+  isCarriedBillRow, isDalePayrollStream, isInternalHouseholdTransfer, isTdCardPaymentIdentity, isJointCashOutflow, isOverdueProtectedItem,
   isRecognizedHouseholdReserve, isRevolvingCardAccount, knowledgeHorizon, knownAmount, knownOwed,
   leftoverAfterBuffer, liveOpeningAdvanced, lookbackActualsCoverageState, lunchMoneyTargetCarried, majorPlans,
   normalizeCategoryLabel, obligationCycleAmount, obligationHasAmountSchedule, obligationNamedCycle,
@@ -3286,9 +3286,13 @@
             }
             unique.set(String(tx.id), tx);
             if (!operating || tx.date < s1RiskWindow.start) continue;
+            // A bank-identified card payment already owned by the
+            // minimum is an operating debit, never a move to Savings.
+            const paidCard = id === BILLS_ACCOUNT_ID && tx.amount > 0
+              && tx.cardMinimumOwned === true && isTdCardPaymentIdentity(tx);
             if (tx.pending !== false || tx.savingsPostingEvidence !== 'posted'
                 || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.contradictoryEvidence
-                || isInternalHouseholdTransfer(tx)
+                || (isInternalHouseholdTransfer(tx) && !paidCard)
                   && !movements.byTxId.get(String(tx.id))?.movement.destinationTransactionId) return null;
             // A qualified split parent is counted through its children,
             // never in addition to them (the incumbent packet-scoped rule,

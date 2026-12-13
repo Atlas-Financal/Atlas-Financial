@@ -63,6 +63,14 @@ function read(world, minimum, rows, options = {}) {
       account.plaid_last_successful_update = candidate.asOf + 'T17:00:00Z';
     }
   } });
+  if (options.received) {
+    input.identity.rules.push({ eventId: 'payroll', atlasAccountId: 'chequing-a', direction: 'credit',
+      requiredCurrency: 'cad', requiredPostingEvidence: 'posted', payeePatterns: ['INVENTED EMPLOYER'] });
+    input.payload.transactions.push({ id: 9000123, account_id: 3001, date: '2026-09-18', amount: -1000,
+      payee: 'INVENTED EMPLOYER', category_name: 'Income', is_income: true, is_pending: false,
+      status: 'reviewed', currency: 'cad', notes: null });
+    input.payload.accounts[0].balance += 1000;
+  }
   const { data } = Live.fromObservation(input);
   const advice = Forecast.recommend(data.plan, input.asOf, Forecast.budgetRecommendInputs(data));
   const view = advice.payPeriodViews.find(row => row.role === 'active');
@@ -141,21 +149,30 @@ function proveSmallCardMinimumUntilPaid() {
   // #2482. The scoped plan is 500 + 1,000 - 25 - 150 = 1,325. Paying
   // 60 leaves at most 1,290 for the next opening. Without a term proving
   // that extra 35, never sweep 1,325 (or revive it in a later period).
-  assert.equal(plain(25, postedPayment(25)).next[0].opening, 1325);
+  const missing = plain(25, postedPayment(25));
+  assert.equal(missing.view.plannedPeriodClose, 1325);
+  assert.equal(missing.next[0].opening, null, 'an unproved paycheck cannot support a transfer');
   for (const reserveSavings of [false, true]) {
-    const excess = read(world, 25, postedPayment(60), { reserveSavings });
+    const verified = rows => read(world, 25, rows, { reserveSavings, received: true });
+    const minimum = verified(postedPayment(25));
+    assert.equal(minimum.view.paydaySweep, 1325, 'actual Bills stock 1475 less 150 still reserved');
+    assert.equal(minimum.next[0].opening, 0, 'the remainder leaves on payday');
+    const excess = verified(postedPayment(60));
     assert.equal(excess.view.stackSummary.surplus.amount, 825);
     assert.equal(excess.view.plannedPeriodClose, 1325, 'the scoped close still foots');
+    assert.equal(excess.view.paydaySweep, null, 'the first transfer cannot use unaccounted principal either');
     assert.ok(excess.next.length > 1);
     for (const period of excess.next) {
       assert.equal(period.opening, null, 'unreconciled principal cannot seed another period');
       assert.equal(period.paydaySweep, null, 'no sweep inferred from a lost opening');
     }
+    const budgeted = verified([purchase, ...postedPayment(60)]);
+    assert.equal(budgeted.view.plannedPeriodClose, 1350);
+    assert.equal(budgeted.next[0].opening, 0, 'no loose principal after a payment allocated to a budgeted purchase');
+    const principal = verified([purchase, ...postedPayment(180)]);
+    assert.equal(principal.view.paydaySweep, null);
+    assert.equal(principal.next[0].opening, null, 'principal beyond the minimum and purchase still blocks carry');
   }
-  assert.equal(withBuy(25, postedPayment(60)).next[0].opening, 1350,
-    'a payment allocated to the minimum and a budgeted purchase has no loose principal');
-  assert.equal(withBuy(25, postedPayment(180)).next[0].opening, null,
-    'principal after the minimum and purchase are covered still blocks carry');
 }
 
 module.exports = { proveSmallCardMinimumUntilPaid };

@@ -1819,7 +1819,9 @@
           // ones. Require agreement between the existing close calculation
           // and the independently routed Bills estimate. Neither is cash
           // permission. An assumed elapsed receipt cannot fund a transfer.
-          const liveRemainder = splitCash && !separateRoute && !openingChainLost && !earlyReceiptUnproven
+          const principalDay = cardCoverage.status === 'ready' && lastUnbudgetedPrincipal(cardCoverage);
+          const unaccountedPayment = principalDay && (!openingAsOf || principalDay >= openingAsOf);
+          const liveRemainder = splitCash && !separateRoute && !openingChainLost && !earlyReceiptUnproven && !unaccountedPayment
             && (Number.isSafeInteger(opts.s1UnreceivedCents)
               || !income.some(row => row.date <= asOf && row.actual == null && calendarIncomeContribution(row) > 0))
             && !opts.s1CurrentBoundaryCreditEstimated && ['incumbent', 'ready'].includes(cardCoverage.status);
@@ -1958,8 +1960,7 @@
             // A ready purchase ledger can also leave principal outside the
             // scoped close (#2482). Preserve Surplus and close, but refuse
             // to spend that cash again, including via the fallback walk.
-            const principalDay = cardCoverage.status === 'ready' && lastUnbudgetedPrincipal(cardCoverage);
-            if (principalDay && (!openingAsOf || principalDay >= openingAsOf)) {
+            if (unaccountedPayment) {
               previousEnding = null;
               openingChainLost = true;
             }
