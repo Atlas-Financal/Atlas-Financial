@@ -571,6 +571,15 @@
         reason: 'unmapped-account',
       };
     }
+    if (tx.billReturnMate && role === 'household-cash' && tx.pending === false && !tx.representedBill) {
+      const rows = (opts?.currentPeriodActuals || opts?.packet)?.transactions;
+      const mate = Array.isArray(rows) && rows.find(row => row.id === tx.billReturnMate);
+      if (mate && mate.billReturnMate === tx.id && mate.atlasAccountId === tx.atlasAccountId
+          && mate.pending === false && !mate.representedBill && mate.amount === -tx.amount
+          && mate.savingsPostingEvidence === 'posted' && tx.savingsPostingEvidence === 'posted') {
+        return { kind: 'bill', categoryId: null, householdSpending: false, reason: 'returned-bill-payment' };
+      }
+    }
     if (isTdCardPaymentIdentity(tx)) {
       return { kind: 'card-payment', categoryId: null, householdSpending: false,
         reason: 'td-card-recipient-identity' };

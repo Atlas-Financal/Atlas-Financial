@@ -326,7 +326,7 @@ function otherAccountDoesNotSettle() {
   assert.deepEqual([p.paid, p.surplus], [0, 910]);
 }
 
-function conflictingRead({ day, link, found = 902, reverse = false, partial = false, native = false, pending = false }) {
+function conflictingRead({ day, link, found = 902, reverse = false, partial = false, native = false, pending = false, status = 'reviewed', unavailable = [] }) {
   const scheduled = (id, due, series) => ({
     id, label: 'Invented ' + id, payee: 'Invented ' + id + ' company',
     amount: 58, frequency: 'monthly', day: due, confidence: 'confirmed',
@@ -337,7 +337,7 @@ function conflictingRead({ day, link, found = 902, reverse = false, partial = fa
   const bills = [scheduled('moved', 14, 901), scheduled('peer', 12, 902)];
   const date = '2026-10-' + day;
   const row = debit({ id: 81080, date, amount: 58, payee: 'Invented transfer',
-    raw: { recurring_id: link } });
+    notes: reverse ? 'bill verified' : null, raw: { recurring_id: link } });
   const rows = [row];
   if (pending) {
     rows.unshift(debit({ id: row.id, date, pending: true, amount: 58, raw: { recurring_id: 901 } }));
@@ -351,7 +351,7 @@ function conflictingRead({ day, link, found = 902, reverse = false, partial = fa
       const providerId = b.rule.lunchMoneyRecurringIds[0];
       const due = '2026-10-' + b.day;
       const listed = Number(providerId) === found;
-      return { providerId, status: 'reviewed', unavailableFields: [],
+      return { providerId, status: listed ? status : 'reviewed', unavailableFields: listed ? unavailable : [],
         criteria: { startDate: due, endDate: null, granularity: 'month', quantity: 1, anchorDate: due,
           currency: 'CAD', plaidAccountId: String(row.plaid_account_id), manualAccountId: null },
         matches: { expectedOccurrenceDates: [due], missingTransactionDates: listed ? [] : [due],
@@ -384,7 +384,8 @@ async function conflictingRecurringEvidence() {
       assert.deepEqual(conflict.debit.linkedBillMisfit, {
         id: 'moved', label: 'Invented moved', otherId: 'peer', otherLabel: 'Invented peer', check: 'links disagree',
       });
-      if (!reverse && day === 14) {
+      if (day === 14) {
+        if (reverse) assert.equal(conflict.debit.billVerifiedNote, true);
         const page = await require('../lib/budget-page-harness').loadStackPage({ data: conflict.reading });
         assert.equal(page.status(), 'rendered');
         for (const [key, other] of [['peer@2026-10-12', 'moved'], ['moved@2026-10-14', 'peer']]) {
@@ -402,6 +403,10 @@ async function conflictingRecurringEvidence() {
     assert.deepEqual(inherited.actuals, [], 'a pending predecessor cannot overrule conflicting posted links');
     const native = conflictingRead({ day: 14, link: 901, reverse, native: true });
     assert.deepEqual(native.actuals, [], 'the native rule cannot choose between two different bill links');
+    for (const status of ['suggested', null]) {
+      const uncertain = conflictingRead({ day: 14, link: 901, reverse, status, unavailable: status ? [] : ['status'] });
+      assert.equal(uncertain.bills.moved.evidence, 'posted-verified', 'unreviewed series cannot contradict a genuine link');
+    }
     const truncated = conflictingRead({ day: 14, link: 901, reverse, partial: true });
     assert.equal(truncated.bills.moved.evidence, 'posted-verified', 'incomplete item listings have no new authority');
   }

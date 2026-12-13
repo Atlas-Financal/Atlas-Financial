@@ -1771,7 +1771,7 @@
       }
       if (!tx || !tx.id || tx.pending !== false || tx.pendingPostedAmbiguous === true
         || tx.pendingPostedDuplicate === true || tx.contradictoryEvidence === true
-        || tx.coverageCurrencyConflict === true || tx.billVerifiedNote === true
+        || tx.coverageCurrencyConflict === true
         || typeof tx.currency !== 'string' || tx.currency.trim().toLowerCase() !== 'cad'
         || !savingsDate(tx.date) || tx.date < view.start || tx.date > view.end
         || tx.date < packet.coverageStart || tx.date > asOf
@@ -1782,7 +1782,7 @@
         if (typeof other === 'string' && other.trim()) row.paymentConflictWith = other;
         continue;
       }
-      if (roundCent(tx.amount) === roundCent(planned)) continue;
+      if (tx.billVerifiedNote === true || roundCent(tx.amount) === roundCent(planned)) continue;
       row.unconfirmedPaymentDetail = { date: tx.date, amount: roundCent(tx.amount),
         trust: 'calculated', planned: roundCent(planned), plannedTrust: billScheduleDisplayTrust(row) };
     }

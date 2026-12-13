@@ -2132,6 +2132,7 @@ function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan
   const read = rawRecurring && rawRecurring.status === 'read' ? rawRecurring.read : null;
   if (!read || !Array.isArray(read.items) || read.unexpectedPaginationEvidence !== false) return;
   const ruleOwners = rules.find(rule => rule?.[RULE_SET_RECURRING_OWNERS])?.[RULE_SET_RECURRING_OWNERS];
+  const reviewedMatches = new Set();
   const owners = new Map();
   for (const item of read.items) {
     const found = item && item.matches && Array.isArray(item.matches.foundTransactions) ? item.matches.foundTransactions : null;
@@ -2140,6 +2141,9 @@ function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan
     const ids = found.map(f => (f && f.transactionId != null ? String(f.transactionId) : ''));
     for (const id of ids) {
       if (!id) continue;
+      if (item.status === 'reviewed' && Array.isArray(item.unavailableFields) && !item.unavailableFields.length) {
+        reviewedMatches.add(id);
+      }
       const twice = ids.filter(other => other === id).length > 1;
       const prior = owners.get(id);
       owners.set(id, twice || (prior !== undefined && prior !== itemId) ? null : itemId);
@@ -2151,7 +2155,8 @@ function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan
     if (itemId) LM_FOUND_ITEM.set(tx, itemId);
     else if (itemId === null) LM_FOUND_AMBIGUOUS.add(tx);
     const linked = String(tx.recurringId ?? '').trim();
-    if (!linked || !itemId || linked === itemId || !(lunchMoneyDebitAmount(tx.amount) > 0)) continue;
+    if (!linked || !itemId || linked === itemId || !reviewedMatches.has(String(tx.providerTransactionId))
+        || !(lunchMoneyDebitAmount(tx.amount) > 0)) continue;
     const linkedOwners = ruleOwners?.get(linked);
     const foundOwners = ruleOwners?.get(itemId);
     if (linkedOwners?.size !== 1 || foundOwners?.size !== 1) continue;
@@ -4731,10 +4736,14 @@ function representedEventHitGroups(input) {
       }
     }
   }
-  return { unique: uniqueOnce.map(hit => {
+  const billReturns = returnedBillPairs(input.transactions || [], uniqueOnce, input.plan, rules, input.transactionWindow, input.asOf);
+  const surviving = billReturns.size
+    ? uniqueOnce.filter(hit => !billReturns.has(hit.providerTransactionId)) : uniqueOnce;
+  return { unique: surviving.map(hit => {
     const original = Forecast.statementOccurrenceIdentity(input.plan, hit.id, hit.date);
     return original === hit.date ? hit : { ...hit, scheduledDate: original };
-  }), ambiguous, postedBillReceipts: uniqueOnce.map(hit => receiptByHit.get(hit)).filter(Boolean), retainedBillOverlaps };
+  }), ambiguous, postedBillReceipts: surviving.map(hit => receiptByHit.get(hit)).filter(Boolean), retainedBillOverlaps,
+  ...(billReturns.size ? { billReturns } : {}) };
 }
 
 function sanitizedSameDayInboundAmbiguity(groups) {
@@ -5821,6 +5830,50 @@ function observe(input) {
   return observeCore(input, null);
 }
 
+// A posted bank return is different from a merchant credit. Require
+// one unambiguous posted debit, the same account and recurring bill,
+// and a qualified occurrence. A retry must earn its own existing proof.
+function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
+  const mates = new Map();
+  if (!postedWindowIsComplete(window) || !realIsoDay(window.endDate) || !realIsoDay(asOf) || window.endDate < asOf) return mates;
+  const returns = transactions.filter(tx => tx?.amount < 0 && typeof tx.originalName === 'string'
+    && /^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)(?:\s|$)/i.test(tx.originalName.trim()));
+  if (!returns.length) return mates;
+  if (!plan || !Array.isArray(plan.bills)) return mates;
+  const start = paydayFromPlan(plan, asOf);
+  if (!start || !realIsoDay(window.startDate) || window.startDate > start) return mates;
+  const eligible = tx => hasPostedReceipt(tx) && realIsoDay(tx.date) && tx.date >= start && tx.date <= asOf
+    && tx.currency === 'cad' && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed
+    && !tx.isGroup && !tx.parentId && !tx.splitIdentity && !tx.pendingPostedAmbiguous
+    && !tx.minimumCategoryDebt && !transactionIsTransfer(tx) && !provedPayerReceiptClaims.has(tx)
+    && Number.isFinite(tx.amount) && !!tx.providerTransactionId && !tx.pendingPostedDuplicate
+    && !LM_FOUND_AMBIGUOUS.has(tx) && !conflictingBillLinks.has(tx)
+    && (!LM_FOUND_ITEM.has(tx) || LM_FOUND_ITEM.get(tx) === tx.recurringId)
+    && transactions.filter(row => row.providerTransactionId === tx.providerTransactionId).length === 1;
+  for (const credit of returns) {
+    if (!credit.recurringId || !eligible(credit) || /\b(?:FEE|REFUND|REBATE)\b/i.test(credit.originalName)) continue;
+    const same = tx => tx.providerAccountId === credit.providerAccountId && tx.recurringId === credit.recurringId;
+    const owner = rules.filter(rule => rule && ruleLunchMoneyRecurringIds(rule).includes(credit.recurringId));
+    if (owner.length !== 1 || owner[0].direction !== 'debit' || owner[0].transactionKind
+        || !plan.bills?.some(bill => bill?.id === owner[0].eventId)) continue;
+    if (returns.filter(tx => same(tx) && tx.amount === credit.amount).length !== 1) continue;
+    const earlier = transactions.filter(tx => same(tx) && tx.amount === -credit.amount && tx.date <= credit.date);
+    if (earlier.length !== 1 || !eligible(earlier[0]) || earlier[0].date === credit.date) continue;
+    const debit = earlier[0];
+    const accepted = hits.filter(hit => hit.id === owner[0].eventId && hit.date >= start && hit.date <= asOf
+      && hit.providerAccountId === debit.providerAccountId && hit.observedAmount === debit.amount
+      && ['chequing-a', 'chequing-b'].includes(hit.atlasAccountId) && candidateTransactionIds(hit).length === 1);
+    if (accepted.length !== 1) continue;
+    const [hit] = accepted;
+    if (hit.providerTransactionId !== debit.providerTransactionId
+        && (hit.postingDateRelation !== LM_MATCHED_RELATION || hit.postingDate <= credit.date
+          || debit.date !== hit.date)) continue;
+    mates.set(debit.providerTransactionId, credit.providerTransactionId);
+    mates.set(credit.providerTransactionId, debit.providerTransactionId);
+  }
+  return mates;
+}
+
 // The incumbent observation execution. When `capture` is an object, the
 // sanitizer pass inside this execution additionally records its same-pass
 // crosswalk provenance into it (see acquireSettlementCrosswalk); with a
@@ -6112,6 +6165,7 @@ function observeCore(input, capture) {
     .filter(tx => tx?.is_pending === true && tx.atlasPendingAbsentAt === pendingListAcquiredAt)
     .map(tx => String(tx.id)));
   const actualsPass = sanitizedCurrentPeriodActualsPass(assembled, {
+    billReturns: hitGroups.billReturns,
     accountMap: mapDoc,
     transactionsPresent: normalized.transactionsPresent,
     plan: input.data && input.data.plan,
@@ -6320,6 +6374,8 @@ function transactionLooksSanitized(tx) {
   if (Object.hasOwn(tx, 'tfrCounterpartyAccountId')
       && (typeof tx.tfrCounterpartyAccountId !== 'string'
         || !/^[a-z][a-z0-9-]{0,63}$/.test(tx.tfrCounterpartyAccountId))) return false;
+  if (Object.hasOwn(tx, 'billReturnMate') && (typeof tx.billReturnMate !== 'string' || !/^tx-[1-9]\d*$/.test(tx.billReturnMate)
+      || tx.billReturnMate === tx.id || tx.pending !== false || tx.savingsPostingEvidence !== 'posted')) return false;
   if (Object.hasOwn(tx, 'bankTfrReceipt') && tx.bankTfrReceipt !== true) return false;
   if (Object.hasOwn(tx, 'categoryRef') && !(typeof tx.categoryRef === 'string' && CATEGORY_REF_RE.test(tx.categoryRef))) return false;
   if (Object.hasOwn(tx, 'unassignedPayrollPrior') && (!parseIsoDate(tx.unassignedPayrollPrior)
@@ -8338,6 +8394,11 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     accountMap: mapDoc,
     asOf,
   }, linkedLocalIds, existingLocalId, representedActuals, nearDueBills);
+  for (const [id, mate] of opts.billReturns || []) {
+    const row = txs.find(t => t.id === existingLocalId(id));
+    const other = txs.find(t => t.id === existingLocalId(mate));
+    if (row && other) row.billReturnMate = other.id;
+  }
   const linkedMisfits = linkedBillMisfitIds(collapsed, {
     conflictingBillLinks,
     identityRules: opts.identityRules,
@@ -8348,7 +8409,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   for (const tx of txs) {
     if (tx && linkedLocalIds.has(tx.id)) tx.representedBill = true;
     else if (tx) tx.representedBill = false;
-    if (tx && tx.representedBill !== true && nearDueBills.has(tx.id)) {
+    if (tx && !tx.billReturnMate && tx.representedBill !== true && nearDueBills.has(tx.id)) {
       tx.nearDueBillCandidate = { ...nearDueBills.get(tx.id) };
     }
     if (tx && tx.pending === true && pendingBillCopies.has(tx.id)) {
@@ -8356,7 +8417,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       tx.pendingBillCopy = true;
     }
     // A near-due candidate is already named on its bill; one naming only.
-    if (tx && tx.representedBill !== true && !tx.nearDueBillCandidate && linkedMisfits.has(tx.id)) {
+    if (tx && !tx.billReturnMate && tx.representedBill !== true && !tx.nearDueBillCandidate && linkedMisfits.has(tx.id)) {
       tx.linkedBillMisfit = { ...linkedMisfits.get(tx.id) };
     }
     if (tx) {
