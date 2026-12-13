@@ -3800,6 +3800,7 @@ const {
   nearPaydayRule,
   nearPaydaySalaryCandidates,
   nearPaydaySalaryHits,
+  salaryDescriptionEligible,
   salaryReceiptTransferHits,
   salarySourceReceipts,
 } = require('./provider-observe-income.js')({
@@ -4762,9 +4763,11 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
   const nearPaydayEarly = nearPaydaySalaryCandidates(input, identityRules)
     .filter(candidate => !nearPaydayExplained.has(String(candidate.tx.providerTransactionId)));
   const payroll = rules.filter(rule => rule.eventId === 'payroll' && rule.transactionKind !== 'transfer');
-  const salary = rules.filter(rule => ['amandaSalary15', 'amandaSalaryMonthEnd'].includes(rule.eventId)
-    && rule.transactionKind === 'transfer' && ruleCounterpartExternalId(rule)
-    && Array.isArray(rule.salaryReceiptPayeePatterns) && rule.salaryReceiptPayeePatterns.length);
+  const salaryIds = new Set(['amandaSalary15', 'amandaSalaryMonthEnd']);
+  const salary = rules.filter(rule => salaryIds.has(rule.eventId)
+    && (rule.transactionKind === 'transfer' ? ruleCounterpartExternalId(rule)
+      && Array.isArray(rule.salaryReceiptPayeePatterns) && rule.salaryReceiptPayeePatterns.length
+      : rulePayeePatterns(rule).length || nearPaydayRule(rule)));
   // Every other scheduled income with its own credit identity rule into Bills is held to
   // the same rule as payroll: a posting after its previous occurrence that no occurrence
   // claimed may be the NEXT occurrence arriving early, which the cash walk would count a
@@ -4780,42 +4783,56 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
     .filter(event => event.kind === 'income' && event.amount > 0)
     .sort((left, right) => left.date.localeCompare(right.date));
   const issues = [], unassignedPayroll = new Map();
-  let uncertainNextPayroll = null;
+  const uncertainPaydays = [];
   for (const group of groups) {
     const ids = new Set(group.map(rule => rule.eventId));
-    const events = schedule.filter(event => ids.has(event.id));
+    const events = schedule.filter(event => (group === salary ? salaryIds : ids).has(event.id));
     const payrollLmMatched = ids.has('payroll') && (input.transactions || []).some(tx => LM_MATCHED.get(tx)?.eventId === 'payroll');
-    if (ids.has('payroll') && !payrollLmMatched) {
+    if ((group === payroll && !payrollLmMatched) || group === salary) {
       // Keep an employer credit in dated cash when it may be the prior
       // unpaid payday. Beyond the existing late-match window, even a
       // unique credit does not establish an occurrence or use its amount.
+      // Only existing employer evidence can put the second salary in doubt.
+      // Reuse the approved near-payday exclusions even outside its date window.
+      const salaryCandidate = (tx, rule) => nearPaydayRule(rule)
+        ? nearPaydayEarly.some(hit => hit.tx === tx && hit.rule === rule && hit.salaryEvidence === true)
+        : rule.transactionKind !== 'transfer' && salaryDescriptionEligible(tx)
+          && ['payee', 'original-name'].includes(transactionIdentityEvidence(tx, rule));
       const posted = (input.transactions || []).filter(tx => native(tx) && hasPostedReceipt(tx)
         && lunchMoneyDebitAmount(tx.amount) < 0
         && mappingFor(input.accountMap, tx.providerAccountId)?.canonical?.id === 'chequing-a'
-        && group.some(rule => matchesIdentityFields(tx, rule)));
+        && (group === salary ? group.some(rule => salaryCandidate(tx, rule)) : group.some(rule => matchesIdentityFields(tx, rule))));
       for (const [index, event] of events.entries()) {
         const next = events[index + 1];
         if (!next || claimedKeys.has(event.id + '@' + event.date)
             || (ambiguous || []).some(row => row.id === event.id && row.date === event.date)
             || (input.plan.opening?.representedEvents || []).some(row => row?.id === event.id
               && row.date === event.date && (row.effectiveAsOf || input.plan.opening.asOf) <= asOf)) continue;
-        const candidates = posted.filter(tx => tx.date > event.date && tx.date < next.date);
+        const candidates = posted.filter(tx => tx.date > event.date && tx.date < next.date
+          && (group !== salary || Math.abs(lunchMoneyDebitAmount(tx.amount)) >= event.amount / 2 - IDENTITY_AMOUNT_EPSILON));
         if (candidates.length !== 1) continue;
         const [tx] = candidates;
         if (!tx.isIncome || tx.isGroup || tx.parentId != null || tx.splitIdentity || tx.isLedgerGroup
             || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.pendingReplacementHit
             || tx.coverageCurrencyConflict || transactionIsTransfer(tx) || explicitPersonalOwnerFromTagsNotes(tx)
             || LM_FOUND_ITEM.has(tx) || noteItemNames(tx.notes).length
-            || Forecast.businessDaysAfter(event.date, tx.date) <= PAYROLL_LATE_BUSINESS_DAYS
+            || (group === payroll && Forecast.businessDaysAfter(event.date, tx.date) <= PAYROLL_LATE_BUSINESS_DAYS)
+            || (group === salary && (tx.excludeFromTotals || mappingFor(input.accountMap, tx.providerAccountId)?.atlasRole !== 'household-cash'
+              || !group.some(rule => rule.eventId === event.id && salaryCandidate(tx, rule))
+              || rules.some(rule => !salaryIds.has(rule.eventId) && matchesIdentityFields(tx, rule))))
             || LM_MATCHED.has(tx) || LM_FOUND_AMBIGUOUS.has(tx) || tx.recurringId != null
             || /early pay for scheduled payday/i.test(tx.notes || '')
             || (input.transactions || []).some(other => other && other !== tx
               && String(other.providerTransactionId) === String(tx.providerTransactionId))) continue;
-        unassignedPayroll.set(tx, event.date);
         // At or beyond halfway we cannot rely on another whole salary.
         // Hold the projection only. Neither payday is marked as received.
-        if (next.date > asOf && Forecast.diffDays(event.date, tx.date) >= Forecast.diffDays(tx.date, next.date)) {
-          uncertainNextPayroll = { id: next.id, date: next.date, earliestPostingDate: tx.date, candidateCount: 1 };
+        const overlapsNext = Forecast.diffDays(event.date, tx.date) >= Forecast.diffDays(tx.date, next.date)
+          && (group !== salary || Math.abs(lunchMoneyDebitAmount(tx.amount)) >= next.amount / 2 - IDENTITY_AMOUNT_EPSILON);
+        unassignedPayroll.set(tx, { unassignedPayrollPrior: event.date,
+          ...(group === salary ? { unassignedSalaryStream: event.id } : {}),
+          ...(group === salary && overlapsNext ? { unassignedSalaryNext: next.date } : {}) });
+        if (next.date > asOf && overlapsNext) {
+          uncertainPaydays.push({ id: next.id, date: next.date, earliestPostingDate: tx.date, candidateCount: 1 });
         }
       }
     }
@@ -4897,15 +4914,19 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
     const futureEvent = events.find(event => event.date > asOf);
     if (futureEvent && group.some(nearPaydayRule)) {
       const scheduled = Math.abs(Number(futureEvent.amount));
+      const activeStart = Forecast.spendingCycle(input.plan, asOf)?.start;
       const lateForPrevious = tx => !!previousEvent && earlierUnclaimed
         && Forecast.diffDays(previousEvent.date, tx.date) < Forecast.diffDays(tx.date, futureEvent.date);
       unresolved = nearPaydayEarly.some(({ tx, amount, rule, salaryEvidence }) => ids.has(rule.eventId)
         && native(tx) && afterPrevious(tx) && tx.date < futureEvent.date
+        // An earlier cycle's receipt cannot take the place of a dated
+        // receipt in this period. Keep the existing early hold in that case.
+        && !(tx.date >= activeStart && unassignedPayroll.get(tx)?.unassignedSalaryNext === futureEvent.date)
         && salaryEvidence === true && !lateForPrevious(tx) && Math.abs(amount) >= scheduled / 2 - IDENTITY_AMOUNT_EPSILON);
     }
     for (const credit of unresolved ? [] : input.transactions || []) {
       if (!native(credit) || !afterPrevious(credit) || !(lunchMoneyDebitAmount(credit.amount) < 0)
-          || (unassignedPayroll.has(credit) && ids.has('payroll'))) continue;
+          || (unassignedPayroll.has(credit) && (group === payroll || group === salary))) continue;
       const mapping = mappingFor(input.accountMap, credit.providerAccountId);
       if (mapping?.atlasRole !== 'household-cash' || mapping.canonical?.id !== 'chequing-a') continue;
       for (const rule of group) {
@@ -4931,6 +4952,7 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
         }
         // Reuse native transfer/amount/account predicates. Competing qualified
         // legs justify withholding; they never earn receipt or settlement.
+        if (rule.transactionKind !== 'transfer') continue;
         const debits = transferCounterpartMatches(credit, rule, input, credit.amount).filter(native);
         if (!debits.length) continue;
         const source = (input.transactions || []).find(tx => native(tx) && afterPrevious(tx)
@@ -4948,7 +4970,7 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
       issues.push({ id: event.id, date: event.date, reason: 'posted-income-occurrence-unresolved' });
     }
   }
-  return { asOf, status: issues.length ? 'unavailable' : 'ready', issues, unassignedPayroll, uncertainNextPayroll };
+  return { asOf, status: issues.length ? 'unavailable' : 'ready', issues, unassignedPayroll, uncertainPaydays };
 }
 
 function sanitizedEvidenceFingerprint(providerTransactionId) {
@@ -6015,7 +6037,7 @@ function observeCore(input, capture) {
     ...(incomeUncertainty.status === 'unavailable' ? { incomeReconciliation: {
       asOf: incomeUncertainty.asOf, status: incomeUncertainty.status, issues: incomeUncertainty.issues } } : {}),
     sameDayInboundAmbiguity: sanitizedSameDayInboundAmbiguity(hitGroups.ambiguous),
-    ...(incomeUncertainty.uncertainNextPayroll ? { uncertainNextPayroll: incomeUncertainty.uncertainNextPayroll } : {}),
+    ...(incomeUncertainty.uncertainPaydays?.length ? { uncertainPaydays: incomeUncertainty.uncertainPaydays } : {}),
     sameDayDiscrepancies: sameDay,
     reconciliation: result,
   };
@@ -6248,6 +6270,10 @@ function transactionLooksSanitized(tx) {
   if (Object.hasOwn(tx, 'unassignedPayrollPrior') && (!parseIsoDate(tx.unassignedPayrollPrior)
       || tx.unassignedPayrollPrior >= tx.date || tx.atlasAccountId !== 'chequing-a'
       || tx.pending !== false || tx.savingsPostingEvidence !== 'posted' || !(Number(tx.amount) < 0))) return false;
+  if (Object.hasOwn(tx, 'unassignedSalaryStream') && (!tx.unassignedPayrollPrior || tx.isIncome !== true
+      || !['amandaSalary15', 'amandaSalaryMonthEnd'].includes(tx.unassignedSalaryStream))) return false;
+  if (Object.hasOwn(tx, 'unassignedSalaryNext') && (!tx.unassignedSalaryStream
+      || !parseIsoDate(tx.unassignedSalaryNext) || tx.unassignedSalaryNext <= tx.date)) return false;
   for (const key of RAW_TX_METADATA_KEYS) {
     if (Object.prototype.hasOwnProperty.call(tx, key)) return false;
   }
@@ -8052,8 +8078,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         && atlasAccountRole(mapping) === 'household-cash'
         && MinimumCategory.precedesMarkedStatement(tx, flags.cardPaymentNoteDestination, payeeDestination)
         ? { cardMinimumBeforeClose: true } : {}),
-      ...(opts.unassignedPayroll?.has(tx)
-        ? { unassignedPayrollPrior: opts.unassignedPayroll.get(tx) } : {}),
+      ...opts.unassignedPayroll?.get(tx),
       outgoingETransferIdentity,
       ...(eTransferDescriptor ? { eTransferDescriptor: true } : {}),
       ...(flags.tdCardPaymentIdentity === true ? { tdCardPaymentIdentity: true } : {}),

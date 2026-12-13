@@ -336,6 +336,8 @@
     const itemTerm = readPath(view, lineSource(view, 'savingsItem'));
     const savingsItem = isAmount(itemTerm) && itemTerm !== 0
       ? `\n    ${line('−', 'Savings items', amountCell(view, 'savingsItem'), '', 'savings-item')}` : '';
+    const payCell = key => !snapshot && view.stackSummary?.income?.[key]?.depositStatus === 'to-confirm'
+      ? `<span class="wf-of">${cell(key)}<span class="wf-status">To confirm</span></span>` : cell(key);
     const hold = view.stackSummary?.income?.earlyDeposit;
     const incomeHold = hold?.status === 'to-confirm' ? `\n  <ul class="wf-math" aria-label="Income to confirm">
       ${hold.planned.map(({ date, amount }, i) => {
@@ -349,8 +351,8 @@
     </ul>` : '';
     return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(view.start || '')}"${surplus && surplus.projected ? ' data-projected="true"' : ''}>${incomeHold}
   <ul class="wf-math">
-    ${line('', 'Dale’s income', cell('dale'), '', 'dale')}
-    ${line('+', 'Amanda’s income', cell('amanda'), '', 'amanda')}
+    ${line('', 'Dale’s income', payCell('dale'), '', 'dale')}
+    ${line('+', 'Amanda’s income', payCell('amanda'), '', 'amanda')}
     ${otherIncomeLine(view, cell, snapshot, state)}
     ${line('=', 'Total income', cell('total'), 'tot', 'total')}
     ${line('−', 'Bills', cell('bills'), '', 'bills')}

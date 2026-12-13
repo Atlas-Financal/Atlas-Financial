@@ -10384,6 +10384,7 @@
         remaining: 0,
         settlement: 'not-relied-upon',
         status: 'unresolved',
+        ...missingDepositState(plan, event, asOf, opts, paid || incomeClass !== 'amanda'),
         glanceKind: 'in',
         movement: householdMovement(amt, 'in'),
         confidence: suppliedConfidence(event.confidence),
@@ -11505,7 +11506,10 @@
           if (tx.date >= span.start) actualCandidates.push(tx);
           // An unassigned deposit is dated cash, never an early-pay leg.
           if (!savingsDate(tx.unassignedPayrollPrior)) runUpCandidates.push(tx);
-          else if (tx.date >= span.start) unassignedPayrollDates.add(tx.unassignedPayrollPrior);
+          else if (tx.date >= span.start) {
+            unassignedPayrollDates.add((tx.unassignedSalaryStream || 'payroll') + '@' + tx.unassignedPayrollPrior);
+            if (savingsDate(tx.unassignedSalaryNext)) unassignedPayrollDates.add('amanda@' + tx.unassignedSalaryNext);
+          }
         }
         else if (tx.date >= span.start && tx.id != null && tx.pending !== true && idCounts.get(String(tx.id)) === 1
             && isExpectedIncomeSettlementCredit(tx, plan, opts)) settlementCredits.push(tx);
@@ -11829,9 +11833,10 @@
       // not added again.
       for (const row of out[id]) {
         // Exclude the unproved assumption beside the posted amount.
-        if (row?.id === 'payroll' && unassignedPayrollDates.has(row.date)
+        if (row && (unassignedPayrollDates.has(row.id + '@' + row.date) || unassignedPayrollDates.has(row.incomeClass + '@' + row.date))
             && row.actual == null && row.status !== 'received') {
           Object.assign(row, { status: 'unresolved', settlement: 'not-relied-upon', alreadyInCash: false,
+            depositStatus: 'to-confirm',
             remaining: 0, notReliedUpon: true, notReliedUponReason: 'unassigned-posted-payroll-receipt', toConfirm: true });
         }
         const legs = row && row.id && scheduledIncomeHeldLegs.get(row.id + '@' + row.date);

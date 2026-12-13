@@ -115,6 +115,13 @@ function nearPaydaySalaryHits(input, rules, sourceOnly = false) {
   return hits;
 }
 
+function salaryDescriptionEligible(tx) {
+  const fields = identityPayeeFields(tx).concat(identityOriginalNameFields(tx),
+    [tx.categoryLabel, tx.notes], (Array.isArray(tx.tags) ? tx.tags : []).map(tag => tag && typeof tag === 'object' ? tag.name : tag));
+  return !(tx.isIncome === true && !NEAR_PAYDAY_SALARY_CATEGORY.test(String(tx.categoryLabel || '')))
+    && !fields.some(text => typeof text === 'string' && NEAR_PAYDAY_EXCLUDED_WORDS.some(word => word.test(text)));
+}
+
 // Every posted credit that could be her pay under a near-amount-and-payday rule, before timing and amount: each
 // exclusion nearPaydaySalaryHits applies (posted native CAD money in on the rule's account; no refund, reversal,
 // reimbursement, coaching or business mark; no non-salary income category; no other credit rule's identity; no
@@ -150,11 +157,6 @@ function nearPaydaySalaryCandidates(input, rules, sourceOnly = false) {
       return !!mapping && mapping.atlasRole === EXTERNAL_LIVE_ROLE && mappingExternalId(mapping) === source;
     });
   };
-  const textFields = tx => identityPayeeFields(tx).concat(identityOriginalNameFields(tx),
-    [tx.categoryLabel, tx.notes], (Array.isArray(tx.tags) ? tx.tags : []).map(tag => tag && typeof tag === 'object' ? tag.name : tag))
-    .filter(value => typeof value === 'string' && value.trim());
-  const notSalaryIncomeCategory = tx => tx.isIncome === true
-    && !NEAR_PAYDAY_SALARY_CATEGORY.test(String(tx.categoryLabel || ''));
   const candidates = [];
   for (const tx of input.transactions || []) {
     if (!posted(tx)) continue;
@@ -167,8 +169,7 @@ function nearPaydaySalaryCandidates(input, rules, sourceOnly = false) {
         || tx.isGroup || tx.parentId != null || tx.splitIdentity || tx.coverageCurrencyConflict
         || tx.date < window.startDate || tx.date > window.endDate || tx.date > input.asOf) continue;
     } else if (!mapping || !mapping.canonical || mapping.atlasRole !== 'household-cash') continue;
-    if (textFields(tx).some(text => NEAR_PAYDAY_EXCLUDED_WORDS.some(word => word.test(text)))) continue;
-    if (notSalaryIncomeCategory(tx)) continue;
+    if (!salaryDescriptionEligible(tx)) continue;
     if (others.some(rule => ruleMatchesTransactionIdentity(tx, rule))) continue;
     for (const rule of near) {
       if (sourceOnly) {
@@ -365,6 +366,7 @@ return {
   nearPaydayRule,
   nearPaydaySalaryCandidates,
   nearPaydaySalaryHits,
+  salaryDescriptionEligible,
   salaryReceiptTransferHits,
   salarySourceReceipts,
 };

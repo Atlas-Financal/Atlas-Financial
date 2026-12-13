@@ -1067,7 +1067,7 @@ function earlyIncomeAmbiguityGuards(report, liveAsOf, plan, representedKeys) {
   const out = [];
   const seen = new Set();
   const candidates = report?.sameDayInboundAmbiguity || [];
-  for (const row of report?.uncertainNextPayroll ? candidates.concat(report.uncertainNextPayroll) : candidates) {
+  for (const row of candidates.concat(report?.uncertainPaydays || [], report?.uncertainNextPayroll || [])) {
     if (!row || !row.id || !row.date || !(row.date > liveAsOf)) continue;
     // Only a credit already in the observed opening can be counted twice.
     if (!row.earliestPostingDate || !(row.earliestPostingDate <= liveAsOf)) continue;
