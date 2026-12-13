@@ -1303,7 +1303,7 @@
             && !ambiguousPaymentPeriods.has(paymentPeriodKey(account, start))
             && !billsNoteOnlyPeriods.has(paymentPeriodKey(account, start))
             && minimums.length <= 1 && minimums.every(m => !m.carriedFrom && !m.missed && !m.held)
-            && (cutoffMinimum ? !interest && paidIn > purchased : paidIn > cashTarget)
+            && (cutoffMinimum ? paidIn >= purchased : paidIn > cashTarget)
             && period.purchases.every(ordinaryPurchase)
             && sortedPayments.every(pair => !pair.scheduled && confirmedDestination(pair)
               && householdCashLocationId(pair.cash.tx) === BILLS_ACCOUNT_ID
@@ -1483,7 +1483,14 @@
           // Only the part actually applied can overlap posted payments.
           // Keep the transfer hold on cutoff cases even when we can
           // account for the extra cash in projected Surplus.
-          const targetPaid = cutoffMinimum ? Math.max(purchased, cutoffMinimum.covered) : cashTarget;
+          const targetPaid = cutoffMinimum ? Math.max(purchased + interest, cutoffMinimum.covered) : cashTarget;
+          // Carry the verified paid charge base internally, including
+          // exact payments where no excess principal will be emitted.
+          if (opts.paymentDiagnostics && cutoffMinimum && ownPeriod && !allocatedLater && !state.queue.length) {
+            issuerMinimumsByPeriod.get(account + '@' + start)[0].paidCharges = {
+              total: purchased + interest, paid: Math.min(paidIn, purchased + interest),
+            };
+          }
           const excessProven = ownPeriod && !allocatedLater && !state.queue.length && paidIn > targetPaid
             && minimums.every(m => m === cutoffMinimum || m.covered === m.cents);
           if (excessProven) {

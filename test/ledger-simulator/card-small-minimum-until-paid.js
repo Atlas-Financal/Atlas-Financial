@@ -361,6 +361,41 @@ function proveSmallCardMinimumUntilPaid() {
     }
   }
 
+  // Cash already paid for interest cannot also settle an issuer
+  // remainder. The same floor survives netting an over-limit target.
+  for (const [food, fee, before, after, limit, outstanding, excess, close] of [
+    [80, 20, 150, 0, 2000, 25, 50, 1255],
+    [80, 20, 90, 0, 2000, 25, 0, 1315],
+    [80, 20, 85, 10, 2000, 15, 0, 1320],
+    [80, 20, 0, 100, 2000, 0, 0, 1330],
+    [80, 20, 100, 0, 2000, 25, 0, 1305],
+    [80, 20, 90, 10, 2000, 15, 0, 1315],
+    [80, 20, 90, 60, 2000, 0, 50, 1280],
+    [80, 20, 0, 150, 2000, 0, 50, 1280],
+    [10, 5, 15, 0, 2000, 25, 0, 1320],
+    [10, 5, 10, 20, 2000, 5, 10, 1325],
+    [80, 0, 250, 0, 100, 25, 170, 1155],
+    [80, 0, 240, 10, 100, 15, 170, 1165],
+    [80, 0, 0, 250, 100, 0, 170, 1180],
+  ]) {
+    const rows = [charge(food), ...(fee ? [interest(fee)] : []),
+      ...(before ? instalment(before, '2026-09-20') : []),
+      ...(after ? instalment(after, '2026-09-29') : [])];
+    const { view, line, bill } = current(rows, { cutoff, limit });
+    const label = [food, fee, before, after, limit].join('/');
+    assert.equal(bill.remaining, outstanding, label);
+    assert.equal(line.spent.amount, food + fee, label);
+    assert.equal(view.householdBudget.find(row => row.id === 'groceries').spent, food, label);
+    assert.equal(view.billsAccountPeriodBalance.amount, 1500 - before - after - (150 - food) - outstanding, label);
+    assert.equal(view.plannedPeriodClose, close, label);
+    assert.equal(view.stackSummary.surplus.amount, close - 500, label);
+    assert.equal(view.stackSummary.surplus.terms.credit, 1350 - close, label);
+    assert.equal(view.manualCardPaymentsBeyondMinimum?.spendingCardExcess ?? 0, excess, label);
+    const d = line.deduction;
+    assert.equal(cents(d.target) - cents(d.countedOffset) - cents(d.beyondNetted), cents(d.amount), label);
+    if (before > food + fee) assert.equal(view.paydaySweep, null, label);
+  }
+
   // A rounded repayment does not enlarge the original purchase. If a
   // larger minimum is due, only its remaining balance is still payable.
   for (const [due, credit, remaining] of [[null, 2.55, 0], [25, 2.55, 0], [68, 2.55, 0], [100, 32.55, 30]]) {

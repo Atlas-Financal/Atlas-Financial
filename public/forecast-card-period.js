@@ -540,10 +540,11 @@
       const issues = [];
       const independent = peers?.has(id) === true && id !== 'heloc';
       const coverage = fullCoverage || independent;
+      const issuerRows = windowKnown && role !== 'future'
+        ? paymentAllocations?.issuerMinimumsFor?.(id, start, end) : undefined;
       const card = { id, label, status: role === 'future' ? 'not-observed' : 'unavailable',
         netChange: { amount: null, magnitude: null, direction: null, trust: 'unavailable', completeness: 'unavailable' },
-        ...payer.figures(id, windowKnown && role !== 'future'
-          ? paymentAllocations?.issuerMinimumsFor?.(id, start, end) : undefined),
+        ...payer.figures(id, issuerRows),
         ...(unreviewedBillsDebit ? { payerUnreviewedBillsDebit: true } : {}),
         ...(id !== 'heloc' ? { postedMovement: { amount: null, magnitude: null, direction: null,
           trust: 'unavailable', completeness: 'unavailable', reasons: issues } } : {}),
@@ -587,6 +588,7 @@
         issues.push('transaction-evidence-unconfirmed');
       const allocationPayers = new Map();
       repaymentEvidence.set(card, { debits: payer.postedDebits(id), allocationPayers, fullCoverage,
+        paidCharges: issuerRows?.[0]?.paidCharges,
         laterMinimum: paymentAllocations?.hasLaterMinimum?.(id, start) === true });
       const seen = new Set();
       const postingIssues = [];
@@ -1486,11 +1488,21 @@
         targetCents = Math.max(minimumCents, Math.max(0, cents(target.newCharges) - potCents), overLimitOf(card.id, card).cents);
       }
       const potOffset = Math.max(0, cents(target.amount) - targetCents);
+      // A debit already reflected by the issuer can't cover its remaining
+      // minimum. Unpaid interest can still overlap that minimum. Only the
+      // deduction uses this floor, leaving the card target intact.
+      const source = published(card.id);
+      const paidCharges = repaymentEvidence.get(source)?.paidCharges;
+      const issuerLeft = cents(source?.issuerPostedRemaining);
+      const floor = issuerLeft > 0 && paidCharges?.paid > 0 && paidCharges.total === cents(target.newCharges)
+        && !potCents && !scoped(card.id) && !hasUnassignedReversal
+        ? paidCharges.paid + issuerLeft : 0;
+      targetCents = Math.max(targetCents, floor);
       const due = Math.max(0, targetCents - (countedCents || 0));
       // Spending-card excess is measured after interest. Only a larger
       // over-limit requirement can still overlap that cash.
       const alreadyMet = split?.spendingExcess?.has(card.id)
-        ? Math.max(minimumCents, cents(target.newCharges) || 0) : null;
+        ? Math.max(minimumCents, cents(target.newCharges) || 0, floor) : null;
       const netted = Math.min(due, beyond, Math.max(0,
         alreadyMet === null ? due - minimumCents : targetCents - alreadyMet));
       const { kept, trust: spillTrust } = unpaidMinimumSpill(targetCents, countedCents || 0, minimumCents, card.id, occurrenceMinimumPaid);
@@ -1503,7 +1515,7 @@
       return { amount: amount / 100,
         trust: weakest(target.trust, countedCents === null ? 'estimated' : card.id === 'heloc' ? target.trust : counted.trust,
           spillTrust),
-        reasons, target: target.amount, alreadyCounted: countedCents === null ? null : countedCents / 100,
+        reasons, target: floor ? targetCents / 100 : target.amount, alreadyCounted: countedCents === null ? null : countedCents / 100,
         beyondMinimumPaid: beyond / 100, countedOffset: offset / 100, beyondNetted: netted / 100,
         ...(potOffset > 0 ? { potFundedOffset: potOffset / 100 } : {}) };
     };
