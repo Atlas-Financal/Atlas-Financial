@@ -74,6 +74,7 @@ async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDown
   const active = views.find(v => v.role === 'active');
   return { active, due, row: due && rowsOf(due).find(b => b.date === dueDate), earlier: earlier && rowsOf(earlier), next: next && rowsOf(next).find(b => b.date === '2026-11-25'), views,
     coverage: page.context().recommendation.cardPurchaseCoverage, transactions: data.liveOverlay.currentPeriodActuals.transactions,
+    withdrawn: data.plan.cardMinimumCategoryEvidence?.reversedPayments || [],
     paymentEvidence: data.plan.cardMinimumCategoryEvidence?.payments || [] };
 }
 const creditLine = v => v.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
@@ -82,7 +83,51 @@ const deductions = v => ({ creditDeduction: creditLine(v).deduction.amount, surp
   assignedBills: v.predictedEndingBalanceTerms.assignedBills, surplus: v.stackSummary.surplus.amount });
 const pick = r => r && [r.householdPaymentStatus ?? null, r.cashPaid ?? null, r.cashSentDates ?? null, r.cashInclusionStatus ?? null, r.additionalCashRequired ?? null];
 
+// #2489. The issuer's remaining minimum already includes payments
+// through its confirmed cutoff. A later unlinked return cannot reopen
+// those dollars. With no separating evidence, neither debit is certain.
+async function proveStatementReturnBoundary() {
+  const dec = '2026-12-12', jan = '2027-01-12';
+  const returned = ['card', 25, '2027-01-05', 'purchase',
+    { payee: 'PAYMENT REVERSED', original_name: 'PAYMENT REVERSED', category_name: 'Transfer' }];
+  const earlier = r => r.views.flatMap(v => v.bills || []).filter(b => b.id === 'travel' && b.date === dec);
+  for (const [cutoff, remaining, firstAmount, separated] of [
+    [null, 25, 25, false], [null, 25, 42, false], ['2026-12-01', 25, 25, false],
+    ['2026-12-02', 9, 25, true], ['2026-12-03', 0, 25, true], ['2026-12-03', 25, 25, true],
+  ]) {
+    const opts = { asOf: '2027-01-06', closeDay: 23, shape: {
+      day: 12, firstDue: '2026-10-12', minimumDate: dec, scheduled: jan, due: jan,
+      previous: { scheduledDate: dec, dueDate: dec, minimum: remaining,
+        ...(cutoff ? { paymentsReflectedThrough: cutoff } : {}) } } };
+    const rows = [...pay(firstAmount, '2026-12-02'), ...pay(25, '2027-01-02')];
+    const before = await read(rows, opts);
+    assert.equal(creditLine(before.due).minimumCovered.value, true);
+    assert.deepEqual(before.paymentEvidence.map(p => p.scheduledDate).sort(), separated ? [jan] : [dec, jan]);
+    for (const order of [[...rows, returned], [returned, ...rows.slice().reverse()]]) {
+      const result = await read(order, opts);
+      assert.deepEqual(result.withdrawn.map(p => p.scheduledDate).sort(), separated ? [jan] : [dec, jan]);
+      assert.equal(creditLine(result.due).minimumCovered.value, 'unknown');
+      assert.equal(creditLine(result.due).minimumPaid.amount, null);
+      assert.notEqual(result.row.householdPaymentStatus, 'paid');
+      if (!separated) {
+        const previous = result.views.find(v => (v.bills || []).some(b => b.id === 'travel' && b.date === dec));
+        assert.equal(creditLine(previous).minimumCovered.value, 'unknown');
+        assert.equal(creditLine(previous).minimumPaid.amount, null);
+      } else {
+        // A zero issuer remainder generates no new obligation. A positive
+        // remainder must not have the reflected payment subtracted again.
+        const prior = earlier(result);
+        assert.deepEqual(Array.from(prior, b => b.remaining), remaining ? [remaining] : []);
+        assert.deepEqual(Array.from(prior, b => b.remaining), Array.from(earlier(before), b => b.remaining));
+        assert.ok(prior.every(b => !b.paymentReversed));
+        if (!remaining) assert.ok(!result.coverage.minimumCoverage.some(m => m.carriedFrom === dec));
+      }
+    }
+  }
+}
+
 async function proveEarlyPaymentCoversContinuingMinimum() {
+  await proveStatementReturnBoundary();
   // (1) Covered: one payment before the due date, inside the statement cycle, covers the minimum. It reads paid in the period that actually owes it
   // (the 26th, the next pay period), the cash stays on its real payment date (already included in the opening), no second deduction is required,
   // and nothing is planned for this card in the earlier period (no fixed row on the earlier day).
