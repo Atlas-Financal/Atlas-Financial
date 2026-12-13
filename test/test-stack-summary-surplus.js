@@ -352,7 +352,11 @@ function audit(F) {
       const held = (v.heldOutflowsToConfirm && finite(v.heldOutflowsToConfirm.total)) ? v.heldOutflowsToConfirm.total : 0;
       const beyond = (v.manualCardPaymentsBeyondMinimum && finite(v.manualCardPaymentsBeyondMinimum.total)) ? v.manualCardPaymentsBeyondMinimum.total : 0;
       if (held || beyond) r.heldOrBeyond++;
-      if (Math.abs(s.amount - (v.balanceAfterDeductions + held + beyond)) <= 0.005) r.identity++; else r.identityFail++;
+      // #2496. Spending-card excess is already deducted in both figures.
+      // Only the legacy pay-down-only amount is added back to Stack Surplus.
+      const spendingExtra = v.manualCardPaymentsBeyondMinimum?.spendingCardExcess ?? 0;
+      if (spendingExtra >= 0 && spendingExtra <= beyond
+          && Math.abs(s.amount - (v.balanceAfterDeductions + held + beyond - spendingExtra)) <= 0.005) r.identity++; else r.identityFail++;
       if (s.trust !== (v.balanceAfterDeductionsTrust || 'calculated')) r.trustFail++;
     }
   }
@@ -365,7 +369,7 @@ ok(shippedAudit.split > 100 && shippedAudit.withMortgage > 20 && shippedAudit.wi
   JSON.stringify(shippedAudit));
 ok(shippedAudit.splitNullRule === 0, 'the split is null exactly when the load is', String(shippedAudit.splitNullRule));
 ok(shippedAudit.periods > 100 && shippedAudit.known > 100 && shippedAudit.identityFail === 0 && shippedAudit.heldOrBeyond > 0,
-  `surplus = BAD + other held outflows + beyond on all ${shippedAudit.known} published periods`, JSON.stringify(shippedAudit));
+  `surplus = BAD + other held outflows + pay-down-only excess on all ${shippedAudit.known} published periods`, JSON.stringify(shippedAudit));
 ok(shippedAudit.termsFail === 0, 'the surplus\'s bills, mortgage and credit terms are the published split', String(shippedAudit.termsFail));
 ok(shippedAudit.nullRule === 0, 'surplus requires its Stack terms and, for an uncaptured past period, matching complete actuals',
   String(shippedAudit.nullRule));

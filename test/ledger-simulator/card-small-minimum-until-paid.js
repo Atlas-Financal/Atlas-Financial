@@ -57,7 +57,12 @@ function postedPayment(amount) {
 
 function read(world, minimum, rows, options = {}) {
   const input = world(rows, { ...options, identity: { rules: [], billPaymentPayees: [] }, edit(candidate) {
-    candidate.data.plan.obligations[0].amount = minimum;
+    if (minimum === null) candidate.data.plan.obligations = [];
+    else candidate.data.plan.obligations[0].amount = minimum;
+    if (options.mixed) candidate.data.plan.budget.categories = [
+      { id: 'groceries', label: 'Groceries', class: 'essential', from: ['Groceries'], plannedPayday: 90, plannedWeekly: 45, confidence: 'confirmed' },
+      { id: 'fuel', label: 'Fuel', class: 'essential', from: ['Fuel'], plannedPayday: 60, plannedWeekly: 30, confidence: 'confirmed' },
+    ];
     if (options.followingBill) candidate.data.plan.bills.push({ id: 'following-bill', label: 'Invented bill',
       frequency: 'once', date: '2026-10-04', amount: options.followingBill, payingAccount: 'chequing-a', confidence: 'confirmed' });
     for (const account of candidate.payload.accounts) {
@@ -157,6 +162,8 @@ function proveSmallCardMinimumUntilPaid() {
   for (const reserveSavings of [false, true]) {
     const verified = rows => read(world, 25, rows, { reserveSavings, received: true });
     const minimum = verified(postedPayment(25));
+    assert.equal(minimum.view.stackSummary.surplus.terms.credit, 25, 'minimum alone costs 25');
+    assert.equal(minimum.view.stackSummary.surplus.amount, 825, '1000 less 150 for groceries and 25 for Credit');
     assert.equal(minimum.view.paydaySweep, 1325, 'actual Bills stock 1475 less 150 still reserved');
     assert.equal(minimum.next[0].opening, 0, 'the remainder leaves on payday');
     const excess = verified(postedPayment(60));
@@ -192,9 +199,79 @@ function proveSmallCardMinimumUntilPaid() {
       assert.equal(later.stackSummary.cashAssessment.closing, Math.round((850 + closing) * 100) / 100,
         'the 40 already protected is not reserved a second time');
     }
+    // #2496. In each case the only cash left after 100 of groceries,
+    // the other 50 paid in cash and the verified payment is 1450 - paid.
+    // The minimum is included in the payment. No new cash is inferred.
+    for (const [due, sent, extra, close] of [
+      [25, 100, 0, 1350], [25, 100.01, 0.01, 1349.99], [25, 125, 25, 1325],
+      [100, 200, 100, 1250], [150, 160, 10, 1290], [25, 180, 80, 1270],
+    ]) {
+      const rows = [['card', 100, '2026-09-22', 'purchase'], ['bills', 50, '2026-09-25', 'purchase'],
+        ...postedPayment(sent).map(([id, value, , ...rest]) => [id, value, '2026-09-29', ...rest])];
+      const result = read(world, due, rows, { asOf: '2026-10-01', reserveSavings, received: true });
+      if (due === 25 && sent === 100) {
+        const surplus = result.view.stackSummary.surplus;
+        assert.equal(surplus.terms.household, 150, 'the 100 shop and 50 cash stay inside the grocery budget');
+        assert.equal(surplus.terms.credit, 0, 'the 100 repayment also met the 25 minimum');
+        assert.equal(surplus.amount, 850, '1000 less 150 once');
+        assert.equal(result.view.cardPurchaseCoverage.reservedCash, 0);
+        assert.equal(result.line.minimumCovered.value, true);
+      }
+      assert.equal(result.view.manualCardPaymentsBeyondMinimum?.total ?? 0, extra);
+      assert.equal(result.view.manualCardPaymentsBeyondMinimum?.spendingCardExcess ?? 0, extra);
+      assert.equal(result.view.balanceAfterDeductions, close - OPENING);
+      assert.equal(result.view.stackSummary.surplus.amount, close - OPENING);
+      assert.equal(result.view.stackSummary.surplus.terms.credit, (cents(sent) - 10000) / 100);
+      assert.equal(result.view.stackSummary.creditBreakdown.total, (cents(sent) - 10000) / 100);
+      assert.equal(result.view.plannedPeriodClose, close);
+      assert.equal(result.view.billsAccountPeriodBalance.amount, close);
+      assert.equal(result.view.paydaySweep, close);
+      assert.equal(result.next[0].opening, 0);
+    }
     const principal = verified([purchase, ...postedPayment(180)]);
-    assert.equal(principal.view.paydaySweep, null);
-    assert.equal(principal.next[0].opening, null, 'principal beyond the minimum and purchase still blocks carry');
+    assert.equal(principal.view.paydaySweep, 1270, '1500 less the verified 180 debit and 50 groceries remaining');
+    assert.equal(principal.next[0].opening, 0, 'the 80 above target was deducted once');
+  }
+
+  // A rounded repayment does not enlarge the original purchase. If a
+  // larger minimum is due, only its remaining balance is still payable.
+  for (const [due, credit, remaining] of [[null, 2.55, 0], [25, 2.55, 0], [68, 2.55, 0], [100, 32.55, 30]]) {
+    const { view, line } = read(world, due, [['card', 67.45, '2026-09-22', 'purchase'],
+      ...postedPayment(70).map(([id, amount, , ...rest]) => [id, amount, '2026-09-29', ...rest])],
+      { asOf: '2026-10-01', received: true, reserveSavings: true });
+    assert.equal(view.householdBudget.find(row => row.id === 'groceries').spent, 67.45);
+    assert.equal(line.paidBack.amount, 70);
+    assert.equal(line.currentPurchaseRepayment.amount, 67.45);
+    assert.equal(line.stillToPayBack.amount, remaining);
+    assert.equal(view.stackSummary.surplus.terms.credit, credit);
+    assert.equal(cents(view.stackSummary.surplus.amount), 85000 - cents(credit));
+    assert.equal(view.cardPurchaseCoverage.reservedCash, 0);
+  }
+
+  // #2496. Same 100 spent inside 150 of budget. Independently:
+  // 500 + 1000 less the bank debit, 50 unspent and any unpaid purchases.
+  // No category receives an invented share of a card repayment.
+  for (const food of [40, 60, 73.51, 90]) {
+    const fuel = (10000 - cents(food)) / 100;
+    for (const [due, sent, reserve, extra] of [
+      [25, 60, 40, 0], [25, 100, 0, 0], [25, 100.01, 0, 0.01],
+      [25, 125, 0, 25], [100, 125, 0, 25], [100, 200, 0, 100],
+    ]) {
+      const rows = [['card', food, '2026-09-22', 'purchase'],
+        ['card', fuel, '2026-09-23', 'purchase', { payee: 'Fuel stop', category_name: 'Fuel' }],
+        ...postedPayment(sent).map(([id, value, , ...rest]) => [id, value, '2026-09-29', ...rest])];
+      for (const order of [rows, rows.slice().reverse()]) {
+        const { view, line } = read(world, due, order, { asOf: '2026-10-01', received: true, reserveSavings: true, mixed: true });
+        const spent = Object.fromEntries(view.householdBudget.map(row => [row.id, row.spent]));
+        assert.deepEqual(spent, { groceries: food, fuel });
+        assert.equal(line.stillToPayBack.amount, reserve);
+        assert.equal(view.cardPurchaseCoverage.reservedCash, reserve);
+        assert.equal(view.stackSummary.surplus.terms.credit, extra);
+        assert.equal(cents(view.stackSummary.surplus.amount), 85000 - cents(extra));
+        assert.equal(cents(view.paydaySweep), 150000 - cents(sent) - 5000 - cents(reserve));
+        assert.equal(view.plannedPeriodClose, view.paydaySweep);
+      }
+    }
   }
 }
 

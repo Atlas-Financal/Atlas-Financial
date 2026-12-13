@@ -2111,7 +2111,8 @@
             ? { cardMinimumUnreadable: cardMinimumUnreadableNames(currentPeriodActualsPacket(opts)) } : {}) } } : {}),
         // Grok Bot: the per-card rows the beyond-minimum term deducts once.
         ...(!planUnavailable && beyondMinimum && beyondMinimum.rows.length
-          ? { manualCardPaymentsBeyondMinimum: { total: beyondMinimum.cents / 100, rows: beyondMinimum.rows } } : {}),
+          ? { manualCardPaymentsBeyondMinimum: { total: beyondMinimum.cents / 100, rows: beyondMinimum.rows,
+              ...(beyondMinimum.spendingCardExcess ? { spendingCardExcess: beyondMinimum.spendingCardExcess / 100 } : {}) } } : {}),
         // LEDGER A item 3: display only, never in a total (see calendarHouseholdBudget).
         ...(!planUnavailable && budget.unlinkedRefunds ? { unlinkedRefunds: budget.unlinkedRefunds } : {}),
         budgetHold: planUnavailable ? null : budget.hold,
@@ -2199,7 +2200,12 @@
       if (billLoadParts || minimumGapParts) {
         periodBillLoadPartsByPeriod.set(periods[periods.length - 1], billLoadParts || minimumGapParts);
       }
+      // #2496. The income-led close already deducted excess cash above
+      // the spending card target. Include it once in the Stack Credit term,
+      // leaving category spending and the amount still owed unchanged.
       if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
+        ...(role === 'active' && cardAdjusts && beyondMinimum?.spendingCardExcess && Number.isSafeInteger(cardCredit.creditCents)
+          ? { creditCents: cardCredit.creditCents + beyondMinimum.spendingCardExcess } : {}),
         ...(displayMinimums ? { minimumDisclosure: true } : {}) });
       if (balanceAfterDeductionsTrust !== balanceAfterDeductionsTrustExceptCard) periodBadTrustCardPart.set(periods[periods.length - 1],
         { withCard: balanceAfterDeductionsTrust, exceptCard: balanceAfterDeductionsTrustExceptCard });

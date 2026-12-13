@@ -1122,6 +1122,13 @@
         }
         return { taken, left: cents };
       };
+      const ordinaryPurchase = row => {
+        const tx = byRef.get(row.ref);
+        const kind = classifyCurrentPeriodTransaction(tx, plan, { packet });
+        return tx?.pending === false && tx.savingsPostingEvidence === 'posted'
+          && !tx.representedBill && kind.kind === 'spend' && kind.householdSpending === true
+          && !kind.tagged && !kind.needsConfirmation;
+      };
       const byLegDate = (a, b) => a.card.tx.date.localeCompare(b.card.tx.date)
         || String(a.card.tx.coverageRef).localeCompare(String(b.card.tx.coverageRef));
       // The category reader includes independently settled early payments,
@@ -1166,6 +1173,7 @@
         let previous, priorStart;
         for (const [start, period] of periodList) {
           const purchased = period.purchases.reduce((sum, row) => sum + savingsCents(row.amount), 0);
+          const priorOutstanding = state.queue.length > 0;
           state.queue.push(...period.purchases);
           let refunded = 0, paidIn = 0, reversedOut = 0;
           for (const refund of period.refunds.sort((a, b) => a.tx.date.localeCompare(b.tx.date))) {
@@ -1265,8 +1273,26 @@
           previous = period;
           priorStart = start;
           const minimums = (period.minimums || []).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+          // #2496. Only a closed set of verified Bills payments against this
+          // period's ordinary purchases can establish excess principal. Never
+          // apply that shortcut to an older hold or a scheduled allocation.
+          const cashTarget = Math.max(purchased, minimums[0]?.cents ?? 0);
+          const ownPeriod = start === currentPeriodStart && purchased > 0 && !priorOutstanding && !issues.length
+            && !payDownOnly.has(account) && !cardIssues.has(account)
+            && !period.refunds.length && !period.reversals.length
+            && !ambiguousPaymentPeriods.has(paymentPeriodKey(account, start))
+            && !billsNoteOnlyPeriods.has(paymentPeriodKey(account, start))
+            && minimums.length <= 1 && minimums.every(m => !m.carriedFrom && !m.missed && !m.held && !m.reflectedThrough)
+            && paidIn > cashTarget
+            && period.purchases.every(ordinaryPurchase)
+            && sortedPayments.every(pair => !pair.scheduled && pair.cash.tx !== pair.card.tx
+              && householdCashLocationId(pair.cash.tx) === BILLS_ACCOUNT_ID
+              && pair.cash.tx.savingsPostingEvidence === 'posted' && pair.card.tx.savingsPostingEvidence === 'posted'
+              && periodOf(pair.cash.tx.date) === start && periodOf(pair.card.tx.date) === start
+              && !laterPayments.has(pair.cash.tx) && !returnedAfter(account, pair.cash.tx.date).length && !excludeMinimum(pair));
           let allocatedLater = false;
           const sharedMinimums = [];
+          let unmatchedPrincipalDay = null;
           for (const pair of sortedPayments) {
             let amount = effective.get(pair), toMinimum = 0, shareable = 0;
             const minimumParts = [];
@@ -1372,7 +1398,7 @@
             // minimum and purchase holds. Savings payments never use this cash.
             if (left > 0 && !payDownOnly.has(account) && pair.cash.tx.accountRole === 'household-cash'
                 && HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(pair.cash.tx))
-                && (!principalDay || pair.cash.tx.date > principalDay)) principalDay = pair.cash.tx.date;
+                && (!unmatchedPrincipalDay || pair.cash.tx.date > unmatchedPrincipalDay)) unmatchedPrincipalDay = pair.cash.tx.date;
             // #843 finding 11: purchase cents a Savings leg paid. Those cents
             // already left the Savings pool; Bills never pays them.
             if (householdCashLocationId(pair.cash.tx) === DESIGNATED_RESERVE_ID || pair.cash.tx.accountRole === 'household-reserve') {
@@ -1414,10 +1440,7 @@
             for (const row of period.purchases) {
               const take = Math.min(sharedMinimum, remainingCents(row));
               if (take <= 0) continue;
-              const tx = byRef.get(row.ref);
-              const kind = classifyCurrentPeriodTransaction(tx, plan, { packet });
-              if (tx?.pending !== false || tx.savingsPostingEvidence !== 'posted' || tx.representedBill
-                  || kind.kind !== 'spend' || !kind.householdSpending || kind.tagged || kind.needsConfirmation) continue;
+              if (!ordinaryPurchase(row)) continue;
               row.covered = (savingsCents(row.covered) + take) / 100;
               row.audit.push({ kind: 'minimum-overlap', amount: take / 100 });
               // Reclassify this part of the actual debit in the Bills
@@ -1433,17 +1456,26 @@
             }
             state.queue = state.queue.filter(row => remainingCents(row) > 0);
           }
+          if (ownPeriod && !allocatedLater && minimums.every(m => m.covered === m.cents) && !state.queue.length) {
+            // Date the excess on the debit that actually crossed the target.
+            // The cash stock already includes it. Only the income-led close
+            // needs the extra deduction, via the existing principal term.
+            let needed = cashTarget;
+            for (const pair of sortedPayments.slice().sort((a, b) => a.cash.tx.date.localeCompare(b.cash.tx.date))) {
+              const applied = Math.min(pair.card.cents, needed);
+              needed -= applied;
+              if (pair.card.cents > applied) payDownBeyond.push({ account, accountLabel: label(account),
+                date: pair.cash.tx.date, spendingCardExcess: true, cents: pair.card.cents - applied });
+            }
+          } else if (unmatchedPrincipalDay && (!principalDay || unmatchedPrincipalDay > principalDay)) {
+            // Another card's or period's unproved principal still blocks the transfer.
+            principalDay = unmatchedPrincipalDay;
+          }
           const shortfall = state.queue.reduce((sum, row) => sum + Math.max(0, remainingCents(row)), 0);
           if (repaymentCarryCandidates && start === previousPeriodStart && purchased > 0) {
             // Use the observed purchase cohort and gross settled card payments. The minimum-first
             // cash ledger's shortfall can be larger, so reserve coverage is a bound, not the target.
-            const ordinary = period.purchases.every(row => {
-              const tx = byRef.get(row.ref);
-              const kind = classifyCurrentPeriodTransaction(tx, plan, { packet });
-              return tx?.pending === false && tx.savingsPostingEvidence === 'posted'
-                && !tx.representedBill && kind.kind === 'spend' && kind.householdSpending === true
-                && !kind.tagged && !kind.needsConfirmation;
-            });
+            const ordinary = period.purchases.every(ordinaryPurchase);
             const pendingPriorPurchase = ordered.some(row => row.accountId === account && row.pending
               && periodOf(row.date) === previousPeriodStart);
             repaymentCarryCandidates.set(account, { start: currentPeriodStart, previousStart: previousPeriodStart,

@@ -2068,6 +2068,7 @@
       if (cents == null) return null;
       if (!(cents > 0)) continue;
       out.cents += cents;
+      if (row.spendingCardExcess === true) out.spendingCardExcess = (out.spendingCardExcess || 0) + cents;
       const entry = byCard.get(row.account) || { account: row.account, accountLabel: row.accountLabel || null, cents: 0, count: 0 };
       entry.cents += cents; entry.count += 1;
       byCard.set(row.account, entry);
