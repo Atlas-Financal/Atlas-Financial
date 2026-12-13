@@ -59,13 +59,14 @@ async function proveIssuerCutoffCredit() {
     assert.doesNotMatch(card + control, /\$33|\$9\b/, 'the rows print no paying-side amount');
     assert.doesNotMatch(card + control, /aria-label="Minimum covered|stack-credit-tick/, 'the Credit rows print no check');
     const sheet = page.sandbox.StackSheet.html(ctx, 'card:travelvisa');
-    const covered = html => /<dt>To the minimum<\/dt><dd[^>]*>(?:(?!<\/dd>)[\s\S])*✓/.test(html);
-    assert.equal(covered(page.sandbox.StackSheet.html(ctx, 'card:cashback')), false, 'the control card\'s sheet shows no check');
-    assert.match(sheet, /<dt>Paid back<\/dt><dd[^>]*><span[^>]*>\$0</, 'the sheet\'s Paid back row is the proved repayment of current spending, $0 here');
-    assert.doesNotMatch(sheet, /<dt>Paid back<\/dt>.*?\$33/s, 'the sheet prints no paying-side amount');
-    marks.push(covered(sheet));
+    const summary = html => html.split('</dl>')[0].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    assert.match(summary(page.sandbox.StackSheet.html(ctx, 'card:cashback')), /Minimum \$19 Paid back \$9 Still owing \$10$/);
+    assert.ok(summary(sheet).endsWith('Minimum $24 Paid back $' + (24 - due) + ' Still owing $' + due));
+    const dropdown = page.blockHtml('waterfall').split('data-debt-id="travelvisa"')[1]?.split('</li>')[0];
+    if (due) assert.ok(summary(dropdown).endsWith('Minimum $' + (24 - due) + ' / $24'));
+    marks.push(!dropdown);
   }
-  assert.deepEqual(marks, [true, false, false], 'the card sheet\'s minimum check follows the issuer cutoff');
+  assert.deepEqual(marks, [true, false, false], 'only the settled card drops out at the issuer cutoff');
 }
 
 module.exports = { proveIssuerCutoffCredit };

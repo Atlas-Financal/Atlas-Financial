@@ -581,7 +581,8 @@
       if ((!independent && (packet?.cardCoverageUnconfirmed || []).length) || (packet?.currencyUnconfirmed || []).length)
         issues.push('transaction-evidence-unconfirmed');
       const allocationPayers = new Map();
-      repaymentEvidence.set(card, { debits: payer.postedDebits(id), allocationPayers, fullCoverage });
+      repaymentEvidence.set(card, { debits: payer.postedDebits(id), allocationPayers, fullCoverage,
+        laterMinimum: paymentAllocations?.hasLaterMinimum?.(id, start) === true });
       const seen = new Set();
       const postingIssues = [];
       let total = 0;
@@ -1073,7 +1074,8 @@
     });
     // Supplemental readings beside an incomplete window must retain
     // the exact two-sided proof below, even for a named debit.
-    if (posted && evidence.fullCoverage && !assignedElsewhere && cents(spent.amount) >= 0) {
+    if (posted && evidence.fullCoverage && !assignedElsewhere && !evidence.laterMinimum
+      && !minimumPayerFigures.has(card.payerPaid) && cents(spent.amount) >= 0) {
       const trust = weakest(spent.trust, posted.trust);
       if (trust !== 'unavailable') return {
         amount: Math.min(cents(posted.amount), cents(spent.amount)) / 100, trust, reasons: [],

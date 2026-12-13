@@ -83,26 +83,12 @@ const WATERFALL_DEDUCTIONS = {
   savingsItemSpending: 'stackSummary.surplus.terms.savingsItemSpending',
 };
 
-function reconcileWaterfall(html, surplus, creditTotals) {
+function reconcileWaterfall(html, surplus) {
   const deductions = [...html.matchAll(/<li class="wf-line[^"]*" data-row="[^"]+">([\s\S]*?)<\/li>/g)]
     .map(([, row]) => row)
     .filter(row => row.includes('<span class="op" aria-hidden="true">−</span>'));
   const terms = Object.entries(surplus.terms).filter(([term]) => term !== 'income');
   const printed = terms.map(([term, value]) => {
-    if (term === 'credit') {
-      // Since D3c the Credit line prints the planned-repayment totals, not the deduction: its two cells
-      // must equal the published capped paid total and the published minimums due, and the deduction
-      // itself enters the reconciliation from its published value, as the Surplus is unchanged.
-      const dueCell = 'data-source="stackSummary.credit.totals.minimumsDue.amount">';
-      const rows = deductions.filter(row => row.includes(dueCell));
-      assert.equal(rows.length, 1, 'one printed Credit line');
-      const paidCell = 'data-source="stackSummary.credit.totals.minimumsPaidCapped.amount">';
-      assert.equal(printedCents(rows[0].split(paidCell)[1].split('<')[0], term),
-        dollarsToCents(creditTotals.minimumsPaidCapped.amount, term), 'printed Credit paid equals its published capped total');
-      assert.equal(printedCents(rows[0].split(dueCell)[1].split('<')[0], term),
-        dollarsToCents(creditTotals.minimumsDue.amount, term), 'printed Credit planned equals its published minimums due');
-      return dollarsToCents(value, term);
-    }
     const source = WATERFALL_DEDUCTIONS[term];
     assert.ok(source, 'the waterfall names the published term ' + term);
     const cell = `data-source="${source}">`;
@@ -143,7 +129,10 @@ async function observe(world, paid, held = 0) {
   const view = advice.payPeriodViews.find(period => period.role === 'active');
   assert.ok(view, 'Stack selected an active pay-period publication');
   const waterfall = stack.blockHtml('waterfall');
-  reconcileWaterfall(waterfall, view.stackSummary.surplus, view.stackSummary.credit.totals);
+  reconcileWaterfall(waterfall, view.stackSummary.surplus);
+  const dropdown = waterfall.split('data-debt-id="travelvisa">')[1]?.split('</li>')[0];
+  const dueText = dropdown?.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  assert.equal(dueText, paid === MINIMUM ? undefined : 'Travel Minimum $' + paid / 100 + ' / $25');
   const creditHtml = stack.blockHtml('credit');
   const cardButton = /<button\b[^>]*data-stack-sheet="card:travelvisa"[^>]*>[\s\S]*?<\/button>/.exec(creditHtml)?.[0];
   const sheet = stack.sandbox.StackSheet.html(ctx, 'card:' + CARD);
@@ -197,19 +186,18 @@ async function observe(world, paid, held = 0) {
       bills: dollarsToCents(minimumRow.planned, 'Bills scheduled minimum'),
       assistant: dollarsToCents(actionRow.planned, 'assistant scheduled minimum'),
       covered: credit.minimumCovered.value,
-      // The row prints no check (owner, Dale, 2026-12-02); coverage is shown only by the sheet's Minimum row.
-      displayedCovered: /<dt>To the minimum<\/dt><dd[^>]*>(?:(?!<\/dd>)[\s\S])*✓/.test(sheet) && !/Minimum covered|stack-credit-tick/.test(cardButton),
+      // A minimum with no remaining payment leaves the upper list.
+      displayedCovered: !dropdown,
     },
     paidBack: {
       // #2281 (b): the Credit row and sheet print the card's proved repayment of current spending, not this paying-side Paid back, so they are
       // no longer one of the surfaces that must agree on it. They print an amount only when Forecast publishes one (here it withholds it).
       rowPrints: /aria-label="Paid back/.test(cardButton),
-      sheetPrints: /<dt>Paid back<\/dt>/.test(sheet),
+      sheetPrints: /<dt>Paid back<\/dt><dd[^>]*>(?:(?!<\/dd>)[\s\S])*\$/.test(sheet),
       currentRepaid: credit.currentPurchaseRepayment.amount === null ? null : dollarsToCents(credit.currentPurchaseRepayment.amount, 'Credit published current repayment'),
       credit: dollarsToCents(credit.paidBack.amount, 'Credit published Paid back'),
-      // The sheet's "To the minimum" row prints the part of the payments that covered the minimum (the owner's layout, 2026-12-10), so it
-      // agrees with the amount actually applied to the minimum, not with the minimum due.
-      sheetToMinimum: readAmount(sheet, /<dt>To the minimum<\/dt><dd[^>]*>\s*<span[^>]*>([^<]+)</, 'Credit sheet to the minimum'),
+      creditToMinimum: dollarsToCents(credit.minimumPaid.amount, 'published minimum progress'),
+      capped: dollarsToCents(view.stackSummary.credit.totals.minimumsPaidCapped.amount, 'all minimum payments'),
       minimumApplied: dollarsToCents(minimumRow.actual, 'actual applied to the minimum'),
       assistantMinimumApplied: dollarsToCents(actionRow.actual, 'assistant actual applied to the minimum'),
     },
@@ -262,7 +250,7 @@ function agree(record, e) {
   all('minimum', e.covered, minimum, ['covered', 'displayedCovered']);
   // This world has one remittance and it is no greater than the minimum.
   // Paid back and actual applied to minimum therefore coincide here only.
-  all('paidBack', e.paid, paidBack, ['credit', 'minimumApplied', 'assistantMinimumApplied', 'sheetToMinimum']);
+  all('paidBack', e.paid, paidBack, ['credit', 'minimumApplied', 'assistantMinimumApplied', 'creditToMinimum', 'capped']);
   // The stack row and sheet print the proved repayment of current spending: no purchase is proved repaid in this invented world, so Forecast
   // publishes none and neither prints a Paid back amount (the paying-side figure above is not theirs to print).
   assert.equal(paidBack.currentRepaid, null, 'paidBack.currentRepaid');
@@ -300,6 +288,7 @@ async function proveCrossSurfaceConsistency() {
     ['deficit', 'published', -2500], // the fallback figure where the bound applies
     ['minimum', 'displayedCovered', true],
     ['paidBack', 'credit', 3000],
+    ['paidBack', 'capped', 2500],
     ['paidBack', 'sheetPrints', true],
     ['paidBack', 'rowPrints', true],
     ['remaining', 'walk', 2000],

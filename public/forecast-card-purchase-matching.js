@@ -227,6 +227,10 @@
     // carry a separate lookup for the minimum allocations owned by this reconciler.
     const paymentAllocations = new Map(), issuerMinimumsByPeriod = new Map();
     const laterMinimumPeriods = new Set();
+    // Reuse the reconciler's assignment in display progress. Never
+    // infer a second statement owner from the amount or the note.
+    if (opts.paymentDiagnostics) paymentAllocations.hasLaterMinimum = (id, start) =>
+      laterMinimumPeriods.has(id + '@' + start);
     // #2447: refunds this reconciliation fully applied to their one proved same-card original, by coverageRef. In-process only; never published.
     const acceptedRefunds = new Map();
     // #1875: private per-card inputs for the Credit target, not the minimum-first Bills reserve.

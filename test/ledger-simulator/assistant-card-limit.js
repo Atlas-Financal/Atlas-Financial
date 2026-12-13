@@ -31,7 +31,8 @@ async function proveAssistantCardLimit() {
     const credit = active.stackSummary.credit.lines.find(row => row.id === cardId);
     assert.equal(credit.target.overLimitBy, shownExcess, 'Credit only quantifies a proven excess');
     const sheet = page.sandbox.StackSheet.html(ctx, 'card:' + cardId);
-    assert.equal(sheet.includes('Over the limit by'), shownExcess > 0);
+    assert.doesNotMatch(sheet, /Over the limit by|<dt>Target<\/dt>/, 'room and limits stay in the facility view');
+    assert.equal((sheet.match(/<dt>/g) || []).length, 3, 'the card sheet has three period figures');
 
     const facility = ctx.Forecast.utilisation(ctx.data.debts, ctx.data.revolvingExtra, ctx.plan)
       .rows.find(row => row.id === cardId);
