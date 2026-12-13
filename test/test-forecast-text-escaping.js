@@ -73,16 +73,22 @@ const partlyFundedWorld = () => {
   for (const c of d.plan.commitments || []) if (c && c.sinkingFund && typeof c.label === 'string') c.label = H.LABEL;
   return d;
 };
-// A world may force one Forecast answer a household cannot reach on its own: here every card
-// row the waterfall's Credit dropdown lists carries a hostile debt id (Forecast only publishes the fixed credit-line ids, so the
-// attribute cannot carry hostile text through the data alone). The dropdown lists the Credit breakdown's rows wherever
-// Forecast publishes one (current and completed periods, BUILD 7), else the minimums: both are forced.
-const hostileIds = real => function (...args) {
+// Exercise the fields the current dropdown reads. A normalised label
+// can hide the input text, so vary the published label and the ID-only
+// fallback separately. Leave the amount and visibility rules intact.
+const cardText = (byId, minimumsOnly = false) => real => function (...args) {
   const out = real.apply(this, args);
-  for (const view of (out && out.payPeriodViews) || []) {
-    const summary = view && view.stackSummary;
-    for (const rows of [summary && summary.bills && summary.bills.cardMinimums, summary && summary.creditBreakdown && summary.creditBreakdown.rows]) {
-      if (Array.isArray(rows)) for (const row of rows) row.debtId = H.ID;
+  for (const view of out?.payPeriodViews || []) {
+    const summary = view.stackSummary;
+    if (!summary) continue;
+    if (minimumsOnly) {
+      delete summary.credit;
+      for (const item of summary.bills?.cardMinimums || []) item.debtId = H.ID;
+    } else {
+      for (const line of summary.credit?.lines || []) {
+        if (byId) line.id = H.ID;
+        line.label = byId ? '' : H.LABEL;
+      }
     }
   }
   return out;
@@ -92,7 +98,9 @@ const STACK_WORLDS = {
   cards: { data: cardsWorld },
   savings: { data: savingsWorld },
   'savings (partly funded)': { data: partlyFundedWorld },
-  'hostile card ids (forced)': { data: cardsWorld, recommend: hostileIds },
+  'published card names': { data: cardsWorld, recommend: cardText(false) },
+  'hostile card ids (forced)': { data: cardsWorld, recommend: cardText(true) },
+  'minimum ids (fallback)': { data: cardsWorld, recommend: cardText(true, true) },
 };
 function stackMarkup(worldName, rootDir) {
   const world = STACK_WORLDS[worldName];
@@ -117,7 +125,7 @@ const POISON_ESC = '&lt;img src=z data-poisoned-forecast onerror=alert\\(9\\)&gt
 const ID_ESC = 'x&quot; onmouseover=&quot;alert\\(1\\)&quot; data-x=&quot;';
 // Each named Stack area must print an escaped payload in its world: the escaped text lands where the renderer writes that value.
 const STACK_AREAS = {
-  'the waterfall lists a card minimum under its (hostile) name': ['household', 'waterfall', new RegExp(`<li class="wf-card" data-row="card" data-debt-id="[^"]*"><span class="wf-name"><b>${LABEL_ESC}`)],
+  'the waterfall lists the published card name': ['published card names', 'waterfall', new RegExp(`<li class="wf-card" data-row="card" data-debt-id="[^"]*"><span class="wf-name"><b>${LABEL_ESC}`)],
   'the Bills card lists a bill by a hostile id in its sheet attribute': ['household', 'cards', new RegExp(`data-stack-sheet="bill:${ID_ESC}`)],
   'the Bills card lists a bill by its (hostile) label': ['household', 'cards', new RegExp(`<span class="sc-n">${LABEL_ESC}`)],
   'the Budget card names a category': ['household', 'cards', new RegExp(`<b class="sc-n">Groceries${POISON_ESC}`)],
@@ -132,7 +140,9 @@ const STACK_AREAS = {
   'the Savings card names a goal not yet funded by its (hostile) label': ['savings (partly funded)', 'cards', new RegExp(`<li class="sc-row(?: sc-go-row)?"(?: data-stack-sheet="savings:[^"]*" role="button" tabindex="0")?><span><b class="sc-n">${LABEL_ESC}`)],
   'the Savings card names a funded goal by its (hostile) label': ['savings', 'cards', new RegExp(`<li class="sc-row(?: sc-go-row)?"(?: data-stack-sheet="savings:[^"]*" role="button" tabindex="0")?><span><b class="sc-n">${LABEL_ESC}`)],
   'the waterfall carries a hostile debt id in its row attribute': ['hostile card ids (forced)', 'waterfall', new RegExp(`<li class="wf-card" data-row="card" data-debt-id="${ID_ESC}"`)],
+  'the fallback waterfall carries a hostile debt id in its row attribute': ['minimum ids (fallback)', 'waterfall', new RegExp(`<li class="wf-card" data-row="card" data-debt-id="${ID_ESC}"`)],
   'the waterfall names a card by a hostile debt id when no label is known': ['hostile card ids (forced)', 'waterfall', new RegExp(`data-debt-id="${ID_ESC}"><span class="wf-name"><b>${ID_ESC}`)],
+  'the fallback waterfall names a card by a hostile debt id when no label is known': ['minimum ids (fallback)', 'waterfall', new RegExp(`data-debt-id="${ID_ESC}"><span class="wf-name"><b>${ID_ESC}`)],
 };
 const STACK_RAW = [P.PAYLOAD, ...H.PAYLOADS];
 // What Stack runs prove: the raw payloads found, and the named areas (of the runs' worlds) that printed nothing escaped.
@@ -148,7 +158,15 @@ function stackProblems(runs) {
 const stackBase = Object.keys(STACK_WORLDS).map(name => stackMarkup(name));
 test('Stack page: no Forecast text or hostile household text reaches it as markup', () => {
   for (const run of stackBase) {
-    assert.equal(run.status, 'rendered', `${run.world}: the Stack page was really driven (every block ok)`);
+    if (run.world === 'minimum ids (fallback)') {
+      // Only this additional fixture deliberately removes the Credit
+      // publication. The waterfall must render its own fallback safely.
+      for (const state of run.states) {
+        assert.deepEqual(state.blocks, { waterfall: 'ok', cards: 'ok', credit: 'empty', sheet: 'ok' });
+      }
+    } else {
+      assert.equal(run.status, 'rendered', `${run.world}: the Stack page was really driven (every block ok)`);
+    }
     assert.ok(run.states.length >= 4 && run.chunks.length > 100, `${run.world}: every pay period's blocks and sheet items were captured (${run.states.length} periods, ${run.chunks.length} chunks)`);
   }
   const { raw, missing } = stackProblems(stackBase);
@@ -174,10 +192,11 @@ function copyRoot(file, from, to) {
   return dir;
 }
 const MUTANTS = [
-  // The Credit dropdown's rows where Forecast publishes a breakdown (current and completed periods, BUILD 7): the branch these
-  // worlds run.
-  ['the waterfall prints a card name unescaped', 'stack-waterfall.js', '<b>${escape(cardLabel(ctx, row && row.debtId))}</b>', '<b>${String(cardLabel(ctx, row && row.debtId))}</b>', ['household']],
-  ['the waterfall prints a card row\'s debt id unescaped in its attribute', 'stack-waterfall.js', 'data-debt-id="${escape(row && row.debtId)}"', 'data-debt-id="${String(row && row.debtId)}"', ['hostile card ids (forced)']],
+  // Check the live Credit lines and the minimum-only fallback independently.
+  ['the waterfall prints a card name unescaped', 'stack-waterfall.js', '<b>${escape(label)}</b>', '<b>${String(label)}</b>', ['published card names']],
+  ['the fallback waterfall prints a card name unescaped', 'stack-waterfall.js', '<b>${escape(cardLabel(ctx, item.debtId))}</b>', '<b>${String(cardLabel(ctx, item.debtId))}</b>', ['minimum ids (fallback)']],
+  ['the waterfall prints a card row\'s debt id unescaped in its attribute', 'stack-waterfall.js', 'data-debt-id="${escape(line.id)}"', 'data-debt-id="${String(line.id)}"', ['hostile card ids (forced)']],
+  ['the fallback waterfall prints a card row\'s debt id unescaped in its attribute', 'stack-waterfall.js', 'data-debt-id="${escape(item.debtId)}"', 'data-debt-id="${String(item.debtId)}"', ['minimum ids (fallback)']],
   ['the Credit card prints a card name unescaped', 'stack-credit.js', '<b>${esc(line.label)}</b>', '<b>${String(line.label)}</b>', ['household']],
   // Retired with the area above: the same mutant now runs against the served page in test/test-card-sheet-name-escaping.js.
   ['the Bills card prints a bill id unescaped in its attribute', 'stack-cards.js', `' data-stack-sheet="' + esc(target) + '"`, `' data-stack-sheet="' + String(target) + '"`, ['household']],
