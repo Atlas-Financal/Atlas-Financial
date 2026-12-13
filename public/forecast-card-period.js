@@ -1167,6 +1167,12 @@
     const billRows = minimumBillRows.get(minimums) || [];
     for (const { debtId } of minimums) {
       const rows = billRows.filter(part => part.debtId === debtId);
+      // A proof withdrawn for one occurrence of this card (Bills' paymentReversed) makes the card's combined minimum verdict unknown,
+      // never zero and never the gross paying-side cash. A row already paid in full by independent proof is not reversed.
+      if (rows.some(part => part.row?.paymentReversed === true && part.row.householdPaymentStatus !== 'paid')) {
+        result.set(String(debtId), { amount: null, trust: 'unavailable', reasons: ['card-payment-reversed'], reversed: true });
+        continue;
+      }
       if (rows.length !== 1) continue;
       const { row } = rows[0];
       // These fields come from Forecast.minimumPaymentFor, not from a card
@@ -1552,7 +1558,8 @@
       // covered reads paid, otherwise unpaid).
       const upcomingProof = future && occurrencePaid && !unconfirmedCards.has(String(card.id)) && !hasUnassignedReversal
         && occurrencePaid.trust === 'calculated' && minimum.amount !== null && cents(occurrencePaid.amount) >= cents(minimum.amount);
-      const coveragePaid = upcomingProof ? { ...occurrencePaid }
+      const coveragePaid = occurrencePaid?.reversed === true ? { amount: null, trust: 'unavailable', reasons: occurrencePaid.reasons.slice() }
+        : upcomingProof ? { ...occurrencePaid }
         : publication.role === 'current' && occurrencePaid
         && !scoped(card.id) && !hasUnassignedReversal && postedMinimum.amount !== null
         && !postedMinimum.reasons.includes('paid-unavailable-counted-as-zero')
@@ -1576,7 +1583,7 @@
       // Only use the qualified posted proof for this occurrence, already
       // capped by its issuer remainder. This changes the spill, not when
       // cash was sent, the target, or the carry allocation.
-      const baseDeduction = deductionOf(card, baseTarget, coveragePaid !== postedMinimum ? minimumPaid : null);
+      const baseDeduction = deductionOf(card, baseTarget, coveragePaid !== postedMinimum && occurrencePaid?.reversed !== true ? minimumPaid : null);
       // Carried purchases were already reserved in their earlier period.
       const deduction = carry && target.priorPurchaseRepayment != null
         ? { ...baseDeduction, target: target.amount, priorPurchaseOffset: (cents(target.amount) - cents(baseTarget.amount)) / 100 }

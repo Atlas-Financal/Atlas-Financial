@@ -199,7 +199,7 @@ function observe(input) {
     const issuerReturns = transactions.filter(other => other !== tx && other.pending !== true
       && other.currency === 'cad' && iso(other.date) && other.date >= tx.date && other.date <= asOf
       && paymentReversal(other) && mapping(other)?.canonical?.id === debtId);
-    const reversed = transactions.some(other => other !== tx && other.pending !== true
+    const fundingReturns = transactions.filter(other => other !== tx && other.pending !== true
       && other.currency === 'cad' && iso(other.date) && other.date >= tx.date && other.date <= asOf
       && ((other.minimumCategoryDebt === debtId && other.amount < 0
         && mapping(other)?.canonical?.id === map.canonical.id)
@@ -209,7 +209,20 @@ function observe(input) {
           && (!CARD_IDS.has(other.minimumCategoryDebt) || other.minimumCategoryDebt === debtId)
           && mapping(other)?.canonical?.id === map.canonical.id
           && matchesReversalIdentity?.(other, target.row))));
-    if (reversed) continue;
+    // Retain only the occurrence and latest qualifying date. A separate
+    // proven survivor still wins in Bills. Never net ambiguous returns.
+    if (fundingReturns.length || issuerReturns.length) {
+      const reversals = packet.reversedPayments = packet.reversedPayments || [];
+      let status = reversals.find(r => r.id === target.row.id && r.scheduledDate === target.original);
+      if (!status) {
+        status = { id: target.row.id, scheduledDate: target.original, reversedOn: tx.date };
+        reversals.push(status);
+      }
+      for (const r of [...fundingReturns, ...issuerReturns]) {
+        if (r.date > status.reversedOn) status.reversedOn = r.date;
+      }
+    }
+    if (fundingReturns.length) continue;
     // A return rejects a single payment. For a closed set of equal
     // payments only, Forecast can still prove a surviving minimum.
     if (issuerReturns.some(r => ![r.payee, r.originalName].some(s => /^\s*payment\s+reversed\s*$/i.test(s))

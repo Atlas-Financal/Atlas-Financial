@@ -328,9 +328,10 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
     for (const order of [rows, rows.slice().reverse()]) {
       const result = await afterReturn(order);
       const line = creditLine(earlier(result));
-      assert.equal(line.minimumCovered.value, expected, label + ': Credit follows net surviving evidence');
+      // A withdrawn proof is not proof that nothing was paid (#2489).
+      assert.equal(line.minimumCovered.value, expected ? true : 'unknown', label + ': Credit follows net surviving evidence');
       assert.equal(earlierRow(result).paidState === 'paid', expected, label + ': Bills agrees');
-      assert.equal(line.minimumPaid.amount, expected ? 25 : 0, label);
+      assert.equal(line.minimumPaid.amount, expected ? 25 : null, label);
       assert.equal(line.postedPaymentSent.amount, sent * 25, label + ': gross cash sent stays visible');
       assert.equal(creditLine(result.due).minimumCovered.value, 'unknown', label + ': next statement stays open');
       assert.equal(result.row.status, 'still due');
