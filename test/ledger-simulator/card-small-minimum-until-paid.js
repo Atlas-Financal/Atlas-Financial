@@ -372,6 +372,8 @@ function proveSmallCardMinimumUntilPaid() {
     [80, 20, 90, 10, 2000, 15, 0, 1315],
     [80, 20, 90, 60, 2000, 0, 50, 1280],
     [80, 20, 0, 150, 2000, 0, 50, 1280],
+    // Bills 1500 less 20 sent, 138 groceries remaining and 13 still due.
+    [12, 8, 8, 12, 2000, 13, 0, 1329],
     [10, 5, 15, 0, 2000, 25, 0, 1320],
     [10, 5, 10, 20, 2000, 5, 10, 1325],
     [80, 0, 250, 0, 100, 25, 170, 1155],
@@ -394,6 +396,26 @@ function proveSmallCardMinimumUntilPaid() {
     const d = line.deduction;
     assert.equal(cents(d.target) - cents(d.countedOffset) - cents(d.beyondNetted), cents(d.amount), label);
     if (before > food + fee) assert.equal(view.paydaySweep, null, label);
+  }
+
+  // A pending grocery remains inside the existing hold. It neither
+  // revokes a posted interest payment nor settles an issuer minimum.
+  for (const [food, fee, sent, limit, close] of [
+    [80, 20, 100, 2000, 1305], [80, 0, 250, 100, 1155],
+    [0, 20, 20, 2000, 1305], [0, 20, 150, 2000, 1175],
+  ]) {
+    for (const pending of [0, 0.01, 10]) {
+      const rows = [...(food ? [charge(food)] : []), ...(fee ? [interest(fee)] : []),
+        ...instalment(sent, '2026-09-20'), ...(pending ? [['card', pending, '2026-09-27', 'purchase',
+          { is_pending: true, status: 'pending' }]] : [])];
+      const { view, bill } = current(rows, { cutoff, limit });
+      const label = [food, fee, sent, pending].join('/');
+      assert.equal(bill.remaining, 25, label);
+      assert.equal(view.billsAccountPeriodBalance.amount, close, label);
+      assert.equal(view.plannedPeriodClose, close, label);
+      assert.equal(view.stackSummary.surplus.amount, close - 500, label);
+      assert.equal(view.stackSummary.surplus.terms.credit, 1350 - close, label);
+    }
   }
 
   // A rounded repayment does not enlarge the original purchase. If a

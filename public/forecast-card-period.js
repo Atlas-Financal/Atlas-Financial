@@ -1146,6 +1146,13 @@
     if (unmatched.size || !Number.isSafeInteger(sent) || sent !== cents(card.payerPaid.amount)
       || !Number.isSafeInteger(againstPurchases) || againstPurchases < 0 || againstPurchases > cents(spent.amount))
       return unavailable;
+    // The aggregate ledger allocates purchases only. After every debit
+    // and receipt matches, include proved interest in period progress.
+    const charges = evidence.paidCharges;
+    if (evidence.fullCoverage && charges?.purchased === againstPurchases
+        && charges.total === cents(spent.amount) && charges.paid === Math.min(sent, charges.total)) {
+      againstPurchases = charges.paid;
+    }
     const trust = weakest(spent.trust, card.payerPaid.trust);
     return trust === 'unavailable' ? unavailable : { amount: againstPurchases / 100, trust, reasons: [] };
   }
@@ -1494,9 +1501,12 @@
       const source = published(card.id);
       const paidCharges = repaymentEvidence.get(source)?.paidCharges;
       const issuerLeft = cents(source?.issuerPostedRemaining);
-      const floor = issuerLeft > 0 && paidCharges?.paid > 0 && paidCharges.total === cents(target.newCharges)
+      // Pending purchases may enlarge the budget offset. They cannot
+      // erase the posted interest already paid or reduce the minimum.
+      const floor = issuerLeft > 0 && paidCharges?.paid > 0 && paidCharges.total <= cents(target.newCharges)
+        && countedCents !== null && countedCents >= paidCharges.purchased
         && !potCents && !scoped(card.id) && !hasUnassignedReversal
-        ? paidCharges.paid + issuerLeft : 0;
+        ? countedCents + (paidCharges.paid - paidCharges.purchased) + issuerLeft : 0;
       targetCents = Math.max(targetCents, floor);
       const due = Math.max(0, targetCents - (countedCents || 0));
       // Spending-card excess is measured after interest. Only a larger
@@ -1662,7 +1672,7 @@
         scoped(card.id) || hasUnassignedReversal || (!postedPaymentSent && unconfirmedPayments.some(row => row.silentDestination !== true)),
         unconfirmedPayments.length > 0);
       const line = { ...shown, ...(postedPaymentSent ? { postedPaymentSent } : {}), ...(published(card.id)?.manualStatement === true ? { noFeed: true } : {}), balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
-        ...(minimum.amount > 0 && (card.id === 'heloc' || !spent?.amount)
+        ...(minimum.amount > 0 && (card.id === 'heloc' || !spent?.amount || postedIssuerRemainder > 0)
           ? { minimumRemainder: currentPurchaseRemainder(minimum, minimumPaid) } : {}),
         // The row may show the full posted payment beside spending.
         // Never let its excess pay another card or reduce the purchase

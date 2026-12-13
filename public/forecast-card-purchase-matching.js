@@ -1297,7 +1297,8 @@
           const ownPeriod = ownSync.length === 1 && ownSync[0].role === 'revolving-credit'
             && ownSync[0].syncEvidence === 'proven' && !ownSync[0].reason
             && (ownSync[0].fields?.last_fetch === true || ownSync[0].fields?.plaid_last_successful_update === true)
-            && start === currentPeriodStart && purchased > 0 && !priorOutstanding && !issues.length
+            && start === currentPeriodStart && (purchased > 0 || (cutoffMinimum && interest > 0 && paidIn > 0))
+            && !priorOutstanding && !issues.length
             && !payDownOnly.has(account) && !cardIssues.has(account)
             && !period.refunds.length && !period.reversals.length
             && !ambiguousPaymentPeriods.has(paymentPeriodKey(account, start))
@@ -1488,7 +1489,7 @@
           // exact payments where no excess principal will be emitted.
           if (opts.paymentDiagnostics && cutoffMinimum && ownPeriod && !allocatedLater && !state.queue.length) {
             issuerMinimumsByPeriod.get(account + '@' + start)[0].paidCharges = {
-              total: purchased + interest, paid: Math.min(paidIn, purchased + interest),
+              purchased, total: purchased + interest, paid: Math.min(paidIn, purchased + interest),
             };
           }
           const excessProven = ownPeriod && !allocatedLater && !state.queue.length && paidIn > targetPaid

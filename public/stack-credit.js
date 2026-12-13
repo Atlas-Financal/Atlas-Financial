@@ -333,8 +333,9 @@
     const payment = line.paymentAboveSpending || line.currentPurchaseRepayment;
     // A statement minimum can still be open when payments equal or
     // exceed spending. Use Forecast's remaining obligation in either case.
-    const left = amountOf(line.spent) > 0 && line.currentPurchaseRemainder?.amount === 0
-      && line.minimumCovered?.value === false
+    const remainder = amountOf(line.currentPurchaseRemainder);
+    const left = amountOf(line.spent) > 0 && line.minimumCovered?.value === false && num(remainder)
+      && (remainder === 0 || amountOf(line.minimumRemainder) > remainder)
       ? line.stillToPayBack : line.currentPurchaseRemainder;
     const together = [line.spent, payment, left].map(amountOf);
     const exact = together.every(num) && together.some(n => !Number.isInteger(n));
