@@ -126,8 +126,15 @@ async function provePartialCreditHeadSubtotal() {
   assert.match(credit, /Some repayments are unknown/);
   assert.match(credit, /Cash Back .*?\/ \$114/);
   assert.doesNotMatch(served.blockHtml('credit').split('</button>')[0], /Cash Back|Travel|Partial/);
-  assert.match(credit, /Emerald .*?\$0 spent/);
-  assert.match(credit, /HELOC —/);
+  const lines = periods[current].stackSummary.credit.lines;
+  const emerald = lines.find(row => row.id === 'tdcc'), loan = lines.find(row => row.id === 'heloc');
+  assert.equal(emerald.spent.amount, 0);
+  assert.ok(emerald.minimum.reasons.includes('no-minimum-due-in-period'));
+  const quiet = served.blockHtml('credit').match(/data-stack-sheet="card:tdcc">([\s\S]*?)<\/button>/)[1];
+  assert.equal(text(quiet), 'Emerald $1,100');
+  assert.match(quiet, /<span class="stack-credit-fig stack-n"><\/span>/, 'the balance stays visible beside an empty figure');
+  assert.ok(loan.paidBack.reasons.includes('paid-unavailable-counted-as-zero'));
+  assert.match(credit, /HELOC —/, 'a placeholder zero still reads as unknown');
   assert.doesNotMatch(credit, /\$0 \/ \$0/);
   served.selectPeriod(periods[current - 1].start);
   assert.match(visible('waterfall'), /Budget —/);

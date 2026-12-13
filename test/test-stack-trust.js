@@ -180,7 +180,7 @@ console.log('4b. spending coverage uses the repayment and spending operands');
     ['upcoming', 'projected', 'calculated', 'calculated', false],
   ]) {
     const { row, sheet } = trial(state, paid, spent);
-    ok(/stack-credit-x[^"]*"[^>]*>\+\$400</.test(row) && /\/ \$400<\/i>/.test(row)
+    ok(/stack-credit-x[^"]*"[^>]*>\$400</.test(row) && /\/ \$400<\/i>/.test(row)
       && row.includes('stack-credit-x is-good') === green, description + ': coverage cue follows its own two usable operands');
     ok(!/stack-est|stack-credit-tick|estimated|✓/.test(row + sheet)
       && /<dt>Still owing<\/dt><dd class="stack-n">\$0<\/dd>/.test(sheet),

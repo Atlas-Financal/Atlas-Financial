@@ -65,7 +65,8 @@ async function renderCard(pending) {
     'control: posted Forecast publishes paidBack $20 without includes-pending');
   ok(post.card.spent.amount === 2.11 && post.card.currentPurchaseRepayment.amount === 2.11
     && post.card.currentPurchaseRemainder.amount === 0 && post.card.minimumPaid.amount === 20
-    && /\+\$2 \/ \$2$/.test(post.rowText) && !/\$20|pending|\u2026/i.test(post.row),
+    && / \$2 \/ \$2$/.test(post.rowText) && !/\$20\b|pending|\u2026/i.test(post.row)
+    && post.row.includes('data-stack-credit-row-balance'),
     'posted $20 covers the $20 minimum and progress caps at the $2.11 spent', post.rowText);
   ok(post.sheetText.includes('Spent $2.11 Paid back $2.11 Still owing $0.00 Transactions')
     && post.sheetText.includes('Payment sent +$20') && !/pending|\u2026/i.test(post.sheet),

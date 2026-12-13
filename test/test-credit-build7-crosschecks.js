@@ -110,7 +110,7 @@ const l1 = v1.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
     && l1.minimumPaid.amount === 25 && l1.minimumCovered.value === true && t.currentSpent.amount === null
     && t.currentRepaid.amount === null && t.currentRepaid.reasons.includes('current-purchase-allocation-unavailable'),
     'the $105 payment covers $89 of card progress and its $25 minimum; the full portfolio pair remains unavailable');
-  ok(p.head === '$89 / $89 Subtotal' && !p.green && text(travelRow).includes('+$89 / $89')
+  ok(p.head === '$89 / $89 Subtotal' && !p.green && text(travelRow).endsWith(' $89 / $89') && travelRow.includes('data-stack-credit-row-balance')
     && p.card.split('stack-credit-exp')[1].includes('Subtotal for Invented travelvisa'),
     'the head identifies a subtotal without an all-cards-covered cue, and the expanded list identifies Travel', p.head);
   ok(p.line === '− Credit $9' && p.row('travelvisa') === undefined,

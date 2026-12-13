@@ -37,12 +37,29 @@ async function proveBudgetReserveParity() {
     assert.equal(value(waterfall), reserve);
     assert.equal(value(cardReserve), reserve || '—');
     const heading = card.split('</summary>')[0];
-    if (target) assert.ok(heading.includes(target), 'the card keeps the plan target in its spent/target header');
+    if (reserve && reserve !== target) {
+      assert.ok(heading.includes(reserve) && heading.includes('Spent / set aside'));
+      assert.match(card, /Original plan[^]*?\$925<[^]*?Over category limits[^]*?\$677\.91</);
+    } else if (target) assert.ok(heading.includes(target), 'no overrun means the original pair stays');
     else assert.doesNotMatch(cardReserve, /\$0/, 'an unpublished reserve does not show a false zero');
     const view = page.context().recommendation.payPeriodViews.find(view => view.start === input.start);
     assert.equal(view.balanceAfterDeductions ?? null, balance, 'the Budget deduction counts the unassigned debit once');
     if (reserve) await proveNoReserveOnRecordedBases(page, input.start);
   }
+
+  // One category is over by 130.61 while overall spending is below
+  // the plan. The other categories retain their 364.63. Both readings
+  // of the amount set aside must be 925 + 130.61 = 690.98 + 364.63.
+  const input = build(580.61, undefined, { noTransfer: true });
+  const page = await loadStackPage({ data: input.data });
+  const view = page.context().recommendation.payPeriodViews.find(v => v.role === 'active');
+  assert.equal(view.budgetProgress.household.planned.amount, 925);
+  assert.equal(view.budgetProgress.household.actual.amount, 690.98);
+  assert.equal(view.stackSummary.categoryOverage, 130.61);
+  assert.equal(value(row(page.blockHtml('waterfall'), 'budget')), '$1,055.61');
+  const card = page.blockHtml('cards').split('data-stack-card="budget"')[1].split('</details>')[0];
+  assert.match(card.split('</summary>')[0], /Spent \/ set aside[^]*?\$1,055\.61/);
+  assert.match(card, /Original plan[^]*?\$925<[^]*?Over category limits[^]*?\$130\.61/);
 }
 
 // A completed period's surplus can be a recorded snapshot or a posted payday transfer. The waterfall prints no Budget

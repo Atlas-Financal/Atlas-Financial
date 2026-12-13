@@ -217,23 +217,23 @@ function states(creditSrc) {
   const rows = el.innerHTML.split('<li>').slice(1);
   const fig = r => (/<span class="stack-credit-fig stack-n">([\s\S]*?)<\/span><svg/.exec(r) || [])[1] || '';
   const out = {};
-  out.over = text(rows[0]) === 'Overpaid Card +$250 / $90' && /stack-credit-x is-good"[^>]*>\+\$250</.test(rows[0]) && !/stack-credit-tick/.test(rows[0]);
-  out.short = text(rows[1]) === 'Short Card +$100 / $100' && /stack-credit-x is-good"/.test(rows[1]) && !/is-bad|is-on/.test(rows[1]);
-  out.red = text(rows[2]) === 'Red Card +$100 / $260' && !/is-good|is-bad|is-on/.test(rows[2]);
+  out.over = text(rows[0]) === 'Overpaid Card $250 / $90' && /stack-credit-x is-good"[^>]*>\$250</.test(rows[0]) && !/stack-credit-tick/.test(rows[0]);
+  out.short = text(rows[1]) === 'Short Card $100 / $100' && /stack-credit-x is-good"/.test(rows[1]) && !/is-bad|is-on/.test(rows[1]);
+  out.red = text(rows[2]) === 'Red Card $100 / $260' && !/is-good|is-bad|is-on/.test(rows[2]);
   out.nothing = text(rows[3]) === 'Quiet Card Minimum $100' && !/is-good|is-bad|is-on/.test(rows[3]);
-  out.nomin = text(rows[4]) === 'Free Card +$5 / $5' && /stack-credit-x is-good"/.test(rows[4]) && !/is-on/.test(rows[4]);
+  out.nomin = text(rows[4]) === 'Free Card $5 / $5' && /stack-credit-x is-good"/.test(rows[4]) && !/is-on/.test(rows[4]);
   out.nopub = text(rows[5]) === 'Dark Card — / —' && !/is-good|is-bad|is-on/.test(rows[5]);
-  out.unk = text(rows[6]) === 'Unknown Card +$100 / $100' && /stack-credit-x is-good"/.test(rows[6]) && !/is-on/.test(rows[6]);
-  out.soonest = text(rows[7]) === 'Upcoming Card +$20 / $20' && !/is-good|is-bad/.test(rows[7]) && !/stack-credit-tick/.test(rows[7]);
-  out.weak = text(rows[8]) === 'Weak Card +$100 / $100' && text(rows[9]) === 'Odd Card +$100 / $100' && !/is-on/.test(rows[8] + rows[9]);
-  out.weakTarget = text(rows[14]) === 'Weak Target Card +$100 / $100' && !/is-good|is-on/.test(rows[14]);
-  out.pend = text(rows[15]) === 'Pending Pay Card +$100 / $120' && !/is-good/.test(rows[15]);
+  out.unk = text(rows[6]) === 'Unknown Card $100 / $100' && /stack-credit-x is-good"/.test(rows[6]) && !/is-on/.test(rows[6]);
+  out.soonest = text(rows[7]) === 'Upcoming Card $20 / $20' && !/is-good|is-bad/.test(rows[7]) && !/stack-credit-tick/.test(rows[7]);
+  out.weak = text(rows[8]) === 'Weak Card $100 / $100' && text(rows[9]) === 'Odd Card $100 / $100' && !/is-on/.test(rows[8] + rows[9]);
+  out.weakTarget = text(rows[14]) === 'Weak Target Card $100 / $100' && !/is-good|is-on/.test(rows[14]);
+  out.pend = text(rows[15]) === 'Pending Pay Card $100 / $120' && !/is-good/.test(rows[15]);
   out.charged = text(rows[16]) === 'Charged Card $0 / $80' && !/is-good|is-bad|is-on|−|\u2212/.test(rows[16])
     && /aria-label="Paid back \$0"/.test(rows[16]);
-  out.redcov = text(rows[11]) === 'Covered Red Card +$100 / $260' && !/is-good|is-bad/.test(rows[11]) && !/stack-credit-tick/.test(rows[11]);
+  out.redcov = text(rows[11]) === 'Covered Red Card $100 / $260' && !/is-good|is-bad/.test(rows[11]) && !/stack-credit-tick/.test(rows[11]);
   out.nothingcov = text(rows[12]) === 'Odd Quiet Card Minimum $100' && !/is-good|is-bad/.test(rows[12]) && !/stack-credit-tick/.test(rows[12]);
-  out.zero = text(rows[13]) === 'Zero Card +$100 / $100' && !/is-on/.test(rows[13]) && !/Minimum|✓/.test(text(win.StackSheet.html(ctx, 'card:zero')));
-  out.minoff = text(rows[10]) === 'Hidden Card +$100 / $100' && /stack-credit-x is-good"/.test(rows[10]) && !/is-on/.test(rows[10]); // the row no longer reads the minimum, so a withheld minimum leaves it unchanged (the sheet's Minimum dash is checked below)
+  out.zero = text(rows[13]) === 'Zero Card $100 / $100' && !/is-on/.test(rows[13]) && !/Minimum|✓/.test(text(win.StackSheet.html(ctx, 'card:zero')));
+  out.minoff = text(rows[10]) === 'Hidden Card $100 / $100' && /stack-credit-x is-good"/.test(rows[10]) && !/is-on/.test(rows[10]); // the row no longer reads the minimum, so a withheld minimum leaves it unchanged (the sheet's Minimum dash is checked below)
   const details = id => text(win.StackSheet.html(ctx, 'card:' + id));
   out.sheetChecks = STATES.every(line => !details(line.id).includes('✓'));
   out.sheetMinoff = details('minoff').includes('Spent $100 Paid back $100 Still owing $0');
@@ -405,7 +405,7 @@ console.log('3. paid/spent row states and compact sheets');
   const names = {
     over: 'a published overpayment prints against spending; no minimum check appears',
     short: 'matched paid and spent qualify independently of a larger minimum',
-    red: 'behind its target: "+$100 / $260", the posted paid back (never the red net), plain ink, no ✓',
+    red: 'behind its target: "$100 / $260", the posted paid back (never the red net), plain ink, no ✓',
     nothing: 'proved-zero spending (owner, 2026-12-10): no pair; the right side is "Minimum $100", no ✓ (its check is not covered)',
     nomin: 'with no minimum due the published paid/spent pair remains',
     nopub: 'with neither figure published both sides stay unknown',
@@ -417,7 +417,7 @@ console.log('3. paid/spent row states and compact sheets');
     zero: 'a zero minimum does not replace observed activity on the sheet',
     weak: 'an untrusted minimum check grants no visible coverage mark',
     weakTarget: 'targetCovered on trust unavailable is no check: no green',
-    pend: 'a pending payment is not paid back (Grok Bot condition 1): "+$100 / $120" from the posted paidToward, plain',
+    pend: 'a pending payment is not paid back (Grok Bot condition 1): "$100 / $120" from the posted paidToward, plain',
     charged: 'charges equal to the target and nothing paid yet (the defect on Dale\'s live screenshot; invented 80): "$0 / $80", plain, no minus, no red, named "Paid back $0"',
     minoff: 'a withheld minimum leaves independently supported activity visible',
     sheetMinoff: 'a spend-card sheet keeps its own known figures when its minimum is unknown',
@@ -428,7 +428,7 @@ console.log('3. paid/spent row states and compact sheets');
   const html = card(TOTALS.complete).html;
   const rows = html.split('<li>').slice(1).map(text);
   ok(rows.length === 4, 'one row per published line', String(rows.length));
-  ok(rows[0] === 'Blue Visa +$300 / $400' && rows[1] === 'Green Card +$90 / $260'
+  ok(rows[0] === 'Blue Visa $300 / $400' && rows[1] === 'Green Card $90 / $260'
     && rows[2] === 'Red Card Minimum $15' && rows[3] === 'Line of credit — / $210', 'the four invented lines read as designed', rows.join(' | '));
   ok(/data-stack-sheet="card:cashback"/.test(html) && (html.match(/data-stack-sheet="card:/g) || []).length === 4, 'every row opens the sheet');
   ok(!/stack-credit-tick|aria-label="Minimum|✓/.test(html), 'no check mark, filled or empty, on any row (owner, Dale, 2026-12-02: each row is the name and paid / total only)');
@@ -450,10 +450,10 @@ console.log('3b. an estimated field draws plain (owner decision, Dale, 2026-11-2
   const el = container();
   fns.credit(el, ctx);
   const rows = el.innerHTML.split('<li>').slice(1);
-  ok(/stack-credit-x is-good"[^>]*>\+\$100</.test(rows[0]) && /<i class="stack-credit-of"[^>]*> \/ \$100<\/i>/.test(rows[0]), 'an estimated paid: X and "/ spent" plain');
-  ok(/stack-credit-x is-good"[^>]*>\+\$100</.test(rows[1]) && /<i class="stack-credit-of"[^>]*> \/ \$100<\/i>/.test(rows[1]), 'an estimated minimum: the row does not read it; "/ spent" plain');
-  ok(!/stack-credit-tick/.test(rows[2]) && /stack-credit-x is-good"[^>]*>\+\$100</.test(rows[2]), 'an estimated coverage check draws no check mark on the row');
-  ok(/stack-credit-x[^"]*"[^>]*>\+\$100</.test(rows[3]) && !/is-bad|−/.test(rows[3]), 'an estimated toGo moves nothing: the row reads Paid back, plain, never a red net');
+  ok(/stack-credit-x is-good"[^>]*>\$100</.test(rows[0]) && /<i class="stack-credit-of"[^>]*> \/ \$100<\/i>/.test(rows[0]), 'an estimated paid: X and "/ spent" plain');
+  ok(/stack-credit-x is-good"[^>]*>\$100</.test(rows[1]) && /<i class="stack-credit-of"[^>]*> \/ \$100<\/i>/.test(rows[1]), 'an estimated minimum: the row does not read it; "/ spent" plain');
+  ok(!/stack-credit-tick/.test(rows[2]) && /stack-credit-x is-good"[^>]*>\$100</.test(rows[2]), 'an estimated coverage check draws no check mark on the row');
+  ok(/stack-credit-x[^"]*"[^>]*>\$100</.test(rows[3]) && !/is-bad|−/.test(rows[3]), 'an estimated toGo moves nothing: the row reads Paid back, plain, never a red net');
   ok(!/stack-est/.test(el.innerHTML), 'no estimate class on any row');
   const { win } = load();
   const sheet = win.StackSheet.html(ctx, 'card:softmin');
@@ -576,6 +576,7 @@ console.log('5a. the one Transactions list escapes every name (hostile household
   ok(!/Card-side only evidence|Card-side evidence|Charges out|Payments in/.test(real), 'card-side evidence and the two old sections are not on the sheet');
   ok((real.match(/<ul class="stack-sheet-tx">/g) || []).length === 1, 'one list');
   const raw = sheetOf(read('public/stack-credit.js').replace("${escape(payer ? 'Payment sent'", "${String(payer ? 'Payment sent'"), activity);
+  ok(text(real).includes('Mar 4 Payment sent +$20'), 'a posted payer transaction keeps its positive sign');
   ok(raw.includes('<img src=x'), 'MUTANT: a transaction name printed without escaping reaches the markup raw, which the check above rejects');
 }
 
@@ -591,11 +592,12 @@ console.log('5b. mutants: the checks above must catch each of these (a failing m
   ok(minimumAsPosted !== src && !run(minimumAsPosted), 'MUTANT: reporting minimum payments as period payment progress is caught');
   const falseOwing = src.replace("item('Still owing', line.currentPurchaseRemainder)", "item('Still owing', { amount: 0 })");
   ok(falseOwing !== src && !run(falseOwing), 'MUTANT: a missing or positive remainder shown as zero is caught');
-  // The printed sign: "+" on a payment, nothing on $0, never a minus (OD-033: the left side is never a net).
-  const noSign = src.replace("const signed = r => (r.x > 0 ? '+' + paidMoney(r) : paidMoney(r));", 'const signed = r => money(r.x);');
-  ok(noSign !== src && run(noSign) === false, 'MUTANT: X printed without its "+" is caught');
-  const zeroPlus = src.replace('r.x > 0 ?', 'r.x >= 0 ?');
-  ok(zeroPlus !== src && run(zeroPlus) === false, 'MUTANT: a "+$0" (a sign on nothing) is caught');
+  // Signs belong to actual transaction entries; both positive and zero list progress are unsigned.
+  const value = 'esc(paidMoney(r))';
+  const signedPositive = src.replace(value, "esc((r.x > 0 ? '+' : '') + paidMoney(r))");
+  const signedZero = src.replace(value, "esc((r.x === 0 ? '+' : '') + paidMoney(r))");
+  ok(signedPositive !== src && !run(signedPositive), 'MUTANT: a positive sign on a progress amount is caught');
+  ok(signedZero !== src && !run(signedZero), 'MUTANT: a plus sign on a true zero is caught');
   // #2281 (b): green is the published repaid reaching the published spent (both on a current trust, a card with something spent,
   // not upcoming). The four mutants below replace the older ones (green keyed off targetCovered, X read from paidBack, the old
   // to-go branch), whose lines the row no longer reaches for a spend card; each is caught by the same state it was before.
@@ -660,7 +662,7 @@ console.log('5b. a row without a card ledger reads the published paidToward in n
   ok(text(rows[2]) === 'No Due Card $0 / —' && !/stack-est/.test(rows[2].split('stack-credit-of')[0].split('stack-credit-x')[1] || ''),
     'a card with unpublished spending reads "$0 / —" in normal type, whatever its minimum (#2281 b)', text(rows[2]));
   ok(text(rows[3]) === 'HELOC $0 / $814', 'HELOC observed with nothing posted: "$0 / $814"', text(rows[3]));
-  ok(text(rows[4]) === 'HELOC Paid +$150 / $814', 'HELOC observed with a posted payment: "+$150 / $814", like a card row', text(rows[4]));
+  ok(text(rows[4]) === 'HELOC Paid $150 / $814', 'HELOC observed with a posted payment: "$150 / $814", like a card row', text(rows[4]));
   ok(text(rows[5]) === 'Past Card — / —', 'missing history (a past period, a failed sync): the dash stays, over a dash', text(rows[5]));
   ok(text(rows[6]) === 'Legacy Card — / —', 'a line with no published paidToward (an older publication) keeps the dash');
   ok(/^Tracked Card( Minimum \$\d+)?$/.test(text(rows[0])) && !/stack-credit-x/.test(rows[0]), 'a ledger-tracked card with proved-zero spending has no pair: its right side is its published minimum or empty (owner, 2026-12-10)', text(rows[0]));
@@ -708,14 +710,16 @@ console.log('5c. a card with no paid / spent shows its last balance (#1447; Dale
   // Owner, 2026-12-10 (#821 7573426758): the card's reported balance sits under its name, small, at its own trust; the pair on the
   // right is untouched by it and the head never reads it.
   const balOf = r => (/<small class="stack-credit-bal[^"]*" data-stack-credit-row-balance role="img" aria-label="Last balance ([^"]*)">([^<]*)<\/small>/.exec(r) || []).slice(1);
-  ok(text(rows[0]) === 'Both Card +$100 / $260' && balOf(rows[0]).length === 0,
-    'a spend card with complete activity keeps the balance out of the paid/spent pair', text(rows[0]));
+  ok(text(rows[0]) === 'Both Card $1,235 $100 / $260' && balOf(rows[0]).join('|') === '$1,235|$1,235'
+    && /<b>Both Card<\/b><\/span><small class="stack-credit-bal/.test(rows[0]),
+    'the active card balance stays under its name and separate from paid/spent', text(rows[0]));
   ok(text(rows[1]) === 'Fresh Card $812 \u2014 / \u2014' && balOf(rows[1])[1] === '$812',
     'no paid / spent (missing, so not zero): the balance under the name and the dash pair on the right', text(rows[1]));
   ok(text(rows[2]) === 'Stale Card $305 \u2014 / \u2014', 'an estimated balance is printed the same way beneath the name, at its own trust', text(rows[2]));
-  ok(text(rows[3]) === 'Half Card $77 +$50 / \u2014', 'only one of paid / spent published: the pair where published, the balance beneath the name', text(rows[3]));
+  ok(text(rows[3]) === 'Half Card $77 $50 / \u2014', 'only one of paid / spent published: the pair where published, the balance beneath the name', text(rows[3]));
   ok(text(rows[4]) === 'Blank Card \u2014 / \u2014' && !/\$0|stack-credit-bal/.test(rows[4]), 'no balance published: no second line, never $0 or a dash');
-  ok(text(rows[5]) === 'Line of credit \u2014 / $210' && !/9,000|stack-credit-bal/.test(rows[5]), 'HELOC unchanged: its minimum only, never its balance');
+  ok(text(rows[5]) === 'Line of credit $9,000 \u2014 / $210' && balOf(rows[5])[1] === '$9,000',
+    'the HELOC balance is visible alongside its independently known minimum and unknown repayment');
   ok(!/data-stack-credit-total[^>]*>[^<]*(1,2|812|305)/.test(el.innerHTML) && /data-stack-credit-total><span class="stack-credit-x">\$390<\/span><i> \/ \$660<\/i>/.test(el.innerHTML),
     'no balance reaches the head');
   ok(!/2,429/.test(el.innerHTML) && /data-stack-credit-total><span class="stack-credit-x">\$390<\/span><i> \/ \$660<\/i>/.test(el.innerHTML),
@@ -752,6 +756,9 @@ console.log('5d. the right side of a no-feed card or a proved-zero card is its m
     mk('fmiss', 'Fed Missing', { spent: fig(null, 'unavailable'), currentPurchaseRepayment: fig(null, 'unavailable') }),
     mk('fspent', 'Fed Spent', { spent: fig(90), currentPurchaseRepayment: fig(30), minimum: fig(40) }),
     mk('heloc', 'Line of credit', { paid: null, spent: null, minimum: fig(210), balance: bal(9000) }),
+    mk('heloc', 'Quiet HELOC', { state: 'not-a-spend-card', spent: null, minimum: fig(0), paid: fig(0), paidBack: fig(0), minimumPaid: fig(0), balance: bal(723) }),
+    mk('heloc', 'Unknown HELOC', { state: 'not-a-spend-card', spent: null, minimum: fig(null, 'unavailable'), paid: fig(null, 'unavailable'), paidBack: fig(null, 'unavailable'), minimumPaid: fig(null, 'unavailable'), balance: bal(0) }),
+    mk('heloc', 'Unobserved payment', { state: 'not-a-spend-card', spent: null, minimum: fig(0), paid: fig(null, 'unavailable'), paidBack: fig(null, 'unavailable'), balance: bal(45) }),
   ];
   const { fns } = load();
   const ctx = context(TOTALS.complete);
@@ -765,12 +772,20 @@ console.log('5d. the right side of a no-feed card or a proved-zero card is its m
   ok(text(rows[2]) === 'NoFeed Zero Min' && !hasPair(rows[2]), 'a published $0 minimum is not due: empty', text(rows[2]));
   ok(/^NoFeed Unknown —$/.test(text(rows[3])) && /aria-label="not available"/.test(rows[3]) && !hasPair(rows[3]), 'an unknown minimum is a dash, never reassurance', text(rows[3]));
   ok(text(rows[4]) === 'Fed Zero $1,200 Minimum $40' && !hasPair(rows[4]), 'a fed card with proved-zero spending: the minimum, not "$0 / $0"', text(rows[4]));
-  ok(text(rows[5]) === 'Fed Zero Not Due $0 spent' && !hasPair(rows[5]), 'proved zero names the observed spending', text(rows[5]));
+  ok(text(rows[5]) === 'Fed Zero Not Due' && !hasPair(rows[5]) && !rows[5].includes('stack-credit-dash'),
+    'a proved zero spend and no minimum due leave the right side blank', text(rows[5]));
   ok(hasPair(rows[6]) && !/Minimum/.test(text(rows[6])), 'zero spending that carries a reason (pending) is not proved: it keeps the pair', text(rows[6]));
   ok(!/Minimum/.test(text(rows[7])), 'a held card is not zero: the minimum branch is not taken', text(rows[7]));
   ok(text(rows[8]) === 'Fed Missing — / —', 'a missing spent figure is not zero: the dash pair stays', text(rows[8]));
-  ok(text(rows[9]) === 'Fed Spent +$30 / $90' && !/Minimum/.test(text(rows[9])), 'a fed card with observed spending: the normal pair, no minimum', text(rows[9]));
-  ok(text(rows[10]) === 'Line of credit — / $210' && !/stack-credit-bal/.test(rows[10]), 'the credit line is unchanged', text(rows[10]));
+  ok(text(rows[9]) === 'Fed Spent $30 / $90' && !/Minimum/.test(text(rows[9])), 'a fed card with observed spending: the normal pair, no minimum', text(rows[9]));
+  ok(text(rows[10]) === 'Line of credit $9,000 \u2014 / $210' && /data-stack-credit-row-balance/.test(rows[10]),
+    'the HELOC shows the balance independently of the paid/due pair', text(rows[10]));
+  ok(text(rows[11]) === 'Quiet HELOC $723' && !hasPair(rows[11]) && !rows[11].includes('stack-credit-dash'),
+    'a known zero HELOC payment and zero due leave only its independently published balance');
+  ok(text(rows[12]) === 'Unknown HELOC $0 — / —' && /aria-label="not available"/.test(rows[12]),
+    'a real zero balance does not hide unknown HELOC progress');
+  ok(text(rows[13]) === 'Unobserved payment $45 —' && /aria-label="not available"/.test(rows[13]),
+    'a known zero due does not erase an unknown HELOC payment');
   ok(!/stack-credit-tick|Paid\b|✓/.test(el.innerHTML.replace(/Paid back/g, '')), 'no tick and no "Paid" word on a minimum row (B5)');
   // The minimum is the published figure at its own trust: nothing is added, compared or recomputed on the page.
   // The head: a no-feed card whose own target is an unknown zero (new charges unavailable) must not turn a published total of $0
@@ -819,6 +834,10 @@ console.log('6. L-001: no arithmetic on money');
 console.log('7. row layout rules');
 {
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-credit.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const pair = /html\.stack-view \.stack-credit-fig \{([^}]*)\}/.exec(css);
+  const divisor = /html\.stack-view \.stack-credit-of \{([^}]*)\}/.exec(css);
+  ok(pair && /font-weight:\s*[789]00\b/.test(pair[1]) && divisor && /font-weight:\s*(?:inherit|[789]00)\b/.test(divisor[1]),
+    'both operands in a lower-row progress pair have bold weight');
   const rule = /html\.stack-view \.stack-root \.stack-credit-line \{([^}]*)\}/.exec(css);
   ok(rule && /border-top: 1\.5px solid var\(--stack-on-line\)/.test(rule[1]) && /padding: 14px 0/.test(rule[1]) && /grid-template-columns: minmax\(0, 1fr\) auto 14px/.test(rule[1]),
     'the row rule sits under .stack-root (above the shell\'s button reset), so its divider and padding apply; the name is flexible beside the auto figure and the chevron (no check column)');
@@ -855,7 +874,7 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   ctx.Forecast = { ...ctx.Forecast, stackCreditLines: () => ({ lines: withTargets([over, above, off]), totals: TOTALS.complete }) };
   const el = container(); fns.credit(el, ctx);
   const rows = (el.innerHTML.match(/<li>.*?<\/li>/g) || []).map(text);
-  ok(rows[0] === 'Over Card +$100 / $236' && rows[1] === 'Busy Card +$300 / $120' && rows[2] === 'Withheld Card +$50 / $50',
+  ok(rows[0] === 'Over Card $100 / $236' && rows[1] === 'Busy Card $300 / $120' && rows[2] === 'Withheld Card $50 / $50',
     'rows read repaid / spent (#2281 b): 236 spent (not the 363 target), 120 spent, 50 spent (not a dash for the withheld target)', JSON.stringify(rows));
   ok(!/is-good/.test(el.innerHTML.split('<li>')[1]) && /stack-credit-x is-good"/.test(el.innerHTML.split('<li>')[2]) && /stack-credit-x is-good"/.test(el.innerHTML.split('<li>')[3]),
     'green only where repaid reached spent (300 of 120, 50 of 50); 100 of 236 stays plain (Neon REPORT 4)');
@@ -910,7 +929,7 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   const el = container();
   fns.credit(el, ctx);
   const rows = el.innerHTML.split('<li>').slice(1).map(text);
-  assert.deepEqual(rows, ['Invented card +$39.76 / $40'], 'a short proved repayment prints in cents over the spent figure: ' + JSON.stringify(rows));
+  assert.deepEqual(rows, ['Invented card $39.76 / $40'], 'a short proved repayment prints in cents over the spent figure: ' + JSON.stringify(rows));
   assert.ok(!/is-good/.test(el.innerHTML.split('<li>')[1]), 'and is not green: it has not reached what was spent');
   assert.match(text(el.innerHTML), /^Credit paid back \/ spent this pay period \$39\.76 \/ \$40 /, 'the head prints the same cents');
   assert.match(text(win.StackSheet.html(ctx, 'card:travelvisa')), /Paid back \$39\.76(?![\d.])/, 'the sheet prints the same amount');

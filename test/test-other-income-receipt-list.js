@@ -2,7 +2,7 @@
 // Other income opens to the receipts it counts (display only). Invented data only.
 //   - Forecast publishes stackSummary.income.other.items from the same classed rows and per-row contribution; the counted
 //     entries sum, in cents, to the published Other income line (a second income-flagged category counts like the first);
-//   - the left side prints one escaped label in priority order: name, item note, date;
+//   - the left side prints one escaped label in priority order: name, item note, deposit;
 //   - a held receipt has no counted amount and prints a dash, never a zero or a conflicting number;
 //   - a detail that does not sum is withheld, the line stays; the page prints only what is published.
 const assert = require('node:assert/strict');
@@ -63,7 +63,7 @@ const view = items => ({ id: 'p', start: '2026-10-09', timelineRole: 'current', 
   surplus: { amount: 1700, terms: { income: 1700, bills: 0, household: 0, mortgage: 0, credit: 0 }, trust: 'calculated', projected: false } } });
 const ctx = v => ({ data: { debts: [] }, plan: {}, recommendation: { payPeriodViews: [v] }, selectedPeriodKey: null, Forecast: null });
 const receiptRows = html => [...html.matchAll(/<li class="wf-card wf-receipt" data-row="other-item">([\s\S]*?)<\/li>/g)].map(m => ({
-  label: m[1].match(/<span class="wf-name">([^<]*)<\/span>/)?.[1],
+  label: m[1].match(/<span class="wf-name"[^>]*>([^<]*)<\/span>/)?.[1],
   right: m[1].split('<span class="wf-card-figures">')[1],
 }));
 {
@@ -87,13 +87,13 @@ const receiptRows = html => [...html.matchAll(/<li class="wf-card wf-receipt" da
   assert.equal(note.label, 'Birthday &lt;b&gt;gift&lt;/b&gt;', 'the item note is the entire label when the name is absent');
   assert.match(note.right, />\$300(?:\.00)?</);
   const dated = fallback({ date: '2026-10-12', counted: 300 });
-  assert.equal(dated.label, 'Oct 12', 'the date is the fallback when there is no name or item note');
+  assert.equal(dated.label, 'Deposit', 'the date is never used as the receipt name');
   assert.match(dated.right, />\$300(?:\.00)?</);
   const held = fallback({ date: '2026-10-12', counted: 999, toConfirm: true });
-  assert.equal(held.label, dated.label);
+  assert.equal(held.label, 'Income to confirm');
   assert.match(held.right, /aria-label="not available"/);
   assert.doesNotMatch(held.right, /\$999/, 'a held flag vetoes even a conflicting number');
-  assert.equal(fallback({ counted: 300 }).label, 'Other income', 'no invented payer or date');
+  assert.equal(fallback({ counted: 300 }).label, 'Deposit', 'no invented payer or date');
   // opening
   const container = { innerHTML: '', handlers: [], addEventListener(t, f) { this.handlers.push([t, f]); } };
   W.render(container, ctx(view(items)));

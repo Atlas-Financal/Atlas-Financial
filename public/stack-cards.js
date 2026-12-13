@@ -237,7 +237,14 @@
     var reserveRow = !showReserve ? '' : '<li class="sc-row" data-row="budget-reserve"><span class="sc-n">Budget</span>' +
       '<span class="sc-a" data-source="' + reserveSource + '">' +
       (reserve == null ? DASH : esc(reserve)) + '</span></li>';
-    var body = '<ul class="sc-list">' + reserveRow + cats.map(function (c) {
+    var extra = view.stackSummary?.categoryOverage;
+    var adjusted = showReserve && isNum(extra) && extra > 0 && reserve != null && isNum(planned);
+    function explanation(label, amount) {
+      return '<li class="sc-row sc-own"><span class="sc-n">' + label + '</span><span class="sc-a">' +
+        esc(root.StackBlocks.money(amount, { cents: true })) + '</span></li>';
+    }
+    var breakdown = adjusted ? explanation('Original plan', planned) + explanation('Over category limits', extra) : '';
+    var body = '<ul class="sc-list">' + breakdown + reserveRow + cats.map(function (c) {
       var s = money(noHistory && c.spent === 0 && !c.recon?.length && !c.pendingRecon?.length ? null : c.spent);
       var p = planPublished ? money(c.planned) : null;
       // A captured category can have its own target even if the period-wide plan is withheld.
@@ -254,6 +261,7 @@
     var head = money(spent);
     var planText = money(planned) || (get(hh, ['planned', 'status']) === 'to-confirm' ? 'to confirm' : null);
     // No visible descriptor under the name (Dale, 2026-11-20); the words stay for a screen reader only.
+    if (adjusted) return strip('budget', 'Budget', 'Spent / set aside', head, reserve, fill(spent, reserveFigure), body, ' / ', null, hhEst, true);
     return strip('budget', 'Budget', '', head, planText, fill(spent, planned), cats.length || reserveRow ? body : '', ' / ', null, hhEst, true, 'spent / budget');
   }
 
@@ -360,7 +368,7 @@
       if (funded == null) return row(i.label, null, null, null, null, target);
       // Fully funded on Forecast's published claim (fundingBasis.funded, read as published, never recomputed here): the dark Funded
       // badge with Spent of Goal beneath. No published Spent: no amount line at all, no zero and no new word. Never sticky: the next reading's flag decides (Dot, #2307 7565006251).
-      if (!dated && facts && facts.basisFunded === true && goal != null) {
+      if ((!dated || detail?.fundedEitherOrder === true) && facts && facts.basisFunded === true && goal != null) {
         var under = facts.spentText != null ? facts.spentText + ' spent of ' + goal
           : facts.retainedLine ? funded + ' funded \u00b7 ' + facts.retainedLine : null;
         // #2409: the open Goal and the whole-group Spent are different rosters: never print them as one pair (Dot, #2307 7594598005).
@@ -369,6 +377,12 @@
       }
       // Current sheet pair only. Pending spend can reach the Goal without qualifying for a badge.
       if (sheetDetail && sheetDetail.showSpentOfGoal === true && facts && !facts.mixedRoster && facts.spentText != null && goal != null) {
+        if (facts.exceedsGoal) {
+          return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target)
+            + '><span><b class="sc-n">' + esc(i.label) + '</b></span>'
+            + '<span class="sc-a sc-fd"><b class="sc-badge">Over goal</b><small class="sc-fd-under">'
+            + esc(facts.spentText + ' spent of ' + goal) + '</small></span>' + (target ? RCV : '') + '</li>';
+        }
         return row(i.label, null, null, i.trust, null, target, false, facts.spentText + ' spent of ' + goal);
       }
       // A known funded figure with an unpublished goal keeps the grammar, with the goal slot dashed: never the remaining need.

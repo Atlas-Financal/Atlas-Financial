@@ -237,11 +237,27 @@ function withoutPurchaseRepayment(forecast) {
   return value;
 }
 
+// Only the known plan names have been added to these three readings.
+// Keep the old full digest as well, including any receipt-only metadata.
+const withIncomeNames = {
+  budget: 'cf42db78cc90729153699caa0df195bb107ae4d8a303029cac5d96d856c47da9',
+  cards: 'a9d547c83181dd1752894baf6e0796d61e958c74cd02ba5f52e31ace67d06df0',
+  history: '672e2606d02c48ac894c54fdfff94583b22cc1325a7ec15c02751add6669e5c0',
+};
 async function main() {
   assert.deepStrictEqual(CASE_NAMES.slice().sort(), Object.keys(snapshots).sort());
   for (const name of CASE_NAMES) {
     const { data, forecast: current } = await runCase(name);
     assert.equal(digest(data), snapshots[name].data, name + ' full refresh publication changed');
+    assert.equal(digest(current), withIncomeNames[name], name + ' full named-income publication changed');
+    for (const views of [current.defaultView?.calendarPeriods, current.pastPeriodViews, current.payPeriodViews]) {
+      for (const view of views || []) {
+        const names = new Set((view.income || []).filter(row => row.incomeClass === 'named' && !row.otherIncome).map(r => r.label));
+        for (const item of view.stackSummary?.income?.other?.items || []) {
+          if (names.has(item.name)) delete item.name;
+        }
+      }
+    }
     assert.equal(digest(current), withCardProgress[name], name + ' full card progress publication changed');
     const forecast = previousCardPresentation(current);
     assert.equal(digest(forecast), withCash[name], name + ' full Forecast recommendation changed');

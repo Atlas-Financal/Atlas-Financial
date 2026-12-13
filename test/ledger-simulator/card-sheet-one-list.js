@@ -1,11 +1,7 @@
 'use strict';
 
-// The card sheet (owner, 2026-12-10: "that layout works, build it"): one Transactions list in date order, the owner's row names
-// (Spent this pay period, Paid this pay period, to the minimum with its tick, Paid back, Still to pay back), no Target row where it only
-// repeats Spent, and no card-side evidence section. Invented cards only, served through the real page (the credit-card-activity world).
-// Independent expectation, by hand: the world's rows are a 43 payment on Aug 18, a 41 purchase and a 7 interest charge on Aug 20; the
-// card's minimum is 20; so Spent is 48 (41 + 7), the one posted payment is 43, the part to the minimum is the minimum 20 (43 covers it),
-// and Forecast's own remainder is 5. A pending payment is never in the posted total and never earns the tick.
+// The invented card has a 43 payment on Aug 18, then a 41 purchase, 7 interest and a pending 5 cafe purchase.
+// Spent is 53 and 10 remains. Only the transaction carries the payment sign. The minimum is 20.
 const assert = require('node:assert/strict');
 const { render, rows: R } = require('./credit-card-activity');
 
@@ -15,6 +11,12 @@ async function proveCardSheetOneList() {
   const cafe = { ...R.purchase, id: 'pending-cafe', pending: true, displayedPayee: 'Invented cafe', amount: 5 };
   const mixed = await render([R.named, R.receipt, R.purchase, R.interest, cafe]);
   const sheet = mixed.sheet('travelvisa'), words = text(sheet);
+  const overview = mixed.page.blockHtml('credit');
+  const travel = overview.match(/data-stack-sheet="card:travelvisa">([\s\S]*?)<\/button>/)[1];
+  assert.equal(text(travel), 'Travel $927 $43 / $53', 'the balance is separate and both amounts are unsigned');
+  assert.match(travel, /aria-label="Paid back \$43"/);
+  assert.match(travel, /aria-label="Spent \$53"/);
+  assert.match(text(overview.split('</button>')[0]), /\$43 \/ \$53$/, 'the header also uses unsigned progress');
   // The owner's rows, each Forecast's published figure.
   assert.match(words, /Spent \$53 Paid back \$43 Still owing \$10 Transactions/, 'one summary and one transaction list');
   assert.doesNotMatch(words, /New charges|Charges out|Payments in|Card-side|Confirmed payment sent/, 'none of the old sections or words remain');

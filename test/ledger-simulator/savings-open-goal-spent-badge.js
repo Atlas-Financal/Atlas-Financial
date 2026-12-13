@@ -66,8 +66,12 @@ async function provePendingCaption() {
   const over = await read(24685, 3, [extra('6.00')]);
   for (const [r, spent] of [[earlier, '$265'], [exact, '$251.85'], [over, '$252.85']]) {
     assert.deepEqual(['Goal', 'Funded', 'Spent', 'Remaining'].map(k => r.terms.get(k)), ['$251.85', '$0', spent, '$0']);
-    assert.equal(r.rowText, spent + ' spent of $251.85', 'same pair as the sheet, without a badge or extra words');
-    assert.ok(!r.badge && !r.detail.spentGoal && !r.detail.fundingBasis.funded);
+    const high = r !== exact;
+    assert.equal(r.rowText, (high ? 'Over goal | ' : '') + spent + ' spent of $251.85');
+    assert.equal(r.badge, high, 'only a real excess gets the warning');
+    assert.equal(r.sheet.includes('>Over goal<'), high);
+    assert.doesNotMatch(r.rowText, /Funded/);
+    assert.ok(!r.detail.spentGoal && !r.detail.fundingBasis.funded);
     assert.deepEqual([r.item.saved, r.item.needed, r.total.unallocated], [0, 0, 0]);
     assert.deepEqual(r.packet.fundingBasis, { plannedCost: 251.85, funded: false });
     assert.ok(!Object.hasOwn(r.packet, 'showSpentOfGoal'));

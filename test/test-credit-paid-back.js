@@ -219,7 +219,7 @@ const cardRows = (live.card.match(/<li>[\s\S]*?<\/li>/g) || []).map(text);
 const travelCard = cardRows.find(r => /\/ \$236\b/.test(r)), cashCard = cardRows.find(r => /\/ \$114\b/.test(r));
 // A suggestion by amount does not establish card progress. The older paid-back fields remain controls.
 ok(!!travelCard && /^Invented travelvisa — \/ \$236$|— \/ \$236$/.test(travelCard) && !!cashCard && /— \/ \$114$/.test(cashCard)
-  && !cardRows.some(r => /\+\$100|\+\$250/.test(r)),
+  && !cardRows.some(r => /(?:^|\s)\$100 \/|\$250 \//.test(r)),
   'the Credit card rows read repaid / spent: "— / $236" and "— / $114" (no proved repayment, spending published)', JSON.stringify(cardRows));
 const rowHtml = id => (live.card.match(new RegExp('<li><button class="stack-credit-line" type="button" data-stack-sheet="card:' + id + '">[\\s\\S]*?</li>')) || [''])[0];
 ok(!/is-good/.test(rowHtml('cashback')) && !/is-good/.test(rowHtml('travelvisa')),
@@ -310,7 +310,7 @@ console.log('2b. A reversed card receipt cannot revoke or repeat the named payer
   const row = (pg.card.match(/<li><button class="stack-credit-line" type="button" data-stack-sheet="card:travelvisa">[\s\S]*?<\/li>/) || [''])[0];
   assert.deepEqual([t.currentPurchaseRepayment.amount, t.spent.amount, t.currentPurchaseRemainder.amount,
     t.minimumPaid.amount], [100, 236, 136, 60], 'the single named payment also covers the minimum');
-  ok(/\+\$100 \/ \$236$/.test(text(row)) && items(pg.wf)[0] === 'Travel $100 / $236'
+  ok(/ \$100 \/ \$236$/.test(text(row)) && items(pg.wf)[0] === 'Travel $100 / $236'
     && items(pg.wf)[1] === 'Cash Back — / $114.20', 'the named debit counts on Travel alone, even after a reversed receipt');
   assert.match(pg.card, /data-stack-credit-total data-stack-credit-partial>[\s\S]*?>\$100<[\s\S]*?\/ \$236<\/i> <small>Subtotal<\/small>/);
   assert.match(pg.card, /data-stack-credit-subtotal>Subtotal for Travel, Emerald</);

@@ -153,9 +153,7 @@
   // the announcement.
   const xName = r => (r.x == null ? '' : (r.sentOnly ? 'Confirmed payment sent ' : 'Paid back ')
     + paidMoney(r) + (r.paidPending ? ', payment pending' : ''));
-  // A published payment keeps its "+" (Dale, 2026-11-20: "I just need the plus minus there"); OD-033 removed the minus,
-  // since the left side is never a net. A bare "$0" for nothing. Chosen by comparing the published figure with zero.
-  const signed = r => (r.x > 0 ? '+' + paidMoney(r) : paidMoney(r));
+  // Direction belongs on the transactions. Progress is an unsigned pair.
   const spentName = r => progressMoney(r.target, r.x == null || hidesShortfall(r.x, r.target));
   const figureHtml = (r, onRow) => {
     // Class tokens only, from this file's fixed vocabulary: the tone ('', 'good', 'bad') and the shell's trust treatment
@@ -164,7 +162,7 @@
     const xSoft = r.x == null ? '' : r.xSoft;
     const targetSoft = r.targetSoft;
     return (r.paidPending ? PENDING_MARK : '')
-      + `<span class="stack-credit-x${tone}${xSoft}"${r.x == null ? '' : ` role="img" aria-label="${esc(xName(r))}"`}>${r.x == null ? dash : esc(signed(r))}</span>`
+      + `<span class="stack-credit-x${tone}${xSoft}"${r.x == null ? '' : ` role="img" aria-label="${esc(xName(r))}"`}>${r.x == null ? dash : esc(paidMoney(r))}</span>`
       + (r.target != null ? `<i class="stack-credit-of${targetSoft}"${onRow && r.repaidCurrent ? ` role="img" aria-label="Spent ${esc(spentName(r))}"` : ''}> / ${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
   };
   // Its screen-reader name says what the bare number measures (Atlas on #1454): "Last balance $X".
@@ -190,14 +188,12 @@
     const published = amountOf(line.minimum);
     const reasons = line.minimum && Array.isArray(line.minimum.reasons) ? line.minimum.reasons : [];
     if (published > 0) return `<span class="stack-credit-mn${est(view, trustOf(line.minimum))}">Minimum ${esc(progressMoney(published, hidesShortfall(amountOf(line.minimumPaid), published)))}</span>`;
-    if (provedZeroSpent(line) && (published === 0 || reasons.includes('no-minimum-due-in-period'))) {
-      return '<span class="stack-credit-mn">$0 spent</span>';
-    }
+
     return published === 0 || (published == null && reasons.includes('no-minimum-due-in-period')) ? '' : dash;
   }
   // The card's reported balance under its name: the published fact at its own trust, never in the pair or a total. A card
-  // with no published balance (another period, none reported) has no second line, never a dash or a $0. The credit line has none.
-  const balanceLineHtml = (line, view) => line.id !== 'heloc' && amountOf(line.balance) != null
+  // with no published balance (another period, none reported) has no second line.
+  const balanceLineHtml = (line, view) => amountOf(line.balance) != null
     ? `<small class="stack-credit-bal${est(view, trustOf(line.balance))}" data-stack-credit-row-balance ${balanceAttrs(line)}>${esc(balanceMoney(line))}</small>` : '';
 
   function holdNote(line, date) {
@@ -208,12 +204,14 @@
   }
   function lineHtml(line, view, ctx) {
     const r = readLine(line, view);
+    const quietLoan = line.id === 'heloc' && r.notDue && r.x === 0 && !r.paidPending;
+    const progress = quietLoan ? '' : minimumOnlyRow(line) ? minimumFigureHtml(line, view) : figureHtml(r, true);
     return `<li><button class="stack-credit-line" type="button" data-stack-sheet="card:${esc(line.id)}">`
       + `<span class="stack-credit-name"><span class="stack-credit-top"><b>${esc(line.label)}</b></span>`
-      + (line.cardActivityHold || line.activityObservedAt || r.spent == null || minimumOnlyRow(line) ? balanceLineHtml(line, view) : '')
+      + balanceLineHtml(line, view)
       + '</span>'
       // The figure sits on the right, centred on the row, as in the design.
-      + `<span class="stack-credit-fig stack-n">${minimumOnlyRow(line) ? minimumFigureHtml(line, view) : figureHtml(r, true)}</span>`
+      + `<span class="stack-credit-fig stack-n">${progress}</span>`
       + `${CHEV}</button></li>`;
   }
 

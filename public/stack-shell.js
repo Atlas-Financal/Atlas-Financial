@@ -351,7 +351,9 @@ try {
     const words = { covered: 'Covered', shortfall: 'Shortfall', temporary: 'Temporary shortfall' };
     const date = iso => esc(dayLabel(iso));
     const moneyText = n => esc(StackBlocks.money(n, { cents: true }));
-    const title = '<span class="stack-cash-title">' + (a?.scope === 'bills' ? 'Bills account' : 'Cash forecast') + '</span>';
+    const current = view.role === 'active';
+    const title = '<span class="stack-cash-title">' + (a?.scope === 'bills' ? 'Bills account'
+      : current ? 'Cash until payday' : 'Cash this period') + '</span>';
     if (!a || !Object.hasOwn(words, a.status) || (a.status !== 'covered'
         && (!a.firstShortDay || !Number.isFinite(a.required) || a.required <= 0))) {
       const unresolved = !stale && view.fromTodayFunding?.unresolvedArrears;
@@ -360,7 +362,9 @@ try {
           + ' may already be in the later minimum.</p>').join('')
         : a?.laggingAccount === 'chequing-a' ? '<p>The Bills account is a day behind.</p>'
         : a?.laggingAccount === 'chequing-b' ? '<p>The spending account is a day behind.</p>'
-        : '<p>There isn’t a complete cash reading for these dates.</p>';
+        : stale && state.data?.liveOverlay?.retainedRefresh
+          ? '<p>The last refresh didn’t finish. Atlas can’t check for a shortfall until balances update.</p>'
+          : '<p>Atlas needs a balance for each day to check for a shortfall.</p>';
       return '<details class="stack-cash" data-cash-status="unknown"><summary>' + title
         + '<strong>Unknown</strong></summary>' + reason + '</details>';
     }

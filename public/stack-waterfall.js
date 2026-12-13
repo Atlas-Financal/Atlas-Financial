@@ -187,10 +187,10 @@
       const when = typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date)
         ? dueFormat.format(new Date(item.date + 'T12:00:00Z')) : '';
       const name = [item.name, item.note].find(part => typeof part === 'string' && part.trim())?.trim()
-        || when || 'Other income';
+        || (item.toConfirm === true ? 'Income to confirm' : 'Deposit');
       const shown = item.toConfirm === true || !isAmount(item.counted) ? DASH
         : `<span class="n" data-source="${base}${i}.counted">${escape(exactMoney(item.counted, false))}</span>`;
-      return `<li class="wf-card wf-receipt" data-row="other-item"><span class="wf-name">${escape(name)}</span>`
+      return `<li class="wf-card wf-receipt" data-row="other-item"><span class="wf-name"${when && name === 'Deposit' ? ' title="' + escape(when) + '"' : ''}>${escape(name)}</span>`
         + `<span class="wf-card-figures">${shown}</span></li>`;
     }).join('');
     return `<li class="wf-line wf-credit wf-other ${open ? 'open' : ''}" data-row="other">

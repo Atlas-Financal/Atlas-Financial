@@ -416,13 +416,24 @@ function cardTile(html, line) {
   const figure = plain(
     capture(card, /<span class="stack-credit-fig stack-n">([\s\S]*?)<\/button>/, 'card figures')
   ).replace(/[\s\u203a]+$/g, '');
+  const balance = /<\/b><\/span><small[^>]*data-stack-credit-row-balance[^>]*aria-label="Last balance ([^"]*)">([^<]*)<\/small>/.exec(card);
+  assert.equal(Boolean(balance), Number.isFinite(line.balance?.amount), 'the balance under the card name requires its own reading');
+  if (balance) {
+    const printed = Number(balance[2].replace(/[\$,]/g, '').replace('−', '-'));
+    assert.equal(balance[1], balance[2], 'the announced balance agrees with the display');
+    assert.equal(printed, balance[2].includes('.') ? line.balance.amount : Math.round(line.balance.amount),
+      'the card balance is separate from its period progress');
+  }
   assert.equal(/Minimum covered|stack-credit-tick/.test(card), false, 'the tile prints no check (owner, Dale, 2026-12-02)');
   if (line.id === 'heloc' || line.state === 'not-a-spend-card') {
     // The HELOC keeps its old reading (#1979: the plain published target; a target of 0 only because new charges are unknown is the dash).
     const unknownZero = line.target.reasons.includes('new-charges-unavailable');
     const target = line.target.amount === 0 ? (unknownZero ? ' / —' : '') : ' / ' + shown(line.target.amount);
-    const paid = (line.paidBack.amount > 0 ? '+' : '') + shown(line.paidBack.amount);
-    assert.equal(figure, paid + target, 'rendered paid / target');
+    const paid = shown(line.paidBack.amount);
+    const nothingDue = line.minimum.amount === 0 || line.minimum.reasons.includes('no-minimum-due-in-period');
+    const quiet = line.id === 'heloc' && nothingDue && line.paidBack.amount === 0
+      && !line.paidBack.reasons.some(reason => ['includes-pending', 'paid-unavailable-counted-as-zero'].includes(reason));
+    assert.equal(figure, quiet ? '' : paid + target, 'rendered HELOC payment and target');
     assert.equal(card.includes('stack-credit-x is-good'), line.targetCovered.value === true, 'rendered payoff claim');
     return;
   }
@@ -434,10 +445,10 @@ function cardTile(html, line) {
   if (provedZero || (line.noFeed === true && spent.amount === null)) {
     const min = line.minimum && typeof line.minimum.amount === 'number' ? line.minimum.amount : null;
     const dueNone = min === 0 || (min === null && (line.minimum?.reasons || []).includes('no-minimum-due-in-period'));
-    assert.equal(figure, min > 0 ? 'Minimum ' + shown(min) : dueNone ? (provedZero ? '$0 spent' : '') : '—', 'rendered minimum-only right side');
+    assert.equal(figure, min > 0 ? 'Minimum ' + shown(min) : dueNone ? '' : '—', 'rendered minimum-only right side');
     return;
   }
-  const paidText = repaid.amount === null ? '—' : (repaid.amount > 0 ? '+' : '') + shown(repaid.amount);
+  const paidText = repaid.amount === null ? '—' : shown(repaid.amount);
   const spentText = spent.amount === null ? ' / —' : spent.amount === 0 ? '' : ' / ' + shown(spent.amount);
   assert.equal(figure, paidText + spentText, 'rendered repaid / spent');
   const current = trust => ['calculated', 'verified', 'estimated'].includes(trust);

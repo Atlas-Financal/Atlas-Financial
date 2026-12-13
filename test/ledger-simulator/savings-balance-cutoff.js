@@ -51,6 +51,14 @@ async function proveSavingsBalanceCutoff() {
       const badge = sameDay.text.match(/data-stack-sheet="savings:commitment:tools"[\s\S]*?<\/li>/)?.[0];
       assert.ok(badge, 'the next goal remains on Savings');
       assert.doesNotMatch(badge, /sc-badge/, 'the next goal cannot claim it is funded');
+      if (tagged) {
+        const first = sameDay.text.match(/data-stack-sheet="savings:commitment:trip"[\s\S]*?<\/li>/)[0];
+        // Worst case: the balance excludes the 420 withdrawal. The
+        // remaining 180 claim fits in 960 - 420, but not in 540 - 420.
+        assert.equal(first.includes('sc-badge'), stock === 960);
+        if (stock === 960) assert.match(first, /Funded[\s\S]*\$420 spent of \$600/);
+        else assert.match(first, /\$180[\s\S]* of \$600/);
+      }
       assert.ok(sameDay.dated, 'the bank balance can explain the dated allocation independently');
       assert.match(sameDay.text, /Reported balances|Balance · Oct 12/);
       assert.equal(sameDay.dated.totals.unallocated, null);

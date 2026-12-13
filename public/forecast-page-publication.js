@@ -420,6 +420,7 @@
       }
       const closedBudget = savedBudgetFigures(view, opts);
       const budgetRows = budgetListRows(view);
+      const categoryOverage = currentBudgetOverage(view, surplus);
       const savings = stackSavings(view, result, asOf, plan, opts);
       // A bank reading and a withdrawal can have the same date without
       // proving their order. The dated allocation is useful for viewing
@@ -431,6 +432,7 @@
         dated ? { savingsAtBalance: dated } : {},
         closedBudget ? { closedBudget } : {},
         budgetRows ? { budgetRows } : {},
+        categoryOverage ? { categoryOverage } : {},
         cashAssessmentByPeriod.has(view) ? { cashAssessment: cashAssessmentByPeriod.get(view) } : {},
         { income, bills, surplus, savings,
           billsAccount: stackBillsAccount(view), credit, creditBreakdown });
@@ -489,6 +491,33 @@
       ...(funds === null ? { pourReason: 'savings-balance-before-posted-item-debit' }
         : typeof funds === 'string' ? { pourReason: funds } : {}) };
   }
+  // Badge proof only. If the bank had yet to include every candidate
+  // debit, would this goal still be fully backed? Count even ambiguous
+  // debits against this test, never against cash or the allocator.
+  function datedBadgeMargin(stock, asOf, opts) {
+    const packet = currentPeriodActualsPacket(opts);
+    if (packet?.transactionCoverage !== 'complete' || packet.observationAsOf !== asOf
+        || !savingsDate(packet.coverageStart) || !savingsDate(packet.coverageThrough)
+        || packet.coverageThrough < asOf
+        || !Array.isArray(packet.transactions) || !Array.isArray(stock?.balanceDates)
+        || packet.savingsMovementUnconfirmed?.length) return null;
+    const dates = new Map(stock.balanceDates.map(row => [row.accountId, row.date]));
+    if (dates.size !== stock.balanceDates.length || !dates.size) return null;
+    let margin = 0;
+    for (const tx of packet.transactions) {
+      const account = tx?.atlasAccountId || tx?.account || tx?.accountId;
+      if (!dates.has(account)) {
+        if (tx?.accountRole === 'household-reserve') return null;
+        continue;
+      }
+      const day = dates.get(account);
+      if (!savingsDate(day) || !savingsDate(tx.date) || day < packet.coverageStart || !Number.isFinite(tx.amount)) return null;
+      if (tx.amount <= 0 || tx.date < day) continue;
+      margin += savingsFigureCents(tx.amount);
+    }
+    return Number.isSafeInteger(margin) && margin > 0 ? margin : null;
+  }
+
   function stackSavings(view, result, asOf, plan, opts, atBalance = false) {
     const role = view.timelineRole;
     if (role !== 'current' && role !== 'next') return null;
@@ -576,6 +605,8 @@
     if (atBalance && (!coherent || !balanceDates?.length || !balanceDates.every(savingsDate)
         || balance.pourReason !== 'savings-balance-withdrawal-order-unconfirmed')) return null;
     let left = coherent ? (atBalance ? balance.cents : balance.pourCents) : null;
+    const margin = atBalance ? datedBadgeMargin(funding.stock.reportedStock, asOf, opts) : null;
+    const backed = new Set();
     let running = atBalance ? 'estimated' : balance.trust;
     for (const [i, { item }] of order.entries()) {
       position.set(item && item.key, i);
@@ -587,6 +618,7 @@
       const share = savingsLinkTarget.poolShare(needed, left, reserveCents(item.key));
       if (!share) { reasons.push('pour-stopped-at-unknown-need'); left = null; poured.set(item.key, null); continue; }
       left = share.left;
+      if (margin !== null && left >= margin && share.saved === needed) backed.add(item.key);
       running = stackWeakerTrust(running, item.trust);
       poured.set(item.key, { saved: share.saved, needed, trust: running });
     }
@@ -716,6 +748,8 @@
       // Keep that caption separate from spentGoal and never pair the whole tally with a narrower open Goal.
       const openSpentGoal = role === 'current' && !ownerPaid && !tallyOnly && fundingBasis && reachedGoal;
       return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
+        ...(atBalance && fundingBasis?.funded && memberKeys.every(key => backed.has(key))
+          ? { fundedEitherOrder: true } : {}),
         ...(tallyOnly ? { tallyOnly: true } : {}),
         ...(completed ? { completed } : {}),
         ...(openSpentGoal && !taggedSpend.pendingAmount ? { spentGoal: { plannedCost: costCents / 100 } } : {}),
@@ -1109,6 +1143,36 @@
       .reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
     return Number.isSafeInteger(cents) ? published(cents / 100, transferDate) : null;
   }
+  // An overrun belongs to its own category. Explain the higher reserve
+  // only when both independent readings agree to the cent. No new limit,
+  // no change to the cash walk, and no relabelling of unassigned debits.
+  function currentBudgetOverage(view, surplus) {
+    if (view.role !== 'active' || view.capturedClose || !Array.isArray(view.householdBudget)) return null;
+    const hh = view.budgetProgress?.household;
+    const reserve = surplus?.terms?.household ?? surplus?.budgetReserve;
+    const planned = hh?.planned?.amount, spent = hh?.actual?.amount;
+    if (![reserve, planned, spent, view.budgetHold].every(Number.isFinite)
+      || planned < 0 || spent < 0 || reserve <= planned || stackCents(view.budgetHold) !== stackCents(reserve)) return null;
+    let excess = 0, left = 0;
+    for (const row of view.householdBudget) {
+      if (!row || row.informational) continue;
+      if (row.withheldReason || !Number.isFinite(row.spent)) return null;
+      if (row.overspend != null) {
+        if (!Number.isFinite(row.overspend) || row.overspend < 0) return null;
+        excess += stackCents(row.overspend);
+      }
+      if (row.remaining != null) {
+        if (!Number.isFinite(row.remaining)) return null;
+        // A negative category remainder is already represented by its
+        // overspend. Only positive balances are still reserved to spend.
+        left += Math.max(0, stackCents(row.remaining));
+      }
+    }
+    const total = stackCents(reserve);
+    return Number.isSafeInteger(total) && excess > 0 && total === stackCents(planned) + excess
+      && total === stackCents(spent) + left ? excess / 100 : null;
+  }
+
   // Shopping has no separate budget. Keep its purchases reachable in
   // Other spending without recategorizing the ledger or moving a reserve.
   function budgetListRows(view) {
@@ -1477,7 +1541,8 @@
       const items = lines.other.map(row => {
         const held = row.toConfirm === true;
         const identity = joined.get(row) || null;
-        const name = identity ? boundReceiptText(identity.name) : '';
+        const stream = !held && row.incomeClass === 'named' && !row.otherIncome ? boundReceiptText(row.label) : '';
+        const name = (identity ? boundReceiptText(identity.name) : '') || stream;
         const note = identity ? boundReceiptText(identity.note) : '';
         return {
           date: typeof row.date === 'string' ? row.date : null,

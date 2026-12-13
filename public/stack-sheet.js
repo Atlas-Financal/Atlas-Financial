@@ -229,7 +229,9 @@
         + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
         + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
         : '')
-      + (spentGoalLabel(item, spend) === 'Over goal' ? plain('Over goal') : '')
+      + (spentGoalLabel(item, spend) === 'Over goal' || (item.showSpentOfGoal === true && !spend?.retainedAsOf
+        && item.goalDisplay?.sameRoster !== false && num(goal) && num(spend?.amount) && spend.amount > goal)
+        ? plain('Over goal') : '')
       + spendHtml(spend, item.itemFunding, paid ? '' : goalRow + row('Funded', num(funds) ? txMoney(funds) : item.itemFunding ? '\u2014' : null))
       + members;
   }
@@ -273,6 +275,7 @@
       retainedAsOf, retainedText: retainedAsOf ? txMoney(known) + ' · as of ' + date(retainedAsOf) : null,
       retainedLine: retainedAsOf ? txMoney(known) + ' spent · as of ' + date(retainedAsOf) : null,
       basisFunded: basis ? basis.funded : null,
+      exceedsGoal: !!basis && spent != null && spent > basis.plannedCost,
       plannedText: basis ? (item.goalDisplay ? (num(item.goalDisplay.plannedCost) ? txMoney(item.goalDisplay.plannedCost) : null) : txMoney(basis.plannedCost)) : null,
       // The open Goal and the whole-group Spent are different rosters when a sibling left the Goal: the caption never pairs them.
       mixedRoster: !!(item.goalDisplay && item.goalDisplay.sameRoster === false),

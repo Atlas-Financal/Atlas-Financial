@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
 const { loadStackPage } = require('../lib/budget-page-harness');
 const { date, world } = require('./household');
 const { observation } = require('./replay');
@@ -11,11 +12,12 @@ const Cards = require('../../public/forecast-card-period');
 // card with no transaction feed, or a fed card whose period spending is PROVED zero, has no pair: its right side is its already
 // published minimum with the page's word "Minimum" when one is due in the period, otherwise empty. A held or missing spent figure
 // is not zero. The combined line sums the fed cards whose spending is observed (the same roster on both sides) and a no-feed
-// card never withholds it. The credit line is unchanged. Invented household only.
+// card never withholds it. HELOC displays its own balance and only shows progress when applicable. Invented household only.
 const SEED = 73, DAY = 9;
 
-async function credit() {
+async function credit({ noLoanDue = false } = {}) {
   const input = world(SEED, DAY, []);
+  if (noLoanDue) input.data.plan.obligations = input.data.plan.obligations.filter(o => o.debtId !== 'heloc');
   const reading = await observation(SEED, DAY, [], null, input);
   assert.ok(reading.qualified, 'the invented reading is qualified');
   const page = await loadStackPage({ data: reading.data });
@@ -33,13 +35,20 @@ async function proveCreditRowBalanceAndMinimum() {
   const c = await credit();
   const balanceOf = id => /<small class="stack-credit-bal[^"]*" data-stack-credit-row-balance role="img" aria-label="Last balance ([^"]*)">([^<]*)<\/small>/.exec(c.row(id)) || [];
   const money = amount => '$' + Math.round(amount).toLocaleString('en-US');
+  const styles = readFileSync(require.resolve('../../public/stack-credit.css'), 'utf8');
+  const weight = selector => styles.match(new RegExp('html\\.stack-view \\.' + selector + '\\s*\\{[^}]*font-weight:\\s*([^; }]+)'))?.[1];
+  const pairWeight = weight('stack-credit-fig');
+  assert.ok(Number(pairWeight) >= 700, 'the period pair is bold');
+  assert.ok(['inherit', pairWeight].includes(weight('stack-credit-of')), 'spending and repayment share the row weight');
 
-  // (1) A fed card with observed spending: name and period pair, no all-time balance in the middle.
-  for (const id of ['travelvisa', 'cashback']) {
+  // (1) A fed card with observed spending keeps the last known balance below its name, outside the pair.
+  for (const [id, balance] of [['travelvisa', '$2,295'], ['cashback', '$1,901']]) {
     const line = c.line(id), row = c.row(id);
     assert.ok(line.spent.amount > 0, id + ' has observed spending');
-    assert.doesNotMatch(row, /data-stack-credit-row-balance/);
-    assert.ok(row.indexOf('<b>') < row.indexOf('stack-credit-fig'), id + ': card name then progress');
+    assert.deepEqual(balanceOf(id).slice(1), [balance, balance], id + ': the visible and spoken balance agree');
+    assert.equal((row.match(/data-stack-credit-row-balance/g) || []).length, 1);
+    assert.ok(row.indexOf('</b>') < row.indexOf('data-stack-credit-row-balance')
+      && row.indexOf('data-stack-credit-row-balance') < row.indexOf('stack-credit-fig'), id + ': name, balance, progress');
     assert.match(c.plain(row), new RegExp(`\\$0 / ${money(line.spent.amount).replace('$', '\\$')}$`), id + ': the pair is paid back / spent');
     assert.match(row, /aria-label="Spent \$\d+"/, id + ': the spent side has a spoken name');
     assert.doesNotMatch(row, /Minimum/, id + ': a card with spending prints no minimum');
@@ -63,13 +72,21 @@ async function proveCreditRowBalanceAndMinimum() {
   assert.equal(c.line('tdcc').noFeed, undefined);
   assert.match(c.plain(tdcc), /— \/ —$/, 'a fed card with missing spending keeps its dash pair');
 
-  // (4) The credit line is unchanged: its own paid back / target, no balance line.
+  // (4) HELOC has the same balance treatment. Only an observed zero payment with nothing due clears its right side.
   const heloc = c.row('heloc');
-  assert.doesNotMatch(heloc, /stack-credit-bal/);
+  assert.deepEqual(balanceOf('heloc').slice(1), ['$2,149', '$2,149']);
   assert.match(c.plain(heloc), /\$0 \/ \$81$/);
+  const quiet = await credit({ noLoanDue: true });
+  const loan = quiet.line('heloc');
+  assert.equal(loan.target.amount, 0);
+  assert.ok(loan.minimum.reasons.includes('no-minimum-due-in-period'));
+  assert.equal(loan.paidBack.amount, 0);
+  assert.ok(loan.paidBack.reasons.includes('no-confirmed-paying-side-payments'));
+  assert.match(quiet.row('heloc'), /aria-label="Last balance \$2,149">\$2,149<\/small>/);
+  assert.match(quiet.row('heloc'), /<span class="stack-credit-fig stack-n"><\/span>/);
 
   // (5) A balance can change neither total: nothing on the head reads a balance, and the head stays what Forecast published.
-  assert.doesNotMatch(c.html.split('stack-credit-list')[0], /4,105|2,295|1,901/);
+  assert.doesNotMatch(c.html.split('stack-credit-list')[0], /4,105|2,295|1,901|2,149/);
   assert.equal(c.summary.totals.currentSpent.amount, null, 'a fed card with missing spending still withholds the combined line, whole');
   proveCombinedLineRoster();
 }
