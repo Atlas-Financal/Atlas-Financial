@@ -28,7 +28,7 @@
     && money(paid) === money(target);
   const progressMoney = (v, exact) => window.StackBlocks.money(v, { cents: !Number.isInteger(v)
     && (exact || roundedToZero(v)) });
-  const paidMoney = r => progressMoney(r.x, hidesShortfall(r.x, r.target));
+  const paidMoney = r => progressMoney(r.x, r.exactPayment || hidesShortfall(r.x, r.target));
 
   const amountOf = figure => (figure && num(figure.amount) ? figure.amount : null);
   // The pending-row marker in the card sheet: a hollow dot with the accessible name "pending" (no printed word, rule B5).
@@ -135,10 +135,12 @@
     // published spent. Either one unavailable is a dash, never a false zero; a held card keeps its own dash. The minimum,
     // the target and the carry are separate from spending progress.
     if (line.id !== 'heloc' && line.state !== 'not-a-spend-card' && !out.sentOnly) {
-      const repaid = amountOf(line.currentPurchaseRepayment);
+      const payment = line.paymentAboveSpending || line.currentPurchaseRepayment;
+      const repaid = amountOf(payment);
+      out.exactPayment = !!line.paymentAboveSpending;
       out.x = repaid;
       out.paidPending = false;
-      out.xSoft = est(view, trustOf(line.currentPurchaseRepayment));
+      out.xSoft = est(view, trustOf(payment));
       out.target = spent != null && spent > 0 ? spent : null;
       out.targetOff = spent == null;
       out.targetSoft = est(view, trustOf(line.spent));
@@ -154,7 +156,7 @@
   const xName = r => (r.x == null ? '' : (r.sentOnly ? 'Confirmed payment sent ' : 'Paid back ')
     + paidMoney(r) + (r.paidPending ? ', payment pending' : ''));
   // Direction belongs on the transactions. Progress is an unsigned pair.
-  const spentName = r => progressMoney(r.target, r.x == null || hidesShortfall(r.x, r.target));
+  const spentName = r => progressMoney(r.target, r.exactPayment || r.x == null || hidesShortfall(r.x, r.target));
   const figureHtml = (r, onRow) => {
     // Class tokens only, from this file's fixed vocabulary: the tone ('', 'good', 'bad') and the shell's trust treatment
     // (StackBlocks.estClass: now always ''), never a published string.
@@ -163,7 +165,7 @@
     const targetSoft = r.targetSoft;
     return (r.paidPending ? PENDING_MARK : '')
       + `<span class="stack-credit-x${tone}${xSoft}"${r.x == null ? '' : ` role="img" aria-label="${esc(xName(r))}"`}>${r.x == null ? dash : esc(paidMoney(r))}</span>`
-      + (r.target != null ? `<i class="stack-credit-of${targetSoft}"${onRow && r.repaidCurrent ? ` role="img" aria-label="Spent ${esc(spentName(r))}"` : ''}> / ${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
+      + (r.target != null ? `<i class="stack-credit-of${targetSoft}"${onRow && r.repaidCurrent ? ` role="img" aria-label="Spent ${esc(spentName(r))}"` : ''}> / ${esc(spentName(r))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
   };
   // Its screen-reader name says what the bare number measures (Atlas on #1454): "Last balance $X".
   // The visible text stays the number alone; role="img" makes the name the one announcement.
@@ -328,7 +330,8 @@
   // unavailable, even when another part of the card is known.
   function sheetHtml(line, h, view) {
     const { esc: escape, date: formatDate, head } = h;
-    const together = [line.spent, line.currentPurchaseRepayment, line.currentPurchaseRemainder].map(amountOf);
+    const payment = line.paymentAboveSpending || line.currentPurchaseRepayment;
+    const together = [line.spent, payment, line.currentPurchaseRemainder].map(amountOf);
     const exact = together.every(num) && together.some(n => !Number.isInteger(n));
     const item = (label, figure) => {
       const value = amountOf(figure);
@@ -340,7 +343,7 @@
     const onlyMinimum = loan || (minimumOnlyRow(line) && amountOf(line.minimum) > 0);
     const rows = onlyMinimum
       ? item('Minimum', line.minimum) + item('Paid back', line.minimumPaid) + item('Still owing', line.minimumRemainder)
-      : item('Spent', line.spent) + item('Paid back', line.currentPurchaseRepayment)
+      : item('Spent', line.spent) + item('Paid back', payment)
         + item('Still owing', line.currentPurchaseRemainder);
     return head('Credit', line.label || '')
       + (line.cardActivityHold === true ? '<p>' + escape(holdNote(line, formatDate)) + '</p>' : '')

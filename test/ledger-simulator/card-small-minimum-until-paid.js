@@ -83,7 +83,7 @@ function read(world, minimum, rows, options = {}) {
   const view = advice.payPeriodViews.find(row => row.role === 'active');
   const line = view.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
   const bill = view.bills.find(row => row.id === 'travel');
-  return { view, line, bill, next: advice.payPeriodViews.filter(row => row.role === 'future') };
+  return { data, view, line, bill, next: advice.payPeriodViews.filter(row => row.role === 'future') };
 }
 
 // A figure the page did not publish (null, undefined, NaN) is not a settled zero. Convert only a finite number.
@@ -275,7 +275,12 @@ function proveSmallCardMinimumUntilPaid() {
   }
 }
 
-module.exports = { proveSmallCardMinimumUntilPaid };
+function roundedPaymentReading(groceries) {
+  return read(loadWorld(), 25, [['card', groceries, '2026-09-22', 'purchase'],
+    ...postedPayment(70).map(([id, value, , ...rest]) => [id, value, '2026-09-29', ...rest])],
+    { asOf: '2026-10-01', reserveSavings: true, received: true }).data;
+}
+module.exports = { proveSmallCardMinimumUntilPaid, roundedPaymentReading };
 
 if (require.main === module) {
   proveSmallCardMinimumUntilPaid();

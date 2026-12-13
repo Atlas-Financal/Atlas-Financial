@@ -93,14 +93,14 @@ const STUB = `;(function (F) {
 })(window.Forecast);\n`;
 
 const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.html': 'text/html', '.woff2': 'font/woff2' };
-async function open(browser, { width = 390, theme = 'light', force = false } = {}) {
+async function open(browser, { width = 390, theme = 'light', force = false, reading = null } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 1000 }, colorScheme: theme, reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
     const u = new URL(route.request().url());
     if (u.origin !== 'http://stack.test') return route.abort();
-    if (u.pathname === '/data.json') return route.fulfill({ json: fx.served({ mortgageObligation: true }) });
+    if (u.pathname === '/data.json') return route.fulfill({ json: reading || fx.served({ mortgageObligation: true }) });
     if (['/periods.json', '/balance-history.json', '/running-build.json'].includes(u.pathname)) return route.fulfill({ json: null });
     const file = path.join(root, 'public', u.pathname === '/' ? 'index.html' : u.pathname.slice(1));
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return route.fulfill({ status: 404, body: '' });
@@ -119,6 +119,21 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH });
   try {
+    const { roundedPaymentReading } = require('./ledger-simulator/card-small-minimum-until-paid');
+    for (const [width, spent] of [[360, 67], [390, 67.45], [1440, 67]]) {
+      const { page: p, errors: faults } = await open(browser, { width, reading: roundedPaymentReading(spent) });
+      const expected = '$70 / $' + spent;
+      await p.click('[data-wf-toggle="credit"]', { timeout: 5000 });
+      assert.equal(await textOf(p, '[data-debt-id="travelvisa"] .wf-card-ratio'), expected);
+      await p.click('[data-stack-credit-toggle]');
+      const card = '[data-stack-sheet="card:travelvisa"]';
+      assert.equal(await textOf(p, card + ' .stack-credit-fig'), expected);
+      await p.click(card);
+      assert.deepEqual(await p.locator('.stack-sheet dd').allTextContents(), spent === 67
+        ? ['$67', '$70', '$0'] : ['$67.45', '$70.00', '$0.00']);
+      assert.deepEqual(faults, []);
+      await p.close();
+    }
     const { page, errors } = await open(browser);
     const stub = await page.evaluate(() => window.__stackCreditStub === true);
     console.log(stub ? '(invented stackCreditLines: A6b not on this tree)' : '(real Forecast.stackCreditLines)');

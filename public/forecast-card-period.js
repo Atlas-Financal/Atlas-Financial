@@ -1601,6 +1601,14 @@
       const line = { ...shown, ...(postedPaymentSent ? { postedPaymentSent } : {}), ...(published(card.id)?.manualStatement === true ? { noFeed: true } : {}), balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
         ...(minimum.amount > 0 && (card.id === 'heloc' || !spent?.amount)
           ? { minimumRemainder: currentPurchaseRemainder(minimum, minimumPaid) } : {}),
+        // The row may show the full posted payment beside spending.
+        // Never let its excess pay another card or reduce the purchase
+        // remainder below zero. Keep unresolved receipts out of this pair.
+        ...(publication.role === 'current' && !future && !hasUnassignedReversal
+          && occurrencePaid?.reversed !== true && postedPaymentSent?.trust === 'calculated'
+          && cents(spent.amount) > 0 && cents(currentRepayment.amount) === cents(spent.amount)
+          && cents(postedPaymentSent.amount) > cents(spent.amount) && beyondOf(card.id) > 0
+          ? { paymentAboveSpending: postedPaymentSent } : {}),
         currentPurchaseRepayment: currentRepayment,
         ...(card.id !== 'heloc' ? { currentPurchaseRemainder: currentPurchaseRemainder(spent, currentRepayment) } : {}),
         minimumCovered: { value: covered,

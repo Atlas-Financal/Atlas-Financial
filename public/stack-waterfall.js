@@ -220,7 +220,7 @@
       const spent = line.spent?.amount;
       const openMinimum = line.minimumCovered?.value !== true && (line.minimum?.amount > 0
         || line.minimum?.reasons?.includes('minimum-amount-unqualified'));
-      const progress = spent > 0 && line.id !== 'heloc' && line.currentPurchaseRemainder?.amount !== 0;
+      const progress = spent > 0 && line.id !== 'heloc' && (line.currentPurchaseRemainder?.amount !== 0 || !!line.paymentAboveSpending);
       if (!progress && !openMinimum) return '';
       const path = 'stackSummary.credit.lines.' + index;
       const figure = field => {
@@ -228,7 +228,7 @@
         if (!isAmount(value)) return `<span data-source="${path}.${field}.amount" data-unpublished="true">${DASH}</span>`;
         return `<span class="n${est(view, path + '.' + field + '.trust')}" data-source="${path}.${field}.amount">${escape(repaymentMoney(value))}</span>`;
       };
-      const paid = figure(progress ? 'currentPurchaseRepayment' : 'minimumPaid');
+      const paid = figure(progress ? (line.paymentAboveSpending ? 'paymentAboveSpending' : 'currentPurchaseRepayment') : 'minimumPaid');
       const due = figure(progress ? 'spent' : 'minimum');
       const label = line.label || cardLabel(ctx, line.id);
       return `<li class="wf-card" data-row="card" data-debt-id="${escape(line.id)}"><span class="wf-name"><b>${escape(label)}</b>${progress ? '' : '<small>Minimum</small>'}</span>`
