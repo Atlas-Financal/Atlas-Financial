@@ -11767,9 +11767,12 @@
         date: tx.date,
         planned: 0,
         amount: inflow,
-        actual: inflow,
-        remaining: received ? 0 : inflow,
-        settlement: pending ? paydaySettlementState(tx.date, asOf) : 'represented',
+        // Unscheduled pending deposits are hints only. Keep the reported
+        // amount for detail without adding it to income, cash or Surplus.
+        actual: pending ? null : inflow,
+        remaining: received || pending ? 0 : inflow,
+        ...(pending ? { toConfirm: true, notReliedUpon: true, notReliedUponReason: 'pending-other-income' } : {}),
+        settlement: pending ? 'not-relied-upon' : 'represented',
         status: received ? 'received' : 'arriving',
         glanceKind: 'in',
         movement: householdMovement(inflow, 'in'),
