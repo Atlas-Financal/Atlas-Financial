@@ -147,10 +147,11 @@
     const early = entries.find(r => (r.postedOn && r.postedOn < row.date)
       || (r.transactionId != null && txs.some(tx => tx?.id != null && String(tx.id) === String(r.transactionId)
         && tx.date < row.date)));
-    if (!early) return null;
     const unknown = { inside: 0, unproven: true };
-    // An assignment exists, but its posting is not proven enough to mark received.
-    if (row.settlement !== 'represented') return unknown;
+    // A broken assignment is not the same as a salary with no receipt.
+    // If still unverified, it may already be inside the opening.
+    if (row.settlement === 'relied-upon' && entries.length) return unknown;
+    if (!early) return null;
     const leg = qualifiedEarlyPayrollLeg(row, early, packet);
     if (!leg || leg.cents !== savingsCents(row.actual, true)) return unknown;
     const membership = earlyReceiptLegMembership(leg, seed);

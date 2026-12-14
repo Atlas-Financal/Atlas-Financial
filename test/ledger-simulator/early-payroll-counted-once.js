@@ -220,9 +220,17 @@ async function proveEarlyPayrollCountedOnce() {
   const sameDay = { asOf: '2026-10-20', budget: true, openingDay: '2026-10-16', openingBills: 100 };
   const sameDayPosted = nextPeriod.run('2026-10-16', { ...sameDay, bills: 1100 });
   assert.deepEqual([sameDayPosted.active.opening, sameDayPosted.active.close], [100, 1100]);
+  const variable = nextPeriod.run('2026-10-14', { ...sameDay, openingBills: 1237.24, bills: 1237.24, amount: 1137.24 });
+  assert.deepEqual([variable.active.close, variable.active.opening], [1237.24, 1237.24]);
   const spentDown = nextPeriod.run('2026-10-14', { ...sameDay, bills: 100 });
   assert.deepEqual([spentDown.active.opening, spentDown.active.close, spentDown.p3Sweep], [100, 100, 100]);
   for (const alter of [
+    p => { delete p.representedActuals.find(r => r.date === '2026-10-16').transactionId; },
+    p => {
+      const receipt = p.representedActuals.find(r => r.date === '2026-10-16');
+      delete receipt.postedOn;
+      delete receipt.transactionId;
+    },
     p => { p.transactionWindow.truncated = true; },
     p => { p.transactionWindow.startDate = '2026-10-15'; },
     p => { p.transactionWindow.endDate = '2026-10-21'; },
@@ -231,7 +239,9 @@ async function proveEarlyPayrollCountedOnce() {
   ]) {
     const uncertain = nextPeriod.run('2026-10-14', { ...sameDay, bills: 100, alter });
     assert.notEqual(uncertain.active.row[0], 'represented');
-    assert.deepEqual([uncertain.active.close, uncertain.p3Sweep, uncertain.currentFunding[1]], [null, null, null]);
+    assert.deepEqual([uncertain.active.close, uncertain.p3Sweep, uncertain.fundingStatus], [null, null, 'unavailable']);
+    assert.deepEqual(uncertain.currentFunding, [null, null, null]);
+    assert.equal(uncertain.stock, 500);
   }
   // The current salary posted before this window. An identical deposit
   // in the window belongs to NEXT payday and cannot replace its receipt.
