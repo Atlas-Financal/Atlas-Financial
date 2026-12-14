@@ -10259,8 +10259,9 @@
     if (incomeClassForEvent(plan, event) === 'other') return false;
     const cycle = spendingCycle(plan, asOf);
     if (!cycle || !cycle.start || event.date < cycle.start) return false;
-    const entry = singleIdentityIncomeReceipt(event.id, event.date, currentPeriodActualsPacket(opts), cycle.start, asOf);
-    return !!entry && entry.actual < 0;
+    const packet = currentPeriodActualsPacket(opts);
+    const entry = singleIdentityIncomeReceipt(event.id, event.date, packet, cycle.start, asOf);
+    return entry ? entry.actual < 0 : payrollInPaydayOpening(plan, event, cycle, asOf, packet);
   }
 
   // Missing current-period deposit (audit finding 5b; Dale set N = 2 business days, Grok Bot's rule).
@@ -18480,7 +18481,7 @@
     ? require('./forecast-page-publication') : root.ForecastPagePublication);
 
   // Pay-period waterfall (A3 step 6d): public/forecast-period-waterfall.js.
-  const { calendarHouseholdBudget, calendarPeriodWaterfalls, qualifyHistoricalScheduledIncome } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
+  const { calendarHouseholdBudget, calendarPeriodWaterfalls, qualifyHistoricalScheduledIncome, payrollInPaydayOpening } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-period-waterfall') : root.ForecastPeriodWaterfall);
 
   // The owner policy that sends the true surplus to the highest-interest debt (A3 step 6e: shared by projectDebts and the

@@ -128,7 +128,7 @@ async function proveEarlyPayrollCountedOnce() {
   const wrongSeed = mutant('const account = earlyReceiptLegAccount(tx);\n    const cents = savingsCents(entry.actual, true);',
     'const account = null;\n    const cents = savingsCents(entry.actual, true);', 'unknown account');
   assert.equal(read(early, { engine: wrongSeed }).closeWithheld, true, 'unknown account withholds the dependent close');
-  const noSettlementGuard = mutant("row?.id !== 'payroll' || row.settlement !== 'represented'",
+  const noSettlementGuard = mutant("row?.id !== 'payroll' || (row.settlement !== 'represented' && row.settlement !== 'relied-upon')",
     "row?.id !== 'payroll' || row.settlement === 'represented'", 'reject the qualified occurrence');
   assert.equal(read(early, { engine: noSettlementGuard }).close, 3900, 'rejecting the represented occurrence doubles the close');
   const wrongAmount = mutant('leg.cents !== savingsCents(row.actual, true)',
@@ -200,6 +200,38 @@ async function proveEarlyPayrollCountedOnce() {
     }
     assert.deepEqual([page.active.close, page.p3Sweep, page.next.opening, page.next.close, page.c4Stock, page.c4Total],
       [3500, 3500, 0, 1000, 4000, 5000], date + ' one receipt, one Bills sweep, conserved combined cash');
+  }
+  // A salary posted Oct 14 is already in the Oct 16 bank opening.
+  // Roll the plan start across the posting without changing the bank stock.
+  for (const [openingDay, openingBills] of [['2026-10-13', 100], ['2026-10-15', 1100], ['2026-10-16', 1100]]) {
+    const result = nextPeriod.run('2026-10-14', {
+      asOf: '2026-10-20', budget: true, openingDay, openingBills, bills: 1100,
+    });
+    const stack = await loadStackPage({ data: result.data });
+    assert.equal(stack.status(), 'rendered');
+    const v = stack.context().recommendation.payPeriodViews.find(row => row.start === '2026-10-16');
+    const salary = v.income.find(row => row.id === 'payroll');
+    assert.deepEqual([salary.status, salary.actual, salary.settlement], ['received', -1000, 'represented']);
+    assert.deepEqual([v.opening, v.incomeAdded, v.plannedPeriodClose, v.stackSummary.income.total.amount],
+      [1100, 0, 1100, 1000], openingDay + ' the same receipt contributes to Income once and adds no cash');
+    assert.equal(result.fundingStatus, 'unavailable');
+    assert.equal(result.moneyMovementPermission, 'not-granted');
+  }
+  const sameDay = { asOf: '2026-10-20', budget: true, openingDay: '2026-10-16', openingBills: 100 };
+  const sameDayPosted = nextPeriod.run('2026-10-16', { ...sameDay, bills: 1100 });
+  assert.deepEqual([sameDayPosted.active.opening, sameDayPosted.active.close], [100, 1100]);
+  const spentDown = nextPeriod.run('2026-10-14', { ...sameDay, bills: 100 });
+  assert.deepEqual([spentDown.active.opening, spentDown.active.close, spentDown.p3Sweep], [100, 100, 100]);
+  for (const alter of [
+    p => { p.transactionWindow.truncated = true; },
+    p => { p.transactionWindow.startDate = '2026-10-15'; },
+    p => { p.transactionWindow.endDate = '2026-10-21'; },
+    (p, t) => { t.coverageCurrencyConflict = true; },
+    (p, t) => { p.transactions.push({ ...t }); },
+  ]) {
+    const uncertain = nextPeriod.run('2026-10-14', { ...sameDay, bills: 100, alter });
+    assert.notEqual(uncertain.active.row[0], 'represented');
+    assert.deepEqual([uncertain.active.close, uncertain.p3Sweep, uncertain.currentFunding[1]], [null, null, null]);
   }
   // The current salary posted before this window. An identical deposit
   // in the window belongs to NEXT payday and cannot replace its receipt.

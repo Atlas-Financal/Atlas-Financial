@@ -3335,7 +3335,7 @@
       // Funding requires posted evidence inside this window. A payroll
       // receipt before it can support the separate plan, but an equal
       // deposit for another payday cannot stand in for that receipt.
-      if (row.id === 'payroll' && row.settlement === 'represented') {
+      if (row.id === 'payroll' && (row.settlement === 'represented' || receipts.some(tx => tx.date < cycle.start))) {
         const receipt = lookup.singleIdentityIncomeReceipt(row.id, row.date, packet, cycle.start, day);
         if (!receipt || receipts.length !== 1 || receipt.pending === true
             || (receipt.postedOn != null && receipt.postedOn !== receipts[0].date)

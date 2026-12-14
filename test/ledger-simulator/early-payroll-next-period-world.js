@@ -8,20 +8,21 @@
 const F = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 
-function run(pay2Date, { bills = 2500, pending = false, account = 3001, amount = 1000, asOf = '2026-10-15', budget = false, nextAmount = null, alter } = {}) {
+function run(pay2Date, { bills = 2500, pending = false, account = 3001, amount = 1000, asOf = '2026-10-15', budget = false, nextAmount = null,
+  openingDay = '2026-09-17', openingBills = 500, alter } = {}) {
   const pay1 = { id: 9101, account_id: 3001, date: '2026-09-18', amount: -1000, payee: 'INVENTED PAYROLL CO', category_name: 'Income', is_income: true, is_pending: false, status: 'reviewed', currency: 'cad', notes: null };
   const pay3 = pay2Date && { id: 9103, account_id: account, date: pay2Date, amount: -amount, payee: 'INVENTED PAYROLL CO', category_name: 'Income', is_income: true, is_pending: pending, status: 'reviewed', currency: 'cad', notes: null };
   const obs = Live.fromObservation({
     asOf,
     data: {
-      meta: { asOf: '2026-09-17' },
+      meta: { asOf: openingDay },
       debts: [],
       plan: {
-        opening: { asOf: '2026-09-17' },
+        opening: { asOf: openingDay },
         startingCash: {
-          asOf: '2026-09-17',
+          asOf: openingDay,
           breakdown: [
-            { id: 'chequing-a', label: 'Bills', value: 500 },
+            { id: 'chequing-a', label: 'Bills', value: openingBills },
             { id: 'chequing-b', label: 'Weekly', value: 0 },
             { id: 'savings', label: 'Savings', value: 500 },
           ],

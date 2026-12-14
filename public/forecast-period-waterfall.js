@@ -80,6 +80,21 @@
     return { date: day, pending: false, account, cents };
   }
 
+  // A plan opened on payday can omit the already-posted salary from
+  // representedEvents. The observer still has to prove its exact receipt.
+  function payrollInPaydayOpening(plan, event, cycle, asOf, packet) {
+    if (event.id !== 'payroll' || event.date !== cycle.start
+        || plan.opening?.priorAsOf !== cycle.start || packet?.observationAsOf !== asOf
+        || !Array.isArray(packet.representedActuals)) return false;
+    const read = packet.transactionWindow;
+    if (read?.complete !== true || read.hasMore !== false || read.truncated !== false
+        || !savingsDate(read.startDate) || read.endDate !== asOf
+        || !savingsDate(packet.coverageStart) || packet.coverageThrough !== asOf) return false;
+    const entry = packet.representedActuals.find(r => r?.id === event.id && r.date === event.date);
+    const leg = qualifiedEarlyPayrollLeg(event, entry, packet);
+    return !!leg && leg.account === BILLS_ACCOUNT_ID && leg.date >= read.startDate && leg.date >= packet.coverageStart;
+  }
+
   // A completed window's scheduled income occurrence takes the observer's
   // own identity-matched receipt for that exact occurrence (the
   // representedActuals the current period already reads), one to one, and
@@ -125,7 +140,7 @@
   // posting day still decides whether the cash seed already includes it.
   // Keep the link private to the close, leaving the calendar row unchanged.
   function matchedEarlyPayrollOverlap(row, seed, packet) {
-    if (row?.id !== 'payroll' || row.settlement !== 'represented'
+    if (row?.id !== 'payroll' || (row.settlement !== 'represented' && row.settlement !== 'relied-upon')
         || !Array.isArray(packet?.representedActuals)) return null;
     const entries = packet.representedActuals.filter(r => r && r.id === row.id && r.date === row.date);
     const txs = Array.isArray(packet.transactions) ? packet.transactions : [];
@@ -134,6 +149,8 @@
         && tx.date < row.date)));
     if (!early) return null;
     const unknown = { inside: 0, unproven: true };
+    // An assignment exists, but its posting is not proven enough to mark received.
+    if (row.settlement !== 'represented') return unknown;
     const leg = qualifiedEarlyPayrollLeg(row, early, packet);
     if (!leg || leg.cents !== savingsCents(row.actual, true)) return unknown;
     const membership = earlyReceiptLegMembership(leg, seed);
@@ -3100,7 +3117,7 @@
   }
 
   return {
-    qualifiedEarlyPayrollLeg, qualifyHistoricalScheduledIncome, calendarHouseholdBudget, plannedPeriodClosePublication, calendarPeriodWaterfalls, sealHistoricalBillRow,
+    payrollInPaydayOpening, qualifiedEarlyPayrollLeg, qualifyHistoricalScheduledIncome, calendarHouseholdBudget, plannedPeriodClosePublication, calendarPeriodWaterfalls, sealHistoricalBillRow,
     planDefaultView, planPastPeriodViews, publishBudgetPeriodFundingCore, savingsClosingWalks,
   };
 });
