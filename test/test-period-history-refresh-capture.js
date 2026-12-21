@@ -25,7 +25,7 @@ const { START, END, NEXT, input } = require('./fixtures/private-period-history-i
 const NEXT_END = '2030-02-28';
 const LATER = '2030-02-20';
 function evidence(day, cash) {
-  const raw = input({ day, cash, periodStart: START });
+  const raw = input({ day, cash, periodStart: START, income: true });
   delete raw.kind; delete raw.periodStart;
   const at = raw.capturedAt; delete raw.capturedAt;
   return { raw, now: () => new Date(at) };

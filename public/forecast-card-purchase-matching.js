@@ -10,14 +10,15 @@
     CARD_PAYMENT_SOURCE_ESTIMATE_BASIS, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
     CARD_PURCHASE_TWIN_ESTIMATE_REASON, CARD_ROWS_ESTIMATE_BASIS, CARD_STRICT_ESTIMATE_REASONS, DESIGNATED_RESERVE_ID,
     HOUSEHOLD_CHEQUING_IDS, TRANSFER_CATEGORY_LABELS, WEEKLY_ACCOUNT_ID, actualsCoverageState,
-    addDays, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
+    addDays, cardMinimumState, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
+    CardPeriodMovement, cardMoneyCents, expectedCreditLineMinimumCents, incomingCardReversalIdentity, provenInternalMovementForTx,
     classifyCurrentPeriodTransaction, coverageEvidenceComplete, coverageRowFor, definiteNotedCard,
     diffDays, financialDate, groupedRefundShare, householdBudgetSupportingRows, householdCashLocationId,
     isRevolvingCardAccount, isRevolvingCardFinanceCharge, isTdCardPaymentCredit,
     isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
     obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
     savingsDate, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough,
-    transactionPendingState, payingSidePayment,
+    transactionPendingState, payingSidePayment, representedEventEffectiveBy,
 }) {
   // A Bills payment debit and its card-side credit post within this many
   // calendar days of each other. Pairing also needs equal cents, both legs'
@@ -66,11 +67,148 @@
   }
   // Keep canonical account proof in-process. Published coverage rows retain only their display labels.
   const coverageRowCards = new WeakMap();
+  // Only a dated opening can prove that an extra principal payment has
+  // already reduced the cash being carried. Use the payer's day, which can
+  // differ from the card credit's day. No extra transaction data is published.
+  const lastUnbudgetedPrincipal = new WeakMap();
+  const independentCardPlans = new WeakMap();
+  const pendingDisplayDebits = new WeakMap();
+  const minimumPurchaseOffsets = new WeakMap();
+  const heldClosePeriods = new WeakMap();
   function withCoverageCard(row, card) {
     if (card) coverageRowCards.set(row, card);
     return row;
   }
 
+  // #2439. The observer marks owned debits without exposing their identities.
+  // A single occurrence can own the whole posting day. For multiple
+  // occurrences, partition by the reconciled card. Each posted debit must
+  // have a conflict-free card note or a statement allocation already qualified
+  // by the observer for that same card. Counts and cents only veto.
+  function laterMinimums(plan, packet, asOf, minimumRows, paid, confirmedCardPaymentNote) {
+    const result = new Map();
+    if (packet.cardMinimumOwnership !== 'available' || !Array.isArray(packet.transactions)) return result;
+    const owned = packet.transactions.filter(tx => tx?.cardMinimumOwned === true);
+    if (!owned.length) return result;
+    const { payments } = cardMinimumState(plan, asOf);
+    // Forecast omits the category source for a verified owner record.
+    // Require its actual occurrence, a uniquely owned posted debit and
+    // an independently reconciled card before reserving that assignment.
+    const ownerRecord = p => p.minimumConfirmationSource == null && p.cashPaymentStatus === 'sent'
+      && minimumRows.some(row => row.id === p.id && Array.isArray(row.sentPayments)
+        && row.sentPayments.some(sent => sent?.scheduledDate === p.scheduledDate && sent.intent === 'minimum'
+          && sent.confirmed === true && sent.pending === false && sent.postedOn === p.cashSentOn));
+    postingDay: for (const day of new Set(owned.map(tx => tx.date))) {
+      if (!savingsDate(day)) continue;
+      const claims = payments.filter(p => p.cashSentOn === day);
+      const debits = owned.filter(tx => tx.date === day);
+      if (claims.length !== debits.length || claims.some(p =>
+          (!ownerRecord(p) && !['household-statement-note', 'card-payment-note-and-credit', 'household-category',
+            'household-minimum-cohort'].includes(p.minimumConfirmationSource))
+          || p.cashInclusionStatus !== 'included' || p.issuerMinimumStatus !== 'satisfied'
+          || p.householdPaymentEvidence === 'conflict')) continue;
+      const cycle = spendingCycle(plan, day);
+      if (!cycle || debits.some(tx => tx.pending !== false || tx.savingsPostingEvidence !== 'posted'
+          || !HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(tx)) || !(savingsCents(tx.amount) > 0))) continue;
+      const cards = new Map();
+      for (const claim of claims) {
+        const rows = minimumRows.filter(row => row.id === claim.id);
+        if (rows.length !== 1 || !HOUSEHOLD_CHEQUING_IDS.includes(rows[0].payingAccount)) continue postingDay;
+        const row = rows[0], account = row.debtId;
+        if (!cards.has(account)) cards.set(account, { row, claim, payments: [], debits: [] });
+        const group = cards.get(account);
+        if (group.claim.occurrenceKey !== claim.occurrenceKey) continue postingDay;
+        group.payments.push(claim);
+      }
+      const groups = [...cards.values()];
+      const needsPair = claims.some(p => ownerRecord(p) || p.minimumConfirmationSource === 'household-category');
+      if (groups.length === 1 && !needsPair) groups[0].debits = debits;
+      else {
+        // An explicit statement marker passes card-minimum-category only
+        // if its card matches the payment note. With every owned posting
+        // proved by that rule, the note names the group even if the card
+        // credit has not arrived. No amount-based inference is made here.
+        const allExplicit = claims.every(p => p.minimumConfirmationSource === 'household-statement-note'
+          || p.minimumConfirmationSource === 'household-category');
+        for (const tx of debits) {
+          const pairs = paid.filter(pair => pair.cash.tx === tx);
+          // An exact category on an owned debit proves its card even
+          // before the mirror arrives. Isolate that peer for the partition
+          // only. Never manufacture a pair, payment or purchase allocation.
+          const categoryGroup = cards.get(tx.minimumCategoryDebt);
+          if (!pairs.length && categoryGroup?.claim.minimumConfirmationSource === 'household-category'
+              && !cardPaymentDestinationConflict(tx)) {
+            categoryGroup.debits.push(tx);
+            continue;
+          }
+          if (pairs.length !== 1) continue postingDay;
+          const pair = pairs[0], account = pair.card.account, group = cards.get(account);
+          if (!group || cardPaymentDestinationConflict(tx)) continue postingDay;
+          const onStatement = allExplicit && tx.cardPaymentNoteDestination === account;
+          // A category claim must match the observer's exact category on
+          // this owned, paired debit. A label or equal amount never suffices.
+          const categoryClaim = group.claim.minimumConfirmationSource === 'household-category';
+          if (categoryClaim ? tx.minimumCategoryDebt !== account
+            : !confirmedCardPaymentNote(pair, account) && !onStatement) continue postingDay;
+          group.debits.push(tx);
+        }
+      }
+      for (const group of groups) {
+        // One card may use a different household payer. Its independently
+        // confirmed statement must not release the other card's old minimum.
+        if (group.debits.some(tx => householdCashLocationId(tx) !== group.row.payingAccount)) continue postingDay;
+        const posted = group.debits.reduce((n, tx) => n + savingsCents(tx.amount), 0);
+        if (group.payments.length !== group.debits.length || !Number.isSafeInteger(posted)
+            || posted !== group.payments.reduce((n, p) => n + savingsCents(p.cashPaid), 0)) continue postingDay;
+      }
+      for (const { row, claim, debits: assigned } of groups) {
+        if (claim.date <= cycle.end) continue;
+        const statement = obligationOccurrences(row, claim.date, claim.date)
+          .find(occ => occ.statement && occ.scheduledDate === claim.scheduledDate);
+        const cents = savingsCents(statement?.amount);
+        if (!(cents > 0)) continue;
+        for (const tx of assigned) result.set(tx, { account: row.debtId, start: cycle.start, cents,
+          key: claim.occurrenceKey, obligationId: claim.id, scheduledDate: claim.scheduledDate });
+      }
+    }
+    return result;
+  }
+  // The paying side and the closed-statement check share the same
+  // destination evidence. Reading the payer alone never runs the ledger.
+  function payerEvidence(plan, opts) {
+    return {
+      // Incoming deposits count as card reversals only with card identity.
+      incomingCardReversal: incomingCardReversalIdentity,
+      unnotedHouseholdMovement: tx => provenInternalMovementForTx(tx, opts) && !cardPaymentNoteEvidence(tx),
+      // Inferred destination: whether a debit carries a `card payment:` note (a note always wins),
+      // and the minimum Forecast expects per credit line over a window: the plan's own scheduled occurrences (a card's
+      // payment rows, the HELOC's cash leg), read from the plan, never from a settled row, so this reading cannot loop.
+      cardPaymentNote: tx => !!cardPaymentNoteEvidence(tx),
+      // SEAM1-r2 W16 (Amendments 3.1-3, 3.2): the one card the debit's own ledger note names, never one chosen by amount.
+      cardPaymentNoteCard: tx => {
+        const noted = cardPaymentNoteEvidence(tx);
+        return noted && noted.byAmount !== true && typeof noted.destination === 'string' && noted.destination !== 'unknown'
+          ? noted.destination : null;
+      },
+      // The line the debit's own row names (the observer's payee identity or minimum category), or 'conflict' when two
+      // name different lines: inference may only confirm that line, never pick another (pre-review on #1650).
+      namedDestination: tx => {
+        const named = [...new Set([tx && tx.cardPaymentDestination, tx && tx.minimumCategoryDebt]
+          .filter(v => typeof v === 'string' && v !== ''))];
+        return named.length === 1 ? named[0] : named.length > 1 ? 'conflict' : null;
+      },
+      // A card-side row that reads as a payment or transfer receipt (the categories and kinds the paying side reads as a
+      // payment): only these can be a landing, never a purchase refund.
+      cardPaymentLanding: tx => {
+        if (!tx) return false;
+        const label = normalizeCategoryLabel(tx.categoryLabel);
+        const hint = normalizeCategoryLabel(tx.kindHint || tx.kind);
+        return TRANSFER_CATEGORY_LABELS.has(label) || ['card-payment', 'payment', 'transfer', 'internal-transfer', 'bill-payment'].includes(hint)
+          || tx.cardPaymentIdentity === true || tx.tdCardPaymentIdentity === true || tx.tdCardPaymentCredit === true;
+      },
+      expectedMinimumCents: (from, to) => expectedCreditLineMinimumCents(plan, from, to),
+    };
+  }
   function reconcileCardPurchases(transactions, opts) {
     opts = opts || {};
     const plan = opts.plan || {};
@@ -98,6 +236,13 @@
     // Keep reference-keyed payment verdicts iterable as before. The same diagnostics
     // carry a separate lookup for the minimum allocations owned by this reconciler.
     const paymentAllocations = new Map(), issuerMinimumsByPeriod = new Map();
+    const outsideMinimums = new Map();
+    if (opts.paymentDiagnostics) paymentAllocations.outsideMinimumFor = (id, start) => outsideMinimums.get(id + '@' + start) || 0;
+    const laterMinimumPeriods = new Set();
+    // Reuse the reconciler's assignment in display progress. Never
+    // infer a second statement owner from the amount or the note.
+    if (opts.paymentDiagnostics) paymentAllocations.hasLaterMinimum = (id, start) =>
+      laterMinimumPeriods.has(id + '@' + start);
     // #2447: refunds this reconciliation fully applied to their one proved same-card original, by coverageRef. In-process only; never published.
     const acceptedRefunds = new Map();
     // #1875: private per-card inputs for the Credit target, not the minimum-first Bills reserve.
@@ -107,8 +252,9 @@
     const repaymentCarryCandidates = opts.paymentDiagnostics && carryWindow ? new Map() : null;
     const issuerRows = opts.paymentDiagnostics && (plan.obligations || []).filter(row =>
       row?.effect === 'payment' && Array.isArray(row.statementOccurrences)
-      && row.statementOccurrences.some(record => record?.paymentsReflectedThrough));
-    if (issuerRows?.length) {
+      && row.statementOccurrences.some(record => record?.paymentsReflectedThrough
+        || (record?.confidence === 'confirmed' && record.dueDate < asOf && record.minimum > 0)));
+    if (opts.paymentDiagnostics && (issuerRows.length || plan.cardMinimumCategoryEvidence?.payments?.length)) {
       paymentAllocations.issuerMinimumsFor = (account, start, end) => {
         const rows = issuerMinimumsByPeriod.get(account + '@' + start);
         if (rows !== undefined) return rows;
@@ -133,6 +279,13 @@
     // apart from a still-unresolved carry (see unconfirmedCards below). An undated row has no period: null, held cautiously.
     const cardIssues = new Map();
     const pendingUnsortedCards = new Set();
+    // SEAM1-r3 fix 4 (Manual p.17): the payer of a card payment is any account the plan maps as household cash or reserve,
+    // read by its own mapped id; the fixed chequing list only names which cash account moves for the rules that need it.
+    const mappedPayerId = tx => householdCashLocationId(tx)
+      || (tx && ['household-cash', 'household-reserve'].includes(tx.accountRole)
+        && String(tx.atlasAccountId || tx.accountId || tx.account || '').trim()) || null;
+    const periodInterest = new Map();
+    const unpostedInterest = new Set();
     const pendingPurchaseCycleStart = aggregate ? spendingCycle(plan, asOf)?.start : null;
     const cardIssue = (account, code, period, ref) => {
       if (!account) { issue(code, ref); return; }
@@ -144,6 +297,7 @@
     // unconfirmed: applied to no card, listed To confirm (see the pairing below).
     const destinationUnconfirmed = [];
     let pendingPaymentLeg = false;
+    const minimumMovementHolds = new Set();
     // Posted card credits whose purpose (payment or refund) is unconfirmed:
     // counted as neither, so no purchase is covered and no minimum is paid.
     const purposeUnconfirmed = [];
@@ -286,6 +440,11 @@
       if (!tx.coverageRef || byRef.has(tx.coverageRef)) { issue('coverage-identity-ambiguous', tx.coverageRef); continue; }
       byRef.set(tx.coverageRef, tx);
       if (!unit(tx) || money(tx) == null) issue('coverage-currency-or-amount-unconfirmed', tx.coverageRef);
+      // CORE1-r4 R4 (B4): a card row the observer marked as the pending copy of a posted bill payment (pendingBillCopy;
+      // its posted payment settled the bill by the bill's own reviewed recurring item and reads bill verified) is already
+      // in that payment: no replacement doubt and no second card purchase. Every other pending duplicate is unchanged.
+      if (cardLike(tx) && tx.pending === true && tx.pendingBillCopy === true && tx.pendingPostedDuplicate === true
+        && !tx.pendingPostedAmbiguous && !tx.contradictoryEvidence) continue;
       if (tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.contradictoryEvidence) {
         issue('coverage-replacement-ambiguous', tx.coverageRef);
       }
@@ -294,6 +453,15 @@
       if (!account || !(amount > 0) || paymentLike(tx)) continue;
       if (payDownInterest(tx)) continue;
       const cls = classifyCurrentPeriodTransaction(tx, plan, { packet });
+      // Interest is part of this card's target but not a grocery purchase.
+      // A payment that covers it cannot also be excess principal.
+      if (cls.kind === 'interest' && pendingPurchaseCycleStart && tx.pending === false
+          && tx.savingsPostingEvidence === 'posted' && spendingCycle(plan, tx.date)?.start === pendingPurchaseCycleStart) {
+        periodInterest.set(account, (periodInterest.get(account) || 0) + amount);
+      }
+      if (cls.kind === 'interest' && pendingPurchaseCycleStart
+          && spendingCycle(plan, tx.date)?.start === pendingPurchaseCycleStart
+          && (tx.pending !== false || tx.savingsPostingEvidence !== 'posted')) unpostedInterest.add(account);
       const pendingMatchingCardPaidBill = tx.pending === true
         && (tx.pendingMatchingCardPaidBill === true
           || cls.reason === 'pending-matching-card-paid-bill')
@@ -357,12 +525,20 @@
     // Noted TD debits that paired with a posted TD PAYMENT - THANK YOU credit
     // on the card the note names: the issuer's own receipt of that payment
     // (lead dispatch U4, option A). Read by the observer only.
-    const notedCreditPairs = [], reversedPairs = new Set();
+    const notedCreditPairs = [], reversedPairs = new Set(), minimumGroups = [];
+    const issuerReturns = rows.filter(tx => tx?.cardPaymentReversal === true && tx.pending === false
+      && tx.savingsPostingEvidence === 'posted' && tx.accountRole === 'revolving-credit'
+      && unit(tx) && money(tx) > 0 && cardId(tx) && savingsDate(tx.date) && tx.date <= asOf);
+    // RF5 (NF1): an issuer return identified with exactly one payment pair (reversalTargets below) returns that payment only.
+    const identifiedReturns = new Map();
+    const returnedAfter = (account, day, pair) => issuerReturns.filter(tx => cardId(tx) === account && tx.date >= day
+      && !(pair && identifiedReturns.has(tx.coverageRef) && identifiedReturns.get(tx.coverageRef) !== pair));
     // Any paired payment reversal on the ledger: a twin beside one is never bounded here.
     let paymentReversalSeen = false;
     const derivedPolicy = aggregate ? { rule: CARD_COVERAGE_AGGREGATE_RULE, opening: policy.opening,
       payments: [], refunds: [], reversals: [] } : null;
     const aggregatePeriods = [], minimumCoverage = [], savingsFundedByRef = new Map();
+    const unresolvedArrears = new Map();
     // Grok Bot (Plan #6, 1795043398.586159; lead, 2026-11-19): the part of a
     // pay-down (manual) card payment above that card's minimum in its pay
     // period, or the whole payment when no minimum is due, left household
@@ -372,6 +548,9 @@
     // unexpected row holds only its own card To confirm, and the payment that
     // left Bills is still deducted (LEAD 15 ruling 4, #1965 7363360899).
     const payDownBeyond = [];
+    const closeDebits = new Map();
+    let principalDay = null;
+    let independentPlan = null;
     // Lead blocker on #1394: an early payment (no minimum in its own pay
     // period) first meets the card's next minimum occurrence, which the next
     // period still reserves; only the rest is beyond it. Each next occurrence
@@ -383,6 +562,7 @@
       }
       const periodOf = date => { const cycle = spendingCycle(plan, date); return cycle && cycle.start || null; };
       const ambiguousPaymentPeriods = new Set();
+      const disputedMinimumDebits = new Map();
       // Owner fact (Dale 2026-11-04, via the lead): manual cards with no
       // transaction feed and no new purchases. Their required inflow is the
       // minimum only; a posted household debit carrying that card's payment
@@ -425,11 +605,12 @@
         // falls through as an ordinary cash leg, pairs with nothing (matches),
         // and is listed To confirm with the conflict named.
         if (!card && tx.isGroup !== true && payDownOnly.has(tx.cardPaymentDestination) && !cardPaymentDestinationConflict(tx)) {
-          const cents = money(tx), cashLoc = householdCashLocationId(tx);
+          const cents = money(tx), cashLoc = mappedPayerId(tx);
           if (!counted) continue;
           if (typeof tx.pending !== 'boolean') { issue('coverage-pending-status-unconfirmed', tx.coverageRef); continue; }
+          // SEAM1-r3 fix 4 (Manual p.17): any account the plan maps as household cash or reserve is a valid payer.
           if (!unit(tx) || cents == null || !(cents > 0) || !['household-cash', 'household-reserve'].includes(tx.accountRole)
-            || (HOUSEHOLD_CHEQUING_IDS.indexOf(cashLoc) === -1 && cashLoc !== DESIGNATED_RESERVE_ID)) {
+            || typeof cashLoc !== 'string' || !cashLoc) {
             issue('coverage-payment-account-unconfirmed', tx.coverageRef); continue;
           }
           if (tx.pending === false) payDown.push({ card: { tx, account: tx.cardPaymentDestination, cents }, cash: { tx } });
@@ -455,6 +636,19 @@
           // one is unchanged.
           else if (cents < 0 && counted && !isRevolvingCardFinanceCharge(tx)
             && !(tx.pending === false && isTdRewardsRedemptionCredit(tx))) {
+            // An issuer reversal can reduce only its own posted annual
+            // fee. Use the existing per-purchase refund cap, never FIFO.
+            if (tx.annualFeeReversalOf) {
+              const original = purchases.get(tx.annualFeeReversalOf);
+              const charge = byRef.get(tx.annualFeeReversalOf);
+              if (original?.accountId === account && charge?.representedBill === true
+                  && !original.pending && original.date < tx.date && -cents <= money(charge)
+                  && tx.pending === false && tx.savingsPostingEvidence === 'posted'
+                  && charge.savingsPostingEvidence === 'posted') {
+                refundRows.push({ tx, account, cents: -cents, original });
+                continue;
+              }
+            }
             // Category refunds use the same ledger link as the household budget hold.
             const cls = classifyCurrentPeriodTransaction(tx, plan, { packet });
             const asCharge = classifyCurrentPeriodTransaction({ ...tx, amount: -tx.amount }, plan, { packet });
@@ -492,8 +686,10 @@
           }
           continue;
         }
-        const cashLoc = householdCashLocationId(tx);
-        if (tx.accountRole === 'household-cash' && HOUSEHOLD_CHEQUING_IDS.indexOf(cashLoc) !== -1) {
+        const cashLoc = mappedPayerId(tx);
+        // SEAM1-r3 fix 4 (Manual p.17): any account the plan maps as household cash is a valid payer. The source decides
+        // which cash account moves, never whether the payment counts, so it raises no account issue (and no shared hold).
+        if (tx.accountRole === 'household-cash' && typeof cashLoc === 'string' && cashLoc) {
           (cents > 0 ? legs.cashDebit : legs.cashCredit).push({ tx, account: cashLoc, cents: Math.abs(cents) });
         } else if (tx.accountRole === 'household-reserve' || cashLoc === DESIGNATED_RESERVE_ID) {
           if (cents > 0) legs.reserveDebit.push({ tx, account: cashLoc, cents });
@@ -529,6 +725,9 @@
       // A qualified Bills note already names its card. Keep the existing
       // TD note path for other funding accounts; contradictory notes pay neither.
       const incumbentNotePays = leg => leg.tx.pending === false && leg.tx.tdCardPaymentIdentity === true
+        // CORE1 D3b: only a note with confirmed provenance (byAmount false) pays by note; an amount-only or provenance-less
+        // note is provisional (owner 3.2; ADDENDUM-D3) unless the minimum observer independently owns the debit.
+        && (leg.tx.cardPaymentNoteByAmount === false || leg.tx.cardMinimumOwned === true)
         && !cardPaymentDestinationConflict(leg.tx)
         && CARD_PAYMENT_NOTE_CARD_IDS.has(leg.tx.cardPaymentNoteDestination)
         && debtRows.some(d => d.id === leg.tx.cardPaymentNoteDestination) ? leg.tx.cardPaymentNoteDestination : null;
@@ -555,6 +754,7 @@
         leg.tx.savingsPostingEvidence ?? null, leg.tx.tdCardPaymentIdentity ?? null, leg.tx.cardPaymentNoteDestination ?? null,
         leg.tx.cardPaymentNoteByAmount ?? null, leg.tx.cardPaymentDestination ?? null, leg.tx.minimumCategoryDebt ?? null,
         leg.tx.parentId ?? null, leg.tx.paymentAllocation ? 1 : 0, leg.tx.contradictoryEvidence ? 1 : 0]);
+      const namedGroups = [];
       const interchangeableAssignment = (cardLegs, cashLegs, reserveLegs) => {
         const assigned = new Map();
         const allCash = [...cashLegs, ...reserveLegs];
@@ -567,7 +767,56 @@
           if (group.length !== cash.length) continue;
           // Mutual: every debit matches exactly this group of receipts and no other.
           if (!cash.every(c => { const back = cardLegs.filter(other => matches(other, c)); return back.length === group.length && group.every(g => back.includes(g)); })) continue;
-          if (new Set(group.map(cohortSignature)).size !== 1 || new Set(cash.map(cohortSignature)).size !== 1) continue;
+          // Household minimum evidence. In this
+          // closed graph every possible pairing names the same card.
+          // Preserve the whole debit set, never pick a receipt for a
+          // debit. The ordinary pairing rule below still requires the
+          // same day and remains authoritative for individual links.
+          if (group[0] === leg && (opts.onMinimumGroup || cash.every(c => c.tx.cardMinimumOwned === true))
+              && group.every(g => g.account === leg.account && isTdCardPaymentCredit(g.tx))
+              && cash.every(c => notePays(c) === leg.account && c.tx.cardPaymentNoteDestination === leg.account
+                && c.tx.cardPaymentNoteByAmount === false && c.account === cash[0].account
+                && HOUSEHOLD_CHEQUING_IDS.includes(c.account) && !representedIds.has(String(c.tx.id)))) {
+            const all = [...group, ...cash];
+            const refs = all.map(l => l.tx.coverageRef);
+            if (new Set(refs).size === all.length && refs.every(Boolean)
+                && all.every(l => !l.paired && l.tx.pending === false && l.tx.savingsPostingEvidence === 'posted'
+                  && !l.tx.isGroup && !l.tx.parentId && !l.tx.paymentAllocation && !l.tx.contradictoryEvidence
+                  && !l.tx.pendingPostedAmbiguous && !l.tx.pendingPostedDuplicate && l.tx.date >= origin)) {
+              // The group has one amount per leg. Subtract each posted
+              // issuer return once from this set, without selecting an
+              // individual receipt or assuming any cash came back to Bills.
+              const returns = returnedAfter(leg.account, cash.map(c => c.tx.date).sort()[0])
+                .sort((a, b) => a.date.localeCompare(b.date));
+              // A return can precede a replacement. By the date of each
+              // return there must already be enough posted debits AND
+              // receipts for all returns up to that point.
+              if (returns.length < cash.length && returns.every((tx, index) => money(tx) === leg.cents
+                  && tx.coverageRef && !refs.includes(tx.coverageRef) && !tx.parentId && !tx.isGroup
+                  && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.contradictoryEvidence
+                  && cash.filter(l => l.tx.date <= tx.date).length > index
+                  && group.filter(l => l.tx.date <= tx.date).length > index)
+                  && new Set(returns.map(tx => tx.coverageRef)).size === returns.length) {
+                if (opts.onMinimumGroup) {
+                  minimumGroups.push({ card: leg.account, debits: cash.map(c => c.tx.coverageRef), returnCount: returns.length });
+                }
+                // Retain the set, never a pairing. Only already qualified
+                // minimum debits can support the separate plan check.
+                if (!returns.length && cash.every(c => c.tx.cardMinimumOwned === true && c.account === BILLS_ACCOUNT_ID)) {
+                  namedGroups.push({ account: leg.account, cash, receipts: group });
+                }
+              }
+            }
+          }
+          // SEAM1-r3 fix 1 (Amendment 3.1-1; Manual p.25): debits whose own ledger notes all name this very card (never by
+          // amount) are one cohort whichever household account each left: every pairing gives the card the same payments,
+          // so the account a debit left never makes the pairing matter. Each distinct debit still counts once.
+          const notedCohort = cash.every(c => notePays(c) === group[0].account && c.tx.cardPaymentNoteDestination === group[0].account
+            && c.tx.cardPaymentNoteByAmount === false && ['household-cash', 'household-reserve'].includes(c.tx.accountRole));
+          const cashSignature = notedCohort ? leg => JSON.stringify([leg.cents, leg.tx.date, leg.tx.pending, leg.tx.savingsPostingEvidence ?? null,
+            leg.tx.cardPaymentNoteDestination ?? null, leg.tx.cardPaymentNoteByAmount ?? null, leg.tx.parentId ?? null,
+            leg.tx.paymentAllocation ? 1 : 0, leg.tx.contradictoryEvidence ? 1 : 0]) : cohortSignature;
+          if (new Set(group.map(cohortSignature)).size !== 1 || new Set(cash.map(cashSignature)).size !== 1) continue;
           const first = group[0];
           // Same day ACROSS the sides, not only within each side: `near` allows nearby days, so a whole side shifted to another day
           // would otherwise still pair. Posted; every debit, not only the first, is independently noted to this very card with no
@@ -584,6 +833,7 @@
         }
         return assigned;
       };
+      const pendingMirrors = new Map();
       const pairLegs = (cardLegs, cashLegs, reserveLegs, missing, onMissing, interchangeable = false) => {
         const pairs = [];
         const assignment = interchangeable ? interchangeableAssignment(cardLegs, cashLegs, reserveLegs) : new Map();
@@ -598,10 +848,19 @@
           // A debit whose note names this card is a payment on the debit's own
           // date, credit or no credit (#1298 review): one date for both paths,
           // so a later credit across an opening rollover cannot count it again.
-          const date = cash.length === 1 && back.length === 1 && notePays(cash[0]) === leg.account
+          // A unique posted receipt can prove the unnamed debit's card
+          // after payday. The debit's actual date still owns the payment.
+          const provedDebit = interchangeable && cash.length === 1 && back.length === 1 && !assignment.has(leg)
+            && cash[0].tx.date >= origin && cash[0].tx.tdCardPaymentIdentity === true
+            && cash[0].tx.savingsPostingEvidence === 'posted' && leg.tx.savingsPostingEvidence === 'posted'
+            && isTdCardPaymentCredit(leg.tx) && periodOf(cash[0].tx.date) !== periodOf(leg.tx.date);
+          const date = cash.length === 1 && back.length === 1 && (provedDebit || notePays(cash[0]) === leg.account)
             ? cash[0].tx.date : leg.tx.date;
           const counted = date >= origin;
           if (cash.length === 1 && back.length === 1) {
+            if (interchangeable && leg.tx.pending === true && cash[0].tx.pending === true
+                && definiteNotedCard(cash[0].tx) === leg.account
+                && cardPaymentNoteEvidence(cash[0].tx)?.byAmount !== true) pendingMirrors.set(cash[0], leg);
             // A posted debit whose own note names exactly this card, beside a
             // card receipt that is still pending, is not claimed by that
             // pending receipt: it stays free for its note to count it once
@@ -630,6 +889,17 @@
             // candidates compete. That ambiguity still vetoes a closed
             // minimum remainder for the affected card and period.
             if (missing === 'coverage-payment-source-unconfirmed') {
+              // The consumer may have a proven household minimum without
+              // any individual receipt link. A genuinely incomplete group
+              // must not recover a paid tick from gross activity alone.
+              if (cash.some(c => c.tx.cardMinimumBeforeClose === true)
+                  || cash.filter(c => notePays(c) === leg.account).length > 1) {
+                for (const candidate of cash) if (candidate.tx.cardMinimumOwned !== true
+                    && notePays(candidate) === leg.account) {
+                  disputedMinimumDebits.set(candidate.tx, { account: leg.account,
+                    start: periodOf(candidate.tx.date), ambiguous: true });
+                }
+              }
               for (const row of [leg, ...cash]) {
                 const start = periodOf(row.tx.date);
                 if (start) ambiguousPaymentPeriods.add(paymentPeriodKey(leg.account, start));
@@ -651,6 +921,9 @@
         if (location === BILLS_ACCOUNT_ID || location === DESIGNATED_RESERVE_ID
           || pair.cash.tx.accountRole === 'household-reserve') return true;
         if (weeklyOk && location === WEEKLY_ACCOUNT_ID) return true;
+        // SEAM1-r3 fix 4 (Manual p.17): any other account the plan maps as household cash is a valid payer, as Bills is;
+        // its own observed balance already holds the debit. The payer's identity never withholds the payment.
+        if (location == null && pair.cash.tx.accountRole === 'household-cash' && typeof mappedPayerId(pair.cash.tx) === 'string') return true;
         issue('coverage-weekly-funded-payment-unmodeled', pair.card.tx.coverageRef);
         return false;
       };
@@ -724,6 +997,13 @@
       for (const leg of [...legs.cashDebit, ...legs.reserveDebit]) {
         const account = notePays(leg);
         if (leg.paired || leg.tx.date < origin || !account) continue;
+        // An unrelated receipt on another card cannot override a valid
+        // payer note (OD-044). If the opening itself cannot support the
+        // minimum walk, a note alone cannot restore a tick through the
+        // gross payer fallback. An independent allocation still stands.
+        if (leg.tx.cardMinimumOwned !== true && (!validOpening || periodOf(origin) !== origin)) {
+          disputedMinimumDebits.set(leg.tx, { account, start: periodOf(leg.tx.date), ambiguous: true });
+        }
         leg.paired = true;
         if (!incumbentNotePays(leg)) {
           const start = periodOf(leg.tx.date);
@@ -768,10 +1048,29 @@
           pair.scheduled = pair.card.cents;
         } else pair.scheduled = scheduled;
       }
-      pendingPaymentLeg = [...legs.cardCredit, ...legs.cardDebit, ...legs.cashDebit, ...legs.cashCredit, ...legs.reserveDebit]
-        .some(leg => leg.tx.pending !== false);
+      const pendingIssuer = [...legs.cardCredit, ...legs.cardDebit].filter(leg => leg.tx.pending !== false);
+      const pendingPayer = [...legs.cashDebit, ...legs.cashCredit, ...legs.reserveDebit].filter(leg => leg.tx.pending !== false);
+      pendingPaymentLeg = pendingIssuer.length > 0 || pendingPayer.length > 0;
+      if (pendingPaymentLeg && minimumGroups.length) {
+        // Scope only a pending row with a reliable card identity. The
+        // payer note can narrow a hold, never count an in-flight payment.
+        const soundPending = tx => tx.pending === true && tx.savingsPostingEvidence === 'pending'
+          && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.contradictoryEvidence
+          && !tx.isGroup && !tx.parentId && !cardPaymentDestinationConflict(tx);
+        for (const { tx, account } of pendingIssuer) {
+          minimumMovementHolds.add(soundPending(tx) ? account : null);
+        }
+        for (const cash of pendingPayer) {
+          // Pending packets may retain the card name without the
+          // note provenance flag. Use the existing unique mirror
+          // to corroborate the name, solely for the hold scope.
+          const mirror = pendingMirrors.get(cash);
+          minimumMovementHolds.add(mirror && soundPending(cash.tx) && soundPending(mirror.tx) ? mirror.account : null);
+        }
+      }
       const reversed = pairLegs(legs.cardDebit, legs.cashCredit, [], 'coverage-payment-reversal-unconfirmed').filter(fundedLeg(false));
       if (reversed.length) paymentReversalSeen = true;
+      for (const pair of reversed) minimumMovementHolds.add(pair.card.account);
       // An unpaired posted payment leg on Bills, Weekly or Savings has an
       // unknown destination (Atlas partial review, #849). Dale's direction
       // (lead dispatch 2026-11-18): one unconfirmed card payment never blanks
@@ -792,7 +1091,15 @@
           const fromBillsOrSavings = location === BILLS_ACCOUNT_ID || location === DESIGNATED_RESERVE_ID
             || leg.tx.accountRole === 'household-reserve';
           if (legs.cashCredit.includes(leg) || !fromBillsOrSavings) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
-          else destinationUnconfirmed.push(leg);
+          else {
+            destinationUnconfirmed.push(leg);
+            // Today's observed cash already reflects the debit. The
+            // scoped period plan does not prove where it went. A later
+            // statement can reveal that it paid prior principal, so the
+            // same carry guard applies until its destination is known.
+            if (location === BILLS_ACCOUNT_ID && leg.tx.accountRole === 'household-cash'
+                && (!principalDay || leg.tx.date > principalDay)) principalDay = leg.tx.date;
+          }
         }
       }
       // Walk each card's pay periods in order; the queue holds uncovered
@@ -818,6 +1125,25 @@
       for (const row of refundRows) bucket(row.account, row.tx.date)?.refunds.push(row);
       for (const pair of paid) bucket(pair.card.account, pair.date || pair.card.tx.date)?.payments.push(pair);
       for (const pair of reversed) bucket(pair.card.account, pair.card.tx.date)?.reversals.push(pair);
+      // RF5 (NF1; owner rule: preserve known payment and cash facts). A posted payment reversal identifies the payment it
+      // returns when that card, source account and cents paid it in the same pay period, on or before the reversal.
+      // Same-source equal payments are the same cash, so the latest is cut (the existing order). Only an identified
+      // reversal is narrowed to its own payment; any other reversal keeps every existing guard.
+      const legOrder = (a, b) => a.card.tx.date.localeCompare(b.card.tx.date)
+        || String(a.card.tx.coverageRef).localeCompare(String(b.card.tx.coverageRef));
+      const reversalTargets = new Map();
+      for (const rev of reversed.slice().sort(legOrder)) {
+        const day = rev.card.tx.date, start = periodOf(day);
+        const taken = new Set(reversalTargets.values());
+        const candidates = paid.filter(pair => pair.card.account === rev.card.account && !pair.scheduled
+          && pair.card.cents === rev.card.cents && pair.cash.tx !== pair.card.tx && !taken.has(pair)
+          && householdCashLocationId(pair.cash.tx) === householdCashLocationId(rev.cash.tx)
+          && periodOf(pair.card.tx.date) === start && pair.card.tx.date <= day && pair.cash.tx.date <= rev.cash.tx.date)
+          .sort(legOrder);
+        if (!start || !candidates.length || !rev.card.tx.coverageRef) continue;
+        reversalTargets.set(rev, candidates[candidates.length - 1]);
+        identifiedReturns.set(rev.card.tx.coverageRef, candidates[candidates.length - 1]);
+      }
       // Owner amendment (lead, #787, amends 6641053911): per card and period
       // the required inflow is the minimum due in the period plus net new
       // purchases. Payments apply to the minimum occurrence first.
@@ -833,9 +1159,14 @@
           const period = bucket(row.debtId, occurrence.date);
           const scheduledDate = occurrence.scheduledDate || occurrence.date;
           const reflectedThrough = statementPaymentsReflectedThrough(plan, row.id, scheduledDate);
+          const issuer = occurrence.statement && occurrence.dateConfidence === 'confirmed'
+            ? row.statementOccurrences?.find(s => s?.scheduledDate === scheduledDate) : null;
+          // A voluntary repayment floor may exceed the actual statement. Only
+          // the amount required by the issuer can become past due.
           if (period) (period.minimums = period.minimums || []).push({ id: row.id,
             scheduledDate, date: occurrence.date, cents, covered: 0,
             ...(occurrence.statement ? { statement: true } : {}),
+            ...(issuer ? { issuerCents: savingsCents(issuer.minimum) } : {}),
             ...(reflectedThrough ? { reflectedThrough } : {}) });
         }
       }
@@ -849,8 +1180,45 @@
         const note = tx ? cardPaymentNoteEvidence(tx) : null;
         return !!note && note.destination === account && note.byAmount !== true && !cardPaymentDestinationConflict(tx);
       };
-      const consume = (state, cents, field, kind) => {
+      const laterPayments = laterMinimums(plan, packet, asOf, minimumRows, paid, confirmedCardPaymentNote);
+      // Without surviving statement evidence the gross debit must not
+      // reappear as a minimum via either the ledger or the payer fallback.
+      for (const pair of paid) {
+        const tx = pair.cash.tx, account = pair.card.account;
+        if (tx.cardMinimumOwned || !issuerReturns.length) continue;
+        const returns = returnedAfter(account, tx.date, pair);
+        if (returns.length) disputedMinimumDebits.set(tx, { account, start: periodOf(tx.date),
+          ambiguous: returns.some(r => money(r) !== pair.cash.cents) });
+      }
+      const excludeMinimum = pair => disputedMinimumDebits.has(pair.cash.tx)
+        || (pair.cash.tx.cardMinimumBeforeClose === true && pair.cash.tx.cardMinimumOwned !== true);
+      // #2439: a category can prove statement ownership before the issuer
+      // mirror arrives. A paired payment already has its allocation. Only an
+      // unpaired owned debit needs protection from the gross payer fallback.
+      if (opts.paymentDiagnostics && (laterPayments.size || disputedMinimumDebits.size)) {
+        const unpaired = new WeakMap(disputedMinimumDebits);
+        for (const [tx, owner] of laterPayments) {
+          if (tx.minimumCategoryDebt === owner.account && !paid.some(pair => pair.cash.tx === tx)) unpaired.set(tx, owner);
+        }
+        paymentAllocations.unpairedLater = unpaired;
+      }
+      const consume = (state, cents, field, kind, only = null) => {
         const taken = [];
+        // RF5: a purchase reserved for its matched Savings goal repayment is consumed only by that repayment.
+        if (only || state.queue.some(row => savingsReserved.has(row))) {
+          for (const row of state.queue) {
+            if (cents <= 0) break;
+            if (only ? !only.has(row) : savingsReserved.has(row)) continue;
+            const take = Math.min(cents, remainingCents(row));
+            if (take <= 0) continue;
+            row[field] = (savingsCents(row[field]) + take) / 100;
+            row.audit.push({ kind, amount: take / 100 });
+            taken.push({ ref: row.ref, date: row.date, amount: take / 100, categoryLabel: row.categoryLabel, cents: take });
+            cents -= take;
+          }
+          state.queue = state.queue.filter(row => remainingCents(row) > 0);
+          return { taken, left: cents };
+        }
         while (cents > 0 && state.queue.length) {
           const row = state.queue[0], take = Math.min(cents, remainingCents(row));
           if (take > 0) {
@@ -863,147 +1231,417 @@
         }
         return { taken, left: cents };
       };
+      const ordinaryPurchase = row => {
+        const tx = byRef.get(row.ref);
+        const kind = classifyCurrentPeriodTransaction(tx, plan, { packet });
+        return tx?.pending === false && tx.savingsPostingEvidence === 'posted'
+          && !tx.representedBill && kind.kind === 'spend' && kind.householdSpending === true
+          && !kind.tagged && !kind.needsConfirmation;
+      };
       const byLegDate = (a, b) => a.card.tx.date.localeCompare(b.card.tx.date)
         || String(a.card.tx.coverageRef).localeCompare(String(b.card.tx.coverageRef));
+      // RF5 (owner rule, Operating Manual v3.0 pp.14,17-18,20,24-25 and the owner's later clarification): a Savings-funded
+      // card repayment is for a Savings-goal purchase. It follows a purchase's valid goal tag, never posting order or
+      // account priority. A confirmed same-card Savings repayment matches only the UNIQUE compatible tagged purchase:
+      // equal cents, or the purchase rounded up to the next whole dollar (29.65 -> 30; no other tolerance), posted on or
+      // before both payment legs, with the payment inside that goal tag's link window, and no other compatible Savings
+      // repayment for that purchase. Anything else is uncertain: the repayment allocates to no purchase.
+      const savingsLegOf = tx => householdCashLocationId(tx) === DESIGNATED_RESERVE_ID || tx.accountRole === 'household-reserve';
+      const tagLinks = Array.isArray(packet?.savingsLinks?.links) ? packet.savingsLinks.links.filter(link => link
+        && link.type === 'tag' && link.status === 'linked' && savingsDate(link.effectiveFrom) && savingsDate(link.effectiveThrough)) : [];
+      const goalTagOf = row => {
+        const tx = byRef.get(row.ref);
+        if (!tx || row.pending || tx.pending !== false || tx.savingsPostingEvidence !== 'posted') return null;
+        const kind = classifyCurrentPeriodTransaction(tx, plan, { packet });
+        return kind.kind === 'savings-item' && kind.tagged === true && kind.direction === 'charge' && kind.occurrenceKey
+          ? kind.occurrenceKey : null;
+      };
+      const inTagWindow = (key, day) => tagLinks.some(link => link.occurrenceKey === key
+        && link.effectiveFrom <= day && day <= link.effectiveThrough);
+      const roundedMatch = (purchase, payment) => purchase > 0 && (payment === purchase
+        || (purchase % 100 !== 0 && Math.ceil(purchase / 100) * 100 === payment));
+      const savingsMatches = new Map(), savingsReserved = new Set(), savingsOpen = new Map(), savingsOwed = new Map();
+      {
+        // RF6: an identified return excludes its payment only. Unresolved returns still block the card.
+        const returnedPayments = new Set(reversalTargets.values());
+        const reversedCards = new Set(reversed.filter(rev => !reversalTargets.has(rev)).map(rev => rev.card.account));
+        const savingsPairs = paid.filter(pair => savingsLegOf(pair.cash.tx) && !pair.scheduled && pair.cash.tx !== pair.card.tx
+          && !returnedPayments.has(pair) && !reversedCards.has(pair.card.account) && pair.cash.tx.savingsPostingEvidence === 'posted'
+          && pair.card.tx.savingsPostingEvidence === 'posted');
+        const tagged = savingsPairs.length ? ordered.filter(row => !row.pending && !payDownOnly.has(row.accountId)
+          && !row.audit.some(entry => entry.kind === 'confirmed-opening'))
+          .map(row => ({ row, key: goalTagOf(row) })).filter(entry => entry.key) : [];
+        const fits = (pair, { row, key }) => row.accountId === pair.card.account
+          && roundedMatch(savingsCents(row.amount), pair.card.cents)
+          && row.date <= pair.card.tx.date && row.date <= pair.cash.tx.date
+          && inTagWindow(key, pair.card.tx.date) && inTagWindow(key, pair.cash.tx.date);
+        for (const pair of savingsPairs) {
+          const rows = tagged.filter(entry => fits(pair, entry));
+          if (rows.length === 1 && savingsPairs.filter(other => fits(other, rows[0])).length === 1) {
+            savingsMatches.set(pair, rows[0].row);
+            savingsReserved.add(rows[0].row);
+          }
+        }
+        // RF5 split / multi-purchase (TABLES1 S2; TL D9 Dec 19: positive evidence only). Take the CLOSED group on one card: every
+        // still-unmatched Savings repayment and every tagged purchase linked to it by the date and tag-window test above (any amount).
+        // It matches only as ONE unreserved purchase with 2+ repayments adding to it exactly (no round-up: TL Dec 20), or ONE repayment
+        // with 2+ unreserved purchases adding to it exactly. Any other group (an extra payment, another goal's purchase, two of each,
+        // a cent short) could belong elsewhere: it allocates to no purchase, as before.
+        const near = (pair, { row, key }) => row.accountId === pair.card.account && row.date <= pair.card.tx.date
+          && row.date <= pair.cash.tx.date && inTagWindow(key, pair.card.tx.date) && inTagWindow(key, pair.cash.tx.date);
+        const loose = savingsPairs.filter(pair => !savingsMatches.has(pair)), grouped = new Set();
+        for (const first of loose) {
+          if (grouped.has(first)) continue;
+          const pairs = new Set([first]), rows = new Set();
+          for (let grew = true; grew;) {
+            grew = false;
+            for (const entry of tagged) if (!rows.has(entry) && [...pairs].some(pair => near(pair, entry))) { rows.add(entry); grew = true; }
+            for (const pair of loose) if (!pairs.has(pair) && [...rows].some(entry => near(pair, entry))) { pairs.add(pair); grew = true; }
+          }
+          pairs.forEach(pair => grouped.add(pair));
+          const group = [...pairs], bought = [...rows].map(entry => entry.row);
+          if (!bought.length || group.length + bought.length < 3 || (group.length > 1 && bought.length > 1)
+            || bought.some(row => savingsReserved.has(row))) continue;
+          const paidCents = group.reduce((sum, pair) => sum + pair.card.cents, 0);
+          const boughtCents = bought.reduce((sum, row) => sum + savingsCents(row.amount), 0);
+          if (!Number.isSafeInteger(paidCents) || !Number.isSafeInteger(boughtCents)
+            || paidCents !== boughtCents) continue;
+          for (const pair of group) savingsMatches.set(pair, bought);
+          for (const row of bought) { savingsReserved.add(row); savingsOpen.set(row, group.length); }
+        }
+      }
+      // The category reader includes independently settled early payments,
+      // including those with no card-side mirror in this period.
+      const satisfied = new Set(cardMinimumState(plan, asOf).payments.filter(p =>
+        p.issuerMinimumStatus === 'satisfied' && p.cashInclusionStatus === 'included'
+        && p.householdPaymentEvidence !== 'conflict').map(p => p.occurrenceKey));
+      // A dated opening may already represent the original obligation
+      // even when the posted row is outside this card's current feed.
+      const represented = Array.isArray(plan.opening?.representedEvents)
+        ? plan.opening.representedEvents.filter(r => r?.id && savingsDate(r.date)
+          && savingsDate(plan.opening.asOf) && plan.opening.asOf <= asOf
+          && representedEventEffectiveBy(r, asOf)) : [];
+      const closedPayers = new Map();
+      const payerSettled = (account, start, due) => {
+        if (!closedPayers.has(start)) {
+          const cycle = spendingCycle(plan, start);
+          if (!cycle || cycle.start !== start || cycle.end >= asOf || packet.coverageStart > start
+              || packet.coverageThrough < cycle.end || packet.observationAsOf !== asOf
+              || !coverageEvidenceComplete(packet.transactionCoverage, packet)) return false;
+          const options = { currentPeriodActuals: packet };
+          closedPayers.set(start, CardPeriodMovement.closedPayer(packet, start, cycle.end, {
+            ...payerEvidence(plan, options), date: savingsDate, money: cardMoneyCents, addDays,
+            payingSidePayment, billsAccountId: BILLS_ACCOUNT_ID, skipParent: skipSplitParent,
+            holdReleaseLeg: tx => pendingHoldReleaseLeg(tx, packet),
+            coverageComplete: value => coverageEvidenceComplete(value, packet),
+          }, paymentAllocations.unpairedLater));
+        }
+        return closedPayers.get(start)(account) >= due;
+      };
       for (const [account, state] of Array.from(cards).sort((a, b) => a[0].localeCompare(b[0]))) {
         const periodList = Array.from(state.periods).sort((a, b) => a[0].localeCompare(b[0]));
-        // The current pay period gets a period of its own (no activity yet) when the one just closed left a known
-        // remainder to carry into it.
-        const previousEntry = periodList.find(([start]) => start === previousPeriodStart);
-        if (previousEntry && currentPeriodStart && !state.periods.has(currentPeriodStart)
-          && ((previousEntry[1].minimums || []).length
-            || repaymentCarryCandidates && previousEntry[1].purchases.length)) {
+        // No activity is needed for a confirmed past-due amount to remain
+        // open. Gaps in the list are quiet periods within the proved window.
+        if (currentPeriodStart && !state.periods.has(currentPeriodStart)
+          && periodList.some(([start, p]) => start < currentPeriodStart
+            && (p.minimums?.some(m => m.issuerCents > 0)
+              || repaymentCarryCandidates && start === previousPeriodStart && p.purchases.length))) {
           state.periods.set(currentPeriodStart, { purchases: [], refunds: [], payments: [], reversals: [], carryOnly: true });
           periodList.push([currentPeriodStart, state.periods.get(currentPeriodStart)]);
         }
+        const lastStart = periodList.length ? periodList[periodList.length - 1][0] : null;
+        let previous, priorStart;
         for (const [start, period] of periodList) {
           const purchased = period.purchases.reduce((sum, row) => sum + savingsCents(row.amount), 0);
+          const priorOutstanding = state.queue.length > 0;
           state.queue.push(...period.purchases);
           let refunded = 0, paidIn = 0, reversedOut = 0;
+          const applyLinkedRefund = refund => {
+            // It may already be paid or resolved; never move that unused credit
+            // to a different purchase (including an older one on this card).
+            const index = state.queue.indexOf(refund.original);
+            if (index >= 0) {
+              const take = Math.min(refund.cents, remainingCents(refund.original));
+              if (take > 0) {
+                refund.original.refunded = (savingsCents(refund.original.refunded) + take) / 100;
+                refund.original.audit.push({ kind: 'aggregate-refund', amount: take / 100 });
+                refunded += take;
+                used.add(refund.tx.coverageRef);
+                acceptedRefunds.set(refund.tx.coverageRef, { account: refund.account, cents: take, originalDate: refund.original.date });
+              }
+              if (remainingCents(refund.original) <= 0) state.queue.splice(index, 1);
+            }
+          };
+          // A later fee reversal must not move a prior payment to an
+          // unrelated purchase. Apply it only to the unpaid fee, after
+          // earlier payments and before any strictly later repayment.
+          const feeCredits = [];
           for (const refund of period.refunds.sort((a, b) => a.tx.date.localeCompare(b.tx.date))) {
             if (refund.original) {
-              // It may already be paid or resolved; never move that unused credit
-              // to a different purchase (including an older one on this card).
-              const index = state.queue.indexOf(refund.original);
-              if (index >= 0) {
-                const take = Math.min(refund.cents, remainingCents(refund.original));
-                if (take > 0) {
-                  refund.original.refunded = (savingsCents(refund.original.refunded) + take) / 100;
-                  refund.original.audit.push({ kind: 'aggregate-refund', amount: take / 100 });
-                  refunded += take;
-                  used.add(refund.tx.coverageRef);
-                  acceptedRefunds.set(refund.tx.coverageRef, { account: refund.account, cents: take, originalDate: refund.original.date });
-                }
-                if (remainingCents(refund.original) <= 0) state.queue.splice(index, 1);
-              }
+              if (refund.tx.annualFeeReversalOf) feeCredits.push(refund);
+              else applyLinkedRefund(refund);
               continue;
             }
             consume(state, refund.cents, 'refunded', 'aggregate-refund');
             refunded += refund.cents; used.add(refund.tx.coverageRef);
           }
+          let unidentifiedOut = 0;
+          const identifiedCut = new Map();
           for (const pair of period.reversals) {
             reversedOut += pair.card.cents; used.add(pair.card.tx.coverageRef); used.add(pair.cash.tx.coverageRef);
+            const target = reversalTargets.get(pair);
+            if (target && period.payments.includes(target)) identifiedCut.set(target, (identifiedCut.get(target) || 0) + pair.card.cents);
+            else unidentifiedOut += pair.card.cents;
           }
+          // RF5 (NF1): a payment is treated as possibly returned only when it is the identified one or a reversal
+          // in this period is not identified with a payment.
+          const pairReturned = pair => identifiedCut.has(pair) || unidentifiedOut > 0;
           // A payment reversal reduces this period's payments, latest first.
           // One that exceeds them would uncover earlier coverage: withhold.
           const sortedPayments = period.payments.sort(byLegDate);
           for (const pair of sortedPayments) paidIn += pair.card.cents - pair.scheduled;
           if (reversedOut > paidIn) issue('coverage-payment-reversal-unresolved');
           for (const pair of period.reversals) aggregateReversalCashRefs?.add(pair.cash.tx.coverageRef);
-          let toReverse = Math.min(reversedOut, paidIn);
+          let toReverse = Math.min(unidentifiedOut, paidIn - [...identifiedCut.values()].reduce((sum, cents) => sum + cents, 0));
           const effective = new Map();
           for (const pair of sortedPayments.slice().reverse()) {
-            const cut = Math.min(toReverse, pair.card.cents - pair.scheduled); toReverse -= cut;
+            const own = Math.min(identifiedCut.get(pair) || 0, pair.card.cents - pair.scheduled);
+            const free = Math.min(Math.max(0, toReverse), pair.card.cents - pair.scheduled - own); toReverse -= free;
+            const cut = own + free;
             effective.set(pair, pair.card.cents - pair.scheduled - cut);
             if (cut > 0) reversedPairs.add(pair);
           }
-          // An unpaid card remainder rolls over to the next pay period, once (Dale, lead 13 item B; LEAD 14 #1620
-          // 7182740397): when the current pay period opens, each minimum of the period just closed that its own
-          // payments met only in part (a known remainder: 0 < covered < due) becomes one carried line in this period,
-          // "carried from" its original date, ahead of this period's own minimums (oldest due first), so this period's
-          // payments pay it first. Only the immediately previous period rolls, only into the current one, and a carried
-          // line never rolls again. Nothing rolls when the card's occurrence this period is a recorded statement (it
-          // already includes the past-due amount). A card with no activity of its own this period still gets the line.
-          if (start === currentPeriodStart && previousPeriodStart && !(period.minimums || []).some(m => m.statement)) {
-            period.minimums = period.minimums || [];
-            const previous = state.periods.get(previousPeriodStart);
-            const previousKey = paymentPeriodKey(account, previousPeriodStart);
-            const incompleteFirstProof = billsNoteOnlyPeriods.has(previousKey)
-              && (ambiguousPaymentPeriods.has(previousKey)
-                || destinationUnconfirmed.some(leg => periodOf(leg.tx.date) === previousPeriodStart));
-            const priorMinimums = previous?.minimums || [];
-            // Rule 17 (#1765): a single, fully posted, named Bills pair may settle the one closed statement
-            // across payday even when it had no partial payment at close. Keep the original period intact:
-            // publish the late settlement on the carry with the statement's original identity.
-            const latePair = sortedPayments.length === 1 ? sortedPayments[0] : null;
-            const priorStatement = priorMinimums.length === 1 ? priorMinimums[0] : null;
-            const lateFullSettlement = priorStatement?.statement && priorStatement.covered === 0
-              && !(priorStatement.reserveCovered > 0) && !period.minimums.length && !reversedOut
-              && !cardIssues.has(account)
-              && !ambiguousPaymentPeriods.has(previousKey) && !ambiguousPaymentPeriods.has(paymentPeriodKey(account, start))
-              && !destinationUnconfirmed.some(leg => [previousPeriodStart, start].includes(periodOf(leg.tx.date)))
-              && latePair && latePair.cash.tx !== latePair.card.tx && latePair.scheduled === 0
-              && latePair.cash.tx.savingsPostingEvidence === 'posted' && latePair.card.tx.savingsPostingEvidence === 'posted'
-              && householdCashLocationId(latePair.cash.tx) === BILLS_ACCOUNT_ID
-              && latePair.cash.tx.date >= start && latePair.card.tx.date >= start
-              && (!priorStatement.reflectedThrough || latePair.cash.tx.date > priorStatement.reflectedThrough)
-              && confirmedCardPaymentNote(latePair, account) && effective.get(latePair) >= priorStatement.cents;
-            for (const m of priorMinimums) {
-              if (incompleteFirstProof) continue;
-              // Grok Bot (rule 17, #1620 7201859819): "partly paid" rests on confirmed card-payment notes only, never on
-              // a transfer's amount: every payment that covered part of it must be noted to this card.
-              // Owner rule (Dale, #821 7551918654): the minimum is what the issuer's statement sets. Only a shortfall
-              // against a statement minimum rolls; a payment below a planned or estimated amount carries nothing (#2379).
-              const knownPartial = m.statement === true && m.covered > 0 && m.covered < m.cents
+          // #2440. Read only the preceding state, never the sum of past
+          // states. A quiet payday does not forgive a confirmed minimum.
+          // Keep its original key and let each settled cent reduce it once.
+          period.minimums = period.minimums || [];
+          if (previous && start <= currentPeriodStart) {
+            const priorKey = paymentPeriodKey(account, priorStart);
+            const prior = previous.minimums || [];
+            const unplaced = destinationUnconfirmed.some(leg => periodOf(leg.tx.date) === priorStart
+              && !leg.tx.cardMinimumOwned && (!notePays(leg) || notePays(leg) === account));
+            const priorAmbiguous = ambiguousPaymentPeriods.has(priorKey);
+            const currentAmbiguous = ambiguousPaymentPeriods.has(paymentPeriodKey(account, start));
+            // Payment eligibility is checked independently for each posted pair below.
+            const statement = period.minimums.find(m => m.issuerCents > 0);
+            for (const m of prior) {
+              const due = m.issuerCents;
+              if (!(due > 0) || m.covered >= due || satisfied.has(m.id + '@' + m.scheduledDate)
+                  || represented.some(r => r.id === m.id && (r.date === m.scheduledDate || r.date === m.date))
+                  || (billsNoteOnlyPeriods.has(priorKey) && (priorAmbiguous || unplaced))) continue;
+              // Rule 17. Partial evidence must be attributable to this
+              // statement. A generic transfer cannot establish a remainder.
+              const knownPartial = m.covered > 0 && m.covered < due
                 && (m.payments || []).length && m.payments.every(part => part.confirmedNote);
-              if (m.carriedFrom || (!knownPartial && !(m === priorStatement && lateFullSettlement))) continue;
-              period.minimums.push({ id: m.id, scheduledDate: m.scheduledDate, date: m.date, cents: m.cents - m.covered,
-                covered: 0, carriedFrom: m.date, carriedInto: start });
+              if (m.covered > 0 && !knownPartial) continue;
+              const missed = m.covered === 0 && !m.partPaid;
+              // Zero in the purchase ledger alone does not prove nonpayment.
+              // An unassigned posted debit may already have settled via #1982.
+              if (missed && (priorAmbiguous || prior.filter(p => p.issuerCents > 0 && !p.carriedFrom).length > 1
+                  || (!m.carriedFrom && cardIssues.has(account))
+                  || (unplaced && !m.carriedFrom && payerSettled(account, priorStart, due)))) continue;
+              let open = due - m.covered;
+              if (statement) {
+                // A later issuer total can overlap an outstanding minimum.
+                // Keep its origin unresolved, never declare it settled by
+                // date alone. Only the uncovered difference needs another
+                // hold. A scheduled estimate cannot absorb any of it.
+                (statement.priorMinimums ||= []).push(...(m.priorMinimums || []), {
+                  obligationId: m.id, scheduledDate: m.scheduledDate, from: m.date, remaining: open / 100 });
+                const overlap = Math.min(open, statement.issuerCents - (statement.overlap || 0));
+                // Keep the unresolved bound even after a payment covers
+                // the newer statement. Recompute from the original proof.
+                const key = m.id + '@' + m.scheduledDate;
+                if (overlap && !unresolvedArrears.has(key)) unresolvedArrears.set(key, {
+                  obligationId: m.id, scheduledDate: m.scheduledDate, dueDate: m.date,
+                  maximumAdditional: overlap / 100, debtId: account });
+                statement.overlap = (statement.overlap || 0) + overlap;
+                open -= overlap;
+                if (!open) continue;
+              }
+              // The evidence needed to settle a previously untouched
+              // statement is stricter than the evidence needed to see it.
+              const held = missed && (unidentifiedOut > 0 || currentAmbiguous
+                || destinationUnconfirmed.some(leg => periodOf(leg.tx.date) === start));
+              period.minimums.push({ id: m.id, scheduledDate: m.scheduledDate, date: m.date, cents: open,
+                issuerCents: open, covered: 0, carriedFrom: m.date, carriedInto: start, partPaid: !missed,
+                held, missed, reflectedThrough: m.reflectedThrough, priorMinimums: m.priorMinimums });
             }
           }
+          previous = period;
+          priorStart = start;
           const minimums = (period.minimums || []).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+          // #2496. Only a closed set of verified Bills payments against this
+          // period's ordinary purchases can establish excess principal. Never
+          // apply that shortcut to an older hold or a scheduled allocation.
+          const interest = periodInterest.get(account) || 0;
+          const cutoffMinimum = minimums[0]?.reflectedThrough ? minimums[0] : null;
+          // #2496. A fully matched group refund before repayment reduces
+          // the charge base once. Keep gross purchases in the audit. Never
+          // reassign a later credit, an unused share or a prior purchase.
+          const refund = period.refunds.length === 1 && period.refunds[0];
+          const netGroup = refund && period.purchases.length === 1 && !cutoffMinimum
+            && refunded > 0 && refunded < purchased && refund.original === period.purchases[0]
+            && !refund.tx.annualFeeReversalOf && refund.tx.parentId != null
+            && refund.original.date <= refund.tx.date && refunded === savingsCents(-refund.tx.amount)
+            && sortedPayments.every(p => refund.tx.date < p.cash.tx.date && refund.tx.date < p.card.tx.date);
+          const cashTarget = Math.max(purchased + interest - (netGroup ? refunded : 0), minimums[0]?.cents ?? 0);
+          // OD-044. A qualified, unambiguous posted note already proves
+          // the destination. Its later issuer mirror is the same debit.
+          const confirmedDestination = pair => pair.cash.tx !== pair.card.tx
+            || incumbentNotePays(pair.cash) === account;
+          // A payment alone proves cash left Bills, not the total spent.
+          // With a missing card feed the Credit fallback still reserves
+          // the minimum. Do not also classify a guessed excess as debt.
+          const ownSync = Array.isArray(packet?.syncEvidence) ? packet.syncEvidence.filter(row => row?.id === account) : [];
+          // A verified Bills payment can pay principal even when there are
+          // no purchases on this card. Only use the existing payer proof
+          // with a fresh feed and a single current-cycle cash obligation.
+          const freshPrincipal = !cutoffMinimum && !period.refunds.length && paidIn > cashTarget
+            && (ownSync[0]?.cardLagDays == null || ownSync[0].cardLagDays === 0)
+            && !unpostedInterest.has(account);
+          const principalOnly = freshPrincipal && !purchased && !period.purchases.length && sortedPayments.length > 0;
+          const notedOnly = billsNoteOnlyPeriods.has(paymentPeriodKey(account, start));
+          const notePrincipal = notedOnly && freshPrincipal
+            && sortedPayments.length === 1 && sortedPayments[0].cash.tx === sortedPayments[0].card.tx
+            && billsNoteCard(sortedPayments[0].cash.tx) === account;
+          const ownPeriod = ownSync.length === 1 && ownSync[0].role === 'revolving-credit'
+            && ownSync[0].syncEvidence === 'proven' && !ownSync[0].reason
+            && (ownSync[0].fields?.last_fetch === true || ownSync[0].fields?.plaid_last_successful_update === true)
+            && start === currentPeriodStart && (purchased > 0 || principalOnly || (cutoffMinimum && interest > 0 && paidIn > 0))
+            && !priorOutstanding && !issues.length
+            && !payDownOnly.has(account) && !cardIssues.has(account)
+            && (!period.refunds.length || netGroup) && !period.reversals.length
+            && !ambiguousPaymentPeriods.has(paymentPeriodKey(account, start))
+            && (!notedOnly || notePrincipal)
+            && minimums.length <= 1 && minimums.every(m => !m.carriedFrom && !m.missed && !m.held)
+            && (cutoffMinimum ? paidIn >= purchased : paidIn > cashTarget)
+            && period.purchases.every(ordinaryPurchase)
+            && sortedPayments.every(pair => !pair.scheduled && (confirmedDestination(pair) || notePrincipal)
+              && householdCashLocationId(pair.cash.tx) === BILLS_ACCOUNT_ID
+              && pair.cash.tx.savingsPostingEvidence === 'posted' && pair.card.tx.savingsPostingEvidence === 'posted'
+              && periodOf(pair.cash.tx.date) === start && periodOf(pair.card.tx.date) === start
+              && !laterPayments.has(pair.cash.tx) && !returnedAfter(account, pair.cash.tx.date, pair).length && !excludeMinimum(pair));
+          let allocatedLater = false;
+          const sharedMinimums = [];
+          let unmatchedPrincipalDay = null;
           for (const pair of sortedPayments) {
-            let amount = effective.get(pair), toMinimum = 0;
+            while (feeCredits.length && feeCredits[0].tx.date < pair.card.tx.date) applyLinkedRefund(feeCredits.shift());
+            let amount = effective.get(pair), toMinimum = 0, shareable = 0;
             const minimumParts = [];
+            const carriedOverlap = [];
             const confirmedNote = confirmedCardPaymentNote(pair, account);
-            // #1916 (Grok Bot, rule 17, 2026-12-02): only the debit's own account shows who paid, and only a debit
-            // from the Bills account releases the Bills row. A payment any other household account funded (the
-            // reserve, the weekly account) never meets a minimum assigned to Bills: it stays out of `covered`.
-            // A noted one still counts toward the card's own minimum in the card section, so it is tracked apart
-            // (`reserveCovered`) and only the issuer-minimum export Credit reads adds it back.
-            const reserveFunded = householdCashLocationId(pair.cash.tx) !== BILLS_ACCOUNT_ID;
+            const payer = householdCashLocationId(pair.cash.tx);
+            const reserveFunded = payer !== BILLS_ACCOUNT_ID;
+            // The close and reserve can use matched outside cash without changing bill or Credit evidence.
+            const outsideClosePayment = opts.closeFunding && payer && reserveFunded
+              && pair.cash.tx !== pair.card.tx && !cardPaymentDestinationConflict(pair.cash.tx)
+              && !pair.scheduled && !pairReturned(pair) && !returnedAfter(account, pair.cash.tx.date, pair).length
+              && pair.cash.tx.savingsPostingEvidence === 'posted' && pair.card.tx.savingsPostingEvidence === 'posted';
+            const outsideCloseParts = [];
             let reserveTaken = 0;
-            for (const minimum of minimums) {
-              if (reserveFunded && !confirmedNote) continue;
+            const outsideParts = [];
+            // A debit already assigned to the next statement cannot pay a
+            // prior minimum just because both dates share a pay period.
+            // Consume only the statement's remaining cents before purchases.
+            const excluded = excludeMinimum(pair);
+            const assigned = laterPayments.get(pair.cash.tx);
+            const later = assigned && assigned.account === account && assigned.start === start
+              && minimums.some(m => !m.carriedFrom) && minimums.every(m => m.date < pair.cash.tx.date)
+              && !pairReturned(pair) && !pair.scheduled;
+            if (later) {
+              allocatedLater = true;
+              const open = earlyMet.get(assigned.key) ?? assigned.cents;
+              toMinimum = Math.min(amount, open);
+              earlyMet.set(assigned.key, open - toMinimum);
+              if (toMinimum) minimumParts.push({ obligationId: assigned.obligationId,
+                scheduledDate: assigned.scheduledDate, amount: toMinimum / 100 });
+            }
+            for (const minimum of later || excluded ? [] : minimums) {
+              if (reserveFunded && !outsideClosePayment && (!confirmedNote || pair.scheduled || pairReturned(pair)
+                  || returnedAfter(account, pair.cash.tx.date, pair).length
+                  || pair.cash.tx.savingsPostingEvidence !== 'posted'
+                  || pair.card.tx.savingsPostingEvidence !== 'posted')) continue;
               // A carried line is paid down only by a payment noted to this card (Grok Bot, rule 17): an unnamed
               // transfer-to-card is often purchase backfill, so it pays the period's own minimum and purchases instead.
-              if (minimum.carriedFrom && !confirmedNote) continue;
+              if (minimum.carriedFrom && !confirmedNote && !outsideClosePayment) continue;
+              if (minimum.held) continue;
+              // Split payments count independently. Only a pay-down-only
+              // card can use its existing single-leg payment identity.
+              if (minimum.missed && (pair.scheduled !== 0
+                  || (pair.cash.tx === pair.card.tx && !payDownOnly.has(account))
+                  || pair.cash.tx.savingsPostingEvidence !== 'posted' || pair.card.tx.savingsPostingEvidence !== 'posted'
+                  || (reserveFunded && !outsideClosePayment)
+                  || pair.cash.tx.date < start || pair.card.tx.date < start)) continue;
               // The issuer's minimum still owing already reflects this payment: the
               // cutoff reads the household debit's own date, as the other two readers do.
               if (minimum.reflectedThrough
                 && (pair.cash?.tx?.date || pair.date || pair.card.tx.date) <= minimum.reflectedThrough) continue;
               if (reserveFunded) {
-                const reserveTake = Math.min(amount - reserveTaken, minimum.cents - minimum.covered - (minimum.reserveCovered || 0));
+                const reserveTake = Math.min(amount - reserveTaken, minimum.cents - minimum.covered);
                 if (reserveTake <= 0) continue;
-                minimum.reserveCovered = (minimum.reserveCovered || 0) + reserveTake; reserveTaken += reserveTake;
+                minimum.covered += reserveTake;
+                reserveTaken += reserveTake;
+                if (outsideClosePayment) outsideCloseParts.push({ obligationId: minimum.id,
+                  scheduledDate: minimum.scheduledDate, amount: reserveTake / 100, carried: !!minimum.carriedFrom,
+                  appliedBeforeCarry: confirmedNote && !minimum.carriedFrom && !minimum.missed });
+                (minimum.payments = minimum.payments || []).push({ creditRef: pair.card.tx.coverageRef, cents: reserveTake, confirmedNote });
+                if (!minimum.carriedFrom && !minimum.missed) {
+                  outsideParts.push({ account, obligationId: minimum.id, scheduledDate: minimum.scheduledDate,
+                    outsideCents: reserveTake, debitDate: pair.cash.tx.date });
+                  const key = account + '@' + start;
+                  outsideMinimums.set(key, (outsideMinimums.get(key) || 0) + reserveTake);
+                }
                 continue;
               }
               const take = Math.min(amount - toMinimum, minimum.cents - minimum.covered);
               if (take <= 0) continue;
               minimum.covered += take; toMinimum += take;
+              // #2496. A posted Bills payment can satisfy this period's
+              // minimum and its purchases. Never borrow an older statement,
+              // a different payday's debit or a returned payment.
+              if (!minimum.carriedFrom && !minimum.missed && !pair.scheduled
+                  && !pairReturned(pair) && !returnedAfter(account, pair.cash.tx.date, pair).length
+                  && confirmedDestination(pair) && !payDownOnly.has(account)
+                  && periodOf(pair.cash.tx.date) === start && periodOf(pair.card.tx.date) === start
+                  && pair.cash.tx.savingsPostingEvidence === 'posted' && pair.card.tx.savingsPostingEvidence === 'posted')
+                shareable += take;
+              if (minimum.carriedFrom && confirmedNote && !minimum.reflectedThrough)
+                carriedOverlap.push({ start: periodOf(minimum.carriedFrom), cents: take });
               (minimum.payments = minimum.payments || []).push({ creditRef: pair.card.tx.coverageRef, cents: take, confirmedNote });
               minimumParts.push({ obligationId: minimum.id, scheduledDate: minimum.scheduledDate, amount: take / 100 });
             }
             amount -= toMinimum;
             pair.minimumCents = toMinimum; pair.minimumParts = minimumParts;
             if (repaymentCarryCandidates && start === currentPeriodStart)
-              pair.confirmedMinimumCents = confirmedNote ? toMinimum : 0;
-            const { taken, left } = consume(state, amount, 'covered', 'aggregate-coverage');
+              pair.confirmedMinimumCents = confirmedNote && !later ? toMinimum : 0;
+            // A surviving group can prove one minimum without proving
+            // which payment remained. Its gross remainder cannot repay
+            // purchases, prior debt or a second statement.
+            const holdRemainder = excluded || returnedAfter(account, pair.cash.tx.date, pair).length > 0;
+            // RF5: a Savings repayment takes only its matched goal purchase. Its other cents are a card cash fact
+            // (credit) only. They cannot release any unrelated purchase reserve, including older debt.
+            const savingsLeg = savingsLegOf(pair.cash.tx);
+            const matched = savingsLeg && savingsMatches.has(pair) ? [].concat(savingsMatches.get(pair)) : [];
+            // Each matched purchase must be untouched by anything but its own matched Savings repayments; a split purchase stays
+            // reserved until its last matched repayment, and a part that takes nothing leaves the later parts unmatched too.
+            const owed = row => savingsOwed.has(row) ? savingsOwed.get(row) : savingsCents(row.amount);
+            const intact = matched.length > 0 && matched.every(row => remainingCents(row) === owed(row));
+            for (const row of matched) {
+              const open = (savingsOpen.get(row) || 1) - 1;
+              savingsOpen.set(row, open);
+              if (open <= 0) savingsReserved.delete(row);
+            }
+            const { taken, left } = holdRemainder ? { taken: [], left: amount }
+              : !savingsLeg ? consume(state, amount, 'covered', 'aggregate-coverage')
+                : intact ? consume(state, amount, 'covered', 'savings-goal-match', new Set(matched)) : { taken: [], left: amount };
+            for (const row of matched) savingsOwed.set(row, intact && !holdRemainder
+              ? owed(row) - taken.filter(part => part.ref === row.ref).reduce((sum, part) => sum + part.cents, 0) : NaN);
             // Household chequing only: a Savings (reserve) funded payment's cents
             // already left the Savings pool, never Balance After Deductions' cash.
             let beyond = left;
             // A carried line is not the period's own minimum: a payment beyond it still meets the card's next minimum early.
-            if (payDownOnly.has(account) && left > 0 && !minimums.some(m => !m.carriedFrom)) {
+            if (!holdRemainder && payDownOnly.has(account) && left > 0 && !minimums.some(m => !m.carriedFrom)) {
               const next = minimumRows.filter(row => row.debtId === account)
                 .flatMap(row => obligationOccurrences(row, addDays(start, 1), addDays(start, 120))
                   .map(occurrence => ({ key: row.id + '@' + (occurrence.scheduledDate || occurrence.date),
@@ -1017,55 +1655,183 @@
                 beyond -= meet;
               }
             }
-            if (payDownOnly.has(account) && beyond > 0
-              && HOUSEHOLD_CHEQUING_IDS.indexOf(householdCashLocationId(pair.cash.tx)) !== -1
-              && pair.cash.tx.accountRole === 'household-cash') {
+            const alreadyPostedBeyond = payDownOnly.has(account) && beyond > 0
+              && HOUSEHOLD_CHEQUING_IDS.includes(payer) && pair.cash.tx.accountRole === 'household-cash' ? beyond : 0;
+            if (alreadyPostedBeyond) {
               // Never blank: cash that left Bills above the minimum is gone whether or not the card also holds an unexpected
               // row this period. That row holds only its own effect (cardIssue); it never hides this payment.
               payDownBeyond.push({ account, accountLabel: label(account), date: pair.cash.tx.date, cents: beyond });
             }
+            // #2482. A pay-down-only card already has a separate deduction.
+            // Other cards' residual principal is outside both the period
+            // minimum and purchase holds. Savings payments never use this cash.
+            if (left > 0 && !payDownOnly.has(account) && pair.cash.tx.accountRole === 'household-cash'
+                && HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(pair.cash.tx))
+                && (!unmatchedPrincipalDay || pair.cash.tx.date > unmatchedPrincipalDay)) unmatchedPrincipalDay = pair.cash.tx.date;
             // #843 finding 11: purchase cents a Savings leg paid. Those cents
             // already left the Savings pool; Bills never pays them.
             if (householdCashLocationId(pair.cash.tx) === DESIGNATED_RESERVE_ID || pair.cash.tx.accountRole === 'household-reserve') {
               for (const part of taken) savingsFundedByRef.set(part.ref, (savingsFundedByRef.get(part.ref) || 0) + part.cents);
             }
             const backfill = amount - left;
+            const debit = pair.cash.tx;
+            if (!pair.scheduled && (!payDownOnly.has(account) || outsideClosePayment) && confirmedDestination(pair)
+                && (!reserveFunded || outsideClosePayment) && debit.coverageRef
+                && debit.savingsPostingEvidence === 'posted' && pair.card.tx.savingsPostingEvidence === 'posted'
+                && !excluded && !later && effective.get(pair) > 0) {
+              const closedMinimum = minimums.length === 1 ? minimums[0] : null;
+              const closedStart = closedMinimum?.carriedFrom && periodOf(closedMinimum.carriedFrom);
+              // A verified pair can pay the carried minimum on its own or
+              // alongside ordinary purchases from the same pay period.
+              // The bill ledger still applies its stricter minimum proof.
+              const sharedByPair = !holdRemainder && !pairReturned(pair) && !toMinimum && closedStart
+                && !closedMinimum.held && !closedMinimum.reflectedThrough && pair.cash.tx !== pair.card.tx
+                && !cardPaymentDestinationConflict(debit)
+                && taken.every(part => periodOf(part.date) === closedStart && ordinaryPurchase(part));
+              const closeMinimumParts = sharedByPair ? [{
+                obligationId: closedMinimum.id, scheduledDate: closedMinimum.scheduledDate,
+                amount: Math.min(effective.get(pair), closedMinimum.cents - closedMinimum.covered) / 100,
+                carried: true,
+              }] : minimumParts;
+              const overlap = holdRemainder || pairReturned(pair) ? [] : carriedOverlap.map(part => ({
+                cents: part.cents,
+                refs: state.queue.filter(row => periodOf(row.date) === part.start && ordinaryPurchase(row))
+                  .map(row => row.ref),
+              }));
+              closeDebits.set(debit.coverageRef, {
+                ref: debit.coverageRef, account, date: debit.date, cents: effective.get(pair), payer,
+                minimumParts: reserveFunded ? outsideCloseParts : closeMinimumParts,
+                carriedOverlap: overlap, purchases: taken, sharedPurchases: [], excess: alreadyPostedBeyond,
+              });
+            }
             used.add(pair.card.tx.coverageRef); used.add(pair.cash.tx.coverageRef);
+            const residualPurpose = left > 0 ? (holdRemainder ? 'other' : 'prior-debt') : null;
             derivedPolicy.payments.push({ id: pair.card.tx.coverageRef, confirmed: true, derived: true,
               debitRef: pair.cash.tx.coverageRef, creditRef: pair.card.tx.coverageRef,
               allocations: taken.map(part => ({ purchaseRef: part.ref, amount: part.amount })),
               otherAmount: (left + pair.scheduled + toMinimum) / 100,
-              otherPurpose: left > 0 ? 'prior-debt' : pair.scheduled + toMinimum > 0 ? 'required-payment' : null });
+              otherPurpose: residualPurpose || (pair.scheduled + toMinimum > 0 ? 'required-payment' : null) });
             payments.push(withCoverageCard({ id: pair.card.tx.coverageRef, date: pair.card.tx.date, accountLabel: label(account),
               status: 'reconciled', amount: pair.card.cents / 100, backfill: backfill / 100,
-              cardPayment: left / 100, otherPurpose: left > 0 ? 'prior-debt' : null,
+              cardPayment: left / 100, otherPurpose: residualPurpose,
               ...(pair.scheduled > 0 ? { scheduledPayment: pair.scheduled / 100 } : {}),
               minimumPayment: toMinimum / 100, minimumOccurrences: minimumParts,
               ...(effective.get(pair) !== pair.card.cents - pair.scheduled
                 ? { reversed: (pair.card.cents - pair.scheduled - effective.get(pair)) / 100 } : {}),
               purchases: taken.map(({ cents, ...part }) => part), satisfiesMinimum: false, basis: 'aggregate-pay-period' }, account));
+            if (outsideParts.length) minimumPurchaseOffsets.set(payments.at(-1), outsideParts);
+            if (shareable) sharedMinimums.push({ record: derivedPolicy.payments.at(-1), payment: payments.at(-1), shareable,
+              closeDebit: closeDebits.get(pair.cash.tx.coverageRef) });
             paymentLinks?.set(pair.card.tx.coverageRef, { index: payments.length - 1,
               refs: [pair.cash.tx.coverageRef, pair.card.tx.coverageRef, ...taken.map(part => part.ref)] });
           }
           // Credit consumes the same posted allocations as Bills when a statement already
           // includes earlier payments. Keep the per-occurrence remainder for pending progress.
-          if (issuerRows?.length && minimums.some(minimum => minimum.reflectedThrough)) {
+          if (opts.paymentDiagnostics && (allocatedLater || minimums.some(minimum => minimum.reflectedThrough || minimum.carriedFrom))) {
+            if (allocatedLater) laterMinimumPeriods.add(account + '@' + start);
             issuerMinimumsByPeriod.set(account + '@' + start, minimums.map(minimum => ({
               cutoff: minimum.reflectedThrough || null,
-              remaining: Math.max(0, minimum.cents - minimum.covered - (minimum.reserveCovered || 0))
+              remaining: Math.max(0, minimum.cents - minimum.covered)
             })));
+          }
+          // Only release the part still protected after ordinary allocations.
+          // This is a reserve offset, never a second payment or cash receipt.
+          for (const { record, payment, shareable, closeDebit } of sharedMinimums) {
+            let sharedMinimum = shareable;
+            // RF3 (v3.0 p.17): the same posted dollars also repay the card's purchases. This period's purchases
+            // come first (Credit already relieves a paid minimum against them). Any rest repays the card's
+            // earlier open purchases, oldest first, so a prior-period purchase is not reserved a second time.
+            // An owner-confirmed opening carry row has no transaction to classify; its opening entry is the proof.
+            const thisPeriod = new Set(period.purchases);
+            const confirmedOpening = row => !thisPeriod.has(row) && !byRef.has(row.ref)
+              && row.audit.some(entry => entry.kind === 'confirmed-opening');
+            for (const row of [...period.purchases, ...state.queue.filter(row => !thisPeriod.has(row))]) {
+              const take = Math.min(sharedMinimum, remainingCents(row));
+              if (take <= 0) continue;
+              if (!ordinaryPurchase(row) && !confirmedOpening(row)) continue;
+              row.covered = (savingsCents(row.covered) + take) / 100;
+              row.audit.push({ kind: 'minimum-overlap', amount: take / 100 });
+              if (opts.closeFunding) closeDebit?.sharedPurchases.push({ ref: row.ref, cents: take });
+              // Retain the allocation's purchase identity privately. Dates and amounts cannot establish it.
+              const offsets = minimumPurchaseOffsets.get(payment) || [];
+              offsets.push({ id: byRef.get(row.ref)?.id, account, cents: take });
+              minimumPurchaseOffsets.set(payment, offsets);
+              // Reclassify this part of the actual debit in the Bills
+              // funding breakdown. Its cash allocation must still sum to
+              // the observed payment, including any older principal.
+              const part = record.allocations.find(p => p.purchaseRef === row.ref);
+              if (part) part.amount = (savingsCents(part.amount) + take) / 100;
+              else record.allocations.push({ purchaseRef: row.ref, amount: take / 100 });
+              record.otherAmount = (savingsCents(record.otherAmount) - take) / 100;
+              if (!record.otherAmount) record.otherPurpose = null;
+              sharedMinimum -= take;
+              if (!sharedMinimum) break;
+            }
+            // purchases and backfill describe the exclusive part of the
+            // debit. This overlap is already included in minimumPayment.
+            if (shareable > sharedMinimum) payment.minimumOverlap = (shareable - sharedMinimum) / 100;
+            state.queue = state.queue.filter(row => remainingCents(row) > 0);
+          }
+          for (const refund of feeCredits) applyLinkedRefund(refund);
+          // A remaining issuer minimum is still reserved separately.
+          // Only the part actually applied can overlap posted payments.
+          // Keep the transfer hold on cutoff cases even when we can
+          // account for the extra cash in projected Surplus.
+          const targetPaid = cutoffMinimum ? Math.max(purchased + interest, cutoffMinimum.covered) : cashTarget;
+          // Carry the verified paid charge base internally, including
+          // exact payments where no excess principal will be emitted.
+          if (opts.paymentDiagnostics && cutoffMinimum && ownPeriod && !allocatedLater && !state.queue.length) {
+            issuerMinimumsByPeriod.get(account + '@' + start)[0].paidCharges = {
+              purchased, total: purchased + interest, paid: Math.min(paidIn, purchased + interest),
+            };
+          }
+          const excessProven = ownPeriod && !allocatedLater && !state.queue.length && paidIn > targetPaid
+            && minimums.every(m => m === cutoffMinimum || m.covered === m.cents);
+          if (excessProven) {
+            // Date the excess on the debit that actually crossed the target.
+            // The cash stock already includes it. Only the income-led close
+            // needs the extra deduction, via the existing principal term.
+            let needed = targetPaid;
+            for (const pair of sortedPayments.slice().sort((a, b) => a.cash.tx.date.localeCompare(b.cash.tx.date))) {
+              const applied = Math.min(pair.card.cents, needed);
+              needed -= applied;
+              if (pair.card.cents > applied) {
+                const excess = pair.card.cents - applied;
+                const debit = closeDebits.get(pair.cash.tx.coverageRef);
+                if (debit) debit.excess = excess;
+                payDownBeyond.push({ account, accountLabel: label(account),
+                  date: pair.cash.tx.date, spendingCardExcess: true, cents: excess });
+              }
+            }
+          }
+          // Keep existing transfer and carry restrictions on the newly recognized principal.
+          if ((!excessProven || cutoffMinimum || principalOnly || notePrincipal) && unmatchedPrincipalDay && (!principalDay || unmatchedPrincipalDay > principalDay)) {
+            // Another card's or period's unproved principal still blocks the transfer.
+            principalDay = unmatchedPrincipalDay;
+          }
+          // When every posted dollar already sits inside this period's
+          // budget, changing which receipt belongs to which named debit
+          // cannot change the deduction. Cash and settlement stay held.
+          const named = namedGroups.length === 1 && namedGroups[0];
+          if (named && named.account === account && start === currentPeriodStart
+              && !priorOutstanding && !interest && !allocatedLater && !cutoffMinimum
+              && minimums.length === 1 && !minimums[0].held && !minimums[0].carriedFrom && !minimums[0].missed
+              && minimums[0].covered === minimums[0].cents && minimums[0].cents > 0
+              && paidIn > 0 && paidIn <= purchased && period.purchases.every(ordinaryPurchase)
+              && !period.refunds.length && !period.reversals.length
+              && ownSync.length === 1 && ownSync[0].role === 'revolving-credit' && ownSync[0].syncEvidence === 'proven' && !ownSync[0].reason
+              && (ownSync[0].fields?.last_fetch === true || ownSync[0].fields?.plaid_last_successful_update === true)
+              && (ownSync[0].cardLagDays == null || ownSync[0].cardLagDays === 0)
+              && sortedPayments.length === named.cash.length
+              && sortedPayments.every(p => !p.scheduled && named.cash.includes(p.cash) && !laterPayments.has(p.cash.tx))
+              && [...named.cash, ...named.receipts].every(l => periodOf(l.tx.date) === start)) {
+            independentPlan = { account, start, purchased, paidIn, receipts: new Set(named.receipts.map(r => r.tx.coverageRef)) };
           }
           const shortfall = state.queue.reduce((sum, row) => sum + Math.max(0, remainingCents(row)), 0);
           if (repaymentCarryCandidates && start === previousPeriodStart && purchased > 0) {
             // Use the observed purchase cohort and gross settled card payments. The minimum-first
             // cash ledger's shortfall can be larger, so reserve coverage is a bound, not the target.
-            const ordinary = period.purchases.every(row => {
-              const tx = byRef.get(row.ref);
-              const kind = classifyCurrentPeriodTransaction(tx, plan, { packet });
-              return tx?.pending === false && tx.savingsPostingEvidence === 'posted'
-                && !tx.representedBill && kind.kind === 'spend' && kind.householdSpending === true
-                && !kind.tagged && !kind.needsConfirmation;
-            });
+            const ordinary = period.purchases.every(ordinaryPurchase);
             const pendingPriorPurchase = ordered.some(row => row.accountId === account && row.pending
               && periodOf(row.date) === previousPeriodStart);
             repaymentCarryCandidates.set(account, { start: currentPeriodStart, previousStart: previousPeriodStart,
@@ -1090,6 +1856,7 @@
               paymentRefs: (minimum.payments || []).map(part => part.creditRef),
               paymentIndexes: (minimum.payments || []).map(part => paymentIndex.get(part.creditRef)),
               ...(minimum.carriedFrom ? { carriedFrom: minimum.carriedFrom, carriedInto: minimum.carriedInto, debtId: account } : {}),
+              ...(minimum.priorMinimums ? { priorMinimums: minimum.priorMinimums } : {}),
               trust: 'calculated' });
           }
           if (period.carryOnly && !minimums.length) continue;
@@ -1442,9 +2209,14 @@
     if (billsBalance == null || (belowReserve && !verifiedShortfall && !unconfirmedShortfall)) issue('coverage-bills-backing-unconfirmed');
     // An unconfirmed destination degrades only on its own. When anything else
     // already withholds, it withholds with it exactly as before.
-    if (issues.length) for (const leg of destinationUnconfirmed) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
-    if (issues.length) for (const leg of purposeUnconfirmed) issue('coverage-payment-or-credit-purpose-unconfirmed', leg.tx.coverageRef);
-    if (issues.length) for (const leg of sourceUnconfirmed) issue('coverage-payment-source-unconfirmed', leg.tx.coverageRef);
+    // SEAM1 (Amendment 3.1-2): Bills cash backing alone changes cash status only; it never
+    // turns a card's estimate leg into a card hold.
+    // SEAM1-r3 fix 1 (Amendment 3.1-1): which bank debit matches which issuer credit changes no card's spending and no
+    // other card's figures, so a pairing ambiguity alone never turns another estimate leg into a withholding issue.
+    const withholding = issues.some(row => row.code !== 'coverage-bills-backing-unconfirmed' && row.code !== 'coverage-payment-pair-ambiguous');
+    if (withholding) for (const leg of destinationUnconfirmed) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
+    if (withholding) for (const leg of purposeUnconfirmed) issue('coverage-payment-or-credit-purpose-unconfirmed', leg.tx.coverageRef);
+    if (withholding) for (const leg of sourceUnconfirmed) issue('coverage-payment-source-unconfirmed', leg.tx.coverageRef);
     // Display-only proof for a native predecessor claimed by several
     // postings. The existing coverage reference intentionally collides;
     // use the original packet's complete certified group, not byRef's first
@@ -1485,9 +2257,16 @@
         || savingsCents(row.remaining) !== incumbent) return null;
       return { scope: { cardId: card, budgetRow, periodStart: cycle.start }, extraCents: upper - incumbent };
     }
+    // A single identified pending credit affects its own card. Unassigned
+    // posted debits remain unallocated. Preserve every shared financial hold.
+    let pendingCreditDisplay = null, pendingCreditPeers = null;
     const refreshHoldCards = (() => {
-      if (!aggregate || !validOpening || cardIssues.size || !issues.length || issues.some(row => !row.ref)
-        || purposeUnconfirmed.length || sourceUnconfirmed.length || paymentReversalSeen || packet.observationAsOf !== asOf
+      // A verified balance below the required reserve blocks spending authority.
+      // It does not invalidate another card's dated purchase evidence.
+      const fundingHold = belowReserve && issues.some(row => row.code === 'coverage-bills-backing-unconfirmed');
+      const displayIssues = fundingHold ? issues.filter(row => row.code !== 'coverage-bills-backing-unconfirmed') : issues;
+      if (!aggregate || !validOpening || cardIssues.size || !displayIssues.length || displayIssues.some(row => !row.ref)
+        || sourceUnconfirmed.length || paymentReversalSeen || packet.observationAsOf !== asOf
         || !verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true))) return null;
       const all = Array.isArray(packet.transactions) ? packet.transactions : [];
       // The incumbent leaves these debits unallocated. Current verified Bills
@@ -1496,25 +2275,107 @@
       // preventing display of the other observations. Keep the original issue
       // in the financial result, and exclude it only from the display proof.
       const cycleStart = spendingCycle(plan, asOf)?.start;
-      const displayOnly = new Set();
-      for (const { tx, cents } of destinationUnconfirmed) {
+      const displayOnly = new Set(); let includesReserve = false;
+      // Spending debits are hard issues, never financial estimate legs.
+      // Resolve only their display references, without changing cash or allocation.
+      const debits = destinationUnconfirmed.slice();
+      for (const issue of displayIssues) {
+        if (issue.code !== 'coverage-payment-destination-unconfirmed'
+          || destinationUnconfirmed.some(leg => leg.tx.coverageRef === issue.ref)) continue;
+        const tx = all.find(row => row?.coverageRef === issue.ref);
+        if (!tx || householdCashLocationId(tx) === BILLS_ACCOUNT_ID) return null;
+        debits.push({ tx, cents: money(tx) });
+      }
+      const scopedProof = debits.length !== destinationUnconfirmed.length || purposeUnconfirmed.length > 0;
+      if (scopedProof) {
+        const fresh = (id, role) => {
+          const rows = Array.isArray(packet.syncEvidence) && packet.syncEvidence.filter(row => row?.id === id);
+          return rows?.length === 1 && rows[0].role === role && rows[0].syncEvidence === 'proven'
+            && !rows[0].reason && !rows[0].cardLagDays;
+        };
+        if (packet.transactionCoverage !== 'complete' || packet.pendingCoverage !== 'complete'
+          || all.some(tx => tx && (
+            (tx.accountRole === 'revolving-credit' && !fresh(cardId(tx), tx.accountRole))
+            || (tx.accountRole === 'household-reserve' && paymentLike(tx)
+              && (definiteNotedCard(tx) || tx.cardPaymentDestination || tx.minimumCategoryDebt))
+            || ((tx.isGroup || tx.isLedgerGroup || tx.parentId != null)
+              && !(tx.accountRole === 'household-cash' && tx.date < cycleStart
+                && transactionPendingState(tx) === 'posted' && !paymentLike(tx)
+                && fresh(householdCashLocationId(tx), tx.accountRole)))))
+          || debits.some(({ tx }) => {
+            const payer = householdCashLocationId(tx);
+            const eligible = tx.accountRole === 'household-cash' && HOUSEHOLD_CHEQUING_IDS.includes(payer)
+              || tx.accountRole === 'household-reserve' && payer === DESIGNATED_RESERVE_ID;
+            return !eligible || !fresh(payer, tx.accountRole) || tx.cardPaymentIdentity !== true
+              || definiteNotedCard(tx) || tx.cardPaymentDestination || tx.minimumCategoryDebt
+              || tx.pending !== false || !unit(tx) || tx.supersededByPostedId != null || tx.supersedesPendingId != null;
+          })) return null;
+      }
+      for (const { tx, cents } of debits) {
         if (!cycleStart || !tx?.coverageRef || tx.id == null || tx.id === ''
           || all.filter(row => row?.coverageRef === tx.coverageRef).length !== 1
           || all.filter(row => row?.id != null && String(row.id) === String(tx.id)).length !== 1
-          || householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || !(cents > 0)
+          || (!scopedProof && ![BILLS_ACCOUNT_ID, DESIGNATED_RESERVE_ID].includes(householdCashLocationId(tx))) || !(cents > 0)
           || transactionPendingState(tx) !== 'posted' || tx.savingsPostingEvidence !== 'posted'
           || spendingCycle(plan, tx.date)?.start !== cycleStart || cardPaymentDestinationConflict(tx)
           || tx.parentId != null || tx.isGroup || tx.representedBill || tx.pendingBillCopy || tx.pendingMatchingCardPaidBill
           || tx.contradictoryEvidence || tx.pendingPostedDuplicate || tx.pendingPostedAmbiguous) return null;
+        if (householdCashLocationId(tx) !== BILLS_ACCOUNT_ID) includesReserve = true;
         displayOnly.add(tx.coverageRef);
       }
       const refs = new Map();
-      for (const issue of issues) {
+      for (const issue of displayIssues) {
         if (issue.code === 'coverage-payment-destination-unconfirmed' && displayOnly.has(issue.ref)) continue;
         if (!refs.has(issue.ref)) refs.set(issue.ref, []);
         refs.get(issue.ref).push(issue);
       }
-      if (!refs.size) return null;
+      if (!refs.size) {
+        // A debit alone excludes no card and cannot authorize a display plan.
+        if (scopedProof && !purposeUnconfirmed.length)
+          pendingCreditDisplay = { cardId: null, start: cycleStart, isolated: false };
+        return null;
+      }
+      if (scopedProof && refs.size !== 1) return null;
+      if (cycleStart) {
+        // Every unresolved credit must be a distinct dated row on a known
+        // card. A single unscoped issue prevents any peer exception.
+        const affected = new Set();
+        for (const [ref, problems] of refs) {
+          const rows = all.filter(row => row?.coverageRef === ref);
+          const tx = rows[0], id = tx && cardId(tx);
+          if (!(problems.length === 1 && problems[0].code === 'coverage-payment-or-credit-purpose-unconfirmed'
+            && rows.length === 1 && id && tx.accountRole === 'revolving-credit'
+            && tx.id != null && tx.id !== '' && all.filter(t => String(t?.id) === String(tx.id)).length === 1
+            && (purposeUnconfirmed.length
+              ? purposeUnconfirmed.length === 1 && purposeUnconfirmed[0].tx === tx && tx.pending === false
+                && transactionPendingState(tx) === 'posted' && tx.savingsPostingEvidence === 'posted'
+              : tx.pending === true && transactionPendingState(tx) === 'pending')
+            && unit(tx) && money(tx) < 0
+            && spendingCycle(plan, tx.date)?.start === cycleStart && tx.parentId == null && !tx.isGroup
+            && !tx.isLedgerGroup && !tx.contradictoryEvidence && !tx.pendingPostedDuplicate && !tx.pendingPostedAmbiguous
+            && tx.supersededByPostedId == null && tx.supersedesPendingId == null)) {
+            affected.clear();
+            break;
+          }
+          affected.add(id);
+        }
+        if (scopedProof) {
+          // The excluded card stays held. Never enter the isolated-credit
+          // projection or the replacement fallback with these issues.
+          if (affected.size) pendingCreditDisplay = { cardId: [...affected][0], start: cycleStart, isolated: false };
+          return null;
+        }
+        if (affected.size && (refs.size > 1 || fundingHold)) {
+          // Display only. Neither reserves nor cash use these peer observations.
+          pendingCreditPeers = { excluded: [...affected], start: cycleStart };
+        } else if (affected.size) {
+          const [id] = affected, [ref] = refs.keys();
+          pendingCreditDisplay = { cardId: id, start: cycleStart,
+            isolated: !destinationUnconfirmed.length && !all.some(other => other && other.coverageRef !== ref
+              && cardId(other) === id && other.date >= cycleStart && other.date <= asOf) };
+        }
+      }
+      if (fundingHold || includesReserve) return null;
       const nativeGroups = [], pairRows = [];
       for (const [ref, codeRows] of refs) {
         if (codeRows.length === 1 && codeRows[0].code === 'coverage-replacement-ambiguous') {
@@ -1605,15 +2466,100 @@
     }));
     const publishedPayments = payments.map((payment, index) => {
       const { id, purchases, ...row } = payment;
-      return withCoverageCard({ ...row, id: 'coverage-payment-' + (index + 1),
+      const published = withCoverageCard({ ...row, id: 'coverage-payment-' + (index + 1),
         purchases: purchases.map(({ ref, ...purchase }) => purchase),
       }, coverageRowCards.get(payment));
+      if (minimumPurchaseOffsets.has(payment)) minimumPurchaseOffsets.set(published, minimumPurchaseOffsets.get(payment));
+      return published;
     });
+    // Unassigned debits from different funding pools can produce
+    // different Bills-funded excess. Never choose the better allocation.
+    const activeDebits = destinationUnconfirmed.filter(leg => activeCycle
+      && leg.tx.date >= activeCycle.start && leg.tx.date <= asOf);
+    const competingFunding = activeDebits.some(leg => householdCashLocationId(leg.tx) === BILLS_ACCOUNT_ID)
+      && activeDebits.some(leg => householdCashLocationId(leg.tx) !== BILLS_ACCOUNT_ID
+        && (householdCashLocationId(leg.tx) === DESIGNATED_RESERVE_ID || leg.tx.accountRole === 'household-reserve'));
+    // SEAM1 (Amendment 3.1-1, pp. 16-18): the cards an unresolved row actually touches. A row on a
+    // card touches that card only; a household debit of unknown destination touches no card's own
+    // figures (it is counted once, unassigned, in combined Credit); Bills backing changes only cash
+    // status (Amendment 3.1-2). Anything whose scope cannot be read stays a shared hold (null).
+    // `spending` marks a card whose own unresolved row can change its purchases' category spend.
+    // SEAM1-r6: the issue codes that can change a card purchase's amount or category (the only ones that hold its spending).
+    const SPENDING_HOLD_CODES = new Set(['coverage-identity-ambiguous', 'coverage-currency-or-amount-unconfirmed',
+      'coverage-replacement-ambiguous', 'coverage-pending-status-unconfirmed', 'coverage-pending-before-opening-unconfirmed',
+      'coverage-purchase-purpose-unconfirmed', 'coverage-refund-unconfirmed']);
+    const holdAffectedCards = (() => {
+      const all = Array.isArray(packet.transactions) ? packet.transactions : [];
+      const cards = new Map();
+      const entry = id => {
+        if (!cards.has(id)) cards.set(id, { spending: false, pairOnly: true, periods: new Set() });
+        return cards.get(id);
+      };
+      const touch = (tx, spending, pairOnly = false) => {
+        const id = tx && tx.accountRole === 'revolving-credit' ? cardId(tx) : null;
+        if (typeof id !== 'string' || !id) return false;
+        const row = entry(id);
+        if (spending === true) row.spending = true;
+        if (!pairOnly) row.pairOnly = false;
+        // An undated row reaches every period of its card.
+        row.periods.add(savingsDate(tx.date) ? spendingCycle(plan, tx.date)?.start || null : null);
+        return true;
+      };
+      // Estimate-only legs hold nothing by themselves; when a non-cash issue withholds they were
+      // raised as issues above and are read from the issue rows below.
+      for (const [id, record] of cardIssues) {
+        if (typeof id !== 'string' || !id) return null;
+        // Unexpected activity on a pay-down card leaves its purchases' amounts and categories known:
+        // the card is held, its category spend is not (a credit of unknown purpose is read below).
+        const row = entry(id);
+        row.pairOnly = false;
+        for (const start of record?.periods || [null]) row.periods.add(start ?? null);
+      }
+      // SEAM1-r6 (Manual p.3 principle 1; Amendment 3.1-1; owner rule 2026-11-18): a posted card credit of unknown purpose is
+      // counted as neither a payment nor a refund (every purchase stays reserved) and is listed To confirm; it dashes only its
+      // own card's own pair (forecast-card-period.js #1723) and holds no card.
+      const postedPurposeRefs = new Set(purposeUnconfirmed.map(leg => leg.tx.coverageRef));
+      for (const row of issues) {
+        if (row.code === 'coverage-bills-backing-unconfirmed') continue;
+        if (row.code === 'coverage-payment-or-credit-purpose-unconfirmed' && row.ref && postedPurposeRefs.has(row.ref)) continue;
+        if (!row.ref) return null;
+        const rows = all.filter(tx => tx?.coverageRef === row.ref);
+        if (!rows.length) return null;
+        if (rows.every(tx => tx.accountRole === 'revolving-credit')) {
+          // SEAM1-r3 fix 1 (Amendment 3.1-1; Manual p.25): a pairing ambiguity on a card receipt never changes what
+          // was spent, so it never holds the card's spending (or the Budget); it holds that card's own pair only.
+          // SEAM1-r6 (Manual p.3 principle 1; Amendment 3.1-1): a card's SPENDING is held only for an issue that can change
+          // a purchase's amount or category; every other issue stays on its own row (the card's own pair and deduction).
+          const pairOnly = row.code === 'coverage-payment-pair-ambiguous';
+          const spending = !pairOnly && SPENDING_HOLD_CODES.has(row.code);
+          if (!rows.every(tx => touch(tx, spending, pairOnly))) return null;
+          continue;
+        }
+        if (row.code === 'coverage-payment-destination-unconfirmed'
+          && rows.every(tx => ['household-cash', 'household-reserve'].includes(tx.accountRole) && money(tx) > 0)) continue;
+        return null;
+      }
+      // periods: the pay-period starts the unresolved rows fall in (null: undated, so every period).
+      return Array.from(cards, ([cardId, row]) => ({ cardId, spending: row.spending, ...(row.pairOnly ? { pairOnly: true } : {}),
+        periods: Array.from(row.periods).sort((a, b) => String(a).localeCompare(String(b))) }))
+        .sort((a, b) => a.cardId.localeCompare(b.cardId));
+    })();
+    // SEAM1 (Amendment 3.1-3): a posted household debit the ledger reads as a card payment, with no
+    // confirmed card, in the active pay period. One fact whatever account paid it: Credit counts it
+    // once, unassigned; Surplus that could depend on its destination is withheld.
+    const unassignedRefs = new Set([...destinationUnconfirmed.map(leg => leg.tx.coverageRef),
+      ...issues.filter(row => row.code === 'coverage-payment-destination-unconfirmed' && row.ref).map(row => row.ref)]);
+    const unassignedPaymentPeriod = activeCycle && unassignedRefs.size
+      && (Array.isArray(packet.transactions) ? packet.transactions : []).some(tx => tx && unassignedRefs.has(tx.coverageRef)
+        && ['household-cash', 'household-reserve'].includes(tx.accountRole) && money(tx) > 0
+        && tx.pending === false && tx.date >= activeCycle.start && tx.date <= asOf) ? activeCycle.start : null;
+    const holdScope = issues.length || cardIssues.size;
     const publication = { status: issues.length ? 'unavailable' : 'ready', asOf,
       source: 'Forecast.visaPaymentReconciliation', currency: 'cad', fundingAccountId: 'chequing-a',
       reason: !issues.length ? null : aggregate
         ? 'Confirm the card-coverage opening, transaction units, and the account and direction of each card payment before using available cash.'
         : 'Confirm the card-coverage opening, transaction units and explicit purchase/payment links before using available cash.',
+      ...(unresolvedArrears.size ? { unresolvedArrears: [...unresolvedArrears.values()] } : {}),
       ...(aggregate ? { rule: CARD_COVERAGE_AGGREGATE_RULE, periods: aggregatePeriods,
         payDownBeyondMinimum: payDownBeyond.map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })),
         minimumCoverage: minimumCoverage.map(({ paymentRefs, paymentIndexes, ...row }) => ({ ...row,
@@ -1659,7 +2605,13 @@
       // (#1846). It names the card; the trajectory reads it with the card's carried pending.
       ...(twinShape && !boundedTwin ? { purchaseTwinHeld: { cardId: cardId(twinTxs[0]) } } : {}),
       ...(refreshHoldCards ? { refreshHoldCards } : {}),
-      ...(!issues.length && pendingUnsortedCards.size ? { pendingUnsortedCards: [...pendingUnsortedCards] } : {}),
+      ...(pendingCreditDisplay ? { pendingCreditDisplay } : {}),
+      ...(pendingCreditPeers ? { pendingCreditPeers } : {}),
+      ...(competingFunding ? { competingPaymentPeriod: activeCycle.start } : {}),
+      ...(holdScope ? { holdAffectedCards } : {}),
+      ...(unassignedPaymentPeriod ? { unassignedPaymentPeriod } : {}),
+      // SEAM1-r3 fix 3 (walk line 4; Manual pp. 8, 17): a pending uncategorized card purchase counts once, right away, in
+      // the card's spent and what is still owing; it holds no card, so no pendingUnsortedCards hold list is published.
       payments: publishedPayments, issues: issues.map(({ code }) => ({ code })),
       carryForward: aggregate ? 'period-shortfall-carries-until-later-payments-or-refunds'
         : 'uncovered-purchases-carry-until-confirmed-coverage-or-refund' };
@@ -1674,10 +2626,73 @@
       ...(aggregate ? { savingsFunded: issues.length || twinCopy(row) || cardIssues.has(row.accountId) ? null : (savingsFundedByRef.get(row.ref) || 0) / 100 } : {}),
     }]));
     // A payment that a reversal cut (wholly or partly) is not a receipt (Codex P1, #1316).
-    const noteReceipts = notedCreditPairs.filter(pair => !reversedPairs.has(pair))
+    const noteReceipts = notedCreditPairs.filter(pair => !reversedPairs.has(pair)
+      && !returnedAfter(pair.card.account, pair.cash.tx.date).length)
       .map(pair => ({ debitRef: pair.cash.tx.coverageRef, card: pair.card.account }));
-    if (!paymentLinks) return { publication, annotations, householdVisibleRefs: visibleRefs, notedCreditPairs: noteReceipts,
-      ...(derivedPolicy ? { coveragePolicy: derivedPolicy } : {}) };
+    if (!purposeUnconfirmed.length && !destinationUnconfirmed.length && !minimumMovementHolds.has(null)) {
+      for (const group of minimumGroups) {
+        if (cardIssues.has(group.card) || minimumMovementHolds.has(group.card)
+            || sourceUnconfirmed.some(leg => !leg.account || leg.account === group.card)) continue;
+        // A missing payer on another issuer card cannot compete with the
+        // debits already named to this card. Only ignore the issue on
+        // that exact receipt, never a conflicting or unassigned cash leg.
+        const supported = issues.every(problem => ['coverage-payment-pair-ambiguous', 'coverage-opening-not-pay-period-start'].includes(problem.code)
+          || (problem.code === 'coverage-payment-source-unconfirmed' && problem.ref
+            && sourceUnconfirmed.some(leg => leg.tx.coverageRef === problem.ref))
+          || (['coverage-purchase-purpose-unconfirmed', 'coverage-payment-reversal-unconfirmed'].includes(problem.code)
+            && issuerReturns.some(tx => tx.coverageRef && tx.coverageRef === problem.ref)));
+        if (supported) opts.onMinimumGroup(group);
+      }
+    }
+    if (independentPlan && !principalDay && !cardIssues.size && !pendingPaymentLeg && !pendingUnsortedCards.size
+        && !purposeUnconfirmed.length && !destinationUnconfirmed.length && !sourceUnconfirmed.length
+        && !minimumMovementHolds.size && issues.length === independentPlan.receipts.size
+        && issues.every(i => i.code === 'coverage-payment-pair-ambiguous' && independentPlan.receipts.has(i.ref))
+        && new Set(issues.map(i => i.ref)).size === issues.length) {
+      const { account, start, purchased, paidIn } = independentPlan;
+      independentCardPlans.set(publication, { account, start, purchased, paidIn });
+    }
+    // A payday observation can still contain unresolved movements from
+    // the preceding cycle. Keep evidence dates local to their own cycle.
+    const affected = new Set();
+    for (const issue of issues) {
+      const tx = byRef.get(issue.ref);
+      // An unresolved pending copy can change the period's actual
+      // spending. Only hold its own close, never a later cycle's.
+      const pendingCopy = issue.code === 'coverage-replacement-ambiguous'
+        && tx?.pendingPostedDuplicate === true && tx.pending === true
+        && cardId(tx) && money(tx) > 0 && !paymentLike(tx);
+      if (!pendingCopy && issue.code !== 'coverage-payment-or-credit-purpose-unconfirmed'
+          && issue.code !== 'coverage-payment-destination-unconfirmed') continue;
+      const date = tx?.date;
+      const start = date && spendingCycle(plan, date)?.start;
+      if (start) affected.add(start);
+    }
+    // A pending credit can settle while the two payment destinations
+    // remain unknown. Apply the same funding conflict test to a closed
+    // cycle, without allowing today's debits to contaminate yesterday.
+    const pools = new Map();
+    for (const leg of destinationUnconfirmed) {
+      const start = spendingCycle(plan, leg.tx.date)?.start;
+      if (!start || start === activeCycle?.start) continue;
+      const account = householdCashLocationId(leg.tx);
+      if (account !== BILLS_ACCOUNT_ID && account !== DESIGNATED_RESERVE_ID
+          && leg.tx.accountRole !== 'household-reserve') continue;
+      if (!pools.has(start)) pools.set(start, new Set());
+      pools.get(start).add(account === BILLS_ACCOUNT_ID ? 'bills' : 'reserve');
+      if (pools.get(start).size === 2) affected.add(start);
+    }
+    if (affected.size) heldClosePeriods.set(publication, affected);
+    if (pendingCreditDisplay || pendingCreditPeers) pendingDisplayDebits.set(publication,
+      new Set(destinationUnconfirmed.map(leg => leg.tx.coverageRef)));
+    if (principalDay) lastUnbudgetedPrincipal.set(publication, principalDay);
+    if (!paymentLinks) {
+      const knownClosePurchases = issues.some(issue => issue.code === 'coverage-minimum-amount-unknown')
+        ? new Map(ledger.filter(row => !twinCopy(row) && !cardIssues.has(row.accountId))
+          .map(row => [row.ref, { remaining: row.remaining }])) : null;
+      return { publication, annotations, householdVisibleRefs: visibleRefs, notedCreditPairs: noteReceipts,
+        closeDebits, knownClosePurchases, ...(derivedPolicy ? { coveragePolicy: derivedPolicy } : {}) };
+    }
     // Diagnostic identity is independent of the allocator's iteration order.
     // Inspect all explicitly confirmed declarations, including rejected ones:
     // the first accepted claimant cannot prove a multiply claimed movement.
@@ -1738,7 +2753,13 @@
         conflict(group.refs, 'coverage-allocation-conflict');
       }
     }
-    if (publication.status !== 'ready') issuerMinimumsByPeriod.clear();
+    if (publication.status !== 'ready') {
+      issuerMinimumsByPeriod.clear();
+      outsideMinimums.clear();
+      // An unavailable allocation cannot fall back to gross cash: part
+      // of it is known to belong to another statement (#2439).
+      for (const key of laterMinimumPeriods) issuerMinimumsByPeriod.set(key, null);
+    }
     const unconfirmed = reason => ({ status: 'unreconciled', kind: 'payment', reason,
       backfill: null, cardPayment: null, otherPurpose: null, purchases: [] });
     for (const [ref, link] of paymentLinks) {
@@ -1874,11 +2895,22 @@
   }
 
   reconcileCardPurchases.coverageRowCard = row => coverageRowCards.get(row);
+  reconcileCardPurchases.minimumPurchaseOffsets = row => minimumPurchaseOffsets.get(row);
+  reconcileCardPurchases.independentCardPlan = coverage => independentCardPlans.get(coverage);
+  reconcileCardPurchases.closeCardHold = (coverage, start) => heldClosePeriods.get(coverage)?.has(start) === true;
+  reconcileCardPurchases.unresolvedDisplayDebit = (coverage, tx) =>
+    pendingDisplayDebits.get(coverage)?.has(tx.coverageRef) === true;
+  reconcileCardPurchases.lastUnbudgetedPrincipal = coverage => lastUnbudgetedPrincipal.get(coverage);
   reconcileCardPurchases.clonePublication = (source, coverageRowTransactions) => {
     const copy = structuredClone(source);
+    if (heldClosePeriods.has(source)) heldClosePeriods.set(copy, heldClosePeriods.get(source));
+    if (pendingDisplayDebits.has(source)) pendingDisplayDebits.set(copy, pendingDisplayDebits.get(source));
+    if (independentCardPlans.has(source)) independentCardPlans.set(copy, independentCardPlans.get(source));
+    if (lastUnbudgetedPrincipal.has(source)) lastUnbudgetedPrincipal.set(copy, lastUnbudgetedPrincipal.get(source));
     for (const key of ['payments', 'toConfirm']) {
       for (const [i, row] of (source[key] || []).entries()) {
         withCoverageCard(copy[key][i], coverageRowCards.get(row));
+        if (minimumPurchaseOffsets.has(row)) minimumPurchaseOffsets.set(copy[key][i], minimumPurchaseOffsets.get(row));
         if (key === 'toConfirm' && coverageRowTransactions.has(row)) {
           coverageRowTransactions.set(copy.toConfirm[i], coverageRowTransactions.get(row));
         }
@@ -1886,6 +2918,7 @@
     }
     return copy;
   };
+  reconcileCardPurchases.payerEvidence = payerEvidence;
   reconcileCardPurchases.payDownCardInterest = payDownCardInterest;
   return reconcileCardPurchases;
 });

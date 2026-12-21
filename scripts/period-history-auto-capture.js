@@ -169,6 +169,13 @@ async function runOnce({ canonical, env, period, windowStart, openStore = () => 
     }
     const named = candidate.content && candidate.content.period;
     if (!named || named.start !== period.start || named.end !== period.end) return { closing: 'not-due', provider: true };
+    // What was not good enough to display is not good enough to save (TL
+    // ruling D15): a close whose own source completeness is not complete is a
+    // provisional incomplete close, and that does not count as saved history.
+    // Save nothing; the period stays without a close, so the next window (or a
+    // later clean refresh offer) can still save a complete one.
+    const completeness = candidate.content.sourceCompleteness;
+    if (!completeness || completeness.status !== 'complete') return { closing: 'history-closing-incomplete', provider: true };
     try {
       const appended = await store.append({ enabled: true, candidate });
       return { closing: appended && typeof appended.status === 'string' ? appended.status : 'history-capture-failed', provider: true };

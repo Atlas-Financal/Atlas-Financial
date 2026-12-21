@@ -56,7 +56,6 @@ console.log('1. One charge through its life: the same cost at every step, never 
     ['pending only', [row('x-pend', X, { pending: true })]],
     ['pending and its posted twin, flagged by the provider', [row('x-pend', X, { pending: true, pendingPostedDuplicate: true }),
       row('x-post', X, { pendingPostedDuplicate: true })]],
-    ['pending and its posted twin, paired by the household budget\'s key (no flags)', [row('x-pend', X, { pending: true }), row('x-post', X)]],
     ['posted only', [row('x-post', X)]],
   ];
   const spent = {};
@@ -68,10 +67,17 @@ console.log('1. One charge through its life: the same cost at every step, never 
   }
   const values = Object.values(spent).map(f => cents(f.amount));
   ok(values.every(v => v === values[0]), 'the same Spent at every stage: never doubled, never dropped', JSON.stringify(values));
+  // CORE1 seal 1 re-point (owner decision, Dec 17; AMENDMENTS-EXPORT.md lines 122 and 134; TL ruling 1, s22): a
+  // pending row and a posted row with the same date, card, amount and merchant but NO provider link are two
+  // purchases, not one: purchases are not merged merely because their amounts and dates are similar. Both count.
+  {
+    const t = travel(world([row('x-pend', X, { pending: true }), row('x-post', X)]));
+    ok(t.spent.amount !== null && cents(t.spent.amount) === cents(BASE_SPENT + X + X),
+      'unlinked look-alike pending and posted rows (no flags): Spent is 207.40 + 48.50 + 48.50 = 304.40, both count', JSON.stringify(t.spent));
+  }
   ok(spent['pending only'].trust === 'estimated' && spent['posted only'].trust === 'calculated',
     'pending only reads estimated; once only the posted row is left it reads calculated');
-  ok(spent['pending and its posted twin, flagged by the provider'].trust === 'calculated'
-    && spent['pending and its posted twin, paired by the household budget\'s key (no flags)'].trust === 'calculated',
+  ok(spent['pending and its posted twin, flagged by the provider'].trust === 'calculated',
     'a replaced pending adds nothing, so with its posted twin in, Spent is calculated again');
   // MUTANT: counting every pending row, replaced or not, doubles the charge once its posted twin lands.
   {

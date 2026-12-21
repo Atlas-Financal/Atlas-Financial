@@ -1,0 +1,939 @@
+{
+ "base_youtube_17.23_due19_debit19": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "equal_other_bill_no_rule": {
+  "printed": true,
+  "close": 748.92,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$790.54",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   },
+   "Invented other": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "equal_other_bill_payee_rule_named": {
+  "printed": true,
+  "close": 748.92,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$790.54",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   },
+   "Invented other": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "equal_other_bill_payee_rule_unrelated": {
+  "printed": true,
+  "close": 748.92,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$790.54",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   },
+   "Invented other": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "equal_two_schedule_trust": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$790.54",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   },
+   "Invented cloud": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "early_minus2_debit_17": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "early_minus3_debit_16": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "late_plus2_debit_21_asOf24": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "—",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "late_plus3_debit_22_asOf24": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "—",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "transfer_kind_transfer": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "transfer_kind_internal": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "transfer_category_Transfer": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "transfer_exclude_totals": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "card_payment_kind_cash_TFR_TO_CC": {
+  "printed": true,
+  "close": "withheld:A card payment left a household account but its card is not ",
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$790.54",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "card_payment_kind_credit_PAYMENT_THANK_YOU": {
+  "printed": true,
+  "close": "withheld:A card payment left a household account but its card is not ",
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$790.54",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "card_payment_extra_kind_card_payment": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$790.54",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "card_payment_extra_kind_payment": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "transfer_payee_TFR_TO_SAVINGS_purchase": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "refund_negative_amount": {
+  "printed": true,
+  "close": 800.61,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "refund_kind_refund_positive": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "pending_debit": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "wrong_account_weekly": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "wrong_account_savings": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "wrong_account_card": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$825",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "recurring_link_spotify_item": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "recurring_link_unknown_item": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "recurring_link_own_youtube_item": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "spotify_special_claims_debit_youtube_equal": {
+  "printed": true,
+  "close": 760.77,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "—",
+  "bills": {
+   "Invented music": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-23:tx-1"
+    ]
+   },
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "amount_17.24": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "amount_17.22": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "amount_17.225_halfcent": {
+  "printed": true,
+  "close": 766.16,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "amount_string_17.23": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "tolerance_rule_debit_17.50": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$18 / $150",
+  "other": "$18",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "two_debits_same_window": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$34 / $150",
+  "other": "$34",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "second_debit_arrives_asOf21": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$34 / $150",
+  "other": "$34",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "one_debit_asOf21": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "currency_usd": {
+  "printed": true,
+  "close": null,
+  "budget": null,
+  "other": null,
+  "surplus": "+$790.54",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "currency_CAD_upper": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "chatgpt_both_28_one_debit": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$28 / $150",
+  "other": "$28",
+  "surplus": "+$769",
+  "bills": {
+   "Invented chat N1": {
+    "printed": "Due",
+    "bound": []
+   },
+   "Invented chat N2": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "chatgpt_both_28_two_debits_sameday": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$56 / $150",
+  "other": "$56",
+  "surplus": "+$769",
+  "bills": {
+   "Invented chat N1": {
+    "printed": "Due",
+    "bound": []
+   },
+   "Invented chat N2": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "chatgpt_both_28_two_debits_diffday": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$56 / $150",
+  "other": "$56",
+  "surplus": "+$769",
+  "bills": {
+   "Invented chat N1": {
+    "printed": "Due",
+    "bound": []
+   },
+   "Invented chat N2": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "chat_n1_28_n2_24.99_debit28": {
+  "printed": true,
+  "close": 755.38,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$772.01",
+  "bills": {
+   "Invented chat N1": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   },
+   "Invented chat N2": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "chat_n1_28_n2_24.99_debit24.99": {
+  "printed": true,
+  "close": 758.39,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$772.01",
+  "bills": {
+   "Invented chat N1": {
+    "printed": "Due",
+    "bound": []
+   },
+   "Invented chat N2": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "already_recurring_linked_spotify": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented music": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "spotify_owner_confirmed_invented": {
+  "printed": true,
+  "close": 760.77,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "—",
+  "bills": {
+   "Invented music": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-23:tx-1"
+    ]
+   }
+  }
+ },
+ "name_only_other_bill_note": {
+  "printed": true,
+  "close": 748.92,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$790.54",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   },
+   "Invented other": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "biweekly_two_cycles_one_debit": {
+  "printed": true,
+  "close": "withheld:bills-ending-balance-unavailable",
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "—",
+  "bills": {
+   "Invented video": {
+    "printed": null,
+    "bound": []
+   }
+  }
+ },
+ "exclude_from_totals_raw": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "is_pending_missing": {
+  "printed": true,
+  "close": null,
+  "budget": null,
+  "other": null,
+  "surplus": "+$790.54",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "is_pending_true": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "contradictory_evidence": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "duplicate_provider_id": {
+  "printed": true,
+  "close": null,
+  "budget": null,
+  "other": null,
+  "surplus": "—",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "card_payment_note_names_card": {
+  "printed": true,
+  "close": "withheld:A card payment left a household account but its card is not ",
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$790.54",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "card_payment_can_tire_mc": {
+  "printed": true,
+  "close": "withheld:A card payment left a household account but its card is not ",
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$790.54",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "transfer_payee_with_category_transfer_lower": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "own_account_transfer_payee_only": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "negative_zero_amount": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "amount_nan_string": {
+  "error": "missing-live-cash-evidence: cash:chequing-a"
+ },
+ "debit_on_paying_account_chequing_b_bill_pays_b": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "bill_paying_account_b_debit_on_a": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$17 / $150",
+  "other": "$17",
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "equal_other_bill_ordinary_with_rule_that_matches_payee_and_same_day": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$790.54",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   },
+   "Invented other": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "note_names_other_bill_payee_youtube": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "twocycles_monthly_opening_aug18_debit_sep19": {
+  "printed": true,
+  "close": 766.15,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Paid",
+    "bound": [
+     "2026-09-19:tx-1"
+    ]
+   }
+  }
+ },
+ "twocycles_monthly_opening_aug18_no_debit": {
+  "printed": true,
+  "close": 783.38,
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ },
+ "card_payment_provisional_note": {
+  "printed": true,
+  "close": "withheld:A card payment left a household account but its card is not ",
+  "budget": "$0 / $150",
+  "other": null,
+  "surplus": "+$807.77",
+  "bills": {
+   "Invented video": {
+    "printed": "Due",
+    "bound": []
+   }
+  }
+ }
+}

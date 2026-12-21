@@ -4,6 +4,9 @@
 // credential store or restart/deploy survival promise.
 const { isDeepStrictEqual } = require('node:util');
 const Forecast = require('../public/forecast');
+// The refresh key includes loaded modules. Load the comparison before
+// taking that key so the first qualified response can be reused.
+const PreviousBudget = require('./previous-budget-evidence');
 const SCHEMA = 'atlas-provider-observation-memory/v1';
 const ACCOUNT = 'id name display_name institution_name institution type subtype type_name currency balance available_balance available credit_limit limit updated_at balance_as_of balance_last_update date_last_fetched last_fetch plaid_last_successful_update status'.split(' ');
 const CATEGORY = 'id name display_name is_income exclude_from_totals exclude_from_budget is_group is_group_parent archived is_archived group_id'.split(' ');
@@ -77,7 +80,16 @@ function budgets(value) {
   const settings = value.settings && typeof value.settings === 'object' && !Array.isArray(value.settings)
     ? pick(value.settings, BUDGET_SETTINGS) : null;
   const rows = value.summary && value.summary.categories;
-  return { status: 'read', settings, summary: { categories: Array.isArray(rows)
+  // The fetch layer's exact query bounds: two ISO date strings, nothing else. Absent or malformed -> no key.
+  // Calendar-valid, exactly as provider-observe.js isoCalendarDay (2026-02-30, 9999-99-99, timestamps -> dropped).
+  // Plus the plausibility clamp, years 1900..2200 inclusive (same as plausibleRequestDay there).
+  const day = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+    && Number.isFinite(Date.parse(v + 'T00:00:00Z')) && new Date(v + 'T00:00:00Z').toISOString().slice(0, 10) === v
+    && Number(v.slice(0, 4)) >= 1900 && Number(v.slice(0, 4)) <= 2200;
+  const req = value.request;
+  const request = req && typeof req === 'object' && !Array.isArray(req) && day(req.start_date) && day(req.end_date)
+    ? { request: { start_date: req.start_date, end_date: req.end_date } } : {};
+  return { status: 'read', settings, ...request, summary: { categories: Array.isArray(rows)
     ? rows.filter(row => row && typeof row === 'object').map(row => ({
       category_id: row.category_id,
       occurrences: Array.isArray(row.occurrences)
@@ -289,6 +301,88 @@ function displayWithheld(data) {
   return displayHoldCodes(data).length > 0;
 }
 
+// TL s22 ruling 4: evidence is ordered by the household's observation time only: evidence day, then check
+// instant, then bank instant. Plan, job and replay keys play no part. `rows` names the observed rows, so two
+// readings with the same check instant are either the same reading or a conflict.
+function evidenceStamp(data, checkedAt, cashEvidenceAt) {
+  const rows = (data?.liveOverlay?.currentPeriodActuals?.transactions || [])
+    .map(row => [row?.coverageRef ?? null, row?.amount ?? null, row?.pending === true, row?.date ?? null]);
+  let surplus;
+  return { day: data?.meta?.asOf, checkedAt, cashEvidenceAt: cashEvidenceAt ?? null,
+    rows: JSON.stringify(rows.map(row => JSON.stringify(row)).sort()),
+    // Forecast's own Surplus for this reading, worked out only when a same-instant conflict needs it.
+    surplus: () => (surplus === undefined ? (surplus = readingSurplus(data)) : surplus) };
+}
+// Surplus as the page reads it (Forecast recommend, active pay period); null when Forecast withholds or fails.
+function readingSurplus(data) {
+  try {
+    const advice = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), Forecast.budgetRecommendInputs(data));
+    const amount = advice?.payPeriodViews?.find(view => view.role === 'active')?.stackSummary?.surplus?.amount;
+    return Number.isFinite(amount) ? amount : null;
+  } catch (_) { return null; }
+}
+// True when `next` must not displace `held`. Unreadable or future-dated evidence never displaces a held picture.
+// `sameInstant` decides a same-instant conflict (different rows or bank time); by default the pairwise H1 rule.
+function evidenceOlder(next, held, sameInstant = (a, b) => !conservativeTie(a, b)) {
+  const at = value => typeof value === 'string' ? Date.parse(value) : NaN;
+  if (typeof held?.day !== 'string' || !Number.isFinite(at(held.checkedAt))) return false;
+  const checked = at(next.checkedAt);
+  if (typeof next.day !== 'string' || !Number.isFinite(checked)
+    || !(Forecast.financialDate(next.checkedAt) >= next.day)) return true;
+  if (next.day !== held.day) return next.day < held.day;
+  if (checked !== at(held.checkedAt)) {
+    if (checked < at(held.checkedAt)) return true;
+    const bank = at(next.cashEvidenceAt), heldBank = at(held.cashEvidenceAt);
+    return Number.isFinite(bank) && Number.isFinite(heldBank) && bank < heldBank;
+  }
+  // The same instant again: an exact repeat changes nothing; different rows or bank time conflict.
+  if (next.rows === held.rows && next.cashEvidenceAt === held.cashEvidenceAt) return false;
+  return sameInstant(next, held);
+}
+// LANE-B3: the one card hold whose independent figures a page keeps serving (server-live-refresh retainedDisplay).
+function scopedCardHold(data) {
+  const holds = displayHoldCodes(data);
+  return holds.length === 1 && holds[0] === 'card-purchase-coverage-unconfirmed'
+    && data?.liveOverlay?.scopedCardRefresh === true;
+}
+// LANE-B2 H1 (TL D1), pairwise form for two readings (olderEvidence, noteDelivery): at the same check instant the
+// new reading wins only when both Surpluses are known and the new one is lower; equal or unknown keeps the held one.
+// Memory's own held pictures decide a same-instant conflict once, against the served picture (create, LANE-B3).
+function conservativeTie(next, held) {
+  const at = value => typeof value === 'string' ? Date.parse(value) : NaN;
+  if (typeof next?.day !== 'string' || next.day !== held?.day || !Number.isFinite(at(next.checkedAt))
+    || at(next.checkedAt) !== at(held.checkedAt)) return false;
+  if (next.rows === held.rows && next.cashEvidenceAt === held.cashEvidenceAt) return false;
+  const mine = next.surplus?.(), theirs = held.surplus?.();
+  return Number.isFinite(mine) && Number.isFinite(theirs) && mine < theirs;
+}
+// The same rule for a caller holding two pictures (the status-only replacement): true when `next` must not
+// displace `held`. Each is { data, checkedAt, cashEvidenceAt }.
+function olderEvidence(next, held) {
+  return evidenceOlder(evidenceStamp(next?.data, next?.checkedAt, next?.cashEvidenceAt),
+    evidenceStamp(held?.data, held?.checkedAt, held?.cashEvidenceAt));
+}
+// TL s22 ruling 3: the purchases a reading counted in its own pay period, by the observer's stable row
+// reference (a posted replacement keeps its pending row's reference through the Plaid link). A linked
+// reversal (annualFeeReversalOf) explains a missing purchase; amount or date alone never does.
+function periodPurchases(data) {
+  const asOf = Forecast.budgetAsOf(data);
+  const period = Forecast.spendingCycle(data?.plan, asOf);
+  const rows = data?.liveOverlay?.currentPeriodActuals?.transactions;
+  if (!period || !Array.isArray(rows)) return null;
+  return { start: period.start, end: period.end,
+    refs: rows.filter(row => typeof row?.coverageRef === 'string' && Number(row.amount) > 0 && row.isIncome !== true
+      && row.excludeFromTotals !== true && typeof row.date === 'string' && row.date >= period.start
+      && row.date <= period.end && row.date <= asOf).map(row => row.coverageRef),
+    present: new Set(rows.flatMap(row => [row?.coverageRef, row?.annualFeeReversalOf]).filter(Boolean)) };
+}
+
+// LANE-B6: the pay period a reading belongs to (Forecast's own cycle at its budget as-of), or null when unknown.
+function readingPeriod(data) {
+  const period = Forecast.spendingCycle(data?.plan, Forecast.budgetAsOf(data));
+  return period ? { start: period.start, end: period.end } : null;
+}
+
 function lastKnownCardActivity(previous, display, current) {
   if (!display.householdAccountId || !current) return null;
   const { context, householdAccountId, data, checkedAt } = display;
@@ -296,16 +390,30 @@ function lastKnownCardActivity(previous, display, current) {
     && previous.start === current.start && previous.end === current.end;
   const cards = new Map((samePeriod ? previous.cards : []).map(card => [card.id, card]));
   const asOf = Forecast.budgetAsOf(data);
-  for (const card of current.cards) {
-    const held = cards.get(card.id);
-    // A newer reading replaces the held line, except one whose Paid back is withheld only for incomplete payer coverage
-    // with the same charges and target: the held line stays to be shown in its place (OD-045; Forecast owns the rule).
-    if (!held || (Date.parse(checkedAt) > Date.parse(held.observedAt) && asOf >= held.asOf
-      && !Forecast.heldCardLineCoversPayerGap(card, held))) {
-      cards.set(card.id, { ...card, asOf, observedAt: checkedAt });
+  // Keep the most recent dated balance separately from the last coherent
+  // activity row. A newer fetch can return an older account snapshot.
+  const balances = new Map((samePeriod ? previous.balances || [] : []).map(row => [row.id, row]));
+  for (const { id, balance } of current.balances || []) {
+    const prior = balances.get(id);
+    if (!prior || (Date.parse(checkedAt) > Date.parse(prior.observedAt) && balance.asOf >= prior.balance.asOf)) {
+      balances.set(id, { id, balance: structuredClone(balance), observedAt: checkedAt });
     }
   }
-  return { context, householdAccountId, start: current.start, end: current.end, cards: [...cards.values()] };
+  for (const card of current.cards) {
+    const held = cards.get(card.id);
+    // A delayed sync may include newer individually posted charges.
+    // Its evidence date orders the activity. checkedAt orders observations.
+    const through = card.activity?.asOf ?? asOf;
+    if (Forecast.financialDate(through) !== through || through < current.start || through > asOf || through > current.end) continue;
+    // A newer reading replaces the held line, except one whose Paid back is withheld only for incomplete payer coverage
+    // with the same charges and target: the held line stays to be shown in its place (OD-045; Forecast owns the rule).
+    if (!held || (Date.parse(checkedAt) > Date.parse(held.observedAt) && through >= held.asOf
+      && !Forecast.heldCardLineCoversPayerGap(card, held))) {
+      cards.set(card.id, { ...card, asOf: through, observedAt: checkedAt });
+    }
+  }
+  return { context, householdAccountId, start: current.start, end: current.end,
+    cards: [...cards.values()], balances: [...balances.values()] };
 }
 
 function compatibleSavingsDisplay(previous, current) {
@@ -396,12 +504,106 @@ function itemOpeningsForDisplay(state, current, checkedAt) {
 
 function create() {
   let slot = null;
+  // Independent of the display: a qualified incomplete cohort can reach
+  // capture without installing a picture. A failed write must not let
+  // earlier evidence through on the next retry.
+  const captureTimes = new Map();
+  let captureDay;
   // A picture restored at boot (restoreClear) has no history in this process: it is not served, and not exported, until a
   // current read confirms the same household account (observeBudget). A different account drops it for good.
   let pending = null;
   const unconfirmed = entry => !!pending && !!entry && (entry === pending.display || entry === pending.clear);
+  // TL s22 rulings 3 and 4: the newest session-only delivery (shown to its caller, never kept as a picture).
+  let accepted = null;
+  // LANE-B3 (TL s22 ruling 3, D1): purchases observed earlier in this pay period that the held picture no longer
+  // carries, because a lower reading that lost them was installed. They stay remembered until a reading shows them
+  // again (or links them), the pay period ends, or memory is cleared. Process-local, like `accepted`.
+  let carried = null;
+  const same = (entry, context, accountId) => isDeepStrictEqual(entry.context, context)
+    && (accountId == null || entry.householdAccountId === accountId);
+  const eligible = (entry, context, accountId) => !!entry && !unconfirmed(entry) && entry.credentialSource === 'env'
+    && same(entry, context, accountId);
+  // What a new reading is judged against: the compatible pictures this process can serve in its place, plus
+  // that delivery. With no such picture nothing is judged, so a refusal can never leave the page blank.
+  // LANE-B3: `served` marks the picture a refusal serves on the page (server-live-refresh retainedDisplay, page
+  // read): the newest, unless it is withheld and not the scoped card hold, then the last clear picture.
+  const heldEvidence = (context, accountId) => {
+    const display = eligible(slot?.display, context, accountId) ? slot.display : null;
+    const clear = eligible(slot?.clearDisplay, context, accountId) ? slot.clearDisplay : null;
+    if (!display && !clear) return [];
+    const served = display && (!displayWithheld(display.data) || scopedCardHold(display.data) || !clear) ? display : clear;
+    return [...[display, clear].filter(Boolean).map(entry => ({ stamp: evidenceStamp(entry.data, entry.checkedAt, entry.cashEvidenceAt),
+      purchases: periodPurchases(entry.data), period: readingPeriod(entry.data), picture: true, served: entry === served })),
+      ...(accepted && same(accepted, context, accountId) ? [accepted] : [])];
+  };
+  // LANE-B3 (TL D1): a conflicting reading is installed only when its own Surplus is lower than the served picture's.
+  // An unknown reading never wins (lane B's refusal stands). A served picture with no figure never keeps out a known
+  // same-instant reading (`tie`); for a lost purchase it does (ruling 3: no figure stays rather than one that may be
+  // missing the purchase).
+  // LANE-B6 (B4 section 5 bound): in the same-instant tie, a served picture whose known pay period differs from the
+  // reading's known period has no comparable figure (two periods' Surpluses are not comparable), so it keeps out no
+  // known reading. With either period unknown, or outside the tie, the comparison is unchanged.
+  const lowerThanServed = (next, held, tie = false, period = null) => {
+    const served = held.find(entry => entry.served), mine = next.surplus();
+    const otherPeriod = tie && !!period && !!served?.period
+      && (served.period.start !== period.start || served.period.end !== period.end);
+    const theirs = otherPeriod ? undefined : served?.stamp.surplus();
+    return Number.isFinite(mine) && (Number.isFinite(theirs) ? mine < theirs : tie);
+  };
+  const carriedRefs = (context, accountId, period) => carried && same(carried, context, accountId)
+    && carried.start === period.start && carried.end === period.end ? carried.refs : [];
   return Object.freeze({
-    clear() { slot = null; pending = null; },
+    clear() { slot = null; pending = null; accepted = null; carried = null; captureTimes.clear(); },
+    // Ruling 4 order against every held entry (both pictures and the session-only delivery); a same-instant conflict
+    // with any of them is decided once, against the served picture (LANE-B3), never against an unserved entry.
+    // LANE-B5 (TL ruling 4: no lane serves a figure above BASE): only a held picture refuses an older reading. A
+    // reading older than the session-only mark alone is a conflict too, decided the same way: it is installed only
+    // when its Surplus is lower than the served picture (refusing it would keep a figure above it and above BASE).
+    olderThanAccepted(context, accountId, data, checkedAt, cashEvidenceAt) {
+      const next = evidenceStamp(data, checkedAt, cashEvidenceAt), held = heldEvidence(context, accountId);
+      let conflict = false;
+      for (const entry of held) {
+        if (!evidenceOlder(next, entry.stamp, () => { conflict = true; return false; })) continue;
+        if (entry.picture) return true;
+        conflict = true; // Older than the session-only mark only.
+      }
+      return conflict && !lowerThanServed(next, held, true, readingPeriod(data));
+    },
+    // The purchases already observed in this pay period that the new reading lost without a linked explanation:
+    // those of the held pictures, the session-only delivery, and the ones a lower install lost (LANE-B3 carried).
+    lostPurchases(context, accountId, data, checkedAt, cashEvidenceAt) {
+      const current = periodPurchases(data), held = heldEvidence(context, accountId);
+      if (!current || !held.length) return [];
+      const refs = new Set([...held.flatMap(entry => entry.purchases?.start === current.start
+        && entry.purchases.end === current.end ? entry.purchases.refs : []), ...carriedRefs(context, accountId, current)]);
+      const lost = [...refs].filter(ref => !current.present.has(ref)).sort();
+      if (!lost.length) return lost;
+      // LANE-B2/B3 (TL D1, H1 and H1b): a reading that lost a purchase but reads LOWER than the served picture cannot
+      // raise Surplus; refusing it would serve more than the reading itself (BASE's). It is installed, at the same
+      // check instant or later, and what it lost is carried. Ordering still refuses anything older; equal or unknown
+      // keeps the refusal, whose served picture is then not higher than the reading.
+      if (lowerThanServed(evidenceStamp(data, checkedAt, cashEvidenceAt), held)) return [];
+      return lost;
+    },
+    noteDelivery(context, accountId, data, checkedAt, cashEvidenceAt) {
+      if (typeof accountId !== 'string') return;
+      const stamp = evidenceStamp(data, checkedAt, cashEvidenceAt);
+      if (accepted && accepted.householdAccountId === accountId && isDeepStrictEqual(accepted.context, context)
+        && evidenceOlder(stamp, accepted.stamp)) return;
+      const purchases = periodPurchases(data);
+      accepted = { context: structuredClone(context), householdAccountId: accountId, stamp,
+        purchases: purchases && { start: purchases.start, end: purchases.end, refs: purchases.refs } };
+    },
+    admitCapture(context, day, accountId, checkedAt, fetchedAt) {
+      if (!context || checkedAt !== fetchedAt) return false;
+      const at = Date.parse(checkedAt);
+      if (!Number.isFinite(at)) return false;
+      if (captureDay !== day) { captureDay = day; captureTimes.clear(); }
+      const key = context + ':' + (accountId ?? 'source-only');
+      if (at < captureTimes.get(key)) return false;
+      captureTimes.set(key, at);
+      return true;
+    },
     clearCurrent() {
       if (slot) { slot.context = null; slot.evidence = null; slot.postedBills = null; }
     },
@@ -519,6 +721,12 @@ function create() {
         ...(openings ? { savingsItemOpenings: structuredClone(openings) } : {}) } };
     },
     withLastKnownCardActivity(context, householdAccountId, checkedAt, data) {
+      const budget = slot?.previousBudget;
+      if (budget?.review && budget.householdAccountId === householdAccountId && isDeepStrictEqual(budget.context, context)
+          && data?.liveOverlay?.applied && !data.liveOverlay.retainedRefresh && checkedAt === data.liveOverlay.fetchedAt
+          && checkedAt === budget.checkedAt && !planWithheld(data)) {
+        data = { ...data, liveOverlay: { ...data.liveOverlay, previousBudgetReview: structuredClone(budget.review) } };
+      }
       const held = slot?.cardActivity;
       if (!held || held.householdAccountId !== householdAccountId || !isDeepStrictEqual(held.context, context)
         || data?.liveOverlay?.applied !== true || planWithheld(data)) return data;
@@ -526,9 +734,11 @@ function create() {
       const period = Forecast.spendingCycle(data.plan, asOf);
       if (!period || period.start !== held.start || period.end !== held.end) return data;
       const cards = held.cards.filter(card => card.asOf <= asOf && Date.parse(card.observedAt) < Date.parse(checkedAt));
-      if (!cards.length) return data;
+      const balances = held.balances.filter(row => row.balance.asOf <= asOf && Date.parse(row.observedAt) < Date.parse(checkedAt));
+      if (!cards.length && !balances.length) return data;
       return { ...data, liveOverlay: { ...data.liveOverlay,
-        lastKnownCardActivity: structuredClone({ start: held.start, end: held.end, cards }) } };
+        lastKnownCardActivity: structuredClone({ start: held.start, end: held.end, cards,
+          ...(balances.length ? { balances } : {}) }) } };
     },
     noteAttempt(context, attempt) {
       if (slot?.display && isDeepStrictEqual(slot.display.context, context)) slot.display.attempt = structuredClone(attempt);
@@ -577,12 +787,51 @@ function create() {
         cardActivity = lastKnownCardActivity(cardActivity, retained, activity);
       const receipts = evidence.postedBillReceipts?.length ? structuredClone(evidence.postedBillReceipts) : null;
       const postedBills = receipts && billContext ? { ...billContext, receipts } : null;
+      let previousBudget = kept?.householdAccountId === clearDisplay?.householdAccountId ? slot?.previousBudget : null;
+      if (retained && clearDisplay === retained) {
+        try {
+          previousBudget = PreviousBudget.advance(previousBudget, retained, activity, evidence.payload);
+        } catch (_) { previousBudget = null; } // A historical gap cannot block the live display.
+      }
+      // LANE-B3: a new picture keeps every purchase this pay period's earlier pictures (and the session-only
+      // delivery) observed and it does not show, so a later reading that still lacks it is judged as having lost it.
+      // LANE-B4: a picture with no readable pay period shows no purchase of any period, so it keeps the memory of the
+      // newest period seen (the carry plus what the outgoing pictures observed) instead of clearing it. One period at
+      // most; it is consulted only by a reading of that same period, so it lapses when that pay period ends.
+      if (retained) {
+        let next = null;
+        try { next = periodPurchases(retained.data); } catch (_) { next = null; } // No period: keep the newest one's.
+        const who = retained.householdAccountId;
+        const seen = [slot?.display, slot?.clearDisplay, accepted].flatMap(entry => {
+          if (!entry || !(entry === accepted ? same(entry, retained.context, who) : eligible(entry, retained.context, who))) return [];
+          let purchases = null;
+          try { purchases = entry === accepted ? entry.purchases : periodPurchases(entry.data); } catch (_) { purchases = null; }
+          return purchases ? [purchases] : [];
+        });
+        if (carried && same(carried, retained.context, who)) seen.push(carried);
+        const period = next || seen.reduce((newest, p) => (!newest || p.start > newest.start ? p : newest), null);
+        const refs = period ? [...new Set(seen.filter(p => p.start === period.start && p.end === period.end)
+          .flatMap(p => p.refs))].filter(ref => !next?.present.has(ref)).sort() : [];
+        carried = refs.length ? { context: structuredClone(retained.context), householdAccountId: who,
+          start: period.start, end: period.end, refs } : null;
+      }
       slot = { context, evidence: { schema: SCHEMA, payload: sourceInputs(evidence.payload),
         ...(receipts ? { postedBillReceipts: receipts } : {}) }, postedBills,
         sourceHouseholdAccountId: retained?.credentialSource === 'env' ? retained.householdAccountId : null,
-        display: nextDisplay, clearDisplay, cardActivity, savingsItemOpenings };
+        display: nextDisplay, clearDisplay, cardActivity, savingsItemOpenings, previousBudget };
     },
   });
 }
-module.exports = { SCHEMA, sourceInputs, amountFixedDerivation, billPaymentHistory, completeTransactionCohort,
-  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, create };
+// CORE1-r4 R48 (A): the four page inputs period-history capture must carry (private-period-history.js capturePayload),
+// cleaned by the same functions and the same rule as sourceInputs above, in the same order. Nothing else is kept.
+function capturedPageInputs(payload) {
+  return {
+    ...(Object.hasOwn(payload, 'recurringItems') ? { recurringItems: recurring(payload.recurringItems) } : {}),
+    ...(typeof payload.payrollRecurringItemId === 'string' && /^[1-9]\d{0,9}$/.test(payload.payrollRecurringItemId)
+      ? { payrollRecurringItemId: payload.payrollRecurringItemId } : {}),
+    ...(Object.hasOwn(payload, 'lunchMoneyBudgets') ? { lunchMoneyBudgets: budgets(payload.lunchMoneyBudgets) } : {}),
+    ...(Object.hasOwn(payload, 'provedPayerReceipts')
+      ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
+}
+module.exports = { SCHEMA, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, completeTransactionCohort,
+  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, create };

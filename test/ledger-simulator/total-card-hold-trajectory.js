@@ -1,24 +1,30 @@
 'use strict';
 
-// A posted/pending twin can be estimated. Two ambiguous pairs put the
-// card evidence on total hold. Neither state can publish the engine's year projection.
+// Under the TL "both count" ruling (lane A) an unlinked posted/pending purchase twin is two known purchases: no
+// estimate basis, and (LANE-A2, 3.3(2), 3.8) it never lifts Surplus above the posted-only reading. A card PAYMENT-credit
+// twin (a posted card payment credit and an unlinked pending copy, as carried-twin Reproduction A) stays ambiguous under
+// both count: it puts the card evidence on total hold, and that state cannot publish the engine's year projection.
 const assert = require('node:assert/strict');
 const Forecast = require('../../public/forecast');
 const { providerId, world } = require('./household');
 const { observation } = require('./replay');
 
+// 0: posted only. 1: + an unlinked pending copy of the posted purchase. 2: + a card payment-credit twin (posted 1.00 card
+// payment credit and its unlinked pending copy; the card balance falls by the posted 1.00).
 async function read(pairCount) {
   const seed = 73, day = 5;
   const input = world(seed, day, []);
   const card = providerId('card');
   const posted = input.payload.transactions.find(row => row.plaid_account_id === card && !row.is_pending);
   const pending = { is_pending: true, status: 'pending' };
-  if (pairCount >= 1) input.payload.transactions.push({ ...posted, id: 90100001, ...pending });
+  if (pairCount === 1) input.payload.transactions.push({ ...posted, id: 90100001, ...pending });
   if (pairCount === 2) {
-    const second = { ...posted, id: 90100002, amount: '5.14' };
-    input.payload.transactions.push(second, { ...second, id: 90100003, ...pending });
+    const category = input.payload.categories.find(row => row.name === 'Credit Card Payment');
+    const payment = { ...posted, id: 90100002, amount: '-1.00', payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU',
+      category_id: category.id };
+    input.payload.transactions.push(payment, { ...payment, id: 90100003, ...pending });
     const account = input.payload.plaid_accounts.find(row => row.id === card);
-    account.balance = (Number(account.balance) + Number(second.amount)).toFixed(2);
+    account.balance = (Number(account.balance) + Number(payment.amount)).toFixed(2);
   }
   const { data } = await observation(seed, day, [], undefined, input);
   assert.equal(data.liveOverlay.applied, true);
@@ -34,8 +40,11 @@ async function proveTotalCardHoldTrajectory() {
 
   const estimate = await read(1);
   assert.equal(estimate.coverage.status, 'ready');
-  assert.equal(estimate.coverage.estimateBasis, 'card-purchase-replacement-unresolved');
-  assert.ok(Object.hasOwn(Forecast.CARD_STRICT_ESTIMATE_REASONS, estimate.coverage.estimateBasis));
+  assert.equal(estimate.coverage.estimateBasis, undefined, 'both count: an unlinked twin is no replacement ambiguity');
+  // Hand-derived (3.3(2), 3.8; HANDA1 3c): the look-alike twin may add spending but never lowers the card-minimum hold,
+  // so Surplus is not above the posted-only reading (1632.06).
+  const active = r => r.advice.payPeriodViews.find(v => v.role === 'active' || v.timelineRole === 'current');
+  assert.ok(active(estimate).stackSummary.surplus.amount <= active(clear).stackSummary.surplus.amount, 'never high');
 
   const held = await read(2);
   assert.equal(held.coverage.status, 'unavailable');

@@ -1,3 +1,4 @@
+html.stack-view [data-stack-card="savings"] .sc-a i{font-weight:inherit;opacity:1}
 /* Stack page Bills, Budget and Savings cards. Loaded only under ?view=stack; every selector is scoped to html.stack-view. The cards keep their own pastel fills and dark ink in both themes, as in the design. */
 html.stack-view .sc-cards{--sc-ink:#121316;--sc-muted:#6c6d74;--sc-line:rgba(18,19,22,.13);--sc-bar:rgba(18,19,22,.13);
 --sc-bills:#c6c9ff;--sc-budget:#dff06e;--sc-savings:#ffcfb3;--sc-billsacct:#bfe1f6;display:flex;flex-direction:column;font-family:inherit}
@@ -22,6 +23,10 @@ html.stack-view .sc-f{grid-area:f;font-size:24px;font-weight:800;letter-spacing:
 html.stack-view .sc-f i{font-style:normal;font-size:.6em;font-weight:600;opacity:.68}
 html.stack-view .sc-card[open] .sc-f{font-size:52px;line-height:1.05;margin-top:6px}
 html.stack-view .sc-card[open] .sc-f i{font-size:.5em}
+html.stack-view .sc-savings .sc-f i{font-weight:inherit;opacity:1}
+html.stack-view .sc-budget:has([data-row="budget-reserve"]) .sc-f{min-width:0;white-space:normal}
+html.stack-view .sc-budget[open] .sc-f i{white-space:nowrap}
+html.stack-view .sc-budget .sc-s{font-size:12px;line-height:1.2}
 /* Keep both Savings totals inside the available grid column on narrow screens. */
 html.stack-view .sc-savings[open] .sc-f{min-width:0;white-space:normal;overflow-wrap:anywhere}
 html.stack-view .sc-card[open] .sc-s{margin-top:2px}
@@ -41,6 +46,10 @@ html.stack-view .sc-a i{font-style:normal;font-weight:500;opacity:.68}
 html.stack-view .sc-fd{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
 html.stack-view .sc-badge{display:inline-flex;align-items:center;gap:6px;font-size:15px;font-weight:700;letter-spacing:0;padding:5px 14px;border-radius:99px;background:var(--sc-ink);color:var(--sc-k)}
 html.stack-view .sc-fd-under{font-size:13px;font-weight:500;color:var(--sc-ink);opacity:.72;letter-spacing:0}
+html.stack-view .sc-badge[data-saved-funding]{font-size:13px;padding:6px 10px}
+html.stack-view .sc-fd .sc-fd-under{font-weight:700;opacity:1;white-space:normal;text-align:right}
+html.stack-view .sc-savings .sc-fd{max-width:min(46vw,190px);white-space:normal;text-align:right}
+html.stack-view .sc-savings .sc-n{overflow-wrap:anywhere}
 html.stack-view .sc-mini{display:block;height:6px;border-radius:3px;background:var(--sc-bar);margin-top:8px;overflow:hidden}
 html.stack-view .sc-mini i{display:block;height:100%;border-radius:3px;background:var(--sc-ink)}
 html.stack-view [data-stack-sheet]{cursor:pointer}

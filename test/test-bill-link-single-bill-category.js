@@ -78,7 +78,9 @@ const renamed = extra => row(Object.assign({ payee: 'Renamed Utility', original_
 const links = (r, ident, id) => hits(observe([r], ident || named), id || POWER).length;
 
 console.log('\n=== the configured category id links, alongside the payee rule ===');
-ok(links(renamed({ category_id: Number(CAT) })) === 1, 'renamed row in the configured category links');
+// LANE-O2 (TL ruling Dec 20, same rule as D4): a category alone never ticks a bill (CITATIONS L14, 3.1-3). The configured category is
+// still claimed (it still keeps another bill from taking the row, and a renamed one still blocks), but by itself it links nothing.
+ok(links(renamed({ category_id: Number(CAT) })) === 0, 'renamed row in the configured category links nothing alone (LANE-O2: re-pointed from 1)');
 // Grok Bot (recorded on #1207, 6927147873): a category renamed in Lunch Money reads To confirm; it never links,
 // and never moves to another bill (WATER's payee or any other rule cannot take it either).
 ok(links(renamed({ category_id: CAT, category_name: 'Anything Renamed' })) === 0, 'a renamed category (same id) links nothing: To confirm');
@@ -86,7 +88,8 @@ ok(links(row({ category_id: CAT, category_name: 'Anything Renamed' })) === 0,
   'a renamed category links nothing even when the payee matches (no fallback)');
 ok(links(row({ category_id: CAT, category_name: 'Anything Renamed', payee: 'ACME WATER', original_name: 'ACME WATER PAP' }), named, WATER) === 0,
   'a renamed category never moves to another bill');
-ok(links(renamed({ category_id: CAT, category_name: '  invented   POWER bill ' })) === 1, 'case and spacing alone are not a rename');
+ok(links(renamed({ category_id: CAT, category_name: '  invented   POWER bill ' })) === 0,
+  'case and spacing alone are not a rename, and the confirmed category alone still links nothing (LANE-O2: re-pointed from 1)');
 ok(links(renamed({ category_id: CAT }), identityWith({ lunchMoneyCategoryIds: [CAT] })) === 0,
   'an entry with no confirmed name cannot be checked, so it never links (fail closed)');
 ok(links(row({ category_id: null })) === 1, 'no category: the existing payee rule still links it');
@@ -141,9 +144,10 @@ console.log('\n=== Grok\'s order: recurring link, item note, category, payee las
   // The category outranks a different bill's payee rule (POWER's payee matches).
   const c = identityWith({}, { lunchMoneyCategoryIds: [CATE] });
   const d = observe([row({ category_id: CAT })], c);
-  ok(hits(d, WATER).length === 1 && hits(d, POWER).length === 0, 'category beats a different bill\'s payee match');
-  ok(((d.currentPeriodActuals || {}).transactions || []).filter(t => t.representedBill === true).length === 1,
-    'counted once');
+  ok(hits(d, WATER).length === 0 && hits(d, POWER).length === 0,
+  'a category claimed by another bill still keeps this bill\'s payee match from taking the row, and gives its own bill nothing alone (LANE-O2: re-pointed from WATER 1)');
+  ok(((d.currentPeriodActuals || {}).transactions || []).filter(t => t.representedBill === true).length === 0,
+    'no bill takes it, so it is not marked as a bill payment (LANE-O2: re-pointed from counted once)');
   // A refused (duplicated) category outranks nothing: the payee rule still applies.
   const dup = identityWith({}, { lunchMoneyCategoryIds: [CATE] });
   dup.rules.push(rule('invented-third', ['NOBODY'], { lunchMoneyCategoryIds: [CATE] }));
@@ -160,7 +164,7 @@ console.log('\n=== a rule with category ids only reads the category alone ===');
 {
   const catOnly = clone(baseIdentity);
   catOnly.rules = catOnly.rules.concat([rule(POWER, [], { lunchMoneyCategoryIds: [CATE] })]);
-  ok(links(renamed({ category_id: CAT }), catOnly) === 1, 'category-only rule: the category links');
+  ok(links(renamed({ category_id: CAT }), catOnly) === 0, 'category-only rule: the category alone links nothing (LANE-O2: re-pointed from 1)');
   ok(links(row({ category_id: null }), catOnly) === 0, 'category-only rule: payee text alone does not link');
 }
 

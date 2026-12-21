@@ -49,9 +49,14 @@ test('a paired transfer on payday+3 counts as the closing surplus', async () => 
   assert.equal(surplus.asOf, DAY3);
 });
 
-test('a paired transfer on payday+4 leaves the chip blank', async () => {
+// CORE1 seal 1 re-point (TL D18, Dec 19; TL ruling 22:05 PT; W\\FIXMAP1\\REPORT-FIXMAP1.md 2.6): a finished period with no
+// saved close reads the ACTUALS figure (amendment 3.7 does not apply to a finished period): Surplus = actual income -
+// actual bills - actual spending, unless the next-payday sweep to savings is identified on the ledger (payday+0..+3,
+// #1796; never by timing alone, 3.1-3). A sweep on payday+4 is outside the window, so the actuals figure shows:
+// by hand 1400 income - 0 bills - 0 spent = 1400. The window itself is unchanged (payday+3 still counts the sweep).
+test('a paired transfer on payday+4 is not the surplus: the period reads its actuals, 1400', async () => {
   const surplus = await surplusOf(reading(DAY4, DAY4));
-  assert.equal(surplus.amount, null);
+  assert.equal(surplus.amount, INCOME);
   assert.notEqual(surplus.basis, 'posted-payday-transfer');
 });
 

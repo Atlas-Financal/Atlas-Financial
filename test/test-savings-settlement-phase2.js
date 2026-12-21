@@ -11,6 +11,7 @@
 // reversal-bearing evidence are needs-review/uncertain with dependent figures
 // withheld — never silently capped, never gross-as-net. Retracted links give
 // no relief. Nothing writes settledOn.
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const test = require('node:test'), assert = require('node:assert/strict');
 const path = require('node:path');
 const ROOT = process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..');
@@ -52,7 +53,7 @@ function surfaces(x, opts) {
   const goal = pool && pool.plannedGoals.find(g => g.key === 'commitment:near');
   const events = F.expandEvents(x.plan, x.asOf, '2026-11-30', opts)
     .filter(e => e.kind === 'commitment' && e.id === 'near');
-  const advice = F.recommend(x.plan, x.asOf, { ...x.opts, ...opts, weeklyVariable: 0, debts: [] });
+  const advice = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, ...opts, weeklyVariable: 0, debts: [] });
   const seq = (advice.fundingSequence || []).find(e => e.id === 'near');
   return { goal, events, seq };
 }
@@ -106,7 +107,7 @@ const retractCmd = targetOperationId => ({ version: 1, kind: 'retract', targetOp
 // feasibility shortfall, a projected payment, or additional money to save.
 function costPublication(x, evidence) {
   const opts = { ...x.opts, weeklyVariable: 0, debts: [], settlementEvidence: evidence };
-  const advice = F.recommend(x.plan, x.asOf, opts);
+  const advice = recommendWithInventedCards(F, x.plan, x.asOf, opts);
   const funding = advice.savingsFunding || F.savingsDailyFunding(x.plan, [], x.asOf, opts);
   return { advice, funding,
     goal: goalOf(x, opts, 'commitment:near'),
@@ -232,7 +233,7 @@ for (const [name, commands] of [['reversal', [linkCmd({}), reverseCmd(op(1))]],
     // The recommendation's incumbent inventory call supplied no funding opts.
     // Its exact eligibility contract must survive annotation with the new facts.
     const incumbent = F.savingsInventory(x.plan, x.asOf);
-    const advice = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [], settlementEvidence: evidence });
+    const advice = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [], settlementEvidence: evidence });
     assert.equal(incumbent.incrementalInstructions, 'eligible');
     assert.equal(incumbent.instructionReason,
       'Funding proposals require matching payments and count backed assignments once. New contributions are proposals, not saved balances or transfers.');
@@ -280,7 +281,7 @@ test('publication facts: future roster retirement recomputes group facts from ex
   const x = require('./fixtures/savings-selected-roster-data')('card');
   const evidence = buildEvidence([linkCmd({ goalId: 'commitment:early' }),
     linkCmd({ goalId: 'commitment:next', txRef: tx(2), assignedCents: 1000 })]);
-  const advice = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [], settlementEvidence: evidence });
+  const advice = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [], settlementEvidence: evidence });
   const current = advice.savingsFunding, before = JSON.stringify(current);
   const period = advice.payPeriodViews.find(p => p.start === '2026-10-16');
   const selected = F.savingsFundingPublication(current, { asOf: x.asOf, advice, periodId: period.id });
@@ -302,7 +303,7 @@ test('publication facts: future roster retirement recomputes group facts from ex
 test('publication facts: future-effective evidence stays future at projected publication', () => {
   const x = require('./fixtures/savings-selected-roster-data')('card');
   const evidence = buildEvidence([linkCmd({ goalId: 'commitment:next', evidenceDate: '2026-10-20', asOf: '2026-10-20' })]);
-  const advice = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [], settlementEvidence: evidence });
+  const advice = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [], settlementEvidence: evidence });
   const period = advice.payPeriodViews.find(p => p.start === '2026-10-16');
   const p = F.savingsFundingPublication(advice.savingsFunding, { asOf: x.asOf, advice, periodId: period.id });
   assertCost(p.plannedRequirements.rows.find(r => r.key === 'group:installments'), x.asOf,
@@ -310,7 +311,7 @@ test('publication facts: future-effective evidence stays future at projected pub
 });
 test('publication facts: selected closing scenario withholds opening facts at every generic future wrapper', () => {
   const x = require('./fixtures/savings-selected-roster-data')();
-  const advice = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [],
+  const advice = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [],
     settlementEvidence: buildEvidence([linkCmd({ goalId: 'commitment:next', assignedCents: 1000 })]) });
   const period = advice.payPeriodViews.find(p => p.start === '2026-10-16');
   const p = F.savingsFundingPublication(advice.savingsFunding, { asOf: x.asOf, advice, periodId: period.id });
@@ -412,9 +413,9 @@ test('absent or null evidence is byte-identical to no evidence at all', () => {
   // (true on unmodified main for any opt key); delete that echo of the seam
   // key itself, then every computed figure must match byte for byte.
   const stripEcho = value => JSON.parse(JSON.stringify(value, (key, v) => key === 'settlementEvidence' ? undefined : v));
-  const plain = F.recommend(x.plan, x.asOf, base);
-  const withNull = F.recommend(x.plan, x.asOf, { ...base, settlementEvidence: null });
-  const withUndefined = F.recommend(x.plan, x.asOf, { ...base, settlementEvidence: undefined });
+  const plain = recommendWithInventedCards(F, x.plan, x.asOf, base);
+  const withNull = recommendWithInventedCards(F, x.plan, x.asOf, { ...base, settlementEvidence: null });
+  const withUndefined = recommendWithInventedCards(F, x.plan, x.asOf, { ...base, settlementEvidence: undefined });
   assert.deepEqual(stripEcho(withNull), stripEcho(plain), 'null evidence changes no computed figure');
   assert.deepEqual(stripEcho(withUndefined), stripEcho(plain), 'undefined evidence changes no computed figure');
   const invPlain = F.savingsInventory(x.plan, x.asOf);
@@ -517,7 +518,7 @@ test('fully relieved member flows through the combined backing without becoming 
   const chrono = require('./fixtures/chronological-savings-data');
   const x = chrono.ledger(); // combined-pool allocation policy, near 60 due 2026-10-21, asOf 2026-10-07
   const eff = buildEvidence([linkCmd({ assignedCents: 6000 })]);
-  const advice = F.recommend(x.plan, x.asOf, { ...x.opts, settlementEvidence: eff, weeklyVariable: 0, debts: [] });
+  const advice = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, settlementEvidence: eff, weeklyVariable: 0, debts: [] });
   const funding = advice.savingsFunding;
   assert.equal(funding.backing.status, 'ready', 'combined backing stays ready');
   const item = (funding.backing.items || []).find(i => i.id === 'near');
@@ -526,7 +527,7 @@ test('fully relieved member flows through the combined backing without becoming 
   assert.ok(!(funding.unresolved || []).some(i => i.id === 'near'), 'full relief is not an unresolved requirement');
   assert.ok(!(advice.sim.events || []).some(e => e.kind === 'commitment' && e.id === 'near'),
     'no cash event is walked for the relieved commitment');
-  const control = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const control = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
   const controlItem = (control.savingsFunding.backing.items || []).find(i => i.id === 'near');
   assert.equal(controlItem.needed, 60, 'control: without evidence the full cost is still needed');
 });
@@ -624,7 +625,7 @@ function assertUncertainEverywhere(eff) {
   assert.equal(sim.min.balance, null);
   assert.equal(sim.totals.commitments, null, 'the affected carrier total is withheld');
   assert.equal(typeof sim.totals.bills, 'number', 'unaffected carrier totals stay published');
-  const advice = F.recommend(x.plan, x.asOf, { ...x.opts, settlementEvidence: eff, weeklyVariable: 0, debts: [] });
+  const advice = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, settlementEvidence: eff, weeklyVariable: 0, debts: [] });
   assert.equal(advice.sim.status, 'unavailable', 'recommend carries the withheld walk');
   // The funding timeline withholds the projection rather than converting
   // the explicit unknown back into the original known cost.

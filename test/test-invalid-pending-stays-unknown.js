@@ -244,19 +244,22 @@ for (const [label, rows] of [
     eq(r.coverage.status, 'ready', label + ': card coverage is ready');
   }
 
-  // A lone surface twin with no identity: unknown, never 520 and never dropped.
+  // CORE1 seal 1 re-point (TL ruling 1, s22; owner decision Dec 17, AMENDMENTS-EXPORT.md lines 122 and 134): a posted
+  // 60 and a pending 60 with the same card, date, amount and merchant but NO provider link are two purchases, not a
+  // replacement. Both count, so the pending exposure is a known 60, never dropped and never merged. By hand on the
+  // 500 limit: posted balance 400 + 60 = 460; with the pending 60 the card owes 520, which is 20 over the limit, room 0.
   {
     const r = ledger([postedOf(60), pendingOf(60, 'tx-pend')]);
-    unknownLane(r, 1, 'unresolved twin');
-    eq(r.posted.evidenceValue, 460, 'unresolved twin: the posted balance is still observed unchanged');
-    eq(r.obs.components.length, 1, 'unresolved twin: the pending row is kept, not collapsed');
-    noExactOverage(r, 'unresolved twin');
-    eq([r.coverage.status, r.issues.includes('coverage-replacement-ambiguous')], ['unavailable', true],
-      'unresolved twin: card coverage keeps coverage-replacement-ambiguous');
-    // The same twin on a card already over its limit on posted alone stays a known over-limit.
+    eq([r.obs.unknown, r.obs.evidenceValue], [false, 60], 'unlinked twin: the pending 60 is a known second purchase');
+    eq(r.posted.evidenceValue, 460, 'unlinked twin: the posted balance is still observed unchanged');
+    eq(r.obs.components.length, 1, 'unlinked twin: the pending row is kept, not collapsed');
+    eq([r.row.available, r.row.overLimit, r.row.overLimitBy], [0, true, 20],
+      'unlinked twin: 460 posted + 60 pending = 520 on a 500 limit: room 0, 20 over (the cautious reading)');
+    eq(r.target.balance, 520, 'unlinked twin: the Stack target counts both purchases, 460 + 60');
+    // The same twin on a 450 limit: 520 - 450 = 70 over.
     const over = ledger([postedOf(60), pendingOf(60, 'tx-pend')], { limit: 450 });
-    eq([over.row.overLimit, over.row.overLimitBy, over.row.available], [true, 10, 0],
-      'unresolved twin on a card over its limit on posted alone: the posted overage is still known');
+    eq([over.row.overLimit, over.row.overLimitBy, over.row.available], [true, 70, 0],
+      'unlinked twin on a 450 limit: 520 - 450 = 70 over, room 0');
   }
 
   // Genuinely separate pending is retained and counted: posted + that pending.
@@ -268,17 +271,18 @@ for (const [label, rows] of [
     eq(r.issues.includes('coverage-replacement-ambiguous'), false, 'separate pending: no replacement ambiguity');
   }
 
-  // Known pending beside an unresolved twin: the card total is unknown, and
-  // the known row stays listed and unflagged.
+  // CORE1 seal 1 re-point (TL ruling 1, s22; AMENDMENTS-EXPORT.md lines 122 and 134): a known pending 35 beside an
+  // UNLINKED same-key twin. The twin is a second purchase, so both pending rows count: 60 + 35 = 95 known. By hand on
+  // the 500 limit: 460 posted + 95 pending = 555, 55 over, room 0, Stack target 555. Neither row is flagged.
   {
     const r = ledger([postedOf(60), pendingOf(60, 'tx-pend'), pendingOf(35, 'tx-cafe', cafe)]);
-    unknownLane(r, 1, 'known pending beside an unresolved twin');
-    noExactOverage(r, 'known pending beside an unresolved twin');
+    eq([r.obs.unknown, r.obs.evidenceValue, !!r.card.pendingUnknown], [false, 95, false],
+      'known pending beside an unlinked twin: both pending rows count, 60 + 35 = 95, known');
+    eq([r.row.available, r.row.overLimit, r.row.overLimitBy, r.target.balance], [0, true, 55, 555],
+      'known pending beside an unlinked twin: 460 + 95 = 555 on a 500 limit: room 0, 55 over, target 555');
     const flagged = r.obs.components.filter(c => c.possibleReplacement === true);
-    const known = r.obs.components.filter(c => c.possibleReplacement !== true);
-    eq([r.obs.components.length, flagged.length, known.length, known[0].amount, known[0].contributesToCurrentPending],
-      [2, 1, 1, 35, true],
-      'known pending beside an unresolved twin: both rows listed, only the twin flagged, the other still contributes');
+    eq([r.obs.components.length, flagged.length], [2, 0],
+      'known pending beside an unlinked twin: both rows listed, neither flagged as a replacement');
   }
 
   // Several candidates: two posted rows both name the one pending, or two
@@ -308,10 +312,20 @@ for (const [label, rows] of [
   // is not refused: posted facts stay current, the card is pending-unknown,
   // and nothing exact is published. An unusable pending row on an advance is
   // still refused (pinned above).
+  // CORE1 seal 1 re-point (TL ruling 1, s22): an UNLINKED same-key twin is a second purchase, not an unresolved
+  // replacement, so on an advance it is a known pending. By hand on the 600 limit: 460 + 60 = 520, room 80;
+  // 460 + 60 + 35 = 555, room 45. The directed shape (two pending rows naming one posted) stays unresolved.
   {
+    for (const [label, rows, room] of [
+      ['unlinked twin', [postedOf(60), pendingOf(60, 'tx-pend')], 80],
+      ['known pending beside an unlinked twin', [postedOf(60), pendingOf(60, 'tx-pend'), pendingOf(35, 'tx-cafe', cafe)], 45],
+    ]) {
+      const r = ledger(rows, { advance: true, limit: 600 });
+      eq([r.obs.unknown, !!r.card.pendingUnknown, r.row.available, r.row.overLimit], [false, false, room, false],
+        'advance, ' + label + ': both purchases count, known pending, room ' + room);
+      eq(r.posted.evidenceValue, 460, 'advance, ' + label + ': the observed posted balance is current');
+    }
     for (const [label, rows, count] of [
-      ['unresolved twin', [postedOf(60), pendingOf(60, 'tx-pend')], 1],
-      ['known pending beside an unresolved twin', [postedOf(60), pendingOf(60, 'tx-pend'), pendingOf(35, 'tx-cafe', cafe)], 1],
       ['two pending rows claiming one posted', [postedOf(60, 'tx-pend'), pendingOf(60, 'tx-pend'), pendingOf(60, 'tx-pend')], 2],
     ]) {
       const r = ledger(rows, { advance: true, limit: 600 });
@@ -326,7 +340,8 @@ for (const [label, rows] of [
     const separate = ledger([postedOf(60), pendingOf(35, 'tx-cafe', cafe)], { advance: true });
     eq([separate.obs.evidenceValue, separate.row.available, separate.target.balance], [35, 5, 495], 'advance, separate pending: counted');
     const two = ledger([postedOf(60), ['card2', 40, null, 'purchase'], pendingOf(40, 'tx-two', {}, 'card2')], { twoCards: true, advance: true });
-    eq([!!two.card.pendingUnknown, two.debts.find(d => d.id === 'mbna').pendingUnknown], [false, true], 'advance, twin on a second card: only that card unknown');
+    // CORE1 seal 1 re-point (TL ruling 1): an unlinked twin on the second card is a known second purchase there too.
+    eq([!!two.card.pendingUnknown, !!two.debts.find(d => d.id === 'mbna').pendingUnknown], [false, false], 'advance, unlinked twin on a second card: neither card unknown');
   }
 
   // The advancing-day exception qualifies the exact card, fact, date and
@@ -353,7 +368,9 @@ for (const [label, rows] of [
       if (mutate) mutate(view);
       try { return { out: Live.overlayLiveState({ data: x.data, report }) }; } catch (error) { return { error: String(error.message) }; }
     }
-    const twin = [postedOf(60), pendingOf(60, 'tx-pend')];
+    // CORE1 seal 1 re-point (TL ruling 1): an unlinked same-key twin is no longer an unresolved replacement, so the
+    // exception is exercised on a shape that still is one: two posted rows both naming the one pending row.
+    const twin = [postedOf(60, 'tx-pend', 'tx-post-1'), postedOf(60, 'tx-pend', 'tx-post-2'), pendingOf(60, 'tx-pend')];
     const accepted = advance(twin);
     yes(accepted.out && accepted.out.data.debts.find(d => d.id === 'travelvisa').pendingUnknown === true,
       'advance exception: the exact unresolved replacement is accepted and the card is pending-unknown');
@@ -383,7 +400,7 @@ for (const [label, rows] of [
       yes(r.error && REFUSED.test(r.error), 'advance exception refused: ' + label + (r.error ? '' : ' (was accepted)'));
     }
     // Another card's pending row cannot borrow the first card's observation.
-    const borrowed = advance([postedOf(60), pendingOf(60, 'tx-pend'), ['card2', 40, null, 'purchase']], v => {
+    const borrowed = advance([...twin, ['card2', 40, null, 'purchase']], v => {
       Object.assign(v.row('mbna'), { unknown: true, status: 'MISSING', evidenceValue: null, observationId: v.obs('travelvisa').observationId });
     }, { twoCards: true });
     yes(borrowed.error && REFUSED.test(borrowed.error) && /mbna/.test(borrowed.error), 'advance exception refused: a second card borrowing the first card\'s observation');
@@ -394,11 +411,12 @@ for (const [label, rows] of [
     // The valid advance and the unaffected lanes are kept: the twin card is
     // pending-unknown while the other card keeps its known pending and both
     // keep the fresh observed posted balances.
-    const mixed = advance([postedOf(60), pendingOf(60, 'tx-pend'), ['card2', 40, null, 'purchase'],
+    const mixed = advance([...twin, ['card2', 40, null, 'purchase'],
       pendingOf(35, 'tx-two', { payee: 'Invented cafe' }, 'card2')], null, { twoCards: true });
     yes(mixed.out, 'advance, twin on one card and known pending on another: the live day applies');
     const cards = Object.fromEntries(mixed.out.data.debts.map(d => [d.id, d]));
-    eq([cards.travelvisa.pendingUnknown === true, cards.travelvisa.balance], [true, 460], 'advance: the twin card is pending-unknown with its fresh posted balance');
+    // Two posted 60s are both observed: 400 + 60 + 60 = 520 (CORE1 seal 1 re-point: the shape above).
+    eq([cards.travelvisa.pendingUnknown === true, cards.travelvisa.balance], [true, 520], 'advance: the twin card is pending-unknown with its fresh posted balance, 400 + 60 + 60 = 520');
     eq([cards.mbna.pendingUnknown === true, cards.mbna.pending, cards.mbna.balance], [false, 35, 40], 'advance: the other card keeps its known pending and fresh posted balance');
   }
 
@@ -406,9 +424,11 @@ for (const [label, rows] of [
   {
     const r = ledger([postedOf(60), ['card2', 40, null, 'purchase'], pendingOf(40, 'tx-two', {}, 'card2')], { twoCards: true });
     eq([r.obs.unknown, r.obs.evidenceValue, !!r.card.pendingUnknown], [false, 0, false], 'other card: its own pending stays a known zero');
-    eq([r.obs2.unknown, r.obs2.evidenceValue, r.obs2.unknownReason], [true, null, 'pending-replacement-unresolved'],
-      'twin on the second card: only that card is unknown');
-    eq(r.debts.find(d => d.id === 'mbna').pendingUnknown, true, 'the second card is marked unknown in the live plan');
+    // CORE1 seal 1 re-point (TL ruling 1): the unlinked twin on the second card is a known second purchase of 40.
+    // "Only the affected card is unknown" is pinned by the mixed advance above (directed ambiguous shape on card 1).
+    eq([r.obs2.unknown, r.obs2.evidenceValue, r.obs2.unknownReason ?? null], [false, 40, null],
+      'unlinked twin on the second card: a known pending 40, both purchases count');
+    eq(!!r.debts.find(d => d.id === 'mbna').pendingUnknown, false, 'the second card is not marked unknown in the live plan');
   }
 }
 

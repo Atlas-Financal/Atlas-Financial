@@ -22,6 +22,7 @@
  * the reason to be the exact income-unavailable string.
  */
 const F = require('../public/forecast.js');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 
 let failures = 0;
 let passes = 0;
@@ -64,7 +65,7 @@ function plan(asOf, receiptAmount, payrollAmount = 0, omitAmount = false) {
 }
 
 function views(asOf, amt, payroll, omit) {
-  const a = F.recommend(plan(asOf, amt, payroll, omit), asOf, { weeklyVariable: 0, debts: [] });
+  const a = F.recommend(plan(asOf, amt, payroll, omit), asOf, { weeklyVariable: 0, debts: withInventedCards(asOf) });
   const find = list => (list || []).find(p => p && p.start === PERIOD);
   return { ppv: find(a.payPeriodViews), past: find(a.pastPeriodViews) };
 }
@@ -126,7 +127,7 @@ for (const asOf of [ACTIVE_ASOF, LOOKBACK_ASOF]) {
 
 {
   // The same occurrence makes no claim against the current period.
-  const a = F.recommend(plan(LOOKBACK_ASOF, 0), LOOKBACK_ASOF, { weeklyVariable: 0, debts: [] });
+  const a = F.recommend(plan(LOOKBACK_ASOF, 0), LOOKBACK_ASOF, { weeklyVariable: 0, debts: withInventedCards(LOOKBACK_ASOF) });
   const current = a.payPeriodViews.find(p => p && p.timelineRole === 'current');
   const owned = (current && current.bills || []).filter(r => r && r.id === 'b1' && r.date === '2026-10-20');
   ok(current && owned.length === 0 && eq(current.periodBillLoad, 0),

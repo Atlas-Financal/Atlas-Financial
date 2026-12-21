@@ -60,9 +60,14 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
           const close = correction && closes.get(correction.period.start);
           if (close && close.content.period.end === correction.period.end && paydayCorrection(correction)) {
             const { balanceAfterDeductions, paydayTransferDate } = correction.publication;
+            // CORE1-r4 R48 (B): the merged correction moves paydayTransferReadAt to the correction's read. The close's own
+            // read time travels as budgetCloseReadAt (the first one, across several corrections), so the page can tell an
+            // archived revision of a posted close from the close itself after a restart, as it does in memory before one.
+            const { budgetCloseReadAt, paydayTransferReadAt } = close.content.publication;
             close.content.publication = { ...close.content.publication, balanceAfterDeductions,
               afterHouseholdBudget: balanceAfterDeductions, balanceAfterDeductionsTrust: 'calculated',
-              predictedEndingBalanceTerms: null, paydayTransferDate, paydayTransferReadAt: correction.provenance.fetchedAt };
+              predictedEndingBalanceTerms: null, paydayTransferDate, paydayTransferReadAt: correction.provenance.fetchedAt,
+              ...(budgetCloseReadAt ?? paydayTransferReadAt ? { budgetCloseReadAt: budgetCloseReadAt ?? paydayTransferReadAt } : {}) };
           }
           continue;
         }

@@ -73,7 +73,9 @@ function run(pay2Date, { bills = 2500, pending = false, account = 3001, amount =
       transactions: [pay1, { ...pay1, id: 9102, date: '2026-10-02' }, ...(pay3 ? [pay3] : [])],
     },
   });
-  const a = F.recommend(obs.data.plan, asOf, { debts: [], currentPeriodActuals: obs.data.liveOverlay.currentPeriodActuals, weeklyVariable: 0 });
+  // Dec 18 card-evidence ruling: invented zero cards for the absent roster; identity assertions unchanged.
+  const { recommendWithInventedCards } = require('../lib/invented-card-evidence');
+  const a = recommendWithInventedCards(F, obs.data.plan, asOf, { debts: [], currentPeriodActuals: obs.data.liveOverlay.currentPeriodActuals, weeklyVariable: 0 }, { packet: false });
   const p2 = a.payPeriodViews.find(v => v.start === '2026-10-02');
   const p3 = a.payPeriodViews.find(v => v.start === '2026-10-16');
   const closing = s => { try { return closingOf(s) || {}; } catch (e) { return {}; } };

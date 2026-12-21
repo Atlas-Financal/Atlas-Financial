@@ -629,6 +629,8 @@ function markPageDated(loadedDay) {
     const root = typeof document !== 'undefined' && document.documentElement;
     if (!root || typeof root.setAttribute !== 'function') return;
     root.setAttribute('data-page-day-passed', loadedDay);
+    if (typeof document.dispatchEvent === 'function' && typeof Event === 'function')
+      document.dispatchEvent(new Event('atlas-page-dated'));
     const label = new Date(loadedDay + 'T12:00:00Z').toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
     // A chip that already reads a dated "As of" keeps its older evidence day.
     const chip = typeof document.querySelector === 'function' ? document.querySelector('.blend-now') : null;
@@ -983,6 +985,14 @@ const App = (() => {
             throw error;
           });
           if (response === null || retryTimedOutRead()) return;
+          if (response.status === 401 && current()) {
+            isolateShell();
+            notice.className = 'note-box is-loading';
+            notice.textContent = 'Sign in to view Budget.';
+            finish();
+            location.href = '/login';
+            return;
+          }
           const refreshState = response.headers?.get('X-Atlas-Refresh-State');
           const admitted = refreshState !== 'running'
             && response.headers?.get('X-Atlas-Observation-Qualified') === 'true'
@@ -1029,6 +1039,15 @@ const App = (() => {
             const data = await response.json();
             if (retryTimedOutRead()) return;
             if (admitted) installOutcome = current() ? 'response-rejected' : 'superseded';
+            // A weaker reading never replaces a complete one already on screen (s22 ruling 5). The display-only peer is
+            // shown only where the page lacks a complete reading of the same household day; a different day installs it.
+            const completeView = view => view?.liveOverlay?.applied === true
+              && view.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete';
+            if (current() && displayOnly && completeView(previous) && !completeView(data)
+              && typeof previous.meta?.asOf === 'string' && previous.meta.asOf === data?.meta?.asOf) {
+              finish('Refresh withheld. This page has not been updated.');
+              return;
+            }
             if (current() && data?.liveOverlay?.applied === true && (displayOnly || !data.liveOverlay.retainedRefresh
               && data.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete')) {
               let installed = false, callbackEntered = false;
@@ -1111,6 +1130,18 @@ const App = (() => {
       // path with no pending settlement (initialData passes early: true) takes it; every other read, including the one
       // after a settlement outcome, is a fresh request, and an unused early request is cancelled.
       const wants = [SettlementSave.initialData(ordinaryRead => {
+        // Only after the settlement reader has confirmed an ordinary
+        // read, let the already displayed, dated Budget remain navigable
+        // while the manual request is awaiting its response. This never
+        // installs or qualifies any new data.
+        if (forceRefresh && ordinaryRead?.early === true && DATA?.liveOverlay?.applied === true
+            && DATA.liveOverlay.operatingPlan === 'live' && DATA.meta?.asOf
+            && DATA.liveOverlay.observedAt && document.documentElement?.classList?.contains('stack-view')) {
+          restoreShell();
+          notice.className = 'note-box';
+          notice.textContent = 'Refreshing… ';
+          notice.append(cancel);
+        }
         const early = typeof window !== 'undefined' ? window.AtlasEarlyData : null;
         const usable = !forceRefresh && ordinaryRead?.early === true && early && typeof early.take === 'function';
         if (!usable) early?.discard?.();
@@ -1124,7 +1155,7 @@ const App = (() => {
           response = fresh();
         }
         return response.then(async r => {
-          if (r.status === 401) { location.href = '/login'; throw new Error('auth'); }
+          if (r.status === 401) { isolateShell(); location.href = '/login'; throw new Error('auth'); }
           if (!r.ok) throw new Error('data unavailable');
           backgroundRefresh = r.headers?.get('X-Atlas-Refresh-State') === 'running'
             || forceRefresh && r.status === 202;
@@ -1200,6 +1231,7 @@ const App = (() => {
       }).catch(err => {
         if (publicationStarted) publicationFailed = true;
         if (err.message === 'auth') return;
+        isolateShell();
         controller.abort();
         notice.className = 'note-box crit';
         notice.textContent = publicationFailed

@@ -3,6 +3,7 @@
 // #1890: one malformed card statement occurrence must stay strictly refused
 // without aborting refresh for unrelated cash, spending and obligations, and
 // without substituting a scheduled or carried minimum. Invented household only.
+const { withSimulatorCardEvidence } = require('../lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const Module = require('node:module');
@@ -115,6 +116,8 @@ async function proveMalformedStatementRefresh() {
   ];
   const sameCardLive = Live.fromObservation(sameCardInput);
   assert.equal(sameCardLive.data.liveOverlay.applied, true, 'same-card: live overlay applies');
+  // Dec 18 card evidence ruling. Supply known zeroes for absent roster cards.
+  withSimulatorCardEvidence(sameCardLive.data, F);
   const sameCardOpts = F.budgetRecommendInputs(sameCardLive.data, { periods: [], settlementEvidence: null });
   const sameCardAdvice = F.recommend(sameCardLive.data.plan, sameCardLive.data.meta.asOf, sameCardOpts);
   const active = sameCardAdvice.payPeriodViews.find((v) => v.role === 'active');

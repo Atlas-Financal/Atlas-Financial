@@ -10,9 +10,23 @@
 // the real Stack page scripts (the waterfall). The simulator case
 // card-payment-holds-bad proves the same ledger in the gate. Invented household only.
 // `node test/test-card-payment-holds-bad.js`
+//
+// RE-POINTED (RP-CREDIT, 2026-12-19), rule 3.8 "one card, one hold": a held card purchase offsets that card's minimum once;
+// the OD-088 spill above is gone. Same hand arithmetic as the gate case card-payment-holds-bad (not read back from Forecast):
+//   Surplus = 1,000 − 300 − max(0, 25 − purchases sure to be held). No payment: 1,000 − 300 − max(0, 25 − 300) = 700 (was 675).
+//   A posted payment c whose card-side receipt is an unconfirmed credit may be a refund of held purchases, so only
+//   max(0, 300 − c) is sure to be held (3.1-1; 3.3: Surplus may be low, never high): 700 for c = 20, 25, 100; 675 for c = 300.
+//   The Bills close moves with that figure (0, 0, 0, −25). A further 50 purchase: 1,000 − 350 − 0 = 650 (was 625).
+//   Section 3: the 80 charge counted above, less the 40 credit it could refund, still holds 40 ≥ 25, so the bounded deduction
+//   is max(25, 80) − 80 = 0 (was 25), at the same trust (estimated / unavailable): never surer than its inputs.
+// Card evidence (owner ruling 2026-12-18, test/lib/invented-card-evidence.js; MIG1 stage 0a card-evidence codemod): without
+// card evidence Balance After Deductions is a dash by design (3.1-1), so the served world gets the same invented zero-balance
+// roster cards the gate case uses; every identity assertion is left as it was.
 const assert = require('node:assert/strict');
 const Live = require('../scripts/live-plan');
 const { loadStackPage } = require('./lib/budget-page-harness');
+const { withSimulatorCardEvidence } = require('./lib/invented-card-evidence');
+const Forecast = require('../public/forecast');
 
 function loadInventedWorld() {
   const registry = require.resolve('../docs/connectivity/transaction-identity.json');
@@ -34,8 +48,9 @@ const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expecte
 const text = h => (h || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
 const MINIMUM = 25;
-const RESERVED = 1000 - 300 - MINIMUM;
-const released = amount => 1000 - 300 - Math.max(0, MINIMUM - Math.min(amount, MINIMUM));
+// 3.8 (RP-CREDIT): held purchases offset the minimum once; an unconfirmed credit c may net them (cautious side, 3.3).
+const RESERVED = 1000 - 300 - Math.max(0, MINIMUM - 300);
+const released = amount => 1000 - 300 - Math.max(0, MINIMUM - Math.max(0, 300 - amount));
 const PURCHASES = [['card', 300, null, 'purchase']];
 const payment = amount => [['bills', amount, null, 'cash'], ['card', -amount, null, 'credit']];
 
@@ -47,6 +62,7 @@ async function serve(rows) {
     for (const account of c.payload.accounts) account.last_fetch = c.asOf + 'T17:00:00Z';
   } });
   const { data } = Live.fromObservation(input);
+  withSimulatorCardEvidence(data, Forecast); // owner ruling 2026-12-18: invented card evidence, as the gate case
   const page = await loadStackPage({ data });
   assert.equal(page.status(), 'rendered', 'the Stack page renders');
   const view = page.context().recommendation.payPeriodViews.find(v => v.role === 'active');
@@ -59,8 +75,8 @@ async function serve(rows) {
 (async () => {
   console.log('1. No payment yet');
   const none = await serve(PURCHASES);
-  eq([none.bad, none.surplus], [RESERVED, RESERVED], 'both figures keep the unpaid minimum: 1,000 − 300 − 25 = 675');
-  eq(none.surplusLine, 'Surplus after deductions +$675', 'the Stack waterfall prints that surplus');
+  eq([none.bad, none.surplus], [RESERVED, RESERVED], 'both figures: the held purchases offset the minimum once: 1,000 − 300 − max(0, 25 − 300) = 700 (3.8)');
+  eq(none.surplusLine, 'Surplus after deductions +$700', 'the Stack waterfall prints that surplus');
 
   // 300 returns the card to exactly its stored balance (ChatGPT Stand-in, #1845 blocker 1): the dated exact MATCH is proven since #1849.
   for (const amount of [20, 25, 100, 300]) {
@@ -68,7 +84,7 @@ async function serve(rows) {
     console.log(`2. A ${amount} card payment posts, nothing else changed`);
     const paid = await serve([...PURCHASES, ...payment(amount)]);
     eq(paid.spent, null, 'the unconfirmed card-side credit still withholds Spent (nothing matched)');
-    eq([paid.bad, paid.surplus], [expected, expected], 'the posted payment cancels only the minimum it covers');
+    eq([paid.bad, paid.surplus], [expected, expected], 'only the purchases the unconfirmed receipt cannot have refunded offset the minimum (3.8, 3.3)');
     eq(paid.surplusLine, 'Surplus after deductions +$' + expected, 'the waterfall surplus is that figure');
     eq(paid.close - none.close, expected - RESERVED, 'the Bills close moves with the released minimum');
   }
@@ -85,13 +101,14 @@ async function serve(rows) {
       const l = M.stackCreditLines(pub, { cardMinimums: [{ debtId: 'inv', amount: 25 }], trust }, [], new Map()).lines.find(x => x.id === 'inv');
       return [l.target.trust, l.deduction.amount, l.deduction.trust];
     };
-    eq(read('calculated'), ['estimated', 25, 'estimated'], 'a calculated minimum stays reserved, and the bounded deduction is estimated');
-    eq(read('unavailable'), ['unavailable', 25, 'unavailable'], 'an unavailable minimum: the deduction stays unavailable, never promoted');
+    // 3.8 (RP-CREDIT; was 25): the counted 80 less the 40 it could refund still holds 40 >= 25: max(25, 80) − 80 = 0.
+    eq(read('calculated'), ['estimated', 0, 'estimated'], 'a calculated minimum offset by the counted charge (3.8), and the bounded deduction is estimated');
+    eq(read('unavailable'), ['unavailable', 0, 'unavailable'], 'an unavailable minimum: the deduction stays unavailable, never promoted');
   }
 
   console.log('4. Control: a further 50 purchase is spending');
   const more = await serve([...PURCHASES, ['card', 50, null, 'purchase']]);
-  eq([more.bad, more.surplus], [RESERVED - 50, RESERVED - 50], 'both figures fall by 50');
+  eq([more.bad, more.surplus], [RESERVED - 50, RESERVED - 50], 'both figures fall by 50: 1,000 − 350 − 0 = 650 (3.8)');
 
   console.log(`\n${checks} checks passed`);
 })().catch(error => { console.error(error); process.exit(1); });

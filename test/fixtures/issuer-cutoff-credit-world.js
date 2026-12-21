@@ -2,6 +2,7 @@
 
 const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
+const { withInventedCards } = require('../lib/invented-card-evidence');
 
 const AS_OF = '2026-09-22';
 const DUE = '2026-09-23';
@@ -48,6 +49,7 @@ function observeStatement(cutoff, extraRows = [], edit) {
       currency: 'cad', confidence: 'confirmed', ...(cutoff ? { paymentsReflectedThrough: cutoff } : {}) }];
     example.data.debts[1].id = 'cashback';
     example.data.debts[1].balance = 100;
+    example.data.debts = withInventedCards(AS_OF, example.data.debts);
     example.accountMap.mappings.find(row => row.providerAccountId === '3005').canonical.id = 'cashback';
     example.payload.accounts[4].balance = 91;
     for (const account of example.payload.accounts) account.last_fetch = AS_OF + 'T17:00:00Z';

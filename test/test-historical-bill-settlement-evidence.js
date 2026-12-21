@@ -59,6 +59,10 @@ function input({ rules = [PAYROLL_RULE, PAYEE_RULE], billTx = true, billPending 
         ...extra.map(args => tx(...args))],
       transactionWindow: { startDate: START, endDate: day, complete: true, hasMore: false, truncated: false },
       pendingCoverage: { complete: true, basis: 'is_pending-unbounded', hasMore: false },
+      // RP-BILLS owner Rule 2 (a name alone never settles a bill): the payee-only rule needs the bill's own payment
+      // history. The complete history read carries January's posted 30.00 payment (history only, never a settlement).
+      amountHistory: { transactions: [tx('invented-stream-0', 'invented-account-0', '2030-01-05', '30.00', 'Invented Stream Co')],
+        transactionWindow: { startDate: '2029-08-01', endDate: day, complete: true } },
     },
   };
 }
@@ -221,7 +225,7 @@ check("control: the owner's mark (an opening represented event) with no transact
 });
 // Astra's audit of #1215 (#821 6934483625, finding 1), exact invented inputs:
 // a 30.00 bill due 2030-02-05, the opening dated 2030-02-15 naming that
-// occurrence in representedEvents (Dale's mark), plus an unbacked packet
+// occurrence in representedEvents (owner name N1's mark), plus an unbacked packet
 // entry for the same occurrence. The walk deducts nothing (the mark puts it
 // in opening cash), so the bills publication must not carry it either: the
 // current period lists none of it and counts 0. Hand-derived: 30 counted once,
@@ -251,8 +255,8 @@ for (const kind of ['once', 'monthly']) {
     assert.equal(view.totalBillsThisPeriod, BILL, 'the closed total stays 30');
   });
 }
-console.log('\n=== Dale marked it Paid at the close; a ledger entry appears later (Grok Bot, Plan #6; Dale OK on #821) ===');
-// Dale's mark (the opening representedEvents) settles the 30.00 due 02-05.
+console.log('\n=== owner name N1 marked it Paid at the close; a ledger entry appears later (Grok Bot, Plan #6; owner name N1 OK on #821) ===');
+// owner name N1's mark (the opening representedEvents) settles the 30.00 due 02-05.
 // A saved close is never overwritten. An unbacked ledger entry for the same
 // occurrence that the close did not see is disclosed on the row, counted
 // nowhere again; one the close already saw stays To confirm, as saved.

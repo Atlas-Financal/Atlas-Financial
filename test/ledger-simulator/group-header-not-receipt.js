@@ -95,7 +95,10 @@ async function proveGroupHeaderNotReceipt() {
   const billWorld = raw => {
     const w = H.baseWorld('2026-10-14');
     w.bills = [{ id: 'hydro', label: 'Invented hydro', amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed', payee: 'Invented hydro' }];
-    w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
+    // RP-BILLS owner Rule 2 (a name alone never settles a bill): the payee-only hydro needs its own payment history, so
+    // the world carries September's posted 90 (prior occurrence) beside the October debit under test.
+    w.transactions = [H.lm({ id: 8100, date: '2026-09-12', amount: 90, category: 'Utilities', account: 'chequing-a', payee: 'Invented hydro' }),
+      H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
       H.lm({ id: 8101, date: '2026-10-12', amount: 90, category: 'Utilities', account: 'chequing-a', payee: 'Invented hydro', raw })];
     return w;
   };

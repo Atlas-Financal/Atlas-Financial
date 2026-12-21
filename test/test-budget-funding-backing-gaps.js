@@ -1,6 +1,7 @@
 'use strict';
 // Independent invented ledger: 119 saved backs 60 + 24 + 35. The later
 // 170 cost therefore needs 135 in new proposals. No live household cents.
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
 const fx = require('./fixtures/savings-daily-allocation-contract');
@@ -15,7 +16,7 @@ function recommend(change = () => {}) {
   const input = policy(fx.advance(fx.fixture(), '2026-10-07'));
   change(input);
   const before = JSON.stringify(input);
-  const advice = F.recommend(input.plan, input.asOf, { ...input.opts, debts: [] });
+  const advice = recommendWithInventedCards(F, input.plan, input.asOf, { ...input.opts, debts: [] });
   assert.equal(JSON.stringify(input), before, 'query preserves input and observations');
   const current = advice.payPeriodViews.find(row => row.timelineRole === 'current');
   const next = advice.payPeriodViews.find(row => row.timelineRole === 'next');

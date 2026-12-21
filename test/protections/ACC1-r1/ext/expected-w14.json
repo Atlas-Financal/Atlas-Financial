@@ -1,0 +1,29 @@
+{
+  "note": "ACC1 extension hand-derived expectations for W14, sealed BEFORE any run. Same matcher vocabulary as expected.json.",
+  "worlds": {
+    "W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE": {
+      "credit.row.triangle": "— / —",
+      "credit.row.travelvisa": "$30 / $60",
+      "credit.row.cashback": "$0 / $0",
+      "credit.row.tdcc": "$0 / $0",
+      "credit.row.mbna": "$0 / $0",
+      "credit.headPair": "$30 / $60",
+      "credit.headNotes": "hasnot:unassigned",
+      "pub.unassigned": 0,
+      "budget.head": "$103 / $400",
+      "budget.sub": "",
+      "budget.row.groceries": "$103 / $300",
+      "budget.row.restaurants": "$0 / $100",
+      "budget.reserve": "$400",
+      "budget.otherRow": "$0",
+      "wf.budget": "$400",
+      "wf.creditDed": "$0",
+      "pub.surplus.amount": 1000,
+      "pub.surplus.trust": "oneOf:calculated|estimated",
+      "pub.availNow": "anyNumber",
+      "pub.sweep": null,
+      "savings.head": "$1,700 / $1,900",
+      "savings.detail": "Balance $1,700 · Spent $0 · Still to fund $200"
+    }
+  }
+}

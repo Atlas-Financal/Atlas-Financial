@@ -95,8 +95,8 @@ function deepKeys(value, out = new Set()) {
   return out;
 }
 
-for (const [label, day, kind, start] of [['current period (first-observed)', 12, 'first-observed', '2026-10-09'],
-  ['closed period (closing)', 2, 'closing', '2026-09-25']]) {
+for (const [label, day, kind, start, status] of [['current period (first-observed)', 12, 'first-observed', '2026-10-09', 'still due'],
+  ['closed period (closing)', 2, 'closing', '2026-09-25', 'planned']]) {
   console.log(label);
   const input = worldInput(day);
   const live = livePeriod(input, start);
@@ -104,8 +104,11 @@ for (const [label, day, kind, start] of [['current period (first-observed)', 12,
   ok(record && record.status === 'complete' && same(record.billIds, []), 'live: the history derives no bill fixed',
     JSON.stringify(record));
   const bill = hydro(live.row);
-  ok(bill.status === 'PAID' && bill.actual === 40 && bill.remaining === 0,
-    'the period keeps the 40 received and nothing remaining', JSON.stringify(bill));
+  // RP-BILLS owner Rule 3 (amount tolerance opt-in): the bill names no tolerance, so a part payment is not this
+  // occurrence's payment; the row equals unpaid: still due, no actual, the full plan remaining. The debit is unsorted
+  // household spending (rule 3.3). Capture-equals-live is unchanged.
+  ok(bill.status === status && bill.actual === null && bill.remaining === 90,
+    'the 40 is not the 90 bill\'s payment: no actual, 90 remaining (Rule 3)', JSON.stringify(bill));
 
   // 1. Raw history in the caller's payload: capture derives the record and keeps only it.
   const fromRaw = capture(kind, input);
@@ -113,7 +116,7 @@ for (const [label, day, kind, start] of [['current period (first-observed)', 12,
   const stored = fromRaw.content.evidence.input.payload;
   ok(!deepKeys(fromRaw).has('amountHistory') && same(stored.amountFixedDerivation, Memory.amountFixedDerivation(record)),
     'raw history: the stored payload keeps the clean record and no amountHistory', JSON.stringify(stored.amountFixedDerivation));
-  // The bill sheet's payment series (Dale, 2026-11-18) is a page view, never period history.
+  // The bill sheet's payment series (owner name N1, 2026-11-18) is a page view, never period history.
   ok(!deepKeys(fromRaw).has('billPaymentHistory'), 'raw history: the captured close keeps no bill payment series');
   ok(!JSON.stringify(fromRaw).includes(HISTORY_DAYS[day][0]) && !JSON.stringify(fromRaw).includes(HISTORY_DAYS[day][1]),
     'raw history: no history row (its July or August payment date) is stored anywhere in the record');
@@ -132,7 +135,8 @@ for (const [label, day, kind, start] of [['current period (first-observed)', 12,
   ok(same(bare.content.publication, live.row) && !Object.hasOwn(bare.content.evidence.input.payload, 'amountFixedDerivation'),
     'no history and no record: no bill is fixed and the capture equals live', JSON.stringify(hydro(bare.content.publication)));
   if (kind === 'first-observed') {
-    ok(hydro(bare.content.publication).status === 'PAID', 'no record: the part-paid bill reads PAID, as live does');
+    ok(hydro(bare.content.publication).status === 'still due' && hydro(live.row).status === 'still due',
+      'no record: the part-paid bill is not Paid, as live (Rule 3)');
   }
 
   // 4. Only a clean record is trusted.
@@ -178,8 +182,11 @@ console.log('obligation (mortgage) record round-trips');
   const mortgage = row => (row && row.bills || []).find(b => b.id === 'mortgage') || {};
   ok(record && same(record.obligationIds, []) && same(record.billIds, []), 'live: the history derives no obligation fixed',
     JSON.stringify(record));
-  ok(mortgage(live.row).status === 'PAID' && mortgage(live.row).remaining === 0 && mortgage(live.row).actual === 300,
-    'live: the part-paid mortgage reads PAID at 300 with nothing remaining', JSON.stringify(mortgage(live.row)));
+  // RP-BILLS owner Rule 3 (amount tolerance opt-in): the bill names no tolerance, so a part payment is not this
+  // occurrence's payment; the row equals unpaid: still due, no actual, the full plan remaining. The debit is unsorted
+  // household spending (rule 3.3). Capture-equals-live is unchanged.
+  ok(mortgage(live.row).status === 'still due' && mortgage(live.row).remaining === 800 && mortgage(live.row).actual === null,
+    'live: the 300 is not the 800 mortgage\'s payment: no actual, 800 remaining (Rule 3)', JSON.stringify(mortgage(live.row)));
   const fromRaw = capture('first-observed', input);
   const stored = fromRaw.content.evidence.input.payload.amountFixedDerivation;
   ok(same(fromRaw.content.publication, live.row) && same(stored.obligationIds, []) && !deepKeys(fromRaw).has('amountHistory'),
@@ -189,7 +196,8 @@ console.log('obligation (mortgage) record round-trips');
   ok(same(fromMemory.content.publication, live.row), 'memory record: the captured publication equals live');
   const legacy = capture('first-observed', { ...input, payload: { ...withoutHistory(input.payload),
     amountFixedDerivation: { source: record.source, status: record.status, window: record.window, billIds: [] } } });
-  ok(mortgage(legacy.content.publication).status === 'PAID', 'a record without obligationIds (a #1370-era record) fixes no obligation: PAID');
+  ok(mortgage(legacy.content.publication).status === 'still due' && mortgage(legacy.content.publication).remaining === 800,
+    'a record without obligationIds (a #1370-era record) fixes no obligation: 800 still due, as live (Rule 3)');
 }
 
 if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }

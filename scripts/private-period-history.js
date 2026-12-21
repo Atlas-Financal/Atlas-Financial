@@ -95,6 +95,12 @@ function capturePayload(source) {
   if (Object.hasOwn(source, 'amountFixedDerivation')) {
     payload.amountFixedDerivation = ObservationMemory.amountFixedDerivation(source.amountFixedDerivation);
   }
+  // CORE1-r4 R48 (A): the reviewed recurring items, the payroll recurring item id, the Lunch Money budgets and the proved
+  // payer receipts are page inputs too. A close recomputed without them saved another period than the page showed (a
+  // reviewed bill moved into Budget, a dated budget target, a proved card payment, the payroll link). They are kept as
+  // observation memory keeps them (the same cleaners), so the saved record is recomputed from the inputs the page used.
+  // A source without them captures exactly as before.
+  Object.assign(payload, ObservationMemory.capturedPageInputs(source));
   return payload;
 }
 const ENTRY = /^\d{8}-[a-f0-9]{64}\.json$/;
@@ -198,6 +204,23 @@ function selectedPublication(advice, period, kind, asOf) {
       basis: typeof surplus.basis === 'string' ? surplus.basis : 'period-formula',
       asOf: /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf) ? surplus.asOf : asOf, trust: surplus.trust };
   }
+  // CORE1-r4 R49 (E, TL ruling): a baseline (original, first-observed) whose Balance After Deductions was withheld (not a
+  // finite number: the view was estimated or unknown when it was written) keeps the Stack surplus the page published for
+  // the period, dated and tagged estimated, never calculated. Baselines are append-only and a missed close is never
+  // backfilled, so without it a later page prints a dash where the household saw a dated estimate. The page already reads
+  // a baseline's separate surplus as a dated estimate (recordPeriodSnapshot) and a saved close always wins over it. Kept
+  // only when the surplus is a figure on a formula or posted-transfer basis (a current period's surplus names none: it is
+  // the period formula, dated the capture day, as for a close above), never a recorded snapshot of another capture. (The
+  // reader's missing-payday rule guards legacy balances only; this surplus already counts an overdue payday as $0.) A
+  // baseline that saved a finite balance, a close, a correction, and a period with no surplus figure are saved exactly as
+  // before. Baseline kinds are the page's own (forecast.js applyCapturedPeriodHistory BASELINE_KINDS).
+  if (['original', 'first-observed', 'reconstructed', 'plan-amendment'].includes(kind) && !(typeof publication.balanceAfterDeductions === 'number' && Number.isFinite(publication.balanceAfterDeductions))
+      && surplus && typeof surplus.amount === 'number' && Number.isFinite(surplus.amount)
+      && (surplus.trust === 'calculated' || surplus.trust === 'estimated')
+      && (surplus.basis == null || surplus.basis === 'period-formula' || surplus.basis === 'posted-payday-transfer')) {
+    publication.closeStackSurplus = { amount: surplus.amount, basis: surplus.basis || 'period-formula',
+      asOf: /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf) ? surplus.asOf : asOf, trust: 'estimated' };
+  }
   // Stack Wallet's stackSummary is derived from this same period's published
   // figures (Forecast publishStackSummary), so it is not saved: the record
   // keeps exactly the fields it saved before, every earlier contentKey is
@@ -209,6 +232,13 @@ function selectedPublication(advice, period, kind, asOf) {
   // unchanged, and a replayed close re-derives it from its saved rows.
   for (const bill of Array.isArray(publication.bills) ? publication.bills : []) {
     if (bill && typeof bill === 'object') delete bill.paidState;
+  }
+  // CORE1-r4 R48 (A): a reviewed Lunch Money item's own bill (live-plan.js R9 B5a, id lm-recurring-<12 hex>) is named
+  // from provider text, which saved history never keeps (the hosted projection refuses the whole record). Its saved row
+  // keeps the bill and its money (id, date, amounts, settlement) without that name; a reprint names it "Bill". Only that
+  // id shape: every plan bill keeps its owner's label, and a record without such a bill is unchanged.
+  for (const bill of Array.isArray(publication.bills) ? publication.bills : []) {
+    if (bill && typeof bill === 'object' && /^lm-recurring-[0-9a-f]{12}$/.test(bill.id)) delete bill.label;
   }
   // Each bill row's Stack Wallet split mark (Forecast publishStackBillParts:
   // stackBillPart, stackBillAmount, stackBillDebtId, stackBillPaymentEvidence,
@@ -452,7 +482,10 @@ function capture(input, { now = () => new Date() } = {}) {
     const derives = Object.hasOwn(clean.payload, 'amountHistory') && !Object.hasOwn(clean.payload, 'amountFixedDerivation');
     // Rebuild the served receipt linkage for this capture. The archive retains
     // the resulting sanitized evidence; the process-local receipt keys stay out.
+    // A refresh replayed from retained evidence hands the observer the proved payer receipts that evidence carries
+    // (live-plan.js: priorProofs = payload.provedPayerReceipts); the capture does the same (R48 A).
     refreshed = Live.fromObservation({ ...evidenceInput, priorPostedBillReceipts: clean.priorPostedBillReceipts,
+      ...(Object.hasOwn(payload, 'provedPayerReceipts') ? { provedPayerReceipts: payload.provedPayerReceipts } : {}),
       ...(derives ? { payload: { ...payload, amountHistory: clean.payload.amountHistory } } : {}) },
     { previousDayClosing: kind === 'closing', periodCapture: true });
     if (derives) payload.amountFixedDerivation = ObservationMemory.amountFixedDerivation(refreshed.report.derivedAmountFixed);

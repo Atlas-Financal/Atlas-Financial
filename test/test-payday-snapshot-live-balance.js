@@ -11,6 +11,7 @@
  * `node test/test-payday-snapshot-live-balance.js`
  */
 const F = require('../public/forecast.js');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -84,7 +85,8 @@ function incomeRow(p, id) {
 }
 
 function recommend(plan, asOf, extra) {
-  return F.recommend(plan, asOf, Object.assign({
+  // Owner ruling 2026-12-18: the setup carries invented card evidence for its card.
+  return recommendWithInventedCards(F, plan, asOf, Object.assign({
     targetBuffer: plan.defaults.targetBuffer,
     debts,
   }, extra || {}));

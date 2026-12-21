@@ -15,6 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 const Assistant = require('../scripts/assistant-packet.js');
 const { sourceText } = require('./test-source-text');
 
@@ -162,15 +163,37 @@ function fixturePlan(extra) {
 }
 
 function recommend(plan, txs, extraOpts) {
-  return F.recommend(plan, extraOpts && extraOpts.asOf || AS_OF, Object.assign({
+  const asOf = extraOpts && extraOpts.asOf || AS_OF;
+  return F.recommend(plan, asOf, Object.assign({
     targetBuffer: 0,
-    debts: extraOpts && extraOpts.debts || [],
     currentPeriodActuals: actuals(txs, extraOpts && extraOpts.actualsExtra),
-  }, extraOpts || {}));
+  }, extraOpts || {}, { debts: withInventedCards(asOf, extraOpts && extraOpts.debts || []) }));
 }
 
 function activeOf(advice) {
   return period(advice && advice.defaultView, 'this-pay-period');
+}
+
+// SWITCH2 ruling 2026-12-18 (card evidence in setups): a world that declares a card AND posts its purchases needs the card's evidence,
+// or the candidate withholds the Household Budget figures (coverage-identity-ambiguous / unqualified). The coverage opening is
+// confirmed at the pay-period start with no earlier purchases; the card endpoints are the declared closing balance and an opening equal
+// to that balance less the card's own posted movement in the period (so closing - opening reconciles by construction); Bills cash is
+// dated; each card-side row carries a coverage reference, currency and posted evidence. Every figure is invented.
+const { inventedCardOpts } = require('./lib/invented-card-evidence');
+const cardRow = (tx, extra) => Object.assign({ coverageRef: 'invented-' + tx.id, account: tx.atlasAccountId, currency: 'cad',
+  savingsPostingEvidence: 'posted' }, tx, extra || {});
+function recommendCards(plan, txs, debts) {
+  const covered = Object.assign({}, plan, { cardPurchaseCoverage: { rule: 'aggregate-per-card-per-pay-period',
+    opening: { asOf: PAYDAY, confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } } });
+  const opts = inventedCardOpts(AS_OF, PAYDAY, { targetBuffer: 0, currentPeriodActuals: actuals(txs), debts,
+    observedCash: { complete: true, asOf: AS_OF, accounts: [{ id: 'chequing-a', value: HUB, evidenceDate: AS_OF },
+      { id: 'chequing-b', value: WEEKLY, evidenceDate: AS_OF }] } }, { packet: true });
+  const movement = id => roundCent(txs.filter(t => t.atlasAccountId === id && t.pending !== true).reduce((sum, t) => sum + t.amount, 0));
+  opts.cardPeriodBalanceEvidence = Object.assign({}, opts.cardPeriodBalanceEvidence, { cards: opts.cardPeriodBalanceEvidence.cards.map(card => {
+    const declared = opts.debts.find(row => row.id === card.id);
+    return movement(card.id) ? Object.assign({}, card, { opening: Object.assign({}, card.opening, { amount: roundCent(declared.balance - movement(card.id)) }) }) : card;
+  }) });
+  return F.recommend(covered, AS_OF, opts);
 }
 
 function independentHub(plan) {
@@ -326,13 +349,14 @@ console.log('\n=== H. Category overspend lowers BAD by the overage ===');
     'BAD falls exactly $150 for the grocery overage');
 }
 
-console.log('\n=== I. Other Spending lowers BAD dollar-for-dollar ===');
+console.log('\n=== I. Other Spending inside the shared plan (3.7) ===');
 {
   const base = activeOf(recommend(fixturePlan(), [groceryTx(100)]));
   const withOther = activeOf(recommend(fixturePlan(), [groceryTx(100), otherTx(75)]));
-  ok(near(withOther.budgetHold - base.budgetHold, 75)
-      && near(base.afterHouseholdBudget - withOther.afterHouseholdBudget, 75),
-    'Other Spending $75 reduces BAD by $75 and does not touch the grocery reserve');
+  ok(near(withOther.budgetHold - base.budgetHold, 0) // 3.7 and N4-U
+      && near(base.afterHouseholdBudget - withOther.afterHouseholdBudget, 0) // 3.7
+      && near(withOther.householdBudget.find(r => r.id === 'other-spending')?.spent, 75), // N4-U
+    'Other Spending counts once within the shared plan');
 }
 
 console.log('\n=== J. Eligible Weekly transaction affects Household Budget once ===');
@@ -359,19 +383,17 @@ console.log('\n=== J. Eligible Weekly transaction affects Household Budget once 
 
 console.log('\n=== K. Eligible Travel Visa transaction affects Household Budget once ===');
 {
-  const cardSpend = groceryTx(HOLD_PLAN + 25, {
+  const cardSpend = cardRow(groceryTx(HOLD_PLAN + 25, {
     id: 'tx-visa-groc',
     accountRole: 'revolving-credit',
     atlasAccountId: 'travelvisa',
     categoryLabel: 'Groceries',
-  });
-  const none = activeOf(recommend(fixturePlan(), []));
-  const cardOnly = activeOf(recommend(fixturePlan(), [cardSpend], {
-    debts: [{
-      id: 'travelvisa', label: 'Travel Visa', structure: 'Revolving',
-      rate: 19.99, balance: HOLD_PLAN + 25, pending: 0, limit: 5000,
-    }],
-  }));
+  }), { displayedPayee: 'Invented grocer' });
+  const none = activeOf(recommendCards(fixturePlan(), [], []));
+  const cardOnly = activeOf(recommendCards(fixturePlan(), [cardSpend], [{
+    id: 'travelvisa', label: 'Travel Visa', structure: 'Revolving',
+    rate: 19.99, balance: HOLD_PLAN + 25, pending: 0, limit: 5000,
+  }]));
   ok(near(cardOnly.budgetHold, HOLD_PLAN + 25)
       && near(none.afterHouseholdBudget - cardOnly.afterHouseholdBudget, 25),
     'Travel Visa grocery overage lowers BAD once');
@@ -425,12 +447,12 @@ console.log('\n=== M. Hub → Savings transfer does not itself reduce HB / BAD =
 
 console.log('\n=== N. Credit-card payment does not duplicate underlying card spending ===');
 {
-  const cardSpend = groceryTx(200, {
+  const cardSpend = cardRow(groceryTx(200, {
     id: 'tx-visa-groc',
     accountRole: 'revolving-credit',
     atlasAccountId: 'travelvisa',
     categoryLabel: 'Groceries',
-  });
+  }), { displayedPayee: 'Invented grocer' });
   const cardPay = {
     id: 'tx-visa-pay',
     date: '2026-09-16',
@@ -444,19 +466,19 @@ console.log('\n=== N. Credit-card payment does not duplicate underlying card spe
     displayedPayee: 'TRAVEL VISA PAYMENT',
     originalMerchant: 'TRAVEL VISA PAYMENT',
   };
-  const none = activeOf(recommend(fixturePlan(), []));
-  const cardOnly = activeOf(recommend(fixturePlan(), [cardSpend], {
-    debts: [{
-      id: 'travelvisa', label: 'Travel Visa', structure: 'Revolving',
-      rate: 19.99, balance: 200, pending: 0, limit: 5000,
-    }],
-  }));
-  const afterPay = activeOf(recommend(fixturePlan(), [cardSpend, cardPay], {
-    debts: [{
-      id: 'travelvisa', label: 'Travel Visa', structure: 'Revolving',
-      rate: 19.99, balance: 0, pending: 0, limit: 5000,
-    }],
-  }));
+  const none = activeOf(recommendCards(fixturePlan(), [], []));
+  const cardOnly = activeOf(recommendCards(fixturePlan(), [cardSpend], [{
+    id: 'travelvisa', label: 'Travel Visa', structure: 'Revolving',
+    rate: 19.99, balance: 200, pending: 0, limit: 5000,
+  }]));
+  // The payment is a pair: the hub debit and the card's own posted credit (the card balance falls 200 to 0).
+  const cardCredit = cardRow({ id: 'tx-visa-credit', date: '2026-09-16', amount: -200, pending: false,
+    categoryLabel: 'Credit Card Payment', accountRole: 'revolving-credit', atlasAccountId: 'travelvisa',
+    kindHint: 'card-payment', excludeFromTotals: true, displayedPayee: 'PAYMENT - THANK YOU', originalMerchant: 'PAYMENT - THANK YOU' });
+  const afterPay = activeOf(recommendCards(fixturePlan(), [cardSpend, cardRow(cardPay), cardCredit], [{
+    id: 'travelvisa', label: 'Travel Visa', structure: 'Revolving',
+    rate: 19.99, balance: 0, pending: 0, limit: 5000,
+  }]));
   ok(near(cardOnly.budgetHold, HOLD_PLAN)
       && near(cardOnly.afterHouseholdBudget, none.afterHouseholdBudget),
     'Travel Visa grocery $200 under plan does not change BAD');
@@ -573,7 +595,7 @@ console.log('\n=== S. Long-horizon Forecast / Road Ahead arithmetic is unchanged
   const asOf = AS_OF;
   const opts = {
     targetBuffer: 0,
-    debts: [],
+    debts: withInventedCards(asOf),
     currentPeriodActuals: actuals([]),
   };
   let baseline = null;

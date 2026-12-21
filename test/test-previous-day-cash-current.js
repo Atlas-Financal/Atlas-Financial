@@ -217,8 +217,8 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
   //    (c) the next bank sync includes it: the own-day path represents it and the same total results.
   const synced = await evaluate(payload({ sync: '2026-08-20T17:55:00.000Z', balances: [715],
     mutate: p => { p.transactions.push(landlord(93001)); } }));
-  eq([synced.current, synced.data.meta.asOf, cash(synced), rentRepresented(synced)], [true, '2026-08-20', 715 + 160, 1],
-    'after the sync: balance 715, rent represented as posted');
+  eq([synced.current, synced.data.meta.asOf, cash(synced), rentRepresented(synced)], [true, '2026-08-20', 715 + 160, 0],
+    'after the sync: balance 715, rent paid by name only stays still due (rule 2), not represented as posted');
   eq(endCash(synced), 875, 'cash is conserved across the sync: 715 + 160 = 875 whether or not the bank has posted rent');
 
   // 5. Pending-to-posted handoff: one payment, never two.
@@ -406,16 +406,46 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     const first = await fetched(lampPaid('Invented utility'));
     const receiptsFirst = first.check.evidence && first.check.evidence.postedBillReceipts;
     eq([first.check.qualified, endCash({ data: first.data })], [true, 1375], 'the paid bill is in the balance: nothing is deducted for it (1,375)');
-    eq(Array.isArray(receiptsFirst) && receiptsFirst.length >= 1, true, 'the previous-day publication carries the bill proved posted receipt');
+    eq(Array.isArray(receiptsFirst) && receiptsFirst.length >= 1, false, 'rule 2: a bill paid by name only has no proved posted receipt, so the previous-day publication carries none');
     // next observation: Lunch Money renamed the payee; the prior receipts keep it paid
     const renamedPayload = lampPaid('Invented new display name');
     const replay = await evaluate(renamedPayload, lampWorld(), { postedBillReceipts: receiptsFirst });
-    eq([replay.current, endCash(replay)], [true, 1375], 'replay with the prior receipts: the renamed bill stays paid, not deducted twice (1,375)');
+    eq([replay.current, endCash(replay)], [true, 1359], 'rule 2: no receipt was proved, so the renamed bill reads unpaid (1,375 - 16 = 1,359)');
     const restart = await fetched(renamedPayload, { priorPostedBillReceipts: { householdAccountId: '501', receipts: receiptsFirst } });
-    eq([restart.check.qualified, endCash({ data: restart.data })], [true, 1375], 'the next ordinary refresh with the held receipts keeps it paid (1,375)');
-    eq(restart.check.evidence && restart.check.evidence.postedBillReceipts, receiptsFirst, 'the receipt continuity is published again, never erased from memory');
+    eq([restart.check.qualified, endCash({ data: restart.data })], [true, 1359], 'rule 2: the next ordinary refresh holds no receipt, so the renamed bill reads unpaid (1,375 - 16 = 1,359)');
+    // Hand value (rule 2): a name alone proves no receipt, so zero receipts are held and zero are published, before and after
+    // the restart. (The line that stood here compared the restart's receipts with receiptsFirst, undefined with undefined,
+    // and could not fail; a literal count can: a name-only receipt published here fails it.)
+    eq([(receiptsFirst || []).length, ((restart.check.evidence && restart.check.evidence.postedBillReceipts) || []).length], [0, 0],
+      'rule 2: a payee name alone proves no receipt: none is held, none is published again after the restart (0 and 0)');
     const lost = await evaluate(renamedPayload, lampWorld());
-    eq([lost.current, endCash(lost)], [true, 1359], 'control: without the prior receipts the renamed bill reads unpaid (1,375 - 16 = 1,359), so the receipts are load-bearing');
+    eq([lost.current, endCash(lost)], [true, 1359],
+      'control (no proved receipt exists in this world): the renamed bill reads unpaid, the same 1,359 as the replay (1,375 - 16); the receipt-carries-it contrast is block (2b) below');
+
+    // (2b) The receipt carry is load-bearing only where a receipt IS proved. Rule 2: a payee match proves a bill only with
+    //      qualifying payment history, so here the payee also paid the 16 bill on its previous occurrence (Jul 18, same
+    //      account, same amount). Hand: 1,215 + 160 = 1,375 on hand; the Aug 18 debit of 16 is already in the balance.
+    //      One receipt is proved, for bill lamp, occurrence 2026-08-18. Carried through the rename it stays paid
+    //      (1,375, never 1,359) in the replay and the restart, and the restart publishes it again; without it the renamed
+    //      bill reads unpaid once (1,375 - 16 = 1,359).
+    const lampHistoryPaid = payee => payload({ mutate: p => {
+      p.transactions.push(tx(94000, 1001, '2026-07-18', 16, 'Invented utility'), tx(94001, 1001, '2026-08-18', 16, payee)); } });
+    const provedFirst = await fetched(lampHistoryPaid('Invented utility'));
+    const provedHeld = provedFirst.check.evidence && provedFirst.check.evidence.postedBillReceipts;
+    eq([provedFirst.check.qualified, endCash({ data: provedFirst.data })], [true, 1375], '(2b) the paid bill is in the balance: nothing is deducted for it (1,375)');
+    eq((provedHeld || []).map(row => [row.id, row.date]), [['lamp', '2026-08-18']],
+      '(2b) qualifying payment history proves exactly one posted-bill receipt: lamp, occurrence 2026-08-18');
+    eq(typeof (provedHeld && provedHeld[0] && provedHeld[0].receipt), 'string', '(2b) the receipt carries its private key');
+    const renamedHistory = lampHistoryPaid('Invented new display name');
+    const provedReplay = await evaluate(renamedHistory, lampWorld(), { postedBillReceipts: provedHeld });
+    eq([provedReplay.current, endCash(provedReplay)], [true, 1375], '(2b) replay with the proved receipt: the renamed bill stays paid, not deducted twice (1,375)');
+    const provedRestart = await fetched(renamedHistory, { priorPostedBillReceipts: { householdAccountId: '501', receipts: provedHeld } });
+    eq([provedRestart.check.qualified, endCash({ data: provedRestart.data })], [true, 1375], '(2b) the next ordinary refresh with the held receipt keeps it paid (1,375)');
+    eq(provedRestart.check.evidence && provedRestart.check.evidence.postedBillReceipts, provedHeld,
+      '(2b) the receipt continuity is published again, never erased from memory (a real receipt, not undefined)');
+    const provedLost = await evaluate(renamedHistory, lampWorld());
+    eq([provedLost.current, endCash(provedLost)], [true, 1359],
+      '(2b) control: without the prior receipt the renamed bill reads unpaid (1,375 - 16 = 1,359), so the receipt is load-bearing');
   } finally { Date.now = realNow2; await mock2.close(); }
 
   //  (3) The payment carry is read from the cash effect Forecast actually walks on the served view.
@@ -554,8 +584,8 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
       'control: pay not yet in the balance and no row: current, the pay is counted once (1,375 + 2,600 = 3,975)');
     // Next sync: the same row now sits inside a balance dated its own day: own-day, represented once, same total.
     const billSynced = await viaProvider(payload({ sync: '2026-08-20T17:55:00.000Z', balances: [715], mutate: p => { p.transactions.push(tx(95001, 1001, '2026-08-20', 500, 'Synthetic landlord')); } }), canonical(), REQUEST);
-    eq([billSynced.current, billSynced.data.meta.asOf, cash(billSynced), rentRepresented(billSynced)], [true, '2026-08-20', 875, 1],
-      'next sync (balance dated its own day): the posted rent is represented once, 715 + 160 = 875');
+    eq([billSynced.current, billSynced.data.meta.asOf, cash(billSynced), rentRepresented(billSynced)], [true, '2026-08-20', 875, 0],
+      'next sync (balance dated its own day): rent paid by name only stays still due (rule 2); 715 + 160 = 875');
   } finally { Date.now = realNowF; await mockF.close(); }
 
   // 7f. #1719 (analyst's adversarial read of #1695, part 4): tests that catch breaks the suite above missed.
@@ -687,14 +717,14 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     const utilityPaid = (payee, sync = SYNC) => payload({ sync, mutate: p => { p.transactions.push(tx(94101, 1001, '2026-08-18', 16, payee)); } });
     const proved = await coldRead(utilityPaid('Invented utility'), utilityWorld());
     const provedReceipts = proved.check.evidence && proved.check.evidence.postedBillReceipts;
-    eq([proved.qualified, Array.isArray(provedReceipts) && provedReceipts.length >= 1], [true, true],
-      'seed: the previous-day publication carries the utility bill proved posted receipt');
+    eq([proved.qualified, Array.isArray(provedReceipts) && provedReceipts.length >= 1], [true, false],
+      'rule 2: seed: a utility bill paid by name only carries no proved posted receipt');
     const twoDaysSync = '2026-08-18T17:55:00.000Z';
     const datedKept = await evaluate(utilityPaid('Invented new display name', twoDaysSync), utilityWorld(), { postedBillReceipts: provedReceipts });
     const datedLost = await evaluate(utilityPaid('Invented new display name', twoDaysSync), utilityWorld());
     const datedEnd = r => F.simulate(r.data.plan, r.data.meta.asOf, { horizonDays: 2, weeklyVariable: 0 }).ending;
-    eq([datedKept.check.qualified, datedKept.data.meta.asOf, datedEnd(datedKept)], [false, '2026-08-18', 1375],
-      'two days old with the prior receipts: the dated view keeps the renamed bill paid (1,375)');
+    eq([datedKept.check.qualified, datedKept.data.meta.asOf, datedEnd(datedKept)], [false, '2026-08-18', 1359],
+      'rule 2: two days old with no proved receipt: the dated view reads the renamed bill unpaid (1,375 - 16 = 1,359)');
     eq([datedLost.data.meta.asOf, datedEnd(datedLost)], ['2026-08-18', 1359],
       'control: the same dated view without the receipts reads it unpaid (1,359), so the receipts are load-bearing there');
   } finally { Date.now = realNowH; await mockH.close(); }

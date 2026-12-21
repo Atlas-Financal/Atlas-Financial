@@ -1,9 +1,7 @@
 'use strict';
 
-// #2100: a subscription settled by its schedule must not also have its processor-named debit counted in Other
-// spending. Grok Bot's rule 17 answer (#2097-#2100): the proof that a payment is a given bill is the payment's
-// link to that bill's recurring item. The category, the payee name and the amount are never the proof.
-// Invented simulator household, seed 73. Expected values come from the journal, not from the code under test.
+// Rule 17 and CITATIONS.md:14 require a specific link, qualifying bill history or item note.
+// Invented simulator household, seed 73. Amount and timing alone leave the debit in Other.
 const assert = require('node:assert/strict');
 const { date, terms } = require('./household');
 const { build } = require('./habits');
@@ -31,7 +29,6 @@ async function proveSubscriptionLinkedDebit() {
   assert.equal(linked.debit.cents, CENTS, 'the invented debit is the scheduled amount');
   assert.equal(linked.debit.payee.startsWith('PAYPAL'), true);
   assert.equal(linked.debit.raw.recurring_id, 97233);
-  // The old behaviour: the bill read Paid on schedule and the same debit also counted in Other (cents > 0).
   assert.ok(bell(linked.view), 'the subscription occurrence is published');
   assert.equal(bell(linked.view).paid, true, 'the subscription reads paid');
   assert.equal(otherRow(linked.view, linked.debit.id), undefined, 'the linked debit is not counted in Other');
@@ -41,6 +38,46 @@ async function proveSubscriptionLinkedDebit() {
     for (const r of e.rows) r.raw = {};
   });
   assert.equal(otherRow(unlinked.view, unlinked.debit.id)?.cents, CENTS, 'control: an unlinked processor debit counts in Other');
+
+  // D57 (TL-DECISIONS-OPEN.md:215): $13.14 in Other with no observed receipt.
+  // The separately authorized schedule basis still applies.
+  assert.equal(unlinked.view.amounts.billPaid, 0, 'unlinked debit: zero paid receipts');
+  assert.equal(bell(unlinked.view)?.basis, 'schedule-trust-on-due', 'schedule settlement keeps its own basis');
+
+  // CITATIONS.md:14: without schedule settlement the same occurrence is still due.
+  const due = await read((event) => {
+    for (const row of event.rows) row.raw = {};
+    event.configure = (world) => {
+      const rule = world.bills.find((bill) => bill.id === 'bell').rule;
+      delete rule.settlesWhen;
+      rule.lunchMoneyRecurringIds = ['97233'];
+    };
+  });
+  assert.equal(bell(due.view)?.paid, false, 'unlinked subscription is still due');
+  assert.equal(due.view.amounts.billPaid, 0, 'still due: zero paid receipts');
+  assert.equal(otherRow(due.view, due.debit.id)?.cents, CENTS, 'still due: debit remains in Other');
+
+  // Amendment 3.7 (AMENDMENTS-EXPORT.md:304) and D57 (TL-DECISIONS-OPEN.md:215):
+  // 11.88 + 13.14 + 600 = 625.02, above the 481.39 pot.
+  // The pre-Budget amount 2,113.45 less 625.02 is 1,488.43.
+  const shopping = build(SEED, 'shopping', START - 1);
+  shopping.entries[0].cents = shopping.rows[0].cents = shopping.purchases[0].versions[0].cents = 60000;
+  const overflow = await read((event) => { for (const row of event.rows) row.raw = {}; }, [shopping]);
+  assert.equal(overflow.view.qualified, true);
+  assert.equal(CENTS, 1314);
+  assert.equal(unlinked.view.amounts.householdHold, 48139, 'Budget pot');
+  assert.equal(overflow.view.amounts.spending, 62502, 'one unlinked debit plus Shopping');
+  assert.equal(overflow.view.amounts.householdHold, 62502, 'above the pot, reserve total spending');
+  assert.equal(overflow.view.amounts.surplus, 148843, 'above-pot Surplus retains the unlinked debit');
+
+  // D57: an unrelated spending-category debit cannot become a bill payment.
+  const wrong = await read((event) => {
+    for (const row of event.rows) row.raw = {};
+    event.rows[0].label = 'Shopping';
+  });
+  assert.equal(wrong.view.amounts.billPaid, 0, 'wrong debit never pays the bill');
+  assert.equal(wrong.view.budgets.find((budget) => budget.id === 'shopping')?.rows
+    .find((row) => row.id === wrong.debit.id)?.cents, CENTS, 'wrong debit remains Shopping');
 
   // Control: a second linked debit for the same occurrence is a separate purchase, so one of the two is still
   // counted in Other (one purchase is never counted twice and never dropped).

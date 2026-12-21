@@ -1,4 +1,7 @@
 'use strict';
+// RP-SAVINGS: card-evidence setup (owner ruling 2026-12-18, test/lib/invented-card-evidence.js): the Credit deduction is exact-or-dash, so a
+// world with no roster cards publishes no native Budget basis; invented zero-balance roster cards make it a known 0 and keep every hand figure.
+const { withInventedCards } = require('./lib/invented-card-evidence');
 // All ledgers and literal expected cents are independently invented.
 const test = require('node:test'), assert = require('node:assert/strict');
 const path = require('node:path');
@@ -8,7 +11,7 @@ const ownerModel = require('./fixtures/savings-owner-closing-data');
 const deficitModel = require('./fixtures/savings-deficit-coverage-data');
 const copy = x => JSON.parse(JSON.stringify(x));
 function advice(x) {
-  const before = JSON.stringify(x), result = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const before = JSON.stringify(x), result = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: withInventedCards(x.asOf, []) });
   assert.equal(JSON.stringify(x), before, 'no input, settlement or source mutation');
   return result;
 }

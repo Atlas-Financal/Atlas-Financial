@@ -219,6 +219,12 @@ async function proveNewCategoriesById() {
   // either way: the Budget hold and Surplus are the same unmapped and mapped, so Credit still offsets the charge the
   // dedicated row holds. Surplus: pay 2,314.42 − kiln 65.76 − bell 13.14 − card minimum 34.37 − second minimum 11.03 −
   // line minimum 80.90 − hold 493.73 (the 481.39 base plus the 12.34) = 1,615.49.
+  // RP-BUDGET re-point (rules 3.7 one Budget pot and 3.8 one card, one hold). Hand derivation from household.js (seed 73, day 3):
+  //   budgeted = Groceries 300 + Restaurants 100 + Fuel 27.13 + Household 27.13 + Pets 27.13 = 481.39;
+  //   spent    = Groceries (orchard 1.51 + 1.52 + 1.53 + 1.54 = 6.10, stall 2.11 on card + 2.12 on second) 10.33 + the 12.34 = 22.67.
+  //   3.7: the hold is max(481.39, 22.67) = 481.39 (was 481.39 + 12.34 = 493.73, per-row max summed: the replaced rule).
+  //   3.8: a held card purchase offsets that card's minimum once: card 34.37 − 2.11 = 32.26; second 11.03 − (2.12 + 12.34) -> 0.
+  //   Surplus = 2,314.42 − 65.76 − 13.14 − 32.26 − 0 − 80.90 − 481.39 = 1,640.97 (was 1,615.49: OD-088 spill + per-row hold).
   const onCard = async (rows, name = 'Invented sailing') => {
     const ev = { start: 3, rows: [{ id: 775002, key: 'second', cents: 1234, payee: 'Invented merchant', label: 'Uncategorized', when: 3, sync: 3,
       raw: { category_id: 9901 } }], entries: [{ id: 775002, key: 'second', cents: 1234, day: 3 }],
@@ -235,11 +241,15 @@ async function proveNewCategoriesById() {
   };
   const cardUnmapped = await onCard(null);
   const cardMapped = await onCard([{ rowId: 'sailing', categoryIds: [9901] }]);
-  assert.equal(cardUnmapped.hold, 49373, 'unmapped: the Budget hold is 481.39 + 12.34');
-  assert.equal(cardUnmapped.surplus, 161549, 'unmapped: Surplus is 1,615.49');
+  assert.equal(cardUnmapped.hold, Math.max(48139, 1033 + 1234), 'unmapped: one pot, the Budget hold is max(481.39, 22.67) = 481.39 (3.7)');
+  assert.equal(cardUnmapped.hold, 48139, 'unmapped: the 12.34 draws on unused room, the hold stays 481.39 (3.7)');
+  assert.equal(cardUnmapped.surplus, 231442 - 6576 - 1314 - (3437 - 211) - Math.max(0, 1103 - 212 - 1234) - 8090 - 48139,
+    'unmapped: Surplus is 1,640.97 (3.7 hold 481.39; 3.8 held purchases offset each card minimum once)');
+  assert.equal(cardUnmapped.surplus, 164097, 'unmapped: Surplus is 1,640.97');
   assert.equal(cardMapped.spent, 12.34, 'mapped: the 12.34 is on its own row');
-  assert.equal(cardMapped.hold, 49373, 'mapped: the Budget hold is the same');
-  assert.equal(cardMapped.surplus, 161549, 'mapped: Surplus is the same (old behaviour: 1,614.18, the charge deducted again through Credit)');
+  assert.equal(cardMapped.hold, 48139, 'mapped: the Budget hold is the same 481.39 (3.7)');
+  assert.equal(cardMapped.surplus, cardUnmapped.surplus, 'mapped: Surplus is the same as unmapped');
+  assert.equal(cardMapped.surplus, 164097, 'mapped: Surplus is 1,640.97 (3.7 + 3.8, hand value above; old behaviour: the charge deducted again through Credit)');
   // Controls: the account and evidence decide. A card purchase under a label that resembles a card's interest stays out of Budget
   // mapped or not (hold unchanged at 481.39, no row), and one under a merely bill-like label keeps its mapped row.
   const interestUnmapped = await onCard(null, 'Interest charge');
@@ -250,7 +260,7 @@ async function proveNewCategoriesById() {
   assert.equal(interestMapped.spent, 0, 'the mapped row holds none of it');
   const billLabel = await onCard([{ rowId: 'sailing', categoryIds: [9901] }], 'Insurance');
   assert.equal(billLabel.spent, 12.34, 'a card purchase under a bill-like label keeps its mapped row');
-  assert.equal(billLabel.hold, 49373, 'with the hold counted once');
+  assert.equal(billLabel.hold, 48139, 'with the hold counted once: one pot max(481.39, 22.67) = 481.39 (3.7)');
   assert.equal(cardMapped.offset, cardUnmapped.offset, 'the charge Credit already counts is the same mapped or not');
   // 16. The exclusion is the purchase's, by its own account and evidence, never the category's name. An eligible cash
   // category renamed to a label that resembles a card's interest keeps its row and class (the 12 is an ordinary cash
@@ -267,7 +277,17 @@ async function proveNewCategoriesById() {
   const labelled = current({ purchases: [[320, 8], [321, 3], [322, 2], [323, 1]], extraCategories: [
     { id: 320, name: 'Uncategorized', group_id: null }, { id: 321, name: 'Transfer', group_id: null },
     { id: 322, name: 'Insurance', group_id: null }, { id: 323, name: 'Credit card payment', group_id: null }] });
-  assert.equal(labelled.other.spent, 14, 'the existing Other rollup is unchanged without the category table');
+  // RP-BUDGET re-point, rules 3.1-3 and 3.3. Hand value: Other = 8 (Uncategorized) + 3 (the Transfer with no proven other side:
+  // an unsorted household outflow sits in Other spending, 3.3) + 2 (Insurance label, an ordinary purchase) = 13. The 1 under
+  // "Credit card payment" is a card repayment with unknown destination: never in Other spending (3.1-3), but it still counts
+  // against Surplus in full once (checked below). Was 14 = 8 + 3 + 2 + 1 (the card payment also counted in Other).
+  assert.equal(labelled.other.spent, 8 + 3 + 2, 'Other holds the 8, the unsorted 3 and the 2, never the card payment (3.1-3)');
+  const labelledNoCardPayment = current({ purchases: [[320, 8], [321, 3], [322, 2]], extraCategories: [
+    { id: 320, name: 'Uncategorized', group_id: null }, { id: 321, name: 'Transfer', group_id: null },
+    { id: 322, name: 'Insurance', group_id: null }, { id: 323, name: 'Credit card payment', group_id: null }] });
+  assert.equal(Math.round(labelled.view.stackSummary.surplus.amount * 100),
+    Math.round(labelledNoCardPayment.view.stackSummary.surplus.amount * 100) - 100,
+    'the 1 card payment lowers Surplus by exactly 1, once (3.1-3 / 3.3: counted once, never dropped)');
   const mappedLabel = current({ purchases: [[320, 8]], extraCategories: [{ id: 320, name: 'Uncategorized', group_id: null }],
     rows: [{ rowId: 'misc-box', label: 'Misc box', categoryIds: [320] }] });
   assert.equal(mappedLabel.byId('misc-box').spent, 8, 'and the owner can map it by its id: the 8 moves out of Other');

@@ -96,8 +96,9 @@ for (const [amount, paid] of [[15, true], [10, true], [22.5, true], [22.51, fals
 {
   // A rule that states its own amount semantics keeps them: amount-at-least
   // settles on a payment above the scheduled amount.
+  // LANE-F F7: a recurring bill settles on its payee only with qualifying payment history, so last month's posted 15 is in the world.
   const res = run([{ ...STREAM, rule: { settlesWhen: 'amount-at-least' } }],
-    [debit('2026-10-12', 60, 'Invented mart', 'Subscriptions')]);
+    [debit('2026-09-12', 15, 'Invented mart', 'Subscriptions'), debit('2026-10-12', 60, 'Invented mart', 'Subscriptions')]);
   ok(res.bill('stream') && res.bill('stream').status === 'PAID',
     'an amount-at-least rule still settles on 60 against 15', desc(res.bill('stream')));
 }

@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const F = require('../public/forecast');
+const { withInventedCards, recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const { ledger } = require('./fixtures/chronological-savings-data');
 const { advance, clone } = require('./fixtures/savings-daily-allocation-contract');
 const cardHeldSnapshot = require('./fixtures/annual-snapshot-carry-data');
@@ -34,7 +35,8 @@ function fixture(premium = 17.29) {
   i.plan.savingsEarmarks.pools[1].goalRefs = [{ kind: 'yearly-bill', id: 'annual' }];
   return i;
 }
-const run = i => F.recommend(i.plan, i.asOf, { ...i.opts, debts: i.debts || [], weeklyVariable: 0 });
+// Dec 18 card evidence ruling. Supply known zeroes for absent roster cards.
+const run = i => recommendWithInventedCards(F, i.plan, i.asOf, { ...i.opts, debts: withInventedCards(i.asOf, i.debts || []), weeklyVariable: 0 });
 const period = (a, start) => a.payPeriodViews.find(p => p.start === start);
 const figures = p => [p.incomeTotal, p.periodBillLoad, p.totalBillsThisPeriod,
   p.remainingBills, p.budgetHold, p.afterBills, p.balanceAfterDeductions];

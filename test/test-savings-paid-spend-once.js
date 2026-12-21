@@ -1,4 +1,5 @@
 'use strict';
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 // Savings audit PR 1: an unlinked purchase paid from the Savings account is
 // counted exactly once.
 //
@@ -37,7 +38,7 @@ function ledger(savingsPurchase) {
   return x;
 }
 function read(x) {
-  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const a = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
   const v = a.payPeriodViews.find(p => p.start <= x.asOf && p.end >= x.asOf);
   const sv = a.savingsFunding.periodViews.find(p => p.start === '2026-10-16');
   const closing = F.savingsFundingPublication(a.savingsFunding, { asOf: a.savingsFunding.asOf, advice: a, periodId: sv.id }).forecastClosing;
@@ -113,7 +114,7 @@ function read(x) {
     if (o.cancelled) w.planPatch = plan => { plan.cancelledServices = [{ id: 'inv-svc', label: 'Invented streaming',
       confirmedCancelledAsOf: '2026-10-01', merchantKeys: ['Invented streaming'] }]; };
     const { data } = H.dataOf(w), ov = data.liveOverlay;
-    const advice = F.recommend(data.plan, AS_OF, { debts: data.debts, currentPeriodActuals: ov.currentPeriodActuals,
+    const advice = recommendWithInventedCards(F, data.plan, AS_OF, { debts: data.debts, currentPeriodActuals: ov.currentPeriodActuals,
       operatingPlan: ov.operatingPlan, observedCash: ov.observedCash });
     return advice.payPeriodViews.find(v => v.start <= AS_OF && v.end >= AS_OF).savingsPaidSpending;
   };

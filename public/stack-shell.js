@@ -45,7 +45,12 @@ function showRetry(error) {
       if (child !== el && child.id !== 'stack-root' && !child.hasAttribute('data-boot-notice')
         && !(child.classList && child.classList.contains('running-build'))) child.style.display = 'none';
     }
-    el.innerHTML = '<section class="stack-retry" data-stack-retry-state role="alert"><h1>Budget</h1>'
+    // CORE1-r4 R48 (C): the page's scripts do not match (its calculator did not load). Say so, show no figure, offer a reload.
+    el.innerHTML = error && error.code === 'forecast-build-mismatch'
+      ? '<section class="stack-retry" data-stack-retry-state data-stack-build-mismatch role="alert"><h1>Budget</h1>'
+        + '<p>This page loaded an incomplete set of its files, so no figures are shown. Reload the page to load them all.</p>'
+        + '<button type="button" data-stack-retry>Reload</button></section>'
+      : '<section class="stack-retry" data-stack-retry-state role="alert"><h1>Budget</h1>'
       + '<p>The Budget page could not be shown. Nothing is out of date or wrong; it just did not draw.</p>'
       + '<button type="button" data-stack-retry>Retry</button></section>';
     el.querySelector('[data-stack-retry]').addEventListener('click', () => location.reload());
@@ -113,6 +118,12 @@ try {
       const text = fmt.format(value);
       if (text === (fmt === CENTS ? ZERO_CENTS : ZERO)) return text;
       return (value < 0 ? '\u2212' : signed ? '+' : '') + text;
+    },
+    // SEAM1-r6 (TL ruling 2; display only): the ONE format of the Credit paid back / spent pair and its unassigned note, used
+    // by both the Credit head and the waterfall's Credit line so the two surfaces print the same pair in the same form. A
+    // repayment figure prints its cents whenever it is itself fractional (the waterfall's existing rule), whole otherwise.
+    creditPairMoney(value) {
+      return this.money(value, { cents: typeof value === 'number' && !Number.isInteger(value) });
     },
     // A credit line's name (owner decision, Dale, 2026-11-20; Grok Bot, rule 17: the ledger is the one home for
     // names): the name its Lunch Money account shows (debt.ledgerName, which the live overlay attaches by provider
@@ -300,22 +311,30 @@ try {
     return 'as of ' + asOfDay.format(when) + ', ' + (onTheHour ? asOfHour : asOfTime).format(when);
   }
 
-  function timelineHtml() {
+  function timelineHtml(hideCash) {
     const list = views(), now = currentKey(list);
     const chips = list.map(view => {
-      const key = keyOf(view), amount = surplusOf(view), neg = amount != null && amount < 0;
-      const surplus = view.stackSummary && view.stackSummary.surplus;
+      const key = keyOf(view), published = view.stackSummary?.surplus;
+      const estimate = view.role === 'active' && !view.capturedClose && !view.lookback
+        && published?.amount === null && Number.isFinite(published.planningEstimate?.amount);
+      const surplus = estimate ? published.planningEstimate : published;
+      const amount = estimate ? surplus.amount : surplusOf(view), neg = amount != null && amount < 0;
+      const risk = !hideCash && !view.lookback && !view.capturedClose
+        && ['shortfall', 'temporary'].includes(view.stackSummary?.cashAssessment?.status);
+      const warning = risk ? '<span class="stack-chip-gap" role="img" aria-label="Cash shortfall">!</span>' : '';
       const current = key === now;
       // Owner direction (Dale, 2026-11-20 walk): no dashed or dotted outline on a future period; every chip has the
       // design's plain fill. A period with no published surplus shows a dash (F8), never $0 and never a blank, in the
       // same type as every other figure (owner decision, Dale, 2026-11-23: no estimate styling).
       const value = amount == null
         ? '<span class="stack-chip-value" data-stack-chip-amount role="img" aria-label="not available">\u2014</span>'
-        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(surplus && surplus.trust, view)}" data-stack-chip-amount>${esc(StackBlocks.money(amount, { signed: true, cents: surplus.basis === 'posted-payday-transfer' || surplus.basis === 'last-recorded-snapshot' }))}</span>`;
+        // CORE1-r3: one Surplus figure, one home. The chip prints the published figure in the Surplus row's own format
+        // (stack-waterfall.js exactMoney: cents when fractional), so the selected chip reads exactly what the row reads.
+        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(surplus && surplus.trust, view)}" data-stack-chip-amount>${esc(StackBlocks.money(amount, { signed: true, cents: true }))}</span>`;
       return `<button class="stack-chip${neg ? ' is-neg' : ''}${current ? ' is-now' : ''}" type="button"`
         + ` data-stack-period="${esc(key)}" aria-pressed="${key === state.selectedPeriodKey}"`
         + `${current ? ' aria-current="date"' : ''}>`
-        + `<span class="stack-chip-date">${esc(dayLabel(view.start))}</span>`
+        + `<span class="stack-chip-date">${esc(dayLabel(view.start))}${warning}</span>`
         + value
         + '</button>';
     }).join('');
@@ -340,6 +359,58 @@ try {
       + (chip ? `<span class="stack-period-chip" data-stack-period-now${chip === 'This pay period' ? ' data-stack-current-label' : ''}>${esc(chip)}</span>` : '');
   }
 
+  // In the info panel, only this forecast follows the selected period.
+  // The existing balance and bills below it still describe today.
+  function operatingCashHtml(view, stale) {
+    if (!view || view.lookback || view.timelineRole === 'past' || view.capturedClose) return '';
+    const expired = root?.getAttribute?.('data-page-day-passed');
+    if (expired) {
+      const date = dayLabel(state.data?.meta?.asOf) || dayLabel(expired);
+      return '<section class="stack-cash" data-cash-status="unknown">'
+        + '<h3 class="stack-cash-line"><span class="stack-cash-title">Cash forecast</span><strong>Unknown</strong></h3>'
+        + '<p>Reading from ' + esc(date) + '. Reload for today.</p></section>';
+    }
+    const a = stale ? null : view.stackSummary?.cashAssessment;
+    const words = { covered: 'Covered', shortfall: 'Shortfall', temporary: 'Temporary shortfall' };
+    const date = iso => esc(dayLabel(iso));
+    const moneyText = n => esc(StackBlocks.money(n, { cents: true }));
+    const current = view.role === 'active';
+    const negativeSpending = current && Number.isFinite(a?.spendingDeficit) && a.spendingDeficit < 0;
+    const showSpending = negativeSpending && a.status === 'covered';
+    const title = '<span class="stack-cash-title">' + (showSpending ? 'Spending account · ' + date(a.asOf)
+      : a?.scope === 'bills' ? 'Bills account'
+      : current ? 'Cash until payday' : 'Cash this period') + '</span>';
+    const heading = status => '<section class="stack-cash" data-cash-status="' + status + '">'
+      + '<div class="stack-cash-period">' + esc(rangeLabel(view)) + '</div>'
+      + '<h3 class="stack-cash-line">' + title + '<strong>' + (showSpending ? moneyText(a.spendingDeficit) : words[status] || '—') + '</strong></h3>';
+    // CORE1-r4 R2 (L2; amendment 3.3): a cash verdict Forecast does not publish is a dash, with no explanatory or
+    // confirmation sentence. Nothing is computed here and no figure is shown from unknown cash.
+    if (!a || !Object.hasOwn(words, a.status) || (a.status !== 'covered'
+        && (!a.firstShortDay || !Number.isFinite(a.required) || a.required <= 0))) {
+      return heading('unknown') + '</section>';
+    }
+    const shortage = a.firstShortDay
+      ? '<p>' + (a.bounded ? 'Short by ' + date(a.firstShortDay) + ' · ' : '')
+        + (a.causes?.length ? a.causes.map(esc).join(', ') + ' · ' : '')
+        + (a.recoveryDay ? (a.bounded ? 'Covered again by ' : 'Covered again on ') + date(a.recoveryDay) + '.' : 'Still short at the end of this period.') + '</p>'
+      : '';
+    const metric = (name, value) => '<div><dt>' + name + '</dt><dd>' + moneyText(value) + '</dd></div>';
+    const need = a.firstShortDay ? '<span class="stack-short-when">' + (a.bounded ? 'By ' + date(a.lowDay) : 'From ' + date(a.firstShortDay))
+      + (a.bounded ? ' · at least ' : ' · up to ') + moneyText(a.required) + ' short</span>' : '';
+    const spending = showSpending ? '<span class="stack-short-when">Combined cash until payday</span>'
+      : negativeSpending ? '<span class="stack-short-when">Spending account · ' + date(a.asOf) + ' · ' + moneyText(a.spendingDeficit) + '</span>' : '';
+    return heading(a.status) + spending + need
+      + '<dl>' + metric('Open · ' + date(a.start), a.opening) + metric((a.bounded ? 'By ' : 'Low · ') + date(a.lowDay), a.low)
+      + metric('Close · ' + date(a.end), a.closing) + '</dl>'
+      // SEAM1-r3 fix 6b (Amendment 3.1-1): an unknown combined close prints a dash, never a blank.
+      + (a.household ? '<p>Both accounts combined close at ' + (Number.isFinite(a.household.closing) ? moneyText(a.household.closing) : '\u2014') + '.</p>' : '')
+      + shortage
+      + (a.floorBreachDay ? '<p>Below the protected floor on ' + date(a.floorBreachDay) + '.</p>' : '')
+      + (a.backingGapDay ? '<p>Savings is short of its goal costs on ' + date(a.backingGapDay) + '.</p>' : '')
+      + '<p class="stack-cash-note">As of ' + date(a.asOf)
+      + '. Same-day pay is counted before bills.</p></section>';
+  }
+
   function context() {
     return { data: state.data, plan: state.data && state.data.plan, recommendation: state.recommendation,
       selectedPeriodKey: state.selectedPeriodKey, Forecast: typeof Forecast !== 'undefined' ? Forecast : null };
@@ -359,6 +430,15 @@ try {
     (open ? panel.querySelector('[data-budget-cash-back]') : trigger).focus();
   }
 
+  // Expire an already-open forecast too. Leave the selected period,
+  // focus, balances and sheet in place. No fetch or timer of our own.
+  document.addEventListener?.('atlas-page-dated', () => {
+    const panel = document.getElementById(CASH_EVIDENCE_ID);
+    const operating = panel?.querySelector('[data-stack-operating-cash]');
+    if (!operating || !operating.firstElementChild) return;
+    operating.innerHTML = operatingCashHtml(views().find(v => keyOf(v) === state.selectedPeriodKey), true);
+  });
+
   function drawCashEvidence(el) {
     if (typeof budgetCashInfoButtonHtml !== 'function' || typeof paydayInstructionShellHtml !== 'function') return;
     const liveOverlay = state.data?.liveOverlay;
@@ -368,8 +448,9 @@ try {
     const triggerFocused = focused?.closest('[data-stack-cash-info]') === controls;
     const panelFocused = focused?.closest('#' + CASH_EVIDENCE_ID) === panel;
     controls.innerHTML = budgetCashInfoButtonHtml(!!liveOverlay?.retainedRefresh, CASH_EVIDENCE_ID, !panel.hidden);
-    // This disclosure describes today's cash even while a different pay period is selected.
     panel.innerHTML = '<button type="button" class="budget-cash-back" data-budget-cash-back>‹ Back to overview</button>'
+      + '<div data-stack-operating-cash></div>'
+      + '<div data-stack-balance-date class="stack-cash-period"></div>'
       + paydayInstructionShellHtml(state.recommendation, null, null, liveOverlay, { onlyMoneyAndBills: true });
     if (triggerFocused) controls.querySelector('button').focus();
     if (panelFocused) panel.querySelector('[data-budget-cash-back]').focus();
@@ -390,7 +471,7 @@ try {
       + '<span data-stack-cash-info></span></div></header>'
       + '<p class="stack-refresh-status" data-stack-refresh-status role="status"></p>'
       + '<p class="stack-payday-marker" data-stack-payday-marker role="status"></p>'
-      + '<section id="' + CASH_EVIDENCE_ID + '" class="stack-cash-evidence" aria-label="Current balance and funding evidence" hidden></section>'
+      + '<section id="' + CASH_EVIDENCE_ID + '" class="stack-cash-evidence" aria-label="Cash forecast, balance and bills" hidden></section>'
       + '<div class="stack-pile" data-stack-pile><section class="stack-block stack-tl" data-stack-block="timeline"'
       + ' aria-label="Pay periods"></section>'
       // The waterfall sits under the shell's period header (range and when-label) in one white block; the block
@@ -483,13 +564,14 @@ try {
   // A throw in the shell's own drawing shows the retry state, never a blank page.
   function fallBack(error) { showRetry(error); }
   // Owner decision (Dale, 2026-11-17; #2095): a plain marker, no amount, when Forecast's payday check found a shortfall
-  // ("Payday shortfall reported") or could not run ("Payday check unavailable"). The page only reads two published
+  // ("Payday shortfall reported"). A check that could not run prints nothing (CORE1-r4 R2, L2). The page only reads two published
   // verdicts: paydayAllocation's obligations / essentials shortfall and the active period's fromTodayFunding status.
   function paydayMarker(recommendation) {
     if (!recommendation) return null;
     const active = (recommendation.payPeriodViews || []).find(view => view && view.role === 'active');
     const status = active && active.fromTodayFunding && active.fromTodayFunding.status;
-    if (status !== 'ready' && status !== 'funding-gap') return { text: 'Payday check unavailable', kind: 'unavailable' };
+    // CORE1-r4 R2 (L2; amendment 3.3): a check that could not run prints nothing (no explanatory marker).
+    if (status !== 'ready' && status !== 'funding-gap') return null;
     const alloc = recommendation.paydayAllocation || {};
     const short = amount => amount != null && Number.isFinite(Number(amount)) && Number(amount) > 0;
     return status === 'funding-gap' || short((alloc.obligations || {}).shortfall) || short((alloc.essentials || {}).shortfall)
@@ -506,11 +588,11 @@ try {
     const overlay = state.data?.liveOverlay;
     const affected = overlay?.scopedCardRefresh === true
       ? state.recommendation?.payPeriodViews?.find(view => view.role === 'active')?.stackSummary?.credit?.lines
-        .filter(line => line.cardActivityHold === true)
+        .filter(line => line.cardActivityHold === true && !line.independentPurchaseProgress && !line.independentSpend)
         .map(line => StackBlocks.cardName(state.data, line.id, line.label)) : null;
     el.querySelector('[data-stack-refresh-status]').textContent = state.undatedRefresh
       ? 'Refresh withheld. The last refresh time is unavailable.'
-      : affected?.length ? 'Refresh updated. Card purchases to confirm: ' + affected.join(', ') + '.'
+      : affected?.length ? (overlay.retainedRefresh ? 'Showing the earlier reading.' : 'Refresh updated.')
       : overlay?.retainedRefresh?.attempt?.qualified === false
         ? 'Refresh withheld. Showing the last complete refresh.' : '';
     const marker = saved ? null : paydayMarker(state.recommendation);
@@ -529,9 +611,21 @@ try {
     else if (refreshCashEvidence || restoreCash) drawCashEvidence(el);
     const timeline = el.querySelector('[data-stack-block="timeline"]');
     const anchor = anchorOf(timeline.querySelector('[data-stack-chips]'));
-    timeline.innerHTML = timelineHtml();
+    timeline.innerHTML = timelineHtml(hideCash || !!overlay?.retainedRefresh || state.heldPaydayKey != null);
     placeRow(timeline.querySelector('[data-stack-chips]'), anchor);
     el.querySelector('[data-stack-period-head]').innerHTML = periodHeadHtml();
+    const operating = el.querySelector('#' + CASH_EVIDENCE_ID).querySelector('[data-stack-operating-cash]');
+    if (operating) {
+      const selected = views().find(v => keyOf(v) === state.selectedPeriodKey);
+      const balanceDate = operating.parentElement?.querySelector?.('[data-stack-balance-date]');
+      if (balanceDate) {
+        const reading = dayLabel(state.data?.meta?.asOf);
+        balanceDate.hidden = hideCash || selected?.role === 'active';
+        balanceDate.textContent = reading ? 'Balance and bills · ' + reading : 'Balance and bills · Date unknown';
+      }
+      const html = hideCash ? '' : operatingCashHtml(selected, !!overlay?.retainedRefresh || state.heldPaydayKey != null);
+      if (operating.innerHTML !== html) operating.innerHTML = html;
+    }
     const ctx = { ...context(), paydayMarker: marker };
     let markerPlaced = false;
     for (const name of ORDER) {
@@ -611,6 +705,11 @@ try {
     const cards = el.querySelector('[data-stack-block="cards"]');
     const credit = el.querySelector('[data-stack-block="credit"]');
     if (!pile || !cards || !credit) return;
+    // Refresh redraws the Budget card. Preserve an open disclosure only
+    // for the same selected period, and never reuse its previous figures.
+    const keepBudgetOpen = state.selectedPeriodKey && pile.__budgetPeriod === state.selectedPeriodKey
+      && pile.querySelector('[data-stack-slot-card] details[data-stack-card="budget"][open]');
+    pile.__budgetPeriod = state.selectedPeriodKey;
     for (const old of pile.querySelectorAll('[data-stack-slot-card]')) old.remove();
     const slots = [];
     for (const card of [...cards.querySelectorAll('[data-stack-card]')]) {
@@ -618,6 +717,10 @@ try {
       slot.className = 'stack-block stack-bare sc-cards stack-slot';
       slot.setAttribute('data-stack-slot', card.getAttribute('data-stack-card'));
       slot.setAttribute('data-stack-slot-card', '');
+      if (keepBudgetOpen && card.getAttribute('data-stack-card') === 'budget') {
+        card.open = true;
+        card.querySelector('summary')?.setAttribute('aria-expanded', 'true');
+      }
       slot.appendChild(card);
       slots.push(slot);
     }
@@ -866,6 +969,7 @@ try {
   }
 
   function applyChrome() {
+    if (!root) return;
     root.classList.add('stack-view');
     // The shell's stylesheet (tokens, pile, header, timeline), then one stylesheet per block, each owned by its block.
     for (const href of ['/budget-stack-fonts.css', '/stack.css', ...ORDER.map(name => `/stack-${name}.css`)]) {

@@ -1,0 +1,1 @@
+["an amount-only inferred card payment (equal amount on a nearby receipt, no ledger note, no confirmed purpose) is not the repayment of the card current purchases: the repayment and what is left are a dash while Spent stays; a ledger note naming the card and a confirmed purpose (purchases = 80, prior-debt = 0) still count (FL-C2, AMENDMENTS L9/L15/L75)"]

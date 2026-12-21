@@ -21,6 +21,13 @@
  * Invented numbers; the merchant keys are the public identity constants in
  * public/forecast.js.
  *
+ * Under the bill-matching rule, the candidate
+ * no longer holds a merchant-named debit out of spending on its name alone, and a name alone never settles a bill. A merchant-identity debit
+ * near a due date is ordinary household spending, counted once in the Budget pot (the household term is max(budgeted, spent)); the bill stays
+ * unpaid and reserved at its own amount. The two-way no-double-count proof now reads: the debit stays in spending once (Other spending or its
+ * category), the bill stays reserved once, and Balance After Deductions equals the control while the pot absorbs the debit; a debit larger than
+ * the pot lowers it by exactly the overflow, once. The H1 genuine-merchant cases (no bill identity, across a payday) are asserted the same way.
+ *
  * `node test/test-bill-near-due-merchant-identity.js`
  */
 const F = require('../public/forecast.js');
@@ -33,6 +40,8 @@ const ok = (cond, label, detail = '') => {
 };
 
 const AMOUNT = 90;
+const POT = 400;  // the invented household's Budget pot (baseWorld): the control reads 1400 - 400 - 90 = 910
+const OVER = 500; // a debit larger than the pot
 const payroll = () => H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a',
   payee: 'Invented employer' });
 
@@ -63,24 +72,26 @@ const MERCHANTS = [
   ['Dale guilt-free merchant', 'CURSOR'],
 ];
 
-console.log('=== 1. merchant-identity bill payee paid 2 days early: counted once ===');
+console.log('=== 1. merchant-identity bill payee debited 2 days early: spending once, bill still reserved once ===');
 for (const [kind, payee] of MERCHANTS) {
   for (const category of ['Utilities', 'Groceries', 'Fuel']) {
     const control = run({ billPayee: payee });
     const res = run({ billPayee: payee, debit: { date: '2026-10-10', amount: AMOUNT, category, payee } });
     const tag = `${kind} (${category})`;
-    ok(res.tx && res.tx.nearDueBillCandidate && res.tx.nearDueBillCandidate.date === '2026-10-12',
-      `${tag}: the observer tags the debit for the Oct 12 occurrence`, JSON.stringify(res.tx && res.tx.nearDueBillCandidate));
-    ok(res.cls && res.cls.reason === 'near-due-bill-unconfirmed' && res.cls.householdSpending === false,
-      `${tag}: held on the bill, not household spending`, res.cls && res.cls.reason);
-    ok(res.other === 0, `${tag}: Other spending is 0, not ${AMOUNT}`, String(res.other));
+    ok(!(res.tx && res.tx.nearDueBillCandidate), `${tag}: a name alone does not tag the debit for the bill (owner rule 2)`);
+    ok(res.cls && res.cls.householdSpending === true, `${tag}: counted as household spending`, res.cls && res.cls.reason);
     ok(control.bad === 910, `${tag}: control Balance After Deductions is 1400 - 400 - 90 = 910`, String(control.bad));
-    ok(res.bad === control.bad, `${tag}: Balance After Deductions equals the control (reserve deducts it once)`,
+    ok(res.bad === control.bad, `${tag}: Balance After Deductions equals the control (the ${AMOUNT} sits inside the ${POT} pot, once)`,
       `${res.bad} vs ${control.bad}`);
     const bill = res.bills.find(b => b.date === '2026-10-12') || res.bills[0];
     ok(bill && bill.status !== 'paid' && Number(bill.remaining) === AMOUNT,
       `${tag}: the bill stays unpaid and reserved at ${AMOUNT}`, bill && `${bill.status} ${bill.remaining}`);
   }
+  // Larger than the pot: the debit lowers Balance After Deductions by exactly the overflow, once (never the whole debit on top of the pot).
+  const control = run({ billPayee: payee });
+  const big = run({ billPayee: payee, debit: { date: '2026-10-10', amount: OVER, category: 'Utilities', payee } });
+  ok(big.other === OVER, `${kind}: a ${OVER} debit is Other spending ${OVER}, once`, String(big.other));
+  ok(big.bad === control.bad - (OVER - POT), `${kind}: Balance After Deductions falls by the ${OVER - POT} overflow once`, `${big.bad} vs ${control.bad}`);
 }
 
 // A merchant purchase with no bill identity is never tagged near-due, so the
@@ -96,8 +107,11 @@ for (const [kind, payee] of MERCHANTS) {
   ok(res.cls && res.cls.householdSpending === true && res.cls.reason !== 'near-due-bill-unconfirmed',
     `${kind}: household spending, never a bill hold`, res.cls && res.cls.reason);
   ok(res.other === AMOUNT, `${kind}: Other spending is ${AMOUNT}`, String(res.other));
-  ok(res.bad === control.bad - AMOUNT, `${kind}: Balance After Deductions falls by ${AMOUNT} once`,
-    `${res.bad} vs ${control.bad} - ${AMOUNT}`);
+  ok(res.bad === control.bad, `${kind}: Balance After Deductions equals the control (the ${AMOUNT} sits inside the ${POT} pot, once)`,
+    `${res.bad} vs ${control.bad}`);
+  const big = run({ billPayee: 'Invented hydro', debit: { date: '2026-10-10', amount: OVER, category: 'Utilities', payee } });
+  ok(big.other === OVER && big.bad === control.bad - (OVER - POT), `${kind}: a ${OVER} debit lowers Balance After Deductions by the ${OVER - POT} overflow once`,
+    `${big.other} ${big.bad} vs ${control.bad}`);
 }
 
 console.log('=== 3. across a payday the merchant-identity debit stays counted in its own period ===');
@@ -109,8 +123,8 @@ for (const [kind, payee] of MERCHANTS) {
   ok(res.cls && res.cls.householdSpending === true, `${kind}: household spending in its own period`,
     res.cls && res.cls.reason);
   ok(res.other === AMOUNT, `${kind}: Other spending is ${AMOUNT}`, String(res.other));
-  ok(res.bad === control.bad - AMOUNT, `${kind}: Balance After Deductions falls by ${AMOUNT} once`,
-    `${res.bad} vs ${control.bad} - ${AMOUNT}`);
+  ok(res.bad === control.bad, `${kind}: Balance After Deductions equals the control (the ${AMOUNT} sits inside the ${POT} pot, once)`,
+    `${res.bad} vs ${control.bad}`);
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nAll near-due merchant-identity checks passed.');

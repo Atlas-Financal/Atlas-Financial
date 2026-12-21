@@ -14,7 +14,8 @@
  *                    are unknown (null). Never 475 (the plan without it) and
  *                    never 475 + 137.26 = 612.26 (the hold without it).
  *   (c) no plannedPayday and no date ("no target"): plan 475; Other row
- *       planned null, hold 137.26 (actual only); hold 475 + 137.26 = 612.26.
+ *       planned null, hold 137.26 (actual only). RP-BUDGET, rule 3.7 (one pot):
+ *       household hold max(475, 110.37 + 137.26) = 475 (was 475 + 137.26 = 612.26).
  *
  *   node test/test-other-target-undated-unknown.js
  */
@@ -90,12 +91,18 @@ for (const [label, set] of [
   ok(!advice.scheduledAmounts || advice.scheduledAmounts.status !== 'unavailable', 'no target: scheduled amounts ready');
   const row = otherRow(current);
   eq([row.planned, row.hold, row.withheldReason], [null, 137.26, undefined], 'no target: Other is actual only');
-  eq(current.budgetHold, 612.26, 'no target: hold 475 + 137.26');
+  // RP-BUDGET re-point, rule 3.7 (one Budget pot: the deduction is max(budgeted, spent) over the pot; Other spending is in the pot).
+  // Hand derivation from the fixture (this period Sep 25 - Oct 8): budgeted = 220 + 85 + 60 + 35 + 45 + 30 = 475 (Other has no target);
+  // spent = Groceries 110.37 + Other 137.26 = 247.63 (the 83.14 Other row is dated 09-12, outside the period).
+  // Pot deduction = max(475, 247.63) = 475. Was 475 + 137.26 = 612.26 (per-row max(plan, spent) summed: the replaced rule).
+  eq(current.budgetHold, Math.max(475, 110.37 + 137.26), 'no target: one pot max(475, 247.63) = 475');
+  eq(current.budgetHold, 475, 'no target: hold 475 (Other 137.26 draws on rows with unused room)');
   eq(current.budgetProgress.household.planned.amount, 475, 'no target: household plan 475');
   eq(next.budgetHold, 475, 'no target: next hold 475');
   eq(otherRow(next), undefined, 'no target: no Other row next period');
   const nullPayday = world(cat => { cat.plannedPayday = null; cat.targetEffectiveFrom = 'not-a-date'; });
-  eq(nullPayday.current.budgetHold, 612.26, 'null plannedPayday with a bad date is still "no target"');
+  // RP-BUDGET re-point, rule 3.7: same world as "no target", so the same hand value max(475, 247.63) = 475 (was 612.26).
+  eq(nullPayday.current.budgetHold, 475, 'null plannedPayday with a bad date is still "no target" (one pot: 475)');
 }
 
 // Codex review on 210d930: withholding the target keeps the observed actual's

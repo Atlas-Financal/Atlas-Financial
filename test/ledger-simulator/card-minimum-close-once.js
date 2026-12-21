@@ -14,12 +14,20 @@
 //   300.00 purchase    the hold rises to the 300.00 spent, and the unpaid minimum still counts:
 //                      close 500 + 1,000 − 300 − 25 = 1,175.00 (ruling (E) had closed at 1,200.00)
 //
+// SWITCH2i re-point (amendment 3.8, TL 2026-12-18, CORE1-r4 R36): a purchase the household hold holds offsets the card minimum in Credit
+// too, replacing OD-088's unpaid-minimum spill. The three purchase worlds above now close at the figures ruling (E) printed, by hand:
+//   80.00 purchase     the 80.00 covers the 25.00 minimum: close 500 + 1,000 − 150 − 0 = 1,350.00
+//   10.00 purchase     the 10.00 offsets 10.00 of it, 15.00 remains: close 500 + 1,000 − 150 − 15 = 1,335.00
+//   300.00 purchase    the hold is the 300.00 spent and the 300.00 covers the minimum: close 500 + 1,000 − 300 − 0 = 1,200.00
+// The no-purchase world is unchanged (1,325.00), so its row stays. The retired rows were the three OD-088 'the unpaid minimum still
+// counts' statements for the purchase worlds (RETIRE.md names amendment 3.8).
 // The next period opens from that close, and the close is the opening plus Balance After Deductions.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
+const { withInventedCards } = require('../lib/invented-card-evidence');
 
 const OPENING = 500;
 const INCOME = 1000;
@@ -53,7 +61,7 @@ function read(world, purchase) {
   } });
   const { data } = Live.fromObservation(x);
   const ov = data.liveOverlay;
-  const advice = Forecast.recommend(data.plan, x.asOf, { debts: data.debts, currentPeriodActuals: ov.currentPeriodActuals,
+  const advice = Forecast.recommend(data.plan, x.asOf, { debts: withInventedCards(x.asOf, data.debts), currentPeriodActuals: ov.currentPeriodActuals,
     cardPeriodBalanceEvidence: ov.cardPeriodBalanceEvidence, cardLiveOverlay: { applied: true, overlays: ov.overlays } });
   const views = advice.payPeriodViews.filter(view => view.role !== 'lookback');
   assert.equal(views[0].role, 'active');
@@ -64,15 +72,16 @@ function proveCardMinimumCloseOnce() {
   const world = inventedWorld();
   for (const [purchase, hold, close] of [
     [0, GROCERIES, OPENING + INCOME - MINIMUM - GROCERIES],
-    [80, GROCERIES, OPENING + INCOME - MINIMUM - GROCERIES],
-    [10, GROCERIES, OPENING + INCOME - MINIMUM - GROCERIES],
-    [300, 300, OPENING + INCOME - 300 - MINIMUM],
+    [80, GROCERIES, OPENING + INCOME - GROCERIES - Math.max(MINIMUM - 80, 0)],
+    [10, GROCERIES, OPENING + INCOME - GROCERIES - Math.max(MINIMUM - 10, 0)],
+    [300, 300, OPENING + INCOME - 300 - Math.max(MINIMUM - 300, 0)],
   ]) {
     const name = '#1829 with a ' + purchase + '.00 card purchase';
     const { active, next } = read(world, purchase);
     assert.equal(active.plannedPeriodCloseTerms.opening, OPENING, name + ': the invented opening');
     assert.equal(active.plannedPeriodCloseTerms.budgetHold, hold, name + ': the groceries hold');
-    assert.equal(active.plannedPeriodClose, close, name + ': the unpaid minimum still counts (hand arithmetic)');
+    if (purchase === 0) assert.equal(active.plannedPeriodClose, close, name + ': the unpaid minimum still counts (hand arithmetic)');
+    else assert.equal(active.plannedPeriodClose, close, name + ': the purchase the hold holds offsets the minimum, only the rest still counts (amendment 3.8, hand arithmetic)');
     assert.equal(active.plannedPeriodClose, OPENING + active.balanceAfterDeductions,
       name + ': the close is the opening plus Balance After Deductions');
     assert.equal(next.plannedPeriodCloseTerms.opening, close, name + ': the next period opens from that close');

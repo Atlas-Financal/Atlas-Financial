@@ -54,7 +54,10 @@ for (const [planned, paid, want, label] of [
 function rowsFor(bill, txs, shape) {
   const w = H.baseWorld();
   w.bills = [bill];
-  w.transactions = txs;
+  // LANE-F F7: a recurring bill's amount-at-least payment settles it with qualifying payment history, so the world carries the
+  // previous month's posted payment of the same payee and account (90 on the 12th of September).
+  const priorMonth = bill.rule && bill.rule.settlesWhen === 'amount-at-least' && txs.length ? [pay(90, { date: '2026-09-12' })] : [];
+  w.transactions = priorMonth.concat(txs);
   if (shape) shape(w);
   const r = H.observe(w);
   if (r.error) throw r.error;

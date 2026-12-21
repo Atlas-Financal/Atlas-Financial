@@ -16,13 +16,14 @@
 //     them). The packet half of that contract is asserted in case (2)'s
 //     fixture below: a ready close carries its signed Bills position and its
 //     dated uncovered gap.
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const test = require('node:test'), assert = require('node:assert/strict');
 const path = require('node:path');
 const F = require(path.join(process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..'), 'public/forecast'));
 const input = require('./fixtures/savings-future-closing-data');
 const deficitModel = require('./fixtures/savings-deficit-coverage-data');
 function advice(x) {
-  const before = JSON.stringify(x), result = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const before = JSON.stringify(x), result = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
   assert.equal(JSON.stringify(x), before, 'no input, settlement or source mutation');
   return result;
 }

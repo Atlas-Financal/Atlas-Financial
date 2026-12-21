@@ -12,6 +12,7 @@
 // The simulator case unreadable-income-verdict covers the page and the packet.
 // Invented household only.
 // `node test/test-unreadable-income-verdict.js`
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const Forecast = require('../public/forecast');
 const Live = require('../scripts/live-plan');
@@ -49,7 +50,7 @@ function advise({ income, override, lateCost = false, billsBalance = 500 } = {})
   const { data } = Live.fromObservation(input);
   const opts = Forecast.budgetRecommendInputs(data, { periods: [], settlementEvidence: null });
   if (override !== undefined) opts.incomeOverrides = { [data.plan.income[0].id]: override };
-  return Forecast.recommend(data.plan, input.asOf, opts);
+  return recommendWithInventedCards(Forecast, data.plan, input.asOf, opts);
 }
 const verdict = a => [a.mode, a.holds, a.infeasible, a.weekly];
 

@@ -1,8 +1,8 @@
 'use strict';
 // Invented rows through the observer, Live, Forecast and the Stack page (#2307, Credit, job A).
-// A posted card fee in a category the plan does not map is held once in Other spending and is
-// never deducted a second time through Credit. Two cases tell "counted once" from "counted twice"
-// or "omitted": the fee raises the Other hold (no planned Other target), and the fee fits inside a planned Other hold.
+// A posted fee in an unmapped category counts once in Other spending.
+// Under 3.7 it fits inside the shared allowance even without a planned Other target.
+// Credit must still identify the charge without deducting it again.
 const assert = require('node:assert/strict');
 const Live = require('../scripts/live-plan');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
@@ -37,8 +37,8 @@ async function read(rows, edit) {
   const raised = await read([fee]);
   assert.equal(raised.line.spent.amount, FEE, 'the fee is a card charge for Credit');
   assert.ok(raised.line.spent.reasons.includes('charge-category-unconfirmed'));
-  assert.equal(raised.hold - noFee.hold, FEE, 'the fee raises the Other hold by its amount, once (not zero, not twice)');
-  assert.equal(noFee.after - raised.after, FEE, 'balance after deductions falls by the fee once');
+  assert.equal(raised.hold - noFee.hold, 0, 'the fee fits within the shared plan'); // 3.7
+  assert.equal(noFee.after - raised.after, 0, 'no extra deduction within the pot'); // 3.7 and 3.8
   assert.equal(raised.line.deduction.amount, 0, 'Credit deducts none of it again');
   assert.equal(raised.line.deduction.alreadyCounted, FEE);
 

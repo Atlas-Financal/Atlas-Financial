@@ -20,6 +20,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const F = require('../public/forecast.js');
 const H = require('./acceptance/harness.js');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 
 const shell = (() => {
   const s = { window: {}, location: { search: '' }, URLSearchParams, Intl, Map, Number, String, Object, Array, JSON, Math, console };
@@ -52,6 +53,7 @@ const NOV = ['2026-11-01', '2026-11-30'];
 
 function buildWorld(byRow, opts = {}) {
   const w = H.baseWorld('2026-10-14');
+  w.debts = withInventedCards(w.asOf, w.debts || []);
   w.budget = [
     { id: 'groceries', label: 'Groceries', class: 'essential', from: ['Groceries'], plannedPayday: 400, plannedMonthly: null },
     { id: 'fuel', label: 'Fuel', class: 'essential', from: ['Fuel'], plannedPayday: 80, plannedMonthly: null },
@@ -150,10 +152,12 @@ console.log('\n=== 1. One never-set calendar category among valid ones ===');
     'next Budget card: never-set row shows —', rowSlice(cardNext, 'Eating out'));
   const activeHead = cardActive.split('</summary>')[0];
   const nextHead = cardNext.split('</summary>')[0];
-  ok(activeHead.includes('$78') && /to confirm/i.test(activeHead),
-    'active Budget card head keeps spent ($78) and marks total budget "to confirm"', activeHead);
-  ok(/to confirm/i.test(nextHead),
-    'next Budget card head marks total budget "to confirm"', nextHead);
+  // Wording: a withheld total prints the withheld dash (not words). Active head keeps the one figure it knows (spent $78) and
+  // prints no budget figure; the next head's figure is the dash.
+  ok(/<span class="sc-f">\$78<\/span>/.test(activeHead) && !/\$0\b/.test(activeHead) && !/\$\d[\d,]*\.?\d* *\/ *\$/.test(activeHead),
+    'active Budget card head keeps spent ($78) and prints no total budget figure (withheld)', activeHead);
+  ok(/<span class="sc-f">—<\/span>/.test(nextHead) && !/\$\d/.test(nextHead.replace(/<[^>]*>/g, ' ')),
+    'next Budget card head prints the withheld dash for the total budget', nextHead);
 
   // Totals that include the withheld category stay null and read "to confirm".
   ok(w.active.budgetHold === null && w.active.budgetHoldStatus === 'to-confirm',
@@ -177,10 +181,10 @@ console.log('\n=== 1. One never-set calendar category among valid ones ===');
   const wfActive = StackWaterfall.html(ctxActive, { creditOpen: false });
   const budgetLine = (wfActive.match(/data-row="budget"[\s\S]*?<\/li>/) || [''])[0];
   const surplusSlab = (wfActive.match(/data-row="surplus"[\s\S]*?<\/div>\s*<\/section>/) || [''])[0];
-  ok(/to confirm/i.test(budgetLine) && !/\$0/.test(budgetLine),
-    'waterfall Budget line reads "to confirm" (not blank, not $0)', budgetLine);
-  ok(/to confirm/i.test(surplusSlab) && !/\$0/.test(surplusSlab),
-    'waterfall Surplus slab reads "to confirm" (not $0)', surplusSlab);
+  ok(/data-source="budgetHold" data-unpublished="true"><\/span><span class="wf-dash" role="img" aria-label="not available">—<\/span>/.test(budgetLine) && !/\$\d/.test(budgetLine),
+    'waterfall Budget line prints the withheld dash (not blank, not $0)', budgetLine);
+  ok(/data-source="stackSummary.surplus.amount" data-unpublished="true"><\/span><span class="wf-dash" role="img" aria-label="not available">—<\/span>/.test(surplusSlab) && !/\$\d/.test(surplusSlab),
+    'waterfall Surplus slab prints the withheld dash (not $0)', surplusSlab);
 
   // Actuals coverage is NOT falsely lost; independent balances are NOT all null.
   ok(w.active.householdActualsUnavailable !== true,

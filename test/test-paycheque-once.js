@@ -15,11 +15,13 @@
 const assert = require('node:assert/strict');
 const H = require('./acceptance/harness.js');
 const F = require('../public/forecast.js');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 
 const pay = o => H.lm(Object.assign({ date: '2026-10-09', amount: -1400, category: 'Payroll',
   account: 'chequing-a', payee: 'Invented employer' }, o));
 function periods(asOf, txs, patch) {
   const w = H.baseWorld(asOf);
+  w.debts = withInventedCards(w.asOf, w.debts || []); // owner ruling 2026-12-18: the setup carries invented card evidence
   w.transactions = txs;
   if (patch) patch(w);
   const { data, packet, error } = H.dataOf(w);
@@ -118,7 +120,13 @@ for (const [label, asOf] of [['boundary day (the first day after the period clos
 }
 check('closed period: an unmatched paycheque is still held after its period closes', () => {
   const { current: closed } = periods('2026-10-30', [pay({ payee: 'DIRECT DEP' }), pay({ date: '2026-10-23' })]);
-  assert.equal(closed.balanceAfterDeductions, 1400, 'one paycheque, never 2,800');
+  // Hand value 1,400 (one 1,400 credit, spend 0, budget 0); never 2,800. Owner closing-pay policy
+  // (owner-policy-2026-09-11, unprovedClosingPay): a relied-upon scheduled pay with no deposit at the
+  // close is never recorded as a deposit, so the closed period withholds (null: low, never high).
+  assert.equal(closed.incomeTotal, null, 'closed period: the unproved relied-upon pay is not income at the close');
+  assert.equal(closed.incomeUnavailableReason, 'A scheduled pay deposit was still missing at the close of this period.');
+  assert.equal(closed.balanceAfterDeductions, null, 'closed relied-upon pay withholds (unprovedClosingPay), never 2,800');
+  assert.equal(closed.balanceAfterDeductionsTrust, 'unavailable');
   assert.equal(held(closed).length, 1);
 });
 
@@ -132,7 +140,12 @@ check('repeat: two consecutive unmatched paycheques each count once in their own
   // As of Oct 23 the Oct 9 period is closed: it reports observed spend (0),
   // so its result is the one paycheque, 1,400, never 2,800.
   const { current: closed, next: now } = periods('2026-10-23', [pay({ payee: 'DIRECT DEP' }), pay({ date: '2026-10-23', payee: 'DIRECT DEP' })]);
-  assert.equal(closed.balanceAfterDeductions, 1400, 'closed period: one paycheque');
+  // Hand value 1,400 per period, never 2,800; the closed one withholds under the owner closing-pay
+  // policy (unprovedClosingPay): null, low never high.
+  assert.equal(closed.incomeTotal, null, 'closed period: the unproved relied-upon pay is not income at the close');
+  assert.equal(closed.incomeUnavailableReason, 'A scheduled pay deposit was still missing at the close of this period.');
+  assert.equal(closed.balanceAfterDeductions, null, 'closed period: relied-upon pay withheld at close, never 2,800');
+  assert.equal(closed.balanceAfterDeductionsTrust, 'unavailable');
   assert.equal(now.balanceAfterDeductions, 1000, 'current period: one paycheque less the budget');
   assert.equal(held(closed).length + held(now).length, 2, 'each unmatched credit is To confirm');
 });

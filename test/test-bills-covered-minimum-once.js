@@ -53,12 +53,14 @@ const close = rows => {
 }
 // Paid from Savings: Bills cash is untouched (500) and the Savings payment never
 // meets the Bills minimum (#1916, Grok Bot, rule 17: only the debit's own account
-// shows who paid), so the 25 stays due from Bills: 500 - 25 - 70 = 405.
+// shows who paid), so the 25 stays due from Bills. Hand value (R44 a Savings-source payment moves nothing in the household
+// figures; 3.7 ONE POT the household deduction is max(150 budget, 80 spent) = 150 and the 80 purchase was never funded from
+// Bills): 500 - 25 - 150 = 325, the same close as with no payment at all (nothing left Bills, so nothing is relieved).
 {
   const { bills } = close([purchase, ...pay('savings', 105)]);
   assert.equal(bills.observedCash, 500);
   assert.equal(bills.remainingBills, 25);
-  assert.equal(bills.amount, 405);
+  assert.equal(bills.amount, 325);
 }
 // Conservation: across every payment size the money leaves Bills exactly once,
 // so the close equals the no-payment close (Bills-funded cases).

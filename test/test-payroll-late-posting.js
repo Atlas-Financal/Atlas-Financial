@@ -4,7 +4,7 @@
  *
  * Since #1325 the matcher settles these late credits itself; the hold-off in
  * futureIncomeUncertainty keeps only the cases the matcher declines, pinned in
- * test/test-payroll-late-hold-off-remaining.js. Naming Dale's pay item (BACKLOG)
+ * test/test-payroll-late-hold-off-remaining.js. Naming owner name N1's pay item (BACKLOG)
  * retires it.
  *
  * Rule (scripts/provider-observe.js futureIncomeUncertainty, payroll only):
@@ -64,7 +64,7 @@ ok(live(onTime), 'positive control: the on-time Friday pay keeps the plan live')
 ok(live(late), 'the pay landing Monday, one business day late, keeps the plan live', JSON.stringify([late.operatingPlan, late.note]));
 ok(!(late.r.data.plan.incomeReconciliation && late.r.data.plan.incomeReconciliation.status === 'unavailable'),
   'no posted-income-occurrence-unresolved hold is published');
-ok(!/Early deposit to confirm/.test(JSON.stringify(late.r.data)), 'the misleading "Early deposit to confirm … Dale approves" note is gone');
+ok(!/Early deposit to confirm/.test(JSON.stringify(late.r.data)), 'the misleading "Early deposit to confirm" note is gone');
 
 console.log('Zero second cash: the late pay settles its own payday once and is never the next pay');
 ok(JSON.stringify(late.future) === JSON.stringify(FUTURE), 'the next three paydays are 1400 each, once each', JSON.stringify(late.future));
@@ -98,7 +98,25 @@ ok(held(run([pay('2026-10-09'), pay('2026-10-12')])), 'an extra credit after a p
 // absorbed as its late pay (main holds this case too).
 ok(held(run([pay('2026-10-09', { id: 91101 }), pay('2026-10-09', { id: 91102 }), pay('2026-10-12', { id: 91103 })])),
   'a late credit after a payday whose own receipts compete holds the plan');
-ok(held(run([pay('2026-10-13')])), 'a pay two business days late (Tuesday) holds the plan');
+// RP-PLAN re-point (was: 'a pay two business days late (Tuesday) holds the plan', i.e. operatingPlan 'unavailable', a
+// whole-display hold that blanks the page). Replaced by: owner decision (a missing source shows the last known or planned
+// value; Atlas must not go blank) + Amendment 3.1-1 (uncertainty stays local) + 3.1-3 (ledger evidence counts once; no
+// destination from amount/date alone). Hand derivation from the invented schedule (1400 every second Friday from Oct 9;
+// plan date Wed Oct 14): the Tuesday Oct 13 credit is 2 business days after the Oct 9 payday, outside the one-day late
+// cover, so it does not settle the Oct 9 occurrence; the plan stays live; the period counts the 1400 once (1400, never
+// 1400 planned + 1400 received = 2800); the next three paydays stay 1400 each, once (FUTURE).
+const tuesday = run([pay('2026-10-13')]);
+ok(live(tuesday) && !held(tuesday), 'a pay two business days late (Tuesday) no longer blanks the plan (owner: never blank; 3.1-1)',
+  JSON.stringify([tuesday.operatingPlan, tuesday.note]));
+ok(tuesday.current.incomeTotal === 1400 && tuesday.current.incomeAdded === 1400,
+  'the Tuesday credit is counted once: income 1400, never 2800 (3.1-3)', JSON.stringify([tuesday.current.incomeTotal, tuesday.current.incomeAdded]));
+ok((tuesday.current.income || []).filter(row => row.id === 'payroll').every(row => row.status !== 'received' && row.actual == null),
+  'the Tuesday credit does not settle the Oct 9 payday (no destination from amount or date alone, 3.1-3)',
+  JSON.stringify((tuesday.current.income || []).map(row => [row.id, row.status, row.actual])));
+ok(tuesday.current.incomeTrust !== 'calculated', 'its income is never more certain than a settled payday (estimated, not calculated)',
+  String(tuesday.current.incomeTrust));
+ok(JSON.stringify(tuesday.future) === JSON.stringify(FUTURE), 'the Tuesday credit is never the next pay: the next three paydays stay 1400 once each',
+  JSON.stringify(tuesday.future));
 ok(held(run([pay('2026-10-12', { is_pending: null })])), 'a late credit not explicitly posted holds the plan');
 
 // Lead dispatch 2026-11-18: the late credit now settles the payday at its actual amount, exactly as on time. Hand-

@@ -20,6 +20,7 @@
  *
  * `node test/test-one-off-income-period.js`
  */
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const F = require('../public/forecast.js');
 
 let failures = 0;
@@ -100,7 +101,7 @@ function oneOffA(date, extra) {
     date, amount: A_ONE_OFF, confidence: 'estimated', incomeClass: 'other',
   }, extra || {});
 }
-const runA = plan => F.recommend(plan, A_AS_OF, { targetBuffer: 0, debts: [] });
+const runA = plan => recommendWithInventedCards(F, plan, A_AS_OF, { targetBuffer: 0, debts: [] });
 const A_STARTS = ['2026-10-09', '2026-10-23', '2026-11-06', '2026-11-20', '2026-12-04', '2026-12-18'];
 
 console.log('=== A1. baseline: every period is 1000 − 400 − 300 = 300 ===');
@@ -198,7 +199,7 @@ console.log('\n=== A6. a real receipt of the one-off is counted once ===');
     coverageStart: PAYDAY, coverageThrough: PAYDAY, pendingCoverage: 'complete',
     transactions: txs, representedActuals: [],
   });
-  const active = (txs, oneOffDate) => (F.recommend(planOn(oneOffDate || PAYDAY), PAYDAY, { targetBuffer: 0, debts: [],
+  const active = (txs, oneOffDate) => (recommendWithInventedCards(F, planOn(oneOffDate || PAYDAY), PAYDAY, { targetBuffer: 0, debts: [],
     currentPeriodActuals: packet(txs) }).defaultView.calendarPeriods || [])
     .find(p => p && p.id === 'this-pay-period');
   const credit = (id, extra) => Object.assign({ id, date: PAYDAY, amount: -A_ONE_OFF, pending: false,

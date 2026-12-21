@@ -8,6 +8,7 @@ const Observer = require('../../scripts/provider-observe');
 const Memory = require('../../scripts/server-observation-memory');
 const F = require('../../public/forecast');
 const { world, date, offset } = require('./household');
+const { withSimulatorCardEvidence } = require('../lib/invented-card-evidence');
 const { fetchPayload, faults } = require('./transport');
 const cents = (value) => (Number.isFinite(value) ? Math.round(value * 100) : null);
 const activityCache = new WeakMap();
@@ -31,6 +32,8 @@ async function observation(seed, day, events, fault, input = world(seed, day, ev
     result = { data: Live.failedOverlay(input.data, error.message) };
   }
   const data = result.data;
+  // The simulator household world: true card endpoint evidence from its own journal (SWITCH2c).
+  if (!exception) withSimulatorCardEvidence(data, F);
   const qualified =
     data.liveOverlay.applied === true &&
     result.report?.observationReceipt?.readyForReconciliation === true &&

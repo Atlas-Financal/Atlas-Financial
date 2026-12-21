@@ -1,7 +1,7 @@
 'use strict';
 /* An occurrence paid early counts in the pay period it is planned in.
  *
- * Owner decision (Dale, #821 6961042821): "count it towards the pay period
+ * Owner decision (owner name N1, #821 6961042821): "count it towards the pay period
  * it's planned in". A bill due in the NEXT pay period but paid in this one
  * reads Paid in its planned period, adds nothing to that period's remaining
  * bills, is never spend in the posting period, and its cash leaves once,
@@ -44,7 +44,10 @@ function run(amount, representedOnly = false) {
   const w = H.baseWorld();
   w.asOf = AS_OF;
   w.bills = [HYDRO];
-  w.transactions = amount == null ? [] : [pay(amount)];
+  // RP-BILLS owner Rule 2 (a name alone never settles a bill): every world carries the bill's own payment history, the
+  // Sep 24 occurrence's posted 90.00 (before This Pay Period; it settles only its own September occurrence).
+  w.transactions = [H.lm({ date: '2026-09-24', amount: 90, category: 'Utilities', account: 'chequing-a', payee: 'Invented hydro' })]
+    .concat(amount == null ? [] : [pay(amount)]);
   // A plain represented occurrence: the opening names it (id + date) with no
   // observed payment amount at all.
   if (representedOnly) w.planPatch = plan => { plan.opening.representedEvents.push({ id: 'hydro', date: DUE }); };
@@ -72,7 +75,7 @@ console.log('\n=== control: no early payment, unchanged ===');
 {
   const n = period(control, 'future');
   const row = hydroRow(n);
-  ok(row && row.status !== 'PAID' && row.settlement === 'upcoming' && row.remaining === 90,
+  ok(row && row.status === 'still due' && row.settlement === 'upcoming' && row.remaining === 90,
     'the Oct 24 hydro is still due next period: 90.00 remaining', row && `${row.status} ${row.settlement} ${row.remaining}`);
   ok(n.paidBills === 0 && n.remainingBills === 90 && n.totalBillsThisPeriod === 90,
     'next period: paid 0 + remaining 90 = total 90', [n.paidBills, n.remainingBills, n.totalBillsThisPeriod].join(' / '));
@@ -111,8 +114,10 @@ console.log('\n=== partial: 40.00 of 90.00 paid early keeps today\'s behaviour =
 {
   const n = period(partial, 'future'), nc = period(control, 'future');
   const row = hydroRow(n);
-  ok(row && row.status === 'planned' && row.settlement === 'upcoming' && row.actual === 0 && row.remaining === 90,
-    'reads planned next period with the full 90.00 still held, as today', row && `${row.status} ${row.settlement} ${row.actual} ${row.remaining}`);
+  // RP-BILLS owner Rule 3 (amount tolerance opt-in): the 40.00 is not a payment of the 90.00 occurrence, so the next
+  // period row is exactly the unpaid control's row (still due, upcoming, 0 paid, the full 90.00 held).
+  ok(row && row.status === 'still due' && row.settlement === 'upcoming' && row.actual === 0 && row.remaining === 90,
+    'reads as the unpaid control next period with the full 90.00 still held (Rule 3)', row && `${row.status} ${row.settlement} ${row.actual} ${row.remaining}`);
   ok(row && !('paymentState' in row) && !('shortfall' in row), 'and makes no partly-paid claim', row && JSON.stringify({ s: row.paymentState, sf: row.shortfall }));
   ok(n.remainingBills === 90 && n.paidBills === 0 && closeBills(n) === 90,
     'next period: paid 0, remaining 90, the cash close deducts 90 (never under-reserved)', [n.paidBills, n.remainingBills, closeBills(n)].join(' / '));

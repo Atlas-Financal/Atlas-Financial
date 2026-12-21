@@ -130,7 +130,7 @@ function replaceForecastPageProbeSource(sources, from, to, label) {
 // factory and its consumer. The shipped public API is untouched.
 function exposeForecastPageProbe(sources, name) {
   const replaced = replaceForecastPageProbeSource(sources,
-    '  return {\n    billPaidState,', '  return {\n    ' + name + ', billPaidState,', 'probe factory export');
+    '  return {\n    paydayPairs, billPaidState,', '  return {\n    ' + name + ', paydayPairs, billPaidState,', 'probe factory export');
   return replaceForecastPageProbeSource(replaced,
     '  const {\n    billPaidState,', '  const {\n    ' + name + ', billPaidState,', 'probe factory binding');
 }

@@ -112,6 +112,10 @@ function shawInput(payee, originalName, rules = [CABLE]) {
   const x = fixture('04', payee);
   if (originalName === undefined) delete x.payload.transactions[0].original_name;
   else x.payload.transactions[0].original_name = originalName;
+  // LANE-F F7: a recurring bill settles on its payee or descriptor only with qualifying payment history: March's posted payment.
+  x.payload.amountHistory = { transactionWindow: { startDate: '2031-03-01', endDate: '2031-04-03', complete: true, truncated: false, hasMore: false },
+    transactions: [{ ...x.payload.transactions[0], id: 'invented-shaw-history', date: '2031-03-14',
+      payee: 'INVENTED CABLE CO', original_name: 'INVENTED CABLE CO 0042' }] };
   return { ...x, identity: { schema: configured.schema, rules: JSON.parse(JSON.stringify(rules)) } };
 }
 function shawRun(x) {

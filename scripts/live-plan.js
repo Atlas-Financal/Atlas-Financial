@@ -1061,14 +1061,13 @@ function refuseNonLiveRepresented(report, historicalOpeningAsOf, liveAsOf, plan)
   return refused;
 }
 
-// Two or more compatible identity-linked credits posted on or before this
-// live opening for one scheduled income occurrence after it. The cash is in
-// the observed balances but which receipt settles the occurrence is not
-// proven, so Forecast withholds that occurrence rather than add it again.
+// Competing candidates for one occurrence, or one unassigned deposit
+// spanning two possible paydays. Observed cash already holds the receipt.
 function earlyIncomeAmbiguityGuards(report, liveAsOf, plan, representedKeys) {
   const out = [];
   const seen = new Set();
-  for (const row of (report && report.sameDayInboundAmbiguity) || []) {
+  const candidates = report?.sameDayInboundAmbiguity || [];
+  for (const row of candidates.concat(report?.uncertainPaydays || [], report?.uncertainNextPayroll || [])) {
     if (!row || !row.id || !row.date || !(row.date > liveAsOf)) continue;
     // Only a credit already in the observed opening can be counted twice.
     if (!row.earliestPostingDate || !(row.earliestPostingDate <= liveAsOf)) continue;
@@ -1078,6 +1077,23 @@ function earlyIncomeAmbiguityGuards(report, liveAsOf, plan, representedKeys) {
     seen.add(key);
     out.push({ id: row.id, date: row.date, reason: 'early-inbound-ambiguous',
       candidateCount: Number(row.candidateCount) > 0 ? Number(row.candidateCount) : 0 });
+  }
+  out.sort(sortRepresented);
+  return out;
+}
+
+// Owner rule 2 stands: a name-only bill payment (provider-observe nameOnlyBillPayments) does not settle its bill, so the
+// occurrence is not named represented and stays unpaid. Its cash is nonetheless in the observed opening, so the walk is told
+// not to take the same occurrence out of it again. Rebuilt from the current report every refresh; nothing is carried over.
+function nameOnlyBillPaymentGuards(report, liveAsOf, representedKeys) {
+  const out = [];
+  const seen = new Set();
+  for (const row of (report && report.nameOnlyBillPayments) || []) {
+    if (!row || !row.id || !row.date || !(row.date <= liveAsOf) || !row.postingDate || !(row.postingDate <= liveAsOf)) continue;
+    const key = String(row.id) + '@' + String(row.date);
+    if (seen.has(key) || representedKeys.has(key)) continue;
+    seen.add(key);
+    out.push({ id: row.id, date: row.date, reason: 'bill-payment-in-opening' });
   }
   out.sort(sortRepresented);
   return out;
@@ -1199,7 +1215,8 @@ function applyLiveCutover(next, report, historicalOpeningAsOf) {
     notReliedUpon,
     representedKeys,
     liveAsOf
-  ).concat(earlyIncomeAmbiguityGuards(report, liveAsOf, next.plan, representedKeys));
+  ).concat(earlyIncomeAmbiguityGuards(report, liveAsOf, next.plan, representedKeys))
+    .concat(nameOnlyBillPaymentGuards(report, liveAsOf, representedKeys));
   const nextOpening = Object.assign({}, next.plan.opening || {}, {
     asOf: liveAsOf,
     representedEvents: nextRepresented,
@@ -1269,9 +1286,11 @@ function paydayGapCashFromReport(report, canonicalPlan, paydayDate) {
     && txCoverage !== 'incomplete'
     && !(txCoverage && typeof txCoverage === 'object'
       && (txCoverage.truncated === true || txCoverage.complete === false));
+  const fromMorning = !Object.hasOwn(canonicalPlan.opening, 'cashReconstructionAnchor')
+    && !!recordedPaydaySnapshot(canonicalPlan.opening.paydaySnapshot, openingAsOf);
   let coversGap = String(openingAsOf) === String(paydayDate);
   if (!coversGap) {
-    const firstGapDay = Forecast.addDays(openingAsOf, 1);
+    const firstGapDay = fromMorning ? openingAsOf : Forecast.addDays(openingAsOf, 1);
     const lastGapDay = Forecast.addDays(paydayDate, -1);
     if (firstGapDay && lastGapDay && String(lastGapDay) < String(firstGapDay)) {
       coversGap = true;
@@ -1285,7 +1304,8 @@ function paydayGapCashFromReport(report, canonicalPlan, paydayDate) {
   let amountsTrusted = true;
   let pendingGapUnproven = false;
   let splitGapUnproven = false;
-  const withinGap = row => !!row?.date && String(row.date) > String(openingAsOf)
+  const withinGap = row => !!row?.date
+    && (row.date > openingAsOf || (fromMorning && row.date === openingAsOf))
     && String(row.date) < String(paydayDate);
   for (const tx of packet.transactions) {
     if (!tx || !tx.date) continue;
@@ -1767,6 +1787,16 @@ function overlayLiveState(input) {
     if (!schedule.billId || !scheduledBills.has(schedule.billId)) continue;
     const i = bills.findIndex(row => row && row.id === schedule.billId);
     if (i >= 0) bills[i] = O.applyRecurringAmount(bills[i], schedule);
+  }
+  // CORE1-r4 R9 (B5a): a reviewed Lunch Money item's own bill (provider-observe recurringItemBillsFrom), served plan only,
+  // after the owner-policy guard (data.json is never written). Added, never replacing: a bill whose id or name the plan
+  // already has is skipped. Only the fields the Bills row needs.
+  const BILL_FIELDS = ['id', 'label', 'account', 'payingAccount', 'amount', 'frequency', 'day', 'month', 'anchor', 'firstDue', 'confidence'];
+  const nameOf = s => (typeof s === 'string' ? s.trim().replace(/\s+/g, ' ').toLowerCase() : '');
+  for (const bill of Array.isArray(report.recurringItemBills) ? report.recurringItemBills : []) {
+    if (!bill || typeof bill.id !== 'string' || !/^lm-recurring-[0-9a-f]{12}$/.test(bill.id) || !next.plan.bills
+      || bills.some(row => row && (row.id === bill.id || (nameOf(row.label) && nameOf(row.label) === nameOf(bill.label))))) continue;
+    bills.push(Object.fromEntries(BILL_FIELDS.filter(key => Object.hasOwn(bill, key)).map(key => [key, bill[key]])));
   }
   // Budget targets from Lunch Money budgets (owner decision #821, 2026-11-18).
   // Forecast derives the dated targets; a row Lunch Money does not resolve

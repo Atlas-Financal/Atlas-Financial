@@ -86,7 +86,10 @@ async function proveBillRenamedRecurringLink() {
     assert.doesNotMatch(refused.row, /aria-label="Paid"/);
     {
       assert.deepEqual(refused.owners, [['other-spending', PLANNED]], mode + ': posted debit keeps its separate allocation');
-      assert.equal(refused.surplus, baseline.surplus - PLANNED);
+      // RP-BILLS rule 3.7 (one Budget pot: max(budgeted, spent)): the refused debit sits in Other spending (owners above),
+      // inside the household pot, so the pot stays its budgeted amount and Surplus is unchanged; the bill stays reserved
+      // in full (remaining = PLANNED). Surplus may be low, never high (3.3): it is not raised by the refused debit.
+      assert.equal(refused.surplus, baseline.surplus, mode + ': rule 3.7 pot absorbs the Other debit; Surplus unchanged');
     }
   }
 }

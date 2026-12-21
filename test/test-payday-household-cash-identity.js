@@ -3,6 +3,7 @@
 // hand-worked literals, never obtained from another Forecast calculation.
 const assert = require('assert/strict');
 const F = require('../public/forecast.js');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 const O = require('../scripts/provider-observe.js');
 const START = '2026-08-28';
 const AS_OF = '2026-09-04';
@@ -41,7 +42,7 @@ function packet(transactions, extra = {}) {
     transactionCoverage: 'complete', transactions, ...extra };
 }
 function options(transactions, extra = {}) {
-  return { debts: [], targetBuffer: 0, weeklyVariable: 0,
+  return { debts: withInventedCards(AS_OF), targetBuffer: 0, weeklyVariable: 0,
     currentPeriodActuals: packet(transactions), ...extra };
 }
 

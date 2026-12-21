@@ -9,7 +9,7 @@ come from `data.json`, Forecast, and the current authority documents
 (`docs/ACCOUNT_FACTS.md`, `docs/01_OPEN_QUESTIONS.md`, `docs/positions.csv`).
 Do not use this file as today's household picture.
 
-**Written for four readers:** Dale, his wife, an accountant, and a mortgage
+**Written for four readers:** the owner, the owner’s spouse, an accountant, and a mortgage
 advisor. Sections 8–10 are addressed to the last three specifically.
 
 This is financial education and planning support. It is not professional
@@ -498,7 +498,7 @@ how the debt should be structured.
 
 ---
 
-## 10. For Dale and his wife — the decisions that are yours jointly
+## 10. For the household — the decisions that are yours jointly
 
 These cannot be resolved from bank data. They need a conversation.
 

@@ -4,6 +4,7 @@
 // Every balance/receipt below is invented. Literal expected cents are a second
 // ledger, not outputs copied from Forecast or household data. These tests
 // exercise the approved planning boundary; transfer permission is separate.
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -63,7 +64,7 @@ function fixture({ asOf = '2026-10-19', state = 'expected', spent = 0,
 }
 function advice(x) {
   const before = JSON.stringify(x);
-  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const a = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
   assert.equal(JSON.stringify(x), before, 'no source balances, dates or actuals are rewritten');
   return a;
 }

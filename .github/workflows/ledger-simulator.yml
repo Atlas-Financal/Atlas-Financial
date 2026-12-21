@@ -5,7 +5,7 @@ name: invented ledger simulator
 # test/ledger-simulator/known-failures.json, when a recorded failure stops
 # reproducing (remove its entry), or when the harness or the ledger is broken.
 # Requiring this job on main involved
-# a settings decision (the lead's and Dale's) plus the required-check list in
+# a settings decision (the lead’s and owner’s approval) plus the required-check list in
 # docs/RISK_LABELS.md and test/test-merge-queue.js.
 on:
   pull_request:

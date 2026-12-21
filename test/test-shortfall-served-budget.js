@@ -19,6 +19,7 @@
 //
 // Invented values only (test/fixtures/card-coverage-aggregate-world.js); data.json and periods.json are never read.
 // Every expected figure below is worked by hand from the invented inputs.
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -54,7 +55,7 @@ async function scenario({ bills, weekly, purchases }) {
     for (const account of candidate.payload.accounts) account.last_fetch = candidate.asOf + 'T17:00:00Z';
   } });
   const { data } = Live.fromObservation(input);
-  const advice = Forecast.recommend(data.plan, input.asOf, Forecast.budgetRecommendInputs(data, { periods }));
+  const advice = recommendWithInventedCards(Forecast, data.plan, input.asOf, Forecast.budgetRecommendInputs(data, { periods }));
   const page = await loadStackPage({ data, periods });
   eq([page.status(), page.errors], ['rendered', []], 'the real Stack page scripts render without error');
   const current = advice.payPeriodViews.find(view => view.timelineRole === 'current');

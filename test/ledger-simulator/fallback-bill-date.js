@@ -28,6 +28,9 @@ function proveFallbackSettlement() {
   const rule = w.identityRules.find(row => row.eventId === 'studio');
   rule.payeePattern = 'Invented studio';
   w.transactions.push(H.lm({ date: '2026-10-12', account: 'chequing-a', payee: rule.payeePattern, amount: 80 }));
+  // RP-BILLS owner Rule 2 (a name alone never settles a bill): the debit carries no recurring id, so the payee match needs
+  // the bill's own payment history: the complete history read carries September's posted 80 (history only).
+  w.amountHistory = { transactions: [H.lm({ date: '2026-09-12', account: 'chequing-a', payee: rule.payeePattern, amount: 80 })] };
   H.productionOpening(w);
   const canonical = H.canonicalOf(w, H.planOf(w));
   const before = H.clone(canonical);
@@ -72,6 +75,8 @@ function proveFallbackBillDate() {
     rule.payeePattern = payee;
     if (settlesWhen) rule.settlesWhen = settlesWhen;
     w.transactions.push(H.lm({ date: '2026-09-12', account: 'chequing-a', payee, amount: 80 }));
+    // RP-BILLS owner Rule 2: the September payment needs its own history too: August's posted 80 (complete history read).
+    w.amountHistory = { transactions: [H.lm({ date: '2026-08-12', account: 'chequing-a', payee, amount: 80 })] };
     if (account) w.transactions.push(H.lm({ date: '2026-10-12', account, payee, amount: 80 }));
     const { data, error } = H.dataOf(w);
     assert.ifError(error);

@@ -16,7 +16,9 @@
  *       once; its row reads still due / unverified ("To confirm").
  *   bill due the 13th (after the opening): contributes 90.
  *   bill due the 12th and paid by a debit on the 12th: contributes 0 (not 90
- *       again); its row reads PAID.
+ *       again). The debit names the payee only, and a name alone never settles a
+ *       bill (rule 2), so its row reads still due / unverified ("To confirm"),
+ *       not PAID.
  *   bill due the 12th and a second, unpaid bill due the 12th: 90 total.
  *   bill due the 15th: 90 (control: nothing near the opening date moves).
  *
@@ -73,10 +75,10 @@ ok(r.allocated === 90 && r.rows.has('hydro:still due|unverified'),
 r = run([bill('hydro', 13)]);
 ok(r.allocated === 90 && r.rows.has('hydro:still due|unverified'), 'due the day after the opening: counts 90 (unchanged)', `allocated=${r.allocated}`);
 r = run([bill('hydro', 12)], [pay('12', 'Invented hydro')]);
-ok(r.allocated === 0 && r.rows.has('hydro:PAID|represented'),
-  'due on the opening date and paid by a debit that day: not counted again, row is PAID', `allocated=${r.allocated} ${[...r.rows]}`);
+ok(r.allocated === 0 && r.rows.has('hydro:still due|unverified'),
+  'due on the opening date and paid by a debit that day: not counted again, the name alone leaves the row unverified (rule 2)', `allocated=${r.allocated} ${[...r.rows]}`);
 r = run([bill('hydro', 12), bill('net', 12)], [pay('12', 'Invented hydro')]);
-ok(r.allocated === 90 && r.rows.has('hydro:PAID|represented') && r.rows.has('net:still due|unverified'),
+ok(r.allocated === 90 && r.rows.has('hydro:still due|unverified') && r.rows.has('net:still due|unverified'),
   'two bills on the opening date, one paid: only the unpaid one counts (90)', `allocated=${r.allocated} ${[...r.rows]}`);
 /* The canonical opening already names the opening-date bill as paid (existing
  * proof). The refresh that advances to the live date must keep that proof:

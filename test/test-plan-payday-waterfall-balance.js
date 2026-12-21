@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const { sourceText } = require('./test-source-text');
 
 let failures = 0;
@@ -129,7 +130,7 @@ console.log('\n=== 2. No hardcoded Lunch Money hour and no browser-clock freshne
 console.log('\n=== 3. Current-period Payday balance = Dale + Amanda ===');
 {
   const plan = paydayPlan();
-  const advice = F.recommend(plan, PAYDAY, { targetBuffer: 0, debts });
+  const advice = recommendWithInventedCards(F, plan, PAYDAY, { targetBuffer: 0, debts });
   const active = period(advice.defaultView, 'this-pay-period');
   const dale = incomeRow(active, 'payroll');
   const amanda = incomeRow(active, 'amandaPayday');
@@ -159,7 +160,7 @@ console.log('\n=== 3. Current-period Payday balance = Dale + Amanda ===');
 console.log('\n=== 4. Bills and Household Budget stay downstream ===');
 {
   const plan = paydayPlan();
-  const advice = F.recommend(plan, PAYDAY, { targetBuffer: 0, debts });
+  const advice = recommendWithInventedCards(F, plan, PAYDAY, { targetBuffer: 0, debts });
   const active = period(advice.defaultView, 'this-pay-period');
   const afterPayday = roundCent(DALE + AMANDA);
   ok(near(active.remainingBills, BILL),
@@ -181,7 +182,15 @@ console.log('\n=== 4. Bills and Household Budget stay downstream ===');
 console.log('\n=== 5. Household-facing label and render-only page ===');
 {
   const plan = paydayPlan();
-  const advice = F.recommend(plan, PAYDAY, { targetBuffer: 0, debts });
+  // SWITCH2 ruling 2026-12-18 (card evidence in setups): a next-period opening needs the household chequing balances dated and
+  // known (Bills holds 1,000, Weekly 0: the same 1,000 as startingCash.amount), else the candidate withholds the opening and the
+  // card coverage on Bills backing.
+  plan.startingCash = { amount: OPENING_CASH, breakdown: [
+    { id: 'chequing-a', label: 'Invented Bills', value: OPENING_CASH, evidenceDate: PAYDAY },
+    { id: 'chequing-b', label: 'Invented Weekly', value: 0, evidenceDate: PAYDAY }] };
+  const observedCash = { complete: true, asOf: PAYDAY, accounts: [
+    { id: 'chequing-a', value: OPENING_CASH, evidenceDate: PAYDAY }, { id: 'chequing-b', value: 0, evidenceDate: PAYDAY }] };
+  const advice = recommendWithInventedCards(F, plan, PAYDAY, { targetBuffer: 0, debts, observedCash });
   const active = period(advice.defaultView, 'this-pay-period');
   const next = period(advice.defaultView, 'next-pay-period');
   // The classic Income block's printed Payday balance and absent competing rows retired (C1 S4 B2); the Forecast figure is asserted in sections 3 and 4 and the Stack waterfall prints the published income total (test-stack-waterfall.js).
@@ -189,11 +198,33 @@ console.log('\n=== 5. Household-facing label and render-only page ===');
   const cashLeftover = roundCent(
     (Number(active.opening) || 0) + (Number(active.incomeAdded) || 0)
     - (Number(active.periodBillLoad) || 0) - (Number(active.budgetHold) || 0));
+  // Structural check (kept): the next opening equals the active period's own terms. Both sides come from one engine
+  // run, so a wrong term shared by the active period and the carry would mirror here; the HAND literals below pin it.
   ok(next && next.projected === true && next.role === 'future'
       && near(next.opening, cashLeftover)
       && (active.projectedEnding == null || !near(next.opening, active.projectedEnding)
         || near(cashLeftover, active.projectedEnding)),
     'next-period future opening remains the previous cash leftover, not Balance After Deductions');
+  // HAND value, derived from the invented inputs and the rules (not read from the engine):
+  //   window: Sep 11 Earner A payday to Sep 24, 14 days.
+  //   opening cash   1,000.00   (Bills 1,000 + Weekly 0, dated Sep 11)
+  //   income added   3,500.00   (Earner A 2,000 on Sep 11 + Earner B 1,500 once on Sep 11)
+  //   bills            -80.00   (Netflix, once, Sep 12; the debts' card/mortgage payments are not plan bills)
+  //   Household Budget hold, nothing spent so hold = planned (hold = max(planned, spent)); each category's
+  //   plannedMonthly * 14 days / 30.4375 days (365.25 / 12), rounded to the cent per category:
+  //     Groceries 450 * 14 / 30.4375 = 206.98   (6,300 / 30.4375 = 206.9815)
+  //     Household  75 * 14 / 30.4375 =  34.50   (1,050 / 30.4375 =  34.4969)
+  //     Pets      200 * 14 / 30.4375 =  91.99   (2,800 / 30.4375 =  91.9918)
+  //                                   = 333.47
+  //   next-period opening = 1,000 + 3,500 - 80 - 333.47 = 4,086.53
+  const HAND_HOLD = 333.47;
+  const HAND_NEXT_OPENING = 4086.53;
+  ok(active && near(active.budgetHold, HAND_HOLD),
+    'Household Budget hold is the hand-derived 333.47 (450 + 75 + 200 monthly over a 14-day window)',
+    `hold=${active && active.budgetHold}`);
+  ok(next && near(next.opening, HAND_NEXT_OPENING),
+    'next-period future opening is the hand-derived 4,086.53 (1,000 + 3,500 - 80 - 333.47)',
+    `next.opening=${next && next.opening}`);
 }
 
 console.log('\n=== 6. Fail-closed date and dated opening stay honest ===');

@@ -32,9 +32,9 @@ const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 0.005;
 const BILLS = 823.47, INCOME = 263.19, BILL = 17.23, COMMIT = 9.41;
 const TARGET = 71.13 + 29.27;
 const BASE_CLOSE = BILLS + INCOME - BILL - COMMIT - TARGET;          // 959.62
-// Groceries net spend 100 > 71.13: hold 100 + 29.27, funded 100 from Bills,
-// remaining 29.27, Bills cash down by 100.
-const OVER_CLOSE = (BILLS - 100) + INCOME - BILL - COMMIT - 29.27;   // 930.75
+// Amendment 3.7. Both purchases net to 100 inside the shared target.
+// The remaining hold is 0.40 after funding 100 from Bills.
+const OVER_CLOSE = (BILLS - 100) + INCOME - BILL - COMMIT - (TARGET - 100);
 
 function close(change) {
   const x = fx.requirementsFixture();
@@ -70,8 +70,8 @@ ok(near(partial.amount, BASE_CLOSE) && near(partial.household.funded, 30),
 console.log('\n=== 4. overspend: 150 − 50 refunded equals a plain 100 ===');
 const over = close(x => { txs(x).push(buy('inv-big', 100)); bills(x, -100); });
 const overRefunded = close(x => { txs(x).push(buy('inv-big', 150), refund('inv-refund', 50)); bills(x, -100); });
-ok(near(OVER_CLOSE, 930.75) && near(over.amount, OVER_CLOSE), 'plain 100 overspend closes at 930.75', String(over.amount));
-ok(near(overRefunded.amount, OVER_CLOSE), '150 with 50 refunded closes at the same 930.75 (not 960.02)', String(overRefunded.amount));
+ok(near(OVER_CLOSE, 959.62) && near(over.amount, OVER_CLOSE), 'plain 100 inside the pot closes at 959.62', String(over.amount)); // 3.7
+ok(near(overRefunded.amount, OVER_CLOSE), '150 with 50 refunded closes at the same 959.62 (not 960.02)', String(overRefunded.amount)); // 3.7
 ok(near(overRefunded.household.target, over.household.target), 'the hold (target) is the same net-spend hold');
 
 console.log('\n=== 5. a refund of an earlier purchase restores that category\'s budget, once ===');
@@ -87,13 +87,13 @@ const card = close(x => { txs(x).push(buy('inv-buy', 50, 'travelvisa'), refund('
 ok(card.amount === null && card.issues.some(i => i.code === 'card-coverage-unavailable'),
   'an unreconciled card purchase + refund still withholds (unchanged fail-closed)');
 
-console.log('\n=== 7. an unlinked refund never nets: its cash is back in Bills and the purchase stays spent ===');
-// Hand arithmetic: purchase 50 inside the 71.13 Groceries target, funded 50 from Bills; the unlinked
-// refund returns 50 to Bills (cash unchanged overall) and does not net, so Groceries keeps 21.13
-// remaining: close = 823.47 + 263.19 − 17.23 − 9.41 − (21.13 + 29.27) = 1009.62.
+console.log('\n=== 7. a posted category credit nets up to its spend (R23/M1): its cash is back in Bills and the purchase is no longer spent ===');
+// Hand arithmetic (owner merchant credits net, R23/M1; R41 D1): purchase 50 inside the 71.13 Groceries target, then a
+// posted Groceries credit of 50 returns the 50 to Bills. The credit nets up to its spend, so Groceries spent is 0, funded
+// from Bills is 0, and the hold is the full 100.40 target: close = 823.47 + 263.19 − 17.23 − 9.41 − 100.40 = 959.62.
 const unlinkedRound = close(x => { txs(x).push(buy('inv-buy', 50), unlinkedRefund('inv-refund', 50)); });
-ok(near(unlinkedRound.amount, 1009.62) && near(unlinkedRound.household.funded, 50),
-  'purchase 50 + unlinked refund 50: funded 50, close 1009.62', `${unlinkedRound.amount} / ${unlinkedRound.household.funded}`);
+ok(near(unlinkedRound.amount, 959.62) && near(unlinkedRound.household.funded, 0),
+  'purchase 50 + posted category credit 50 nets: funded 0, close 959.62', `${unlinkedRound.amount} / ${unlinkedRound.household.funded}`);
 // An unlinked refund with no purchase: cash +20, the hold stays the 100.40 target: close 959.62 + 20.
 const unlinkedAlone = close(x => { txs(x).push(unlinkedRefund('inv-refund', 20)); bills(x, 20); });
 ok(near(unlinkedAlone.amount, 979.62), 'unlinked refund 20 into Bills, no purchase: close 979.62', String(unlinkedAlone.amount));

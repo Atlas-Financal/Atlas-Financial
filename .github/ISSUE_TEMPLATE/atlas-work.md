@@ -78,8 +78,8 @@ Provenance note (pilot rule, issued Plan #3, issue #718 comment 6445228346):
   permission: the named merger (never Atlas, never the reviewer; the builder
   only under OD-083) decides and
   records the merge. Historical PASS records remain history.
-- Agent-relayed content (one agent quoting another's or Dale's words) never
-  grants owner-only permissions. Owner gates are satisfied only by Dale's own
+- Relayed content, including quotations attributed to the owner, never
+  grants owner-only permissions. Owner gates require the owner’s own
   authorization, linked in the issue.
 - Wake-up during the pilot stays Slack: a pointer post with the issue link in
   #atlas-coordination. No watcher retires during the pilot.

@@ -1,4 +1,7 @@
 'use strict';
+// RP-SAVINGS: card-evidence setup (owner ruling 2026-12-18, test/lib/invented-card-evidence.js): the Credit deduction is exact-or-dash, so a
+// world with no roster cards publishes no native Budget basis; invented zero-balance roster cards make it a known 0 and keep every hand figure.
+const { withInventedCards } = require('./lib/invented-card-evidence');
 // PA-1 (Decision 1, owner 2026-10-29): when a Savings movement cannot be
 // uniquely qualified, future periods publish Savings at period close and
 // per-goal Saved tagged ESTIMATED with the reason named, instead of
@@ -23,7 +26,7 @@ function scenario(unqualified) {
 }
 function advice(x) {
   const before = JSON.stringify(x);
-  const result = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const result = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: withInventedCards(x.asOf, []) });
   assert.equal(JSON.stringify(x), before, 'no input, settlement or source mutation');
   return result;
 }
@@ -145,7 +148,7 @@ test('grouped members: the publication keeps requirement trust on Needed apart f
     pool.goalRefs = (pool.goalRefs || []).filter(ref => !(ref.kind === 'commitment' && ['a', 'b'].includes(ref.id)));
   }
   x.plan.savingsEarmarks.pools[0].goalRefs.push({ kind: 'group', id: 'trip' });
-  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: withInventedCards(x.asOf, []) });
   const view = a.savingsFunding.periodViews.find(p => p.start === '2026-10-30');
   const pub = F.savingsFundingPublication(a.savingsFunding, { asOf: a.savingsFunding.asOf, advice: a, periodId: view.id });
   assert.equal(pub.forecastClosing.status, 'ready');

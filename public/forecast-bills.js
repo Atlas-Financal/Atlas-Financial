@@ -6,7 +6,7 @@
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastBills = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastBills({
-    addDays, billCashPayingAccount, billFundingAccount, billIsHouseholdObligation, billNeedsDate,
+    BILLS_ACCOUNT_ID, householdCashLocationId, addDays, billCashPayingAccount, billFundingAccount, billIsHouseholdObligation, billNeedsDate,
     billOffPaydayWaterfall, billPaymentVerified, billScheduleDisplayTrust, calendarBillScheduleDate,
     capitalisingCashMinimumOccurrences, cardCoverageHolderFor, cardCoverageHolderMatches,
     cardMinimumPendingKeys, CardPeriodMovement, cardPeriodMovements, confidenceOrEstimated,
@@ -18,9 +18,29 @@
     scheduledAmountUnknowns, scheduledInputState, settlementOpeningDate, spendingCycle,
     stackBillPartContext, trustWeakenedConfidence, windowContainingDate,
 }) {
+  // Compare the full plan entry, including any exceptions. A matching
+  // date, label or amount alone cannot identify a repeated instruction.
+  function samePlanEntry(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object'
+        || Array.isArray(a) !== Array.isArray(b)) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length
+      && keys.every(k => Object.hasOwn(b, k) && samePlanEntry(a[k], b[k]));
+  }
+
   // An unreadable biweekly term must reach the undated-bill gate only on its own side of a cutover.
   function* qualifiedBillTerms(bills, start, end, disabled) {
+    const seen = new Map();
     for (const bill of bills || []) {
+      // Collapse exact replays before expansion, never a different row
+      // with a conflicting price or a later occurrence of this schedule.
+      if (typeof bill?.id === 'string' && bill.id.trim()) {
+        const matches = seen.get(bill.id);
+        if (!matches) seen.set(bill.id, [bill]);
+        else if (matches.some(row => samePlanEntry(row, bill))) continue;
+        else matches.push(bill);
+      }
       const prior = bill?.timingBefore;
       const badPrior = prior?.frequency === 'biweekly' && billNeedsDate(prior);
       const badCurrent = bill?.frequency === 'biweekly' && billNeedsDate(bill);
@@ -69,6 +89,34 @@
   // A posted bill payment and the pending copy it replaced are one payment (OD-089): the duplicate flag on that pair does
   // not make the Bills close untrusted, and a sorted pending bill payment (below) or that pending copy is not an
   // unassigned pending Bills debit. Every other duplicate still does.
+  // #2481: a sorted pending bill is still in posted cash. Protect the larger
+  // debit once in the operating walk, on a copy of the scheduled event.
+  // Calendar settlement and assigned Bills/Surplus keep the owner's plan.
+  function withPendingBillCashHolds(plan, start, events, opts) {
+    const packet = currentPeriodActualsPacket(opts);
+    if (plan.opening?.asOf !== start || packet?.observationAsOf !== start
+        || !Array.isArray(packet.transactions) || !Array.isArray(packet.representedActuals)
+        || !packet.representedActuals.some(row => row?.sortedPending === true)) return events;
+    return events.map(event => {
+      if (event.kind !== 'bill' || event.jointCash === false || event.cardPaid
+          || event.partlyPaidRemainder || event.reserveFunding || event.date > start) return event;
+      const pending = sortedPendingBillActual(opts, event);
+      if (!pending || !pending.transactionId || pending.unsortedPending === true) return event;
+      const planned = savingsCents(-event.amount), held = savingsCents(pending.actual);
+      if (!(planned > 0 && held > planned)) return event;
+      // Follow the observer's existing transaction ID, never infer a match
+      // from a name or price. A posted payment supersedes its pending copy.
+      const rows = packet.transactions.filter(tx => tx?.id === pending.transactionId);
+      const tx = rows[0];
+      if (rows.length !== 1 || householdCashLocationId(tx) !== BILLS_ACCOUNT_ID
+          || settlesSortedPendingBill(packet, tx) !== 'sorted' || tx.pendingPostedAmbiguous
+          || tx.pendingPostedDuplicate || tx.contradictoryEvidence || tx.coverageCurrencyConflict
+          || !['cad', 'CAD'].includes(tx.currency) || !savingsDate(tx.date) || tx.date > start
+          || tx.date !== pending.postedOn || savingsCents(tx.amount) !== held) return event;
+      return { ...event, amount: -held / 100, confidence: 'estimated', pendingBillHold: true };
+    });
+  }
+
   function pendingBillReplacement(tx) {
     return !!tx && tx.pendingPostedDuplicate === true && tx.pendingPostedAmbiguous !== true && tx.contradictoryEvidence !== true
       && ((tx.pending !== true && tx.representedBill === true) || tx.pendingBillCopy === true);
@@ -91,6 +139,17 @@
     const keys = new Set();
     for (const row of packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : []) {
       if (row && row.pending === true && row.paidTie === true && row.id && row.date) keys.add(row.id + '@' + row.date);
+    }
+    return keys;
+  }
+  // Owner decision #2005: the pending linked rows whose single-bill category named the occurrence (observer categoryPending). Not
+  // the ledger sort: these rows stay unsorted for every figure, and only the page's tick reads this set.
+  function pendingCategoryBillKeys(opts) {
+    const packet = currentPeriodActualsPacket(opts);
+    const keys = new Set();
+    for (const row of packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : []) {
+      if (row && row.pending === true && row.categoryPending === true && row.unsortedPending === true && row.pendingMismatch !== true
+        && row.id && row.date) keys.add(row.id + '@' + row.date);
     }
     return keys;
   }
@@ -289,7 +348,7 @@
     if (!cycle) return null;
     const cards = holder.cardsPaid.get(cycle.start).filter(row => row.id === debtId);
     if (cards.length !== 1) return null;
-    const paid = cards[0].payerPaid;
+    const paid = CardPeriodMovement.minimumPayerFigure(cards[0].payerPaid);
     if (!paid || typeof paid.amount !== 'number' || !['calculated', 'estimated'].includes(paid.trust)
       || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')) return null;
     const paidCents = savingsCents(paid.amount);
@@ -539,6 +598,10 @@
     // counts as paid on the Stack Bills card, marked pending and never more certain than estimated.
     const pendingTie = pendingLinked && event.kind === 'bill' && event.cardPaid !== true
       && pendingTiedBillKeys(opts).has(event.id + '@' + event.date);
+    // #2005: a pending payment the single-bill category names (and that the rule's own amount test accepted) ticks the bill
+    // at first evidence. It is neither sorted nor tied: no figure reads it.
+    const pendingCategory = pendingLinked && !pendingTie && event.kind === 'bill' && event.cardPaid !== true
+      && pendingCategoryBillKeys(opts).has(event.id + '@' + event.date);
     const tiedInFull = paid && ordinaryBillPaidTie(event, observed);
     // A posted linked payment below the planned amount is Partly paid, at any shortfall (integer cents, the planned amount's
     // provenance as for the excess). It is a label only: status, settlement, actual, remaining and every total stay as
@@ -597,6 +660,7 @@
       ...(partPaid || pendingPartial ? { partlyPaidRemainder: true } : {}),
       ...(pendingCovers ? { sortedPendingPayment: true } : {}),
       ...(pendingTie ? { billPaymentPendingTie: true } : {}),
+      ...(pendingCategory ? { billPaymentPendingCategory: true } : {}),
       payingAccount,
       payerLabel: plannedPayerLabel(payingAccount, event.merchantPayingAccount, plan),
       ...(event.fundingAccount ? { fundingAccount: event.fundingAccount,
@@ -762,7 +826,14 @@
         && row.partlyPaidRemainder === true && row.settlement === 'represented'
         && represented && represented.has(row.id + '@' + row.date);
       if (prepaidByWalk || prepaidPartial) prepaidBillSettledBy.set(row, asOf);
-      if (!prepaidByWalk && !prepaidPartial && window.role === 'future' && row.date && asOf && row.date > asOf
+      // TICKFAM2 (VERC-TICKFAM finding 1): a SORTED PENDING payment of this occurrence (the observer bound its debit to it; it is in the packet
+      // as of the as-of) keeps its row PAID at the pending actual in the future window, so a payment above the plan replaces the plan there
+      // as it does in its own period (TICK3b). Additive to the two exemptions above; no opening cash holds it yet (it is still pending), so
+      // prepaidBillSettledBy is NOT set and the later opening is not discounted.
+      const pendingByWalk = !prepaidByWalk && !prepaidPartial && window.role === 'future' && row.date && asOf && row.date > asOf
+        && row.sortedPendingPayment === true && row.status === 'PAID' && row.settlement === 'represented'
+        && !!sortedPendingBillActual(opts, row);
+      if (!prepaidByWalk && !prepaidPartial && !pendingByWalk && window.role === 'future' && row.date && asOf && row.date > asOf
           && row.settlement !== 'opening' && row.settledInOpening !== true
           && (row.status === 'PAID' || row.glanceKind === 'paid'
             || row.settlement === 'represented')) {
@@ -1019,6 +1090,6 @@
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, pendingBillReplacement, unpricedCashCardMinimum,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, pendingBillReplacement, withPendingBillCashHolds, unpricedCashCardMinimum,
   };
 });

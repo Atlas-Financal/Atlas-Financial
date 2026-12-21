@@ -18,6 +18,8 @@
  *                          (Grok Bot's "bill verified" note)), the rows stackSummary.bills.paid sums
  *   stackSummary.bills.paid / .paidTrust  the Bills head's paid figure (Dale 2026-11-20 "bills needs the paid/owed")
  *   budgetProgress.household.actual.amount / .planned.amount      (existing)
+ *   budgetProgress.household.knownSubtotal.amount  BUD-F3's known-rows subtotal (DS3c): the Budget head's
+ *     subtotal when the complete actual is unknown; rendered only when Forecast publishes it
  *   stackSummary.surplus.terms.household / .budgetReserve / budgetHold   the Budget reserve:
  *     the same folded Budget figure the waterfall's Budget line prints (OD-095) — the surplus
  *     term when published, the folded reserve a withheld surplus carries, else the hold itself
@@ -130,6 +132,7 @@
   }
 
   var DASH = '\u2014';
+  var DASH_NA = '<span role="img" aria-label="not available">' + DASH + '</span>';
   // The round go button on every card head: a chevron that turns when the card is open.
   var CHEV = '<svg class="sc-chev" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M5 2.5 9.5 7 5 11.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   // The row's chevron, on every row that opens a sheet (static: it does not turn like the card's go button).
@@ -151,12 +154,24 @@
     // Forecast's one paid rule (stackBillPaidEvidence): a posted payment of exactly the plan, or one Grok Bot verified
     // with a "bill verified" note (counted at its own amount). The same rows stackSummary.bills.paid sums.
     var exact = r.stackBillPaid === true;
-    // A tied payment that is still pending counts in Bills paid (estimated) but is not yet paid: the row reads pending,
-    // never Paid, and the check gives way to a pending mark until the payment posts.
-    var pending = exact && evidence === 'pending-tied';
+    // OD-089. A fully sorted purchase counts once at first evidence.
+    var pending = evidence === 'pending-tied'
+      || (evidence === 'pending' && (r.paymentPending === true || r.status === 'pending' || r.settlement === 'pending'));
     return pending ? 'pending' : exact ? 'paid' : r.stackBillPaid === false ? 'none' : null;
   }
 
+  // CORE1-r4 R12 (L4): the row's date line. Display only.
+  function representedPostedOn(r) {
+    var list = get(buildCtx, ['data', 'liveOverlay', 'currentPeriodActuals', 'representedActuals']);
+    if (!Array.isArray(list) || !r || r.id == null || typeof r.date !== 'string') return null;
+    var hits = list.filter(function (a) { return a && a.id === r.id && a.date === r.date && a.pending !== true; });
+    return hits.length === 1 && typeof hits[0].postedOn === 'string' && day(hits[0].postedOn) ? hits[0].postedOn : null;
+  }
+  function billWhen(r, mark) {
+    if (mark === 'paid') { var on = representedPostedOn(r); return on ? 'Paid ' + day(on) : ''; }
+    var due = typeof r.scheduledDue === 'string' && day(r.scheduledDue) ? r.scheduledDue : r.date;
+    return day(due) ? 'Due ' + day(due) : '';
+  }
   function stateRow(label, r, target, view) {
     var amountText = money(r.stackBillAmount);
     var evidence = r.stackBillPaymentEvidence;
@@ -165,7 +180,7 @@
     var pending = mark === 'pending', exact = mark === 'paid';
     // A pending or unmatched payment counts the plan; a differing posted payment may count above it (the Bills total
     // rule), so it is named from what it is, never "Planned".
-    var name = amountText == null ? null : pending ? 'Bill ' + amountText + ', payment pending' : exact ? 'Paid ' + amountText
+    var name = amountText == null ? null : pending && exact ? 'Bill ' + amountText + ', pending' : exact ? 'Paid ' + amountText
       : evidence === 'posted-differs' ? amountText + ', payment not confirmed' : 'Planned ' + amountText;
     // A row's estimate is marked in its tap-in sheet, so the card prints it plain (owner decision, Dale, 2026-11-22), but
     // only when that sheet actually shows this same amount with its estimate marking (StackSheet.billHeadline, the
@@ -173,70 +188,65 @@
     // unpublished amount) or a different amount keeps the soft look here: its only place (lead rulings on pre-review
     // 7075040773 and Atlas 7075134982: every figure stays tagged).
     var soft = amountText != null && isEst(r.stackBillAmountTrust) && !sheetMarks(r, target);
+    var when = partial ? '' : billWhen(r, mark);
     return '<li class="sc-row sc-bill' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target) + '>' +
       (partial ? '<span><span class="sc-n">' + esc(label) + '</span><small class="sc-when">Paid ' +
-        esc(partial.paid) + ' · Left ' + esc(partial.left) + '</small></span>' : '<span class="sc-n">' + esc(label) + '</span>') +
+        esc(partial.paid) + ' · Left ' + esc(partial.left) + '</small></span>'
+        : when ? '<span><span class="sc-n">' + esc(label) + '</span><small class="sc-when" data-bill-when>' + esc(when) + '</small></span>'
+        : '<span class="sc-n">' + esc(label) + '</span>') +
       '<span class="sc-a' + estCls(soft) + '"' + (name ? ' aria-label="' + esc(name) + '"' : '') + '>' + (amountText == null ? DASH : esc(amountText)) + '</span>' +
-      '<span class="sc-ck">' + (pending ? '<span class="sc-pend" role="img" aria-label="Payment pending">\u2026</span>'
+      '<span class="sc-ck">' + (pending ? '<span class="sc-pend" role="img" aria-label="pending">\u2026</span>'
         : exact ? '<span class="sc-check" role="img" aria-label="Paid">\u2713</span>' : '') + '</span>' + (target ? RCV : '') + '</li>';
   }
 
-  // Upcoming annual bills (#2093; lead ruling B5, display only). The old page printed the Travel Visa annual fee under
-  // Bills when it falls in a LATER period, once, as a plain row; the Stack page lost it with the page. Forecast publishes
-  // them (recommendation.upcomingAnnualBills: the bills marked savingsGoal: false, which are not on the Savings list); the
-  // page prints the published label, date and amount and computes nothing. An unpublished amount is a dash, never $0.
-  //   - a duplicated identity is published unresolved: no occurrence is picked, "Date unavailable";
-  //   - an occurrence inside the selected period already prints once in its native Bills rows, so the entry steps aside;
-  //   - a completed period, or an unavailable publication, prints nothing;
-  //   - the entry carries no period figure: it never enters the card's paid / total.
-  function upcomingAnnualBills(view) {
-    var pub = buildCtx && buildCtx.recommendation && buildCtx.recommendation.upcomingAnnualBills;
-    if (!pub || pub.status !== 'ready' || !Array.isArray(pub.items)) return [];
-    if (view.timelineRole === 'past' || view.capturedClose) return [];
-    var out = [];
-    pub.items.forEach(function (item) {
-      if (!item || item.id == null) return;
-      var label = billName(item.label) || 'Annual bill';
-      var date = !item.duplicate && typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : null;
-      if (date && view.start && view.end && date >= view.start && date <= view.end) return;
-      out.push({ id: String(item.id), label: label, amount: item.duplicate ? null : isNum(item.amount) ? item.amount : null,
-        when: date ? (typeof fmtDateFull === 'function' ? fmtDateFull(date) : date) : 'Date unavailable' });
-    });
-    return out;
-  }
-  function upcomingRows(entries) {
-    if (!entries.length) return '';
-    return '<li class="sc-sub" role="presentation">Upcoming annual bills</li>' + entries.map(function (e) {
-      var amountText = money(e.amount);
-      return '<li class="sc-row sc-annual" data-stack-annual-bill="' + esc(e.id) + '"><span class="sc-n">' + esc(e.label) +
-        '<small class="sc-when">' + esc(e.when) + '</small></span><span class="sc-a">' + (amountText == null ? DASH : esc(amountText)) + '</span></li>';
-    }).join('');
-  }
+  // Bills only appear in the pay period that owns the occurrence.
 
   function billsCard(view) {
     var split = get(view, ['stackSummary', 'bills']) || {};
+    // A captured close may preserve the bill rows without the later split.
+    // Reuse the original list. Never infer a current paid or owed figure.
+    if (view.capturedClose) {
+      var saved = root.StackWaterfall?.savedBillRows?.(view);
+      var archived = split.atClose;
+      var recordedPaid = money(archived?.paid), recordedTotal = money(archived?.total);
+      if (recordedPaid != null && recordedTotal == null) recordedTotal = '—';
+      var state = view.capturedClose.closingState;
+      // CORE1-r4 R30 (M1): "At close" only; no "Provisional" or "Status unknown".
+      var subtitle = state === 'complete-at-capture' ? 'At close' : '';
+      return strip('bills', 'Bills', subtitle, recordedPaid, recordedTotal, 0,
+        '<ul class="sc-list" data-bills-at-close>' + (saved || '<li class="sc-row">Details unavailable</li>') + '</ul>',
+        null, null, isEst(archived?.trust), true, null, true);
+    }
     var rows = split.minimumGapDisplay ? split.minimumGapDisplay.rows : stackBillRows(view);
-    var upcoming = upcomingAnnualBills(view);
     // Dale (2026-11-20): "bills needs the paid/owed". The head is Forecast's paid (stackSummary.bills.paid, the
     // checked Bills rows) over the Bills total, as Budget prints spent / budget, and the bar is the shell's one
     // shared drawing ratio of the two, as Budget's. An unpublished paid is a dash and an empty bar, never $0.
     var display = split.minimumGapDisplay && split.minimumGapDisplay.other;
-    var paid = money(split.paid), total = money(display ? display.amount : split.other);
+    var paid = money(split.paid === 0 && split.paidTrust === 'unavailable' ? null : split.paid);
+    var total = money(display ? display.amount : split.other);
     var body = '<ul class="sc-list">' + rows.map(function (r) {
       return stateRow(billName(r.label || r.name) || 'Bill', r, billTarget('bill', r), view);
-    }).join('') + upcomingRows(upcoming) + '</ul>';
+    }).join('') + '</ul>';
     // No greyed bill amounts on the rows (owner decision, Dale, 2026-11-22): an estimated bill amount keeps its published
     // trust and is drawn soft in its tap-in sheet (stack-sheet.js). The head (paid / total) and its bar have no sheet, so
     // they stay soft when estimated: the only place that total's trust can show (lead ruling, ATLAS LEAD 12, on
     // pre-review 7074755817; every figure stays tagged).
-    return strip('bills', 'Bills', '', paid, total, paid == null ? 0 : fill(split.paid, split.other), rows.length || upcoming.length ? body : '', ' / ', null,
+    var countedPending = rows.some(function (r) { return r.stackBillPaid === true && billPaymentMark(r) === 'pending'; });
+    return strip('bills', 'Bills', /* CORE1-r4 R30 (M1): no "Includes pending" */ '', paid, total, paid == null ? 0 : fill(split.paid, split.other), rows.length ? body : '', ' / ', null,
       isEst(split.paidTrust, display ? display.trust : split.trust), true);
   }
 
   function budgetCard(view) {
-    var hh = get(view, ['budgetProgress', 'household']) || {};
+    var hh = (view.capturedClose ? get(view, ['stackSummary', 'closedBudget']) : get(view, ['budgetProgress', 'household'])) || {};
     var spent = get(hh, ['actual', 'amount']), planned = get(hh, ['planned', 'amount']);
-    var cats = (Array.isArray(view.householdBudget) ? view.householdBudget : []).filter(function (c) {
+    var noHistory = (view.lookback || view.timelineRole === 'past') && !view.capturedClose
+      && hh.actual?.trust === 'unavailable' && !isNum(planned);
+    if (noHistory && spent === 0) spent = null;
+    // CORE1-r4 R14 (B2b): the unsorted posted debits Forecast shows in Other spending are part of what is spent.
+    var unsorted = view.capturedClose ? null : get(view, ['stackSummary', 'budgetUnsorted', 'amount']);
+    if (isNum(spent) && isNum(unsorted)) spent = Math.round((spent + unsorted) * 100) / 100;
+    var list = view.stackSummary?.budgetRows || view.householdBudget;
+    var cats = (Array.isArray(list) ? list : []).filter(function (c) {
       return c && !c.informational && c.label;
     });
     // Forecast withholds the original plan (household.planned.amount null) for a completed period
@@ -257,12 +267,40 @@
       : isNum(withheldReserve) ? 'stackSummary.surplus.budgetReserve' : 'budgetHold';
     var reserveFigure = reserveSource === 'budgetHold' ? view.budgetHold
       : reserveSource === 'stackSummary.surplus.budgetReserve' ? withheldReserve : termReserve;
-    var reserve = isNum(reserveFigure) ? root.StackBlocks.money(reserveFigure, { cents: true }) : null;
-    var reserveRow = !showReserve ? '' : '<li class="sc-row" data-row="budget-reserve"><span class="sc-n">Budget</span>' +
+    // Match the Income stack's display-only estimate. Never use it
+    // for a prior close, spending permission or a progress denominator.
+    var estimatedReserve = showReserve && view.role === 'active' && !view.capturedClose
+      && !isNum(reserveFigure) && view.budgetHoldStatus === 'to-confirm'
+      && isNum(planned) && hh.planned?.completeness === 'complete'
+      && isNum(view.stackSummary?.budgetEstimate?.amount);
+    if (estimatedReserve) {
+      reserveSource = 'stackSummary.budgetEstimate.amount';
+      reserveFigure = view.stackSummary.budgetEstimate.amount;
+    }
+    var reserve = isNum(reserveFigure) && !(noHistory && reserveFigure === 0 && reserveSource === 'budgetHold')
+      ? root.StackBlocks.money(reserveFigure, { cents: true }) : null;
+    var reserveRow = !showReserve ? '' : '<li class="sc-row" data-row="budget-reserve"><span class="sc-n">' + 'Budget' + '</span>' +
       '<span class="sc-a" data-source="' + reserveSource + '">' +
       (reserve == null ? DASH : esc(reserve)) + '</span></li>';
-    var body = '<ul class="sc-list">' + reserveRow + cats.map(function (c) {
-      var s = money(c.spent), p = planPublished ? money(c.planned) : null;
+    var extra = view.stackSummary?.categoryOverage;
+    var adjusted = showReserve && !estimatedReserve && isNum(extra) && extra > 0 && reserve != null && isNum(planned);
+    function explanation(label, amount) {
+      return '<li class="sc-row sc-own"><span class="sc-n">' + label + '</span><span class="sc-a">' +
+        esc(root.StackBlocks.money(amount, { cents: true })) + '</span></li>';
+    }
+    var breakdown = adjusted ? explanation('Original plan', planned) + explanation('Over category limits', extra) : '';
+    // CORE1-r4 R14 (B2a, owner ruling): the block shows only its heading and the category rows; the Budget deduction is the
+    // Income list's Budget line.
+    var body = '<ul class="sc-list">' + cats.map(function (c) {
+      var s = money(noHistory && c.spent === 0 && !c.recon?.length && !c.pendingRecon?.length ? null : c.spent);
+      if (s == null && c.pendingAllocation) s = DASH; // CORE1-r4 R30 (M1): a dash where "Payment pending" stood
+      var rowLive = !view.capturedClose && !view.lookback && (view.timelineRole == null || view.timelineRole === 'current');
+      var dashNA = false;
+      if (s == null && view.role === 'active' && (c.withheldReason === 'card-purchase-coverage' || rowLive)) {
+        s = DASH;
+        dashNA = rowLive;
+      }
+      var p = planPublished ? money(c.planned) : null;
       // A captured category can have its own target even if the period-wide plan is withheld.
       var capturedTarget = view.capturedClose?.source === 'period-history' ? money(c.planned) : null;
       var targetText = c.withheldReason === 'ledger-budget-unavailable' ? '—' : p ?? capturedTarget;
@@ -271,13 +309,23 @@
       // The mini bar is always drawn under the name; with no published plan it is an empty track, never a guessed fill.
       return '<li class="sc-row' + (tgt ? ' sc-go-row' : '') + '"' + sheetAttrs(tgt) + '><span><b class="sc-n">' + esc(c.label) + '</b>' +
         '<span class="sc-mini' + estCls(est.spent || est.planned) + '"><i style="width:' + (p == null ? 0 : fill(c.spent, c.planned)) + '%"></i></span></span>' +
-        (s == null && targetText == null ? '' : '<span class="sc-a">' + (s == null ? '' : '<span' + estAttr(est.spent) + '>' + esc(s) + '</span>')
+        (s == null && targetText == null ? '' : '<span class="sc-a">' + (s == null ? '' : dashNA ? DASH_NA : '<span' + estAttr(est.spent) + '>' + esc(s) + '</span>')
           + (targetText == null ? '' : '<i' + estAttr(est.planned) + '> / ' + esc(targetText) + '</i>') + '</span>') + (tgt ? RCV : '') + '</li>';
     }).join('') + '</ul>';
     var head = money(spent);
-    var planText = money(planned) || (get(hh, ['planned', 'status']) === 'to-confirm' ? 'to confirm' : null);
+    var subtotal = get(hh, ['actual', 'subtotal', 'amount']);
+    if (!isNum(subtotal)) subtotal = get(hh, ['knownSubtotal', 'amount']);
+    if (isNum(subtotal) && isNum(unsorted)) subtotal = Math.round((subtotal + unsorted) * 100) / 100; // CORE1-r4 R14 (B2b)
+    if (!isNum(spent) && isNum(subtotal) && view.role === 'active' && !view.capturedClose)
+      return strip('budget', 'Budget', 'Subtotal', money(subtotal), money(planned), 0, body, ' / ', null, true, true, 'known spending / budget', true);
+    // SEAM1-r2 D5 (Manual p.8): a category with no target from any source leaves the plan total unresolved, so the
+    // head is a labelled Subtotal with a dash for the plan; the category rows keep their own figures.
+    if (view.role === 'active' && !view.capturedClose && !isNum(planned) && cats.some(function (c) { return c.targetMissing === true; }))
+      return strip('budget', 'Budget', 'Subtotal', head, DASH, 0, body, ' / ', null, hhEst, true, 'spent / budget subtotal', true);
+    var planText = money(planned);
     // No visible descriptor under the name (Dale, 2026-11-20); the words stay for a screen reader only.
-    return strip('budget', 'Budget', '', head, planText, fill(spent, planned), cats.length || reserveRow ? body : '', ' / ', null, hhEst, true, 'spent / budget');
+    if (adjusted) return strip('budget', 'Budget', 'Spent / set aside', head, reserve, fill(spent, reserveFigure), body, ' / ', null, hhEst, true);
+    return strip('budget', 'Budget', '', head, planText, fill(spent, planned), cats.length ? body : '', ' / ', null, hhEst, true, 'spent / budget');
   }
 
   // Savings (owner rule, Dale 2026-11-20): the savings balance poured into the goals, nearest due first. Forecast
@@ -292,7 +340,8 @@
     return detail && buildCtx && sheet && typeof sheet.savingsRowFacts === 'function' ? sheet.savingsRowFacts(buildCtx, detail) : null;
   }
   function savingsCard(view) {
-    var sv = get(view, ['stackSummary', 'savings']);
+    var dated = view.stackSummary?.savingsAtBalance;
+    var sv = dated || get(view, ['stackSummary', 'savings']);
     if (!sv || typeof sv !== 'object') return '';
     var items = Array.isArray(sv.items) ? sv.items.filter(function (i) { return i && i.label; }) : [];
     var details = new Map((sv.details || []).map(function (item) { return [item.key, item]; }));
@@ -301,7 +350,13 @@
     var t = sv.totals || {};
     var saved = money(t.saved), needed = money(t.needed);
     var known = saved != null && needed != null;
-    var headEst = known && isEst(t.trust);
+    // SAVF: the head is gross funded money (incl. the spent portion) over the sum of
+    // goal targets, as published (totals.fundedGross / totals.goal). A null gross
+    // prints a dash while a known goal stays shown; pool-left (totals.balance) is a
+    // separate detail below, never the head numerator.
+    var fundedGross = money(t.fundedGross), goalTotal = money(t.goal);
+    var headGrossKnown = fundedGross != null || goalTotal != null;
+    var headEst = (headGrossKnown ? fundedGross != null : known) && isEst(t.trust);
     var row = function (label, f, n, trust, width, target, isPaid, plainText, sep) {
       var est = estCls(isEst(trust));
       var right = plainText ? '<span class="sc-a' + est + '">' + esc(plainText) + '</span>' : f == null ? '<span class="sc-a">' + DASH + '</span>'
@@ -317,14 +372,20 @@
       return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target) + '><span><b class="sc-n">' + esc(label) +
         '</b></span>' + right + (target ? RCV : '') + '</li>';
     };
+    function completedCaption(detail) {
+      var facts = itemFacts(detail);
+      var funded = detail.completed.funded;
+      var fundedText = isNum(funded) ? root.StackBlocks.money(funded, { cents: true }) : DASH;
+      if (facts?.retainedLine) return facts.retainedLine + ' \u00b7 Funded ' + fundedText;
+      if (facts?.spentText != null || isNum(funded)) {
+        return (facts?.spentText ?? DASH) + ' spent of ' + fundedText;
+      }
+      return null;
+    }
     var closedGoals = [];
     var paidRows = paid.map(function (i) {
-      // Owner-closed Savings goal (owner, #2307 routing 02:59 UTC): the Completed badge replaces its Paid row, with Spent of the goal's
-      // published planned cost beneath; a linked-payment Paid row (#2382) is unchanged.
       if (i.ownerPaid && i.completed) {
-        var of = itemFacts(i), goalText = of ? of.completedText : null;
-        closedGoals.push(fundedRow(i.label, i.completed.trust, of && of.spentText != null && goalText != null ? of.spentText + ' spent of ' + goalText
-          : of && of.retainedLine ? of.retainedLine : null, 'savings:' + i.key, 'Completed'));
+        closedGoals.push(fundedRow(i.label, i.completed.trust, completedCaption(i), 'savings:' + i.key, 'Completed'));
         return '';
       }
       var amount = money(i.commitmentCost.paid?.amount);
@@ -336,6 +397,9 @@
       return strip('savings', 'Savings', 'Balance', money(t.balance), null, 0, '<ul class="sc-list">' + remainder + '</ul>',
         null, null, isEst(t.balanceHeadTrust), true);
     }
+    var currentDetails = view.timelineRole === 'next'
+      ? buildCtx?.recommendation?.payPeriodViews?.find(function (p) { return p && p.timelineRole === 'current' && !p.capturedClose; })?.stackSummary?.savings?.details
+      : null;
     var finishedGoals = [];
     var openRows = items.map(function (i) {
       // #1808 (Dale, #821 7263574345): the row is always funded / needed with its bar on funding, tagged purchases
@@ -349,27 +413,58 @@
       // that is not published is a dash, with no badge, label or descriptor (#2005); Spent and what remains are in the opened item.
       var facts = detail && detail.itemFunding ? itemFacts(detail) : null;
       var funded = detail && detail.itemFunding ? (facts ? facts.fundingText : null) : money(i.saved);
-      var goal = detail && detail.itemFunding ? (facts ? facts.plannedText : null) : n;
-      // Completed (owner, #2307 7572227547): a goal that finished this pay period, as Forecast published it. The same dark badge, and
-      // Spent of the Goal beneath when both are published; a missing or retained operand prints no invented amount.
-      if (detail && detail.completed && isNum(detail.completed.plannedCost)) {
-        var cf = itemFacts(detail), done = cf ? cf.completedText : null;
-        finishedGoals.push(fundedRow(i.label, detail.completed.trust, cf && cf.spentText != null && done != null ? cf.spentText + ' spent of ' + done
-          : cf && cf.retainedLine ? cf.retainedLine : null, target, 'Completed'));
+      var goal = detail && detail.itemFunding ? (facts ? facts.plannedText : null)
+        : detail && detail.goalDisplay ? money(detail.goalDisplay.plannedCost) : n;
+      if (detail && detail.completed) {
+        finishedGoals.push(fundedRow(i.label, detail.completed.trust, completedCaption(detail), target, 'Completed'));
         return '';
       }
-      if (funded == null) return row(i.label, null, null, null, null, target);
+      // Both views use the same observation. Only repeat a qualified spending state when their rosters and figures match.
+      var spentState = facts?.spentGoalLabel;
+      if (!spentState && facts && goal != null && currentDetails && detail?.members?.length) {
+        var current = currentDetails.find(function (candidate) { return candidate.key === i.id; });
+        var sameMembers = current?.members?.length === detail.members.length
+          && current.members.every(function (key, index) { return key === detail.members[index]; });
+        if (sameMembers) {
+          var currentFacts = itemFacts(current);
+          if (currentFacts && currentFacts.spent === facts.spent && currentFacts.plannedText === goal) spentState = currentFacts.spentGoalLabel;
+        }
+      }
+      if (spentState && goal != null) {
+        var caption = facts.spentText + ' spent of ' + goal;
+        var spentLine = '<span class="sc-a sc-fd"><b>' + esc(spentState) + '</b><small class="sc-fd-under">'
+          + esc(caption) + '</small></span>';
+        return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target)
+          + '><span><b class="sc-n">' + esc(i.label) + '</b></span>' + spentLine + (target ? RCV : '') + '</li>';
+      }
+      if (funded == null) return row(i.label, null, null, null, null, target, false,
+        goal != null && i.saved === null && i.needed != null ? 'Goal ' + goal : null);
       // Fully funded on Forecast's published claim (fundingBasis.funded, read as published, never recomputed here): the dark Funded
       // badge with Spent of Goal beneath. No published Spent: no amount line at all, no zero and no new word. Never sticky: the next reading's flag decides (Dot, #2307 7565006251).
-      if (facts && (facts.basisFunded === true || facts.spentGoal === true) && goal != null) {
+      if ((!dated || detail?.fundedEitherOrder === true) && facts && facts.basisFunded === true && goal != null) {
         var under = facts.spentText != null ? facts.spentText + ' spent of ' + goal
           : facts.retainedLine ? funded + ' funded \u00b7 ' + facts.retainedLine : null;
         // #2409: the open Goal and the whole-group Spent are different rosters: never print them as one pair (Dot, #2307 7594598005).
         if (facts.mixedRoster && facts.spentText != null) under = null;
         return fundedRow(i.label, i.trust, under, target);
       }
+      // The last reported balance can cover the claim even if today's
+      // funding is unresolved. Date the badge and omit the current tick.
+      if (dated && facts?.basisFunded === true && !facts.mixedRoster && facts.spentText != null && goal != null) {
+        var at = dated.balanceDates.length === 1 ? 'Funded · ' + day(dated.balanceDates[0]) : 'Funded at last balance';
+        return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target)
+          + '><span><b class="sc-n">' + esc(i.label) + '</b></span>'
+          + '<span class="sc-a sc-fd"><b class="sc-badge" data-saved-funding>' + esc(at) + '</b><small class="sc-fd-under">'
+          + esc(facts.spentText + ' spent of ' + goal) + '</small></span>' + (target ? RCV : '') + '</li>';
+      }
       // Current sheet pair only. Pending spend can reach the Goal without qualifying for a badge.
       if (sheetDetail && sheetDetail.showSpentOfGoal === true && facts && !facts.mixedRoster && facts.spentText != null && goal != null) {
+        if (facts.exceedsGoal) {
+          return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target)
+            + '><span><b class="sc-n">' + esc(i.label) + '</b></span>'
+            + '<span class="sc-a sc-fd"><b class="sc-badge">Over goal</b><small class="sc-fd-under">'
+            + esc(facts.spentText + ' spent of ' + goal) + '</small></span>' + (target ? RCV : '') + '</li>';
+        }
         return row(i.label, null, null, i.trust, null, target, false, facts.spentText + ' spent of ' + goal);
       }
       // A known funded figure with an unpublished goal keeps the grammar, with the goal slot dashed: never the remaining need.
@@ -378,11 +473,33 @@
     var completedRows = finishedGoals.concat(closedGoals).join('');
     var completedGroup = completedRows ? '<li class="sc-row"><details class="sc-completed"><summary><b>COMPLETED</b></summary>' +
       '<ul class="sc-list">' + completedRows + '</ul></details></li>' : '';
-    var body = '<ul class="sc-list">' + openRows + paidRows + completedGroup + (isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
+    var body = '<ul class="sc-list">' + openRows + paidRows + completedGroup + (!dated && isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
+    // SAVF detail line (opened card only; suppressed on the Balance-head branch above
+    // whose head already is the balance): pool-left, total spent and still to fund as
+    // published. A published null is a dash; an absent field (an older publication)
+    // omits its part. Proved $0 stays $0.
+    var detailParts = [];
+    if (t.balance !== undefined) detailParts.push('Balance ' + (isNum(t.balance) ? money(t.balance) : DASH));
+    if (t.spent !== undefined) detailParts.push('Spent ' + (isNum(t.spent) ? money(t.spent) : DASH));
+    if (t.stillToFund !== undefined) detailParts.push('Still to fund ' + (isNum(t.stillToFund) ? money(t.stillToFund) : DASH));
+    // CORE1-r4 R12 (S4, owner decision): the summary line is no longer printed; its figures stay published, unread here.
+    var detailLine = detailParts.length ? '' : '';
     if (t.balanceHeadTrust) // no row is still in the pour (#1802: tally-only rows may remain listed)
       return strip('savings', 'Savings', 'Balance', money(t.balance), null, 0, body, null, null, isEst(t.balanceHeadTrust), true);
-    return strip('savings', 'Savings', '', known ? saved : null, known ? needed : null,
-      known ? fill(t.saved, t.needed) : 0, body, ' / ', null, headEst, true);
+    var balanceLabel = dated ? (dated.balanceDates.length === 1
+      ? 'Balance · ' + new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(dated.balanceDates[0] + 'T12:00:00Z'))
+      : 'Reported balances') : '';
+    // CORE1-r4 R10b (S3, owner decision): the big number is the actual dated Savings balance (the Balance figure below), over the
+    // goals still to be covered: Forecast's published totals.needed (each goal of the roster less what its spending has met; a dash
+    // when withheld). The bar is that ratio, capped at 100% (full when nothing is left to cover). Rows, badges, Over goal, Spent and Still to fund are unchanged.
+    if (headGrossKnown) return strip('savings', 'Savings', balanceLabel, money(t.balance), needed != null ? needed : DASH,
+      isNum(t.balance) && isNum(t.needed) ? (t.needed > 0 ? fill(t.balance, t.needed) : 100) : 0, detailLine + body, ' / ', null,
+      isEst(t.trust), true);
+    if (headGrossKnown) return strip('savings', 'Savings', balanceLabel, fundedGross, goalTotal,
+      fundedGross != null && goalTotal != null ? fill(t.fundedGross, t.goal) : 0, detailLine + body, ' / ', null, headEst, true);
+    if (!known && isNum(t.balance)) return strip('savings', 'Savings', balanceLabel || 'Balance', money(t.balance), null, 0, detailLine + body, null, null, headEst, true);
+    return strip('savings', 'Savings', balanceLabel, known ? saved : null, known ? needed : null,
+      known ? fill(t.saved, t.needed) : 0, detailLine + body, ' / ', null, headEst, true);
   }
 
   // Bills account (Dale's decision recorded on #821; lead brief #1620 7181064255): the Bills bank account, read from

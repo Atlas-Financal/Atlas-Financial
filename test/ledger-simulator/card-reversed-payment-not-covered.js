@@ -13,6 +13,7 @@
 // Invented data only (test/fixtures/card-coverage-aggregate-world, the real observer, the live plan and the served page). Hand arithmetic: the
 // confirmed statement minimum is 25. Current shape: pay period 2026-12-04..12-17, as of 12-10, due 12-12 (the issuer date; scheduled 12-11).
 // Upcoming shape: as of 2026-10-03, due 10-26 in the next pay period.
+const { withSimulatorCardEvidence } = require('../lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const Live = require('../../scripts/live-plan');
 const { loadStackPage } = require('../lib/budget-page-harness');
@@ -57,6 +58,8 @@ async function read(shape, rows, { twoCards = false, statement = true, editEvide
   } });
   const { data } = Live.fromObservation(x);
   if (editEvidence) editEvidence(data.plan.cardMinimumCategoryEvidence);
+  // Dec 18 card evidence ruling. Supply known zeroes for absent roster cards.
+  withSimulatorCardEvidence(data, require('../../public/forecast'));
   const page = await loadStackPage({ data });
   assert.equal(page.status(), 'rendered');
   const views = page.context().recommendation.payPeriodViews;
@@ -183,7 +186,7 @@ async function proveReversedPaymentNotCovered() {
   const mutants = {
     'the Bills flag is dropped': ['public/forecast-bills.js', "...(paymentReversed ? { paymentReversed: true } : {}),", ''],
     'Credit does not read the withdrawn status': ['public/forecast-card-period.js', "occurrencePaid?.reversed === true ? { amount: null, trust: 'unavailable', reasons: occurrencePaid.reasons.slice() }\n        : upcomingProof", 'upcomingProof'],
-    'the observer does not record the status': ["scripts/card-minimum-category.js", "if (!seen) reversals.push({", "if (!seen) [].push({"],
+    'the observer does not record the status': ["scripts/card-minimum-category.js", "reversals.push(status);", "void status;"],
     'the card is not made unknown': ['public/forecast-card-period.js', "result.set(String(debtId), { amount: null, trust: 'unavailable', reasons: ['card-payment-reversed'], reversed: true });", 'void 0;'],
   };
   for (const [name, [file, from, to]] of Object.entries(mutants)) {

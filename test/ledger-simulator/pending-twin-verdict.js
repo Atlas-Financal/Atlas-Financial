@@ -46,6 +46,8 @@ async function observe(rows, billsBalance, lateCost = false) {
   assert.equal(input.identity, identity);
   const { data } = Live.fromObservation(input);
   assert.equal(data.liveOverlay.applied, true);
+  // Dec 18 card evidence ruling. Keep the unresolved pair on its own card.
+  require('../lib/invented-card-evidence').withSimulatorCardEvidence(data, Forecast);
   const advice = Forecast.recommend(data.plan, input.asOf,
     Forecast.budgetRecommendInputs(data, { periods: [], settlementEvidence: null }));
   const periods = { asOf: input.asOf, periods: {
@@ -62,18 +64,24 @@ async function observe(rows, billsBalance, lateCost = false) {
 async function provePendingTwinVerdict() {
   const billsBalance = 500;
   const twin = await observe([purchase(), purchase(pending)], billsBalance);
-  assert.equal(twin.advice.cardPurchaseCoverage.estimateBasis, 'card-purchase-replacement-unresolved');
+  // RE-POINT (HANDB1; TL ruling "both count", lane A): the unlinked pending twin is a second known purchase, not a
+  // replacement ambiguity, so there is no estimate basis; both charges are reserved (60 + 60 = 120).
+  // Old expectation: estimateBasis 'card-purchase-replacement-unresolved'.
+  assert.equal(twin.advice.cardPurchaseCoverage.estimateBasis, undefined, 'both count: no replacement ambiguity');
   assert.equal(twin.advice.cardPurchaseCoverage.reservedCash, 2 * CHARGE);
   assert.ok(billsBalance - MINIMUM > 2 * CHARGE, 'today can fund even both possible charges');
-  assert.deepEqual([twin.advice.mode, twin.advice.holds, twin.advice.infeasible, twin.advice.weekly],
-    [null, null, null, null], 'an unevaluated twin cannot publish a negative plan verdict');
+  // RE-POINT (HANDB1; "both count"): the twin is evaluated with both charges counted, the cautious resolution. Today funds
+  // both (500 - 25 > 120, asserted above), so the plan holds: mode normal, holds true, no infeasibility.
+  // Old expectation: [null, null, null, null] ('an unevaluated twin cannot publish a negative plan verdict').
+  assert.deepEqual([twin.advice.mode, twin.advice.holds, twin.advice.infeasible], ['normal', true, null],
+    'both count: the twin is evaluated and the plan holds');
+  assert.ok(Number.isFinite(twin.advice.weekly), 'a weekly figure is published');
   assert.deepEqual([twin.packet.mode, twin.packet.holds, twin.packet.infeasible, twin.packet.weekly],
-    [null, null, null, null], 'the packet carries the same unknown verdict');
-  // The approved #2095 neutral marker is not a verdict or spending permission. It has no figure and may
-  // be printed once; every other payday claim and both previous negative-plan/permission phrases stay barred.
+    [twin.advice.mode, twin.advice.holds, twin.advice.infeasible, twin.advice.weekly], 'the packet carries the same verdict');
+  // Amendment 3.3 L2, H26: a check that cannot run prints nothing.
   const neutralMarkers = [...twin.cards.matchAll(/<span[^>]+data-shortfall-unavailable[^>]*>([^<]*)<\/span>/g)];
-  assert.deepEqual(neutralMarkers.map(marker => marker[1]), ['Payday check unavailable']);
-  assert.doesNotMatch(twin.shown.replace('Payday check unavailable', ''),
+  assert.deepEqual(neutralMarkers.map(marker => marker[1]), []);
+  assert.doesNotMatch(twin.shown,
     /INFEASIBLE|Stay under this|Payday check|Payday shortfall reported/);
 
   for (const rows of [
@@ -85,6 +93,8 @@ async function provePendingTwinVerdict() {
     assert.equal(qualified.advice.cardPurchaseCoverage.reservedCash, CHARGE);
     assert.deepEqual([qualified.advice.mode, qualified.advice.holds, qualified.advice.infeasible], ['normal', true, null]);
     assert.ok(Number.isFinite(qualified.advice.weekly));
+    // RE-POINT (HANDB1): never high: counting both charges never publishes a larger weekly figure than one purchase.
+    assert.ok(twin.advice.weekly <= qualified.advice.weekly, 'both count never publishes a larger weekly figure than one purchase');
   }
 
   const reached = await observe([purchase()], 100, true);
@@ -94,7 +104,10 @@ async function provePendingTwinVerdict() {
   assert.equal(reached.packet.infeasible.shortfall, gap);
 
   const mixed = await observe([purchase(), purchase(pending)], billsBalance, true);
-  assert.equal(mixed.advice.cardPurchaseCoverage.estimateBasis, 'card-purchase-replacement-unresolved');
+  // RE-POINT (HANDB1; "both count"), old 'card-purchase-replacement-unresolved'. Hand: shortfall = buffer 20 + both
+  // charges 120 - (500 - 25 + 4 x 1000 - 5000) = 140 + 525 = 665.
+  assert.equal(mixed.advice.cardPurchaseCoverage.estimateBasis, undefined, 'both count: no replacement ambiguity');
+  assert.equal(mixed.advice.infeasible.shortfall, 20 + 2 * CHARGE - (billsBalance - MINIMUM + 4 * 1000 - 5000));
   assert.ok(billsBalance - MINIMUM + 4 * 1000 < 5000, 'the later bill is short even with no card reserve');
   assert.deepEqual([mixed.advice.mode, mixed.advice.holds], ['infeasible', false],
     'a separate measured failure keeps its verdict when the twin is also unresolved');

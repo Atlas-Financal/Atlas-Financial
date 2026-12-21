@@ -1,0 +1,735 @@
+INVLINE | ACC1|W01_PRIORITY_REPRO|U | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W01_PRIORITY_REPRO|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W01_PRIORITY_REPRO|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W01_PRIORITY_REPRO|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W01_PRIORITY_REPRO|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W01_PRIORITY_REPRO|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W01_PRIORITY_REPRO|S | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W01_PRIORITY_REPRO|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W01_PRIORITY_REPRO|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W01_PRIORITY_REPRO|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W01_PRIORITY_REPRO|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W01_PRIORITY_REPRO|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W02a_BILLS_30|U | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W02a_BILLS_30|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W02a_BILLS_30|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W02a_BILLS_30|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W02a_BILLS_30|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W02a_BILLS_30|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W02a_BILLS_30|S | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W02a_BILLS_30|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W02a_BILLS_30|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W02a_BILLS_30|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W02a_BILLS_30|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W02a_BILLS_30|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W02b_BILLS_2999|U | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W02b_BILLS_2999|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W02b_BILLS_2999|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W02b_BILLS_2999|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W02b_BILLS_2999|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W02b_BILLS_2999|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W02b_BILLS_2999|S | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W02b_BILLS_2999|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W02b_BILLS_2999|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W02b_BILLS_2999|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W02b_BILLS_2999|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W02b_BILLS_2999|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W03_SPENDING_PAYER|U | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W03_SPENDING_PAYER|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W03_SPENDING_PAYER|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W03_SPENDING_PAYER|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W03_SPENDING_PAYER|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W03_SPENDING_PAYER|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W03_SPENDING_PAYER|S | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W03_SPENDING_PAYER|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W03_SPENDING_PAYER|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W03_SPENDING_PAYER|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W03_SPENDING_PAYER|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W03_SPENDING_PAYER|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W04_DUAL_PAYER|U | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W04_DUAL_PAYER|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W04_DUAL_PAYER|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W04_DUAL_PAYER|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W04_DUAL_PAYER|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W04_DUAL_PAYER|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W04_DUAL_PAYER|S | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W04_DUAL_PAYER|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W04_DUAL_PAYER|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W04_DUAL_PAYER|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W04_DUAL_PAYER|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W04_DUAL_PAYER|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W05a_CATEGORY_610|U | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W05a_CATEGORY_610|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W05a_CATEGORY_610|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W05a_CATEGORY_610|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W05a_CATEGORY_610|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W05a_CATEGORY_610|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W05a_CATEGORY_610|S | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W05a_CATEGORY_610|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W05a_CATEGORY_610|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W05a_CATEGORY_610|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W05a_CATEGORY_610|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W05a_CATEGORY_610|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W05b_PLAIN_TRANSFER|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W05b_PLAIN_TRANSFER|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W05b_PLAIN_TRANSFER|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W05b_PLAIN_TRANSFER|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W05b_PLAIN_TRANSFER|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W05b_PLAIN_TRANSFER|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W06_OWN_CARD_CREDIT|U | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W06_OWN_CARD_CREDIT|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W06_OWN_CARD_CREDIT|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W06_OWN_CARD_CREDIT|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W06_OWN_CARD_CREDIT|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W06_OWN_CARD_CREDIT|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W06_OWN_CARD_CREDIT|S | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W06_OWN_CARD_CREDIT|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W06_OWN_CARD_CREDIT|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W06_OWN_CARD_CREDIT|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W06_OWN_CARD_CREDIT|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W06_OWN_CARD_CREDIT|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W07_DUAL_ANON_41|U | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W07_DUAL_ANON_41|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W07_DUAL_ANON_41|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W07_DUAL_ANON_41|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W07_DUAL_ANON_41|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W07_DUAL_ANON_41|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W07_DUAL_ANON_41|S | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W07_DUAL_ANON_41|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W07_DUAL_ANON_41|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W07_DUAL_ANON_41|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W07_DUAL_ANON_41|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W07_DUAL_ANON_41|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W08_MISSING_FEED|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W08_MISSING_FEED|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W08_MISSING_FEED|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W08_MISSING_FEED|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W08_MISSING_FEED|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W08_MISSING_FEED|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W09a_UNKNOWN_PAID_ZERO_MIN|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W09a_UNKNOWN_PAID_ZERO_MIN|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W09a_UNKNOWN_PAID_ZERO_MIN|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W09a_UNKNOWN_PAID_ZERO_MIN|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W09a_UNKNOWN_PAID_ZERO_MIN|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W09a_UNKNOWN_PAID_ZERO_MIN|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W09b_UNKNOWN_PAID_MISSING_MIN|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W09b_UNKNOWN_PAID_MISSING_MIN|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W09b_UNKNOWN_PAID_MISSING_MIN|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W09b_UNKNOWN_PAID_MISSING_MIN|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W09b_UNKNOWN_PAID_MISSING_MIN|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W09b_UNKNOWN_PAID_MISSING_MIN|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W09c_OBSERVED_ZERO|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W09c_OBSERVED_ZERO|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W09c_OBSERVED_ZERO|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W09c_OBSERVED_ZERO|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W09c_OBSERVED_ZERO|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W09c_OBSERVED_ZERO|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W09d_UNKNOWN_MIN_STATEMENT|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W09d_UNKNOWN_MIN_STATEMENT|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W09d_UNKNOWN_MIN_STATEMENT|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W09d_UNKNOWN_MIN_STATEMENT|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W09d_UNKNOWN_MIN_STATEMENT|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W09d_UNKNOWN_MIN_STATEMENT|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W09d_UNKNOWN_MIN_STATEMENT|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W09d_UNKNOWN_MIN_STATEMENT|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W10_CLEAN|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W10_CLEAN|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W10_CLEAN|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W10_CLEAN|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W10_CLEAN|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W10_CLEAN|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W11a_OVER_GOAL_FLOOR|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W11a_OVER_GOAL_FLOOR|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W11a_OVER_GOAL_FLOOR|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W11a_OVER_GOAL_FLOOR|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W11a_OVER_GOAL_FLOOR|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W11a_OVER_GOAL_FLOOR|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W11a_OVER_GOAL_FLOOR|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W11a_OVER_GOAL_FLOOR|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W11c_WITHHELD_NO_FUNDING|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W11c_WITHHELD_NO_FUNDING|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W11c_WITHHELD_NO_FUNDING|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W11c_WITHHELD_NO_FUNDING|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W11c_WITHHELD_NO_FUNDING|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W11c_WITHHELD_NO_FUNDING|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W11c_WITHHELD_NO_FUNDING|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W11c_WITHHELD_NO_FUNDING|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W11d_MISSING_PENDING|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W11d_MISSING_PENDING|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W11d_MISSING_PENDING|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W11d_MISSING_PENDING|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W11d_MISSING_PENDING|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W11d_MISSING_PENDING|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W11d_MISSING_PENDING|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W11d_MISSING_PENDING|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W12a_BILL_DAY1|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W12a_BILL_DAY1|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W12a_BILL_DAY1|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W12a_BILL_DAY1|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W12a_BILL_DAY1|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W12a_BILL_DAY1|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W12b_BILL_DAY3|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W12b_BILL_DAY3|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W12b_BILL_DAY3|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W12b_BILL_DAY3|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W12b_BILL_DAY3|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W12b_BILL_DAY3|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W12c_BILL_DAY5|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W12c_BILL_DAY5|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W12c_BILL_DAY5|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W12c_BILL_DAY5|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W12c_BILL_DAY5|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W12c_BILL_DAY5|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W13a_UNKNOWN_DEST_SURPLUS_DASH|U | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W13a_UNKNOWN_DEST_SURPLUS_DASH|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W13a_UNKNOWN_DEST_SURPLUS_DASH|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W13a_UNKNOWN_DEST_SURPLUS_DASH|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W13a_UNKNOWN_DEST_SURPLUS_DASH|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W13a_UNKNOWN_DEST_SURPLUS_DASH|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W13a_UNKNOWN_DEST_SURPLUS_DASH|S | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W13a_UNKNOWN_DEST_SURPLUS_DASH|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W13a_UNKNOWN_DEST_SURPLUS_DASH|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W13a_UNKNOWN_DEST_SURPLUS_DASH|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W13a_UNKNOWN_DEST_SURPLUS_DASH|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W13a_UNKNOWN_DEST_SURPLUS_DASH|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W13b_PENDING_RELEASES_NOTHING|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W13b_PENDING_RELEASES_NOTHING|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W13b_PENDING_RELEASES_NOTHING|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W13b_PENDING_RELEASES_NOTHING|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W13b_PENDING_RELEASES_NOTHING|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W13b_PENDING_RELEASES_NOTHING|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W13b_PENDING_RELEASES_NOTHING|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W13b_PENDING_RELEASES_NOTHING|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W13c_UNIQUE_UNKNOWN_ON_CARD_B|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W13c_UNIQUE_UNKNOWN_ON_CARD_B|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W13c_UNIQUE_UNKNOWN_ON_CARD_B|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W13c_UNIQUE_UNKNOWN_ON_CARD_B|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W13c_UNIQUE_UNKNOWN_ON_CARD_B|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W13c_UNIQUE_UNKNOWN_ON_CARD_B|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|U | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|S | P1 card held => no permission figure | PASS
+INVLINE | ACC1|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC1|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC1|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W13e_MIN_ADDITIVE_67_20|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W13e_MIN_ADDITIVE_67_20|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W13e_MIN_ADDITIVE_67_20|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W13e_MIN_ADDITIVE_67_20|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W13e_MIN_ADDITIVE_67_20|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W13e_MIN_ADDITIVE_67_20|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC1|W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC1|W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC1|W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W01_PRIORITY_REPRO|U | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W01_PRIORITY_REPRO|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W01_PRIORITY_REPRO|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W01_PRIORITY_REPRO|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W01_PRIORITY_REPRO|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W01_PRIORITY_REPRO|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W01_PRIORITY_REPRO|S | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W01_PRIORITY_REPRO|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W01_PRIORITY_REPRO|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W01_PRIORITY_REPRO|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W01_PRIORITY_REPRO|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W01_PRIORITY_REPRO|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W02a_BILLS_30|U | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W02a_BILLS_30|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W02a_BILLS_30|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W02a_BILLS_30|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W02a_BILLS_30|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W02a_BILLS_30|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W02a_BILLS_30|S | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W02a_BILLS_30|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W02a_BILLS_30|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W02a_BILLS_30|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W02a_BILLS_30|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W02a_BILLS_30|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W02b_BILLS_2999|U | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W02b_BILLS_2999|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W02b_BILLS_2999|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W02b_BILLS_2999|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W02b_BILLS_2999|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W02b_BILLS_2999|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W02b_BILLS_2999|S | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W02b_BILLS_2999|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W02b_BILLS_2999|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W02b_BILLS_2999|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W02b_BILLS_2999|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W02b_BILLS_2999|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W03_SPENDING_PAYER|U | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W03_SPENDING_PAYER|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W03_SPENDING_PAYER|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W03_SPENDING_PAYER|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W03_SPENDING_PAYER|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W03_SPENDING_PAYER|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W03_SPENDING_PAYER|S | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W03_SPENDING_PAYER|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W03_SPENDING_PAYER|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W03_SPENDING_PAYER|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W03_SPENDING_PAYER|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W03_SPENDING_PAYER|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W04_DUAL_PAYER|U | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W04_DUAL_PAYER|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W04_DUAL_PAYER|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W04_DUAL_PAYER|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W04_DUAL_PAYER|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W04_DUAL_PAYER|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W04_DUAL_PAYER|S | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W04_DUAL_PAYER|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W04_DUAL_PAYER|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W04_DUAL_PAYER|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W04_DUAL_PAYER|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W04_DUAL_PAYER|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W05a_CATEGORY_610|U | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W05a_CATEGORY_610|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W05a_CATEGORY_610|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W05a_CATEGORY_610|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W05a_CATEGORY_610|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W05a_CATEGORY_610|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W05a_CATEGORY_610|S | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W05a_CATEGORY_610|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W05a_CATEGORY_610|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W05a_CATEGORY_610|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W05a_CATEGORY_610|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W05a_CATEGORY_610|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W05b_PLAIN_TRANSFER|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W05b_PLAIN_TRANSFER|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W05b_PLAIN_TRANSFER|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W05b_PLAIN_TRANSFER|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W05b_PLAIN_TRANSFER|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W05b_PLAIN_TRANSFER|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W06_OWN_CARD_CREDIT|U | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W06_OWN_CARD_CREDIT|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W06_OWN_CARD_CREDIT|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W06_OWN_CARD_CREDIT|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W06_OWN_CARD_CREDIT|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W06_OWN_CARD_CREDIT|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W06_OWN_CARD_CREDIT|S | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W06_OWN_CARD_CREDIT|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W06_OWN_CARD_CREDIT|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W06_OWN_CARD_CREDIT|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W06_OWN_CARD_CREDIT|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W06_OWN_CARD_CREDIT|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W07_DUAL_ANON_41|U | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W07_DUAL_ANON_41|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W07_DUAL_ANON_41|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W07_DUAL_ANON_41|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W07_DUAL_ANON_41|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W07_DUAL_ANON_41|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W07_DUAL_ANON_41|S | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W07_DUAL_ANON_41|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W07_DUAL_ANON_41|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W07_DUAL_ANON_41|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W07_DUAL_ANON_41|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W07_DUAL_ANON_41|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W08_MISSING_FEED|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W08_MISSING_FEED|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W08_MISSING_FEED|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W08_MISSING_FEED|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W08_MISSING_FEED|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W08_MISSING_FEED|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W09a_UNKNOWN_PAID_ZERO_MIN|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W09a_UNKNOWN_PAID_ZERO_MIN|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W09a_UNKNOWN_PAID_ZERO_MIN|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W09a_UNKNOWN_PAID_ZERO_MIN|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W09a_UNKNOWN_PAID_ZERO_MIN|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W09a_UNKNOWN_PAID_ZERO_MIN|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W09b_UNKNOWN_PAID_MISSING_MIN|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W09b_UNKNOWN_PAID_MISSING_MIN|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W09b_UNKNOWN_PAID_MISSING_MIN|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W09b_UNKNOWN_PAID_MISSING_MIN|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W09b_UNKNOWN_PAID_MISSING_MIN|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W09b_UNKNOWN_PAID_MISSING_MIN|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W09c_OBSERVED_ZERO|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W09c_OBSERVED_ZERO|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W09c_OBSERVED_ZERO|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W09c_OBSERVED_ZERO|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W09c_OBSERVED_ZERO|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W09c_OBSERVED_ZERO|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W09d_UNKNOWN_MIN_STATEMENT|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W09d_UNKNOWN_MIN_STATEMENT|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W09d_UNKNOWN_MIN_STATEMENT|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W09d_UNKNOWN_MIN_STATEMENT|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W09d_UNKNOWN_MIN_STATEMENT|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W09d_UNKNOWN_MIN_STATEMENT|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W09d_UNKNOWN_MIN_STATEMENT|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W09d_UNKNOWN_MIN_STATEMENT|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W10_CLEAN|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W10_CLEAN|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W10_CLEAN|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W10_CLEAN|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W10_CLEAN|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W10_CLEAN|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W11a_OVER_GOAL_FLOOR|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W11a_OVER_GOAL_FLOOR|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W11a_OVER_GOAL_FLOOR|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W11a_OVER_GOAL_FLOOR|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W11a_OVER_GOAL_FLOOR|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W11a_OVER_GOAL_FLOOR|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W11a_OVER_GOAL_FLOOR|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W11a_OVER_GOAL_FLOOR|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W11b_OVER_GOAL_PLUS_CREDIT_BUDGET|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W11c_WITHHELD_NO_FUNDING|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W11c_WITHHELD_NO_FUNDING|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W11c_WITHHELD_NO_FUNDING|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W11c_WITHHELD_NO_FUNDING|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W11c_WITHHELD_NO_FUNDING|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W11c_WITHHELD_NO_FUNDING|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W11c_WITHHELD_NO_FUNDING|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W11c_WITHHELD_NO_FUNDING|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W11d_MISSING_PENDING|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W11d_MISSING_PENDING|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W11d_MISSING_PENDING|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W11d_MISSING_PENDING|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W11d_MISSING_PENDING|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W11d_MISSING_PENDING|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W11d_MISSING_PENDING|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W11d_MISSING_PENDING|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W12a_BILL_DAY1|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W12a_BILL_DAY1|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W12a_BILL_DAY1|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W12a_BILL_DAY1|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W12a_BILL_DAY1|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W12a_BILL_DAY1|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W12b_BILL_DAY3|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W12b_BILL_DAY3|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W12b_BILL_DAY3|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W12b_BILL_DAY3|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W12b_BILL_DAY3|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W12b_BILL_DAY3|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W12c_BILL_DAY5|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W12c_BILL_DAY5|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W12c_BILL_DAY5|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W12c_BILL_DAY5|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W12c_BILL_DAY5|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W12c_BILL_DAY5|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W13a_UNKNOWN_DEST_SURPLUS_DASH|U | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W13a_UNKNOWN_DEST_SURPLUS_DASH|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W13a_UNKNOWN_DEST_SURPLUS_DASH|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W13a_UNKNOWN_DEST_SURPLUS_DASH|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W13a_UNKNOWN_DEST_SURPLUS_DASH|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W13a_UNKNOWN_DEST_SURPLUS_DASH|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W13a_UNKNOWN_DEST_SURPLUS_DASH|S | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W13a_UNKNOWN_DEST_SURPLUS_DASH|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W13a_UNKNOWN_DEST_SURPLUS_DASH|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W13a_UNKNOWN_DEST_SURPLUS_DASH|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W13a_UNKNOWN_DEST_SURPLUS_DASH|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W13a_UNKNOWN_DEST_SURPLUS_DASH|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W13b_PENDING_RELEASES_NOTHING|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W13b_PENDING_RELEASES_NOTHING|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W13b_PENDING_RELEASES_NOTHING|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W13b_PENDING_RELEASES_NOTHING|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W13b_PENDING_RELEASES_NOTHING|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W13b_PENDING_RELEASES_NOTHING|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W13b_PENDING_RELEASES_NOTHING|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W13b_PENDING_RELEASES_NOTHING|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W13c_UNIQUE_UNKNOWN_ON_CARD_B|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W13c_UNIQUE_UNKNOWN_ON_CARD_B|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W13c_UNIQUE_UNKNOWN_ON_CARD_B|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W13c_UNIQUE_UNKNOWN_ON_CARD_B|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W13c_UNIQUE_UNKNOWN_ON_CARD_B|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W13c_UNIQUE_UNKNOWN_ON_CARD_B|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|U | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|S | P1 card held => no permission figure | PASS
+INVLINE | ACC2|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W13e_MIN_ADDITIVE_67_20|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W13e_MIN_ADDITIVE_67_20|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W13e_MIN_ADDITIVE_67_20|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W13e_MIN_ADDITIVE_67_20|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W13e_MIN_ADDITIVE_67_20|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W13e_MIN_ADDITIVE_67_20|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W16a_NOTE_NAMES_CARD_A|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W16a_NOTE_NAMES_CARD_A|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W16a_NOTE_NAMES_CARD_A|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W16a_NOTE_NAMES_CARD_A|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W16a_NOTE_NAMES_CARD_A|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W16a_NOTE_NAMES_CARD_A|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W16b_NOTE_NAMES_CARD_B|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W16b_NOTE_NAMES_CARD_B|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W16b_NOTE_NAMES_CARD_B|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|W16b_NOTE_NAMES_CARD_B|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|W16b_NOTE_NAMES_CARD_B|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|W16b_NOTE_NAMES_CARD_B|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D0_CLEAN_DRILL|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D0_CLEAN_DRILL|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|D0_CLEAN_DRILL|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D0_CLEAN_DRILL|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D0_CLEAN_DRILL|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|D0_CLEAN_DRILL|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D1_UNNOTED_CARD_PAYMENT|U | P1 card held => no permission figure | PASS
+INVLINE | ACC2|D1_UNNOTED_CARD_PAYMENT|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|D1_UNNOTED_CARD_PAYMENT|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|D1_UNNOTED_CARD_PAYMENT|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D1_UNNOTED_CARD_PAYMENT|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|D1_UNNOTED_CARD_PAYMENT|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D1_UNNOTED_CARD_PAYMENT|S | P1 card held => no permission figure | PASS
+INVLINE | ACC2|D1_UNNOTED_CARD_PAYMENT|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|D1_UNNOTED_CARD_PAYMENT|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | ACC2|D1_UNNOTED_CARD_PAYMENT|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D1_UNNOTED_CARD_PAYMENT|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|D1_UNNOTED_CARD_PAYMENT|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D2_UNLINKED_CREDIT_ONE_CARD|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D2_UNLINKED_CREDIT_ONE_CARD|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|D2_UNLINKED_CREDIT_ONE_CARD|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D2_UNLINKED_CREDIT_ONE_CARD|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D2_UNLINKED_CREDIT_ONE_CARD|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|D2_UNLINKED_CREDIT_ONE_CARD|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D3_UNCATEGORIZED_PENDING_PURCHASE|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|D3_UNCATEGORIZED_PENDING_PURCHASE|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D3_UNCATEGORIZED_PENDING_PURCHASE|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|D3_UNCATEGORIZED_PENDING_PURCHASE|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D3_UNCATEGORIZED_PENDING_PURCHASE|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|D3_UNCATEGORIZED_PENDING_PURCHASE|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D3_UNCATEGORIZED_PENDING_PURCHASE|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|D3_UNCATEGORIZED_PENDING_PURCHASE|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D4_ONE_CARD_NO_FEED|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D4_ONE_CARD_NO_FEED|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|D4_ONE_CARD_NO_FEED|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D4_ONE_CARD_NO_FEED|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D4_ONE_CARD_NO_FEED|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|D4_ONE_CARD_NO_FEED|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D5_BUDGET_CATEGORY_NO_TARGET|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|D5_BUDGET_CATEGORY_NO_TARGET|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D5_BUDGET_CATEGORY_NO_TARGET|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D5_BUDGET_CATEGORY_NO_TARGET|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | ACC2|D5_BUDGET_CATEGORY_NO_TARGET|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D5_BUDGET_CATEGORY_NO_TARGET|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D6_BILLS_CASH_ONE_CENT_SHORT|U | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D6_BILLS_CASH_ONE_CENT_SHORT|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|D6_BILLS_CASH_ONE_CENT_SHORT|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | ACC2|D6_BILLS_CASH_ONE_CENT_SHORT|S | P4 no "at least" Surplus | PASS
+INVLINE | ACC2|D6_BILLS_CASH_ONE_CENT_SHORT|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | ACC2|D6_BILLS_CASH_ONE_CENT_SHORT|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|REAL|U | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|REAL|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|REAL|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|REAL|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|REAL|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|REAL|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|REAL|S | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|REAL|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|REAL|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|REAL|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|REAL|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|REAL|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|REAL-minus-b|U | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-b|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-b|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|REAL-minus-b|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|REAL-minus-b|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|REAL-minus-b|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|REAL-minus-b|S | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-b|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-b|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|REAL-minus-b|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|REAL-minus-b|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|REAL-minus-b|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|REAL-minus-c|U | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-c|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-c|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|REAL-minus-c|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|REAL-minus-c|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|REAL-minus-c|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|REAL-minus-c|S | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-c|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-c|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|REAL-minus-c|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|REAL-minus-c|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|REAL-minus-c|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|REAL-minus-d|U | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-d|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-d|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|REAL-minus-d|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|REAL-minus-d|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|REAL-minus-d|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|REAL-minus-d|S | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-d|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-d|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|REAL-minus-d|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|REAL-minus-d|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|REAL-minus-d|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|REAL-minus-e|U | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-e|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-e|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|REAL-minus-e|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|REAL-minus-e|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|REAL-minus-e|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|REAL-minus-e|S | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-e|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-e|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|REAL-minus-e|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|REAL-minus-e|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|REAL-minus-e|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|REAL-minus-b+c|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-b+c|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|REAL-minus-b+c|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|REAL-minus-b+c|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|REAL-minus-b+c|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|REAL-minus-b+c|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|REAL-minus-b+c|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|REAL-minus-b+c|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|CLEAN|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|CLEAN|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|CLEAN|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|CLEAN|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|CLEAN|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|CLEAN|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|CLEAN-plus-b|U | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN-plus-b|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN-plus-b|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|CLEAN-plus-b|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|CLEAN-plus-b|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|CLEAN-plus-b|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|CLEAN-plus-b|S | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN-plus-b|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN-plus-b|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|CLEAN-plus-b|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|CLEAN-plus-b|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|CLEAN-plus-b|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|CLEAN-plus-c|U | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN-plus-c|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN-plus-c|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|CLEAN-plus-c|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|CLEAN-plus-c|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|CLEAN-plus-c|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|CLEAN-plus-c|S | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN-plus-c|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN-plus-c|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|CLEAN-plus-c|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|CLEAN-plus-c|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|CLEAN-plus-c|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|CLEAN-plus-d|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN-plus-d|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|CLEAN-plus-d|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|CLEAN-plus-d|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|CLEAN-plus-d|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN-plus-d|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|CLEAN-plus-d|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|CLEAN-plus-d|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|CLEAN-plus-e|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN-plus-e|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|CLEAN-plus-e|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|CLEAN-plus-e|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|CLEAN-plus-e|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|CLEAN-plus-e|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|CLEAN-plus-e|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|CLEAN-plus-e|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|FIX1-b-noted-T|U | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|FIX1-b-noted-T|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|FIX1-b-noted-T|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|FIX1-b-noted-T|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|FIX1-b-noted-T|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|FIX1-b-noted-T|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|FIX1-b-noted-T|S | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|FIX1-b-noted-T|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|FIX1-b-noted-T|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|FIX1-b-noted-T|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|FIX1-b-noted-T|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|FIX1-b-noted-T|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|FIX2-b+c-noted-T|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|FIX2-b+c-noted-T|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|FIX2-b+c-noted-T|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|FIX2-b+c-noted-T|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|FIX2-b+c-noted-T|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|FIX2-b+c-noted-T|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|FIX2-b+c-noted-T|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|FIX2-b+c-noted-T|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-mapped|U | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-mapped|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-mapped|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-mapped|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-mapped|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-mapped|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-mapped|S | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-mapped|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-mapped|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-mapped|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-mapped|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-mapped|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-unmapped|U | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-unmapped|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-unmapped|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-unmapped|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-unmapped|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-unmapped|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-unmapped|S | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-unmapped|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-unmapped|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-unmapped|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-unmapped|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-unmapped|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-on-spending|U | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-on-spending|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-on-spending|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-on-spending|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-on-spending|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-on-spending|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-on-spending|S | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-on-spending|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-on-spending|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-on-spending|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-on-spending|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|PROBE-REAL-c-on-spending|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|PROBE-CLEAN-plus-c-mapped|U | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-CLEAN-plus-c-mapped|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-CLEAN-plus-c-mapped|U | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|PROBE-CLEAN-plus-c-mapped|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|PROBE-CLEAN-plus-c-mapped|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|PROBE-CLEAN-plus-c-mapped|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|PROBE-CLEAN-plus-c-mapped|S | P1 card held => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-CLEAN-plus-c-mapped|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-CLEAN-plus-c-mapped|S | P3 hold => availableNow and paydaySweep null | PASS
+INVLINE | REALSHAPE|PROBE-CLEAN-plus-c-mapped|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|PROBE-CLEAN-plus-c-mapped|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|PROBE-CLEAN-plus-c-mapped|S | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|PROBE-FIX2-c-mapped|U | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-FIX2-c-mapped|U | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|PROBE-FIX2-c-mapped|U | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|PROBE-FIX2-c-mapped|U | P6 held line keeps cardActivityHold | PASS
+INVLINE | REALSHAPE|PROBE-FIX2-c-mapped|S | P2 from-today funding unavailable => no permission figure | PASS
+INVLINE | REALSHAPE|PROBE-FIX2-c-mapped|S | P4 no "at least" Surplus | PASS
+INVLINE | REALSHAPE|PROBE-FIX2-c-mapped|S | P5 numeric Surplus => Budget and Credit deductions published | PASS
+INVLINE | REALSHAPE|PROBE-FIX2-c-mapped|S | P6 held line keeps cardActivityHold | PASS
+INV-SUMMARY | 93dc5290 | world-paths=166 | checks PASS=734 | FAIL=0 | no failures

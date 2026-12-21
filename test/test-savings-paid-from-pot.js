@@ -1,7 +1,7 @@
 'use strict';
 const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
 
-// #1804 (Dale, #821 7263504039: "Yeah, it should be paid from the pot."): a
+// #1804 (owner name N1, #821 7263504039: "Yeah, it should be paid from the pot."): a
 // purchase carrying an exact savings-item tag is paid from that item's pot.
 // It shows on the item (its tally and list), and it lowers neither this
 // pay period's Balance After Deductions nor the Stack surplus. Before this,
@@ -25,6 +25,7 @@ const assert = require('node:assert/strict');
 const F = require('../public/forecast');
 const H = require('./acceptance/harness');
 const { loadStackPage } = require('./lib/budget-page-harness');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 
 const DAY = '2026-10-14';
 const TAG = 731;
@@ -54,6 +55,7 @@ function household(transactions) {
   w.links = [{ goalRef: { kind: 'commitment', id: 'tagged' }, tagId: String(TAG), occurrenceDate: '2026-11-12',
     effectiveFrom: '2026-10-01', effectiveThrough: '2026-11-26' }];
   w.transactions = transactions;
+  w.debts = withInventedCards(w.asOf, w.debts || []);
   const { data, error } = H.dataOf(w);
   if (error) throw error;
   return data;
@@ -74,6 +76,7 @@ function household(transactions) {
       bad: view.balanceAfterDeductions, surplus: view.stackSummary.surplus.amount,
       itemTerm: view.stackSummary.surplus.terms?.savingsItemSpending,
       waterfall: text(page.blockHtml('waterfall')),
+      other: (/Other spending (\$[\d,.]+)/.exec(text(page.blockHtml('cards'))) || [])[1] || null,
       tally: tally && [tally.status, tally.amount],
       sheet: whole.slice(whole.indexOf('Invented tagged goal')),
     };
@@ -90,7 +93,12 @@ function household(transactions) {
     eq(/Savings items/.test(tagged.waterfall), false, 'the waterfall shows no Savings items deduction');
     eq(tagged.waterfall, none.waterfall, 'the rendered waterfall reads exactly as with no purchase');
     eq(tagged.tally, ['known', 80], 'the item counts the purchase');
-    eq(tagged.sheet, 'Invented tagged goal Goal $100 Funded $20 Spent $80 Remaining $20 Oct 12 Invented shop $80', 'and its sheet lists it');
+    // RE-POINT (RP-SAVINGS; TL ruling 2 Dec 19, R40 Savings by name, owner decision SR2 2026-12-16, amendment 3.5: a plain goal tag
+    // means paid by Savings; same rule W2f-A applied in savings-row-matches-sheet). Was Funded $20 (net share only). Hand:
+    //   claim = goal 100 - Spent 80 = 20; pool = Savings 1,000 - the 80 moved to Bills = 920; no earlier goal; tagged-card
+    //   reserve 0 (the purchase is a Bills-account debit, not a card); net share = min(20, 920 - 0) = 20;
+    //   Funded = min(goal 100, net 20 + Spent 80) = 100; Remaining = max(Funded 100 - Spent 80, 0) = 20 (unchanged).
+    eq(tagged.sheet, 'Invented tagged goal Goal $100 Funded $100 Spent $80 Remaining $20 Oct 12 Invented shop $80', 'and its sheet lists it');
 
     console.log('3. A tagged refund nets within the pot');
     const netted = await serve([pay, fromSavings, intoBills, ...grouped([buy(true), refund])]);
@@ -99,8 +107,16 @@ function household(transactions) {
 
     console.log('4. Control: the same purchase untagged still lowers both figures');
     const untagged = await serve([pay, fromSavings, intoBills, buy(false)]);
-    eq([untagged.bad, untagged.surplus], [none.bad - 80, none.surplus - 80], 'untagged spending lowers both by $80');
-    // #1877 lane S3 (Dale: the item counts only what money tags to it): this purchase carries no Savings tag, so it neither
+    // RE-POINT (RP-SAVINGS; amendment 3.7 one Budget pot + 3.3 unsorted items sit in Other spending). Was: both fall by the $80
+    // (an untagged purchase deducted on top of the Budget). Hand: the Budget deduction is max(budgeted, spent) over the one pot
+    //   = max(groceries 300 + restaurants 100 = 400, spent 0 + 0 + Other spending 80) = 400, the same 400 as with no purchase;
+    //   BAD = income 1,400 - bills 0 - Budget 400 - mortgage 0 - credit 0 = 1,000 = Surplus. So both move by max(400, 80) - 400 = 0.
+    const potDelta = Math.max(400, 80) - 400;
+    eq([untagged.bad, untagged.surplus], [none.bad - potDelta, none.surplus - potDelta], 'untagged spending is inside the one Budget pot (3.7)');
+    // ADDED (keeps the control discriminating now that the waterfall cannot): the untagged $80 is Other spending; the tagged
+    // one is not (3.5: paid by Savings), and nothing is in Other spending with no purchase.
+    eq([none.other, tagged.other, untagged.other], ['$0', '$0', '$80'], 'the untagged purchase, and only it, is Other spending');
+    // #1877 lane S3 (owner name N1: the item counts only what money tags to it): this purchase carries no Savings tag, so it neither
     // counts toward the item nor withholds it, uncategorised or not. This replaces the #2249 fail-closed ruling for an
     // untagged row; both period figures above still fall by $80, as before.
     eq(untagged.tally, ['known', 0], 'and an untagged row neither counts toward the item nor blanks it');

@@ -28,6 +28,7 @@ const { execFileSync } = require('node:child_process');
 const { loadStackPage } = require('./lib/budget-page-harness');
 const { assertStackBillPeriod } = require('./lib/assert-stack-bill-period');
 const F = require('../public/forecast');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 
 const ROOT = path.join(__dirname, '..');
 let failures = 0;
@@ -40,7 +41,7 @@ const AS_OF = '2026-09-12';
 function served(recurring, oneOff) {
   return {
     meta: { asOf: AS_OF, title: 'Invented one-off household' },
-    accounts: [], revolvingExtra: [], debts: [],
+    accounts: [], revolvingExtra: [], debts: withInventedCards(AS_OF),
     plan: {
       windowDays: 91,
       opening: { asOf: AS_OF },
@@ -274,6 +275,8 @@ function checkScheduledDueReaders() {
     'public/forecast.js': ['applyCapturedPeriodHistory'],
     'public/bill-detail.js': ['html'],
     'public/stack-sheet.js': ['billHtml'],
+    // The Stack card's Due-date text on a Bills row (TL-approved wording): prints "Due <day>" from scheduledDue, display only.
+    'public/stack-cards.js': ['billWhen'],
   };
   const files = fs.readdirSync(path.join(ROOT, 'public')).filter(f => f.endsWith('.js')).map(f => 'public/' + f)
     .concat(fs.readdirSync(path.join(ROOT, 'scripts')).filter(f => f.endsWith('.js')).map(f => 'scripts/' + f), ['server.js']);

@@ -212,6 +212,39 @@ const PLAID_FREE_TEXT = ['name', 'merchant_name', 'original_description', 'accou
 const PLAID_NESTED = { location: ['address', 'city', 'store_number'], payment_meta: ['payee', 'payer', 'reference_number', 'ppd_id'],
   counterparties: ['name', 'entity_id', 'website'] };
 const LABEL_KEYS = new Set(['label', 'rangeLabel', 'reason', 'openingSource', 'provider', 'id']);
+// CORE1-r4 R49b: closed fixed vocabulary. A projected value that is EXACTLY one of the words the capture itself writes for
+// that key (a trust tag, basis, kind, state, settlement, status, reason code, the fixed timezone/provider/identity words) is
+// code vocabulary, not provider text, so it is not compared with provider text: a payee, note, tag or account name that
+// happens to be a piece of such a word ("Ted" in "calculated", "Mate" in "estimated", "Lunch" in "lunchmoney") no longer
+// refuses the whole record. Any other value under these keys, and every value under any other key, is scanned as before.
+// The list is explicit and closed; a new word stays scanned until it is added here.
+const FIXED_VOCABULARY = (() => {
+  const words = list => Object.freeze(new Set(list.map(word => word.toLowerCase())));
+  const TRUST = words(['calculated', 'estimated', 'unavailable', 'unknown']);
+  const HOUSEHOLD_TZ = words(['America/Vancouver']);
+  const IDENTITY = words(['balance-after-deductions', 'predicted-ending-balance',
+    'opening-plus-income-minus-bills-budget-and-annual-savings',
+    'opening-plus-income-minus-bills-budget-and-annual-savings-and-card-repayment-adjustment',
+    'opening-plus-income-minus-bills-budget-annual-savings-and-earlier-card-purchase-reserve']);
+  return Object.freeze(Object.assign(Object.create(null), {
+    trust: TRUST, plannedTrust: TRUST, incomeTrust: TRUST, periodBillLoadTrust: TRUST, afterBillsTrust: TRUST,
+    budgetHoldTrust: TRUST, balanceAfterDeductionsTrust: TRUST, plannedPeriodCloseTrust: TRUST,
+    basis: words(['period-formula', 'posted-payday-transfer', 'is_pending-unbounded']),
+    kind: words([...History.KINDS, 'income', 'bill', 'obligation']),
+    closingState: words(['complete-at-capture', 'provisional']),
+    planBasis: words(['first-qualified-opening-day-observation', 'current-policy-reconstruction',
+      'first-observed-original-unavailable', 'see-baseline-revision']),
+    reasons: words(History.REASONS),
+    reason: words([History.PAYDAY_TRANSFER_CORRECTION]),
+    settlement: words(['opening', 'relied-upon', 'represented', 'unverified', 'upcoming']),
+    status: words(['complete', 'incomplete', 'PAID', 'pending', 'planned', 'received', 'relied-upon', 'saved', 'still due', 'to confirm']),
+    confidence: words(['confirmed']),
+    evidenceState: words(['historical', 'live']), role: words(['active', 'lookback']), timelineRole: words(['current', 'past']),
+    rule: words(['household-day']), timezone: HOUSEHOLD_TZ, tz: HOUSEHOLD_TZ, provider: words(['lunchmoney']),
+    openingSource: words(['snapshot']), identity: IDENTITY, predictedEndingBalanceIdentity: IDENTITY,
+  }));
+})();
+const fixedVocabulary = ({ key, text }) => typeof key === 'string' && !!FIXED_VOCABULARY[key] && FIXED_VOCABULARY[key].has(text);
 function strings(value, out = []) {
   if (typeof value === 'string') out.push(value);
   else if (Array.isArray(value)) value.forEach(item => strings(item, out));
@@ -264,8 +297,9 @@ function providerTextLeaks(candidate, content) {
   // the capture that produced the candidate vouches for its commit.
   const { commit, ...engine } = content.engine;
   const scanned = History.isCapturedEngineCommit(candidate, commit) ? { ...content, engine } : content;
-  const values = projectedValues(scanned).filter(({ text }) => !HEX64.test(text) && !DATE.test(text)
-    && !/^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d{3})?z$/.test(text) && !plan.has(text.trim()));
+  const values = projectedValues(scanned).filter(({ key, text }) => !HEX64.test(text) && !DATE.test(text)
+    && !/^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d{3})?z$/.test(text) && !plan.has(text.trim())
+    && !fixedVocabulary({ key, text })); // CORE1-r4 R49b: the closed fixed vocabulary above
   // Provider text identical to an owner plan string is owner vocabulary.
   const own = list => list.filter(value => !plan.has(value));
   const found = providerText(candidate), free = own(found.free), categories = own(found.categories);

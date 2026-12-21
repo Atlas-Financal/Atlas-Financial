@@ -30,15 +30,17 @@ const POWER = {
 const NET = {
   id: 'net', label: 'Invented net', payee: 'Invented net company',
   amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed',
-  rule: { lunchMoneyItemNames: ['Invented net'], lunchMoneyCategoryIds: [{ id: 105, name: 'Internet' }] },
+  rule: { lunchMoneyItemNames: ['Invented net'], lunchMoneyRecurringIds: ['8102'], lunchMoneyCategoryIds: [{ id: 105, name: 'Internet' }] },
 };
 
 const budgetRow = (fields = {}) => H.lm({ date: DAY, amount: 100, category: 'Groceries',
   account: 'chequing-b', payee: 'Invented market', ...fields });
+// LANE-O2 (TL ruling Dec 20): a category alone is no bill payment, posted or pending. A bill row here carries the ledger link to its
+// recurring item, the sort that does tick; case 1 overrides it (raw: {}) to stay category-only.
 const billRow = (fields = {}) => H.lm({ date: DAY, amount: 90, category: 'Utilities',
-  account: 'chequing-a', payee: 'Invented power company', ...fields });
+  account: 'chequing-a', payee: 'Invented power company', raw: { recurring_id: 8101 }, ...fields });
 const netRow = (fields = {}) => H.lm({ date: DAY, amount: 90, category: 'Internet',
-  account: 'chequing-a', payee: 'Invented net company', ...fields });
+  account: 'chequing-a', payee: 'Invented net company', raw: { recurring_id: 8102 }, ...fields });
 const savingsRow = (fields = {}) => H.lm({ date: DAY, amount: 70, category: 'Trip',
   account: 'chequing-b', payee: 'Invented shop', tagIds: [TAG], ...fields });
 
@@ -140,7 +142,7 @@ function expectTwoPurchases(result, expected, label) {
 async function casePendingOnly() {
   const result = await read([
     budgetRow({ id: 1001, pending: true }),
-    billRow({ id: 1002, pending: true, payee: 'Invented unrelated utility' }),
+    billRow({ id: 1002, pending: true, payee: 'Invented unrelated utility', raw: {} }),
     savingsRow({ id: 1003, pending: true }),
   ]);
   expectOnePurchase(result, {
@@ -185,7 +187,7 @@ async function casePostedOnly() {
     billStatus: 'PAID',
     billPaidState: 'paid',
     billPaid: true,
-    billEvidence: 'posted-equal',
+    billEvidence: 'posted-verified',
     billActual: 90,
     billRemaining: 0,
     savingsSpent: '$70',
@@ -209,7 +211,7 @@ async function caseLingeringTwin() {
     billStatus: 'PAID',
     billPaidState: 'paid',
     billPaid: true,
-    billEvidence: 'posted-equal',
+    billEvidence: 'posted-verified',
     billActual: 90,
     billRemaining: 0,
     savingsSpent: '$70',
@@ -234,7 +236,7 @@ async function casePendingVanished() {
     billStatus: 'PAID',
     billPaidState: 'paid',
     billPaid: true,
-    billEvidence: 'posted-equal',
+    billEvidence: 'posted-verified',
     billActual: 90,
     billRemaining: 0,
     savingsSpent: '$70',
@@ -263,7 +265,7 @@ async function caseTwoGenuine() {
     billStatus: 'PAID',
     billPaidState: 'paid',
     billPaid: true,
-    billEvidence: 'posted-equal',
+    billEvidence: 'posted-verified',
     billActual: 90,
     billRemaining: 0,
     savingsSpent: '$140',
@@ -297,7 +299,7 @@ async function caseRefund() {
     billStatus: 'PAID',
     billPaidState: 'paid',
     billPaid: true,
-    billEvidence: 'posted-equal',
+    billEvidence: 'posted-verified',
     billActual: 90,
     billRemaining: 0,
     savingsSpent: '$50',

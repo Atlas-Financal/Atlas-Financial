@@ -6,6 +6,7 @@
 // amount. Now the mode, holds and infeasible record are unknown and the reason
 // is the scheduled-amount reason, as #1787 does for the pending twin. A readable
 // income and a real shortage keep their verdicts. Invented household only.
+const { withSimulatorCardEvidence } = require('../lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
@@ -48,6 +49,7 @@ async function observe({ income, billsBalance = 500, lateCost = false }) {
   assert.equal(input.identity, identity);
   const { data } = Live.fromObservation(input);
   assert.equal(data.liveOverlay.applied, true);
+  withSimulatorCardEvidence(data, Forecast);
   const advice = Forecast.recommend(data.plan, input.asOf,
     Forecast.budgetRecommendInputs(data, { periods: [], settlementEvidence: null }));
   const periods = { asOf: input.asOf, periods: {

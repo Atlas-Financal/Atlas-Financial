@@ -13,6 +13,7 @@
  * dataOf) and Forecast.recommend; the expected figures are hand-derived:
  * unsettled leftover = 1,000 - 500 = 500.
  */
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const H = require('./acceptance/harness');
 const F = require('../public/forecast');
@@ -25,7 +26,7 @@ function run(settledOn) {
   const { data, packet, error } = H.dataOf(w);
   assert.equal(error, null);
   const opts = { debts: data.debts, currentPeriodActuals: packet };
-  const advice = F.recommend(data.plan, w.asOf, opts);
+  const advice = recommendWithInventedCards(F, data.plan, w.asOf, opts);
   const sim = F.simulate(data.plan, w.asOf, opts);
   const current = advice.payPeriodViews.find(v => v.timelineRole === 'current');
   return {

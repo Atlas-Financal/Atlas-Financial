@@ -20,6 +20,7 @@
  *
  * `node test/test-estimated-future-periods.js`
  */
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const F = require('../public/forecast.js');
 
 const AS_OF = '2026-10-09';
@@ -37,7 +38,7 @@ const plan = () => ({
   obligations: [], commitments: [],
   budget: { categories: [{ id: 'groceries', label: 'Invented groceries', plannedWeekly: 100 }] },
 });
-const run = opts => F.recommend(plan(), AS_OF, Object.assign({ targetBuffer: 500, debts: [] }, opts || {}));
+const run = opts => recommendWithInventedCards(F, plan(), AS_OF, Object.assign({ targetBuffer: 500, debts: [] }, opts || {}));
 const EXPECTED = [
   { start: '2026-10-23', income: 3000, bills: 1200, hold: 200, bad: 1600 },
   { start: '2026-11-06', income: 3000, bills: 0, hold: 200, bad: 2800 },
@@ -128,7 +129,7 @@ console.log('\n=== as-of later than a stale opening: only periods after today ar
   // Dec 1 rent - 200) = 1600 is the first released estimate.
   const LATE = '2026-11-08';
   for (const [label, extra] of [['plan unavailable', UNCONFIRMED], ['opening unknown', OPENING_UNKNOWN]]) {
-    const advice = F.recommend(plan(), LATE, Object.assign({ targetBuffer: 500, debts: [] }, extra));
+    const advice = recommendWithInventedCards(F, plan(), LATE, Object.assign({ targetBuffer: 500, debts: [] }, extra));
     const finished = row(advice, '2026-10-23');
     ok(!!finished && !Object.hasOwn(finished, 'currentCashUnconfirmed')
       && (extra !== OPENING_UNKNOWN || (finished.balanceAfterDeductions == null
@@ -232,7 +233,7 @@ console.log('\n=== a released later period never counts an unknown bill amount a
   ];
   const ESTIMATES = { '2026-10-23': 1600, '2026-11-06': 2800, '2026-11-20': 1600, '2026-12-04': 2800, '2026-12-18': 2800 };
   for (const [label, bill, unknownStarts] of SHAPES) {
-    const a = F.recommend(withBill(bill), AS_OF, Object.assign({ targetBuffer: 500, debts: [] }, OPENING_UNKNOWN));
+    const a = recommendWithInventedCards(F, withBill(bill), AS_OF, Object.assign({ targetBuffer: 500, debts: [] }, OPENING_UNKNOWN));
     ok(a.scheduledAmounts && a.scheduledAmounts.status === 'unavailable', `${label}: the scheduled amount reads unknown`);
     const released = views(a);
     for (const start of unknownStarts) {
@@ -245,7 +246,7 @@ console.log('\n=== a released later period never counts an unknown bill amount a
       `${label}: every other released period keeps its own hand-derived estimate`,
       JSON.stringify(others.map(p => [p.start, p.balanceAfterDeductions])));
   }
-  const undated = F.recommend(withBill({ ...water, amount: 40, frequency: 'monthly', confidence: 'estimated' }), AS_OF,
+  const undated = recommendWithInventedCards(F, withBill({ ...water, amount: 40, frequency: 'monthly', confidence: 'estimated' }), AS_OF,
     Object.assign({ targetBuffer: 500, debts: [] }, OPENING_UNKNOWN));
   const releasedUndated = views(undated);
   ok(releasedUndated.length > 0 && releasedUndated.every(unknownIn),

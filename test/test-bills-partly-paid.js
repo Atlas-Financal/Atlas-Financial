@@ -32,7 +32,9 @@ const ok = (cond, label, detail = '') => {
 function worldFor(bill, txs) {
   const w = H.baseWorld();
   w.bills = [bill];
-  w.transactions = txs;
+  // LANE-F F7: an amount-at-least payment settles a recurring bill with qualifying payment history: last month's posted 90 is that history.
+  const priorMonth = bill.rule && bill.rule.settlesWhen === 'amount-at-least' && txs.length ? [pay(90, { date: '2026-09-12' })] : [];
+  w.transactions = priorMonth.concat(txs);
   const r = H.observe(w);
   if (r.error) throw r.error;
   const rec = F.recommend(r.plan, w.asOf, { currentPeriodActuals: r.packet });

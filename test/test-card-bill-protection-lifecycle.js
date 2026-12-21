@@ -8,6 +8,8 @@ function ok(condition, label) {
   console.log(`  ${condition ? 'PASS' : 'FAIL'}  ${label}`);
 }
 const cents = amount => Math.round(amount * 100);
+// LANE-F F7: the fixture's plan begins a month before the observed occurrence (the previous month's payment is the bill's history).
+const nextMonth = iso => { const [y, m, d] = iso.split('-').map(Number); return `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`; };
 function observe(input) {
   const before = JSON.stringify(input);
   const data = Live.fromObservation({ provider: 'lunchmoney', ...input }).data;
@@ -55,7 +57,7 @@ for (const early of [true, 'next-period']) for (const stage of ['pending', 'post
   ok(target && cents(target.balanceAfterDeductions) === -7321,
     label + ': the owning Budget period keeps one planned deduction');
   const bill = advice.defaultView.bills.find(row => row.id === 'invented-card-service'
-    && row.date === r.data.plan.bills[0].firstDue);
+    && row.date === nextMonth(r.data.plan.bills[0].firstDue));
   ok(bill && cents(bill.planned) === 7321 && (!pending || bill.status !== 'PAID'),
     label + ': planned amount stays intact and pending never becomes Paid');
   ok(sim.cardPurchaseCoverage.payments.every(payment => payment.satisfiesMinimum === false),

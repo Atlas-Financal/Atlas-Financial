@@ -75,9 +75,11 @@
     return refs;
   }
 
-  function heldOutflowCycleSpend(plan, asOf, opts, cycle) {
+  // CORE1-r4 R43 (TL item 2): ownerUnreadableResidual reads the same rows for the Surplus only, when the card-minimum owner cannot be
+  // read: every posted held row's cash is the residual (counted once, never 0); nothing moves to Other spending in this reading.
+  function heldOutflowCycleSpend(plan, asOf, opts, cycle, ownerUnreadableResidual) {
     const packet = currentPeriodActualsPacket(opts);
-    const out = { cents: 0, count: 0, unassignedPosted: new Map(), unexplainedPostedCashCents: 0 };
+    const out = { cents: 0, count: 0, unassignedPosted: new Map(), unexplainedPostedCashCents: 0, unexplainedPosted: [] };
     if (!packet || !Array.isArray(packet.transactions) || !cycle || !savingsDate(cycle.start)) return out;
     const through = savingsDate(cycle.end) && cycle.end < asOf ? cycle.end : asOf;
     const duplicateIds = pendingPostedDuplicateIdSet(packet);
@@ -88,21 +90,36 @@
           || isPossibleReplacementPending(tx, duplicateIds)) continue;
       const cls = heldOf(tx);
       if (!cls || cls.kind !== 'held-outflow') continue;
+      // SEAM1 (Amendment 3.1-3, pp. 8, 16-18): a debit Credit already counts as card cash sent
+      // (unassigned, once) is not also a Budget held residual.
+      if (opts?.budgetPayerEvidence?.cardDebits?.has(tx)) continue;
       // Grok Bot condition 3: whether the card-minimum owner counts this debit
       // is unknown, so the term is Unavailable, never summed as 0.
-      if (cls.cardMinimumUnknown === true) return null;
+      if (cls.cardMinimumUnknown === true && ownerUnreadableResidual !== true) return null;
       const cents = savingsCents(cls.heldAmount ?? Number(tx.amount), true);
       if (cents == null) return null;
       if (!(cents > 0)) continue;
+      if (ownerUnreadableResidual === true) {
+        if (postedUnassignedCashCents(tx, cls.cardMinimumUnknown === true ? { ...cls, cardMinimumUnknown: false } : cls, true) != null) {
+          out.unexplainedPostedCashCents += cents;
+          if (!Number.isSafeInteger(out.unexplainedPostedCashCents)) return null;
+        }
+        continue;
+      }
       out.cents += cents;
       out.count += 1;
       // D6: only the qualified posted portion can move into Other spending.
       // The reader excludes owned debits and keeps just an uncovered share.
       // Existing native withdrawal/transfer evidence rules are unchanged.
-      if (postedUnassignedCashCents(tx, cls) != null) out.unassignedPosted.set(tx, { cents, cls });
+      if (postedUnassignedCashCents(tx, cls) != null && !opts.budgetPayerEvidence?.cardDebits.has(tx)) {
+        out.unassignedPosted.set(tx, { cents, cls });
+      }
       // The residual posted cash that stays held (an own-account transfer, or a transfer a card or line of credit
       // pairs) is still deducted once by Stack, as before D6, and is never listed under Other spending.
-      else if (postedUnassignedCashCents(tx, cls, true) != null) out.unexplainedPostedCashCents += cents;
+      else if (postedUnassignedCashCents(tx, cls, true) != null) {
+        out.unexplainedPostedCashCents += cents;
+        out.unexplainedPosted.push({ id: tx.id ?? null, cents }); // CORE1-r4 R14 (B2b): shown as its own Other spending row
+      }
       if (!Number.isSafeInteger(out.cents)) return null;
     }
     return out;
@@ -130,9 +147,11 @@
   // Payee and Lunch Money category disagree. The category must not silently
   // win (Google + Pets must not become dog food or Other-as-Pets). Represented
   // bills are already handled above this check.
+  // CORE1-r4 R4, B5c (rule 17: Atlas reads the ledger; the ledger category decides the row): a payee never overrides the
+  // category Lunch Money filed the row under, so the Pets category no longer reads as a contradiction (payeeLooksLikePets
+  // is kept for its readers). No category is contradicted by its payee today.
   function payeeDisagreesWithBudgetCategory(tx, categoryId) {
     if (!txHasMerchantIdentity(tx) || !categoryId) return false;
-    if (categoryId === 'pets') return !payeeLooksLikePets(tx);
     return false;
   }
 
@@ -145,7 +164,7 @@
   // exposure and is not a second confirmed spend.
   // `pairs` (optional): filled with the 1:1 pending/posted pairs this function finds, both directions (id -> partner id),
   // so a consumer can read which rows it paired without a second matcher.
-  function pendingPostedDuplicateIdSet(packet, pendingEstimateIds, pairs) {
+  function pendingPostedDuplicateIdSet(packet, pendingEstimateIds, pairs, forHoldRelease = false) {
     const flagged = new Set();
     const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
     const pendingByKey = new Map();
@@ -156,6 +175,8 @@
         flagged.add(String(tx.id));
       }
       if (tx.accountRole === 'household-cash' && tx.cashPurchaseReplacement != null) continue;
+      // An authorization excess is already paired, never another hold.
+      if (tx.cardPendingExcess === true && tx.accountRole === 'revolving-credit' && tx.pending === true && tx.amount > 0) continue;
       const key = spendDuplicateKey(tx);
       if (!key) continue;
       const bucket = transactionPendingState(tx) === 'pending' ? pendingByKey : postedByKey;
@@ -166,6 +187,11 @@
     for (const [key, pendings] of pendingByKey) {
       const posted = postedByKey.get(key) || [];
       if (pendings.length !== 1 || posted.length !== 1) continue;
+      // Dec 17: unlinked card debits count separately. Preserve the
+      // duplicate check for receipts, cash, bills and conflicting evidence.
+      if (!forHoldRelease && [pendings[0], posted[0]].every(tx => tx.accountRole === 'revolving-credit'
+        && tx.amount > 0 && !tx.pendingPostedDuplicate && !tx.pendingPostedAmbiguous
+        && !tx.contradictoryEvidence && !tx.representedBill && !tx.pendingBillCopy)) continue;
       // A different authorization can be a reissue of the same purchase.
       // The exact packet-local link admits its amount only to an estimate.
       const [pending] = pendings;
@@ -224,7 +250,9 @@
     if (!txs) return NO_HOLD_RELEASES;
     const cached = holdReleaseCache.get(txs);
     if (cached && cached.length === txs.length) return cached.result;
-    const duplicateIds = pendingPostedDuplicateIdSet(packet);
+    // Keep both look-alikes out of hold matching. A same-sized pending credit
+    // or a second description match cannot release either purchase.
+    const duplicateIds = pendingPostedDuplicateIdSet(packet, null, null, true);
     // One native id, one row: an id the packet carries more than once is never a leg or a replacement, so no row can
     // be consumed twice and a distinct charge is never hidden behind a repeated release (review 7089951090, finding 3).
     const idCounts = new Map();
@@ -240,7 +268,7 @@
       || tx.cardPaymentIdentity === true
       || NOT_PURCHASE_HINTS.has(typeof tx.kindHint === 'string' ? tx.kindHint.trim().toLowerCase() : '');
     const leg = tx => {
-      if (!tx || tx.id == null || String(tx.id) === '' || transactionPendingState(tx) !== 'pending'
+      if (!tx || tx.cardPendingExcess === true || tx.id == null || String(tx.id) === '' || transactionPendingState(tx) !== 'pending'
         || tx.isGroup === true || duplicateIds.has(String(tx.id)) || repeatedId(tx)
         || tx.pendingPostedAmbiguous === true || tx.contradictoryEvidence === true || notPurchase(tx)) return null;
       const account = tx.atlasAccountId || tx.account;
@@ -571,6 +599,29 @@
         reason: 'unmapped-account',
       };
     }
+    // A returned payment is neither spending nor proof of which debit
+    // reversed. Keep explicit competing evidence out of automatic totals.
+    if (role === 'revolving-credit' && tx.cardPaymentReversal === true && tx.issuerReturnEvidence
+        && tx.pending === false && tx.savingsPostingEvidence === 'posted' && tx.amount > 0) {
+      // A disputed return cannot fall through as a purchase. Its amount
+      // also cannot establish which payment survived.
+      if (tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate
+          || tx.issuerReturnEvidence !== 'posted' || tx.representedBill || tx.linkedBillMisfit || tx.nearDueBillCandidate
+          || tx.pendingBillCopy || tx.isGroup || tx.parentId != null) {
+        return { kind: 'held-outflow', householdSpending: false, categoryId: null, needsConfirmation: true,
+          reason: 'card-return-conflict', includeReason: 'card-return-conflict', atlasRow: null };
+      }
+      return { kind: 'transfer', householdSpending: false, categoryId: null, reason: 'posted-card-return' };
+    }
+    if (tx.billReturnMate && role === 'household-cash' && tx.pending === false && !tx.representedBill) {
+      const rows = (opts?.currentPeriodActuals || opts?.packet)?.transactions;
+      const mate = Array.isArray(rows) && rows.find(row => row.id === tx.billReturnMate);
+      if (mate && mate.billReturnMate === tx.id && mate.atlasAccountId === tx.atlasAccountId
+          && mate.pending === false && !mate.representedBill && mate.amount === -tx.amount
+          && mate.savingsPostingEvidence === 'posted' && tx.savingsPostingEvidence === 'posted') {
+        return { kind: 'bill', categoryId: null, householdSpending: false, reason: 'returned-bill-payment' };
+      }
+    }
     if (isTdCardPaymentIdentity(tx)) {
       return { kind: 'card-payment', categoryId: null, householdSpending: false,
         reason: 'td-card-recipient-identity' };
@@ -631,8 +682,10 @@
     // attributes to exactly one savings item belongs to that item only. It
     // leaves Household and Other; cash movement and card liability stay
     // with their own owners (the card ledger still holds it as a purchase).
+    // CORE1-r4 R13 (amendment 3.5, coordinator default): only the exact goal tag proves Savings paid. A link-only member with no
+    // goal tag is ordinary spending in its own category (or Other); its goal list and Spent read the link evidence, unchanged.
     const itemMember = savingsItemMember(tx, plan, opts);
-    if (itemMember) {
+    if (itemMember && itemMember.tagged === true) {
       return { kind: 'savings-item', categoryId: null, householdSpending: false,
         reason: 'savings-item-attribution', includeReason: 'savings-item-attribution', atlasRow: null,
         occurrenceKey: itemMember.occurrenceKey, direction: itemMember.direction,
@@ -921,9 +974,9 @@
       return spendResult('groceries', 'groceries-category');
     }
     if (matched && matched.id === 'pets') {
-      if (!isDogFoodMerchant(tx)) {
-        return confirmationResult('pets-not-dog-food', 'pets-not-dog-food');
-      }
+      // CORE1-r4 R4, B5c (rule 17): the ledger category decides. A row filed in the category the plan maps to Pets counts in
+      // the Pets row whatever its payee (it was held as pets-not-dog-food and counted in Other spending).
+      if (!isDogFoodMerchant(tx)) return spendResult('pets', 'pets-category');
       return spendResult('pets', 'dog-food-merchant');
     }
     if (matched && matched.id === PERSONAL_SHOPPING_ID) {
@@ -1204,6 +1257,122 @@
     return null;
   }
 
+  // CORE1-r4 R23 (M1, owner rule via the coordinator): a POSTED merchant credit (a price adjustment or refund) identified as a
+  // refund of one named Budget category (identifiedCategoryRefund) nets against that category's spent even when the ledger links
+  // it to no purchase, and even on a card with no purchase from that merchant in the period. This narrows lead option A ("an
+  // unlinked refund never nets") for this shape only; grouped and ledger-linked forms keep their own rules (#1706, #2048).
+  // Pending credits count nowhere. The category's spent is floored at $0: the credit reduces at most the category's own
+  // posted spend in the same window (its confirmed purchases less its ledger-linked refunds); any excess stays unmatched (no
+  // category, not income), listed on its own as before. Several such credits in one category share that room in date then id
+  // order. The card side is unchanged (amendment 3.3(2): the card's Credit pair and walk still ignore the credit), so it counts
+  // once. Returns null when the row is not such a credit (or is outside the window); otherwise { category, matched, excess }.
+  function ownerCategoryCreditShare(tx, packet, plan, opts, from, to) {
+    if (!tx || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted' || tx.isGroup === true || tx.parentId != null) return null;
+    const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
+    const classifyOpts = Object.assign({}, opts || {}, { packet, currentPeriodActuals: packet });
+    const { unposted } = budgetGroupPosting(packet);
+    const inWindow = row => !!row && typeof row.date === 'string' && (!from || row.date >= from) && (!to || row.date <= to)
+      && transactionPendingState(row) === 'posted' && !unposted.has(row) && !skipSplitParent(row, packet);
+    // CORE1-r4 R24 (M1b, VERC-S13): never a card payment, never a Savings-linked refund. Card payment: any evidence the card
+    // detector already reads (the TD "PAYMENT - THANK YOU" credit flag, a card-payment identity, note destination or pair, a
+    // proved payer receipt, a card-payment kind hint), whatever the row's category. Savings: a recorded Savings link naming the
+    // row (the packet's raw link evidence, in any state) or a Savings item membership, however the goal is displayed.
+    const savingsLinked = new Set((packet && packet.savingsLinks && Array.isArray(packet.savingsLinks.evidence) ? packet.savingsLinks.evidence : [])
+      .map(item => item && item.transactionRef).filter(ref => ref != null).map(String));
+    const m1Excluded = row => row.tdCardPaymentCredit === true || row.cardPaymentIdentity === true || row.tdCardPaymentIdentity === true
+      || row.cardPaymentCreditPair === true || !!row.provedPayerReceipt || row.payingSideCardPaymentKind === true
+      || ['cardPaymentNoteDestination', 'cardPaymentDestination', 'minimumCategoryDebt'].some(key => typeof row[key] === 'string' && row[key] !== '')
+      || ['card-payment', 'payment', 'transfer', 'internal-transfer', 'bill-payment'].includes(normalizeCategoryLabel(row.kindHint || ''))
+      || isTdCardPaymentIdentity(row) === true
+      || (row.id != null && savingsLinked.has(String(row.id)))
+      || !!savingsItemMember(row, plan, classifyOpts) || !!savingsItemMember(row, plan, classifyOpts, true);
+    const creditCategory = (row, cls) => {
+      if (row.isGroup === true || row.parentId != null || !(Number(row.amount) < 0) || cls.kind !== 'refund') return null;
+      if (linkedCategoryRefund(row, cls, plan, classifyOpts)) return null;
+      if (m1Excluded(row)) return null; // CORE1-r4 R24 (M1b)
+      return classifyCurrentPeriodTransaction.identifiedCategoryRefund(row, cls, plan, classifyOpts) || null;
+    };
+    if (!inWindow(tx)) return null;
+    const category = creditCategory(tx, classifyCurrentPeriodTransaction(tx, plan, classifyOpts));
+    if (!category) return null;
+    let room = 0;
+    const credits = [];
+    for (const row of txs) {
+      if (!inWindow(row)) continue;
+      const amount = Number(row.amount);
+      if (!isFinite(amount) || amount === 0) continue;
+      const cls = classifyCurrentPeriodTransaction(row, plan, classifyOpts);
+      if (amount > 0) {
+        if (cls.kind === 'spend' && cls.householdSpending === true && cls.categoryId === category
+          && !cls.needsConfirmation && !classificationIncompleteHouseholdSpend(cls)) room += amount;
+      } else if (cls.kind === 'refund') {
+        const linked = linkedCategoryRefund(row, cls, plan, classifyOpts);
+        if (linked === category) {
+          const share = groupedRefundShare(row, packet, plan, classifyOpts);
+          room += share ? -share.matched : amount;
+        } else if (!linked && creditCategory(row, cls) === category) credits.push(row);
+      }
+    }
+    room = Math.max(0, roundCent(room));
+    credits.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
+    for (const row of credits) {
+      const take = Math.min(-Number(row.amount), room);
+      room = roundCent(room - take);
+      if (row === tx) return { category, matched: roundCent(take), excess: roundCent(-Number(tx.amount) - take) };
+    }
+    return null;
+  }
+
+  // Where a pending debit linked to a bill occurrence (packet.representedActuals, sortedPending) stands: 'outside-cycle' (an occurrence outside the
+  // spending cycle of asOf), 'opening-settled' (the plan opening already settled it, effective by asOf), or false (unlinked, unknown, or one of
+  // this cycle's assigned bills, whose pending cash the walk deducts already).
+  function pendingLinkedBillPlace(plan, packet, tx, asOf) {
+    const rows = Array.isArray(packet && packet.representedActuals) ? packet.representedActuals : [];
+    const id = String(tx.id);
+    const link = rows.find(row => row && row.pending === true && row.sortedPending === true && row.date
+      && (String(row.transactionId) === id || (Array.isArray(row.transactionIds) && row.transactionIds.some(item => String(item) === id))));
+    if (!link || !asOf) return false;
+    const cycle = spendingCycle(plan, asOf);
+    if (cycle && (link.date < cycle.start || link.date > cycle.end)) return 'outside-cycle';
+    const opening = plan && plan.opening;
+    return opening && Array.isArray(opening.representedEvents) && opening.representedEvents.some(item => item && item.id === link.id
+      && item.date === link.date && (!Object.prototype.hasOwnProperty.call(item, 'effectiveAsOf') || (typeof item.effectiveAsOf === 'string' && item.effectiveAsOf <= asOf)))
+      ? 'opening-settled' : false;
+  }
+  // TICKFAM6 item 2: the date of the bill occurrence a sorted pending debit is linked to (null when it is not linked).
+  function pendingLinkedOccurrenceDate(packet, tx) {
+    const rows = Array.isArray(packet && packet.representedActuals) ? packet.representedActuals : [];
+    const id = String(tx.id);
+    const link = rows.find(row => row && row.pending === true && row.sortedPending === true && row.date
+      && (String(row.transactionId) === id || (Array.isArray(row.transactionIds) && row.transactionIds.some(item => String(item) === id))));
+    return link ? link.date : null;
+  }
+  // TICKFAM7: the part of a pending debit linked to a bill that is MORE than that bill's plan (all of it when the plan cannot be read). The bill line of a
+  // period deducts the bill's plan once; this excess is spending that line does not deduct.
+  function pendingLinkedExcess(plan, packet, tx) {
+    const rows = Array.isArray(packet && packet.representedActuals) ? packet.representedActuals : [];
+    const id = String(tx.id);
+    const link = rows.find(row => row && row.pending === true && row.sortedPending === true && row.id
+      && (String(row.transactionId) === id || (Array.isArray(row.transactionIds) && row.transactionIds.some(item => String(item) === id))));
+    const bill = link ? ((plan && plan.bills) || []).find(item => item && item.id === link.id) : null;
+    const planned = bill ? Math.abs(Number(bill.amount)) : NaN;
+    const amount = roundCent(Number(tx.amount));
+    return Number.isFinite(planned) && planned > 0 ? Math.max(0, roundCent(amount - planned)) : amount;
+  }
+  // TICKFAM4 item 2: a sorted pending debit linked to one of this cycle's own bills is above that bill's plan (or the plan cannot be read): the walk
+  // deducts the plan only, so a debit dated after the as-of must withhold it, as one dated on or before the as-of does (pendingBillAboveWalk).
+  function pendingLinkedAbovePlan(plan, packet, tx) {
+    const rows = Array.isArray(packet && packet.representedActuals) ? packet.representedActuals : [];
+    const id = String(tx.id);
+    const link = rows.find(row => row && row.pending === true && row.sortedPending === true && row.id
+      && (String(row.transactionId) === id || (Array.isArray(row.transactionIds) && row.transactionIds.some(item => String(item) === id))));
+    if (!link) return false;
+    const bill = ((plan && plan.bills) || []).find(item => item && item.id === link.id);
+    const planned = bill ? Math.abs(Number(bill.amount)) : NaN;
+    const amount = Number(tx.amount);
+    if (!(Number.isFinite(planned) && planned > 0 && Number.isFinite(amount))) return true;
+    return amount > planned + 0.005;
+  }
   function sumCategoryActuals(plan, asOf, periodStart, opts) {
     const out = emptyCategoryActuals();
     const packet = currentPeriodActualsPacket(opts);
@@ -1231,10 +1400,55 @@
       if (state === 'pending') row.pending = roundCent(row.pending + amt);
       else row.posted = roundCent(row.posted + amt);
     };
+    // TICKFAM5 (N1, N2): a pending household-cash debit that matches no bill and is spending (not a bill, transfer, card payment, income...) has left cash
+    // now but is not in the observed cash yet, wherever its own date falls (after the as-of, or in a cycle before this one). Record it ONCE: the walk is
+    // withheld, the active planned close deducts it (deductLinkedPendingBillAhead), the Surplus of the cycle holding its date is lower by it, and so is the
+    // next period's opening (nextPeriodView). The row list is that one record; nothing else counts the debit a second time.
+    const holdUnlinkedPendingSpend = tx => {
+      if (tx.representedBill === true || skipSplitParent(tx, packet)) return;
+      const cls = classifyCurrentPeriodTransaction(tx, plan, classifyOpts);
+      if (!cls || !(cls.kind === 'spend' || cls.kind === 'unclassified')) return;
+      const held = roundCent(Number(tx.amount));
+      out.pendingCashHeldAhead = roundCent((out.pendingCashHeldAhead || 0) + held);
+      out.pendingLinkedBillAhead = roundCent((out.pendingLinkedBillAhead || 0) + held);
+      (out.pendingSpendAheadRows = out.pendingSpendAheadRows || []).push({ date: tx.date, amount: held });
+    };
+    const cycleStartForPrior = periodStart || ((spendingCycle(plan, asOf) || {}).start) || null;
     for (const tx of packet.transactions) {
       if (!tx || !tx.date) continue;
+      if (cycleStartForPrior && tx.date < cycleStartForPrior && !(asOf && tx.date > asOf)
+        && tx.pending === true && tx.accountRole === 'household-cash' && Number(tx.amount) > 0
+        && !isPossibleReplacementPending(tx, duplicateIds)) holdUnlinkedPendingSpend(tx);
       if (periodStart && tx.date < periodStart) continue;
-      if (asOf && tx.date > asOf) continue;
+      if (asOf && tx.date > asOf) {
+        // TICKFAM3: a pending Bills debit dated after the as-of is still a debit now pending, and when the observer linked it to a bill outside this
+        // cycle (or one the opening settled) it encumbers cash as one dated on or before the as-of does (see the linked-bill branch below).
+        // TICKFAM4 item 2: linked to a bill INSIDE this cycle and above that bill's plan, it withholds the walk as a debit dated on or before the as-of does
+        // (the walk deducts the plan only). TICKFAM4 item 6 (class B): a pending household-cash debit dated after the as-of that matches no bill is spending
+        // of the cycle holding its own date. It leaves cash now: the walk is withheld, the active planned close deducts it, and the Surplus of the cycle that
+        // holds its date is lower by it (forecast-recommend deductLinkedPendingBillAhead). Posted rows and everything else dated after the as-of are not read here.
+        const cyc = spendingCycle(plan, asOf);
+        const pendingDebit = tx.pending === true && tx.accountRole === 'household-cash' && Number(tx.amount) > 0
+          && !isPossibleReplacementPending(tx, duplicateIds);
+        if (pendingDebit && tx.representedBill === true) {
+          const where = pendingLinkedBillPlace(plan, packet, tx, asOf);
+          const held = roundCent(Number(tx.amount));
+          if (where) out.pendingCashHeldAhead = roundCent((out.pendingCashHeldAhead || 0) + held);
+          else if (pendingLinkedAbovePlan(plan, packet, tx)) {
+            out.pendingCashHeldAhead = roundCent((out.pendingCashHeldAhead || 0) + held);
+            // TICKFAM8 item B: a bill of THIS cycle: the cycle already deducts its plan; the excess has left cash too (the next period's opening is lower by it).
+            const excess = pendingLinkedExcess(plan, packet, tx);
+            if (excess > 0) (out.pendingOpeningRows = out.pendingOpeningRows || []).push({ amount: excess });
+          }
+          if (where === 'outside-cycle') {
+            out.pendingLinkedBillAhead = roundCent((out.pendingLinkedBillAhead || 0) + held);
+            (out.pendingLinkedOpeningRows = out.pendingLinkedOpeningRows || []).push({ amount: held, date: pendingLinkedOccurrenceDate(packet, tx), excess: pendingLinkedExcess(plan, packet, tx) });
+          }
+          continue;
+        }
+        if (pendingDebit && cyc) holdUnlinkedPendingSpend(tx);
+        continue;
+      }
       if (skipSplitParent(tx, packet)) continue;
       if (isPossibleReplacementPending(tx, duplicateIds)) {
         // A bill payment's pending copy (provider-observe pendingBillCopyIds)
@@ -1258,6 +1472,12 @@
       // held outflow (heldOutflowReader is the one rule).
       const cls = heldOf(tx, baseCls);
       const state = transactionPendingState(tx);
+      // TICKFAM6 item 1: an ordinary pending household-cash debit of this cycle (on or before the as-of) that matches no bill has left cash that the next period's
+      // opening is read from (see holdUnlinkedPendingSpend). Counted for that opening only; this cycle's figures already count it as they always did. A debit not in plan
+      // currency is left as it was (the current figures are withheld for it, and a foreign pending twin of a posted payment must not be counted a second time).
+      if (state === 'pending' && tx.accountRole === 'household-cash' && amt > 0 && tx.representedBill !== true && (cls.kind === 'spend' || cls.kind === 'unclassified')
+        && tx.currency === 'cad' && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed
+        && cycleStartForPrior && tx.date >= cycleStartForPrior) (out.pendingOpeningRows = out.pendingOpeningRows || []).push({ amount: roundCent(amt) });
       // Additional visibility only: collect the outgoing e-transfer review
       // population before the kind branches below continue past these rows.
       // Nothing here feeds back into any total or classification. It reads the
@@ -1297,6 +1517,32 @@
         if (cls.reason === 'near-due-bill-unconfirmed' && tx.nearDueBillCandidate
           && (tx.nearDueBillCandidate.pendingOnlyOccurrence === true
             || tx.nearDueBillCandidate.pendingDebit === true)) { out.unclassified.count += 1; recordHeld(tx, cls); }
+        // CORE1-r4 R20 (E1): held on the next cycle's occurrence, a pending debit still encumbers cash now (see apply-r20 3).
+        if (state === 'pending' && cls.reason === 'near-due-bill-unconfirmed' && tx.nearDueBillCandidate
+          && tx.accountRole === 'household-cash' && amt > 0) {
+          const ownCycle = spendingCycle(plan, tx.date);
+          if (ownCycle && tx.nearDueBillCandidate.date > ownCycle.end) {
+            out.pendingCashHeldAhead = roundCent((out.pendingCashHeldAhead || 0) + amt);
+          }
+        }
+        // TICKFAM2 (VERC-TICKFAM finding 2): a pending Bills debit the observer LINKED to a bill occurrence (a sorted pending payment) still
+        // encumbers cash now when that occurrence is not one of this cycle's assigned bills, whose pending cash the walk already deducts
+        // (operatingBills): an occurrence of the NEXT cycle, one of an earlier cycle, or one the plan opening already settled. As held ahead
+        // above, the walk stays withheld until the debit posts; the bill stays marked paid by its pending payment for the Bills close.
+        else if (state === 'pending' && tx.representedBill === true && tx.accountRole === 'household-cash' && amt > 0) {
+          const where = pendingLinkedBillPlace(plan, packet, tx, asOf);
+          if (where) out.pendingCashHeldAhead = roundCent((out.pendingCashHeldAhead || 0) + amt);
+          // TICKFAM8 item B: a bill of THIS cycle (not settled by the opening) above its plan: the excess has left cash beyond what the cycle deducts.
+          else if (pendingLinkedAbovePlan(plan, packet, tx)) {
+            const excess = pendingLinkedExcess(plan, packet, tx);
+            if (excess > 0) (out.pendingOpeningRows = out.pendingOpeningRows || []).push({ amount: excess });
+          }
+          // Only an occurrence outside this cycle is in no assigned bill of the cycle's planned close; one the opening settled is in it.
+          if (where === 'outside-cycle') {
+            out.pendingLinkedBillAhead = roundCent((out.pendingLinkedBillAhead || 0) + amt);
+            (out.pendingLinkedOpeningRows = out.pendingLinkedOpeningRows || []).push({ amount: roundCent(amt), date: pendingLinkedOccurrenceDate(packet, tx), excess: pendingLinkedExcess(plan, packet, tx) });
+          }
+        }
         continue;
       }
       if (unpostedGroupRows.has(tx) && ['spend', 'unclassified', 'refund'].includes(cls.kind)) {
@@ -1315,12 +1561,20 @@
         // that period's window, so it never rewrites the closed period.
         const share = groupedRefundShare(tx, packet, plan, classifyOpts);
         const refundCat = state === 'posted' && !(share && share.matched <= 0) ? linkedCategoryRefund(tx, cls, plan, classifyOpts) : null;
+        // CORE1-r4 R23 (M1): an unlinked posted merchant credit of one named category nets up to the category's posted spend.
+        const ownerCredit = !refundCat && !share ? ownerCategoryCreditShare(tx, packet, plan, opts, periodStart, asOf) : null;
         if (refundCat) {
           if (!out.byId.has(refundCat)) out.byId.set(refundCat, { posted: 0, pending: 0, count: 0 });
           const row = out.byId.get(refundCat);
           row.count += 1;
           add(row, state, share ? -share.matched : amt);
           if (share && share.excess > 0) out.excluded.refunds = roundCent((out.excluded.refunds || 0) - share.excess);
+        } else if (ownerCredit && ownerCredit.matched > 0) {
+          if (!out.byId.has(ownerCredit.category)) out.byId.set(ownerCredit.category, { posted: 0, pending: 0, count: 0 });
+          const row = out.byId.get(ownerCredit.category);
+          row.count += 1;
+          add(row, 'posted', -ownerCredit.matched);
+          if (ownerCredit.excess > 0) out.excluded.refunds = roundCent((out.excluded.refunds || 0) - ownerCredit.excess);
         } else {
           out.excluded.refunds = roundCent((out.excluded.refunds || 0) + amt);
         }
@@ -1641,5 +1895,6 @@
   return {
     otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
+    ownerCategoryCreditShare,
   };
 });

@@ -16,6 +16,7 @@
  *
  * `node test/test-early-income-settlement.js`
  */
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const F = require('../public/forecast.js');
 const { H, childBenefit, rent } = require('./fixtures/early-income-settlement-worlds');
 
@@ -30,7 +31,7 @@ function run(w) {
   if (error) throw error;
   const asOf = data.plan.opening.asOf;
   const opts = { debts: data.debts, targetBuffer: 0, currentPeriodActuals: packet };
-  const advice = F.recommend(data.plan, asOf, opts);
+  const advice = recommendWithInventedCards(F, data.plan, asOf, opts);
   const walk = F.expandEvents(data.plan, asOf, F.addDays(asOf, 21), opts)
     .filter(e => e.kind === 'income').map(e => e.id + '@' + e.date);
   const rows = ((advice.defaultView && advice.defaultView.calendarPeriods) || [])

@@ -37,12 +37,14 @@ function invented(day) {
     } },
     accountMap: { provider: 'lunchmoney', schema: 'atlas-provider-account-map/v1', scope: 'owner-observed', mappings: ids.map((id, i) =>
       ({ providerAccountId: 'invented-account-' + i, atlasRole: 'household-cash', canonical: { id, collection: 'cash' } })) },
-    identity: { rules: [], billPaymentPayees: [] },
+    identity: { rules: [{ eventId: 'payroll', payeePattern: 'Invented payroll', atlasAccountId: 'chequing-a', direction: 'credit' }], billPaymentPayees: [] },
     payload: { provider: 'lunchmoney', fetchedAt: day + 'T18:00:00Z',
       accounts: cash.map((row, i) => ({ id: 'invented-account-' + i, name: 'Invented provider cash ' + i,
         currency: 'cad', balance: row.value, balance_as_of: day + 'T17:59:00Z', updated_at: day + 'T17:59:00Z' })),
-      categories: [{ id: 'invented-category', name: 'Groceries' }], tags: [],
-      transactions: [{ id: 'invented-transaction', account_id: 'invented-account-1', date: START, amount: '12.34', currency: 'cad',
+      categories: [{ id: 'invented-category', name: 'Groceries' }, { id: 'invented-income', name: 'Payroll', is_income: true }], tags: [],
+      transactions: [{ id: 'invented-pay', account_id: 'invented-account-0', date: START, amount: '-200.00', currency: 'cad',
+        category_id: 'invented-income', payee: 'Invented payroll', original_name: 'INVENTED PAYROLL', is_pending: false, updated_at: day + 'T17:58:00Z' },
+        { id: 'invented-transaction', account_id: 'invented-account-1', date: START, amount: '12.34', currency: 'cad',
         category_id: 'invented-category', payee: 'Invented Market', original_name: 'INVENTED MARKET SOURCE',
         is_pending: false, updated_at: day + 'T17:58:00Z' }],
       transactionWindow: { startDate: START, endDate: day, complete: true, hasMore: false, truncated: false },
@@ -483,8 +485,8 @@ const closingRow = (start, end) => ({ kind: 'closing', period: { start, end } })
     for (let i = 0; i < 40; i++) { now += 15 * MIN; await owner.tick(); }
     owner = boot();
     for (let i = 0; i < 40; i++) { now += 15 * MIN; await owner.tick(); }
-    eq([first, saved], ['appended', true], 'the real observation path saves the invented closing');
-    eq(meCalls(), 1, 'once the closing exists, no later tick or restart reads the provider');
+    eq([first, saved], ['history-closing-incomplete', false], 'the real observation path refuses to save a close from this source-incomplete invented reading (D15)');
+    eq(meCalls() >= 2 && meCalls() <= 6, true, 'refused attempts are retried at most once per window, six a day: ' + meCalls());
     eq(calls.every(c => c.startsWith('GET ')), true, 'every provider request is a GET');
     eq(store.appends.every(c => c.content.kind === 'closing'), true, 'only closing records are written');
     eq(Object.keys(require.cache).some(f => /server-live-refresh\.js$/.test(f)), false, 'the served refresh and its observation memory are never loaded');

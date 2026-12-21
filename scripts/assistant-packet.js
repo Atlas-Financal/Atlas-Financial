@@ -490,6 +490,14 @@ function projectStackBills(advice) {
   if (!Array.isArray(view?.bills)) return null;
   return stackBillRows(view).map(row => {
     const mark = billPaymentMark(row);
+    // The active fixed-bill row keeps its scheduled amount. Its posted
+    // partial is already in the action's actual and remaining fields.
+    // Keep the existing evidence vocabulary and never claim a full payment.
+    const postedPartial = view.role === 'active' && !view.capturedClose && row.kind === 'bill'
+      && row.stackBillPaymentEvidence === 'pending' && row.stackBillPaid === false
+      && row.paymentState === 'partly-paid' && row.partlyPaidRemainder === true
+      && row.settlement === 'represented' && row.shortfallTrust === 'calculated' && !row.paymentPending
+      && Number.isFinite(row.actual) && row.actual > 0 && Number.isFinite(row.remaining) && row.remaining > 0;
     return {
       id: clipPacketText(row.id, 80),
       label: clipPacketText(row.label || row.name, 120),
@@ -497,7 +505,7 @@ function projectStackBills(advice) {
       amount: Number.isFinite(row.stackBillAmount) ? row.stackBillAmount : null,
       amountTrust: row.stackBillAmountTrust ?? null,
       stackBillPaid: typeof row.stackBillPaid === 'boolean' ? row.stackBillPaid : null,
-      stackBillPaymentEvidence: row.stackBillPaymentEvidence ?? null,
+      stackBillPaymentEvidence: postedPartial ? 'posted-differs' : row.stackBillPaymentEvidence ?? null,
       paidCheck: mark === null ? null : mark === 'paid',
     };
   });
@@ -778,13 +786,10 @@ function savingsStatusWordOrCode(value) {
 }
 
 // The Savings card's Completed badge for a row the packet already lists (#2430, Dale 2026-12-10 21:54 UTC on #821: "The assistant
-// gets the Completed fact only"). Qualified as the card qualifies it (public/stack-cards.js): an owner-closed goal is badged
-// whenever Forecast publishes its completion; any other goal only when that completion carries a published goal amount. Only the
-// completion's own published trust word is carried, never raised: no goal amount (not even a null), no totals, no new row.
+// gets the Completed fact only"). Like the card, expose it whenever Forecast publishes completion.
 function completedFact(detail) {
   const done = detail && detail.completed && typeof detail.completed === 'object' ? detail.completed : null;
   if (!done) return null;
-  if (detail.ownerPaid !== true && !(typeof done.plannedCost === 'number' && Number.isFinite(done.plannedCost))) return null;
   return { trust: savingsStatusWord(done.trust) };
 }
 // Item answers are a separate bounded projection. Keep savingsStatus
@@ -807,8 +812,10 @@ function projectSavingsItems(data, advice) {
     const sheetOnly = published?.commitmentCost?.taggedSpend?.sheetOnly === true;
     const detail = sheetOnly ? { key: published.key, label: published.label, ownerPaid: published.ownerPaid } : published;
     const id = detail?.key ?? row?.id;
-    const amount = detail?.ownerPaid ? null : detail?.itemFunding ? detail.itemFunding.funded.amount : row?.saved;
-    const trust = detail?.itemFunding ? detail.itemFunding.funded.trust : row?.trust;
+    // SR2: the sheet detail's funded field is the gross display figure; the assistant keeps the net share projection.
+    const fundedFigure = detail?.itemFunding?.fundedNet ?? detail?.itemFunding?.funded;
+    const amount = detail?.ownerPaid ? null : detail?.itemFunding ? fundedFigure?.amount : row?.saved;
+    const trust = detail?.itemFunding ? fundedFigure?.trust : row?.trust;
     const basis = detail?.fundingBasis;
     const spend = detail && Forecast.savingsLinkTarget.displaySpend(detail, Forecast.budgetAsOf(data), data.liveOverlay);
     const spent = spend?.status === 'known' && Number.isFinite(spend.amount)
@@ -1215,7 +1222,8 @@ function currentCreditRepayments(credit) {
     status: 'ok',
     source: 'Forecast.payPeriodViews.stackSummary.credit.lines',
     ...(unconfirmedPaymentCount ? { unconfirmedPaymentCount } : {}),
-    lines: lines.map(({ id, label, paidBack, target, cardActivityHold, cardActivityAsOf, confirmedPaymentSent }) => {
+    lines: lines.map(({ id, label, paidBack, target, cardActivityHold, cardActivityAsOf, confirmedPaymentSent,
+      state, spent, currentPurchaseRepayment }) => {
       if (cardActivityHold === true) {
         // The hosted Budget page can show the dated card reading; this
         // packet's current-only fields must not repeat it as the new reading.
@@ -1226,7 +1234,21 @@ function currentCreditRepayments(credit) {
           ...(cardActivityAsOf
             ? { retainedAsOf: cardActivityAsOf } : {}) };
       }
-      // Stack withholds a zero target when Forecast could not establish new charges.
+      // Match the current Credit row (StackCredit.readLine). A payment of
+      // prior debt is not repayment of this period's spending. The existing
+      // target slot carries that same row's divisor, never a fallback minimum.
+      if (id !== 'heloc' && state !== 'not-a-spend-card') {
+        const charges = Number.isFinite(spent?.amount) ? money(spent.amount) : null;
+        const repaid = charges != null && Number.isFinite(currentPurchaseRepayment?.amount)
+          ? money(currentPurchaseRepayment.amount) : null;
+        return {
+          id, label, paidBack: repaid,
+          paidBackTrust: repaid == null ? 'unavailable' : currentPurchaseRepayment.trust,
+          paidBackIncludesPending: false,
+          target: charges, newChargesUnavailable: charges == null,
+        };
+      }
+      // The facility retains its separate transfer and target measures.
       const chargesUnknown = target?.reasons?.includes('new-charges-unavailable') === true;
       return {
         id, label,

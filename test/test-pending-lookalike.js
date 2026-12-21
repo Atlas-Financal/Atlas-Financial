@@ -111,9 +111,10 @@ check('the same uncertainty reaches Other spending and the reserve that uses its
   const period = periodFor(packet);
   const other = period.householdBudget.find(row => row.otherSpending);
   // With no Other target, 6.50 posted + 6.50 possible pending gives an
-  // estimated 13.00 Other hold on top of the 300.00 + 100.00 targets.
+  // estimated 13.00 Other spent. RP-BILLS rule 3.7 (one Budget pot, max(budgeted, spent)): the pot is
+  // max(300.00 + 100.00, 13.00) = 400.00, so the hold is 400, not 400 + 13 = 413; the estimate still marks it.
   assert.deepEqual([other.spent, other.trust, other.estimateReason], [13, 'estimated', 'possible-duplicate']);
-  assert.deepEqual([period.budgetHold, period.budgetHoldTrust], [413, 'estimated']);
+  assert.deepEqual([period.budgetHold, period.budgetHoldTrust], [400, 'estimated']);
 });
 
 check('missing, malformed or conflicting predecessors leave the look-alike unresolved', () => {

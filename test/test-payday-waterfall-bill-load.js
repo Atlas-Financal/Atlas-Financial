@@ -15,6 +15,7 @@
  * `node test/test-payday-waterfall-bill-load.js`
  */
 const F = require('../public/forecast.js');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -111,7 +112,7 @@ function frozenPlan(extraBills, representedEvents) {
 }
 
 function recommend(plan, extra) {
-  return F.recommend(plan, MID, Object.assign({
+  return recommendWithInventedCards(F, plan, MID, Object.assign({
     targetBuffer: plan.defaults && plan.defaults.targetBuffer,
     debts: [],
   }, extra || {}));
@@ -247,8 +248,8 @@ console.log('\n=== 5. Card-paid reserved bill is not deducted twice ===');
     plan.obligations = obligations;
     return plan;
   }
-  const unpaid = F.recommend(cardPlan([]), MID, { targetBuffer: 0, debts });
-  const paidBell = F.recommend(cardPlan([{ id: 'bell', date: '2026-09-01' }]), MID, {
+  const unpaid = recommendWithInventedCards(F, cardPlan([]), MID, { targetBuffer: 0, debts });
+  const paidBell = recommendWithInventedCards(F, cardPlan([{ id: 'bell', date: '2026-09-01' }]), MID, {
     targetBuffer: 0, debts,
   });
   const stateA = period(unpaid.defaultView, 'this-pay-period');
@@ -295,7 +296,7 @@ console.log('\n=== 6. Paid-before-opening: BAD keeps the full load; only the cas
     commitments: [],
     budget: { categories: [] },
   };
-  const advice = F.recommend(plan, MID, {
+  const advice = recommendWithInventedCards(F, plan, MID, {
     targetBuffer: 0,
     debts: [],
     representedEvents: [{ id: 'pre-open', date: '2026-09-01' }],

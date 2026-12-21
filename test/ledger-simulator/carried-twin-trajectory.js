@@ -4,12 +4,12 @@ const assert = require('node:assert/strict');
 const Live = require('../../scripts/live-plan');
 
 // The boundary of the carried-twin card coverage exemption (the engine reads; the packet no longer carries a trajectory) (#1846; owner decision on #821). Card coverage that is
-// unavailable withholds the assistant packet's trajectory. The one exemption is the carried single twin of #1727:
-// the invented Travel card has one unresolved pending/posted twin (the pending row may already be the posted
-// purchase, with no provider link) and its posted balance is the dated opening's own, so its last known pending is
-// carried. There the trajectory keeps showing, as before. Anything else beside that twin (a second ambiguous pair,
-// a card credit whose source is unconfirmed) is another coverage problem, and the trajectory is withheld.
-// A twin whose posted balance moved carries nothing and is not exempt. Invented world only.
+// unavailable withholds the assistant packet's trajectory. Under the TL "both count" ruling (lane A; amendment 3.3
+// dispositions: unlinked look-alikes stay separate) an unlinked purchase twin on the invented Travel card is two known
+// purchases: its pending is known, nothing is carried, and it is no coverage problem, with a second pair, a card credit
+// of unconfirmed source, a moved posted balance, an unknown opening pending, a second card or a low Bills balance beside
+// it (HANDA1 3b). The ambiguity that still withholds is the card PAYMENT-credit twin (Reproduction A) and the cross-card
+// pair (Reproduction B), unchanged below. Invented world only.
 const pending = { is_pending: true, status: 'pending' };
 const aggregate = require.resolve('../fixtures/card-coverage-aggregate-world');
 
@@ -56,36 +56,29 @@ function proveCarriedTwinTrajectory() {
   const purchase = (amount, extra) => ['card', amount, null, 'purchase', extra];
   const twin = [purchase(60), purchase(60, pending)];
 
-  // Carried single twin: the trajectory keeps its months.
+  // TL ruling "both count": an unlinked purchase twin is two known purchases. No coverage problem, nothing carried.
   const carried = read(twin, 60, 0);
-  assert.equal(carried.card.pendingUnknown, true);
-  assert.ok(carried.card.pendingCarriedAsOf, 'the last known pending is carried');
-  assert.deepEqual(carried.issues, { status: 'unavailable', codes: ['coverage-replacement-ambiguous', 'coverage-replacement-ambiguous'] },
-    'the one twin keeps the card coverage withheld');
+  assert.equal(carried.card.pendingUnknown, false, 'both count: the unlinked purchase twin is known');
+  assert.equal(carried.card.pendingCarriedAsOf, undefined, 'nothing is carried');
+  assert.deepEqual(carried.issues, { status: 'ready', codes: [] }, 'the twin no longer withholds card coverage');
 
-  // Carried twin plus a second ambiguous pair: withheld.
   const second = read([...twin, purchase(45), purchase(45, pending)], 105, 0);
-  assert.ok(second.card.pendingCarriedAsOf, 'the first twin is still carried');
-  assert.equal(second.issues.status, 'unavailable');
-  assert.equal(second.issues.codes.length, 4, 'two pairs, four withheld rows');
+  assert.equal(second.card.pendingUnknown, false);
+  assert.deepEqual(second.issues, { status: 'ready', codes: [] }, 'two unlinked pairs: four known purchases');
 
-  // Carried twin plus a card credit whose payment source is unconfirmed: withheld.
+  // A card credit whose payment source is unconfirmed stays an estimate basis; it releases nothing.
   const credit = read([...twin, ['card', -25, null, 'credit']], 35, 0);
-  assert.ok(credit.card.pendingCarriedAsOf, 'the twin is still carried');
-  assert.equal(credit.issues.status, 'unavailable');
-  assert.ok(credit.issues.codes.length > 2 && credit.issues.codes.includes('coverage-payment-source-unconfirmed'),
-    'the card credit adds its own coverage problem');
+  assert.equal(credit.card.pendingUnknown, false);
+  assert.deepEqual(credit.issues, { status: 'ready', codes: [] });
 
-  // The same twin with the posted balance moved since the opening carries nothing and is not exempt.
   const moved = read(twin, 60, -60);
-  assert.equal(moved.card.pendingUnknown, true);
+  assert.equal(moved.card.pendingUnknown, false);
   assert.equal(moved.card.pendingCarriedAsOf, undefined, 'posted moved: nothing carries');
 
-  // The same twin whose dated opening did not know the pending has no last known pending to carry: not exempt.
   const unknownOpening = read(twin, 60, 0, true);
-  assert.equal(unknownOpening.card.pendingUnknown, true);
+  assert.equal(unknownOpening.card.pendingUnknown, false);
   assert.equal(unknownOpening.card.pendingCarriedAsOf, undefined, 'an unknown opening pending carries nothing');
-  assert.equal(unknownOpening.issues.status, 'unavailable');
+  assert.equal(unknownOpening.issues.status, 'ready');
 
   // Reproduction A (Carbon, #1846): the ambiguity is a grouped card PAYMENT credit beside an unlinked pending
   // payment credit, not a purchase. Both withheld rows are card credits. Exempting it would count the 25
@@ -118,20 +111,16 @@ function proveCarriedTwinTrajectory() {
   assert.equal(cross.issues.status, 'unavailable');
   assert.deepEqual(cross.issues.codes, ['coverage-replacement-ambiguous', 'coverage-replacement-ambiguous']);
 
-  // The carried purchase twin on one card, and a second card whose posted balance moved since its opening
-  // (an unrelated posted purchase on it): the live overlay moved a card balance, so nothing is exempt.
   const movedOther = read([...twin, ['card2', 30, null, 'purchase']], 60, 0, false,
     { twoCards: true, windowStart: '2026-09-04' });
-  assert.ok(movedOther.card.pendingCarriedAsOf, 'the twin card is still carried');
+  assert.equal(movedOther.card.pendingCarriedAsOf, undefined, 'the twin card carries nothing');
   assert.equal(movedOther.data.debts.find(d => d.id === 'mbna').balance, 30, 'the second card moved (0 to 30)');
-  assert.deepEqual(movedOther.issues, { status: 'unavailable', codes: ['coverage-replacement-ambiguous', 'coverage-replacement-ambiguous'] });
+  assert.deepEqual(movedOther.issues, { status: 'ready', codes: [] });
 
-  // The carried twin, and the Bills balance verified but below the reserve the twin holds: the coverage has a
-  // third withheld problem, so it is not the lone twin.
+  // Bills verified but below the card reserve: a cash shortfall changes cash status, not plan figures (3.1-2).
   const lowBills = read([...twin, ['bills', 450, null, 'purchase']], 60, 0);
-  assert.ok(lowBills.card.pendingCarriedAsOf, 'the twin card is still carried');
-  assert.equal(lowBills.issues.status, 'unavailable');
-  assert.ok(lowBills.issues.codes.includes('coverage-bills-backing-unconfirmed'), 'the Bills backing is a third problem');
+  assert.equal(lowBills.card.pendingCarriedAsOf, undefined);
+  assert.deepEqual(lowBills.issues, { status: 'ready', codes: [] }, 'the Bills shortfall is an estimate basis, not a hold');
 }
 
 module.exports = { proveCarriedTwinTrajectory };

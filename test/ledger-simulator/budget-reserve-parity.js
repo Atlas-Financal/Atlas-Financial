@@ -17,9 +17,12 @@ async function proveBudgetReserveParity() {
   // Each case carries one invented posted 93.72 debit that fits no other row; it is a line item under Other spending.
   // Row 1: spent 1,127.91 is over target, so the reserve rises by the debit and the balance is unchanged (it was deducted separately before).
   // Row 2: spent 230.98 is under the 925 target, so the reserve holds and the balance rises by the debit (381.28 + 93.72).
+  // 3.7 ONE POT (hand): plan 220+85+60+35+45+30+450 = 925. Row 1 spent 1,034.19 + 110.37 + 93.72 = 1,238.28 > 925, so the
+  // Budget deduction is max(925, 1,238.28) = 1,238.28 (the 93.72 counted once). Row 2 spent 341.35 < 925: 925.
+  // BAD is withheld (null) in this fixture (no card evidence / no posted payroll); it is never higher.
   for (const [other, reserve, target, balance, invalidTarget] of [
-    [1034.19, '$1,602.91', '$925', -202.91, false],
-    [137.26, '$925', '$925', 475, false],
+    [1034.19, '$1,238.28', '$925', null, false],
+    [137.26, '$925', '$925', null, false],
     [137.26, '', '', null, true],
   ]) {
     const input = build(other);
@@ -33,9 +36,10 @@ async function proveBudgetReserveParity() {
     assert.ok(card, 'the Budget card rendered');
     const cardReserve = row(card, 'budget-reserve');
     assert.match(waterfall, /Budget/);
-    assert.match(cardReserve, />Budget</);
+    // R14 (owner asked for it to go): the Budget card has no reserve row; the waterfall Budget line is the single home.
+    assert.doesNotMatch(card, /data-row="budget-reserve"/, 'R14: no reserve row on the Budget card');
     assert.equal(value(waterfall), reserve);
-    assert.equal(value(cardReserve), reserve || '—');
+    assert.equal(cardReserve, '', 'R14: the card prints no second Budget figure');
     const heading = card.split('</summary>')[0];
     if (target) assert.ok(heading.includes(target), 'the card keeps the plan target in its spent/target header');
     else assert.doesNotMatch(cardReserve, /\$0/, 'an unpublished reserve does not show a false zero');
@@ -58,7 +62,7 @@ async function proveNoReserveOnRecordedBases(page, start) {
     const changed = { ...view, stackSummary: { ...view.stackSummary, surplus: { ...view.stackSummary.surplus, basis } } };
     return exported.exports.buildCardsHTML({ ...ctx, recommendation: { ...ctx.recommendation, payPeriodViews: [changed] } });
   };
-  assert.match(draw('calculated'), /data-row="budget-reserve"/, 'control: another basis still prints the reserve row');
+  assert.doesNotMatch(draw('calculated'), /data-row="budget-reserve"/, 'control: R14 prints no reserve row on any basis');
   for (const basis of ['last-recorded-snapshot', 'posted-payday-transfer']) {
     const html = draw(basis);
     assert.ok(html.includes('data-stack-card="budget"'), 'the Budget card still renders on ' + basis);

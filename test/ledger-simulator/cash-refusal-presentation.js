@@ -95,11 +95,26 @@ async function proveCashRefusalPresentation() {
   assert.equal(live.active.operatingPlanUnavailable, false, 'mixed keeps the current plan for its independent figures');
   assert.ok([liveSummary.income.total.amount, live.active.budgetHold].every(Number.isFinite),
     'mixed keeps the qualified current-period income and Household hold printing');
-  assert.ok([liveSummary.surplus.amount, live.active.balanceAfterDeductions, live.active.predictedEndingBalance,
-    live.active.available].every(value => value == null),
-    'mixed withholds every figure built on the withheld opening cash (no mixed-day sum)');
-  assert.match(live.waterfall, /Surplus after deductions<\/div>[^\n]*class="wf-dash"/u,
-    'mixed shows a dash for the withheld surplus');
+  // RP-PLAN re-point (amendment 3.3: Surplus always shows a number when income, bills and budget are known; 3.1-2: plan
+  // is separate from cash). Surplus after deductions is income less its deductions; it never reads the opening cash, so a
+  // lagging account does not withhold it. Everything that IS built on the combined opening cash stays withheld, exactly as
+  // before (no mixed-day sum). Hand derivation (an identity over independently published pieces, no product total read):
+  // Surplus = income - bills - Household - mortgage - credit, where income is the period's published income total, bills is
+  // the published Bills "other" part and Household is the published Household hold; to the cent.
+  assert.ok([live.active.balanceAfterDeductions, live.active.predictedEndingBalance, live.active.available]
+    .every(value => value == null), 'mixed withholds every figure built on the withheld opening cash (no mixed-day sum)');
+  const t = liveSummary.surplus.terms || {};
+  const cents = v => Math.round(Number(v) * 100);
+  assert.ok(Number.isFinite(liveSummary.surplus.amount) && [t.income, t.bills, t.household, t.mortgage, t.credit].every(Number.isFinite),
+    'mixed (3.3): income, bills and Budget are known, so Surplus shows a number with all its terms');
+  assert.equal(cents(t.income), cents(liveSummary.income.total.amount), 'mixed (3.3): the Surplus income term is the published period income');
+  assert.equal(cents(t.household), cents(live.active.budgetHold), 'mixed (3.3): the Surplus Household term is the published Household hold');
+  assert.equal(cents(t.bills), cents(liveSummary.bills.other), 'mixed (3.3): the Surplus bills term is the published Bills part');
+  assert.equal(cents(liveSummary.surplus.amount), cents(t.income) - cents(t.bills) - cents(t.household) - cents(t.mortgage) - cents(t.credit),
+    'mixed (3.3): Surplus = income - bills - Household - mortgage - credit, to the cent (no opening cash in it)');
+  const signedExact = v => (v < 0 ? '\u2212' : '+') + '$' + Math.abs(v).toFixed(2).replace(/\.00$/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  assert.ok(live.waterfall.includes('data-source="stackSummary.surplus.amount">' + signedExact(liveSummary.surplus.amount) + '<'),
+    'mixed (3.3) prints the published Surplus on the slab, signed, to the cent (no dash)');
   assert.ok(Number.isFinite(live.next.stackSummary.surplus.amount), 'mixed keeps the next chip printing');
   assert.equal(live.next.opening, null, 'mixed withholds the next opening, projected from unconfirmed cash');
   assert.match(live.trust, /A required spendable-cash balance is dated before today/,

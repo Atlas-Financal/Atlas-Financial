@@ -215,7 +215,9 @@ for (const [kind, amount] of [['credit', -90], ['zero', 0]]) {
 
 {
   // Default rule (no window): the incumbent inherited-pending path is unchanged.
-  const w = world([{ ...HYDRO }], sameId('2026-10-12', '2026-10-16'), '2026-10-16');
+  // LANE-F F7: an inherited pending debit of a recurring bill needs what its posted debit needs, qualifying payment history,
+  // so last month's posted payment is in the world (before the pending row, so the replacement reading is unchanged).
+  const w = world([{ ...HYDRO }], [pay('2026-09-12')].concat(sameId('2026-10-12', '2026-10-16')), '2026-10-16');
   const got = keyOf(hydro(represented(w)));
   ok(JSON.stringify(got) === JSON.stringify(['hydro@2026-10-12<-2026-10-16']),
     'legacy control: without the window, a same-day pending replaced later still inherits as before', JSON.stringify(got));

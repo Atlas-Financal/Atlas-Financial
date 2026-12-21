@@ -61,8 +61,14 @@ const card = (id, date, amount, pending, extra = {}) => ({ id, account_id: 2001,
     const held = pair.cardRows.find(tx => tx.pending), post = pair.cardRows.find(tx => !tx.pending);
     check(held.originalMerchant == null && held.displayedPayee == null && post.originalMerchant === 'SYNTH COFFEE 0042',
       'the held row is still served with no bank description (redaction intact)');
-    check(held.supersededByPostedId === post.id && typeof post.id === 'string' && !/SYNTH|COFFEE/i.test(JSON.stringify(held)),
-      'the held row carries only the posted row local id as the pair (' + held.supersededByPostedId + '); no bank text');
+    // CORE1-r4 R10b (L1b): the held card row carries the ledger's displayed payee for the card sheet only, as the one
+    // named key cardSheetPayee ("Synthetic coffee house"), never the bank description ("SYNTH COFFEE 0042", reference 0042).
+    // The original regex still runs over every other key; the bank text fails anywhere in the row, that key included.
+    const { cardSheetPayee, ...heldRest } = held;
+    check(held.supersededByPostedId === post.id && typeof post.id === 'string'
+      && cardSheetPayee === 'Synthetic coffee house' && !/SYNTH|COFFEE|0042/i.test(JSON.stringify(heldRest))
+      && !/SYNTH COFFEE|0042/i.test(JSON.stringify(held)) && !Object.hasOwn(held, 'bankDescription'),
+      'the held row carries the posted row local id as the pair (' + held.supersededByPostedId + ') and only the named display-payee key cardSheetPayee; no bank text');
     check(pair.spent === base + 4110, 'Groceries counts the purchase once: +41.10 over the fixture, not +82.20 (' + (pair.spent - base) + ')');
 
     console.log('3. Mutant: the same served packet without the carried pair counts it twice');

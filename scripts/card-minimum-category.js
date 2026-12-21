@@ -33,6 +33,13 @@ function categoryDebt(category) {
 }
 
 const STATEMENT_NOTE = 'card-statement-minimum-note';
+// Existing issuer reversal identity. Only its boolean may leave the
+// observer. A merchant refund or an ordinary purchase is not a return.
+function paymentReversal(tx) {
+  // A separate issuer fee is not the payment being returned.
+  if (/^\s*payment reversal fee\s*$/i.test(tx.originalName || tx.payee || '')) return false;
+  return /payment.*revers|revers.*payment/i.test(`${tx.payee || ''} ${tx.originalName || ''}`);
+}
 function statementNote(text) {
   const lines = typeof text === 'string' ? text.split(/\r?\n/).filter(line => /^\s*minimum:/i.test(line)) : [];
   if (!lines.length) return undefined;
@@ -40,6 +47,15 @@ function statementNote(text) {
   if (!match || !iso(match[2])) return null;
   const card = Object.entries(CATEGORIES).find(([name]) => name.slice('Minimum payment - '.length).toLowerCase() === match[1].toLowerCase())?.[1];
   return card ? { card, statementDate: match[2] } : null;
+}
+
+// An unqualified early debit must not settle a minimum by a second,
+// date-only fallback. Reuse the strict parser and never expose the note.
+function precedesMarkedStatement(tx, noted, payeeCard) {
+  const marker = statementNote(tx.notes);
+  // A disagreement between two named cards must not bypass the guard.
+  return !!marker && iso(tx.date) && tx.date < marker.statementDate
+    && [noted, tx.minimumCategoryDebt, payeeCard].some(card => CARD_IDS.has(card));
 }
 
 function observe(input) {
@@ -113,6 +129,12 @@ function observe(input) {
     // The marker assigns purpose to an already identified paying-side card debit.
     if (explicit && ((payeeCard && payeeCard !== explicit.card)
         || ![noted, byCategory, payeeCard].includes(explicit.card))) continue;
+    // A not-yet-closed statement cannot take a
+    // qualifying payment away from the current minimum. Keep the card
+    // conflict checks above, and require the ordinary evidence below.
+    const premature = !!explicit && tx.date < explicit.statementDate;
+    if (premature && !byCategory && !byNote) continue;
+    const assigned = !!explicit && !premature;
     if (!debtId || (tx.pending === true && !pendingCandidate) || tx.contradictoryEvidence === true
         || tx.isGroup || tx.parentId || tx.currency !== 'cad' || tx.isIncome === true
         || !(amount > 0) || !iso(tx.date) || tx.date > asOf || tx.date < window.startDate
@@ -135,15 +157,16 @@ function observe(input) {
     const compatible = [];
     for (const row of rows) {
       // The note names the card; its identity is proved by coverage's pairing.
-      if (!explicit && !byNote && !(pendingCandidate
+      if (!assigned && !byNote && !(pendingCandidate
         ? typeof matchesPendingIdentity === 'function' && matchesPendingIdentity(tx, row)
         : matchesIdentity(tx, row))) continue;
       const debt = (plan.debts || []).find(d => d.id === debtId);
       for (const event of events.filter(e => e.id === row.id && e.kind === 'obligation')) {
         if (tx.date < cycleOpensOn(event.date, debt?.statementCloseDay)
             || tx.date > Forecast.addDays(event.date, 7)) continue;
+        if (premature && tx.date > event.date) continue;
         const original = event.scheduledDate || event.date;
-        if (explicit) {
+        if (assigned) {
           const close = statementCloseForDue?.(original, debt?.statementCloseDay);
           // A moved due date must not change which cycle the note names.
           // If the schedule and effective due point to different closes, the
@@ -175,7 +198,10 @@ function observe(input) {
       verifiedIndependentOwnerDebitIds })) continue;
     // A posted reversal of this categorized movement withdraws derived proof.
     // A generic purchase refund is not silently interpreted as a payment reversal.
-    const reversal = transactions.find(other => other !== tx && other.pending !== true
+    const issuerReturns = transactions.filter(other => other !== tx && other.pending !== true
+      && other.currency === 'cad' && iso(other.date) && other.date >= tx.date && other.date <= asOf
+      && paymentReversal(other) && mapping(other)?.canonical?.id === debtId);
+    const fundingReturns = transactions.filter(other => other !== tx && other.pending !== true
       && other.currency === 'cad' && iso(other.date) && other.date >= tx.date && other.date <= asOf
       && ((other.minimumCategoryDebt === debtId && other.amount < 0
         && mapping(other)?.canonical?.id === map.canonical.id)
@@ -184,32 +210,68 @@ function observe(input) {
           // card category outranks that alias for a funding-side return.
           && (!CARD_IDS.has(other.minimumCategoryDebt) || other.minimumCategoryDebt === debtId)
           && mapping(other)?.canonical?.id === map.canonical.id
-          && matchesReversalIdentity?.(other, target.row))
-        || (/payment.*revers|revers.*payment/i.test(`${other.payee || ''} ${other.originalName || ''}`)
-          && mapping(other)?.canonical?.id === debtId)));
-    if (reversal) {
-      // Proof withdrawn for this card row and occurrence only: no debit or reversal identity, no amount, no text
-      // (Forecast.cardMinimumPendingKeys reads it like pendingPayments). Present only when a withdrawal exists.
+          && matchesReversalIdentity?.(other, target.row))));
+    // Retain only the occurrence and latest qualifying date. A separate
+    // proven survivor still wins in Bills. Never net ambiguous returns.
+    if (fundingReturns.length || issuerReturns.length) {
       const reversals = packet.reversedPayments = packet.reversedPayments || [];
-      const seen = reversals.find(r => r.id === target.row.id && r.scheduledDate === target.original);
-      if (!seen) reversals.push({ id: target.row.id, scheduledDate: target.original, reversedOn: reversal.date });
-      else if (reversal.date > seen.reversedOn) seen.reversedOn = reversal.date;
-      continue;
+      let status = reversals.find(r => r.id === target.row.id && r.scheduledDate === target.original);
+      if (!status) {
+        status = { id: target.row.id, scheduledDate: target.original, reversedOn: tx.date };
+        reversals.push(status);
+      }
+      for (const r of [...fundingReturns, ...issuerReturns]) {
+        if (r.date > status.reversedOn) status.reversedOn = r.date;
+      }
     }
-    hits.push({ tx, map, amount, debitId, explicit: !!explicit, byNote: !!byNote, ...target });
+    if (fundingReturns.length) continue;
+    // A return rejects a single payment. For a closed set of equal
+    // payments only, Forecast can still prove a surviving minimum.
+    if (issuerReturns.some(r => ![r.payee, r.originalName].some(s => /^\s*payment\s+reversed\s*$/i.test(s))
+        || r.pending !== false || isExplicitlyPosted?.(r) !== true
+        || r.contradictoryEvidence || r.isGroup || r.parentId || cents(r.amount) !== amount)) continue;
+    hits.push({ tx, map, amount, debitId, explicit: assigned, premature, byNote: !!byNote,
+      returnCount: issuerReturns.length, ...target });
   }
   for (const hit of hits) {
     const { tx, map, row, original, debitId, byNote, explicit } = hit;
-    // A stable debit cannot confirm several cycles; several debits for one
-    // occurrence are ambiguous in this bounded protocol (no guessed allocation).
-    const cohort = hits.filter(h => h.row.id === row.id && h.original === original);
-    if (transactions.filter(t => t.providerTransactionId === tx.providerTransactionId && t.pending !== true).length !== 1
-        || (cohort.length !== 1 && (!explicit || !cohort.every(h => h.explicit)))) continue;
+    // A stable debit cannot confirm several cycles. Overlap is admitted
+    // only with a valid assignment or proof shared by the entire group.
+    if (transactions.filter(t => t.providerTransactionId === tx.providerTransactionId && t.pending !== true).length !== 1) continue;
+    const same = hits.filter(h => h.row.id === row.id && h.original === original);
+    // A replacement can be near enough to compete for the same receipt.
+    // Only equal, eligible notes may be considered together across a return.
+    const newer = same.filter(h => !h.returnCount);
+    const cohort = !newer.length || same.every(h => !h.explicit && h.byNote
+      && h.amount === hit.amount && h.tx.date <= h.event.date) ? same : newer;
+    if (!cohort.includes(hit)) continue;
+    let groupCandidate = false;
+    if (cohort.length > 1) {
+      // A premature marker cannot undo a valid assignment. When all the
+      // early payments qualify for one minimum, the group must still
+      // pass the independent coverage check below.
+      const statements = Array.isArray(row.statementOccurrences)
+        ? row.statementOccurrences.filter(s => s?.scheduledDate === original && s.confidence === 'confirmed') : [];
+      const minimum = statements.length === 1 ? cents(statements[0].minimum) : null;
+      if (cohort.some(h => h.explicit)) {
+        if (!explicit) continue;
+        // A complete named assignment is sufficient on its own. Never
+        // combine an unmarked debit with a short named assignment.
+        if (!cohort.every(h => h.explicit || h.premature)
+            && (!(minimum > 0) || !cohort.some(h => h.explicit && h.amount >= minimum))) continue;
+      } else {
+        if (!(minimum > 0) || hit.amount < minimum
+            || !cohort.every(h => h.byNote && h.amount === hit.amount && h.tx.date <= h.event.date)) continue;
+        groupCandidate = true;
+      }
+    }
+    if (hit.returnCount && (!groupCandidate || hit.returnCount >= cohort.length)) continue;
     packet.payments.push({ id: row.id, scheduledDate: original, confirmed: true,
       intent: 'minimum', debitId, postedOn: tx.date, amount: tx.amount,
       currency: 'cad', fundingAccountId: map.canonical.id, pending: false, cashIncludedAsOf: asOf,
       movementIdentity: { source: SOURCE, debitId },
       ...(explicit ? { evidence: STATEMENT_NOTE } : byNote ? { evidence: 'card-payment-note', coverageRef: coverageReference(tx), debtId: row.debtId } : {}),
+      ...(groupCandidate ? { groupCandidate: true, returnCount: hit.returnCount } : {}),
       ...(verifiedIndependentOwnerDebitIds.length ? { verifiedIndependentOwnerDebitIds } : {}) });
   }
   // Payment pending: one pending categorized debit for one occurrence, with no
@@ -225,19 +287,42 @@ function observe(input) {
   return packet;
 }
 
-// Keep a note candidate only when card coverage paired that debit, by its
-// note, with a posted PAYMENT - THANK YOU credit on the same card; drop the
-// internal join fields either way. Category evidence passes unchanged.
-function qualifyNotePayments(packet, receipts) {
+// A single ordinary note requires its paired receipt. A complete group
+// proves one household minimum only, without claiming individual links.
+// Drop all internal join fields. Category evidence passes unchanged.
+function qualifyNotePayments(packet, receipts, groups = []) {
   if (!packet || !Array.isArray(packet.payments)) return packet;
   const paired = new Set((receipts || []).filter(r => r && r.debitRef && r.card).map(r => r.debitRef + '|' + r.card));
   const payments = [];
   for (const p of packet.payments) {
     if (p?.evidence !== 'card-payment-note') { payments.push(p); continue; }
-    const { coverageRef, debtId, ...kept } = p;
+    const { coverageRef, debtId, groupCandidate, returnCount, ...kept } = p;
+    if (groupCandidate) {
+      const same = packet.payments.filter(x => x.groupCandidate && x.id === p.id
+        && x.scheduledDate === p.scheduledDate && x.debtId === debtId);
+      const proved = candidates => {
+        const refs = new Set(candidates.map(x => x.coverageRef));
+        // Each debit sees the later returns. The earliest sees all of
+        // them, so summing those counts would subtract the same return twice.
+        const returns = Math.max(...candidates.map(x => x.returnCount || 0));
+        return candidates.length > 1 && refs.size === candidates.length && groups.some(g => g.card === debtId
+          && g.debits.length === candidates.length && new Set(g.debits).size === candidates.length
+          && g.debits.every(ref => refs.has(ref)) && (g.returnCount || 0) === returns);
+      };
+      if (proved(same)) {
+        payments.push({ ...kept, evidence: 'household-minimum-cohort' });
+      } else if (!returnCount && same.some(x => x.returnCount)) {
+        // A later, independently matched payment can stand on its own
+        // when it is outside the earlier receipts' pairing window.
+        const newer = same.filter(x => !x.returnCount);
+        if (newer.length === 1 && coverageRef && paired.has(coverageRef + '|' + debtId)) payments.push(kept);
+        else if (proved(newer)) payments.push({ ...kept, evidence: 'household-minimum-cohort' });
+      }
+      continue;
+    }
     if (coverageRef && paired.has(coverageRef + '|' + debtId)) payments.push(kept);
   }
   return { ...packet, payments };
 }
 
-module.exports = { SOURCE, CATEGORIES, NOTE_CARD_IDS, categoryDebt, observe, qualifyNotePayments };
+module.exports = { SOURCE, CATEGORIES, NOTE_CARD_IDS, categoryDebt, paymentReversal, precedesMarkedStatement, observe, qualifyNotePayments };

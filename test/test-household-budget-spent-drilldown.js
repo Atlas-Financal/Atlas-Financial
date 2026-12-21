@@ -14,6 +14,9 @@
  * or Over against independent arithmetic) and test-stack-budget-transactions.js
  * (list = recon less the pending twin, summing to published Spent).
  *
+ * RP-BUDGET re-point (amendment 3.7, one Budget pot): section 6's Groceries Remaining now also subtracts the room
+ * Groceries lent to Other spending; the pot is max(Σplanned, Σspent).
+ *
  * `node test/test-household-budget-spent-drilldown.js`
  */
 const F = require('../public/forecast.js');
@@ -248,7 +251,10 @@ console.log('\n=== 5b. Forecast recon originalMerchant fallback is independent o
 console.log('\n=== 5c. sanitizer omits merchant on excluded rows; eligible spend still renders ===');
 {
   const plan = syntheticPlan();
-  plan.budget.excluded = [{ from: 'Business', why: 'not household' }];
+  // Amendment 3.9 (owner name N1, Dec 19): Business is only a ledger label and is not on the excluded list. The generic
+  // excluded-row protection (no merchant identity on a row the plan excludes) is kept on an invented excluded label,
+  // and a Business purchase is eligible household spending that renders like any other (checked below).
+  plan.budget.excluded = [{ from: 'Invented excluded', why: 'not household' }];
   const packet = O.sanitizedCurrentPeriodActuals({
     fetchedAt: AS_OF + 'T18:00:00.000Z',
     transactionWindow: { startDate: '2026-08-28', endDate: AS_OF, complete: true },
@@ -265,9 +271,14 @@ console.log('\n=== 5c. sanitizer omits merchant on excluded rows; eligible spend
         isIncome: true, providerAccountId: '1001', providerTransactionId: 'inc-render',
       },
       {
-        date: '2026-08-31', amount: 80, pending: false, savingsPostingEvidence: 'posted', currency: 'cad', categoryLabel: 'Business',
+        date: '2026-08-31', amount: 80, pending: false, savingsPostingEvidence: 'posted', currency: 'cad', categoryLabel: 'Invented excluded',
         payee: 'ACME CORP', originalName: 'ACME CORP',
         providerAccountId: '1001', providerTransactionId: 'biz-render',
+      },
+      {
+        date: '2026-08-31', amount: 33, pending: false, savingsPostingEvidence: 'posted', currency: 'cad', categoryLabel: 'Business',
+        payee: 'BIZ SUPPLY CO', originalName: 'BIZ SUPPLY CO',
+        providerAccountId: '1001', providerTransactionId: 'biz-category-render',
       },
     ],
     representedEventCandidates: [],
@@ -291,7 +302,7 @@ console.log('\n=== 5c. sanitizer omits merchant on excluded rows; eligible spend
   ok(grocery && grocery.displayedPayee === 'Save-On-Foods',
     'sanitizer keeps Save-On-Foods on the eligible grocery');
   ok(income && income.displayedPayee == null && business && business.displayedPayee == null,
-    'sanitizer omits merchant identity on income and excluded business');
+    'sanitizer omits merchant identity on income and on a row of an excluded label');
   const advice = F.recommend(plan, AS_OF, {
     targetBuffer: 500,
     debts,
@@ -302,6 +313,14 @@ console.log('\n=== 5c. sanitizer omits merchant on excluded rows; eligible spend
   ok(groceries && near(groceries.spent, 18.56) && groceries.recon.length === 1
       && groceries.recon[0].displayedPayee === 'Save-On-Foods',
     'Forecast Spent and recon still use the eligible grocery merchant');
+  // Amendment 3.9 hand value: the Business purchase of 33 is household spending, not excluded. It is Other spending
+  // of 33 (the 80 on the invented excluded label is kept out), and its merchant renders like any eligible spend.
+  const businessCategory = (packet.transactions || []).find(tx => Number(tx.amount) === 33);
+  const otherRow = (active.householdBudget || []).find(r => r && r.otherSpending);
+  ok(businessCategory && businessCategory.displayedPayee === 'BIZ SUPPLY CO',
+    'sanitizer keeps the merchant on a Business-category purchase (not excluded, amendment 3.9)');
+  ok(otherRow && near(otherRow.spent, 33) && otherRow.recon.length === 1 && otherRow.recon[0].displayedPayee === 'BIZ SUPPLY CO',
+    'a Business-category purchase is Other spending of 33 with its merchant; the excluded 80 is in no row (amendment 3.9)');
 }
 
 console.log('\n=== 6. Planned, Remaining and the hold sum stay put (Forecast level) ===');
@@ -310,9 +329,21 @@ console.log('\n=== 6. Planned, Remaining and the hold sum stay put (Forecast lev
   const active = period(advice.defaultView, 'this-pay-period');
   const groceries = budgetRow(active, 'groceries');
   ok(near(groceries.planned, 900), 'Groceries Planned remains the cycle hold $900.00');
-  const remaining = roundCent(900 - GROCERY_TOTAL);
-  ok(near(groceries.remaining, remaining),
-    'Groceries Remaining is still planned minus the constructed spent');
+  // RP-BUDGET re-point, rule 3.7 (one Budget pot: the deduction is max(budgeted, spent) over the pot). Other spending
+  // (no plan, spent OTHER_TOTAL = 40.01 + 11.11 = 51.12) is over its 0 plan by 51.12 and borrows that room from the
+  // first row with room, Groceries. Hand values: Groceries Remaining = 900 − 260.26 − 51.12 = 588.62 (was 639.74 =
+  // 900 − 260.26); Groceries hold = 900 − 51.12 = 848.88; pot = max(Σplan 1862.50, Σspent 387.12) = 1862.50.
+  const remaining = roundCent(900 - GROCERY_TOTAL - OTHER_TOTAL);
+  ok(near(remaining, 588.62) && near(groceries.remaining, remaining),
+    'Groceries Remaining is planned minus the constructed spent minus the room it lent Other spending (3.7)',
+    'got ' + groceries.remaining + ' want ' + remaining);
+  ok(near(groceries.pooledRoomLent, OTHER_TOTAL) && near(groceries.hold, roundCent(900 - OTHER_TOTAL)),
+    'Groceries lent exactly the Other spending overage (51.12) and its hold fell by the same amount (3.7)');
+  const sumPlan = (active.householdBudget || []).reduce((s, r) => roundCent(s + (Number(r.planned) || 0)), 0);
+  const sumSpent = (active.householdBudget || []).reduce((s, r) => roundCent(s + (Number(r.spent) || 0)), 0);
+  ok(near(sumPlan, 1862.5) && near(sumSpent, roundCent(GROCERY_TOTAL + FUEL + EATING + OTHER_TOTAL))
+      && near(active.budgetHold, Math.max(sumPlan, sumSpent)) && near(active.budgetHold, 1862.5),
+    'the pot deduction is max(Σplanned, Σspent) = 1862.50 (3.7)');
   ok(near(active.budgetHold, (active.householdBudget || []).reduce(
     (s, r) => roundCent(s + (Number(r.hold) || 0)), 0)),
     'budgetHold remains the sum of row.hold values');

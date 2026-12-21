@@ -41,7 +41,7 @@ async function until(condition, label, ms = 8000) {
 const ENV = { [Pg.ENV_NAME]: URL_VALUE, [Capture.FLAG]: 'on' };
 
 function evidence(day) {
-  const raw = input({ day, cash: [1000, 500, 100], periodStart: START });
+  const raw = input({ day, cash: [1000, 500, 100], periodStart: START, income: true });
   delete raw.kind; delete raw.periodStart;
   const at = raw.capturedAt; delete raw.capturedAt;
   return { raw, now: () => new Date(at) };

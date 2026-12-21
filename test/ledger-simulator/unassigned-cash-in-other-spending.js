@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const H = require('../acceptance/harness.js');
+const { withInventedCards } = require('../lib/invented-card-evidence');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
 const make = args => H.lm({ date: '2026-10-12', account: 'chequing-a', ...args });
@@ -26,8 +27,13 @@ async function proveUnassignedCashInOtherSpending() {
   const cases = [
     { target: 100, txs: [], expected: [40, 100, 900], names: [], prior: 900 },
     { target: 100, txs: [transfer], expected: [65, 100, 900], names: ['ATM Cash Withdrawal'], prior: 875 },
-    { target: 50, txs: [ordinary], expected: [65, 65, 935], names: ['Unassigned cash debit'], prior: 925 },
-    { target: 30, txs: [ordinary], expected: [65, 65, 935], names: ['Unassigned cash debit'], prior: 935 },
+    // Amendment 3.7 (one Budget pot, owner 2026-12-18; tech lead ruling in SWITCH2c): the Budget holds ONE amount, max(budgeted, spent), not a max per row.
+    // Hand arithmetic: budgeted = 400 (other named targets) + 50 (Other target) = 450; spent = 65 (Other: 40 existing + 25 unassigned cash debit).
+    // Household term = max(450, 65) = 450; Surplus = 1400 - 450 = 950. The old per-row rule held 400 + max(50, 65) = 465 and gave 935; 3.7 replaced it.
+    { target: 50, txs: [ordinary], expected: [65, 65, 950], household: 450, delta: 25, names: ['Unassigned cash debit'], prior: 925 },
+    // Same amendment 3.7 rule, applied to the 30 target (SWITCH2c; the ruling named case 3, this case follows from the identical formula, flagged in the report):
+    // budgeted = 400 + 30 = 430, spent 65, household term max(430, 65) = 430, Surplus = 1400 - 430 = 970. The old per-row rule held 400 + max(30, 65) = 465 (935).
+    { target: 30, txs: [ordinary], expected: [65, 65, 970], household: 430, delta: 35, names: ['Unassigned cash debit'], prior: 935 },
     { target: 100, txs: [noteMismatch], expected: [65, 100, 900], names: ['Unassigned cash debit'], prior: 875 },
     { target: 100, txs: [pending], expected: [40, 100, 900], names: [], prior: 900 },
     { target: 100, txs: [pending, replaced], expected: [65, 100, 900], names: ['ATM Cash Withdrawal'], prior: 875 },
@@ -35,8 +41,9 @@ async function proveUnassignedCashInOtherSpending() {
     { target: 100, txs: [mortgageAtm], expected: [65, 100, 900], names: ['ATM Cash Withdrawal'], prior: 875 },
     { target: 100, txs: [mortgageOther], expected: [65, 100, 900], names: ['Unassigned cash debit'], prior: 875 },
   ];
-  for (const { target, txs, expected, names, prior } of cases) {
+  for (const { target, txs, expected, names, prior, household, delta } of cases) {
     const w = H.baseWorld();
+    w.debts = withInventedCards(w.asOf, w.debts || []);
     w.categories.push({ id: MORTGAGE_ID, name: 'Mortgage', is_income: false, exclude_from_totals: false });
     w.budget.push({ id: 'other-spend', label: 'Other spending', class: 'essential', plannedPayday: target,
       targetEffectiveFrom: '2026-10-01', confidence: 'confirmed', from: [] });
@@ -58,9 +65,10 @@ async function proveUnassignedCashInOtherSpending() {
     const surplus = period.stackSummary.surplus;
     assert.deepEqual([other.spent, other.hold, surplus.amount], expected, 'hand-computed spend, hold and Surplus');
     const [spent, reserve] = expected;
-    assert.equal(surplus.terms.household, 400 + reserve);
+    assert.equal(surplus.terms.household, household ?? 400 + reserve);
     assert.equal(period.balanceAfterDeductions, surplus.amount);
-    assert.equal(surplus.amount - prior, Math.min(spent - 40, Math.max(0, target - 40)));
+    // Amendment 3.7 case: the old Surplus (925 = 1400 - 400 - 50 - 25) deducted the 25 debit beside the 50 target; the one pot (450) absorbs all of it, so 950 - 925 = 25.
+    assert.equal(surplus.amount - prior, delta ?? Math.min(spent - 40, Math.max(0, target - 40)));
     assert.ok(!Object.hasOwn(surplus.terms, 'unexplainedPostedCash'));
     assert.doesNotMatch(page.blockHtml('waterfall'), /Unassigned cash debits/);
     assert.equal(other.reconMatchesSpent, true);

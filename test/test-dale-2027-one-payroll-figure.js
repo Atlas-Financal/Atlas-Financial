@@ -16,6 +16,7 @@
  *
  * `node test/test-dale-2027-one-payroll-figure.js`
  */
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const F = require('../public/forecast.js');
 
 let failures = 0;
@@ -127,7 +128,7 @@ console.log('A. the brief repro: as-of 2026-12-24, next payday Jan 1 2027');
 {
   const asOf = '2026-12-24';
   const plan = world(asOf);
-  const advice = F.recommend(plan, asOf, { debts: [] });
+  const advice = recommendWithInventedCards(F, plan, asOf, { debts: [] });
   const ref = budgetRows(advice);
   const jan1 = ref.get('payroll@2027-01-01');
   ok(!!jan1 && jan1.confidence === 'estimated' && jan1.amount !== STREAM,
@@ -144,14 +145,14 @@ console.log('A. the brief repro: as-of 2026-12-24, next payday Jan 1 2027');
   // adjustment that writes the Budget's own 2027 rows into the walk. Equal
   // caps mean the cap reads exactly the Budget figure.
   const bare = world(asOf, { assumptions: false });
-  const oracle = F.recommend(bare, asOf, { debts: [],
+  const oracle = recommendWithInventedCards(F, bare, asOf, { debts: [],
     incomeOccurrenceAdjust: (stream, date) => {
       if (stream.id !== 'payroll' || date < '2027-01-01') return null;
       const row = ref.get('payroll@' + date);
       return row ? { amount: row.amount, confidence: 'estimated' } : { omit: true };
     } });
   ok(oracle.weekly === advice.weekly, 'weekly cap equals the cap of a walk fed the Budget rows by hand');
-  const plain = F.recommend(bare, asOf, { debts: [] });
+  const plain = recommendWithInventedCards(F, bare, asOf, { debts: [] });
   ok(plain.weekly !== advice.weekly,
     'the cap answer depends on the 2027 figure in this world (plain stream gives a different cap)');
 }
@@ -160,7 +161,7 @@ console.log('B. as-of 2026-12-10: 2026 paydays in view stay incumbent');
 {
   const asOf = '2026-12-10';
   const plan = world(asOf);
-  const advice = F.recommend(plan, asOf, { debts: [] });
+  const advice = recommendWithInventedCards(F, plan, asOf, { debts: [] });
   const ref = budgetRows(advice);
   const walk = capWalkEvents(plan, asOf, advice);
   ok(walk.some(e => e.date === '2026-12-18'), 'the Dec 18 2026 cheque is in the walk');
@@ -169,7 +170,7 @@ console.log('B. as-of 2026-12-10: 2026 paydays in view stay incumbent');
   ok(rows.length > 0 && rows.every(r => r.planned === STREAM && r.confidence === 'confirmed'),
     'next-period Dec 18 2026 cheque stays 1,400 confirmed');
   // 2026 is unchanged: identical to the same world with no 2027 regime.
-  const bare = F.recommend(world(asOf, { assumptions: false }), asOf, { debts: [] });
+  const bare = recommendWithInventedCards(F, world(asOf, { assumptions: false }), asOf, { debts: [] });
   const bareRows = nextPeriodIncome(bare, '2026-12-18');
   ok(JSON.stringify(bareRows) === JSON.stringify(rows),
     'next-period 2026 view is identical with and without the 2027 regime');
@@ -179,7 +180,7 @@ console.log('C. no regime: the incumbent stream stays as it was');
 {
   const asOf = '2026-12-24';
   const plan = world(asOf, { assumptions: false });
-  const advice = F.recommend(plan, asOf, { debts: [] });
+  const advice = recommendWithInventedCards(F, plan, asOf, { debts: [] });
   const events = capWalkEvents(plan, asOf, advice);
   ok(events.length > 0 && events.every(e => e.amount === STREAM && e.confidence === 'confirmed'),
     'without payroll planning assumptions every cheque stays 1,400 as declared');
@@ -189,7 +190,7 @@ console.log('D. household income override keeps its what-if amount, tagged estim
 {
   const asOf = '2026-12-24';
   const plan = world(asOf);
-  const advice = F.recommend(plan, asOf, { debts: [], incomeOverrides: { payroll: 2600 } });
+  const advice = recommendWithInventedCards(F, plan, asOf, { debts: [], incomeOverrides: { payroll: 2600 } });
   const events = capWalkEvents(plan, asOf, advice);
   const in2027 = events.filter(e => e.date >= '2027-01-01');
   ok(in2027.length > 0 && in2027.every(e => e.amount === 1200 && e.confidence === 'estimated'),
@@ -200,7 +201,7 @@ console.log('E. a calculator bonus with no plan bonus stream enters the walk onc
 {
   const asOf = '2026-12-24';
   const plan = world(asOf, { assumptions: { bonusRate: 0.1 } });
-  const advice = F.recommend(plan, asOf, { debts: [] });
+  const advice = recommendWithInventedCards(F, plan, asOf, { debts: [] });
   const ref = budgetRows(advice);
   const bonusKeys = Array.from(ref.keys()).filter(k => k.startsWith('payrollBonus@'));
   ok(bonusKeys.length === 1, 'the Budget timeline publishes one 2027 bonus row');
@@ -218,7 +219,7 @@ console.log('G. the advice stays structured-cloneable for the live-read cache');
 {
   const asOf = '2026-12-24';
   const plan = world(asOf, { assumptions: { bonusRate: 0.1 } });
-  const advice = F.recommend(plan, asOf, { debts: [] });
+  const advice = recommendWithInventedCards(F, plan, asOf, { debts: [] });
   let cloned = null;
   try { cloned = structuredClone(advice); } catch (error) { cloned = null; }
   ok(cloned !== null, 'structuredClone(advice) succeeds with a ready 2027 regime');
@@ -257,12 +258,12 @@ console.log('H. a "payroll stops" what-if (override 0) carries no estimated bonu
 {
   const asOf = '2026-12-24';
   const plan = world(asOf, { assumptions: { bonusRate: 0.1 } });
-  const advice = F.recommend(plan, asOf, { debts: [], incomeOverrides: { payroll: 0 } });
+  const advice = recommendWithInventedCards(F, plan, asOf, { debts: [], incomeOverrides: { payroll: 0 } });
   const events = capWalkEvents(plan, asOf, advice);
   ok(!events.some(e => e.date >= '2027-01-01'),
     'no 2027 Dale income at all under a zero payroll override');
   // A later re-simulation reads its own override, not the original call's.
-  const base = F.recommend(plan, asOf, { debts: [] });
+  const base = recommendWithInventedCards(F, plan, asOf, { debts: [] });
   const sim = F.simulate(plan, asOf, Object.assign({}, base.simOptions, {
     weeklyVariable: base.weekly, horizonDays: base.knowledge.days, viewDays: base.knowledge.days,
     viewStart: asOf, incomeOverrides: { payroll: 2600 } }));
@@ -282,13 +283,13 @@ console.log('K. the canonical payrollBonus id is payroll whatever its label (Atl
 {
   const asOf = '2026-12-24';
   const probe = world(asOf, { assumptions: { bonusRate: 0.1 } });
-  const bonusKey = Array.from(budgetRows(F.recommend(probe, asOf, { debts: [] })).keys())
+  const bonusKey = Array.from(budgetRows(recommendWithInventedCards(F, probe, asOf, { debts: [] })).keys())
     .find(k => k.startsWith('payrollBonus@'));
   const bonusDate = bonusKey && bonusKey.split('@')[1];
   const plan = world(asOf, { assumptions: { bonusRate: 0.1 } });
   plan.income.push({ id: 'payrollBonus', label: 'Annual bonus', frequency: 'once',
     date: bonusDate, amount: 500, confidence: 'confirmed' });
-  const advice = F.recommend(plan, asOf, { debts: [] });
+  const advice = recommendWithInventedCards(F, plan, asOf, { debts: [] });
   const ref = budgetRows(advice);
   const row = ref.get('payrollBonus@' + bonusDate);
   const bonus = capWalkEvents(plan, asOf, advice).filter(e => e.id === 'payrollBonus');
@@ -305,12 +306,12 @@ console.log('L. "payroll stops" (override 0) withholds every unevidenced 2027 pa
 {
   const asOf = '2026-12-24';
   const probe = world(asOf, { assumptions: { bonusRate: 0.1 } });
-  const bonusDate = Array.from(budgetRows(F.recommend(probe, asOf, { debts: [] })).keys())
+  const bonusDate = Array.from(budgetRows(recommendWithInventedCards(F, probe, asOf, { debts: [] })).keys())
     .find(k => k.startsWith('payrollBonus@')).split('@')[1];
   const supplied = { kind: 'income', id: 'payrollBonus', label: 'Invented bonus', date: bonusDate,
     amount: 100, confidence: 'estimated' };
   const none = (plan, opts, label) => {
-    const advice = F.recommend(plan, asOf, Object.assign({ debts: [] }, opts));
+    const advice = recommendWithInventedCards(F, plan, asOf, Object.assign({ debts: [] }, opts));
     const live = capWalkDaleIncome(plan, asOf, advice).filter(e => e.date >= '2027-01-01');
     let cloned = null;
     try { cloned = structuredClone(advice); } catch (error) { cloned = null; }
@@ -324,7 +325,7 @@ console.log('L. "payroll stops" (override 0) withholds every unevidenced 2027 pa
   nativeSeaspan.income.push({ id: 'seaspanBonus', label: 'Seaspan bonus', frequency: 'once',
     date: bonusDate, amount: 500, confidence: 'estimated' });
   // Positive control: without the stop that employer-named bonus is in the walk.
-  const unstopped = F.recommend(nativeSeaspan, asOf, { debts: [] });
+  const unstopped = recommendWithInventedCards(F, nativeSeaspan, asOf, { debts: [] });
   ok(capWalkDaleIncome(nativeSeaspan, asOf, unstopped).some(e => e.id === 'seaspanBonus' && e.date === bonusDate),
     'control: without the stop the employer-named seaspanBonus is walked, so the stop check can see it');
   none(nativeSeaspan, { incomeOverrides: { payroll: 0 } },
@@ -339,7 +340,7 @@ console.log('L. "payroll stops" (override 0) withholds every unevidenced 2027 pa
     opening: { representedEvents: [{ id: 'payrollBonus', date: bonusDate }] } });
   received.income.push({ id: 'payrollBonus', label: 'Annual bonus', frequency: 'once',
     date: bonusDate, amount: 500, confidence: 'confirmed' });
-  const advice = F.recommend(received, bonusDate, { debts: [], incomeOverrides: { payroll: 0 } });
+  const advice = recommendWithInventedCards(F, received, bonusDate, { debts: [], incomeOverrides: { payroll: 0 } });
   const glance = [];
   const walk = (o, depth) => {
     if (!o || typeof o !== 'object' || depth > 7) return;
@@ -355,13 +356,13 @@ console.log('J. caller-supplied 2027 payroll extras are reconciled once, as the 
 {
   const asOf = '2026-12-24';
   const plan = world(asOf, { assumptions: { bonusRate: 0.1 } });
-  const bonusDate = Array.from(budgetRows(F.recommend(plan, asOf, { debts: [] })).keys())
+  const bonusDate = Array.from(budgetRows(recommendWithInventedCards(F, plan, asOf, { debts: [] })).keys())
     .filter(k => k.startsWith('payrollBonus@')).map(k => k.split('@')[1])[0];
   const supplied = { kind: 'income', id: 'payrollBonus', label: 'Invented bonus', date: bonusDate,
     amount: 100, confidence: 'estimated' };
   const other = { kind: 'income', id: 'invented-gift', label: 'Invented gift', date: '2027-03-03',
     amount: 250, confidence: 'estimated' };
-  const advice = F.recommend(plan, asOf, { debts: [],
+  const advice = recommendWithInventedCards(F, plan, asOf, { debts: [],
     additionalIncomeEvents: [supplied, { ...supplied }, other] });
   const ref = budgetRows(advice);
   const events = (F.simulate(plan, asOf, Object.assign({}, advice.simOptions, {
@@ -380,7 +381,7 @@ console.log('F. a represented 2027 cheque keeps its incumbent event (evidence wi
 {
   const asOf = '2027-01-01';
   const plan = world(asOf, { opening: { representedEvents: [{ id: 'payroll', date: '2027-01-01' }] } });
-  const advice = F.recommend(plan, asOf, { debts: [] });
+  const advice = recommendWithInventedCards(F, plan, asOf, { debts: [] });
   const events = capWalkEvents(plan, asOf, advice);
   ok(!events.some(e => e.date === '2027-01-01'),
     'the received Jan 1 cheque is not walked again as an estimate');

@@ -145,16 +145,17 @@ async function proveCreditCardActivity() {
   const sheet = one.sheet('travelvisa');
   const charges = part(sheet, 'charges'), payments = part(sheet, 'payments');
   assert.equal((charges.match(/Invented market/g) || []).length, 1, 'posted twin appears once');
-  assert.match(charges, /Invented interest/);
+  // RE-POINT (FL-C2): a card's own interest charge prints its closed label (CORE1-r4 R10b L1b, forecast-card-period.js), not the ledger payee.
+  assert.match(charges, /Interest charge/);
   assert.doesNotMatch(charges, /Earlier period|After cutoff|is-pending/);
   assert.equal((payments.match(/Payment sent/g) || []).length, 1, 'payer debit and issuer receipt are one payment');
   assert.match(payments, /Aug 18[\s\S]*\+\$43/);
   assert.doesNotMatch(payments, /Card-side receipt/);
   // Card-side evidence is internal and no longer on the sheet at all (owner, 2026-12-10; #2005).
   assert.doesNotMatch(sheet, /Card-side receipt|Card-side evidence|Charges out|Payments in/);
-  // One list, in date order: every printed date is not earlier than the one before it.
+  // One list, newest first (display order, public/stack-sheet.js): every printed date is not later than the one before it. RE-POINT (FL-C2).
   const days = rowsOf(activity(sheet, 'transactions')).map(row => row.match(/stack-sheet-txd">([^<]+)</)[1]);
-  assert.ok(days.length >= 3 && days.every((day, i) => !i || Date.parse(day + ' 2026') >= Date.parse(days[i - 1] + ' 2026')), 'the one list is in date order: ' + days.join(', '));
+  assert.ok(days.length >= 3 && days.every((day, i) => !i || Date.parse(day + ' 2026') <= Date.parse(days[i - 1] + ' 2026')), 'the one list is newest first: ' + days.join(', '));
   const line = one.line('travelvisa');
   assert.deepEqual([line.paidBack.amount, line.target.amount, line.deduction.amount], [43, 48, 7]);
   // Of the 48 target, 41 was already counted in Budget. Only the 7 interest

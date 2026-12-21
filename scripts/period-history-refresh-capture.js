@@ -75,7 +75,15 @@ async function captureOnce({ input, store, transferPeriods = [], now = () => new
   try {
     const candidate = History.captureClosing(input, { now });
     const closed = rows.filter(row => row.kind === 'closing');
-    result.closing = await append(candidate, period => closed.some(row => samePeriod(row, period)));
+    // What was not good enough to display is not good enough to save (TL rulings
+    // D15 and G2, the same guard as period-history-auto-capture.js runOnce): a
+    // close whose own source completeness is not complete is a provisional
+    // incomplete close, which does not count as saved history. Save nothing, so
+    // a later complete reading can still save the close. An existing close wins.
+    const exists = period => closed.some(row => samePeriod(row, period));
+    const completeness = candidate.content.sourceCompleteness;
+    result.closing = !exists(candidate.content.period) && (!completeness || completeness.status !== 'complete')
+      ? 'history-closing-incomplete' : await append(candidate, exists);
     // The ordinary qualified refresh already holds the payload. Reproduce each
     // observed surplus through capture; a wake-up hint alone never enters history.
     const starts = new Set(transferPeriods.map(period => period.start));
@@ -93,6 +101,16 @@ async function captureOnce({ input, store, transferPeriods = [], now = () => new
         throw error;
       }
       if (!History.paydayCorrection(correction.content)) continue;
+      // The same guard as the close above (TL rulings D15, G2 and G3): a correction built from a
+      // reading whose own source completeness is not complete is not saved. The read side merges every
+      // correction into the saved close, so one from an incomplete reading would move a saved period's
+      // Surplus from a reading refused as a close. Save nothing and ask again later (a refusal is not
+      // terminal), so a later complete reading can still save it.
+      const proof = correction.content.sourceCompleteness;
+      if (!proof || proof.status !== 'complete') {
+        if (result.closing === 'already-captured') result.closing = 'history-closing-incomplete';
+        continue;
+      }
       const write = await store.append({ enabled: true, candidate: correction });
       if (write.status === 'appended') result.closing = 'appended';
     }
