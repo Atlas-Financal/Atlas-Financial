@@ -1801,7 +1801,7 @@
   // Dale, 2026-11-20: "bills needs the paid/owed". stackSummary.bills.paid is
   // the Bills part ('other': no mortgage, no card minimums) that the payment
   // evidence confirms paid: the sum of the counted amounts of exactly the rows
-  // the page checks (stackBillPaid), in cents. Trust (lead ruling, 2026-11-20):
+  // the page checks (stackBillPaid), and the posted piece of a bill part paid, in cents. Trust (lead ruling, 2026-11-20):
   //   - the split unpublished, or its rows unmarked: paid null, 'unavailable';
   //   - incomplete period coverage outside a later period: keep the positive
   //     sum of checked rows, estimated (OD-045). Withhold an unread or unknown
@@ -1821,8 +1821,11 @@
         || rows.some(row => !isStackFigure(row.stackBillAmount) || typeof row.stackBillPaid !== 'boolean')
         // The marked rows must be the whole Bills part: unmarked rows are unknown, never paid 0.
         || rows.reduce((sum, row) => sum + stackCents(row.stackBillAmount), 0) !== stackCents(bills.other)) return withhold();
-    const paid = rows.filter(row => row.stackBillPaid);
-    const cents = paid.reduce((sum, row) => sum + stackCents(row.stackBillAmount), 0);
+    // A bill part paid (its row reads "Paid / Left") adds the piece that has posted. It gets no check until the rest is paid.
+    const piece = row => !row.stackBillPaid && row.partlyPaidRemainder === true && row.paymentState === 'partly-paid'
+      && row.shortfallTrust === 'calculated' && row.actual > 0 && row.actual < row.stackBillAmount;
+    const paid = rows.filter(row => row.stackBillPaid || piece(row));
+    const cents = paid.reduce((sum, row) => sum + stackCents(row.stackBillPaid ? row.stackBillAmount : row.actual), 0);
     // Complete coverage establishes a zero. Partial coverage only establishes
     // what the checked rows show. A later period's zero stands without evidence.
     const progress = view.budgetProgress;
