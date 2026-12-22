@@ -171,12 +171,13 @@ async function observed(rows, opts = {}) {
   const page = await loadStackPage({ data: Live.fromObservation({ ...input, periods: [] }).data });
   assert.equal(page.status(), 'rendered');
   const view = page.context().recommendation.payPeriodViews.find(v => v.role === 'active');
-  const line = view.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
+  const card = opts.card || 'travelvisa';
+  const line = view.stackSummary.credit.lines.find(l => l.id === card);
   const text = html => String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   const html = page.blockHtml('credit');
-  return { row: text(html.split('<li>').find(s => s.includes('data-stack-sheet="card:travelvisa"')).split('</li>')[0]),
+  return { row: text(html.split('<li>').find(s => s.includes(`data-stack-sheet="card:${card}"`)).split('</li>')[0]),
     head: text((/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span>/.exec(html) || [])[1]),
-    sheet: text(page.sandbox.StackSheet.html(page.context(), 'card:travelvisa')),
+    sheet: text(page.sandbox.StackSheet.html(page.context(), 'card:' + card)),
     held: [line.minimumCovered.value, line.deduction.amount, view.stackSummary.surplus.amount] };
 }
 
@@ -248,4 +249,24 @@ test('a returned payment that names no card: a dash on the sheet, whatever recei
   }
   const noFeed = await read([sent(43, { notes: 'card payment: MBNA' }), sent(-43, { id: 'back', date: '2026-08-20', notes: undefined })], 20, 'mbna');
   assert.match(noFeed.sheet, /Paid back — Still owing — /, noFeed.sheet);
+});
+
+// A fee is no purchase and no payment. On a card that only takes payments it raises that card's "To confirm"; the row still reads
+// the money that left the paying account (OD-043), and the sheet reads the same.
+test('a card without a feed, a fee beside the receipt: the sheet reads the paid figure its row reads', async () => {
+  const opts = { card: 'mbna', payDownOnly: ['mbna'] };
+  const paid = fromBills(43);
+  paid[4] = { ...paid[4], notes: 'card payment: MBNA' };
+  const pendingFee = onFeed(9, 'ANNUAL FEE', 'Bank Fees', { is_pending: true });
+  const buy = onFeed(30, 'Invented grocer', 'Groceries');
+  for (const payee of WORDINGS) {
+    for (const pending of [false, true]) {
+      const back = words(payee, 43, { is_pending: pending });
+      for (const [extra, total] of [[[fee], 25], [[pendingFee], 25], [[fee, charge], 25], [[fee, buy], 39]]) {
+        const page = await observed([paid, back, ...extra], opts);
+        assert.ok(page.row.endsWith(`$43 / $${total}`), page.row);
+        assert.match(page.sheet, /Paid back \$43(\.00)? /, page.sheet);
+      }
+    }
+  }
 });

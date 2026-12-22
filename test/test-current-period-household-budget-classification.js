@@ -2794,17 +2794,24 @@ console.log('\n=== 16b. Exact plural issuer INTEREST CHARGES keeps the revolving
       `${merchant} remains Household`);
   }
   const purchase = walmartTx({ date: '2026-09-08' });
-  const without = actualsPacket([purchase, otherTx()], {
+  // The card itself: its entry, its 25 minimum due in this pay period, and a ledger reference on every row. Without them a
+  // charge on the card leaves the figure blank, and two blanks compare as equal.
+  const cardPlan = { ...plan, obligations: [{ id: 'cashback-minimum', debtId: 'cashback', label: 'Cash Back minimum',
+    effect: 'payment', frequency: 'once', date: '2026-09-09', amount: 25, payingAccount: 'chequing-a', confidence: 'confirmed' }] };
+  const cardDebts = [...debts, { id: 'cashback', label: 'TD Cash Back Visa', secured: false, structure: 'Revolving',
+    balance: 400, rate: 20.99, payment: 25, pending: 0 }];
+  const referenced = tx => ({ ...tx, coverageRef: 'invented-' + tx.id });
+  const without = actualsPacket([purchase, otherTx()].map(referenced), {
     observationAsOf: '2026-09-08', coverageThrough: '2026-09-08',
   });
-  const withPlural = { ...without, transactions: [...without.transactions, plural] };
-  const advice = packet => F.recommend(plan, '2026-09-08', {
-    debts, targetBuffer: 500, currentPeriodActuals: packet,
+  const withPlural = { ...without, transactions: [...without.transactions, referenced(plural)] };
+  const advice = packet => F.recommend(cardPlan, '2026-09-08', {
+    debts: cardDebts, targetBuffer: 500, currentPeriodActuals: packet,
   });
   const before = advice(without);
   const after = advice(withPlural);
   const active = period(after.defaultView, 'this-pay-period');
-  const action = F.currentPeriodAction(plan, '2026-09-08', { debts, currentPeriodActuals: withPlural });
+  const action = F.currentPeriodAction(cardPlan, '2026-09-08', { debts: cardDebts, currentPeriodActuals: withPlural });
   // Independent reconciliation: only $41.17 grocery + $7.50 gift = $48.67
   // is consumption; the invented $17 issuer charge is debt cost, not $65.67 spend.
   ok(near(householdSpent(active), 48.67) && near(otherRow(active).spent, 7.50)
@@ -2812,10 +2819,11 @@ console.log('\n=== 16b. Exact plural issuer INTEREST CHARGES keeps the revolving
     'plural issuer $17 is excluded once; published Household spent is $48.67 and Other is $7.50',
     JSON.stringify({ householdSpent: householdSpent(active), otherSpent: otherRow(active).spent,
       excludedInterest: action.excluded.interest }));
-  ok(near(after.defaultView.liveCurrentBalance, 8000)
-      && near(after.defaultView.liveCurrentBalance, before.defaultView.liveCurrentBalance)
-      && near(active.afterHouseholdBudget, period(before.defaultView, 'this-pay-period').afterHouseholdBudget),
-    'plural issuer charge neither replays posted cash nor consumes the Household waterfall');
+  // By hand: 4264 pay - 3.13 storage - 1862.50 Household = 2398.37, less the card's 25 minimum = 2373.37, with or without the 17.
+  const now = active.afterHouseholdBudget, was = period(before.defaultView, 'this-pay-period').afterHouseholdBudget;
+  ok(Number.isFinite(now) && Number.isFinite(was) && near(now, 2373.37) && near(was, 2373.37)
+      && near(after.defaultView.liveCurrentBalance, 8000) && near(before.defaultView.liveCurrentBalance, 8000),
+    'plural issuer charge neither replays posted cash nor consumes the Household waterfall', JSON.stringify({ was, now }));
 }
 
 console.log('\n=== 17. Overlay stamps revolving finance-charge identity before merchant strip ===');

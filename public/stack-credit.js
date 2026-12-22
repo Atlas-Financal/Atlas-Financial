@@ -509,7 +509,7 @@
     const onlyMinimum = loan || (minimumOnlyRow(line) && amountOf(line.minimum) > 0);
     const extra = (earlier ? item('Earlier purchases to repay', earlier) : '') + (over ? item('Over the limit by', over) : '');
     const rows = onlyMinimum
-      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (line.confirmedPaymentTotal || (line.noFeed && line.creditDisplay?.paid === 'postedPaymentSent' && line.postedPaymentSent))) || line.minimumPaid)) + extra + item('Still owing', loan ? helocStillOwing(line) : owing(line.minimumRemainder))
+      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]))) || line.minimumPaid)) + extra + item('Still owing', loan ? helocStillOwing(line) : owing(line.minimumRemainder))
       : (!line.observedCharges ? item('Spent', spentShown(line)) + item('Paid back', payment)
         : item('Charges', line.observedCharges) + item('Paid back', payment))
         + extra + item('Still owing', sheetLeft);
