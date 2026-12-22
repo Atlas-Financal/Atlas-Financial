@@ -124,12 +124,19 @@ async function proveReversedPaymentNotCovered() {
     const given = await read(S, pay(minimum, S.pay).concat([reversal(minimum, S.later), bankCredit(minimum, S.later)]));
     assert.equal(deductions(given.view).surplusCredit, 25, label('(1) and the bank credit') + ': the Credit term is the minimum alone');
 
-    // (2) Two statement-noted part payments that together cover the minimum, both withdrawn by the one reversal: no netting.
+    // (2) Two statement-noted part payments that together cover the minimum. The one reversal takes away the paid verdict of the whole minimum:
+    // the 10 must be paid again, the 15 stands.
     const parts = pay(10, S.pay, 'card payment: Travel Visa' + statementNote(S.close)).concat(pay(15, S.pay, 'card payment: Travel Visa' + statementNote(S.close)));
     const splitPaid = await read(S, parts);
     assert.equal(creditLine(splitPaid.view).minimumCovered.value, true, label('two parts') + ': paid and covered before any reversal (control)');
     const splitReversed = await read(S, parts.concat([reversal(10, S.later)]));
     assertWithdrawn(label('(2) two parts, one reversal'), splitReversed, none, rowsOnly, HAND[name].two, name === 'upcoming' ? 840 : undefined);
+    if (name === 'upcoming') {
+      // The other half: the period in which the 10 and the 15 were sent takes the whole 25, because both left Bills and no bank credit is seen.
+      // By hand, over both periods: 25 + 10 = 35 = the 25 that left Bills and the 10 that must be paid again.
+      const sending = r => r.views.find(v => v.role === 'active').stackSummary.surplus.amount;
+      assert.equal(sending(none) - sending(splitReversed), 10 + 15, label('(2) two parts, one reversal') + ': the period that sent them takes the whole 25');
+    }
     // (3) Both withdrawn.
     const bothReversed = await read(S, parts.concat([reversal(10, S.later), reversal(15, S.later)]));
     assertWithdrawn(label('(3) both reversed'), bothReversed, none, rowsOnly, HAND[name].three);

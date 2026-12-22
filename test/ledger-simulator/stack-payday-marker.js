@@ -1,9 +1,9 @@
 'use strict';
 // #2095 / owner decision (Dale, 2026-11-17): the Budget (Stack) page shows a plain marker when Forecast's payday
-// funding check found a shortfall ("Payday shortfall reported", marker only, no amount) or could not run ("Payday check
-// unavailable"), and nothing when the check is ready with nothing short. Invented provider observation -> the real Stack
+// funding check found a shortfall ("Payday shortfall reported", marker only, no amount), and nothing when the check is ready with
+// nothing short or could not run (amendment 3.3: no explanatory wording on the page). Invented provider observation -> the real Stack
 // shell. Each state is its own world, so a changed verdict changes the printed marker: ample cash prints nothing, thin
-// cash prints the shortfall marker, and an unknown chequing opening (the check cannot run) prints the unavailable line.
+// cash prints the shortfall marker, and an unknown chequing opening (the check cannot run) prints nothing.
 // The page reads two published verdicts only (paydayAllocation shortfalls, the active period's fromTodayFunding status);
 // it computes nothing and prints no figure.
 const assert = require('node:assert/strict');
@@ -74,12 +74,12 @@ async function proveStackPaydayMarker() {
 
   const omitWeekly = data => { data.plan.startingCash.breakdown[1].value = null; };
   const unknown = await marker(5000, 2000, omitWeekly);
-  assert.deepEqual(unknown, { funding: 'unavailable', header: '', marks: [['unavailable', 'Payday check unavailable']], hasCard: true },
-    'one amount-free neutral marker in the closed Bills card and none in the header');
+  assert.deepEqual(unknown, { funding: 'unavailable', header: '', marks: [], hasCard: true },
+    'a check that could not run prints nothing in the closed Bills card and nothing in the header');
 
   const absent = await marker(5000, 2000, omitWeekly, { noCard: true });
-  assert.deepEqual(absent, { funding: 'unavailable', header: 'Payday check unavailable', marks: [], hasCard: false },
-    'without a Bills card, retain the existing header location');
+  assert.deepEqual(absent, { funding: 'unavailable', header: '', marks: [], hasCard: false },
+    'without a Bills card nothing is printed in the header either');
   const saved = await marker(5000, 2000, omitWeekly, { saved: {
     start: '2026-08-07', end: '2026-08-20', role: 'lookback', timelineRole: 'past',
     lookback: true, capturedClose: { source: 'period-history' }, bills: [],

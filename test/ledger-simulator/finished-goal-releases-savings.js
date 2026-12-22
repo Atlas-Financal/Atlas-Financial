@@ -84,8 +84,8 @@ async function proveFinishedGoalReleasesSavings() {
 }
 
 // Astra's red-team findings 1 and 2 (#1611 7565844966), Dot (#2307 7566070356): the card, the opened sheet and the assistant read the
-// same current share, warm or cold. A finished goal supplies no Funded anywhere (its dated Goal-less Spent and transactions stay
-// readable); an open goal's Funded is its current share. Invented figures only.
+// same Funded. For an open goal it is the current share plus what was spent, at most the goal (SR2, 2026-12-16). A finished goal keeps
+// what had been set aside for it when an earlier reading proved that; without one it is a dash. Invented figures only.
 async function readAll(memory, event, day, edit) {
   const data = await update(memory, event, day, 29000, 120, edit);
   const page = await loadStackPage({ data });
@@ -113,8 +113,9 @@ async function proveSurfacesAgreeOnTheCurrentShare() {
     if (!cold) { await readAll(memory, event, 0); await readAll(memory, event, 1); }
     const finished = await readAll(memory, event, 13);
     assert.deepEqual(finished.kite.card, [null, null], 'the finished goal is released on the card');
-    assert.equal(finished.kite.funded, '—', 'its sheet shows no Funded, warm or cold');
-    assert.equal(finished.kite.assistant, null, 'and the assistant packet shows no Funded');
+    // By hand: 251.85 was set aside, 28.99 of it is spent, so Funded = (251.85 - 28.99) + 28.99 = 251.85. A cold reading never saw the share.
+    assert.equal(finished.kite.funded, cold ? '—' : '$251.85', 'its sheet shows what had been set aside, a dash when that was never read');
+    assert.equal(finished.kite.assistant, cold ? null : 251.85, 'and the assistant packet shows the same');
     assert.equal(finished.kite.spent, '$28.99', 'its dated Spent stays readable');
     assert.equal(finished.loom.funded, money(finished.loom.card[0]), 'the later goal reads its card share on the sheet');
     assert.equal(finished.loom.assistant, finished.loom.card[0], 'and in the assistant packet');
@@ -123,11 +124,14 @@ async function proveSurfacesAgreeOnTheCurrentShare() {
   const later = cardPurchase();
   for (const row of later.rows) if (row.tags?.length) row.tags = [72102];
   const memory = Memory.create();
-  for (const day of [0, 1, 5, 13]) {
+  // By hand, Funded = share + spent (SR2). Loom: day 0 290 - 251.85 = 38.15; days 1 and 5 the share is 9.16, and 9.16 + 28.99 = 38.15; day 13
+  // the finished kite leaves the pot to loom, 222.86 + 28.99 = 251.85. Kite: 251.85, nothing spent, and on day 13 no share is read for it.
+  for (const [day, kiteFunded, loomFunded, loomShare] of [[0, 251.85, 38.15, 38.15], [1, 251.85, 38.15, 9.16], [5, 251.85, 38.15, 9.16], [13, null, 251.85, 222.86]]) {
     const read = await readAll(memory, later, day);
-    for (const id of ['kite', 'loom']) {
-      assert.equal(read[id].funded, money(read[id].card?.[0] ?? null), id + ' day ' + day + ': the sheet shows the card share');
-      assert.equal(read[id].assistant, read[id].card?.[0] ?? null, id + ' day ' + day + ': the assistant shows the card share');
+    assert.deepEqual([read.kite.card?.[0] ?? null, read.loom.card[0]], [kiteFunded, loomShare], 'day ' + day + ': the card shares');
+    for (const [id, funded] of [['kite', kiteFunded], ['loom', loomFunded]]) {
+      assert.equal(read[id].funded, money(funded), id + ' day ' + day + ': the sheet shows the share and what was spent');
+      assert.equal(read[id].assistant, funded, id + ' day ' + day + ': the assistant shows the same');
     }
   }
   // An early OWNER close finishes the goal the same way a date does (Dot, #2307 7566070356, finding 6): it supplies no Funded on any
