@@ -75,9 +75,13 @@ async function provePendingReceiptPostedPayment() {
   // (unchanged by this fix), and they differ from the noted payment's.
   const bare = { ...debit, notes: undefined };
   const bareAbsent = await read([bare]), barePending = await read([bare, receipt(true)]);
-  for (const field of ['billsEnd', 'bad', 'surplus', 'cardPaid']) {
+  for (const field of ['billsEnd', 'bad', 'surplus']) {
     assert.equal(barePending.view.amounts[field], bareAbsent.view.amounts[field], field + ': unnoted control is unchanged');
   }
+  // "Paid back" is the one figure that differs. By hand: with no receipt nothing names this card, so 0 was paid back. With the pending
+  // receipt of 20 on the card it is 0 or 20, and nothing says which yet: a zero that is not proved is withheld (amendment 3.1, parts 1 and 2).
+  assert.equal(bareAbsent.view.amounts.cardPaid, 0, 'no payment names the card: nothing paid back');
+  assert.equal(barePending.view.amounts.cardPaid, null, 'a pending receipt nobody confirmed: withheld, neither 0 nor 20');
   // Amendment 3.2: a payment nobody named is kept reserved until it is confirmed. By hand: the 20 has left Bills and the minimum of 20
   // is still held, so Bills ends 20 below the noted payment's figure (5,923.51 - 20 = 5,903.51), and Surplus with it.
   for (const field of ['billsEnd', 'surplus']) {

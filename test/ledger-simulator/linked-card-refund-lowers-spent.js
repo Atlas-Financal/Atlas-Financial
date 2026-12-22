@@ -90,7 +90,10 @@ async function proveLinkedCardRefundLowersSpent() {
   withheld(read([peer, ...group({ refund: 120 }), ...payment(50)]), 'a refund over the cap');
   withheld(read([peer, ...group({ originalAccount: 'card2' }), ...payment(50)]), 'an original on another card');
   withheld(read([peer, ...group({ originalExtra: { is_pending: true } }), ...payment(50)]), 'a pending original');
-  withheld(read([peer, ...group({ refundExtra: { is_pending: true } }), ...payment(50)]), 'a pending refund');
+  // A refund still pending lowers nothing yet and hides no proved purchase (amendment 3.3 item 2: ignored until identified).
+  // By hand: Spent 100, Net 50 - 100 = -50, Still to pay back 100 - 50 = 50, as without the refund.
+  const waiting = card(read([peer, ...group({ refundExtra: { is_pending: true } }), ...payment(50)]), 'travelvisa');
+  assert.deepEqual([waiting.spent.amount, waiting.paidBack.amount, waiting.stillToPayBack.amount], [100, 50, 50], 'a pending refund lowers nothing yet');
   const ambiguous = read([peer, ...group(), ['card', 11, null, 'purchase', { id: 991003, group_parent_id: 991000 }], ...payment(50)]);
   assert.notDeepEqual(fig(card(ambiguous, 'travelvisa').spent), [91, 'calculated'], 'two originals in one group prove nothing');
   withheld(read([peer, ...group({ date: '2026-09-10' }), ...payment(50)]), 'an original before this window');

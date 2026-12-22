@@ -242,7 +242,8 @@ async function proveSavingsPendingCounts() {
       if (day.terms.get('Spent') === '$0') continue;
       // A same-day pair with no link from the provider can be one purchase or two (an unlinked look-alike stays separate),
       // and nothing here proves which: 28.99 or 57.98. So loom alone waits, every figure a dash and no line listed, until the
-      // pending row goes. The pour goes on: kite is funded first and keeps its 251.85.
+      // pending row goes. The other goal, kite, does not wait. Card spending leaves the pot before the goals are funded: its 251.85
+      // holds if the two rows are one purchase (290 - 28.99 = 261.01 is enough for it); if they are two it is 290 - 57.98 = 232.02.
       if (spec.held) {
         assert.deepEqual(terms(day), ['—', '—', '—'], name + ': a dash, never one of the two readings');
         assert.deepEqual(day.pour.get(ITEM), [null, null], name);
