@@ -19,6 +19,8 @@ function data(large, multiple) {
     minimum.amount = 1000;
     const debt = d.debts.find(x => x.id === minimum.debtId);
     debt.balance = 2000; debt.limit = 4000;
+    // A name long enough to need the wrap this layout exists for.
+    debt.ledgerName = 'Invented Household Rewards Mastercard';
     d.liveOverlay.currentPeriodActuals.transactions.push({ id: 'invented-paying', coverageRef: 'invented-paying',
       date: '2026-08-18', amount: 1000, currency: 'cad', pending: false, accountRole: 'household-cash',
       atlasAccountId: 'chequing-a', categoryLabel: 'Credit Card Payment', kindHint: 'payment',
@@ -59,7 +61,7 @@ async function geometry(page) {
     const box = row.getBoundingClientRect();
     const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
     const all = [...nameRects, ...figureRects];
-    return { measured: nameRects.length > 0 && figures.length >= 2 && figureRects.length >= 2,
+    return { name: name.textContent.trim(), measured: nameRects.length > 0 && figures.length >= 2 && figureRects.length >= 2,
       nameLines: new Set(nameRects.map(x => Math.round(x.top))).size,
       collision: nameRects.some(a => figureRects.some(b => hit(a, b))),
       clipped: all.some(x => x.left < box.left - .5 || x.right > box.right + .5 || x.top < box.top - .5 || x.bottom > box.bottom + .5),
@@ -79,11 +81,12 @@ async function geometry(page) {
       assert.equal(got.clipped, false, 'card text must stay inside its row');
       assert.equal(got.scroll, false, 'no horizontal scroll');
       if (!large) assert.equal(got.nameLines, 1, 'short card name stays on one line');
+      if (large) assert.equal(got.name, 'Invented Household Rewards Mastercard', 'the long card name is printed whole');
       if (large) assert.ok(got.amounts.some(x => /1,000/.test(x)), 'the actual large published amount is printed');
       assert.equal(got.extras, 0, 'a card row is its name and paid / total only: no date, check or second line');
       assert.deepEqual(errors, []);
       if (large) {
-        await page.addStyleTag({ content: 'html.stack-view .stack-waterfall .wf-card { flex-wrap: nowrap !important; } html.stack-view .stack-waterfall .wf-card .wf-name { flex: initial !important; flex-wrap: nowrap !important; max-width: none !important; }' });
+        await page.addStyleTag({ content: 'html.stack-view .stack-waterfall .wf-card { flex-wrap: nowrap !important; } html.stack-view .stack-waterfall .wf-card .wf-name { flex: initial !important; flex-wrap: nowrap !important; max-width: none !important; } html.stack-view .stack-waterfall .wf-card .wf-name b { white-space: nowrap !important; }' });
         const mutant = await geometry(page);
         assert.ok(mutant.collision || mutant.clipped, 'restoring the old narrow layout must fail the geometry check');
         assert.deepEqual(mutant.amounts, got.amounts, 'layout must preserve every printed published figure');

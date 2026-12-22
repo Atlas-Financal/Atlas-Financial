@@ -169,12 +169,12 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
       text: c.querySelector('[data-stack-chip-amount]').textContent, neg: c.classList.contains('is-neg'),
       soft: c.querySelector('[data-stack-chip-amount]').classList.contains('stack-est'),
       valueNeg: c.querySelector('[data-stack-chip-amount]').classList.contains('is-neg') })));
-    // Whole dollars, half away from zero; an amount that prints as $0 has no sign (it stays coral only when negative).
-    const want = { 1000: '+$1,000', '-250.5': '−$251', 0.25: '$0', '-3': '−$3' };
+    // The published amount exactly: cents when it has any, never rounded to a figure that was not published.
+    const want = { 1000: '+$1,000', '-250.5': '−$250.50', 0.25: '+$0.25', '-3': '−$3' };
     ok(printed.every((p, i) => {
       const v = invented[i % invented.length];
       return v === null ? p.text === '\u2014' && !p.soft && !p.neg : p.text === want[v] && !p.soft && p.neg === (v < 0) && p.valueNeg === (v < 0);
-    }), 'each chip prints its published surplus in whole dollars (+$1,000, −$251, $0, −$3), coral when negative, a dash when absent',
+    }), 'each chip prints its published surplus to the cent (+$1,000, −$250.50, +$0.25, −$3), coral when negative, a dash when absent',
     JSON.stringify(printed.slice(0, 5)));
 
     // An estimated surplus on the selected chip draws exactly as a calculated one (owner decision, Dale, 2026-11-23: no

@@ -79,7 +79,11 @@ const STUB = `;(function (F) {
       currentRepaid: fig(500), currentSpent: fig(660) },
   });
   // Each invented line's target is its minimum here (the simplest case, OD-028); the page prints what Forecast publishes.
-  F.stackCreditLines = () => { const r = lines(); return { ...r, lines: r.lines.map(withTarget) }; };
+  // The row pair, worked by hand from the owner's rule: paid / the larger of spent and the minimum due, $0 where nothing is known.
+  // Paid 400 + 100 = 500; totals 400 + 260 + 15 + 10 + 210 = 895.
+  const pairs = { travelvisa: [400, 400], cashback: [100, 260], tdcc: [0, 15], mbna: [0, 10], heloc: [0, 210] };
+  F.stackCreditLines = () => { const r = lines(); return { ...r, totals: { ...r.totals, rowTotals: { paid: 500, total: 895 } },
+    lines: r.lines.map(withTarget).map(l => ({ ...l, creditRow: { paid: pairs[l.id][0], total: pairs[l.id][1], held: false, exact: false } })) }; };
   // Desk ruling (E): the page reads each view's published lines (stackSummary.credit); forced, the invented lines are
   // published there by Forecast's own recommend, as Forecast would.
   if (window.__stackCreditForce) {
@@ -113,6 +117,8 @@ async function open(browser, { width = 390, theme = 'light', force = false } = {
   await page.evaluate(() => document.fonts.ready);
   return { page, errors };
 }
+// Spent 150 + 250 = 400; the pending $12.50 is listed and not yet spent.
+const SHEET = /^Credit · .*Blue Visa Spent \$400 Paid back \$400 Still owing \$0 Transactions Aug 19 Pending Cafe \$12\.50 Aug 18 Payment - thank you Card-side receipt \+\$400 Aug 14 Hardware Shop \$250 Aug 11 Corner Grocer \$150$/;
 const settle = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g, ' ').trim());
 
@@ -127,11 +133,11 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
     const head = await textOf(page, '[data-stack-credit-toggle]');
     ok(/^Credit/.test(head), 'the card is titled Credit', head);
     if (stub) {
-      ok(/^Credit repaid current purchases \/ current purchases \$500 \/ \$660$/.test(head) && !!(await page.$('.stack-credit-bar')),
+      ok(/^Credit paid back \/ spent this pay period \$500 \/ \$895$/.test(head) && !!(await page.$('.stack-credit-bar')),
         'the published repaid over spent (#2281 b; it read the paid toward the minimums over the minimums due), whatever the totals\' completeness', head);
     } else {
       const complete = await page.evaluate(() => !!document.querySelector('[data-stack-credit-total]'));
-      ok(/^Credit repaid current purchases \/ current purchases (\u2014|\$[\d,.]+)( \/ (\$[\d,.]+|\u2014))?$/.test(head),
+      ok(/^Credit paid back \/ spent this pay period (\u2014|\$[\d,.]+)( \/ (\$[\d,.]+|\u2014))?$/.test(head),
         'the head is "Credit", its subtitle and the total paid back over the total target (OD-052; a dash when withheld)', head);
     }
     ok(!(await page.$('[data-stack-credit-excludes]')), 'no "excludes" line');
@@ -143,9 +149,8 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
     ok(expanded === 'true' && !(await page.$eval('.stack-credit-exp', el => el.hasAttribute('inert'))), 'the list opens');
     const rows = await page.$$eval('.stack-credit-line', els => els.map(el => el.innerText.replace(/\s+/g, ' ').trim()));
     if (stub) {
-      ok(JSON.stringify(rows) === JSON.stringify(['Blue Visa +$400 / $400',
-        'Green Card +$100 / $260', 'Red Card \u2014 / \u2014', 'Gold Card Minimum $10',
-        'Line of credit \u2014 / $210']), 'one row per published line, each repaid over spent (#2281 b; the HELOC keeps its minimum)', JSON.stringify(rows));
+      ok(JSON.stringify(rows) === JSON.stringify(['Blue Visa $400 / $400', 'Green Card $100 / $260',
+        'Red Card $0 / $15', 'Gold Card $0 / $10', 'Line of credit $0 / $210']), 'one row per published line, each repaid over spent (#2281 b; the HELOC keeps its minimum)', JSON.stringify(rows));
       ok(!(await page.$('.stack-credit-x.is-bad')), 'no red net on any row: a card behind reads its paid back, plain');
       const green = await page.$eval('.stack-credit-x.is-good', el => getComputedStyle(el).color);
       ok(green === 'rgb(15, 122, 67)', 'a card paid back to its target is green', green);
@@ -169,11 +174,9 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
     await page.click('[data-stack-sheet="card:travelvisa"]');
     await page.waitForSelector('.stack-sheet');
     const sheet = await textOf(page, '.stack-sheet');
-    if (stub) ok(/Blue Visa \+\$400 \/ \$\d+ Spent this pay period \$400 Paid this pay period \$400 To the minimum \$25 ✓ Paid back \$400 Still to pay back \$0 Target \$25/.test(sheet) && /Payment thank you \+\$400/.test(sheet) && !/estimated|calculated|≈/i.test(sheet),
-      'the sheet prints the line\'s "X / minimum", its rows, payments with +, no tag', sheet);
     if (stub) {
-      const big = await page.$eval('.stack-sheet-big', el => ({ size: getComputedStyle(el).fontSize, x: getComputedStyle(el.querySelector('.stack-credit-x')).color }));
-      ok(big.size === '64px' && big.x === 'rgb(15, 122, 67)', 'the sheet\'s big figure is 64px and green for a covered card', JSON.stringify(big));
+      ok(SHEET.test(sheet) && !/estimated|calculated|≈/i.test(sheet), 'the sheet prints Spent, Paid back, Still owing and one list, newest first, no tag', sheet);
+      ok(!(await page.$('.stack-sheet-big')), 'the card sheet has no second big figure');
     }
     await page.keyboard.press('Escape');
     ok(!(await page.$('.stack-sheet')), 'Escape closes the sheet');
@@ -187,22 +190,23 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       await fp.click('[data-stack-credit-toggle]');
       await settle(fp);
       const frows = await fp.$$eval('.stack-credit-line', els => els.map(el => el.innerText.replace(/\s+/g, ' ').trim()));
-      ok(JSON.stringify(frows) === JSON.stringify(['Blue Visa +$400 / $400', 'Green Card +$100 / $260',
-        'Red Card \u2014 / \u2014', 'Gold Card Minimum $10', 'Line of credit \u2014 / $210']), 'each row reads repaid over spent (#2281 b)', JSON.stringify(frows));
+      ok(JSON.stringify(frows) === JSON.stringify(['Blue Visa $400 / $400', 'Green Card $100 / $260',
+        'Red Card $0 / $15', 'Gold Card $0 / $10', 'Line of credit $0 / $210']), 'each row reads paid / total only: the larger of spent and the minimum, $0 where nothing is known', JSON.stringify(frows));
+      ok(/^Credit paid back \/ spent this pay period \$500 \/ \$895$/.test(await textOf(fp, '[data-stack-credit-toggle]')), 'the head is the sum of the rows', await textOf(fp, '[data-stack-credit-toggle]'));
       const colour = sel => fp.$eval(sel, el => getComputedStyle(el).color);
       ok(!(await fp.$('.stack-credit-x.is-bad')) && (await colour('.stack-credit-x.is-good')) === 'rgb(15, 122, 67)',
         'no red; a card paid back to its target is green');
       const plain = await fp.$$eval('.stack-credit-fig', els => els.map(el => { const x = el.querySelector('.stack-credit-x'); return !x ? 'none' : (x.classList.contains('is-good') ? 'is-good' : x.classList.contains('is-bad') ? 'is-bad' : 'plain'); }));
-      ok(JSON.stringify(plain) === JSON.stringify(['is-good', 'plain', 'plain', 'none', 'plain']), 'only the card paid back to its target is coloured (the proved-zero card has no pair: its right side is its minimum)', plain.join());
+      ok(JSON.stringify(plain) === JSON.stringify(['is-good', 'plain', 'plain', 'plain', 'plain']), 'only the card paid back in full is coloured', plain.join());
       ok(!(await fp.$('.stack-credit-tick')) && (await fp.$$eval('.stack-credit-name small', els => els.every(e => e.classList.contains('stack-credit-bal')))), 'no row prints a check mark; the only second line is a published balance (owner, Dale, 2026-12-10, which replaces the 2026-12-02 rule)');
-      const mutedOf = await fp.$eval('.stack-credit-of', el => getComputedStyle(el).fontWeight);
-      ok(mutedOf === '500', 'the "/ min" is the lighter weight');
+      const pairInk = await fp.$$eval('.stack-credit-fig', els => els.map(el => ['.stack-credit-x', '.stack-credit-of'].map(q => {
+        const cs = getComputedStyle(el.querySelector(q)); return cs.fontWeight + ' ' + cs.fontSize; })));
+      ok(pairInk.length === 5 && pairInk.every(([x, of]) => x === of && x === '800 19px'), 'paid and total are drawn alike, neither one muted', JSON.stringify(pairInk));
       await fp.click('[data-stack-sheet="card:travelvisa"]');
       await fp.waitForSelector('.stack-sheet');
-      const big = await fp.$eval('.stack-sheet-big', el => ({ size: getComputedStyle(el).fontSize, x: getComputedStyle(el.querySelector('.stack-credit-x')).color, t: el.innerText.replace(/\s+/g, ' ').trim() }));
-      ok(big.size === '64px' && big.x === 'rgb(15, 122, 67)' && big.t === '+$400 / $400', 'the sheet\'s big figure is the same "repaid / spent", 64px and green', JSON.stringify(big));
       const sh = await textOf(fp, '.stack-sheet');
-      ok(/Spent this pay period \$400 Paid this pay period \$400 To the minimum \$25 ✓ Paid back \$400 Still to pay back \$0 Target \$25/.test(sh), 'the sheet rows: Spent this pay period, Paid this pay period, To the minimum with its ✓, Paid back, Still to pay back, Target', sh);
+      ok(SHEET.test(sh), 'the sheet: Spent 400, Paid back 400, Still owing 400 - 400 = 0, then every transaction newest first', sh);
+      ok(!(await fp.$('.stack-sheet-big')), 'the card sheet has no second big figure');
       // A pending row: dimmed, with a drawn hollow dot named "pending" (rule B5: no printed word); posted rows have none.
       const dots = await fp.$$eval('.stack-sheet-tx li', els => els.map(li => {
         const d = li.querySelector('.stack-sheet-txp');
@@ -220,18 +224,18 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       const assertSheetOrder = async (id, expected, hasTransactions) => {
         await fp.click(`[data-stack-sheet="card:${id}"]`);
         await fp.waitForSelector('.stack-sheet');
-        const rows = await fp.$$eval('.stack-sheet dl dt', els => els.map(el => el.textContent));
-        ok(JSON.stringify(rows) === JSON.stringify(expected), `390px sheet row order: ${id}`, rows.join(', '));
+        const rows = await fp.$$eval('.stack-sheet dl > div', els => els.map(el => el.innerText.replace(/\s+/g, ' ').trim()));
+        ok(JSON.stringify(rows) === JSON.stringify(expected), `390px sheet rows and figures, in order: ${id}`, rows.join(', '));
         const afterSummary = await fp.$('.stack-sheet dl + h4[aria-label="Card transactions"]');
         ok(Boolean(afterSummary) === hasTransactions, `390px transaction heading after summary: ${id}`);
         await fp.keyboard.press('Escape');
       };
-      await assertSheetOrder('travelvisa', ['Spent this pay period', 'Paid this pay period', 'To the minimum', 'Paid back', 'Still to pay back', 'Target'], true);
-      await assertSheetOrder('cashback', ['Spent this pay period', 'Paid this pay period', 'To the minimum', 'Paid back', 'Still to pay back', 'Over the limit by'], true);
-      await assertSheetOrder('heloc', ['Minimum'], false);
+      await assertSheetOrder('travelvisa', ['Spent $400', 'Paid back $400', 'Still owing $0'], true);
+      await assertSheetOrder('cashback', ['Spent $260', 'Paid back $100', 'Over the limit by $18', 'Still owing $160'], true);
+      await assertSheetOrder('heloc', ['Minimum $210', 'Paid back \u2014', 'Still owing \u2014'], false);
       await fp.click('[data-stack-sheet="card:tdcc"]');
       await fp.waitForSelector('.stack-sheet');
-      ok(/Red Card \u2014 \/ \u2014 .*To the minimum \u2014 .*Target \$15/.test(await textOf(fp, '.stack-sheet')), 'an unpublished paid and spent: "— / —", the paid part of the minimum a dash (coverage unknown) and the plan\'s target');
+      ok(/Red Card Spent \u2014 Paid back \u2014 Still owing \u2014 Transactions$/.test(await textOf(fp, '.stack-sheet')), 'an unpublished paid and spent: a dash on every row, never a made-up $0', await textOf(fp, '.stack-sheet'));
       ok(forced.errors.length === 0, 'no page errors', forced.errors.join('; '));
       await fp.close();
     }
@@ -255,7 +259,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       await page.keyboard.press('Escape');
     }
     // the Credit head's subtitle (OD-052), exactly, is the one allowed wording
-    const clean = t => t.split('repaid current purchases / current purchases').join(' ').split('Not due this period').join(' ');
+    const clean = t => t.split('paid back / spent this pay period').join(' ').split('Not due this period').join(' ');
     const hits = seen.filter(t => FORBIDDEN.test(clean(t))).map(t => clean(t).match(FORBIDDEN)[0]);
     ok(seen.length > 3 && hits.length === 0, `no explanatory word on the page or in ${seen.length - 1} sheets`, hits.join(', '));
     ok(FORBIDDEN.test('Upcoming $5') && FORBIDDEN.test('Due Mar 5') && !FORBIDDEN.test('Paid back $5 to go Minimum $5 covered ✓'),

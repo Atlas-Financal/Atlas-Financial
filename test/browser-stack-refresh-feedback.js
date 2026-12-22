@@ -58,7 +58,8 @@ const types = { '.js': 'application/javascript', '.css': 'text/css', '.html': 't
         const st = getComputedStyle(el);
         return { text: el.textContent, fontSize: parseFloat(st.fontSize), color: st.color };
       });
-      assert.match(pending.text, /Checking Lunch Money/);
+      assert.equal(pending.text, 'Refreshing… Cancel', 'the notice says what is happening and offers a way out');
+      assert.ok(await notice.getByRole('button', { name: 'Cancel', exact: true }).isVisible(), 'Cancel is a button the owner can tap');
       assert.ok(pending.fontSize > 0 && pending.color !== 'rgba(0, 0, 0, 0)', 'manual checking text is visible');
       result = outcome;
       if (outcome === 'error') {

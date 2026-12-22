@@ -157,8 +157,8 @@ async function open(browser, width, mode) {
         ok(/Bills account/.test(head) && /Bank reading Aug 20/.test(head) && /\$1,373\s*now/.test(head),
           'pending-incomplete: bank reading head stays intact', head);
       } else {
-        ok(/^Bills account\s*—\s*Payday check unavailable$/.test(head),
-          mode + ': the bank reading is a dash followed only by the separate payday check marker', head);
+        ok(/^Bills account\s*—$/.test(head),
+          mode + ': the bank reading is one dash and no words', head);
       }
       if (shots) await card.screenshot({ path: path.join(shots, 'bills-account-' + mode + '-390.png') });
       await card.locator('summary').click();

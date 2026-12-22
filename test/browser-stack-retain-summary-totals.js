@@ -9,6 +9,15 @@ const { historical, served } = require('./fixtures/budget-surface-data');
 const origin = 'http://stack-summary.test';
 const publicDir = path.join(__dirname, '..', 'public');
 const noData = new Set(['/periods.json', '/balance-history.json', '/running-build.json']);
+// The $1,400 mortgage debit counts as paid only once the reading ties it to its bill (the receipt below, the same boundary
+// the fixture's earlyInternet uses). Bills due: 1,400 + 120 + 85 = 1,605.
+const mortgageReceipt = () => {
+  const data = served(), packet = data.liveOverlay.currentPeriodActuals;
+  const debit = packet.transactions.find(tx => tx.amount === 1400);
+  debit.representedBill = true;
+  packet.representedActuals.push({ id: 'mortgage', date: '2026-08-15', actual: 1400, postedOn: '2026-08-15', transactionId: debit.id });
+  return data;
+};
 const cases = [
   {
     name: 'current Budget with unavailable actual',
@@ -23,8 +32,13 @@ const cases = [
   },
   {
     name: 'qualified Bills and Budget with both sides',
-    data: () => served(),
+    data: mortgageReceipt,
     expected: { bills: '$1,400 / $1,605', budget: '$444 / $730' },
+  },
+  {
+    name: 'the same payment, tied to no bill, is a known $0 paid and never a tick',
+    data: () => served(),
+    expected: { bills: '$0 / $1,605', budget: '$444 / $730' },
   },
 ];
 
