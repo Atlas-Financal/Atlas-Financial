@@ -77,11 +77,13 @@ const creditToConfirm = (s, why, amount, available) => {
   check(s.period.fromTodayFunding.availableNow === available, why + ': available now ' + available + ' (got '
     + s.period.fromTodayFunding.availableNow + ')');
 };
-// Bills 500 - 105 = 395; 395 - 80 - 70 - 25 = 220.
+// RE-POINT (rule: "The Budget is one pot: deduct the larger of total budgeted and total spent."). A group of another shape
+// proves no card payment, so its debits are spent: the pot is max(150, 80 + 105) = 185, all of it spent, 0 left (was 70 left).
+// Bills 500 - 105 = 395; 395 - 80 - 0 - 25 = 290 (was 220).
 creditToConfirm(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...group }], ['card', -100, null, 'credit', { ...generic, ...group }]])),
-  'grouped, unequal amounts', 100, 220);
-// Bills 500 - 105 - 10 = 385; 385 - 80 - 70 - 25 = 210.
-creditToConfirm(run(world([...grouped, ['bills', 10, null, 'cash', { ...generic, ...group }]])), 'grouped, three members', 105, 210);
+  'grouped, unequal amounts', 100, 290);
+// Bills 500 - 105 - 10 = 385; the pot is max(150, 80 + 115) = 195, 0 left; 385 - 80 - 0 - 25 = 280 (was 210).
+creditToConfirm(run(world([...grouped, ['bills', 10, null, 'cash', { ...generic, ...group }]])), 'grouped, three members', 105, 280);
 withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...group }],
   ['card', -105, null, 'credit', { ...generic, ...group, is_pending: true }]])), 'grouped, pending credit');
 // 4b. A grouped Savings debit (lead ruling, ATLAS LEAD 11, 2026-11-19; owner rule: money onto the card counts from
@@ -248,7 +250,8 @@ withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...grou
     if (c === groc && d === generic) {
       check(g.coverage.status === 'ready' && g.coverage.payments.length === 0 && g.coverage.reservedCash === 80,
         name + ': no payment; the 80 purchase stays reserved');
-      check(g.period.fromTodayFunding.availableNow === 220, name + ': available now 395 - 25 - 70 - 80 = 220 (got '
+      // RE-POINT, the same one-pot rule: the 105 is spent, the pot max(150, 80 + 105) = 185 has 0 left (was 70 left, 220).
+      check(g.period.fromTodayFunding.availableNow === 290, name + ': available now 395 - 25 - 0 - 80 = 290 (got '
         + g.period.fromTodayFunding.availableNow + ')');
     }
   }
