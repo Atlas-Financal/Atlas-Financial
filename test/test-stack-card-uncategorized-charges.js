@@ -101,7 +101,8 @@ function assertPublishedRemainder(page, amount, displayed) {
   assert.doesNotMatch(page.waterfall + page.sheet, /Not yet known|At least|As of/i);
 }
 
-function assertPaidMinimum({ summary, line, credit }, paid, target = 25) {
+function assertPaidMinimum({ summary, line, credit, tile }, paid, target = 25) {
+  assert.match(plain(tile), /^Invented travelvisa \$517 /, 'the card\'s balance sits under its name (owner, 2026-12-10): 400 + 80 + 37');
   assert.equal(line.minimumCovered.value, true);
   assert.equal(summary.credit.totals.minimumsDueCount, 1);
   assert.equal(summary.credit.totals.minimumsCoveredCount, 1);
@@ -167,8 +168,8 @@ function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', '
   return context.Forecast;
 }
 
-// Known gaps, kept as todo: right by hand, not printed yet. They do not fail the suite.
-const knownGaps = [];
+// Checks on figures worked out by hand that run last, each by its own name, so one that fails hides no other. A failure fails the suite.
+const byHand = [];
 
 (async () => {
   assertCharge(await render([candidate(null)])); // 1000 - 150 = 850
@@ -188,6 +189,7 @@ const knownGaps = [];
   assert.equal(new Set(copies.map(tx => tx.id)).size, 2, 'both distinct provider IDs reach Forecast');
   assert.equal(copies.filter(tx => tx.pending).length, 1);
   assertCharge(pair, { spent: 154 });
+  assert.ok(pair.line.spent.reasons.includes('includes-pending'), 'the pending copy is counted, and said to be');
 
   // A native payment receipt is a credit and stays out of new charges.
   const payment = await render([candidate(null), ['card', -25, null, 'credit', { kind: 'payment' }]]);
@@ -236,7 +238,7 @@ const knownGaps = [];
       // The stale coverage leaves the payment unconfirmed too: nothing known paid, of the known 25 minimum.
       assertPair(page, '$0 / $25');
       assertSheet(page, { 'Paid back': '—' });
-      knownGaps.push(['a ledger read that ends a day early leaves Surplus at 1000 - 150 = 850', 'rule 3.7, Budget is one pot: the page shows 708, 142 low, taking the 117 bought and the 25 paid off beside the whole allowance',
+      byHand.push(['a ledger read that ends a day early leaves Surplus at 1000 - 150 = 850: Budget is one pot, the 117 bought is inside it and the 25 paid repays it (3.7, 3.8)',
         () => assert.equal(page.summary.surplus.amount, 850)]);
     }
   }
@@ -259,7 +261,7 @@ const knownGaps = [];
     assertUnknownStillOwing(page);
     // The 80 is inside the 150. The unclear 37 comes off beside it: 1000 - 150 - 37 = 813, low, never high.
     assert.equal(page.summary.surplus.amount, 813);
-    knownGaps.push(['the known 80 of groceries stays on the row beside an unclear 37 (' + (row[4].category_name || options?.kindHint || 'income') + ')', 'rule 3.8, the total is the larger of the known purchases and the minimum: the page shows $25 / $25, row only',
+    byHand.push(['the known 80 of groceries stays on the row beside an unclear 37 (' + (row[4].category_name || options?.kindHint || 'income') + '): the total is the larger of the known purchases and the minimum (3.8)',
       () => assertPair(page, '$25 / $80')]);
   }
 
@@ -286,7 +288,7 @@ const knownGaps = [];
   assertPaidMinimum(nearlyCovered, 116.60, 117);
   assertHeadAndDropdown(nearlyCovered, '$116.60 / $25');
   assertSheet(nearlyCovered, { 'Paid back': '$116.60' });
-  knownGaps.push(['the card row prints the 116.60 paid as the head and the dropdown do', 'rule 3.8, the row prints what was paid: the page shows $117 / $25, display only',
+  byHand.push(['the card row prints the 116.60 paid, as the head and the dropdown do (3.8)',
     () => assertPair(nearlyCovered, '$116.60 / $25')]);
 
   const belowMinimum = await render([candidate('Transfer')], { paymentAmount: 12 });
@@ -358,6 +360,6 @@ const knownGaps = [];
   assert.throws(() => assertCharge(mutant), /the head/);
   assert.equal(mutant.line.spent.amount, null);
   assert.equal(mutant.line.target.amount, 25);
-  for (const [name, todo, check] of knownGaps) await test(name, { todo }, check);
   console.log('Stack card charges, deduction, pending copies, credit rows, coverage and old-withhold mutant passed');
+  for (const [name, check] of byHand) await test(name, check);
 })().catch(error => { console.error(error); process.exitCode = 1; });
