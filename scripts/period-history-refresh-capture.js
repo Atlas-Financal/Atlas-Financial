@@ -116,7 +116,8 @@ async function captureOnce({ input, store, transferPeriods = [], now = () => new
     }
   } catch (error) {
     const c = code(error, 'history-capture-failed');
-    result.closing = ['history-closing-date-invalid', 'history-closing-period-unavailable'].includes(c) ? 'not-due' : c;
+    // Evidence still dated inside the period (payday morning) is not terminal: the same day is tried again.
+    result.closing = c === 'history-closing-period-unavailable' ? 'not-due' : c;
   }
   try {
     let candidate;

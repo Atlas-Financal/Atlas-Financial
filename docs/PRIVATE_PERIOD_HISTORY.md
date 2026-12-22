@@ -108,8 +108,10 @@ a malicious process with the same user's filesystem access.
 - `plan-amendment`: requires an existing baseline, separate `declaredAt` and
   `effectiveFrom`, a revision reason, and preserves that baseline. Those are caller-supplied owner
   evidence, not inferred approval or a new policy authoring path.
-- `closing`: one observed publication after period end; as-of must reach its
-  end. Source coverage and native unavailable values can remain incomplete.
+- `closing`: one observed publication after period end. Its as-of and both
+  chequing balances must be dated after the period's last day. A reading still
+  dated on that day (payday morning, before the bank feed updates) is refused
+  as `history-closing-date-invalid` and tried again that day or later. Source coverage and native unavailable values can remain incomplete.
   A paginated-complete fetch does not prove all bank postings are final.
 - `actual-correction`: requires a closing observation and appends another
   revision with a reason for changed posting, categorization, source/config or engine evidence.
@@ -144,8 +146,8 @@ are not a planner input.
   or publication gap stays `provisional` even after the date passes.
   **Complete-at-capture means complete against the declared scope at the time
   of capture, after the period closed.** It does not mean every bank posting
-  is final. The existing `closing`-kind gate (capture after the period end,
-  as-of reaching the end) is unchanged and separate from this label.
+  is final. The `closing`-kind gate (capture after the period end, evidence
+  dated after it) is separate from this label.
 - `sourceCompleteness: { status, reasons[] }`. This is declared evidence
   coverage at capture, not final household truth. `status` is `complete` only
   when `reasons` is empty. Otherwise it is `incomplete`. Reasons use a fixed,

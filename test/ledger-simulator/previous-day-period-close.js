@@ -91,33 +91,23 @@ async function provePreviousDayPeriodClose() {
   const served = await servedReading(input);
   assert.equal(served.qualified, true, 'a previous-day reading exactly 60 minutes apart qualifies');
   assert.equal(served.asOf, period.end);
+  // The live page may show the coherent evening-before reading, but it is still dated on the period's own last day.
+  // It can miss what posts late to that day, so it never supplies the close (this reverses #1718's save).
   const automatic = memoryArchive(), online = memoryArchive();
-  assert.deepEqual(await scheduled(input, automatic), { closing: 'appended', provider: true });
+  assert.deepEqual(await scheduled(input, automatic), { closing: 'not-due', provider: true });
   assert.deepEqual(await Capture.captureOnce({ input, store: online, now }),
-    { closing: 'appended', opening: 'history-forecast-capture-failed' });
-
-  assert.equal(automatic.rows.length, 1);
-  assert.deepEqual(automatic.rows, online.rows);
-  const close = automatic.rows[0];
-  assert.equal(close.content.kind, 'closing');
-  assert.deepEqual(close.content.period, { ...period, timezone: 'America/Vancouver' });
-  assert.equal(close.content.asOf, period.end);
-  assert.equal(close.content.provenance.fetchedAt, fetchedAt);
-  assert.deepEqual(close.content.periodBankBalances.accounts, [
-    { id: 'chequing-a', balance: 1215, evidenceDate: period.end },
-    { id: 'chequing-b', balance: 160, evidenceDate: period.end },
-  ]);
-  assert.deepEqual(History.replayPublication(close), close.content.publication);
-  const saved = structuredClone(automatic.rows);
+    { closing: 'history-closing-date-invalid', opening: 'history-forecast-capture-failed' });
+  assert.deepEqual([automatic.rows, online.rows], [[], []]);
+  // Evidence dated after the last day passes the date rule. This invented world has unpaid bills, so the close is
+  // then judged, and refused, on completeness alone; test-saved-close-after-payday-evidence.js proves the save.
   const next = inventedReading('2026-08-28T07:04:00.000Z');
   next.payload.accounts[0].balance = 1440;
-  assert.deepEqual(await scheduled(next, automatic), { closing: 'already-captured', provider: false });
-  assert.deepEqual(automatic.rows, saved);
-
-  const sameDay = memoryArchive();
-  assert.deepEqual(await scheduled(next, sameDay), { closing: 'appended', provider: true });
-  assert.deepEqual(sameDay.rows[0].content.periodBankBalances.accounts[0],
+  assert.deepEqual(await scheduled(next, automatic), { closing: 'history-closing-incomplete', provider: true });
+  const dated = History.captureClosing(next, { now });
+  assert.deepEqual([dated.content.period.start, dated.content.asOf], [period.start, '2026-08-28']);
+  assert.deepEqual(dated.content.periodBankBalances.accounts[0],
     { id: 'chequing-a', balance: 1440, evidenceDate: '2026-08-28' });
+  assert.deepEqual(History.replayPublication(dated), dated.content.publication);
 
   const tooOld = inventedReading('2026-08-27T06:20:00.000Z');
   const afterBalance = inventedReading();
@@ -140,11 +130,12 @@ async function provePreviousDayPeriodClose() {
   const pastEdge = inventedReading('2026-08-29T06:20:00.000Z', nextRequest);
   assert.deepEqual(await servedReading(pastEdge),
     { qualified: true, asOf: '2026-08-28', reason: null });
-  const wrongDate = memoryArchive();
-  assert.equal((await Capture.captureOnce({ input: pastEdge, store: wrongDate,
-    now: () => new Date(nextRequest) })).closing, 'history-forecast-capture-failed',
-    'a coherent previous-day reading for another day cannot supply the close');
-  assert.equal(wrongDate.rows.length, 0);
+  // The morning after payday the reading is dated payday: after the period, so it can supply the close (here still
+  // refused on completeness, for this world's unpaid bills).
+  const morningAfter = memoryArchive();
+  assert.equal((await Capture.captureOnce({ input: pastEdge, store: morningAfter,
+    now: () => new Date(nextRequest) })).closing, 'history-closing-incomplete');
+  assert.equal(morningAfter.rows.length, 0);
 
   const today = inventedReading('2026-08-28T17:20:00.000Z', '2026-08-28T18:00:00.000Z');
   assert.equal((await servedReading(setBillsReadTime(today, '2026-08-28T16:20:00.000Z'))).qualified, true,

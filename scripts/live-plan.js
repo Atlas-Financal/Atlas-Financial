@@ -2380,9 +2380,9 @@ function previousDayCurrentView(canonical, payload, accountMap, report, evidence
 // previous-day current view (OD-068). Returns { data, report, cashEvidence } plus, when nothing qualified, `error`:
 // the incumbent refusal, so a caller that throws on refusal throws exactly what it did before.
 //
-// A period-close capture passes its `closingDay`: a balance dated that day is current for the close, and a
-// previous-day view counts only when its evidence day is that closing day (archive admission also requires the
-// bank date to match the closing edge). It never selects the next calendar window; only the live Budget does.
+// A period-close capture passes its `closingDay`: a balance dated that day is current for the reading, and a
+// previous-day view counts only when its evidence day is that closing day or later (archive admission,
+// private-period-history.js, then saves a close only from evidence dated after it). It never selects the next calendar window; only the live Budget does.
 function judgeReading(canonical, payload, accountMap, report,
   { operatingEvaluation, provedPayerReceipts, postedBillReceipts, identity, closingDay, previousDay = true,
     withholdIncoherentSameDay = false } = {}) {
@@ -2411,7 +2411,7 @@ function judgeReading(canonical, payload, accountMap, report,
       view = previousDayCurrentView(canonical, payload, accountMap, report, cashEvidence, provedPayerReceipts, postedBillReceipts,
         { identity, forBudget: !closingDay, operatingEvaluation });
     } catch (_) { view = null; }
-    if (view && (!closingDay || view.effectiveAsOf === closingDay)) return { ...view, cashEvidence };
+    if (view && (!closingDay || view.effectiveAsOf >= closingDay)) return { ...view, cashEvidence };
   }
   return refuse(error, { cashEvidenceRefusal: error?.cashEvidenceRefusal });
 }

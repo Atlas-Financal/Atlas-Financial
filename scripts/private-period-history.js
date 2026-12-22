@@ -309,6 +309,13 @@ function periodBankBalancesFor({ period, observations, accounts: providerAccount
   }
   return { status: 'saved', reason: null, edge, accounts };
 }
+// The dates of the two chequing balances in this reading. The live page may use a reading whose one account is a day
+// behind (#1714); a close may not be saved from it while that day is still inside the period.
+function chequingEvidenceDays(observations) {
+  return (Array.isArray(observations) ? observations : []).filter(o => o && o.canonical && o.canonical.collection === 'cash'
+    && BANK_ACCOUNTS.includes(String(o.canonical.id)) && o.evidenceValue != null)
+    .map(o => o.evidenceDate || o.observedAsOf).filter(isDate);
+}
 function validBankBalances(c) {
   const b = c.periodBankBalances;
   const keys = value => value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value).sort().join(',') : null;
@@ -510,8 +517,13 @@ function capture(input, { now = () => new Date() } = {}) {
     fail('history-original-opening-unproven');
   }
   if (kind === 'reconstructed' && period.end >= Forecast.financialDate(capturedAt)) fail('history-reconstruction-period-invalid');
+  // A saved close is final, so its bank evidence must be dated AFTER the period's last day. A reading still dated on
+  // that day (payday morning, before the bank feed updates) can miss what posts late to it: refuse, and try again.
   if (['closing', 'actual-correction'].includes(kind)
       && (period.end >= Forecast.financialDate(capturedAt) || asOf < period.end)) fail('history-closing-date-invalid');
+  if (kind === 'closing' && [asOf, ...chequingEvidenceDays(refreshed.report.observations)].some(day => day <= period.end)) {
+    fail('history-closing-date-invalid');
+  }
   const declaredAt = clean.declaredAt == null ? null : instant(clean.declaredAt);
   const effectiveFrom = clean.effectiveFrom == null ? null : date(clean.effectiveFrom);
   if (declaredAt && declaredAt > capturedAt) fail('history-declaration-date-invalid');
@@ -584,9 +596,10 @@ function latestClosedPeriod(clean) {
     { previousDayClosing: true, periodCapture: true });
     asOf = date(Operating.asOfFrom(refreshed.data, {}));
   } catch (_) { fail('history-forecast-capture-failed'); }
-  // At the first post-rollover read, a qualified closing-day balance is
-  // already in the period being closed. Walking back from it skips a cycle.
-  if (priorCycle && asOf === priorCycle.end) return { start: date(priorCycle.start), end: date(priorCycle.end) };
+  // At the first post-rollover read the bank can still be dated inside the
+  // period being closed. That is not evidence of how it ended: refuse, and let
+  // a later reading of the same day, or the next day, save it.
+  if (priorCycle && asOf <= priorCycle.end) fail('history-closing-date-invalid');
   const current = Forecast.spendingCycle(refreshed.data.plan, asOf);
   if (!current || !current.start) fail('history-closing-period-unavailable');
   const previous = Forecast.spendingCycle(refreshed.data.plan, dayBefore(current.start));
