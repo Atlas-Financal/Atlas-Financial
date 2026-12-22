@@ -14030,10 +14030,10 @@
   const {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare,
+    ownerCategoryCreditShare, lineOfCreditPayments,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
-  classifyCurrentPeriodTransaction.postedUnassignedCashIds = postedUnassignedCashIds;
+  Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments });
 
   const {
     OWNER_PAID_SOURCE, SAVINGS_LEDGER_SOURCE, budgetSavingsCashSeed, savingsCents,

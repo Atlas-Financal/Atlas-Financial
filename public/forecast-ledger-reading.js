@@ -711,6 +711,10 @@
     if (acceptedProvedPayerReceipt(tx)) {
       return { kind: 'card-payment', categoryId: null, householdSpending: false, reason: 'proved-payer-receipt' };
     }
+    // So is a line-of-credit payment both of whose sides the bank posted (lineOfCreditPayments), whatever its category says.
+    if (tx.cardPaymentCreditPair === true && tx.cardPaymentNoteDestination === 'heloc') {
+      return { kind: 'transfer', categoryId: null, householdSpending: false, reason: 'transfer-label' };
+    }
     const hint = normalizeCategoryLabel(tx.kindHint);
     if (hint === 'payment' || hint === 'card-payment' || hint === 'bill-payment') {
       return { kind: 'card-payment', categoryId: null, householdSpending: false, reason: 'kind-hint' };
@@ -1675,6 +1679,52 @@
     return proof && !provedPayerReceiptDisagrees(tx, proof) ? proof : null;
   }
 
+  // Close: no business day lies between the two dates (businessDaysAfter: Monday to Friday, no holiday calendar).
+  function transferSidesClose(a, b) {
+    const [first, second] = [a, b].sort();
+    return businessDaysAfter(first, addDays(second, -1)) === 0;
+  }
+
+  // OD-044 (Amendments 3.3 and 3.11, manual 12.3): most line-of-credit payments carry no ledger note, but the bank gives both
+  // sides one reference. A Bills debit is the line's payment when that reference sits, on close dates, on exactly two rows: the
+  // debit and a receipt on the line's own account for exactly the opposite amount. Any further row of that reference near either
+  // side, any other name on the debit (a note always wins), or the same amount leaving the line again within RETURN_DAYS ties
+  // it to nothing. A posted debit needs a posted receipt; a pending one may show as pending, and releases nothing.
+  const RETURN_DAYS = 3;
+  function lineOfCreditPayments(transactions) {
+    const rows = (transactions || []).filter(Boolean), legs = [];
+    for (const tx of rows) {
+      const parsed = parseTdInternalTransferIdentity(tx), date = financialDate(tx.date);
+      // The pending copy of a posted row is that row, not a second one.
+      if (!parsed || !date || (tx.pending === true && tx.pendingPostedDuplicate === true)) continue;
+      const cents = savingsCents(tx.amount, true), owner = tx.atlasAccountId || tx.accountId || tx.account;
+      const posted = tx.pending === false && tx.savingsPostingEvidence === 'posted';
+      legs.push({ tx, date, cents, posted, to: parsed.tfrDirection === 'TO', reference: parsed.tfrReference, line: tx.accountRole === 'heloc',
+        clean: cents != null && (posted || (tx.pending === true && tx.savingsPostingEvidence === 'pending'))
+          && typeof tx.currency === 'string' && tx.currency.toLowerCase() === 'cad' && tx.id != null
+          && rows.filter(other => String(other.id) === String(tx.id)).length === 1
+          && [tx.atlasAccountId, tx.accountId, tx.account].every(id => !id || id === owner)
+          && !tx.coverageCurrencyConflict && !tx.pendingPostedAmbiguous && !tx.contradictoryEvidence && !tx.isGroup && tx.parentId == null });
+    }
+    // A bare "credit card payment" category or kind says it is a payment and names no card, so it competes with nothing.
+    const named = tx => ({ ...tx, categoryLabel: null, kindHint: null, kind: null, payingSideCardPaymentKind: false });
+    const payments = new Map();
+    for (const debit of legs) {
+      const { tx } = debit;
+      if (!debit.clean || !debit.to || !(debit.cents > 0) || householdCashLocationId(tx) !== BILLS_ACCOUNT_ID
+          || tx.representedBill || tx.nearDueBillCandidate || tx.linkedBillMisfit || tx.billReturnMate
+          || tx.outgoingETransferIdentity || isTdCardPaymentIdentity(tx) || competingTransferCardEvidence(named(tx))) continue;
+      const near = leg => legs.filter(other => other !== leg && other.reference === leg.reference && transferSidesClose(leg.date, other.date));
+      const [receipt, second] = near(debit);
+      if (!receipt || second || near(receipt).length !== 1 || !receipt.clean || receipt.to || !receipt.line
+          || receipt.tx.bankTfrReceipt !== true || receipt.cents !== -debit.cents || (debit.posted && !receipt.posted)) continue;
+      if (legs.some(leg => leg.line && leg.to && leg.cents === debit.cents && leg.date >= debit.date
+          && leg.date <= addDays(receipt.date > debit.date ? receipt.date : debit.date, RETURN_DAYS))) continue;
+      payments.set(tx.id, receipt.tx.atlasAccountId);
+    }
+    return payments;
+  }
+
   function pairHouseholdInternalMovements(transactions, { originalLegs, pendingEncumbranceOnly = false } = {}) {
     const groups = new Map();
     const pendingNonCashReceipts = new Set();
@@ -1730,7 +1780,6 @@
     // The bank can date the two sides of one transfer a day apart, or Friday and Monday. Join them under the sending side's
     // date only when they are the only legs of that bank reference that close, both posted in the bank's own wording, in two
     // of the household's own cash accounts, for exactly opposite amounts. Anything less leaves both groups as they were.
-    // Close: no business day lies between the two dates (businessDaysAfter: Monday to Friday, no holiday calendar).
     if (!pendingEncumbranceOnly) {
       const byReference = new Map();
       groups.forEach((legs, key) => legs.forEach(leg => {
@@ -1738,10 +1787,7 @@
         list.push({ leg, key });
         byReference.set(leg.parsed.tfrReference, list);
       }));
-      const near = (a, b) => {
-        const [first, second] = [a.leg.date, b.leg.date].sort();
-        return businessDaysAfter(first, addDays(second, -1)) === 0;
-      };
+      const near = (a, b) => transferSidesClose(a.leg.date, b.leg.date);
       byReference.forEach(entries => entries.forEach(source => {
         const others = entries.filter(entry => entry !== source && near(entry, source));
         const receipt = others[0];
@@ -1924,6 +1970,6 @@
   return {
     otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare,
+    ownerCategoryCreditShare, lineOfCreditPayments,
   };
 });

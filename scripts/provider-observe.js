@@ -10353,6 +10353,13 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     }
     stripRawTransactionMetadata(tx);
   }
+  // OD-044 (Amendments 3.3 and 3.11, manual 12.3): a Bills debit whose other side the bank posted to the line of credit is read as
+  // the line's payment, as if noted by amount (estimated, never the ledger's own note). The rule is Forecast's (lineOfCreditPayments).
+  // The pair marker keeps it to this reading: no stored proof, so a later note naming another card still wins.
+  const linePayments = Forecast.classifyCurrentPeriodTransaction.lineOfCreditPayments(txs);
+  for (const tx of txs) {
+    if (tx && linePayments.has(tx.id)) Object.assign(tx, { cardPaymentNoteDestination: linePayments.get(tx.id), cardPaymentNoteByAmount: true, cardPaymentCreditPair: true });
+  }
   // CORE1-r4 R4, B4 (tech lead, B4C): once the posted row of a same-day pending/posted pair is the payment of a plan bill,
   // settled by the bill's own reviewed recurring item and marked bill verified (addRecurringVerifiedBillHits), the pending
   // row is that payment's pending copy: the pendingBillCopy treatment, as pendingBillCopyIds gives a Bills-account copy.
