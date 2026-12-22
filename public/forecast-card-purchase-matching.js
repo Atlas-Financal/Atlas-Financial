@@ -1667,10 +1667,13 @@
           const chargeBase = purchased + pendingBought + interest - (netGroup ? refunded : 0);
           // Savings can pay part of the minimum beside Bills (3.7). Its cents settle only the minimum and are no cost to Bills:
           // Bills' excess is Bills' own cents beyond the purchases or the part of the minimum Savings left open.
-          const savingsPart = pair => savingsLegOf(pair.cash.tx) && !savingsMatches.has(pair) && confirmedCardPaymentNote(pair, account);
+          // One from Savings that nothing names is no cash of Bills either. It settles nothing, and it is no doubt about what Bills paid.
+          const savingsOwn = pair => savingsLegOf(pair.cash.tx) && !savingsMatches.has(pair);
+          const savingsPart = pair => savingsOwn(pair) && confirmedCardPaymentNote(pair, account);
           const savingsIn = sortedPayments.reduce((sum, pair) => sum + (savingsPart(pair) ? effective.get(pair) : 0), 0);
+          const unnamedIn = sortedPayments.reduce((sum, pair) => sum + (savingsOwn(pair) ? effective.get(pair) : 0), 0) - savingsIn;
           // Every identified payment from Bills counts, whatever their number, sizes and order. One from Weekly takes nothing off.
-          const billsPairs = sortedPayments.filter(pair => householdCashLocationId(pair.cash.tx) !== WEEKLY_ACCOUNT_ID && !savingsPart(pair));
+          const billsPairs = sortedPayments.filter(pair => householdCashLocationId(pair.cash.tx) !== WEEKLY_ACCOUNT_ID && !savingsOwn(pair));
           const estimated = period.estimated || [];
           const billsIn = billsPairs.reduce((sum, pair) => sum + effective.get(pair), 0) + estimated.reduce((sum, leg) => sum + leg.cents, 0);
           const savedEarly = payDownEarly.reduce((sum, row) => sum + (row.savings && row.account === account && row.due === minimums[0]?.date
@@ -1716,7 +1719,7 @@
             && (cutoffMinimum || billsIn > cashTarget)
             && period.purchases.every(ordinaryPurchase)
             && sortedPayments.every(pair => !pair.scheduled && confirmedDestination(pair)
-              && ([BILLS_ACCOUNT_ID, WEEKLY_ACCOUNT_ID].includes(householdCashLocationId(pair.cash.tx)) || savingsPart(pair))
+              && ([BILLS_ACCOUNT_ID, WEEKLY_ACCOUNT_ID].includes(householdCashLocationId(pair.cash.tx)) || savingsOwn(pair))
               && pair.cash.tx.savingsPostingEvidence === 'posted' && pair.card.tx.savingsPostingEvidence === 'posted'
               && periodOf(pair.cash.tx.date) === start && periodOf(pair.card.tx.date) === start
               && !returnedAfter(account, pair.cash.tx.date, pair).length && (!excludeMinimum(pair) || receiptOnly(pair)));
@@ -2042,9 +2045,9 @@
             : olderOpen + Math.max(chargeBase, (minimums[0]?.cents ?? 0) - savedEarly - (savingsIn && outsideMinimums.get(account + '@' + start) || 0));
           // Carry the verified paid charge base internally, including
           // exact payments where no excess principal will be emitted.
-          if (opts.paymentDiagnostics && cutoffMinimum && ownPeriod && !allocatedLater && (!state.queue.length || paidIn < purchased)) {
+          if (opts.paymentDiagnostics && cutoffMinimum && ownPeriod && !allocatedLater && (!state.queue.length || paidIn - unnamedIn < purchased)) {
             issuerMinimumsByPeriod.get(account + '@' + start)[0].paidCharges = {
-              purchased, total: purchased + interest, paid: Math.min(paidIn + guessed(true), purchased + interest),
+              purchased, total: purchased + interest, paid: Math.min(paidIn - unnamedIn + guessed(true), purchased + interest),
             };
           }
           const excessProven = ownPeriod && !allocatedLater && billsIn > targetPaid && (estimated.length || sortedPayments.some(receiptOnly)
