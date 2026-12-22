@@ -227,8 +227,8 @@ async function proveSavingsPendingCounts() {
   // (9) A pending row and its posted twin (#2150, the ledger inserts a NEW posted row
   // and the pending row may linger beside it or vanish): the purchase counts ONCE.
   // Hand: one $28.99 line, loom Funded 38.15, Spent 28.99, Remaining 9.16, need
-  // 251.85 - 28.99 = 222.86. The twin is dated the same day or earlier than the
-  // posted row, and the pending row may later vanish: same figures every time.
+  // 251.85 - 28.99 = 222.86. The twin is dated earlier than the posted row, and the
+  // pending row may later vanish: same figures every time. Dated the same day, loom waits (below).
   const once = ['$38.15', '$28.99', '$9.16'];
   const lines = text => (text.match(/PAYPAL/g) || []).length; // one listed line per purchase
   const twins = [
@@ -240,14 +240,14 @@ async function proveSavingsPendingCounts() {
     const event = twin(spec);
     for (const day of await read(event, 29000, spec.days)) {
       if (day.terms.get('Spent') === '$0') continue;
-      // A same-day pair is the card engine's own held case (the provider gives no link, so
-      // the card's pending exposure is unknown and the whole picture is held): the item's
-      // Spent, listed line and need are still counted once, but its Funded and Remaining wait
-      // for the card side (not this change).
+      // A same-day pair with no link from the provider can be one purchase or two (an unlinked look-alike stays separate),
+      // and nothing here proves which: 28.99 or 57.98. So loom alone waits, every figure a dash and no line listed, until the
+      // pending row goes. The pour goes on: kite is funded first and keeps its 251.85.
       if (spec.held) {
-        assert.equal(day.terms.get('Spent'), '$28.99', name);
-        assert.equal(day.pour.get(ITEM)[1], 222.86, name);
-        assert.equal(lines(day.text), 1, name + ': one line');
+        assert.deepEqual(terms(day), ['—', '—', '—'], name + ': a dash, never one of the two readings');
+        assert.deepEqual(day.pour.get(ITEM), [null, null], name);
+        assert.deepEqual(day.pour.get(KITE), [251.85, 251.85], name + ': the other goal does not wait');
+        assert.equal(lines(day.text), 0, name + ': no line');
         continue;
       }
       assert.deepEqual(terms(day), once, name);

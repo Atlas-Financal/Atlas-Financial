@@ -98,8 +98,10 @@ async function proveSavingsOpenGoalSpentBadge() {
       assert.equal(r.rowText, `Over goal | ${spent} spent of $251.85`, `${label}: the current card row reads Over goal with Spent of Goal`);
       assert.doesNotMatch(r.rowText, /✓|Funded/, `${label}: never a funded badge`);
     } else {
-      assert.equal(r.rowText, `✓ | Funded | ${spent} spent of $251.85`, `${label}: the current card row reads Funded with Spent of Goal`);
-      assert.ok(r.badge, `${label}: badge rendered`);
+      // Spent to the cent, 251.85 of 251.85: nothing is left to fund, so the row says "Spent", without a tick.
+      assert.equal(r.rowText, `Spent | ${spent} spent of $251.85`, `${label}: the current card row reads Spent with Spent of Goal`);
+      assert.ok(!r.badge, `${label}: no funded badge`);
+      assert.doesNotMatch(r.rowText, /✓|Funded/, `${label}: never a tick`);
     }
     assert.equal(r.detail.fundingBasis.funded, false, `${label}: the shared funded flag is unchanged`);
     assert.equal(r.detail.spentGoal.plannedCost, 251.85, `${label}: the separate display fact carries the Goal`);

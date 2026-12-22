@@ -33,10 +33,10 @@ async function proveSavingsFundedTransition() {
   assert.equal(retained.text, 'Invented loom | —', 'a retained tally cannot qualify a badge or a current amount');
 
   // The balance and debit on the same day have no proven order. A pending
-  // debit instead counts toward Spent while it cannot earn the settled badge.
+  // debit instead counts toward Spent while it cannot earn the settled badge. Spent equals the goal to the cent, 251.85 of 251.85: "Spent".
   const held = (await reading({ day: 1, opening: 55000, event: debit(1, 25185, 72102) })).goal('loom');
   assert.equal(held.terms.Spent, '$251.85');
-  assert.equal(held.text, 'Invented loom | —');
+  assert.equal(held.text, 'Invented loom | Spent | $251.85 spent of $251.85');
   const event = debit(1, 25185, 72102);
   const tx = event.rows.find(row => row.tags?.includes(72102));
   tx.pending = true;
