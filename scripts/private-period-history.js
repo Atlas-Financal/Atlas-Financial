@@ -578,6 +578,8 @@ function capture(input, { now = () => new Date() } = {}) {
     forecastOptions = Operating.recommendOpts(refreshed.data, {});
     // Retain the caller's existing monthly source; never borrow today's file on replay.
     forecastOptions.periods = clean.periods;
+    // Only for what an earlier period already took off; a capture never reprints a saved figure (so not periodHistory).
+    if (clean.earlierCloses) forecastOptions.earlierCloses = clean.earlierCloses;
     step = 'forecast';
     advice = Forecast.recommend(refreshed.data.plan, asOf, forecastOptions);
   } catch (error) { captureFailed(kind, step, error); }

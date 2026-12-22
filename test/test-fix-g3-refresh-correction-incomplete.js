@@ -300,8 +300,9 @@ async function served(archive) {
   // older period's correction is incomplete even though this reading's close is complete.
   {
     const a = newArchive();
-    const olderClose = { kind: 'closing', period: { start: '2026-09-25', end: '2026-10-08', timezone: 'America/Vancouver' } };
+    const olderClose = { kind: 'closing', period: { start: '2026-09-25', end: '2026-10-08', timezone: 'America/Vancouver' }, revisionId: 'older' };
     const store = Object.freeze({ ...a.store, read: async (...args) => {
+      if (args[0]?.revisionId === 'older') return { content: { ...olderClose, publication: {} } };
       const list = await a.store.read(...args);
       return args.length ? list : [...list, olderClose];
     } });

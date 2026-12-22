@@ -1323,6 +1323,7 @@
         const owed = inCycle(coverage.payDownEarlyMinimum) + inCycle((coverage.payDownBeyondMinimum || []).filter(r => r.ahead !== true));
         room.set(cycle.start, !closes.length ? Infinity : Math.min(...closes.map(({ content: { publication: pub } }) => {
           if (pub?.closeStackSurplus?.basis === 'posted-payday-transfer') return Infinity;
+          if (pub?.originalClose) pub = { ...pub, ...pub.originalClose }; // before a later transfer correction: what the close itself took off
           if (!Number.isFinite(pub?.closeStackSurplus?.amount) || !Number.isFinite(pub.balanceAfterDeductions)) return 0;
           const took = cents(pub.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum) + Math.round((pub.balanceAfterDeductions - pub.closeStackSurplus.amount) * 100);
           return Math.max(0, inCycle(coverage.payDownEarlyMinimum) - Math.max(0, owed - took));
@@ -2224,7 +2225,7 @@
       // named term, cardRepaymentAdjustment = Credit − the minimums. Current and upcoming views only: a completed or saved
       // period keeps its published remainder (its card evidence is history the targets do not read).
       // A completed period still publishes its lines (the Credit tile reads them), without the adjustment.
-      const beyondTerms = planUnavailable ? null : withEarlyPaid(cardTargetBeyondMinimum(cardCoverage, window, asOf), cardCoverage, window, plan, opts.periodHistory);
+      const beyondTerms = planUnavailable ? null : withEarlyPaid(cardTargetBeyondMinimum(cardCoverage, window, asOf), cardCoverage, window, plan, opts.periodHistory || opts.earlierCloses);
       const cardCredit = !planUnavailable
         ? periodCardCredit(plan, debts, asOf, window, budgetOpts, billLoadParts && billLoadParts.cardMinimums, periodBillLoadTrust, beyondTerms, budget.otherCardCharges,
           cardCoverage.unconfirmedCards || [], displayMinimums) : null;
@@ -2956,7 +2957,7 @@
       if (coreUnheldBudget) coreUnheldBudgetByPeriod.set(periods[periods.length - 1], { budget: coreUnheldBudget,
         cardCredit: coreUnheldBudget === budget || !cardCredit ? null
           : periodCardCredit(plan, debts, asOf, window, budgetOpts, billLoadParts && billLoadParts.cardMinimums, periodBillLoadTrust,
-            withEarlyPaid(cardTargetBeyondMinimum(cardCoverage, window, asOf), cardCoverage, window, plan, opts.periodHistory), coreUnheldBudget.otherCardCharges,
+            withEarlyPaid(cardTargetBeyondMinimum(cardCoverage, window, asOf), cardCoverage, window, plan, opts.periodHistory || opts.earlierCloses), coreUnheldBudget.otherCardCharges,
             cardCoverage.unconfirmedCards || [], displayMinimums),
         itemSpendCents: Number.isSafeInteger(itemSpend?.cents) ? itemSpend.cents : null });
       if (balanceAfterDeductionsTrust !== balanceAfterDeductionsTrustExceptCard) periodBadTrustCardPart.set(periods[periods.length - 1],

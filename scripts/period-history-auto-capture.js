@@ -126,7 +126,7 @@ async function openArchive(env) {
 async function runOnce({ canonical, env, period, windowStart, known, readShared, openStore = () => openArchive(env), observe = observeLive,
   buildInput = Capture.inputFor, now } = {}) {
   const History = require('./private-period-history');
-  let store = null, rows = [];
+  let store = null, rows = [], earlierCloses;
   try {
     if (!period || !isDay(period.start) || !isDay(period.end)
       || typeof windowStart !== 'string' || Number.isNaN(Date.parse(windowStart))) return { closing: 'not-due', provider: false };
@@ -135,6 +135,7 @@ async function runOnce({ canonical, env, period, windowStart, known, readShared,
       store = await openStore();
       rows = await store.read();
       if (rows.some(row => sameKey(row, period))) return { closing: 'already-captured', provider: false };
+      earlierCloses = await require('./period-history-read').earlierCloses(store, rows);
     } catch (error) { return { closing: code(error, 'history-store-unavailable'), provider: false }; }
     // The archive session is the cross-instance lock, so the observation lives
     // only while this instance holds it. The connection owner calls onLoss
@@ -165,7 +166,7 @@ async function runOnce({ canonical, env, period, windowStart, known, readShared,
     let candidate;
     try {
       const input = buildInput(canonical, check.evidence.payload, env);
-      candidate = History.captureClosing(input, now ? { now } : {});
+      candidate = History.captureClosing({ ...input, earlierCloses }, now ? { now } : {});
     } catch (error) {
       const c = code(error, 'history-capture-failed');
       return { closing: ['history-closing-date-invalid', 'history-closing-period-unavailable'].includes(c) ? 'not-due' : c, provider: true };
