@@ -21,11 +21,18 @@ function billPaymentObservation(state = 'posted', fixed = false) {
   const debit = (date, amount, extra) => H.lm({ date, amount, category: 'Utilities',
     account: 'chequing-a', payee: bill.payee, ...extra });
   const pending = state === 'pending';
+  // A short payment pays the bill only when the ledger ties it: 'partial' carries the note that names the bill,
+  // 'partial-untied' is the same 31 named by payee only (the two earlier payments are 61).
+  const short = state === 'partial' || state === 'partial-untied';
+  if (state === 'partial') bill.rule.lunchMoneyItemNames = ['Invented utility'];
   w.bills = [bill];
   w.transactions = [
     H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
+    // The bill's first payment has no history of its own; one earlier posted payment lets payee history tie the Sept 12 payment.
+    debit('2026-08-12', 61, { notes: 'bill verified' }),
     debit('2026-09-12', 61, { notes: 'bill verified' }),
-    debit(pending ? dueOn : postedOn, state === 'partial' ? 31 : 71, state === 'unlinked' ? { payee: 'Invented independent merchant' } : { pending }),
+    debit(pending ? dueOn : postedOn, short ? 31 : 71, state === 'unlinked' ? { payee: 'Invented independent merchant' }
+      : { pending, ...(state === 'partial' ? { notes: 'bill paid: Invented utility' } : {}) }),
   ];
   w.amountHistory = { transactions: w.transactions };
   const observation = H.dataOf(w);
@@ -64,6 +71,7 @@ async function proveCurrentBillPayment() {
   const current = sheetFor('2026-10-09');
   assert.match(current, /stack-sheet-big[^>]*>\$71<\/div><span class="stack-sheet-check"/,
     'the current amount and paid check stay in the existing headline');
+  // The Sept 12 payment of 61 on a 71 bill is tied by payee history (Aug 12): paid at 61, ticked.
   assert.deepEqual(historyText(current).slice(0, 2), ['Oct 13 | $71 | ✓', 'Sep 12 | $61 | ✓'],
     'the tied debit appears at its actual posted date ahead of the earlier payment');
   assert.equal(historyText(current).filter(row => row.startsWith('Oct 13 | ')).length, 1);
@@ -79,12 +87,13 @@ async function proveCurrentBillPayment() {
   assert.match(prior, /stack-sheet-big[^>]*>\$61<\/div>/, 'the historical headline keeps its own amount');
   assert.ok(historyText(prior).every(row => !/^Oct 13|^Sep 12/.test(row)), 'the historical list keeps its original cutoff');
 
-  for (const state of ['pending', 'unlinked']) {
+  // OD-089: the pending 71, tied by history, reads as a posted one, at its own date. An unlinked debit adds no current row.
+  for (const [state, expected] of [['pending', ['Oct 12 | $71 | ✓']], ['unlinked', []]]) {
     const control = captureBillSheets(billPaymentObservation(state).data)('2026-10-09');
     assert.ok(historyText(control).includes('Sep 12 | $61 | ✓'), state + ': prior payment remains visible');
-    assert.ok(historyText(control).every(row => !/^Oct (?:12|13) \|/.test(row)), state + ': no current posted payment');
+    assert.deepEqual(historyText(control).filter(row => /^Oct (?:12|13) \|/.test(row)), expected, state + ': current payment rows');
   }
-  for (const [state, fixed] of [['partial', true], ['partial', false], ['posted', true]]) {
+  for (const [state, fixed] of [['partial', true], ['partial', false], ['posted', true], ['partial-untied', true]]) {
     const page = await loadStackPage({ data: billPaymentObservation(state, fixed).data });
     assert.equal(page.status(), 'rendered');
     const context = page.context();
@@ -92,9 +101,14 @@ async function proveCurrentBillPayment() {
     const row = view.bills.find(r => r.id === billId && r.date === dueOn);
     const sheet = page.sandbox.StackSheet.html(context, 'bill:' + billId + '@' + dueOn);
     const card = page.blockHtml('cards').match(/data-stack-sheet="bill:invented-utility@2026-10-12"[\s\S]*?<\/li>/)?.[0] || '';
-    if (state === 'partial' && fixed) {
+    // A tied 31 on the fixed 71 bill is credited, and the 40 remainder is kept.
+    if (state === 'partial-untied') {
+      assert.deepEqual([row.actual, row.remaining, row.stackBillPaid], [null, 71, false], 'an untied 31 pays nothing');
+      assert.doesNotMatch(card + sheet, /<dt>Left<\/dt>| · Left /);
+      assert.doesNotMatch(card + sheet.split('<ul class="stack-sheet-hist">')[0], /aria-label="Paid"/, 'no paid mark');
+    } else if (state === 'partial' && fixed) {
       assert.deepEqual([row.actual, row.remaining, row.stackBillPaid], [31, 40, false]);
-      assert.equal(view.stackSummary.bills.paid, 0, 'the fully paid subtotal is unchanged');
+      assert.equal(view.stackSummary.bills.paid, 31, 'the posted piece counts in Bills paid, without a check');
       assert.match(card, /Paid \$31 · Left \$40/, 'both amounts are visible on the row');
       assert.match(sheet, /<dt>Paid<\/dt>[^]*?\$31[^]*?<dt>Left<\/dt>[^]*?\$40/);
       assert.match(sheet, /Oct 12/, 'the bill retains its own due date');

@@ -79,6 +79,17 @@ const RULE_PINS = {
   twocycles_monthly_opening_aug18_debit_sep19: other(),
 };
 
+// 3.1-1 (keep uncertainty local), 3.3 decision 1 (Surplus is a planning figure and shows a number), 3.7 (one Budget pot):
+// as of Sep 24 the invented pay has not arrived, so it counts 0 and Surplus = 0 - bills - Budget 150 - card minimum 25, estimated.
+// Bills: 17.23 in the two late worlds; 22.61 + 22.61 with the two invented music and video bills; 22.61 with the one.
+const OVERDUE_PAY = {
+  'late_plus2_debit_21_asOf24': { print: '−$192.23', amount: -192.23, bills: 17.23 },
+  'late_plus3_debit_22_asOf24': { print: '−$192.23', amount: -192.23, bills: 17.23 },
+  'spotify_special_claims_debit_youtube_equal': { print: '−$220.22', amount: -220.22, bills: 45.22 },
+  'spotify_owner_confirmed_invented': { print: '−$197.61', amount: -197.61, bills: 22.61 },
+};
+const figureOf = f => f && [f.amount, f.terms?.income, f.terms?.bills, f.terms?.household, f.terms?.mortgage, f.terms?.credit, f.trust, f.incomeBasis];
+
 async function read(rows, { bills, rules, asOf, windowStart, edit2 }) {
   identity.rules = rules;
   const input = world(rows, { identity, asOf, windowStart, edit(w) {
@@ -100,7 +111,8 @@ async function read(rows, { bills, rules, asOf, windowStart, edit2 }) {
     close: be && be.status === 'ok' ? be.amount : (be ? 'withheld:' + String(be.reason || '').slice(0, 60) : null),
     budget: /Budget spent \/ budget (\$[\d,.]+ \/ \$[\d,.]+)/.exec(cards)?.[1] ?? null,
     other: /Other spending (\$[\d,.]+)/.exec(cards)?.[1] ?? null,
-    surplus: /Surplus after deductions (\S+)/.exec(wf)?.[1] ?? null, bills: states };
+    surplus: /Surplus after deductions (\S+)/.exec(wf)?.[1] ?? null, bills: states,
+    figure: page.context().recommendation.payPeriodViews.find(v => v.role === 'active')?.stackSummary.surplus };
 }
 async function sigOf(w) { try { return await ownerConfirmation.withOwnerConfirmation(() => read(w.rows, w.opts)); } catch (e) { return { error: String(e && e.message || e).split('\n')[0].slice(0, 120) }; } }
 
@@ -108,7 +120,7 @@ async function sigOf(w) { try { return await ownerConfirmation.withOwnerConfirma
   const emit = process.argv.indexOf('--emit');
   if (emit > 0) {
     const out = {};
-    for (const w of WORLDS) out[w.name] = await sigOf(w);
+    for (const w of WORLDS) { const { figure, ...printed } = await sigOf(w); out[w.name] = printed; }
     fs.writeFileSync(process.argv[emit + 1], JSON.stringify(out, null, 1) + '\n');
     console.log('emitted', Object.keys(out).length); process.exit(0);
   }
@@ -127,7 +139,10 @@ async function sigOf(w) { try { return await ownerConfirmation.withOwnerConfirma
     ok(got.printed === true && got.budget === exp.budget, `${w.name}: Budget prints ${exp.budget}`, String(got.budget));
     ok(got.printed === true && got.other === exp.other, `${w.name}: Other spending ${exp.other === null ? 'not printed' : exp.other}`, String(got.other));
     ok(got.printed === true && J(got.bills) === J(exp.bills), `${w.name}: bills ${J(exp.bills)}`, J(got.bills));
-    ok(got.printed === true && got.surplus === exp.surplus, `${w.name}: Surplus prints ${exp.surplus}`, String(got.surplus));
+    const late = OVERDUE_PAY[w.name], surplus = late ? late.print : exp.surplus;
+    ok(got.printed === true && got.surplus === surplus, `${w.name}: Surplus prints ${surplus}`, String(got.surplus));
+    if (late) ok(J(figureOf(got.figure)) === J([late.amount, 0, late.bills, 150, 0, 25, 'estimated', 'verified-only']),
+      `${w.name}: Surplus is estimated, overdue pay counted as 0`, J(figureOf(got.figure)));
   }
   // D57: an unrelated grocery debit at the bill amount buys no receipt.
   // Cash 941.15 - 25 - (150 - 17.23) = 783.38; 17.23 remains in Groceries, zero in Other.

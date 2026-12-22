@@ -1,11 +1,12 @@
 'use strict';
-/* A short sorted pending bill payment leaves its remainder. The Stack card does not draw Paid or Payment pending for it.
- * A posted payment of the same amount still reads paid.
+/* A pending bill payment that is tied to its bill counts as paid, once, without a pending marker (OD-089). An untied pending
+ * payment pays nothing. The file keeps its name; the rule it first stated is replaced.
  *
- *   1. Pending 84 of a 90 plan, tied by the note: the row reads "Planned $90", with no Payment pending mark and no Paid check.
- *   2. The same payment posted (tied): "Paid $84" and the check, as before.
- *   3. Bills paid does not count the short pending row, and does count the posted row.
- *   4. Mutant: the card draws Paid for that pending evidence, which section 1 rejects.
+ *   1. Pending 84 of a 90 plan, tied by the note: paid at 84 with the paid check, nothing left, no pending wording (OD-050).
+ *   2. The same payment posted reads the same.
+ *   3. Bills paid counts 84 once, pending or posted.
+ *   4. Control: a pending 90 that nothing ties (payee only, no earlier payment) pays nothing, though it is the plan amount.
+ *   5. Mutant: the card draws Paid for pending evidence, which section 4 rejects.
  *
  * Invented world: test/acceptance/harness.js as of 2026-10-14, one invented $90 hydro bill due Oct 12, recurring item
  * id 777 (invented). No household data. `node test/test-pending-bill-not-paid.js`
@@ -25,10 +26,10 @@ const ok = (cond, label, detail = '') => {
 const HYDRO = { id: 'hydro', label: 'Invented hydro', amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed', payee: 'Invented hydro',
   rule: { lunchMoneyRecurringIds: ['777'], lunchMoneyItemNames: ['Invented hydro'] } };
 const pay = (date, amount, extra = {}) => H.lm({ date, amount, category: 'Utilities', account: 'chequing-a', payee: 'Invented hydro', ...extra });
-function served(october) {
+function served(october, { history = true } = {}) {
   const w = H.baseWorld();
   w.bills = [HYDRO];
-  w.transactions = [pay('2026-09-12', 90), ...october];
+  w.transactions = (history ? [pay('2026-09-12', 90)] : []).concat(october);
   const r = H.dataOf(w);
   if (r.error) throw r.error;
   return r.data;
@@ -46,26 +47,31 @@ async function hydroRow(data) {
 }
 
 (async () => {
-  console.log('1. A short sorted pending payment is not Paid and not Payment pending');
+  const paidAt84 = x => /aria-label="Paid \$84"/.test(x.li) && /aria-label="Paid"/.test(x.li) && x.li.includes('sc-check');
+  console.log('1. A tied pending payment is paid');
   const pending = await hydroRow(served([pay('2026-10-12', 84, { pending: true, notes: 'bill paid: Invented hydro' })]));
-  // Lead ruling (B5, 2026-12-05, #1832 notice): this bill is not marked fixed, so a short sorted pending payment invents
-  // no remainder (as a short posted payment does not); it is not the paid check either.
-  ok(pending.row.status === 'PAID' && pending.row.remaining === 0 && pending.row.stackBillPaid !== true,
-    'control: no remainder is invented for a bill not marked fixed, and the row is not the paid check', JSON.stringify([pending.row.status, pending.row.remaining, pending.row.stackBillPaid]));
-  ok(/aria-label="Planned [$]90"/.test(pending.li), 'the row amount is the plan, named Planned');
-  ok(!/Payment pending|Pending/.test(pending.li), 'the row carries no Pending mark');
-  ok(!/Paid/.test(pending.li) && !pending.li.includes('sc-check') && !pending.li.includes('✓'), 'the row says nothing of Paid and draws no paid check');
+  ok(pending.row.status === 'PAID' && pending.row.remaining === 0 && pending.row.stackBillPaid === true,
+    'the bill is paid with nothing left', JSON.stringify([pending.row.status, pending.row.remaining, pending.row.stackBillPaid]));
+  ok(paidAt84(pending), '"Paid $84" with the paid check');
+  ok(!/Pending|Payment pending|Planned/.test(pending.li), 'no pending wording and no plan amount');
 
-  console.log('2. The same payment once it posts reads paid');
+  console.log('2. The same payment once it posts reads the same');
   const posted = await hydroRow(served([pay('2026-10-12', 84, { notes: 'bill paid: Invented hydro' })]));
-  ok(/aria-label="Paid \$84"/.test(posted.li) && /aria-label="Paid"/.test(posted.li) && posted.li.includes('sc-check'), 'posted: "Paid $84" with the paid check');
+  ok(paidAt84(posted), 'posted: "Paid $84" with the paid check');
   ok(!/Pending|Payment pending/.test(posted.li), 'posted: no pending wording');
 
-  console.log('3. Totals are unchanged by the display');
-  ok(pending.paid === 0, 'pending: Bills paid does not count the short payment as the plan', JSON.stringify([pending.paid, pending.paidTrust]));
+  console.log('3. Bills paid counts the payment once');
+  ok(pending.paid === 84, 'pending: Bills paid is 84', JSON.stringify([pending.paid, pending.paidTrust]));
   ok(posted.paid === 84 && posted.paidTrust === 'calculated', 'posted: Bills paid is 84, calculated', JSON.stringify([posted.paid, posted.paidTrust]));
 
-  console.log('4. Mutant');
+  console.log('4. Control: an untied pending payment pays nothing');
+  const untiedRows = () => served([pay('2026-10-12', 90, { pending: true })], { history: false });
+  const untied = await hydroRow(untiedRows());
+  ok(untied.row.status !== 'PAID' && untied.row.remaining === 90 && untied.row.stackBillPaid !== true && untied.paid === 0,
+    'not paid, 90 still owed, Bills paid 0', JSON.stringify([untied.row.status, untied.row.remaining, untied.row.stackBillPaid, untied.paid]));
+  ok(!/Paid/.test(untied.li) && !untied.li.includes('sc-check') && !untied.li.includes('✓'), 'the row says nothing of Paid and draws no paid check', untied.li.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 120));
+
+  console.log('5. Mutant');
   const original = path.join(__dirname, '..', 'public', 'stack-cards.js');
   const source = fs.readFileSync(original, 'utf8');
   const anchor = "return pending ? 'pending' : exact ? 'paid' : r.stackBillPaid === false ? 'none' : null;";
@@ -76,10 +82,10 @@ async function hydroRow(data) {
     return path.resolve(String(file)) === original ? mutated : real.call(this, file, ...rest);
   };
   let mutant;
-  try { mutant = await hydroRow(served([pay('2026-10-12', 84, { pending: true, notes: 'bill paid: Invented hydro' })])); }
+  try { mutant = await hydroRow(untiedRows()); }
   finally { fs.readFileSync = real; }
-  ok(/aria-label="Paid \$90"/.test(mutant.li) && mutant.li.includes('sc-check'), 'MUTANT (pending evidence drawn as Paid): the short row reads Paid, which section 1 rejects');
+  ok(/aria-label="Paid[^"]*"/.test(mutant.li) && mutant.li.includes('sc-check'), 'MUTANT (pending evidence drawn as Paid): the untied row reads Paid, which section 4 rejects', mutant.li.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 120));
 
-  console.log(`\n${failures ? 'FAIL' : 'PASS'} pending bill payment is not shown as paid (${checks - failures}/${checks})`);
+  console.log(`\n${failures ? 'FAIL' : 'PASS'} pending bill payment: tied is paid, untied is not (${checks - failures}/${checks})`);
   if (failures) process.exit(1);
 })().catch(e => { console.error(e); process.exit(1); });

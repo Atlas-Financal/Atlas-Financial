@@ -68,11 +68,9 @@ async function proveAssistantStackBills({ served = false } = {}) {
   ], served);
   assert.equal(action.bills.find(row => row.id === 'invented-2').settlement, 'represented');
   assert.ok(action.bills.some(row => row.id === 'card-minimum' && row.date === '2026-08-22'));
+  // A payment tied by the note is paid at what left the account (OD-050). The fixture row invented-2 above is the untied
+  // pending side: not paid.
   await compare(powerBill(false), [['power@2026-10-12', 'Invented power', 84, true, 'posted-verified', 'Paid']], served);
-  // A short sorted pending payment leaves the remainder. The row keeps the plan and draws neither Paid nor Payment pending.
-  await compare(powerBill(true), [['power@2026-10-12', 'Invented power', 90, false, 'pending', null]], served);
-  // A sorted pending payment that covers the plan is paid, with no Pending mark.
-  await compare(powerBill(true, 90), [['power@2026-10-12', 'Invented power', 90, true, 'sorted-pending', 'Paid']], served);
   const missingPrice = powerBill(false);
   missingPrice.plan.bills.push({ id: 'unpriced', label: 'Invented unpriced bill', frequency: 'once',
     date: '2026-10-19', amount: null, confidence: 'unknown', payingAccount: 'chequing-a' });
@@ -92,6 +90,9 @@ async function proveAssistantStackBills({ served = false } = {}) {
     [['power', 84, true], ['unpriced', null, null]], 'the assistant uses the same two published rows');
   assert.match(page.sandbox.StackSheet.html(page.context(), 'bill:power@2026-10-12'), /\$84/);
   assert.match(page.sandbox.StackSheet.html(page.context(), 'bill:unpriced@2026-10-19'), /Oct 19/);
+  // Last, so the checks above always run. A tied pending payment counts as paid, once, with no pending mark (OD-089).
+  await compare(powerBill(true), [['power@2026-10-12', 'Invented power', 84, true, 'sorted-pending', 'Paid']], served);
+  await compare(powerBill(true, 90), [['power@2026-10-12', 'Invented power', 90, true, 'sorted-pending', 'Paid']], served);
 }
 
 module.exports = { proveAssistantStackBills };

@@ -1,7 +1,28 @@
 'use strict';
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
-const fixture = require('./fixtures/paid-actual-display-trust');
+const rawFixture = require('./fixtures/paid-actual-display-trust');
+// A payment below the plan pays a bill only when the ledger ties it. Here each invented bill and its debit carry the same
+// invented recurring link, so 59.83 and 61.27 on 183.61 are paid at those amounts (OD-050). The shared fixture is untouched.
+const LINKS = [['invented-past-utility', 93001, 81001], ['invented-current-utility', 93002, 81002]];
+const tie = x => {
+  for (const [eventId, txId, recurring] of LINKS) {
+    x.payload.transactions.find(t => t.id === txId).recurring_id = recurring;
+    x.data.plan.bills.find(b => b.id === eventId).rule = { lunchMoneyRecurringIds: [String(recurring)] };
+    const i = x.identity.rules.findIndex(r => r.eventId === eventId);
+    x.identity.rules[i] = { ...x.identity.rules[i], lunchMoneyRecurringIds: [String(recurring)] };
+  }
+};
+const fixture = {
+  served: change => rawFixture.served(x => { tie(x); if (change) change(x); }),
+  replacement: (pendingCurrency = 'usd') => fixture.served(x => {
+    const pending = x.payload.transactions.find(t => t.id === 93002);
+    Object.assign(pending, { date: '2026-08-18', currency: pendingCurrency, is_pending: true,
+      plaid_metadata: { transaction_id: 'invented-utility-pending' } });
+    x.payload.transactions.push({ ...pending, id: 93003, date: '2026-08-19', currency: 'cad', is_pending: false,
+      plaid_metadata: { transaction_id: 'invented-utility-posted', pending_transaction_id: 'invented-utility-pending' } });
+  }),
+};
 const clone = x => JSON.parse(JSON.stringify(x));
 const cents = n => Math.round(n * 100);
 function publication(data) {
@@ -35,14 +56,17 @@ const replaced = fixture.replacement(), rp = replaced.liveOverlay.currentPeriodA
 const currentClaim = rp.representedActuals.find(r => r.id === 'invented-current-utility');
 const survivor = rp.transactions.find(t => t.id === currentClaim.transactionId);
 assert.equal(survivor.currency, 'cad'); assert.equal(survivor.pending, false);
-assert.equal(survivor.coverageCurrencyConflict, true, 'raw USD pending to CAD posted retains contradictory units');
-assert.deepEqual(rp.currencyUnconfirmed, [], 'identity has no requiredCurrency; aggregate diagnostic alone cannot protect display');
+// Rule: the posted row's own currency decides. A row posted in CAD is the settled amount in the household's currency,
+// whatever unit its authorization was in, so it is not flagged and reads as any posted payment (OD-050). Only a posted
+// row that is not in CAD stays flagged.
+assert.equal(survivor.coverageCurrencyConflict, false, 'a USD authorization does not mark the CAD posted row as contradictory');
+assert.deepEqual(rp.currencyUnconfirmed, [], 'identity has no requiredCurrency, so nothing is held to confirm');
 const replacedRow = row(replaced, 'invented-current-utility', '2026-08-19');
 assert.equal(replacedRow.status, 'PAID'); assert.equal(replacedRow.settlement, 'represented');
 assert.equal(cents(replacedRow.actual), 6127); assert.equal(cents(replacedRow.movement), -6127);
 assert.equal(cents(replacedRow.planned), 18361); assert.equal(replacedRow.remaining, 0);
-assert.equal(replacedRow.displayAmountTrust, 'estimated', 'contradictory replacement cannot earn exact actual display');
-assert.equal(replacedRow.displayAmountBasis, 'unconfirmed-actual');
+assert.equal(replacedRow.displayAmountTrust, 'calculated', 'the CAD posted actual earns its display trust');
+assert.equal(replacedRow.displayAmountBasis, 'posted-actual');
 const nativeReplacement = row(fixture.replacement('cad'), 'invented-current-utility', '2026-08-19');
 assert.equal(nativeReplacement.displayAmountTrust, 'calculated', 'native CAD replacement remains exact');
 assert.equal(cents(nativeReplacement.actual), 6127);

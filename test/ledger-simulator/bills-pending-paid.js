@@ -179,24 +179,24 @@ function partialPendingLeavesRemainder() {
   const fixed = picture(world([POWER], [debit({ pending: true, id: 81030, amount: 40, raw: { recurring_id: 777 } })]), ['power']);
   assert.deepEqual([fixed.bills.power.status, fixed.bills.power.remaining, fixed.bills.power.actual, fixed.bills.power.partial, fixed.bills.power.paid],
     ['still due', 50, 40, true, false]);
-  assert.deepEqual([fixed.paid, fixed.surplus, fixed.billsEnd], [0, 910, 1510]);
-  // A bill not marked fixed: no invented remainder, as with a short posted payment. The plan stands for Surplus and Bills
-  // paid, no paid check; the close holds the 40 that leaves the account: 2000 - 400 - 40 = 1560.
-  const open = picture(world([POWER], [debit({ pending: true, id: 81031, amount: 40, notes: 'bill paid: Invented power' })]));
-  assert.deepEqual([open.bills.power.status, open.bills.power.remaining, open.bills.power.actual, open.bills.power.partial, open.bills.power.paid],
-    ['PAID', 0, 40, false, false]);
-  assert.deepEqual([open.paid, open.surplus, open.billsEnd], [0, 910, 1560]);
+  // The 40 has left the account (OD-089): Bills paid counts it, as it counts a posted first piece, and the 50 is still held.
+  assert.deepEqual([fixed.paid, fixed.surplus, fixed.billsEnd], [40, 910, 1510]);
   // The same short debit sorted by the recurring link (no note tie), bill NOT marked fixed: still no invented remainder.
   // This is the path the fixed check alone decides, so dropping it turns this red.
   const linked = picture(world([POWER], [debit({ pending: true, id: 81032, amount: 40, raw: { recurring_id: 777 } })]));
   assert.deepEqual([linked.bills.power.status, linked.bills.power.remaining, linked.bills.power.partial, linked.billsEnd], ['PAID', 0, false, 1560]);
-  // Marked fixed and confirmed, but sorted by the "bill paid:" note: the note ties the payment as paid in full at what was
-  // paid (as for a posted payment), so no remainder either.
+  // Marked fixed and confirmed, tied by the "bill paid:" note: a fixed bill keeps its remainder however it is tied.
   const tiedFixed = picture(world([POWER], [debit({ pending: true, id: 81034, amount: 40, notes: 'bill paid: Invented power' })]), ['power']);
-  assert.deepEqual([tiedFixed.bills.power.status, tiedFixed.bills.power.remaining, tiedFixed.bills.power.partial], ['PAID', 0, false]);
+  assert.deepEqual([tiedFixed.bills.power.status, tiedFixed.bills.power.remaining, tiedFixed.bills.power.partial], ['still due', 50, true]);
   // Marked fixed but not confirmed (an estimated price): the remainder needs both, so none is invented.
   const unconfirmed = picture(world([{ ...POWER, confidence: 'estimated' }], [debit({ pending: true, id: 81033, amount: 40, raw: { recurring_id: 777 } })]), ['power']);
   assert.deepEqual([unconfirmed.bills.power.status, unconfirmed.bills.power.remaining, unconfirmed.bills.power.partial], ['PAID', 0, false]);
+  // A bill not marked fixed: the tied 40 is paid in full at 40 (OD-050, OD-089), with the paid mark. Surplus by hand:
+  // 1400 - 400 - 40 = 960. The close holds the 40 that leaves the account: 2000 - 400 - 40 = 1560. Last in this function.
+  const open = picture(world([POWER], [debit({ pending: true, id: 81031, amount: 40, notes: 'bill paid: Invented power' })]));
+  assert.deepEqual([open.bills.power.status, open.bills.power.remaining, open.bills.power.actual, open.bills.power.partial, open.bills.power.paid],
+    ['PAID', 0, 40, false, true]);
+  assert.deepEqual([open.paid, open.surplus, open.billsEnd], [40, 960, 1560]);
 }
 
 function ambiguousPendingClearsNeither() {
@@ -216,33 +216,32 @@ function ambiguousPendingClearsNeither() {
   });
 }
 
-function overPlanPendingKeepsPlan() {
-  // (g) A sorted pending debit of 120 against the 90 plan: paid, counted at the plan until a payment verifies another
-  // amount (the owner's 2026-11-20 rule for a posted payment that differs), and the Bills close holds all 120 that leaves
-  // the account: 2000 - 400 - 120 = 1480.
+function overPlanPendingCountsAmount() {
+  // (g) A sorted pending debit of 120 against the 90 plan: paid, at the 120 that leaves the account (OD-089). Bills paid 120,
+  // Surplus 1400 - 400 - 120 = 880, Bills close 2000 - 400 - 120 = 1480.
   const p = picture(world([POWER], [debit({ pending: true, id: 81050, amount: 120, notes: 'bill paid: Invented power' })]));
   assert.deepEqual([p.bills.power.status, p.bills.power.evidence, p.bills.power.paid, p.bills.power.trust], ['PAID', 'sorted-pending', true, 'estimated']);
-  assert.deepEqual([p.paid, p.surplus, p.billsEnd], [90, 910, 1480]);
+  assert.deepEqual([p.paid, p.surplus, p.billsEnd], [120, 880, 1480]);
 }
 
-function otherAccountDoesNotSettle() {
-  // (h) The same note, but the pending debit left the Weekly account, not Bills: only the debit's own account shows who
-  // paid (#1916), so it settles nothing and stays linked, unpaid and marked pending.
+function weeklyAccountPendingCounts() {
+  // (h) The same note, and the pending debit left the Weekly account: a bill paid from Weekly with a note or link is paid
+  // (OD-089). Paid at 90, once, with no pending mark: Bills paid 90, Surplus 1400 - 400 - 90 = 910.
   const p = picture(world([POWER], [debit({ pending: true, id: 81060, account: 'chequing-b', notes: 'bill paid: Invented power' })]));
-  assert.deepEqual([p.bills.power.status, p.bills.power.paid, p.bills.power.sorted, p.bills.power.pending], ['pending', false, false, true]);
-  assert.deepEqual(p.actuals.map(row => [row.sorted, row.unsorted]), [[false, true]]);
-  assert.deepEqual([p.paid, p.surplus], [0, 910]);
+  assert.deepEqual([p.bills.power.status, p.bills.power.remaining, p.bills.power.paid, p.bills.power.pending], ['PAID', 0, true, false]);
+  assert.deepEqual([p.paid, p.surplus], [90, 910]);
 }
 
 function proveBillsPendingPaid() {
-  sortedPendingCountsAsPaid();
   unsortedPendingDoesNotClear();
   mismatchPendingDoesNotClear();
   postedReplacesPendingOnce();
-  partialPendingLeavesRemainder();
-  overPlanPendingKeepsPlan();
-  otherAccountDoesNotSettle();
   ambiguousPendingClearsNeither();
+  // The tied pending cases run last, so the checks above always run.
+  sortedPendingCountsAsPaid();
+  partialPendingLeavesRemainder();
+  overPlanPendingCountsAmount();
+  weeklyAccountPendingCounts();
 }
 
 module.exports = {
