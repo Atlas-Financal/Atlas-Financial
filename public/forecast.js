@@ -11222,11 +11222,11 @@
   function withChildBenefitWhereItLanded(plan, opts, represented, observed, events) {
     for (const { date, postedOn, actual } of applyOverlayChildBenefitRepresentation(plan, opts, represented, observed)) {
       if (spendingCycle(plan, date)?.start === spendingCycle(plan, postedOn)?.start) continue;
-      const { id, label, confidence } = plan.income.find(stream => stream && stream.id === CHILD_BENEFIT_STREAM_ID);
-      events = events.filter(event => event.id !== id || event.date !== date)
-        .concat({ id, label, kind: 'income', date: postedOn, amount: actual, confidence });
-      represented.add(id + '@' + postedOn);
-      observed.set(id + '@' + postedOn, { actual, postedOn });
+      const rest = [], key = CHILD_BENEFIT_STREAM_ID + '@' + postedOn; let row = null;
+      for (const event of events) if (event.id !== CHILD_BENEFIT_STREAM_ID || event.date !== date) rest.push(event);
+      for (const stream of plan.income) if (stream?.id === CHILD_BENEFIT_STREAM_ID) row ||= { id: stream.id, label: stream.label, kind: 'income', date: postedOn, amount: actual, confidence: stream.confidence };
+      events = rest.concat(row);
+      represented.add(key); observed.set(key, { actual, postedOn });
     }
     return events;
   }
