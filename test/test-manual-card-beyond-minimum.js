@@ -22,6 +22,11 @@ const card = (name, rows, extra = {}) => world(rows, { card: name, payDownOnly: 
 const pay = (amount, payee = 'MBNA M/C', extra = {}) => ['bills', amount, null, 'cash', { payee, category_name: 'DEBT&PAYMENTS', ...extra }];
 const term = r => r.period.predictedEndingBalanceTerms && r.period.predictedEndingBalanceTerms.manualCardPaymentBeyondMinimum;
 const BEFORE = 825; // 1,000 - 25 - 150
+// For the cases that look back at a finished period: its pay as a posted row, and the invented rule that names it.
+const posted1000 = ['bills', -1000, '2026-09-18', 'credit', { payee: 'Invented employer', original_name: 'Invented employer', category_name: 'Payroll' }];
+const identity = { schema: 'atlas-provider-transaction-identity/v1', billPaymentPayees: [], rules: [
+  { eventId: 'payroll', payeePattern: 'Invented employer', atlasAccountId: 'chequing-a', direction: 'credit' },
+  { eventId: 'mbna-minimum', payeePattern: pay(0)[4].payee, atlasAccountId: 'chequing-a', direction: 'debit' }] };
 
 console.log('\n=== MBNA: the part above the minimum is deducted once ===');
 const control = run(card('mbna', [pay(25)]));
@@ -58,26 +63,32 @@ for (const category of ['Pets', 'Credit Card', 'Shopping']) {
   const filed = run(card('triangle', [pay(60, 'CAN TIRE MC', { category_name: category })]));
   ok(term(filed) === 35, 'condition 4: CAN TIRE MC filed as ' + category + ' is still the Triangle payment (payee identity)');
 }
-// Early payment (lead blocker on #1394): no minimum in the payment's own period, so it first meets
-// the card's next minimum occurrence (25, due 2026-10-08 in the next period), which that period still
-// reserves; only the rest is beyond it. Across both periods the money counted equals the cash that left.
+// Early payment: no minimum in the payment's own period. What left Bills comes off once, in the period it left (Amendment
+// 3.11), the early part of the next minimum included (25, due 2026-10-08 in the next period); that period then takes only
+// what is still owed of its minimum. Across both periods the money counted is the payment and the minimum, each once.
 const early = run(card('mbna', [pay(60)], { minimumDate: '2026-10-08' }));
 const nextPeriod = early.advice.payPeriodViews.find(view => view.start === '2026-10-02');
-ok(term(early) === 35 && cents(early.period.balanceAfterDeductions) === cents(1000 - 150 - 35),
-  'early 60 with the next minimum 25 not yet due: 35 beyond it here (remainder 815 = 1,000 - 150 - 35)',
-  JSON.stringify([term(early), early.period.balanceAfterDeductions]));
+const surplusOf = (r, i) => r.advice.defaultView.calendarPeriods[i].stackSummary.surplus.amount;
+ok(term(early) === 60 && cents(early.period.balanceAfterDeductions) === cents(1000 - 150 - 60) && surplusOf(early, 0) === 790,
+  'early 60 with the next minimum 25 not yet due: all 60 comes off here (Surplus 790 = 1,000 - 150 - 60)',
+  JSON.stringify([term(early), early.period.balanceAfterDeductions, surplusOf(early, 0)]));
 const earlyControl = run(card('mbna', [], { minimumDate: '2026-10-08' }));
 const controlNext = earlyControl.advice.payPeriodViews.find(view => view.start === '2026-10-02');
 ok(nextPeriod && controlNext && nextPeriod.periodBillLoad === controlNext.periodBillLoad
   && (controlNext.bills || []).some(bill => bill.id === 'mbna-minimum' && bill.amount === 25),
   'the next period still reserves its 25 minimum exactly as with no payment', JSON.stringify([nextPeriod && nextPeriod.periodBillLoad, controlNext && controlNext.periodBillLoad]));
-ok(cents(term(early)) + 2500 === 6000, 'so across both periods 35 + 25 = 60, the payment, counted once');
+ok(surplusOf(earlyControl, 0) === 850 && surplusOf(earlyControl, 1) === 825 && surplusOf(early, 1) === 850,
+  'the next period no longer takes the 25 off: Surplus 1,000 - 150 = 850 there, against 825 with no payment, so 60 counts once',
+  JSON.stringify([surplusOf(earlyControl, 0), surplusOf(earlyControl, 1), surplusOf(early, 1)]));
 const small = run(card('mbna', [pay(20)], { minimumDate: '2026-10-08' }));
-ok(term(small) === undefined, 'an early payment smaller than the next minimum: no term (it all meets that minimum)');
+ok(term(small) === 20 && surplusOf(small, 0) === 830 && surplusOf(small, 1) === 845,
+  'an early 20: Surplus 1,000 - 150 - 20 = 830 here; the next period takes the 5 still owed, 1,000 - 150 - 5 = 845',
+  JSON.stringify([term(small), surplusOf(small, 0), surplusOf(small, 1)]));
 const twoEarly = run(card('mbna', [pay(20), ['bills', 20, '2026-09-19', 'cash', { payee: 'MBNA M/C', category_name: 'DEBT&PAYMENTS' }]],
   { minimumDate: '2026-10-08' }));
-ok(term(twoEarly) === 15, 'two early 20s against the next 25 minimum: the minimum is met once (20 + 5), 15 beyond',
-  JSON.stringify(twoEarly.coverage.payDownBeyondMinimum));
+ok(term(twoEarly) === 40 && surplusOf(twoEarly, 0) === 810 && surplusOf(twoEarly, 1) === 850,
+  'two early 20s: Surplus 1,000 - 150 - 40 = 810 here; the next 25 minimum is met, 850 there',
+  JSON.stringify([term(twoEarly), surplusOf(twoEarly, 0), surplusOf(twoEarly, 1)]));
 
 console.log('\n=== household chequing only: a Savings-funded payment is not this term (pre-review blocker) ===');
 {
@@ -101,10 +112,11 @@ console.log('\n=== the term\'s cycle is the card ledger\'s pay period ===');
   // Payday anchor 2026-09-18: periods 09-18..10-01 and 10-02..10-15. A 60 payment on the last day of
   // the first period, with its 25 minimum also there, is that period's 35, never the next period's.
   const boundary = ['bills', 60, '2026-10-01', 'cash', { payee: 'MBNA M/C', category_name: 'DEBT&PAYMENTS' }];
-  const r = run(card('mbna', [boundary], { asOf: '2026-10-03', minimumDate: '2026-10-01' }));
+  // A finished period needs its own posted pay: 1,000 on the 18th, known by an identity rule of this case.
+  const r = run(card('mbna', [boundary, posted1000], { asOf: '2026-10-03', minimumDate: '2026-10-01', identity }));
   const first = r.advice.payPeriodViews.find(view => view.start === '2026-09-18');
   ok(first && first.predictedEndingBalanceTerms && first.predictedEndingBalanceTerms.manualCardPaymentBeyondMinimum === 35
-    && term(r) === undefined, 'a payment on the period\'s last day counts in that period only',
+    && first.stackSummary.surplus.amount === 940 && term(r) === undefined, 'a payment on the period\'s last day counts in that period only (1,000 - 25 - 35 = 940)',
   JSON.stringify([first && first.predictedEndingBalanceTerms, term(r)]));
 }
 
@@ -157,7 +169,7 @@ ok(term(pendingPay) === undefined, 'a pending payment: unchanged (posted only)')
 const noteOnly = run(card('mbna', [pay(60, 'Invented card bill', { notes: 'card payment: MBNA' })]));
 ok(term(noteOnly) === undefined, 'a note-only MBNA payment is not a pay-down pair (coverage pairing unchanged): disclosed, not counted here');
 const earlier = ['bills', 60, '2026-09-25', 'cash', { payee: 'MBNA M/C', category_name: 'DEBT&PAYMENTS' }];
-const twoPeriods = run(card('mbna', [earlier], { asOf: '2026-10-03', minimumDate: '2026-09-20' }));
+const twoPeriods = run(card('mbna', [earlier, posted1000], { asOf: '2026-10-03', minimumDate: '2026-09-20', identity }));
 ok(term(twoPeriods) === undefined, 'a payment in an earlier pay period is not this period\'s term',
   JSON.stringify(twoPeriods.coverage.payDownBeyondMinimum));
 const past = twoPeriods.advice.payPeriodViews.find(view => view.start === '2026-09-18');
