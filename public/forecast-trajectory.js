@@ -1173,6 +1173,8 @@
     if (coverage.status === 'unavailable' && !carriedSingleTwinHold(plan, ctx.day, coverage, debts, coverageOpts)) {
       return trajectoryUnavailable(coverage.reason);
     }
+    // The projected cash would include a credit nobody has identified (Amendment 3.3, decision 4).
+    if (coverage.unidentifiedReturn === true) return trajectoryUnavailable(coverage.estimateReason);
     const day = ctx.day;
     const weekly = ctx.weekly;
     const horizon = ctx.horizon;
