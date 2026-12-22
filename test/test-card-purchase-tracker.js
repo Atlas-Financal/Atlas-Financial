@@ -167,8 +167,9 @@ assert.equal(observedOpeningResult.tx.cardPurchaseCoverage.remaining, 80);
 assert.equal(observedOpeningResult.advice.cardPurchaseCoverage.earlierPeriods, null,
   'opening row already printed in its category is not duplicated');
 const hiddenCategory = structuredClone(observedOpening);
-delete hiddenCategory.data.plan.budget.categories[0].plannedPayday;
-delete hiddenCategory.data.plan.budget.categories[0].plannedWeekly;
+// A category whose target was never set is unknown, not $0 (a figure is shown only when it is known). "No target this period" is a
+// target that starts later: 150 from October 2. By hand: the $80 is in Other spending once, so Surplus is 1000 - 80 = 920.
+hiddenCategory.data.plan.budget.categories[0].targetEffectiveFrom = '2026-10-02';
 const hiddenLive = Live.fromObservation(hiddenCategory).data;
 const hiddenAdvice = F.recommend(hiddenLive.plan, hiddenCategory.asOf,
   { debts: hiddenLive.debts, currentPeriodActuals: hiddenLive.liveOverlay.currentPeriodActuals });
@@ -180,6 +181,7 @@ const hiddenOther = hiddenPeriod.householdBudget.find(row => row.id === 'other-s
 assert.ok(!hiddenPeriod.householdBudget.some(row => row.id === 'groceries'),
   'no target this period prints no category row');
 assert.equal(hiddenOther.spent, 80, 'the untargeted $80 is counted once, in Other spending');
+assert.equal(hiddenPeriod.stackSummary.surplus.amount, 920, 'Surplus takes the 80 off once: 1000 - 80');
 assert.equal(hiddenAdvice.cardPurchaseCoverage.earlierPeriods, null,
   'the Other row already prints the purchase; opening carry does not count it again');
 const sameDay = fixture();

@@ -344,8 +344,9 @@ test('new payday resets transfer quota by cycle identity; old savings stock carr
   input.plan.opening.paydaySnapshot = { periodStart: input.asOf, asOf: input.asOf, opening: 20 };
   input.plan.opening.representedEvents = [{ id: 'payroll', date: input.asOf }];
   input.opts.currentPeriodActuals.coverageStart = input.asOf;
+  // The observer copies the bank's sign: money in is a minus, like the linked -200 row below.
   input.opts.currentPeriodActuals.representedActuals.push({ id: 'payroll', date: input.asOf,
-    actual: 200, transactionId: 'income-2' });
+    actual: -200, transactionId: 'income-2' });
   input.opts.currentPeriodActuals.transactions.push({ id: 'income-2', date: input.asOf, amount: -200,
     pending: false, isIncome: true, currency: 'CAD', incomeId: 'payroll',
     atlasAccountId: 'chequing-a', accountRole: 'household-cash', displayedPayee: 'Invented next payroll' });
@@ -497,7 +498,7 @@ test('unlinked receipt cannot count once as scheduled payroll and again as other
 });
 test('known physical income differing from native received-income amount closes the money claim', () => {
   const input = fixture(); input.opts.currentPeriodActuals.transactions[0].amount = -195;
-  input.opts.currentPeriodActuals.representedActuals[0].actual = 195;
+  input.opts.currentPeriodActuals.representedActuals[0].actual = -195;
   input.plan.startingCash.breakdown[0].value -= 5;
   fundingUnknown(run(input));
 });
@@ -514,12 +515,13 @@ test('a goal linked to two pool roles withholds exact backing and destination cl
 });
 test('a month boundary uses the payroll cycle identity, not a calendar-month transfer reset', () => {
   const input = monthBoundaryFixture();
-  // Missing merchant evidence preserves the 10 as Other spending, in addition
-  // to the 80 category target: 200 - 40 - 80 - 10 = 70. Today is independently
-  // 210 observed - 40 bill - 80 remaining category - 20 buffer = 70.
-  const out = run(input); period(out, 70, 0, 70, 70, 55);
+  // An open period holds the larger of budgeted and spent for the whole Budget
+  // (Amendment 3.7): larger of 80 and the 10 spent = 80, so 200 - 40 - 80 = 80.
+  // Today is independently 210 observed - 40 bill - 70 Budget still to spend
+  // - 20 buffer = 80. The goals still need 55, so 80 - 55 = 25 is unassigned.
+  const out = run(input); period(out, 80, 0, 80, 80, 55);
   assert.equal(out.period.start, '2026-10-30'); assert.equal(out.period.end, '2026-11-12');
-  assert.equal(out.period.unassigned, 15);
+  assert.equal(out.period.unassigned, 25);
 });
 test('known undated protected floor is not silently freed for linked savings goals', () => {
   const input = fixture(); input.plan.commitments.push({ id: 'undated-protected', label: 'Invented undated obligation',

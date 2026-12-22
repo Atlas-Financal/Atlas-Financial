@@ -32,7 +32,9 @@ function useInventedInputs() {
 }
 if (!isMainThread && process.env.ATLAS_INVENTED_EARLY_EMPLOYER_NOTICE === '1') useInventedInputs();
 
-const NOTICE = 'Early deposit to confirm';
+// Owner, Dec 7, 2026 ("no label and no discriptor"): the notice is the planned pay on its own row, with its date and amount
+// and no confirmation words.
+const NOTICE = 'data-row="income-plan-to-confirm"';
 
 async function stack(data) {
   const page = await loadStackPage({ data });
@@ -83,7 +85,12 @@ async function markedPayroll() {
     const page = await stack(seen.data);
     if (!marked) {
       assert.deepEqual(links, [], key + ' does not confirm the payday');
-      if (key === 'unmarked extra looks identical') assert.match(page.blockHtml('waterfall'), new RegExp(NOTICE));
+      if (key === 'unmarked extra looks identical') {
+        assert.match(page.blockHtml('waterfall'), new RegExp(NOTICE));
+        // By hand: one payday is open, Oct 23, planned at 1,400. The 1,400 that came on Oct 22 is not added (never 2,800).
+        assert.match(page.blockHtml('waterfall'), /<span class="lab">Planned income · Oct 23<\/span><span [^>]*>\$1,400</);
+        assert.doesNotMatch(page.blockHtml('waterfall'), /to confirm|\$2,800/i);
+      }
       continue;
     }
     assert.deepEqual(links.map(row => [row.postedOn, row.actual]), [[posting, -amount]], 'one receipt on the named payday');
@@ -117,6 +124,11 @@ async function retainedNotice() {
       html: page.blockHtml('waterfall') };
   };
   Date.now = () => Date.parse(CLOCK);
+  // A reading at the same instant as the picture already held is not newer than it, so the changed answer comes a minute later.
+  const aMinuteLater = () => {
+    env.ATLAS_LIVE_OVERLAY_NOW = new Date(Date.parse(CLOCK) + 60000).toISOString();
+    Date.now = () => Date.parse(env.ATLAS_LIVE_OVERLAY_NOW);
+  };
   try {
     const warm = fresh();
     mock.payload(providerPayload(false));
@@ -126,10 +138,13 @@ async function retainedNotice() {
 
     mock.mode('failure');
     const unavailable = await warm.serve(canonical, env, { forceRefresh: true });
-    assert.doesNotMatch((await show(unavailable)).html, new RegExp(NOTICE), 'an ordinary provider failure is not a pay concern');
+    const failed = await show(unavailable);
+    assert.doesNotMatch(failed.html, new RegExp(NOTICE), 'an ordinary provider failure is not a pay concern');
+    assert.equal(failed.income.earlyDeposit, undefined, 'nor is it published as one');
     mock.mode('ok');
 
     mock.payload(providerPayload(true));
+    aMinuteLater();
     const cold = await fresh().serve(canonical, env, { forceRefresh: true });
     const coldShown = await show(cold);
     assert.match(coldShown.html, new RegExp(NOTICE), 'the notice appears without a prior picture');
@@ -143,7 +158,7 @@ async function retainedNotice() {
       assert.deepEqual(held.plan, prior.plan, 'do not copy the unmatched candidate into the retained plan');
       assert.deepEqual(held.liveOverlay.currentPeriodActuals, prior.liveOverlay.currentPeriodActuals);
       const displayed = await show(held);
-      assert.match(displayed.html, new RegExp(NOTICE), 'the retained picture must also show the notice');
+      assert.doesNotMatch(displayed.html, /to confirm/i, 'the retained picture prints no confirmation words');
       assert.doesNotMatch(displayed.html, /data-row="income-plan-to-confirm"/, 'the retained notice has neither a date nor an amount');
       assert.equal(held.meta.asOf, prior.meta.asOf, 'retain the accepted figure date');
       assert.equal(displayed.income.earlyDeposit.status, 'to-confirm');

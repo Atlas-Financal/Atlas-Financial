@@ -134,7 +134,8 @@ async function proveHeldPayrollUsesRegime() {
   assert.equal(planned[0].trust, 'estimated');
   assert.equal(view.active.stackSummary.income.total.amount, null);
   assert.equal(view.active.stackSummary.surplus.amount, null);
-  assert.match(view.waterfall, /Early deposit to confirm/);
+  assert.match(view.waterfall, /<span class="lab">Planned income · Jan 1<\/span>/);
+  assert.doesNotMatch(view.waterfall, /to confirm/i);
   assert.doesNotMatch(view.waterfall, /\$387(?:\.53)?\b/);
 }
 
@@ -149,6 +150,11 @@ async function proveEarlyEmployerPicture() {
   Date.now = () => Date.parse(CLOCK);
   const env = { ...environment(mock.base), ATLAS_INVENTED_EARLY_EMPLOYER: '1',
     NODE_OPTIONS: '--require "' + __filename.replace(/\\/g, '/') + '"' };
+  // Each provider answer is a later one: a reading at the same instant as the picture already held is not newer than it.
+  const checkAt = minute => {
+    env.ATLAS_LIVE_OVERLAY_NOW = `${Fixture.AS_OF}T18:${minute}:00.000Z`;
+    Date.now = () => Date.parse(env.ATLAS_LIVE_OVERLAY_NOW);
+  };
   const freshController = () => {
     delete require.cache[refreshPath];
     return require(refreshPath);
@@ -176,10 +182,11 @@ async function proveEarlyEmployerPicture() {
     assert.equal(failedView.active.stackSummary.income.total.trust, 'calculated');
     assert.deepEqual(publishedTrust(failedView.active), clearTrust);
     assert.deepEqual(displayedAmounts(failedView.waterfall), displayedAmounts(shown.waterfall));
-    assert.doesNotMatch(failedView.waterfall, /Early deposit to confirm/);
+    assert.doesNotMatch(failedView.waterfall, /data-row="income-plan-to-confirm"/);
     mock.mode('ok');
 
     mock.payload(providerPayload(true));
+    checkAt('01');
     const cold = await freshController().serve(canonical, env, { forceRefresh: true });
     const issue = cold.plan.opening.incomeReconciliation?.issues[0];
     assert.deepEqual(issue, { id: 'payroll', date: '2026-08-28', reason: 'posted-income-occurrence-unresolved' });
@@ -193,9 +200,11 @@ async function proveEarlyEmployerPicture() {
       status: 'to-confirm',
       planned: [{ date: '2026-08-28', amount: 2600, trust: 'estimated' }],
     });
-    assert.match(coldView.waterfall, /Planned income[^<]*to confirm/);
+    // Owner, Dec 7, 2026 ("no label and no discriptor"): the planned pay is printed with its own date and amount (2,600 due
+    // Aug 28) and no confirmation words; the totals stay blank. The published status above still says 'to-confirm'.
+    assert.match(coldView.waterfall, /<span class="lab">Planned income · Aug 28<\/span>/);
     assert.match(coldView.waterfall, /data-source="stackSummary\.income\.earlyDeposit\.planned\.0\.amount"[^>]*>\$2,600</);
-    assert.match(coldView.waterfall, /Early deposit to confirm/);
+    assert.doesNotMatch(coldView.waterfall, /to confirm/i);
     assert.doesNotMatch(coldView.waterfall, /\$733(?:\.11)?\b/);
     assert.ok(coldView.advice.payPeriodViews.filter(view => view !== coldView.active)
       .every(view => !view.stackSummary.income.earlyDeposit));
@@ -224,12 +233,13 @@ async function proveEarlyEmployerPicture() {
       }
       assert.match(view.waterfall, /\$2,600/);
       assert.deepEqual(displayedAmounts(view.waterfall), displayedAmounts(shown.waterfall));
-      assert.match(view.waterfall, /Early deposit to confirm/);
+      assert.doesNotMatch(view.waterfall, /to confirm/i);
       assert.deepEqual(structuredClone(view.active.stackSummary.income.earlyDeposit), { status: 'to-confirm', planned: [] });
       assert.doesNotMatch(view.waterfall, /data-row="income-plan-to-confirm"|733\.11|3,333\.11/);
     }
 
     mock.payload(providerPayload(false, '17:57'));
+    checkAt('02');
     const recovered = await seeded.serve(canonical, env, { forceRefresh: true });
     assert.equal(recovered.liveOverlay.retainedRefresh, undefined);
     const recoveredView = await render(recovered);
