@@ -1,14 +1,14 @@
 'use strict';
 
-// One unresolved pending/posted card purchase twin (standing rule, Dale,
-// #821 7223690915). Invented receipts through the normal observer, the live
+// One pending and one posted card purchase that look alike. Without a link they are two purchases ("unlinked look-alikes stay
+// separate", Amendment 3.3; "a distinct authorization still counts", OD-029). Only a pair whose replacement is flagged as unresolved keeps the cautious handling below; its rows
+// carry that flag by hand here. Invented receipts through the normal observer, the live
 // plan and the Budget recommendation. Expected figures are written by hand
 // from the invented world, never read back from the code under test:
 // Bills 500, a 25 card minimum due today, a 150 grocery allowance, period
 // income 1000, card posted balance 400 before this period.
-// The unpaid 25 minimum counts against Surplus until a posted payment cancels it (OD-088). A purchase
-// inside the 150 allowance does not cancel it: Surplus is 1,000 − 25 − 150 = 825. Ruling E cancelled
-// that minimum once the purchase was in the Budget and published 850.
+// One card, one hold: the larger of its purchases and its minimum (Amendment 3.8). The purchase is inside the 150 allowance and
+// larger than the 25 minimum, so Surplus is 1,000 − 150 = 850.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -37,9 +37,22 @@ try {
   const PENDING = { is_pending: true, status: 'pending' };
   const purchase = (amount, extra) => ['card', amount, null, 'purchase', extra];
   const twin = (amount = 60) => [purchase(amount), purchase(amount, PENDING)];
+  // A pair with an unresolved replacement: one posted and one pending row of one amount, with no id that links them. Both copies
+  // carry the flag in the packet, and the card's pending figure is unknown.
+  const flagTwins = (data, rows) => {
+    const own = rows.filter(row => row[0] === 'card' && row[1] > 0 && !row[4]?.id);
+    const count = (amount, pending) => own.filter(row => row[1] === amount && (row[4]?.is_pending === true) === pending).length;
+    for (const amount of new Set(own.map(row => row[1]))) {
+      if (count(amount, true) !== 1 || count(amount, false) !== 1) continue;
+      for (const tx of data.liveOverlay.currentPeriodActuals.transactions) {
+        if (tx.accountRole === 'revolving-credit' && tx.amount === amount) tx.pendingPostedDuplicate = true;
+      }
+      Object.assign(data.debts.find(row => row.id === 'travelvisa'), { pendingUnknown: true, pending: 0 });
+    }
+  };
 
   function scenario(rows, { bills = 500, twoCards = false, reserveSavings = false, editInput = () => {},
-    editData = () => {} } = {}) {
+    editData = () => {}, flag = true } = {}) {
     const input = world(rows, { twoCards, reserveSavings, edit(candidate) {
       candidate.identity = { rules: [], billPaymentPayees: [] };
       candidate.payload.accounts[0].balance = bills;
@@ -50,6 +63,7 @@ try {
       editInput(candidate);
     } });
     const { data, report } = Live.fromObservation(input);
+    if (flag) flagTwins(data, rows);
     editData(data);
     const advice = Forecast.recommend(data.plan, input.asOf, Forecast.budgetRecommendInputs(data));
     const active = advice.payPeriodViews.find(view => view.role === 'active');
@@ -108,13 +122,25 @@ try {
   assert.equal(card(one).balance, 460);
   assert.equal(card(one).pending, 0);
 
-  // ── The witness: one posted and one pending 60, flagged by the observer. ──
+  // ── Without a link the two rows are two purchases (Amendment 3.3): known, counted, and nothing is withheld for them. By hand:
+  // 120 of the 150 groceries, so available now 500 − 25 − 30 − 120 = 325 and Surplus 1,000 − 150 = 850. With 100 + 100 the pot is
+  // used up: 500 − 25 − 0 − 200 = 275 and 1,000 − 200 = 800. ──
+  for (const [amount, now, surplus] of [[60, 325, 850], [100, 275, 800]]) {
+    const two = scenario(twin(amount), { flag: false });
+    assert(!two.data.liveOverlay.currentPeriodActuals.transactions.some(tx => tx.pendingPostedDuplicate === true), 'the observer flags neither row');
+    assert.deepEqual([two.coverage.status, two.coverage.estimateBasis, two.coverage.reservedCash], ['ready', undefined, 2 * amount]);
+    assert.deepEqual([card(two).balance, card(two).pending, card(two).pendingUnknown === true], [400 + amount, amount, false], 'the pending one is known');
+    assert.equal(groceries(two).spent, 2 * amount, 'both count in the Budget');
+    assert.deepEqual([two.active.fromTodayFunding.availableNow, two.active.stackSummary.surplus.amount], [now, surplus]);
+  }
+
+  // ── The witness: one posted and one pending 60, flagged as unresolved. ──
   const witness = scenario(twin(60));
   {
     const { coverage, active, advice } = witness;
     const flagged = witness.data.liveOverlay.currentPeriodActuals.transactions
       .filter(tx => tx.pendingPostedDuplicate === true);
-    assert.equal(flagged.length, 2, 'the observer flags exactly the posted and the pending copy');
+    assert.equal(flagged.length, 2, 'exactly the posted and the pending copy carry the flag');
     assert.equal(coverage.status, 'ready', 'one bounded twin no longer withholds card coverage');
     assert.equal(coverage.trust, 'estimated');
     assert.equal(coverage.estimateBasis, TWIN);
@@ -139,8 +165,8 @@ try {
     assert(advice.currentPeriodAction.bills.some(bill => bill.id === 'travel' && bill.remaining === 25),
       'the scheduled minimum is still an independent fact');
     assert.equal(active.stackSummary.surplus.terms.income, 1000);
-    // Groceries stay inside the 150 allowance. The unpaid 25 minimum still counts: 1,000 − 25 − 150 = 825.
-    assert.equal(active.stackSummary.surplus.amount, 1000 - 25 - 150, 'either reading leaves groceries inside 150');
+    // Groceries stay inside the 150 allowance, and the 25 minimum is inside the card's purchases: 1,000 − 150 = 850.
+    assert.equal(active.stackSummary.surplus.amount, 1000 - 150, 'either reading leaves groceries inside 150');
     assert.notEqual(active.stackSummary.surplus.trust, 'calculated');
     assert.equal(active.stackSummary.credit.lines.find(row => row.id === 'travelvisa').spent.amount, 60);
     // From today, when its own gates allow it, is never above the cautious bound.
@@ -248,9 +274,9 @@ try {
     const crossing = scenario(twin(100));
     assert.equal(crossing.coverage.estimateBasis, TWIN);
     assert.equal(crossing.coverage.reservedCash, 200);
-    // Balance After Deductions depends on the reading here: 825 for one charge
-    // (1,000 − 25 − 150; the charge is inside the allowance and the minimum stays),
-    // 775 for two (1,000 − 25 − 200). Neither is published from the twin, and nothing funds from it.
+    // Balance After Deductions depends on the reading here: 850 for one charge
+    // (1,000 − 150; the charge is inside the allowance and larger than the minimum),
+    // 800 for two (1,000 − 200). Neither is published from the twin, and nothing funds from it.
     const packet = packetOf(crossing);
     assert.equal(packet.forecast.predictedEndingBalance.status, 'unavailable');
     assert.equal(packet.forecast.payPeriodTotals.status, 'unavailable');
