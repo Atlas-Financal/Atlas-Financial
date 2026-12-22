@@ -312,7 +312,7 @@
     // CORE1-r4 R48 (C): the page's figures need the reference calculator (public/forecast-core-figures.js). A page whose
     // calculator script did not load is a build mismatch: it fails loudly, before any figure is published, and the
     // Budget page shows its build-mismatch state (stack-shell.js). It never publishes partial figures without it.
-    if (!CoreFigures) {
+    if (!CoreCalculator) {
       const error = new Error('forecast-build-mismatch: public/forecast-core-figures.js did not load');
       error.code = 'forecast-build-mismatch';
       throw error;
@@ -891,7 +891,7 @@
       heldOutflowSpending: (stackCents(terms.heldOutflowSpending || 0) + cents) / 100, balanceAfterDeductions: less(terms.balanceAfterDeductions) };
   }
   // CORE1: the reference calculator (public/forecast-core-figures.js), pure and stateless.
-  const CoreFigures = typeof module !== 'undefined' && module.exports && typeof require === 'function'
+  const CoreCalculator = typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-core-figures') : (typeof window !== 'undefined' ? window : globalThis).ForecastCoreFigures;
   // A held card's own display figures, restored from the card's own reading. The hold flag and every held protection
   // figure (minimum covered, target covered, the minimum) stay as the hold left them.
@@ -909,8 +909,8 @@
     const { coreUnheldBudgetByPeriod, coreD2BillPartsByPeriod, pendingPostedDuplicateIdSet } = lookup;
     const entry = coreUnheldBudgetByPeriod.get(view);
     const unheld = entry?.budget;
-    if (!CoreFigures || !unheld || !Array.isArray(unheld.items) || !Number.isFinite(unheld.hold)) return null;
-    const cents = CoreFigures.toCents;
+    if (!CoreCalculator || !unheld || !Array.isArray(unheld.items) || !Number.isFinite(unheld.hold)) return null;
+    const cents = CoreCalculator.toCents;
     // Scope 2: only pairs the engine's own pendingPosted flags link. Look-alike rows without a flag stay two purchases.
     const packet = currentPeriodActualsPacket(opts);
     const txs = Array.isArray(packet?.transactions) ? packet.transactions.filter(Boolean) : [];
@@ -937,7 +937,7 @@
         counted: rowOf.has(id) && !duplicateIds.has(id) ? cents(tx.amount) : 0 },
       posted: mates.map(t => ({ cents: cents(t.amount), row: rowOf.get(String(t.id)) })) });
     }
-    const deltas = CoreFigures.pairDeltas(groups);
+    const deltas = CoreCalculator.pairDeltas(groups);
     // The spending each row's hold stands for, as the reading's one pot counts it: Shopping with no plan is held on Other spending.
     const shopRow = unheld.items.some(row => row?.id === 'other-spending')
       && unheld.items.find(row => row?.id === 'shopping' && row.hold === 0) || null;
@@ -961,7 +961,7 @@
         && rows[i].hold + (cents(row.pooledRoomLent) || 0) === Math.max(row === shopRow ? 0 : Math.max(0, rows[i].planned || 0), heldOf(row)));
     // The reading's own reserve is the same arithmetic before any core adjustment; otherwise the core does not publish.
     if (rows.reduce((sum, row) => sum + (row.hold || 0), 0) !== cents(unheld.hold)) return null;
-    const budget = CoreFigures.budgetReserve(rows, onePot);
+    const budget = CoreCalculator.budgetReserve(rows, onePot);
     if (!budget) return null;
     // CORE1-r2 fix 2: plan-only reserve. Each Budget row holds max(its planned hold, the period's known household outflows
     // its plan category names: card and cash, posted and pending; unsorted rows in Other). Never below the plan, so the
@@ -1031,7 +1031,7 @@
           const planned = cents(minimums.find(card => card?.debtId === line?.id)?.amount ?? 0);
           return Number.isSafeInteger(planned) ? Math.max(0, planned - helocPaidOnce(line)) : planned;
         };
-        const fallback = sourceLines.map((line, i) => Number.isSafeInteger(deds[i]) ? deds[i] : CoreFigures.cardDeductionFallback({
+        const fallback = sourceLines.map((line, i) => Number.isSafeInteger(deds[i]) ? deds[i] : CoreCalculator.cardDeductionFallback({
           nonBudgetCharges: line?.id === 'heloc' ? 0 : outside(line?.id),
           minimumOpen: cents(line?.minimum?.amount),
           // D2: the planned minimum this period's Bills split carries for the card (none listed: none due this period).
@@ -1056,7 +1056,7 @@
       mortgage: cents(base ? base.mortgage : isStackFigure(bills?.other) ? bills?.mortgage : d2 ? d2.mortgage : null), household: budget.reserve + unexplainedCents,
       credit: creditCents, savingsItem, unassigned: unassignedCents };
     // A missing Bills or income term, or a Budget target never set, leaves the dash (not core figures).
-    const amount = view.budgetTargetMissing || surplus.budgetTargetMissing ? null : CoreFigures.surplus(terms);
+    const amount = view.budgetTargetMissing || surplus.budgetTargetMissing ? null : CoreCalculator.surplus(terms);
     if (planOnly) {
       if (amount === null || !Number.isSafeInteger(creditCents) || !credit) return null;
       if (!Number.isFinite(view.budgetHold)) view.budgetHold = budget.reserve / 100;
