@@ -4,11 +4,11 @@
 // observer, Stack boot, and assistant projection. Reconcile
 // each fact against hand arithmetic, not against the first renderer.
 // BAD/Stack deficit are comparable only in this world: the Credit deduction is
-// one card's, with no manual excess or other distinct terms. Two readings of it:
-// with the card's purchases counted above, OD-088 keeps the unpaid part of the
-// minimum in the deduction until the posted payment cancels it (the purchase
-// is already in the hold, and the payment is not counted twice); with the
-// purchases unconfirmed, the minimum is the whole deduction (the fallback).
+// one card's, with no manual excess or other distinct terms. One card holds one
+// amount, the larger of its purchases and its minimum (amendment 3.8, which
+// replaced the part of OD-088 that held the minimum on top of the purchase). The
+// Budget already holds the purchase, so the deduction is only what the minimum
+// asks beyond it, and paying the card changes nothing up to that amount.
 // Bills close is a different account stock; it is NEVER equated to deficit.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -24,6 +24,8 @@ const CARD = 'travelvisa'; // Canonical protocol role, not a household reading.
 const MINIMUM = 2500;
 const INCOME = 100000;
 const PURCHASE = 100000;
+const SMALL_PURCHASE = 1000; // below the minimum, so the minimum decides
+const ALLOWANCE = 15000; // the fixture's one Budget row (groceries)
 const BILLS_OPENING = 200000;
 const IDENTITY = { rules: [], billPaymentPayees: [] };
 const IDENTITY_FILE = path.resolve(__dirname, '../../docs/connectivity/transaction-identity.json');
@@ -43,16 +45,22 @@ function inventedWorld() {
   }
 }
 
-function expected(paid, held = 0, bounded = true) {
+function expected(paid, { held = 0, purchase = PURCHASE, unproved = false } = {}) {
   // Posted payer debit and issuer receipt are one transfer, not two payments.
   const remaining = MINIMUM - paid;
   const billsNow = BILLS_OPENING - paid - held;
-  // Bounded: the purchase covers the target above the minimum, so the whole
-  // minimum is spill. A posted payment cancels that spill up to what it paid
-  // (OD-088). Fallback (no card-side evidence): the whole minimum.
-  const deduction = bounded ? Math.max(0, MINIMUM - paid) : MINIMUM;
-  return { paid, remaining, billsNow, held, deficit: INCOME - PURCHASE - deduction - held,
-    billsClose: billsNow - remaining - PURCHASE, covered: remaining === 0 };
+  // By hand (amendment 3.8). Purchase 1,000.00: the card holds max(1000, 25) = 1000, the Budget holds that same 1000, so the
+  // deduction is 0 and Surplus is 1000 - 1000 - 0 = 0 whether 0, 15 or 25 of the minimum is paid (with 50.13 of other cash
+  // gone, -50.13). Purchase 10.00: the card holds max(10, 25) = 25, of which the Budget's 150 already holds 10, so the
+  // deduction is 15 and Surplus is 1000 - 150 - 15 = 835, before and after the payment.
+  const cardHolds = Math.max(purchase, MINIMUM);
+  const budget = Math.max(purchase, ALLOWANCE);
+  const deduction = cardHolds - purchase;
+  return { paid, remaining, billsNow, held, purchase, budget, deduction, unproved,
+    deficit: INCOME - budget - deduction - held,
+    billsClose: billsNow - remaining - budget, covered: remaining === 0,
+    // The row prints paid / the larger of the known purchases and the minimum; purchases no evidence confirms count 0 there.
+    rowTotal: unproved ? MINIMUM : cardHolds };
 }
 
 function dollarsToCents(value, label) {
@@ -122,13 +130,20 @@ function reconcileWaterfall(html, surplus, creditTotals, creditHtml) {
     'the printed deductions reconcile to the printed surplus');
 }
 
-async function observe(world, paid, held = 0) {
+// A cell of the card sheet: its amount in cents, or 'dash' when the page prints that it is not available.
+function sheetCell(sheet, name) {
+  const cell = new RegExp(`<dt>${name}</dt><dd class="stack-n">([\\s\\S]*?)</dd>`).exec(sheet)?.[1];
+  return cell === '<span class="stack-credit-dash" role="img" aria-label="not available">—</span>' ? 'dash'
+    : printedCents(cell, 'Credit sheet ' + name);
+}
+
+async function observe(world, paid, { held = 0, purchase = PURCHASE, receipt = true } = {}) {
   const debit = 'AB123 TFR-TO C/C';
   const transfer = 'SEND E-TFR INVENTED';
   const input = world([
-    ['card', PURCHASE / 100, DAY, 'purchase'],
+    ['card', purchase / 100, DAY, 'purchase'],
     ['bills', paid / 100, DAY, 'cash', { payee: debit, original_name: debit, notes: 'card payment: Travel Visa' }],
-    ['card', -paid / 100, DAY, 'credit'],
+    ...(receipt ? [['card', -paid / 100, DAY, 'credit']] : []),
     ...(held ? [['bills', held / 100, DAY, 'cash', { payee: transfer, original_name: transfer, category_name: 'Transfer' }]] : []),
   ], { asOf: DAY, minimumDate: DAY, edit(example) {
     example.identity = IDENTITY;
@@ -193,15 +208,23 @@ async function observe(world, paid, held = 0) {
       budgetByPanel: dollarsToCents(view.predictedEndingBalanceTerms.householdBudgetHold, 'Classic Budget deduction'),
       budgetByPacket: dollarsToCents(totals.stackSurplus.terms.household, 'packet Budget deduction'),
       heldByPanel: dollarsToCents(view.predictedEndingBalanceTerms.heldOutflowSpending ?? 0, 'Classic held cash'),
-      namedDeficit: /data-row="surplus"[\s\S]*?Deficit after deductions/.test(waterfall),
+      creditByStack: dollarsToCents(view.stackSummary.surplus.terms.credit, 'Stack Credit deduction'),
+      creditByPacket: dollarsToCents(totals.stackSurplus.terms.credit, 'packet Credit deduction'),
+      slab: /<div class="wf-slab[^"]*" data-row="surplus"><div class="sl"><span aria-hidden="true">=<\/span> ([^<]+)<\/div>/.exec(waterfall)?.[1],
+      slabNegative: /<div class="wf-slab neg" data-row="surplus">/.test(waterfall),
     },
     minimum: {
       credit: dollarsToCents(credit.minimum.amount, 'Credit minimum'),
       bills: dollarsToCents(minimumRow.planned, 'Bills scheduled minimum'),
       assistant: dollarsToCents(actionRow.planned, 'assistant scheduled minimum'),
       covered: credit.minimumCovered.value,
-      // The row prints no check (owner, Dale, 2026-12-02); coverage is shown only by the sheet's Minimum row.
-      displayedCovered: /<dt>To the minimum<\/dt><dd[^>]*>(?:(?!<\/dd>)[\s\S])*✓/.test(sheet) && !/Minimum covered|stack-credit-tick/.test(cardButton),
+      // Neither the row (owner, 2026-12-02) nor the sheet (the short sheet, ruling of 2026-12-21) prints a check or a minimum row
+      // for a card with spending. What they do print, paid beside the card's one total, is read below.
+      coverageMark: /✓|To the minimum|Minimum covered|stack-credit-tick/.test(sheet + cardButton),
+      rowPaid: readAmount(cardButton, /aria-label="Paid back [^"]*">([^<]+)</, 'Credit row paid'),
+      rowTotal: readAmount(cardButton, /aria-label="Total [^"]*"> \/ ([^<]+)</, 'Credit row total'),
+      sheetSpent: sheetCell(sheet, 'Spent'),
+      sheetOwing: sheetCell(sheet, 'Still owing'),
     },
     paidBack: {
       // #2281 (b): the Credit row and sheet print the card's proved repayment of current spending, not this paying-side Paid back, so they are
@@ -209,10 +232,13 @@ async function observe(world, paid, held = 0) {
       rowPrints: /aria-label="Paid back/.test(cardButton),
       sheetPrints: /<dt>Paid back<\/dt>/.test(sheet),
       currentRepaid: credit.currentPurchaseRepayment.amount === null ? null : dollarsToCents(credit.currentPurchaseRepayment.amount, 'Credit published current repayment'),
-      credit: dollarsToCents(credit.paidBack.amount, 'Credit published Paid back'),
+      // A zero no evidence proves is published as unavailable with its reason, never as $0.
+      credit: credit.paidBack.amount === null && credit.paidBack.trust === 'unavailable'
+        && credit.paidBack.reasons.includes('repayment-zero-unproved') ? 'zero unproved'
+        : dollarsToCents(credit.paidBack.amount, 'Credit published Paid back'),
       // The sheet prints the payments as "Paid back". This world's one payment is no greater than the minimum, so that figure agrees
       // with the amount actually applied to the minimum, not with the minimum due.
-      sheetPaidBack: readAmount(sheet, /<dt>Paid back<\/dt><dd[^>]*>([^<]+)</, 'Credit sheet paid back'),
+      sheetPaidBack: sheetCell(sheet, 'Paid back'),
       minimumApplied: dollarsToCents(minimumRow.actual, 'actual applied to the minimum'),
       assistantMinimumApplied: dollarsToCents(actionRow.actual, 'assistant actual applied to the minimum'),
     },
@@ -256,28 +282,45 @@ function agree(record, e) {
     for (const key of fields) assert.equal(row[key], expected, scope + '.' + key);
   };
   all('deficit', e.deficit, deficit, ['page', 'published', 'assistant', 'assistantStack', 'assistantPanel']);
-  // The row is named a deficit only while the figure is below zero; at 0 it reads as a surplus.
-  assert.equal(deficit.namedDeficit, e.deficit < 0, 'deficit.namedDeficit');
+  all('deficit', e.deduction, deficit, ['creditByStack', 'creditByPacket']);
+  // The row keeps one name; its sign, and the page's negative style, say when the figure is below zero.
+  assert.equal(deficit.slab, 'Surplus after deductions', 'deficit.slab');
+  assert.equal(deficit.slabNegative, e.deficit < 0, 'deficit.slabNegative');
   assert.equal(deficit.postedOther, e.held, 'deficit.postedOther');
   assert.equal(deficit.heldByPanel, 0, 'deficit.heldByPanel');
-  all('deficit', PURCHASE + e.held, deficit, ['budgetByStack', 'budgetByPanel', 'budgetByPacket']);
+  all('deficit', e.budget + e.held, deficit, ['budgetByStack', 'budgetByPanel', 'budgetByPacket']);
   all('minimum', MINIMUM, minimum, ['credit', 'bills', 'assistant']);
-  all('minimum', e.covered, minimum, ['covered', 'displayedCovered']);
+  assert.equal(minimum.covered, e.covered, 'minimum.covered');
+  assert.equal(minimum.coverageMark, false, 'minimum.coverageMark');
+  assert.equal(minimum.rowPaid, e.paid, 'minimum.rowPaid');
+  assert.equal(minimum.rowTotal, e.rowTotal, 'minimum.rowTotal');
+  assert.equal(minimum.sheetSpent, e.unproved ? 'dash' : e.purchase, 'minimum.sheetSpent');
+  // Not compared for a purchase below a part-paid minimum: the sheet prints Spent less Paid back there (0), not what is left of
+  // the minimum (25 - 15 = 10), and which of the two it should print is not settled.
+  if (e.covered || e.purchase >= MINIMUM) {
+    assert.equal(minimum.sheetOwing, e.unproved ? 'dash' : Math.max(0, e.purchase - e.paid), 'minimum.sheetOwing');
+  }
   // This world has one remittance and it is no greater than the minimum.
   // Paid back and actual applied to minimum therefore coincide here only.
-  all('paidBack', e.paid, paidBack, ['credit', 'minimumApplied', 'assistantMinimumApplied', 'sheetPaidBack']);
-  // The stack row and sheet print Forecast's one published pair, so each shows a paid figure. No purchase is proved repaid in this
-  // invented world: the current repayment stays unpublished.
-  assert.equal(paidBack.currentRepaid, null, 'paidBack.currentRepaid');
+  all('paidBack', e.paid, paidBack, ['minimumApplied', 'assistantMinimumApplied']);
+  assert.equal(paidBack.credit, e.unproved ? 'zero unproved' : e.paid, 'paidBack.credit');
+  assert.equal(paidBack.sheetPaidBack, e.unproved ? 'dash' : e.paid, 'paidBack.sheetPaidBack');
+  // The stack row and sheet print Forecast's one published pair, so each shows a paid figure. With a card-side credit of unknown
+  // purpose no purchase is proved repaid: the current repayment stays unpublished. Without one, the payment repays the purchase.
+  assert.equal(paidBack.currentRepaid, e.purchase === PURCHASE ? null : Math.min(e.purchase, e.paid), 'paidBack.currentRepaid');
   assert.equal(paidBack.rowPrints, true, 'paidBack.rowPrints');
   assert.equal(paidBack.sheetPrints, true, 'paidBack.sheetPrints');
   all('remaining', e.remaining, remaining, ['bills', 'billsClose', 'walk', 'assistant', 'assistantClose']);
   all('billsClose', e.billsClose, billsClose, ['published', 'assistant']);
   assert.equal(billsClose.observedCash, e.billsNow, 'billsClose.observedCash');
-  assert.equal(billsClose.householdRemaining, PURCHASE, 'billsClose.householdRemaining');
+  assert.equal(billsClose.householdRemaining, e.budget, 'billsClose.householdRemaining');
   all('billsClose', 0, billsClose, ['futureIncome', 'otherOutflows', 'additionalCardCash']);
-  all('trust', 'estimated', trust,
-    ['publishedDeficit', 'publishedStack', 'assistantDeficit', 'assistantStack', 'assistantBillsClose', 'publishedBillsClose']);
+  all('trust', 'estimated', trust, ['assistantStack', 'assistantBillsClose', 'publishedBillsClose']);
+  // The unidentified card-side credit makes the deduction an estimate. Without one it is calculated (Forecast publishes a
+  // calculated Balance After Deductions with a null trust; the assistant spells the word).
+  const plain = e.purchase !== PURCHASE;
+  all('trust', plain ? 'calculated' : 'estimated', trust, ['publishedStack', 'assistantDeficit']);
+  assert.equal(trust.publishedDeficit, plain ? null : 'estimated', 'trust.publishedDeficit');
   assert.equal(trust.stackFacePlain, true, 'trust.stackFacePlain');
 }
 
@@ -289,19 +332,34 @@ async function proveCrossSurfaceConsistency() {
   agree(await observe(world, 2500), expected(2500));
   // The D6 debit enters Budget once and is already absent from observed
   // Bills cash, not a second remaining bill.
-  agree(await observe(world, 2500, 5013), expected(2500, 5013));
-  // The fallback still applies where the card's movement is unconfirmed (no
-  // card-side receipt at all, so none of the purchases are counted above): the
-  // minimum is the whole deduction, and the same surfaces agree on it.
-  agree(await observe(world, 0), expected(0, 0, false));
+  agree(await observe(world, 2500, { held: 5013 }), expected(2500, { held: 5013 }));
+  // The card's movement is unconfirmed and nothing is paid. The Budget still
+  // holds the purchase, so the minimum is not held on top of it (3.8). The sheet
+  // prints dashes, and the row prints $0 / $25: only the minimum is known there.
+  agree(await observe(world, 0), expected(0, { unproved: true }));
+  // A purchase below the minimum: the minimum decides, so there is a deduction
+  // to agree on, and paying part or all of it neither cancels nor repeats it.
+  // Only the paying side is recorded here; no card-side credit is unidentified.
+  const small = { purchase: SMALL_PURCHASE };
+  agree(await observe(world, 1500, { ...small, receipt: false }), expected(1500, small));
+  agree(await observe(world, 2500, { ...small, receipt: false }), expected(2500, small));
 
   // Deliberately corrupt one observed read at a time. Always start from the
   // same good observation, so a failure can't be masked by an earlier one.
   for (const [scope, key, wrong] of [
     ['period', 'assistant', ['2026-10-02', '2026-10-15']],
     ['deficit', 'page', 2500],
-    ['deficit', 'published', -2500], // the fallback figure where the bound applies
-    ['minimum', 'displayedCovered', true],
+    ['deficit', 'page', -1000], // the unpaid minimum held on top of the purchase
+    ['deficit', 'published', -2500], // the whole minimum held on top of the purchase
+    ['deficit', 'creditByStack', 1000],
+    ['deficit', 'slab', 'Deficit after deductions'],
+    ['deficit', 'slabNegative', true],
+    ['minimum', 'covered', true],
+    ['minimum', 'coverageMark', true],
+    ['minimum', 'rowPaid', 0],
+    ['minimum', 'rowTotal', 102500], // purchases and minimum added together
+    ['minimum', 'sheetSpent', 'dash'],
+    ['minimum', 'sheetOwing', 1000], // what is left of the minimum, not of the card's one amount
     ['paidBack', 'credit', 3000],
     ['paidBack', 'sheetPrints', false],
     ['paidBack', 'rowPrints', false],
