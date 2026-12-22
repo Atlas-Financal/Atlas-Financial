@@ -1788,6 +1788,21 @@
     }
     return result;
   }
+  // An unidentified second-pay credit (marked in futureIncomeUncertainty) is in the balance: no amount to move comes from it (amendment 3.3,
+  // decision 4). The same allocation fields as in qualifyCoverageLoss below read unavailable until it is identified; the plan does not move.
+  function withholdUnprovenCreditMovable(result, opts) {
+    const alloc = result?.paydayAllocation;
+    if (alloc?.movable == null || !currentPeriodActualsPacket(opts)?.transactions?.some(tx => tx?.unprovenSecondPay === true)) return result;
+    alloc.extraDebt = { status: 'unavailable', allocated: null, absorbable: null, target: null, consequence: null,
+      reason: 'A deposit in the Bills balance is not identified yet.' };
+    alloc.movable = alloc.unallocated = alloc.remainder = alloc.allocatedTotal = alloc.identity = null;
+    if (alloc.protectedPath) alloc.protectedPath.movable = null;
+    for (const left of [alloc.runningLeftover, result.defaultView, result.defaultView?.leftover]) if (left) left.afterDebtRepayment = left.afterBigPurchases = null;
+    alloc.optional = [];
+    alloc.lines = (alloc.lines || []).filter(row => !['extra-debt', 'optional'].includes(row.kind));
+    for (const trust of [alloc.paydayShellTrust, result.paydayShellTrust]) if (trust) trust.extraDebt = trust.optional = trust.remainder = 'unknown';
+    return result;
+  }
   function qualifyCoverageLoss(result, plan, asOf, opts, horizonDays, normalWeekly) {
     if (!result) return result;
     const allViews = [...new Set([result.defaultView, ...(result.defaultView?.calendarPeriods || []),
@@ -3876,6 +3891,7 @@
         bindingIsReal: below(next.min.balance, buffer),
         holds: mode === null ? null : protectedAtCap.feasible,
       }, planOptions, plan), plan, asOf, planOptions, horizon.days, weeklyCap), plan, asOf, planOptions);
+      withholdUnprovenCreditMovable(qualified, planOptions);
       publishCashAssessments(qualified, asOf, savingsClosingWalks.get(payPeriodTimelinePack.views),
         savingsFunding ? operatingPaths : null, paydayOpts);
       return qualified;

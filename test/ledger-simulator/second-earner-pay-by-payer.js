@@ -49,7 +49,7 @@ async function read(day, rows, payday = 15) {
       row: view.income.find(row => row.id === salaryId) };
   };
   const linked = data.liveOverlay.currentPeriodActuals.representedActuals || [];
-  return { recommendation, asOf: data.meta.asOf, plan: data.liveOverlay.operatingPlan, period, html: page.blockHtml('waterfall'),
+  return { data, recommendation, asOf: data.meta.asOf, plan: data.liveOverlay.operatingPlan, period, html: page.blockHtml('waterfall'),
     pays: linked.filter(row => row.id === salaryId).map(row => row.date + ':' + -row.actual),
     first: linked.filter(row => row.id === 'payroll').map(row => row.date + ':' + -row.actual) };
 }
