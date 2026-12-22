@@ -39,6 +39,9 @@ const TYPED = {
 };
 const typedOn = (account, day) => TYPED[account].filter(d => d <= day).at(-1);
 const typedNext = (account, day) => TYPED[account].find(d => d >= day) || '9999-12-31';
+// The invented number the bank prints for each of the household's own accounts. A transfer's two sides share a reference: the
+// debit names the account that receives, the credit the account that sent. A payment to a card says C/C and no number.
+const NUMBER = { bills: 7000001, spend: 7000002, second: 7000003, savings: 7000004, reserve: 7000005 };
 const DAY_BEHIND = { account: 'spend', day: '2026-12-18' };
 
 // ------------------------------------------------------------------ the ledger's own lists
@@ -109,8 +112,8 @@ function rowsOf(line, day) {
   else if (line.what === 'deposit') show(line.to, 'to', -cents, 'INVENTED REBATE DEPOSIT', { category: 'Income' });
   else if (line.what === 'bill') show('bills', 'from', cents, BILL_PAYEE[line.bill], { category: 'Utilities', ...settledAs(line, day) });
   else if (line.what === 'move') {
-    show(line.from, 'from', cents, ref + ' TFR-TO ACCT', { category: 'Transfer' });
-    show(line.to, 'to', -cents, ref + ' TFR-FR ACCT', { category: 'Transfer' });
+    show(line.from, 'from', cents, ref + ' TFR-TO ' + NUMBER[line.to], { category: 'Transfer' });
+    show(line.to, 'to', -cents, ref + ' TFR-FR ' + NUMBER[line.from], { category: 'Transfer' });
   } else if (line.what === 'cardpay') {
     const card = ACCOUNT[line.to];
     const named = !line.named || line.named <= day;
