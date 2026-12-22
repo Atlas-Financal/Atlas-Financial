@@ -42,7 +42,7 @@ const OPEN = {
 };
 const OWED = new Set(['travel', 'cashback', 'emerald', 'triangle', 'amazon', 'line']);
 
-const TARGETS = { Groceries: 40000, Restaurants: 12000, Fuel: 10000, Household: 8000, Personal: 10000 }; // 800.00 a period
+const TARGETS = { Groceries: 40000, Restaurants: 12000, Fuel: 10000, Household: 8000, Pets: 10000 }; // 800.00 a period
 const TARGET_CHANGE = { from: '2027-01-05', Groceries: 45000 }; // Groceries 400 -> 450, so 850.00 for period 6
 const targetsOn = day => (day >= TARGET_CHANGE.from ? { ...TARGETS, Groceries: TARGET_CHANGE.Groceries } : TARGETS);
 
@@ -92,7 +92,7 @@ buy('2026-10-26', 6135, 'spend', 'Groceries', { say: 'bought Saturday, posts Mon
 buy('2026-10-26', 3840, 'spend', 'Restaurants', { say: 'bought Sunday, posts Monday; the account ends the day below zero' });
 topup('2026-10-27', 6000);
 buy('2026-10-27', 5710, 'cashback', 'Fuel');
-buy('2026-10-28', 4500, 'spend', 'Personal');
+buy('2026-10-28', 4500, 'spend', 'Pets');
 bill('2026-10-28', 'insurance', 14200, '2026-10-26');
 topup('2026-10-28', 4000);
 topup('2026-10-28', 4000, { say: 'same amount, same day' });
@@ -130,7 +130,7 @@ buy('2026-11-10', 4125, 'spend', 'Restaurants');
 payCard('2026-11-10', 15000, 'cashback', { named: '2026-11-12', toSeen: '2026-11-12', say: 'the card shows it only when the note arrives' });
 buy('2026-11-11', 11860, 'cashback', 'Groceries', { pendingUntil: '2026-11-12' });
 add('2026-11-12', 'deposit', 1500, null, 'spend', { period: 2 });
-buy('2026-11-12', 12999, 'travel', 'Personal');
+buy('2026-11-12', 12999, 'travel', 'Pets');
 buy('2026-11-13', -3210, 'travel', 'Household', { say: 'the Nov 8 purchase came back; nothing links the two' });
 payCard('2026-11-13', 4500, 'triangle', { minimum: true });
 topup('2026-11-13', 10000);
@@ -175,7 +175,7 @@ buy('2026-11-27', 3680, 'spend', 'Restaurants');
 buy('2026-11-28', 10240, 'cashback', 'Groceries');
 bill('2026-11-30', 'water', 6400, '2026-11-28');
 topup('2026-11-30', 10000);
-buy('2026-11-30', 6215, 'spend', 'Personal');
+buy('2026-11-30', 6215, 'spend', 'Pets');
 payCard('2026-11-30', 10000, 'travel');
 payCard('2026-11-30', 10000, 'cashback');
 payCard('2026-12-01', 7000, 'line', { minimum: true });
@@ -196,7 +196,7 @@ buy('2026-12-04', 6640, 'cashback', 'Fuel');
 topup('2026-12-05', 15000);
 buy('2026-12-05', 7510, 'spend', 'Groceries');
 buy('2026-12-06', 8825, 'cashback', 'Restaurants');
-buy('2026-12-07', 14995, 'travel', 'Personal');
+buy('2026-12-07', 14995, 'travel', 'Pets');
 add('2026-12-07', 'interest', 2318, 'emerald', null, { say: 'card interest stays on the card' });
 buy('2026-12-08', 6100, 'spend', 'Household');
 payCard('2026-12-08', 5500, 'emerald', { minimum: true, automatic: true });
@@ -209,7 +209,7 @@ bill('2026-12-11', 'gas', 10475, '2026-12-10', { ledgerSaysMissing: true });
 buy('2026-12-11', 7260, 'travel', 'Restaurants');
 payCard('2026-12-11', 2000, 'triangle', { minimum: true });
 topup('2026-12-12', 10000);
-buy('2026-12-12', 5850, 'spend', 'Personal');
+buy('2026-12-12', 5850, 'spend', 'Pets');
 payCard('2026-12-13', 5500, 'emerald', { minimum: true });
 payCard('2026-12-14', 12000, 'emerald', { say: 'extra, on top of the minimum' });
 payCard('2026-12-14', 2500, 'triangle', { minimum: true });
@@ -239,7 +239,7 @@ bill('2026-12-28', 'water', 6400, '2026-12-28');
 payCard('2026-12-28', 15000, 'travel');
 payCard('2026-12-28', 15000, 'cashback');
 bill('2026-12-29', 'insurance', 14200, '2026-12-26');
-buy('2026-12-29', 8400, 'travel', 'Personal');
+buy('2026-12-29', 8400, 'travel', 'Pets');
 buy('2026-12-30', 5845, 'cashback', 'Groceries');
 secondPay('2026-12-30', 130000, 5, '2026-12-31');
 add('2026-12-31', 'pay', 190000, null, 'bills', { who: 'main', period: 6, early: '2027-01-01' });
@@ -262,7 +262,7 @@ add('2027-01-08', 'cardpay', 5500, 'savings', 'emerald', { minimum: true, say: '
 buy('2027-01-09', 5880, 'cashback', 'Restaurants');
 topup('2027-01-10', 8000);
 bill('2027-01-11', 'gas', 9600, '2027-01-10');
-buy('2027-01-11', 3600, 'spend', 'Personal');
+buy('2027-01-11', 3600, 'spend', 'Pets');
 payCard('2027-01-12', 10000, 'travel');
 payCard('2027-01-12', 10000, 'cashback');
 buy('2027-01-13', 10935, 'travel', 'Groceries');
