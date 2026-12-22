@@ -15,16 +15,19 @@
 //     Credit    for each card, the larger of (its purchases plus interest and fees this period) and its minimum, less what
 //               Budget already counts (its purchases, and a fee the ledger files as spending). A minimum paid from Savings
 //               is given back.
-//               An extra named payment on a card being paid down: see EXTRA_PAYMENT_LOWERS_SURPLUS.
+//               Money counts when it leaves (the owner, Dec 21): on a card being paid down, whatever Bills paid it this
+//               period counts this period. A minimum paid in an earlier period counted there and is not held again when due.
 //     Unnamed   a card payment with no note lowers Surplus in full until the note arrives.
 //   Tagged goal purchases are paid by Savings, so they are in the goal and not in Budget.
 //
 // HAND at the bottom is typed by hand from the lines, not computed. test/release-replay/run.js checks the two agree
 // before Atlas is started, so a slip in either is caught without Atlas having a say.
 
-// OPEN QUESTION FOR THE OWNER. A pay-down card's minimum is 55.00 and the household pays 175.00 from Bills with a note.
+// SETTLED BY THE OWNER, Dec 21: true. "If the account that we're judging for a surplus or deficit has money that leaves it,
+// then it should count towards that surplus or deficit."
+// A pay-down card's minimum is 55.00 and the household pays 175.00 from Bills with a note.
 //   true   the whole 175.00 comes off Surplus
-//   false  only the 55.00 the card needed does
+//   false  only the 55.00 minimum does
 // This one line flips it; the hand totals for period 4 hold both answers.
 const EXTRA_PAYMENT_LOWERS_SURPLUS = true;
 
@@ -39,8 +42,9 @@ const PERIODS = [
   { n: 4, start: '2026-12-04', end: '2026-12-17' },
   { n: 5, start: '2026-12-18', end: '2026-12-31' },
   { n: 6, start: '2027-01-01', end: '2027-01-14' },
+  { n: 7, start: '2027-01-15', end: '2027-01-28' }, // its first day only
 ];
-const LAST_DAY = '2027-01-15'; // one more payday morning, to see period 6 close
+const LAST_DAY = '2027-01-15'; // one more payday morning, to see period 6 close and its early minimum not held again
 const BEFORE = { start: '2026-10-09', end: '2026-10-22' }; // never saved; only its sweep is known
 
 // What each account holds, or each card owes, at the opening.
@@ -62,7 +66,7 @@ const GOALS = [ // paid for in date order
 
 const PAY = { main: 190000, mid: 125000, end: 130000 }; // main every second Friday; second pay on the 15th and month end
 // Second pay planned in each period (none falls in period 6).
-const SECOND_DUE = { 1: ['end', '2026-10-31'], 2: ['mid', '2026-11-15'], 3: ['end', '2026-11-30'], 4: ['mid', '2026-12-15'], 5: ['end', '2026-12-31'] };
+const SECOND_DUE = { 1: ['end', '2026-10-31'], 2: ['mid', '2026-11-15'], 3: ['end', '2026-11-30'], 4: ['mid', '2026-12-15'], 5: ['end', '2026-12-31'], 7: ['mid', '2027-01-15'] };
 
 const BILLS = { // planned amount; day of month, or every payday
   mortgage: { amount: 110000, every: 'payday' }, gym: { amount: 2450, every: 'payday' },
@@ -117,6 +121,7 @@ payCard('2026-11-02', 7000, 'line', { minimum: true });
 topup('2026-11-03', 4000);
 buy('2026-11-03', 7390, 'spend', 'Groceries');
 bill('2026-11-03', 'phone', 5000, '2026-11-03');
+payCard('2026-11-03', 5500, 'emerald', { minimum: true, due: '2026-11-09', say: 'due next period, paid in this one' });
 bill('2026-11-04', 'phone', 3800, '2026-11-03');
 payCard('2026-11-04', 5000, 'travel');
 bill('2026-11-05', 'streaming', 1899, '2026-11-02');
@@ -132,7 +137,6 @@ buy('2026-11-06', 13245, 'travel', 'Groceries');
 buy('2026-11-06', 6480, 'cashback', 'Fuel');
 buy('2026-11-07', 8810, 'spend', 'Groceries');
 buy('2026-11-08', 3210, 'travel', 'Household');
-payCard('2026-11-09', 5500, 'emerald', { minimum: true });
 bill('2026-11-10', 'gas', 7120, '2026-11-10', { say: 'less than the 96.00 planned' });
 buy('2026-11-10', 4125, 'spend', 'Restaurants');
 payCard('2026-11-10', 15000, 'cashback', { named: '2026-11-12', toSeen: '2026-11-12', say: 'the card shows it only when the note arrives' });
@@ -270,10 +274,12 @@ add('2027-01-08', 'cardpay', 5500, 'savings', 'emerald', { minimum: true, say: '
 buy('2027-01-09', 5880, 'cashback', 'Restaurants');
 topup('2027-01-10', 8000);
 bill('2027-01-11', 'gas', 9600, '2027-01-10');
+payCard('2027-01-11', 2500, 'triangle', { minimum: true, due: '2027-01-15', say: 'due next period, first piece' });
 buy('2027-01-11', 3600, 'spend', 'Pets');
 payCard('2027-01-12', 10000, 'travel');
 payCard('2027-01-12', 10000, 'cashback');
 buy('2027-01-13', 10935, 'travel', 'Groceries');
+payCard('2027-01-14', 2000, 'triangle', { minimum: true, due: '2027-01-15', say: 'second piece, the day before payday' });
 
 // Jan 15: the next payday. No sweep this time, so period 6 keeps the surplus it closed with.
 add('2027-01-15', 'pay', 190000, null, 'bills', { who: 'main', period: 7 });
@@ -341,11 +347,13 @@ function expected(day, period = periodOf(day)) {
   const budget = Math.max(target, spent);
 
   // Credit
-  const credit = {}, minimums = {};
+  const credit = {}, minimums = {}, charged = {}; // charged: all the card was used for, goal purchases and interest included
   let unnamed = 0;
   for (const card of OWED) {
     const term = MINIMUMS[card];
-    const minimum = dueIn(period, term.day) ? term.amount : 0;
+    const dueDay = dueIn(period, term.day);
+    const paidEarlier = sum(LINES.filter(l => l.what === 'cardpay' && l.to === card && l.minimum && l.due === dueDay && l.d < period.start));
+    const minimum = dueDay ? Math.max(0, term.amount - paidEarlier) : 0;
     const paid = lines.filter(l => l.what === 'cardpay' && l.to === card && inPeriod(l) && !l.goal && (!l.named || l.named <= day));
     const back = sum(lines.filter(l => l.what === 'reversed' && l.from === card && inPeriod(l)));
     const fromChequing = sum(paid.filter(l => l.from !== 'savings')) - back;
@@ -354,11 +362,13 @@ function expected(day, period = periodOf(day)) {
     const interest = sum(lines.filter(l => l.what === 'interest' && l.from === card && inPeriod(l)));
     const daily = card === 'travel' || card === 'cashback';
     let held = Math.max(bought + interest, minimum) - fromSavings;
-    // A daily card's payments repay purchases Budget has already counted, so the switch is about pay-down cards only.
-    if (EXTRA_PAYMENT_LOWERS_SURPLUS && !daily) held = Math.max(held, fromChequing);
+    // What left Bills counts when it left. A daily card's payments repay purchases Budget has already counted.
+    const left = EXTRA_PAYMENT_LOWERS_SURPLUS ? fromChequing : sum(paid.filter(l => l.from !== 'savings' && l.minimum)) - back;
+    if (!daily) held = Math.max(held, left);
     held -= bought;
     credit[card] = Math.max(0, held);
     minimums[card] = { due: minimum, paid: Math.min(minimum, fromChequing + fromSavings) };
+    charged[card] = { spent: sum(lines.filter(l => (l.what === 'buy' || l.what === 'interest') && l.from === card && inPeriod(l))), paidBack: fromChequing + fromSavings };
     unnamed += sum(lines.filter(l => l.what === 'cardpay' && l.to === card && inPeriod(l) && l.named && l.named > day));
   }
   const creditTotal = sum(Object.values(credit), cents => cents);
@@ -366,7 +376,7 @@ function expected(day, period = periodOf(day)) {
   const income = main + second + other;
   const surplus = income - billTotal - mortgage - budget - creditTotal - unnamed;
   return { period, income: { main, second, other, total: income }, bills: { rows: billRows, total: billTotal, paid: billPaid }, mortgage,
-    budget: { target, targets, spent, spentBy, line: budget }, credit: { cards: credit, minimums, total: creditTotal, unnamed }, surplus };
+    budget: { target, targets, spent, spentBy, line: budget }, credit: { cards: credit, minimums, charged, total: creditTotal, unnamed }, surplus };
 }
 
 // What a closed period shows as its Surplus: the sweep made on the next payday. With no sweep, the surplus it closed with.
@@ -391,15 +401,17 @@ function savings(day) {
   return { stock, goals, unallocated: left };
 }
 
-// ------------------------------------------------------------------ typed by hand, last evening of each period
+// ------------------------------------------------------------------ typed by hand, last evening of each period (Jan 15 for period 7)
 const HAND = {
-  // income 1,900.00 + 1,300.00; bills 24.50 + 142.00 + 64.00 + 18.99 + 88.00; spent 622.00 is under 800.00; line of credit 70.00
-  // 3,200.00 - 337.49 - 1,100.00 - 800.00 - 70.00
-  1: { income: 320000, bills: 33749, mortgage: 110000, spent: 62200, budget: 80000, credit: 7000, unnamed: 0, surplus: 89251 },
+  // income 1,900.00 + 1,300.00; bills 24.50 + 142.00 + 64.00 + 18.99 + 88.00; spent 622.00 is under 800.00
+  // line of credit 70.00, and Emerald's Nov 9 minimum of 55.00 left Bills on Nov 3: 125.00
+  // 3,200.00 - 337.49 = 2,862.51; - 1,100.00 = 1,762.51; - 800.00 = 962.51; - 125.00 = 837.51
+  1: { income: 320000, bills: 33749, mortgage: 110000, spent: 62200, budget: 80000, credit: 12500, unnamed: 0, surplus: 83751 },
   // income 1,900.00 + 1,253.00 + 15.00; bills 24.50 + 71.20 + 75.00 + 140.00; spent 1,015.34 is over 800.00
-  // minimums 55.00 + 45.00 + 60.00; the Nov 19 payment of 100.00 has no note yet
-  // 3,168.00 - 310.70 - 1,100.00 - 1,015.34 - 160.00 - 100.00
-  2: { income: 316800, bills: 31070, mortgage: 110000, spent: 101534, budget: 101534, credit: 16000, unnamed: 10000, surplus: 48196 },
+  // Triangle 45.00 + Amazon 60.00 = 105.00 (Emerald's 55.00 counted in period 1); the Nov 19 payment of 100.00 has no note yet
+  // 3,168.00 - 310.70 = 2,857.30; - 1,100.00 = 1,757.30; - 1,015.34 = 741.96; - 105.00 = 636.96; - 100.00 = 536.96
+  // On its first day, Nov 6: 1,900.00 + 1,250.00 - (24.50 + 96.00 + 75.00 + 140.00) - 1,100.00 - 800.00 - 105.00 = 809.50
+  2: { income: 316800, bills: 31070, mortgage: 110000, spent: 101534, budget: 101534, credit: 10500, unnamed: 10000, surplus: 53696 },
   // income 1,900.00 + 1,337.40; bills 24.50 + 142.00 + 64.00 + 18.99 + 88.00 (38.00 of the phone still to come)
   // spent 518.63 is under 800.00; the 900.00 trip is Savings' own; line of credit 70.00
   // 3,237.40 - 337.49 - 1,100.00 - 800.00 - 70.00
@@ -417,8 +429,13 @@ const HAND = {
   5: { income: 320000, bills: 36410, mortgage: 110000, spent: 59845, budget: 80000, credit: 1240, unnamed: 0, surplus: 92350 },
   // income 1,900.00; bills 24.50 + 18.99 + 88.00 + 96.00; spent 474.40 is under 850.00
   // line of credit 70.00; Emerald: larger of 0.00 charged and 55.00 minimum, less the 55.00 Savings paid: 0.00
-  // 1,900.00 - 227.49 - 1,100.00 - 850.00 - 70.00
-  6: { income: 190000, bills: 22749, mortgage: 110000, spent: 47440, budget: 85000, credit: 7000, unnamed: 0, surplus: -34749 },
+  // Triangle's Jan 15 minimum left Bills early in two pieces, 25.00 + 20.00: 45.00. Credit 70.00 + 45.00 = 115.00
+  // 1,900.00 - 227.49 = 1,672.51; - 1,100.00 = 572.51; - 850.00 = -277.49; - 115.00 = -392.49
+  6: { income: 190000, bills: 22749, mortgage: 110000, spent: 47440, budget: 85000, credit: 11500, unnamed: 0, surplus: -39249 },
+  // Its first day, Jan 15. Planned: income 1,900.00 + 1,250.00; bills 24.50 + 75.00 + 140.00 + 142.00 + 64.00 = 445.50
+  // Triangle's 45.00 was paid last period, so 0.00; Amazon 60.00
+  // 3,150.00 - 445.50 = 2,704.50; - 1,100.00 = 1,604.50; - 850.00 = 754.50; - 60.00 = 694.50
+  7: { income: 315000, bills: 44550, mortgage: 110000, spent: 0, budget: 85000, credit: 6000, unnamed: 0, surplus: 69450 },
 };
 
 // The two workings agree, no account the household keeps in credit runs dry, and every line has one meaning.
@@ -430,6 +447,7 @@ function selfCheck() {
       credit: e.credit.total, unnamed: e.credit.unnamed, surplus: e.surplus };
     for (const key of Object.keys(h)) if (h[key] !== got[key]) problems.push(`period ${period.n} ${key}: typed ${h[key]}, worked out ${got[key]}`);
   }
+  if (expected('2026-11-06').surplus !== 80950) problems.push('Nov 6 surplus: typed 80950, worked out ' + expected('2026-11-06').surplus);
   for (let day = PERIODS[0].start; day <= LAST_DAY; day = addDays(day, 1)) {
     for (const account of ['bills', 'second', 'savings']) if (balance(account, day) < 0) problems.push(`${day} ${account} is ${balance(account, day)}`);
   }
@@ -444,7 +462,7 @@ module.exports = { EXTRA_PAYMENT_LOWERS_SURPLUS, OPENING, PERIODS, LAST_DAY, BEF
 if (require.main === module) {
   const problems = selfCheck();
   for (const p of problems) console.log('JOURNAL  ' + p);
-  console.log(problems.length ? 'The journal does not agree with itself.' : 'The journal agrees with the hand totals in all six periods.');
+  console.log(problems.length ? 'The journal does not agree with itself.' : 'The journal agrees with the hand totals in every period.');
   for (let day = OPENING; day <= LAST_DAY; day = addDays(day, 7))
     console.log(day, Object.keys(OPEN).map(a => a + ' ' + (balance(a, day) / 100).toFixed(2)).join('  '));
   process.exitCode = problems.length ? 1 : 0;
