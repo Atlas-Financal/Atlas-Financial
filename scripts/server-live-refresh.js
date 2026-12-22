@@ -492,8 +492,10 @@ if (!isMainThread) {
   function lostObservedPurchase(canonical, env, result, accountId) {
     try {
       if (!Credentials.envToken(env || process.env) || !ObservationMemory.completeTransactionCohort(result?.data)) return false;
-      return observations.lostPurchases(displayKey(canonical, env), accountId || null, result.data,
-        result.check?.checkedAt, result.check?.cashEvidenceAt).length > 0;
+      const context = displayKey(canonical, env);
+      return observations.emptiedList(context, accountId || null, result.data)
+        || observations.lostPurchases(context, accountId || null, result.data,
+          result.check?.checkedAt, result.check?.cashEvidenceAt).length > 0;
     } catch (_) { return false; }
   }
   // True only for a failed provider check attempted within the retry gap. A

@@ -92,6 +92,15 @@ const tests = {
     const r = await play(driver, cases.withdrawn);
     assert.deepEqual(r.map(x => x.period('2026-09-18').spent), [820, 900, 820]);
   },
+  async 'an empty bank list never replaces a picture that has transactions'() {
+    // 3100 - 45 - 790 - 82 = 2183: the 200 is inside the 790 budget.
+    const r = await play(driver, cases.emptied);
+    assert.deepEqual(r.map(x => [x.surplus, x.spent, x.kept]), [[2183, 200, null], [2183, 200, '2026-10-20'], [2183, 200, null]]);
+    const c = await play(driver, cases.emptiedAtClose);
+    assert.deepEqual([c[1].start, c[1].surplus], ['2026-09-18', 1948]);
+    assert.deepEqual(row(c[2].period('2026-09-18'), 'surplus', 'spent', 'saved'), [1948, 820, true]);
+    assert.deepEqual([c[2].surplus, c[2].kept], [95, null]);
+  },
 };
 (async () => {
   await driver.ready;

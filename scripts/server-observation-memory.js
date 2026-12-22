@@ -594,6 +594,13 @@ function create() {
       if (lowerThanServed(evidenceStamp(data, checkedAt, cashEvidenceAt), held)) return [];
       return lost;
     },
+    // The bank list came back with no rows at all while a held picture of the same household lists some. The list reaches
+    // months back, so that is a failed answer, whatever Surplus it would give; the next answer with rows is accepted.
+    emptiedList(context, accountId, data) {
+      const listed = picture => picture?.liveOverlay?.currentPeriodActuals?.transactions?.length;
+      return listed(data) === 0 && [slot?.display, slot?.clearDisplay]
+        .some(entry => eligible(entry, context, accountId) && listed(entry.data) > 0);
+    },
     noteDelivery(context, accountId, data, checkedAt, cashEvidenceAt) {
       if (typeof accountId !== 'string') return;
       const stamp = evidenceStamp(data, checkedAt, cashEvidenceAt);

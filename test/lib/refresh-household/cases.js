@@ -56,4 +56,10 @@ module.exports = {
     { id: 9101, acct: 'chequing-b', date: '2026-10-01', cents: 8000, from: at('2026-10-03', 8), until: at('2026-10-04', 8) },
     { id: 9101, acct: 'chequing-b', date: '2026-10-01', cents: 3000, from: at('2026-10-04', 8) }],
     reads: [['2026-10-02', 7.5], ['2026-10-03', 12], ['2026-10-04', 12]] },
+  // Finding 4: one check answers with an empty list. 200 of groceries is already spent.
+  emptied: { rows: at => [groceries(20000, '2026-10-20', at)],
+    reads: [['2026-10-20', 12], ['2026-10-21', 13, 'empty'], ['2026-10-21', 17]] },
+  // The same on the first check of a new period: nothing may be saved from it either.
+  emptiedAtClose: { rows: at => [groceries(82000, '2026-09-25', at)],
+    reads: [['2026-10-01', 21], ['2026-10-02', 9, 'empty'], ['2026-10-02', 13]] },
 };
