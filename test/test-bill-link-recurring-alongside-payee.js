@@ -95,6 +95,7 @@ console.log('\n=== the incumbent gates still apply to a linked row ===');
   const r = { recurring_id: LINK, payee: 'Renamed', original_name: 'X' };
   ok(hits(observe([row(Object.assign({}, r, { is_pending: true }))], withLink), POWER).length === 0, 'pending: no link');
   // Weekly spend (1002), the other household chequing account, is accepted for a tied bill.
+  // Rule of Dec 17: a bill charged to a card is PAID in Bills once the charge is posted and identified as that bill.
   // A card account (scripts/provider-observe.js addPostedBillChargeHits, tie A): a posted card charge that carries the bill's own
   // recurring link pays that one occurrence. The payee alone still does not, on a card the rule
   // does not name.

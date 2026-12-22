@@ -158,7 +158,7 @@ function assertCurrencyBlocked(x, eventId, planned, unrelatedId, unrelatedAmount
   assert.deepEqual(run(x).packet,r.packet);
   return r;
 }
-// Two native sizes: above each planned amount here, and below it in the last block of this file.
+// A native size above each planned amount.
 function assertUnqualifiedCurrencies(storageNative, feeNatives) { for (const currency of ['usd','eur',undefined,null,'']) {
   const storage=fixture();const t=storage.payload.transactions.find(t=>t.id===82006);
   t.currency=currency;t.amount=storageNative;t.to_base=3.49;
@@ -186,7 +186,7 @@ for (const [pendingCurrency,postedCurrency] of [
   ['cad','usd'],['usd','cad'],['cad',undefined],[undefined,'cad'],['usd','usd']
 ]) {
   for (const keepPostedIdentity of [false,true]) {
-    // A Canadian pending row replaced by a foreign row under another name is the last block of this file.
+    // A Canadian pending row replaced by a foreign row under another name has its own rule: the last block of this file.
     if (pendingCurrency==='cad' && !keepPostedIdentity) continue;
     const x=fixture();addReplacement(x,82006,pendingCurrency,postedCurrency,keepPostedIdentity);
     assertCurrencyBlocked(x,'google-storage-100gb',4,'tdfees',24);
@@ -243,11 +243,24 @@ for (const keepPostedIdentity of [false,true]) {
   assert.equal(r.packet.transactionCoverage,'complete');
   assert.equal(r.p.fromTodayFunding.status,'ready');
 }
-// D126: a payment tied to its bill counts at its actual amount, so a tied foreign amount below the plan is the same candidate.
-assertUnqualifiedCurrencies(2.45, [7.23, 9.87]);
+// A Canadian pending row replaced by a posted row under another name, in another or no currency: two rows, both kept, nothing
+// merged because it looks alike. The storage charge counts once, paid or still owed (OD-089: a pending payment tied to its bill
+// counts as paid). Nothing comes from the unconverted amount (A1 rule 6), the Canadian fees still pay their 24, and funding is
+// withheld.
 for (const postedCurrency of ['usd',undefined]) {
   const x=fixture();addReplacement(x,82006,'cad',postedCurrency,false);
-  assertCurrencyBlocked(x,'google-storage-100gb',4,'tdfees',24);
+  const r=run(x),fours=r.packet.transactions.filter(t=>t.amount===4),storage=bill(r,'google-storage-100gb');
+  assert.equal((storage.actual||0)+storage.remaining,4,'the 4.00 is counted exactly once: paid plus still owed');
+  assert.ok(r.report.representedEventCandidates.filter(c=>c.id===storage.id).length<=1);
+  assert.ok(r.packet.representedActuals.filter(c=>c.id===storage.id).length<=1);
+  assert.equal(bill(r,'tdfees').actual,24,'unrelated CAD evidence keeps its amount');
+  assert.equal(fours.length,2,'the pending row and the posted row are both kept');
+  assert.equal(fours.filter(t=>t.pending===true&&t.currency==='cad').length,1);
+  assert.equal(fours.filter(t=>t.pending!==true&&t.representedBill!==true).length,1,'the posted row claims no bill');
+  assert.equal(r.packet.transactionCoverage,'incomplete');
+  assert.equal(r.p.fromTodayFunding.status,'unavailable');
+  assert.equal(r.p.fromTodayFunding.contribution,null);
+  assert.equal(r.data.plan.startingCash.breakdown.reduce((n,a)=>n+a.value,0),465,'observed cash remains actual cash');
 }
 assert.deepEqual(fs.readFileSync(require.resolve('../data.json')),beforeBytes);
 console.log('PASS independent month-end fee/storage identity, ledger, extras, pending, refunds and coverage');

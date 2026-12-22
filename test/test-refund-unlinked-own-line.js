@@ -126,6 +126,9 @@ test('A hidden unbudgeted category, pending and unidentified refunds are not lis
   ok(!pending.period.unlinkedRefunds && near(pending.category('restaurants').spent, 60), 'a pending refund is neither listed nor netted');
   const none = await run([buy(60), H.lm({ date: '2026-10-12', amount: -25, payee: 'Invented diner' })]);
   ok(!none.period.unlinkedRefunds, 'an uncategorised credit is not a category refund, as on main');
+  // Amendment 3.3 item 2: a refund with no category is ignored until it is identified, so it nets nowhere.
+  ok(near(none.category('restaurants').spent, 60), 'a refund without a category leaves Restaurants spent at 60',
+    String(none.category('restaurants').spent));
 });
 
 test('Two standalone refunds each net into their own category; the same figures as two linked pairs', async () => {

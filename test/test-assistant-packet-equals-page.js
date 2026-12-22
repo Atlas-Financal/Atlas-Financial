@@ -293,14 +293,16 @@ async function checkHeldStackBills() {
     ok(card?.paidBack === 105 && card.target === 25 && card.newChargesUnavailable,
       'the packet copies the current Credit payment and published nonzero target');
     const unknown = released.find(line => line.id === 'cashback');
-    // repayment-zero-unproved (forecast-card-period.js, rowPayment): a $0 that only means no confirmed payer debit was found is
-    // not a proved zero, so the packet says unavailable. The page prints its $0 placeholder (rule R31).
-    ok(unknown?.paidBack === null && unknown.paidBackTrust === 'unavailable' && unknown.target === null && unknown.newChargesUnavailable,
-      'an unproved zero payment stays unavailable beside an unavailable Credit target');
+    // Amendment 3.6: the page's row prints $0 / $0, and the packet says what the page prints. A $0 that only means no
+    // confirmed payer debit was found is not a proved zero (forecast-card-period.js, rowPayment), so it is marked unavailable.
+    ok(unknown?.paidBack === 0 && unknown.paidBackTrust === 'unavailable' && unknown.target === 0 && unknown.newChargesUnavailable,
+      'an unproved zero payment prints 0, marked unavailable, beside the printed 0 target with new charges unavailable');
     const heloc = released.find(line => line.id === 'heloc');
     ok(heloc?.target === 0 && !heloc.newChargesUnavailable, 'a known zero target stays zero');
     const held = repayments('card-paid-held').find(line => line.id === 'travelvisa');
-    ok(held?.paidBack === null && held.target === null, 'withheld Credit figures stay unavailable');
+    // A card whose spending cannot be read: its row prints 0 by the earlier ruling (R31), marked unavailable.
+    ok(held?.paidBack === 0 && held.paidBackTrust === 'unavailable' && held.target === 0 && held.newChargesUnavailable,
+      'a card whose spending cannot be read states what its row prints, 0 marked unavailable');
   }
 
   const cases = [

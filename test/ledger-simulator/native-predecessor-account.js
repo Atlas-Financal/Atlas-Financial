@@ -49,6 +49,9 @@ async function proveNativePredecessorAccount() {
     const reading = await observation(seed, day, events, null, input);
     assert.equal(reading.exception, null);
     const packet = reading.data.liveOverlay.currentPeriodActuals;
+    // The row filter below hides everything dated day -27, the setup payment's day, so those rows are counted apart.
+    assert.equal(packet.transactions.filter(tx => tx.date === date(-27)).length, surface.name === 'Bills' && history ? 1 : 0,
+      surface.name + ' setup payment rows in the packet');
     const rows = packet.transactions.filter(tx => tx.amount === cents / 100 && tx.date !== date(-27))
       .map(tx => [tx.pending, tx.atlasAccountId, tx.pendingPostedAmbiguous]);
     return { ...publish(reading).view, rows };

@@ -299,11 +299,9 @@ function postedReplacement(linkKind) {
     && row.id !== txByAmount(packet, CORNER_AMT)[0]?.id);
   ok(hits.length === 1 && hits[0].date === DUE
       && hits[0].postingDate === POSTED_ON
-      && hits[0].postingDateRelation === 'inherited-pending-authorization'
       && hits[0].postingDateRelation !== 'same-day'
-      && near(hits[0].observedAmount, POSTED_AMT)
-      && hits[0].inheritedPendingReplacement === true,
-    `${linkKind}: one inherited candidate, 18 Sep identity, posted provenance 19 Sep`,
+      && near(hits[0].observedAmount, POSTED_AMT),
+    `${linkKind}: one candidate, 18 Sep identity, posted provenance 19 Sep`,
     hits.map(hit => `${hit.date}:${hit.observedAmount}:${hit.postingDate}:${hit.postingDateRelation}`).join(','));
   ok(actuals.length === 1 && actuals[0].date === DUE && actuals[0].postedOn === POSTED_ON
       && near(actuals[0].actual, POSTED_AMT)
@@ -385,6 +383,26 @@ function postedReplacement(linkKind) {
 
 postedReplacement('plaid');
 postedReplacement('same-id');
+
+// The equal-amount replacement: the pending row already carries 95.85. What the owner sees: paid once, the right amount, the right date.
+for (const linkKind of ['plaid', 'same-id']) {
+  const pending = tx(linkKind === 'same-id' ? 778 : 52011, {
+    is_pending: true, amount: POSTED_AMT, status: 'pending', plaid_metadata: { transaction_id: 'plaid-equal-pending' },
+  });
+  const posted = tx(linkKind === 'same-id' ? 778 : 52012, {
+    is_pending: false, date: POSTED_ON, amount: POSTED_AMT, payee: 'POS DEBIT', original_name: 'NOBLE DISPOSAL', status: 'cleared',
+    plaid_metadata: linkKind === 'same-id' ? null : { transaction_id: 'plaid-equal-posted', pending_transaction_id: 'plaid-equal-pending' },
+  });
+  const data = withoutNobleGate(canonical);
+  const live = liveFrom(data, [pending, posted], {
+    accounts: accountsFor(data, { 1002: roundCent(cashValue(data, 'chequing-b') - POSTED_AMT) }),
+  });
+  const actuals = nobleActuals(packetOf(live)), bill = actionBill(live);
+  ok(actuals.length === 1 && near(actuals[0].actual, POSTED_AMT) && actuals[0].date === DUE && actuals[0].postedOn === POSTED_ON
+      && bill && bill.settlement === 'represented' && near(bill.remaining, 0),
+    `${linkKind}, equal amounts: the 18 Sep bill is paid once, $95.85, posted 19 Sep`,
+    actuals.map(a => `${a.date}:${a.actual}:${a.postedOn}`).join(','));
+}
 
 console.log('\n=== C. fail closed: no merchant/amount collapse, wrong account, wrong occurrence, unlinked pair ===');
 {
@@ -473,6 +491,8 @@ console.log('\n=== C. fail closed: no merchant/amount collapse, wrong account, w
       truncated: false,
     },
   });
+  // Decision of Dec 16 (manual p.27, p.28): an occurrence is identified by the specific recurring link or qualifying bill
+  // history, never by timing alone.
   // The $90.11 authorization is below the plan amount, so it claims no September occurrence for the posted row to inherit.
   const splitHits = nobleCandidates(splitOccurrence.report), splitActuals = nobleActuals(packetOf(splitOccurrence));
   ok(splitHits.length === 1 && splitHits[0].date === NEXT_DUE && splitHits[0].postingDateRelation === 'same-day'

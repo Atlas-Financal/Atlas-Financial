@@ -189,6 +189,10 @@
   // out (doubtCards), never about every card. Each unconfirmed entry keeps those cards here, in-process; an entry with no
   // record (a copy) keeps the old every-card doubt.
   const unconfirmedDoubt = new WeakMap();
+  // The ledger row behind an unassigned payment, for Forecast's own single-count check only. Kept here, in-process: it is an
+  // internal identifier, so it is never on the published row the browser receives (TL ruling, 2026-12-22).
+  const payerCoverage = new WeakMap();
+  const payerCoverageRefOf = payment => payerCoverage.get(payment) ?? null;
   const doubtsCard = (payment, id) => { const ids = unconfirmedDoubt.get(payment); return !ids || ids.includes(id); };
   // The paying account owns this figure. Card postings, allocations and balances cannot establish who sent a payment.
   function periodPayerPayments(packet, start, through, observed, primitives, end, unpairedLater, plan) {
@@ -424,11 +428,11 @@
           // Provenance only: no allocation, minimum release or cash authority reads it.
           const coverageKey = typeof tx.coverageRef === 'string' && tx.coverageRef.trim() ? tx.coverageRef
             : (tx.id != null && String(tx.id).trim() ? String(tx.id) : null);
-          const payerCoverageRef = coverageKey && !unconfirmedPayments.some(payment => payment.payerCoverageRef === coverageKey)
+          const payerCoverageRef = coverageKey && !unconfirmedPayments.some(payment => payerCoverageRefOf(payment) === coverageKey)
             ? coverageKey : null;
           const entry = { date: tx.date, amount: value / 100, ...(reason ? { reason } : {}),
-            ...(silentDestination ? { silentDestination: true } : {}),
-            ...(payerCoverageRef ? { payerCoverageRef } : {}) };
+            ...(silentDestination ? { silentDestination: true } : {}) };
+          if (payerCoverageRef) payerCoverage.set(entry, payerCoverageRef);
           unconfirmedDoubt.set(entry, doubtCards(tx, primitives, plan, id => byCard.has(id)));
           unconfirmedPayments.push(entry);
         }
@@ -2470,7 +2474,8 @@
       const provedZero = rowAmount(line.spent) === 0 && ROW_TRUST.includes(line.spent.trust)
         && Array.isArray(line.spent.reasons) && line.spent.reasons.length === 0;
       const unknown = HELD_ROW_UNKNOWN === 'zero' ? 0 : null; // R31 (ruling 6 revised): $0, never a dash
-      const heldTotal = spent !== null && spent > 0 ? spent : provedZero ? 0 : unknown;
+      // With no spending reading at all, a known minimum due is what the card's total is known to be (TL ruling, 2026-12-22).
+      const heldTotal = spent !== null && spent > 0 ? spent : provedZero ? 0 : spent === null && minimumDue > 0 ? minimumDue : unknown;
       return { paid: byAmount !== null && heldTotal !== null ? Math.min(byAmount, heldTotal) : paid !== null ? paid : unknown,
         total: heldTotal, held: true, exact };
     }
@@ -2483,5 +2488,5 @@
     const side = k => (rows.some(row => row[k] === null) ? null : rows.reduce((sum, row) => sum + Math.round(row[k] * 100), 0) / 100);
     return { ...credit, lines, totals: { ...(credit.totals || {}), rowTotals: { paid: side('paid'), total: side('total') } } };
   }
-  return { publishCreditRows, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer };
+  return { payerCoverageRefOf, publishCreditRows, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer };
 });

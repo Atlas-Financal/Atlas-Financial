@@ -112,10 +112,12 @@ async function proveEqualCardEvidence() {
   for (const [event, paid] of [[shared, null], [expectedOnly, 0]]) {
     const { view } = await replay(seed, day, [event]);
     assert.ok(view.qualified);
-    // 3.1-1 dash when unsupported (an unidentified payment exists, so zero is not verified); 3.3 items 2-3: no list, Surplus never higher.
+    // 3.1-1 dash when unsupported (an unidentified payment exists, so zero is not verified); 3.3 items 2-3: no list, and each
+    // unidentified payment counts against Surplus once, in full: the no-payment Surplus minus both debits.
     assert.equal(view.amounts.cardPaid, paid);
     assert.deepEqual(view.unconfirmedPayments, []);
-    assert.ok(view.amounts.surplus <= none.amounts.surplus, 'an unidentified payment never raises Surplus');
+    assert.equal(view.amounts.surplus, none.amounts.surplus - event.transfers.reduce((n, t) => n + t.cents, 0),
+      'each unidentified payment counts against Surplus once, in full');
   }
 }
 

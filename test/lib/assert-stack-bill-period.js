@@ -37,6 +37,8 @@ function assertStackBillPeriod(page, start, figures, occurrences) {
     // counts 0 in the pair, never a dash, so a withheld target is checked at the published figure and in the Surplus row.
     const block = parts[1].split('data-row=')[0];
     const rowTotals = row === 'credit' ? view.stackSummary.credit.totals.rowTotals : null;
+    // Rule R29: the pair belongs to the current, not yet closed period only, the page's own condition (public/stack-waterfall.js).
+    if (row === 'credit') assert.equal(!!rowTotals, view.role === 'active' && !view.capturedClose, 'credit pair only for the current open period');
     if (rowTotals) {
       const pair = [...block.matchAll(/<span class="wf-of"><span class="n">([^<]*)<\/span> \/ <span class="n">([^<]*)<\/span><\/span>/g)];
       assert.equal(pair.length, 1, 'one credit pair');

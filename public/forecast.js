@@ -13029,7 +13029,7 @@
         const cardDebits = new Set();
         publication.unconfirmedPayments = publication.unconfirmedPayments.filter(payment => {
           if (!(payment.amount > 0)) return true;
-          const tx = byKey.get(payment.payerCoverageRef);
+          const tx = byKey.get(CardPeriodMovement.payerCoverageRefOf(payment));
           if (!tx || tx.amount <= 0) return true;
           if (!competingTransferCardEvidence(tx)) return false;
           cardDebits.add(tx);
@@ -14030,10 +14030,10 @@
   const {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare,
+    ownerCategoryCreditShare, lineOfCreditPayments,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
-  classifyCurrentPeriodTransaction.postedUnassignedCashIds = postedUnassignedCashIds;
+  Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments });
 
   const {
     OWNER_PAID_SOURCE, SAVINGS_LEDGER_SOURCE, budgetSavingsCashSeed, savingsCents,

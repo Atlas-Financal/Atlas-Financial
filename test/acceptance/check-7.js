@@ -453,8 +453,8 @@ const scenarios = [
         H.lm({ date: '2026-10-12', amount: 40, payee: 'Invented clinic', raw: { ...HEALTH, parent_id: 900050 } }),
         H.lm({ date: '2026-10-13', amount: -10, payee: 'Invented clinic', raw: { ...HEALTH, parent_id: 900050 } }));
       await H.withBudget(w, p => checkLinkedRefund(p, {
-        // The observer withholds the purchase payee; Budget shows its missing-name dash. The linked refund stays unnamed.
-        id: 'other-spending', label: 'Other spending', payee: '—', purchase: '$40', refund: '−$10',
+        // D193: a purchase keeps the shop name the ledger gives it, in every category, Health included. The linked refund stays unnamed.
+        id: 'other-spending', label: 'Other spending', payee: 'Invented clinic', purchase: '$40', refund: '−$10',
         surplus: 1000, surplusText: '+$1,000',
       }), { view: 'stack' });
     },

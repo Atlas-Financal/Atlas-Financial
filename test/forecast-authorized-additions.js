@@ -343,10 +343,10 @@ function proveStackCredit(view, credit, breakdown, surplus, unconfirmedCardIds =
         assert.deepEqual([line.stillToPayBack.amount, line.stillToPayBack.trust, line.targetCovered.value, line.targetCovered.trust],
           [null, 'unavailable', 'unknown', 'unavailable'], 'authorized addition: a card whose own activity is To confirm withholds its remainder and its covered flag');
       } else if (remainder === null && t !== null && line.paidBack.reasons.includes('future-not-observed')
-        && line.stillToPayBack.amount !== null) {
-        // A future period has no observed payments (Paid back is a dash, reason future-not-observed). Still to pay back is then
-        // exactly the whole known target, estimated: the cautious side (never below what could still be owed), never a zero (3.1-1).
-        // Exact value and trust asserted; a different amount, or a verified word, fails. (Open question R-A25-1.)
+        && cents(t) > 0 && !unknownZeroTarget && !((chargesWithheld || overLimitUnknown) && cents(t) < 50)) {
+        // In a future period nothing can have been paid yet, so Still to pay back is exactly the whole
+        // known target, marked estimated, never a dash. A known target of $0.00 (no minimum due) has nothing to pay back, and a
+        // lower bound of $0 or under 50 cents is no figure: both stay a dash, as before.
         assert.equal(line.stillToPayBack.amount, t, 'authorized addition: a future period with no observed payments still owes its whole known target');
         assert.equal(line.stillToPayBack.trust, 'estimated', 'authorized addition: that future remainder is an estimate, not a verified amount');
         assert.ok(t > 0, 'authorized addition: a future remainder is never published as a zero');

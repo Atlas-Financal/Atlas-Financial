@@ -114,8 +114,9 @@ function coreSurplusRecord(surplus, unscopedSurplus, credit) {
 const MINIMUM_KEYS = Object.freeze(['minimumPaid', 'minimumCovered', 'targetCovered']);
 const PERMISSION_KEYS = Object.freeze(['availableNow', 'spendPermission', 'weeklyCap', 'paydaySweep']);
 const CLAIMS_NOTHING_KEYS = Object.freeze(['amount', 'value', 'trust', 'reasons']);
-// Exactly the keys forecast-card-period.js writes on a row (line 372).
-const UNCONFIRMED_ROW_KEYS = Object.freeze(['amount', 'date', 'reason', 'payerCoverageRef', 'silentDestination']);
+// Exactly the keys forecast-card-period.js publishes on a row. Its internal payment identifier is not one of them, so a row that
+// carries it is refused.
+const UNCONFIRMED_ROW_KEYS = Object.freeze(['amount', 'date', 'reason', 'silentDestination']);
 function plainData(root) {
   // v7 (ADMR6): a Proxy is never plain data; a sub-object shared by two parents is fine (the engine reuses
   // objects), only a true cycle refuses. `done` holds nodes already proven plain; `onPath` the current ancestors.
