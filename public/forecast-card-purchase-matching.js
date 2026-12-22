@@ -1896,7 +1896,8 @@
             return repaid ? { repaid: repaid / 100 } : {};
           };
           let unmatchedPrincipalDay = null;
-          for (const pair of sortedPayments) {
+          // Savings meets only what Bills left open of a minimum, whoever paid first: what Bills sent for it left Bills all the same.
+          for (const pair of [...sortedPayments].sort((a, b) => !!savingsLegOf(a.cash.tx) - !!savingsLegOf(b.cash.tx))) {
             while (feeCredits.length && feeCredits[0].tx.date < pair.card.tx.date) applyLinkedRefund(feeCredits.shift());
             let amount = effective.get(pair), toMinimum = 0, shareable = 0;
             const minimumParts = [];
