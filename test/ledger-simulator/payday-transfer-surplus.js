@@ -107,7 +107,12 @@ async function provePaydayTransferSurplus() {
   const total = await view(late.data);
   assert.equal(total.surplus.amount, 35.79);
   assert.match(total.html, /Transferred Oct 23/);
-  assert.equal(total.current.amount, early.current.amount);
+  // The 67.89 card payment (Amendments 3.8 and 3.11): 4.22 of it repays 2.11 + 2.11 of purchases the Budget already counted, so
+  // only 67.89 - 4.22 = 63.67 is new money out of Bills. Income 2,314.42 - Budget 481.39 = 1,833.03 before it,
+  // and 2,314.42 - 481.39 - 63.67 = 1,769.36 after it. The fall is 63.67, never the whole 67.89.
+  assert.equal(early.current.amount, 1833.03);
+  assert.equal(total.current.amount, 1769.36);
+  assert.equal(Math.round((early.current.amount - total.current.amount) * 100), 6789 - 422);
   assert.notEqual(total.current.basis, 'posted-payday-transfer');
 
   // September 11 is the first September payday in this calendar. August 28 is a
