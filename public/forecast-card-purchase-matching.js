@@ -1896,7 +1896,8 @@
             return repaid ? { repaid: repaid / 100 } : {};
           };
           let unmatchedPrincipalDay = null;
-          for (const pair of sortedPayments) {
+          // Savings meets only what Bills left open of a minimum, whoever paid first: what Bills sent for it left Bills all the same.
+          for (const pair of [...sortedPayments].sort((a, b) => !!savingsLegOf(a.cash.tx) - !!savingsLegOf(b.cash.tx))) {
             while (feeCredits.length && feeCredits[0].tx.date < pair.card.tx.date) applyLinkedRefund(feeCredits.shift());
             let amount = effective.get(pair), toMinimum = 0, shareable = 0;
             const minimumParts = [];
@@ -2195,9 +2196,10 @@
           // account for the extra cash in projected Surplus.
           // Of this minimum Bills paid what came after the reading, a guessed payment too; not the part from Savings.
           const guessed = before => estimated.reduce((sum, leg) => sum + (!!readAfter(leg.tx).minimumReadAfter === before ? leg.cents : 0), 0);
-          const target = goal => cutoffMinimum ? Math.max(purchased + goalShift - goal + interest - budgetRefund,
+          // One payment, one job: cents that repay a goal purchase meet no minimum, so both stand beside each other in what Bills had to pay.
+          const target = goal => goalOpen - goal + (cutoffMinimum ? Math.max(purchased + goalShift - goalOpen + interest - budgetRefund,
             Math.min(cutoffMinimum.cents - savedEarly, cutoffMinimum.covered + guessed(false)) - (outsideMinimums.get(account + '@' + start) || 0))
-            : olderDue + Math.max(chargeBase - goal, (minimums[0]?.cents ?? 0) - savedEarly - (savingsIn && outsideMinimums.get(account + '@' + start) || 0));
+            : olderDue + Math.max(chargeBase - goalOpen, (minimums[0]?.cents ?? 0) - savedEarly - (savingsIn && outsideMinimums.get(account + '@' + start) || 0)));
           const targetPaid = target(0);
           // Carry the verified paid charge base internally, including
           // exact payments where no excess principal will be emitted.

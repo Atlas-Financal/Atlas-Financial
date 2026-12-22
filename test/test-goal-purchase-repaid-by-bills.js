@@ -1,10 +1,11 @@
 'use strict';
 /* A purchase tagged for a goal comes off Surplus nowhere (Amendment 3.5). So money from Bills that only repays it is no extra either.
- * What Bills pays a card beyond everything on it is extra and comes off once (3.11): beyond the goal purchase G, a planned bill b, the
- * purchases P in the Budget, or the minimum M when that is larger (3.8). What Savings repaid of its own goal purchase, S, is no cost to
- * Bills. By hand, Bills paid B, extra X = B - the larger of G + b + P - S and M, never below 0:
- *   open pay period  1500 income - 200 Budget - b - M - X
- *   saved close      1500 - P - b - M - X
+ * What Bills pays a card beyond everything on it is extra and comes off once (3.11): beyond the goal purchase G plus the larger of the
+ * minimum M and the rest on the card, a planned bill b and the purchases P in the Budget (3.8). One payment does one job: cents that pay
+ * the minimum repay no goal purchase. What Savings repaid of its own goal purchase, S, is no cost to Bills. By hand, Bills paid B,
+ * extra X = B - (G - S + the larger of b + P and M), never below 0:
+ *   open pay period  1500 income - 200 Budget - b - M - X, plus what of M also repays P (the 200 holds that already)
+ *   saved close      1500 - P - b - M - X, plus the same
  * A pending goal purchase, or a pending bill, reads as a posted one.
  *
  * Invented world: see test-one-doubtful-card-payment.js; pay period Oct 9 to Oct 22. Where there is a minimum, its statement closed on
@@ -36,7 +37,7 @@ const before = w => { const plan = w.planPatch; goal(100, false, '05')(w);
   w.planPatch = one => { plan(one); Object.assign(one.cardPurchaseCoverage, require('./fixtures/card-coverage-opening')('2026-09-25')); }; };
 const both = (...edits) => w => edits.forEach(edit => edit(w));
 const bills = (...amounts) => amounts.map((amount, i) => pay(18 + i, amount, 'chequing-a', NOTE)), fromSavings = (amount, day = 17) => pay(day, amount, 'savings', NOTE);
-const september = amount => pay(18, amount, 'chequing-a', NOTE + '\nminimum: TD Travel Visa, 2026-09-28 statement');
+const september = (amount, day = 18) => pay(day, amount, 'chequing-a', NOTE + '\nminimum: TD Travel Visa, 2026-09-28 statement');
 
 function proveGoalRepaid() {
   let checks = 0;
@@ -77,8 +78,18 @@ function proveGoalRepaid() {
     ['of 100, nobody paid', 100, [], 1240], // a minimum nobody paid gives no saved close
     ['of 100, Bills paid the 60', 100, [september(60)], 1240, 1440],
     ['of 100, Bills paid 100', 100, [september(100)], 1240, 1440],
-    ['of 100, Bills paid 130', 100, [september(130)], 1210, 1410],
-    ['of 30, Bills paid 100', 30, [september(100)], 1200, 1400],
+    // The named minimum takes its 60 first, the rest repays the goal purchase, only what is beyond both is extra.
+    ['of 100, Bills paid 130', 100, [september(130)], 1240, 1440], // 1500 - 200 - 60 - (130 - 60 - 70 = 0)
+    ['of 30, Bills paid 100', 30, [september(100)], 1230, 1430], // 1500 - 200 - 60 - (100 - 60 - 30 = 10)
+    // The same 160 in one payment, in two and in three: 1500 - 200 - 60 - (160 - 60 - 100 = 0).
+    ['of 100, Bills paid 160', 100, [september(160)], 1240, 1440],
+    ['of 100, Bills paid the 100 and the 60', 100, [...bills(100), september(60, 19)], 1240, 1440],
+    ['of 100, Bills paid the 60 and the 100', 100, [september(60), pay(19, 100, 'chequing-a', NOTE)], 1240, 1440],
+    ['of 100, Bills paid the 60, 70 and 30', 100, [september(60), pay(19, 70, 'chequing-a', NOTE), pay(20, 30, 'chequing-a', NOTE)], 1240, 1440],
+    // 40 bought beside it, inside the 200: Bills sent 200, of which 100 for the goal purchase. Open 1500 - 100 - (200 - 40), saved 1500 - 100.
+    ['of 100, 40 bought, Bills paid the 100, the 40 and the 60', 100, [buy(10, 40), ...bills(100, 40), september(60, 20)], 1240, 1400],
+    // The same with 240: 1500 - 140 - (200 - 40), and 1500 - 140.
+    ['of 100, 40 bought, Bills paid 180 and the 60', 100, [buy(10, 40), ...bills(180), september(60, 20)], 1200, 1360],
   ]) rows.push(['60 due, a goal purchase ' + name, paid, hand, closed, { minimum: 60, edit: both(due('2026-10-21', 28), goal(amount)) }]);
   for (const [name, paid, hand, closed] of [
     ['Bills paid 60 of it early and the 100', bills(160), 1240, 1440],
