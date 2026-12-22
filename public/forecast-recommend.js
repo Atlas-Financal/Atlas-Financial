@@ -2421,26 +2421,28 @@
       row && ['unknown', 'unavailable'].includes(row.confidence) ? 'unavailable'
         : row && row.confidence === 'confirmed' ? 'calculated' : 'estimated');
     // Operating Manual, month end: an ordinary bill stays in its own due period. When the whole finished period was read and no debit
-    // could pay what is left of the bill, that rest is unpaid, not unknown. A debit could if the reading names this bill for it, if it
-    // bears the bill's name, or if it belongs to nothing yet and is the rest to the cent, or half to twice the rest from the bill's own
-    // account or sorted as a bill. Of the days before the period, names count from two weeks and the others from three days before the due date.
+    // could pay what is left of the bill, that rest is unpaid, not unknown. A debit could if it is linked to the bill or marked
+    // verified under its name and not settled, or still pending under its name. The name alone or a similar amount is not enough
+    // (Amendment 3.1): the debit is counted as spending, beside the bill. Where no period counts it (uncounted), the bill's rest stands for
+    // it: under the bill's name it must not be more than that, and under another name not near it. Of the days before the period, names
+    // count from two weeks and the others from three days before the due date.
     let openDebits;
     const couldBePaid = (row, left) => {
       if (!openDebits) {
         const linked = new Set((packet.representedActuals || []).flatMap(entry => entry?.transactionIds || [entry?.transactionId]));
         openDebits = packet.transactions.filter(tx => tx && tx.amount > 0 && tx.date <= through && !linked.has(tx.id)).map(tx => {
-          const found = tx.date >= addDays(period.start, -3) ? classifyCurrentPeriodTransaction(tx, plan, { ...opts, packet, currentPeriodActuals: packet }) : {};
+          const found = tx.billNames || tx.date >= addDays(period.start, -3) ? classifyCurrentPeriodTransaction(tx, plan, { ...opts, packet, currentPeriodActuals: packet }) : {};
           return { tx, cents: savingsCents(tx.amount), open: found.needsConfirmation === true || found.reason === 'bill-label',
-            sortedAsBill: String(found.includeReason).startsWith('bills-only-unmatched'),
+            uncounted: found.householdSpending !== true && (found.kind !== 'held-outflow' || tx.accountRole !== 'household-cash'),
             named: [tx.linkedBillMisfit?.id, tx.linkedBillMisfit?.otherId, tx.pendingPossibleCardPaidBill?.id].filter(Boolean) };
         }).filter(({ tx, open, named }) => open || named.length || tx.representedBill === true || tx.nearDueBillCandidate || tx.billNames || tx.pendingMatchingCardPaidBill === true);
       }
       const near = (tx, days) => tx.date >= period.start || diffDays(tx.date, row.date) <= days;
-      return openDebits.some(({ tx, cents, open, sortedAsBill, named }) => tx.representedBill === true
-        || near(tx, 14) && (named.includes(row.id) || tx.billNames?.includes(row.id) && (open || cents <= left * 2))
-        || tx.nearDueBillCandidate?.id === row.id && [row.date, row.scheduledDate].includes(tx.nearDueBillCandidate.date)
+      return openDebits.some(({ tx, cents, open, uncounted, named }) => tx.representedBill === true
+        || near(tx, 14) && (named.includes(row.id) || tx.billNames?.includes(row.id) && (tx.billNameOnly ? uncounted && cents > left : open || cents <= left * 2))
+        || !tx.billNameOnly && tx.nearDueBillCandidate?.id === row.id && [row.date, row.scheduledDate].includes(tx.nearDueBillCandidate.date)
         || tx.pendingMatchingCardPaidBill === true && row.cardPaid === true
-        || open && near(tx, 3) && (cents === left || (sortedAsBill || !row.payingAccount || tx.atlasAccountId === row.payingAccount)
+        || open && uncounted && near(tx, 3) && (cents === left || (!row.payingAccount || tx.atlasAccountId === row.payingAccount)
           && cents * 2 >= left && cents <= left * 2));
     };
     const unpaidBill = row => {
@@ -2473,7 +2475,7 @@
         // lookup above cannot see it. Use the existing paired receipt
         // only within its own period, never next payday's money.
         if (past && complete && !sends.length && scheduledDate && packet.observationAsOf === asOf
-            && ['card-payment-note-and-credit', 'household-minimum-cohort'].includes(row.minimumConfirmationSource)
+            && ['card-payment-note-and-credit', 'household-minimum-cohort', 'household-category'].includes(row.minimumConfirmationSource)
             && row.cashPaymentStatus === 'sent' && row.householdPaymentStatus === 'paid'
             && row.issuerMinimumStatus === 'satisfied' && row.cashInclusionStatus === 'included'
             && row.settlement === 'represented' && row.cashPaid >= row.planned && row.planned > 0) {

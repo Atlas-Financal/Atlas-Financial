@@ -5,7 +5,8 @@
  * on a Thursday; payday is Dec 18. By hand:
  *   800 - 70 - 30 = 700, whether none, one or both are paid. With 160 spent: 540. The next period: 800 - 160 = 640.
  *   Jan 1 to 14 holds the next Lake and Pine, once each: 800 - 160 - 100 = 540.
- * A payment that could be the bill's and is not proven keeps the close from being saved, as before.
+ * A payment that is linked to the bill, marked verified or still pending, and does not settle it, keeps the close from being saved. The
+ * bill's name alone or a similar amount does not (Amendment 3.1): the debit is spending, the bill is unpaid: 700 - 70 = 630.
  * A second invented world for a bill that is usually paid in two pieces, 40 and 50: pay 1,400, groceries 100, Internet 30 unpaid.
  *   1,400 - 90 - 100 = 1,210; with Internet 1,180, whether none, one or both pieces have posted. Spent stays 100: no piece counts there.
  *   With a card minimum of 60 due Nov 4, 40 of it sent before the payday of Oct 23 and 20 after: 1,400 - 100 - 40 = 1,260, then, with a
@@ -104,7 +105,58 @@ test('with the Budget spent, groceries of the same amount are no payment', () =>
 test('a bill paid by card, not charged yet', () => whole(household([], { bills: [{ ...LAKE, cardPaid: true, payingAccount: 'mbna' }, PINE] }), 700, 0, 100, DUE));
 test('due Dec 5: last month\'s payment ten days late is not this month\'s', () => whole(household([], { bills: [{ ...LAKE, day: 5 }, PINE], earlier: [lake('2026-11-15'), pine('2026-11-14')] }),
   700, 0, 100, [['lake', '05', 70, null, 70, false], DUE[1]]));
-test('an unclear debit of 12 under another name is spending, no payment of a 70 or 30 bill', () => whole(household([row('bills', 12, DEC(10), 'LKE 0012', 'Bills')]), 688, 0, 100, DUE));
+// A debit that only has a similar amount or the bill's name: the bill stays unpaid with its whole plan, the debit is spending where the ledger
+// sorted it. Surplus can be too low that way until the debit is linked, never too high.
+const other = (amount, { account = 'bills', category = null, date = DEC(10), ...extra } = {}) => row(account, amount, date, 'LKE 0012', category, extra);
+const DUE5 = { bills: [{ ...LAKE, day: 5 }, PINE], earlier: [lake('2026-11-05'), pine('2026-11-14')] };
+const LINK = { recurring_id: 901 }, linked = x => { x.identity.rules.find(rule => rule.eventId === 'lake').lunchMoneyRecurringIds = ['901']; };
+const PENDING = { date: DEC(17), is_pending: true, status: 'pending' };
+for (const [what, rows, amount, options, due = DUE] of [
+  ['12, far below', [other(12, { category: 'Bills' })], 688],
+  ['60, a little below, unsorted', [other(60)], 640],
+  ['70, equal, sorted as a bill', [other(70, { category: 'Bills' })], 630],
+  ['70, equal, unsorted', [other(70)], 630],
+  ['70, equal, unsorted, from another account', [other(70, { account: 'weekly' })], 630],
+  ['70, equal, still pending', [other(70, PENDING)], 630],
+  ['140, twice the bill', [other(140)], 560],
+  ['70, a debit in an income category', [other(70, { category: 'Payroll' })], 630],
+  ['70, sorted as Mortgage with no mortgage in the plan', [other(70, { category: 'Mortgage' })], 630],
+  ['70, two days before a bill due Dec 5, in the period before', [other(70, { date: DEC(3), category: 'Bills' })], 700, DUE5, [['lake', '05', 70, null, 70, false], DUE[1]]],
+  ['one of 50 beside two bills, 70 and 30', [other(50)], 650],
+  ['its name, three days late', [lake(DEC(13))], 630],
+  ['its name, three days early', [lake(DEC(7))], 630],
+  ['its name, three days late, 75', [lake(DEC(13), 75)], 625],
+  ['its name, six days late', [lake(DEC(16))], 630],
+  ['its name, which nothing has proved before', [lake(DEC(10))], 630, { earlier: [] }],
+  ['its name, from another account', [lake(DEC(10), 70, {}, 'weekly')], 630],
+  ['its name, 12 of the 70', [lake(DEC(10), 12)], 688],
+  ['its name, 12 from another account', [lake(DEC(10), 12, {}, 'weekly')], 688],
+  ['its name, 12 sorted as groceries', [row('bills', 12, DEC(10), 'LAKE HYDRO', 'Groceries')], 688],
+  ['its name, 40 of the 70', [lake(DEC(10), 40)], 660],
+  ['its name, twice the bill', [lake(DEC(10), 140)], 560],
+  ['its name, far more than the bill', [lake(DEC(10), 200)], 500],
+  ['its name, two debits that could both be it', [lake(DEC(10)), lake(DEC(10))], 560],
+  ['its name, five days before a bill due Dec 5, in the period before', [lake('2026-11-30')], 700, DUE5, [['lake', '05', 70, null, 70, false], DUE[1]]],
+  // Held on the bill, so the period before does not count it: the bill alone does.
+  ['its name, three days before a bill due Dec 5, in the period before', [lake('2026-12-02')], 700, DUE5, [['lake', '05', 70, null, 70, false], DUE[1]]],
+]) test('no payment of a bill: ' + what, () => whole(household(rows, options), amount, 0, 100, due));
+test('no payment of the rest of a bill paid in part: 50 under another name', () => {
+  const rest = { account: 'chequing-a', amount: 50, date: '2026-10-14', payee: 'LKE 0012' };
+  assert.deepEqual(second([FIRST], { bills: ['hydro'], more: [rest] }), ['complete', 1160, 150, [40, 50]]);
+});
+for (const [what, early, rows] of [['another name', [other(70)], [lake(DEC(10))]], ['its name, three days late', [lake(DEC(13))], [lake(DEC(13), 70, LINK)]]]) {
+  test('linked to the bill after the save: the saved close stays as it is: ' + what, async () => {
+    const { stores, closes } = await whole(household(early), 630, 0, 100, DUE), before = structuredClone(closes);
+    const x = household(rows, { asOf: DEC(19), edit: linked }), { answers } = await save(x, stores);
+    assert.deepEqual([answers.includes('appended'), stores.map(store => store.rows.filter(saved => saved.content.kind === 'closing'))], [false, before.map(close => [close])]);
+    // The page keeps the saved figure; without the save it would be 700. The next period is the same either way.
+    assert.deepEqual([[closes[0]], []].map(saved => [surplus(page(x, PERIOD.start, saved)), surplus(page(x, PAYDAY, saved))]), [[630, 640], [700, 640]]);
+  });
+}
+test('while the period runs, a payment under the name three days early is held on the bill, not spent', () => {
+  const x = household([lake(DEC(7))], { asOf: DEC(12), pays: [PERIOD.start] }), view = page(x, PERIOD.start);
+  assert.deepEqual([view.budgetProgress.household.actual.amount, held(view)[0]], [0, DUE[0]]);
+});
 test('40 under the bill\'s own name counts once, as spending, in the open and in the finished period', () => {
   for (const options of [{ asOf: DEC(12), pays: [PERIOD.start] }, {}]) {
     const view = page(household([lake(DEC(10), 40)], options), PERIOD.start);
@@ -140,26 +192,27 @@ test('a Surplus moved to Savings on the payday morning stays that move', async (
   assert.deepEqual(closes.map(saved => saved.content.publication.closeStackSurplus.basis), ['posted-payday-transfer', 'posted-payday-transfer']);
 });
 
+// A second debit sorted as Mortgage beside the planned mortgage payment is counted in no period: 800 - 100 - 300 = 400 whatever its amount.
+// The bill stands for it only when it bears the bill's name and is not more than the bill.
+const lender = row('bills', 300, DEC(9), 'INVENTED LENDER', 'Mortgage'), mortgage = { edit: x => {
+  x.data.plan.obligations = [{ id: 'mortgage', label: 'Invented mortgage', debtId: 'mortgage', effect: 'payment', frequency: 'monthly', day: 9, amount: 300, payingAccount: 'chequing-a', confidence: 'confirmed' }];
+  x.data.debts.push({ id: 'mortgage', label: 'Invented mortgage', structure: 'Mortgage', secured: true, balance: 50000, rate: 5, evidenceDate: '2026-11-06' });
+  x.identity.rules.push({ eventId: 'mortgage', payeePattern: 'INVENTED LENDER', atlasAccountId: 'chequing-a', direction: 'debit' });
+} };
+for (const [what, rows] of [['no other debit', []], ['12 of the 70 under its name', [row('bills', 12, DEC(10), 'LAKE HYDRO', 'Mortgage')]]]) {
+  test('beside a paid mortgage: ' + what, () => whole(household([lender, ...rows], mortgage), 400, 300, 400));
+}
+
 // What could be a bill's payment and is not proven.
 for (const [what, rows, options] of [
-  ['a payment still pending under the bill\'s name', [lake(DEC(17), 70, { is_pending: true, status: 'pending' })]],
-  ['a payment under a name nothing has proved before', [lake(DEC(10))], { earlier: [] }],
-  ['two payments that could both be it', [lake(DEC(10)), lake(DEC(10))]],
-  ['the bill\'s amount, six days late', [lake(DEC(16))]],
-  ['the bill\'s amount under another name', [row('bills', 70, DEC(10), 'LKE 0012', 'Bills')]],
-  ['the same without a category', [row('bills', 70, DEC(10), 'LKE 0012', null)]],
-  ['the bill\'s amount from another account', [lake(DEC(10), 70, {}, 'weekly')]],
-  ['the same under another name', [row('weekly', 70, DEC(10), 'LKE 0012', null)]],
-  ['60 for the 70 under another name', [row('bills', 60, DEC(10), 'LKE 0012', null)]],
-  ['a part of the bill nobody has linked', [lake(DEC(10), 40)]],
-  ['twice the bill', [lake(DEC(10), 140)]],
-  ['a small part of the bill nobody has linked', [lake(DEC(10), 12)]],
-  ['a small part from another account', [lake(DEC(10), 12, {}, 'weekly')]],
-  ['a small part sorted as groceries', [row('bills', 12, DEC(10), 'LAKE HYDRO', 'Groceries')]],
-  ['far more than the bill, under its name', [lake(DEC(10), 200)]],
-  ['the bill due Dec 5, its amount under its name five days before', [lake('2026-11-30')], { bills: [{ ...LAKE, day: 5 }, PINE], earlier: [lake('2026-11-05'), pine('2026-11-14')] }],
-  ['the bill due Dec 5, its amount under another name two days before', [row('bills', 70, DEC(3), 'LKE 0012', 'Bills')],
-    { bills: [{ ...LAKE, day: 5 }, PINE], earlier: [lake('2026-11-05'), pine('2026-11-14')] }],
+  ['a payment still pending under the bill\'s name', [lake(DEC(17), 70, PENDING)]],
+  ['a payment linked to the bill, six days late', [lake(DEC(16), 70, LINK)], { edit: linked }],
+  ['two payments linked to the bill, on its due day', [lake(DEC(10), 70, LINK), lake(DEC(10), 70, LINK)], { edit: linked }],
+  ['a payment linked to the bill, three times its amount', [lake(DEC(10), 210, LINK)], { edit: linked }],
+  ['a payment under its name marked verified, six days late', [lake(DEC(16), 70, { notes: 'bill verified' })]],
+  ['the bill\'s amount sorted as Mortgage, which no period counts', [lender, other(70, { category: 'Mortgage' })], mortgage],
+  ['three times the bill under its name, sorted as Mortgage', [lender, row('bills', 210, DEC(10), 'LAKE HYDRO', 'Mortgage')], mortgage],
+  ['more than the bill due Dec 5, held on it since three days before, in the period before', [lake('2026-12-02', 75)], DUE5],
 ]) test('not saved: ' + what, async () => {
   const x = household(rows, options), { answers, stores } = await save(x);
   assert.deepEqual(answers, [WAITS, WAITS]);
@@ -186,7 +239,7 @@ test('without the pending payments nothing says a bill is unpaid', () => {
 });
 
 // The second world.
-function second(rows, { bills, day = '2026-10-23', card = [] } = {}) {
+function second(rows, { bills, day = '2026-10-23', card = [], more = [] } = {}) {
   const w = H.baseWorld(day), at = day + 'T18:00:00Z', payee = 'Invented hydro';
   const hydro = (amount, date) => ({ account: 'chequing-a', amount, date, category: 'Utilities', payee });
   w.bills = [{ id: 'hydro', label: payee, payee, amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed', payingAccount: 'chequing-a' },
@@ -194,7 +247,7 @@ function second(rows, { bills, day = '2026-10-23', card = [] } = {}) {
     { id: 'phone', label: 'Invented phone', payee: 'Invented phone', amount: 90, frequency: 'monthly', day: 28, confidence: 'confirmed', payingAccount: 'chequing-a' }]
     .filter(bill => bills.includes(bill.id));
   w.transactions = [...['2026-10-09', '2026-10-23', '2026-11-06'].filter(date => date <= day).map(date => ({ account: 'chequing-a', amount: -1400, date, category: 'Payroll', payee: 'Invented employer' })),
-    { account: 'chequing-b', amount: 100, date: '2026-10-10', category: 'Groceries', payee: 'Invented grocer' }, ...rows.map(([amount, date]) => hydro(amount, date)),
+    { account: 'chequing-b', amount: 100, date: '2026-10-10', category: 'Groceries', payee: 'Invented grocer' }, ...rows.map(([amount, date]) => hydro(amount, date)), ...more,
     ...card.filter(([, date]) => date <= day).flatMap(([amount, date]) => [{ account: 'chequing-a', amount, date, category: 'Transfer', payee: 'AB123 TFR-TO C/C', notes: 'card payment: Travel Visa' },
       { account: 'none', providerAccountId: 9101, amount: -amount, date, category: 'Transfer', payee: 'PAYMENT - THANK YOU' }])]
     .map((one, i) => H.lm({ id: 600000 + i, ...one }));
@@ -237,5 +290,3 @@ for (const [what, card, first, then] of [
   const [older, newer] = ['2026-10-23', '2026-11-06'].map(day => second([], { bills: ['phone'], day, card }));
   assert.deepEqual([older, newer.slice(0, 4)], [['complete', first, 100], ['complete', then, 0, [null, 90]]]);
 });
-test('a minimum of the next period, 40 of 60 sent before the payday, does not stop a save the day after it was due', () =>
-  assert.deepEqual(second([], { bills: ['phone'], day: '2026-11-05', card: [[40, '2026-10-18']] }).slice(0, 3), ['complete', 1260, 100]));
