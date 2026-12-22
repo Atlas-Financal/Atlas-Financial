@@ -2638,8 +2638,13 @@
     // once, unassigned; Surplus that could depend on its destination is withheld.
     const unassignedRefs = new Set([...destinationUnconfirmed.map(leg => leg.tx.coverageRef),
       ...issues.filter(row => row.code === 'coverage-payment-destination-unconfirmed' && row.ref).map(row => row.ref)]);
-    const unassignedPaymentPeriod = activeCycle && unassignedRefs.size
-      && (Array.isArray(packet.transactions) ? packet.transactions : []).some(tx => tx && unassignedRefs.has(tx.coverageRef)
+    // A debit whose payee, category or note name two different cards is a payment nobody can name either. The leg walk above
+    // skips one filed in a card's own minimum category, so it is read from the paying-side rule Credit lists it by.
+    const namesTwoCards = tx => tx.isGroup !== true && tx.cardMinimumOwned !== true && !skipSplitParent(tx, packet)
+      && payingSidePayment(tx)?.reason === 'card-payment-destination-conflict';
+    const unassignedPaymentPeriod = activeCycle
+      && (Array.isArray(packet.transactions) ? packet.transactions : []).some(tx => tx
+        && (unassignedRefs.has(tx.coverageRef) || namesTwoCards(tx))
         && ['household-cash', 'household-reserve'].includes(tx.accountRole) && money(tx) > 0
         && tx.pending === false && tx.date >= activeCycle.start && tx.date <= asOf) ? activeCycle.start : null;
     const holdScope = issues.length || cardIssues.size;
