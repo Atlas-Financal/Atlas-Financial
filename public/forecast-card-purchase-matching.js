@@ -1113,7 +1113,7 @@
       const minimumRows = (plan.obligations || []).filter(row => row && row.effect === 'payment'
         && row.debtId != null && !row.nonCash && isRevolvingCardAccount({ account: row.debtId }));
       const minimumIds = new Set(minimumRows.map(row => row.id));
-      const scheduledByTx = new Map(), representedTotal = new Map();
+      const scheduledByTx = new Map(), representedTotal = new Map(), billEntries = new Map();
       for (const entry of Array.isArray(packet.representedActuals) ? packet.representedActuals : []) {
         if (!entry) continue;
         for (const id of new Set([entry.transactionId, ...(Array.isArray(entry.transactionIds) ? entry.transactionIds : [])]
@@ -1126,6 +1126,7 @@
         const ids = new Set([entry.transactionId, ...(Array.isArray(entry.transactionIds) ? entry.transactionIds : [])]
           .filter(id => id != null).map(String));
         for (const id of ids) {
+          billEntries.set(id, [...(billEntries.get(id) || []), entry]);
           const cents = savingsCents(entry.actual, true);
           scheduledByTx.set(id, cents == null || scheduledByTx.get(id) === null ? null
             : (scheduledByTx.get(id) || 0) + Math.abs(cents));
@@ -1405,6 +1406,15 @@
           // A charge nobody has sorted yet is a purchase in Other spending, inside the Budget (Amendments 3.3, 3.11).
           && (kind.kind === 'unclassified' || (kind.kind === 'spend' && !kind.needsConfirmation));
       };
+      const goalTagged = row => classifyCurrentPeriodTransaction(byRef.get(row.ref) || {}, plan, { packet }).tagged === true;
+      // Bills charged to a card. The Bills section of the same pay period holds exactly these cents, pending as posted, so repaying the
+      // card for one is no extra (3.11). A purchase tagged for a goal is no bill: a card that holds one stays entirely as it is (3.5).
+      const billCharges = ordered.filter(row => {
+        const tx = byRef.get(row.ref), entries = tx?.representedBill === true && billEntries.get(String(tx.id));
+        return entries?.length === 1 && savingsCents(entries[0].actual, true) === savingsCents(row.amount)
+          && periodOf(entries[0].date) === periodOf(row.date) && entries[0].pendingMismatch !== true
+          && (row.pending ? entries[0].sortedPending === true : entries[0].pending !== true);
+      });
       const byLegDate = (a, b) => a.card.tx.date.localeCompare(b.card.tx.date)
         || String(a.card.tx.coverageRef).localeCompare(String(b.card.tx.coverageRef));
       // RF5 (owner rule, Operating Manual v3.0 pp.14,17-18,20,24-25 and the owner's later clarification): a Savings-funded
@@ -1705,7 +1715,10 @@
           const budgetRefund = purchased > 0 && sortedPayments.length && (start === currentPeriodStart || closing)
             ? purposeUnconfirmed.filter(leg => leg.account === account).reduce((sum, leg) => sum + (savingsCents(ownerCategoryCreditShare(
               leg.tx, packet, plan, {}, start, closing ? addDays(currentPeriodStart, -1) : asOf)?.matched) || 0), 0) : 0;
-          const chargeBase = purchased + pendingBought + interest - (netGroup ? refunded : 0) - budgetRefund;
+          const inPeriod = row => row.accountId === account && periodOf(row.date) === start, ownBills = billCharges.filter(inPeriod);
+          if (ownBills.length && ordered.some(row => inPeriod(row) && goalTagged(row))) ownBills.length = 0;
+          const billed = rows => rows.reduce((sum, row) => sum + savingsCents(row.amount), 0);
+          const chargeBase = purchased + pendingBought + billed(ownBills.filter(row => row.pending)) + interest - (netGroup ? refunded : 0) - budgetRefund;
           // Savings can pay part of the minimum beside Bills (3.7). Its cents settle only the minimum and are no cost to Bills:
           // Bills' excess is Bills' own cents beyond the purchases or the part of the minimum Savings left open.
           // One from Savings that nothing names is no cash of Bills either. It settles nothing, and it is no doubt about what Bills paid.
@@ -1782,7 +1795,7 @@
             && (!notedOnly || notePrincipal)
             && minimums.length <= 1 && minimums.every(m => !m.carriedFrom && !m.missed && !m.held)
             && (cutoffMinimum || billsIn > cashTarget)
-            && period.purchases.every(ordinaryPurchase)
+            && period.purchases.every(row => ordinaryPurchase(row) || ownBills.includes(row))
             && sortedPayments.every(pair => !pair.scheduled && confirmedDestination(pair)
               && ([BILLS_ACCOUNT_ID, WEEKLY_ACCOUNT_ID].includes(householdCashLocationId(pair.cash.tx)) || savingsOwn(pair))
               && pair.cash.tx.savingsPostingEvidence === 'posted' && pair.card.tx.savingsPostingEvidence === 'posted'
@@ -2069,7 +2082,7 @@
             for (const row of [...period.purchases, ...state.queue.filter(row => !thisPeriod.has(row))]) {
               const take = Math.min(sharedMinimum, remainingCents(row));
               if (take <= 0) continue;
-              if (!ordinaryPurchase(row) && !confirmedOpening(row)) continue;
+              if (!ordinaryPurchase(row) && !ownBills.includes(row) && !confirmedOpening(row)) continue;
               row.covered = (savingsCents(row.covered) + take) / 100;
               row.audit.push({ kind: 'minimum-overlap', amount: take / 100 });
               if (opts.closeFunding) closeDebit?.sharedPurchases.push({ ref: row.ref, cents: take });
@@ -2136,7 +2149,7 @@
             // The cash stock already includes it. Only the income-led close
             // needs the extra deduction, via the existing principal term.
             // On a pay-down card the walk above placed the proved payments; only the estimated ones are left.
-            let needed = everyday ? targetPaid : ownMinimums.reduce((sum, m) => sum + m.cents - m.covered, 0), older = everyday ? olderOpen : 0;
+            let needed = everyday ? targetPaid : ownMinimums.reduce((sum, m) => sum + m.cents - m.covered, 0), older = everyday ? olderOpen + billed(ownBills) : 0;
             for (const { tx, cents: paid } of [...(everyday ? billsPairs.map(pair => ({ ...pair.cash, cents: pair.cash.cents - (early.get(pair)?.cents || 0) })) : []), ...estimated]
               .sort((a, b) => Number(estimated.includes(a)) - Number(estimated.includes(b)) || a.tx.date.localeCompare(b.tx.date))) {
               const { date, coverageRef: ref } = tx;
