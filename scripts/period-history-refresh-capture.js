@@ -30,10 +30,18 @@ const YIELDED = 'history-capture-yielded';
 const DAY_MS = 86400000;
 const TERMINAL = new Set(['appended', 'duplicate', 'already-captured', 'not-due']);
 
-function code(error, fallback) {
-  const value = error && (error.code || error.message);
-  return typeof value === 'string' && /^history-[a-z-]+$/.test(value) ? value : fallback;
-}
+// The outcomes a log line may name: these fixed words and nothing else, whatever an error or a worker says.
+const OUTCOMES = new Set([...TERMINAL, YIELDED, ...['amendment-provenance-required', 'anchor-mismatch', 'baseline-required', 'capture-busy',
+  'capture-clock-owned', 'capture-disabled', 'capture-failed', 'capture-input-invalid', 'capture-integrity-failed', 'capture-order-invalid', 'capture-timeout',
+  'claim-invalid', 'claims-unavailable', 'cleanup-failed', 'closing-date-invalid', 'closing-incomplete', 'closing-period-unavailable', 'closing-required',
+  'closing-selection-invalid', 'commit-uncertain', 'date-invalid', 'declaration-date-invalid', 'domain-mismatch', 'engine-version-unavailable', 'entry-invalid',
+  'financial-date-in-future', 'forecast-capture-failed', 'forecast-period-unavailable', 'head-mismatch', 'integrity-failed', 'invalid', 'io-failed', 'kind-invalid',
+  'missing', 'observation-unavailable', 'original-opening-unproven', 'original-or-closing-conflict', 'period-invalid', 'private-input-invalid', 'projection-invalid',
+  'projection-provider-text', 'reading-refused', 'reason-invalid', 'reconstruction-period-invalid', 'record-invalid', 'replay-mismatch', 'revision-invalid',
+  'revision-reason-required', 'revision-unavailable', 'schema-invalid', 'session-lost', 'session-unguarded', 'source-time-invalid', 'store-config-invalid',
+  'store-tls-required', 'store-unavailable', 'store-unconfigured', 'time-invalid', 'window-claimed'].map(word => 'history-' + word)]);
+const known = (value, fallback = 'history-capture-failed') => OUTCOMES.has(value) ? value : fallback;
+function code(error, fallback) { return known(error && (error.code || error.message), fallback); }
 // The connection owner's sanitized stage / category / SQLSTATE (never driver
 // text). Re-validated here against fixed shapes so a log line can only ever
 // carry three short fixed fields: a lowercase stage, a lowercase category and
@@ -224,9 +232,9 @@ if (!isMainThread && workerData && workerData.periodHistoryCapture === true) {
 
 // Main-thread owner. One capture worker at a time; a day whose closing and
 // opening both reached a terminal state is not re-attempted; a failed day is
-// retried no sooner than RETRY_MS. A refresh that starts stops the capture; it
-// is offered again after that refresh, unless a newer reading was. Results are
-// logged as fixed codes only.
+// retried no sooner than RETRY_MS. A refresh that starts stops the capture,
+// once; it is offered again after that refresh, unless a newer reading was, and
+// then runs to its end. Results are logged as fixed codes only.
 function create({ log = line => console.log(line), clock = () => Date.now(), spawn, gate = SessionGate.shared } = {}) {
   let running = false, doneDay = null, doneTransfers = null, lastAttempt = -Infinity, lastTransfers = null;
   let deferred = null;
@@ -261,8 +269,7 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
       if (!evidence || !evidence.payload || !canonical) return 'no-evidence';
       let worker, finish, ended = null;
       const end = reason => {
-        if (ended) return;
-        ended = { closing: reason, opening: reason };
+        ended ||= { closing: reason, opening: reason };
         // The stopped worker may still own the only archive session.
         // Wait for termination or exit; rejection itself proves neither.
         if (worker) Promise.resolve().then(() => worker.terminate()).then(() => finish(ended), () => {});
@@ -279,13 +286,12 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
         let timer, settled = false;
         finish = outcome => {
           if (settled) return;
-          settled = true; running = false; clearTimeout(timer); release();
+          settled = true; running = false; clearTimeout(timer); release(outcome?.closing === YIELDED);
           const ok = outcome && TERMINAL.has(outcome.closing) && TERMINAL.has(outcome.opening) && outcome.remaining !== true;
           if (ok && day) { doneDay = day; doneTransfers = transfers; }
           const diagnostic = outcome ? cleanDiagnostic(outcome.diagnostic) : null;
           log(JSON.stringify({ type: 'period-history-capture',
-            closing: outcome && typeof outcome.closing === 'string' ? outcome.closing : 'history-capture-failed',
-            opening: outcome && typeof outcome.opening === 'string' ? outcome.opening : 'history-capture-failed',
+            closing: known(outcome?.closing), opening: known(outcome?.opening),
             ...(outcome?.remaining === true ? { remaining: true } : {}),
             ...(diagnostic ? { diagnostic } : {}) }));
           if (outcome?.closing !== YIELDED) return;
@@ -314,4 +320,4 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
   return Object.freeze({ offer });
 }
 
-module.exports = { FLAG, RETRY_MS, mustWait, captureOnce, runWorker, cleanDiagnostic, inputFor, create };
+module.exports = { FLAG, RETRY_MS, YIELDED, code, known, mustWait, captureOnce, runWorker, cleanDiagnostic, inputFor, create };

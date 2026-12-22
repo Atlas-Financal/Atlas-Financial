@@ -219,6 +219,19 @@ if (!isMainThread) {
   // Off unless ATLAS_PERIOD_HISTORY_CAPTURE=on; offer() never throws or waits.
   const periodCapture = require('./period-history-refresh-capture').create();
   const saves = require('./period-history-session-gate').shared;
+  // A save that was stopped once runs to its end before any refresh begins (period-history-session-gate.js, at most
+  // SAVE_LIMIT_MS). What is asked for meanwhile gets the last good picture, dated, and the refresh starts by itself then.
+  let afterSave = null;
+  function refreshAfterSave(canonical, env, options) {
+    if (!afterSave) saves.finishingSave().then(() => {
+      const next = afterSave;
+      afterSave = null;
+      serve(next.canonical, next.env, next.options).catch(() => {}); // recorded like any failed refresh
+    });
+    afterSave = { canonical, env, options: { preferObservation: options.preferObservation,
+      forceRefresh: options.forceRefresh === true || afterSave?.options.forceRefresh === true } };
+  }
+  const noRoom = () => active.size >= MAX_ACTIVE_LIVE_REFRESHES || saves.finishingSave() !== null;
   const root = path.resolve(__dirname, '..') + path.sep;
   // Private process-local identity only. Never log a key, environment or input.
   const keySalt = crypto.randomBytes(32);
@@ -780,12 +793,12 @@ if (!isMainThread) {
         job.reused = null;
         clearTimeout(job.timer);
         // A reuse took no worker slot; a fallback compute respects the cap.
-        if (active.size >= MAX_ACTIVE_LIVE_REFRESHES) return finishJob(job, unavailable('live-refresh-busy'));
+        if (noRoom()) return finishJob(job, unavailable('live-refresh-busy'));
         startJob(job, canonical, env);
       });
       return;
     }
-    const ended = saves.refreshStarted(); // a save gives way until this worker has exited
+    const ended = saves.refreshStarted(); // a running save gives way, once, until this worker has exited
     try {
       const worker = job.worker = new Worker(__filename, { workerData: { canonical, evidence: job.evidence,
         priorPostedBillReceipts: job.priorPostedBillReceipts,
@@ -1144,7 +1157,8 @@ if (!isMainThread) {
       catch (_) { reuseKey = null; reused = null; }
     }
     // Equivalent callers can join even when the distinct-worker cap is full.
-    if (fresh && !reused && active.size >= MAX_ACTIVE_LIVE_REFRESHES) return unavailableDisplay('live-refresh-busy');
+    if (fresh && !reused && saves.finishingSave()) refreshAfterSave(canonical, env, options);
+    if (fresh && !reused && noRoom()) return unavailableDisplay('live-refresh-busy');
     if (fresh) {
       // Starting a live job invalidates in-flight replays of the retained
       // observation (their verdicts predate this attempt), but it never
@@ -1306,6 +1320,7 @@ if (!isMainThread) {
         pageRetry = { ...started, reason: allowed ? reason : null, until: Date.now() + FAILED_CHECK_RETRY_GAP_MS };
       };
       void new Promise(resolve => setImmediate(resolve))
+        .then(() => saves.finishingSave()) // the page keeps its dated picture and the refresh stays pending
         .then(() => serve(canonical, env, { timeoutMs: options.timeoutMs,
           [pageDisplayReceipt]: value => { receipt = value; },
           [pageAdmissionReceipt]: value => { admission = value; } }))
@@ -1401,7 +1416,7 @@ if (!isMainThread) {
     let job = jobs.get(key);
     const fresh = !job;
     // Equivalent callers can join even when the distinct-worker cap is full.
-    if (fresh && active.size >= MAX_ACTIVE_LIVE_REFRESHES) return Promise.reject(unavailable('live-refresh-busy'));
+    if (fresh && noRoom()) return Promise.reject(unavailable('live-refresh-busy'));
     if (fresh) {
       job = { key, context, evidence, acquire: true, cacheable: metadata.readable, day: financialDay(), generation, observationEpoch,
         started: performance.now(), waiters: new Set(), waiterCount: 0,
@@ -1474,7 +1489,7 @@ if (!isMainThread) {
     let job = jobs.get(key);
     const fresh = !job;
     // Equivalent callers can join even when the distinct-worker cap is full.
-    if (fresh && active.size >= MAX_ACTIVE_LIVE_REFRESHES) return Promise.reject(unavailable('live-refresh-busy'));
+    if (fresh && noRoom()) return Promise.reject(unavailable('live-refresh-busy'));
     if (fresh) {
       job = { key, context, evidence, acquire: true, admission: true, cacheable: metadata.readable,
         day: financialDay(), generation, observationEpoch,

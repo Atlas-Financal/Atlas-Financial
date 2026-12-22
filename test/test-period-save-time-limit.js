@@ -1,7 +1,7 @@
 'use strict';
-// How long a save of a pay period may run, and that it never stands in the way
-// of a refresh: a save gets eight minutes, a refresh that starts stops it, and
-// it starts again after the last refresh. Never two at once, never a half
+// How long a save of a pay period may run, and how it makes room for a
+// refresh: a save gets eight minutes, a refresh that starts stops it (once:
+// test-save-finishes-after-one-stop.js), and it starts again after that. Never two at once, never a half
 // record. Invented data only; no archive, no provider, no real waiting.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -98,21 +98,17 @@ test('a refresh that starts stops the save, which starts again once after the la
   assert.equal(w.gate.afterRefresh(), null);
 });
 
-test('a save that refreshes keep stopping is done after the last one, without anybody asking again', async t => {
-  const w = world(t), need = 330000, every = 300000;
+test('a save is stopped once, however many refreshes come, and is done at the first quiet stretch', async t => {
+  const w = world(t), need = 330000;
   w.offer(); await turns();
-  for (let i = 0; i < 12; i++) {
-    t.mock.timers.tick(every); await turns();
-    const ended = w.gate.refreshStarted(); await turns();
-    assert.deepEqual([w.alive, w.gate.currentRelease()], [0, null], 'no worker and no session is left behind');
-    ended(); await turns();
-  }
-  assert.deepEqual([w.workers.length, w.most], [13, 1], 'each stop costs one attempt, and the next begins at once');
-  assert.ok(w.lines.length === 12 && w.lines.every(line => line.closing === YIELDED), 'every stop is in the log');
+  t.mock.timers.tick(300000); await turns();
+  w.gate.refreshStarted()(); await turns();
+  assert.deepEqual([w.workers.length, w.alive, w.most], [2, 1, 1], 'the next try begins at once');
+  for (let i = 0; i < 12; i++) { w.gate.refreshStarted()(); await turns(); }
   t.mock.timers.tick(need); await turns();
-  assert.equal(w.workers[12].stops, 0, 'the first quiet stretch is enough');
-  w.workers[12].answer(DONE); await turns();
-  assert.deepEqual([w.lines.at(-1).closing, w.offer()], ['appended', 'done']);
+  assert.equal(w.workers[1].stops, 0, 'twelve more refreshes do not stop it again');
+  w.workers[1].answer(DONE); await turns();
+  assert.deepEqual([w.lines.map(line => line.closing), w.offer()], [[YIELDED, 'appended'], 'done']);
 });
 
 test('the reading a refresh brings waits for the end of that refresh and replaces the stopped one', async t => {
