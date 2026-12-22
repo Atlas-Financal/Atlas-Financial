@@ -28,7 +28,10 @@ async function proveSavingsCompletedPeriod() {
   assert.equal(earlierDate.goal('kite').text, 'Invented kite | —');
   assert.equal(earlierDate.goal('kite').completed, false);
   const earlierClose = await read(15, close);
-  assert.doesNotMatch(earlierClose.cards, /data-stack-sheet="savings:commitment:kite"/);
+  // OD-062: the tally carries across pay periods until two weeks after the item's date, Oct 21 + 14 = Nov 4. On Oct 24 the
+  // closed goal is still on the card with it. (How it leaves is savings-item-two-weeks.)
+  assert.match(earlierClose.goal('kite').text, /\$100 spent of \$251\.85$/, 'the tally is still on the card');
+  assert.ok(earlierClose.goal('kite').item?.saved == null, 'and it takes nothing from the pot');
   for (const result of [earlierDate, earlierClose]) assert.equal(result.goal('loom').item.saved, 190);
 }
 

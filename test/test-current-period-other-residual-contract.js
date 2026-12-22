@@ -417,10 +417,13 @@ console.log('\n=== 22–25 genuine residual / hold / next period ===');
   const next = period(advice.defaultView, 'next-pay-period');
   const other = otherRow(active);
   const groceries = budgetRow(active, 'groceries');
-  ok(other && near(other.hold, roundCent(OTHER_GIFT + CONTRADICTION))
-      && near(other.spent, roundCent(OTHER_GIFT + CONTRADICTION))
-      && rowHas(other, 'tx-other-gift') && rowHas(other, 'tx-google-pets'),
-    '22–24. unrecognized Gifts and a merchant/category contradiction stay Other; hold equals actual');
+  // OD-091: the ledger's own category decides the row. The gift (7.50) has no Budget row, so it is Other. The Google
+  // purchase (8.25) is filed under Pets in the ledger, so it is Pets, whatever the shop. By hand: Other 7.50, Pets 8.25.
+  const petsRow = budgetRow(active, 'pets');
+  ok(other && near(other.hold, OTHER_GIFT) && near(other.spent, OTHER_GIFT)
+      && rowHas(other, 'tx-other-gift') && !rowHas(other, 'tx-google-pets')
+      && petsRow && near(petsRow.spent, CONTRADICTION) && rowHas(petsRow, 'tx-google-pets') && !rowHas(petsRow, 'tx-other-gift'),
+    '22–24. unrecognized Gifts stay Other, a purchase the ledger files under Pets is Pets; hold equals actual');
   ok(!(groceries && (groceries.recon || []).length),
     '23. Google + Pets is not guessed into Dog food or Groceries');
   const namedHold = ['groceries', 'fuel', 'household', 'pets', 'restaurants',
@@ -429,10 +432,15 @@ console.log('\n=== 22–25 genuine residual / hold / next period ===');
     return roundCent(s + (row && Number(row.hold) || 0));
   }, 0);
   const expectedHold = roundCent(900 + 325 + 37.5 + 100 + 200 + 150 + 150);
-  ok(near(namedHold, expectedHold)
-      && near(other.hold, roundCent(OTHER_GIFT + CONTRADICTION))
-      && near(active.budgetHold, roundCent(expectedHold + OTHER_GIFT + CONTRADICTION)),
-    '24. Other does not alter named planned reserves; its actual is added once',
+  const namedPlanned = ['groceries', 'fuel', 'household', 'pets', 'restaurants',
+    'dale-guilt-free', 'amanda-guilt-free'].reduce((s, id) => roundCent(s + Number((budgetRow(active, id) || {}).planned)), 0);
+  // Amendment 3.7: an open period's Budget is the larger of all budgeted and all spent, one pot. By hand: budgeted
+  // 900 + 325 + 37.50 + 100 + 200 + 150 + 150 = 1862.50, spent 7.50 + 8.25 = 15.75, so 1862.50. The 7.50 in Other uses
+  // room of the named rows: they hold 1862.50 - 7.50 = 1855 and Other 7.50, together 1862.50. Their plans do not change.
+  ok(near(namedPlanned, expectedHold) && near(namedHold, roundCent(expectedHold - OTHER_GIFT))
+      && near(other.hold, OTHER_GIFT)
+      && near(active.budgetHold, Math.max(expectedHold, roundCent(OTHER_GIFT + CONTRADICTION))),
+    '24. Other does not alter the named plans; its actual is counted once, inside the one Budget',
     JSON.stringify({ namedHold, expectedHold, otherHold: other.hold }));
   const nextOther = otherRow(next);
   ok(!nextOther,

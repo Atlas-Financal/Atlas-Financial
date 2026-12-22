@@ -22,7 +22,7 @@
 //          under every destination of the payment. HIGH-2 (balance 300.00, loom goal 30.00 on Cashback, kite 28.99 on the Travel Visa, payment 29.00 or
 //          40.99 to the Travel Visa): kite 222.86 and loom 18.00 stay, the Cashback figure is not blanked by the Travel Visa payment.
 // Controls that must stay: H (finished 28.99 day 1, payment 28.99 placed: 171.01), I (open 12.00 day 2, payment 12.00 placed: 188.00),
-// J (the payment already in the reported balance: 200.00), D (the S2 fail-safe blank), L (no card note and a non-card payee: not a card payment).
+// J (the payment already in the reported balance: 200.00), D (one payment for both purchases to the cent: 159.01), L (no card note and a non-card payee: not a card payment).
 const assert = require('node:assert/strict');
 const Memory = require('../scripts/server-observation-memory');
 const { update } = require('./ledger-simulator/savings-item-remaining');
@@ -173,8 +173,10 @@ check('control I open 12.00 d2, payment 12.00 d3 placed in full: 188.00', async 
 check('control J the payment is already in the reported balance (200.00 read on d4, payment 12.00 on d3): 200.00', async () => {
   assert.equal((await saved({ withFinished: false, paid: 1200 }, { at: 4 })).loom, 200);
 });
-check('control D finished d1 + open d2, payment 40.99 d3: the S2 fail-safe blank stays', async () => {
-  assert.equal((await saved({}, {})).loom, null);
+// Hand: the payment is to the cent the two purchases it pays, 28.99 + 12.00 = 40.99. Savings read 200.00 before it, so it holds
+// 200.00 - 40.99 = 159.01 now and nothing is still owed to the card. Every part is known, so the figure is shown (Amendment 3.1-1).
+check('control D finished d1 + open d2, payment 40.99 d3 pays both to the cent: 159.01', async () => {
+  assert.equal((await saved({}, {})).loom, 159.01);
 });
 check('control L payment with no card note and a non-card payee is not a card payment: the release figure 188.00 (flagged residual: needs the matching file)', async () => {
   assert.equal((await saved({ withFinished: false }, { mutate: nonCardPayee })).loom, 188);
