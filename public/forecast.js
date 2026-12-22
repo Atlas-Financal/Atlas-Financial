@@ -1508,8 +1508,8 @@
       // A noted TD debit reaches here only when card coverage paired it with
       // the card's posted PAYMENT - THANK YOU credit (the observer qualifies
       // it): that credit is the issuer's receipt (lead dispatch U4, option A).
-      // A payment, noted or filed, that cannot satisfy the minimum is dropped:
-      // the minimum stays open, never sent with the issuer unknown.
+      // A noted payment that cannot satisfy the minimum is dropped, and so is one
+      // filed by category that is short of a known minimum: it stays open.
       const satisfies = occurrence?.confidence === 'confirmed' && occurrence.amount > 0
         && Math.round(p.amount * 100) >= Math.round(occurrence.amount * 100);
       if (explicit) {
@@ -1518,7 +1518,7 @@
         CardPeriodMovement?.collectStatementNote(statementNotes, p, occurrence);
         continue;
       }
-      if (!satisfies) continue;
+      if (!satisfies && (p.evidence === 'card-payment-note' || occurrence?.confidence === 'confirmed')) continue;
       payments.push(p);
       if (satisfies) {
         receipts.push({ id: p.id, date: p.scheduledDate, effectiveAsOf: packet.asOf });
