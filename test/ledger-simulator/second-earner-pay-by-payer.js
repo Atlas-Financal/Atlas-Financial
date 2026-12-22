@@ -27,8 +27,10 @@ function posting(key, amount, label, payee, when, extra = {}) {
 const pay = (when, amount, extra) => posting('bills', -amount, 'Payroll', employer, when, extra);
 const stranger = (when, amount) => posting('bills', -amount, 'Payroll', 'Invented stranger', when);
 const atSource = (when, amount, payee = employer) => posting('studio', -amount, 'Payroll', payee, when);
-const moved = (when, amount) => [posting('studio', amount, 'Transfer', 'Invented move', when),
-  posting('bills', -amount, 'Transfer', 'Invented move', when)];
+// A move between two household accounts: the bank prints one reference on both sides. null is a side that shows none.
+const moved = (when, amount, sent = 'QX731', received = sent) => [
+  posting('studio', amount, 'Transfer', sent ? sent + ' TFR-TO' : 'Invented move', when),
+  posting('bills', -amount, 'Transfer', received ? received + ' TFR-FR' : 'Invented move', when)];
 
 async function read(day, rows, payday = 15) {
   const event = { start: 0, rows, entries: rows.filter(row => !row.pending).map(row => ({ ...row, day: row.when })),

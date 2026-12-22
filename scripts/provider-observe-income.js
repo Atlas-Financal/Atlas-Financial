@@ -80,8 +80,8 @@ function businessDaysApart(left, right) {
 
 // How the second pay is read from the ledger. This one function is the whole reading rule; its callers only pass results on.
 // Proven payer money is a deposit into Bills that carries the payer's own name (salaryPayee), or a transfer from the rule's
-// salary source account that matches, to the cent, a deposit there with that name on or before its date. Each source
-// deposit proves one transfer at most. Date and amount alone never prove a payer. A deposit belongs to its nearest payday
+// salary source account that matches, to the cent, a deposit there with that name on or before its date and shares one bank
+// reference with the debit that left there. Each source deposit proves one transfer at most. Date and amount alone never prove a payer. A deposit belongs to its nearest payday
 // within the rule's business days.
 // 1. One proven deposit strictly between half and twice the plan (or within amountToleranceDollars of it) is that payday's
 //    pay, at whatever amount it really was.
@@ -136,7 +136,7 @@ function readSecondPay(input, rules) {
     const bills = inBills.filter(whole).sort(byDate);
     const proven = bills.filter(row => salaryPayee(row.tx, row.rule));
     proven.forEach(take);
-    const moves = bills.filter(row => row.fromSalarySource && !proven.includes(row)
+    const moves = bills.filter(row => row.sharedReference && !proven.includes(row)
       && open.some(deposit => deposit.tx.date <= row.tx.date && amountsMatchExactly(deposit.amount, row.amount)));
     for (const amount of new Set(moves.map(row => row.amount))) {
       const same = moves.filter(row => row.amount === amount), carried = same.filter(take);
@@ -157,10 +157,9 @@ function readSecondPay(input, rules) {
     else for (const row of fits) read.hits.push(secondPayHit(row, event));
     const covered = !REST_STAYS_PLANNED || proven.reduce((sum, row) => sum + Math.abs(row.amount), 0) >= planned - IDENTITY_AMOUNT_EPSILON;
     if (!fits.length) for (const row of proven) read.landed.set(row.tx, { event, whole: false, covered });
-    // Known at the source and not in Bills yet: income only. A deposit already carried into Bills is never read again here.
-    const waiting = atSource.filter(row => near(row, payday)), exact = waiting.filter(onPlan);
-    const source = exact.length ? exact
-      : waiting.some(onePay) && waiting.every(row => wholeDeposit(row.tx, event.date)) ? waiting : [];
+    // Known at the source and not in Bills yet: income only, and only on plan. Off plan, the plan's amount stands until the pay
+    // reaches Bills. A deposit already carried into Bills is never read again here.
+    const source = atSource.filter(row => near(row, payday) && onPlan(row));
     if (source.length === 1 && ![...read.landed.values()].some(row => row.event === event)
       && (!proven.length || amountsMatchExactly(proven[0].amount, source[0].amount))) read.receipts.push(secondPayHit(source[0], event));
   }
@@ -249,12 +248,18 @@ function nearPaydaySalaryCandidates(input, rules, sourceOnly = false) {
   // A credit Lunch Money marks as a transfer (excluded from totals, or a transfer category) is her pay only when its
   // counterpart is the rule's own salary source account (TENNIS INCOME, the owner-confirmed path): an equal debit there
   // within the window. Any other transfer is not her pay (#1294 review).
-  const transferFromSalarySource = (tx, amount, days, rule) => {
+  const debitsAtSalarySource = (tx, amount, days, rule) => {
     const source = ruleCounterpartExternalId(rule);
-    return !!source && equalDebitsNear(tx, amount, days).some(other => {
+    return !source ? [] : equalDebitsNear(tx, amount, days).filter(other => {
       const mapping = mappingFor(mapDoc, other.providerAccountId);
       return !!mapping && mapping.atlasRole === EXTERNAL_LIVE_ROLE && mappingExternalId(mapping) === source;
     });
+  };
+  const transferFromSalarySource = (...move) => debitsAtSalarySource(...move).length > 0;
+  // The reference the bank prints on both sides of one move: "TO" on the debit, "FR" on the credit.
+  const reference = (tx, direction) => {
+    const flags = Forecast.classifyCurrentPeriodTransaction.derivedFlags({ payee: tx.payee, originalName: tx.originalName });
+    return flags.tfrDirection === direction ? flags.tfrReference : null;
   };
   const candidates = [];
   for (const tx of input.transactions || []) {
@@ -282,8 +287,10 @@ function nearPaydaySalaryCandidates(input, rules, sourceOnly = false) {
       // leg, or a payee matching the rule's salary aliases. A category is never enough: the household files non-pay
       // credits under a generic income category.
       const fromSalarySource = !sourceOnly && transferFromSalarySource(tx, amount, rule.postingBusinessDays, rule);
+      const received = fromSalarySource && reference(tx, 'FR');
+      const sharedReference = !!received && debitsAtSalarySource(tx, amount, rule.postingBusinessDays, rule).some(other => reference(other, 'TO') === received);
       const payerNamed = salaryPayee(tx, rule), salaryEvidence = fromSalarySource || payerNamed;
-      if (!sourceOnly || salaryEvidence) candidates.push({ tx, amount, rule, mapping, salaryEvidence, fromSalarySource, payerNamed });
+      if (!sourceOnly || salaryEvidence) candidates.push({ tx, amount, rule, mapping, salaryEvidence, fromSalarySource, sharedReference, payerNamed });
     }
   }
   return candidates;
