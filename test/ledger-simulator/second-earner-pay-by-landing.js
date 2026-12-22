@@ -3,7 +3,8 @@
 // The second pay near a period boundary was counted with its payday, not where the money arrived, and once it was in the
 // next period's opening balance the planned close added it again.
 // Rule (job D follow-up, ruling 3): "The second pay belongs to the period in which it lands in BILLS. One carried in from
-// the source account counts in the period the transfer reaches Bills."
+// the source account counts in the period the transfer reaches Bills." The second sentence gave way on 2026-12-22 (D175, the lead's word): a deposit
+// proven to be the pay stays with its payday's own period, and the later move adds nothing. Paid straight into Bills, it still counts where it lands.
 //
 // Hand arithmetic, the world of second-earner-pay-by-payer (seed 73). Period A is Oct 9 to Oct 22, period B starts Fri Oct 23.
 //   Each period has the first earner's 2,314.42. With the second pay 1,337.40: 3,651.82; with 1,300.00: 3,614.42.
@@ -33,10 +34,10 @@ async function proveSecondEarnerPayByLanding() {
         assert.deepEqual((await incomes(day, rows, 23)).got, [total, ONE], amount + ': the same on a later read, day ' + day);
       }
     }
-    // Payday Thu Oct 22. In Bills on Fri Oct 23: period B has it, on that day and later.
+    // Payday Thu Oct 22, deposited that day and moved to Bills on Fri Oct 23: period A keeps it, on that day and later.
     const late = [atSource(13, amount), ...moved(14, amount)];
     for (const day of [14, 15, 20]) {
-      assert.deepEqual((await incomes(day, late, 22)).got, [ONE, total], amount + ': landed after the boundary, read on day ' + day);
+      assert.deepEqual((await incomes(day, late, 22)).got, [total, ONE], amount + ': deposited before the boundary, moved after it, read on day ' + day);
     }
     assert.deepEqual((await incomes(15, [pay(14, amount)], 22)).got, [ONE, total], amount + ': paid straight into Bills after the boundary');
 

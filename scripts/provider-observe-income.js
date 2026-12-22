@@ -89,8 +89,9 @@ function businessDaysApart(left, right) {
 // 3. Where a proven deposit is off plan, every other proven one is money received too: each counts once, and only the rest of
 //    the plan stays planned. Set REST_STAYS_PLANNED to false to plan nothing more once any proven deposit has landed.
 // 4. Added on 2026-12-22: a deposit still at the source counts at the amount deposited when it is the payday's only one there and
-//    the bank's own text says it is pay (bankSaysPay), within the bounds of 2. It stays with its payday until a move is proven.
-// The pay counts in the pay period it lands in. Only a pay that lands in its payday's own period is linked to that payday
+//    the bank's own text says it is pay (bankSaysPay), within the bounds of 2. Taken back by the payer, it is no pay, on plan or off.
+// 5. Added on 2026-12-22 (D175): such a deposit in its payday's own period keeps that period, also when it is moved to Bills in a later one.
+// Any other pay counts in the pay period it lands in. Only a pay that lands in its payday's own period is linked to that payday
 // (hits); every other deposit above is returned in `landed`, with the payday it uses up. Where two rows could be the same
 // money in two different periods, neither is proven, and it is left as an unproven credit.
 const PAYER_AMOUNT_FLOOR = 0.5;
@@ -163,6 +164,12 @@ function readSecondPay(input, rules) {
       : inBills.filter(row => near(row, payday) && !provenTx.has(row.tx) && onPlan(row, payday));
     const fitsAnother = row => paydays.some(other => other !== payday && inReach(row, other) && onPlan(row, other));
     const pay = fits.length === 1 && idCount.get(String(fits[0].tx.providerTransactionId)) === 1 && !fitsAnother(fits[0]) ? fits[0] : null;
+    // Rule 5: the deposit at the source keeps its payday's own period. The move that carries it
+    // into Bills in a later period is the same money and counts nothing there.
+    const kept = pay && period(pay.tx.date) !== period(event.date) && pay.fromSalarySource ? atSource.filter(row => onlyPayday(row, payday)
+      && wholeDeposit(row.tx, event.date) && idCount.get(String(row.tx.providerTransactionId)) === 1 && row.tx.date <= pay.tx.date
+      && amountsMatchExactly(row.amount, pay.amount) && period(row.tx.date) === period(event.date) && bankSaysPay(row.tx, rule) === true && !reversed(row)) : [];
+    if (kept.length === 1) { read.receipts.push(secondPayHit(kept[0], event)); continue; }
     if (pay && period(pay.tx.date) !== period(event.date)) read.landed.set(pay.tx, { event, whole: true, covered: true });
     else for (const row of fits) read.hits.push(secondPayHit(row, event));
     const covered = !REST_STAYS_PLANNED || proven.reduce((sum, row) => sum + Math.abs(row.amount), 0) >= planned - IDENTITY_AMOUNT_EPSILON;
@@ -170,7 +177,7 @@ function readSecondPay(input, rules) {
     // Known at the source and not proven in Bills: income only. On plan as before. Off plan, the amount deposited replaces the
     // plan's when it is the payday's only deposit and the bank's own text says it is pay. A later move into Bills that proves
     // nothing changes nothing: the deposit at the source still stands. One already carried into Bills is never read again here.
-    const waiting = atSource.filter(row => near(row, payday)), expected = waiting.filter(row => onPlan(row, payday));
+    const waiting = atSource.filter(row => near(row, payday)), expected = waiting.filter(row => onPlan(row, payday) && !reversed(row));
     const deposited = !expected.length && !proven.length && !fits.length && waiting.length === 1
       ? waiting.filter(row => onlyPayday(row, payday) && wholeDeposit(row.tx, event.date) && onePay(row)
         && idCount.get(String(row.tx.providerTransactionId)) === 1 && bankSaysPay(row.tx, rule) === true && !reversed(row)) : [];
