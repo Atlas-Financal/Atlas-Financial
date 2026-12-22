@@ -6349,6 +6349,7 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
       && Forecast.businessDaysAfter(previousEvent.date, credit.date) <= 1
       && Forecast.diffDays(previousEvent.date, credit.date) < Forecast.diffDays(credit.date, futureDate);
     let unresolved = false;
+    const unproven = new Set();
     // The early plain-credit hold (U6, boundary (ii) as narrowed by the #1334 review), for the near-amount-and-payday
     // salary rules only. A posted candidate after the previous occurrence, that the matcher did not place, holds the
     // next occurrence when it carries positive salary evidence (salaryEvidence) and is no less than half that
@@ -6365,12 +6366,13 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
       const activeStart = Forecast.spendingCycle(input.plan, asOf)?.start;
       const lateForPrevious = tx => !!previousEvent && earlierUnclaimed
         && Forecast.diffDays(previousEvent.date, tx.date) < Forecast.diffDays(tx.date, futureEvent.date);
-      unresolved = nearPaydayEarly.some(({ tx, amount, rule, salaryEvidence }) => ids.has(rule.eventId)
+      for (const { tx, amount, rule, salaryEvidence } of nearPaydayEarly) if (ids.has(rule.eventId)
         && native(tx) && afterPrevious(tx) && tx.date < futureEvent.date
         // An earlier cycle's receipt cannot take the place of a dated
         // receipt in this period. Keep the existing early hold in that case.
         && !(tx.date >= activeStart && unassignedPayroll.get(tx)?.unassignedSalaryNext === futureEvent.date)
-        && salaryEvidence === true && !lateForPrevious(tx) && Math.abs(amount) >= scheduled / 2 - IDENTITY_AMOUNT_EPSILON);
+        && salaryEvidence === true && !lateForPrevious(tx) && Math.abs(amount) >= scheduled / 2 - IDENTITY_AMOUNT_EPSILON) unproven.add(tx);
+      unresolved = unproven.size > 0;
     }
     for (const credit of unresolved ? [] : input.transactions || []) {
       if (!native(credit) || !afterPrevious(credit) || !(lunchMoneyDebitAmount(credit.amount) < 0)
@@ -6409,10 +6411,11 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
           && debits.some(debit => String(debit.providerAccountId) === String(tx.providerAccountId))
           && payeeMatchesRule(tx, { payeePatterns: rule.salaryReceiptPayeePatterns,
             payeeMatchMode: 'exact', payeeExcludePatterns: ['REFUND', 'REVERSAL', 'REIMBURSEMENT'] }));
-        if (source) { unresolved = true; break; }
+        if (source) { unproven.add(credit); unresolved = true; break; }
       }
       if (unresolved) break;
     }
+    const uncertainBefore = uncertainPaydays.length;
     if (unresolved) for (const event of events.filter(event => event.date === futureDate
         && !(otherIds.has(event.id) && ambiguousKeys.has(String(event.id) + '@' + String(event.date))))) {
       // An unproven credit never holds the page for the second pay: the planned pay stays planned, and only the cash
@@ -6422,6 +6425,22 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
         continue;
       }
       issues.push({ id: event.id, date: event.date, reason: 'posted-income-occurrence-unresolved' });
+    }
+    // An unproven second-pay credit stays out of spending permission until it is identified (amendment 3.3, decision 4).
+    // Forecast's weekly search takes marked credits out of the balance and plans the payday they had left out of the cash walk.
+    // Besides the credits read above, that is each unproven move from the salary source, and competing on-plan credits, since
+    // the pay period began or the previous second payday, whichever is earlier.
+    if (group !== salary) continue;
+    const competing = (ambiguous || []).filter(row => row && salaryIds.has(row.id));
+    const since = [previous, Forecast.spendingCycle(input.plan, asOf)?.start].filter(Boolean).sort()[0] || window.startDate;
+    for (const { tx, fromSalarySource, payerNamed } of nearPaydayEarly) if (fromSalarySource && !payerNamed) unproven.add(tx);
+    for (const row of competing) for (const hit of row.hits || []) for (const tx of input.transactions || []) {
+      if (tx && String(tx.providerTransactionId) === String(hit.providerTransactionId)) unproven.add(tx);
+    }
+    const left = uncertainPaydays.slice(uncertainBefore).concat(competing).map(row => row.id + '@' + row.date)
+      .find(key => ![...secondPay.landed.values()].some(row => row.salaryDepositStream + '@' + row.salaryDepositPayday === key));
+    for (const tx of unproven) if (native(tx) && tx.date >= since && !unassignedPayroll.has(tx)) {
+      unassignedPayroll.set(tx, { unprovenSecondPay: true, ...(left ? { unprovenPayday: left } : {}) });
     }
   }
   return { asOf, status: issues.length ? 'unavailable' : 'ready', issues, unassignedPayroll, uncertainPaydays };

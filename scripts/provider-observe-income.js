@@ -282,8 +282,8 @@ function nearPaydaySalaryCandidates(input, rules, sourceOnly = false) {
       // leg, or a payee matching the rule's salary aliases. A category is never enough: the household files non-pay
       // credits under a generic income category.
       const fromSalarySource = !sourceOnly && transferFromSalarySource(tx, amount, rule.postingBusinessDays, rule);
-      const salaryEvidence = fromSalarySource || salaryPayee(tx, rule);
-      if (!sourceOnly || salaryEvidence) candidates.push({ tx, amount, rule, mapping, salaryEvidence, fromSalarySource });
+      const payerNamed = salaryPayee(tx, rule), salaryEvidence = fromSalarySource || payerNamed;
+      if (!sourceOnly || salaryEvidence) candidates.push({ tx, amount, rule, mapping, salaryEvidence, fromSalarySource, payerNamed });
     }
   }
   return candidates;

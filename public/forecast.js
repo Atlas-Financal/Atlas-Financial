@@ -2724,6 +2724,7 @@
       for (const item of opening.notReliedUponEvents || []) take(item);
     }
     for (const key of childBenefitAmbiguousKeys(plan, opts, start)) keys.add(key);
+    for (const tx of (opts?.unprovenCreditOut && currentPeriodActualsPacket(opts)?.transactions) || []) keys.delete(tx?.unprovenPayday);
     return keys;
   }
   function childBenefitAmbiguousKeys(plan, opts, start) {
@@ -2836,9 +2837,8 @@
   // that one search, any differing option (an income override, a scenario,
   // a disabled id, a different packet) is a miss and recomputes, and a call
   // without a holder computes exactly as before.
-  // What is matched is the options as the walk's caller passed them
-  // (`callerOpts`), before expandEvents resolves `dalePayrollWalk`: that
-  // resolution is a function of the caller's options alone (the walk data,
+  // What is matched is the options as the walk's caller passed them (`callerOpts`), before expandEvents resolves
+  // `dalePayrollWalk`: that resolution is a function of the caller's options alone (the walk data,
   // income overrides and additional income events), but it returns a new
   // object and a new closure each time, which could never match by identity.
   // The hold set itself is still computed from the resolved options.
@@ -5078,13 +5078,15 @@
       list.sort((a, b) => (b.amount > 0 ? 1 : 0) - (a.amount > 0 ? 1 : 0));
     }
 
-    const openingCash = postedHouseholdChequingCash(plan);
+    let openingCash = postedHouseholdChequingCash(plan);
+    for (const tx of (opts.unprovenCreditOut && currentPeriodActualsPacket(opts)?.transactions) || []) {
+      if (tx?.unprovenSecondPay === true) openingCash = roundCent(openingCash - txInflowAmount(tx));
+    }
     let balance = openingCash;
     const daily = [];
-    // Seeded from the opening balance only when the whole window is being
-    // measured; otherwise the first in-range day sets it. A same-day gap
-    // injection below lifts this seed: deposits land before the payments
-    // they fund, and the pre-injection opening is not a measured floor.
+    // Seeded from the opening balance only when the whole window is being measured; otherwise the first in-range day sets it. A
+    // same-day gap injection below lifts this seed: deposits land before the payments they fund, and the pre-injection opening is
+    // not a measured floor.
     let min = measureFrom <= start ? { date: start, balance } : { date: measureFrom, balance: Infinity };
     const weeks = [];
     let week = null;
@@ -5728,20 +5730,18 @@
     return { floor, ceiling };
   }
 
-  // One protected-feasibility predicate for the weekly search and for
-  // planned-debt validation. Buffer path, overdue protected point amounts
-  // and overdue dated-range floors against as-of surplus (model buffer and
-  // same-day authoritative cash, not later income), still-encumbered
-  // principal, and every still-future dated-reserve deadline. A later
-  // income that repairs the ending leftover does not excuse a missed or
-  // already-passed deadline, and a passed due date does not drop an unpaid
-  // point or range obligation. Authorized planned debt may close an overdue
-  // current gap only through the same-walk financing path.
+  // One protected-feasibility predicate for the weekly search and for planned-debt validation. Buffer path, overdue protected point
+  // amounts and overdue dated-range floors against as-of surplus (model buffer and same-day authoritative cash, not later income),
+  // still-encumbered principal, and every still-future dated-reserve deadline. A later income that repairs the ending leftover does
+  // not excuse a missed or already-passed deadline, and a passed due date does not drop an unpaid point or range obligation.
+  // Authorized planned debt may close an overdue current gap only through the same-walk financing path.
+  // Only the weekly search passes `seq` with no `sim`. Its walk leaves out unproven second-pay credits (futureIncomeUncertainty):
+  // no spending permission comes from an unidentified credit (amendment 3.3, decision 4). Every other walk keeps the real balance.
   function protectedPlanCheck(plan, asOf, opts) {
     opts = opts || {};
     const buffer = opts.targetBuffer != null ? opts.targetBuffer
       : declaredBuffer(plan);
-    const sim = opts.sim || simulateModel(plan, asOf, opts);
+    const sim = opts.sim || simulateModel(plan, asOf, opts.seq ? { ...opts, unprovenCreditOut: true } : opts);
     const seq = opts.seq || fundingSequence(plan, asOf, opts);
     const leftover = leftoverAfterBuffer(sim);
     const enc = protectedEncumbered(seq, asOf);
