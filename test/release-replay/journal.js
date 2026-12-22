@@ -12,13 +12,21 @@
 //     Bills     every bill due in the period: planned amount until paid, then what it really cost, nothing left owing.
 //               The phone bill always comes in two pieces, so the rest is held until the second piece arrives.
 //     Budget    one pot: the larger of total budgeted and total spent.
-//     Credit    for each card, the larger of its minimum and what was paid to it from chequing, less the purchases on it
-//               that Budget already counts. A minimum paid from Savings is given back.
+//     Credit    for each card, the larger of (its purchases plus interest and fees this period) and its minimum, less what
+//               Budget already counts (its purchases, and a fee the ledger files as spending). A minimum paid from Savings
+//               is given back.
+//               An extra named payment on a card being paid down: see EXTRA_PAYMENT_LOWERS_SURPLUS.
 //     Unnamed   a card payment with no note lowers Surplus in full until the note arrives.
 //   Tagged goal purchases are paid by Savings, so they are in the goal and not in Budget.
 //
 // HAND at the bottom is typed by hand from the lines, not computed. test/release-replay/run.js checks the two agree
 // before Atlas is started, so a slip in either is caught without Atlas having a say.
+
+// OPEN QUESTION FOR THE OWNER. A pay-down card's minimum is 55.00 and the household pays 175.00 from Bills with a note.
+//   true   the whole 175.00 comes off Surplus
+//   false  only the 55.00 the card needed does
+// This one line flips it; the hand totals for period 4 hold both answers.
+const EXTRA_PAYMENT_LOWERS_SURPLUS = true;
 
 const DAY = 86400000;
 const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
@@ -197,7 +205,7 @@ topup('2026-12-05', 15000);
 buy('2026-12-05', 7510, 'spend', 'Groceries');
 buy('2026-12-06', 8825, 'cashback', 'Restaurants');
 buy('2026-12-07', 14995, 'travel', 'Pets');
-add('2026-12-07', 'interest', 2318, 'emerald', null, { say: 'card interest stays on the card' });
+add('2026-12-07', 'interest', 2318, 'emerald', null, { say: 'inside the 55.00 minimum, so it holds nothing more' });
 buy('2026-12-08', 6100, 'spend', 'Household');
 payCard('2026-12-08', 5500, 'emerald', { minimum: true, automatic: true });
 add('2026-12-09', 'reversed', 5500, 'emerald', 'bills', { minimum: true, say: 'the automatic minimum bounced back' });
@@ -343,9 +351,12 @@ function expected(day, period = periodOf(day)) {
     const fromChequing = sum(paid.filter(l => l.from !== 'savings')) - back;
     const fromSavings = sum(paid.filter(l => l.from === 'savings'));
     const bought = sum(spending.filter(l => l.from === card));
+    const interest = sum(lines.filter(l => l.what === 'interest' && l.from === card && inPeriod(l)));
     const daily = card === 'travel' || card === 'cashback';
-    // A daily card's payments repay purchases Budget has already counted, so only its minimum can be held.
-    const held = daily ? minimum - bought : Math.max(minimum - fromSavings, fromChequing) - bought;
+    let held = Math.max(bought + interest, minimum) - fromSavings;
+    // A daily card's payments repay purchases Budget has already counted, so the switch is about pay-down cards only.
+    if (EXTRA_PAYMENT_LOWERS_SURPLUS && !daily) held = Math.max(held, fromChequing);
+    held -= bought;
     credit[card] = Math.max(0, held);
     minimums[card] = { due: minimum, paid: Math.min(minimum, fromChequing + fromSavings) };
     unnamed += sum(lines.filter(l => l.what === 'cardpay' && l.to === card && inPeriod(l) && l.named && l.named > day));
@@ -394,14 +405,18 @@ const HAND = {
   // 3,237.40 - 337.49 - 1,100.00 - 800.00 - 70.00
   3: { income: 323740, bills: 33749, mortgage: 110000, spent: 51863, budget: 80000, credit: 7000, unnamed: 0, surplus: 92991 },
   // income 1,900.00 + 1,250.00; bills 24.50 + 104.75 + 75.00; spent 1,023.65 (the 41.10 of Dec 16 is not in the ledger yet)
-  // Emerald 55.00 - 55.00 + 55.00 + 120.00 = 175.00, Triangle 20.00 + 25.00, Amazon 60.00
-  // 3,150.00 - 204.25 - 1,100.00 - 1,023.65 - 280.00
-  4: { income: 315000, bills: 20425, mortgage: 110000, spent: 102365, budget: 102365, credit: 28000, unnamed: 0, surplus: 54210 },
+  // Emerald: interest 23.18 is under the 55.00 minimum, so 55.00; paid 55.00 - 55.00 + 55.00 + 120.00 = 175.00
+  // Triangle 45.00, Amazon 60.00
+  // switch on:  175.00 + 45.00 + 60.00 = 280.00;  3,150.00 - 204.25 - 1,100.00 - 1,023.65 - 280.00 = 542.10
+  // switch off:  55.00 + 45.00 + 60.00 = 160.00;  3,150.00 - 204.25 - 1,100.00 - 1,023.65 - 160.00 = 662.10
+  4: { income: 315000, bills: 20425, mortgage: 110000, spent: 102365, budget: 102365, unnamed: 0,
+    ...(EXTRA_PAYMENT_LOWERS_SURPLUS ? { credit: 28000, surplus: 54210 } : { credit: 16000, surplus: 66210 }) },
   // income 1,900.00 + 1,300.00 (the 1,900.00 of Dec 31 is January's); bills 24.50 + 133.60 + 142.00 + 64.00; spent 598.45
-  // 3,200.00 - 364.10 - 1,100.00 - 800.00
-  5: { income: 320000, bills: 36410, mortgage: 110000, spent: 59845, budget: 80000, credit: 0, unnamed: 0, surplus: 93590 },
+  // Triangle: nothing bought, interest 12.40, no minimum due in these days, nothing of it in Budget: 12.40
+  // 3,200.00 - 364.10 - 1,100.00 - 800.00 - 12.40
+  5: { income: 320000, bills: 36410, mortgage: 110000, spent: 59845, budget: 80000, credit: 1240, unnamed: 0, surplus: 92350 },
   // income 1,900.00; bills 24.50 + 18.99 + 88.00 + 96.00; spent 474.40 is under 850.00
-  // line of credit 70.00; Emerald's 55.00 came from Savings, so it is given back
+  // line of credit 70.00; Emerald: larger of 0.00 charged and 55.00 minimum, less the 55.00 Savings paid: 0.00
   // 1,900.00 - 227.49 - 1,100.00 - 850.00 - 70.00
   6: { income: 190000, bills: 22749, mortgage: 110000, spent: 47440, budget: 85000, credit: 7000, unnamed: 0, surplus: -34749 },
 };
@@ -423,7 +438,7 @@ function selfCheck() {
   return problems;
 }
 
-module.exports = { OPENING, PERIODS, LAST_DAY, BEFORE, OPEN, OWED, TARGETS, TARGET_CHANGE, targetsOn, GOALS, PAY, SECOND_DUE, BILLS, MINIMUMS,
+module.exports = { EXTRA_PAYMENT_LOWERS_SURPLUS, OPENING, PERIODS, LAST_DAY, BEFORE, OPEN, OWED, TARGETS, TARGET_CHANGE, targetsOn, GOALS, PAY, SECOND_DUE, BILLS, MINIMUMS,
   LINES, HAND, addDays, periodOf, balance, expected, closedSurplus, savings, selfCheck, seenFrom, seenTo };
 
 if (require.main === module) {
