@@ -3,8 +3,9 @@
 // The second pay is known by who paid it. A pay that lands in another household account reaches Bills as a transfer, and an equal
 // amount near the payday was enough to call that transfer the pay. An independent check found two such transfers, with nothing
 // tying them to the deposits, raising Surplus from 2,932.06 to 4,259.46. Tech lead ruling: a move into Bills with no shared
-// reference proves nothing, whatever its amount, apart from the older rule for a transfer of the planned amount; and pay that
-// sits only in the other account changes nothing yet: the plan's amount stands until it reaches Bills.
+// reference proves nothing, whatever its amount, apart from the older rule for a transfer of the planned amount.
+// Since 2026-12-22 the deposit in the other account counts by itself, at the amount deposited, when it is the payday's only one and
+// the bank's text says pay. Such a transfer still proves nothing: the figure stays the deposit's, once, and permission does not move.
 //
 // Hand arithmetic, the world of second-earner-pay-by-payer (seed 73), planned pay 1,300.00:
 //   first earner 2,314.42; deductions 682.36. The plan: 2,314.42 + 1,300.00 = 3,614.42, less 682.36 = 2,932.06.
@@ -29,21 +30,27 @@ async function proveSecondEarnerMoveNeedsReference() {
   const control = await read(7, []);
   shows(control, 7, PLAN, 'no deposit');
   assert.deepEqual(permission(control), [1530, 1530], 'hand values without a deposit');
-  const unproven = async (rows, why) => {
+  const unproven = async (rows, why, figures = PLAN) => {
     const reading = await read(7, rows);
-    shows(reading, 7, PLAN, why);
-    assert.deepEqual(reading.period(PERIOD).pay.filter(row => row.actual != null), [], why + ': nothing is received');
+    shows(reading, 7, figures, why);
+    assert.equal(reading.period(PERIOD).pay.filter(row => row.actual != null).length, figures === PLAN ? 0 : 1, why + ': the deposit, once');
+    assert.deepEqual(reading.pays, [], why + ': no transfer is taken for the pay');
     assert.deepEqual(permission(reading), permission(control), why + ': permission does not move');
   };
   // The payer is named in the other account only, and nothing ties the money that reached Bills to that deposit.
   await unproven([atSource(4, 1337.40), ...moved(5, 1337.40, null), atSource(5, 1290), ...moved(6, 1290, null)], 'two moves without a reference');
-  for (const amount of [1337.40, 2600, 650]) await unproven([atSource(5, amount), ...moved(6, amount, null)], 'one move of ' + amount + ' without a reference');
-  await unproven([atSource(5, 1337.40), ...moved(6, 1337.40, 'QX731', null)], 'the reference is only on the side that sent it');
-  await unproven([atSource(5, 1337.40), ...moved(6, 1337.40, null, 'QX731')], 'the reference is only on the side that received it');
-  await unproven([atSource(5, 1337.40), ...moved(6, 1337.40, 'QX731', 'QX944')], 'two different references');
+  // Changed expectation (2026-12-22): 1,337.40 was the plan too. Half the plan or twice it is still not one pay.
+  for (const amount of [1337.40, 2600, 650]) await unproven([atSource(5, amount), ...moved(6, amount, null)], 'one move of ' + amount + ' without a reference',
+    amount === 1337.40 ? PAID : PLAN);
+  await unproven([atSource(5, 1337.40), ...moved(6, 1337.40, 'QX731', null)], 'the reference is only on the side that sent it', PAID);
+  await unproven([atSource(5, 1337.40), ...moved(6, 1337.40, null, 'QX731')], 'the reference is only on the side that received it', PAID);
+  await unproven([atSource(5, 1337.40), ...moved(6, 1337.40, 'QX731', 'QX944')], 'two different references', PAID);
 
-  // Not in Bills yet: the plan's amount stands, over plan, under plan and far from it.
-  for (const amount of [1337.40, 1262.60, 2600]) await unproven([atSource(6, amount)], amount + ' only in the other account');
+  // Not in Bills yet. Changed expectation (2026-12-22): it was the plan for all three. Now the amount deposited, over and under plan;
+  // 1,262.60: 2,314.42 + 1,262.60 = 3,577.02, less 682.36 = 2,894.66. Twice the plan is not one pay: the plan.
+  for (const [amount, figures] of [[1337.40, PAID], [1262.60, [3577.02, 2894.66]], [2600, PLAN]]) {
+    await unproven([atSource(6, amount)], amount + ' only in the other account', figures);
+  }
 
   // Controls. The shape that really happens: the payer named in the other account, then the same amount in Bills 0, 1 or 2 days
   // later, one reference on both sides. Once, at the amount deposited.

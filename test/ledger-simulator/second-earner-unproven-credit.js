@@ -45,12 +45,12 @@ async function proveSecondEarnerUnprovenCredit() {
       [date(DAY), 'live', [], income, 0, surplus], why);
     assert.equal(reading.recommendation.defaultView.billsAccountPeriodBalance.futureIncome, 0, why + ': the payday is not added again');
   }
-  // The transfer is 7.40 short of the employer's deposit, so it is not that deposit and adds nothing. Changed expectation
-  // (independent check of job D). It was 3,651.82 and 2,969.46, from the deposit at the source. "Pay sitting only in the other
-  // household account changes nothing yet": 2,314.42 + 1,300.00 = 3,614.42 and Surplus 2,932.06.
+  // The transfer is 7.40 short of the employer's deposit, so it is not that deposit and adds nothing. The deposit itself, posted at
+  // the source under the bank's word for pay, counts at the amount deposited while it waits (D175, 2026-12-21; before, the plan's
+  // 3,614.42 and 2,932.06 stood until the pay reached Bills): 2,314.42 + 1,337.40 = 3,651.82 and Surplus 2,969.46.
   const fee = await read(DAY, [atSource(4, 1337.40), ...moved(5, 1330)]);
   assert.deepEqual([fee.asOf, fee.plan, fee.pays, fee.period(PERIOD).income, fee.period(PERIOD).other, fee.period(PERIOD).surplus],
-    [date(DAY), 'live', [], 3614.42, 0, 2932.06], 'a transfer short of the deposit');
+    [date(DAY), 'live', [], 3651.82, 0, 2969.46], 'a transfer short of the deposit');
   assert.equal(fee.period(PERIOD).row.alreadyInCash, false);
   // Control: the same credit proven to be the pay is still the pay.
   assert.deepEqual((await read(DAY, [pay(DAY, 1337.40)])).pays, ['2026-10-15:1337.4']);
