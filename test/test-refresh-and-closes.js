@@ -47,6 +47,23 @@ const tests = {
     const [r] = await play(driver, cases.paidEarlyOrLate);
     assert.deepEqual([r.surplus, r.bills.phone, r.period('2026-09-18').spent], [95, 'due', 890]);
   },
+  async 'a card purchase that shows up late still counts in the period it belongs to'() {
+    const r = await play(driver, cases.lateCard);
+    assert.deepEqual(row(r[0].period('2026-09-18'), 'surplus', 'spent', 'saved'), [1948, 820, true]);
+    // 3100 - 250 - (820 + 80) - 82 = 1868, and none of it is in the new period.
+    for (const x of r.slice(1)) {
+      assert.deepEqual(row(x.period('2026-09-18'), 'surplus', 'spent'), [1868, 900]);
+      assert.deepEqual([x.surplus, x.spent], [95, 0]);
+    }
+  },
+  async 'a late card hold joins the closed period when it posts, once'() {
+    const r = await play(driver, cases.lateCardHold);
+    assert.deepEqual(r.map(x => x.period('2026-09-18').spent), [820, 820, 900, 900]);
+  },
+  async 'a posted copy of a card purchase already counted while pending is not added again'() {
+    const r = await play(driver, cases.lateCardCopy);
+    for (const x of r) assert.deepEqual(row(x.period('2026-09-18'), 'surplus', 'spent'), [1868, 900]);
+  },
 };
 (async () => {
   await driver.ready;

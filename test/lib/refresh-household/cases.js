@@ -19,4 +19,18 @@ module.exports = {
   // The same payment with no trace of a September phone payment: it may be September's, paid late.
   paidEarlyOrLate: { drop: e => due('phone', '2026-10-15')(e) || (e.kind === 'hist' && e.rows[0].cat === 'Phone'),
     rows: at => [groceries(82000, '2026-09-25', at), phone('2026-10-01', at, NOTE)], reads: [['2026-10-02', 12]] },
+  // Finding 6: a card purchase of Oct 1 reaches the ledger on Oct 3, after the Sep 18 period closed.
+  lateCard: { rows: at => [groceries(82000, '2026-09-25', at),
+    { acct: 'travelvisa', date: '2026-10-01', cents: 8000, from: at('2026-10-03', 8) }],
+    reads: [['2026-10-02', 7.5], ['2026-10-03', 12], ['2026-10-05', 12]] },
+  // The same purchase was already counted while pending; its posted copy has a new id and no link. Never twice.
+  lateCardCopy: { rows: at => [groceries(82000, '2026-09-25', at),
+    { id: 9101, acct: 'travelvisa', date: '2026-10-01', cents: 8000, pending: true, plaid: 'P1', from: at('2026-10-01', 12), until: at('2026-10-03', 8) },
+    { id: 9102, acct: 'travelvisa', date: '2026-10-01', cents: 8000, plaid: 'S1', from: at('2026-10-03', 8) }],
+    reads: [['2026-10-02', 7.5], ['2026-10-03', 12]] },
+  // Finding 6: the late card purchase shows up as a hold first (Oct 3) and posts under a new, linked id on Oct 5.
+  lateCardHold: { rows: at => [groceries(82000, '2026-09-25', at),
+    { id: 9101, acct: 'travelvisa', date: '2026-10-01', cents: 8000, pending: true, plaid: 'P1', from: at('2026-10-03', 8), until: at('2026-10-05', 8) },
+    { id: 9102, acct: 'travelvisa', date: '2026-10-01', cents: 8000, plaid: 'S1', pplaid: 'P1', from: at('2026-10-05', 8) }],
+    reads: [['2026-10-02', 7.5], ['2026-10-03', 12], ['2026-10-05', 12], ['2026-10-06', 12]] },
 };

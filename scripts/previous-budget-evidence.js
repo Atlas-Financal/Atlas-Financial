@@ -128,12 +128,16 @@ function replaced(old, ref, base, next, payload) {
       && tx.plaidTransactionId === final.plaidPendingTransactionId && tx.date === old.date));
 }
 
+// A household purchase paid from a chequing account or a card. Card feeds often show one a few days late.
+const PURCHASE_ROLES = new Set(['household-cash', 'revolving-credit']);
+
 // A different reference can accompany a category edit. A matching
 // signature is only a reason to withhold a claim, never to attribute it.
-function purchaseKeys(observation, prior) {
+function purchaseKeys(observation, prior, lateHolds = new Set()) {
   const keys = new Set(prior);
   for (const row of observation.transactions) {
-    if (row.date >= observation.start && row.date <= observation.end && row.accountRole === 'household-cash') {
+    if (lateHolds.has(row.coverageRef)) continue;
+    if (row.date >= observation.start && row.date <= observation.end && PURCHASE_ROLES.has(row.accountRole)) {
       keys.add(purchaseKey(row.atlasAccountId, row.date, row.originalMerchant, row.amount));
     }
   }
@@ -204,7 +208,7 @@ function advance(previous, display, activity, payload) {
       // A category edit or a new provider ID for an old purchase
       // is not evidence of a new debit.
       if (previous.seen.has(ref) || entry.pending || !(entry.amount > 0)
-          || entry.role !== 'household-cash' || !entry.merchant
+          || !PURCHASE_ROLES.has(entry.role) || !entry.merchant
           || previous.purchases.has(purchaseKey(entry.account, entry.date, entry.merchant, entry.amount))
           || [...next.byRef].some(([key, row]) => key !== ref && row?.date === entry.date
             && row.atlasAccountId === entry.account && row.originalMerchant === entry.merchant
@@ -224,9 +228,14 @@ function advance(previous, display, activity, payload) {
     && [...old.entries].every(([ref, pair]) => isDeepStrictEqual(now.entries.get(ref), pair));
   const review = rows.length || addedPair ? { start: base.start, end: base.end, originalReadAt: base.checkedAt, rows,
     ...(addedPair ? { transfer: { date: now.date, original: old.total, total: now.total } } : {}) } : null;
+  // A purchase first shown after the close as a hold has not been counted anywhere. Do not remember it as an old one, or
+  // its own posting would be refused as a copy.
+  const lateHolds = new Set([...next.byRef].filter(([ref, row]) => !previous.seen.has(ref) && row
+    && row.savingsPostingEvidence === 'pending' && row.date >= next.start && row.date <= next.end
+    && PURCHASE_ROLES.has(row.accountRole)).map(([ref]) => ref));
   const seen = new Set(previous.seen);
-  for (const ref of next.byRef.keys()) seen.add(ref);
-  return { ...previous, seen, purchases: purchaseKeys(next, previous.purchases), verified, review, checkedAt };
+  for (const ref of next.byRef.keys()) if (!lateHolds.has(ref)) seen.add(ref);
+  return { ...previous, seen, purchases: purchaseKeys(next, previous.purchases, lateHolds), verified, review, checkedAt };
 }
 
 module.exports = { advance };
