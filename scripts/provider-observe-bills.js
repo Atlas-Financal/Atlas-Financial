@@ -15,6 +15,8 @@ module.exports = function bindProviderObserveBills({
   billDebitAmountConsistent,
   billDebitPlausibleForRule,
   billPaymentIsItsOwn,
+  NOT_HELD,
+  withKeptNo,
   calendarDaysBetween,
   candidateTransactionIds,
   categoryNameConfirmed,
@@ -645,7 +647,7 @@ function nearDueBillCandidateIds(collapsed, opts, linkedLocalIds, existingLocalI
         const history = opts.billHistoryTransactions || [], answer = { billId: 'held:' + f.id, date: f.date, usual: null, paid: null,
           ids: [String(tx.providerTransactionId)] }, kept = opts.billPieces?.get(answer.ids[0]);
         if (kept && kept.billId === answer.billId && kept.date === answer.date) return true;
-        const held = known(history);
+        const held = withKeptNo({ billPieces: opts.billPieces, refusals: history.length ? opts.heldAnswers : null, billHistoryTransactions: history }, NOT_HELD, f.id, tx, f.date, from => known(from.billHistoryTransactions));
         if (held && f.late && opts.heldAnswers && !known([])) opts.heldAnswers.push(answer);
         return held;
       });
