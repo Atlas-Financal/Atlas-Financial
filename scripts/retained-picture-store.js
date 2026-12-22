@@ -38,16 +38,16 @@ const SOURCE = 'live';
 const MAX_BYTES = 8 * 1024 * 1024;
 const RESTORE_WAIT_MS = 4000;
 // A restore and a save both validate in the background (the restore's caller waits only RESTORE_WAIT_MS; a save runs after
-// the refresh has published), so each may take as long as a refresh may run (LIVE_REFRESH_TIMEOUT_MS, 150 s in
+// the refresh has published), so each may take as long as a refresh may run (LIVE_REFRESH_TIMEOUT_MS, 240 s in
 // server-live-refresh.js). The real picture validates in 36 to 39 s: the 30 s bound made the restore time out
 // (ignored-validation-timeout, fixed for restore in #2361) and, on the second boot, the save too
 // (save-validation-timeout at 07:48:42 UTC, #2307), so no fresh picture was ever saved and the next restart restored an old
 // one (#2297).
-const VALIDATION_WAIT_MS = 150000;
+const VALIDATION_WAIT_MS = 240000;
 const RESTORE_VALIDATION_WAIT_MS = VALIDATION_WAIT_MS;
 const SESSION_WAIT_MS = 3000;
 // The existing history holder may run its full worker deadline.
-const BUSY_RETRY_WAIT_MS = 120000;
+const BUSY_RETRY_WAIT_MS = SessionGate.SAVE_LIMIT_MS;
 const RETRY_MS = 5 * 60 * 1000;
 // Bounded cold-start retries when the boot read hits transient archive
 // contention (e.g. CONNECTION LIMIT 1 during a rolling deploy or wake-up).

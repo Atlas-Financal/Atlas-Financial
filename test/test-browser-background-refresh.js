@@ -296,7 +296,7 @@ async function main() {
         console: { ...console, debug() {} },
         setTimeout(fn, ms) {
           if (ms === 8000) return setTimeout(() => {
-            now += mode === 'deadline' ? 155000 : 8000;
+            now += mode === 'deadline' ? 245000 : 8000;
             fn();
           }, 20);
           return setTimeout(fn, ms >= 500 && ms <= 4000 ? 10 : ms);

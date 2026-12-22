@@ -6,7 +6,8 @@ const { Worker, isMainThread, parentPort, workerData } = require('node:worker_th
 const { performance } = require('node:perf_hooks');
 const StageTiming = require('./refresh-stage-timing');
 const CoverageDiagnostics = require('./coverage-diagnostics');
-const LIVE_REFRESH_TIMEOUT_MS = 150000;
+// The page follows a refresh a little longer (public/app.js) and the kept picture is checked for as long (retained-picture-store.js).
+const LIVE_REFRESH_TIMEOUT_MS = 240000;
 const MAX_ACTIVE_LIVE_REFRESHES = 2;
 // OD-4 (#821, owner 2026-11-11): after a failed provider check, a normal page
 // load shows the retained cohort without asking the provider again only for
@@ -217,6 +218,7 @@ if (!isMainThread) {
   let seenNonEmptyPageSlot = false;
   // Off unless ATLAS_PERIOD_HISTORY_CAPTURE=on; offer() never throws or waits.
   const periodCapture = require('./period-history-refresh-capture').create();
+  const saves = require('./period-history-session-gate').shared;
   const root = path.resolve(__dirname, '..') + path.sep;
   // Private process-local identity only. Never log a key, environment or input.
   const keySalt = crypto.randomBytes(32);
@@ -783,6 +785,7 @@ if (!isMainThread) {
       });
       return;
     }
+    const ended = saves.refreshStarted(); // a save gives way until this worker has exited
     try {
       const worker = job.worker = new Worker(__filename, { workerData: { canonical, evidence: job.evidence,
         priorPostedBillReceipts: job.priorPostedBillReceipts,
@@ -823,6 +826,7 @@ if (!isMainThread) {
       });
       worker.on('exit', () => {
         active.delete(worker);
+        ended();
         if (!job.settled) {
           if (!job.evidence) replayHeld = true;
           finishJob(job, unavailable('live-refresh-unavailable'));
@@ -832,6 +836,7 @@ if (!isMainThread) {
     } catch (_) {
       // A constructor failure is a failed live attempt too: record the hold
       // before settling the job.
+      if (!job.worker) ended();
       if (!job.evidence) replayHeld = true;
       finishJob(job, unavailable('live-refresh-unavailable'));
     }

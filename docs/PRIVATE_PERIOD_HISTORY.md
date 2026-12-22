@@ -458,7 +458,7 @@ public output.
   code), never picture content. Of the restore codes, `ignored-unreadable` means
   only that the picture itself was judged invalid; a validation worker that ran
   out of time or could not run has its own code. A restore's and a save's validation may each run for as long as
-  a refresh may (150 s) because both run in the background; the real picture
+  a refresh may (240 s) because both run in the background; the real picture
   validates in 36 to 39 s. Restore and save lines carry `validationMs`, whole
   milliseconds, never content.
 - **Size**: one row, capped at 8 MiB of UTF-8 bytes.
@@ -588,8 +588,14 @@ in Render); merging it activates nothing.
   exactly one caller per window across every instance and restart. A window
   already claimed means no provider request. So the fleet makes at most six
   attempts per household day, however many instances run.
-- A worker that runs past its time limit is terminated, and the session gate
-  stays held until it has exited.
+- A worker that runs past its time limit (8 minutes, `SAVE_LIMIT_MS` in
+  `scripts/period-history-session-gate.js`, one limit for both writers) is
+  terminated, and the session gate stays held until it has exited.
+- A refresh never waits for a save. While one runs no save starts, and a save
+  that is running when one starts is stopped (`history-capture-yielded`). Each
+  record is written in one transaction, so a stopped save leaves whole records
+  or none. The capture-on-refresh writer starts again by itself after the last
+  refresh; a stopped scheduled attempt has spent its window.
 - The whole attempt holds one archive session, from the closing check through
   the observation and the append. Because the writer role allows one connection,
   an instance that tries while another holds the session is refused before any
@@ -693,6 +699,21 @@ process they now take turns through one gate
 session runs; the other skips that round without spending its retry window and
 is offered again by the next refresh or page. Two server processes sharing one
 role can still refuse each other and simply retry later.
+
+A reading the save refuses (balances too old, missing, unknown or
+conflicting) answers `history-reading-refused`; the next reading is tried again.
+`history-forecast-capture-failed` is a failure of the calculation itself. For both
+one more log line names the stage, the statement, the kind of error and the
+cause, each a fixed word, for example
+`{"type":"period-history-capture-cause","stage":"original","statement":"reading","kind":"refusal","cause":"stale-live-cash-evidence"}`.
+It never carries a figure, a name or an account.
+
+Balances dated the day before the request supply a close as long as that day is
+after the closed period (a weekend, or the hours before the bank's morning
+update). The new period's opening needs balances of the request's own day and
+waits for them without holding up the close. When the first such reading comes
+after payday (a holiday before a weekend), the opening is saved as
+`first-observed` with that later day, never as `original`.
 
 When the store refuses, the `period-history-capture` log line carries the
 connection owner's sanitized `diagnostic`: exactly three fixed fields,

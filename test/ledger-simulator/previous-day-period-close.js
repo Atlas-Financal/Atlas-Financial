@@ -102,8 +102,8 @@ function memoryArchive() {
   };
 }
 
-async function scheduled(input, store) {
-  return Auto.runOnce({ canonical: input.data, period, windowStart: rollover, now,
+async function scheduled(input, store, at = now) {
+  return Auto.runOnce({ canonical: input.data, period, windowStart: rollover, now: at,
     openStore: async () => store, buildInput: (data, payload) => ({ ...input, data, payload }),
     // The scheduled writer gets a qualified transport reading here. The
     // archive must validate the supplied evidence again before appending.
@@ -121,7 +121,7 @@ async function provePreviousDayPeriodClose() {
   const automatic = memoryArchive(), online = memoryArchive();
   assert.deepEqual(await scheduled(input, automatic), { closing: 'not-due', provider: true });
   assert.deepEqual(await Capture.captureOnce({ input, store: online, now }),
-    { closing: 'history-closing-date-invalid', opening: 'history-forecast-capture-failed' });
+    { closing: 'history-closing-date-invalid', opening: 'history-reading-refused' });
   assert.deepEqual([automatic.rows, online.rows], [[], []]);
   // Evidence dated after the last day supplies the close, once.
   const next = inventedReading('2026-08-28T07:04:00.000Z');
@@ -153,8 +153,8 @@ async function provePreviousDayPeriodClose() {
   assert.equal((await servedReading(beyondSpan)).qualified, false, 'a previous-day span over 60 minutes is refused');
   for (const refused of [tooOld, afterBalance, partialWindow, beyondSpan]) {
     const empty = memoryArchive();
-    assert.deepEqual(await scheduled(refused, empty), { closing: 'history-forecast-capture-failed', provider: true });
-    assert.equal((await Capture.captureOnce({ input: refused, store: empty, now })).closing, 'history-forecast-capture-failed');
+    assert.deepEqual(await scheduled(refused, empty), { closing: 'history-reading-refused', provider: true });
+    assert.equal((await Capture.captureOnce({ input: refused, store: empty, now })).closing, 'history-reading-refused');
     assert.equal(empty.rows.length, 0);
   }
 
@@ -186,7 +186,7 @@ async function provePreviousDayPeriodClose() {
     'same-day server reading beyond the limit stays refused');
 }
 
-module.exports = { provePreviousDayPeriodClose };
+module.exports = { provePreviousDayPeriodClose, inventedReading, servedReading, memoryArchive, scheduled };
 
 if (require.main === module) {
   provePreviousDayPeriodClose().then(

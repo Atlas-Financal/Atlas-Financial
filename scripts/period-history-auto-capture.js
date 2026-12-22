@@ -50,7 +50,7 @@ const SLOT_WINDOW_MS = TICK_MS;
 const MAX_PROVIDER_ATTEMPTS_PER_DAY = SLOT_HOURS.length;
 const HOUSEHOLD_TIME_ZONE = 'America/Vancouver';
 const OBSERVATION_TIMEOUT_MS = 150000;
-const WORKER_TIMEOUT_MS = 240000;
+const WORKER_TIMEOUT_MS = SessionGate.SAVE_LIMIT_MS;
 const SAVED = new Set(['appended', 'duplicate', 'already-captured']);
 
 function enabled(env) { return !!env && env[FLAG] === 'on' && env[Capture.FLAG] === 'on'; }
@@ -211,17 +211,21 @@ function create({ env = process.env, loadCanonical, closeKnown, clock = () => Da
   let running = false, savedKey = null, triedSlot = null;
   const makeWorker = spawn || (data => new Worker(__filename, { workerData: { periodHistoryAutoCapture: true, ...data }, env }));
   // Resolves only once the worker has exited, so the caller holds the session
-  // gate for as long as the worker can touch the archive. A timed-out worker
-  // is terminated and waited for, never left running.
+  // gate for as long as the worker can touch the archive. A worker that timed
+  // out, or that a starting refresh stops, is terminated and waited for, never
+  // left running.
+  let stop = null;
   const launch = run || (data => new Promise(resolve => {
     let worker, timer, message = null, settled = false;
     const finish = () => { if (settled) return; settled = true; clearTimeout(timer); resolve(message); };
+    stop = closing => {
+      if (message) return;
+      message = { closing, provider: true };
+      Promise.resolve().then(() => worker.terminate()).catch(() => {}).then(finish);
+    };
     try {
       worker = makeWorker(data);
-      timer = setTimeout(() => {
-        message = { closing: 'history-capture-timeout', provider: true };
-        Promise.resolve().then(() => worker.terminate()).catch(() => {}).then(finish);
-      }, workerTimeoutMs);
+      timer = setTimeout(() => stop('history-capture-timeout'), workerTimeoutMs);
       worker.once('message', value => { if (!message) message = value; });
       worker.once('error', () => {});
       worker.once('exit', finish);
@@ -244,7 +248,8 @@ function create({ env = process.env, loadCanonical, closeKnown, clock = () => Da
       if (!slot) return 'outside-window';
       if (bootedAt > slot.opened) return 'started-mid-window';
       if (slot.key === triedSlot) return 'window-used';
-      release = gate.tryAcquire();
+      if (gate.afterRefresh?.()) return 'busy';
+      release = gate.tryAcquire(() => stop && stop('history-capture-yielded'));
       if (!release) return 'busy';
       running = mine = true;
       triedSlot = slot.key;

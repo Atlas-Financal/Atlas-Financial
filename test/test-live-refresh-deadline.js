@@ -27,14 +27,14 @@ async function stalled(mode,fn){
  finally{provider.closeAllConnections();await new Promise(resolve=>provider.close(resolve));}
 }
 (async()=>{
- check(Refresh.LIVE_REFRESH_TIMEOUT_MS,150000,'finite compatibility refresh budget');
+ check(Refresh.LIVE_REFRESH_TIMEOUT_MS,240000,'finite compatibility refresh budget');
  check(Refresh.MAX_ACTIVE_LIVE_REFRESHES,2,'distinct worker concurrency is bounded without a completed data cache');
  await stalled('trickle',async(env,state)=>{
   const controller=new AbortController(),scheduled=[],original=setTimeout;
   global.setTimeout=(fn,ms,...args)=>{scheduled.push(ms);return original(fn,ms,...args);};
   let work;try{work=Refresh.serve(canonical,env,{signal:controller.signal,timeoutMs:300000});}finally{global.setTimeout=original;}
   controller.abort();await assert.rejects(work,error=>error.code==='live-refresh-cancelled');checks++;
-  check(scheduled[0],150000,'caller cannot raise the finite production cap');
+  check(scheduled[0],240000,'caller cannot raise the finite production cap');
   await pause(150);check(state.active,0,'cap proof cancellation leaves no provider work');
  });
  const mock=await startMockProvider('ok');

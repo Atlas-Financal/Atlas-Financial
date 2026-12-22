@@ -108,6 +108,26 @@ const STAGE = /^\.stage-[a-f0-9]{32}$/;
 const capturedEngineCommits = new WeakMap();
 
 function fail(code) { const e = new Error(code); e.code = code; throw e; }
+// Why a capture could not be computed, in one log line of fixed words: the stage (which of a save's readings), the
+// statement, the kind of error and the cause. Never the error's own text, a name, a day or an amount.
+// A reading that is refused is an answer about the bank's evidence, not a crash, and has its own returned code.
+const REFUSED_READINGS = [['stale-live-cash-evidence'], ['missing-live-cash-evidence'], ['unknown-live-cash-evidence'],
+  ['conflicting-live-cash-evidence'], ['pending-freshness-unproven'], ['same-day-event-representation-unknown'],
+  ['The overlay would leave the opening cash incomplete', 'opening-cash-incomplete']];
+const KNOWN_FAULTS = [['observation-input-invalid'], ['forecast-build-mismatch'], ['history-date-invalid'],
+  ['Live overlay must not rewrite plan', 'plan-rewritten'], ['The household cash-walk allowance', 'daily-allowance-unavailable'],
+  ['Invalid fixed interest minimum', 'fixed-interest-minimum-invalid'],
+  ['Invalid bill fundingAccount contract', 'bill-funding-account-invalid']];
+function captureFailed(stage, statement, error) {
+  const text = typeof error?.message === 'string' ? error.message : '';
+  const listed = rows => rows.find(([start]) => text.startsWith(start));
+  const refused = statement === 'reading' && listed(REFUSED_READINGS), known = refused || listed(KNOWN_FAULTS);
+  const kind = refused ? 'refusal' : ['TypeError', 'RangeError', 'SyntaxError', 'Error'].includes(error?.name) ? error.name : 'other';
+  try {
+    console.error(JSON.stringify({ type: 'period-history-capture-cause', stage, statement, kind, cause: known ? known.at(-1) : 'unlisted' }));
+  } catch (_) { /* log only */ }
+  fail(refused ? 'history-reading-refused' : 'history-forecast-capture-failed');
+}
 function safeJson(value) {
   try {
     const visit = item => {
@@ -529,9 +549,10 @@ function capture(input, { now = () => new Date() } = {}) {
     ? Forecast.spendingCycle(clean.data.plan, date(clean.periodStart)) : null;
   const evidenceInput = { data: clean.data, payload, accountMap: clean.accountMap, identity: clean.identity, periods: clean.periods,
     ...(closingCycle && closingCycle.end ? { closingDay: closingCycle.end } : {}) };
-  let refreshed, normalized, asOf, forecastOptions, advice;
+  let refreshed, normalized, asOf, forecastOptions, advice, step = 'account-map';
   try {
     Observer.assertLiveMap(clean.accountMap, { data: clean.data });
+    step = 'payload';
     normalized = Observer.normalizeLunchMoneyPayload(payload);
     // A caller holding the raw 200-day history (the operator CLI) derives the
     // record exactly as live does; only the record is kept, never the rows.
@@ -540,21 +561,26 @@ function capture(input, { now = () => new Date() } = {}) {
     // the resulting sanitized evidence; the process-local receipt keys stay out.
     // A refresh replayed from retained evidence hands the observer the proved payer receipts that evidence carries
     // (live-plan.js: priorProofs = payload.provedPayerReceipts); the capture does the same (R48 A).
+    step = 'reading';
     refreshed = Live.fromObservation({ ...evidenceInput, priorPostedBillReceipts: clean.priorPostedBillReceipts,
       ...(Object.hasOwn(payload, 'provedPayerReceipts') ? { provedPayerReceipts: payload.provedPayerReceipts } : {}),
       ...(derives ? { payload: { ...payload, amountHistory: clean.payload.amountHistory } } : {}) },
     { previousDayClosing: kind === 'closing', periodCapture: true });
+    step = 'evidence';
     if (derives) payload.amountFixedDerivation = ObservationMemory.amountFixedDerivation(refreshed.report.derivedAmountFixed);
     if (derives && refreshed.report.billPieces) payload.billPieces = refreshed.report.billPieces;
     // The bill sheet's payment series is a page view, never period history:
     // a captured close keeps no per-bill payment rows (Dale, 2026-11-18).
     if (refreshed.data && refreshed.data.liveOverlay) delete refreshed.data.liveOverlay.billPaymentHistory;
+    step = 'financial-date';
     asOf = date(Operating.asOfFrom(refreshed.data, {}));
+    step = 'forecast-options';
     forecastOptions = Operating.recommendOpts(refreshed.data, {});
     // Retain the caller's existing monthly source; never borrow today's file on replay.
     forecastOptions.periods = clean.periods;
+    step = 'forecast';
     advice = Forecast.recommend(refreshed.data.plan, asOf, forecastOptions);
-  } catch (_) { fail('history-forecast-capture-failed'); }
+  } catch (error) { captureFailed(kind, step, error); }
   if (asOf > Forecast.financialDate(capturedAt)) fail('history-financial-date-in-future');
   const cycle = Forecast.spendingCycle(refreshed.data.plan, clean.periodStart ? date(clean.periodStart) : asOf);
   if (!cycle || (clean.periodStart && cycle.start !== clean.periodStart)) fail('history-period-invalid');
@@ -630,22 +656,25 @@ function latestClosedPeriod(clean) {
   // The named period is the most recent one that has fully ended;
   // earlierEndedPeriods names the ones before it.
   const payload = capturePayload(clean.payload);
-  let refreshed, asOf, priorCycle;
+  let refreshed, asOf, priorCycle, step = 'account-map';
   try {
     Observer.assertLiveMap(clean.accountMap, { data: clean.data });
+    step = 'pay-cycle';
     // The candidate close (the cycle ending before the fetch day's cycle) is
     // judged fresh against its own closing day, as capture() does; capture()
     // then re-checks against the exact selected period.
     const fetchDay = Forecast.financialDate(payload.fetchedAt);
     const fetchCycle = fetchDay ? Forecast.spendingCycle(clean.data.plan, fetchDay) : null;
     priorCycle = fetchCycle && fetchCycle.start ? Forecast.spendingCycle(clean.data.plan, dayBefore(fetchCycle.start)) : null;
+    step = 'reading';
     refreshed = Live.fromObservation({ data: clean.data, payload, accountMap: clean.accountMap,
       identity: clean.identity, periods: clean.periods,
       priorPostedBillReceipts: clean.priorPostedBillReceipts,
       ...(priorCycle && priorCycle.end ? { closingDay: date(priorCycle.end) } : {}) },
     { previousDayClosing: true, periodCapture: true });
+    step = 'financial-date';
     asOf = date(Operating.asOfFrom(refreshed.data, {}));
-  } catch (_) { fail('history-forecast-capture-failed'); }
+  } catch (error) { captureFailed('closing-period', step, error); }
   // At the first post-rollover read the bank can still be dated inside the
   // period being closed. That is not evidence of how it ended: refuse, and let
   // a later reading of the same day, or the next day, save it.

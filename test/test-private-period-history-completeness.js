@@ -581,7 +581,7 @@ try {
     const ok = capture(late(false));
     assert.equal(ok.content.kind, 'actual-correction');
     assert.deepEqual([ok.content.period.start, ok.content.period.end], ['2025-02-01', '2025-02-14']);
-    rejects(() => capture(late(true)), 'history-forecast-capture-failed');
+    rejects(() => capture(late(true)), 'history-reading-refused');
   });
 
   check('the automatic rollover entry point (captureClosing) needs balances dated after the closing day', () => {
@@ -602,7 +602,7 @@ try {
     const fresh = closeRollover(rollover(['2025-02-15', '2025-02-15', '2025-02-15']));
     assert.equal(fresh.content.kind, 'closing', 'balances dated the fetch day are accepted');
     assert.deepEqual([fresh.content.period.start, fresh.content.period.end], ['2025-02-01', '2025-02-14']);
-    rejects(() => closeRollover(rollover(['2025-02-14', '2025-02-13', '2025-02-14'])), 'history-forecast-capture-failed');
+    rejects(() => closeRollover(rollover(['2025-02-14', '2025-02-13', '2025-02-14'])), 'history-reading-refused');
   });
 
   results.forEach(name => console.log('  ok - ' + name));

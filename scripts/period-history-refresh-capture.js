@@ -25,7 +25,8 @@ const SessionGate = require('./period-history-session-gate');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
 const RETRY_MS = 10 * 60 * 1000;
-const WORKER_TIMEOUT_MS = 120000;
+const WORKER_TIMEOUT_MS = SessionGate.SAVE_LIMIT_MS;
+const YIELDED = 'history-capture-yielded';
 const DAY_MS = 86400000;
 const TERMINAL = new Set(['appended', 'duplicate', 'already-captured', 'not-due']);
 
@@ -219,47 +220,60 @@ if (!isMainThread && workerData && workerData.periodHistoryCapture === true) {
 
 // Main-thread owner. One capture worker at a time; a day whose closing and
 // opening both reached a terminal state is not re-attempted; a failed day is
-// retried no sooner than RETRY_MS. Results are logged as fixed codes only.
+// retried no sooner than RETRY_MS. A refresh that starts stops the capture; it
+// is offered again after that refresh, unless a newer reading was. Results are
+// logged as fixed codes only.
 function create({ log = line => console.log(line), clock = () => Date.now(), spawn, gate = SessionGate.shared } = {}) {
   let running = false, doneDay = null, doneTransfers = null, lastAttempt = -Infinity, lastTransfers = null;
   let deferred = null;
   const start = spawn || ((data, env) => new Worker(__filename, { workerData: data, env }));
+  // Keep the newest offer until `free` resolves; it already has its payload.
+  // Whoever took the session first by then is waited for as well.
+  function later(request, free) {
+    if (!deferred) free.then(() => {
+      const next = deferred, held = gate.currentRelease?.();
+      deferred = null;
+      if (held) later(next, held); else offer(next);
+    });
+    deferred = request;
+    return 'busy';
+  }
   // A qualified transfer can arrive during the first close or an archive read.
-  // Keep the newest such offer for the session release; it already has its payload.
   function busy(request) {
     const held = gate.currentRelease?.();
-    if (held && request.transferPeriods?.length) {
-      if (!deferred) held.then(() => {
-        const next = deferred;
-        deferred = null;
-        if (next) offer(next);
-      });
-      deferred = request;
-    }
-    return 'busy';
+    return held && request.transferPeriods?.length ? later(request, held) : 'busy';
   }
   function offer(request = {}) {
     const { canonical, evidence, env, day, transferPeriods = [], closeWaits = false } = request;
     let release = null;
     try {
       if (!env || env[FLAG] !== 'on') return 'disabled';
+      const refreshing = gate.afterRefresh?.();
+      if (refreshing) return later(request, refreshing);
       if (running) return busy(request);
       const transfers = JSON.stringify(transferPeriods);
       if (day && day === doneDay && transfers === doneTransfers) return 'done';
       if (clock() - lastAttempt < RETRY_MS && (!transferPeriods.length || transfers === lastTransfers)) return 'throttled';
       if (!evidence || !evidence.payload || !canonical) return 'no-evidence';
+      let worker, finish, ended = null;
+      const end = reason => {
+        if (ended) return;
+        ended = { closing: reason, opening: reason };
+        // The stopped worker may still own the only archive session.
+        // Wait for termination or exit; rejection itself proves neither.
+        if (worker) Promise.resolve().then(() => worker.terminate()).then(() => finish(ended), () => {});
+      };
       // The archive role allows one session: a read in flight owns it. Skip
       // this offer without spending the retry window; the next refresh offers
       // again.
-      release = gate.tryAcquire();
+      release = gate.tryAcquire(() => end(YIELDED));
       if (!release) return busy(request);
       running = true; lastAttempt = clock(); lastTransfers = transfers;
       // Deferred: no capture work, clone or worker start runs inside the
       // caller's publication turn.
       setImmediate(() => {
-        let worker, timer, settled = false, timedOut = false;
-        const timeout = { closing: 'history-capture-timeout', opening: 'history-capture-timeout' };
-        const finish = outcome => {
+        let timer, settled = false;
+        finish = outcome => {
           if (settled) return;
           settled = true; running = false; clearTimeout(timer); release();
           const ok = outcome && TERMINAL.has(outcome.closing) && TERMINAL.has(outcome.opening) && outcome.remaining !== true;
@@ -270,20 +284,19 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
             opening: outcome && typeof outcome.opening === 'string' ? outcome.opening : 'history-capture-failed',
             ...(outcome?.remaining === true ? { remaining: true } : {}),
             ...(diagnostic ? { diagnostic } : {}) }));
+          if (outcome?.closing !== YIELDED) return;
+          lastAttempt = -Infinity;
+          if (!deferred) later(request, gate.afterRefresh() || Promise.resolve());
         };
+        if (ended) return finish(ended);
         try {
           worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload, transferPeriods, ...(closeWaits ? { closeWaits } : {}),
             priorPostedBillReceipts: evidence.postedBillReceipts }, env);
-          timer = setTimeout(() => {
-            timedOut = true;
-            // The timed-out worker may still own the only archive session.
-            // Wait for termination or exit; rejection itself proves neither.
-            Promise.resolve().then(() => worker.terminate()).then(() => finish(timeout), () => {});
-          }, WORKER_TIMEOUT_MS);
+          timer = setTimeout(() => end('history-capture-timeout'), WORKER_TIMEOUT_MS);
           if (timer.unref) timer.unref();
-          worker.once('message', value => { if (!timedOut) finish(value); });
-          worker.once('error', () => { if (!timedOut) finish(null); });
-          worker.once('exit', () => finish(timedOut ? timeout : null));
+          worker.once('message', value => { if (!ended) finish(value); });
+          worker.once('error', () => { if (!ended) finish(null); });
+          worker.once('exit', () => finish(ended));
           // An in-flight capture never holds process shutdown. Its store
           // write is one BEGIN..COMMIT, so an exit mid-capture keeps nothing
           // partial, and the next refresh after restart offers the day again.

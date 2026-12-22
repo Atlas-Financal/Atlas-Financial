@@ -937,7 +937,7 @@ const App = (() => {
       const controller = new AbortController();
       const active = { controller, timer: null };
       follow = active;
-      const deadline = Date.now() + 155000; // does not extend the server worker's 150s budget
+      const deadline = Date.now() + 245000; // does not extend the server worker's 240s budget
       let delay = 500;
       const current = () => active === follow && !controller.signal.aborted && DATA === previous;
       const finish = (message) => {
