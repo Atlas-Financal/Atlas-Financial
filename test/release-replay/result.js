@@ -31,6 +31,7 @@ const CAUSES = [
   ['A bill cheaper than planned stays due', f => /bill (gas due 11-10|hydro due 12-19)/.test(f.what) || (/other-spending/.test(f.what) && (between(f, '2026-11-10', '2026-11-19') || between(f, '2026-12-21', '2026-12-31')))],
   ['The phone bill in two pieces never settles', f => /bill phone/.test(f.what) || (/other-spending/.test(f.what) && (between(f, '2026-11-03', '2026-11-05') || between(f, '2026-12-04', '2026-12-17') || f.day >= '2027-01-03'))],
   ['A top-up seen on one side counts as spending', f => f.day === '2026-10-31' && !/^Surplus/.test(f.what)],
+  ['A line of credit payment with no note yet counts twice', f => f.day === '2026-12-01' && /other-spending|^Budget line/.test(f.what)],
   ['The second pay is not recognised, and the page sticks Nov 27-29', f => f.what === 'second pay' || (/ledger is on the page|page is stuck/.test(f.what) && between(f, '2026-11-20', '2026-12-03'))],
   ['A reversed card minimum, and the page sticks Dec 11-13', f => f.period === 4 && (/^emerald paid back|^Credit held back/.test(f.what) || /ledger is on the page|page is stuck/.test(f.what))],
   ['A hold that drops and comes back makes the page stick', f => f.period === 5 && /ledger is on the page|page is stuck/.test(f.what)],
