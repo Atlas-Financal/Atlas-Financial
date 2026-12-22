@@ -3933,6 +3933,9 @@
             { ...marked, weeklyVariable: weeklyCap, horizonDays: horizon.days, viewDays: horizon.days, seq: sequence }).feasible),
       }, planOptions, plan), plan, asOf, planOptions, horizon.days, weeklyCap), plan, asOf, planOptions);
       withholdUnprovenCreditMovable(qualified, withUnnamedCreditsMarked(plan, asOf, planOptions));
+      // Bills still opens at the bank balance; whether it then runs short is read without a credit nobody has identified (billsCashRisk).
+      const billsReading = billsAccountReadingByPublication.get(defaultView.billsAccountPeriodBalance);
+      if (billsReading) billsReading.unidentified = roundCent((currentPeriodActualsPacket(withUnnamedCreditsMarked(plan, asOf, planOptions))?.transactions || []).reduce((sum, tx) => tx?.unprovenSecondPay === true && tx.atlasAccountId === BILLS_ACCOUNT_ID ? sum - tx.amount : sum, 0));
       publishCashAssessments(qualified, asOf, savingsClosingWalks.get(payPeriodTimelinePack.views),
         savingsFunding ? operatingPaths : null, paydayOpts);
       return qualified;
@@ -3948,10 +3951,10 @@
     if (!evidence?.observed || !Array.isArray(evidence.datedCash) || b.status !== 'ready'
         || b.accountId !== BILLS_ACCOUNT_ID || b.asOf !== household.asOf || b.observedAsOf !== b.asOf
         || b.start !== view.start || b.end !== view.end) return null;
-    const open = savingsCents(b.observedCash, true), close = savingsCents(b.amount, true);
+    const open = savingsCents(b.observedCash, true), close = savingsCents(evidence.unidentified ? roundCent(b.amount - evidence.unidentified) : b.amount, true);
     const undated = [evidence.sortedPendingOut, b.household?.remaining, b.additionalCardCash].map(n => savingsCents(n));
     if (open == null || close == null || undated.some(n => n == null)) return null;
-    const changes = new Map([[b.asOf, 0], [b.end, 0]]);
+    const changes = new Map([[b.end, 0], [b.asOf, -Math.round((evidence.unidentified || 0) * 100)]]);
     for (const event of evidence.datedCash) {
       const cents = savingsCents(event.amount, true);
       if (cents == null || !savingsDate(event.date) || event.date > b.end) return null;
