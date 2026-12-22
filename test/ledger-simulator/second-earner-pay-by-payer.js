@@ -32,13 +32,14 @@ const moved = (when, amount, sent = 'QX731', received = sent) => [
   posting('studio', amount, 'Transfer', sent ? sent + ' TFR-TO' : 'Invented move', when),
   posting('bills', -amount, 'Transfer', received ? received + ' TFR-FR' : 'Invented move', when)];
 
-async function read(day, rows, payday = 15) {
+async function read(day, rows, payday = 15, adjust) {
   const event = { start: 0, rows, entries: rows.filter(row => !row.pending).map(row => ({ ...row, day: row.when })),
     configure(w) {
       w.income.push({ id: salaryId, label: 'Invented salary', day: payday, frequency: 'monthly', amount: PLANNED, confidence: 'confirmed' });
       w.identityRules.push({ eventId: salaryId, direction: 'credit', atlasAccountId: 'chequing-a', transactionKind: 'transfer',
         settlesWhen: 'near-scheduled-amount-and-payday', amountToleranceDollars: 5, postingBusinessDays: 3,
         counterpartExternalId: 'sim-studio', salaryReceiptPayeePatterns: [employer] });
+      adjust?.(w);
     } };
   const { data } = await observation(SEED, day, [event]);
   const page = await loadStackPage({ data });

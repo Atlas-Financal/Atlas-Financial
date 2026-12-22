@@ -54,4 +54,4 @@ async function proveSecondEarnerUnprovenCreditMovable() {
   assert.equal(plan(identified).permission, 1992.86, 'identified: permission as before');
 }
 
-module.exports = { proveSecondEarnerUnprovenCreditMovable };
+module.exports = { proveSecondEarnerUnprovenCreditMovable, every };
