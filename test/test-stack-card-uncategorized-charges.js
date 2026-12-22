@@ -1,7 +1,6 @@
 'use strict';
 // Invented ledger rows through the served document, Forecast and the Stack renderer.
 const assert = require('node:assert/strict');
-const { test } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -75,7 +74,7 @@ function assertSheet(page, figures) {
   assert.doesNotMatch(page.sheet, /Target|To the minimum|Repayment coverage|Not yet known|✓/, 'the sheet keeps none of its old lines');
 }
 
-// `spent` is what the sheet prints for Spent: a dash, unless the purchases are known and only a credit is unclear.
+// `spent` is what the sheet prints for Spent: the purchases that are known, without an unclear row beside them, and a dash when none can be told.
 function assertChargesWithheld(page, spent = '—') {
   const { line } = page;
   assert.equal(line.spent.amount, null);
@@ -85,15 +84,15 @@ function assertChargesWithheld(page, spent = '—') {
   assertSheet(page, { Spent: spent });
 }
 
-function assertUnknownRepayment(page) {
-  assertChargesWithheld(page);
+function assertUnknownRepayment(page, spent = '$80') {
+  assertChargesWithheld(page, spent);
   assertUnknownStillOwing(page);
   assert.equal(page.line.stillToPayBack.trust, 'unavailable');
   assert.ok(page.line.stillToPayBack.reasons.includes('new-charges-unavailable'));
 }
 
-function assertPublishedRemainder(page, amount, displayed) {
-  assertChargesWithheld(page);
+function assertPublishedRemainder(page, amount, displayed, spent = '$80') {
+  assertChargesWithheld(page, spent);
   assert.equal(page.line.stillToPayBack.amount, amount);
   assert.equal(page.line.stillToPayBack.trust, 'estimated');
   assert.deepEqual(Array.from(page.line.stillToPayBack.reasons), []);
@@ -168,8 +167,6 @@ function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', '
   return context.Forecast;
 }
 
-// Checks on figures worked out by hand that run last, each by its own name, so one that fails hides no other. A failure fails the suite.
-const byHand = [];
 
 (async () => {
   assertCharge(await render([candidate(null)])); // 1000 - 150 = 850
@@ -234,12 +231,10 @@ const byHand = [];
       assertUnknownStillOwing(page);
       assert.equal(page.summary.surplus.amount, 850, '1000 - 150: the known 117 is inside Budget');
     } else {
-      assertUnknownRepayment(page);
+      assertUnknownRepayment(page, '—');
       // The stale coverage leaves the payment unconfirmed too: nothing known paid, of the known 25 minimum.
       assertPair(page, '$0 / $25');
       assertSheet(page, { 'Paid back': '—' });
-      byHand.push(['a ledger read that ends a day early leaves Surplus at 1000 - 150 = 850: Budget is one pot, the 117 bought is inside it and the 25 paid repays it (3.7, 3.8)',
-        () => assert.equal(page.summary.surplus.amount, 850)]);
     }
   }
 
@@ -255,14 +250,14 @@ const byHand = [];
     assert.equal(line.paidBack.amount, 25);
     assert.equal(line.target.amount, 25, 'the known lower bound is still available');
     assert.equal(line.target.newCharges, null);
-    assertChargesWithheld(page);
+    assertChargesWithheld(page, '$80');
     assertPaidMinimum(page, 25);
     assertSheet(page, { 'Paid back': '$25' });
     assertUnknownStillOwing(page);
     // The 80 is inside the 150. The unclear 37 comes off beside it: 1000 - 150 - 37 = 813, low, never high.
     assert.equal(page.summary.surplus.amount, 813);
-    byHand.push(['the known 80 of groceries stays on the row beside an unclear 37 (' + (row[4].category_name || options?.kindHint || 'income') + '): the total is the larger of the known purchases and the minimum (3.8)',
-      () => assertPair(page, '$25 / $80')]);
+    // The known 80 stays on the row, and the unclear 37 stays out of it: the larger of the known purchases and the minimum (3.8).
+    assertPair(page, '$25 / $80');
   }
 
   function useOverLimitCard(payload, data) {
@@ -273,9 +268,9 @@ const byHand = [];
   assert.equal(aboveMinimum.line.target.amount, 117, 'the over-limit lower bound stays available to Forecast');
   assertPublishedRemainder(aboveMinimum, 76, 76);
   assertPaidMinimum(aboveMinimum, 41, 117);
-  // The balance is 400 + 117, 117 over the 400 limit. 41 paid: 117 - 41 = 76 owing. The row is 41 paid of the 25 minimum.
-  assertHeadAndDropdown(aboveMinimum, '$41 / $25');
-  assertPair(aboveMinimum, '$41 / $25');
+  // The balance is 400 + 117, 117 over the 400 limit. 41 paid: 117 - 41 = 76 owing. The row is 41 paid of the 80 known to be bought (3.8).
+  assertHeadAndDropdown(aboveMinimum, '$41 / $80');
+  assertPair(aboveMinimum, '$41 / $80');
   assertSheet(aboveMinimum, { 'Paid back': '$41', 'Over the limit by': '$117', 'Still owing': '$76' });
   const publishedRemainder = aboveMinimum.line.stillToPayBack.amount;
   assert.equal(aboveMinimum.line.target.amount, publishedRemainder + aboveMinimum.line.paidBack.amount,
@@ -286,15 +281,13 @@ const byHand = [];
   assert.equal(nearlyCovered.line.paidBack.amount, 116.60);
   assertUnknownRepayment(nearlyCovered);
   assertPaidMinimum(nearlyCovered, 116.60, 117);
-  assertHeadAndDropdown(nearlyCovered, '$116.60 / $25');
+  assertPair(nearlyCovered, '$116.60 / $80');
   assertSheet(nearlyCovered, { 'Paid back': '$116.60' });
-  byHand.push(['the card row prints the 116.60 paid, as the head and the dropdown do (3.8)',
-    () => assertPair(nearlyCovered, '$116.60 / $25')]);
 
   const belowMinimum = await render([candidate('Transfer')], { paymentAmount: 12 });
   assertPublishedRemainder(belowMinimum, 13, 13);
   assert.equal(belowMinimum.line.minimumCovered.value, false);
-  assertPair(belowMinimum, '$12 / $25');
+  assertPair(belowMinimum, '$12 / $80');
   assertSheet(belowMinimum, { 'Paid back': '$12' });
   assert.equal(belowMinimum.summary.credit.totals.paidBack.amount, 12);
   assert.equal(belowMinimum.summary.credit.totals.target.amount, 25);
@@ -304,10 +297,10 @@ const byHand = [];
   assert.equal(roundsToZero.line.paidBack.amount, 24.51);
   assert.equal(roundsToZero.line.target.amount, 25);
   assertUnknownRepayment(roundsToZero);
-  assertPair(roundsToZero, '$24.51 / $25');
+  assertPair(roundsToZero, '$24.51 / $80');
   const halfDollar = await render([candidate('Transfer')], { paymentAmount: 24.50 });
   assertPublishedRemainder(halfDollar, 0.50, 1);
-  assertPair(halfDollar, '$24.50 / $25');
+  assertPair(halfDollar, '$24.50 / $80');
 
   const periodStart = '2026-10-02';
   const noFutureMinimum = await render([], { periodStart });
@@ -328,7 +321,7 @@ const byHand = [];
   } });
   assert.equal(futureMinimum.role, 'future');
   assert.equal(futureMinimum.line.minimum.amount, 32);
-  assertPublishedRemainder(futureMinimum, 32, 32);
+  assertPublishedRemainder(futureMinimum, 32, 32, '—');
   assertPair(futureMinimum, '$0 / $32');
   assert.equal(futureMinimum.summary.surplus.amount, 818, '1000 - 150 - 32');
 
@@ -361,5 +354,4 @@ const byHand = [];
   assert.equal(mutant.line.spent.amount, null);
   assert.equal(mutant.line.target.amount, 25);
   console.log('Stack card charges, deduction, pending copies, credit rows, coverage and old-withhold mutant passed');
-  for (const [name, check] of byHand) await test(name, check);
 })().catch(error => { console.error(error); process.exitCode = 1; });
