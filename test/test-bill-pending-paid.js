@@ -18,6 +18,9 @@ const Forecast = require('../public/forecast');
 const Assistant = require('../scripts/assistant-packet');
 const packet = (data, day) => Assistant.buildPacket({ data, now: day + 'T18:00:00Z', periods: { monthly: [] }, questionsMarkdown: '', env: {} });
 const History = require('../scripts/private-period-history');
+const Auto = require('../scripts/period-history-auto-capture');
+const Observe = require('../scripts/provider-observe');
+const { memoryArchive } = require('./ledger-simulator/previous-day-period-close');
 const { loadStackPage } = require('./lib/budget-page-harness');
 
 const PAYEE = 'Invented hydro', SHOP = { payee: 'Invented hardware shop' }, ITEM = 7001;
@@ -69,6 +72,23 @@ function close(rows, world = {}, day = '2026-10-23') {
   const at = day + 'T07:01:00Z';
   const { sourceCompleteness, publication } = History.captureClosing(input(rows, world, day, at), { now: () => new Date(at) }).content;
   return sourceCompleteness.status === 'complete' ? publication.closeStackSurplus?.amount ?? 'stored without a Surplus' : sourceCompleteness.reasons.join(' ');
+}
+// The same close through the real refresh. Only the bank's answer is invented: the live reading, its kept copy, the replay of that copy and the
+// scheduled save run as on the server, into an archive in memory. The writers get the kept copy, which has no 200-day history.
+async function refreshed(t, rows, world, day = '2026-10-23') {
+  const fs = require('node:fs'), readFile = fs.readFileSync, at = day + 'T07:01:00Z', store = memoryArchive(), x = input(rows, world, day, at);
+  const { plaid_accounts: accounts, ...rest } = x.payload, accountMap = { ...x.accountMap, scope: 'live' };
+  t.mock.method(fs, 'readFileSync', (file, ...more) => file === Observe.DEFAULT_IDENTITY ? JSON.stringify(x.identity) : readFile(file, ...more));
+  t.mock.method(Observe, 'resolveLiveCredential', async () => ({ token: 'INVENTED-NOT-A-CREDENTIAL', source: 'env' }));
+  t.mock.method(Observe, 'fetchLunchMoneyLive', async () => structuredClone({ ...rest, provider: 'lunchmoney', accounts,
+    transactionWindow: { ...rest.transactionWindow, truncated: false }, pendingCoverage: { ...rest.pendingCoverage, truncated: false } })); // the reader always writes both
+  let kept;
+  const answer = await Auto.runOnce({ canonical: x.data, env: { ATLAS_LIVE_OVERLAY: 'live', ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify(accountMap) },
+    period: { start: '2026-10-09', end: '2026-10-22' }, windowStart: at, now: () => new Date(at), openStore: async () => store,
+    buildInput: (data, payload) => { kept = payload; return { ...x, data, payload, accountMap }; } });
+  t.mock.restoreAll();
+  assert.deepEqual([answer, store.rows.length, Object.hasOwn(kept || {}, 'amountHistory')], [{ closing: 'appended', provider: true }, 1, false]);
+  return store.rows[0].content;
 }
 const P = { pending: true }, NOTE = { notes: 'bill paid: Invented hydro' }, SAVINGS = { account: 'savings' }, WEEKLY = { account: 'chequing-b' }, CARD = { account: 'card', providerAccountId: 9101 };
 const DUE = 'hydro Due Oct 14 $120', OPEN = 'open', PAID = amount => `hydro $${amount} ✓`, POSTED = (amount, day) => `hydro Paid Oct ${day} $${amount} ✓`;
@@ -146,22 +166,33 @@ test('pending on the payday, posted after it at another amount: the old period p
 });
 // A bill that is charged to a card, marked as one that no bank account pays, or not. By hand: the bank holds 2,500; a charge takes nothing out of
 // it, pending or posted (2,500 after the bills), a payment from Bills does (2,350), and a bill still due keeps its 120 (2,380).
+// UNPAID (Operating Manual, month end): the finished period was read whole and nothing in it can have paid the bill, so the period is saved with the
+// bill unpaid and its whole 120 off. By hand 1,000 - 200 - 120 = 680; a charge on a card that is not the bill's is a purchase of 150: 530.
+const UNPAID = 'unpaid';
 const FREE_RULE = { ...bill().rule, atlasAccountId: undefined }, OTHER = { ...CARD, providerAccountId: 9102 };
 for (const mark of [{}, { jointCash: false }]) for (const [name, rows, printed, surplus, afterBills, saved = surplus, more = {}] of [
   ['150', [pending(150, '14', TAG, CARD)], PAID(150), 650, 2500], ['150, posted', [paid(150, '14', TAG, CARD)], POSTED(150, 14), 650, 2500],
-  ['it posts at 140', [paid(140, '14', TAG, CARD)], POSTED(140, 14), 660, 2500], ['it disappears', [], DUE, 680, 2380, OPEN],
+  ['it posts at 140', [paid(140, '14', TAG, CARD)], POSTED(140, 14), 660, 2500], ['it disappears', [], DUE, 680, 2380, UNPAID],
   ['120, as planned', [pending(120, '14', TAG, CARD)], PAID(120), 680, 2500], ['112, by payee history alone', [pending(112, '14', {}, CARD)], PAID(112), 688, 2500],
-  ['150 at another shop', [pending(150, '14', {}, { ...CARD, ...SHOP })], DUE, 530, 2380, OPEN], ['150 on another card', [pending(150, '14', TAG, OTHER)], DUE, 530, 2380, OPEN],
+  ['150 at another shop', [pending(150, '14', {}, { ...CARD, ...SHOP })], DUE, 530, 2380, OPEN], ['150 on another card', [pending(150, '14', TAG, OTHER)], DUE, 530, 2380, UNPAID],
   ['50 and 38 of a bill in pieces', [pending(50, '14', LINK, CARD), pending(38, '15', LINK, CARD)], PAID(88), 712, 2500, 712, PHONE],
   ['50 of 88, the rest is still due', [pending(50, '14', LINK, CARD)], 'hydro Paid $50 · Left $38 $88', 712, 2462, null, PHONE],
   ['paid from Bills after all', [pending(150, '14')], PAID(150), 650, 2350],
-]) test('a bill charged to a card' + (mark.jointCash === false ? ', no bank account pays it: ' : ': ') + name, async () => {
+]) test('a bill charged to a card' + (mark.jointCash === false ? ', no bank account pays it: ' : ': ') + name, async t => {
   const base = more.bills?.[0] || bill(), world = cardBill({ ...base, ...mark, rule: { ...base.rule, ...FREE_RULE } });
   if (more.history) world.history = more.history.map(row => ({ ...row, ...CARD }));
   assert.deepEqual(await read(rows, world), [printed, surplus]);
   const { data } = Live.fromObservation(input(rows, world, '2026-10-15', '2026-10-15T18:00:00Z')), figures = Forecast.recommend(data.plan, '2026-10-15', Forecast.budgetRecommendInputs(data));
   assert.equal(figures.defaultView.afterBills, afterBills);
   if (saved === OPEN) assert.equal(typeof close(rows, world), 'string');
+  else if (saved === UNPAID) {
+    // The saved Surplus is the open page's, on the last days of the period and after it, and never above the hand figure with the bill off.
+    const hand = 1000 - 200 - 120 - rows.reduce((sum, row) => sum + row.amount, 0);
+    const { sourceCompleteness, publication } = await refreshed(t, rows, world), { bills } = publication.budgetProgress;
+    assert.deepEqual([publication.closeStackSurplus.amount, close(rows, world), (await read(rows, world, '2026-10-23'))[1], surplus], [hand, hand, hand, hand]);
+    assert.deepEqual([sourceCompleteness, bills.planned.amount, bills.actual.amount, bills.actual.evidence.map(row => [row.id, row.unpaid])],
+      [{ status: 'complete', reasons: [] }, 120, 0, [['hydro', 120]]]);
+  }
   else if (saved !== null) assert.equal(close(rows, world), saved);
 });
 test('a bill charged to a card: the year ahead, the card and the lists read the pending charge as the posted one', () => {
