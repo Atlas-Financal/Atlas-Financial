@@ -9,6 +9,7 @@
 //   --out      where the result file goes; two of them are compared with result.js
 //   --parts    the same days split over that many processes: 2 on a desk PC, 3 on a CI machine, unless said here
 //   --at-once  how many of those run at the same time (all of them, unless said here)
+//   --proof    starts no Atlas: a page written from the journal must pass every check, and each deliberate break must fail
 //
 // One line per failure: days | scenario | what | expected | shown. A failure that stays the same for several days is one line.
 const fs = require('node:fs');
@@ -19,7 +20,7 @@ const { createHash } = require('node:crypto');
 const option = {}, folders = [];
 for (const arg of process.argv.slice(2)) {
   const m = /^--(out|until|parts|at-once|part)=(.+)$/.exec(arg);
-  if (m) option[m[1]] = m[2]; else if (!arg.startsWith('--')) folders.push(arg); else throw new Error('unknown option ' + arg);
+  if (arg === '--proof') option.proof = true; else if (m) option[m[1]] = m[2]; else if (!arg.startsWith('--')) folders.push(arg); else throw new Error('unknown option ' + arg);
 }
 if (folders.length > 1) throw new Error('one build folder at a time');
 if (folders[0]) process.env.ATLAS_REPLAY_ROOT = path.resolve(folders[0]);
@@ -28,7 +29,7 @@ const RESTART_DAY = '2027-01-10';
 const World = require('./world');
 if (!fs.existsSync(path.join(World.ROOT, 'scripts', 'server-live-refresh.js'))) throw new Error('no Atlas build in ' + World.ROOT);
 const Atlas = require('./atlas');
-const { readPage, facts, sheets } = require('./page');
+const { readPage, facts, brief, readBills, sheets } = require('./page');
 const Result = require('./result');
 
 // Each part starts on a payday.
@@ -96,6 +97,22 @@ function billId(name, bill, day) {
   if (name === 'hydro' && bill.due === '2026-11-19') return 'BILL-03';
   return 'BILL-02';
 }
+// One bill against its row: settled at what it cost, part paid with both amounts under their own labels, or still planned.
+function billRow(row, b) {
+  if (!row || row.paid !== (b.left === 0)) return false;
+  // A saved bill prints cents, and says what was paid and what was left on every row.
+  if (row.saved) return (row.part.paid || 0) === b.paid && row.part.left === b.left && (row.amount === b.amount || (b.paid > 0 && b.left > 0));
+  if (b.paid && b.left) return near(row.part.paid, b.paid) && near(row.part.left, b.left);
+  return near(row.amount, b.amount) && row.part.left === null;
+}
+const billWords = b => (b.left === 0 ? `Paid ${usd(b.paid)}` : b.paid ? `Paid ${usd(b.paid)}, ${usd(b.left)} left` : `${usd(b.amount)} still to pay`);
+const strangers = (p, e) => Object.entries(p.bills).filter(([id]) => !Object.entries(e.bills.rows).some(([name, b]) => id === `${name}@${b.due}`));
+// The Credit card's heading: what was paid is its rows and the money nobody has named. Rows may print whole dollars.
+function creditHeading(id, what, p, n) {
+  const rowsPaid = Object.values(p.cards).map(c => c.a), want = sum(rowsPaid, c => c || 0) + sum(p.unnamed, u => u.amount || 0);
+  check(id, what, p.creditHead.a !== null && p.creditHead.b !== null && rowsPaid.length > 0 && rowsPaid.every(c => c !== null) && Math.abs(p.creditHead.a - want) <= 50 * (rowsPaid.filter(Boolean).length + 1),
+    usd(want), p.creditHead.text || 'blank', n);
+}
 function openPeriod(p, day, asOf) {
   const e = J.expected(asOf), n = e.period.n;
   const seen = J.LINES.filter(l => l.d >= e.period.start && l.d <= asOf);
@@ -122,16 +139,18 @@ function openPeriod(p, day, asOf) {
   } else check('SUR-01', 'every line prints', false, 'no blanks', Object.keys(l).filter(k => l[k] === null).join(', ') + ' blank', n);
   check('SUR-01', 'Bills line = Bills card', near(p.heads.bills?.b, l.bills), usd(l.bills), usd(p.heads.bills?.b), n);
   check('SUR-01', 'Budget line = Budget card', near(Math.max(p.heads.budget?.a, p.heads.budget?.b), l.budget), usd(l.budget), p.heads.budget?.text, n);
-  check('SUR-01', 'Credit line = Credit card', p.creditPair?.text === p.creditHead.text, p.creditHead.text, p.creditPair?.text, n);
+  check('SUR-01', 'Credit line = Credit card', p.creditHead.a !== null && p.creditPair?.text === p.creditHead.text, p.creditHead.text || 'a figure', p.creditPair?.text || 'blank', n);
+  creditHeading('CARD-02,CARD-04', 'Credit heading, paid side = its rows and unnamed money', p, n);
   check('SUR-01', 'open period on the strip = Surplus', near(p.chips[p.key], l.surplus), usd(l.surplus), usd(p.chips[p.key]), n);
+  for (const c of J.PERIODS.filter(x => x.end < asOf)) money('HIST-03,PAY-01', `closed period ${c.n} on the strip`, p.chips[c.start], J.closedSurplus(c, asOf), c.n);
 
   // Bills, one by one: paid or not, and how much.
   for (const [name, b] of Object.entries(e.bills.rows)) {
-    const row = p.bills[`${name}@${b.due}`], id = billId(name, b), settled = b.left === 0, what = `bill ${name} due ${b.due.slice(5)}`;
-    const want = settled ? `Paid ${usd(b.paid)}` : b.paid ? `Paid ${usd(b.paid)}, ${usd(b.left)} left` : `${usd(b.amount)} still to pay`;
-    const ok = !!row && row.paid === settled && (b.paid && !settled ? row.text.includes(String(Math.round(b.paid / 100))) && row.text.includes(String(Math.round(b.left / 100))) : near(row.amount, b.amount));
-    check(id, what, ok, want, row ? row.text.replace('Invented ', '') : 'no row', n);
+    const row = p.bills[`${name}@${b.due}`], id = billId(name, b), what = `bill ${name} due ${b.due.slice(5)}`;
+    check(id, what, billRow(row, b), billWords(b), row ? row.text.replace('Invented ', '') : 'no row', n);
   }
+  const extra = strangers(p, e);
+  check('BILL-02', 'no bill listed that is not due in this period', !extra.length, 'none', extra.map(([id, row]) => id + ' ' + row.text.replace('Invented ', '')).join('; '), n);
   money('BILL-02', 'Bills card, paid so far', p.heads.bills?.a, e.bills.paid, n, { why: explain((p.heads.bills?.a || 0) - e.bills.paid, seen.filter(x => x.what === 'bill')) });
 
   // Budget, category by category: every purchase once, in one row, in one period.
@@ -145,14 +164,21 @@ function openPeriod(p, day, asOf) {
     money(id, `spent on ${row}`, got?.a, want, n, { why: explain((got?.a || 0) - want, seen) });
     if (targets[row]) money('BUD-04', `target for ${row}`, got?.b, targets[row], n);
   }
+  money('BUD-01', 'Budget heading, spent', p.heads.budget?.a, e.budget.spent, n, { why: explain((p.heads.budget?.a || 0) - e.budget.spent, seen) });
+  money('BUD-04', 'Budget heading, target', p.heads.budget?.b, e.budget.target, n);
   // The card's total, against its own rows: what is wrong inside a row is already reported above.
   const rowsSpent = Object.values(p.budget).map(x => x.a);
   check('BUD-01,CARD-01', 'Budget card total = its rows', rowsSpent.every(v => v !== null) && Math.abs(sum(rowsSpent) - (p.heads.budget?.a ?? NaN)) <= 300, usd(sum(rowsSpent)), usd(p.heads.budget?.a), n);
 
   // Cash and what each card owes.
   money('SUR-02', 'Bills account balance', p.account?.balance, J.balance('bills', asOf), n);
-  const inBills = J.LINES.filter(x => J.balance && ((x.from === 'bills' && J.seenFrom(x) >= e.period.start && J.seenFrom(x) <= asOf) || (x.to === 'bills' && J.seenTo(x) >= e.period.start && J.seenTo(x) <= asOf)));
-  check('BILL-03,PAY-01', 'Bills account list: one row per movement', p.account?.rows.length === inBills.length, inBills.length + ' rows', (p.account?.rows.length ?? 'no') + ' rows', n);
+  const within = d => d >= e.period.start && d <= asOf, real = x => !(x.goneFrom && x.goneFrom <= asOf);
+  const moves = [...J.LINES.filter(x => x.from === 'bills' && real(x) && within(J.seenFrom(x))).map(x => -x.amount), ...J.LINES.filter(x => x.to === 'bills' && real(x) && within(J.seenTo(x))).map(x => x.amount)];
+  const listed = (p.account?.rows || []).map(row => (row.amount === null ? null : row.into ? Math.abs(row.amount) : -Math.abs(row.amount)));
+  const without = (a, b) => { const rest = [...b]; return a.filter(x => { const i = rest.indexOf(x); if (i < 0) return true; rest.splice(i, 1); return false; }); };
+  const missing = without(moves, listed), added = without(listed, moves);
+  check('BILL-03,PAY-01', 'Bills account list: every movement once, in or out', !!p.account && !missing.length && !added.length, missing.length ? 'also ' + missing.map(usd).join(', ') : moves.length + ' rows',
+    !p.account ? 'no list' : added.length ? 'instead ' + added.map(usd).join(', ') : listed.length + ' rows', n);
   for (const card of J.OWED) {
     const byHand = World.ACCOUNT[card].byHand, on = byHand ? World.typedOn(card, asOf) : asOf, shown = p.cards[ID[card]];
     money(byHand ? 'CARD-08' : 'SUR-02', `${card} balance owed`, shown?.balance, J.balance(card, on), n);
@@ -175,8 +201,7 @@ function openPeriod(p, day, asOf) {
     const ok = !!row && row.funded === full && (full ? near(row.spent, g.spent) && near(row.goal, g.goal) : near(row.a, g.funded) && near(row.goal ?? row.b, g.goal));
     check('SAV-01,SAV-02', `goal ${goal}`, ok, full ? `funded, ${usd(g.spent)} spent of ${usd(g.goal)}` : `${usd(g.funded)} of ${usd(g.goal)}`, row ? row.text.replace('Invented ', '') : 'no row', n);
   }
-  const owedBySavings = asOf >= '2026-11-23' && asOf < '2026-11-27'; // trip bought, not yet repaid: the page may set that money aside
-  if (!owedBySavings) money('SAV-02', 'Savings unallocated', p.unallocated ?? 0, s.unallocated, n);
+  money('SAV-02', 'Savings unallocated', p.unallocated ?? 0, s.unallocated, n);
 }
 
 // The cash Atlas itself holds per account, including the two the page does not print.
@@ -192,48 +217,65 @@ function cash(data, day, asOf) {
 }
 
 // ------------------------------------------------------------------ closed periods
-const frozen = new Map(), lateBill = new Set(['phone@2026-12-03', 'internet@2026-12-17']);
+// A bill due in the last two days of a period that posts one or two days after it stays in the period it was due in, even across
+// a payday. Its saved close may show it Due, as it stood that evening, or Paid; the paid total must match the one it shows. The
+// scheduled total is the same either way, and the next period never counts it. A bill part paid by the close is not one of these.
+const postsJustAfter = (period, name, b) => b.paid === 0 && b.left > 0 && b.due >= J.addDays(period.end, -1)
+  && J.LINES.some(x => x.what === 'bill' && x.bill === name && x.due === b.due && x.amount === b.amount && x.d > period.end && x.d <= J.addDays(period.end, 2));
+const frozen = new Map();
+let evening = null; // the page as it was on the last evening of the period that has just closed
 function closedPeriod(p, period, day) {
-  // Every figure the journal has, every day the period stays closed, whether or not Atlas ever printed it. What a late row or
-  // a late note adds is in the journal's own total from the day it arrives.
-  const n = period.n, e = J.expected(day, period), at = `closed period ${n}, `, late = n === 4 && day >= '2026-12-20';
+  // Every figure the journal has, every day the period stays closed, whether or not Atlas ever printed it. A saved close keeps
+  // its last evening: only the late Dec 16 purchase changes one, and its original stays readable beside it.
+  const n = period.n, e = J.closed(period, day), at = `closed period ${n}, `, late = n === J.LATE.period && day >= J.LATE.from;
   const h = (id, what, shown, cents, exact) => money(id, at + what, shown, cents, n, { exact });
-  const l = p.lines;
+  const l = p.lines, hist = late ? 'HIST-02' : 'HIST-03';
   money('PAY-01', `period ${n} actual surplus`, l.surplus, J.closedSurplus(period, day), n);
   h('HIST-03', 'main pay', l.dale, e.income.main, true);
-  if (e.income.second) h('HIST-03', 'second pay', l.amanda, e.income.second, true);
-  if (e.income.other) h('HIST-03', 'other income', l.other, e.income.other, true);
+  h('HIST-03', 'second pay', l.amanda, e.income.second, true);
+  h('HIST-03', 'other income', l.other, e.income.other, true);
   h('HIST-03', 'Total income', l.total, e.income.total, true);
   h('HIST-03', 'Bills line', l.bills, e.bills.total, true);
   h('HIST-03', 'Mortgage line', l.mortgage, e.mortgage, true);
-  h(late ? 'HIST-02' : 'HIST-03', 'Budget line', l.budget, e.budget.line, true);
+  h(hist, 'Budget line', l.budget, e.budget.line, true);
   h('HIST-03,CARD-06', 'Credit line', l.credit, e.credit.total, true);
+  h('HIST-03,CARD-04', 'unnamed card payments', sum(p.unnamed, u => u.amount), e.credit.unnamed, true);
+  creditHeading('HIST-03,CARD-02', at + 'Credit heading, paid side = its rows and unnamed money', p, n);
   h('HIST-03', 'Bills card total', p.heads.bills?.b, e.bills.total);
-  h('HIST-03', 'Bills card, paid', p.heads.bills?.a, e.bills.paid);
-  h(late ? 'HIST-02' : 'HIST-03', 'Budget spent' + (late ? ', with the late Dec 16 purchase' : ''), p.heads.budget?.a, e.budget.spent);
+  const shownPaid = Object.entries(e.bills.rows).filter(([name, b]) => postsJustAfter(period, name, b) && billRow(p.bills[`${name}@${b.due}`], { ...b, paid: b.amount, left: 0 }));
+  const billsPaid = e.bills.paid + sum(shownPaid, ([, b]) => b.amount);
+  h('HIST-03', 'Bills card, paid', p.heads.bills?.a, billsPaid);
+  h(hist, 'Budget spent' + (late ? ', with the late Dec 16 purchase' : ''), p.heads.budget?.a, e.budget.spent);
   h('BUD-06', 'Budget target', p.heads.budget?.b, e.budget.target);
-  const unpaid = Object.entries(e.bills.rows).filter(([name, b]) => { const row = p.bills[`${name}@${b.due}`]; return !row || !row.paid || !near(row.amount, b.amount); });
-  check('HIST-03', at + 'every bill listed as paid, at what it cost', !unpaid.length, unpaid.map(([name, b]) => `${name} ${usd(b.amount)}`).join(', '),
-    unpaid.map(([name, b]) => p.bills[`${name}@${b.due}`]?.text.replace('Invented ', '') || name + ' absent').join(', '), n);
+  if (late) check('HIST-02', at + 'the original Budget is still in the details', p.words.includes(usd(J.LATE.was)), usd(J.LATE.was), 'nowhere', n);
+  const off = Object.entries(e.bills.rows).filter(([name, b]) => !billRow(p.bills[`${name}@${b.due}`], b) && !shownPaid.some(([x]) => x === name)), extra = strangers(p, e);
+  check('HIST-03', at + 'every bill as it stood at the close', !off.length, off.map(([name, b]) => `${name} ${billWords(b)}`).join(', '),
+    off.map(([name, b]) => p.bills[`${name}@${b.due}`]?.text.replace('Invented ', '') || name + ' absent').join(', '), n);
+  check('HIST-03', at + 'no row that is not one of its bills', !extra.length, 'none', extra.map(([id, row]) => `${id} ${usd(row.amount)}`).join(', '), n);
   const spentBy = Object.fromEntries([...Object.values(ROW), 'other-spending'].map(row => [row, 0]));
   for (const [cat, c] of Object.entries(e.budget.spentBy)) spentBy[rowOf(cat)] += c;
   const wrong = Object.entries(spentBy).filter(([row, c]) => !near(p.budget[row]?.a, c) && !(c === 0 && !p.budget[row]));
-  check('HIST-03,BUD-08', at + 'spent by category', !wrong.length, wrong.map(([row, c]) => `${row} ${usd(c)}`).join(', '), wrong.map(([row]) => `${row} ${usd(p.budget[row]?.a)}`).join(', '), n);
+  check(hist + ',BUD-08', at + 'spent by category', !wrong.length, wrong.map(([row, c]) => `${row} ${usd(c)}`).join(', '), wrong.map(([row]) => `${row} ${usd(p.budget[row]?.a)}`).join(', '), n);
   for (const card of J.OWED) {
     const c = e.credit.charged[card], shown = p.cards[ID[card]];
     h('HIST-03,CARD-02', `${card} paid back`, shown?.a, c.paidBack);
-    cardSpent('HIST-03,CARD-01', at + `${card} spent`, shown, c.spent, n);
+    cardSpent(hist + ',CARD-01', at + `${card} spent`, shown, c.spent, n);
   }
-  check('HIST-03,SAV-02', at + 'Savings balance is shown', (p.heads.savings?.a ?? null) !== null, usd(J.savings(period.end).stock) + ' at the close', p.heads.savings?.text || 'blank', n);
+  h('HIST-03,SAV-02', 'closing Savings balance', p.heads.savings?.a, J.savings(period.end).stock);
   const now = facts(p), before = frozen.get(n);
+  const differ = (was, is, allowed) => [...new Set([...Object.keys(was), ...Object.keys(is)])].filter(k => (was[k] ?? null) !== (is[k] ?? null) && !allowed(k));
+  const word = v => (v === null || v === undefined ? 'absent' : typeof v === 'number' ? usd(v) : v);
+  const list = (was, is, keys) => keys.map(k => `\n      ${k}: ${word(was[k])} -> ${word(is[k])}`).join('');
+  if (day === J.addDays(period.end, 1) && evening) {
+    // Surplus becomes the payday sweep. The Bills account is a reading of today, so a closed page has none.
+    const closed = brief(p), changed = differ(evening, closed, k => k === 'line surplus' || k === 'card billsacct' || shownPaid.some(([name, b]) => k === `bills row ${name}@${b.due}`)
+      || (k === 'card bills' && shownPaid.length > 0 && near(p.heads.bills?.a, billsPaid) && near(p.heads.bills?.b, e.bills.total)));
+    check('HIST-01', at + 'first closed page = the evening before', !changed.length, 'no change but Surplus', `${changed.length} figures changed`, n, list(evening, closed, changed));
+  }
   if (before) {
-    // Three things may correct a close: a bill of its own paid after it, the note that names its card payment, a late row.
-    const allowed = name => (n === 2 && day === '2026-11-21' && name === 'card credit')
-      || (n === 4 && day === '2026-12-20' && (name.startsWith('budget row groceries') || name === 'card budget'))
-      || [...lateBill].some(b => name === 'bills row ' + b);
-    const changed = [...new Set([...Object.keys(before), ...Object.keys(now)])].filter(k => before[k] !== now[k] && !allowed(k));
-    const why = changed.slice(0, 4).map(k => `${k}: ${before[k] ?? 'absent'} -> ${now[k] ?? 'absent'}`).join('; ');
-    check(day === '2027-01-05' ? 'HIST-01,BUD-06' : 'HIST-01', `closed period ${n} stays as it was`, !changed.length, 'no change', `${changed.length} figures changed`, n, why);
+    const lateToday = n === J.LATE.period && day === J.LATE.from;
+    const changed = differ(before, now, k => lateToday && (['line budget', 'card budget', 'card credit', 'cards row ' + ID.cashback].includes(k) || k.startsWith('budget row groceries')));
+    check(day === '2027-01-05' ? 'HIST-01,BUD-06' : 'HIST-01', `closed period ${n} stays as it was`, !changed.length, 'no change', `${changed.length} figures changed`, n, list(before, now, changed));
   }
   frozen.set(n, now);
 }
@@ -291,6 +333,9 @@ const SPOILED = {
   '2026-12-22': { what: "the tires goal's amount is unreadable", plan: goalAmount('tires'), own: own.goal('tires') },
   '2027-01-08': { what: "the gas bill's amount is unreadable", plan: billAmount('gas'), own: own.bill('gas') },
 };
+// With an item missing, a Surplus must not look better than it is.
+const noBetter = (what, good, now, n) => check('REL-01', what + ': Surplus is blank or no higher', (now['line surplus'] ?? null) === null || now['line surplus'] <= good['line surplus'],
+  'blank, or at most ' + usd(good['line surplus']), usd(now['line surplus']), n);
 async function spoiled(feed, day, p, n) {
   const bad = SPOILED[day];
   // A separate copy of Atlas with a good reading from the day before, so there is always a last good picture to fall back on.
@@ -308,6 +353,7 @@ async function spoiled(feed, day, p, n) {
   check('REL-01', bad.what + ": today's reading is still used", seen === day, day, 'the reading of ' + seen, n);
   if (seen !== day) return;
   const good = facts(p), now = facts(readPage(page));
+  noBetter(bad.what, good, now, n);
   const lost = Object.keys(good).filter(k => !bad.own.some(o => k.startsWith(o)) && good[k] !== null && now[k] !== good[k]);
   check('REL-01', bad.what + ': everything else stays', !lost.length, 'all other figures as they were', `${lost.length} of ${Object.keys(good).length} other figures lost or changed`, n,
     lost.slice(0, 5).map(k => `${k}: ${good[k]} -> ${now[k] ?? 'blank'}`).join('; '));
@@ -327,6 +373,12 @@ async function replay() {
     if (!r.data) continue;
     const page = await Atlas.loadStackPage({ data: r.data });
     for (const closed of J.PERIODS.filter(p => p.end < day)) if (page.selectPeriod(closed.start) === closed.start) frozen.set(closed.n, facts(readPage(page)));
+  }
+  if (first > J.PERIODS[0].start) {
+    const day = J.addDays(first, -1);
+    feed.day(day);
+    const r = await server.read(day, { archive: false }), page = r.data && await Atlas.loadStackPage({ data: r.data });
+    if (page?.status() === 'rendered') evening = brief(readPage(page));
   }
   for (let day = first; day <= last; day = J.addDays(day, 1)) {
     today = day; days++;
@@ -360,6 +412,7 @@ async function replay() {
       wording(c, period.n, 'closed page');
       if (day === J.addDays(period.end, 1)) openSheets(page, period.n, 'closed page');
     }
+    if (J.PERIODS.some(x => x.end === day)) evening = brief(p);
     if (SPOILED[day]) await spoiled(feed, day, p, n);
     if (day === World.OLD.day) await olderThanRead(feed, day, p, n);
   }
@@ -377,15 +430,16 @@ function report({ days, checks, found, covered, checked }, seconds) {
     Atlas.say(`\nPERIOD ${period.n}  ${period.start} to ${period.end}  ${own.length ? 'FAIL  ' + own.length + ' failures' : 'PASS'}`);
     for (const f of own) Atlas.say('  ' + Result.lineText(f));
   }
+  const ofClosed = all.filter(f => Result.ofClosed(f)).length;
   Atlas.say('\nBY CAUSE');
   for (const c of causes) Atlas.say(`  ${String(c.failures).padStart(3)} failures on ${String(c.days).padStart(2)} days | ${c.cause} | ${c.scenarios.join(' ')}`);
   const changes = git('status', '--porcelain');
   const result = { schema: 'atlas-release-replay/v1', root: World.ROOT, commit: git('rev-parse', 'HEAD') + (changes && changes !== 'unknown' ? ' with local changes' : ''),
     journal: createHash('sha256').update(fs.readFileSync(path.join(__dirname, 'journal.js'), 'utf8').replaceAll('\r\n', '\n')).digest('hex'), first: J.PERIODS[0].start, last: stop,
-    extraPaymentLowersSurplus: J.EXTRA_PAYMENT_LOWERS_SURPLUS, days, checks, seconds, scenarios: [...new Set(covered)].sort(), causes, failures: all, daily, checked };
+    extraPaymentLowersSurplus: J.EXTRA_PAYMENT_LOWERS_SURPLUS, days, checks, seconds, scenarios: [...new Set(covered)].sort(), causes, closedPeriodFailures: ofClosed, failures: all, daily, checked };
   const file = path.resolve(option.out || path.join(os.tmpdir(), 'release-replay-result.json'));
   fs.writeFileSync(file, JSON.stringify(result, null, 1) + '\n');
-  Atlas.say(`\n${all.length ? 'FAIL' : 'PASS'}: ${days} days, ${checks} checks, ${all.length} failures, ${causes.length} causes, ${seconds} s`);
+  Atlas.say(`\n${all.length ? 'FAIL' : 'PASS'}: ${days} days, ${checks} checks, ${all.length} failures (${ofClosed} on closed periods, ${all.length - ofClosed} on the open one), ${causes.length} causes, ${seconds} s`);
   Atlas.say('Scenarios checked: ' + result.scenarios.join(' '));
   Atlas.say('Build tested: ' + World.ROOT + '  ' + result.commit);
   Atlas.say('Result file: ' + file);
@@ -408,6 +462,11 @@ async function parts() {
 }
 async function main() {
   const began = process.hrtime.bigint();
+  if (option.proof) {
+    const again = () => { found.length = 0; checked.clear(); frozen.clear(); evening = null; };
+    process.exitCode = require('./proof')({ J, World, ID, ROW, rowOf, usd, facts, brief, readBills, say: Atlas.say, found, again, openPeriod, closedPeriod, noBetter, on: day => { today = day; }, setEvening: x => { evening = x; } }) ? 0 : 1;
+    return;
+  }
   if (part) { const result = await replay(); await new Promise(sent => process.send(result, sent)); return; }
   report(PARTS.length === 1 ? await replay() : await parts(), Math.round(Number(process.hrtime.bigint() - began) / 1e9));
 }

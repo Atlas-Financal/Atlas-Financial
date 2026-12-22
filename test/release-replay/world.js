@@ -66,7 +66,7 @@ const recurringId = name => 84001 + Object.keys(J.BILLS).indexOf(name);
 const LINKED_ONLY = new Set(['water 2026-10-29', 'internet 2026-11-17', 'streaming 2026-12-02', 'gym 2026-12-18']); // linked as it posts, never tagged
 const NOTE_ONLY = 'insurance 2026-11-26'; // never linked; a note line names the bill
 function settledAs(line, day) {
-  const key = line.bill + ' ' + line.d, seenTo = J.addDays(line.d, Number(line.d.slice(8)) % 2 ? 1 : 2);
+  const key = line.bill + ' ' + line.d, seenTo = line.knownFrom || J.addDays(line.d, Number(line.d.slice(8)) % 2 ? 1 : 2);
   if (line.ledgerSaysMissing) return {};
   if (LINKED_ONLY.has(key)) return { recurring: recurringId(line.bill) };
   if (day < seenTo) return {};

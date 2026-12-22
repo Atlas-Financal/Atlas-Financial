@@ -15,13 +15,13 @@ const keyOf = f => `${f.day} | ${f.period} | ${f.what}`;
 function lines(daily) {
   const out = [];
   for (const f of [...daily].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))) {
-    const same = out.find(x => nextDay(x.to) === f.day && x.period === f.period && x.id === f.id && x.what === f.what && x.status === f.status
+    const same = out.find(x => nextDay(x.to) === f.day && x.period === f.period && x.id === f.id && x.what === f.what && x.status === f.status && (x.why === f.why || !/^\n/.test(f.why || ''))
       && (f.gap !== null ? x.gap === f.gap : x.expected === f.expected && x.shown === f.shown));
     if (same) same.to = f.day; else out.push({ ...f, from: f.day, to: f.day });
   }
   return out;
 }
-const lineText = f => `${f.from}${f.to === f.from ? '' : ' to ' + f.to.slice(5)} | ${f.id} | ${f.what} | expected ${f.expected} | shown ${f.shown}${f.why ? ' | ' + f.why : ''}`;
+const lineText = f => `${f.from}${f.to === f.from ? '' : ' to ' + f.to.slice(5)} | ${f.id} | ${f.what} | expected ${f.expected} | shown ${f.shown}${f.why ? (/^\n/.test(f.why) ? '' : ' | ') + f.why : ''}`;
 
 // ------------------------------------------------------------------ cause groups
 // The story is fixed, so each known trouble has its own days and names. A total that is off only because a line above it is
@@ -44,12 +44,15 @@ const CAUSES = [
   ['An account a day behind goes blank', f => f.day === '2026-12-18' && f.what === 'cash in spend'],
   ['A returned purchase stays in the card\'s own spent', f => f.what === 'travel spent' && f.period === 2],
   ['Interest typed in late is missing from the card\'s own spent', f => f.what === 'triangle spent' && f.period === 5],
+  ['Card money nobody has named is missing from the Credit heading', f => /^Credit heading/.test(f.what)],
+  ['Goal purchases not yet repaid are shown as free savings', f => f.what === 'Savings unallocated' && f.period === 3],
   ['A minimum paid in part blanks the line of credit balance', f => f.what === 'line balance owed' && f.period === 6],
-  ['A closed period loses its figures or changes', f => /^closed period|actual surplus$/.test(f.what)],
+  ['A closed period loses its figures or changes', f => ofClosed(f)],
   ['A banned word is shown, or a detail sheet does not open', f => /"estimated"|detail sheet/.test(f.what)],
   ['Totals that only follow from the lines above', (f, day) => f.why === 'follows from the lines above'
-    || (f.what === 'Budget line' && day.some(x => /^spent on/.test(x.what))) || (/^Bills (line|card, paid)/.test(f.what) && day.some(x => /^bill /.test(x.what)))],
+    || (/^Budget (line|heading, spent)$/.test(f.what) && day.some(x => /^spent on/.test(x.what))) || (/^Bills (line|card, paid)/.test(f.what) && day.some(x => /^bill /.test(x.what)))],
 ];
+const ofClosed = f => /^closed p|actual surplus$/.test(f.what);
 const OTHER = 'Not matched to a known cause';
 function causes(daily) {
   const byDay = new Map();
@@ -99,7 +102,7 @@ function main([oldFile, newFile]) {
   process.exitCode = all.some(f => f.status !== 'UNCHANGED' && f.status !== 'FIXED') ? 1 : 0;
 }
 
-module.exports = { keyOf, lines, lineText, causes, causeSummary, compare };
+module.exports = { ofClosed, keyOf, lines, lineText, causes, causeSummary, compare };
 if (require.main === module) {
   if (process.argv.length !== 4) { process.stderr.write('Usage: node test/release-replay/result.js OLD.json NEW.json\n'); process.exitCode = 2; } else main(process.argv.slice(2));
 }
