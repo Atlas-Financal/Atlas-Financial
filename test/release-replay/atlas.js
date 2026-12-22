@@ -7,7 +7,7 @@ const { EventEmitter } = require('node:events');
 const World = require('./world');
 
 const clock = World.sandbox();
-const ROOT = path.join(__dirname, '..', '..');
+const { ROOT } = World;
 const WORLD = path.join(__dirname, 'world.js').replaceAll('\\', '/');
 const at = name => path.join(ROOT, 'scripts', name + '.js');
 const say = line => process.stdout.write(line + '\n');
@@ -16,11 +16,11 @@ const logged = [];
 console.log = (...args) => { logged.push(args.join(' ')); };
 console.error = (...args) => { logged.push(args.join(' ')); };
 
-const Helpers = require('../test-server-observation-memory.js');
+const Helpers = require(path.join(ROOT, 'test', 'test-server-observation-memory.js'));
 const History = require(at('private-period-history'));
 const Pg = require(at('private-period-history-postgres'));
 const Capture = require(at('period-history-refresh-capture'));
-const { loadStackPage } = require('../lib/budget-page-harness');
+const { loadStackPage } = require(path.join(ROOT, 'test', 'lib', 'budget-page-harness'));
 
 function archive() {
   const rows = [];
@@ -58,7 +58,7 @@ function server(base, store) {
 
   async function read(day, { hour = 'T22:00:00.000Z', history = true, archive = history, canonical = World.canonical(day) } = {}) {
     clock.set(day + hour);
-    const env = { ...Helpers.environment(base), ATLAS_LIVE_OVERLAY_NOW: day + hour, ATLAS_PERIOD_HISTORY_CAPTURE: archive ? 'on' : 'off',
+    const env = { ...Helpers.environment(base), ATLAS_LIVE_OVERLAY_NOW: day + hour, ATLAS_REPLAY_ROOT: ROOT, ATLAS_PERIOD_HISTORY_CAPTURE: archive ? 'on' : 'off',
       ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify(World.ACCOUNT_MAP), NODE_OPTIONS: `--require "${WORLD}"` };
     let data = null, error = null, capture = null, archiveRead = null;
     const done = archive ? within(resolve => { captured = resolve; }, 15000) : null;

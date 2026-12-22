@@ -11,7 +11,8 @@ const http = require('node:http');
 const { isMainThread } = require('node:worker_threads');
 const J = require('./journal');
 
-const ROOT = path.join(__dirname, '..', '..');
+// The Atlas build under test: this repository, or the folder run.js was given.
+const ROOT = path.resolve(process.env.ATLAS_REPLAY_ROOT || path.join(__dirname, '..', '..'));
 const dollars = cents => cents / 100;
 
 // ------------------------------------------------------------------ accounts
@@ -129,6 +130,12 @@ function earlier() {
   return out;
 }
 const EARLIER = earlier();
+// A purchase and its repayment from before the story, on a card that opens at zero. By January the repayment is more than
+// 120 days old, which is as far back as Atlas reads. Only the CARD-15 check adds these rows (feed.old).
+const OLD = { from: '2026-08-28', day: '2027-01-13', paid: '2026-09-04', rows: [
+  raw('travel', 690001, '2026-08-30', 12000, 'INVENTED GROCERIES SHOP', { category: 'Groceries' }),
+  raw('bills', 690002, '2026-09-04', 12000, 'AB002 TFR-TO C/C', { category: 'Transfer', notes: 'card payment: Travel Visa' }),
+  raw('travel', 690003, '2026-09-04', -12000, 'PAYMENT - THANK YOU', { category: 'Transfer' }) ] };
 const ledger = day => [...EARLIER, ...J.LINES.flatMap(line => rowsOf(line, day))];
 
 // The ledger's own recurring list. It reports the December gas bill as missing although it was paid.
@@ -169,7 +176,7 @@ function accounts(day) {
 
 // ------------------------------------------------------------------ the household's settings
 const groups = [['Groceries', 'essential'], ['Restaurants', 'discretionary'], ['Fuel', 'essential'], ['Household', 'essential'], ['Pets', 'discretionary']];
-function canonical(day) {
+function canonical(day, { coverageFrom = J.PERIODS[0].start } = {}) {
   const targets = J.targetsOn(day);
   const debts = Object.entries(ACCOUNT).filter(([, a]) => a.collection === 'debts').map(([name, a]) => ({ id: a.id, label: a.label,
     structure: name === 'line' ? 'Interest-only revolving' : 'Revolving', secured: name === 'line', balance: dollars(J.OPEN[name]), pending: 0,
@@ -212,7 +219,7 @@ function canonical(day) {
           reconciledOn: J.OPENING, goalRefs: [] }] },
       savingsPoolObservation: { asOf: J.OPENING, accounts: [['savings', dollars(J.OPEN.savings)], ['savings-dont-touch', 0]].map(([accountId, value]) => ({
         accountId, value, currency: 'CAD', source: 'provider-observe:lunchmoney', evidenceDate: J.OPENING, pendingState: 'clear' })) },
-      cardPurchaseCoverage: { opening: { asOf: J.PERIODS[0].start, confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] },
+      cardPurchaseCoverage: { opening: { asOf: coverageFrom, confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] },
         payments: [], refunds: [], reversals: [], rule: 'aggregate-per-card-per-pay-period', payDownOnly: ['tdcc', 'triangle', 'mbna'] },
     },
   };
@@ -247,7 +254,8 @@ const IDENTITY = { schema: 'atlas-provider-transaction-identity/v1', billPayment
 
 // ------------------------------------------------------------------ the loopback feed
 async function provider() {
-  let day = J.OPENING, failing = false, spoil = null;
+  let day = J.OPENING, failing = false, spoil = null, old = false;
+  const asked = new Set();
   const unknown = [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -266,7 +274,8 @@ async function provider() {
     if (at === '/budgets/settings') return send(200, { budget_period_granularity: 'month', budget_period_quantity: 1, budget_period_anchor_date: '2026-01-01' });
     if (at === '/summary') return send(200, { aligned: false, categories: [] });
     if (at === '/transactions') {
-      let rows = ledger(day);
+      let rows = old ? [...OLD.rows, ...ledger(day)] : ledger(day);
+      if (q.get('start_date')) asked.add(q.get('start_date'));
       if (q.get('is_pending') === 'true') rows = rows.filter(r => r.is_pending);
       else rows = rows.filter(r => (!q.get('start_date') || r.date >= q.get('start_date')) && (!q.get('end_date') || r.date <= q.get('end_date')));
       if (spoil?.transactions) rows = spoil.transactions(rows.map(row => ({ ...row })));
@@ -278,7 +287,7 @@ async function provider() {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   return { base: 'http://127.0.0.1:' + server.address().port + '/v2', unknown, day(value) { day = value; }, fail(value) { failing = value; },
-    spoil(value) { spoil = value; }, async close() { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } };
+    spoil(value) { spoil = value; }, old(value) { old = value; asked.clear(); }, asked, async close() { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } };
 }
 
 // ------------------------------------------------------------------ clock and private files
@@ -304,4 +313,4 @@ function sandbox() {
 }
 if (!isMainThread) sandbox();
 
-module.exports = { ACCOUNT, TYPED, typedOn, DAY_BEHIND, CATEGORIES, ACCOUNT_MAP, IDENTITY, canonical, ledger, accounts, provider, sandbox, dollars };
+module.exports = { ROOT, OLD, ACCOUNT, TYPED, typedOn, DAY_BEHIND, CATEGORIES, ACCOUNT_MAP, IDENTITY, canonical, ledger, accounts, provider, sandbox, dollars };

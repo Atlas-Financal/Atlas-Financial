@@ -1,7 +1,9 @@
 'use strict';
 
 // Reads back what the Budget page printed, as text a person would see. Works out no figure.
-const { stripMarkup } = require('../lib/budget-page-harness');
+const path = require('node:path');
+const { ROOT } = require('./world');
+const { stripMarkup } = require(path.join(ROOT, 'test', 'lib', 'budget-page-harness'));
 
 const attr = (html, name) => (html.match(new RegExp(`${name}="([^"]*)"`)) || [])[1] ?? null;
 // '+$1,250.50' -> 125050. A dash, or nothing, -> null.
@@ -75,6 +77,16 @@ function readPage(page) {
   return out;
 }
 
+// Every detail sheet the rows on the page open, as the app itself builds it when a row is pressed.
+function sheets(page) {
+  const keys = new Set(['waterfall', 'cards', 'credit'].flatMap(block => [...page.blockHtml(block).matchAll(/data-stack-sheet="([^"]+)"/g)].map(m => m[1])));
+  return [...keys].map(key => {
+    let html = null;
+    try { html = page.sandbox.StackSheet.html(page.context(), key.replaceAll('&amp;', '&')); } catch (error) { return { key, error: error.message, words: '' }; }
+    return { key, opens: !!html, words: stripMarkup(html) + ' ' + [...String(html || '').matchAll(/(?:aria-label|aria-description|title)="([^"]*)"/g)].map(m => m[1]).join(' ') };
+  });
+}
+
 // Every printed figure by name, to compare one page with another.
 function facts(p) {
   const out = {};
@@ -88,4 +100,4 @@ function facts(p) {
   return out;
 }
 
-module.exports = { readPage, facts, cents };
+module.exports = { sheets, readPage, facts, cents };

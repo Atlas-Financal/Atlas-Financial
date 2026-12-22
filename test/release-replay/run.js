@@ -3,23 +3,43 @@
 // The one release test: an invented household lives six pay periods (Oct 23 2026 to Jan 15 2027). Every day the real Atlas
 // refreshes from the invented ledger, the real Budget page is drawn, and what it prints is checked against journal.js.
 //
-//   node test/release-replay/run.js              every day, in parts that run side by side
-//   node test/release-replay/run.js 2026-11-20   one process, stopping after that day
+//   node test/release-replay/run.js [BUILD] [--out=FILE] [--until=DAY] [--parts=1|2|3] [--at-once=N]
+//
+//   BUILD      the folder of the Atlas build to test, with its node_modules; this repository when left out
+//   --out      where the result file goes; two of them are compared with result.js
+//   --parts    the same days split over that many processes: 2 on a desk PC, 3 on a CI machine, unless said here
+//   --at-once  how many of those run at the same time (all of them, unless said here)
 //
 // One line per failure: days | scenario | what | expected | shown. A failure that stays the same for several days is one line.
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { fork, execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const option = {}, folders = [];
+for (const arg of process.argv.slice(2)) {
+  const m = /^--(out|until|parts|at-once|part)=(.+)$/.exec(arg);
+  if (m) option[m[1]] = m[2]; else if (!arg.startsWith('--')) folders.push(arg); else throw new Error('unknown option ' + arg);
+}
+if (folders.length > 1) throw new Error('one build folder at a time');
+if (folders[0]) process.env.ATLAS_REPLAY_ROOT = path.resolve(folders[0]);
 const J = require('./journal');
 const RESTART_DAY = '2027-01-10';
 const World = require('./world');
+if (!fs.existsSync(path.join(World.ROOT, 'scripts', 'server-live-refresh.js'))) throw new Error('no Atlas build in ' + World.ROOT);
 const Atlas = require('./atlas');
-const { readPage, facts } = require('./page');
+const { readPage, facts, sheets } = require('./page');
+const Result = require('./result');
 
-const { fork } = require('node:child_process');
-// Two parts at once on a desk PC; three on a CI machine, which has the room.
-const PARTS = process.env.CI
-  ? { a: ['2026-10-23', '2026-11-19'], b: ['2026-11-20', '2026-12-17'], c: ['2026-12-18', J.LAST_DAY] }
-  : { a: ['2026-10-23', '2026-12-03'], b: ['2026-12-04', J.LAST_DAY] };
-const part = PARTS[process.argv[2]?.replace('--part=', '')];
-const first = part ? part[0] : J.PERIODS[0].start, last = part ? part[1] : process.argv[2] || J.LAST_DAY;
+// Each part starts on a payday.
+const SPLIT = { 1: [1], 2: [1, 4], 3: [1, 3, 5] }[option.parts || (process.env.CI ? 3 : 2)];
+if (!SPLIT) throw new Error('--parts is 1, 2 or 3');
+const stop = option.until || J.LAST_DAY;
+if (!/^\d{4}-\d\d-\d\d$/.test(stop) || stop < J.PERIODS[0].start || stop > J.LAST_DAY) throw new Error('--until is a day from ' + J.PERIODS[0].start + ' to ' + J.LAST_DAY);
+const PARTS = SPLIT.map((n, i) => [J.PERIODS[n - 1].start, SPLIT[i + 1] ? J.addDays(J.PERIODS[SPLIT[i + 1] - 1].start, -1) : J.LAST_DAY])
+  .filter(([from]) => from <= stop).map(([from, to]) => [from, to < stop ? to : stop]);
+const part = option.part ? PARTS[Number(option.part) - 1] : null;
+const [first, last] = part || [J.PERIODS[0].start, stop];
 // Atlas offers a period to its archive on every refresh. The replay does so on a period's first three days and on every day
 // the ledger changes something in a closed period; the days between change nothing there, and cost three seconds each.
 const ARCHIVE_ALSO = new Set(['2026-12-20', '2026-12-21', '2026-12-28', RESTART_DAY]);
@@ -32,18 +52,15 @@ const ROW = { Groceries: 'groceries', Restaurants: 'restaurants', Fuel: 'fuel', 
 const rowOf = cat => ROW[cat] || 'other-spending';
 
 // ------------------------------------------------------------------ failures
-const found = []; // { from, to, period, id, what, expected, shown }
+const found = []; // one per day: { day, period, id, what, expected, shown, why, gap }
 let today = null, checks = 0;
-const covered = new Set();
-function fail(id, what, expected, shown, period, why = '', gap = null) {
-  // The same failure on the next day is the same line: same values, or the same gap between them.
-  const same = found.find(f => f.to === J.addDays(today, -1) && f.id === id && f.what === what && (gap !== null ? f.gap === gap : f.expected === expected && f.shown === shown));
-  if (same) same.to = today;
-  else found.push({ from: today, to: today, period, id, what, expected, shown, why, gap });
-}
+const covered = new Set(), checked = new Set();
 function check(id, what, ok, expected, shown, period, why, gap) {
   checks++; id.split(',').forEach(x => covered.add(x));
-  if (!ok) fail(id, what, String(expected), String(shown), period, why, gap);
+  const f = { day: today, period, id, what, expected: String(expected), shown: String(shown), why: why || '', gap: gap ?? null };
+  if (checked.has(Result.keyOf(f))) throw new Error('two checks with one name: ' + Result.keyOf(f));
+  checked.add(Result.keyOf(f));
+  if (!ok) found.push(f);
   return ok;
 }
 // Cards print whole dollars, or cents where cents matter. Either way it must be the journal's amount.
@@ -204,7 +221,39 @@ function neverSaved(p, page) {
   }
 }
 const WORDS = /[^.]{0,30}\b(estimated|calculated|to confirm)\b[^.]{0,20}/i;
-const wording = (p, n) => check('SUR-01', 'no "estimated", "calculated" or "to confirm"', !WORDS.test(p.words), 'none', (WORDS.exec(p.words) || [''])[0], n);
+const wording = (p, n, where) => check('SUR-01', where + ': no "estimated", "calculated" or "to confirm"', !WORDS.test(p.words), 'none', (WORDS.exec(p.words) || [''])[0], n);
+
+// Once a period, every row that opens a detail sheet is opened. The words there follow the same rule as the page.
+const SHEETS_ON = new Set(['2026-11-05', '2026-11-19', '2026-12-03', '2026-12-17', '2026-12-28', '2027-01-14']);
+function openSheets(page, n, where) {
+  const all = sheets(page);
+  check('SUR-01', where + ': rows with a detail sheet', all.length > 0, 'some', all.length, n);
+  for (const sheet of all) {
+    check('SUR-01', `${where}: detail sheet ${sheet.key} opens`, sheet.opens === true, 'opens', sheet.error || 'nothing', n);
+    check('SUR-01', `${where}: detail sheet ${sheet.key}, no "estimated", "calculated" or "to confirm"`, !WORDS.test(sheet.words), 'none', (WORDS.exec(sheet.words) || [''])[0].trim(), n);
+  }
+}
+
+// CARD-15. The same household on the same day, with its card record starting in August: a repayment then is older than
+// Atlas reads back. That changes no figure, so the page must be the page the household already has.
+async function olderThanRead(feed, day, p, n) {
+  const side = Atlas.server(feed.base, Atlas.archive());
+  feed.old(true);
+  const r = await side.read(day, { history: false, canonical: World.canonical(day, { coverageFrom: World.OLD.from }) });
+  const reach = [...feed.asked].sort().at(-1); // the main read is the shorter one; the other only learns bill amounts
+  feed.old(false);
+  const name = 'a card repayment older than the ledger read';
+  check('CARD-15', name + ': it really is older', reach > World.OLD.paid, 'read starts after ' + World.OLD.paid, reach, n);
+  if (!check('CARD-15', name + ': the page still opens', !!r.data, 'a page', r.error ? r.error.code || r.error.message : 'nothing', n)) return;
+  const page = await Atlas.loadStackPage({ data: r.data });
+  if (!check('CARD-15', name + ': the page still draws', page.status() === 'rendered', 'rendered', page.status(), n)) return;
+  const reading = r.data.liveOverlay?.observedAsOf;
+  check('CARD-15', name + ": today's reading is used", reading === day, day, 'the reading of ' + reading, n);
+  const good = facts(p), now = facts(readPage(page));
+  const lost = Object.keys(good).filter(k => good[k] !== null && now[k] !== good[k]);
+  check('CARD-15', name + ': nothing goes blank or changes', !lost.length, 'every figure as it was', `${lost.length} of ${Object.keys(good).length} figures lost or changed`, n,
+    lost.slice(0, 5).map(k => `${k}: ${good[k]} -> ${now[k] ?? 'blank'}`).join('; '));
+}
 
 // ------------------------------------------------------------------ once a period, one unreadable item
 const goalAmount = id => c => { c.plan.commitments.find(g => g.id === id).amount = null; return c; };
@@ -277,55 +326,66 @@ async function replay() {
     }
     cash(r.data, day, asOf);
     if (J.periodOf(day)) openPeriod(p, day, asOf);
-    wording(p, n);
+    wording(p, n, 'open page');
+    if (SHEETS_ON.has(day)) openSheets(page, n, 'open page');
     neverSaved(p);
     if (day === RESTART) check('DATA-02', 'saved history after a server restart', store.rows.length >= saved && !!r.archiveRead?.includes('"read"'), 'read back', String(r.archiveRead), n);
     for (const period of J.PERIODS.filter(x => x.end < day)) {
       if (!check('HIST-03', `closed period ${period.n} can be opened`, page.selectPeriod(period.start) === period.start, 'opens', 'does not', period.n)) continue;
       const c = readPage(page);
       closedPeriod(c, period, day);
-      wording(c, period.n);
+      wording(c, period.n, 'closed page');
+      if (day === J.addDays(period.end, 1)) openSheets(page, period.n, 'closed page');
     }
     if (SPOILED[day]) await spoiled(feed, day, p, n);
+    if (day === World.OLD.day) await olderThanRead(feed, day, p, n);
   }
   await feed.close();
 
-  check('SUR-01', 'every address Atlas asked for exists in the invented feed', !feed.unknown.length, 'none missing', feed.unknown.join(', '), 6);
-  return { days, checks, found, covered: [...covered] };
+  if (last === stop) check('SUR-01', 'every address Atlas asked for exists in the invented feed', !feed.unknown.length, 'none missing', feed.unknown.join(', '), 6);
+  return { days, checks, found, covered: [...covered], checked: [...checked] };
 }
 
-function report({ days, checks, found, covered }, seconds) {
-  for (const period of J.PERIODS) {
-    const own = found.filter(f => f.period === period.n);
-    if (!part && period.start > last) continue;
+const git = (...args) => { try { return execFileSync('git', ['-C', World.ROOT, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return 'unknown'; } };
+function report({ days, checks, found, covered, checked }, seconds) {
+  const daily = Result.causes(found), all = Result.lines(daily), causes = Result.causeSummary(daily);
+  for (const period of J.PERIODS.filter(p => p.start <= stop)) {
+    const own = all.filter(f => f.period === period.n);
     Atlas.say(`\nPERIOD ${period.n}  ${period.start} to ${period.end}  ${own.length ? 'FAIL  ' + own.length + ' failures' : 'PASS'}`);
-    for (const f of own) Atlas.say(`  ${f.from}${f.to === f.from ? '' : ' to ' + f.to.slice(5)} | ${f.id} | ${f.what} | expected ${f.expected} | shown ${f.shown}${f.why ? ' | ' + f.why : ''}`);
+    for (const f of own) Atlas.say('  ' + Result.lineText(f));
   }
-  Atlas.say(`\n${found.length ? 'FAIL' : 'PASS'}: ${days} days, ${checks} checks, ${found.length} failures, ${seconds} s`);
-  Atlas.say('Scenarios checked: ' + [...new Set(covered)].sort().join(' '));
-  if (found.length) process.exitCode = 1;
+  Atlas.say('\nBY CAUSE');
+  for (const c of causes) Atlas.say(`  ${String(c.failures).padStart(3)} failures on ${String(c.days).padStart(2)} days | ${c.cause} | ${c.scenarios.join(' ')}`);
+  const changes = git('status', '--porcelain');
+  const result = { schema: 'atlas-release-replay/v1', root: World.ROOT, commit: git('rev-parse', 'HEAD') + (changes && changes !== 'unknown' ? ' with local changes' : ''),
+    journal: createHash('sha256').update(fs.readFileSync(path.join(__dirname, 'journal.js'), 'utf8').replaceAll('\r\n', '\n')).digest('hex'), first: J.PERIODS[0].start, last: stop,
+    extraPaymentLowersSurplus: J.EXTRA_PAYMENT_LOWERS_SURPLUS, days, checks, seconds, scenarios: [...new Set(covered)].sort(), causes, failures: all, daily, checked };
+  const file = path.resolve(option.out || path.join(os.tmpdir(), 'release-replay-result.json'));
+  fs.writeFileSync(file, JSON.stringify(result, null, 1) + '\n');
+  Atlas.say(`\n${all.length ? 'FAIL' : 'PASS'}: ${days} days, ${checks} checks, ${all.length} failures, ${causes.length} causes, ${seconds} s`);
+  Atlas.say('Scenarios checked: ' + result.scenarios.join(' '));
+  Atlas.say('Build tested: ' + World.ROOT + '  ' + result.commit);
+  Atlas.say('Result file: ' + file);
+  if (all.length) process.exitCode = 1;
 }
-// Every part at once, each its own process; the same failure on both sides of the join is one line.
-function parts() {
-  const one = name => new Promise((resolve, reject) => {
+// Each part is its own process. The parts hold single days, so joining them is only putting them one after the other.
+async function parts() {
+  const one = number => new Promise((resolve, reject) => {
     let result = null;
-    const child = fork(__filename, ['--part=' + name], { silent: true }), noise = [];
+    const child = fork(__filename, ['--part=' + number, '--parts=' + SPLIT.length, '--until=' + stop], { silent: true }), noise = [];
     child.stdout.pipe(process.stdout);
     child.stderr.on('data', text => noise.push(text));
     child.on('message', value => { result = value; });
-    child.on('exit', code => (result ? resolve(result) : reject(new Error('part ' + name + ' ended with code ' + code + ' and no result\n' + noise.join('')))));
+    child.on('exit', code => (result ? resolve(result) : reject(new Error('part ' + number + ' ended with code ' + code + ' and no result\n' + noise.join('')))));
   });
-  return Promise.all(Object.keys(PARTS).map(one)).then(all => all.reduce((a, b) => {
-    for (const f of b.found) {
-      const same = a.found.find(x => x.to === J.addDays(f.from, -1) && x.id === f.id && x.what === f.what && (f.gap !== null ? x.gap === f.gap : x.expected === f.expected && x.shown === f.shown));
-      if (same) same.to = f.to; else a.found.push(f);
-    }
-    return { days: a.days + b.days, checks: a.checks + b.checks, found: a.found, covered: [...a.covered, ...b.covered] };
-  }));
+  const done = [], waiting = PARTS.map((_, i) => i);
+  const lane = async () => { while (waiting.length) { const i = waiting.shift(); done[i] = await one(i + 1); } };
+  await Promise.all(Array.from({ length: Math.min(Number(option['at-once']) || PARTS.length, PARTS.length) }, lane));
+  return done.reduce((a, b) => ({ days: a.days + b.days, checks: a.checks + b.checks, found: [...a.found, ...b.found], covered: [...a.covered, ...b.covered], checked: [...a.checked, ...b.checked] }));
 }
 async function main() {
   const began = process.hrtime.bigint();
   if (part) { const result = await replay(); await new Promise(sent => process.send(result, sent)); return; }
-  report(process.argv[2] ? await replay() : await parts(), Math.round(Number(process.hrtime.bigint() - began) / 1e9));
+  report(PARTS.length === 1 ? await replay() : await parts(), Math.round(Number(process.hrtime.bigint() - began) / 1e9));
 }
 main().then(() => process.exit(process.exitCode || 0), error => { Atlas.say('CRASH' + (today ? ' on ' + today : '') + ': ' + (error.stack || error)); process.exit(2); });
