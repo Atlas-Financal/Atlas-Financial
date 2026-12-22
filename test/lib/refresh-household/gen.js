@@ -14,14 +14,14 @@ function generate(seed,opt={}){
   const ev=(kind,rows,econ)=>{for(const r of rows){r.id??=++id;r.ev=n;}events.push({i:n++,kind,rows,econ});return rows;};
   const noon=d=>at(d,9);
   // history before opening
-  for(const m of ['2026-04','2026-05','2026-06','2026-07','2026-08','2026-09']){for(const b of H.BILLS){const dt=m+'-'+String(b[3]).padStart(2,'0');if(dt<START)ev('hist',[{acct:'chequing-a',date:dt,cents:b[2]*100,cat:b[4],payee:b[1],notes:evid==='note'?'bill paid: '+b[1]:null,from:0}]);}
+  for(const m of [-5,-4,-3,-2,-1,0].map(H.month)){for(const b of H.BILLS){const dt=m+'-'+String(b[3]).padStart(2,'0');if(dt<START)ev('hist',[{acct:'chequing-a',date:dt,cents:b[2]*100,cat:b[4],payee:b[1],notes:evid==='note'?'bill paid: '+b[1]:null,from:0}]);}
     ev('hist',[{acct:'chequing-a',date:m+'-03',cents:130000,cat:'Mortgage',payee:'Invented Lender',from:0}]);}
   ev('hist',[{acct:'chequing-a',date:'2026-09-04',cents:-240000,cat:'Payroll',payee:'Invented Employer',from:0}]);
   const xfer=(ref,d,to,name,cents,f=9)=>[{acct:'chequing-a',date:dstr(d),cents,cat:'Transfer',payee:ref+' TFR-TO '+name,from:f===0?0:at(d,f)},{acct:to,date:dstr(d),cents:-cents,cat:'Transfer',payee:ref+' TFR-FR INVENTED-BILLS',from:f===0?0:at(d,f)}];
   for(const [i,b] of [28,14].entries()){ev('hist',xfer('HS'+(100+i),S0-b,'savings','INVENTED-SAV',4100+i,0));ev('hist',xfer('HT'+(100+i),S0-b,'chequing-b','INVENTED-WKLY',50100+i,0));}
   // income
   for(let d=S0;d<S0+days;d+=14){const late=d>S0&&p('latepay')?int(1,2):0;const wd=late?3:0;const post=d+(late?3:0);ev(late?'latepay':'pay',[{acct:'chequing-a',date:dstr(post),cents:-H.PAY*100,cat:'Payroll',payee:'Invented Employer',from:at(post,5)}],{t:'income',id:'payroll',due:d,cents:H.PAY*100});}
-  const monthly=(dd,f)=>{for(const m of ['2026-09','2026-10','2026-11','2026-12']){const d=day(m+'-'+String(dd).padStart(2,'0'));if(d>=S0&&d<S0+days+14)f(d);}};
+  const monthly=(dd,f)=>{for(const m of [0,1,2,3].map(H.month)){const d=day(m+'-'+String(dd).padStart(2,'0'));if(d>=S0&&d<S0+days+14)f(d);}};
   monthly(21,d=>ev('pay2',[{acct:'chequing-a',date:dstr(d),cents:-H.PAY2*100,cat:'Payroll',payee:'Invented Clinic',from:at(d,6)}],{t:'income',id:'clinic',due:d,cents:H.PAY2*100}));
   const billRow=(o)=>({acct:'chequing-a',cat:o.cat,payee:o.payee,notes:o.notes,cents:o.cents,date:o.date});
   for(const b of H.BILLS)monthly(b[3],d=>{const base=billRow({cat:b[4],payee:b[1],cents:b[2]*100,date:dstr(d),notes:evid==='note'?'bill paid: '+b[1]:null});

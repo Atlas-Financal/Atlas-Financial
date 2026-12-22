@@ -2,7 +2,9 @@
 // Invented household + independent journal. No Atlas code here.
 const D=86400000, iso=ms=>new Date(ms).toISOString();
 const day=s=>Date.parse(s+'T00:00:00Z')/D|0, dstr=n=>new Date(n*D).toISOString().slice(0,10);
-const START='2026-09-18';
+// Any payday Friday can be the first day; paydays then fall every second Friday.
+const START=process.env.REFRESH_HOUSEHOLD_START||'2026-09-18';
+const month=n=>{const [y,m]=START.split('-').map(Number);return new Date(Date.UTC(y,m-1+n,1)).toISOString().slice(0,7);};
 const ACCT={'chequing-a':1001,'chequing-b':1002,savings:1003,'savings-dont-touch':1004,travelvisa:2001,cashback:2002,tdcc:2003,triangle:2004,mbna:2005,heloc:2006};
 const CARDS=['travelvisa','cashback','tdcc','triangle','mbna'];
 const CARDNAME={travelvisa:'Travel Visa',cashback:'TD Cash Back Visa',tdcc:'TD Personal Credit Card',triangle:'Triangle Mastercard',mbna:'MBNA',heloc:'HELOC'};
@@ -54,4 +56,4 @@ function snapshot(rows,atMs,{syncMs=atMs}={}){ const vis=rows.filter(r=>r.from<=
     transactions:vis.map(r=>({id:r.id,date:r.date,amount:(r.cents/100).toFixed(4),currency:'cad',payee:r.payee,original_name:r.oname||r.payee.toUpperCase(),notes:r.notes||null,category_id:r.cat==null?null:CATS[r.cat],plaid_account_id:r.acct?ACCT[r.acct]:null,is_pending:!!r.pending,status:r.pending?'pending':'reviewed',tag_ids:r.tag?[r.tag]:[],
       plaid_metadata:r.plaid?{transaction_id:r.plaid,pending_transaction_id:r.pplaid||null,pending:!!r.pending}:null,...(r.raw||{})}))};
 }
-module.exports={D,iso,day,dstr,START,ACCT,CARDS,CARDNAME,CATS,BILLS,MIN,MINDAY,OPEN,LIMIT,BUDGET,PAY,PAY2,identity,canonical,accountMap,snapshot};
+module.exports={month,D,iso,day,dstr,START,ACCT,CARDS,CARDNAME,CATS,BILLS,MIN,MINDAY,OPEN,LIMIT,BUDGET,PAY,PAY2,identity,canonical,accountMap,snapshot};
