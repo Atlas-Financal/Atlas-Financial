@@ -563,6 +563,8 @@
     // unexpected row holds only its own card To confirm, and the payment that
     // left Bills is still deducted (LEAD 15 ruling 4, #1965 7363360899).
     const payDownBeyond = [];
+    // Payments the card returned while the bank's own credit has not been seen: that cash is still gone from Bills.
+    const cashNotBack = [];
     const closeDebits = new Map();
     let principalDay = null;
     let independentPlan = null;
@@ -1072,6 +1074,20 @@
       // paid. Equal payments from two accounts with no such cash, a different amount, conflicting evidence or no payment at
       // all tie to nothing: that card alone is To confirm and its payments are not trusted. A tied payment paid nothing, so it
       // leaves the walk below whole, in its own pay period, and the obligation it met is open again.
+      // The bank side is cancelled only by the bank's own posted credit of the same cents to the account that paid, from the day of
+      // the payment on. Income, a named card's money, a transfer between own accounts or a row filed as spending is not that credit.
+      const bankCredits = pool.filter(tx => tx.pending === false && tx.savingsPostingEvidence === 'posted' && unit(tx) && money(tx) < 0
+        && tx.accountRole === 'household-cash' && tx.isGroup !== true && tx.isIncome !== true && !tx.contradictoryEvidence
+        && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate
+        && (paymentLike(tx) || (tx.internalTransferIdentity !== true && tx.externalCashDeposit !== true
+          && (!tx.categoryLabel || TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))))));
+      const bankGaveBack = (pair, tx) => {
+        const at = bankCredits.findIndex(row => -money(row) === pair.card.cents && mappedPayerId(row) === mappedPayerId(pair.cash.tx)
+          && row.date >= pair.cash.tx.date && diffDays(tx.date, row.date) <= PAYMENT_RETURN_REACH_DAYS
+          && [cardPaymentNoteEvidence(row)?.destination, row.cardPaymentDestination, row.minimumCategoryDebt]
+            .every(named => typeof named !== 'string' || named === '' || named === pair.card.account));
+        return at >= 0 && bankCredits.splice(at, 1).length === 1;
+      };
       const untiedReturns = [], returned = { debits: new Map(), refs: new Set(), returns: new Set(), cashBack: new Set() };
       for (const leg of returnLegs.sort((a, b) => a.tx.date.localeCompare(b.tx.date)
         || String(a.tx.coverageRef).localeCompare(String(b.tx.coverageRef)))) {
@@ -1103,6 +1119,10 @@
         }
         const target = candidates[candidates.length - 1];
         paid.splice(paid.indexOf(target), 1);
+        // The card's own row reopens the minimum. Until the bank's credit is seen the cash is deducted once, on the day it left,
+        // beside the minimum that is owed again.
+        if (householdCashLocationId(target.cash.tx) === BILLS_ACCOUNT_ID && !bankGaveBack(target, tx)) cashNotBack.push({ account,
+          accountLabel: label(account), date: target.cash.tx.date, spendingCardExcess: true, cents });
         identifiedReturns.set(tx.coverageRef, target);
         reversedPairs.add(target);
         returnDays.push({ account, start: periodOf(target.date || target.card.tx.date), day: tx.date });
@@ -2655,7 +2675,7 @@
         : 'Confirm the card-coverage opening, transaction units and explicit purchase/payment links before using available cash.',
       ...(unresolvedArrears.size ? { unresolvedArrears: [...unresolvedArrears.values()] } : {}),
       ...(aggregate ? { rule: CARD_COVERAGE_AGGREGATE_RULE, periods: aggregatePeriods,
-        payDownBeyondMinimum: payDownBeyond.map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })),
+        payDownBeyondMinimum: [...payDownBeyond, ...cashNotBack].map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })),
         minimumCoverage: minimumCoverage.map(({ paymentRefs, paymentIndexes, ...row }) => ({ ...row,
           paymentIds: paymentIndexes.filter(index => index != null).map(index => 'coverage-payment-' + (index + 1)) })) } : {}),
       // The cards whose own activity is To confirm (see cardIssue): the coverage stays ready for every other card. `periods` are
