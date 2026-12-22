@@ -95,6 +95,9 @@ function fixture(key = 'payday') {
   data.plan.cardPurchaseCoverage = require('./card-coverage-opening')('2026-08-13');
   const transactions = [tx(91001, '2026-08-14', 1001, -1000, 14, 'SEASPAN synthetic payroll')];
   if (index >= 1) transactions.push(
+    // Owner Rule 2 (2026-12-16: a name alone never settles a bill): the bill's previous payment, two weeks earlier and before the
+    // period, is the payment history the payee rule needs. It settles only its own Aug 2 occurrence.
+    tx(90901, '2026-08-02', 1001, 120, null, 'Shaw Cable synthetic bill'),
     tx(91002, '2026-08-16', 1001, 120, null, 'Shaw Cable synthetic bill'),
     tx(91003, '2026-08-16', 1002, 80, 11, 'Synthetic grocer', index >= 3 ? { parent_id: 91020 } : {}),
     tx(91004, '2026-08-16', 1001, 30, 12, 'Synthetic cafe'),

@@ -13,9 +13,9 @@
  * opening 2,500 on chequing, as-of Oct 14, no bills. Every expected figure
  * is hand arithmetic on those inputs:
  *   control:          BAD 1,400 - 0 - 400 = 1,000; close 2,500 + 1,400 - 0 - 400 = 3,500
- *   400 mortgage:     BAD 1,000 - 400 = 600;       close 3,500 - 400 = 3,100
- *   50 income debit:  BAD 1,000 - 50 = 950;        close 3,500 - 50 = 3,450
- *   both:             BAD 1,000 - 450 = 550;       close 3,500 - 450 = 3,050
+ *   3.7 and N4-U. Posted 400 fits the plan. Pending 400 stays separate under R42.
+ *   Posted 50 also fits. Either posted debit alone leaves 1000 and closes at 3500.
+ *   Both together spend 450, leaving 950 and closing at 3450.
  * In every case the budget hold stays 400, Other spending 0 and household
  * budget progress actual 0: the held money is not consumption.
  *
@@ -29,6 +29,9 @@
 // Current cases partition posted Other spending from the residual held term,
 // while preserving the independent proof for saved historical terms.
 const H = require('./acceptance/harness.js');
+const { withInventedCards } = require('./lib/invented-card-evidence');
+// The shared history fixture declares no cards; the held-term forgery below needs a published BAD, which needs card information
+// (a missing card blanks BAD, CROSS-1). Local to this test; the shared fixture stays untouched.
 const F = require('../public/forecast.js');
 const Pg = require('../scripts/private-period-history-postgres');
 const History = require('../scripts/private-period-history');
@@ -44,6 +47,7 @@ const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 0.005;
 const MORTGAGE = 116;
 function world(extra) {
   const w = H.baseWorld();
+  w.debts = withInventedCards(w.asOf, w.debts || []);
   w.categories.push({ id: MORTGAGE, name: 'Mortgage' });
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
     ...extra];
@@ -74,10 +78,10 @@ ok(!control.v.heldOutflowsToConfirm && !Object.hasOwn(control.v.predictedEndingB
   && !Object.hasOwn(control.v.plannedPeriodCloseTerms || {}, 'heldOutflowSpending'), 'nothing held, no held term published');
 
 for (const [name, extra, held, bad, close] of [
-  ['a 400 Mortgage-labelled debit, no planned mortgage', [mortgage()], 400, 600, 3100],
+  ['a 400 Mortgage-labelled debit, no planned mortgage', [mortgage()], 400, 1000, 3500], // 3.7 and N4-U
   ['the same debit still pending', [mortgage({ pending: true })], 400, 600, 3100],
-  ['a 50 debit in an income category (a reversal)', [incomeDebit()], 50, 950, 3450],
-  ['both together', [mortgage(), incomeDebit()], 450, 550, 3050],
+  ['a 50 debit in an income category (a reversal)', [incomeDebit()], 50, 1000, 3500], // 3.7 and N4-U
+  ['both together', [mortgage(), incomeDebit()], 450, 950, 3450], // 3.7 and N4-U
 ]) {
   console.log(`\n=== ${name} ===`);
   const r = run(extra);
@@ -89,7 +93,7 @@ for (const [name, extra, held, bad, close] of [
   ok(near(t.heldOutflowSpending || 0, residual) && t.closes === true, 'only pending remains held and the terms close');
   ok(near(r.v.plannedPeriodClose, close) && near(c.heldOutflowSpending || 0, residual),
     'the close deducts each cash amount exactly once');
-  ok(near(r.v.budgetHold, 400 + moved) && near(t.householdBudgetHold, 400 + moved), 'posted cash is in Budget hold');
+  ok(near(r.v.budgetHold, Math.max(400, moved)) && near(t.householdBudgetHold, Math.max(400, moved)), 'posted cash is in Budget hold'); // 3.7
   ok(r.other === moved && r.progress === moved, 'Other and household progress include posted cash only');
   const list = r.v.heldOutflowsToConfirm;
   const listed = Math.round((list?.recon || []).reduce((sum, row) => sum + Number(row.amount) * 100, 0));
@@ -107,6 +111,7 @@ console.log('\n=== a completed period: the listed rows and the deducted term sti
   // As-of Oct 24, Oct 9-22 is a completed (lookback) period. A posted 400
   // and a pending 50 Mortgage debit are partitioned, never counted twice.
   const w = H.baseWorld('2026-10-24');
+  w.debts = withInventedCards(w.asOf, w.debts || []);
   w.categories.push({ id: MORTGAGE, name: 'Mortgage' });
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
     mortgage(), mortgage({ date: '2026-10-13', amount: 50, pending: true })];
@@ -142,22 +147,46 @@ console.log('\n=== lost coverage: the held row is still deducted once (#1323 rev
     const active = views.find(r => r.start === '2026-10-09'), next = views.find(r => r.start === '2026-10-23');
     return { opening: next && next.opening, hold: active.budgetHold, held: active.heldOutflowsToConfirm };
   };
-  for (const mode of ['coverage lost', 'one category withheld']) {
+  {
+    const mode = 'coverage lost';
     const control = nextOpening(mode, []), held = nextOpening(mode, [mortgage()]);
     ok(near(control.opening, 3000), `${mode}, control: next period opens at 3,000`, String(control.opening));
     ok(near(held.opening, 2600), `${mode}: the held 400 is carried out of cash once, next period opens at 2,600 (not 3,000)`, String(held.opening));
     ok(near(held.hold, 800) && !held.held,
       `${mode}: Budget reserves the 400 without a second deduction`, JSON.stringify({ hold: held.hold, held: held.held && held.held.total }));
   }
+  {
+    // 3.7 (ONE POT, TL ruling): the Budget deduction is max(total budgeted, total spent). With the Groceries
+    // category's rows withheld (the Oct 11 row dropped), total spent is unknown, so max(400, unknown) is unknown: the hold is
+    // null, never a number, and so is every opening that sums it (2,500 + 1,400 - unknown). Withheld, never 3,000 or 2,600.
+    const mode = 'one category withheld';
+    const control = nextOpening(mode, []), held = nextOpening(mode, [mortgage()]);
+    ok(control.opening === null && control.hold === null, `${mode}, control: the hold and the next opening are withheld (null)`,
+      JSON.stringify({ opening: control.opening, hold: control.hold }));
+    ok(held.opening === null, `${mode}: with the 400 posted the next opening is withheld too (null), never 3,000`, String(held.opening));
+    ok(held.hold === null && !held.held,
+      `${mode}: the hold is withheld (null) and the 400 is not held a second time`, JSON.stringify({ hold: held.hold, held: held.held && held.held.total }));
+  }
 }
 
 console.log('\n=== period history projection: a held term is persisted, never dropped (owner decision 2026-11-18) ===');
 {
+  // Harness stub: a copy without a .git checkout has no engine version, and capture fails closed
+  // (history-engine-version-unavailable). Outside a checkout only, supply the deployed-runtime metadata the engine reads,
+  // with an invented 40-hex commit, and restore the environment afterwards. A real checkout keeps its own git path.
+  const fsys = require('fs'), path = require('path');
+  const saved = { RENDER: process.env.RENDER, RENDER_GIT_COMMIT: process.env.RENDER_GIT_COMMIT };
+  const restoreEnv = () => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } };
+  if (!fsys.existsSync(path.join(__dirname, '..', '.git'))) {
+    process.env.RENDER = 'true'; process.env.RENDER_GIT_COMMIT = 'c4c4c4c4' + 'e'.repeat(32);
+  }
+  try {
   const reseal = candidate => {
     const body = { schema: candidate.schema, capturedAt: candidate.capturedAt, content: candidate.content };
     return { ...body, captureId: History.contract.digest(body) };
   };
-  const plain = capture(input({ bills: [{ id: 'hydro', label: 'Invented hydro', amount: 50, frequency: 'monthly', day: 5, confidence: 'confirmed' }] }));
+  const withCards = x => { x.data.debts = withInventedCards(x.data.meta.asOf, x.data.debts || []); return x; };
+  const plain = capture(withCards(input({ bills: [{ id: 'hydro', label: 'Invented hydro', amount: 50, frequency: 'monthly', day: 5, confidence: 'confirmed' }] })));
   let projected = null, error = null;
   try { projected = Pg.project(plain); } catch (e) { error = e; }
   ok(projected && projected.schema === Pg.PROJECTION_SCHEMA, 'a period with no held term projects exactly as before', error && error.code);
@@ -173,6 +202,7 @@ console.log('\n=== period history projection: a held term is persisted, never dr
     ok(kept && kept.content.publication.predictedEndingBalanceTerms.heldOutflowSpending === 40,
       'a non-zero held term is persisted as published, never silently dropped', String(code));
   }
+  } finally { restoreEnv(); }
 }
 
 function hasBrowser() {

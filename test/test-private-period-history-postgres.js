@@ -16,6 +16,10 @@ const { createSettlementEvidencePostgresConnection: openOwner } = require('../sc
 const { START, NEXT, input, capture } = require('./fixtures/private-period-history-input');
 const { pgWorld, URL_VALUE, CANARY, HOST, withClaims } = require('./fixtures/period-history-pg-double');
 
+// (owner ruling 2026-12-18, 18.14a): the shared history input declares no cards, and a missing card blanks Balance After
+// Deductions (CROSS-1), so P1, P3b, P3c, P5 and P5b, whose subject is the persisted figures and terms, add the five invented known-zero roster cards locally.
+// (Required lazily: P3-deploy copies only this file and two fixtures into a release tree and re-runs P3-commit there.)
+const withCards = x => { x.data.debts = require('./lib/invented-card-evidence').withInventedCards(x.data.meta.asOf, x.data.debts || []); return x; };
 const { digest, canonical } = History.contract;
 const SENTINEL = 'Zqsentinelx';
 const trustClean = !Object.keys(process.env).some(k => /^(?:PG.*|NODE_OPTIONS|NODE_TLS_REJECT_UNAUTHORIZED|NODE_EXTRA_CA_CERTS|NODE_USE_SYSTEM_CA|SSL_CERT_FILE|SSL_CERT_DIR|OPENSSL_.*)$/i.test(k));
@@ -34,7 +38,7 @@ function keysDeep(value, out = new Set()) {
 }
 
 test('P1 projection is a closed allowlist: no evidence, receipts or transaction-level rows', () => {
-  const candidate = capture(input({ bills: [{ id: 'hydro', label: 'Invented hydro', amount: 50, frequency: 'monthly', day: 5, confidence: 'confirmed' }] }));
+  const candidate = capture(withCards(input({ bills: [{ id: 'hydro', label: 'Invented hydro', amount: 50, frequency: 'monthly', day: 5, confidence: 'confirmed' }] })));
   const p = Pg.project(candidate);
   assert.deepEqual(Object.keys(p).sort(), ['captureId', 'capturedAt', 'content', 'schema', 'sourceSchema']);
   assert.deepEqual(Object.keys(p.content).sort(), ['asOf', 'cutoff', 'declaredAt', 'effectiveFrom', 'engine', 'kind', 'period',
@@ -49,8 +53,10 @@ test('P1 projection is a closed allowlist: no evidence, receipts or transaction-
     assert.ok(!keys.has(banned), 'projection never carries ' + banned);
   // Native values are reprinted, not recalculated.
   const full = candidate.content.publication;
-  for (const key of ['opening', 'plannedPeriodClose', 'predictedEndingBalance', 'budgetHold', 'incomeTotal', 'periodBillLoad'])
+  for (const key of ['opening', 'plannedPeriodClose', 'predictedEndingBalance', 'budgetHold', 'incomeTotal', 'periodBillLoad']) {
+    assert.ok(Number.isFinite(full[key]), 'Forecast publishes a number to compare: ' + key);
     assert.equal(p.content.publication[key], full[key], key);
+  }
   assert.equal(p.content.publication.householdBudget.find(r => r.id === 'groceries').spent, 12.34);
   assert.equal(p.content.publication.bills[0].label, 'Invented hydro');
 });
@@ -215,7 +221,7 @@ test('P2c household category vocabulary does not block a real capture', () => {
 });
 
 test('P3b balance terms keep every reconciling deduction Forecast publishes', () => {
-  const candidate = capture(input());
+  const candidate = capture(withCards(input()));
   const forged = JSON.parse(JSON.stringify(candidate));
   const pub = forged.content.publication;
   pub.predictedEndingBalanceTerms = { ...pub.predictedEndingBalanceTerms, savingsItemSpending: 10,
@@ -233,7 +239,7 @@ test('P3c a held-outflow period persists, closes its identity and round-trips (o
   // pending: a posted one is now a line item under Other spending (D6), while a
   // pending one stays in the held term, which is what this case persists.
   // The planned close is checked as an identity over its own published terms.
-  const data = input();
+  const data = withCards(input());
   data.payload.categories.push({ id: 'invented-mortgage', name: 'Mortgage' });
   data.payload.transactions.push({ id: 'Invented-mortgage-debit', account_id: 'Invented-account-0', date: START, amount: '400.00',
     currency: 'cad', category_id: 'invented-mortgage', payee: 'Invented lender', original_name: 'INVENTED LENDER', notes: null,
@@ -289,8 +295,11 @@ test('P4 stored records outside the pinned shape fail closed on read', { skip },
 test('P5 the 1.0 close-to-opening comparison fields survive projection across two periods', { skip }, async () => {
   const w = pgWorld();
   const store = await Pg.openPeriodHistoryPostgres({ env: env(), Client: w.Client });
-  const first = capture(input()), closing = capture(input({ day: NEXT, kind: 'closing' }));
-  const next = capture(input({ day: NEXT, kind: 'first-observed', periodStart: NEXT, capturedAt: NEXT + 'T18:09:00Z' }));
+  const first = capture(withCards(input())), closing = capture(withCards(input({ day: NEXT, kind: 'closing' })));
+  const next = capture(withCards(input({ day: NEXT, kind: 'first-observed', periodStart: NEXT, capturedAt: NEXT + 'T18:09:00Z' })));
+  assert.ok(Number.isFinite(first.content.publication.plannedPeriodClose) && first.content.publication.plannedPeriodCloseTerms
+    && Number.isFinite(first.content.publication.predictedEndingBalance), 'the first reading publishes the close fields compared below');
+  assert.ok(Number.isFinite(closing.content.publication.predictedEndingBalance), 'the closing reading publishes the balance compared below');
   for (const c of [first, closing, next]) await store.append({ enabled: true, candidate: c });
   const rows = await Promise.all((await store.read()).map(m => store.read({ revisionId: m.revisionId })));
   const CLOSE = ['plannedPeriodClose', 'plannedPeriodCloseTrust', 'plannedPeriodCloseTerms', 'predictedEndingBalance', 'end'];
@@ -408,8 +417,10 @@ test('P5b the 1.0 comparison fields and complete balance terms are pinned in eve
   // on it is dropped on purpose; these fields must never be among the dropped.
   const CLOSE = ['plannedPeriodClose', 'plannedPeriodCloseTrust', 'plannedPeriodCloseTerms', 'predictedEndingBalance', 'end'];
   const OPEN = ['opening', 'openingKnown', 'openingAsOf', 'openingSource', 'paydayBoundaryOpening', 'currentBalance', 'start'];
-  for (const candidate of [capture(input()), capture(input({ day: NEXT, kind: 'closing' })),
-    capture(input({ day: NEXT, kind: 'first-observed', periodStart: NEXT, capturedAt: NEXT + 'T18:09:00Z' }))]) {
+  // The known-zero roster cards (withCards) keep both term maps published; without them this case compares nothing. The count below proves it does.
+  let termMapsCompared = 0;
+  for (const candidate of [capture(withCards(input())), capture(withCards(input({ day: NEXT, kind: 'closing' }))),
+    capture(withCards(input({ day: NEXT, kind: 'first-observed', periodStart: NEXT, capturedAt: NEXT + 'T18:09:00Z' })))]) {
     const native = candidate.content.publication, projected = Pg.project(candidate).content.publication;
     for (const key of [...CLOSE, ...OPEN]) {
       assert.ok(Object.hasOwn(native, key), 'Forecast still publishes ' + key);
@@ -417,8 +428,10 @@ test('P5b the 1.0 comparison fields and complete balance terms are pinned in eve
       assert.deepEqual(projected[key], native[key], key);
     }
     for (const key of ['plannedPeriodCloseTerms', 'predictedEndingBalanceTerms'])
-      if (native[key]) assert.deepEqual(Object.keys(projected[key]).sort(), Object.keys(native[key]).sort(), key + ' keeps every term');
+      if (native[key]) { termMapsCompared++; assert.deepEqual(Object.keys(projected[key]).sort(), Object.keys(native[key]).sort(), key + ' keeps every term'); }
   }
+  // Two for the first reading, one for the closing reading (a closed period has no planned close), two for the next period's first reading.
+  assert.equal(termMapsCompared, 5, 'every published term map is compared, none skipped');
 });
 
 test('P9 concurrency and uncertain commits fail closed without inventing success', { skip }, async () => {

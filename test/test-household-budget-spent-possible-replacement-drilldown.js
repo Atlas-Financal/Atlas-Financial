@@ -1,8 +1,7 @@
 'use strict';
-/* Forecast keeps a pending possible-replacement row visible in recon and
- * counts the posted side once (PR #252), tagged estimated while the pair is
- * unresolved; pending exposure and Forecast recon membership stay on the
- * incumbent PR #252 / #250 semantics. No page script may infer identity
+/* Dec 17: Forecast keeps an unlinked look-alike pending card row visible in recon
+ * and counts it as its own card debit beside the posted one; a provider-linked
+ * pair still counts once (PR #250). No page script may infer identity
  * (L-001). Independent arithmetic (L-002 / L-006).
  *
  * The classic Possible duplicate mark and its disclosure markup retired with
@@ -12,7 +11,7 @@
  * 2026-11-20) and is proved by test-stack-budget-transactions.js (list = recon
  * less the twin, summing to published Spent; fails if the twin is listed) and
  * test-stack-trust.js (estimated treatment incl. possible duplicate). Here:
- * Forecast still flags the pair and confirms the spend once.
+ * Forecast does not flag an unlinked card pair and counts both rows.
  *
  * `node test/test-household-budget-spent-possible-replacement-drilldown.js`
  */
@@ -171,6 +170,8 @@ function sanitizedFrom(collapsed, extra) {
     pendingCoverage: {
       complete: true, basis: O.PENDING_COVERAGE_BASIS, hasMore: false, truncated: false,
     },
+    // The observer hands over its normalized rows beside the collapsed ones; posting evidence is read from them.
+    transactions: collapsed,
     collapsedTransactions: collapsed,
     representedEventCandidates: [],
   }, Object.assign({ asOf: AS_OF, plan: syntheticPlan(), accountMap: map }, extra || {}));
@@ -182,7 +183,7 @@ ok(near(LIVE_CONFIRMED, 64.16) && near(LIVE_DOUBLE, 128.32)
   'independent fixture arithmetic: posted-only $64.16 vs double $128.32; two Shopify $109.76; nearby Amazon $59.98; Plaid settled $139.50 vs $239.50; generic $23.41; Amanda Amazon $39.99');
 
 
-console.log('\n=== 1–5. flagged pending omitted from drill-down; Forecast evidence intact ===');
+console.log('\n=== 1–5. unlinked card look-alikes count separately; Forecast evidence intact ===');
 {
   const txs = [
     twin('tx-ai-post', 'AICHATAPP', AICHAT_AMT, false),
@@ -197,17 +198,18 @@ console.log('\n=== 1–5. flagged pending omitted from drill-down; Forecast evid
   const recon = (other && other.recon) || [];
   const pendingRecon = (other && other.pendingRecon) || [];
   ok(other && recon.length === 4
-      && recon.every(r => r.pendingPostedDuplicate === true)
+      && recon.every(r => r.pendingPostedDuplicate !== true)
       && recon.some(r => r.id === 'tx-ai-pend' && r.pending === true)
       && recon.some(r => r.id === 'tx-cal-pend' && r.pending === true)
       && pendingRecon.some(r => r.id === 'tx-ai-pend')
       && pendingRecon.some(r => r.id === 'tx-cal-pend'),
-    'Forecast recon and pendingRecon still retain both unresolved pairs');
-  ok(near(other.spent, LIVE_CONFIRMED)
-      && near(confirmedFromRecon(other), LIVE_CONFIRMED)
-      && near(householdSpent(p), LIVE_CONFIRMED)
-      && !near(other.spent, LIVE_DOUBLE),
-    'confirmed Spent stays PR #252 posted-only $44.99+$19.17=$64.16',
+    'Forecast recon and pendingRecon still retain both unlinked pairs, unflagged');
+  // Dec 17: unlinked card debits count separately: 2 x 44.99 + 2 x 19.17 = 128.32.
+  ok(near(other.spent, LIVE_DOUBLE)
+      && near(confirmedFromRecon(other), LIVE_DOUBLE)
+      && near(householdSpent(p), LIVE_DOUBLE)
+      && !near(other.spent, LIVE_CONFIRMED),
+    'Spent counts both unlinked pairs in full: $89.98+$38.34=$128.32',
     String(other.spent));
 
   const fixture = load('docs/connectivity/fixtures/lunchmoney-pending-acceptance.json');
@@ -238,19 +240,19 @@ console.log('\n=== 1–5. flagged pending omitted from drill-down; Forecast evid
   });
   const pending = (report.observations || []).find(o => o.observationId === 'lm-3006-pending');
   const aiPend = pending && (pending.components || []).find(c => c.providerTransactionId === '91002');
-  // No provider link ties the unresolved twin to the posted row, so the card's
-  // pending exposure is unknown rather than the exact sum above; the row is
-  // still kept in the exposure's components, flagged as a possible replacement.
-  ok(pending && pending.unknown === true && pending.evidenceValue === null
-      && pending.unknownReason === 'pending-replacement-unresolved'
+  // Dec 17: no provider link ties the look-alike to the posted row, so it is its own
+  // card debit and the card's pending exposure is the exact sum above. The row is
+  // kept in the exposure's components and is not flagged as a replacement.
+  ok(pending && pending.unknown !== true && near(pending.evidenceValue, independentPending)
+      && pending.unknownReason == null
       && aiPend && aiPend.contributesToCurrentPending === true
       && aiPend.settlementTreatment === 'unresolved'
-      && aiPend.possibleReplacement === true,
-    'revolving pending exposure is unknown; the unresolved row is kept and flagged',
+      && aiPend.possibleReplacement !== true,
+    'revolving pending exposure is the exact $294.99; the unlinked row is kept and counted',
     pending && String(pending.evidenceValue));
 }
 
-console.log('\n=== 6. generic merchant uses the same incumbent mark, not a name ===');
+console.log('\n=== 6. generic merchant follows the same unlinked rule, not a name ===');
 {
   const txs = [
     twin('tx-gen-post', 'ZEPHYR WIDGETS LLC', GENERIC_AMT, false),
@@ -261,11 +263,11 @@ console.log('\n=== 6. generic merchant uses the same incumbent mark, not a name 
   const other = otherRow(p);
   const recon = (other && other.recon) || [];
   ok(other && recon.length === 2
-      && recon.every(r => r.pendingPostedDuplicate === true)
+      && recon.every(r => r.pendingPostedDuplicate !== true)
       && recon.some(r => r.id === 'tx-gen-pend' && r.pending === true)
-      && near(other.spent, GENERIC_AMT)
-      && near(confirmedFromRecon(other), GENERIC_AMT),
-    'Forecast flags the generic pair and confirms spend once at $23.41');
+      && near(other.spent, 46.82)
+      && near(confirmedFromRecon(other), 46.82),
+    'Forecast counts the unlinked generic pair separately: 2 x $23.41 = $46.82');
 }
 
 console.log('\n=== 7. two genuine posted Shopify rows stay two visible rows ===');
@@ -306,7 +308,7 @@ console.log('\n=== 8. different-date Amazon not flagged stays two visible rows =
     'Forecast does not flag different-date Amazon $29.99 as possible replacement');
 }
 
-console.log('\n=== 8b. same-day flagged Amazon pending is omitted; posted remains ===');
+console.log('\n=== 8b. same-day unlinked Amazon card pair counts both rows ===');
 {
   const txs = [
     twin('tx-amz39-post', 'Amazon', AMAZON_AMT, false, { categoryLabel: 'Shopping' }),
@@ -317,22 +319,28 @@ console.log('\n=== 8b. same-day flagged Amazon pending is omitted; posted remain
   const amanda = budgetRow(p, 'amanda-guilt-free');
   const recon = (amanda && amanda.recon) || [];
   ok(amanda && recon.length === 2
-      && recon.every(r => r.pendingPostedDuplicate === true)
-      && near(amanda.spent, AMAZON_AMT)
+      && recon.every(r => r.pendingPostedDuplicate !== true)
+      && near(amanda.spent, 79.98)
       && (amanda.pendingRecon || []).some(r => r.id === 'tx-amz39-pend'),
-    'Forecast flags the same-day Amazon $39.99 pair and confirms spend once');
+    'Forecast counts the same-day unlinked Amazon pair separately: 2 x $39.99 = $79.98');
 }
 
 console.log('\n=== 9. proven directed Plaid collapse from PR #250 remains intact ===');
 {
+  // Dec 17: a linked card authorization stays while both legs are present, and only its
+  // uncovered excess is pending: 97.50 posted + (100 - 97.50 = 2.50) + 42.00 unrelated = 142.00.
+  // savingsPostingEvidence is what the observer stamps from the provider's is_pending field.
+  const PLAID_EXCESS = 2.50, PLAID_NETTED = 142.00;
   const packet = sanitizedFrom([
     {
+      savingsPostingEvidence: 'pending',
       date: '2026-08-31', amount: PLAID_PENDING_AMT, pending: true, categoryLabel: 'Shopping',
       payee: 'AMZN Mktp CA', originalName: 'AMZN Mktp CA',
       providerAccountId: '3006', providerTransactionId: 'lm-pending-101',
       plaidMetadata: { transaction_id: 'plaid-pending-abc' },
     },
     {
+      savingsPostingEvidence: 'posted',
       date: '2026-08-31', amount: PLAID_POSTED_AMT, pending: false, categoryLabel: 'Shopping',
       payee: 'AMZN Mktp CA', originalName: 'AMZN Mktp CA',
       providerAccountId: '3006', providerTransactionId: 'lm-posted-202',
@@ -349,11 +357,13 @@ console.log('\n=== 9. proven directed Plaid collapse from PR #250 remains intact
   ]);
   const txs = packet.transactions || [];
   const pendingLeft = txs.some(tx => tx.pending === true && near(tx.amount, PLAID_PENDING_AMT));
+  const excess = txs.filter(tx => tx.pending === true);
   const advice = recommend(actualsPacket(txs));
   const p = period(advice.defaultView, 'this-pay-period');
-  ok(!pendingLeft && near(householdSpent(p), PLAID_SETTLED)
+  ok(!pendingLeft && excess.length === 1 && excess[0].cardPendingExcess === true && excess[0].amount === PLAID_EXCESS
+      && near(householdSpent(p), PLAID_NETTED) && near(PLAID_NETTED, roundCent(PLAID_SETTLED + PLAID_EXCESS))
       && !near(householdSpent(p), PLAID_DOUBLE),
-    'directed Plaid pair still collapses; household spent is $97.50+$42.00=$139.50',
+    'directed Plaid pair counts once plus its excess; household spent is $97.50+$2.50+$42.00=$142.00',
     String(householdSpent(p)));
 }
 

@@ -20,7 +20,12 @@ if (h) {
   const rowsOf = r => [...r.posted, ...r.pending];
   eq(rowsOf(row).every(tx => tx.payee === 'Transaction'), true, 'HELOC fallback payee is "Transaction"');
   const card = publish(unlabeled).cards.find(c => c.id !== 'heloc' && rowsOf(c).length);
-  if (card) eq(rowsOf(card).every(tx => tx.payee === 'Card transaction'), true, 'card fallback payee unchanged');
+  // CORE1-r4 R10b (L1b; R10b section 1): a card's own interest charge prints its closed label 'Interest charge' on the
+  // card sheet instead of the generic fallback; every other unlabeled row keeps 'Card transaction'. Display only: amount and kind are pinned below.
+  if (card) {
+    eq(rowsOf(card).filter(tx => tx.kind === 'interest').map(tx => tx.payee), ['Interest charge'], 'the card interest charge prints its closed label');
+    eq(rowsOf(card).filter(tx => tx.kind !== 'interest').every(tx => tx.payee === 'Card transaction'), true, 'card fallback payee unchanged');
+  }
   // Amounts, kinds, directions and tags are the invented values, unchanged.
   const labeled = publish(h).cards.find(c => c.id === 'heloc');
   eq(rowsOf(row).map(t => [t.amount, t.direction, t.pending]), rowsOf(labeled).map(t => [t.amount, t.direction, t.pending]), 'label-only: amounts/directions/pending identical');

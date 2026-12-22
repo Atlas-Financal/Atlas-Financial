@@ -11,7 +11,8 @@
 // The pooled twin (a pool names loom) is the control for both shapes and must not move.
 const assert = require('node:assert/strict');
 const Memory = require('../scripts/server-observation-memory');
-const { update, opened } = require('./ledger-simulator/savings-item-remaining');
+const { update } = require('./ledger-simulator/savings-item-remaining-fixture');
+const { opened } = require('./lib/savings-item-page');
 const { build } = require('./ledger-simulator/habits');
 const { loadStackPage } = require('./lib/budget-page-harness');
 

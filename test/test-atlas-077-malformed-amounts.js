@@ -23,6 +23,8 @@ const { loadStackPage } = require('./lib/budget-page-harness');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const F = require('../public/forecast.js');
+// Owner ruling 2026-12-18 (18.14a): the subject is malformed amounts, not card identity; invented known-zero roster cards.
+const { withInventedCards } = require('./lib/invented-card-evidence');
 const fx = require('./fixtures/budget-surface-data.js');
 const Assistant = require('../scripts/assistant-packet.js');
 let failures = 0;
@@ -39,23 +41,23 @@ function ok(cond, label, detail = '') {
 //     3 months of mortgage (1,400 * 3 = 4,200) + 4 occurrences of hydro (120 * 4 = 480)
 //     + 3 occurrences of internet (85 * 3 = 255) = 4,935.00
 //   Zero-internet bills total in period: 1,400 + 120 + 0 + 60 = 1,580.00
-//   Household budget: 450 (groceries) + 160 (fuel) + 120 (restaurants) + 22.99 (unassigned actual) = 752.99
+//   Household budget (Amendment 3.7, one pot): max(total budgeted 450 + 160 + 120 = 730, total spent 444.49) = 730
 //   Observed cash (Aug 20): chequing-a 1,215.00, chequing-b 160.00 -> available 1,375.00
 //   Canonical dated chequing opening (Aug 13): 15.00 + 604.49 = 619.49
-//   Balance After Deductions (valid): 4,050.00 - 1,665.00 - 752.99 = 1,632.01
-//   Balance After Deductions (internet = 0): 4,050.00 - 1,580.00 - 752.99 = 1,717.01
+//   Balance After Deductions (valid): 4,050.00 - 1,665.00 - 730.00 = 1,655.00
+//   Balance After Deductions (internet = 0): 4,050.00 - 1,580.00 - 730.00 = 1,740.00
 //   Credit card (travelvisa): balance 2,000.00, limit 5,000.00, available 3,000.00, rate 19.99%, next min 60.00 on 2026-08-22
 const EXPECT = Object.freeze({
   income: 2600 + 1450,
   billsTotal: 1400 + 120 + 85 + 60,
   billsZeroInternet: 1400 + 120 + 0 + 60,
   simBillsTotal91d: (1400 * 3) + (120 * 4) + (85 * 3),
-  householdHold: 450 + 160 + 120 + 22.99,
+  householdHold: Math.max(450 + 160 + 120, 212.4 + 96.15 + 74.2 + 38.75 + 22.99),
   canonicalChequing: 15 + 604.49,
   observedBillsCash: 1215,
   observedAvailableCash: 1215 + 160,
-  finalValid: Math.round(((2600 + 1450) - (1400 + 120 + 85 + 60) - (450 + 160 + 120 + 22.99)) * 100) / 100,
-  finalZeroInternet: Math.round(((2600 + 1450) - (1400 + 120 + 0 + 60) - (450 + 160 + 120 + 22.99)) * 100) / 100,
+  finalValid: Math.round(((2600 + 1450) - (1400 + 120 + 85 + 60) - Math.max(450 + 160 + 120, 212.4 + 96.15 + 74.2 + 38.75 + 22.99)) * 100) / 100,
+  finalZeroInternet: Math.round(((2600 + 1450) - (1400 + 120 + 0 + 60) - Math.max(450 + 160 + 120, 212.4 + 96.15 + 74.2 + 38.75 + 22.99)) * 100) / 100,
   cardBalance: 2000,
   cardLimit: 5000,
   cardAvailable: 5000 - 2000,
@@ -64,13 +66,14 @@ const EXPECT = Object.freeze({
   schoolTripNeed: 400,
   winterTiresNeed: 900,
 });
-assert.equal(EXPECT.finalValid, 1632.01);
-assert.equal(EXPECT.finalZeroInternet, 1717.01);
+assert.equal(EXPECT.finalValid, 1655);
+assert.equal(EXPECT.finalZeroInternet, 1740);
 assert.equal(EXPECT.simBillsTotal91d, 4935);
 
 const stackCases = [];
 function recommendation(data) {
-  return F.recommend(data.plan, F.budgetAsOf(data), F.budgetRecommendInputs(data, {}));
+  const inputs = F.budgetRecommendInputs(data, {});
+  return F.recommend(data.plan, F.budgetAsOf(data), { ...inputs, debts: withInventedCards(F.budgetAsOf(data), inputs.debts || []) });
 }
 
 async function checkStackCases() {
@@ -90,7 +93,7 @@ async function checkStackCases() {
     const surplus = /data-row="surplus">([\s\S]*?)<\/section>/.exec(waterfall);
     assert.ok(bills && surplus, label + ': waterfall contains Bills and Surplus');
     assert.equal(text(bills[1]), available ? '− Bills $1,605' : '− Bills', label + ': Bills');
-    assert.equal(text(surplus[1]), available ? '= Surplus after deductions +$1,632.01' : '= Surplus after deductions —',
+    assert.equal(text(surplus[1]), available ? '= Surplus after deductions +$1,655' : '= Surplus after deductions —',
       label + ': Surplus');
   }
 }
@@ -119,7 +122,7 @@ console.log('=== 1. Baseline valid household state across all consumer surfaces 
     && cur.balanceAfterDeductions === EXPECT.finalValid
     && cur.currentBalance === EXPECT.canonicalChequing
     && typeof adv.weekly === 'number' && adv.weekly > 0,
-    'baseline valid schedule: Budget period bill load (1,665), Balance After Deductions (1,632.01), and weekly cap publish',
+    'baseline valid schedule: Budget period bill load (1,665), Balance After Deductions (1,655.00), and weekly cap publish',
     `load=${cur.periodBillLoad} bad=${cur.balanceAfterDeductions} weekly=${adv.weekly}`);
   stackCases.push(['baseline', valid, true]);
 }
@@ -140,7 +143,7 @@ for (const [label, badAmount] of MALFORMED_SHAPES) {
     `malformed bill (${label}): weekly cap, holds, sim.totals.bills, and walk endings are withheld (null)`);
   ok(cur.periodBillLoad === null && cur.periodBillLoadTrust === 'unavailable'
     && cur.balanceAfterDeductions === null && cur.predictedEndingBalance === null,
-    `malformed bill (${label}): current-period bill load and Balance After Deductions are withheld, never $1,717.01 (fabricated $0 internet)`);
+    `malformed bill (${label}): current-period bill load and Balance After Deductions are withheld, never $1,740.00 (fabricated $0 internet)`);
   stackCases.push([`malformed bill (${label})`, data, false]);
 
   // Independent stocks and unaffected carriers stay preserved:
@@ -238,7 +241,7 @@ for (const [label, badAmount] of MALFORMED_SHAPES) {
   // pay-period bill load or current-period Balance After Deductions!
   ok(cur.periodBillLoad === EXPECT.billsTotal
     && cur.balanceAfterDeductions === EXPECT.finalValid,
-    `malformed commitment (${label}): current-period bill load ($1,665.00) and Balance After Deductions ($1,632.01) do not depend on Sept commitment and remain published`);
+    `malformed commitment (${label}): current-period bill load ($1,665.00) and Balance After Deductions ($1,655.00) do not depend on Sept commitment and remain published`);
   stackCases.push([`later malformed commitment (${label})`, data, true]);
 }
 
@@ -293,7 +296,7 @@ console.log('\n=== 5. Transition lifecycle: malformed -> invalid authored bill z
   ok(zeroAdv.scheduledAmounts?.status === 'unavailable'
     && zeroCur.periodBillLoad === null
     && zeroCur.balanceAfterDeductions === null,
-    'transition step B (authored zero bill): dependent totals stay unknown, never the zero-coerced $1,717.01',
+    'transition step B (authored zero bill): dependent totals stay unknown, never the zero-coerced $1,740.00',
     `load=${zeroCur.periodBillLoad} bad=${zeroCur.balanceAfterDeductions}`);
   stackCases.push(['authored zero bill', zeroBill, false]);
 
@@ -306,7 +309,7 @@ console.log('\n=== 5. Transition lifecycle: malformed -> invalid authored bill z
     && restoredCur.periodBillLoad === EXPECT.billsTotal
     && restoredCur.balanceAfterDeductions === EXPECT.finalValid
     && typeof restoredAdv.weekly === 'number' && restoredAdv.weekly === 1045,
-    'transition step C (restored 85 bill): all household figures recover to exact baseline ($1,665 load, $1,632.01 BAD, $1,045 weekly)',
+    'transition step C (restored 85 bill): all household figures recover to exact baseline ($1,665 load, $1,655.00 BAD, $1,045 weekly)',
     `load=${restoredCur.periodBillLoad} bad=${restoredCur.balanceAfterDeductions} weekly=${restoredAdv.weekly}`);
   stackCases.push(['restored bill', restored, true]);
 }

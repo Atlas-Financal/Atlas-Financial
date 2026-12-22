@@ -7,7 +7,7 @@ const Pg = require('../../scripts/private-period-history-postgres');
 const Capture = require('../../scripts/period-history-refresh-capture');
 const Reader = require('../../scripts/period-history-read');
 const { loadStackPage } = require('../lib/budget-page-harness');
-const { date, world } = require('./household');
+const { date, world, terms } = require('./household');
 const { observation } = require('./replay');
 
 // The journal owns cents, direction and posting state. The same ids survive a
@@ -21,11 +21,35 @@ function transfer(id, cents, { when = 14, from = 'bills', to = 'pool', pending =
       payee: 'AB' + (100 + id) + ' TFR-' + direction + ' ACCT' })) };
 }
 
+// SETUP (D24/D37, D15/G2): the closed period's bills are settled by payments that carry their own history. A bill with no
+// note, link or earlier payment of its own stays Due, so the close would be partial and refused, not saved. Each scheduled item
+// has a payment one month earlier (its history) and one inside the closed period (Oct 9 to 22), named by payee, and each card
+// minimum is a noted card payment. Cents are the world's own terms. No figure here belongs to any household.
+function settledBills() {
+  const t = terms(73);
+  const rows = [], entries = [];
+  const out = (id, when, key, cents, label, extra = {}) => {
+    rows.push({ id: 930000 + id, when, sync: when, key, cents, label, ...extra });
+    entries.push({ id: 930000 + id, key, cents, day: when });
+  };
+  for (const [i, when] of [-27, 3].entries()) {
+    out(10 + i, when, 'bills', t.bill, 'Utilities', { payee: 'Invented kiln' });
+    out(20 + i, when, 'bills', t.subscription, 'Subscriptions', { payee: 'PAYPAL *ORBIT', raw: { recurring_id: 97233 } });
+  }
+  // The three scheduled minimums (card, HELOC, second card), each a Bills debit whose ledger note names its card, on the 18th.
+  for (const [i, [to, cents, name]] of [['card', t.min, 'Travel Visa'], ['line', t.lineMin, 'HELOC'], ['second', 1103, 'TD Cash Back Visa']].entries()) {
+    const pay = transfer(40 + i, cents, { to, when: 9, note: 'card payment: ' + name });
+    rows.push(...pay.rows); entries.push(...pay.entries);
+  }
+  return { start: -27, entries, rows, configure: w => { w.bills.find(b => b.id === 'bell').rule.lunchMoneyRecurringIds = ['97233']; } };
+}
+
 async function read(events, time) {
   return readAt(14, events, time);
 }
 
-async function readAt(day, events, time) {
+async function readAt(day, own, time) {
+  const events = [settledBills(), ...own];
   const input = world(73, day, events);
   if (time) input.payload.fetchedAt = date(day) + time;
   const reading = await observation(73, day, events, null, input);
@@ -71,7 +95,9 @@ async function provePaydayTransferSurplus() {
   const current = await view(small.data, date(14));
   assert.equal(current.surplus.amount, 1833.03);
   assert.match(current.html, /data-source="stackSummary\.surplus\.amount">\+\$1,833\.03<\/span>/);
-  assert.match(current.chip, /data-stack-chip-amount>\+\$1,833<\/span>/);
+  // OUTDATED display (product comment public/stack-shell.js:331 "CORE1-r3: one Surplus figure, one home ... cents when fractional"): the chip prints the same exact amount as the waterfall line above (+$1,833.03),
+  // as it already does for the 0.49 and 43.21 chips here. The old chip rounded to whole dollars. Same figure, exact cents.
+  assert.match(current.chip, /data-stack-chip-amount>\+\$1,833\.03<\/span>/);
   const early = await view(pending.data);
   assert.notEqual(early.surplus.basis, 'posted-payday-transfer');
 
@@ -117,13 +143,17 @@ async function provePaydayTransferSurplus() {
   // sees this same sealed close, including the competing observation at its own fetch time.
   const original = await loadHistory(store, pending.data);
   const sealed = async data => (await view(original.withHistory(data))).surplus;
-  assert.equal((await sealed(pending.data)).amount, null);
+  // (s24 item 2, 3.3): with the closed period's bills settled it is figured from ACTUALS. Hand: income 2314.42
+  // (one payday, Oct 9) - bills 205.20 (kiln 65.76 + bell 13.14 + minimums 34.37 + 80.90 + 11.03, all paid) - spending 26.28
+  // (groceries 22.05 + two 2.11/2.12 card stall rows 4.23) = 2082.94, basis period-formula. The old null was the unsettled-bills world.
+  assert.equal((await sealed(pending.data)).amount, 2082.94);
+  assert.equal((await sealed(pending.data)).basis, 'period-formula');
   const retainedFirst = Live.withLatestCompleteRefresh({ data: posted.data, checkedAt: posted.input.payload.fetchedAt },
     { source: 'provider', checkedAt: date(14) + 'T21:00:00Z', reason: 'provider-unavailable' }, true);
   const withheldFirst = { ...posted.data, liveOverlay: { ...posted.data.liveOverlay, operatingPlan: 'unavailable' } };
   for (const data of [retainedFirst, withheldFirst, tiedClose.data]) {
     const kept = await sealed(data);
-    assert.equal(kept.amount, null);
+    assert.equal(kept.amount, 2082.94, 'the saved close keeps its actuals figure; none of these readings is a posted payday transfer');
     assert.notEqual(kept.basis, 'posted-payday-transfer');
   }
   assert.equal((await sealed(posted.data)).amount, 12.34);
@@ -207,7 +237,8 @@ async function provePaydayTransferSurplus() {
   assert.match(third.chip, /data-stack-chip-amount>\+\$43\.21<\/span>/);
   const day4 = await readAt(18, [transfer(11, 4321, { when: 18 })], 'T18:15:00.000Z');
   const fourth = await view(day4.data);
-  assert.equal(fourth.surplus.amount, null);
+  // Four days after payday is no sweep; the finished period reads from actuals (2082.94), never as a posted transfer.
+  assert.equal(fourth.surplus.amount, 2082.94);
   assert.notEqual(fourth.surplus.basis, 'posted-payday-transfer');
 
   // Atlas BLOCKERS FOUND on #2192 at 0e2826b9 (record 7440002113), direction 1,

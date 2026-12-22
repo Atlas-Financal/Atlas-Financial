@@ -12,18 +12,25 @@ const Forecast = require('../public/forecast');
 // leaves 37.50 - 37.50 = 0 due. All other posting states prove 0 was paid.
 const world = H.baseWorld();
 world.bills = [{ id: 'invented-water', label: 'Invented water', payee: 'Invented Water Co',
-  amount: 37.5, frequency: 'monthly', day: 12, firstDue: '2026-10-12', payingAccount: 'chequing-a' }];
+  amount: 37.5, frequency: 'monthly', day: 12, payingAccount: 'chequing-a' }];
+// D24: a payee-only match settles only with the bill's own earlier posted payment, so the bill is not a
+// first cycle (no firstDue) and September's positively posted 37.50 is in the transaction window as setup.
 H.productionOpening(world);
 const input = { data: H.canonicalOf(world, H.planOf(world)), accountMap: H.accountMapOf(world), identity: H.identityOf(world) };
 
-function payloadFor(posting) {
+function payloadFor(posting, history = true) {
   world.transactions = [
     H.lm({ id: 'invented-pay', date: '2026-10-09', amount: -1325, account: 'chequing-a',
       payee: 'Invented employer', category: 'Payroll' }),
     H.lm({ id: 'invented-water-debit', date: '2026-10-12', amount: 37.5, account: 'chequing-a',
       payee: 'Invented Water Co', category: 'Utilities' }),
+    H.lm({ id: 'invented-water-earlier', date: '2026-09-12', amount: 37.5, account: 'chequing-a',
+      payee: 'Invented Water Co', category: 'Utilities' }),
   ];
+  if (!history) world.transactions = world.transactions.filter(tx => tx.id !== 'invented-water-earlier');
   for (const tx of world.transactions) {
+    // The earlier payment is bill history (D24): positively posted in every state, so only the October debit varies.
+    if (tx.id === 'invented-water-earlier') { tx.is_pending = false; continue; }
     if (posting === undefined) delete tx.is_pending;
     else tx.is_pending = posting;
   }
@@ -55,6 +62,23 @@ function check(payload, posted, label, pending = false) {
   }
 }
 
+// Opposite world (D24/D37, RULED D125 Q1): the same positively posted 37.50 debit with NO earlier payment, note or link. Payee,
+// amount and account alone never tie it to the bill. Hand: only the payroll is a receipt, the bill is not PAID and the whole 37.50
+// stays remaining, payroll actual -1325.
+for (const [name, build] of [['live', p => p], ['raw replay', p => H.clone(p)], ['retained source replay', p => Memory.sourceInputs(H.clone(p))]]) {
+  const payload = build(payloadFor(false, false));
+  const refreshed = Live.fromObservation({ ...input, payload });
+  const packet = refreshed.data.liveOverlay.currentPeriodActuals;
+  const view = Forecast.recommend(refreshed.data.plan, world.asOf, { currentPeriodActuals: packet })
+    .payPeriodViews.find(period => period.start === '2026-10-09');
+  const bill = view.bills.find(row => row.id === 'invented-water');
+  const pay = view.income.find(row => row.id === 'payroll');
+  assert.deepEqual((packet.representedActuals || []).filter(row => row.pending !== true).map(row => [row.id, row.actual]),
+    [['payroll', -1325]], 'bare payment, no history ' + name + ': only the payroll is a receipt');
+  assert.notEqual(bill.status, 'PAID', 'bare payment, no history ' + name);
+  assert.equal(bill.remaining, 37.5, 'bare payment, no history ' + name + ': the whole bill stays owed');
+  assert.equal(pay.actual, -1325, 'bare payment, no history ' + name + ': payroll still received');
+}
 for (const [name, posting] of [
   ['absent', undefined], ['null', null], ['string false', 'false'], ['number zero', 0],
   ['pending', true], ['posted', false],
@@ -84,4 +108,5 @@ const contradictory = payloadFor(false);
 for (const tx of contradictory.transactions) tx.contradictoryEvidence = true;
 check(contradictory, false, 'contradictory posted evidence live');
 check(Memory.sourceInputs(H.clone(contradictory)), false, 'contradictory posted evidence replay');
+
 console.log('Positive bill and payroll posting evidence checks passed.');

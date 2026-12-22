@@ -37,6 +37,8 @@ try {
       editInput(candidate);
     } });
     const { data, report } = Live.fromObservation(input);
+    // Owner ruling 2026-12-18 (18.14a): invented known-zero data for the roster cards this world does not declare.
+    require('./lib/invented-card-evidence').withSimulatorCardEvidence(data, Forecast);
     const cash = data.plan.startingCash;
     cash.breakdown = editBills(cash.breakdown);
     data.liveOverlay.observedCash = editObservation(data.liveOverlay.observedCash);
@@ -92,7 +94,12 @@ try {
   assert.equal(ambiguous.coverage.estimateBasis, 'card-payment-destination-unconfirmed');
   assert.deepEqual(ambiguous.coverage.issues, []);
   assert.equal(ambiguous.coverage.reservedCash, 10, 'the full reserve stays set aside');
-  assert.equal(ambiguous.active.fromTodayFunding.availableNow, 0, 'the unconfirmed payment creates no optimistic cash');
+  // Amendment 3.3 item 4 (ruling D161): available now is withheld while a card payment is unnamed. It printed 0 before.
+  assert.equal(ambiguous.active.fromTodayFunding.availableNow, null, 'the unconfirmed payment creates no optimistic cash');
+  assert.equal(ambiguous.active.fromTodayFunding.reason, 'Card payments to match');
+  // 3.3 items 1 and 2: Surplus still shows a number and counts the 20 once: 1,000 - 150 - (25 - 10) - 20 = 815.
+  assert.equal(ambiguous.active.stackSummary.surplus.amount, 815, 'the unnamed 20 comes off Surplus once');
+  assert.equal(scenario(5, 10).active.stackSummary.surplus.amount, 835, 'the same household without it');
 
   const legacy = scenario(5, 10, { editInput(input) { delete input.data.plan.cardPurchaseCoverage.rule; } });
   assert.equal(legacy.coverage.status, 'unavailable', 'explicit-record coverage keeps its gate');
@@ -153,8 +160,10 @@ try {
     const cardSpent = view => view.stackSummary.credit.lines.find(row => row.id === 'travelvisa').spent.amount;
     assert.equal(cardSpent(active), reserve > 0 ? reserve : cardSpent(noCharges.active));
     assert.equal(active.householdBudget.find(row => row.id === 'groceries').spent, reserve);
-    // 1,000 − 25 − 150 = 825. The purchase does not reduce the unpaid minimum.
-    assert.equal(stack.surplus.amount, 1000 - 25 - 150);
+    // Amendment 3.8 (replacing the OD-088 part that kept the minimum on top of the purchase): one card, one hold =
+    // max(purchase, minimum) = max(reserve, 25). The purchase is already inside the 150 groceries hold, so the card adds the rest of its hold:
+    // 1,000 - 150 - (max(reserve, 25) - reserve) = 825 with no purchase, 835 with the 10 purchase.
+    assert.equal(stack.surplus.amount, 1000 - 150 - (Math.max(reserve, 25) - reserve));
     const page = { URLSearchParams,
       document: { addEventListener() {}, getElementById() { return null; } } };
     page.window = page;

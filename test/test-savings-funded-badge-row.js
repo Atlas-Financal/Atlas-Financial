@@ -86,6 +86,8 @@ assert.ok(/sc-badge/.test(escaped) && escaped.includes('&lt;b&gt;Club') && !esca
 
 // Mutants: each must fail the checks above.
 function killed(name, mutate) {
+  // The mutation must really change the served source: a replace that finds no anchor would leave an unmutated copy to be judged.
+  mutate(read('public/stack-cards.js')) !== read('public/stack-cards.js') || assert.fail('mutant anchor not found: ' + name);
   const m = load(mutate);
   let alive = true;
   try {
@@ -97,8 +99,10 @@ function killed(name, mutate) {
   } catch { alive = false; }
   assert.ok(!alive, 'mutant survived: ' + name);
 }
-killed('badge forced on', s => s.replace('(facts.basisFunded === true || facts.spentGoal === true) && goal != null', 'goal != null'));
-killed('badge never drawn', s => s.replace('(facts.basisFunded === true || facts.spentGoal === true) && goal != null', 'false'));
+// Re-anchored to the moved source (public/stack-cards.js): the badge condition is now the published flag alone, with the dated-row guard in front.
+const BADGE = '(!dated || detail?.fundedEitherOrder === true) && facts && facts.basisFunded === true && goal != null';
+killed('badge forced on', s => s.replace(BADGE, 'goal != null'));
+killed('badge never drawn', s => s.replace(BADGE, 'false'));
 killed('spent of funded, not of goal', s => s.replace("' spent of ' + goal\n", "' spent of ' + funded\n"));
 killed('invented zero when no tally', s => s.replace("facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : null;", "facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : '$0 spent of ' + goal;"));
 killed('new word when no tally', s => s.replace("facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : null;", "facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : funded + ' funded';"));

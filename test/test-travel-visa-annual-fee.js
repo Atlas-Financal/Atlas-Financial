@@ -8,7 +8,7 @@ const FEE_ID = 'travelvisa-annual-fee-2027', FEE_KEY = 'yearly-bill:' + FEE_ID;
 // ---- Forecast: what is published for the fee (real run, invented ledger) ----
 {
   const { input } = travelVisaFixture('ready');
-  const published = F.savingsDailyFunding(input.plan, [], input.asOf, input.opts);
+  const published = F.savingsDailyFunding(input.plan, input.debts, input.asOf, input.opts);
   assert.equal(published.status, 'ready', 'forecast: the fixture publication is ready');
   const feeRow = published.rows.find(r => r.key === FEE_KEY);
   assert.ok(feeRow, 'forecast: the fee funding row is published (reserve protection intact)');
@@ -27,7 +27,7 @@ const FEE_ID = 'travelvisa-annual-fee-2027', FEE_KEY = 'yearly-bill:' + FEE_ID;
   assert.ok(published.rows.some(r => r.key === 'yearly-bill:home-cost'), 'forecast: the control yearly bill is published');
 
   const none = travelVisaFixture('no-fee').input;
-  const without = F.savingsDailyFunding(none.plan, [], none.asOf, none.opts);
+  const without = F.savingsDailyFunding(none.plan, none.debts, none.asOf, none.opts);
   assert.ok(!without.rows.some(r => r.key === FEE_KEY) && !without.backing.items.some(i => i.id === FEE_ID),
     'forecast: with no fee bill in the plan nothing is published for it');
 

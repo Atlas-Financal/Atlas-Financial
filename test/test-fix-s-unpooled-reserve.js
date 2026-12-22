@@ -17,7 +17,8 @@
 // from Savings (in the reported balance, or deducted as a payment after the reading), and two goals each with an unpaid charge.
 const assert = require('node:assert/strict');
 const Memory = require('../scripts/server-observation-memory');
-const { update, opened } = require('./ledger-simulator/savings-item-remaining');
+const { update } = require('./ledger-simulator/savings-item-remaining-fixture');
+const { opened } = require('./lib/savings-item-page');
 const { build } = require('./ledger-simulator/habits');
 const { providerId, date } = require('./ledger-simulator/household');
 const { loadStackPage } = require('./lib/budget-page-harness');

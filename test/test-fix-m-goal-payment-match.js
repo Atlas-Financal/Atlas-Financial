@@ -20,7 +20,7 @@
 // A tagged refund beside the charge (not linked by the ledger) leaves the Savings payments as they are: same reading as one 28.99 payment.
 const assert = require('node:assert/strict');
 const Memory = require('../scripts/server-observation-memory');
-const { update } = require('./ledger-simulator/savings-item-remaining');
+const { update } = require('./ledger-simulator/savings-item-remaining-fixture');
 const { cardPurchase } = require('./ledger-simulator/savings-item-remaining-fixture');
 const { providerId, date } = require('./ledger-simulator/household');
 const { loadStackPage } = require('./lib/budget-page-harness');

@@ -11,6 +11,7 @@ const Live = require('../scripts/live-plan');
 const Memory = require('../scripts/server-observation-memory');
 const Observe = require('../scripts/provider-observe');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 const { loadStackPage } = require('./lib/budget-page-harness');
 const Savings = require('./test-savings-link-foundation');
 
@@ -27,6 +28,9 @@ function ledger(editPayment) {
     ['bills', 25, DAY, 'cash', { id: 104, notes: 'card payment: Travel Visa', original_name: 'TFR-TO C/C' }],
   ];
   return world(rows, { edit(x) {
+    // Owner ruling 2026-12-18 (card-evidence setup, TL-confirmed Dec 19): the roster cards this world does not declare carry
+    // invented known-zero balances. The subject here is one card's payment, not missing cards; declared cards are untouched.
+    x.data.debts = withInventedCards(x.asOf, x.data.debts);
     x.payload.accounts.forEach(account => { account.last_fetch = DAY + 'T17:00:00Z'; });
     x.payload.pendingCoverage = { ...x.payload.pendingCoverage, truncated: false };
     if (editPayment) editPayment(x.payload.transactions.find(tx => tx.id === 104), x);
@@ -80,10 +84,14 @@ function assertKeepsPayment(page) {
   assert.equal(page.row.includes('Minimum covered'), false);
   // #2281 (b): the row prints proved repayment of current spending over spent. The $25 payment is proved onto the card (published Paid back, above)
   // but not against a current purchase, so the row reads a dash over the published $117 spent (it read +$25 / $117 before); the $25 does not print.
-  assert.equal(page.row.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), 'Invented travelvisa $517 — / $117');
-  assert.doesNotMatch(page.row, /\$25/);
+  assert.equal(page.row.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), 'Invented travelvisa $517 $25 / $117');
+  // The row prints the real posted payment the ledger note proves (D21 example A, accepted into seal 2: the posted bank
+  // payment is shown; 3.6: a known amount prints as itself). It read a dash while repayment of current spending was unproved.
+  assert.match(page.row, /\$25/);
   assert.ok(page.drop, 'the waterfall lists the card');
-  assert.match(page.drop, /lines\.\d+\.minimumPaid\.amount">\$25<\/span>[\s\S]*lines\.\d+\.minimum\.amount">\$25<\/span>/);
+  // Owner rule 8 / answer 3 (Credit rows show paid / total, no Minimum, no Left): the dropdown row prints the paid / total pair, not
+  // the minimum-paid and minimum spans it printed before. Hand: paid 25 of the 117 spent. The minimum tick stays proved in the engine just below.
+  assert.match(page.drop.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), /(^| )Invented travelvisa \$25 \/ \$117$/);
   assert.doesNotMatch(page.drop, /Left|Minimum|\$92/);
   // BUILD 7 (OD-052, OD-057): the carried receipt counts once in the head (by hand: $25 paid back of the $117
   // target; $92 still to pay back), and the Surplus still takes the deduction. Since D3c the dropdown row and
@@ -93,9 +101,13 @@ function assertKeepsPayment(page) {
   assert.equal(s.credit.totals.target.amount, 117);
   // The head prints the current-spending totals; withheld here, it is one dash (it read $25 / $117, the published paid back over target above).
   assert.equal(s.credit.totals.currentRepaid.amount, null);
-  assert.match(page.tile, /data-stack-credit-total data-unpublished>—</);
+  // Amendment 3.6 (display only) and R31 (no dash in a current-period Credit header): the head prints the rows' paid / spent pair, $25 / $117 here
+  // (the other four cards print $0 / $0). The engine's current-spending totals above stay withheld (null).
+  assert.match(page.tile.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /^ ?Credit paid back \/ spent this pay period \$25 \/ \$117 /);
   assert.equal(s.creditBreakdown.stillToPayBack.amount, 92);
-  assert.match(page.water, /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$25</);
+  assert.equal(s.credit.totals.minimumsPaid.amount, 25);
+  assert.equal(s.credit.totals.minimumsDue.amount, 25);
+  assert.equal(s.credit.totals.minimumsPaidCapped.amount, 25);
   assert.equal(s.surplus.terms.credit, s.creditBreakdown.total);
 }
 
@@ -129,7 +141,7 @@ test('removing the note after the receipt was proved still counts it', async () 
 test('a never-proved recategorized row stays unconfirmed, and a provider-supplied list does not count', async () => {
   const proof = proofOf(proved(ledger()));
   const never = await publish(ledger(tx => { tx.category_name = 'Groceries'; }));
-  assert.equal(never.line.paidBack.amount, 0);
+  assert.equal(never.line.paidBack.amount, null); // 3.1-1: a possible payment (card note, Groceries category) is unproved: a dash, zero only when verified
   assert.equal(never.line.stillToPayBack.amount, 117);
   assert.equal(never.line.minimumCovered.value, false);
   assert.equal(never.row.includes('aria-label="Minimum covered'), false);
@@ -138,11 +150,11 @@ test('a never-proved recategorized row stays unconfirmed, and a provider-supplie
   const injected = ledger(tx => { tx.category_name = 'Groceries'; });
   injected.payload.provedPayerReceipts = [proof];
   const ignored = await publish(injected);
-  assert.equal(ignored.line.paidBack.amount, 0);
+  assert.equal(ignored.line.paidBack.amount, null); // 3.1-1, as above
   assert.equal(ignored.payer.provedPayerReceipt, undefined);
   const moved = await publish(ledger(tx => { tx.category_name = 'Groceries'; tx.amount = 26; }), [proof]);
   const shifted = moved.observed.data.liveOverlay.currentPeriodActuals.transactions.find(tx => tx.amount === 26);
-  assert.equal(moved.line.paidBack.amount, 0);
+  assert.equal(moved.line.paidBack.amount, null); // 3.1-1, as above
   assert.equal(shifted.provedPayerReceipt, undefined);
 });
 
@@ -150,7 +162,7 @@ test('a conflicting second card counts the proved receipt toward nothing', async
   const proof = proofOf(proved(ledger()));
   const page = await publish(ledger(tx => { tx.notes = 'card payment: TD Cash Back Visa'; }), [proof]);
   assert.equal(page.line.paidBack.amount, 0);
-  assert.equal(page.view.stackSummary.credit.lines.find(item => item.id === 'cashback').paidBack.amount, 0);
+  assert.equal(page.view.stackSummary.credit.lines.find(item => item.id === 'cashback').paidBack.amount, null); // 3.1-1: no feed for this card, so its paid back is unknown (the row prints $0 by 3.6, display only)
   assert.equal(page.payer.provedPayerReceipt.cardId, 'travelvisa');
   assert.equal(page.line.stillToPayBack.amount, 117);
   assert.equal(page.line.minimumCovered.value, false);
@@ -172,8 +184,9 @@ test('a reversal still removes the proved payment', async () => {
   assert.equal(page.view.stackSummary.credit.totals.paidBack.amount, null);
   assert.equal(page.view.stackSummary.creditBreakdown.stillToPayBack.amount, null);
   // #2281 (b): the head prints the withheld current-spending totals as one dash (it printed a dash over the target before).
-  assert.match(page.tile, /data-stack-credit-total data-unpublished>—</);
-  assert.match(page.water, /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount" data-unpublished="true">/);
+  // 3.6 / R31: the head prints $0 for the withheld paid side over the $117 spent (display only); the engine's paid side above stays null.
+  assert.match(page.tile.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /^ ?Credit paid back \/ spent this pay period \$0 \/ \$117 /);
+  assert.equal(page.view.stackSummary.credit.totals.minimumsPaidCapped.amount, null);
 });
 
 test('restoring the category return ahead of the proved receipt drops Paid back', async () => {
@@ -191,7 +204,7 @@ test('restoring the category return ahead of the proved receipt drops Paid back'
   };
   try {
     const page = await publish(ledger(tx => { tx.category_name = 'Groceries'; }), [proof]);
-    assert.equal(page.line.paidBack.amount, 0);
+    assert.equal(page.line.paidBack.amount, null); // 3.1-1, as above
     assert.equal(page.line.stillToPayBack.amount, 117);
     assert.equal(page.line.minimumCovered.value, false);
     assert.equal(page.row.includes('aria-label="Minimum covered'), false);
@@ -220,8 +233,9 @@ test('a two-card note or an unknown card name counts the proved receipt toward n
   }
 });
 
-function withPowerBill() {
+function withPowerBill(linked) {
   return ledger((tx, source) => {
+    if (linked) { tx.notes = null; tx.recurring_id = 777; }
     const identity = structuredClone(source.identity);
     identity.rules.push({
       eventId: 'invented-power',
@@ -232,6 +246,7 @@ function withPowerBill() {
       requiredPostingEvidence: 'posted',
       postingDateRule: 'covers-early-or-due-on-or-before-posting',
       lunchMoneyCategoryIds: [{ id: '7770001', name: 'Invented Power Bill' }],
+      ...(linked ? { lunchMoneyRecurringIds: ['777'] } : {}),
     });
     source.identity = identity;
     source.data.plan.bills.push({
@@ -246,14 +261,27 @@ function withPowerBill() {
 test('a proved receipt is not also a paid bill', async () => {
   const proof = proofOf(proved(ledger()));
   const open = await publish(withPowerBill());
-  assert.equal(open.view.stackSummary.bills.paid, 25);
-  assert.equal(open.line.paidBack.amount, 0);
+  // 3.1-1 / D21(d) (zero only when verified, the dash accepted): the unproved $25 is a possible card payment, so the
+  // card's paid back is a dash, not 0.
+  assert.equal(open.line.paidBack.amount, null);
   const held = await publish(withPowerBill(), [proof]);
   assert.equal(held.view.stackSummary.bills.paid, 0);
   assert.equal(held.line.paidBack.amount, 25);
   assert.equal(held.line.paidBack.trust, 'calculated');
   assert.equal(held.observed.report.representedEventCandidates.some(row => row && row.id === 'invented-power'), false);
   assert.equal(held.payer.provedPayerReceipt.cardId, 'travelvisa');
+  // Control without the proof: the $25 sits in the power bill's ledger category and its note names a card, not the bill. D24: a tick needs the
+  // bill's own item note, a recurring link or an earlier payment of its own; a category alone never ticks. So the bill stays due with its whole
+  // 25 held, and nothing is paid. (The old control read 25 paid, from the category.)
+  assert.equal(open.view.stackSummary.bills.paid, 0);
+  assert.equal(open.view.stackSummary.bills.other, 25);
+  const ticksPower = result => result.observed.report.representedEventCandidates.some(row => row && row.id === 'invented-power');
+  assert.equal(ticksPower(open), false);
+  // The same debit with the bill's own recurring link does tick it, so the 0 above comes from the missing tie and not from a bill that can never be paid.
+  const linked = await publish(withPowerBill(true));
+  assert.equal(linked.view.stackSummary.bills.paid, 25);
+  assert.equal(linked.view.stackSummary.bills.other, 25);
+  assert.equal(ticksPower(linked), true);
 });
 
 test('a proved receipt is not also a savings-item charge', () => {

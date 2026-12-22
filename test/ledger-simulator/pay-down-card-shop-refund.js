@@ -56,11 +56,14 @@ async function read(key, rows) {
   return {
     view: result.view,
     creditPaid: creditLine.paidBack.amount,
+    creditRow: creditLine.creditRow, // the pair the page prints
     namedPaymentTerm,
     estimateBasis: advice.cardPurchaseCoverage.estimateBasis ?? null,
   };
 }
 
+// 3.1-1 dash when unsupported, zero only when verified; 3.1-3 the unnamed debit is on no card; 3.3 item 2 a card-side credit of
+// unknown purpose is ignored until identified: with such a credit on the card its Paid cannot be a verified zero, so the engine keeps it unproven (null) while the row the household reads prints $0 (3.6).
 async function provePayDownCardShopRefund() {
   const debitOnly = await read('manual', [DEBIT]);
   assert.equal(debitOnly.creditPaid, 0, 'debit-only: Credit paid is 0');
@@ -72,7 +75,8 @@ async function provePayDownCardShopRefund() {
     { id: 774002, key: 'card', cents: -CENTS, payee: 'Invented shop', label: 'Groceries',
       notes: 'Refund for returned groceries', raw: { is_group_parent: true } },
   ]);
-  assert.equal(spendingRefund.creditPaid, 0, 'spending-card-refund: Credit paid is 0');
+  assert.equal(spendingRefund.creditRow.paid, 0, 'spending-card-refund: the Credit row prints $0 paid (3.6)');
+  assert.equal(spendingRefund.creditPaid, null, 'spending-card-refund: paidBack stays unproven in the engine (3.6(b), 3.3 item 2)');
   assert.equal(spendingRefund.namedPaymentTerm, 0, 'spending-card-refund: manualCardPaymentBeyondMinimum is 0');
   assert.equal(spendingRefund.estimateBasis, 'card-coverage-rows-unconfirmed',
     'parent-only credit and unpaired debit both stay unconfirmed');
@@ -83,7 +87,8 @@ async function provePayDownCardShopRefund() {
       notes: 'Refund for returned groceries', raw: { is_group_parent: true } },
   ]);
   assert.deepEqual(paydownGroupedRefund.view.coverageIssues, [], 'paydown-card-refund: no unexpected-activity withhold');
-  assert.equal(paydownGroupedRefund.creditPaid, 0, 'paydown-card-refund: Credit paid is 0');
+  assert.equal(paydownGroupedRefund.creditRow.paid, 0, 'paydown-card-refund: the Credit row prints $0 paid (3.6)');
+  assert.equal(paydownGroupedRefund.creditPaid, null, 'paydown-card-refund: paidBack stays unproven in the engine (3.6(b), 3.3 item 2)');
   assert.equal(paydownGroupedRefund.namedPaymentTerm, 0,
     'paydown-card-refund: grouped shop refund must not move money into manualCardPaymentBeyondMinimum');
   assert.equal(paydownGroupedRefund.estimateBasis, 'card-coverage-rows-unconfirmed',
@@ -95,7 +100,8 @@ async function provePayDownCardShopRefund() {
       notes: 'Refund for returned groceries', raw: {} },
   ]);
   assert.deepEqual(paydownUngroupedRefund.view.coverageIssues, [], 'ungrouped refund: no unexpected-activity withhold');
-  assert.equal(paydownUngroupedRefund.creditPaid, 0, 'ungrouped refund: Credit paid is 0');
+  assert.equal(paydownUngroupedRefund.creditRow.paid, 0, 'ungrouped refund: the Credit row prints $0 paid (3.6)');
+  assert.equal(paydownUngroupedRefund.creditPaid, null, 'ungrouped refund: paidBack stays unproven in the engine (3.6(b), 3.3 item 2)');
   assert.equal(paydownUngroupedRefund.namedPaymentTerm, 0,
     'ungrouped refund: must not move money into manualCardPaymentBeyondMinimum');
   assert.equal(paydownUngroupedRefund.estimateBasis, 'card-coverage-rows-unconfirmed',
@@ -108,7 +114,8 @@ async function provePayDownCardShopRefund() {
   ]);
   assert.deepEqual(standalonePaydownParent.view.coverageIssues, [],
     'standalone paydown group parent: no unexpected-activity withhold');
-  assert.equal(standalonePaydownParent.creditPaid, 0, 'standalone paydown group parent: Credit paid is 0');
+  assert.equal(standalonePaydownParent.creditRow.paid, 0, 'standalone paydown group parent: the Credit row prints $0 paid (3.6)');
+  assert.equal(standalonePaydownParent.creditPaid, null, 'standalone paydown group parent: paidBack stays unproven in the engine (3.6(b), 3.3 item 2)');
   assert.equal(standalonePaydownParent.namedPaymentTerm, 0,
     'standalone paydown group parent: must not assign unrelated Bills cash to manualCardPaymentBeyondMinimum');
   assert.equal(standalonePaydownParent.estimateBasis, 'card-coverage-rows-unconfirmed',
@@ -121,7 +128,8 @@ async function provePayDownCardShopRefund() {
   ]);
   assert.deepEqual(standaloneSpendingParent.view.coverageIssues, [],
     'standalone spending group parent: coverage ready');
-  assert.equal(standaloneSpendingParent.creditPaid, 0, 'standalone spending group parent: Credit paid is 0');
+  assert.equal(standaloneSpendingParent.creditRow.paid, 0, 'standalone spending group parent: the Credit row prints $0 paid (3.6)');
+  assert.equal(standaloneSpendingParent.creditPaid, null, 'standalone spending group parent: paidBack stays unproven in the engine (3.6(b), 3.3 item 2)');
   assert.equal(standaloneSpendingParent.namedPaymentTerm, 0,
     'standalone spending group parent: manualCardPaymentBeyondMinimum is 0');
   assert.equal(standaloneSpendingParent.estimateBasis, 'card-coverage-rows-unconfirmed',

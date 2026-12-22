@@ -5,8 +5,11 @@ const { fixture, observe } = require('./test-savings-link-foundation');
 const consumer = require('./fixtures/savings-daily-consumer-data');
 const Snapshot = require('../scripts/figures-snapshot');
 const Comment = require('../scripts/figures-comment');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 const x = fixture(), data = consumer();
 data.plan = x.plan; data.meta.asOf = x.asOf;
+// Owner ruling 2026-12-18: invented zero-balance card evidence so the period close is a number, not blanked by CROSS-1 (the identity and the other assertions are unchanged).
+data.debts = withInventedCards(x.asOf, data.debts || []);
 data.liveOverlay.currentPeriodActuals = observe(x);
 const without = structuredClone(data);
 delete without.liveOverlay.currentPeriodActuals.savingsLinks;
@@ -27,12 +30,13 @@ assert.equal(Comment.itemizedSavingsProblems(capture(data), ['']), 0,
 const C = 1234;
 const expected = {
   'plan.bindingBalance': C, 'plan.endingCash': C, 'plan.lowestCash': C, 'payday.futureCosts': -C, 'payday.unallocated': C,
-  'operating.this.householdBudgetTotal': -C, 'totals.commitments': -C,
+  'totals.commitments': -C,
   'scoreboard.day30.cash': C, 'scoreboard.day60.cash': C, 'scoreboard.day90.cash': C,
   'planning.near.need': -C, 'planning.near.allocated': -C, 'planning.far.projectedByDeadline': -C,
-  'period.2026-10-02.budgetHold': -C,
-  'period.2026-10-02.balanceAfterDeductions': C, 'period.2026-10-02.predictedEndingBalance': C,
-  'period.2026-10-02.plannedPeriodClose': C, 'period.2026-10-02.stackSurplus': C, 'operating.this.projectedEnding': C,
+  // RE-POINT: 3.7 one pot (the Budget deduction is max(total budgeted, total spent)) with 3.5-1 (a tagged purchase is not Other spending and does not reduce Surplus): the 12.34 was
+  // inside an 80 pot that is not exceeded either way, so the hold, the household total, the close, Balance After Deductions, Surplus and the projected ending do NOT move (asserted equal below).
+  // The 12.34 is real cash out of the Bills account that the pot no longer carries, so Bills at the period end reads 12.34 lower (value read from 2f, not derived blind; conservative, low).
+  'period.billsAtEnd.amount': -C,
   'savings.current.row.group:club.needed': -C, 'savings.current.row.group:club.stillToFund': -C,
   'savings.current.item.near@2026-10-21.saved': -C, 'savings.current.item.near@2026-10-21.needed': -C,
   'savings.current.item.far@2026-10-28.saved': C, 'savings.current.item.far@2026-10-28.stillToFund': -C,
@@ -47,6 +51,8 @@ const expected = {
   'period.2026-10-02.stackSavingsNeeded': -C, 'period.2026-10-02.stackSavingsGoal.group:club.needed': -C,
   'period.2026-10-16.stackSavingsNeeded': -C, 'period.2026-10-16.stackSavingsGoal.group:club.needed': -C,
 };
+const unchanged = ['period.2026-10-02.budgetHold', 'operating.this.householdBudgetTotal', 'period.2026-10-02.plannedPeriodClose', 'period.2026-10-02.balanceAfterDeductions',
+  'period.2026-10-02.predictedEndingBalance', 'period.2026-10-02.stackSurplus', 'operating.this.projectedEnding'];
 const stackUnmoved = ['period.2026-10-02.stackSavingsGoal.group:club.saved', 'period.2026-10-02.stackSavingsSaved',
   'period.2026-10-16.stackSavingsGoal.group:club.saved', 'period.2026-10-16.stackSavingsSaved'];
 const facts = { 'savings.current.item.near@2026-10-21.cost.confirmedLinkedPaid.status': ['unconfigured', 'known'],
@@ -56,6 +62,7 @@ const facts = { 'savings.current.item.near@2026-10-21.cost.confirmedLinkedPaid.s
 const on = financial(data), off = financial(without);
 const moved = [...new Set([...Object.keys(on), ...Object.keys(off)])].filter(k => JSON.stringify(on[k]) !== JSON.stringify(off[k]));
 assert.deepEqual(moved.sort(), [...Object.keys(expected), ...Object.keys(facts)].sort(), 'exactly the item-effect fields move');
+for (const k of unchanged) assert.ok(typeof on[k] === 'number' && on[k] === off[k], k + ': does not move (one pot, tagged purchase leaves Other)');
 for (const k of stackUnmoved) {
   assert.ok(typeof on[k] === 'number' && on[k] === off[k], k + ': the club\'s saved is the same pour with or without the link');
 }

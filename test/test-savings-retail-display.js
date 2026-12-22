@@ -72,7 +72,9 @@ async function runtime() {
     instant = DAY + 'T19:00:00.000Z';
     providerRows(DAY, [payroll()]);
     const zero = await acquire();
-    assert.equal(tally(zero).amount, 0, 'independent current zero supersedes the prior positive observation');
+    // D1 / D104-D107 ruling 3: a purchase that vanishes from a
+    // later same-day reading would raise Surplus by 35, so the picture whose Surplus is not higher (the earlier one) is served: 35, not 0.
+    assert.equal(tally(zero).amount, 35, 'a purchase that vanishes from a later same-day reading keeps the earlier picture (D1)');
     assert.equal(zero.liveOverlay.retainedSavingsSpend, undefined);
     instant = DAY + 'T20:00:00.000Z';
     providerRows();
@@ -110,6 +112,37 @@ async function runtime() {
     assert.equal(other.liveOverlay.retainedSavingsSpend, undefined, 'another attested owner cannot receive the original display');
 
     return { first, trimmed, reloaded };
+  } finally {
+    Date.now = priorNow;
+    await mock.close();
+  }
+}
+
+// The opposite case to the refusal in runtime(): a later same-day complete reading that carries MORE goal-tagged spending lowers Surplus
+// (it is not higher), so D1 / D104-D107 F1(a) serve the newer picture. Hand: 35 at 18:00, then 35 + 20 = 55 at 19:00.
+async function laterHigherReading() {
+  const priorNow = Date.now;
+  let instant = DAY + 'T18:00:00.000Z';
+  Date.now = () => Date.parse(instant);
+  const mock = await Mock.provider({ accountId: 8951 });
+  const w = world();
+  H.productionOpening(w);
+  const canonical = H.canonicalOf(w, H.planOf(w));
+  const map = { ...H.accountMapOf(w), scope: 'live' };
+  const acquire = () => Refresh.serve(canonical, {
+    ...Mock.environment(mock.base), ATLAS_LIVE_OVERLAY_NOW: instant,
+    ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify(map),
+  }, { forceRefresh: true, preferObservation: false });
+  const providerRows = transactions => {
+    const p = H.rawPayload(w);
+    mock.payload({ ...p, accounts: p.plaid_accounts.map(a => ({ ...a, balance_last_update: DAY + 'T12:00:00.000Z' })), transactions });
+  };
+  try {
+    providerRows(w.transactions);
+    assert.equal(tally(await acquire()).amount, 35);
+    instant = DAY + 'T19:00:00.000Z';
+    providerRows([...w.transactions, purchase({ date: '2026-10-13', amount: 20, payee: 'Invented second merchant' })]);
+    assert.equal(tally(await acquire()).amount, 55, 'a later same-day reading with higher spending and a lower Surplus replaces the earlier picture (D1, F1a)');
   } finally {
     Date.now = priorNow;
     await mock.close();
@@ -204,6 +237,10 @@ async function browser({ first, reloaded }, paid, grouped, complete, partial) {
   const recurring = world();
   recurring.bills = [{ id: 'utility', label: 'Invented utility', amount: 45, frequency: 'monthly',
     day: 12, confidence: 'confirmed', payee: 'Invented utility' }];
+  // D24(c) re-point: a recurring bill settles on its payee only with its own earlier posted
+  // payment, so one September payment of the bill (untagged) is in the world. Without it the 45 is an unexplained tagged debit and the
+  // tally is withheld, never 35 (D24/D37, 3.1-1).
+  recurring.transactions.push(purchase({ date: '2026-09-12', amount: 45, category: 'Utilities', account: 'chequing-a', payee: 'Invented utility', tags: [] }));
   recurring.transactions.push(purchase({ amount: 45, category: 'Utilities', account: 'chequing-a', payee: 'Invented utility' }));
   const recurringData = observed(recurring);
   assert(recurringData.liveOverlay.currentPeriodActuals.transactions.some(row => row.representedBill === true),
@@ -224,6 +261,7 @@ async function browser({ first, reloaded }, paid, grouped, complete, partial) {
   assert.equal(grouped.funding.backing.items.find(row => row.id === 'independent').commitmentCost.taggedSpend.amount, 30,
     'the independent member keeps its amount while its group is incomplete');
 
+  await laterHigherReading();
   const results = await runtime();
   try {
     require.resolve('playwright');

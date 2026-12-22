@@ -118,6 +118,18 @@ function payload(asOf, extraTxs) {
       { id: 11, name: 'Shopping', is_income: false, exclude_from_totals: false },
     ],
     transactions: extraTxs || [],
+    amountHistory: PAID_IN_AUGUST(asOf),
+  };
+}
+
+// Owner rule 2 (scripts/provider-observe.js): a payee name settles an ordinary recurring bill only after an earlier posted payment of
+// the same bill. The complete history read carries one invented August payment for each of the three payee-identified bills.
+function PAID_IN_AUGUST(asOf) {
+  return {
+    transactionWindow: { startDate: '2026-03-01', endDate: asOf, complete: true, hasMore: false, truncated: false },
+    transactions: [[9501, 1001, '2026-08-03', FORTIS_OBSERVED, 'Fortisbc Energy Bpy'], [9502, 1001, '2026-08-14', SHAW_OBSERVED, 'SHAW CABLE TV BPY'],
+      [9503, 1002, '2026-08-17', NETFLIX_OBSERVED, 'Netflix']].map(([id, account_id, date, amount, payee]) => ({
+      id, account_id, date, amount, currency: 'cad', is_pending: false, payee, original_name: payee })),
   };
 }
 
@@ -459,7 +471,7 @@ console.log('\n=== 3. Fortis early pay before due creates representedActuals and
   const hit = (report.representedEventCandidates || [])
     .find(c => c && c.id === FORTIS_ID && c.date === FORTIS_DUE);
   ok(hit && hit.postingDate === FORTIS_EARLY
-      && hit.postingDateRelation === 'early-pay-before-due'
+      && hit.postingDateRelation === 'off-due-bill' // owner rule 3's two days, before the older early-pay window
       && hit.amountNotUsed === true
       && near(hit.observedAmount, FORTIS_OBSERVED),
     'Sep 1 Fortisbc Energy Bpy debit settles the Sep 3 fortis occurrence as early pay');
@@ -482,6 +494,10 @@ console.log('\n=== 3. Fortis early pay before due creates representedActuals and
     .find(c => c && c.id === FORTIS_ID && c.date === FORTIS_DUE);
   ok(lateHit && lateHit.postingDate === '2026-09-05',
     'a later Fortis debit still covers the Sep 3 due');
+  const noHistory = O.observe({ provider: 'lunchmoney', payload: { ...payload(FORTIS_EARLY, [fortisTx()]), amountHistory: undefined },
+    accountMap: fixtureMap(), data: liveData(), identity });
+  ok(!(noHistory.representedEventCandidates || []).some(c => c && c.id === FORTIS_ID),
+    'without the August payment the same early Fortis debit settles nothing');
   const wrongPayee = observeWith(identity, FORTIS_EARLY, [fortisTx({
     id: 9612, payee: 'UNKNOWN DEBIT', original_name: 'UNKNOWN DEBIT',
   })]);

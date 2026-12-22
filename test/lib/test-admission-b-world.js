@@ -28,6 +28,14 @@ for (const op of ['existsSync', 'readFileSync', 'openSync', 'statSync']) {
     return old.call(this, file, ...args);
   };
 }
+// The world above is a deployed server: RENDER and RENDER_GIT_COMMIT are set and no child process may run. A deployed
+// server has no .git folder, so this checkout's own .git is hidden from the one place that looks for it
+// (scripts/private-period-history.js engineCommit). Without this the world is half server, half checkout: the product
+// asks Git, the stub above refuses, and every capture reads history-engine-version-unavailable wherever .git exists.
+const gitMarker = Path.join(root, '.git'), realLstat = fs.lstatSync;
+fs.lstatSync = function (file, ...args) {
+  return Path.resolve(String(file)) === gitMarker ? undefined : realLstat.call(this, file, ...args);
+};
 const H = R('test/acceptance/harness'), Live = R('scripts/live-plan'), F = R('public/forecast');
 const Memory = R('scripts/server-observation-memory'), Store = R('scripts/retained-picture-store');
 const Observer = R('scripts/provider-observe'), Capture = R('scripts/period-history-refresh-capture');

@@ -76,7 +76,8 @@ console.log('1. The feed does not cover through today');
   const before = rows(active(advise(OLD, x)));
   ok(NAMED.every(id => before.get(id).spent === null && before.get(id).remaining === before.get(id).planned && before.get(id).overspend === 0),
     'main: every named category publishes its whole plan as Left and 0 Over while its spent is unknown (the defect)');
-  ok(/Groceries \/ \$220 Left \$220/.test(sheet(advise(OLD, x), x, 'budget:groceries')), 'main: the Groceries sheet reads "Left $220"');
+  // 3.1-1 (dash when unsupported): spent is unknown here, so the sheet prints a dash for it, not the old bare "Groceries / $220".
+  ok(/Groceries — \/ \$220 Left \$220/.test(sheet(advise(OLD, x), x, 'budget:groceries')), 'main: the Groceries sheet reads "Left $220" (spent shown as a dash)');
   const rec = advise(F, x), now = rows(active(rec));
   ok(NAMED.every(id => now.get(id).spent === null && now.get(id).remaining === null && now.get(id).overspend === null),
     'this head: every named category publishes Left and Over unknown (null)', JSON.stringify(NAMED.map(id => [id, now.get(id).remaining])));
@@ -86,7 +87,7 @@ console.log('1. The feed does not cover through today');
   const other = now.get('other-spending');
   ok(other && other.remaining === null && other.overspend === null, 'the same as the Other row');
   const g = sheet(rec, x, 'budget:groceries'), o = sheet(rec, x, 'budget:other-spending');
-  ok(/Groceries \/ \$220$/.test(g) && !/Left|Over/.test(g) && !/Left|Over/.test(o),
+  ok(/Groceries — \/ \$220$/.test(g) && !/Left|Over/.test(g) && !/Left|Over/.test(o),
     'the Groceries sheet prints no Left, as the Other sheet does', g);
   const hh = active(rec).budgetProgress.household;
   ok(hh.actual.amount === null && hh.delta.amount === null && hh.delta.trust === 'unavailable', 'the household total stays withheld');

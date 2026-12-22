@@ -16,11 +16,12 @@
  *   - nothing: available now = 500 - 25 - 150 = 325.
  *   - a pending 60 card payment (no identity, or the MBNA payee identity): withheld, "Unresolved pending household-
  *     cash debits of $60.00 still encumber household cash", as a pending 60 grocery charge already is.
- *   - the same 60 posted: no identity 440 - 25 - 150 = 265 (held, #1388); MBNA identity 440 - 150 = 290 (pays the
- *     minimum, #1394). Unchanged.
+ *   - the same 60 posted: no identity: available now is withheld while the payment is unnamed (amendment 3.3 item 4; ruling
+ *     D161, replacing 440 - 25 - 150 = 265) and Surplus counts it once, 1000 - 150 - 25 - 60 = 765 (3.3 items 1 and 2);
+ *     MBNA identity 440 - 150 = 290 (pays the minimum, #1394).
  *   - a pending 60 Bills -> Weekly transfer whose TD reference pairs with the Weekly leg: an own-account move, not a
  *     card payment, so 325 as before.
- *   - a pending 60 that has since posted (its posted copy links the pending id): counted once, as posted, 265.
+ *   - a pending 60 that has since posted (its posted copy links the pending id): counted once, as posted: Surplus 765.
  *
  * `node test/test-pending-card-payment-encumbers.js`
  */
@@ -39,6 +40,15 @@ function funding(rows, edit) {
   const f = s.period.fromTodayFunding;
   return { status: f.status, available: f.availableNow, reason: f.reason || '' };
 }
+// Surplus as the Stack page reads it, in a world whose cards have an invented reading (without one, 3.8's one hold is not applied).
+async function pageSurplus(observation) {
+  const Live = require('../scripts/live-plan'), Forecast = require('../public/forecast');
+  const { data } = Live.fromObservation(observation);
+  require('./lib/invented-card-evidence').withSimulatorCardEvidence(data, Forecast);
+  const page = await require('./lib/budget-page-harness').loadStackPage({ data });
+  return page.context().recommendation.payPeriodViews.find(view => view.role === 'active').stackSummary.surplus.amount;
+}
+const UNNAMED = 'Card payments to match';
 const WITHHELD_60 = 'Unresolved pending household-cash debits of $60.00 still encumber household cash';
 const withheld60 = x => x.status === 'unavailable' && x.available == null && x.reason.startsWith(WITHHELD_60);
 
@@ -62,7 +72,8 @@ console.log('1. A pending card payment encumbers household cash, as any pending 
 console.log('2. Posted card payments are unchanged');
 {
   const postedPlain = funding([plain({})]);
-  ok(postedPlain.status === 'ready' && postedPlain.available === 265, 'posted, no identity: 265 (held once, #1388)', JSON.stringify(postedPlain));
+  ok(postedPlain.status === 'unavailable' && postedPlain.available === null && postedPlain.reason === UNNAMED,
+    'posted, no identity: available now is withheld because the payment is unnamed (never 325 or 290)', JSON.stringify(postedPlain));
   const postedMbna = funding([mbna({})]);
   ok(postedMbna.status === 'ready' && postedMbna.available === 290, 'posted, MBNA identity: 290 (pays the minimum, #1394)', JSON.stringify(postedMbna));
 }
@@ -101,8 +112,16 @@ console.log('4. A pending payment that has since posted counts once');
   const post = { plaid_metadata: JSON.stringify({ transaction_id: 'post-1', pending_transaction_id: 'pend-1' }) };
   const replaced = funding([['bills', 60, '2026-09-19', 'cash', { payee: 'Invented card co', category_name: 'Credit Card Payment', ...pend }],
     plain(post)], notInBalance(60));
-  ok(replaced.status === 'ready' && replaced.available === 265,
-    'the pending copy is replaced by its posted payment: 265 (the posted figure), not withheld and not counted twice', JSON.stringify(replaced));
+  ok(replaced.status === 'unavailable' && replaced.available === null && replaced.reason === UNNAMED,
+    'the pending copy is replaced by its posted payment: withheld as the posted unnamed payment, not as a pending 60', JSON.stringify(replaced));
+  const posted = [['bills', 60, '2026-09-19', 'cash', { payee: 'Invented card co', category_name: 'Credit Card Payment', ...pend }], plain(post)];
+  (async () => {
+    for (const [label, rows, edit, hand] of [['nothing paid', [], null, 825], ['posted, no identity: the 60 comes off once', [plain({})], null, 765],
+      ['the pending copy and its posted payment come off once (never 705, never 825)', posted, notInBalance(60), 765]]) {
+      const surplus = await pageSurplus(world(rows, { card: 'mbna', policy, ...(edit ? { edit } : {}) }));
+      ok(surplus === hand, 'Surplus ' + hand + ': ' + label, String(surplus));
+    }
+    console.log(`\nAll pending card payment checks passed (${checks}).`);
+  })().catch(error => { console.error(error); process.exit(1); });
 }
 
-console.log(`\nAll pending card payment checks passed (${checks}).`);

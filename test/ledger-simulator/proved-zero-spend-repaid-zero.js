@@ -94,6 +94,9 @@ async function shapes() {
   const s = await scenarios();
   return { lines: Object.fromEntries(Object.entries(s).map(([k, v]) => [k, published(v)])),
     zero: headOf(headFor(s.quietUnconfirmed)), spending: headOf(headFor(s.spendingUnconfirmed)),
+    provedZero: headOf(headFor({ spent: fig(0, 'calculated'), currentPurchaseRepayment: unavailable })),
+    // The page lines no longer reach an unavailable repayment beside an unnamed debit (3.1-3), so the positive-spend withhold is served by its synthetic shape.
+    positiveSpend: headOf(headFor({ spent: fig(40, 'calculated'), currentPurchaseRepayment: unavailable })),
     estimatedZero: headOf(headFor({ spent: fig(0, 'estimated'), currentPurchaseRepayment: unavailable })),
     held: headOf(headFor({ spent: fig(0, 'calculated'), currentPurchaseRepayment: unavailable, cardActivityHold: true })) };
 }
@@ -102,28 +105,39 @@ async function proveProvedZeroSpendRepaidZero() {
   const s = await scenarios();
   // (1) The card's OWN paid back stays as published: with another debit unconfirmed it is unavailable (the old per-card expectation), its row is
   // unchanged (Minimum, no pair), and no new zero reaches a row, sheet or any other consumer.
+  // 3.1-3 and CORE1-r3 ruling (i): the unnamed 20 debit sits on no card, so the card reads spent 0 and its known zero repaid
+  // (estimated, no reasons); the old 'unavailable' for an unresolved debit is superseded (same reading as card-no-payment-known-zero-repaid.js).
   assert.deepEqual([s.quietUnconfirmed.spent.amount, s.quietUnconfirmed.spent.trust, s.quietUnconfirmed.currentPurchaseRepayment.amount,
-    [...s.quietUnconfirmed.currentPurchaseRepayment.reasons]], [0, 'calculated', null, ['current-purchase-allocation-unavailable']],
-    'the card paid back figure is unchanged: unavailable');
+    s.quietUnconfirmed.currentPurchaseRepayment.trust, [...s.quietUnconfirmed.currentPurchaseRepayment.reasons]], [0, 'calculated', 0, 'estimated', []],
+    'the card paid back figure: a known zero beside a payment that names no card');
   assert.deepEqual([s.quiet.currentPurchaseRepayment.amount, s.quiet.currentPurchaseRepayment.trust], [0, 'estimated'], 'the existing quiet-card zero is untouched');
   // (2) The combined head in the exact live shape, with C exactly as the page published it: paid back 12 (the eligible positive-spend card's own
   // repayment) over spent 80, at most estimated. Red on main: both sides withheld.
   const head = headFor(s.quietUnconfirmed);
   assert.deepEqual([head.currentSpent.amount, head.currentRepaid.amount], [80, 12], 'paid back / spent across the fed cards');
+  // The proved-zero rule itself (a card whose spend is proved zero and whose own repayment is unavailable) is kept on its synthetic shape.
+  const provedZero = headFor({ spent: fig(0, 'calculated'), currentPurchaseRepayment: unavailable });
+  assert.deepEqual([provedZero.currentSpent.amount, provedZero.currentRepaid.amount, provedZero.currentRepaid.trust], [80, 12, 'estimated'], 'proved zero spend with an unavailable repayment still reads 0 in the head');
   assert.equal(head.currentRepaid.trust, 'estimated');
   assert.equal(head.currentSpent.trust === 'unavailable', false);
   // (3) Controls that still withhold the head, whole on both sides.
   const withheld = (label, out) => assert.deepEqual([out.currentSpent.amount, out.currentRepaid.amount], [null, null], label + ': the head stays withheld');
-  withheld('a card with real spending whose paid back is unavailable', headFor(s.spendingUnconfirmed));
+  // With the unnamed debit on no card, the page line itself now reads spent 40 and repaid 0 (estimated): no withhold; the synthetic incomplete pair below keeps the control.
+  assert.deepEqual(published(s.spendingUnconfirmed), [40, 'calculated', 0, 'estimated'], 'a card with real spending beside an unnamed debit reads its known zero');
+  assert.deepEqual([headFor(s.spendingUnconfirmed).currentSpent.amount, headFor(s.spendingUnconfirmed).currentRepaid.amount], [120, 12], 'and the head counts it');
   withheld('missing spending', headFor({ spent: fig(null, 'unavailable', ['account-transaction-evidence-unavailable']), currentPurchaseRepayment: unavailable }));
   withheld('estimated zero spending', headFor({ spent: fig(0, 'estimated'), currentPurchaseRepayment: unavailable }));
   withheld('zero spending with a reason', headFor({ spent: fig(0, 'calculated', ['account-date-evidence-unavailable']), currentPurchaseRepayment: unavailable }));
   withheld('a named card hold', headFor({ spent: fig(0, 'calculated'), currentPurchaseRepayment: unavailable, cardActivityHold: true }));
   withheld('a retained line (held)', headFor({ spent: fig(0, 'calculated'), currentPurchaseRepayment: fig(null, 'unavailable', ['card-activity-hold']), cardActivityHold: true }));
   withheld('a generic held amount, not the plain allocation gap', headFor({ spent: fig(0, 'calculated'), currentPurchaseRepayment: fig(null, 'unavailable', ['payment-direction-unresolved']) }));
-  withheld('an independent unidentified reversal', headFor({ spent: fig(0, 'calculated'), currentPurchaseRepayment: unavailable }, { reversal: true }));
+  // 3.3 item 2 a card credit of unknown purpose is ignored until identified: an unidentified reversal no longer withholds
+  // the heading's display totals (forecast-card-period.js creditHeadTotals comment, CORE1-r4); the head reads exactly what it reads without it.
+  const reversed = headFor({ spent: fig(0, 'calculated'), currentPurchaseRepayment: unavailable }, { reversal: true });
+  assert.deepEqual([reversed.currentSpent.amount, reversed.currentRepaid.amount, reversed.currentRepaid.trust], [80, 12, 'estimated'], 'an independent unidentified reversal is ignored by the head');
   // An incomplete positive-spend pair: a card that spent but whose paid back is unavailable.
   withheld('an incomplete positive-spend pair', headFor({ spent: fig(40), currentPurchaseRepayment: unavailable }));
+  withheld('a calculated positive-spend pair with an unavailable repayment', headFor({ spent: fig(40, 'calculated'), currentPurchaseRepayment: unavailable }));
   // An empty eligible roster stays unpublished: only no-feed cards and the credit line.
   const empty = headFor({ spent: fig(0, 'calculated'), currentPurchaseRepayment: unavailable }, { roster: ['d', 'e', 'heloc'] });
   assert.deepEqual([empty.currentSpent.amount, empty.currentRepaid.amount], [null, null], 'nobody eligible: unpublished');

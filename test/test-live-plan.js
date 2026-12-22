@@ -66,6 +66,9 @@ const committedRepresented = id => JSON.stringify((liveData.plan.opening.represe
 const representedOf = (list, id) => JSON.stringify((list || []).filter(e => e && e.id === id).map(entryKey).sort());
 const accountMap = JSON.parse(fs.readFileSync(MAP, 'utf8'));
 const identity = JSON.parse(fs.readFileSync(IDENTITY, 'utf8'));
+// Owner rule 2 (2026-12-16, scripts/provider-observe.js): a payee alone never settles a recurring bill. An identified gym
+// payment therefore also carries that rule's own ledger link; an unknown payee carries none and still reserves.
+const FIT_LINK = Number(identity.rules.find(r => r && r.eventId === 'fit4less').lunchMoneyRecurringIds[0]);
 const liveHash = hashFile(DATA);
 const snapshotHashes = fs.readdirSync(SNAPSHOT_DIR)
   .filter(name => name.endsWith('.json'))
@@ -1298,6 +1301,7 @@ console.log('\n=== 17. posted payday-window mortgage and Fit4less Msp are repres
     date: PAYDAY_AS_OF,
     amount,
     payee,
+    ...(payee === 'Fit4less Msp' ? { recurring_id: FIT_LINK } : {}),
     category_id: 23,
     is_pending: false,
     status: 'reviewed',
@@ -1585,6 +1589,7 @@ console.log('\n=== 18. complete live cash plus missing same-day unposted bill st
       date: PAYDAY_AS_OF,
       amount: SYNTHETIC_FIT_OBSERVED,
       payee: 'Fit4less Msp',
+      recurring_id: FIT_LINK,
       category_id: 23,
       is_pending: false,
       status: 'reviewed',
@@ -1754,7 +1759,7 @@ console.log('\n=== 19. card and chequing payment movements leave minimum intent 
     },
     {
       id: 94030, account_id: 3001, date: PAYDAY_AS_OF, amount: SYNTHETIC_FIT_OBSERVED,
-      payee: 'Fit4less Msp', category_id: 23, is_pending: false, status: 'reviewed',
+      payee: 'Fit4less Msp', recurring_id: FIT_LINK, category_id: 23, is_pending: false, status: 'reviewed',
     },
   ];
   const window = {

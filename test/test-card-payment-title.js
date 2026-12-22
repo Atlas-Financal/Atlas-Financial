@@ -34,6 +34,8 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' -
 
 const TITLE = 'Payment - thank you';
 const OLD = 'Card transaction';
+const RECEIPT = 'PAYMENT - THANK YOU'; // the ledger payee of the card-side receipt (L1b: a ledger payee is kept, CORE1-r4 R10b s1, rule 17)
+const INTEREST = 'Interest charge'; // L1b: a card's own interest charge prints 'Interest charge'
 const SUBTITLE = 'Card-side receipt';
 
 // --- Invented world: one card purchase, one interest charge, and the issuer's receipt paired with a Bills "TFR-TO C/C" debit.
@@ -91,11 +93,11 @@ for (const [card, name] of [['travelvisa', 'Travel'], ['tdcc', 'Emerald']]) {
   const line = view.stackSummary.credit.lines.find(l => l.id === card);
   ok(line && Array.isArray(line.transactions), `${name}: the Credit line is published`);
   const pay = line.transactions.filter(t => t.payment === true);
-  ok(pay.length === 1 && pay[0].kind === 'payment' && pay[0].name === OLD && pay[0].amount === -105,
-    `${name}: exactly one published payment row, still named "${OLD}" by Forecast`, JSON.stringify(line.transactions));
+  ok(pay.length === 1 && pay[0].kind === 'payment' && pay[0].name === RECEIPT && pay[0].amount === -105,
+    `${name}: exactly one published payment row, named by its ledger payee "${RECEIPT}" (L1b)`, JSON.stringify(line.transactions));
   const pubCard = pub.cards.find(c => c.id === card);
   const pubPay = pubCard.posted.filter(t => t.kind === 'payment');
-  ok(pubPay.length === 1 && pubPay[0].payee === OLD, `${name}: the Budget publication's payment row keeps payee "${OLD}"`);
+  ok(pubPay.length === 1 && pubPay[0].payee === RECEIPT, `${name}: the Budget publication's payment row keeps its ledger payee "${RECEIPT}"`);
 
   console.log(`2. ${name}: the Stack Credit sheet`);
   const lineBefore = JSON.stringify(line);
@@ -108,8 +110,8 @@ for (const [card, name] of [['travelvisa', 'Travel'], ['tdcc', 'Emerald']]) {
   ok(payLi.length === 0 && !/Card-side/.test(now), `${name}: the card-side payment credit is not listed on the sheet`, payLi.join(' | '));
   // The interest charge is also published under the generic payee (the observer keeps no name on it either); it is not a
   // payment, so it keeps exactly what Forecast published.
-  ok(liNow.filter(li => !li.includes('class="is-sent')).map(titleOf).join('|') === ['Invented grocer', OLD].join('|'),
-    `${name}: ordinary card rows keep their published names (purchase, and the interest charge's generic one)`, liNow.map(titleOf).join('|'));
+  ok(liNow.filter(li => !li.includes('class="is-sent')).map(titleOf).join('|') === ['Invented grocer', INTEREST].join('|'),
+    `${name}: ordinary card rows keep their published names (purchase, and the interest charge now named "${INTEREST}", L1b)`, liNow.map(titleOf).join('|'));
 }
 
 console.log('\n3. Every published payment row on a card, and nothing else (hand-written publications)');
@@ -122,11 +124,13 @@ console.log('\n3. Every published payment row on a card, and nothing else (hand-
       { date: '2031-03-04', name: OLD, amount: -20, kind: 'payment', payment: true, pending: true },
       { date: '2031-03-05', name: OLD, amount: -7, kind: 'credit-unconfirmed', payment: false, pending: false }] };
   const li = items(NEW_STACK.sheetHtml(line, h, null));
-  ok(titleOf(li[0]) === 'Invented shop', 'a charge keeps its name');
-  ok(titleOf(li[1]) === TITLE && li[1].includes(`<small>${SUBTITLE}</small>`), 'a payment with a ledger name is titled too; subtitle unchanged');
-  ok(titleOf(li[2]) === TITLE && li[2].includes('<small>Card-side entry</small>'),
+  // L3 (CORE1-r4 R10b s2): newest day first, so the rows read 03-05, 03-04, 03-03, 03-02.
+  ok(li.length === 4, 'four rows are listed');
+  ok(titleOf(li[3]) === 'Invented shop', 'a charge keeps its name (oldest, last)');
+  ok(titleOf(li[2]) === TITLE && li[2].includes(`<small>${SUBTITLE}</small>`), 'a payment with a ledger name is titled too; subtitle unchanged');
+  ok(titleOf(li[1]) === TITLE && li[1].includes('<small>Card-side entry</small>'),
     'a pending payment is titled too; its subtitle unchanged');
-  ok(titleOf(li[3]) === OLD, 'a credit Forecast did not publish as a payment is not renamed (the renderer infers nothing)');
+  ok(titleOf(li[0]) === OLD, 'a credit Forecast did not publish as a payment is not renamed (the renderer infers nothing); newest first');
 }
 
 console.log(`\n${checks} checks passed`);
