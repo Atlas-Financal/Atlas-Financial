@@ -386,8 +386,7 @@
     const when = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
     return '<details class="stack-credit-issues" data-stack-unconfirmed-payments><summary>Unassigned payments</summary>'
       + issues.map(p => {
-        const label = p.amount < 0 ? 'Reversal, card unidentified' : p.reason === 'card-payment-destination-conflict'
-          ? 'Conflicting card destinations' : 'Card unidentified';
+        const label = p.amount < 0 ? 'Reversal' : 'Card payment'; // no explanation (owner's rule); the reason stays in the data
         const time = Date.parse(p.date + 'T12:00:00Z');
         return '<p>' + (Number.isFinite(time) ? esc(when.format(time)) + ' · ' : '') + label + ' ' + esc(progressMoney(p.amount, true)) + '</p>';
       }).join('') + '</details>';

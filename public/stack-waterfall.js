@@ -247,8 +247,7 @@
     }).join('');
     const unmatched = (credit.unconfirmedPayments || []).map((payment, i) => {
       if (!payment || !isAmount(payment.amount)) return '';
-      const name = payment.amount < 0 ? 'Unmatched reversal' : payment.reason === 'card-payment-destination-conflict'
-        ? 'Conflicting card destinations' : 'Card unidentified';
+      const name = payment.amount < 0 ? 'Reversal' : 'Card payment'; // as the Credit card names it
       const day = new Date(payment.date + 'T12:00:00Z');
       return row(name, Number.isFinite(day.getTime()) ? dueFormat.format(day) : '',
         'stackSummary.credit.unconfirmedPayments.' + i + '.amount', payment.amount);
