@@ -329,7 +329,8 @@ if (!isMainThread) {
     const categories = (canonical.plan?.budget?.categories || []).map(row => ({
       id: row.id, from: row.from, class: row.class,
     }));
-    return { accountMap: map, categoryMapping: categories };
+    // Without blank fields: a saved picture's identity went through JSON, which drops them, and must still compare equal.
+    return JSON.parse(JSON.stringify({ accountMap: map, categoryMapping: categories }));
   }
   function unresolvedIncomeHold(data) {
     return ObservationMemory.planWithheld(data)
@@ -1491,6 +1492,6 @@ if (!isMainThread) {
       if (fresh) startJob(job, input, workerEnv);
     });
   }
-  module.exports = { serve, servePage, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
+  module.exports = { serve, servePage, displayKey, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
     FAILED_CHECK_RETRY_GAP_MS, PAGE_SLOT_MILESTONES };
 }
