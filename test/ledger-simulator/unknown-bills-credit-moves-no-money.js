@@ -54,15 +54,16 @@ function proveNoPlanVerdict() {
     const year = F.baselineTrajectory(data.plan, data.debts, day, { ...F.budgetTrajectoryInputs(data, advice, {}), weeklyVariable: 75 });
     return { holds: advice.holds, assistantHolds: forecast.recommendation.holds, assistantVerdict: forecast.recommendation.status || 'given',
       essentialsLeft: action.essentialRemaining, claims: [action.remainingClaim, action.categoryRemainingClaim], bills: action.bills.map(bill => bill.planned),
-      yearAhead: year.status, cash: (year.payPeriods || []).slice(0, 3).map(period => period.cash.amount) };
+      yearAhead: year.status, yearReason: year.reason, cash: (year.payPeriods || []).slice(0, 3).map(period => period.cash.amount) };
   };
   const given = cash => ({ holds: true, assistantHolds: true, assistantVerdict: 'given', essentialsLeft: 70, claims: ['precise', 'precise'], bills: [25],
-    yearAhead: 'ready', cash });
+    yearAhead: 'ready', yearReason: undefined, cash });
   assert.deepEqual(verdicts([]), given([346.43, 1076.43, 1926.43]), 'nothing unknown: the figures by hand');
   assert.deepEqual(verdicts([['bills', -80, null, 'cash', { category_name: 'Reimbursement', payee: 'Invented reimbursement' }]]),
     given([426.43, 1156.43, 2006.43]), 'the credit is named: all of them return');
   assert.deepEqual(verdicts([['bills', -80, null, 'cash']]), { holds: null, assistantHolds: undefined, assistantVerdict: 'unavailable',
-    essentialsLeft: 70, claims: ['precise', 'precise'], bills: [25], yearAhead: 'unavailable', cash: [] },
+    essentialsLeft: 70, claims: ['precise', 'precise'], bills: [25], yearAhead: 'unavailable',
+    yearReason: 'A credit into Bills is not identified yet.', cash: [] },
   'the unknown credit: no verdict and no year ahead; essentials left and the bill stay');
 }
 

@@ -1174,7 +1174,7 @@
       return trajectoryUnavailable(coverage.reason);
     }
     // The projected cash would include a credit nobody has identified (Amendment 3.3, decision 4).
-    if (coverage.unidentifiedReturn === true) return trajectoryUnavailable(coverage.estimateReason);
+    if (coverage.unidentifiedReturn === true) return trajectoryUnavailable('A credit into Bills is not identified yet.');
     const day = ctx.day;
     const weekly = ctx.weekly;
     const horizon = ctx.horizon;
