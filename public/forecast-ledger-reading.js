@@ -450,24 +450,13 @@
     };
   }
 
-  function cardPaymentOtherSideEvidence(tx, plan, opts) {
+  function cardPaymentOtherSideEvidence(tx) {
     if (!tx) return false;
     // A payee identity and a note that name different cards prove neither card,
     // grouped or not: the card ledger withholds such a group (Codex P1 on #1407),
     // so the debit is held To confirm and counted once as money out.
     if (cardPaymentDestinationConflict(tx)) return false;
-    // A Lunch Money group proves the payment only when it shows the other side: exactly two posted rows, equal and opposite, on two
-    // household accounts, neither a purchase or its refund. Being grouped alone (a split, a lone row, unequal rows) proves nothing.
-    if (tx.parentId != null) {
-      const txs = opts?.packet?.transactions || [], id = String(tx.parentId);
-      const rows = txs.filter(row => row && row.isGroup !== true && row.parentId != null && String(row.parentId) === id);
-      const mate = rows.length === 2 ? rows.find(row => row.id !== tx.id) : null;
-      const accountOf = row => [row.atlasAccountId, row.accountId, row.account].find(value => value != null && value !== '');
-      if (mate && mate.pending === false && ['revolving-credit', 'household-cash', 'household-reserve'].includes(mate.accountRole)
-        && accountOf(mate) != null && accountOf(mate) !== accountOf(tx)
-        && savingsCents(mate.amount, true) === -savingsCents(tx.amount, true)
-        && classifyCurrentPeriodTransaction({ ...mate, amount: Math.abs(Number(mate.amount)) }, plan, opts).householdSpending !== true) return true;
-    }
+    if (tx.parentId != null || tx.isGroup === true) return true;
     if (tx.cardPaymentIdentity === true || isCanadianTireMastercardPayment(tx)
       || normalizeCategoryLabel(tx.kindHint) === 'card-payment') return true;
     return !!definiteNotedCard(tx);
@@ -495,7 +484,7 @@
       return heldAmount > 0 ? heldOutflowResult('heloc-payment-above-minimum', { heldAmount }) : null;
     }
     if (!generic && !conflicted) return null;
-    if (cardPaymentOtherSideEvidence(tx, plan, classifyOpts)) return null;
+    if (cardPaymentOtherSideEvidence(tx)) return null;
     if (tx.cardMinimumOwned === true) return null;
     const nearDue = tx.nearDueBillCandidate;
     const nearDueCycle = nearDue ? spendingCycle(plan, tx.date) : null;
