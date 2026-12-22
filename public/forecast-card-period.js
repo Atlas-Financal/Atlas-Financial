@@ -2076,7 +2076,9 @@
         && !scoped(card.id) && !hasUnassignedReversal
         && settledBeforeCards.get(split?.occurrencePaid)?.has(String(card.id)) === true;
       // What earlier periods already paid of it, whoever paid and whether it was all or a part: the row asks only for the rest.
-      const paidBefore = hasUnassignedReversal ? 0 : earlyPaidCards.get(split?.occurrencePaid)?.get(String(card.id))?.paid || 0;
+      // Only what the bill counts as paid too, and never a payment that was taken back since.
+      const paidBefore = hasUnassignedReversal || !(cents(occurrencePaid?.amount) > 0) || coveragePaid.reasons.includes('payment-direction-unresolved') ? 0
+        : earlyPaidCards.get(split?.occurrencePaid)?.get(String(card.id))?.paid || 0;
       // CROSS-1-P (3.1-1, 3.8; D165): a card with no evidence today takes what its known rows and its known minimum take on a working
       // day: the larger of the two, less the charges already counted above, estimated. Never its carried balance, and never a blank
       // for the other cards.

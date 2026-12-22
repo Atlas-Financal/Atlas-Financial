@@ -73,6 +73,14 @@ function proveCardRow() {
       same([over.row, over.heading], [[running[0], open], [running[0], open]], name + 'when the period is over');
     }
   }
+  // A payment that was taken back, or a card whose own activity is to confirm: the row asks for the whole 60 again.
+  const returned = [{ date: '2026-10-26', amount: -60, account: 'chequing-a' }, { date: '2026-10-26', amount: 60, account: 'card' }]
+    .map(row => ({ ...row, category: 'Transfer', payee: 'Invented returned payment', notes: NOTE }));
+  for (const [what, rows, open] of [['60 before, taken back in the period', [before(60), returned], 0], ['60 before, and the card shows it twice', [before(60), before(60)[1]], 60]]) {
+    const at = day => read(day, rows, { named: 'card line', payDown: false }), early = at('2026-10-20');
+    same([early.row, early.heading], [[0, open], [0, open]], what + ', before the period opens');
+    for (const day of ['2026-10-27', '2026-11-05']) { const now = at(day); same([now.row, now.heading], [[0, 60], [0, 60]], what + ', on ' + day); }
+  }
   console.log(checks + ' checks passed');
 }
 if (require.main === module) proveCardRow();
