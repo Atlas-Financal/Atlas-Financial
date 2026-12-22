@@ -613,8 +613,11 @@ function nearDueBillCandidateIds(collapsed, opts, linkedLocalIds, existingLocalI
       const near = nearestBillOccurrence(plan, rule.eventId, date);
       if (near && near.off <= near.reach && competingRow(date)) postedNear.add(rule.eventId + '@' + near.date);
       // Same-day identity is the matcher's to settle or leave ambiguous.
-      if (!near || near.off < 1 || near.off > near.reach) continue;
-      found.push({ id: rule.eventId, date: near.date, offsetDays: near.offsetDays });
+      // Operating Manual, month end: a bill stays in its own due period. Posted after a later payday, its payment is still held on it.
+      const late = !!near && near.offsetDays > near.reach && planBillIds.has(rule.eventId) && !!window && near.date >= window.startDate
+        && near.date < (Forecast.spendingCycle(plan, date) || {}).start;
+      if (!near || near.off < 1 || near.off > near.reach && !late) continue;
+      found.push({ id: rule.eventId, date: near.date, offsetDays: near.offsetDays, ...(late ? { late } : {}) });
     }
     const unique = found.filter((f, i, all) => all.findIndex(g => g.id === f.id && g.date === f.date) === i)
       .filter(f => {

@@ -19,7 +19,7 @@
   BILLS_ACCOUNT_ID, CALENDAR_MONTH_DAYS, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_ESTIMATE_CAUSE, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
   DALE_PAYROLL_REGIME_FROM, EPSILON, EXTRA_FACILITY_HEADROOM, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
   REFUND_LABELS, actualsCoverageState, addDays, applyCapturedPeriodHistory, assetRows, atLeast, below,
-  billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billPaymentVerified, billScheduleDisplayTrust,
+  billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billOccurrenceCashAmount, billPaymentVerified, billScheduleDisplayTrust,
   billsAccountRowEstimated, budgetAllowanceDays, budgetBreakdown, budgetSavingsCashSeed, calendarBillSections, calendarIncomeSections,
   canAutoCoverOpeningGap, capturedHistoryRecords, cardCoverageNoAdvice, cardCoverageState, cardCoverageTrust,
   cardEstimateCause, cardMatchPeriodRemaining, cardMinimumState, cardStrictEstimateBasis, cashWalkDate,
@@ -28,7 +28,7 @@
   currentPeriodActualsPacket, currentPeriodInflows, currentPeriodObligationStates, dalePayrollWalkAdjustment,
   debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, drawnOn, emptyCategoryActuals,
   essentialNeedBreakdown, essentialPeriodPlanned, essentialPeriodUsesCyclePlanned, expandEvents, financialDate,
-  firstEligibleYearlyCardPaidOccurrence, isYearlyCardPaidBill, yearlyCardPaidSearchEnd,
+  firstEligibleYearlyCardPaidOccurrence, isYearlyCardPaidBill, nearDueBillCandidateHeld, yearlyCardPaidSearchEnd,
   fundingSequence, heldRemainder, householdRowSpent, historicalIncomePerMonth, householdChequingOpeningRows,
   householdInternalMovementIndex, householdInternalMovements, incomeReceivedAmount, incomeReconciliationState,
   isCarriedBillRow, isDalePayrollStream, isInternalHouseholdTransfer, isTdCardPaymentIdentity, isJointCashOutflow, isOverdueProtectedItem,
@@ -3091,6 +3091,50 @@
     if (movementHold) withholdBudgetPeriodFunding(periods, opts.paydayViewAsOf || asOf, reserves.reason);
   }
 
+  // A bill stays in its own due period (Operating Manual, month end), which took for it what its saved close says, or the plan while nothing is
+  // saved. What was paid on it after that period ended and beyond what it took left the account later and is in no period yet: it is Other
+  // spending on the day it was paid, once. A payment that cost less gives nothing back. A close that is not shown yet, because the period can
+  // still be rebuilt (applyCapturedPeriodHistory), does not count.
+  function withLateBillRest(plan, opts) {
+    const packet = currentPeriodActualsPacket(opts), rows = packet?.transactions, history = opts?.periodHistory || opts?.earlierCloses;
+    if (!Array.isArray(rows)) return opts;
+    const cents = value => savingsCents(value, true) || 0, add = (list, amount) => list.reduce((sum, row) => sum + cents(amount(row)), 0);
+    const closes = (Array.isArray(history) ? history : []).map(record => record?.content).filter(content => content?.kind === 'closing'
+      && content.period?.end && Array.isArray(content.publication?.bills)
+      && !(content.asOf > spendingCycle(plan, addDays(content.period.end, 1))?.end));
+    const closeOf = date => closes.find(({ period }) => period.start <= date && period.end >= date);
+    const billRows = (close, id, date) => close.publication.bills.filter(row => row?.id === id && [row.date, row.scheduledDate].includes(date));
+    const stillDue = row => row.remaining ?? (row.actual == null ? row.planned : 0), beyond = new Map();
+    // Held on the bill, not linked to it: it pays what that period calls still due.
+    for (const tx of rows) {
+      const near = tx?.nearDueBillCandidate;
+      if (!near || !nearDueBillCandidateHeld(plan, tx) || near.date >= spendingCycle(plan, tx.date).start) continue;
+      const bill = (plan.bills || []).find(row => row?.id === near.id), close = closeOf(near.date);
+      if (bill) beyond.set(tx, cents(tx.amount) - (close ? add(billRows(close, near.id, near.date), stillDue) : cents(billOccurrenceCashAmount(bill, near.date))));
+    }
+    // Linked to the bill: a period that is not saved counts every payment itself. A payment dated after the close's own reading is none of
+    // those the close calls paid, also when the bill has let go of the first one for it.
+    const linked = (packet.representedActuals || []).filter(entry => entry && entry.pending !== true && closeOf(entry.date)
+      && (plan.bills || []).some(row => row?.id === entry.id));
+    const byId = linked.length ? new Map(rows.map(tx => [tx?.id, tx])) : null;
+    for (const entry of linked) {
+      const close = closeOf(entry.date), saved = billRows(close, entry.id, entry.date), due = add(saved, stillDue);
+      const late = (entry.transactionIds || [entry.transactionId]).map(id => byId.get(id))
+        .filter(tx => tx?.date > close.period.end && tx.accountRole === 'household-cash').sort((a, b) => b.date.localeCompare(a.date));
+      let left = Math.max(cents(entry.actual) - add(saved, row => row.actual), add(late.filter(tx => tx.date > close.asOf), tx => tx.amount)) - due;
+      for (const tx of late) {
+        beyond.set(tx, Math.min(left, cents(tx.amount)));
+        left -= beyond.get(tx);
+      }
+    }
+    if (![...beyond.values()].some(rest => rest > 0)) return opts;
+    return { ...opts, currentPeriodActuals: { ...packet, transactions: rows.flatMap(tx => {
+      const rest = beyond.get(tx), kept = cents(tx?.amount) - rest;
+      if (!(rest > 0)) return [tx];
+      const { nearDueBillCandidate, representedBill, billNames, ...plain } = tx;
+      return [...(kept > 0 ? [{ ...tx, amount: kept / 100 }] : []), { ...plain, id: tx.id + ':beyond', amount: rest / 100, representedBill: false, beyondLateBill: true }];
+    }) } };
+  }
   function recommend(plan, asOf, opts) {
     const base = Object.assign({}, opts || {});
     // Only the historical Stack publication compares the read time with its saved close.
@@ -4526,6 +4570,6 @@
     publishBudgetPeriodProgress, paydayScheduleUnavailable, withholdBudgetPeriodFunding,
     publishBudgetPeriodFunding, recommend, unallocatedCash, monthOfAnnual,
     publishedDeltaId, helocDebtRecord, helocVsPrior, compactSnapshot, publicationTotals, publishedSpendType,
-    rollupSpending, planStatus, mission, planPhases, nextMove,
+    rollupSpending, planStatus, mission, planPhases, nextMove, withLateBillRest,
   };
 });

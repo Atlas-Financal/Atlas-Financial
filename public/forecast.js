@@ -42,7 +42,7 @@
     get billCashPayingAccount() { return billCashPayingAccount; },
     get billFundingAccount() { return billFundingAccount; },
     get billInPeriodAssignedLoad() { return billInPeriodAssignedLoad; },
-    get billOccurrencePricingValid() { return billOccurrencePricingValid; },
+    get billOccurrencePricingValid() { return billOccurrencePricingValid; }, get billOccurrenceCashAmount() { return billOccurrenceCashAmount; },
     get billOccurrenceRequirementUnknown() { return billOccurrenceRequirementUnknown; },
     get billOffPaydayWaterfall() { return billOffPaydayWaterfall; },
     get billPaymentVerified() { return billPaymentVerified; },
@@ -1131,7 +1131,7 @@
     // D70 counts pending debits in their own period. A named card note keeps the existing exclusion.
     const destination = tx.cardPaymentNoteDestination;
     // Across a payday, early or late: the bill's own period reserves it, so its payment is not spent again here (BILL-02).
-    return Math.abs(diffDays(tx.date, nearDue.date)) <= 3
+    return (Math.abs(diffDays(tx.date, nearDue.date)) <= 3 || nearDue.late === true)
       && (tx.pending !== true || (typeof destination === 'string' && destination !== '' && destination !== 'unknown'));
   }
 
@@ -11483,7 +11483,7 @@
   // The exported recommend(): opens the scope above around one recommend()
   // call and drops it when the outermost call returns or throws.
   function recommendWithIncomeTxFacts(plan, asOf, opts) {
-    const estimatedDisplay = opts?.retainedFigureTrust === 'estimated';
+    const estimatedDisplay = (opts = withLateBillRest(plan, opts))?.retainedFigureTrust === 'estimated';
     if (estimatedDisplay) {
       opts = { ...opts };
       delete opts.retainedFigureTrust;
@@ -19047,7 +19047,7 @@
     prePaydayBillsAccountCash, paydayAllocation, STEP, recommendWeekly, estimateUnconfirmedOpeningPeriod,
     budgetPeriodProgress, budgetBillHasPostedActual, budgetBillPostedLink, periodBankCheck, recommend,
     unallocatedCash, compactSnapshot, publicationTotals, publishedSpendType, rollupSpending, planStatus, mission,
-    planPhases, nextMove,
+    planPhases, nextMove, withLateBillRest,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-recommend') : root.ForecastRecommend);
 
