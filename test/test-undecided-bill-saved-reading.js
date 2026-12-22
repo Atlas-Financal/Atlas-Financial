@@ -182,9 +182,10 @@ test('paid three days late in the running period: both savers save the period th
 }));
 
 // The other ways a payment stays open only because of the history. Each was live one thing and in the copy another.
+// A payment by name is held on its bill while their pay period runs (Amendment 3.1), so those two are read in it: Oct 9 to 22 = 1,000 - 120 - 200.
 for (const [name, shape, day, kept, held] of [
-  ['paid three days late, one bill: held on it', { bills: [monthly('hydro', 14, 120)], since: [paid('2026-10-17'), ...SINCE.slice(1)] }, '2026-12-10', [['near:hydro', '2026-10-14', null, null]], ['2026-10-17 hydro 2026-10-14 3']],
-  ['paid three days late, two names: held on the bill', { bills: [monthly('hydro', 14, 120), old('2026-10-01')], since: [paid('2026-10-17'), ...SINCE.slice(1)] }, '2026-12-10', [['near:hydro', '2026-10-14', null, null]], ['2026-10-17 hydro 2026-10-14 3']],
+  ['paid three days late, one bill: held on it', { bills: [monthly('hydro', 14, 120)], since: [paid('2026-10-17'), ...SINCE.slice(1)] }, '2026-10-20', [['near:hydro', '2026-10-14', null, null]], ['2026-10-17 hydro 2026-10-14 3']],
+  ['paid three days late, two names: held on the bill', { bills: [monthly('hydro', 14, 120), old('2026-10-01')], since: [paid('2026-10-17'), ...SINCE.slice(1)] }, '2026-10-20', [['near:hydro', '2026-10-14', null, null]], ['2026-10-17 hydro 2026-10-14 3']],
   ['two payments on the due date, one bill: neither is chosen', { bills: [monthly('hydro', 14, 120, ITEM)], since: [paid('2026-10-14'), ...SINCE] }, '2026-12-10',
     [['undecided:hydro', '2026-10-14', null, 120], ['undecided:hydro', '2026-10-14', null, 120]], null],
   ['two payments below the plan, one settles the due date: the other adds nothing to it', { bills: [monthly('hydro', 14, 120, ITEM)], since: [paid('2026-10-14', 112), paid('2026-10-14', 112), ...SINCE.slice(1)] }, '2026-12-10', [], null],
@@ -197,7 +198,7 @@ for (const [name, shape, day, kept, held] of [
   assert.deepEqual((await it.reading(day, structuredClone(live.evidence))).data, live.data, 'the copy gives the same picture');
   // Pending: both bills are still due and one of the two is what the 120 pays: 1,000 - 240 - 200 = 560 at most.
   if (day === '2026-12-15') assert.ok(await surplus(live.data, '2026-12-04') <= 560, 'never above the hand figure: ' + await surplus(live.data, '2026-12-04'));
-  else assert.equal(await surplus(live.data, '2026-12-04'), 680);
+  else assert.equal(await surplus(live.data, day === '2026-10-20' ? '2026-10-09' : '2026-12-04'), 680);
 }));
 
 test('an altered copy is refused, an older copy without the answer still opens', () => using({}, async it => {
