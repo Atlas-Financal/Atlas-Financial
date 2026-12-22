@@ -2005,7 +2005,13 @@
     // SEAM1-r3 fix 6a (Manual p.8; walk line 4) and fix 3: whenever the from-today funding is unavailable, for any reason,
     // or any card is held, there is no basis for a spend permission, weekly cap or supported allowance.
     const coverageNow = result?.cardPurchaseCoverage;
-    const anyCardHeld = !!cardUnknown || !!competing || !!unassigned
+    // P3 (Amendment 3.3; TL D161): a card that may owe something has no evidence today, and nobody named a card payment of this
+    // period. The plan figures stand; what may be spent today has no basis.
+    const creditNow = activeView && periodCardCreditByPeriod?.get(activeView)?.credit;
+    const unnamedOnSilentDay = creditNow?.unassignedConfirmed?.amount > 0
+      && creditNow.lines.some(line => line?.balance?.amount !== 0 && line?.deduction?.reasons?.includes('already-counted-unavailable'));
+    if (unnamedOnSilentDay && activeView.fromTodayFunding) activeView.fromTodayFunding.availableNow = null;
+    const anyCardHeld = !!cardUnknown || !!competing || !!unassigned || unnamedOnSilentDay
       || (Array.isArray(coverageNow?.holdAffectedCards) && coverageNow.holdAffectedCards.length > 0)
       || (Array.isArray(coverageNow?.refreshHoldCards) && coverageNow.refreshHoldCards.length > 0);
     const permissionBasisOpen = !!activeView && (activeView.fromTodayFunding?.status === 'unavailable' || anyCardHeld

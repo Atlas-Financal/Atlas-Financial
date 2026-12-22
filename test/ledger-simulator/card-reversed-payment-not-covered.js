@@ -43,6 +43,8 @@ const pay = (amount, date, note = 'card payment: Travel Visa') => [
   ['card', -amount, date, 'credit', { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }]];
 const reversal = (amount, date, account = 'card') => [account, amount, date, 'purchase',
   { payee: 'PAYMENT REVERSED', original_name: 'PAYMENT REVERSED', category_name: 'Transfer' }];
+const bankCredit = (amount, date) => ['bills', -amount, date, 'cash',
+  { payee: 'AB123 PAYMENT REVERSED', original_name: 'AB123 PAYMENT REVERSED', category_name: 'Transfer' }];
 const statementNote = close => '\nminimum: TD Travel Visa, ' + close + ' statement';
 
 async function read(shape, rows, { twoCards = false, statement = true, editEvidence = null, payDownOnly = null } = {}) {
@@ -75,7 +77,8 @@ const coverage = r => { const l = creditLine(r.view); return [l.minimumCovered.v
 const WITHDRAWN = [ 'unknown', 'unavailable', null, 'unavailable' ];
 
 // Both periods read the same way: Bills keeps its still-due verdict, Credit shows no paid claim and no proved-unpaid claim.
-function assertWithdrawn(label, r, base, sameCardRows) {
+// surplusCredit is worked out by hand for each case (HAND, below); every other figure equals the reading with the same card rows and no payment.
+function assertWithdrawn(label, r, base, sameCardRows, surplusCredit) {
   assert.deepEqual(coverage(r), WITHDRAWN, label + ': Credit shows no paid check and no minimum-paid figure (unknown, not covered, not zero)');
   assert.notEqual(creditLine(r.view).minimumCovered.value, false, label + ': and does not claim the minimum proved unpaid');
   assert.ok(creditLine(r.view).minimumCovered.reasons.length > 0 || creditLine(r.view).minimumPaid.reasons.length > 0, label + ': with a stated reason');
@@ -84,8 +87,15 @@ function assertWithdrawn(label, r, base, sameCardRows) {
   assert.equal(r.row.paymentReversed, true, label + ': Bills marks only this occurrence');
   assert.equal(r.row.date, base.row.date, label + ': the planned and due row is unmoved');
   assert.equal(r.row.planned ?? r.row.amount, base.row.planned ?? base.row.amount, label + ': and its planned amount');
-  assert.deepEqual(deductions(r.view), deductions(sameCardRows.view), label + ': deductions, Surplus and Bills figures equal the reading with the same card rows and no payment');
+  assert.deepEqual(deductions(r.view), { ...deductions(sameCardRows.view), surplusCredit }, label + ': the Credit term of Surplus as worked out by hand; deductions and Bills figures equal the reading with the same card rows and no payment');
 }
+
+// The Credit term of Surplus, by hand. Money that left Bills counts once (Amendment 3.11) until the bank's own credit is seen, and the
+// minimum of 25 is still owed. No bank credit is seen in (1), (2) and (3).
+//   Current: the cash left in this period. (1) 25 gone + 25 owed = 50. (2) The 10 is gone; the 15 stands inside the 25 this occurrence takes:
+//   10 + 25 = 35. (3) 10 and 15 gone + 25 owed = 50.
+//   Upcoming: the cash left on 10-03, in the period before the one shown, so that period's 25 minimum is all it takes: 25 in all three.
+const HAND = { current: { one: 50, two: 35, three: 50 }, upcoming: { one: 25, two: 25, three: 25 } };
 
 async function proveReversedPaymentNotCovered() {
   for (const [name, S] of Object.entries(SHAPES)) {
@@ -107,17 +117,20 @@ async function proveReversedPaymentNotCovered() {
     const only = await read(S, pay(minimum, S.pay).concat([reversal(minimum, S.later)]));
     assert.deepEqual(only.evidence.reversedPayments.map(p => Object.keys(p).sort().join()), ['id,reversedOn,scheduledDate'], label('(1)') + ': one dated status, no payment identity, no amount, no text');
     assert.equal(only.evidence.reversedPayments[0].scheduledDate, S.scheduled, label('(1)') + ': for the exact original statement occurrence');
-    assertWithdrawn(label('(1) only payment reversed'), only, none, rowsOnly);
+    assertWithdrawn(label('(1) only payment reversed'), only, none, rowsOnly, HAND[name].one);
+    // Bills shows the bank's credit: the 25 is back, and only the 25 owed is left.
+    const given = await read(S, pay(minimum, S.pay).concat([reversal(minimum, S.later), bankCredit(minimum, S.later)]));
+    assert.equal(deductions(given.view).surplusCredit, 25, label('(1) and the bank credit') + ': the Credit term is the minimum alone');
 
     // (2) Two statement-noted part payments that together cover the minimum, both withdrawn by the one reversal: no netting.
     const parts = pay(10, S.pay, 'card payment: Travel Visa' + statementNote(S.close)).concat(pay(15, S.pay, 'card payment: Travel Visa' + statementNote(S.close)));
     const splitPaid = await read(S, parts);
     assert.equal(creditLine(splitPaid.view).minimumCovered.value, true, label('two parts') + ': paid and covered before any reversal (control)');
     const splitReversed = await read(S, parts.concat([reversal(10, S.later)]));
-    assertWithdrawn(label('(2) two parts, one reversal'), splitReversed, none, rowsOnly);
+    assertWithdrawn(label('(2) two parts, one reversal'), splitReversed, none, rowsOnly, HAND[name].two);
     // (3) Both withdrawn.
     const bothReversed = await read(S, parts.concat([reversal(10, S.later), reversal(15, S.later)]));
-    assertWithdrawn(label('(3) both reversed'), bothReversed, none, rowsOnly);
+    assertWithdrawn(label('(3) both reversed'), bothReversed, none, rowsOnly, HAND[name].three);
 
     // Controls that must not change: a reversal dated BEFORE the payment, a pending reversal, a non-payment return, another card's reversal.
     const before = await read(S, pay(minimum, S.pay).concat([reversal(minimum, S.earlierPay)]));

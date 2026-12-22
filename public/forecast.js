@@ -13045,7 +13045,7 @@
       spendingExcess: beyondMinimum?.spendingCards,
       occurrencePaid: CardPeriodMovement.earlyMinimumPayments(shownMinimums, window.start,
         spendingCycle.bind(null, plan), expectedCreditLineMinimumCents.bind(null, plan), beyondMinimum?.unresolvedArrears,
-        cardStatementDateForDue.bind(null, debts || plan?.debts)) } : null;
+        cardStatementDateForDue.bind(null, debts || plan?.debts), beyondMinimum?.earlyPaid) } : null;
     const beyond = new Map();
     for (const row of (beyondMinimum && Array.isArray(beyondMinimum.rows) ? beyondMinimum.rows : [])) {
       const c = savingsCents(row && row.amount, true);
