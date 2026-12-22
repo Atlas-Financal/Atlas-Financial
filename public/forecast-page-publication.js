@@ -740,7 +740,8 @@
         // that figure carried (calculated, or estimated where its deduction terms are plan terms): never stronger.
         // Amendment 3.3(1), 3.3(2): when a card payment nobody named is all it waits on, that payment counts once in full (below).
         const unnamedCents = surplus.dependsOn?.length === 1 && surplus.dependsOn[0] === 'credit.unassigned' && !surplus.budgetTargetMissing
-          && credit?.unconfirmedPayments?.some(p => p?.amount > 0) ? unidentifiedPaymentCents(credit) : null; // 0: only Savings paid, nothing comes off
+          && (credit?.unconfirmedPayments?.some(p => p?.amount > 0) || credit?.lines?.every(({ paidBack, deduction: held }) => !(paidBack?.amount - held?.amount - held?.countedOffset - held?.beyondMinimumPaid - (held?.potFundedOffset || 0) > 0.004)))
+          ? unidentifiedPaymentCents(credit) : null; // 0: only Savings paid, or Credit holds the payment on its card already (3.8): nothing comes off
         const keptTrust = unnamedCents !== null ? 'estimated' : surplus.trust;
         const unheldSurplus = unnamedCents !== null || Number.isFinite(surplus.amount) && ['calculated', 'estimated'].includes(keptTrust) && !surplus.dependsOn
           && !surplus.paymentHold && !surplus.planningEstimate && !surplus.basis && !Object.hasOwn(surplus, 'unassignedPayments');

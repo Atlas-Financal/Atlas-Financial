@@ -153,7 +153,7 @@ const COMPLETED = '2026-09-18';
 const QUIET = { travelvisa: [0, 0], cashback: [0, 0], tdcc: [0, 0], triangle: [0, 0], mbna: [0, 0], heloc: [0, 0] };
 const COMPLETED_HAND = { ...QUIET, travelvisa: [20, 25] };               // 20.00 sent, minimum 25.00, no spending read
 const CURRENT_HAND = { ...QUIET, travelvisa: [100, 236], cashback: [114.2, 114.2] }; // 250.00 by amount on 114.20 spent: up to its total
-const OVER_HAND = { ...QUIET, mbna: [0, 25] };                             // the 60.00 names no card; minimum 25.00
+const OVER_HAND = { ...QUIET, mbna: [60, 25] };                            // the bank's text names this card for the 60.00 (3.3(2)); minimum 25.00 (3.8)
 const completed = (F = real, sources = read) => page(sources, F.recommend(...rolledArgs), rolledWorld, COMPLETED, F);
 
 console.log('1. A completed pay period: the dropdown prints the remainder Forecast published, the deduction stays the minimum');
@@ -226,12 +226,12 @@ console.log('3. A card over its limit');
   const m = v.stackSummary.credit.lines.find(l => l.id === 'mbna');
   ok(Math.round(m.target.amount * 100) === 20000 && m.target.overLimitBy === 200, 'the over-limit card\'s target is its 200.00 over the limit', JSON.stringify(m.target));
   const p = page(read, rec, { debts: o.debts, asOf: w.asOf, plan: o.plan }, v.start);
-  // By hand: the 60.00 names no card, so nothing is known to be posted to this one, its spending is unknown and its minimum is 25.00, so $0 / $25. The 200.00 over the
-  // limit is on the card's sheet, not in the pair, and the 165.00 deduction stays in the Surplus. The heading is the rows, 0, plus the 60.00 no card is known for,
-  // once (Amendment 3.1-3): $60 / $25.
-  ok(p.drop.get('mbna').paid === 0 && p.drop.get('mbna').target === 25 && p.line === '− Credit $60 / $25' && !/\$200|\$165/.test(p.head + p.line),
-    'the over-limit card reads $0 / $25, the unnamed 60 stands in the heading once, and neither the head nor the line prints the 200 or the 165', JSON.stringify([[...p.drop], p.line, p.head]));
-  agree(p, 'over limit', OVER_HAND, undefined, 60);
+  // By hand: the bank's text names this card, so the 60.00 is posted to it, once (Amendment 3.3(2)); its spending is unknown and its minimum is 25.00, so $60 / $25. The 200.00 over the
+  // limit is on the card's sheet, not in the pair, and the 165.00 deduction stays in the Surplus. The heading is the rows, 60, and no payment is left without a
+  // card (Amendment 3.1-3): $60 / $25.
+  ok(p.drop.get('mbna').paid === 60 && p.drop.get('mbna').target === 25 && p.line === '− Credit $60 / $25' && !/\$200|\$165/.test(p.head + p.line),
+    'the over-limit card reads $60 / $25, the 60 stands in the heading once, and neither the head nor the line prints the 200 or the 165', JSON.stringify([[...p.drop], p.line, p.head]));
+  agree(p, 'over limit', OVER_HAND);
 }
 
 console.log('4. A card with nothing to pay back and no payment evidence does not blank the head');

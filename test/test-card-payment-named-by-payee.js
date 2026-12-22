@@ -30,24 +30,25 @@ const same = (got, want, label) => { assert.equal(got, want, label); checks++; c
 
 console.log('1. The bank text names the card: today\'s money prints, the same as with a note');
 for (const [label, rows, twin, now, surplus] of [
-  ['60 to MBNA', [paid(60, MBNA)], [noted(60, MBNA, 'MBNA')], 440 - 150, 1000 - 150 - 25 - 60],
-  ['10 to MBNA, part of its minimum', [paid(10, MBNA)], [noted(10, MBNA, 'MBNA')], 490 - 15 - 150, 1000 - 150 - 25 - 10],
-  ['25 and 40 to MBNA', [paid(25, MBNA), paid(40, MBNA)], [noted(25, MBNA, 'MBNA'), noted(40, MBNA, 'MBNA')], 435 - 150, 1000 - 150 - 25 - 65],
-  ['two of 40 to MBNA on one day', [paid(40, MBNA), paid(40, MBNA)], [noted(40, MBNA, 'MBNA'), noted(40, MBNA, 'MBNA')], 420 - 150, 1000 - 150 - 25 - 80],
+  ['60 to MBNA', [paid(60, MBNA)], [noted(60, MBNA, 'MBNA')], 440 - 150, 1000 - 150 - 60],
+  ['10 to MBNA, part of its minimum', [paid(10, MBNA)], [noted(10, MBNA, 'MBNA')], 490 - 15 - 150, 1000 - 150 - 25],
+  ['25 and 40 to MBNA', [paid(25, MBNA), paid(40, MBNA)], [noted(25, MBNA, 'MBNA'), noted(40, MBNA, 'MBNA')], 435 - 150, 1000 - 150 - 65],
+  ['two of 40 to MBNA on one day', [paid(40, MBNA), paid(40, MBNA)], [noted(40, MBNA, 'MBNA'), noted(40, MBNA, 'MBNA')], 420 - 150, 1000 - 150 - 80],
   ['60 to Canadian Tire, the MBNA minimum still due', [paid(60, TIRE)], [noted(60, TIRE, 'Triangle Mastercard')], 440 - 25 - 150, 1000 - 150 - 25 - 60],
-  ['MBNA typed as the payee, no bank text', [paid(60, MBNA, { original_name: null })], [noted(60, MBNA, 'MBNA')], 440 - 150, 1000 - 150 - 25 - 60],
-  ['Triangle typed over the bank\'s MBNA text', [paid(60, 'Triangle payment', { original_name: MBNA })], [noted(60, MBNA, 'MBNA')], 440 - 150, 1000 - 150 - 25 - 60],
+  ['MBNA typed as the payee, no bank text', [paid(60, MBNA, { original_name: null })], [noted(60, MBNA, 'MBNA')], 440 - 150, 1000 - 150 - 60],
+  ['Triangle typed over the bank\'s MBNA text', [paid(60, 'Triangle payment', { original_name: MBNA })], [noted(60, MBNA, 'MBNA')], 440 - 150, 1000 - 150 - 60],
   ['MBNA typed over the bank\'s Canadian Tire text', [paid(60, MBNA, { original_name: TIRE })], [noted(60, TIRE, 'Triangle Mastercard')], 440 - 25 - 150, 1000 - 150 - 25 - 60]]) {
   const got = read(rows), note = read(twin);
   same(got.now, now, label + ', available now');
   same(note.now, now, label + ', noted, available now');
   same(got.surplus, surplus, label + ', Surplus counts the payment once');
+  same(note.surplus <= 1000 - 150 && got.surplus <= note.surplus, true, label + ', Surplus not above the noted one');
   same(got.weekly !== null && got.permission !== null && got.weekly <= note.weekly && got.permission <= note.permission, true, label + ', a permission prints, not above the noted one');
 }
 
 console.log('2. Nothing names one card: today\'s money stays blank, and Surplus counts the payment once');
 for (const [label, rows, surplus, bare] of [
-  ['no name', [paid(60, PLAIN)], 765], ['60 to MBNA beside 30 without a name', [paid(60, MBNA), paid(30, PLAIN)], 735],
+  ['no name', [paid(60, PLAIN)], 765], ['60 to MBNA beside 30 without a name', [paid(60, MBNA), paid(30, PLAIN)], 760],
   ['a payee with both cards', [paid(60, 'MBNA PAYMENT CAN TIRE MC')], 765], ['the two names the other way round', [paid(60, 'CAN TIRE MC MBNA PAYMENT')], 765],
   ['MBNA typed over the bank\'s C/C text', [paid(60, MBNA, { original_name: PLAIN })], 765], ['MBNA typed over a bank text that names no card', [paid(60, 'MBNA', { original_name: 'OTHER PAYMENT' })], 765],
   ['Canadian Tire typed over it', [paid(60, TIRE, { original_name: 'OTHER PAYMENT' })], 765], ['a bank text with both cards, one of them typed', [paid(60, MBNA, { original_name: 'CAN TIRE MC MBNA PAYMENT' })], 765],

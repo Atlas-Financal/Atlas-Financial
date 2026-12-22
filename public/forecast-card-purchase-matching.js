@@ -183,10 +183,26 @@
       .map(occ => statementPaymentsReflectedThrough(plan, row.id, occ.scheduledDate || occ.date) || '')).sort().pop();
     return opens && read >= opens ? addDays(read, 1) : opens;
   }
+  // For the card publication only: which part payment of a card's minimum can stand inside what Credit holds for it (3.3 item 2, 3.8).
+  function partPaymentEvidence(plan, debts, reconciliation) {
+    return {
+      // The one known minimum a card has open in the window: its cents and its statement day. None when it is planned, one of several, recorded
+      // as sent, or the issuer's own reading of what is still owing, which reflects earlier payments already.
+      openMinimum: (card, from, to) => {
+        const [due, ...more] = (plan?.obligations || []).filter(row => row?.debtId === card && row.effect === 'payment')
+          .flatMap(row => obligationOccurrences(row, from, to).map(occ => ({ ...occ, row, on: occ.scheduledDate || occ.date })));
+        return due?.confidence === 'confirmed' && !more.length && !statementPaymentsReflectedThrough(plan, due.row.id, due.on)
+          && !due.row.sentPayments?.some(sent => sent?.scheduledDate === due.on)
+          ? { cents: savingsCents(due.amount), opens: cardStatementDateForDue(debts, card, due.date) } : null;
+      },
+      cardLedgerCounts: tx => (reconciliation.publication?.payDownPaid || []).some(paid => paid.ref === tx.coverageRef),
+    };
+  }
   // The paying side and the closed-statement check share the same
   // destination evidence. Reading the payer alone never runs the ledger.
-  function payerEvidence(plan, opts) {
+  function payerEvidence(plan, opts, debts, reconciliation) {
     return {
+      ...(reconciliation ? partPaymentEvidence(plan, debts, reconciliation) : {}),
       // Incoming deposits count as card reversals only with card identity.
       incomingCardReversal: incomingCardReversalIdentity,
       unnotedHouseholdMovement: tx => provenInternalMovementForTx(tx, opts) && !cardPaymentNoteEvidence(tx),
@@ -1807,7 +1823,11 @@
                   if (!savingsLegOf(pair.cash.tx)) incomePaidMinimums.push(part);
                   const key = account + '@' + start;
                   // Only Savings releases a current minimum too (rule 3.7): any other payer's cash is the period's own income.
-                  if (savingsLegOf(pair.cash.tx)) outsideMinimums.set(key, (outsideMinimums.get(key) || 0) + reserveTake);
+                  // What Bills paid of it by the card's exact category can be missing here: Savings never releases that part (3.3, 3.11).
+                  const byCategory = rows.reduce((sum, tx) => sum + (tx?.cardMinimumOwned === true && tx.minimumCategoryDebt === account && billsCash(tx)
+                    && periodOf(tx.date) === start ? money(tx) : 0), 0);
+                  if (savingsLegOf(pair.cash.tx)) outsideMinimums.set(key,
+                    Math.min((outsideMinimums.get(key) || 0) + reserveTake, Math.max(0, minimum.cents - byCategory)));
                 }
                 continue;
               }

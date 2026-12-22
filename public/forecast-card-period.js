@@ -219,6 +219,7 @@
     // The HELOC is paid from Bills like a card (Dale, #821 7161929211), so it has a paying-side bucket too.
     const byCard = new Map(cardIdentities.concat([['heloc']]).map(([id]) => [id, { cents: 0, reasons: new Set(), gaps: new Set(), debits: [] }]));
     const inFlight = new Map([...byCard.keys()].map(id => [id, { cents: 0, gaps: new Set(), debits: [] }]));
+    const partPayments = new Map();
     const globalGaps = new Set();
     const query = packet?.transactionWindow;
     const syncRows = Array.isArray(packet?.syncEvidence) ? packet.syncEvidence : [];
@@ -455,7 +456,20 @@
           unconfirmedDoubt.set(entry, doubtCards(tx, primitives, plan, id => byCard.has(id)));
           if (!reason && !tx.payeeNamesTwoCards) ownNames.set(entry, doubtCards(tx, primitives, null, () => true));
           unconfirmedPayments.push(entry);
+          if (silentDestination && !tx.cardMinimumBeforeClose && !tx.payeeNamesTwoCards && !primitives.cardPaymentNote?.(tx)) partPayments.set(tx, entry);
         }
+      }
+      // Amendments 3.3(2), 3.8: a payment from Bills whose bank text or exact minimum category names one card is that card's, and comes off once,
+      // inside the minimum Credit holds. The card's own ledger counts it, or it fits there beside all the card was paid since the statement.
+      for (const [tx, entry] of partPayments) {
+        const card = primitives.namedDestination?.(tx), own = card !== 'heloc' && byCard.get(card), value = primitives.money(tx), minimum = own && primitives.openMinimum?.(card, start, end || through);
+        const paidSince = () => packet.transactions.reduce((sum, row) => (row?.date >= minimum.opens && row.date < start && primitives.money(row) > 0
+          && [primitives.payingSidePayment(row)?.cardId, primitives.payingSidePayment(row)?.byAmountCard, primitives.namedDestination(row)].includes(card)
+          ? sum + primitives.money(row) : sum), own.cents + value);
+        if (!minimum || tx.date < minimum.opens || !primitives.cardLedgerCounts(tx) && paidSince() > minimum.cents) { partPayments.delete(tx); continue; }
+        own.cents += value;
+        own.debits.push({ date: tx.date, cents: value, ref: tx.coverageRef, bills: true });
+        unconfirmedPayments.splice(unconfirmedPayments.indexOf(entry), 1);
       }
       if (!payerObserved) globalGaps.add('paying-account-not-observed');
       // The hold reader needs the exact posted rows accepted by this walk.
@@ -519,7 +533,7 @@
       }
       return { ...figures, issuerPostedRemaining, issuerMinimumRemaining: remaining.reduce((sum, value) => sum + value, 0) / 100 };
     };
-    return { figures, unconfirmedPayments, postedDebits: id => byCard.get(id).debits };
+    return { figures, unconfirmedPayments, partPayments, postedDebits: id => byCard.get(id).debits };
   }
   // #2440. Only the posted, allocation-aware figure can prevent a
   // previously settled minimum from reappearing after payday.
@@ -620,7 +634,7 @@
       if ((tx.atlasAccountId || tx.account || tx.accountId) !== primitives.billsAccountId) return false;
       if (skipParent(tx, packet) || !(primitives.money(tx) > 0)) return false;
       if (typeof primitives.replacedPending === 'function' && primitives.replacedPending(tx) === true) return false;
-      if (tx.savingsSpendReviewUncertain === false) return false;
+      if (tx.savingsSpendReviewUncertain === false || payer.partPayments.has(tx)) return false;
       // The exception is the explicit authoritative note itself: the row's own note destination, not by amount, and the same
       // destination payingSidePayment returns. A receipt-proved or otherwise inferred destination with no such note does not
       // clear an unreviewed debit.
