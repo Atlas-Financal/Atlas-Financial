@@ -73,7 +73,7 @@ function tags(advice) {
   return out;
 }
 const RANK = { estimated: 1, calculated: 2, confirmed: 3, verified: 4 };
-const degradedShape = (s, why, { amount = 105, from = 'chequing-a', count = 1, cashFigures = true } = {}) => {
+const degradedShape = (s, why, { amount = 105, from = 'chequing-a', count = 1, cashFigures = true, surplus = 745 } = {}) => {
   check(s.observed.data.liveOverlay.operatingPlan === 'live', why + ': the plan stays live');
   check(s.coverage.status === 'ready' && codes(s).length === 0, why + ': coverage published, no withholding issue');
   check(s.coverage.trust === 'estimated' && s.coverage.estimateBasis === 'card-payment-destination-unconfirmed',
@@ -82,12 +82,15 @@ const degradedShape = (s, why, { amount = 105, from = 'chequing-a', count = 1, c
     why + ': one To-confirm row per payment');
   if (count === 1) check(s.coverage.toConfirm[0].amount === amount && s.coverage.toConfirm[0].fromAccount === from,
     why + ': the row names the amount and the household account it left');
+  // Amendment 3.3 (2): what left Bills comes off Surplus once. 1,000 - 150 (it holds the purchases, and they cover the 25 minimum) - 105 = 745.
+  check(s.period.stackSummary.surplus.amount === surplus, why + ': Surplus ' + surplus + ', got ' + s.period.stackSummary.surplus.amount);
   // A movement out of Savings withholds today's cash figures for its own,
   // unrelated reason (reported-balance cutoffs), confirmed payment or not.
   if (!cashFigures) return;
   const f = s.period.fromTodayFunding;
-  check(f.availableNow != null && f.trust === 'estimated', why + ': available now is published and estimated');
-  check(s.period.plannedPeriodClose != null && s.period.plannedPeriodCloseTrust === 'estimated', why + ': the close is estimated');
+  // Amendment 3.3 (4): a payment nobody named permits no spending and no transfer, so both are withheld (they read 220 and an estimate).
+  check(f.availableNow === null && f.trust === 'unavailable' && f.reason === 'Card payments to match', why + ': available now is withheld, with its reason');
+  check(s.period.plannedPeriodClose === null && s.period.plannedPeriodCloseTrust === 'estimated', why + ': the close is withheld');
   const pa = s.advice.paydayAllocation;
   check(pa.paydayShellTrust.available === 'estimated' && pa.paydayShellTrust.household === 'estimated',
     why + ': payday available and household allowance are estimated');
@@ -98,7 +101,7 @@ const degradedShape = (s, why, { amount = 105, from = 'chequing-a', count = 1, c
 console.log('1. The live case: one 105 Bills debit, no note');
 const degraded = run(world([purchase, cashLeg(105)]));
 degradedShape(degraded, 'no note');
-check(degraded.period.fromTodayFunding.availableNow === 220, 'available now is the hand-derived 220');
+check(degraded.period.fromTodayFunding.availableNow === null, 'available now permits nothing (395 - 25 - 70 - 80 = 220 before Amendment 3.3)');
 check(degraded.coverage.reservedCash === 80, 'the 80 purchase stays reserved as if unpaid');
 // Lead B2 on #1358: every projection that walks forward at the (lower) cap is withheld.
 {
@@ -111,8 +114,8 @@ check(degraded.coverage.reservedCash === 80, 'the 80 purchase stays reserved as 
     'every later period\'s planned-cost funding is withheld');
   check(degraded.period.paydaySchedule && degraded.period.paydaySchedule.status === 'unavailable', 'the payday schedule is withheld');
   const today = degraded.period.fromTodayFunding;
-  check(today.availableNow === 220 && today.contribution === null && today.cashAfterProposal === null
-    && (today.items || []).every(item => item.contribution === null), 'today keeps available now; its proposals are withheld');
+  check(today.availableNow === null && today.contribution === null && today.cashAfterProposal === undefined
+    && (today.items || []).every(item => item.contribution === null), 'today: available now and its proposals are withheld');
 }
 
 console.log('2. Never above the truth, whichever card it paid (or none tracked)');
@@ -123,8 +126,8 @@ console.log('2. Never above the truth, whichever card it paid (or none tracked)'
   atMostTruth(degraded, paidTravel, 'vs truth A (Travel Visa)');
   const travel = result => result.period.stackSummary.credit.lines.find(line => line.id === 'travelvisa');
   const unassigned = travel(degraded), named = travel(paidTravel);
-  check(unassigned.target.amount === named.target.amount && unassigned.paidBack.amount === 0 && named.paidBack.amount === 105
-    && unassigned.stillToPayBack.amount > named.stillToPayBack.amount,
+  check(unassigned.target.amount === named.target.amount && unassigned.paidBack.amount === null && named.paidBack.amount === 105
+    && unassigned.stillToPayBack.amount === 25 && unassigned.stillToPayBack.amount > named.stillToPayBack.amount,
     'only the named paying-side transfer reduces Travel’s remaining repayment');
   // Truth B: the same debit is confirmed to a second card that holds no
   // purchase (the second card's own payment credit pairs with it): nothing
@@ -134,8 +137,8 @@ console.log('2. Never above the truth, whichever card it paid (or none tracked)'
   check(paidOther.coverage.status === 'ready' && paidOther.coverage.trust === undefined, 'truth B (another card) is calculated');
   degradedShape(degraded2, 'two cards, no note');
   atMostTruth(degraded2, paidOther, 'vs truth B (another card, nothing tracked covered)');
-  check(degraded2.period.fromTodayFunding.availableNow === paidOther.period.fromTodayFunding.availableNow,
-    'paying a card with nothing tracked equals the degraded figure: the estimate is tight there');
+  check(degraded2.period.fromTodayFunding.availableNow === null && paidOther.period.fromTodayFunding.availableNow === 220,
+    'paying a card with nothing tracked leaves 395 - 25 - 70 - 80 = 220; unnamed, the same payment permits nothing');
   // Purchases on both cards: never above either truth.
   const both = r => run(world([purchase, ['card2', 40, null, 'purchase'], ...r], { twoCards: true }));
   const degradedBoth = both([cashLeg(105)]);
@@ -151,9 +154,9 @@ console.log('3. Same class, other shapes');
   degradedShape(later, 'minimum due later');
   atMostTruth(later, run(world([purchase, cashLeg(105, { notes: TRAVEL })], { minimumDate: '2026-09-28' })), 'minimum later vs truth');
   const fromSavings = run(world([purchase, cashLeg(105, {}, 'savings')], { reserveSavings: true, savingsOpening: 300 }));
-  degradedShape(fromSavings, 'a Savings debit to an unknown card', { from: 'savings', cashFigures: false });
+  degradedShape(fromSavings, 'a Savings debit to an unknown card', { from: 'savings', cashFigures: false, surplus: 850 }); // nothing left Bills: 1,000 - 150
   const savingsResolved = run(world([purchase, cashLeg(105, { notes: TRAVEL }, 'savings')], { reserveSavings: true, savingsOpening: 300 }));
-  check(fromSavings.period.fromTodayFunding.availableNow === undefined && savingsResolved.period.fromTodayFunding.availableNow === undefined,
+  check(fromSavings.period.fromTodayFunding.availableNow === null && savingsResolved.period.fromTodayFunding.availableNow === undefined,
     'Savings debit: today\'s cash stays withheld by the Savings-movement cutoff, confirmed or not (unchanged)');
   check(fromSavings.coverage.reservedCash === 80, 'Savings debit: the purchase stays reserved');
   const reserveWorld = run(world([purchase, cashLeg(105)], { reserveSavings: true, savingsOpening: 300 }));
@@ -273,14 +276,15 @@ console.log('8. The assistant packet: forward walks withheld, the rest estimated
   check(p.forecast.horizon.minBalance === null && p.forecast.horizon.minDate === null, 'the projected low point is withheld');
   check(p.forecast.facilityCrossings.status === 'unavailable' && est(p.forecast.facilityCrossings), 'facility crossings are withheld');
   check(p.forecast.trust === 'estimated' && est(p.forecast), 'the forecast block is estimated, basis and To-confirm count named');
-  check(p.forecast.currentPeriodAction.trust === 'estimated' && p.forecast.currentPeriodAction.weeklyCap === 165,
-    'currentPeriodAction.weeklyCap (165, below the true 230) is tagged estimated');
+  check(p.forecast.currentPeriodAction.trust === 'estimated' && p.forecast.currentPeriodAction.weeklyCap === null,
+    'currentPeriodAction.weeklyCap is withheld (165 before Amendment 3.3; the truth is 230)');
   check(p.current.spendableHouseholdCash.trust === 'unknown' && est(p.current.spendableHouseholdCash),
     'a section already tagged unknown stays unknown (never more certain), with the disclosure');
   const credit = p.current.creditRepayments;
   const paid = credit.lines.find(row => row.id === 'travelvisa');
   check(credit.trust === 'estimated' && est(credit), 'Credit repayments disclose the coverage estimate');
-  check(paid.paidBack === 0 && paid.paidBackTrust === 'estimated', 'the zero allocated to this card is not an exact no-payment verdict');
+  // Amendment 3.6: the row reads 0 where nothing is known; the packet still says that the 0 is not a known figure.
+  check(paid.paidBack === 0 && paid.paidBackTrust === 'unavailable', 'the zero allocated to this card is not an exact no-payment verdict');
   check(!Object.hasOwn(credit, 'unconfirmedPaymentCount'), 'an ordinary unassigned Bills transfer stays silent as on the page');
   const savingsRows = [purchase, cashLeg(105, {}, 'savings')];
   const options = { reserveSavings: true, savingsOpening: 300 };
