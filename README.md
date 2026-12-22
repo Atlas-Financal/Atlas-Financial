@@ -104,11 +104,11 @@ like a real secret assignment, including in documentation.
 npm install
 export SITE_PASSWORD=<at least 8 characters>
 export SESSION_SECRET=<at least 16 characters>
-npm start
+node server.js
 ```
 
 Then open http://localhost:3000. On Windows PowerShell, set the same two
-variables with `$env:` prefixes before running `npm start`.
+variables with `$env:` prefixes before running `node server.js` (`npm start` is the hosted Linux line and fails on Windows).
 
 GitHub `main` moves when pull requests merge; this folder does not. Fast-forward
 local `main` without switching you off a feature branch or discarding work:
