@@ -1070,7 +1070,7 @@
   // is unchanged.
   function stackCards(publication) {
     const cards = stackCardFigures(publication);
-    return cards && cards.map(({ paidPosted, chargesCounted, creditBound, potFunded, lookalikeCents, knownRows, ...card }) => card);
+    return cards && cards.map(({ paidPosted, chargesCounted, creditBound, knownSpent, potFunded, lookalikeCents, knownRows, ...card }) => card);
   }
   function stackCardFigures(publication) {
     const pub = publication && publication.source === 'Forecast.cardPeriodMovements'
@@ -1189,6 +1189,10 @@
       // ignored (it adds nothing to Spent; it only withholds it). Internal, like the rest of creditBound: display only (displaySpent).
       const creditBound = spent.amount === null && creditOnly ? { spentUpper: (spentCents - potFundedCents) / 100, counted: chargeCents / 100,
         creditIgnoredSpent: spentCents / 100, unconfirmedCredit: unconfirmedCreditCents / 100 } : null;
+      // Amendment 3.8: a movement nobody can name withholds Spent, not the purchases beside it. Their sum, without it: display only (displaySpent).
+      const knownSpent = spent.amount === null && !gaps.length && spentCents > 0 && spentReasons.includes('card-movement-unconfirmed')
+        && spentReasons.every(r => ['card-movement-unconfirmed', 'card-credit-purpose-unconfirmed', 'includes-pending', 'charge-category-unconfirmed'].includes(r))
+        ? { amount: spentCents / 100, trust: 'estimated', reasons: ['card-movement-unconfirmed'] } : null;
       // The charges inside Spent that the item's pot will pay (#1804, #1893): no household-cash term deducts them and they
       // are no cash need on this card until a payment actually reaches it. Same rows and withholding as chargesCounted.
       // Internal to this module.
@@ -1215,7 +1219,7 @@
         pendingPayments: pub.role === 'current' ? card.payerActivity.pending : null,
         cardSide: rows.filter(row => !outgoing(row)).map(transactionOf).sort(byDate),
       };
-      return { id: card.id, label: card.label, paid, paidPosted, chargesCounted, creditBound, potFunded, lookalikeCents, spent, net, state,
+      return { id: card.id, label: card.label, paid, paidPosted, chargesCounted, creditBound, knownSpent, potFunded, lookalikeCents, spent, net, state,
         ...(!knownOnly && chargesCounted.amount === null && !creditBound ? { knownRows: { ...figures(card, true), knownOnly: true } } : {}),
         ...(state == null ? { stateReasons: net.reasons } : {}), transactions, ...(activity ? { activity } : {}) };
     };
@@ -2100,7 +2104,7 @@
       const deduction = carry && target.priorPurchaseRepayment != null
         ? { ...baseDeduction, target: target.amount, priorPurchaseOffset: (cents(target.amount) - cents(baseTarget.amount)) / 100 }
         : baseDeduction;
-      const { paidPosted, chargesCounted, creditBound, potFunded, lookalikeCents, knownRows: internalRows, ...shown } = card;
+      const { paidPosted, chargesCounted, creditBound, knownSpent, potFunded, lookalikeCents, knownRows: internalRows, ...shown } = card;
       // A hand-entered-statement card has no transaction feed of its own (the publication's own flag, passed through unchanged):
       // its spending is never observed, so the Credit head leaves it out and its row shows the minimum, never a spent figure.
       // Keep the full posted payment even when progress stops at this
@@ -2160,7 +2164,8 @@
           && occurrencePaid?.reversed !== true && displayProof.paymentTotal
           ? { confirmedPaymentTotal: displayProof.paymentTotal } : {}),
         currentPurchaseRepayment: currentRepayment,
-        ...(displaySpent ? { displaySpent } : {}),
+        // The paid side keeps its own field: every payment the row already prints, never capped at the known purchases.
+        ...(displaySpent ? { displaySpent } : knownSpent && publication.role === 'current' && !future && card.id !== 'heloc' ? { displaySpent: knownSpent } : {}),
         ...(displayRepayment && cents(displayRepayment.amount) !== null ? { displayRepayment } : {}),
         ...(card.id !== 'heloc' ? { currentPurchaseRemainder: currentPurchaseRemainder(spent, currentRepayment) } : {}),
         minimumCovered: { value: covered,

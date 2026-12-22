@@ -496,7 +496,9 @@
       if (wholeTotal != null) return left != null && left >= wholeTotal ? own : whole;
       return earlier || left === 0 ? { amount: null } : own;
     };
-    const sheetLeft = owing({ amount: spentCents != null && paidCents != null ? Math.max(0, spentCents - paidCents) / 100 : null });
+    // Known purchases beside a movement nobody can name: what is still owed can be more, so it stays unknown.
+    const partSpent = spentPrinted?.reasons?.includes('card-movement-unconfirmed') === true;
+    const sheetLeft = owing({ amount: spentCents != null && paidCents != null && !partSpent ? Math.max(0, spentCents - paidCents) / 100 : null });
     const together = [spentPrinted, payment, sheetLeft, earlier, over].filter(Boolean).map(amountOf);
     const exact = together.every(num) && together.some(n => !Number.isInteger(n));
     const item = (label, figure) => {
