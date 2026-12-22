@@ -260,8 +260,11 @@ async function checkHeldStackBills() {
     // The invented plan is 150, with 80 posted and one pending grocery charge of 38.
     ok(row?.planned === 150 && row.posted === 80 && row.pending === 38 && row.remaining === 32,
       'the packet counts the pending grocery charge once');
-    ok(/<dt[^>]*>Left<\/dt><dd[^>]*>\$32<\/dd>/.test(sheet),
-      'the current Budget sheet prints the same invented remainder');
+    const words = sheet.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    // 80 posted + 38 pending = 118 of 150: the packet's own parts. The sheet prints no "Left" line.
+    ok(words.includes('$' + (row.posted + row.pending) + ' / $' + row.planned) && words.includes('$118 / $150'),
+      'the current Budget sheet prints the same spent and planned', words);
+    ok(!/\bLeft\b/.test(words), 'the Budget sheet prints no Left line', words);
   }
 
   {

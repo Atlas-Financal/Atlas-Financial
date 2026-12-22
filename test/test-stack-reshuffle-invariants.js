@@ -969,7 +969,8 @@ async function compact(p) {
       historical = ctx.recommendation.payPeriodViews.find((v) => v.start === page.selectedKey());
     const line = historical.stackSummary.credit.lines.find((l) => l.id === 'travelvisa');
     assert.deepEqual([line.paidBack.amount, line.target.amount, line.stillToPayBack.amount], [20, 25, 5]);
-    cardTile(page.blockHtml('credit'), line);
+    // The finished period's row is the pair (TL ruling, 2026-12-22): 20 paid of the 25 due, not the false $0 / $0 of #1979.
+    cardTile(page.blockHtml('credit'), { ...line, creditRow: { paid: 20, total: 25, held: false, exact: false } });
     const html = page.sandbox.StackWaterfall.html(ctx, { creditOpen: true });
     const drop = capture(html, /(<li[^>]*data-debt-id="travelvisa"[\s\S]*?<\/li>)/, 'historical dropdown');
     // Finding 9, fixed by BUILD 7: the completed period's dropdown prints no remainder, and since D3c its
@@ -983,7 +984,9 @@ async function compact(p) {
     assert.ok(!/creditBreakdown.rows|Left/.test(drop), name + ': the completed dropdown prints no remainder (owner, Dale, 2026-12-02)');
     assert.ok(!/stackSummary\.bills\.cardMinimums/.test(drop), name + ': completed dropdown no longer falls back to the minimum');
     assert.equal(historical.stackSummary.credit.totals.minimumsPaidCapped.amount, 20, name + ': published capped paid toward the minimum (control; the completed line no longer prints the D3c pair)');
-    assert.equal(cell(html, 'stackSummary.surplus.deductions.credit'), 25, name + ': completed Credit line prints the single supported deduction (#1704)');
+    // The completed Credit line is the sum of its rows, like the current one (TL ruling, 2026-12-22): 20 / 25, the other cards $0.
+    const creditHead = plain(capture(html, /<button[^>]*data-wf-toggle="credit"[^>]*>([\s\S]*?)<\/button>/, 'completed Credit line'));
+    assert.match(creditHead, /Credit\s*\$20 \/ \$25$/, name + ': completed Credit line prints paid / total');
     assert.equal(historical.stackSummary.surplus.terms, null, name + ': the unsupported completed Surplus has no formula');
     assert.equal(historical.stackSummary.surplus.deductions.credit, 25, name + ': Forecast preserves the independent Credit deduction');
   }
