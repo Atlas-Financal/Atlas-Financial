@@ -3875,7 +3875,8 @@
         // the visible slice, so a January commitment can be the bind.
         binding: next.min,
         bindingIsReal: below(next.min.balance, buffer),
-        holds: mode === null ? null : protectedAtCap.feasible,
+        // Amendment 3.3, decision 4: beside an unidentified credit into Bills it is not known whether the plan holds.
+        holds: mode === null || walkCoverage?.unidentifiedReturn === true ? null : protectedAtCap.feasible,
       }, planOptions, plan), plan, asOf, planOptions, horizon.days, weeklyCap), plan, asOf, planOptions);
       publishCashAssessments(qualified, asOf, savingsClosingWalks.get(payPeriodTimelinePack.views),
         savingsFunding ? operatingPaths : null, paydayOpts);

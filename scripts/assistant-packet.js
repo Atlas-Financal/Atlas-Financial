@@ -1585,12 +1585,14 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
   // depend on it while the block stays `ok` (publications it does not touch stay ready). The block names why,
   // with Forecast's own reason and unknowns, so a reader of the block alone is not left with blanks and `ok`.
   const blockSchedAmounts = scheduledAmountsOf(advice) || debtSchedAmounts;
+  // Amendment 3.3, decision 4: beside an unidentified credit into Bills, whether the plan holds is not known.
+  const unidentifiedCredit = advice.cardPurchaseCoverage?.unidentifiedReturn === true;
   return {
     status: 'ok',
     source: 'Forecast.recommend',
     ...(blockSchedAmounts ? { reason: blockSchedAmounts.reason || 'scheduled-amount-unknown',
       scheduledAmounts: scheduledAmountsProjection(blockSchedAmounts) } : {}),
-    recommendation: {
+    recommendation: unidentifiedCredit ? unavailable('A credit into Bills is not identified yet.') : {
       weekly: money(advice.weekly),
       monthlyEquivalent: capMonthly,
       mode: advice.mode || null,

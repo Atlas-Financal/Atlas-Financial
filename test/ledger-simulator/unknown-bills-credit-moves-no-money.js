@@ -43,7 +43,31 @@ const goals = [['2026-10-02', 120], ['2026-11-13', 300]];
 const live = forSavings => ({ extraDebt: [['ready', 455, 'travelvisa'], ['ready', 480, 'travelvisa'], ['ready', 480, 'travelvisa']],
   forSavings: ['ready', forSavings], contributions: goals });
 
+// The plan verdict and the year ahead are not claimed. Essentials left stays: the credit is not in it. By hand, in the first household:
+//   Essentials left: groceries 150 - the 80 purchase = 70, exact, with or without the credit.
+//   Year ahead at 75 a week. September 20 to October 1 is 12 of 14 days: 500 - 25 - 150 x 12 / 14 (128.57) = 346.43.
+//   Next period: + 1,000 - 150 - 120 = 1,076.43. The one after: + 1,000 - 150 = 1,926.43. A named 80 credit adds 80 to each.
+function proveNoPlanVerdict() {
+  const verdicts = rows => {
+    const { data, advice } = read(rows), day = F.budgetAsOf(data);
+    const { forecast } = Assistant.buildPacket({ data, periods: { periods: [], categories: [] }, questionsMarkdown: '' }), action = forecast.currentPeriodAction;
+    const year = F.baselineTrajectory(data.plan, data.debts, day, { ...F.budgetTrajectoryInputs(data, advice, {}), weeklyVariable: 75 });
+    return { holds: advice.holds, assistantHolds: forecast.recommendation.holds, assistantVerdict: forecast.recommendation.status || 'given',
+      essentialsLeft: action.essentialRemaining, claims: [action.remainingClaim, action.categoryRemainingClaim], bills: action.bills.map(bill => bill.planned),
+      yearAhead: year.status, cash: (year.payPeriods || []).slice(0, 3).map(period => period.cash.amount) };
+  };
+  const given = cash => ({ holds: true, assistantHolds: true, assistantVerdict: 'given', essentialsLeft: 70, claims: ['precise', 'precise'], bills: [25],
+    yearAhead: 'ready', cash });
+  assert.deepEqual(verdicts([]), given([346.43, 1076.43, 1926.43]), 'nothing unknown: the figures by hand');
+  assert.deepEqual(verdicts([['bills', -80, null, 'cash', { category_name: 'Reimbursement', payee: 'Invented reimbursement' }]]),
+    given([426.43, 1156.43, 2006.43]), 'the credit is named: all of them return');
+  assert.deepEqual(verdicts([['bills', -80, null, 'cash']]), { holds: null, assistantHolds: undefined, assistantVerdict: 'unavailable',
+    essentialsLeft: 70, claims: ['precise', 'precise'], bills: [25], yearAhead: 'unavailable', cash: [] },
+  'the unknown credit: no verdict and no year ahead; essentials left and the bill stay');
+}
+
 function proveUnknownBillsCreditMovesNoMoney() {
+  proveNoPlanVerdict();
   proveNoCashIsCarried();
   const unknownCredit = ['bills', -80, null, 'cash'];
   assert.deepEqual(instructions(read([])), live(325), 'nothing unknown: the amounts by hand');
