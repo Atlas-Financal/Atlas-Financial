@@ -1978,6 +1978,16 @@
     return result;
   }
 
+  // The from-today publication with only its cash figures: every proposal, transfer and later period in it is withheld.
+  // Null when the walk itself published no figure.
+  function availableNowOnly(today, reason) {
+    if (!today || !['ready', 'funding-gap'].includes(today.status) || !Number.isFinite(today.availableNow)) return null;
+    return { ...today, trust: 'estimated', contribution: null, cashAfterProposal: null, gap: null, originalPaydayPlan: null,
+      items: (today.items || []).map(item => ({ ...item, contribution: null, cumulativeProposed: null, remainingGap: null,
+        projectedFullyFunded: null })),
+      periods: (today.periods || []).map(({ payday }) => ({ payday, status: 'unavailable', contribution: null, items: [], reason })) };
+  }
+
   function withholdCurrentOperatingClaims(result, opts, plan) {
     withholdPurchaseTwinClaims(result);
     const cardUnknown = result && result.cardPurchaseCoverage?.status === 'unavailable';
@@ -2094,14 +2104,18 @@
       // plan figure stays: Balance After Deductions (and its two aliases) less the payments the period's Credit publication
       // leaves unassigned (a ledger note wins), in full, once, estimated, as the Stack Surplus counts them. It can only read
       // low. Cash, the close, the chain past it and every permission stay withheld below.
-      const unassignedAmount = unassigned && !competing && !cardUnknown && !scopedCardRefresh && !lagOpening && !scheduledUnknown
-        && opts.operatingPlan !== 'unavailable' && period && !period.capturedClose
+      const unassignedOnly = unassigned && !competing && !cardUnknown && !scopedCardRefresh && !lagOpening && !scheduledUnknown
+        && opts.operatingPlan !== 'unavailable' && !!period && !period.capturedClose;
+      const unassignedAmount = unassignedOnly
         ? periodCardCreditByPeriod?.get(period)?.credit?.unassignedConfirmed?.amount : null;
       const unassignedCents = Number.isFinite(unassignedAmount) && unassignedAmount >= 0 ? savingsCents(unassignedAmount, true) : null;
       const keptPlan = Number.isSafeInteger(unassignedCents) && Number.isFinite(period?.balanceAfterDeductions)
         && period.balanceAfterDeductionsTrust !== 'unavailable'
         ? Object.fromEntries(['balanceAfterDeductions', 'afterHouseholdBudget', 'predictedEndingBalance']
           .filter(key => Number.isFinite(period[key])).map(key => [key, roundCent(period[key] - unassignedCents / 100)])) : null;
+      // The default view reprints the active period's Balance After Deductions; its afterHouseholdBudget is a cash figure and stays withheld.
+      const reprinted = keptPlan ? ['balanceAfterDeductions', 'predictedEndingBalance'].filter(key => Object.hasOwn(keptPlan, key)
+        && result.defaultView?.[key] === period[key]) : [];
       for (const view of views) {
         if (!view || view.role === 'lookback' || view.timelineRole === 'past' || view.capturedClose) continue;
         // A later period already released as a cash-only estimate keeps its own estimated
@@ -2120,15 +2134,23 @@
         }
         view.balanceAfterDeductionsTrust = 'unavailable';
         if (view === period && keptPlan) Object.assign(view, keptPlan, { balanceAfterDeductionsTrust: 'estimated' });
+        else if (view === result.defaultView && reprinted.length) {
+          for (const key of reprinted) view[key] = keptPlan[key];
+          view.balanceAfterDeductionsTrust = 'estimated';
+        }
         if (view.leftover) for (const key of ['afterHouseholdBudget', 'afterDebtRepayment', 'afterBigPurchases']) view.leftover[key] = null;
         if (view.extraDebt) view.extraDebt = { ...view.extraDebt, allocated: null, status: 'unavailable', reason: note };
         for (const row of view.bigPurchases || []) if (row && Object.hasOwn(row, 'setAsideThisPayday')) row.setAsideThisPayday = null;
       }
       // A lag-only opening keeps the From-today publication's own evidence failures (they name
       // the lagging account); its figures are already withheld by that publication.
+      // A payment nobody can name has already left the bank balance the from-today walk opens on, and that walk pays no card
+      // with it (every minimum and purchase stays held): available now is lower by it once, in full, and stays published.
+      const keptToday = unassignedOnly ? availableNowOnly(period.fromTodayFunding, note) : null;
       if (!lagOpening || scopedCardRefresh) withholdBudgetPeriodFunding(result.payPeriodViews, result.defaultView?.asOf, note);
       const active = result.payPeriodViews?.find(view => view.role === 'active');
-      if (active?.fromTodayFunding) active.fromTodayFunding.availableNow = null;
+      if (keptToday) active.fromTodayFunding = keptToday;
+      else if (active?.fromTodayFunding) active.fromTodayFunding.availableNow = null;
       const allocation = result.paydayAllocation;
       if (allocation) {
         for (const key of ['movable', 'unallocated', 'remainder', 'allocatedTotal', 'identity', 'supportedAllowance']) allocation[key] = null;
