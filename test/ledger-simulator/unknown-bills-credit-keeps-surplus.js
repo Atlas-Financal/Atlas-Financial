@@ -103,20 +103,19 @@ async function provePageSaysNothingNew() {
 // The bank cancels a card payment: 60 leaves Bills and comes back the same day, both posted, both filed as a card payment. The notes are
 // ordinary words, which name no card Atlas can read. By hand nothing moved: Surplus 1,000 pay - 150 budget = 850. The 80 purchase covers
 // the card's 25 minimum (Amendment 3.8: the larger of the two, never both) and sits inside the budget.
-// This branch prints 825 without the two rows, 25 low, until the change for Amendment 3.8 is in.
+// This file was written before the change for Amendment 3.8, with 825 and 765 as temporary figures, 25 low. That change is in: 850.
 // KNOWN LIMIT: the engine cannot see that the credit cancels the payment. It counts the 60 out and ignores the 60 back, so Surplus reads
-// 825 - 60 = 765 here: 60 low from the cancelled payment, until the cancellation is recognised, and 25 low from the minimum. Both are the
-// cautious side.
+// 850 - 60 = 790 here: 60 low from the cancelled payment, until the cancellation is recognised. That is the cautious side.
 function proveCancelledPayment() {
   const row = (amount, payee, notes, extra) => ['bills', amount, null, 'cash', { payee, original_name: payee, category_name: 'Credit Card Payment', notes, ...extra }];
   const name = x => { x.data.debts[0].label = 'Harbour Card'; x.payload.accounts[3].name = 'Harbour Card 1234'; };
   const purchase = ['card', 80, null, 'purchase'];
-  assert.equal(aggregate.run(aggregate.world([purchase], { edit: name })).period.stackSummary.surplus.amount, 825, 'without the two rows: 825 is the current reading (by hand 850)');
+  assert.equal(aggregate.run(aggregate.world([purchase], { edit: name })).period.stackSummary.surplus.amount, 850, 'without the two rows: 1,000 - 150');
   for (const [how, extra] of [['ungrouped', {}], ['grouped', { group_parent_id: 777001 }]]) {
     const s = aggregate.run(aggregate.world([purchase, row(60, 'AUTOPAY', 'autopay to Harbour Card ...1234', extra),
       row(-60, 'AUTOPAY DELETED', 'reverses autopay to Harbour Card ...1234', extra)], { edit: name }));
     const credit = s.period.stackSummary.credit.lines.find(line => line.id === 'travelvisa');
-    assert.equal(s.period.stackSummary.surplus.amount, 765, how + ' cancelled payment: Surplus 765 is the current reading (by hand 850: 60 for the cancelled payment, 25 for the minimum)');
+    assert.equal(s.period.stackSummary.surplus.amount, 790, how + ' cancelled payment: Surplus 790 is the current reading (by hand 850: 60 for the cancelled payment)');
     assert.equal(s.period.fromTodayFunding.availableNow, null, how + ' cancelled payment: available now is withheld');
     assert.deepEqual(spendable(s.observed.data).map(item => item.value), [null, null], how + ' cancelled payment: the returned 60 is not spendable');
     assert.equal(credit.paidBack.amount, null, how + ' cancelled payment: the card shows nothing paid back');
@@ -125,3 +124,4 @@ function proveCancelledPayment() {
 }
 
 module.exports = { proveUnknownBillsCreditKeepsSurplus };
+if (require.main === module) proveUnknownBillsCreditKeepsSurplus().then(() => console.log('PASS unknown Bills credit keeps Surplus')).catch(error => { console.error(error); process.exitCode = 1; });

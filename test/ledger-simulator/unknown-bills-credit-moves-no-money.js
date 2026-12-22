@@ -110,16 +110,18 @@ function proveUnknownBillsCreditMovesNoMoney() {
 }
 
 // The same household without Savings, owing 800 more, read without dated card balances: here the later openings come from the cash close
-// itself. This period's 825 is the current reading; by hand it is 850, and the change for Amendment 3.8 adds the 25.
+// itself. This period is 850 like the others: 825 stood here as a temporary figure until the change for Amendment 3.8 (the 80 purchase
+// covers the 25 minimum and sits inside the budget).
 function proveNoCashIsCarried() {
   const run = rows => aggregate.run(aggregate.world([['card', 80, null, 'purchase'], ...rows],
     { edit(x) { extraDebtOn(x); x.data.debts[0].balance += 800; x.payload.accounts[3].balance += 800; } })).advice.payPeriodViews.filter(view => view.role !== 'lookback').slice(0, 3);
   const read3 = views => ({ surplus: views.map(view => view.stackSummary.surplus.amount), extraDebt: views.map(view => view.extraDebt.allocated),
     opening: views.slice(1).map(view => view.opening), sweep: views.slice(1).map(view => view.paydaySweep) });
-  // Close 500 + 1,000 - 25 - 150 = 1,325 opens the next period, which sweeps 1,325 + 1,000 - 150 = 2,175; the one after sweeps 850.
-  assert.deepEqual(read3(run([])), { surplus: [825, 850, 850], extraDebt: [825, 850, 850], opening: [1325, 0], sweep: [2175, 850] }, 'without the credit');
-  assert.deepEqual(read3(run([['bills', -80, null, 'cash']])), { surplus: [825, 850, 850], extraDebt: [null, null, null], opening: [null, null], sweep: [null, null] },
+  // Close 500 + 1,000 - 150 = 1,350 opens the next period, which sweeps 1,350 + 1,000 - 150 = 2,200; the one after sweeps 850.
+  assert.deepEqual(read3(run([])), { surplus: [850, 850, 850], extraDebt: [850, 850, 850], opening: [1350, 0], sweep: [2200, 850] }, 'without the credit');
+  assert.deepEqual(read3(run([['bills', -80, null, 'cash']])), { surplus: [850, 850, 850], extraDebt: [null, null, null], opening: [null, null], sweep: [null, null] },
     'with the unknown credit: Surplus alone stays');
 }
 
 module.exports = { proveUnknownBillsCreditMovesNoMoney };
+if (require.main === module) { proveUnknownBillsCreditMovesNoMoney(); console.log('PASS unknown Bills credit moves no money'); }
