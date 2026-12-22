@@ -49,11 +49,26 @@ const CATEGORIES = [['Groceries'], ['Restaurants'], ['Fuel'], ['Household'], ['P
   exclude_from_totals: false, exclude_from_budget: false, ...more }));
 const categoryId = name => CATEGORIES.find(c => c.name === name).id;
 const TAGS = J.GOALS.map((g, i) => ({ id: 83001 + i, name: g.label }));
+const VERIFIED = { id: 83901, name: 'bill verified' };
+TAGS.push(VERIFIED);
 const tagOf = goal => TAGS[J.GOALS.findIndex(g => g.id === goal)].id;
 
 const BILL_PAYEE = { mortgage: 'INVENTED MORTGAGE CO', gym: 'INVENTED GYM', streaming: 'INVENTED STREAMING', phone: 'INVENTED PHONE CO', gas: 'INVENTED GAS CO',
   internet: 'INVENTED INTERNET', hydro: 'INVENTED HYDRO', insurance: 'INVENTED INSURANCE', water: 'INVENTED WATER' };
 const recurringId = name => 84001 + Object.keys(J.BILLS).indexOf(name);
+
+// How the ledger agent settles a bill. A day or two after it posts, the row is linked to its recurring item and tagged
+// "bill verified", with no note. Until then it is a bare bank row. The exceptions, by posting day:
+const LINKED_ONLY = new Set(['water 2026-10-29', 'internet 2026-11-17', 'streaming 2026-12-02', 'gym 2026-12-18']); // linked as it posts, never tagged
+const NOTE_ONLY = 'insurance 2026-11-26'; // never linked; a note line names the bill
+function settledAs(line, day) {
+  const key = line.bill + ' ' + line.d, seenTo = J.addDays(line.d, Number(line.d.slice(8)) % 2 ? 1 : 2);
+  if (line.ledgerSaysMissing) return {};
+  if (LINKED_ONLY.has(key)) return { recurring: recurringId(line.bill) };
+  if (day < seenTo) return {};
+  if (key === NOTE_ONLY) return { notes: 'bill verified - Invented ' + line.bill };
+  return { recurring: recurringId(line.bill), tags: [VERIFIED.id] };
+}
 
 // ------------------------------------------------------------------ rows
 function raw(account, id, date, cents, payee, more = {}) {
@@ -92,8 +107,7 @@ function rowsOf(line, day) {
       notes: line.early ? 'early pay for scheduled payday ' + line.early : null });
   } else if (line.what === 'pay') show('second', 'to', -cents, 'INVENTED SCHOOL PAY', { category: 'Income' });
   else if (line.what === 'deposit') show(line.to, 'to', -cents, 'INVENTED REBATE DEPOSIT', { category: 'Income' });
-  else if (line.what === 'bill') show('bills', 'from', cents, BILL_PAYEE[line.bill], { category: 'Utilities',
-    recurring: line.ledgerSaysMissing ? null : recurringId(line.bill) });
+  else if (line.what === 'bill') show('bills', 'from', cents, BILL_PAYEE[line.bill], { category: 'Utilities', ...settledAs(line, day) });
   else if (line.what === 'move') {
     show(line.from, 'from', cents, ref + ' TFR-TO ACCT', { category: 'Transfer' });
     show(line.to, 'to', -cents, ref + ' TFR-FR ACCT', { category: 'Transfer' });
@@ -132,7 +146,7 @@ function earlier() {
 const EARLIER = earlier();
 // A purchase and its repayment from before the story, on a card that opens at zero. By January the repayment is more than
 // 120 days old, which is as far back as Atlas reads. Only the CARD-15 check adds these rows (feed.old).
-const OLD = { from: '2026-08-28', day: '2027-01-13', paid: '2026-09-04', rows: [
+const OLD = { from: '2026-08-28', day: '2027-01-09', paid: '2026-09-04', rows: [
   raw('travel', 690001, '2026-08-30', 12000, 'INVENTED GROCERIES SHOP', { category: 'Groceries' }),
   raw('bills', 690002, '2026-09-04', 12000, 'AB002 TFR-TO C/C', { category: 'Transfer', notes: 'card payment: Travel Visa' }),
   raw('travel', 690003, '2026-09-04', -12000, 'PAYMENT - THANK YOU', { category: 'Transfer' }) ] };

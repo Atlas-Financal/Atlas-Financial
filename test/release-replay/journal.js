@@ -368,7 +368,8 @@ function expected(day, period = periodOf(day)) {
     held -= bought;
     credit[card] = Math.max(0, held);
     minimums[card] = { due: minimum, paid: Math.min(minimum, fromChequing + fromSavings) };
-    charged[card] = { spent: sum(lines.filter(l => (l.what === 'buy' || l.what === 'interest') && l.from === card && inPeriod(l))), paidBack: fromChequing + fromSavings };
+    charged[card] = { spent: sum(lines.filter(l => (l.what === 'buy' || l.what === 'interest') && l.from === card && inPeriod(l))), 
+      paidBack: sum(lines.filter(l => l.what === 'cardpay' && l.to === card && inPeriod(l) && (!l.named || l.named <= day))) - back }; // the goal's own payment too
     unnamed += sum(lines.filter(l => l.what === 'cardpay' && l.to === card && inPeriod(l) && l.named && l.named > day));
   }
   const creditTotal = sum(Object.values(credit), cents => cents);

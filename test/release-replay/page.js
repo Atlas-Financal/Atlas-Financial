@@ -70,6 +70,11 @@ function readPage(page) {
     out.cards[id] = { balance: cents(stripMarkup((row.match(/<small class="stack-credit-bal"[^>]*>([\s\S]*?)<\/small>/) || [])[1])),
       ...pair(stripMarkup((row.match(/<span class="stack-credit-fig[^>]*>([\s\S]*?)<\/button>/) || [])[1] || '')) };
   }
+  // What each card was used for, from its own detail sheet: a dash is null, and a sheet with no such line is undefined.
+  for (const [id, row] of Object.entries(out.cards)) {
+    const spent = /\bSpent (\$[\d,.]+|\u2014)/.exec(stripMarkup(page.sandbox.StackSheet.html(page.context(), 'card:' + id)));
+    row.spent = spent ? cents(spent[1]) : undefined;
+  }
   for (const chip of rows(timeline, /<button[^>]*data-stack-period="/g))
     out.chips[attr(chip, 'data-stack-period')] = cents(stripMarkup((chip.match(/data-stack-chip-amount[^>]*>([\s\S]*?)<\/span>/) || [])[1]));
   const all = [wf, cards, credit, timeline].join(' ');

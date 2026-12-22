@@ -84,6 +84,12 @@ function explain(diff, lines) {
 
 // ------------------------------------------------------------------ the open period, every day
 const PAY_ID = { 3: 'PAY-03', 6: 'PAY-06' };
+// A card's own "spent": the sheet's figure, or the card row's second amount where the sheet prints none. A sheet that names
+// only a minimum prints no spent at all, which is right for a card nothing was charged to.
+function cardSpent(id, what, shown, want, n) {
+  const got = !shown ? null : shown.spent === undefined ? (want ? null : 0) : shown.spent === null && !want ? shown.b : shown.spent;
+  money(id, what, got, want, n);
+}
 function billId(name, bill, day) {
   if (name === 'gym') return 'BILL-01';
   if (name === 'gas' && bill.due === '2026-12-10') return 'BILL-04';
@@ -154,6 +160,7 @@ function openPeriod(p, day, asOf) {
     const back = J.LINES.filter(x => x.what === 'reversed' && x.from === card && x.d >= e.period.start && x.d <= asOf);
     const id = back.length ? 'BILL-07' : paid.some(x => x.from === 'savings') ? 'CARD-05' : paid.length > 1 ? 'CARD-03,CARD-02' : 'CARD-02';
     money(id, `${card} paid back`, shown?.a, sum(paid, x => x.amount) - sum(back, x => x.amount), n, { why: explain((shown?.a || 0) - sum(paid, x => x.amount) + sum(back, x => x.amount), seen.filter(x => x.what === 'cardpay')) });
+    cardSpent(byHand ? 'CARD-08' : 'CARD-01', `${card} spent`, shown, e.credit.charged[card].spent, n);
   }
 
   // Savings goals.
@@ -186,22 +193,37 @@ function cash(data, day, asOf) {
 // ------------------------------------------------------------------ closed periods
 const frozen = new Map(), lateBill = new Set(['phone@2026-12-03', 'internet@2026-12-17']);
 function closedPeriod(p, period, day) {
-  const n = period.n, e = J.expected(period.end, period);
-  const first = !frozen.has(n);
-  money('PAY-01', `period ${n} actual surplus`, p.lines.surplus, J.closedSurplus(period, day), n);
-  if (first) {
-    money('HIST-03', `closed period ${n}, Total income`, p.lines.total, e.income.total, n, { exact: true });
-    money('HIST-03', `closed period ${n}, Bills line`, p.lines.bills, e.bills.total, n, { exact: true });
-    money('HIST-03', `closed period ${n}, Bills card total`, p.heads.bills?.b, e.bills.total, n);
-    money('HIST-03', `closed period ${n}, Budget spent`, p.heads.budget?.a, e.budget.spent, n);
-    money('BUD-06', `closed period ${n}, Budget target`, p.heads.budget?.b, e.budget.target, n);
-    for (const card of ['travel', 'cashback']) {
-      const paid = sum(J.LINES.filter(x => x.what === 'cardpay' && x.to === card && x.d >= period.start && x.d <= period.end && (!x.named || x.named <= period.end)), x => x.amount);
-      money('HIST-03,CARD-02', `closed period ${n}, ${card} paid back`, p.cards[ID[card]]?.a, paid, n);
-    }
+  // Every figure the journal has, every day the period stays closed, whether or not Atlas ever printed it. What a late row or
+  // a late note adds is in the journal's own total from the day it arrives.
+  const n = period.n, e = J.expected(day, period), at = `closed period ${n}, `, late = n === 4 && day >= '2026-12-20';
+  const h = (id, what, shown, cents, exact) => money(id, at + what, shown, cents, n, { exact });
+  const l = p.lines;
+  money('PAY-01', `period ${n} actual surplus`, l.surplus, J.closedSurplus(period, day), n);
+  h('HIST-03', 'main pay', l.dale, e.income.main, true);
+  if (e.income.second) h('HIST-03', 'second pay', l.amanda, e.income.second, true);
+  if (e.income.other) h('HIST-03', 'other income', l.other, e.income.other, true);
+  h('HIST-03', 'Total income', l.total, e.income.total, true);
+  h('HIST-03', 'Bills line', l.bills, e.bills.total, true);
+  h('HIST-03', 'Mortgage line', l.mortgage, e.mortgage, true);
+  h(late ? 'HIST-02' : 'HIST-03', 'Budget line', l.budget, e.budget.line, true);
+  h('HIST-03,CARD-06', 'Credit line', l.credit, e.credit.total, true);
+  h('HIST-03', 'Bills card total', p.heads.bills?.b, e.bills.total);
+  h('HIST-03', 'Bills card, paid', p.heads.bills?.a, e.bills.paid);
+  h(late ? 'HIST-02' : 'HIST-03', 'Budget spent' + (late ? ', with the late Dec 16 purchase' : ''), p.heads.budget?.a, e.budget.spent);
+  h('BUD-06', 'Budget target', p.heads.budget?.b, e.budget.target);
+  const unpaid = Object.entries(e.bills.rows).filter(([name, b]) => { const row = p.bills[`${name}@${b.due}`]; return !row || !row.paid || !near(row.amount, b.amount); });
+  check('HIST-03', at + 'every bill listed as paid, at what it cost', !unpaid.length, unpaid.map(([name, b]) => `${name} ${usd(b.amount)}`).join(', '),
+    unpaid.map(([name, b]) => p.bills[`${name}@${b.due}`]?.text.replace('Invented ', '') || name + ' absent').join(', '), n);
+  const spentBy = Object.fromEntries([...Object.values(ROW), 'other-spending'].map(row => [row, 0]));
+  for (const [cat, c] of Object.entries(e.budget.spentBy)) spentBy[rowOf(cat)] += c;
+  const wrong = Object.entries(spentBy).filter(([row, c]) => !near(p.budget[row]?.a, c) && !(c === 0 && !p.budget[row]));
+  check('HIST-03,BUD-08', at + 'spent by category', !wrong.length, wrong.map(([row, c]) => `${row} ${usd(c)}`).join(', '), wrong.map(([row]) => `${row} ${usd(p.budget[row]?.a)}`).join(', '), n);
+  for (const card of J.OWED) {
+    const c = e.credit.charged[card], shown = p.cards[ID[card]];
+    h('HIST-03,CARD-02', `${card} paid back`, shown?.a, c.paidBack);
+    cardSpent('HIST-03,CARD-01', at + `${card} spent`, shown, c.spent, n);
   }
-  if (n === 4 && day >= '2026-12-20') // the Dec 16 purchase that reached the ledger on Dec 20 belongs here, once
-    money('HIST-02', 'closed period 4, spent, with the late Dec 16 purchase', p.heads.budget?.a, J.expected(day, period).budget.spent, n);
+  check('HIST-03,SAV-02', at + 'Savings balance is shown', (p.heads.savings?.a ?? null) !== null, usd(J.savings(period.end).stock) + ' at the close', p.heads.savings?.text || 'blank', n);
   const now = facts(p), before = frozen.get(n);
   if (before) {
     // Three things may correct a close: a bill of its own paid after it, the note that names its card payment, a late row.
