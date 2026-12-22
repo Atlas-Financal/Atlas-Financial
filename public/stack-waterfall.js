@@ -83,6 +83,8 @@
     }
     return null;
   }
+  // A saved close whose rows today's plan can still sort: household bills and mortgage each have their own line.
+  const savedSplit = view => isAmount(view.stackSummary?.bills?.atClose?.total) && isAmount(view.stackSummary.bills.atClose.mortgage);
   const lineSource = (view, key) => {
     if (view.role === 'active' && !view.capturedClose && view.stackSummary?.surplus?.planningEstimate) {
       if (key === 'surplus') return 'stackSummary.surplus.planningEstimate.amount';
@@ -93,7 +95,8 @@
     // prints that same figure so the rows add up. Display only.
     if (key === 'total' && !view.capturedClose && view.stackSummary?.surplus?.incomeBasis === 'verified-only'
       && isAmount(view.stackSummary.surplus.terms?.income)) return 'stackSummary.surplus.terms.income';
-    if (key === 'bills' && view.capturedClose) return 'stackSummary.bills.atClose.assigned';
+    if (view.capturedClose && key === 'bills') return 'stackSummary.bills.atClose.' + (savedSplit(view) ? 'total' : 'assigned');
+    if (view.capturedClose && key === 'mortgage' && savedSplit(view)) return 'stackSummary.bills.atClose.mortgage';
     const minimumGap = minimumGapSource(view, key);
     if (minimumGap) return minimumGap + '.amount';
     if (key === 'budget') {
@@ -154,7 +157,7 @@
     const minimumGap = minimumGapSource(view, key);
     if (key === 'total' && !view.capturedClose && view.stackSummary?.surplus?.incomeBasis === 'verified-only'
       && isAmount(view.stackSummary.surplus.terms?.income)) return 'stackSummary.surplus.trust';
-    if (key === 'bills' && view.capturedClose) return 'stackSummary.bills.atClose.trust';
+    if (view.capturedClose && (key === 'bills' || (key === 'mortgage' && savedSplit(view)))) return 'stackSummary.bills.atClose.trust';
     if (minimumGap) return minimumGap + '.trust';
     if (key === 'credit' && view.stackSummary?.creditBreakdown) return 'stackSummary.creditBreakdown.trust';
     if (key === 'budget' && isAmount(readPath(view, LINE_SOURCES.budget))) return 'stackSummary.surplus.trust';
@@ -412,13 +415,9 @@
     const deficit = amount !== null && amount < 0;
     // CORE1-r4 R30 (M1): the slab is always named "Surplus after deductions"; the signed amount says whether it is negative.
     const word = 'Surplus after deductions';
-    if (amount !== null && surplus.basis === 'posted-payday-transfer') {
-      const date = dueFormat.format(new Date(surplus.asOf + 'T12:00:00Z'));
-      return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(view.start)}">
-  <div class="wf-slab" data-row="surplus"><div class="sl">${word}</div>${amountCell(view, 'surplus', { signed: true })}
-  <span class="wf-asof" data-source="stackSummary.surplus.asOf">Transferred ${escape(date)}</span>${statusNote}</div>${originalClose(view)}</section>`;
-    }
-    const savedLoad = view.capturedClose && isAmount(view.stackSummary?.bills?.atClose?.assigned);
+    // A payday sweep is the amount that moved, not the sum of the lines above it, and says so.
+    const swept = amount !== null && surplus.basis === 'posted-payday-transfer';
+    const savedLoad = view.capturedClose && !savedSplit(view) && isAmount(view.stackSummary?.bills?.atClose?.assigned);
     const rows = snapshot || view.capturedClose ? '' : creditRows(ctx, view);
     const detail = !snapshot && !view.capturedClose && view.role === 'active' && view.stackSummary?.credit?.holdDetail;
     const cards = snapshot ? '' : rows + heldPaymentRows(view);
@@ -506,7 +505,9 @@
     // CORE1-r4 R30 (M1): a withheld Surplus is its name and a dash; no "Budget target missing" sentence.
     const dash = amount === null ? DASH : '';
     // A last recorded snapshot says when it was recorded (Dale 2026-12-01); it is never presented as a close.
-    const asOf = amount !== null && surplus.basis === 'last-recorded-snapshot' && /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf || '')
+    const asOf = swept ? '<span class="wf-asof" data-source="stackSummary.surplus.asOf">Transferred '
+      + escape(dueFormat.format(new Date(surplus.asOf + 'T12:00:00Z'))) + ': the amount moved to savings</span>'
+      : amount !== null && surplus.basis === 'last-recorded-snapshot' && /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf || '')
       ? `<span class="wf-asof" data-source="stackSummary.surplus.asOf">As of ${escape(dueFormat.format(new Date(surplus.asOf + 'T12:00:00Z')))}</span>` : '';
     // Surplus subtracts linked savings-item spending, so the rows show it: its own line, the published term as is, only when
     // Forecast published it and it is not zero. A zero or absent term adds nothing, so the markup is exactly what it was.
@@ -534,16 +535,16 @@
     ${line(planned && !estimatedBudget ? '' : '−', 'Budget', budgetCell, '', 'budget')}
     ${savedLoad ? '' : mortgage + credit}${savingsItem}
   </ul>
-  <div class="wf-slab${deficit ? ' neg' : ''}" data-row="surplus"><div class="sl"><span aria-hidden="true">=</span> ${word}</div>${amountCell(view, 'surplus', { signed: true })}${dash}${asOf}${statusNote}</div>${priorBalance}${originalClose(view)}
+  <div class="wf-slab${deficit ? ' neg' : ''}" data-row="surplus"><div class="sl">${swept ? '' : '<span aria-hidden="true">=</span> '}${word}</div>${amountCell(view, 'surplus', { signed: true })}${dash}${asOf}${statusNote}</div>${priorBalance}${originalClose(view)}
 </section>`;
   }
 
   const savedDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '')
       ? dueFormat.format(new Date(value + 'T12:00:00Z')) : '';
 
-  function savedBillRows(view) {
+  function savedBillRows(view, listed) {
     if (!view?.capturedClose || !Array.isArray(view.bills)) return '';
-    return view.bills.filter(Boolean).map(bill => {
+    return view.bills.filter(bill => bill && (!listed || listed.includes(bill.id + '@' + bill.date))).map(bill => {
       const carried = bill.status === 'carried' || bill.settlement === 'carried';
       // CORE1-r4 R30 (M1): no "payment not observed" on a saved bill row; a bill still to confirm prints its name, date and amount.
       const status = carried ? 'carried at close' : bill.status === 'to confirm' ? '' : bill.status;

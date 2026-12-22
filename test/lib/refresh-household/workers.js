@@ -34,7 +34,7 @@ server.listen(0, '127.0.0.1', async () => {
       await new Promise(resolve => setTimeout(resolve, 50)); running = false;
       data = await Refresh.servePage(canonical, env, { refreshStatusOnly: true, browserActor: 'one', onBackgroundRefresh() { running = true; } });
     } while (running);
-    const { period, ...row } = reading(data, F.recommend(data.plan, F.budgetAsOf(data), F.budgetRecommendInputs(data, { periods: { monthly: [] } })));
+    const { period, money, ...row } = reading(data, F.recommend(data.plan, F.budgetAsOf(data), F.budgetRecommendInputs(data, { periods: { monthly: [] } })));
     out.push({ ...row, at: date + ' ' + hour });
   }
   console.log('RESULT ' + JSON.stringify(out));

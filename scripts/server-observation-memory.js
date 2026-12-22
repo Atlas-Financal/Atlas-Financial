@@ -7,6 +7,7 @@ const Forecast = require('../public/forecast');
 // The refresh key includes loaded modules. Load the comparison before
 // taking that key so the first qualified response can be reused.
 const PreviousBudget = require('./previous-budget-evidence');
+const ClosedPeriods = require('./closed-period-display');
 const SCHEMA = 'atlas-provider-observation-memory/v1';
 const ACCOUNT = 'id name display_name institution_name institution type subtype type_name currency balance available_balance available credit_limit limit updated_at balance_as_of balance_last_update date_last_fetched last_fetch plaid_last_successful_update status'.split(' ');
 const CATEGORY = 'id name display_name is_income exclude_from_totals exclude_from_budget is_group is_group_parent archived is_archived group_id'.split(' ');
@@ -438,7 +439,7 @@ function closeGap(known, current, stored) {
 function joinClosedPeriods(picture, earlier) {
   const own = purchasesIn(picture), { closedPeriods: kept, ...overlay } = picture.data.liveOverlay;
   if (!own) return;
-  const lost = { ...kept?.lost };
+  const { lost: listed, missing: asked, ...dated } = kept || {}, lost = { ...listed };
   for (const entry of earlier) {
     const theirs = purchasesIn(entry);
     if (theirs?.end !== own.end) continue;
@@ -446,8 +447,9 @@ function joinClosedPeriods(picture, earlier) {
     for (const ref of theirs.refs) lost[ref] ??= Date.parse(picture.checkedAt);
   }
   for (const ref of Object.keys(lost)) if (own.present.has(ref)) delete lost[ref];
-  const missing = closeLacks(shownBefore(kept?.missing || { end: Forecast.addDays(own.start, -1), refs: [] }, earlier), own);
-  picture.data.liveOverlay = { ...overlay, ...(missing || Object.keys(lost).length ? { closedPeriods: { lost, ...(missing ? { missing } : {}) } } : {}) };
+  const missing = closeLacks(shownBefore(asked || { end: Forecast.addDays(own.start, -1), refs: [] }, earlier), own);
+  picture.data.liveOverlay = { ...overlay, ...(missing || Object.keys({ ...dated, ...lost }).length
+    ? { closedPeriods: { ...dated, lost, ...(missing ? { missing } : {}) } } : {}) };
 }
 
 // LANE-B6: the pay period a reading belongs to (Forecast's own cycle at its budget as-of), or null when unknown.
@@ -877,6 +879,13 @@ function create() {
           && checkedAt === budget.checkedAt && !planWithheld(data)) {
         data = { ...data, liveOverlay: { ...data.liveOverlay, previousBudgetReview: structuredClone(budget.review) } };
       }
+      // The dated figures of ended periods (closed-period-display.js) are the clear picture's; the lists of missing purchases are this one's own.
+      const closed = slot?.clearDisplay;
+      if (closed?.data.liveOverlay.closedPeriods && closed.householdAccountId === householdAccountId
+          && isDeepStrictEqual(closed.context, context) && data?.liveOverlay?.applied) {
+        data = { ...data, liveOverlay: { ...data.liveOverlay,
+          closedPeriods: structuredClone({ ...closed.data.liveOverlay.closedPeriods, ...data.liveOverlay.closedPeriods }) } };
+      }
       const held = slot?.cardActivity;
       if (!held || held.householdAccountId !== householdAccountId || !isDeepStrictEqual(held.context, context)
         || data?.liveOverlay?.applied !== true || planWithheld(data)) return data;
@@ -938,11 +947,13 @@ function create() {
         cardActivity = lastKnownCardActivity(cardActivity, retained, activity);
       const receipts = evidence.postedBillReceipts?.length ? structuredClone(evidence.postedBillReceipts) : null;
       const postedBills = receipts && billContext ? { ...billContext, receipts } : null;
-      let previousBudget = kept?.householdAccountId === clearDisplay?.householdAccountId ? slot?.previousBudget : null;
+      let previousBudget = kept?.householdAccountId === clearDisplay?.householdAccountId ? slot?.previousBudget : null, ended = null;
       if (retained && clearDisplay === retained) {
         try {
           previousBudget = PreviousBudget.advance(previousBudget, retained, activity, evidence.payload);
         } catch (_) { previousBudget = null; } // A historical gap cannot block the live display.
+        try { ended = ClosedPeriods.carry(kept?.householdAccountId === retained.householdAccountId ? kept : null, retained.data, previousBudget); }
+        catch (_) { /* As above. */ }
       }
       // LANE-B3: a new picture keeps every purchase this pay period's earlier pictures (and the session-only
       // delivery) observed and it does not show, so a later reading that still lacks it is judged as having lost it.
@@ -972,6 +983,8 @@ function create() {
             missing: shownHere(accepted && same(accepted, retained.context, who) ? accepted : null, Forecast.addDays(next.start, -1)) };
           joinClosedPeriods(retained, [slot?.display, slot?.clearDisplay].filter(entry => eligible(entry, retained.context, who)));
         }
+        // The dated figures of ended periods stand beside those lists.
+        if (ended) retained.data.liveOverlay.closedPeriods = { ...structuredClone(ended), ...retained.data.liveOverlay.closedPeriods };
       }
       firstReadAt ??= evidence.payload?.fetchedAt || null;
       slot = { context, evidence: { schema: SCHEMA, payload: sourceInputs(evidence.payload),
