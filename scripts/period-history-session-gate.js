@@ -9,30 +9,36 @@
 // Acquiring never waits or queues. The cold Budget read can observe when the
 // existing holder finishes, then try to acquire the session once.
 
-// The longest a save may hold the session. On the host a save needs several minutes; a refresh never waits for it (below).
+// The longest a save may hold the session. On the host a save needs several minutes; a refresh waits for it once at most (below).
 const SAVE_LIMIT_MS = 480000;
 function createGate() {
-  let held = null, stopSave = null, refreshes = 0, quiet = null;
+  let held = null, stopSave = null, stopped = false, finishing = false, refreshes = 0, quiet = null;
   return Object.freeze({
     currentRelease() { return held; },
     // Returns a release function, or null when the session is already in use.
-    // A save says how to stop it; a reader does not.
+    // A save says how to stop it; a reader does not. A save can be stopped
+    // once: the next one, whichever writer it is, runs to its end. Its release
+    // says whether it was stopped; anything else ends the count. The count
+    // lives in this process only: after a restart a save can be stopped again.
     tryAcquire(stop = null) {
       if (held) return null;
       const { promise, resolve } = Promise.withResolvers();
-      held = promise; stopSave = stop;
-      return () => {
+      held = promise; stopSave = stop; finishing = !!stop && stopped;
+      return (yielded = false) => {
         if (held !== promise) return;
-        held = stopSave = null;
+        if (stop) stopped = yielded === true;
+        held = stopSave = null; finishing = false;
         resolve();
       };
     },
-    // A refresh has the processor to itself: it stops a running save, whose
-    // write is one transaction, and none starts before the last refresh has
-    // ended. Returns that refresh's own end.
+    // The end of a save that may not be stopped any more; null when none runs. No refresh starts before it.
+    finishingSave() { return finishing ? held : null; },
+    // A refresh has the processor to itself: it stops a running save (once,
+    // above), whose write is one transaction, and none starts before the last
+    // refresh has ended. Returns that refresh's own end.
     refreshStarted() {
       if (!refreshes++) quiet = Promise.withResolvers();
-      if (stopSave) stopSave();
+      if (stopSave && !finishing) stopSave();
       let ended = false;
       return () => {
         if (ended) return;
