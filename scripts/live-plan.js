@@ -2579,14 +2579,14 @@ async function acquireServerObservation(canonical, env, options) {
   const now = observationNow(env || process.env);
   const credential = await O.resolveLiveCredential({ env: env || process.env, signal: options && options.signal });
   options?.onCredentialSource?.(credential.source);
-  return O.fetchLunchMoneyLive(
+  return O.withEarlierBenefitDeposits(await O.fetchLunchMoneyLive(
     credential.token,
     now,
     livePostedHistoryDays(canonical, now, undefined, options && options.accountMap),
     { env: env || process.env, signal: options && options.signal, amountHistory: true,
       onHouseholdIdentity: options?.onHouseholdIdentity,
       onCoverageDiagnostic: options?.onCoverageDiagnostic }
-  );
+  ), canonical?.plan, options?.accountMap);
 }
 
 function snapshotPaths() {

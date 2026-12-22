@@ -8603,13 +8603,12 @@
     const represented = representedKeySet(plan, opts, asOf);
     const notRelied = notReliedUponKeySet(plan, opts, asOf);
     const observed = representedActualMap(opts);
-    applyOverlayChildBenefitRepresentation(plan, opts, represented, observed);
-    const events = expandEvents(plan, origin, periodLast,
-      Object.assign({}, opts || {}, { keepRepresented: true }));
+    const events = withChildBenefitWhereItLanded(plan, opts, represented, observed, expandEvents(plan, origin, periodLast,
+      Object.assign({}, opts || {}, { keepRepresented: true })));
     const items = [];
     const seen = new Set();
     for (const e of events) {
-      if (!e || e.kind !== 'income') continue;
+      if (!e || e.kind !== 'income' || e.date < origin || e.date > periodLast) continue;
       const amt = e.amount;
       if (!(amt > EPSILON)) continue;
       const key = (e.id || e.label) + '@' + e.date;
@@ -11088,8 +11087,8 @@
 
   // Canada Child Benefit posts to WEEKLY (chequing-b). Live overlay income
   // rows have payee/merchant stripped, so Forecast cannot rely only on the
-  // CHILD TAX BEN / CCB blob. Amount + chequing-b + the Fri-before-Sun /
-  // same-day window around scheduled day 20 is the privacy-stripped match.
+  // CHILD TAX BEN / CCB blob. Amount + chequing-b + the calendar month of
+  // the scheduled day is the privacy-stripped match: one deposit a month.
   // Unique pairing only; two credits or a miss fail closed. Not a second
   // income stream: the hit represents plan.income.childBenefit.
   const CHILD_BENEFIT_STREAM_ID = 'childBenefit';
@@ -11099,27 +11098,6 @@
   // assumed for scheduled income (the Bills close and Current Balance). Read by billsAccountPeriodBalance (H2-8a).
   function incomeDepositAccountId(streamId) {
     return streamId === CHILD_BENEFIT_STREAM_ID ? CHILD_BENEFIT_ACCOUNT_ID : BILLS_ACCOUNT_ID;
-  }
-
-  function weekdayUtc(iso) {
-    if (!iso || !ISO_CALENDAR_DATE.test(String(iso))) return null;
-    return new Date(String(iso) + 'T00:00:00Z').getUTCDay();
-  }
-
-  function childBenefitPostingMatchesScheduled(postedDate, scheduledDate) {
-    if (!postedDate || !scheduledDate) return false;
-    if (postedDate === scheduledDate) return true;
-    const weekday = weekdayUtc(scheduledDate);
-    if (weekday === 0) return postedDate === addDays(scheduledDate, -2);
-    if (weekday === 6) return postedDate === addDays(scheduledDate, -1);
-    return false;
-  }
-
-  function sameOperatingPayPeriod(plan, a, b) {
-    const left = spendingCycle(plan, a);
-    const right = spendingCycle(plan, b);
-    if (left && right) return left.start === right.start;
-    return true;
   }
 
   function isChildBenefitCashAccount(tx) {
@@ -11186,17 +11164,14 @@
       if (!end || tx.date > end) end = tx.date;
     }
     if (!start || !end) return none;
-    const occStart = addDays(start, -2);
-    const occEnd = addDays(end, 2);
-    const dates = occurrences(stream, occStart, occEnd);
+    const dates = occurrences(stream, addDays(start, -31), addDays(end, 31));
     const occToTxs = new Map();
     const txToOccs = new Map();
     for (const date of dates) {
       const key = CHILD_BENEFIT_STREAM_ID + '@' + date;
       if (representedOcc.has(key)) continue;
       for (const tx of candidates) {
-        if (!childBenefitPostingMatchesScheduled(tx.date, date)) continue;
-        if (!sameOperatingPayPeriod(plan, tx.date, date)) continue;
+        if (tx.date.slice(0, 7) !== date.slice(0, 7)) continue;
         const list = occToTxs.get(date) || [];
         list.push(tx);
         occToTxs.set(date, list);
@@ -11241,6 +11216,19 @@
       }
     }
     return pairs;
+  }
+  // The benefit is income of the pay period it reached the bank in. Paid in another period than its scheduled day, it is one
+  // received row on its posting date, and that month's scheduled day is met: it adds nothing, in any period.
+  function withChildBenefitWhereItLanded(plan, opts, represented, observed, events) {
+    for (const { date, postedOn, actual } of applyOverlayChildBenefitRepresentation(plan, opts, represented, observed)) {
+      if (spendingCycle(plan, date)?.start === spendingCycle(plan, postedOn)?.start) continue;
+      const rest = [], key = CHILD_BENEFIT_STREAM_ID + '@' + postedOn; let row = null;
+      for (const event of events) if (event.id !== CHILD_BENEFIT_STREAM_ID || event.date !== date) rest.push(event);
+      for (const stream of plan.income) if (stream?.id === CHILD_BENEFIT_STREAM_ID) row ||= { id: stream.id, label: stream.label, kind: 'income', date: postedOn, amount: actual, confidence: stream.confidence };
+      events = rest.concat(row);
+      represented.add(key); observed.set(key, { actual, postedOn });
+    }
+    return events;
   }
 
   function representedIncomeTransactionIds(opts, plan) {
@@ -11547,11 +11535,10 @@
     const represented = representedKeySet(plan, opts, asOf);
     const notRelied = notReliedUponKeySet(plan, opts, asOf);
     const observed = representedActualMap(opts);
-    applyOverlayChildBenefitRepresentation(plan, opts, represented, observed);
     const cashAsOf = cashSnapshotDate(plan, asOf);
     const settlementAsOf = settlementOpeningDate(plan, asOf);
-    const events = (expandEvents(plan, span.start, span.end,
-      Object.assign({}, opts || {}, { keepRepresented: true })) || []).slice();
+    const events = withChildBenefitWhereItLanded(plan, opts, represented, observed, (expandEvents(plan, span.start, span.end,
+      Object.assign({}, opts || {}, { keepRepresented: true })) || []).slice());
     // A second-pay deposit the observer proved but did not link to its payday (readSecondPay): received income in the period it
     // landed. Only the rest of that payday's plan stays planned, in whichever period the payday is.
     const packet = currentPeriodActualsPacket(opts), landed = new Map();
