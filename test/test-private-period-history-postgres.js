@@ -10,6 +10,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const Forecast = require('../public/forecast');
+const Live = require('../scripts/live-plan');
+const Operating = require('../scripts/operating-answer');
 const History = require('../scripts/private-period-history');
 const Pg = require('../scripts/private-period-history-postgres');
 const { createSettlementEvidencePostgresConnection: openOwner } = require('../scripts/settlement-evidence-postgres-connection');
@@ -214,10 +217,24 @@ test('P2c household category vocabulary does not block a real capture', () => {
   assert.equal(Pg.project(capture(data)).schema, Pg.PROJECTION_SCHEMA);
 });
 
+// Forecast now withholds both term lists from a period's opening while its cash is not settled, so the two cases below
+// read them where Forecast does publish them: the balance terms on the period's close, and the planned-close terms from
+// the same reading asked without the debts list. Nothing here is typed in by hand except the expected figures.
+function plannedCloseOf(data) {
+  const live = Live.fromObservation(data), { debts, ...opts } = Operating.recommendOpts(live.data, {});
+  return Forecast.recommend(live.data.plan, Operating.asOfFrom(live.data, {}), { ...opts, periods: [] })
+    .payPeriodViews.find(view => view.start === START);
+}
+const closed = () => input({ day: NEXT, kind: 'closing', income: true });
+
 test('P3b balance terms keep every reconciling deduction Forecast publishes', () => {
-  const candidate = capture(input());
+  assert.equal(capture(input()).content.publication.predictedEndingBalanceTerms, null, 'an opening publishes no terms');
+  const candidate = capture(closed());
   const forged = JSON.parse(JSON.stringify(candidate));
   const pub = forged.content.publication;
+  assert.equal(pub.predictedEndingBalanceTerms.balanceAfterDeductions, 187.66, 'hand arithmetic: 200 - 0 - 12.34');
+  pub.plannedPeriodCloseTerms = plannedCloseOf(input()).plannedPeriodCloseTerms;
+  assert.equal(pub.plannedPeriodCloseTerms.budgetHold, 80, 'native planned-close terms');
   pub.predictedEndingBalanceTerms = { ...pub.predictedEndingBalanceTerms, savingsItemSpending: 10,
     balanceAfterDeductions: pub.predictedEndingBalanceTerms.balanceAfterDeductions - 10 };
   pub.plannedPeriodCloseTerms = { ...pub.plannedPeriodCloseTerms, savingsItemSpending: 10, earlierCardPurchaseReserve: 5 };
@@ -227,33 +244,35 @@ test('P3b balance terms keep every reconciling deduction Forecast publishes', ()
 });
 
 test('P3c a held-outflow period persists, closes its identity and round-trips (owner decision 2026-11-18)', { skip }, async () => {
-  // Invented world: income 200; plannedPayday 40+15+10+5+5+5 = 80 hold; a 400
+  // Invented world: income 200; 12.34 of groceries spent; plannedPayday 40+15+10+5+5+5 = 80 hold; a 400
   // Mortgage-labelled debit from household cash (chequing-a) that no owner
   // claims is held To confirm (#1323) and deducted once as its own term. It is
   // pending: a posted one is now a line item under Other spending (D6), while a
   // pending one stays in the held term, which is what this case persists.
   // The planned close is checked as an identity over its own published terms.
-  const data = input();
-  data.payload.categories.push({ id: 'invented-mortgage', name: 'Mortgage' });
-  data.payload.transactions.push({ id: 'Invented-mortgage-debit', account_id: 'Invented-account-0', date: START, amount: '400.00',
+  const withHeld = data => { data.payload.categories.push({ id: 'invented-mortgage', name: 'Mortgage' });
+    data.payload.transactions.push({ id: 'Invented-mortgage-debit', account_id: 'Invented-account-0', date: START, amount: '400.00',
     currency: 'cad', category_id: 'invented-mortgage', payee: 'Invented lender', original_name: 'INVENTED LENDER', notes: null,
-    tags: [], is_pending: true, updated_at: START + 'T17:58:00Z', balance_last_update: START + 'T17:58:00Z' });
-  const candidate = capture(data);
+    tags: [], is_pending: true, updated_at: START + 'T17:58:00Z', balance_last_update: START + 'T17:58:00Z' }); return data; };
+  const forecast = plannedCloseOf(withHeld(input()));
+  const candidate = JSON.parse(JSON.stringify(capture(withHeld(closed()))));
+  Object.assign(candidate.content.publication, { plannedPeriodClose: forecast.plannedPeriodClose, plannedPeriodCloseTerms: forecast.plannedPeriodCloseTerms });
   const full = candidate.content.publication;
   const bad = full.predictedEndingBalanceTerms, close = full.plannedPeriodCloseTerms;
   assert.equal(bad.heldOutflowSpending, 400, 'Forecast publishes the held term in the BAD terms');
   assert.equal(close.heldOutflowSpending, 400, 'and in the planned-close terms');
   assert.equal(bad.periodIncome - bad.assignedBills - bad.householdBudgetHold - (bad.savingsItemSpending || 0) - bad.heldOutflowSpending,
     bad.balanceAfterDeductions, 'the BAD terms close with the held term');
-  assert.equal(bad.balanceAfterDeductions, 200 - 0 - 80 - 400, 'hand arithmetic: 200 - 0 - 80 - 400 = -280');
+  assert.equal(bad.balanceAfterDeductions, -212.34, 'hand arithmetic: 200 - 0 - 12.34 - 400 = -212.34');
   assert.equal(bad.closes, true);
+  assert.equal(full.plannedPeriodClose, 1220, 'hand arithmetic: 1500 + 200 - 0 - 80 - 400 = 1220');
   assert.match(close.identity, /-and-held-outflow-spending$/, 'the close identity names the held term');
   assert.equal(close.opening + close.incomeAdded - close.periodBillLoad - close.budgetHold - close.annualSavingsNeed
     - (close.earlierCardPurchaseReserve || 0) - (close.savingsItemSpending || 0) - close.heldOutflowSpending,
   full.plannedPeriodClose, 'the planned-close terms close with the held term');
   const w = pgWorld();
   const store = await Pg.openPeriodHistoryPostgres({ env: env(), Client: w.Client });
-  const result = await store.append({ enabled: true, candidate });
+  const result = await store.append({ enabled: true, candidate: reseal(candidate) });
   const stored = (await store.read({ revisionId: result.revisionId })).content.publication;
   assert.deepEqual(stored.predictedEndingBalanceTerms, bad, 'BAD terms round-trip exactly, held term included');
   assert.deepEqual(stored.plannedPeriodCloseTerms, close, 'planned-close terms round-trip exactly, held term included');
