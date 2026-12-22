@@ -171,10 +171,13 @@ test('a log line names fixed words only, for either writer', async t => {
     { type: 'period-history-auto-capture', closing: 'history-capture-failed', provider: true }]);
   assert.deepEqual(await Capture.captureOnce({ input: {}, store: { read: async () => { throw Object.assign(new Error(odd), { code: odd }); } } }),
     { closing: 'history-store-unavailable', opening: 'history-store-unavailable' });
-  // Every word the two writers, the record builder and the archive can say is on the list.
-  const said = ['period-history-auto-capture', 'period-history-refresh-capture', 'private-period-history', 'private-period-history-postgres']
+  // Input that carries a key it must not hold, and an earlier close that cannot be read, are said as what they are.
+  const refused = await Capture.captureOnce({ input: { data: { plan: {} }, payload: { access_token: 'invented' } }, store: { read: async () => [] } });
+  assert.deepEqual([refused.closing, Capture.known('history-record-invalid')], ['history-private-input-invalid', 'history-record-invalid']);
+  // Every word the two writers, the record builder, the reader of the earlier closes and the archive can say is on the list.
+  const said = ['period-history-auto-capture', 'period-history-refresh-capture', 'period-history-read', 'private-period-history', 'private-period-history-postgres']
     .flatMap(name => fs.readFileSync(path.join(__dirname, '..', 'scripts', name + '.js'), 'utf8').match(/(?<=(?:fail|code|Error)\w*\([^\n]*|closing: |opening: |return |return code\([^\n]*)'history-[a-z-]+'/g) || []);
-  const OTHERS = /^'history-(cli|destination|entry-not|picture|private)-/; // the owner's own command line and the saved picture: never in these lines
+  const OTHERS = /^'history-(cli|destination|entry-not|picture|private-destination)-/; // the owner's own command line and the saved picture: never in these lines
   assert.ok(said.length > 60);
   assert.deepEqual([...new Set(said)].filter(word => !OTHERS.test(word) && Capture.known(word.slice(1, -1), null) === null), []);
 });

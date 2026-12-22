@@ -36,8 +36,8 @@ const OUTCOMES = new Set([...TERMINAL, YIELDED, ...['amendment-provenance-requir
   'claim-invalid', 'claims-unavailable', 'cleanup-failed', 'closing-date-invalid', 'closing-incomplete', 'closing-period-unavailable', 'closing-required',
   'closing-selection-invalid', 'commit-uncertain', 'date-invalid', 'declaration-date-invalid', 'domain-mismatch', 'engine-version-unavailable', 'entry-invalid',
   'financial-date-in-future', 'forecast-capture-failed', 'forecast-period-unavailable', 'head-mismatch', 'integrity-failed', 'invalid', 'io-failed', 'kind-invalid',
-  'missing', 'observation-unavailable', 'original-opening-unproven', 'original-or-closing-conflict', 'period-invalid', 'projection-invalid',
-  'projection-provider-text', 'reading-refused', 'reason-invalid', 'reconstruction-period-invalid', 'replay-mismatch', 'revision-invalid',
+  'missing', 'observation-unavailable', 'original-opening-unproven', 'original-or-closing-conflict', 'period-invalid', 'private-input-invalid', 'projection-invalid',
+  'projection-provider-text', 'reading-refused', 'reason-invalid', 'reconstruction-period-invalid', 'record-invalid', 'replay-mismatch', 'revision-invalid',
   'revision-reason-required', 'revision-unavailable', 'schema-invalid', 'session-lost', 'session-unguarded', 'source-time-invalid', 'store-config-invalid',
   'store-tls-required', 'store-unavailable', 'store-unconfigured', 'time-invalid', 'window-claimed'].map(word => 'history-' + word)]);
 const known = (value, fallback = 'history-capture-failed') => OUTCOMES.has(value) ? value : fallback;
