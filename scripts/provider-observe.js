@@ -6428,13 +6428,14 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
     }
     // An unproven second-pay credit stays out of spending permission until it is identified (amendment 3.3, decision 4).
     // Forecast's weekly search takes marked credits out of the balance and plans the payday they had left out of the cash walk.
-    // Besides the credits read above, that is each unproven move from the salary source, and competing on-plan credits, since
-    // the pay period began or the previous second payday, whichever is earlier.
+    // Besides the credits read above, that is each unproven move from the salary source, and competing on-plan credits of a
+    // near-payday rule, since the pay period began or the previous second payday, whichever is earlier.
     if (group !== salary) continue;
-    const competing = (ambiguous || []).filter(row => row && salaryIds.has(row.id));
+    const competing = (ambiguous || []).filter(row => row && salaryIds.has(row.id)
+      && (row.hits || []).some(hit => hit.settlesWhen === SETTLES_WHEN_NEAR_AMOUNT_AND_PAYDAY));
     const since = [previous, Forecast.spendingCycle(input.plan, asOf)?.start].filter(Boolean).sort()[0] || window.startDate;
     for (const { tx, fromSalarySource, payerNamed } of nearPaydayEarly) if (fromSalarySource && !payerNamed) unproven.add(tx);
-    for (const row of competing) for (const hit of row.hits || []) for (const tx of input.transactions || []) {
+    for (const row of competing) for (const hit of row.hits) for (const tx of input.transactions || []) {
       if (tx && String(tx.providerTransactionId) === String(hit.providerTransactionId)) unproven.add(tx);
     }
     const left = uncertainPaydays.slice(uncertainBefore).concat(competing).map(row => row.id + '@' + row.date)
