@@ -237,3 +237,5 @@ for (const [what, card, first, then] of [
   const [older, newer] = ['2026-10-23', '2026-11-06'].map(day => second([], { bills: ['phone'], day, card }));
   assert.deepEqual([older, newer.slice(0, 4)], [['complete', first, 100], ['complete', then, 0, [null, 90]]]);
 });
+test('a minimum of the next period, 40 of 60 sent before the payday, does not stop a save the day after it was due', () =>
+  assert.deepEqual(second([], { bills: ['phone'], day: '2026-11-05', card: [[40, '2026-10-18']] }).slice(0, 3), ['complete', 1260, 100]));
