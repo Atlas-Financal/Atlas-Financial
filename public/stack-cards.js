@@ -375,8 +375,11 @@
     function completedCaption(detail) {
       var facts = itemFacts(detail);
       var funded = detail.completed.funded;
-      var fundedText = isNum(funded) ? root.StackBlocks.money(funded, { cents: true }) : DASH;
-      if (facts?.retainedLine) return facts.retainedLine + ' \u00b7 Funded ' + fundedText;
+      // What funded it, else the planned goal; a dash only when neither is known (TL ruling, 2026-12-22). The goal is never called Funded.
+      var goalOnly = !isNum(funded) && isNum(detail.completed.plannedCost);
+      var shown = goalOnly ? detail.completed.plannedCost : funded;
+      var fundedText = isNum(shown) ? root.StackBlocks.money(shown, { cents: true }) : DASH;
+      if (facts?.retainedLine) return facts.retainedLine + (goalOnly ? ' \u00b7 Goal ' : ' \u00b7 Funded ') + fundedText;
       if (facts?.spentText != null || isNum(funded)) {
         return (facts?.spentText ?? DASH) + ' spent of ' + fundedText;
       }

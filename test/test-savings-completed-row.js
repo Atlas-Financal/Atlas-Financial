@@ -1,6 +1,7 @@
 'use strict';
 // Completed Savings row (owner, Dot #2307 7572227547): a goal Forecast publishes as completed this pay period shows the dark
-// Completed badge with "$X spent of $Y" (Y = the published Goal) beneath. Missing Spent: badge alone, no zero. Retained Spent keeps its date.
+// Completed badge with "$X spent of $Y" (Y = the published Goal) beneath. Missing Spent: badge alone, no zero. Y falls back to the
+// planned goal when what funded it is not published, and is a dash only when neither is known (TL ruling, 2026-12-22). Retained Spent keeps its date.
 // Invented figures; the served card script, Forecast stubbed at displaySpend only.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -58,11 +59,17 @@ assert.ok(/\$100 spent of \$120/.test(paidRow(known(100), { plannedCost: 120, tr
 const pw = paidRow(world({ status: 'withheld' }), { plannedCost: 120, trust: 'calculated' });
 const pli = goalLi(pw.html, 'p');
 assert.ok(/Completed/.test(pli) && !/sc-fd-under|spent|\$/.test(pli.replace(/<[^>]+>/g, ' ')), 'withheld Spent: badge alone: ' + pli);
-assert.ok(/Completed/.test(paidRow(known(100), { plannedCost: null, trust: 'calculated' }).text) && !/spent of/.test(paidRow(known(100), { plannedCost: null, trust: 'calculated' }).text), 'no published goal: badge alone');
+const neither = paidRow(known(100), { plannedCost: null, trust: 'calculated' }).text;
+assert.ok(/Completed \$100 spent of —/.test(neither), 'neither the funding nor the goal is known: a dash, never a number: ' + neither);
+// What funded it, when known, wins over the plan; a kept Spent keeps its date, and the plan beside it is called Goal, never Funded.
+assert.ok(/\$100 spent of \$90(?!\d)/.test(paidRow(known(100), { plannedCost: 120, funded: 90, trust: 'calculated' }).text), 'known funding is printed');
+const kept = world({ status: 'known', amount: 39.99, retainedAsOf: '2026-11-12' });
+assert.ok(/as of [^·]* · Goal \$120/.test(paidRow(kept, { plannedCost: 120, trust: 'calculated' }).text), paidRow(kept, { plannedCost: 120, trust: 'calculated' }).text);
+assert.ok(/as of [^·]* · Funded \$90/.test(paidRow(kept, { plannedCost: 120, funded: 90, trust: 'calculated' }).text));
 assert.ok(/Paid \$120/.test(paidRow(known(100), undefined).text) && !/Completed/.test(paidRow(known(100), undefined).text), 'no completed fact: the Paid row stays');
-// no published goal, or no completed fact: no Completed badge
+// no completed fact: no Completed badge. A completed fact without a goal amount keeps the badge, with a dash for the unknown amount.
 assert.ok(!/Completed/.test(row(ctx, known(100), { completed: undefined }).html), 'no fact, no badge');
-assert.ok(!/Completed/.test(row(ctx, known(100), { completed: { plannedCost: null, trust: 'calculated' } }).html), 'no goal, no badge');
+assert.ok(row(ctx, known(100), { completed: { plannedCost: null, trust: 'calculated' } }).text.endsWith('✓ Completed $100 spent of —'), 'no amount known: a dash');
 // a name is escaped
 const esc = ctx.module.exports.buildCardsHTML({ ...known(100), plan: {}, selectedPeriodKey: 'k', recommendation: { payPeriodViews: [{ start: 'k', stackSummary: { savings: {
   items: [{ id: 'g', label: '<b>Club</b>', saved: null, needed: null, trust: 'unavailable' }], details: [{ key: 'g', label: '<b>Club</b>', ownerPaid: false, tallyOnly: true,
@@ -71,8 +78,9 @@ const esc = ctx.module.exports.buildCardsHTML({ ...known(100), plan: {}, selecte
 assert.ok(esc.includes('&lt;b&gt;Club') && !esc.includes('<b>Club</b>'));
 // mutants
 const expect = m => { assert.ok(/Completed/.test(row(m, known(300)).html) && row(m, known(300)).text.endsWith('$300 spent of $251.85')); assert.ok(!/Completed/.test(row(m, known(100), { completed: undefined }).html)); };
-for (const [name, fn] of [['badge word Funded', s => s.replace("(word || 'Funded')", "'Funded'")], ['badge always off', s => s.replace('detail && detail.completed &&', 'false &&')],
-  ['clamp spent to goal', s => s.replace("cf.spentText + ' spent of '", "'$251.85 spent of '")], ['badge without fact', s => s.replace('detail && detail.completed && isNum(detail.completed.plannedCost)', 'detail && isNum(251)')]]) {
+for (const [name, fn] of [['badge word Funded', s => s.replace("(word || 'Funded')", "'Funded'")], ['badge always off', s => s.replace('if (detail && detail.completed) {', 'if (false) {')],
+  ['clamp spent to goal', s => s.replace("(facts?.spentText ?? DASH) + ' spent of '", "'$251.85 spent of '")], ['badge without fact', s => s.replace('if (detail && detail.completed) {', 'detail.completed = detail.completed || { plannedCost: 251.85 }; if (detail) {')],
+  ['planned goal not used', s => s.replace('var goalOnly = ', 'var goalOnly = false && ')], ['dash instead of the amount', s => s.replace('isNum(shown) ?', 'false ?')]]) {
   let ok = false; try { expect(load(src => { const t = fn(src); assert.notEqual(t, src); return t; })); } catch { ok = true; }
   assert.ok(ok, 'mutant survived: ' + name);
 }
