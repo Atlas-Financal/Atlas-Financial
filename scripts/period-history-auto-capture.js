@@ -54,10 +54,7 @@ const WORKER_TIMEOUT_MS = SessionGate.SAVE_LIMIT_MS;
 const SAVED = new Set(['appended', 'duplicate', 'already-captured']);
 
 function enabled(env) { return !!env && env[FLAG] === 'on' && env[Capture.FLAG] === 'on'; }
-function code(error, fallback) {
-  const value = error && (error.code || error.message);
-  return typeof value === 'string' && /^history-[a-z-]+$/.test(value) ? value : fallback;
-}
+const { code, known, YIELDED } = Capture;
 function dayBefore(day) { return new Date(Date.parse(day + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10); }
 const isDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 
@@ -214,15 +211,14 @@ function create({ env = process.env, loadCanonical, closeKnown, clock = () => Da
   // Resolves only once the worker has exited, so the caller holds the session
   // gate for as long as the worker can touch the archive. A worker that timed
   // out, or that a starting refresh stops, is terminated and waited for, never
-  // left running.
+  // left running; if stopping it fails, only its own exit ends the wait.
   let stop = null;
   const launch = run || (data => new Promise(resolve => {
     let worker, timer, message = null, settled = false;
     const finish = () => { if (settled) return; settled = true; clearTimeout(timer); resolve(message); };
     stop = closing => {
-      if (message) return;
-      message = { closing, provider: true };
-      Promise.resolve().then(() => worker.terminate()).catch(() => {}).then(finish);
+      message ||= { closing, provider: true }; // a result that is there stays, but its worker must end too
+      Promise.resolve().then(() => worker.terminate()).then(finish, () => {});
     };
     try {
       worker = makeWorker(data);
@@ -233,7 +229,7 @@ function create({ env = process.env, loadCanonical, closeKnown, clock = () => Da
     } catch (_) { finish(); }
   }));
   async function tick() {
-    let release = null, mine = false;
+    let release = null, mine = false, yielded = false;
     try {
       if (!enabled(env)) return 'disabled';
       if (running) return 'busy';
@@ -250,7 +246,7 @@ function create({ env = process.env, loadCanonical, closeKnown, clock = () => Da
       if (bootedAt > slot.opened) return 'started-mid-window';
       if (slot.key === triedSlot) return 'window-used';
       if (gate.afterRefresh?.()) return 'busy';
-      release = gate.tryAcquire(() => stop && stop('history-capture-yielded'));
+      release = gate.tryAcquire(() => stop && stop(YIELDED));
       if (!release) return 'busy';
       running = mine = true;
       triedSlot = slot.key;
@@ -258,12 +254,13 @@ function create({ env = process.env, loadCanonical, closeKnown, clock = () => Da
       try { outcome = await launch({ canonical, period, windowStart: new Date(slot.opened).toISOString(),
         ...(closeKnown ? { known: closeKnown(canonical, env, period.end) } : {}) }); } catch (_) { outcome = null; }
       const provider = !outcome || outcome.provider !== false;
-      const closing = outcome && typeof outcome.closing === 'string' ? outcome.closing : 'history-capture-failed';
+      const closing = known(outcome?.closing);
+      yielded = closing === YIELDED;
       if (SAVED.has(closing)) savedKey = key;
       log(JSON.stringify({ type: 'period-history-auto-capture', closing, provider }));
       return closing;
     } catch (_) { return 'failed'; }
-    finally { if (mine) running = false; if (release) release(); }
+    finally { if (mine) running = false; if (release) release(yielded); }
   }
   return Object.freeze({ tick });
 }

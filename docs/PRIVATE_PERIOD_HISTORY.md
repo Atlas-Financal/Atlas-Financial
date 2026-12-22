@@ -591,11 +591,17 @@ in Render); merging it activates nothing.
 - A worker that runs past its time limit (8 minutes, `SAVE_LIMIT_MS` in
   `scripts/period-history-session-gate.js`, one limit for both writers) is
   terminated, and the session gate stays held until it has exited.
-- A refresh never waits for a save. While one runs no save starts, and a save
-  that is running when one starts is stopped (`history-capture-yielded`). Each
-  record is written in one transaction, so a stopped save leaves whole records
-  or none. The capture-on-refresh writer starts again by itself after the last
-  refresh; a stopped scheduled attempt has spent its window.
+- While a refresh runs no save starts, and a save that is running when one
+  starts is stopped (`history-capture-yielded`), once. Each record is written in
+  one transaction, so a stopped save leaves whole records or none. The
+  capture-on-refresh writer starts again by itself after the last refresh; a
+  stopped scheduled attempt has spent its window, not the day.
+- The next save, whichever writer it is, runs to its end. A refresh asked for
+  meanwhile is answered with the last good picture and its own date, and starts
+  by itself when that save ends. So a save is done at most 8 + 4 + 8 = 20 minutes
+  after its first start, and a refresh waits 8 minutes at most. That save's end
+  ends the count. The count lives in the process: after a restart a save can be
+  stopped once more.
 - The whole attempt holds one archive session, from the closing check through
   the observation and the append. Because the writer role allows one connection,
   an instance that tries while another holds the session is refused before any
