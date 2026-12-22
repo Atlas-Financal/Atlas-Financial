@@ -406,7 +406,7 @@ check('a multi-leg entry with every leg posted and claimed once stays PAID', () 
   assert.equal(view.budgetProgress.bills.actual.completeness, 'complete');
 });
 
-console.log('\n=== audit #26: pending evidence is never settled history ===');
+console.log('\n=== audit #26: pending income is never settled history; a pending bill payment is the payment (OD-089) ===');
 const GIFT = ['invented-gift-1', 'invented-account-0', '2030-02-10', '-25.00', 'Invented Gift Giver', { category_id: 'invented-income' }];
 const giftRow = view => (view.income || []).find(r => r && r.otherIncome === true && r.date === '2030-02-10');
 check('control: a posted 25.00 Other Income receipt in the closed period is Received', () => {
@@ -426,12 +426,17 @@ check('a pending 25.00 Other Income receipt stays expected after the period clos
   assert.equal(row.remaining, 25, 'the 25.00 has not arrived');
   assert.notEqual(view.budgetProgress.income.actual.completeness, 'complete');
 });
-check('a pending 30.00 bill debit matched by the observer is not PAID after the period closes', () => {
+check('a pending 30.00 bill debit matched by the observer is PAID in its closed period, once', () => {
   const { view, row, packet, advice } = closedView(input({ billPending: true }));
   const entry = packet.representedActuals.find(r => r.id === BILL_ID && r.date === BILL_DATE);
   const tx = entry && packet.transactions.find(t => String(t.id) === String(entry.transactionId));
   assert.ok(tx && tx.pending === true, 'control: the observer matched a pending debit');
-  assertClosedOnly('pending debit', { row, view, advice });
+  // OD-089: first evidence counts as paid. By hand: 30.00 planned, 30.00 paid, 0 left, all in the period of its own date.
+  assert.deepEqual([row.status, row.actual, row.remaining], ['PAID', 30, 0]);
+  assert.deepEqual([view.periodBillLoad, view.totalBillsThisPeriod, view.paidBills], [30, 30, 30], 'counted once in its own period');
+  const current = advice.payPeriodViews.find(p => p.start === NEXT_START);
+  assert.equal(current.bills.filter(r => r.id === BILL_ID && r.date === BILL_DATE).length, 0, 'not listed again');
+  assert.equal(current.periodBillLoad, 0, 'no later deduction');
 });
 
 console.log('\n=== scope: the current period and the non-packet records are unchanged ===');

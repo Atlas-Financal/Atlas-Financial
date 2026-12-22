@@ -224,7 +224,7 @@ function actionBill(live) {
     .find(bill => bill && bill.id === NOBLE && bill.date === DUE) || null;
 }
 
-console.log('\n=== A. pending Noble uniquely matching is that occurrence, not Other, and not cash-settled ===');
+console.log('\n=== A. pending Noble uniquely matching is that occurrence, paid, not Other, and not cash-settled ===');
 {
   const data = withoutNobleGate(canonical);
   const live = liveFrom(data, [
@@ -252,8 +252,9 @@ console.log('\n=== A. pending Noble uniquely matching is that occurrence, not Ot
     .some(row => row && row.id === NOBLE && row.date === DUE);
   ok(!named, 'pending-only does not put noble-garbage on the cash-omit list');
   const bill = actionBill(live);
-  ok(bill && bill.settlement !== 'represented' && near(bill.remaining, PLANNED),
-    'while the debit is still pending the bill stays reserved',
+  // OD-089: a pending payment of the bill counts as paid. Paid what the ledger shows, so nothing is left of it.
+  ok(bill && bill.settlement === 'represented' && near(bill.actual, POSTED_AMT) && near(bill.remaining, 0),
+    'while the debit is still pending the bill counts as paid, 0 left',
     bill && `${bill.settlement}:${bill.remaining}`);
   const budget = budgetOf(live);
   ok(near(budget.spent, CORNER_AMT)
