@@ -3875,7 +3875,7 @@
         step: STEP,
         knowledge: {
           start: horizon.start, end: horizon.end, days: horizon.days,
-          min: knowledgeSim.min, ending: knowledgeSim.ending,
+          min: scheduleSim.min, ending: knowledgeSim.ending,
           encumbered, freeCash,
         },
         view,
