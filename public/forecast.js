@@ -1130,8 +1130,8 @@
     if (nearDue.date >= cycle.start && nearDue.date <= cycle.end) return true;
     // D70 counts pending debits in their own period. A named card note keeps the existing exclusion.
     const destination = tx.cardPaymentNoteDestination;
-    const ahead = diffDays(tx.date, nearDue.date);
-    return nearDue.date > cycle.end && ahead >= 1 && ahead <= 2
+    // Across a payday, early or late: the bill's own period reserves it, so its payment is not spent again here (BILL-02).
+    return Math.abs(diffDays(tx.date, nearDue.date)) <= 3
       && (tx.pending !== true || (typeof destination === 'string' && destination !== '' && destination !== 'unknown'));
   }
 
@@ -8277,8 +8277,8 @@
         postedOn,
         // How many linked posted entries name this occurrence (D2 reads one).
         entries: (prior ? prior.entries : 0) + 1,
-        // The bill-paid tie (observer billPaidTie) on every linked posted entry of the occurrence.
-        ...(row.paidTie === true && (!prior || prior.paidTie === true) ? { paidTie: true } : {}),
+        // The bill-paid tie (observer billPaidTie) on every linked posted entry; morePieces (D136): the rest of the plan stays held.
+        ...(row.paidTie === true && (!prior || prior.paidTie === true) ? { paidTie: true } : row.morePieces === true ? { morePieces: true } : {}),
         ...(row.settlementBasis === SCHEDULE_TRUST_SETTLEMENT_BASIS
           ? { settlementBasis: SCHEDULE_TRUST_SETTLEMENT_BASIS } : {}),
       });
