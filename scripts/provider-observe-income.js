@@ -88,6 +88,8 @@ function businessDaysApart(left, right) {
 //    when it is the only one and strictly between half and twice the plan.
 // 3. Where a proven deposit is off plan, every other proven one is money received too: each counts once, and only the rest of
 //    the plan stays planned. Set REST_STAYS_PLANNED to false to plan nothing more once any proven deposit has landed.
+// 4. Added on 2026-12-22: a deposit still at the source counts at the amount deposited when it is the payday's only one there and
+//    the bank's own text says it is pay (bankSaysPay), within the bounds of 2. It stays with its payday until a move is proven.
 // The pay counts in the pay period it lands in. Only a pay that lands in its payday's own period is linked to that payday
 // (hits); every other deposit above is returned in `landed`, with the payday it uses up. Where two rows could be the same
 // money in two different periods, neither is proven, and it is left as an unproven credit.
@@ -97,7 +99,7 @@ const REST_STAYS_PLANNED = true;
 function readSecondPay(input, rules) {
   const read = { hits: [], landed: new Map(), receipts: [] };
   const inBills = nearPaydaySalaryCandidates(input, rules);
-  const atSource = nearPaydaySalaryCandidates(input, rules, true).filter(row => salaryPayee(row.tx, row.rule));
+  const atSource = nearPaydaySalaryCandidates(input, rules, true);
   const rows = inBills.concat(atSource);
   if (!rows.length) return read;
   const idCount = new Map();
@@ -127,6 +129,10 @@ function readSecondPay(input, rules) {
     && String(other.providerAccountId) === String(tx.providerAccountId) && lunchMoneyDebitAmount(other.amount) < 0
     && amountsMatchExactly(other.amount, tx.amount) && !salaryPayee(other, rule)
     && businessDaysApart(other.date, tx.date) <= rule.postingBusinessDays);
+  // Taken back: the same amount out of the same account later, by the payer or named a refund or reversal. A move is neither.
+  const reversed = ({ tx, amount, rule }) => input.transactions.some(other => other && hasPostedReceipt(other) && other.date >= tx.date
+    && String(other.providerAccountId) === String(tx.providerAccountId) && lunchMoneyDebitAmount(other.amount) > 0
+    && amountsMatchExactly(other.amount, amount) && (bankSaysPay(other, rule) !== undefined || !salaryDescriptionEligible(other)));
   const provenByPayday = new Map(paydays.map(payday => {
     const whole = row => onlyPayday(row, payday) && wholeDeposit(row.tx, payday.event.date)
       && idCount.get(String(row.tx.providerTransactionId)) === 1;
@@ -161,9 +167,14 @@ function readSecondPay(input, rules) {
     else for (const row of fits) read.hits.push(secondPayHit(row, event));
     const covered = !REST_STAYS_PLANNED || proven.reduce((sum, row) => sum + Math.abs(row.amount), 0) >= planned - IDENTITY_AMOUNT_EPSILON;
     if (!fits.length) for (const row of proven) read.landed.set(row.tx, { event, whole: false, covered });
-    // Known at the source and not in Bills yet: income only, and only on plan. Off plan, the plan's amount stands until the pay
-    // reaches Bills. A deposit already carried into Bills is never read again here.
-    const source = atSource.filter(row => near(row, payday) && onPlan(row, payday));
+    // Known at the source and not proven in Bills: income only. On plan as before. Off plan, the amount deposited replaces the
+    // plan's when it is the payday's only deposit and the bank's own text says it is pay. A later move into Bills that proves
+    // nothing changes nothing: the deposit at the source still stands. One already carried into Bills is never read again here.
+    const waiting = atSource.filter(row => near(row, payday)), expected = waiting.filter(row => onPlan(row, payday));
+    const deposited = !expected.length && !proven.length && !fits.length && waiting.length === 1
+      ? waiting.filter(row => onlyPayday(row, payday) && wholeDeposit(row.tx, event.date) && onePay(row)
+        && idCount.get(String(row.tx.providerTransactionId)) === 1 && bankSaysPay(row.tx, rule) === true && !reversed(row)) : [];
+    const source = expected.concat(deposited);
     if (source.length === 1 && ![...read.landed.values()].some(row => row.event === event)
       && (!proven.length || amountsMatchExactly(proven[0].amount, source[0].amount))) read.receipts.push(secondPayHit(source[0], event));
   }
@@ -193,6 +204,17 @@ function salaryPayee(tx, rule) {
   return Array.isArray(rule.salaryReceiptPayeePatterns) && rule.salaryReceiptPayeePatterns.length > 0
     && payeeMatchesRule(tx, { payeePatterns: rule.salaryReceiptPayeePatterns, payeeMatchMode: 'exact',
       payeeExcludePatterns: ['REFUND', 'REVERSAL', 'REIMBURSEMENT'] });
+}
+
+// The bank's own text on a deposit against the rule's salary names, each the employer and then the bank's word for pay: true is
+// the pay, false is the same employer with another word (an expense repayment), undefined is no text or an unclear one. The name
+// shown in the ledger can be edited, so it is read only on a row that has no field for the bank's text.
+function bankSaysPay(tx, rule) {
+  const plain = text => String(text || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/ \d+$/, '');
+  const text = plain(tx.originalName === undefined ? tx.payee : tx.originalName);
+  const names = (Array.isArray(rule.salaryReceiptPayeePatterns) ? rule.salaryReceiptPayeePatterns : []).map(plain).filter(Boolean);
+  if (names.includes(text)) return true;
+  return names.some(name => name.includes(' ') && text.startsWith(name.slice(0, name.lastIndexOf(' ') + 1))) ? false : undefined;
 }
 
 // One whole posted row (not a group, a split part or an unresolved pending twin) whose note names no other payday.
@@ -293,7 +315,9 @@ function nearPaydaySalaryCandidates(input, rules, sourceOnly = false) {
       const fromSalarySource = !sourceOnly && transferFromSalarySource(tx, amount, rule.postingBusinessDays, rule);
       const received = fromSalarySource && reference(tx, 'FR');
       const sharedReference = !!received && debitsAtSalarySource(tx, amount, rule.postingBusinessDays, rule).some(other => reference(other, 'TO') === received);
-      const payerNamed = salaryPayee(tx, rule), salaryEvidence = fromSalarySource || payerNamed;
+      // At the source the bank's text decides: another word from the same employer is no pay and no second candidate either.
+      const bank = sourceOnly ? bankSaysPay(tx, rule) : undefined;
+      const payerNamed = bank ?? salaryPayee(tx, rule), salaryEvidence = fromSalarySource || payerNamed;
       if (!sourceOnly || salaryEvidence) candidates.push({ tx, amount, rule, mapping, salaryEvidence, fromSalarySource, sharedReference, payerNamed });
     }
   }
