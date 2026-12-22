@@ -17,7 +17,7 @@ const returned = (date, amount) => [{ account: 'card', amount, date, category: '
   { account: 'chequing-a', amount: -amount, date, category: 'Transfer', payee: 'PAYMENT REVERSED', notes: LINE }];
 const bought = (date, amount) => ({ account: 'card', amount, date, category: 'Groceries', payee: 'Invented grocer' });
 
-function input(day, { down, minimum, bill, rows, due = DUE, closeDay = 12 }) {
+function input(day, { down, minimum, bill, rows, due = DUE, closeDay = 12, edit }) {
   const at = day + 'T17:00:00Z', w = H.baseWorld(day);
   w.income[0].amount = 1000;
   w.budget = w.budget.slice(0, 1); w.budget[0].plannedPayday = 150;
@@ -32,6 +32,7 @@ function input(day, { down, minimum, bill, rows, due = DUE, closeDay = 12 }) {
     ...(bill ? [{ account: 'card', amount: bill, date: '2026-10-16', category: 'Utilities', payee: 'Invented electric', raw: { recurring_id: 7733 } }] : []), ...rows];
   w.transactions = all.filter(r => r.date <= day).map(({ account, ...f }) => H.lm(account === 'card' ? { ...f, account: 'none', providerAccountId: CARD } : { ...f, account }));
   w.planPatch = p => { p.opening.priorAsOf = day; p.cardPurchaseCoverage = { rule: 'aggregate-per-card-per-pay-period', ...(down ? { payDownOnly: ['travelvisa'] } : {}), ...require('./fixtures/card-coverage-opening')(PAY[0]) }; };
+  edit?.(w);
   H.productionOpening(w);
   const payload = H.rawPayload(w); payload.fetchedAt = at;
   for (const a of payload.plaid_accounts) a.balance_last_update = at;
@@ -42,6 +43,9 @@ const views = (day, world, closes) => { const { data } = Live.fromObservation(co
   return F.recommend(data.plan, day, F.budgetRecommendInputs(data)).payPeriodViews; };
 const close = (day, world, earlierCloses) => Pg.project(History.captureClosing({ ...input(day, world), periods: [], ...(earlierCloses ? { earlierCloses: copy(earlierCloses) } : {}) }, { now: () => new Date(day + 'T17:00:00Z') }));
 const surplus = (list, start) => list.find(v => v.start === start)?.stackSummary?.surplus?.amount ?? null;
+
+module.exports = { PAY, BOTH, input, views, close, surplus, sent, received, returned, bought };
+if (require.main !== module) return;
 
 // [case, minimum, rows, what Oct 9 to 22 takes off beside the 150, what is still held of the minimum from Oct 23, options]
 const OLD = bought('2026-10-02', 230), CASES = [

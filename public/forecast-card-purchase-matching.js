@@ -177,7 +177,9 @@
   }
   // The first day a payment counts toward the minimum due then: the statement's day or, where the issuer read that minimum later with every
   // payment so far already counted (paymentsReflectedThrough), the day after the reading. What was paid before settles nothing of it (3.8).
+  // None without a due date: no minimum is coming, so no payment can count toward one.
   function cardMinimumPaidFrom(plan, debts, debtId, due) {
+    if (!savingsDate(due)) return null;
     const opens = cardStatementDateForDue(debts, debtId, due);
     const read = (plan?.obligations || []).filter(row => row?.debtId === debtId && row.effect === 'payment').flatMap(row => obligationOccurrences(row, due, due)
       .map(occ => statementPaymentsReflectedThrough(plan, row.id, occ.scheduledDate || occ.date) || '')).sort().pop();
