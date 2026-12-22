@@ -221,10 +221,13 @@ ok(never(/nearBoundaryObligations/).length === 0,
 const { readForecastEngineSource } = require('./lib/engine-source');
 const { runForecastSource } = require('./lib/engine-scripts');
 const FORECAST_SRC = sourceText(readForecastEngineSource());
-const FROM = '        nearBoundary: nearBoundaryObligations(zeroSim.events, asOf, payFloor),';
-const TO = '        nearBoundary: { payday: null, until: null, items: [], total: 0 },';
+// The mutant empties the one function that builds the list, however its caller is worded, and the result is read from the advice.
+const FROM = 'function nearBoundaryObligations(events, asOf, paydayFloor) {';
+const TO = FROM + ' return { payday: null, until: null, items: [], total: 0 };';
 ok(FORECAST_SRC.split(FROM).length - 1 === 1,
-  'the recommend attachment appears once, so the mutation is aimed');
+  'the list is built by one function, so the mutation is aimed');
+ok(rec.nearBoundary.items.some(i => i.id === 'hydro' && near(i.amount, BILL)),
+  'control: the real engine names the $900 Hydro in this same plan');
 const sandbox = { module: { exports: {} } };
 try {
   runForecastSource(FORECAST_SRC.replace(FROM, TO), sandbox, { filename: 'forecast-mutant.js' });
@@ -236,7 +239,7 @@ const broken = mutant && mutant.recommend(plan, AS_OF, { targetBuffer: BUFFER })
 ok(mutant && broken && broken.weekly === rec.weekly
   && near(broken.sim.ending, rec.sim.ending)
   && broken.nearBoundary.items.length === 0,
-  'dropping the attachment leaves weekly/ending unchanged and hides the obligation');
+  'emptying the list leaves weekly/ending unchanged and hides the obligation');
 console.log('\n=== H. no $600/week, no second horizon, no live write ===');
 const src = FORECAST_SRC + pageScripts().map(s => s.source).join('\n');
 ok(!/600\s*\/\s*week/.test(src) && !/weekly:\s*600/.test(src),

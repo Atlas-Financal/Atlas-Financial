@@ -9,7 +9,8 @@ const Forecast = require('../public/forecast');
 // One invented pay period. The Oct 9 payroll expectation is 1,400. The
 // candidate credit is 1,325, so only an actual receipt can change it to
 // 1,325. Oct 12 water is due for 37.50. A posted debit covers all 37.50 and
-// leaves 37.50 - 37.50 = 0 due. All other posting states prove 0 was paid.
+// leaves 37.50 - 37.50 = 0 due. OD-089: a debit the ledger states as pending pays the bill too, 37.50 - 37.50 = 0 due, but a
+// pending pay credit is not received. Every other posting state is unclear and proves 0 was paid.
 const world = H.baseWorld();
 world.bills = [{ id: 'invented-water', label: 'Invented water', payee: 'Invented Water Co',
   amount: 37.5, frequency: 'monthly', day: 12, payingAccount: 'chequing-a' }];
@@ -54,11 +55,16 @@ function check(payload, posted, label, pending = false) {
     assert.equal(bill.status, 'PAID', label);
     assert.equal(bill.remaining, 0, label);
     assert.equal(pay.actual, -1325, label);
+  } else if (pending) {
+    assert.equal(bill.status, 'PAID', label);
+    assert.equal(bill.actual, 37.5, label);
+    assert.equal(bill.remaining, 0, label);
+    assert.equal(pay.actual, null, label);
+    assert.notEqual(pay.status, 'received', label);
   } else {
     assert.notEqual(bill.status, 'PAID', label);
     assert.equal(bill.remaining, 37.5, label);
     assert.equal(pay.actual, null, label);
-    if (pending) assert.equal(bill.status, 'pending', label);
   }
 }
 

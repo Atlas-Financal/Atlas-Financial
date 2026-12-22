@@ -54,21 +54,24 @@ for (const mode of modes) {
     : O.observe({ ...clone(x), salaryDiagnostic: false });
   const after = O.observe(x), disabled = O.observe({ ...clone(x), salaryDiagnostic: false });
   // July 2's posted employer receipt and paired cash transfer cannot match
-  // the prior month-end slot. They are also inside the native interval before
-  // July 15, so the separately authorized cash gate must withhold the next
-  // receipt claim. Extend the immutable expectation by this exact new packet;
+  // the prior month-end slot, and must not count as the 900.00 due July 15.
+  // An unproven second-pay credit no longer holds the page (amendment 3.3,
+  // decisions 1 and 4): the planned pay stays planned and the credit is
+  // marked. Extend the immutable expectation by exactly that payday and mark;
   // every incumbent matcher/receipt/actuals field still compares in full.
   // Keep diagnostic-on/off comparison independent of this expectation.
   if (mode === 'no-occurrence') {
-    const expectedIncomeUncertainty = { asOf: '2026-07-04', status: 'unavailable',
-      issues: [{ id: 'amandaSalary15', date: '2026-07-15',
-        reason: 'posted-income-occurrence-unresolved' }] };
-    eq(after.incomeReconciliation, expectedIncomeUncertainty,
-      'unmatched July2 income independently requires next native occurrence uncertainty');
-    if (old) before.incomeReconciliation = clone(expectedIncomeUncertainty);
+    const uncertain = [{ id: 'amandaSalary15', date: '2026-07-15', earliestPostingDate: '2026-07-04', candidateCount: 1 }];
+    const mark = { unprovenSecondPay: true, unprovenPayday: 'amandaSalary15@2026-07-15' };
+    const july2 = report => report.currentPeriodActuals.transactions.filter(tx => tx.date === '2026-07-02' && tx.amount === -1733.18 && tx.atlasAccountId === 'chequing-a');
+    eq(after.uncertainPaydays, uncertain, 'the unmatched July 2 credit leaves the July 15 payday uncertain');
+    eq(july2(after).map(tx => [tx.unprovenSecondPay, tx.unprovenPayday]), [[true, mark.unprovenPayday]], 'the one July 2 credit is marked unproven');
+    ok(!after.currentPeriodActuals.representedActuals.some(row => row.id.startsWith('amandaSalary')), 'the July 2 credit settles no payday');
+    if (old) { before.uncertainPaydays = clone(uncertain); for (const tx of july2(before)) Object.assign(tx, mark); }
   } else {
-    ok(!Object.hasOwn(after, 'incomeReconciliation'), mode + ': no added uncertainty packet');
+    ok(!Object.hasOwn(after, 'uncertainPaydays'), mode + ': no added uncertain payday');
   }
+  ok(!Object.hasOwn(after, 'incomeReconciliation'), mode + ': no added uncertainty packet');
   const packet = after.observationReceipt.salaryMatcherDiagnostic;
   ok(packet && D.project(packet), mode + ': valid bounded diagnostic');
   eq(reportWithoutDiagnostic(after), withoutReceiptList(before), mode + ': entire incumbent observer result conserved');
@@ -151,6 +154,20 @@ const reordered = fx.input(); reordered.payload.transactions.reverse(); reordere
 eq(O.observe(reordered).observationReceipt.salaryMatcherDiagnostic, matched, 'candidate order does not change diagnostic');
 eq(O.observe(fx.input()).observationReceipt.salaryMatcherDiagnostic, matched, 'repeated observation does not accumulate flags');
 eq(O.observe(fx.input('renamed')).observationReceipt.salaryMatcherDiagnostic, matched, 'raw account labels do not change diagnostic');
-console.log('PASS salary matcher diagnostic: ' + modes.length + ' independent observation cases, ' + checks
-  + ' assertions; ' + (old ? 'immutable-base + disabled' : 'disabled (historical object unavailable)')
-  + ' conservation, prefilter/final ambiguity, receipt/assistant wiring, strict redaction and malformed inputs');
+// The page a household reads, in the July 2 case. 1,733.18 landed on July 2 and nothing proves which pay it is.
+// By hand, June 26 to July 9: 2,493.18 received + 1,800.25 still planned = 4,293.43, and never + 1,733.18 = 6,026.61.
+// By hand, July 10 to July 23: 2,520.25 planned + 900.00 planned = 3,420.25. The July 2 credit is not the 900.00.
+(async () => {
+  const { loadStackPage } = require('./lib/budget-page-harness');
+  const x = fx.input('no-occurrence'), data = Live.overlayLiveState({ report: O.observe(x), data: x.data }).data;
+  const page = await loadStackPage({ data });
+  const text = page.blockHtml('waterfall').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  ok(text.includes('Total income $4,293.43'), 'the page counts the month-end pay once: ' + text.slice(0, 160));
+  const views = page.context().recommendation.payPeriodViews, view = start => views.find(row => row.start === start);
+  eq([view('2026-06-26').incomeTotal, view('2026-07-10').incomeTotal], [4293.43, 3420.25], 'income by hand in both periods');
+  const pay = view('2026-07-10').income.find(row => row.id === 'amandaSalary15');
+  eq([pay.amount, pay.actual, pay.alreadyInCash], [900, null, false], 'the 900.00 is still to come');
+  console.log('PASS salary matcher diagnostic: ' + modes.length + ' independent observation cases, ' + checks
+    + ' assertions; ' + (old ? 'immutable-base + disabled' : 'disabled (historical object unavailable)')
+    + ' conservation, prefilter/final ambiguity, receipt/assistant wiring, strict redaction and malformed inputs');
+})().catch(error => { console.error(error); process.exitCode = 1; });

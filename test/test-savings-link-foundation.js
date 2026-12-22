@@ -283,9 +283,17 @@ for (const mutate of [
   // max(80, 12.34) = 80. The old byte-for-byte equality therefore cannot hold. It is replaced by an EXACT field-by-field proof:
   // the full list of every path where the two publications differ, with each number's difference in cents, is compared
   // for equality below. Any extra moved field, any missing one, and any amount other than 12.34 fails.
+  // eventsToPay (the bills still to pay, read by scripts/assistant-packet.js) is newer than the frozen engine. Nothing is pending in
+  // these worlds, so it must be exactly the walk's own events; only that one name is then set aside, and every other field is compared.
+  const withoutEventsToPay = advice => {
+    const { eventsToPay, ...rest } = advice;
+    assert.ok(advice.sim.events.length > 0, 'control: the walk has events');
+    assert.deepEqual(eventsToPay, advice.sim.events, 'with nothing pending, the events still to pay are the walk\'s events');
+    return rest;
+  };
   const publicationPair = packet => {
     const frozenIn = base.recommend(x.plan, x.asOf, { ...opts, currentPeriodActuals: packet });
-    const cur = legacy(stripPaydaySchedule(stripUnconfirmedBills(withoutOtherDetails(JSON.parse(JSON.stringify(F.recommend(x.plan, x.asOf, { ...opts, currentPeriodActuals: packet }))))).advice).advice);
+    const cur = legacy(stripPaydaySchedule(stripUnconfirmedBills(withoutOtherDetails(withoutEventsToPay(JSON.parse(JSON.stringify(F.recommend(x.plan, x.asOf, { ...opts, currentPeriodActuals: packet })))))).advice).advice);
     // Home insurance is a savings item only, never a Bills row (owner direction, #2121).
     const exp = legacy.frozenWithoutSavingsOnlyBills(legacy.frozen(require('./projected-topup-legacy')(trueLensTrust(withheldHistoricalPools(JSON.parse(JSON.stringify(frozenIn)))))), cur, ['home-cost']);
     return { cur, exp };
