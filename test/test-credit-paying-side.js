@@ -65,9 +65,10 @@ async function renderWorld(data) {
 
 const plain = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
-function unconfirmedText(page, id) {
-  const section = page.sheet(id).match(/<section[^>]*data-stack-unconfirmed-payments[^>]*>([\s\S]*?)<\/section>/);
-  assert.ok(section, 'the selected card sheet shows the unassigned payment');
+// The notice is one list on the Credit card, beside the cards it belongs to none of.
+function unconfirmedText(page) {
+  const section = page.card.match(/<details[^>]*data-stack-unconfirmed-payments[^>]*>([\s\S]*?)<\/details>/);
+  assert.ok(section, 'the Credit card shows the unassigned payment');
   return plain(section[1]);
 }
 
@@ -239,8 +240,8 @@ test('the quiet destination rule never hides unsettled payment evidence', async 
     const rows = page.credit.unconfirmedPayments;
     assert.equal(rows.length, 1, label + ': the row remains unassigned');
     assert.notEqual(rows[0].silentDestination, true, label + ': the row must not be quiet');
-    const shown = unconfirmedText(page, 'travelvisa');
-    assert.match(shown, /Unconfirmed payments/, label + ': the sheet still shows the notice');
+    const shown = unconfirmedText(page);
+    assert.match(shown, /Unassigned payments/, label + ': the card still shows the notice');
     assert.notEqual(page.credit.lines.find(line => line.id === 'travelvisa').minimumCovered.value, true,
       label + ': no minimum is cleared');
   }
@@ -268,7 +269,7 @@ test('the notice, inference and pending payment use the Bills identity supplied 
   };
   try {
     const other = await render(FIRST, [payment()]);
-    assert.match(unconfirmedText(other, 'travelvisa'), /Card unidentified/,
+    assert.match(unconfirmedText(other), /Card payment \$43\b/,
       'the former Bills account is not silently accepted when the supplied identity changes');
     assert.equal(paidBack(other), 0);
     assert.equal(paidBack(await render(FIRST, [pending])), 0, 'the former Bills account cannot pay via pending');
@@ -645,8 +646,8 @@ test('an unidentified payment reversal withholds the paid head', async () => {
   assert.equal(named.paidBack.amount, 43);
   assert.equal(page.credit.unconfirmedPayments.length, 1);
   assert.equal(page.credit.unconfirmedPayments[0].amount, -43);
-  const shown = unconfirmedText(page, 'travelvisa');
-  assert.match(shown, /Paying account · Reversal, card unidentified/);
+  const shown = unconfirmedText(page);
+  assert.match(shown, /· Reversal [−-]\$43\b/);
   assert.match(shown, /[−-]\$43(?:\.00)?\b/);
 });
 
@@ -732,6 +733,31 @@ test('a named reversal on a manual-statement card cannot fall back to an estimat
   assert.equal(manual.minimumCovered.value, 'unknown');
 });
 
+// No explanations are printed. A payment Atlas cannot give to one card is a plain "Card payment", whatever the reason, and a
+// reversal a plain "Reversal", on the Credit card and in the Credit dropdown alike. The reason stays in the data, never on the page.
+test('an unassigned payment is named plainly, with its amount, and never explained', async () => {
+  const disputed = { provedPayerReceipt: { debtId: 'cashback', role: 'payer' } };
+  for (const [label, rows, flags, reason, name, amount] of [
+    ['two destinations', [payment(EXACT, { cardPaymentDestination: 'cashback' })], {}, 'card-payment-destination-conflict', 'Card payment', 43],
+    ['no destination', [payment()], disputed, null, 'Card payment', 43],
+    ['a reversal', [payment(undefined, { amount: -43 })], {}, null, 'Reversal', -43],
+  ]) {
+    const page = await render(FIRST, rows, packet => Object.assign(packet.transactions[0], flags));
+    const [row, ...others] = page.credit.unconfirmedPayments;
+    assert.equal(others.length, 0, label); assert.equal(row.amount, amount, label + ': the amount is untouched');
+    if (reason) assert.equal(row.reason, reason, label + ': the reason is still published');
+    else assert.notEqual(row.reason, 'card-payment-destination-conflict', label);
+    const printed = (amount < 0 ? '[−-]' : '') + '\\$43';
+    assert.match(unconfirmedText(page), new RegExp('^Unassigned payments \\w+ \\d+ · ' + name + ' ' + printed + '$'), label + ': the Credit card');
+    const drop = (page.openWaterfall().match(/<li[^>]*data-row="payment-evidence"[\s\S]*?<\/li>/g) || []).map(plain);
+    assert.equal(drop.length, 1, label + ': one dropdown row');
+    assert.match(drop[0], new RegExp('^' + name + ' \\w+ \\d+ ' + printed + '$'), label + ': the Credit dropdown');
+    for (const html of [page.card, page.openWaterfall(), page.sheet('travelvisa'), page.sheet('cashback')]) {
+      assert.doesNotMatch(plain(html), /unidentified|conflict|unmatched/i, label);
+    }
+  }
+});
+
 for (const [source, field] of [['payee', 'cardPaymentDestination'], ['category', 'minimumCategoryDebt']]) {
   test('a ledger note contradicting the ' + source + ' destination pays neither card', async () => {
     const page = await render(FIRST, [payment(EXACT, { [field]: 'cashback' })]);
@@ -744,8 +770,8 @@ for (const [source, field] of [['payee', 'cardPaymentDestination'], ['category',
     assert.equal(unconfirmedPayments.length, 1);
     assert.equal(unconfirmedPayments[0].date, FIRST);
     assert.equal(unconfirmedPayments[0].amount, 43);
-    const shown = unconfirmedText(page, 'travelvisa');
-    assert.match(shown, /Paying account · Conflicting card destinations/);
+    const shown = unconfirmedText(page);
+    assert.match(shown, /· Card payment \$43\b/);
     assert.match(shown, /\$43(?:\.00)?\b/);
     const due = lines.find(item => item.id === 'travelvisa');
     assert.equal(due.paidBack.trust, 'estimated');

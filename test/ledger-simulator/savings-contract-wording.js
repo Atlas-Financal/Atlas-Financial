@@ -24,23 +24,25 @@ async function proveSavingsWording() {
   } });
   const { goal, page } = await mixed(3);
   const open = goal('loom'), full = goal('kite');
-  assert.equal(open.text, 'Invented loom | $265 spent of $251.85', 'published spend replaces the zero allocation');
-  assert.doesNotMatch(open.row, /sc-badge/);
-  assert.deepEqual(open.terms, { Goal: '$251.85', Funded: '$0', Spent: '$265', Remaining: '$0' });
-  assert.equal(walk(open.sheet).text, 'Savings · Oct 9 – 22 | Invented loom | Goal | $251.85 | Funded | $0 | Spent | $265 | Remaining | $0'
+  assert.equal(open.text, 'Invented loom | Over goal | $265 spent of $251.85', 'published spend replaces the zero allocation, and 265 is over the 251.85 goal');
+  assert.deepEqual([...open.row.matchAll(/sc-badge[^>]*>([^<]*)</g)].map(m => m[1]), ['Over goal'], 'the one badge states the overspend, never Completed or Funded');
+  // By hand: net funding 0 (nothing left to fund), so Funded = min(goal 251.85, 0 + spent 265) = 251.85 (savings-row-matches-sheet, case 6).
+  assert.deepEqual(open.terms, { Goal: '$251.85', Funded: '$251.85', Spent: '$265', Remaining: '$0' });
+  assert.equal(walk(open.sheet).text, 'Savings · Oct 9 – 22 | Invented loom | Over goal | Goal | $251.85 | Funded | $251.85 | Spent | $265 | Remaining | $0'
     + ' | Oct 10 | Invented shop | $260 | Oct 10 | Invented extra | $5');
   assert.equal(full.text, 'Invented kite | ✓ | Funded | $0 spent of $251.85');
   const next = page.context().recommendation.payPeriodViews.find(view => view.timelineRole === 'next');
   assert.equal(page.selectPeriod(next.start), next.start);
   const nextRow = page.blockHtml('cards').match(/<li[^>]*><span><b class="sc-n">Invented loom<\/b>[\s\S]*?<\/li>/);
-  assert.equal(walk(nextRow[0]).text, 'Invented loom | $0 | of $251.85', 'the pending caption is Current only');
+  assert.equal(walk(nextRow[0]).text, 'Invented loom | $251.85 | of $251.85', 'the pending caption is Current only; the same Funded evidence stands');
 
   const closed = (await mixed(8)).goal('loom');
   assert.equal(closed.text, 'Invented loom | ✓ | Completed | $265 spent of $251.85');
   assert.ok(closed.completed && !closed.detail.showSpentOfGoal);
   const unknown = (await reading({ day: 3, history: 30 })).goal('loom');
   assert.equal(unknown.text, 'Invented loom | —');
-  assert.deepEqual(unknown.terms, { Goal: '—', Funded: '—', Spent: '—', Remaining: '—' });
+  // The plan's goal is known; what funded it is not, so only the evidence rows are dashes.
+  assert.deepEqual(unknown.terms, { Goal: '$251.85', Funded: '—', Spent: '—', Remaining: '—' });
   for (const state of [open, full, closed, unknown]) plain(state);
 }
 

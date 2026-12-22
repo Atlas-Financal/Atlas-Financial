@@ -178,6 +178,8 @@ const stashShellProbe = page => page.evaluate(() => {
     else els.push(el);
   }
   window.__shellProbe = els.filter(el => !el.hasAttribute('data-boot-notice'));
+  // The page's own shell, by name: a probe that misses either one proves nothing.
+  window.__shellProbe.named = ['header.site-head', 'p.running-build'].filter(sel => window.__shellProbe.some(el => el.matches(sel)));
   return window.__shellProbe.length;
 });
 const shellProbeState = page => page.evaluate(() =>
@@ -186,7 +188,8 @@ const shellProbeState = page => page.evaluate(() =>
   })));
 const assertShellInert = async (page, why) => {
   const st = await shellProbeState(page);
-  assert.ok(st.length > 3, why + ': shell probe captured the shell (' + st.length + ' elements)');
+  const named = await page.evaluate(() => window.__shellProbe && window.__shellProbe.named);
+  assert.deepEqual(named, ['header.site-head', 'p.running-build'], why + ': shell probe captured the header and the build line');
   assert.ok(st.every(s => s.inert && s.ariaHidden === 'true'),
     why + ': every shell element inert + aria-hidden behind the overlay');
   return st.length;
@@ -389,7 +392,8 @@ async function waitContent(page, timeoutMs = 30000) {
       let call = 0;
       const { context, page } = await openPage(browser, serveRoot,
         { viewport: { width: 1440, height: 900 }, colorScheme: 'light', hasTouch: true },
-        () => { call++; if (call === 1) return { delayMs: 1500, status: 503 }; if (call === 2) return { delayMs: 1200, status: 503 }; return { delayMs: 2000, status: 200 }; });
+        // The first load asks twice: the early request (#2221) and, when that fails, the page's own. Each Retry asks once.
+        () => { call++; if (call <= 2) return { delayMs: 750, status: 503 }; if (call === 3) return { delayMs: 1200, status: 503 }; return { delayMs: 2000, status: 200 }; });
       await page.goto('http://boot.test/' + VIEW, { waitUntil: 'commit' });
       await treatmentVisible(page);
       const probed = await stashShellProbe(page);
@@ -399,6 +403,7 @@ async function waitContent(page, timeoutMs = 30000) {
       let st = await page.evaluate(visFn);
       assert.ok(st.liveLayer.present && st.liveLayer.visible && !st.staticLayer.present, 'the brand treatment is present on the crit surface');
       await assertBrandingStatic(page, 'failure run, crit surface');
+      assert.equal(call, 2, 'the failed first load made the early request and one of its own, no more');
       const crit = await page.evaluate(() => {
         const n = document.querySelector('[data-boot-notice]');
         return { cls: n.className, text: n.innerText.trim() };
@@ -420,6 +425,7 @@ async function waitContent(page, timeoutMs = 30000) {
       await page.waitForFunction(() => document.querySelector('.note-box')
         && document.querySelector('.note-box').innerText.includes('Current data could not be loaded'), { timeout: 15000 });
       await assertBrandingStatic(page, 'failure run, second crit surface');
+      assert.equal(call, 3, 'Retry asks exactly once');
       // Touch operability: tap the Retry button.
       await page.locator('.note-box button', { hasText: 'Retry' }).tap();
       await treatmentVisible(page);
@@ -428,6 +434,7 @@ async function waitContent(page, timeoutMs = 30000) {
       st = await page.evaluate(visFn);
       assert.ok(!st.liveLayer.present, 'treatment removed after retry success');
       await assertShellRestored(page, 'failure run, after retry success');
+      assert.equal(call, 4, 'the second Retry asks exactly once');
       results.failureRetry = { critBrandingPresentStatic: true, critCoversViewport: true, critClassExact: true, critAnimationsRunning: 0, shellInertDuringCrit: true, retryKeyboardOperable: true, retryTouchOperable: true, retryTreatmentVisible: true, removedAfterRetrySuccess: true, shellRestoredAfterSuccess: true, shellElementsProbed: probed };
       await context.close();
     }

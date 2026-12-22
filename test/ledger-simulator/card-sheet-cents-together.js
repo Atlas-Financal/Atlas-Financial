@@ -1,6 +1,6 @@
 'use strict';
 
-// The card sheet's Spent, Paid back and Still to pay back print to the cent TOGETHER when all three published figures print and any
+// The card sheet's Spent, Paid back and Still owing print to the cent TOGETHER when all three published figures print and any
 // one of them has cents (Dot's FINISH, #2307 7591894547). Before, each row rounded to whole dollars on its own, so published figures that
 // add up to the cent could print rows that do not (for example 100.50 spent, 40.25 paid back and 60.25 left printing $101, $40 and
 // $60). The display only chooses a format: no published amount is changed or combined, and a whole-dollar sheet and a withheld
@@ -39,42 +39,42 @@ async function proveCardSheetCentsTogether() {
   assert.equal(fractional.line.currentPurchaseRepayment.amount, 40.25, 'invented payment applied to this purchase');
   assert.equal(fractional.line.currentPurchaseRemainder.amount, 60.25, 'published remainder: 100.50 - 40.25');
   const sheet = fractional.sheet();
-  assert.match(sheet, /Spent this pay period \$100\.50\b/, 'Spent to the cent: ' + sheet);
-  assert.match(sheet, /Paid back \$40\.25 Still to pay back \$60\.25\b/, 'Paid back and Still to pay back to the cent: ' + sheet);
+  assert.match(sheet, /Spent \$100\.50\b/, 'Spent to the cent: ' + sheet);
+  assert.match(sheet, /Paid back \$40\.25 Still owing \$60\.25\b/, 'Paid back and Still to pay back to the cent: ' + sheet);
 
   // 2. Whole dollars: unchanged, whole dollars on all three rows (80 spent, 30 applied, 50 left).
   const whole = await served({ purchase: 80, paid: 30 });
   assert.equal(whole.line.currentPurchaseRemainder.amount, 50);
   const wholeSheet = whole.sheet();
-  assert.match(wholeSheet, /Spent this pay period \$80\b(?!\.)/, 'Spent stays whole dollars: ' + wholeSheet);
-  assert.match(wholeSheet, /Paid back \$30 Still to pay back \$50\b(?!\.)/, 'Paid back and Still to pay back stay whole dollars: ' + wholeSheet);
+  assert.match(wholeSheet, /Spent \$80\b(?!\.)/, 'Spent stays whole dollars: ' + wholeSheet);
+  assert.match(wholeSheet, /Paid back \$30 Still owing \$50\b(?!\.)/, 'Paid back and Still to pay back stay whole dollars: ' + wholeSheet);
 
   // 3. Withheld: a fractional spend with no proved allocation. The remainder is withheld (a dash), the rows do not switch to cents,
   //    and Paid back is not turned into a dollar figure.
   const withheld = await served({ purchase: 100.5, paid: null });
   assert.equal(withheld.line.currentPurchaseRemainder.amount, null, 'withheld while the repayment is unknown');
   const withheldSheet = withheld.sheet();
-  assert.match(withheldSheet, /Still to pay back —/, 'the dash stays: ' + withheldSheet);
-  assert.doesNotMatch(withheldSheet, /Spent this pay period \$100\.50/, 'Spent keeps its usual format while a row is withheld: ' + withheldSheet);
+  assert.match(withheldSheet, /Paid back — Still owing —/, 'the dash stays: ' + withheldSheet);
+  assert.doesNotMatch(withheldSheet, /Spent \$100\.50/, 'Spent keeps its usual format while a row is withheld: ' + withheldSheet);
 
   // 4. Mixed trust: one estimated figure among the three does not change the choice of format (trust is shown the existing way).
   const mixed = await served({ purchase: 100.5, paid: 40.25 });
   mixed.line.currentPurchaseRemainder = { ...mixed.line.currentPurchaseRemainder, trust: 'estimated' };
   mixed.line.spent = { ...mixed.line.spent, trust: 'estimated' };
   const mixedSheet = mixed.sheet();
-  assert.match(mixedSheet, /Spent this pay period \$100\.50\b/, 'Spent still to the cent: ' + mixedSheet);
-  assert.match(mixedSheet, /Paid back \$40\.25 Still to pay back \$60\.25\b/, 'all three still to the cent: ' + mixedSheet);
+  assert.match(mixedSheet, /Spent \$100\.50\b/, 'Spent still to the cent: ' + mixedSheet);
+  assert.match(mixedSheet, /Paid back \$40\.25 Still owing \$60\.25\b/, 'all three still to the cent: ' + mixedSheet);
 
   // 5. Only one figure has cents (the mixed whole/fractional case): 80 spent, 20.50 applied, 59.50 left. All three print at the same precision.
   const oneFractional = await served({ purchase: 80, paid: 20.5 });
   assert.equal(oneFractional.line.currentPurchaseRemainder.amount, 59.5);
   const oneSheet = oneFractional.sheet();
   // The group opts in to fixed two decimals, so the whole Spent prints $80.00 at the same precision as the other two (Dot's ruling B).
-  assert.match(oneSheet, /Spent this pay period \$80\.00 /, 'Spent at the same precision as the other rows: ' + oneSheet);
-  assert.match(oneSheet, /Paid back \$20\.50 Still to pay back \$59\.50\b/, oneSheet);
-  // The head (the big figure above the rows) and the other rows keep their usual format: only the three-row group changes.
-  assert.match(oneSheet, /\+\$21 \/ \$80 Spent this pay period/, 'the head is unchanged in the rendered view: ' + oneSheet);
-  assert.match(oneSheet, /Paid this pay period \$21 /, 'Paid this pay period is unchanged: ' + oneSheet);
+  assert.match(oneSheet, /Spent \$80\.00 /, 'Spent at the same precision as the other rows: ' + oneSheet);
+  assert.match(oneSheet, /Paid back \$20\.50 Still owing \$59\.50\b/, oneSheet);
+  // The card's own row reads the same two figures to the cent, so the row and its sheet agree.
+  const row = text(oneFractional.page.blockHtml('credit').match(/data-stack-sheet="card:[^"]+"[^>]*>([\s\S]*?)<\/button>/)[1]);
+  assert.match(row, / \$20\.50 \/ \$80$/, 'the row: ' + row);
 }
 
 module.exports = { proveCardSheetCentsTogether };

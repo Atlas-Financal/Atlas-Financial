@@ -41,15 +41,22 @@
       && paid.reasons.some(reason => PAYER_COVERAGE_GAPS.has(reason))
       && paid.reasons.every(reason => reason === 'paid-unavailable' || PAYER_COVERAGE_GAPS.has(reason));
   }
+  // A silent card feed also takes away the proof that nothing was repaid (card-period's repayment-zero-unproved). That is a gap in this
+  // reading, not a contradiction of the held spending. It proves no payment either (currentMinimumOnDatedActivity).
+  const UNPROVED_ZERO = new Set(['paid-unavailable', 'repayment-zero-unproved', 'no-confirmed-paying-side-payments']);
+  function unprovedZeroOnly(paid) {
+    return !!paid && paid.amount === null && Array.isArray(paid.reasons) && paid.reasons.includes('repayment-zero-unproved')
+      && paid.reasons.every(reason => UNPROVED_ZERO.has(reason) || PAYER_COVERAGE_GAPS.has(reason));
+  }
   function heldLineComplete(line, held) {
     return !!held && [held.target, held.stillToPayBack, held.paidBack].every(figure => heldCents(figure) !== null)
       && heldCents(line && line.minimum) === heldCents(held.minimum);
   }
   // Display veto only. Consume each dated purchase once so an identical
-  // second purchase is visible even when a separate credit hides net Spent.
+  // second purchase is visible even when a separate credit hides net Spent. A purchase whose category is not confirmed yet is one too.
   function hasNewPostedCharge(line, held) {
     const charges = rows => (Array.isArray(rows) ? rows : []).filter(row =>
-      row?.kind === 'charge' && !row.pending && Number.isFinite(row.amount));
+      (row?.kind === 'charge' || (row?.kind === 'movement-unconfirmed' && row.amount > 0)) && !row.pending && Number.isFinite(row.amount));
     const key = row => JSON.stringify([row.date, row.name, Math.round(row.amount * 100)]);
     const counts = new Map();
     for (const row of charges(held.transactions)) {
@@ -80,7 +87,8 @@
     if (reasons.some(reason => PAYING_SIDE_CONTRADICTIONS.has(reason))
       || (unconfirmedPayments || []).some(payment => payment && (payment.amount < 0 || payment.reason === 'card-payment-destination-conflict'))) return false;
     if (line.spent.amount !== null) return heldCardLineCoversPayerGap(line, held);
-    return !hasNewPostedCharge(line, held) && (heldCents(line.paidBack) !== null || payerGapOnly(line.paidBack));
+    return !hasNewPostedCharge(line, held) && (heldCents(line.paidBack) !== null || payerGapOnly(line.paidBack)
+      || unprovedZeroOnly(line.paidBack));
   }
   function estimateStackCredit(node) {
     if (Array.isArray(node)) return node.map(estimateStackCredit);
@@ -96,6 +104,26 @@
     const { observedAt, asOf: _asOf, ...datedLine } = held;
     const shown = { ...estimateStackCredit(datedLine), ...(line.noFeed === true ? { noFeed: true } : {}),
       deduction: line.deduction, activityObservedAt: observedAt };
+    // Yesterday's spending may stand; what was paid is today's to say, whichever other card is unread. No payment seen counts as
+    // an estimated zero, as on any line. Only a paying account nobody read today (the payer gap) leaves yesterday's payment.
+    const unproved = unprovedZeroOnly(line.paidBack);
+    const paidToday = unproved ? 0 : heldCents(line.paidBack);
+    const own = keys => { for (const key of keys) { if (Object.hasOwn(line, key)) shown[key] = line[key]; else delete shown[key]; } };
+    if (unproved || (paidToday !== null && paidToday !== heldCents(held.paidBack))) own(['minimumPaid', 'minimumCovered', 'minimumRemainder']);
+    if (paidToday !== null && paidToday !== heldCents(held.paidBack)) {
+      const owed = heldCents(held.target), bought = heldCents(held.spent), figure = cents => ({ amount: cents / 100, trust: 'estimated', reasons: [] });
+      own(['postedPaymentSent']);
+      for (const key of ['confirmedPaymentTotal', 'paymentAboveSpending', 'displayRepayment']) delete shown[key];
+      Object.assign(shown, { paidBack: figure(paidToday), paidToward: figure(paidToday), stillToPayBack: figure(Math.max(0, owed - paidToday)),
+        targetCovered: { value: paidToday >= owed, trust: 'estimated', reasons: [] } });
+      if (held.currentPurchaseRepayment && bought >= 0) {
+        shown.currentPurchaseRepayment = figure(Math.min(paidToday, bought));
+        shown.currentPurchaseRemainder = CardPeriodMovement.currentPurchaseRemainder(shown.spent, shown.currentPurchaseRepayment);
+        if (paidToday > 0) shown.confirmedPaymentTotal = figure(paidToday);
+      }
+      if (shown.activity) Object.assign(shown.activity, { payments: line.activity?.payments || [], pendingPayments: line.activity?.pendingPayments || [],
+        cardSide: line.activity?.cardSide || [] });
+    }
     if (!Array.isArray(line.activity?.payments) || !shown.activity
         || heldCents(line.paidToward) === null || line.paidToward.reasons?.includes('paid-unavailable-counted-as-zero')
         || heldCents(line.minimumPaid) === null || typeof line.minimumCovered?.value !== 'boolean') return shown;
@@ -518,7 +546,9 @@
         creditBreakdown = { basis: 'targets', total: cardHoldAmount(), stillToPayBack: cardHoldAmount(),
           rows: credit.lines.map(line => ({ debtId: line.id, amount: line.stillToPayBack?.amount ?? null,
             trust: line.stillToPayBack?.trust || 'unavailable' })) };
-      } else if (creditBreakdown && creditBreakdown.basis === 'targets' && activity?.start === view.start && activity.end === view.end) {
+      } else if (credit && activity?.start === view.start && activity.end === view.end && (creditBreakdown ? creditBreakdown.basis === 'targets'
+        // Another card with no reading leaves the whole deduction (and the breakdown) unpublished. It says nothing about this card's reading.
+        : cardCredit.adjusts === true && view.role === 'active' && !view.capturedClose)) {
         credit = { ...credit, lines: credit.lines.map(line => {
           const candidate = activity.cards.find(card => card.id === line.id);
           // #1669's thin card feed and BUILD 7's payer gap, under one rule (heldCardLineStandsIn above).

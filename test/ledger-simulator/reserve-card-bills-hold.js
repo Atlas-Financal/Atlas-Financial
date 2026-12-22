@@ -1,7 +1,7 @@
 'use strict';
 
-// #1916: the card may recognize a named reserve-funded payment, but that
-// payment cannot settle a minimum assigned to the separate Bills account.
+// Manual p.17: any household cash or reserve account is a valid payer, so a named reserve-funded payment settles the card's
+// minimum, and the assistant keeps the row in its list with 0 remaining (manual 17.5; this replaces #1916's hold).
 // Invented provider observations exercise the Stack and assistant together.
 const assert = require('node:assert/strict');
 const { world, date } = require('./household');
@@ -28,24 +28,27 @@ async function read({ payer, note = true, receipt = false, pending = false, more
   const bill = view.bills.find(row => row.id === 'sim-card-minimum');
   const card = view.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
   const packet = buildPacket({ data, periods, questionsMarkdown: '', env: {}, now: date(day) + 'T19:00:00Z' });
-  const packetBill = packet.forecast.currentPeriodAction.bills.find(row => row.id === 'sim-card-minimum');
-  return { billRemaining: bill.remaining, packetRemaining: packetBill.remaining,
+  // A payment to no known card leaves the whole reading unavailable: the assistant withholds its list (null), never a paid row.
+  const listed = packet.forecast.currentPeriodAction.bills?.filter(row => row.id === 'sim-card-minimum') ?? null;
+  if (listed) assert.equal(listed.length, 1, 'the assistant lists the card minimum exactly once, paid or not');
+  if (listed) assert.equal(listed[0].planned, 20, 'with the minimum it was due');
+  return { billRemaining: bill.remaining, packetRemaining: listed ? listed[0].remaining : null,
     cardPaid: card.paidBack.amount, cardCovered: card.minimumCovered.value };
 }
 
 async function proveReserveCardBillsHold() {
   for (const receipt of [false, true]) {
     assert.deepEqual(await read({ payer: 'reserve', receipt }),
-      { billRemaining: 20, packetRemaining: 20, cardPaid: 20, cardCovered: true },
-      'a named reserve-funded payment counts on Credit without releasing the Bills hold');
+      { billRemaining: 0, packetRemaining: 0, cardPaid: 20, cardCovered: true },
+      'a named reserve-funded payment settles the minimum, and the assistant still lists it');
     assert.deepEqual(await read({ payer: 'bills', receipt }),
       { billRemaining: 0, packetRemaining: 0, cardPaid: 20, cardCovered: true },
       'the same named payment from Bills clears its assigned hold');
   }
-  for (const config of [{ payer: 'reserve', note: false }, { payer: 'reserve', pending: true }]) {
+  for (const [config, packetRemaining] of [[{ payer: 'reserve', note: false }, null], [{ payer: 'reserve', pending: true }, 20]]) {
     const got = await read(config);
     assert.equal(got.billRemaining, 20, 'unassigned or pending reserve evidence leaves the hold');
-    assert.equal(got.packetRemaining, 20, 'the assistant agrees with the page');
+    assert.equal(got.packetRemaining, packetRemaining, 'the assistant never lists it as paid');
   }
 }
 

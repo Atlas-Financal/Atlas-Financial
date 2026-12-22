@@ -75,6 +75,7 @@ async function proveFractionalMinimumDoesNotHidePeer() {
   // Re-point, amendment 3.6: a card row with no known activity prints $0 on each side (display only), not a dash; the
   // refused fractional amount stays unknown in every total below (3.1-1), which is where the dash lives.
   assert.match(plain(row(mixed, bad)), /Invented second account \$0 \/ \$0$/, 'the affected due row prints $0 / $0 (3.6), never the refused 19.123');
+  assert.match(plain(row(valid, bad)), /Invented second account \$0 \/ \$19$/, 'where the same amount is readable, the row shows it (3.6)');
   assert.doesNotMatch(mixed.sheet(bad), /✓/, 'the refused amount cannot get a paid cue');
   assert.equal(mixed.stack.credit.totals.minimumsDue.amount, null);
   assert.equal(mixed.stack.credit.totals.minimumsPaidCapped.amount, null);

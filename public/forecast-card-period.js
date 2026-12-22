@@ -194,7 +194,7 @@
   // record (a copy) keeps the old every-card doubt.
   const unconfirmedDoubt = new WeakMap();
   // The ledger row behind an unassigned payment, for Forecast's own single-count check only. Kept here, in-process: it is an
-  // internal identifier, so it is never on the published row the browser receives (TL ruling, 2026-12-22).
+  // internal identifier, so it is never on the published row the browser receives (ruling of 2026-12-21).
   const payerCoverage = new WeakMap();
   const payerCoverageRefOf = payment => payerCoverage.get(payment) ?? null;
   const doubtsCard = (payment, id) => { const ids = unconfirmedDoubt.get(payment); return !ids || ids.includes(id); };
@@ -1967,11 +1967,20 @@
           && carry.cents > carry.settledCents) {
         target = { ...target, priorPurchaseRemaining: (carry.cents - carry.settledCents) / 100 };
       }
+      // The target above holds earlier purchases plus this period's own minimum. On the card's sheet a card owes the larger of its
+      // unpaid purchases and what is left of its minimum, never both (amendment 3.8): the same payments against that larger total.
+      // Published beside the amount only where the two differ, so it goes when a newer reading replaces the figure. Nothing else reads it.
+      const chargedCents = cents(baseTarget.newCharges);
+      const onceCents = carry && remainderCents !== null && chargedCents !== null && !returned && !hasUnassignedReversal
+        ? Math.max(cents(baseTarget.amount), carry.cents + chargedCents) : null;
+      const owingCents = onceCents === null ? null : Math.max(0, cents(issuerRemaining) || 0, onceCents - carry.settledCents
+        - Math.min(Math.max(0, onceCents - Math.max(carry.cents, carry.settledCents)), carry.currentPurchaseSettledCents));
       const stillToPayBack = zeroMinimumProved
         ? { amount: 0, trust: minimum.trust, reasons: [] }
         : remainderUnavailable
         ? { amount: null, trust: 'unavailable', reasons: coverageReasons }
-        : { amount: remainderCents / 100, trust: weakest(target.trust, repaymentProgress.trust), reasons: [] };
+        : { amount: remainderCents / 100, trust: weakest(target.trust, repaymentProgress.trust), reasons: [],
+          ...(owingCents !== null && owingCents < remainderCents ? { owing: owingCents / 100 } : {}) };
       // A lower-bound target can show the target is not yet covered, never that it is.
       const targetCovered = remainderUnavailable || chargesUnavailable || (overLimitUnknown && !(towardCents < targetCents))
         ? { value: 'unknown', trust: 'unavailable', reasons: coverageReasons.slice() }
@@ -2534,7 +2543,7 @@
       const provedZero = rowAmount(line.spent) === 0 && ROW_TRUST.includes(line.spent.trust)
         && Array.isArray(line.spent.reasons) && line.spent.reasons.length === 0;
       const unknown = HELD_ROW_UNKNOWN === 'zero' ? 0 : null; // R31 (ruling 6 revised): $0, never a dash
-      // With no spending reading at all, a known minimum due is what the card's total is known to be (TL ruling, 2026-12-22).
+      // With no spending reading at all, a known minimum due is what the card's total is known to be (ruling of 2026-12-21).
       const heldTotal = spent !== null && spent > 0 ? spent : provedZero ? 0 : spent === null && minimumDue > 0 ? minimumDue : unknown;
       return { paid: byAmount !== null && heldTotal !== null ? Math.min(byAmount, heldTotal) : paid !== null ? paid : unknown,
         total: heldTotal, held: true, exact };
@@ -2548,5 +2557,21 @@
     const side = k => (rows.some(row => row[k] === null) ? null : rows.reduce((sum, row) => sum + Math.round(row[k] * 100), 0) / 100);
     return { ...credit, lines, totals: { ...(credit.totals || {}), rowTotals: { paid: side('paid'), total: side('total') } } };
   }
-  return { payerCoverageRefOf, publishCreditRows, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer };
+  // The view a page draws. The current period publishes its {paid, total} pairs; a finished or upcoming one gets the same pairs from
+  // the same rule when it is drawn (rulings of 2026-12-21), so its published record stays exactly as it was. A saved close is
+  // returned untouched, and nothing here is read back by any other figure.
+  function creditDisplayView(view) {
+    const credit = view?.stackSummary?.credit;
+    if (!credit || !Array.isArray(credit.lines) || view.role === 'active' || view.capturedClose || credit.totals?.rowTotals) return view;
+    // Only the current period's lines carry creditDisplay; the same rule's keys go on these, so the row, its sheet and the heading
+    // print one paid figure. A minimum already covered in a period that has not begun was settled before it opens: $0, as in the
+    // current period (R31).
+    const lines = credit.lines.map(line => {
+      const keys = line && typeof line === 'object' && !line.creditDisplay && creditDisplayKeys(line);
+      const early = view.role === 'future' && line?.id !== 'heloc' && line?.minimumCovered?.value === true;
+      return keys || early ? { ...line, ...(keys ? { creditDisplay: keys } : {}), ...(early ? { minimumSettledBeforePeriod: true } : {}) } : line;
+    });
+    return { ...view, stackSummary: { ...view.stackSummary, credit: publishCreditRows({ ...credit, lines }) } };
+  }
+  return { payerCoverageRefOf, publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer };
 });

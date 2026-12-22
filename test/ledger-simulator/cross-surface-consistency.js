@@ -83,24 +83,27 @@ const WATERFALL_DEDUCTIONS = {
   savingsItemSpending: 'stackSummary.surplus.terms.savingsItemSpending',
 };
 
-function reconcileWaterfall(html, surplus, creditTotals) {
+function reconcileWaterfall(html, surplus, creditTotals, creditHtml) {
   const deductions = [...html.matchAll(/<li class="wf-line[^"]*" data-row="[^"]+">([\s\S]*?)<\/li>/g)]
     .map(([, row]) => row)
     .filter(row => row.includes('<span class="op" aria-hidden="true">−</span>'));
   const terms = Object.entries(surplus.terms).filter(([term]) => term !== 'income');
   const printed = terms.map(([term, value]) => {
     if (term === 'credit') {
-      // Since D3c the Credit line prints the planned-repayment totals, not the deduction: its two cells
-      // must equal the published capped paid total and the published minimums due, and the deduction
-      // itself enters the reconciliation from its published value, as the Surplus is unchanged.
-      const dueCell = 'data-source="stackSummary.credit.totals.minimumsDue.amount">';
-      const rows = deductions.filter(row => row.includes(dueCell));
-      assert.equal(rows.length, 1, 'one printed Credit line');
-      const paidCell = 'data-source="stackSummary.credit.totals.minimumsPaidCapped.amount">';
-      assert.equal(printedCents(rows[0].split(paidCell)[1].split('<')[0], term),
-        dollarsToCents(creditTotals.minimumsPaidCapped.amount, term), 'printed Credit paid equals its published capped total');
-      assert.equal(printedCents(rows[0].split(dueCell)[1].split('<')[0], term),
-        dollarsToCents(creditTotals.minimumsDue.amount, term), 'printed Credit planned equals its published minimums due');
+      // The Credit line is paid / total, the sum of the card rows (rowTotals), not the deduction, so the pair is checked against
+      // its published totals and against the printed rows, and the deduction itself enters the reconciliation from its published value.
+      const pairs = [...html.matchAll(/<span class="wf-of">([\s\S]*?)<\/button>/g)]
+        .map(([, cell]) => cell.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().match(/^(\S+) \/ (\S+)$/));
+      assert.equal(pairs.length, 1, 'one printed Credit line');
+      assert.ok(pairs[0], 'the Credit line is a pair of amounts');
+      const [paid, total] = pairs[0].slice(1).map(cell => printedCents(cell, term));
+      assert.deepEqual([paid, total], [dollarsToCents(creditTotals.rowTotals.paid, term), dollarsToCents(creditTotals.rowTotals.total, term)],
+        'printed Credit pair equals its published totals');
+      const cards = [...creditHtml.matchAll(/data-stack-sheet="card:[^"]+"[^>]*>([\s\S]*?)<\/button>/g)]
+        .map(([, card]) => card.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().match(/(\S+) \/ (\S+)$/));
+      assert.ok(cards.length > 0 && cards.every(Boolean), 'every Credit row prints a pair');
+      assert.deepEqual([1, 2].map(side => cards.reduce((sum, card) => sum + printedCents(card[side], term), 0)), [paid, total],
+        'the Credit rows add up to the Credit line');
       return dollarsToCents(value, term);
     }
     const source = WATERFALL_DEDUCTIONS[term];
@@ -143,7 +146,7 @@ async function observe(world, paid, held = 0) {
   const view = advice.payPeriodViews.find(period => period.role === 'active');
   assert.ok(view, 'Stack selected an active pay-period publication');
   const waterfall = stack.blockHtml('waterfall');
-  reconcileWaterfall(waterfall, view.stackSummary.surplus, view.stackSummary.credit.totals);
+  reconcileWaterfall(waterfall, view.stackSummary.surplus, view.stackSummary.credit.totals, stack.blockHtml('credit'));
   const creditHtml = stack.blockHtml('credit');
   const cardButton = /<button\b[^>]*data-stack-sheet="card:travelvisa"[^>]*>[\s\S]*?<\/button>/.exec(creditHtml)?.[0];
   const sheet = stack.sandbox.StackSheet.html(ctx, 'card:' + CARD);

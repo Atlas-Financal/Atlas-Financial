@@ -1,5 +1,5 @@
 'use strict';
-/* The Credit head's partial subtotal (Dot's FINISH #2307 7636657465) in a real browser: the visible note "Subtotal for: {cards}" sits
+/* The Credit head's partial subtotal (Dot's FINISH #2307 7636657465) in a real browser: the visible note "Subtotal for {cards}" sits
  * directly UNDER the repaid / spent pair in both the collapsed and the expanded card, wraps at a narrow width, and never overlaps the pair.
  * The markup is the real stack-credit.js output (rendered in a vm from an invented publication), laid out by the real public/stack*.css.
  * Invented data only. `node test/browser-stack-credit-partial-head.js`

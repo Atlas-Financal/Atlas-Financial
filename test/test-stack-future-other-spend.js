@@ -45,11 +45,10 @@ async function prove(reserve, mutate = false) {
     'the card prints the reserve');
   const sheet = page.sandbox.StackSheet.html(page.context(), 'budget:other-spend');
   // RP-BUDGET re-point, rule 3.1-1 (unsupported amounts show a dash; zero only when verified). A future period has no posted
-  // spending (row.spent is null above), so the sheet's Spent slot prints a dash, never a number: "Other Spend — / $70 Left $70".
-  // Was: nothing before the slash. The reserve and its remaining amount are unchanged (hand value: reserve 70, nothing spent,
-  // Left 70; and 95 / 95).
-  assert.match(strip(sheet), new RegExp('Other Spend\\s+\u2014\\s*\\/\\s*\\$' + reserve + '\\s+Left\\s+\\$' + reserve + '\\b'),
-    'the opened sheet prints a dash for the unknown future spend, then the same reserve and its published remaining amount');
+  // spending (row.spent is null above), so the sheet's Spent slot prints a dash, never a number: "Other Spend — / $70",
+  // and nothing after it: the sheet has no Left row (manual 10.2).
+  assert.match(strip(sheet), new RegExp('Other Spend\\s+\u2014\\s*\\/\\s*\\$' + reserve + '$'),
+    'the opened sheet prints a dash for the unknown future spend, then the same reserve, and no Left row');
   assert.doesNotMatch(strip(sheet), /Other Spend\s+\$\d/, 'no spending figure is invented for the future period');
   for (const rendered of [card[0], sheet]) {
     assert.doesNotMatch(rendered, /estimated|approximate|\u2265|\u2248|data-trust|\bestimated\b/i,

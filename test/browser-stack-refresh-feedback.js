@@ -61,6 +61,7 @@ const types = { '.js': 'application/javascript', '.css': 'text/css', '.html': 't
         return { text: el.textContent, fontSize: parseFloat(st.fontSize), color: st.color };
       });
       assert.equal(pending.text, 'Refreshing… Cancel');
+      assert.ok(await notice.getByRole('button', { name: 'Cancel', exact: true }).isVisible(), 'Cancel is a button that can be tapped');
       assert.equal(await notice.isVisible(), true);
       assert.equal(await asOf.textContent(), originalAsOf, 'the Budget on screen keeps its own time while the refresh is pending');
       assert.equal(await page.locator('[data-stack-credit-toggle]').isVisible(), true, 'the Budget on screen stays usable while the refresh is pending');

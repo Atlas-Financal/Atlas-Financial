@@ -2919,8 +2919,8 @@
         ...(displayBudgetReserve !== null ? { displayBudgetReserve } : {}),
         ...(displayPlan ? { displayPlan } : {}),
         ...(independentPurchaseCards ? { independentPurchaseCards } : {}),
-        ...(role === 'active' && cardAdjusts && beyondMinimum?.spendingCardExcess && Number.isSafeInteger(cardCredit.creditCents)
-          ? { creditCents: cardCredit.creditCents + beyondMinimum.spendingCardExcess, spendingExcessCents: beyondMinimum.spendingCardExcess } : {}),
+        ...(role === 'active' && beyondMinimum?.spendingCardExcess ? { spendingExcessCents: beyondMinimum.spendingCardExcess,
+          ...(cardAdjusts && Number.isSafeInteger(cardCredit.creditCents) ? { creditCents: cardCredit.creditCents + beyondMinimum.spendingCardExcess } : {}) } : {}),
         ...(displayMinimums ? { minimumDisclosure: true } : {}) });
       // CORE1: with the unheld reading, the card targets are read against the charges THAT reading's reserve already holds
       // (calculator overlap), so a purchase is never counted in both the Budget reserve and the Credit deduction.

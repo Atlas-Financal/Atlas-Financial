@@ -266,6 +266,12 @@ function proveStackSurplus(view, surplus, bills) {
         && t.mortgage === bills.mortgage && cents(t.credit) === credit,
       'authorized addition: a withheld surplus keeps each term equal to its independent value');
       if (t.savingsItemSpending !== undefined) assert.equal(t.savingsItemSpending, item, 'authorized addition: item spending term');
+      // A Balance After Deductions published beside the withheld surplus still closes on the proved terms.
+      const own = view.predictedEndingBalanceTerms;
+      if (view.balanceAfterDeductions !== null) assert.equal(cents(view.balanceAfterDeductions),
+        cents(t.income) - cents(t.bills) - cents(t.mortgage) - cents(t.credit) - cents(view.budgetHold) - cents(own.savingsItemSpending || 0)
+          - cents(own.heldOutflowSpending || 0) - cents(own.manualCardPaymentBeyondMinimum || 0),
+        'authorized addition: a withheld surplus: the Balance After Deductions beside it closes on its terms');
     } else {
       assert.equal(surplus.terms, null, 'authorized addition: a withheld surplus lists no terms when its basis is unproved');
     }

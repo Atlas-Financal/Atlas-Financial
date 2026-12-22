@@ -119,6 +119,7 @@ async function proveOneUnexpectedCardRowKeepsBudget() {
   assert.equal(dollars(spent.summary.surplus.amount), 163206, 'A: Surplus publishes unchanged (the invented 1234 is inside the one pot, 3.7)');
   const extra = spent.advice.paydayAllocation.extraDebt.allocated;
   assert.ok(Number.isFinite(extra) && dollars(extra) <= 17445, 'A: extra debt is a number, never above the control\'s 174.45');
+  assert.ok(dollars(extra) >= 16211, 'A: extra debt is not below 162.11 (174.45 less the invented 12.34): the purchase is not taken a third time');
 }
 
 module.exports = { proveOneUnexpectedCardRowKeepsBudget };

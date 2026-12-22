@@ -67,12 +67,12 @@ async function isolated(page, staticPhase = false) {
     const uncovered = shell.filter(el => !(el.id === 'tip' && !el.textContent.trim())
       && !el.closest('[inert]') && !el.closest('[aria-hidden="true"]'));
     const r = n.getBoundingClientRect();
-    return { shellCount: shell.length, uncovered: uncovered.map(el => el.id || el.className),
+    return { shell: ['header.site-head', 'p.running-build'].filter(sel => shell.some(el => el.matches(sel))), uncovered: uncovered.map(el => el.id || el.className),
       fullScreen: r.x === 0 && r.y === 0 && r.width === innerWidth && r.height === innerHeight,
       progressBars: document.querySelectorAll('[role="progressbar"]').length,
       notice: n.innerText, staticPhase };
   }, staticPhase);
-  assert.ok(state.shellCount > 3);
+  assert.deepEqual(state.shell, ['header.site-head', 'p.running-build'], 'the header and the build line are both on the page being checked');
   assert.deepEqual(state.uncovered, [], 'covered content stays inaccessible');
   assert.equal(state.fullScreen, true);
   assert.equal(state.progressBars, 0, 'indeterminate loading makes no percentage claim');
@@ -138,7 +138,12 @@ async function interrupted() {
   try {
     const cancel = s.page.getByRole('button', { name: 'Cancel', exact: true });
     await cancel.waitFor();
-    await cancel.click();
+    // While loading, Cancel is invisible and takes no taps (decision of 2026-11-20): only the keyboard reaches it.
+    const box = await cancel.boundingBox();
+    await s.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    assert.equal(await s.page.locator('[data-boot-notice]').getAttribute('class'), 'note-box is-loading', 'a tap on the scene does not cancel the load');
+    await cancel.focus();
+    await s.page.keyboard.press('Enter');
     late.release();
     await s.page.waitForFunction(() => document.querySelector('[data-boot-notice]')?.textContent.startsWith('Loading cancelled. Figures remain unavailable.'));
     await isolated(s.page);

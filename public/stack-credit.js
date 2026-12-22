@@ -46,12 +46,14 @@
   // The one Forecast reading per render: memoised on the ctx object the shell passes to every block, so the sheet
   // reads the same lines this card prints.
   const readings = new WeakMap();
+  // Forecast's creditDisplayView adds the {paid, total} pairs to a finished or upcoming period, whose published record has none.
+  const drawn = v => (typeof ForecastCardPeriod !== 'undefined' && ForecastCardPeriod.creditDisplayView ? ForecastCardPeriod.creditDisplayView(v) : v);
   function read(ctx) {
     if (!ctx || typeof ctx !== 'object') return null;
     if (readings.has(ctx)) return readings.get(ctx);
     let out = null;
     const views = ctx.recommendation && Array.isArray(ctx.recommendation.payPeriodViews) ? ctx.recommendation.payPeriodViews : [];
-    const view = views.find(v => v && v.start === ctx.selectedPeriodKey);
+    const view = drawn(views.find(v => v && v.start === ctx.selectedPeriodKey));
     const d = ctx.data;
     // The view's one card-target publication (desk ruling (E), #1573): Forecast builds it with the period and publishes it
     // as stackSummary.credit; the page never recomputes it.
@@ -384,8 +386,7 @@
     const when = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
     return '<details class="stack-credit-issues" data-stack-unconfirmed-payments><summary>Unassigned payments</summary>'
       + issues.map(p => {
-        const label = p.amount < 0 ? 'Reversal, card unidentified' : p.reason === 'card-payment-destination-conflict'
-          ? 'Conflicting card destinations' : 'Card unidentified';
+        const label = p.amount < 0 ? 'Reversal' : 'Card payment'; // named plainly, with no explanation on the page; the reason stays in the data
         const time = Date.parse(p.date + 'T12:00:00Z');
         return '<p>' + (Number.isFinite(time) ? esc(when.format(time)) + ' · ' : '') + label + ' ' + esc(progressMoney(p.amount, true)) + '</p>';
       }).join('') + '</details>';
@@ -472,8 +473,30 @@
     const spentPrinted = line.observedCharges || spentShown(line);
     const spentCents = num(amountOf(spentPrinted)) ? Math.round(amountOf(spentPrinted) * 100) : null;
     const paidCents = num(amountOf(payment)) ? Math.round(amountOf(payment) * 100) : null;
-    const sheetLeft = { amount: spentCents != null && paidCents != null ? Math.max(0, spentCents - paidCents) / 100 : null };
-    const together = [spentPrinted, payment, sheetLeft].map(amountOf);
+    // The card's own total can hold more than this period's spending: earlier purchases not yet repaid, and the amount over the
+    // limit. Each has its own row, and Still owing then reads what Forecast says is left of that total when it is the larger, so the
+    // sheet never says $0 owing beside a card that owes money. Forecast's owing counts unpaid purchases or the rest of the minimum,
+    // the larger and never both (amendment 3.8). Unknown stays a dash; nothing is added here.
+    const positive = amount => (num(amount) && amount > 0 ? { amount, trust: trustOf(line.target) } : null);
+    const earlier = line.cardActivityHold === true ? null : positive(line.target?.priorPurchaseRemaining);
+    const over = positive(line.target?.overLimitBy);
+    const whole = num(line.stillToPayBack?.owing) ? { ...line.stillToPayBack, amount: line.stillToPayBack.owing } : line.stillToPayBack;
+    const wholeTotal = amountOf(whole);
+    // Earlier purchases Forecast counts or still has to confirm, with no amount left published: a $0 would be a guess.
+    const unsettled = wholeTotal == null && (line.target?.priorPurchaseRepayment > 0
+      || (line.target?.reasons || []).includes('previous-card-purchases-to-confirm'));
+    const owing = own => {
+      const left = amountOf(own);
+      if (!earlier && !over) {
+        // The total included earlier purchases a payment has since reached: what is left of it is still owed.
+        const rest = line.target?.priorPurchaseRepayment > 0 && left != null && wholeTotal > left;
+        return rest ? whole : unsettled && left === 0 ? { amount: null } : own;
+      }
+      if (wholeTotal != null) return left != null && left >= wholeTotal ? own : whole;
+      return earlier || left === 0 ? { amount: null } : own;
+    };
+    const sheetLeft = owing({ amount: spentCents != null && paidCents != null ? Math.max(0, spentCents - paidCents) / 100 : null });
+    const together = [spentPrinted, payment, sheetLeft, earlier, over].filter(Boolean).map(amountOf);
     const exact = together.every(num) && together.some(n => !Number.isInteger(n));
     const item = (label, figure) => {
       const value = amountOf(figure);
@@ -483,11 +506,12 @@
     const tx = Array.isArray(line.transactions) ? line.transactions : [];
     const loan = line.id === 'heloc';
     const onlyMinimum = loan || (minimumOnlyRow(line) && amountOf(line.minimum) > 0);
+    const extra = (earlier ? item('Earlier purchases to repay', earlier) : '') + (over ? item('Over the limit by', over) : '');
     const rows = onlyMinimum
-      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : line.minimumPaid)) + item('Still owing', loan ? helocStillOwing(line) : line.minimumRemainder)
+      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : line.minimumPaid)) + extra + item('Still owing', loan ? helocStillOwing(line) : owing(line.minimumRemainder))
       : (!line.observedCharges ? item('Spent', spentShown(line)) + item('Paid back', payment)
         : item('Charges', line.observedCharges) + item('Paid back', payment))
-        + item('Still owing', sheetLeft);
+        + extra + item('Still owing', sheetLeft);
     return head('Credit', line.label || '')
       + (line.cardActivityHold === true && holdNote(line, formatDate) ? '<p>' + escape(holdNote(line, formatDate)) + '</p>' : '')
       + '<dl>' + rows

@@ -169,7 +169,7 @@ if (threads.isMainThread) (async () => {
     publish(memory, good);
     publish(memory, thin);
     assert.equal(read(thin.data).card.paidBack.amount, 17, 'the latest payer debit is known to the current calculation');
-    assert.equal(read(served(memory, thin)).card.paidBack.amount, 0, 'display keeps the earlier payer amount with its target');
+    assert.equal(read(served(memory, thin)).card.paidBack.amount, 17, 'today\'s payer amount stands beside the earlier purchases');
     const unsupported = observation('20');
     const activity = Forecast.cardActivityForDisplay(unsupported.data);
     const lastCard = activity.cards.find(card => card.id === cardId);

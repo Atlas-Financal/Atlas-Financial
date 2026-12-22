@@ -27,11 +27,12 @@ function paid(amount, date = '2026-09-30') {
       category_name: 'Transfer' }],
   ];
 }
-async function read(world, day, rows, { stale = false, minimum = 25, secondMinimum = null, cardBalance = null, statement = false } = {}) {
+async function read(world, day, rows, { stale = false, minimum = 25, secondMinimum = null, cardBalance = null, limit = null, statement = false } = {}) {
   const expectedStart = day === CLOSE ? BASE : NEXT;
   const input = world(rows, { asOf: day, minimumDate: '2026-09-25', identity, edit(candidate) {
     candidate.data.plan.obligations[0].amount = minimum;
     if (cardBalance !== null) candidate.payload.accounts[3].balance = cardBalance;
+    if (limit !== null) candidate.data.debts.find(debt => debt.id === 'travelvisa').limit = limit;
     if (secondMinimum !== null) candidate.data.plan.obligations.push({ ...candidate.data.plan.obligations[0],
       id: 'invented-next-card-minimum', date: '2026-10-11', amount: secondMinimum });
     // Only a shortfall against a statement minimum carries (Dale, #821 7551918654; #2379).
@@ -78,7 +79,11 @@ async function proveUnpaidCardPurchaseCarry() {
   const settled = await read(world, NEXT, [purchase, ...paid(100)]);
   assert.deepEqual([settled.line.target.amount, settled.line.stillToPayBack.amount], [0, 0]);
   assert.doesNotMatch(settled.sheet, /Earlier purchases to repay/);
-  assert.equal(settled.coverage.earlierPeriods.remaining, 25, 'cash reserve is not card repayment principal');
+  // The first 25 of what was paid met the minimum, so the Bills account still holds 100 - 75 = 25 for the purchase; the card itself carries
+  // nothing, 100 - 100.
+  assert.equal(settled.view.billsAccountPeriodBalance.additionalCardCash, 25, 'cash reserve is not card repayment principal');
+  const carried = reading => Array.from(reading.coverage.periods, row => [row.start, row.uncoveredCarried]);
+  assert.deepEqual(carried(settled), [[BASE, 0]], 'a settled period carries nothing');
 
   const stale = await read(world, NEXT, history, { stale: true });
   assert.notEqual(stale.line.balance.asOf, NEXT);
@@ -94,23 +99,37 @@ async function proveUnpaidCardPurchaseCarry() {
   const next = await read(world, NEXT, history);
   assert.equal(next.line.spent.amount, 0);
   assert.equal(next.line.paidBack.amount, 0);
-  assert.equal(next.coverage.earlierPeriods.remaining, 80);
-  assert.deepEqual([next.line.deduction.amount, next.view.stackSummary.surplus.amount, next.view.plannedPeriodClose],
-    [0, 850, 1225], 'no second cash deduction for a prior purchase');
+  assert.deepEqual(carried(next), [[BASE, 55]], '100 spent less 45 paid carries 55 once');
+  // Bills: 100 - (45 - 25) = 80 held for the purchase, once. 500 - 45 = 455 in the account, less 150 budget, less 80 = 225.
+  const bills = next.view.billsAccountPeriodBalance;
+  assert.deepEqual([bills.additionalCardCash, bills.observedCash, bills.amount], [80, 455, 225], 'the prior purchase is held once');
+  assert.deepEqual([next.line.deduction.amount, next.view.stackSummary.surplus.amount],
+    [0, 850], 'no second cash deduction for a prior purchase');
   assert.deepEqual([next.line.target.amount, next.line.stillToPayBack.amount, / \/ \$55<\/i>/.test(next.row)],
     [55, 55, false], 'one prior unpaid purchase remainder reaches Forecast (the row prints spent, 0 here, so not the carry: #2281 b); the sheet line below carries it');
-  assert.match(next.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*><span[^>]*>\$55<\/span>/);
+  assert.match(next.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*>\$55<\/dd>/);
 
   const latePair = paid(20, NEXT_LATE);
   const late = await read(world, NEXT_LATE, [...history, ...latePair], { secondMinimum: 30, statement: true });
   assert.deepEqual([late.line.minimum.amount, late.line.target.amount, late.line.paidBack.amount,
     late.line.stillToPayBack.amount, late.line.deduction.amount],
     [30, 85, 20, 65, 30], 'the confirmed minimum payment reduces the combined target exactly once');
-  assert.match(late.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*><span[^>]*>\$35<\/span>/);
+  assert.match(late.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*>\$35<\/dd>/);
 
   const cleared = await read(world, NEXT_LATE, [...history, ...paid(55, NEXT_LATE)], { secondMinimum: 60 });
   assert.ok(cleared.line.stillToPayBack.amount > 0, 'other minimum remains after clearing the earlier purchases');
   assert.doesNotMatch(cleared.sheet, /Earlier purchases to repay/, 'cleared carry is no longer claimed');
+
+  // Still owing on the sheet is the larger of the unpaid purchases and what is left of the minimum, never both (amendment 3.8), each after
+  // the payments. Forecast's own remainder of the combined target (minimum on top) is unchanged beside it: 60, 65 and 55.
+  // 55 paid: 55 - 55 = 0 of the purchases, 60 - 55 = 5 of the minimum. 20 paid: 55 - 20 = 35, and 30 - 20 = 10. 60 paid: 0 and 0.
+  const owes = reading => /<dt>Still owing<\/dt><dd[^>]*>([^<]*)</.exec(reading.sheet)[1];
+  assert.deepEqual([cleared.line.stillToPayBack.amount, owes(cleared)], [60, '$5'], 'the purchases are repaid: the rest of the minimum');
+  const minimumMet = await read(world, NEXT_LATE, [...history, ...paid(60, NEXT_LATE)], { secondMinimum: 60 });
+  assert.equal(owes(late), '$35', 'the 35 is after the 20 payment, so the payment does not come off it again');
+  assert.equal(minimumMet.line.stillToPayBack.amount, 55, 'Forecast: 115 less 60');
+  assert.equal(owes(minimumMet), '$0', 'both are covered by the one payment');
+  assert.equal(owes(next), '$55', 'nothing paid yet and no minimum: the earlier purchases');
 
   const backfill = await read(world, NEXT_LATE, [...history, ...latePair]);
   assert.deepEqual([backfill.line.target.amount, backfill.line.paidBack.amount,
@@ -142,7 +161,7 @@ async function proveUnpaidCardPurchaseCarry() {
   assert.deepEqual([pending.line.stillToPayBack.amount, disappeared.line.stillToPayBack.amount],
     [55, 55], 'an in-flight or disappeared payment cannot settle the carry');
 }
-module.exports = { proveUnpaidCardPurchaseCarry };
+module.exports = { proveUnpaidCardPurchaseCarry, read, loadWorld, paid, purchase, NEXT, NEXT_LATE };
 if (require.main === module) {
   proveUnpaidCardPurchaseCarry().then(() => console.log('PASS unpaid card purchase carry'))
     .catch(error => { console.error(error); process.exitCode = 1; });

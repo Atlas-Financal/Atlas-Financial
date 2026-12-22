@@ -26,6 +26,11 @@ const cases = [
     data: () => served({ mortgagePaidBefore: true }),
     expected: { bills: '$1,400 / $1,605', budget: '$444 / $730' },
   },
+  {
+    name: 'the same payment, tied to no bill, is a known $0 paid and never a tick',
+    data: () => served(),
+    expected: { bills: '$0 / $1,605', budget: '$444 / $730' },
+  },
 ];
 
 async function prove(browser, { name, data, period, expected }, mutant) {

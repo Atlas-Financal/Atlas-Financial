@@ -41,31 +41,27 @@ async function proveIssuerCutoffCredit() {
     const creditHtml = page.blockHtml('credit');
     const card = cardButton(creditHtml, 'travelvisa');
     const control = cardButton(creditHtml, 'cashback');
-    // #2281 (b): the rows print the proved repayment of current spending (none is proved in this invented world), so the paying-side 33 and 9 are
-    // asserted on the published lines and the rows print no Paid back amount; the minimum check below is what follows the issuer cutoff.
     const lines = view.stackSummary.credit.lines;
     assert.equal(lines.find(line => line.id === 'travelvisa').paidBack.amount, 33);
     assert.equal(lines.find(line => line.id === 'cashback').paidBack.amount, 9);
-    // Nothing was spent on either card this period and nothing is proved repaid against current spending, so each row reads "$0" (spent 0 prints no
-    // slash), never the paying-side 33 or 9.
     for (const id of ['travelvisa', 'cashback']) {
       const line = lines.find(item => item.id === id);
       assert.deepEqual([line.spent.amount, line.currentPurchaseRepayment.amount], [0, 0], id + ': nothing spent, nothing repaid');
     }
-    // Owner, 2026-12-10: spending proved zero means no pair on the row; the right side is the card's published minimum (or nothing).
-    assert.doesNotMatch(card + control, /aria-label="Paid back|stack-credit-x/, 'a proved-zero card prints no paid back figure');
-    assert.match(card, /stack-credit-mn">Minimum \$\d/);
-    assert.match(control, /stack-credit-mn">Minimum \$\d/);
-    assert.doesNotMatch(card + control, /\$33|\$9\b/, 'the rows print no paying-side amount');
-    assert.doesNotMatch(card + control, /aria-label="Minimum covered|stack-credit-tick/, 'the Credit rows print no check');
+    // Each row is paid / total: the confirmed payments to the card (17 + 16 = 33, and 9; never capped) over the larger of its
+    // spending (none) and its minimum (24, and 19).
+    const pair = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().match(/(\S+) \/ (\S+)$/).slice(1);
+    assert.deepEqual([pair(card), pair(control)], [['$33', '$24'], ['$9', '$19']], 'the Credit rows');
+    assert.doesNotMatch(card + control, /aria-label="Minimum covered|stack-credit-tick|Minimum \$/, 'the Credit rows print no check and no Minimum words');
+    // The sheets: what still counts after the issuer's cutoff decides Still owing, never the gross 33.
+    const owing = html => html.match(/<dt>Still owing<\/dt><dd[^>]*>(?:<span[^>]*>)?([^<]*)</)[1];
     const sheet = page.sandbox.StackSheet.html(ctx, 'card:travelvisa');
-    const covered = html => /<dt>To the minimum<\/dt><dd[^>]*>(?:(?!<\/dd>)[\s\S])*✓/.test(html);
-    assert.equal(covered(page.sandbox.StackSheet.html(ctx, 'card:cashback')), false, 'the control card\'s sheet shows no check');
-    assert.match(sheet, /<dt>Paid back<\/dt><dd[^>]*><span[^>]*>\$0</, 'the sheet\'s Paid back row is the proved repayment of current spending, $0 here');
-    assert.doesNotMatch(sheet, /<dt>Paid back<\/dt>.*?\$33/s, 'the sheet prints no paying-side amount');
-    marks.push(covered(sheet));
+    assert.equal(owing(page.sandbox.StackSheet.html(ctx, 'card:cashback')), '$10', 'the control card still owes 19 - 9');
+    assert.equal(owing(sheet), '$' + due, 'the sheet owes exactly the minimum still due after the cutoff');
+    assert.doesNotMatch(sheet, /✓/, 'and prints no check');
+    marks.push(owing(sheet) === '$0');
   }
-  assert.deepEqual(marks, [true, false, false], 'the card sheet\'s minimum check follows the issuer cutoff');
+  assert.deepEqual(marks, [true, false, false], 'the card sheet reads settled only while the issuer cutoff leaves nothing due');
 }
 
 module.exports = { proveIssuerCutoffCredit };

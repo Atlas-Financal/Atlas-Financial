@@ -384,10 +384,9 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   assert.equal(heldPacket.forecast.status, 'ok', 'the forecast stays available (Amendment 3.3, decision 2)');
   assert.equal(heldPacket.current.spendableHouseholdCash.value, null);
   // Surplus must be the same with and without the unknown 80. By hand it is 1,000 pay - 150 budget = 850: the 80 purchase covers the
-  // card's 25 minimum (Amendment 3.8: the larger of the two, never both) and sits inside the budget. 825 is what this branch prints,
-  // 25 low, until the change for Amendment 3.8 is in.
+  // card's 25 minimum (Amendment 3.8: the larger of the two, never both) and sits inside the budget.
   const without = Assistant.buildPacket({ data: run(world([['card', 80, null, 'purchase']])).observed.data, periods: null, questionsMarkdown: '' });
-  assert.deepEqual([heldPacket, without].map(p => p.forecast.payPeriodTotals.periods[0].stackSurplus.amount), [825, 825], 'the packet Surplus is the same with and without the unknown 80 (825 is the current reading; by hand 850)');
+  assert.deepEqual([heldPacket, without].map(p => p.forecast.payPeriodTotals.periods[0].stackSurplus.amount), [850, 850], 'the packet Surplus is the same with and without the unknown 80, 850 by hand');
 }
 // 13. A static (unobserved) plan with the canonical empty-opening policy stays
 // on the incumbent path: the standing rule alone is not card evidence.

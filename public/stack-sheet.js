@@ -24,8 +24,10 @@
   const date = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso) ? day.format(new Date(`${iso}T12:00:00Z`)) : '');
 
   let ctx = null, lastRow = null, container = null;
+  // Forecast's creditDisplayView adds the Credit pair to a finished or upcoming period, as the Credit card draws it.
+  const drawn = v => (typeof ForecastCardPeriod !== 'undefined' && ForecastCardPeriod.creditDisplayView ? ForecastCardPeriod.creditDisplayView(v) : v);
   const view = () => (ctx && ctx.recommendation && Array.isArray(ctx.recommendation.payPeriodViews)
-    ? ctx.recommendation.payPeriodViews.find(v => v && v.start === ctx.selectedPeriodKey) : null) || null;
+    ? drawn(ctx.recommendation.payPeriodViews.find(v => v && v.start === ctx.selectedPeriodKey)) : null) || null;
   // cls: the shell's trust treatment for the value (StackBlocks.estClass: now always ''), from the value's published trust.
   // labelCls: the same treatment for a label that carries a figure of its own (Credit's "Minimum $30").
   const row = (label, value, cls = '', labelCls = '') => {
@@ -323,7 +325,7 @@
       completedText: item.completed && num(item.completed.plannedCost) ? txMoney(item.completed.plannedCost) : null };
   }
 
-  // A household budget category: spent of planned, and what is left (or over) as Forecast publishes it.
+  // A household budget category: spent of planned, and what is over as Forecast publishes it.
   function budgetHtml(item, v) {
     // Completed periods never borrow today's target from a rebuild.
     const targetPublished = !(v.role === 'lookback' || v.timelineRole === 'past' || v.lookback === true)
@@ -334,16 +336,17 @@
     const spent = est(t.spent, v), planned = est(t.planned, v), rest = est(t.remaining, v);
     const spentClass = spent.trim(), plannedClass = planned.trim();
     // Spent and planned each carry their own treatment, side by side (never nested, so neither inherits the other's).
-    // The headline carries Spent and the budget; the list below carries one row, Left (Over when over budget).
+    // The headline carries Spent and the budget; the list below carries Over when over budget, never Left (manual 10.2).
     const groupNotices = !v?.capturedClose && Array.isArray(item.groupsToConfirm)
       ? item.groupsToConfirm.map(group => row('Transaction group · ' + date(group.date), '')).join('')
       : '';
+    const figures = (item.targetMissing === true && !v?.capturedClose ? row('Budget target', 'Missing: set it in Lunch Money') : '')
+      + (over ? row('Over', money(item.overspend), rest) : '');
     return head('Budget', item.label || '')
       + `<div class="stack-sheet-big stack-n"><span${spentClass ? ` class="${spentClass}"` : ''}>${num(item.spent) ? esc(money(item.spent)) : DASH}</span>`
       + `${targetPublished && num(item.planned) ? `<i${plannedClass ? ` class="${plannedClass}"` : ''}> / ${esc(money(item.planned))}</i>` : ''}</div>`
       // SEAM1-r2 D5 (principle 10): a target never set says what to fix, where the household sets it.
-      + '<dl>' + (item.targetMissing === true && !v?.capturedClose ? row('Budget target', 'Missing: set it in Lunch Money') : '')
-      + (over ? row('Over', money(item.overspend), rest) : row('Left', money(item.remaining), rest)) + '</dl>'
+      + (figures ? '<dl>' + figures + '</dl>' : '')
       + budgetTransactionsHtml(item, v)
       + (groupNotices ? '<dl data-stack-budget-group-status>' + groupNotices + '</dl>' : '')
       + budgetAlsoCountedHtml(item, v);

@@ -1625,10 +1625,9 @@
           // the minimum. Do not also classify a guessed excess as debt.
           const ownSync = Array.isArray(packet?.syncEvidence) ? packet.syncEvidence.filter(row => row?.id === account) : [];
           // A verified Bills payment can pay principal even when there are
-          // no purchases on this card. Only use the existing payer proof
-          // with a fresh feed and a single current-cycle cash obligation.
+          // no purchases on this card. Only use the existing payer proof with a
+          // single current-cycle cash obligation. The card's feed may be days old: the cash left Bills either way.
           const freshPrincipal = !cutoffMinimum && !period.refunds.length && billsIn > cashTarget
-            && (ownSync[0]?.cardLagDays == null || ownSync[0].cardLagDays === 0)
             && !unpostedInterest.has(account);
           const principalOnly = freshPrincipal && !purchased && !period.purchases.length && sortedPayments.length > 0;
           const notedOnly = billsNoteOnlyPeriods.has(paymentPeriodKey(account, start));
