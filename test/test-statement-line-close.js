@@ -127,7 +127,7 @@ for (const [kind, card, options] of KINDS) for (const [label, rows, before, duri
 
 // The period before was saved by an older version, which took less off for the early payment than today's would. What its close did not
 // take off is still to come off this period: once, and the same open, saved (by either writer) and reopened. The old close stays as it is.
-const Refresh = require('../scripts/period-history-refresh-capture'), Auto = require('../scripts/period-history-auto-capture');
+const Read = require('../scripts/period-history-read'), Refresh = require('../scripts/period-history-refresh-capture'), Auto = require('../scripts/period-history-auto-capture');
 const inputOf = x => ({ data: x.data, payload: x.payload, accountMap: x.accountMap, identity: x.identity, periods: [] });
 function archive(records, broken = false) {
   const store = { onLoss: () => () => {}, claimWindow: async () => true, retire: async () => {},
@@ -234,3 +234,50 @@ for (const writer of Object.keys(WRITERS)) for (const [kind, card, options] of K
   assert.deepEqual([saved.content.publication.closeStackSurplus.basis, saved.content.publication.closeStackSurplus.amount], ['posted-payday-transfer', 600]);
   assert.deepEqual(shown(x, records), [500, 600], 'reopened');
 });
+// The period before is saved on Nov 20 as calculated; its real transfer to Savings, 500, leaves on Nov 21 and is added to that close as a
+// correction. Its Surplus is then the 500, but what the close took off for the card is still what it said on Nov 20. By hand this period:
+// 850 less what is still to come off, the same as without the correction. When the close does not say what it took, nothing is given back.
+for (const [kind, card, options] of KINDS) for (const [label, rows, before, took, during] of [...OLDER, ['cannot say', [pay(60, NOV(16))], 790, 60, 790]])
+  test(`${kind}, a transfer correction after the close that took off ${label}`, async () => {
+    const moved = [['bills', 500, 'TO'], ['savings', -500, 'FR']].map(([account, amount, way]) => bank(account, amount, NOV(21), 'cash',
+      { payee: `AB987 TFR-${way} ACCT`, original_name: `AB987 TFR-${way} ACCT`, category_name: 'Transfer' }));
+    const world = day => reading(card, [...rows, ...moved], { ...options, day }), old = older(card, rows, options, before, took);
+    if (label === 'cannot say') old.content.publication.predictedEndingBalanceTerms = null;
+    const records = [old], first = structuredClone(old), nov21 = world(NOV(21));
+    await Refresh.captureOnce({ input: inputOf(nov21), store: archive(records), transferPeriods: [{ start: PAYDAYS[0], amount: 500 }], now: () => new Date(nov21.payload.fetchedAt) });
+    const correction = records.find(({ content }) => content.kind === 'actual-correction');
+    assert.equal(correction?.content.publication.balanceAfterDeductions, 500, 'the correction is saved');
+    assert.deepEqual(records[0], first, 'the close is not rewritten');
+    const again = structuredClone(correction);
+    again.content.publication.balanceAfterDeductions = 510;
+    for (const [saved, transfer] of [[records, 500], [[...records, again], 510]]) {
+      const reopened = async list => { const store = archive(list); return Read.recordsFrom(store, await store.read()); };
+      assert.deepEqual(shown(world('2026-12-03'), await reopened(saved)), [transfer, during], 'open');
+      for (const writer of Object.keys(WRITERS)) {
+        const all = structuredClone(saved), { close: closed } = await saveWith(writer, world(PAYDAYS[2]), all);
+        assert.deepEqual([closed?.content.sourceCompleteness.status, closed?.content.publication.closeStackSurplus?.amount], ['complete', during], writer + ' saves');
+        assert.deepEqual(shown(world(PAYDAYS[2]), await reopened(all)), [transfer, during], writer + ', reopened');
+      }
+    }
+  });
+// The close of the period before is listed, but its record comes back empty or is not that close: how much it took off is not known, so
+// nothing is saved, and the next good reading saves the figure by hand. A period that was never saved at all stops nothing: 850, as above.
+for (const writer of Object.keys(WRITERS)) for (const [label, spoil] of [['is empty', () => null], ['has no content', record => ({ ...record, content: null })],
+  ['has no publication', record => { delete record.content.publication; return record; }],
+  ['is of another period', record => { record.content.period = { ...record.content.period, start: '2026-10-23', end: '2026-11-05' }; return record; }]])
+  for (const kind of ['closing', 'actual-correction']) test(`${writer}, an earlier ${kind} that ${label}: nothing is saved`, async () => {
+    const [, card, options] = KINDS[1], rows = [pay(60, NOV(16))], x = reading(card, rows, options), records = [older(card, rows, options, 850, 0)];
+    if (kind === 'actual-correction') {
+      const correction = structuredClone(records[0]);
+      Object.assign(correction.content, { kind, reason: History.PAYDAY_TRANSFER_CORRECTION });
+      records.push(correction);
+    }
+    const store = archive(records), good = store.read, last = 'r' + (records.length - 1), listed = records.length;
+    store.read = async query => { const found = await good(query); return query?.revisionId === last ? spoil(found) : found; };
+    const result = await WRITERS[writer](x, store);
+    assert.deepEqual([result.closing, records.length], ['history-record-invalid', listed]);
+    if (kind === 'closing') {
+      const { close: saved } = await saveWith(writer, x, records);
+      assert.equal(saved.content.publication.closeStackSurplus.amount, 790, 'a good reading later');
+    }
+  });

@@ -1,20 +1,25 @@
 'use strict';
 // Finding 3 (switch rehearsal): the household moves its real surplus to savings every payday. The correction that
-// records the move was refused whenever anything else in the period was incomplete, such as an unpaid bill.
+// records the move was refused whenever anything else in the period was incomplete, such as a bill
+// whose payment is not proven.
 // Rule under test: the correction is judged on the proof of that transfer (both sides posted and paired, read from
 // complete posted coverage), not on unrelated bills. Invented data only.
 const assert = require('node:assert/strict');
-const { household, archive, visit, PAYDAYS } = require('./fixtures/saved-history-household');
+const { H, household, archive, visit, PAYDAYS } = require('./fixtures/saved-history-household');
 const History = require('../scripts/private-period-history');
 const Read = require('../scripts/period-history-read');
 
 let checks = 0;
 const eq = (a, b, m) => { assert.deepEqual(a, b, m); checks++; };
 const [A, PAYDAY] = PAYDAYS, SPEND = [['2026-10-12', 50]];
-// An invented hydro bill due inside the period with no payment seen: the period's bills are not complete.
-const unpaidBill = w => { w.bills = [...(w.bills || []), { id: 'hydro', label: 'Invented hydro', amount: 90, day: 15, anchor: '2026-10-15', frequency: 'monthly', confidence: 'estimated' }]; };
+// An invented hydro bill due inside the period, and a debit of its amount that day under another name. It might be the bill's payment,
+// and nothing proves it, so the period's bills are not complete. (A bill nobody paid is no gap: the record keeps it as still due.)
+const unprovenBill = w => {
+  w.transactions.push(H.lm({ date: '2026-10-15', amount: 90, account: 'chequing-a', category: 'Bills', payee: 'HYD 0012' }));
+  w.bills = [...(w.bills || []), { id: 'hydro', label: 'Invented hydro', amount: 90, day: 15, anchor: '2026-10-15', frequency: 'monthly', confidence: 'estimated' }];
+};
 const read = (day, more = {}) => household({ day, spend: SPEND, ...more });
-const both = [(w => w), unpaidBill];
+const both = [(w => w), unprovenBill];
 const facts = book => book.corrections().map(r => [r.content.period.start, r.content.publication.balanceAfterDeductions, r.content.publication.paydayTransferDate]);
 async function servedClose(book) {
   const lines = [], reader = Read.create({ env: { [Read.FLAG]: 'on' }, openStore: async () => book.store, log: l => lines.push(l), gate: { tryAcquire: () => () => {} } });
@@ -26,12 +31,12 @@ async function servedClose(book) {
 
 (async () => {
   for (const world of both) {
-    const book = archive(), unrelated = world === unpaidBill;
+    const book = archive(), unrelated = world === unprovenBill;
     await visit(read('2026-10-24'), book); // the close is saved before the move shows
     const before = structuredClone(book.table);
     eq(await servedClose(book), [1350, null, 'complete-at-capture'], 'before: the calculated 1,400 - 50');
     const moved = read('2026-10-26', { sweep: [PAYDAY, 612.34], tweak: world });
-    eq((await visit(moved, book, [{ start: A, amount: 612.34 }])).closing, 'appended', (unrelated ? 'with an unpaid bill' : 'clean') + ': the transfer is recorded');
+    eq((await visit(moved, book, [{ start: A, amount: 612.34 }])).closing, 'appended', (unrelated ? 'with a bill whose payment is not proven' : 'clean') + ': the transfer is recorded');
     eq(facts(book), [[A, 612.34, PAYDAY]], 'the real amount and date');
     eq(book.corrections()[0].content.sourceCompleteness.status, unrelated ? 'incomplete' : 'complete', 'the record still says what else was incomplete');
     eq(await servedClose(book), [612.34, PAYDAY, 'complete-at-capture'], 'the saved period shows the real surplus');
@@ -49,7 +54,7 @@ async function servedClose(book) {
   for (const [what, editPayload] of Object.entries(cut)) {
     const book = archive();
     await visit(read('2026-10-24'), book);
-    await visit(read('2026-10-26', { sweep: [PAYDAY, 612.34], tweak: unpaidBill, editPayload }), book, [{ start: A, amount: 612.34 }]);
+    await visit(read('2026-10-26', { sweep: [PAYDAY, 612.34], tweak: unprovenBill, editPayload }), book, [{ start: A, amount: 612.34 }]);
     eq([book.corrections().length, (await servedClose(book))[0]], [0, 1350], what + ': no correction');
   }
   // The rule itself, on one proved record: any sign of a cut-short read undoes the proof, an unrelated gap does not.
