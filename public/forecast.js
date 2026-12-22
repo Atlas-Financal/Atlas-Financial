@@ -1131,7 +1131,7 @@
     // D70 counts pending debits in their own period. A named card note keeps the existing exclusion.
     const destination = tx.cardPaymentNoteDestination;
     // Across a payday, early or late: the bill's own period reserves it, so its payment is not spent again here (BILL-02).
-    return Math.abs(diffDays(tx.date, nearDue.date)) <= 3
+    return (Math.abs(diffDays(tx.date, nearDue.date)) <= 3 || nearDue.late === true)
       && (tx.pending !== true || (typeof destination === 'string' && destination !== '' && destination !== 'unknown'));
   }
 
