@@ -745,6 +745,8 @@
         reason: 'heloc-capitalised-interest', includeReason: 'heloc-capitalised-interest',
       };
     }
+    // The rest of a late bill payment (withLateBillRest) is Other spending, whatever category the payment is filed in.
+    if (tx.beyondLateBill === true) return confirmationResult('beyond-late-bill');
     const label = normalizeCategoryLabel(tx.categoryLabel);
     // Every credit already returned 'refund' above, so a row under a refund /
     // reimbursement label here is a debit: money leaving. It is not an
