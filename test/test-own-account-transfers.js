@@ -195,6 +195,39 @@ for (const [label, rows] of [
   assert.equal(result.view.otherIncome.amount, 9, label);
 }
 
+// The bank can date the two sides a day apart. The one posted receipt of the same reference in the household's own cash settles
+// the debit; any other candidate, or a receipt that has not posted, leaves it unproved.
+const NEXT_DAY = '2026-08-19';
+const nextDay = { ...credit, date: NEXT_DAY };
+const dayApart = observe([debit, nextDay]);
+assert.equal(dayApart.movements.length, 1, 'a day apart, one posted receipt: one movement');
+assert.equal(dayApart.movements[0].destinationAccountId, WEEKLY);
+assert.deepEqual([dayApart.movements[0].sourceDate, dayApart.movements[0].destinationDate], [DAY, NEXT_DAY]);
+assert.equal(dayApart.view.balanceAfterDeductions, paired.view.balanceAfterDeductions);
+assert.equal(dayApart.view.billsAccountPeriodBalance.amount, 766.15);
+assert.equal(dayApart.view.billsAccountPeriodBalance.household.weeklyFunding, 26);
+assert.equal(dayApart.view.otherIncome.amount, 9);
+const inHeloc = { ...nextDay, providerTransactionId: 'heloc-in', providerAccountId: 'fake-heloc' };
+// A destination an earlier pair proved is not undone by a receipt of another day that is not this transfer.
+for (const other of [inHeloc, { ...nextDay, amount: -27 }]) {
+  const proved = observe([...learningPair, debit, other]);
+  const kept = proved.movements.filter(movement => movement.date === DAY);
+  assert.equal(kept.length, 1);
+  assert.deepEqual([kept[0].destinationAccountId, kept[0].destinationTransactionId], [WEEKLY, null]);
+}
+for (const [label, rows] of [
+  ['receipt in a line of credit', [debit, inHeloc]],
+  ['another receipt in a line of credit', [debit, nextDay, inHeloc]],
+  ['another pending receipt in a line of credit', [debit, nextDay, { ...inHeloc, pending: true, savingsPostingEvidence: 'pending' }]],
+  ['receipt outside the household', [debit, { ...nextDay, providerAccountId: 'fake-external' }]],
+  ['receipt still pending', [debit, { ...nextDay, pending: true, savingsPostingEvidence: 'pending' }]],
+  ['receipt posting unknown', [debit, { ...nextDay, savingsPostingEvidence: 'unknown' }]],
+]) {
+  const result = observe(rows);
+  assert.equal(result.movements.length, 0, 'a day apart, ' + label);
+  assert.equal(result.view.otherIncome.amount, 9, 'a day apart, ' + label);
+}
+
 const sourceRow = result => result.packet.transactions.find(tx => tx.atlasAccountId === BILLS && tx.date === DAY && tx.amount === 26);
 const pendingDebit = { ...debit, pending: true, savingsPostingEvidence: 'pending' };
 const pendingPair = observe([pendingDebit, pendingCredit]);
