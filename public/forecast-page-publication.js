@@ -877,6 +877,7 @@
       const dated = savings?.totals?.reasons?.includes('savings-balance-withdrawal-order-unconfirmed')
         && Number.isFinite(savings.totals.balance)
         ? stackSavings(view, result, asOf, plan, opts, true) : null;
+      ({ credit, creditBreakdown } = extraOnItsCard(view, credit, creditBreakdown, bills, surplus));
       // CORE1-r4 R29 (C8, TL prevention (a)): the page's current pay period (the active view, not a saved close) publishes the one
       // row model: each Credit line's {paid, total} and their sum. Display only; every other figure of the publication is unchanged,
       // and every other period keeps its Credit exactly as before.
@@ -914,6 +915,22 @@
     const cents = (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose && !figure.basis
       && Number.isFinite(figure.amount) ? unidentifiedPaymentCents(credit) : 0;
     return cents > 0 ? { ...figure, amount: (stackCents(figure.amount) - cents) / 100, trust: 'estimated', unassignedPayments: cents / 100 } : figure;
+  }
+  // Manual 17.1, Amendment 3.11: what was paid on a card beyond its purchases and minimum stays with that card. The Credit term takes it
+  // once; here the card's own deduction (paidBeyond) and the two totals say so too. Display only, and only where the lines then add up to
+  // that term to the cent; otherwise, or with a line withheld, nothing is written.
+  function extraOnItsCard(view, credit, breakdown, bills, surplus) {
+    const extra = new Map((periodCardCreditByPeriod.get(view)?.extraRows || []).map(row => [String(row.account), stackCents(row.amount)]));
+    const lines = extra.size && breakdown?.basis === 'targets' && credit?.lines || [], ids = new Set(lines.map(line => String(line.id)));
+    const term = Number.isFinite(surplus?.terms?.credit) ? surplus.terms.credit : breakdown?.total;
+    if (!lines.length || !Number.isFinite(term) || !lines.every(line => Number.isFinite(line.deduction?.amount))) return { credit, creditBreakdown: breakdown };
+    const shown = lines.map(line => { const paid = extra.get(String(line.id)) || 0;
+      return paid ? { ...line, deduction: { ...line.deduction, amount: (stackCents(line.deduction.amount) + paid) / 100, paidBeyond: paid / 100 } } : line; });
+    const sum = shown.reduce((cents, line) => cents + stackCents(line.deduction.amount), 0);
+    const unlined = (bills?.cardMinimums || []).reduce((cents, card) => cents + (ids.has(String(card.debtId)) ? 0 : stackCents(card.amount)), 0);
+    if (sum + unlined !== stackCents(term)) return { credit, creditBreakdown: breakdown };
+    return { credit: { ...credit, lines: shown, totals: { ...credit.totals, deduction: { ...credit.totals.deduction, amount: sum / 100 } } },
+      creditBreakdown: { ...breakdown, total: term } };
   }
   // Amendment 3.11: what a pay-down card's payments take off this period beyond its purchases and minimum (forecast-period-waterfall
   // payDownCash), less the part of it the unidentified payments (`refs`) already take off in full. Never the same payment twice.

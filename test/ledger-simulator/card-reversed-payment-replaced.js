@@ -56,6 +56,7 @@ async function read(rows, { asOf = TODAY, card = 'travelvisa', payDownOnly, due 
   const coverage = recommendation.cardPurchaseCoverage;
   // The page runs in its own realm: compare plain copies.
   const line = id => JSON.parse(JSON.stringify(view.stackSummary.credit.lines.find(row => row.id === id)));
+  // deducted: the 160 minimum and the cash that left Bills for the card beyond it: what the card takes off Surplus (Amendment 3.11).
   const cardFigures = id => ({ paidBack: line(id).paidToward.amount, still: line(id).stillToPayBack.amount,
     covered: line(id).minimumCovered.value, deducted: line(id).deduction.amount });
   return { line, one: cardFigures(card), two: cardFigures(second),
@@ -82,12 +83,12 @@ async function proveReversedPaymentReplaced() {
     const example = [...undone, ...pay(160, AGAIN), ...pay(15, AGAIN)];
     // (1) The example, with and without a part payment on the second card.
     same(await read(example), { page: READY(-375 - gone, 625 - gone), held: [], two: UNPAID_TWO,
-      one: { paidBack: 175, still: 0, covered: true, deducted: 160 }, bills: { one: ['PAID', 0], two: ['still due', 50] } }, 'example, ' + label);
+      one: { paidBack: 175, still: 0, covered: true, deducted: 175 + gone }, bills: { one: ['PAID', 0], two: ['still due', 50] } }, 'example, ' + label);
     same(await read([...example, manual(20, PART)]), { page: READY(-375 - gone, 625 - gone), held: [], two: PART_TWO,
-      one: { paidBack: 175, still: 0, covered: true, deducted: 160 }, bills: { one: ['PAID', 0], two: ['still due', 30] } }, 'example and a part-paid second card, ' + label);
+      one: { paidBack: 175, still: 0, covered: true, deducted: 175 + gone }, bills: { one: ['PAID', 0], two: ['still due', 30] } }, 'example and a part-paid second card, ' + label);
     // (2) Reversed and not replaced: nothing is paid back and the whole 160 is owed again. The paid check stays unknown, never paid.
     same(await read([...undone, manual(20, PART)], { asOf: '2026-09-22' }), { page: READY(-360 - gone, 640 - gone), held: [], two: PART_TWO,
-      one: { paidBack: 0, still: 160, covered: 'unknown', deducted: 160 }, bills: { one: ['still due', 160], two: ['still due', 30] } }, 'before the replacement, ' + label);
+      one: { paidBack: 0, still: 160, covered: 'unknown', deducted: 160 + gone }, bills: { one: ['still due', 160], two: ['still due', 30] } }, 'before the replacement, ' + label);
   }
 
   // The card's own list keeps every movement: 160 sent, 160 returned, 160 sent, 15 sent.
@@ -98,18 +99,18 @@ async function proveReversedPaymentReplaced() {
 
   // (3) A part payment of 100 after the reversal: 160 - 100 = 60 is still owed. The first 160 is not back: -360 - 160 and 640 - 160.
   same(await read([...pay(160, PAID), reversal(160, REVERSED), ...pay(100, AGAIN)]), { page: READY(-520, 480), held: [],
-    one: { paidBack: 100, still: 60, covered: 'unknown', deducted: 160 }, bills: { one: ['still due', 60], two: ['still due', 50] } }, 'a smaller replacement');
+    one: { paidBack: 100, still: 60, covered: 'unknown', deducted: 320 }, bills: { one: ['still due', 60], two: ['still due', 50] } }, 'a smaller replacement');
 
   // (4) Two equal payments and one reversal: 160 + 160 - 160 = 160. Exactly one is cancelled, whichever days they were sent.
   // On the same day the cash is not back yet: 160 more is gone. On different days it is.
   for (const [label, gone, rows] of [['same day', 160, [...pay(160, PAID), ...pay(160, PAID), reversal(160, REVERSED)]],
     ['different days', 0, [...pay(160, PAID), ...pay(160, AGAIN), reversal(160, '2026-09-25'), cashBack(160, '2026-09-25')]]]) {
     same(await read(rows), { page: READY(-360 - gone, 640 - gone), held: [], two: UNPAID_TWO,
-      one: { paidBack: 160, still: 0, covered: true, deducted: 160 }, bills: { one: ['PAID', 0], two: ['still due', 50] } }, 'two equal payments, ' + label);
+      one: { paidBack: 160, still: 0, covered: true, deducted: 160 + gone }, bills: { one: ['PAID', 0], two: ['still due', 50] } }, 'two equal payments, ' + label);
   }
   // Both reversed: 160 + 160 - 160 - 160 = 0. Neither 160 is back: -360 - 320 and 640 - 320.
   same(await read([...pay(160, PAID), reversal(160, REVERSED), ...pay(160, AGAIN), reversal(160, '2026-09-25')]), { page: READY(-680, 320), held: [],
-    one: { paidBack: 0, still: 160, covered: 'unknown', deducted: 160 }, bills: { one: ['still due', 160], two: ['still due', 50] } }, 'both payments reversed');
+    one: { paidBack: 0, still: 160, covered: 'unknown', deducted: 480 }, bills: { one: ['still due', 160], two: ['still due', 50] } }, 'both payments reversed');
 
   // (5) A reversal that ties to no payment holds its own card only. The page, the other card and Surplus stay up, and the minimum is
   // still owed in full: 100 of a 160 payment came back, or money came back that no payment on the page explains.
@@ -182,7 +183,7 @@ async function proveReversedPaymentReplaced() {
   const byHand = [manual(160, PAID, 'Triangle Mastercard'), reversal(160, REVERSED), cashBack(160, REVERSED, { category_name: 'Credit Card Payment' }),
     manual(160, AGAIN, 'Triangle Mastercard'), manual(15, AGAIN, 'Triangle Mastercard'), manual(20, PART)];
   same(await read(byHand, { card: 'triangle', payDownOnly: ['triangle', 'mbna'] }), { page: READY(-375, 625), held: [], two: PART_TWO,
-    one: { paidBack: 175, still: 0, covered: true, deducted: 160 }, bills: { one: ['PAID', 0], two: ['still due', 30] } }, 'a manual pay-down card');
+    one: { paidBack: 175, still: 0, covered: true, deducted: 175 }, bills: { one: ['PAID', 0], two: ['still due', 30] } }, 'a manual pay-down card');
 
   // (9) 200 paid, 40 beyond the minimum: -400 and 600. Then each side of the reversal arrives on its own day.
   const T200 = 'Triangle Mastercard', byName = { card: 'triangle', payDownOnly: ['triangle', 'mbna'] }, owed = ['still due', 160];

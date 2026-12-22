@@ -382,7 +382,7 @@ function proveStackCredit(view, credit, breakdown, surplus, unconfirmedCardIds =
         if (bounded) assert.ok(cents(line.deduction.target) >= cents(line.target.amount), 'authorized addition: a bounded deduction target is never below the line target');
         else assert.equal(cents(line.deduction.target), cents(line.target.amount), 'authorized addition: the deduction target is the line target');
         assert.equal(cents(line.deduction.target) - cents(line.deduction.countedOffset) - cents(line.deduction.beyondNetted),
-          cents(line.deduction.amount), 'authorized addition: target − countedOffset − beyondNetted is the deduction, per line');
+          cents(line.deduction.amount) - cents(line.deduction.paidBeyond || 0), 'authorized addition: target − countedOffset − beyondNetted, plus what was paid beyond it, is the deduction, per line');
       }
     }
     // OD-052: the Credit head's totals, worked here from the lines: Σ paid back over the lines with something to pay back

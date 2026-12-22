@@ -2914,6 +2914,7 @@
       // the spending card target. Include it once in the Stack Credit term,
       // leaving category spending and the amount still owed unchanged.
       if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
+        ...(cardAdjusts && beyondMinimum?.rows.length ? { extraRows: beyondMinimum.rows } : {}),
         ...(beyondMinimum?.cents > (beyondMinimum?.spendingCardExcess || 0) ? { payDownCents: beyondMinimum.cents - (beyondMinimum.spendingCardExcess || 0), payDownRows: beyondMinimum.rows } : {}), ...(overlap ? { closedMinimumOffset: overlap } : {}),
         ...(independentTerms ? { independentTerms } : {}),
         ...(displayBudgetReserve !== null ? { displayBudgetReserve } : {}),

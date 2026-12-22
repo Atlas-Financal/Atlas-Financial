@@ -21,7 +21,7 @@ const all = r => ({ page: r.page, one: r.one, two: r.two, bills: r.bills, held: 
 async function proveEqualPaymentsOwnDay() {
   const unpaidTwo = { paidBack: 0, still: 50, covered: false, deducted: 50 };
   // Five of 60 = 300: 160 pays the minimum, 140 is beyond it. Surplus -360 - 140 = -500, left 640 - 140 = 500.
-  const paidFive = { page: ready(-500, 500), one: { paidBack: 300, still: 0, covered: true, deducted: 160 }, two: unpaidTwo,
+  const paidFive = { page: ready(-500, 500), one: { paidBack: 300, still: 0, covered: true, deducted: 300 }, two: unpaidTwo,
     bills: { one: ['PAID', 0], two: ['still due', 50] }, held: [] };
   const first = () => times(3, () => receipt(60, D1)), second = () => times(2, () => receipt(60, D2));
   for (const [name, receipts] of Object.entries({ 'none of the five receipts has arrived': [],
@@ -47,8 +47,8 @@ async function proveEqualPaymentsOwnDay() {
   }
 
   // Two of 160 to each card. Card one is 160 beyond its minimum, card two 270 beyond: Surplus -360 - 430 = -790, left 210.
-  const bothPaid = { page: ready(-790, 210), one: { paidBack: 320, still: 0, covered: true, deducted: 160 },
-    two: { paidBack: 320, still: 0, covered: true, deducted: 50 }, bills: { one: ['PAID', 0], two: ['PAID', 0] }, held: [] };
+  const bothPaid = { page: ready(-790, 210), one: { paidBack: 320, still: 0, covered: true, deducted: 320 },
+    two: { paidBack: 320, still: 0, covered: true, deducted: 320 }, bills: { one: ['PAID', 0], two: ['PAID', 0] }, held: [] };
   for (const [name, day] of [['one day', D1], ['two days', D2]]) {
     assert.deepEqual(all(await read([sent(160, D1), sent(160, day), toTwo(160, D1), toTwo(160, day),
       receipt(160, D1), receipt(160, day), receiptTwo(160, D1), receiptTwo(160, day)], { second: 'cashback' })), bothPaid,
@@ -60,7 +60,7 @@ async function proveEqualPaymentsOwnDay() {
   // The row ids are fixed and the receipts swap theirs, so an order taken from the ids alone is wrong in one of the two.
   const withId = (row, id) => { row[4] = { ...row[4], id }; return row; };
   for (const days of [[D1, D2], [D2, D1]]) assert.deepEqual(all(await read([withId(sent(160, D1), 80001), withId(sent(160, D2), 80002),
-    ...days.map((day, i) => withId(receipt(160, day), 80003 + i)), reversal(160, D1)])), { page: ready(-520, 480), one: { paidBack: 160, still: 0, covered: true, deducted: 160 }, two: unpaidTwo,
+    ...days.map((day, i) => withId(receipt(160, day), 80003 + i)), reversal(160, D1)])), { page: ready(-520, 480), one: { paidBack: 160, still: 0, covered: true, deducted: 320 }, two: unpaidTwo,
     bills: { one: ['PAID', 0], two: ['still due', 50] }, held: [] }, 'the first of two equal payments is reversed');
   // One 160 on the last day of a pay period, one on the first day of the next, where the minimum is due. Only the second is this
   // period's. Its pay is in: Surplus 1000 - 150 - 160 - 50 = 640, and the same is left.

@@ -1363,11 +1363,11 @@
         }
         return { taken, left: cents };
       };
-      const ordinaryPurchase = row => {
+      const ordinaryPurchase = row => byRef.get(row.ref)?.pending === false && byRef.get(row.ref).savingsPostingEvidence === 'posted' && inBudget(row);
+      const inBudget = row => {
         const tx = byRef.get(row.ref);
         const kind = classifyCurrentPeriodTransaction(tx, plan, { packet });
-        return tx?.pending === false && tx.savingsPostingEvidence === 'posted'
-          && !tx.representedBill && kind.householdSpending === true && !kind.tagged
+        return !tx.representedBill && kind.householdSpending === true && !kind.tagged
           // A charge nobody has sorted yet is a purchase in Other spending, inside the Budget (Amendments 3.3, 3.11).
           && (kind.kind === 'unclassified' || (kind.kind === 'spend' && !kind.needsConfirmation));
       };
@@ -1625,7 +1625,11 @@
             && !refund.tx.annualFeeReversalOf && refund.tx.parentId != null
             && refund.original.date <= refund.tx.date && refunded === savingsCents(-refund.tx.amount)
             && sortedPayments.every(p => refund.tx.date < p.cash.tx.date && refund.tx.date < p.card.tx.date);
-          const chargeBase = purchased + interest - (netGroup ? refunded : 0);
+          // OD-029: a pending purchase is in this period's Budget too, so repaying it is no extra (3.11 (a)); one that may be a posted row's copy is not counted.
+          const pendingBought = ordered.filter(row => row.pending && row.accountId === account && periodOf(row.date) === start
+            && inBudget(row) && !period.purchases.some(posted => posted.amount === row.amount || (posted.date >= row.date
+            && byRef.get(posted.ref)?.displayedPayee === byRef.get(row.ref).displayedPayee))).reduce((sum, row) => sum + savingsCents(row.amount), 0);
+          const chargeBase = purchased + pendingBought + interest - (netGroup ? refunded : 0);
           // Savings can pay part of the minimum beside Bills (3.7). Its cents settle only the minimum and are no cost to Bills:
           // Bills' excess is Bills' own cents beyond the purchases or the part of the minimum Savings left open.
           const savingsPart = pair => !cutoffMinimum && savingsLegOf(pair.cash.tx) && !savingsMatches.has(pair) && confirmedCardPaymentNote(pair, account);

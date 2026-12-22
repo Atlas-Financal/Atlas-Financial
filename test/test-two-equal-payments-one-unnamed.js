@@ -64,7 +64,7 @@ async function read(rows, { silent = false, payDownOnly } = {}) {
         check(`${amount} twice, ${first} first, ${apart} day(s) apart, ${receipts ? 'with' : 'without'} receipts`,
           await read([...debits, ...(receipts ? [receipt(amount, day), receipt(amount, later)] : [])]),
           { status: 'rendered', surplus, unnamed: amount, left, now: null, coverage: 'ready', held: receipts ? [CARD] : [],
-            first: [true, amount, 160], second: [false, 0, 50] });
+            first: [true, amount, amount], second: [false, 0, 50] });
       }
     }
   }
