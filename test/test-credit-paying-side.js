@@ -107,7 +107,7 @@ function checkPrinted(page, { rows, head }) {
     const row = creditLineHtml(page, line.id);
     assert.ok(row, line.id + ' appears on the rendered Credit card');
     assert.equal(pairIn(row, line.id + ' row'), pairText(expected), line.id + ': the printed row');
-    // The row prints no check (owner, Dale, 2026-12-02).
+    // The row prints no check (owner, 2026-12-02).
     assert.equal(/Minimum covered|stack-credit-tick/.test(row), false);
     assert.equal(cardFigure(dropdown, line.id), pairText(expected), line.id + ': the dropdown row');
   }

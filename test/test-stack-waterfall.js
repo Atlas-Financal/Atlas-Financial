@@ -4,17 +4,18 @@
  *
  * public/stack-waterfall.js prints the selected pay period's waterfall
  * (three income lines, Total income, − Bills, − Budget, − Mortgage, − Credit,
- * = Surplus or Deficit after deductions), Credit opening in place to one row
+ * = Surplus after deductions), Credit opening in place to one row
  * per card minimum. This proves, on invented data only:
  *   1. each amount cell names its source, and its text is that published value
  *      formatted, digit for digit (independent formatter here), including each
  *      per-card minimum row once Credit is opened;
- *   2. no money appears on the block outside a sourced cell (so nothing is
- *      summed or derived on the page);
+ *   2. no money appears on the block outside a sourced cell, except the Credit
+ *      pairs (each card's paid / held, and their sum), which must be exactly
+ *      Forecast's published pair;
  *   3. an unpublished value prints nothing for its row (F8), never $0: a saved
  *      close's withheld lines, a withheld bills split, a withheld surplus;
- *   4. the slab reads Deficit after deductions, with a true minus, only when
- *      the published surplus is negative;
+ *   4. the slab is always named Surplus after deductions; a true minus and the
+ *      negative style appear only when the published surplus is below zero;
  *   5. the period is chosen by its start date (the key), else the current one;
  *   6. the block registers with the Stack shell as 'waterfall';
  *   7. on a real Forecast recommendation for an invented harness world, every
@@ -37,13 +38,13 @@ const ok = (cond, label, detail = '') => {
 const FILE = path.join(__dirname, '..', 'public', 'stack-waterfall.js');
 // 6. Registration: a shell registry present before the file loads receives it.
 const registered = [];
-// The block prints through the shell's one money format, so the stub carries the real shell's StackBlocks.money.
+// The block prints through the shell's one money format, so the stub carries the real shell's money and creditPairMoney.
 const shellMoney = (() => {
   const sandbox = { window: {}, location: { search: '' }, URLSearchParams, Intl, Map, Number, String, Object, Array, JSON, Math, console };
   require('node:vm').runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-shell.js'), 'utf8'), sandbox);
-  return sandbox.window.StackBlocks.money;
+  return sandbox.window.StackBlocks;
 })();
-globalThis.StackBlocks = { register: (name, fn) => registered.push([name, fn]), money: shellMoney };
+globalThis.StackBlocks = { register: (name, fn) => registered.push([name, fn]), money: shellMoney.money, creditPairMoney: shellMoney.creditPairMoney };
 const W = require(FILE);
 
 // Independent of the block and the shell: the equation uses exact cents,
@@ -64,6 +65,35 @@ const unescape = s => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&g
 const cells = html => [...html.matchAll(/<span class="n" data-source="([^"]+)"( data-unpublished="true")?>([^<]*)<\/span>/g)]
   .map(m => ({ source: m[1], unpublished: !!m[2], text: unescape(m[3]) }));
 const MONEY = /[−+]?\$[\d,]+(?:\.\d+)?/g;
+
+// The Credit pairs name no source, so each is checked here against what Forecast publishes, then taken out of the money count.
+// A card holds one amount, the larger of its purchases and its minimum (rule 3.8). With no Credit lines published nothing is known
+// to be paid and nothing to be bought, so the pair is $0 / the minimum; an unknown side is a dash, and nothing known at all is $0.
+const pairText = pair => pair.map(v => (typeof v === 'number' ? fmtExact(v) : '\u2014')).join(' / ');
+const plain = html => unescape(html.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+function creditPairs(html, view) {
+  const summary = view.stackSummary || {}, lines = summary.credit && summary.credit.lines, wrong = [];
+  const published = Array.isArray(lines)
+    ? new Map(lines.filter(l => l && l.creditRow).map(l => [l.id, [l.creditRow.paid, l.creditRow.total]]))
+    : new Map(((summary.bills && summary.bills.cardMinimums) || []).filter(m => m.amount !== 0).map(m => [m.debtId, [0, m.amount === null ? 0 : m.amount]]));
+  let count = 0;
+  const rest = html.replace(/<li class="wf-card"[^>]*data-debt-id="([^"]*)"[^>]*>[\s\S]*?<\/li>/g, (row, id) => {
+    if (/data-source=/.test(row)) return row;
+    const shown = plain((/<span class="wf-card-ratio">([\s\S]*)<\/span><\/span><\/li>$/.exec(row) || [])[1] || ''), pair = published.get(unescape(id));
+    count++;
+    if (!pair || shown !== pairText(pair)) wrong.push([id, shown, pair]);
+    return '';
+  }).replace(/<span class="wf-of">(?:(?!data-source=|<\/button>)[\s\S])*?<\/button>/g, head => {
+    const totals = summary.credit && summary.credit.totals && summary.credit.totals.rowTotals, shown = plain(head);
+    if (!totals || shown !== pairText([totals.paid, totals.total])) wrong.push(['head', shown, totals]);
+    return '</button>';
+  }).replace(/ (?:title|aria-description)="Credit deduction: ([^"]*)"/g, (attr, shown) => {
+    const surplus = summary.surplus || {}, held = (surplus.deductions || surplus.terms || {}).credit;
+    if (typeof held !== 'number' || unescape(shown) !== fmtExact(held)) wrong.push(['title', shown, held]);
+    return '';
+  });
+  return { rest, wrong, count, expected: published.size };
+}
 
 function fakeContainer() {
   const c = { innerHTML: '', handlers: [] };
@@ -98,8 +128,11 @@ function proveSourced(html, view, label) {
   ok(wrong.length === 0, `${label}: every printed amount is its named published value`, JSON.stringify(wrong));
   const blankWrong = cs.filter(c => c.unpublished && (c.text !== '' || typeof readPath(view, c.source) === 'number'));
   ok(blankWrong.length === 0, `${label}: a blank cell is exactly an unpublished value`, JSON.stringify(blankWrong));
-  const printed = (html.match(MONEY) || []).length;
-  ok(printed === published.length, `${label}: no money is printed outside a sourced cell`, `${printed} amounts, ${published.length} sourced`);
+  const credit = creditPairs(html, view);
+  ok(credit.wrong.length === 0 && credit.count === credit.expected, `${label}: every card row and the Credit head print Forecast's published pair`,
+    JSON.stringify([credit.wrong, credit.count, credit.expected]));
+  const printed = (credit.rest.match(MONEY) || []).length;
+  ok(printed === published.length, `${label}: no other money is printed outside a sourced cell`, `${printed} amounts, ${published.length} sourced`);
   return cs;
 }
 
@@ -120,13 +153,13 @@ console.log('1–2. Every amount is a named published value');
   c.clickCredit();
   const open = proveSourced(c.innerHTML, view, 'Credit open');
   const cardCells = open.filter(x => /cardMinimums/.test(x.source));
-  ok(cardCells.length === 0 && !/\$\s*(?:25|10)\b/.test(c.innerHTML.slice(c.innerHTML.indexOf('<ul class="wf-cards"'))),
-    'opened, Credit lists one row per card but prints no Bills minimum: no published paid back or total exists here', JSON.stringify(cardCells));
+  ok(cardCells.length === 0, 'opened, no card row reads the Bills list as a Credit source', JSON.stringify(cardCells));
   ok(/<b>Invented card A<\/b>/.test(c.innerHTML) && /<b>triangle<\/b>/.test(c.innerHTML),
     'each card row is named by its debt label, else its id');
   const cardRows = [...c.innerHTML.matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)].map(m => m[1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
-  ok(cardRows.join('|') === 'Invented card A — / —|triangle — / —' && !/<small/.test(c.innerHTML),
-    'each card row is its name and unavailable paid / total, never the minimum, no descriptor word (owner, 2026-12-02)', cardRows.join('|'));
+  // Nothing bought, nothing paid: each card holds its minimum, 25 and 10.25, which is the 35.25 the Credit line takes off.
+  ok(cardRows.join('|') === 'Invented card A $0 / $25|triangle $0 / $10.25' && !/<small/.test(c.innerHTML),
+    'each card row is its name, $0 paid and the minimum it holds, no descriptor word (owner, 2026-12-02)', cardRows.join('|'));
   ok(/aria-expanded="true"/.test(c.innerHTML) && !/<ul class="wf-cards" hidden>/.test(c.innerHTML), 'the toggle reports itself open');
   c.clickCredit();
   ok(/<ul class="wf-cards" hidden>/.test(c.innerHTML), 'a second click closes it');
@@ -160,8 +193,8 @@ console.log('3. Unpublished values print nothing (F8)');
   W.render(shown, ctxOf([fullView()]));
   const shownSlab = /<div class="wf-slab[^"]*" data-row="surplus">([\s\S]*?)<\/div>\s*<\/section>/.exec(shown.innerHTML);
   ok(shownSlab && !/wf-dash/.test(shownSlab[1]), 'a published surplus has no dash');
-  // The Bills minimums are never a Credit figure: whether a card's minimum is published (mbna) or not (triangle), with no
-  // published Credit row each card shows its name and unavailable paid / total (two dashes), never $0 and never the minimum.
+  // With no published Credit row a card holds its published minimum (mbna, 25). Where that is not published either (triangle),
+  // nothing at all is known about the card, and nothing known prints $0.
   const gap = fullView();
   gap.stackSummary.bills.cardMinimums = [{ debtId: 'mbna', amount: 25 }, { debtId: 'triangle', amount: null }];
   const g = fakeContainer();
@@ -169,9 +202,8 @@ console.log('3. Unpublished values print nothing (F8)');
   proveSourced(g.innerHTML, gap, 'unpublished card minimum');
   const gapRows = [...g.innerHTML.matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)].map(m => m[1]);
   const gapText = gapRows.map(r => r.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
-  ok(gapRows.length === 2 && gapText.join('|') === 'Invented card A — / —|triangle — / —' && gapRows.every(r => (r.match(/class="wf-dash"/g) || []).length === 2)
-    && !/\$0(?![\d.,])/.test(gapRows.join('')) && !/\$\s*25\b/.test(gapRows.join('')),
-    'a card with no published Credit row shows two dashes, never $0 and never its Bills minimum (published or not)', gapText.join('|'));
+  ok(gapRows.length === 2 && gapText.join('|') === 'Invented card A $0 / $25|triangle $0 / $0' && !/wf-dash/.test(gapRows.join('')),
+    'a card with no published Credit row holds its minimum, and $0 when no minimum is published either', gapText.join('|'));
   const none = fakeContainer();
   W.render(none, ctxOf([{ id: 'x', start: '2026-10-09', timelineRole: 'current' }]));
   ok(cells(none.innerHTML).every(x => x.unpublished) && !MONEY.test(none.innerHTML), 'a period with no stackSummary prints no amount at all');
@@ -180,16 +212,16 @@ console.log('3. Unpublished values print nothing (F8)');
   ok(/data-unpublished="true"/.test(missing.innerHTML) && !MONEY.test(missing.innerHTML), 'an unknown key selects no period and prints nothing');
 }
 
-console.log('4. Surplus or Deficit, from the published sign');
+console.log('4. Always Surplus after deductions; the published sign sets the minus and the style');
 {
   const neg = fullView();
   neg.stackSummary.surplus.amount = -120.4;
   const html = W.html(ctxOf([neg]), {});
-  ok(/Deficit after deductions/.test(html) && /class="wf-slab neg"/.test(html)
-    && /data-source="stackSummary.surplus.amount">−\$120\.40</.test(html), 'a negative surplus reads Deficit after deductions, −$120.40');
+  ok(/Surplus after deductions/.test(html) && !/Deficit/.test(html) && /class="wf-slab neg"/.test(html)
+    && /data-source="stackSummary.surplus.amount">−\$120\.40</.test(html), 'a negative surplus keeps the name Surplus after deductions, with the negative style and −$120.40');
   const zero = fullView();
   zero.stackSummary.surplus.amount = 0;
-  ok(/Surplus after deductions/.test(W.html(ctxOf([zero]), {})) && /data-source="stackSummary.surplus.amount">\$0</.test(W.html(ctxOf([zero]), {})),
+  ok(/Surplus after deductions/.test(W.html(ctxOf([zero]), {})) && !/wf-slab neg/.test(W.html(ctxOf([zero]), {})) && /data-source="stackSummary.surplus.amount">\$0</.test(W.html(ctxOf([zero]), {})),
     'a published zero is a Surplus of $0 (it is published, so it prints)');
 }
 
@@ -226,9 +258,13 @@ console.log('7. A real Forecast recommendation (invented harness world)');
     W.render(c, { data, plan: data.plan, recommendation: rec, selectedPeriodKey: view.start, Forecast: F });
     c.clickCredit();
     const cs = cells(c.innerHTML);
-    const bad = cs.filter(x => !x.unpublished && x.text !== fmtCell(x.source, readPath(view, x.source)));
-    const leaked = (c.innerHTML.match(MONEY) || []).length !== cs.filter(x => !x.unpublished).length;
-    if (!bad.length && !leaked) periods++;
+    // A card row's side with nothing known prints $0 and stays marked unpublished (amendment 3.6); any other unpublished cell is blank.
+    const nothingKnown = x => x.unpublished && x.text === '$0' && /^stackSummary\.credit\.lines\.\d+\./.test(x.source) && readPath(view, x.source) == null;
+    const bad = cs.filter(x => (x.unpublished ? x.text !== '' && !nothingKnown(x) : x.text !== fmtCell(x.source, readPath(view, x.source))));
+    const credit = creditPairs(c.innerHTML, view);
+    const leaked = (credit.rest.match(MONEY) || []).length !== cs.filter(x => !x.unpublished || nothingKnown(x)).length;
+    if (!bad.length && !leaked && !credit.wrong.length) periods++;
+    else console.log('        ' + view.start, JSON.stringify([bad, credit.wrong, (credit.rest.match(MONEY) || []).length, cs.filter(x => !x.unpublished).length]));
   }
   ok(periods === (rec.payPeriodViews || []).length && periods > 3,
     `every period of the recommendation prints only its published values (${periods} periods)`);
@@ -459,7 +495,9 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
   ok(!/savings-item|Savings items/.test(snapOut) && !/\$200/.test(snapOut) && /As of Jan 25/.test(snapOut),
     'a snapshot period prints no Savings items line and no deduction amount, whatever deductions are published');
 
-  // A real Forecast recommendation (invented harness world: $1,400 payroll, $400 Budget hold, a linked $200 savings item).
+  // A real Forecast recommendation (invented harness world: $1,400 payroll, $400 Budget, $400 of groceries, and $200 in a category
+  // linked to a savings goal). A goal purchase has no deduction of its own (amendment 3.5): only an exact tag makes it the goal's, and
+  // a category does not, so the $200 is Budget spending. Budget is the larger of 400 and 400 + 200, and Surplus is 1,400 − 600 = 800.
   {
     const H = require('./acceptance/harness.js');
     const F = require('../public/forecast.js');
@@ -469,14 +507,15 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
     w.savingsPool = { value: 1000 };
     w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
     w.transactions.push(H.lm({ date: '2026-10-12', amount: 200, category: 106, account: 'chequing-a', payee: 'Invented outfitter' }));
+    w.transactions.push(H.lm({ date: '2026-10-11', amount: 400, category: 'Groceries', account: 'chequing-a', payee: 'Invented market' }));
     const { data, packet, error } = H.dataOf(w);
     if (error) throw error;
     const rec = F.recommend(data.plan, w.asOf, { debts: data.debts, currentPeriodActuals: packet });
     const cur = rec.payPeriodViews.find(v => v.start === '2026-10-09');
     const render = (v, mod) => (mod || W).html({ data, plan: data.plan, recommendation: rec, selectedPeriodKey: v.start, Forecast: F }, {});
     const s = sumsOnScreen(render(cur));
-    ok(cur && cur.stackSummary.surplus.terms.savingsItemSpending === 200 && cur.stackSummary.surplus.amount === 800
-      && s.total === 1400 && s.surplus === 800 && s.minus.includes(200) && reconciles(s),
+    ok(cur && cur.stackSummary.surplus.terms.savingsItemSpending === undefined && cur.stackSummary.surplus.amount === 800
+      && s.total === 1400 && s.surplus === 800 && s.minus.includes(600) && !/savings-item/.test(render(cur)) && reconciles(s),
     'on the real Forecast publication: the printed rows add up to the published +$800 Surplus', JSON.stringify([cur && cur.stackSummary.surplus, s]));
     let checked = 0, withheld = 0;
     const broke = [];
@@ -570,15 +609,19 @@ async function proveOverduePayroll() {
 
   function expectWaterfall(page, incomeCents, label) {
     // Only $300 groceries and $100 restaurants in the invented fixture.
-    const surplusCents = incomeCents == null ? null : incomeCents - (30_000 + 10_000);
+    // A payday that is late counts as $0 until it arrives: its own line stays blank, Total income is $0 and Surplus is 0 − 300 − 100 = −400.
+    const late = incomeCents === 'late', totalCents = late ? 0 : incomeCents;
+    const surplusCents = totalCents == null ? null : totalCents - (30_000 + 10_000);
     const markup = page.blockHtml('waterfall');
     const sourced = new Map(cells(markup).map(cell => [cell.source, cell]));
-    for (const [key, amount] of [['dale', incomeCents], ['total', incomeCents], ['surplus', surplusCents]]) {
-      const cell = sourced.get(W.LINE_SOURCES[key]);
+    for (const [key, amount] of [['dale', late ? null : incomeCents], ['total', totalCents], ['surplus', surplusCents]]) {
+      // With payday late the $0 is the income Surplus was worked out from; the period publishes no income of its own.
+      const cell = sourced.get(late && key === 'total' ? 'stackSummary.surplus.terms.income' : W.LINE_SOURCES[key]);
       assert.ok(cell, label + ' ' + key);
       assert.equal(cell.unpublished, amount == null, label + ' ' + key);
       assert.equal(cell.text, amount == null ? '' : fmtExact(amount / 100, key === 'surplus'), label + ' ' + key);
     }
+    assert.equal(/class="wf-slab neg"/.test(markup), surplusCents < 0, label + ' negative style');
     if (incomeCents == null) assert.match(markup, /Surplus after deductions<\/div>[^\n]*class="wf-dash"[^>]*>\u2014<\/span>/u, label);
   }
 
@@ -599,7 +642,7 @@ async function proveOverduePayroll() {
     assert.equal(payroll.businessDaysLate, businessDaysLate);
     assert.equal(payroll.actual, null);
     assert.equal(payroll.pendingDepositHint === true, deposits.length > 0);
-    expectWaterfall(page, null, day + ' unreceived');
+    expectWaterfall(page, 'late', day + ' unreceived');
     assert.equal(view.stackSummary.billsAccount.now.amount, 2000);
     assert.equal(view.budgetHold, 400);
     assert.match(page.blockHtml('cards'), /data-stack-card="billsacct"[^>]*><summary[^>]*>[^\n]*?\$2,000</);
@@ -622,7 +665,12 @@ async function proveOverduePayroll() {
   }
 
   const beyond = await render('2026-10-14', [credit('2026-10-13', 1350)]);
-  expectWaterfall(beyond.page, null, 'out-of-window credit without recurring qualification');
+  // The 1,350 did arrive in Bills, but on the second business day after payday and with nothing tying it to that payday. It counts
+  // once, as Other income, and the payday stays to confirm: 0 + 1,350 = 1,350, and Surplus is 1,350 − 400 = 950.
+  const beyondCells = new Map(cells(beyond.page.blockHtml('waterfall')).map(cell => [cell.source, cell]));
+  assert.equal(beyond.payroll.depositStatus, 'to-confirm');
+  assert.deepEqual(['dale', 'other', 'total', 'surplus'].map(key => beyondCells.get(W.LINE_SOURCES[key]).text), ['', '$1,350', '$1,350', '+$950'],
+    'an out-of-window credit counts once, as Other income');
   const unknown = await render('2026-10-14', [], { unknown: true });
   expectWaterfall(unknown.page, null, 'unknown scheduled income');
   const ambiguous = await render('2026-10-27', [
@@ -632,7 +680,8 @@ async function proveOverduePayroll() {
   assert.equal(ambiguous.payroll.actual, null);
   assert.equal(ambiguous.payroll.depositStatus, 'to-confirm');
   assert.equal(ambiguous.view.incomeTrust, 'estimated');
-  expectWaterfall(ambiguous.page, null, 'ambiguous payroll keeps incumbent hold-off');
+  // Two deposits could each be the Oct 23 pay. Neither is identified, so neither allows spending (rule 3.3, decision 4): income is $0.
+  expectWaterfall(ambiguous.page, 'late', 'ambiguous payroll counts as $0');
   ok(true, 'the real Stack qualifies overdue payroll and Surplus against the independent invented ledger');
 }
 

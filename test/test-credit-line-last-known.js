@@ -11,7 +11,7 @@
  *   1. Warm, then a newer same-household, same-period refresh whose card feed is thin (charges withheld): the retained
  *      Travel line shows; the Credit line is 92, estimated, the sum of the rows shown; the head is $25 / $117; deduction,
  *      Surplus and the payday decision equal the thin observation read cold.
- *   2. Cold (never known): the row and the Credit line are withheld (a dash), never $0.
+ *   2. Cold (never known): the row prints what is known, 25 paid of the 25 minimum; what is left is withheld, never $0.
  *   3. Genuinely newer evidence (a $12 charge): the current reading wins (104), nothing retained.
  *   4. Contradictory evidence (a reversal): withheld even with a warm reading.
  *   5. The paying account's sync fails while charges stay the same (lead disposition on #1671): the earlier coherent line
@@ -95,6 +95,20 @@ function read(data, F = Forecast) {
   const s = view.stackSummary;
   return { result, view, s, line: s.credit.lines.find(l => l.id === 'travelvisa') };
 }
+// What the page prints, "paid / total": the head and Travel's row in the Credit stack, then the Credit line and Travel's row in the
+// waterfall. By hand (amendments 3.6 and 3.8): paid = the known payments; total = the larger of the purchases shown and the minimum
+// due; nothing known prints $0; the head adds the rows, and no other card has any activity here.
+function printed(page) {
+  const pair = (html, pattern) => {
+    const part = pattern.exec(html);
+    const found = part && /(?:\$[\d,.]+|—) \/ (?:\$[\d,.]+|—)$/.exec(part[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    return found && found[0];
+  };
+  const stack = page.blockHtml('credit'), wf = page.sandbox.StackWaterfall.html(page.context(), { creditOpen: true });
+  return [pair(stack, /data-stack-credit-total[^>]*>([\s\S]*?)<span class="stack-credit-go"/), pair(stack, /data-stack-sheet="card:travelvisa"([^\n]*?)<\/button>/),
+    pair(wf, /data-row="credit"([\s\S]*?)<\/button>/), pair(wf, /data-debt-id="travelvisa"([\s\S]*?)<\/li>/)];
+}
+const allFour = value => JSON.stringify([value, value, value, value]);
 // Warm memory, then the given newer refresh, served as the page reads it.
 function warmThen(options) {
   const memory = Memory.create();
@@ -151,23 +165,19 @@ function membersAgree(r, label) {
     'the payday decision and the current action are the current observation\'s');
   const page = await loadStackPage({ data: thinCase.data });
   ok(page.status() === 'rendered', 'the Stack page renders the served data');
-  // #2281 (b): a retained (held) line carries no proved repayment of current spending (Forecast withholds it, as it withholds the deduction),
-  // so the stack head's two current-spending totals are withheld and the head reads one dash. The retained 25 / 117 stay published on the
-  // totals (asserted above) but no longer reach the head; the row for the held Travel line reads its dash for repaid over the retained 117.
-  ok(held.s.credit.totals.currentRepaid.amount === null && held.s.credit.totals.currentSpent.amount === null
-    && /data-stack-credit-total data-unpublished>—</.test(page.blockHtml('credit')) && !/\$25|\$117/.test(page.blockHtml('credit').split('stack-credit-exp')[0].replace(/<[^>]*>/g, ' ')),
-  'the page head reads one dash, never the retained $25 / $117 (a held line has no proved repayment)');
-  const wf = page.sandbox.StackWaterfall.html(page.context(), { creditOpen: true });
-  ok(/data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$25</.test(wf)
-    && /data-debt-id="travelvisa"[\s\S]*?lines\.\d+\.minimumPaid\.amount">\$25<[\s\S]*?lines\.\d+\.minimum\.amount">\$25</.test(wf)
-    && !/Left/.test(wf),
-    'the page\'s Credit line shows the planned-repayment sum $25 / $25 and the Travel row shows $25 / $25 since D3c (its 25 minimum, paid in full; the head keeps $25 / $117), with no "Left"');
+  // The retained line: 25 paid of max(117, 25) = 117.
+  ok(JSON.stringify(printed(page)) === allFour('$25 / $117'), 'both heads and both Travel rows print the retained $25 / $117', JSON.stringify(printed(page)));
+  // Surplus by hand: 1000 income - 150 groceries allowance = 850. The 117 bought is inside the 150, and the 25 paid is inside the 117.
+  ok(held.s.surplus.amount === 850, 'Surplus is 850', JSON.stringify(held.s.surplus.amount));
 
   console.log('2. Cold: never known, so new charges and coverage are withheld');
   ok(cold.line.spent.amount === null && cold.line.target.newCharges === null
     && cold.line.targetCovered.value === 'unknown' && cold.line.targetCovered.trust === 'unavailable'
-    && cold.line.stillToPayBack.amount === 0 && cold.s.creditBreakdown.stillToPayBack.amount === 0,
-    'with an exact minimum payment and no warm reading, new charges and coverage stay withheld while the exact remainder is $0');
+    && cold.line.stillToPayBack.amount === null && cold.line.stillToPayBack.reasons.includes('new-charges-unavailable')
+    && cold.s.creditBreakdown.stillToPayBack.amount === null,
+    'with an exact minimum payment and no warm reading, what is left is withheld with its reason: the charges are not known, so 25 - 25 = 0 is only a lower bound');
+  const coldPage = await loadStackPage({ data: thinCase.thin.data });
+  ok(JSON.stringify(printed(coldPage)) === allFour('$25 / $25'), 'cold, both heads and both rows print the known 25 paid of the known 25 minimum', JSON.stringify(printed(coldPage)));
   membersAgree(cold, 'cold');
 
   console.log('3. Genuinely newer evidence wins');
@@ -200,9 +210,7 @@ function membersAgree(r, label) {
     && JSON.stringify(payer.s.credit.unconfirmedPayments) === JSON.stringify(payerCold.s.credit.unconfirmedPayments),
     'the deduction, Surplus, payment evidence and decisions stay on the current (gap) observation');
   const payerPage = await loadStackPage({ data: payerCase.data });
-  const payerWf = payerPage.sandbox.StackWaterfall.html(payerPage.context(), { creditOpen: true });
-  ok(/data-stack-credit-total data-unpublished>—</.test(payerPage.blockHtml('credit'))
-    && /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$25</.test(payerWf), 'the stack head reads a dash (a retained line has no proved repayment, #2281 b; it read $25 / $117), and the waterfall Credit line still sums the retained line (its $25 planned repayment, paid)');
+  ok(JSON.stringify(printed(payerPage)) === allFour('$25 / $117'), 'the retained line prints $25 / $117 in both heads and both Travel rows', JSON.stringify(printed(payerPage)));
   // Never carried across changed charges, a reversal, a cold start or another household; newer complete data replaces it.
   const changed = read(warmThen({ payerSyncFailed: true, extra: true }).data);
   ok(!changed.line.activityObservedAt && changed.s.creditBreakdown.stillToPayBack.amount === null, 'a payer gap with changed charges (129): not carried, a dash');
@@ -237,8 +245,8 @@ function membersAgree(r, label) {
   const read2 = file => readFile(path.join(ROOT, file), 'utf8');
   const engine = sources => { const c = { console }; c.window = c; vm.createContext(c);
     for (const f of ['public/display-name.js', ...CORE_ENGINE_PATHS]) vm.runInContext(sources(f), c); return c.Forecast; };
-  const pay = (amount, date) => [['bills', amount, date, 'cash'], ['card', -amount, date, 'credit']];
-  const rolled = world(pay(20, '2026-09-26'), { asOf: '2026-10-05', minimumDate: '2026-09-25' });
+  // The payment is named by its note. A card credit of unknown purpose would refuse the retained line by itself, and the gate would go untested.
+  const rolled = world([['bills', 20, '2026-09-26', 'cash', { notes: 'card payment: Travel Visa' }]], { asOf: '2026-10-05', minimumDate: '2026-09-25' });
   const o = Live.fromObservation(rolled).data;
   const completedOf = F => {
     const base = { debts: o.debts, currentPeriodActuals: o.liveOverlay.currentPeriodActuals };
@@ -259,17 +267,17 @@ function membersAgree(r, label) {
     'the completed row keeps Forecast\'s published 5 (25 − 20), the Credit line 5 over the 25 minimum', JSON.stringify([real.b.rows, real.b.total]));
   const publicationPath = 'public/' + PAGE_PUBLICATION_SCRIPT;
   const fsrc = readForecastPagePublicationSource();
-  const ungated = fsrc.replace("creditBreakdown && creditBreakdown.basis === 'targets' && activity?.start", 'creditBreakdown && activity?.start');
+  const ungated = fsrc.replace("&& (creditBreakdown ? creditBreakdown.basis === 'targets'", '&& (creditBreakdown ? true');
   const mut = completedOf(engine(file => (file === publicationPath ? ungated : read2(file))));
-  ok(ungated !== fsrc && mut.line.activityObservedAt && mut.b.rows.find(r => r.debtId === 'travelvisa').amount === 117,
-    'MUTANT: without the gate the completed period takes the retained 117, which the check above rejects');
+  ok(ungated !== fsrc && mut.line.activityObservedAt && mut.b.rows.find(r => r.debtId === 'travelvisa').amount === 97,
+    'MUTANT: without the gate the completed period takes the retained charges (117 − 20 paid from Bills = 97), which the check above rejects');
 
   console.log('7. Mutant: the breakdown reading the observation\'s own lines');
   const ownLines = fsrc.replace('    const lines = displayCredit.lines;\n', '    const lines = entry.credit.lines;\n');
   const F2 = engine(file => (file === publicationPath ? ownLines : read2(file)));
   const m = read(thinCase.data, F2);
-  ok(ownLines !== fsrc && m.line.stillToPayBack.amount === 92 && m.s.creditBreakdown.stillToPayBack.amount === 0,
-    'MUTANT: the Credit line drops to $0 while the Travel line still shows 92, which section 1 rejects');
+  ok(ownLines !== fsrc && m.line.stillToPayBack.amount === 92 && m.s.creditBreakdown.stillToPayBack.amount === null,
+    'MUTANT: the Credit line loses its figure while the Travel line still shows 92, which section 1 rejects');
 
   console.log('8. Mutants: each restores the payer-gap dash');
   const noSwap = fsrc.replace('    if (line.spent.amount !== null) return heldCardLineCoversPayerGap(line, held);', '    if (line.spent.amount !== null) return false;');
