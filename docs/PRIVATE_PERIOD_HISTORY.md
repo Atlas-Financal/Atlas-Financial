@@ -634,8 +634,9 @@ opening, or the close plus the released hold. Acceptance 5.8 reads the
 last-day figure as the close and stays open for that decision.
 
 `scripts/period-history-read.js` attaches the archive's records to the
-browser's `/data.json` as `periodHistory`. It is off unless
-`ATLAS_PERIOD_HISTORY_CAPTURE` is exactly `on`, the same switch as capture.
+browser's `/data.json` as `periodHistory` whenever the archive database is
+configured. A hold (`ATLAS_PERIOD_HISTORY_CAPTURE` anything but exactly `on`)
+blocks every write to the archive and the saved picture, but not this read.
 `withHistory()` never throws and never waits on the store. It serves the last
 completed read, or nothing, and starts one background read when that read is
 older than ten minutes. A failed or slow read serves the page exactly as it

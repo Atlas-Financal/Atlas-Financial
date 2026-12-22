@@ -1,6 +1,6 @@
 'use strict';
 // Read side of the period-history archive (#818). Invented records only.
-//   R1 off by default: no store contact, the document is unchanged
+//   R1 off when no archive is configured: no store contact, the document is unchanged; held is read-only
 //   R2 first attach serves nothing and starts one background read; the next
 //      attach carries the records, minimal fields only
 //   R3 a failed, hanging or throwing store never throws, never delays and
@@ -54,6 +54,32 @@ const ok = (value, label) => { assert.ok(value, label); checks++; };
     const s = storeOf(ROWS), r = Read.create({ env, openStore: s.open, log: () => {} });
     const doc = { meta: { asOf: '2026-10-14' } };
     ok(r.withHistory(doc) === doc && s.calls.open === 0, 'off: unchanged document, no store contact');
+  }
+
+  // Held (switch rehearsal, Finding 5): the archive is configured and the switch is anything but exactly 'on'. Saved
+  // periods are still read; nothing is written, and only reads ever reach the store.
+  const URL_ENV = require('../scripts/private-period-history-postgres').ENV_NAME;
+  const HOUSEHOLD = require('./fixtures/saved-history-household'), Capture = require('../scripts/period-history-refresh-capture');
+  for (const flag of [undefined, 'off', 'ON', 'on ']) {
+    const env = { [URL_ENV]: 'postgresql://invented', ...(flag === undefined ? {} : { [Read.FLAG]: flag }) };
+    const used = new Set(), s = storeOf(ROWS), doc = { meta: { asOf: '2026-10-14' } };
+    const spied = async () => new Proxy(await s.open(), { get: (t, k) => { if (typeof k === 'string' && k !== 'then') used.add(k); return t[k]; } });
+    const held = Read.create({ env, openStore: spied, log: () => {}, gate: SessionGate.create() });
+    const first = held.withHistory(doc);
+    ok(first.periodHistoryStatus?.status === 'unavailable', 'held ' + flag + ': before the first read the page says so');
+    await settle(); await settle();
+    ok(held.withHistory(doc).periodHistory?.length === 2, 'held ' + flag + ': saved periods are served');
+    ok([...used].sort().join() === 'read,retire', 'held ' + flag + ': the store is only read');
+    let started = 0;
+    const writer = Capture.create({ spawn: () => { started++; throw new Error('no worker'); }, log: () => {}, gate: SessionGate.create() });
+    const refresh = HOUSEHOLD.household({ day: '2026-10-27' });
+    const offered = writer.offer({ canonical: refresh.data, evidence: { payload: refresh.payload }, env, day: '2026-10-27' });
+    await settle();
+    ok(offered === 'disabled' && started === 0, 'held ' + flag + ': a refresh still saves nothing');
+  }
+  for (const env of [{ [URL_ENV]: '' }, { [URL_ENV]: '  ', [Read.FLAG]: 'off' }]) {
+    const s = storeOf(ROWS), doc = { meta: {} };
+    ok(Read.create({ env, openStore: s.open, log: () => {} }).withHistory(doc) === doc && s.calls.open === 0, 'no archive configured: nothing to read');
   }
 
   // R2 + R4

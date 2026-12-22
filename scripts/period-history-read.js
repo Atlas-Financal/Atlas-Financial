@@ -3,8 +3,9 @@
 // period records to the browser's /data.json as `periodHistory`, so Forecast
 // can reprint a completed pay period as it closed.
 //
-// Same activation switch as capture: off unless ATLAS_PERIOD_HISTORY_CAPTURE
-// is exactly 'on'. withHistory() is synchronous, never throws and never waits on
+// Reads whenever the archive is configured. ATLAS_PERIOD_HISTORY_CAPTURE blocks
+// every write unless it is exactly 'on'; a hold does not hide what was already
+// saved, and this module only ever reads. withHistory() is synchronous, never throws and never waits on
 // the store: it serves the last completed read (or nothing) and, when that
 // read is older than REFRESH_MS, starts one background read. A failed or slow
 // read leaves the served document exactly as it would be without history.
@@ -14,6 +15,8 @@ const Forecast = require('../public/forecast');
 const { paydayCorrection, paydayTransferAmount, closeNotFinal } = require('./private-period-history');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
+const URL_ENV = 'ATLAS_PERIOD_HISTORY_DATABASE_URL';
+const readable = env => !!env && (env[FLAG] === 'on' || (typeof env[URL_ENV] === 'string' && env[URL_ENV].trim() !== ''));
 const REFRESH_MS = 10 * 60 * 1000;
 const READ_TIMEOUT_MS = 60000;
 const PROVISIONAL_TRUST = ['balanceAfterDeductionsTrust', 'afterBillsTrust', 'budgetHoldTrust', 'incomeTrust',
@@ -128,7 +131,7 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
     return loading;
   }
   async function prepareBudgetHold(data) {
-    if (env?.[FLAG] !== 'on' || records || !Forecast.budgetIncomeHoldWithoutPicture(data)) return;
+    if (!readable(env) || records || !Forecast.budgetIncomeHoldWithoutPicture(data)) return;
     let timer, expired = false;
     const prepare = async () => {
       const reading = refresh();
@@ -149,7 +152,7 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
   }
   function withHistory(data, { deferRefresh = false } = {}) {
     try {
-      if (!env || env[FLAG] !== 'on' || !data || typeof data !== 'object') return data;
+      if (!readable(env) || !data || typeof data !== 'object') return data;
       // A cold browser response must not race the owned refresh for the
       // archive session. Previously loaded records remain safe to attach.
       if (!deferRefresh) refresh();
