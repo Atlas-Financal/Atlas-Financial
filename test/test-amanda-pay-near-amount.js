@@ -233,23 +233,33 @@ console.log('6. Zero second cash and replay');
 console.log('7. The early-receipt hold still guards a salary transfer this rule did not settle');
 {
   // A TENNIS INCOME salary packet: the employer deposit, its TENNIS INCOME debit and the Bills credit, all one day.
-  const packet = (date, amount) => [
-    H.lm({ id: ++nextId, date, amount: -amount, category: 'Payroll', account: 'tennis', providerAccountId: TENNIS, payee: 'Invented Tennis PAY' }),
+  const packet = (date, amount, payee = 'Invented Tennis PAY') => [
+    H.lm({ id: ++nextId, date, amount: -amount, category: 'Payroll', account: 'tennis', providerAccountId: TENNIS, payee }),
     H.lm({ id: ++nextId, date, amount, category: 'Transfer', account: 'tennis', providerAccountId: TENNIS, payee: 'Invented transfer' }),
     bills(date, amount, { category: 'Transfer', payee: 'Invented transfer' }),
   ];
   // Fri Oct 23 is 5 business days before Sat Oct 31: outside the window, so not settled.
   const early = serve({ asOf: '2026-10-23', txs: packet('2026-10-23', 2200) });
-  ok(early.held && early.settled.length === 0,
-    'a month-end salary transfer 5 business days early is not settled and holds the plan (never counted beside Oct 31)',
+  // Changed expectation (job D follow-up, ruling 1). It was: the plan is held. Amendment 3.3, decision 1: "Surplus is a
+  // planning figure and always shows a number when income, bills and budget are known. One unsorted item does not withhold it."
+  ok(early.live && early.settled.length === 0 && (early.served.plan.opening.notReliedUponEvents || [])
+    .some(row => row.id === 'amandaSalaryMonthEnd' && row.date === '2026-10-31' && row.reason === 'early-inbound-ambiguous'),
+    'a month-end salary transfer 5 business days early is not settled, the plan is live and Oct 31 is not added to the cash that may hold it',
     JSON.stringify([early.held, early.settled]));
   // Fri Oct 30 is 0 business days before Sat Oct 31: inside the window, so settled once and live.
   const near = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2200) });
   ok(near.live && JSON.stringify(near.settled) === JSON.stringify(['MonthEnd@2026-10-31:2200']),
     'the same transfer on Fri Oct 30 settles Oct 31 once and the plan is live', JSON.stringify([near.live, near.settled]));
+  // Changed expectation (job D, 2026-12-21). It was: $10 off is not settled and holds the plan. The rule now is "the deposit
+  // is recognised by who paid it and when it is due, at whatever it really was, once, in the period it lands."
+  // Hand-derived: 1400 (first earner, Oct 23, planned) + 2210 = 3610.
   const off = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2210) });
-  ok(off.held && off.settled.length === 0, 'one $10 off the scheduled amount is not settled and holds the plan',
-    JSON.stringify([off.held, off.settled]));
+  ok(off.live && JSON.stringify(off.settled) === JSON.stringify(['MonthEnd@2026-10-31:2210']) && off.income === 3610,
+    'one $10 off the scheduled amount, paid by her employer, settles Oct 31 once at 2210 and the plan is live',
+    JSON.stringify([off.live, off.settled, off.income]));
+  // The same off-plan transfer with no proof of the payer is still not her pay.
+  const unknown = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2210, 'Invented stranger') });
+  ok(unknown.settled.length === 0, 'the same $10-off transfer from an unknown payer is not settled', JSON.stringify(unknown.settled));
 }
 
 if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }

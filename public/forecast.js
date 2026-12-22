@@ -2724,6 +2724,7 @@
       for (const item of opening.notReliedUponEvents || []) take(item);
     }
     for (const key of childBenefitAmbiguousKeys(plan, opts, start)) keys.add(key);
+    for (const tx of (opts?.unprovenCreditOut && currentPeriodActualsPacket(opts)?.transactions) || []) keys.delete(tx?.unprovenPayday);
     return keys;
   }
   function childBenefitAmbiguousKeys(plan, opts, start) {
@@ -2836,9 +2837,8 @@
   // that one search, any differing option (an income override, a scenario,
   // a disabled id, a different packet) is a miss and recomputes, and a call
   // without a holder computes exactly as before.
-  // What is matched is the options as the walk's caller passed them
-  // (`callerOpts`), before expandEvents resolves `dalePayrollWalk`: that
-  // resolution is a function of the caller's options alone (the walk data,
+  // What is matched is the options as the walk's caller passed them (`callerOpts`), before expandEvents resolves
+  // `dalePayrollWalk`: that resolution is a function of the caller's options alone (the walk data,
   // income overrides and additional income events), but it returns a new
   // object and a new closure each time, which could never match by identity.
   // The hold set itself is still computed from the resolved options.
@@ -5078,13 +5078,15 @@
       list.sort((a, b) => (b.amount > 0 ? 1 : 0) - (a.amount > 0 ? 1 : 0));
     }
 
-    const openingCash = postedHouseholdChequingCash(plan);
+    let openingCash = postedHouseholdChequingCash(plan);
+    for (const tx of (opts.unprovenCreditOut && currentPeriodActualsPacket(opts)?.transactions) || []) {
+      if (tx?.unprovenSecondPay === true) openingCash = roundCent(openingCash - txInflowAmount(tx));
+    }
     let balance = openingCash;
     const daily = [];
-    // Seeded from the opening balance only when the whole window is being
-    // measured; otherwise the first in-range day sets it. A same-day gap
-    // injection below lifts this seed: deposits land before the payments
-    // they fund, and the pre-injection opening is not a measured floor.
+    // Seeded from the opening balance only when the whole window is being measured; otherwise the first in-range day sets it. A
+    // same-day gap injection below lifts this seed: deposits land before the payments they fund, and the pre-injection opening is
+    // not a measured floor.
     let min = measureFrom <= start ? { date: start, balance } : { date: measureFrom, balance: Infinity };
     const weeks = [];
     let week = null;
@@ -5728,20 +5730,18 @@
     return { floor, ceiling };
   }
 
-  // One protected-feasibility predicate for the weekly search and for
-  // planned-debt validation. Buffer path, overdue protected point amounts
-  // and overdue dated-range floors against as-of surplus (model buffer and
-  // same-day authoritative cash, not later income), still-encumbered
-  // principal, and every still-future dated-reserve deadline. A later
-  // income that repairs the ending leftover does not excuse a missed or
-  // already-passed deadline, and a passed due date does not drop an unpaid
-  // point or range obligation. Authorized planned debt may close an overdue
-  // current gap only through the same-walk financing path.
+  // One protected-feasibility predicate for the weekly search and for planned-debt validation. Buffer path, overdue protected point
+  // amounts and overdue dated-range floors against as-of surplus (model buffer and same-day authoritative cash, not later income),
+  // still-encumbered principal, and every still-future dated-reserve deadline. A later income that repairs the ending leftover does
+  // not excuse a missed or already-passed deadline, and a passed due date does not drop an unpaid point or range obligation.
+  // Authorized planned debt may close an overdue current gap only through the same-walk financing path.
+  // Only the weekly search passes `seq` with no `sim`. Its walk leaves out unproven second-pay credits (futureIncomeUncertainty):
+  // no spending permission comes from an unidentified credit (amendment 3.3, decision 4). Every other walk keeps the real balance.
   function protectedPlanCheck(plan, asOf, opts) {
     opts = opts || {};
     const buffer = opts.targetBuffer != null ? opts.targetBuffer
       : declaredBuffer(plan);
-    const sim = opts.sim || simulateModel(plan, asOf, opts);
+    const sim = opts.sim || simulateModel(plan, asOf, opts.seq ? { ...opts, unprovenCreditOut: true } : opts);
     const seq = opts.seq || fundingSequence(plan, asOf, opts);
     const leftover = leftoverAfterBuffer(sim);
     const enc = protectedEncumbered(seq, asOf);
@@ -11251,6 +11251,7 @@
     for (const row of rows) {
       if (row && row.transactionId != null) ids.add(String(row.transactionId));
     }
+    for (const tx of packet?.transactions || []) if (tx?.salaryDepositStream) ids.add(String(tx.id));
     if (plan) {
       for (const pair of overlayChildBenefitMatches(plan, opts)) {
         if (pair.tx && pair.tx.id != null) ids.add(String(pair.tx.id));
@@ -11549,8 +11550,20 @@
     applyOverlayChildBenefitRepresentation(plan, opts, represented, observed);
     const cashAsOf = cashSnapshotDate(plan, asOf);
     const settlementAsOf = settlementOpeningDate(plan, asOf);
-    const events = expandEvents(plan, span.start, span.end,
-      Object.assign({}, opts || {}, { keepRepresented: true }));
+    const events = (expandEvents(plan, span.start, span.end,
+      Object.assign({}, opts || {}, { keepRepresented: true })) || []).slice();
+    // A second-pay deposit the observer proved but did not link to its payday (readSecondPay): received income in the period it
+    // landed. Only the rest of that payday's plan stays planned, in whichever period the payday is.
+    const packet = currentPeriodActualsPacket(opts), landed = new Map();
+    for (const stream of plan?.income || []) for (const tx of packet?.transactions || []) {
+      if (!stream || tx?.salaryDepositStream !== stream.id || tx.pending !== false || !(txInflowAmount(tx) > EPSILON)) continue;
+      const deposit = { id: stream.id + ':' + tx.id, label: stream.label, kind: 'income', date: tx.date,
+        amount: txInflowAmount(tx), confidence: stream.confidence }, payday = stream.id + '@' + tx.salaryDepositPayday;
+      landed.set(payday, (landed.get(payday) || 0) + (tx.salaryDepositCovered === true ? Infinity : deposit.amount));
+      events.push(deposit);
+      represented.add(deposit.id + '@' + tx.date);
+      observed.set(deposit.id + '@' + tx.date, { actual: -deposit.amount, postedOn: tx.date });
+    }
     const seen = new Set();
     const buckets = {};
     for (let i = 0; i < (windows || []).length; i++) {
@@ -11566,8 +11579,9 @@
     for (const event of events || []) {
       if (!event || event.kind !== 'income' || !event.date) continue;
       if (event.date < span.start || event.date > span.end) continue;
-      push(windowContainingDate(windows, event.date),
-        calendarIncomeRowFromEvent(plan, event, asOf, represented, observed, settlementAsOf, notRelied, opts));
+      const taken = landed.get(event.id + '@' + event.date);
+      push(windowContainingDate(windows, event.date), calendarIncomeRowFromEvent(plan,
+        taken ? { ...event, amount: roundCent(event.amount - taken) } : event, asOf, represented, observed, settlementAsOf, notRelied, opts));
     }
     for (const stream of (plan && plan.income) || []) {
       if (!stream || !stream.firstDue || stream.frequency !== 'monthly' || stream.day == null
@@ -11601,13 +11615,11 @@
         }, stream));
       }
     }
-    const packet = currentPeriodActualsPacket(opts);
     // A duplicate credit identity cannot settle an expected receipt.
     const { duplicateIds, idCounts } = calendarIncomeTxFacts(packet);
     const linkedIds = representedIncomeTransactionIds(opts, plan);
     const actualCandidates = [], unassignedPayrollDates = new Set();
-    // The same credits, also over one run-up before the span: an early salary
-    // credit there is already in this span's opening cash.
+    // The same credits, also over one run-up before the span: an early salary credit there is already in this span's opening cash.
     const runUpCandidates = [];
     const runUpReach = scheduledIncomeRunUpReach(plan);
     const runUpFrom = addDays(span.start, -runUpReach);
@@ -11706,10 +11718,8 @@
       pairedTxIds.add(String(exact[0].id));
       attachObservedOtherIncome(item.row, exact[0], asOf, cashAsOf, 'unique-unmatched-same-date');
     }
-    // An expected one-off still unreconciled may be discharged by a posted,
-    // unflagged household-cash credit of exactly its amount in its window,
-    // when that pairing is unique both ways. Unpaired settlement credits are
-    // refunds: they are never published as income.
+    // An expected one-off still unreconciled may be discharged by a posted, unflagged household-cash credit of exactly its amount in
+    // its window, when that pairing is unique both ways. Unpaired settlement credits are refunds: they are never published as income.
     for (let i = 0; i < (windows || []).length; i++) {
       const window = windows[i];
       const inWindow = tx => {
@@ -11734,9 +11744,8 @@
         attachObservedOtherIncome(item.row, hits[0], asOf, cashAsOf, 'unique-exact-amount-credit');
       }
     }
-    // C3 rule 3 runs last, after every settlement path (identity link,
-    // exact same-date receipt, unique exact-amount settlement credit), so a
-    // hold never sticks to an expectation that one of them settled.
+    // C3 rule 3 runs last, after every settlement path (identity link, exact same-date receipt, unique exact-amount settlement
+    // credit), so a hold never sticks to an expectation that one of them settled.
     for (const item of open) {
       if (item.row.reconciledFrom != null) continue;
       const inWindow = unlinked().filter(tx => {
@@ -11779,16 +11788,14 @@
     // confirm and adds nothing, so the two are never both counted and Balance
     // After Deductions is never a paycheque high. An occurrence an identity
     // has proven (its receipt is linked) holds nothing.
-    // Proof is read the way each settlement path reads it, in every role: a
-    // represented occurrence; the current cycle's posted identity receipt;
-    // and, for an occurrence in a completed (lookback) window, the same
-    // one-to-one receipt qualification that window's income rows use
-    // (qualifyHistoricalScheduledIncome). No second proof rule.
+    // Proof is read the way each settlement path reads it, in every role: a represented occurrence; the current cycle's posted
+    // identity receipt; and, for an occurrence in a completed (lookback) window, the same one-to-one receipt qualification that
+    // window's income rows use (qualifyHistoricalScheduledIncome). No second proof rule.
     const scheduledIncomeProven = event => {
       // A receipt the packet links to the occurrence (representedActuals) is
       // its proof too: a received payday never claims another credit.
       if (represented.has(event.id + '@' + event.date) || observed.has(event.id + '@' + event.date)
-          || postedIdentityIncomeReceipt(plan, event, asOf, opts)) return true;
+          || landed.get(event.id + '@' + event.date) >= event.amount - EPSILON || postedIdentityIncomeReceipt(plan, event, asOf, opts)) return true;
       const window = windowContainingDate(windows, event.date);
       if (!window || window.role !== 'lookback') return false;
       const probe = { id: event.id, date: event.date, actual: null, incomeClass: incomeClassForEvent(plan, event) };
@@ -11817,9 +11824,8 @@
         windowsOf.push({ event, planned, start: scheduledIncomeRunUpStart(plan, event),
           end: addDays(event.date, SCHEDULED_INCOME_HOLD_DAYS), credits: [] });
       }
-      // Two incomes never take each other's credits: a credit belongs to the
-      // one occurrence whose date is nearest it (ties: the earlier date, then
-      // the income id), among the windows that contain it.
+      // Two incomes never take each other's credits: a credit belongs to the one occurrence whose date is nearest it (ties: the
+      // earlier date, then the income id), among the windows that contain it.
       const containing = tx => windowsOf.filter(w => tx.date >= w.start && tx.date <= w.end)
         .sort((x, y) => Math.abs(diffDays(x.event.date, tx.date)) - Math.abs(diffDays(y.event.date, tx.date))
           || x.event.date.localeCompare(y.event.date) || String(x.event.id).localeCompare(String(y.event.id)));
@@ -11836,10 +11842,9 @@
           for (const tx of w.credits) held.add(String(tx.id));
         }
       }
-      // The close's legs: each held credit counts against its owner up to the
-      // owner's planned amount; any excess counts against the next nearest
-      // unproven occurrence whose run-up contains it, so a credit larger than
-      // the nearer paycheque never leaves its excess counted again.
+      // The close's legs: each held credit counts against its owner up to the owner's planned amount; any excess counts against the
+      // next nearest unproven occurrence whose run-up contains it, so a credit larger than the nearer paycheque never leaves its
+      // excess counted again.
       const room = new Map(windowsOf.map(w => [w, w.planned]));
       const legsOf = new Map();
       for (const tx of credits.filter(c => held.has(String(c.id)))
@@ -11922,17 +11927,12 @@
         })],
       }, { otherIncome: true, incomeClass: 'other' }));
     }
-    // ATLAS-026 provenance resolution: independent reconciliation has
-    // now been considered for every marked row. In non-lookback windows,
-    // a marked row with a genuine attached actual publishes from that
-    // actual (the actual replaces the coerced figures); a marked row
-    // still unresolved takes the incumbent unknown-amount row shape
-    // (figures null, identity preserved) and stays marked so the
-    // waterfall detector denies it coverage. Sealed lookback windows keep
-    // incumbent row figures (historical sealing substitutes the actual),
-    // but #723 gap (5) runs the detector there too, so a lookback row
-    // with an independently reconciled actual is discharged here as well;
-    // a lookback row still unresolved stays marked and withholds.
+    // ATLAS-026 provenance resolution: independent reconciliation has now been considered for every marked row. In non-lookback
+    // windows, a marked row with a genuine attached actual publishes from that actual (the actual replaces the coerced figures); a
+    // marked row still unresolved takes the incumbent unknown-amount row shape (figures null, identity preserved) and stays marked so
+    // the waterfall detector denies it coverage. Sealed lookback windows keep incumbent row figures (historical sealing substitutes
+    // the actual), but #723 gap (5) runs the detector there too, so a lookback row with an independently reconciled actual is
+    // discharged here as well; a lookback row still unresolved stays marked and withholds.
     const roleByWindowId = new Map();
     for (const w of windows || []) if (w && w.id) roleByWindowId.set(w.id, w.role || null);
     for (const windowId of Object.keys(buckets)) {

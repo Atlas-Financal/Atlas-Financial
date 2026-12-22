@@ -146,8 +146,11 @@ console.log('4. Unchanged: an on-time pay, a credit under half, and two incomes 
   ok(onTime.live && onTime.settled.includes('MonthEnd@2026-10-31:2200') && onTime.income === 3600,
     'a salary-payee 2200 on Fri Oct 30 settles Oct 31 once (received), income 3600', JSON.stringify([onTime.settled, onTime.income]));
   const small = serve({ asOf: '2026-10-28', txs: [oct15(), bills('2026-10-27', 1050)] });
-  ok(small.live && small.income === 3600 + 1050 && !heldRow(small, 1050),
-    'a single 1050 (under half of 2200) is ordinary Other income, counted; Dale\'s Nov 6 (1050 is over half of 1400) does not take it',
+  // Changed expectation (job D follow-up, ruling 2). It was: 1050 is Other income beside the whole planned 2200. The payer is
+  // proven: "Each proven-payer deposit counts once at its real amount, and only the rest of that payday's plan stays planned,
+  // never below zero." 1400 + 1050 received + 1150 planned = 3600.
+  ok(small.live && small.income === 1400 + 1050 + 1150 && !(small.otherIncome > 0) && !heldRow(small, 1050),
+    'a single 1050 (under half of 2200) from the salary payee counts once and 1150 stays planned; the first pay does not take it',
     JSON.stringify([small.income, small.otherIncome]));
 }
 

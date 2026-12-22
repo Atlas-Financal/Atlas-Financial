@@ -25,11 +25,32 @@ test('only one posted employer receipt on the configured source can prove one sa
     salarySourceReceipts: { [key]: { ...packet.salarySourceReceipts[key], extra: 'invented text' } } }), false);
   for (const change of [{ pending: true }, { currency: 'usd' }, { isIncome: false },
     { payee: 'Invented coaching' }, { notes: 'refund' }, { kind: 'transfer' }, { kind: 'refund' }, { date: '2026-06-10' },
-    { amount: -1720 }, { providerAccountId: 'unmapped' }]) {
+    { amount: -900 }, { amount: -3601 }, { amount: -1720, payee: 'Invented unrelated row' }, { amount: -1720, isGroup: true },
+    { amount: -1720, parentId: 'invented-parent' }, { amount: -1720, pendingPostedAmbiguous: true },
+    { amount: -1720, notes: 'early pay for scheduled payday 2026-07-15' }, { providerAccountId: 'unmapped' }]) {
     assert.deepEqual(read([{ ...receipt, ...change }]), [], JSON.stringify(change));
   }
+  // Changed expectation (job D, 2026-12-21): 1720 on a planned 1800.25 was refused as off plan. The rule now is "the deposit is
+  // recognised by who paid it and when it is due, at whatever it really was, once, in the period it lands." The planned
+  // amount no longer decides for the named employer; half the plan (900) or twice it (3601) is still refused above.
+  assert.deepEqual(read([{ ...receipt, amount: -1720 }]), [-1720]);
+  assert.deepEqual(read([{ ...receipt, amount: -1720, notes: 'early pay for scheduled payday 2026-06-30' }]), [-1720]);
+  assert.deepEqual(read([{ ...receipt, amount: -1720 }, { ...receipt, amount: -1650, providerTransactionId: 'second' }]), []);
   assert.deepEqual(read([receipt, { ...receipt, providerTransactionId: 'second' }]), []);
   assert.deepEqual(read([receipt, { ...receipt, payee: 'Invented unrelated row' }]), []);
+});
+
+test('an off-plan deposit into Bills is her pay only as one whole row from the named employer', () => {
+  const nearRule = { ...rules[2], settlesWhen: 'near-scheduled-amount-and-payday', amountToleranceDollars: 5, postingBusinessDays: 3 };
+  const deposit = { ...transactions()[1], providerAccountId: 'fixture-hub', amount: -1720, date: '2026-06-30' };
+  const read = rows => build(rows, [nearRule], undefined, '2026-06-30').candidates.map(hit => hit.observedAmount);
+  assert.deepEqual(read([deposit]), [-1720]);
+  for (const change of [{ payee: 'Invented unrelated row' }, { isGroup: true }, { parentId: 'invented-parent' }, { pendingPostedAmbiguous: true },
+    { notes: 'early pay for scheduled payday 2026-07-15' }, { pending: true }, { currency: 'usd' }, { notes: 'refund' }]) {
+    assert.deepEqual(read([{ ...deposit, ...change }]), [], JSON.stringify(change));
+  }
+  // The same provider row twice is not two pays and not one proven pay.
+  assert.deepEqual(read([deposit, { ...deposit }]), []);
 });
 
 test('source income leaves an otherwise unconfirmed same-day Bills close withheld', () => {

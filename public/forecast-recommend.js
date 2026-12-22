@@ -20,7 +20,7 @@
   DALE_PAYROLL_REGIME_FROM, EPSILON, EXTRA_FACILITY_HEADROOM, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
   REFUND_LABELS, actualsCoverageState, addDays, applyCapturedPeriodHistory, assetRows, atLeast, below,
   billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billPaymentVerified, billScheduleDisplayTrust,
-  billsAccountRowEstimated, budgetAllowanceDays, budgetBreakdown, budgetSavingsCashSeed, calendarBillSections,
+  billsAccountRowEstimated, budgetAllowanceDays, budgetBreakdown, budgetSavingsCashSeed, calendarBillSections, calendarIncomeSections,
   canAutoCoverOpeningGap, capturedHistoryRecords, cardCoverageNoAdvice, cardCoverageState, cardCoverageTrust,
   cardEstimateCause, cardMatchPeriodRemaining, cardMinimumState, cardStrictEstimateBasis, cashWalkDate,
   categoryCommittedActual, categoryRemainingClaimFrom, categorySpendingTrends, commitmentCashDate,
@@ -32,7 +32,7 @@
   fundingSequence, heldRemainder, householdRowSpent, historicalIncomePerMonth, householdChequingOpeningRows,
   householdInternalMovementIndex, householdInternalMovements, incomeReceivedAmount, incomeReconciliationState,
   isCarriedBillRow, isDalePayrollStream, isInternalHouseholdTransfer, isTdCardPaymentIdentity, isJointCashOutflow, isOverdueProtectedItem,
-  isRecognizedHouseholdReserve, isRevolvingCardAccount, knowledgeHorizon, knownAmount, knownOwed,
+  isGenuineOtherIncomeTransaction, isRecognizedHouseholdReserve, isRevolvingCardAccount, lunchMoneyLeftUncategorised, txMatchesScheduledIncome, knowledgeHorizon, knownAmount, knownOwed,
   leftoverAfterBuffer, liveOpeningAdvanced, lookbackActualsCoverageState, lunchMoneyTargetCarried, majorPlans,
   normalizeCategoryLabel, obligationCycleAmount, obligationHasAmountSchedule, obligationNamedCycle,
   occurrenceTrustFields, occurrences, openingCashState, operatingEventAmount, operatingPayPeriodWindows,
@@ -1616,12 +1616,43 @@
   // predicate as planned-debt validation.
   // Monotonic in W, so binary search is exact.
   const STEP = 5;
+  // Posted credits into Bills, this pay period or the last, that nothing identifies: no category, a transfer without the bank's reference on
+  // another household account, or income that Surplus leaves out because it may be a planned pay. They support no spending permission
+  // (amendment 3.3, decision 4): the search below ignores them (mark true, simulateModel). One that an equal unfiled debit took out of
+  // Bills again added no cash and is not ignored as well (mark 'spent'). Both blank the amount to move. Only this copy is marked.
+  function withUnnamedCreditsMarked(plan, asOf, opts) {
+    const packet = currentPeriodActualsPacket(opts), cycle = spendingCycle(plan, asOf), since = cycle && addDays(cycle.start, -14);
+    const credit = tx => tx?.atlasAccountId === BILLS_ACCOUNT_ID && tx.pending !== true && tx.amount < 0 && tx.date >= since && tx.date <= asOf;
+    const own = tx => tx.tfrReference && packet.transactions.some(row => row && row.tfrReference === tx.tfrReference && row.atlasAccountId !== tx.atlasAccountId
+      && ['household-cash', 'household-reserve'].includes(row.accountRole) && roundCent(row.amount + tx.amount) === 0);
+    // Equal debits less the equal credits on other accounts that explain them; each debit takes out one credit at most.
+    const takenOut = tx => packet.transactions.reduce((sum, row) => {
+      if (!row || row.pending === true || roundCent(Math.abs(row.amount) + tx.amount) !== 0 || own(row)) return sum;
+      const gap = Math.abs(diffDays(row.date, tx.date)), label = normalizeCategoryLabel(row.categoryLabel);
+      if (row.amount < 0) return row.atlasAccountId !== BILLS_ACCOUNT_ID && gap <= 10 ? sum - 1 : sum;
+      return gap <= 5 && row.atlasAccountId === BILLS_ACCOUNT_ID && (label === 'transfer' || lunchMoneyLeftUncategorised(label))
+        && !packet.representedActuals?.some(done => String(done.transactionId) === String(row.id)) ? sum + 1 : sum;
+    }, 0);
+    if (!since || !packet?.transactions?.some(credit)) return opts;
+    const held = new Set(calendarIncomeSections(plan, asOf, [{ id: 'cap', start: since, end: cycle.end }], opts).cap
+      ?.filter(row => row.notReliedUponReason === 'possible-scheduled-income-receipt').flatMap(row => row.recon.map(leg => String(leg.id))));
+    // A planned income the opening already withholds covers a credit of its amount: leaving out both would take the money away twice.
+    const covered = tx => (plan.opening?.notReliedUponEvents || []).some(event => (plan.income || []).some(row => row.id === event.id
+      && roundCent(row.amount + tx.amount) === 0));
+    const unnamed = tx => credit(tx) && !covered(tx) && (held.has(String(tx.id)) || !tx.salaryDepositStream && !tx.isGroup && tx.parentId == null
+      && (lunchMoneyLeftUncategorised(normalizeCategoryLabel(tx.categoryLabel)) || tx.excludeFromTotals === true)
+      && !txMatchesScheduledIncome(tx, plan, opts) && !isGenuineOtherIncomeTransaction(tx, plan, opts) && !own(tx));
+    const found = packet.transactions.filter(unnamed), earlier = tx => found.slice(0, found.indexOf(tx)).filter(row => row.amount === tx.amount).length;
+    if (!found.length) return opts;
+    return { ...opts, currentPeriodActuals: { ...packet, transactions: packet.transactions.map(tx => !found.includes(tx) ? tx
+      : { ...tx, unprovenSecondPay: tx.unprovenSecondPay || (earlier(tx) < takenOut(tx) ? 'spent' : true) }) } };
+  }
   function recommendWeekly(plan, asOf, opts) {
     if (incomeReconciliationState(plan, asOf).status === 'unavailable') return null;
     if (cardMinimumState(plan, asOf, opts).status === 'unavailable') return null;
     if (scheduledAmountState(plan, asOf,
       knowledgeHorizon(plan, asOf, opts).end, opts).status === 'unavailable') return null;
-    opts = Object.assign({}, opts || {});
+    opts = Object.assign({}, withUnnamedCreditsMarked(plan, asOf, opts));
     const horizon = knowledgeHorizon(plan, asOf, opts);
     const searchOpts = Object.assign({}, opts, {
       horizonDays: opts.horizonDays != null ? opts.horizonDays : horizon.days,
@@ -1789,6 +1820,22 @@
     }
     return result;
   }
+  // An unidentified second-pay credit (marked in futureIncomeUncertainty) is in the balance: no amount to move comes from it (amendment 3.3,
+  // decision 4). The same allocation fields as in qualifyCoverageLoss below read unavailable until it is identified; the plan does not move.
+  function withholdUnprovenCreditMovable(result, opts) {
+    const alloc = result?.paydayAllocation;
+    if (alloc?.movable == null || !currentPeriodActualsPacket(opts)?.transactions?.some(tx => tx?.unprovenSecondPay)) return result;
+    alloc.extraDebt = { status: 'unavailable', allocated: null, absorbable: null, target: null, consequence: null,
+      reason: 'A deposit in the Bills balance is not identified yet.' };
+    alloc.movable = alloc.unallocated = alloc.remainder = alloc.allocatedTotal = alloc.identity = null;
+    if (alloc.protectedPath) alloc.protectedPath.movable = null;
+    for (const left of [alloc.runningLeftover, result.defaultView, result.defaultView?.leftover]) if (left) left.afterDebtRepayment = left.afterBigPurchases = null;
+    if (result.defaultView?.firstCard) result.defaultView.firstCard.extraThisPayday = null;
+    alloc.optional = [];
+    alloc.lines = (alloc.lines || []).filter(row => !['extra-debt', 'optional'].includes(row.kind));
+    for (const trust of [alloc.paydayShellTrust, result.paydayShellTrust]) if (trust) trust.extraDebt = trust.optional = trust.remainder = 'unknown';
+    return result;
+  }
   function qualifyCoverageLoss(result, plan, asOf, opts, horizonDays, normalWeekly) {
     if (!result) return result;
     const allViews = [...new Set([result.defaultView, ...(result.defaultView?.calendarPeriods || []),
@@ -1888,8 +1935,8 @@
     }
     const seedWeekly = heldWeekly == null ? null : Math.max(heldWeekly, normal);
     if (Array.isArray(result.majorPlans)) {
-      const seeded = seedWeekly == null ? null : majorPlans(plan, asOf, Object.assign({}, opts, {
-        weeklyVariable: seedWeekly, horizonDays,
+      const seeded = seedWeekly == null ? null : majorPlans(plan, asOf, Object.assign({}, withUnnamedCreditsMarked(plan, asOf, opts), {
+        unprovenCreditOut: true, weeklyVariable: seedWeekly, horizonDays,
       }));
       result.majorPlans = (seeded || result.majorPlans).map(row => ({ ...row,
         ...(seeded ? {} : { verdict: null, funded: null, margin: null, remaining: null,
@@ -3287,8 +3334,9 @@
       // every other consumer (Budget timeline, savings, bills).
       const dalePlanOptions = withDalePayrollWalkAdjustment(planOptions, dalePayroll);
       const sequence = fundingSequence(plan, asOf, dalePlanOptions);
-      const plans = majorPlans(plan, asOf, Object.assign({}, dalePlanOptions, {
-        weeklyVariable: weeklyCap, horizonDays: horizon.days,
+      // A purchase's verdict and margin leave out a credit nobody has identified, as the weekly search does.
+      const plans = majorPlans(plan, asOf, Object.assign({}, withUnnamedCreditsMarked(plan, asOf, dalePlanOptions), {
+        unprovenCreditOut: true, weeklyVariable: weeklyCap, horizonDays: horizon.days,
       }));
       const debt = plannedDebt(plan, asOf, Object.assign({}, dalePlanOptions, {
         weeklyVariable: weeklyCap, majorPlans: plans,
@@ -3308,8 +3356,13 @@
       });
       const dalePaydayOpts = withDalePayrollWalkAdjustment(paydayOpts, dalePayroll);
       const alloc = paydayAllocation(plan, asOf, dalePaydayOpts);
+      // Beside a credit nobody has identified the schedule walks the cash without it, as the purchase verdicts it prints do.
+      const credited = withUnnamedCreditsMarked(plan, asOf, simOptions);
+      const scheduleSim = currentPeriodActualsPacket(credited)?.transactions?.some(tx => tx?.unprovenSecondPay === true)
+        ? simulateModel(plan, asOf, { ...credited, unprovenCreditOut: true, weeklyVariable: weeklyCap, horizonDays: horizon.days, viewDays: horizon.days })
+        : knowledgeSim;
       const planSpendFundingWalked = planSpendPaydayFunding(
-        plan, asOf, knowledgeSim, sequence, plans, alloc);
+        plan, asOf, scheduleSim, sequence, plans, alloc);
       // Lead ruling on #1358 (B2): the schedule walks forward at the cap, so
       // under an estimated card coverage its later paydays can exceed the truth.
       const walkCoverage = knowledgeSim && knowledgeSim.cardPurchaseCoverage;
@@ -3881,9 +3934,13 @@
         // the visible slice, so a January commitment can be the bind.
         binding: next.min,
         bindingIsReal: below(next.min.balance, buffer),
-        // Amendment 3.3, decision 4: beside an unidentified credit into Bills it is not known whether the plan holds.
-        holds: mode === null || walkCoverage?.unidentifiedReturn === true ? null : protectedAtCap.feasible,
+        // Beside a credit nobody has identified the plan holds only if it also does without it (amendment 3.3, decision 4).
+        // Beside one that looks like a card payment it is not known whether the plan holds (null).
+        holds: mode === null || walkCoverage?.unidentifiedReturn === true ? null : protectedAtCap.feasible && [withUnnamedCreditsMarked(plan, asOf, simOptions)].every(marked =>
+          !currentPeriodActualsPacket(marked)?.transactions?.some(tx => tx?.unprovenSecondPay === true) || protectedPlanCheck(plan, asOf,
+            { ...marked, weeklyVariable: weeklyCap, horizonDays: horizon.days, viewDays: horizon.days, seq: sequence }).feasible),
       }, planOptions, plan), plan, asOf, planOptions, horizon.days, weeklyCap), plan, asOf, planOptions);
+      withholdUnprovenCreditMovable(qualified, withUnnamedCreditsMarked(plan, asOf, planOptions));
       publishCashAssessments(qualified, asOf, savingsClosingWalks.get(payPeriodTimelinePack.views),
         savingsFunding ? operatingPaths : null, paydayOpts);
       return qualified;
