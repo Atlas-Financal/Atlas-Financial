@@ -46,12 +46,14 @@
   // The one Forecast reading per render: memoised on the ctx object the shell passes to every block, so the sheet
   // reads the same lines this card prints.
   const readings = new WeakMap();
+  // Forecast's creditDisplayView adds the {paid, total} pairs to a finished or upcoming period, whose published record has none.
+  const drawn = v => (typeof ForecastCardPeriod !== 'undefined' && ForecastCardPeriod.creditDisplayView ? ForecastCardPeriod.creditDisplayView(v) : v);
   function read(ctx) {
     if (!ctx || typeof ctx !== 'object') return null;
     if (readings.has(ctx)) return readings.get(ctx);
     let out = null;
     const views = ctx.recommendation && Array.isArray(ctx.recommendation.payPeriodViews) ? ctx.recommendation.payPeriodViews : [];
-    const view = views.find(v => v && v.start === ctx.selectedPeriodKey);
+    const view = drawn(views.find(v => v && v.start === ctx.selectedPeriodKey));
     const d = ctx.data;
     // The view's one card-target publication (desk ruling (E), #1573): Forecast builds it with the period and publishes it
     // as stackSummary.credit; the page never recomputes it.

@@ -129,11 +129,13 @@
   // The selected period: selectedPeriodKey is the period's start date
   // ('YYYY-MM-DD', lead ruling), matched on view.start only; with no key, the
   // active period, as the shell defaults.
+  // Forecast's creditDisplayView adds the Credit pair to a finished or upcoming period, as the Credit card draws it.
+  const drawn = v => (typeof ForecastCardPeriod !== 'undefined' && ForecastCardPeriod.creditDisplayView ? ForecastCardPeriod.creditDisplayView(v) : v);
   function selectedView(ctx) {
     const views = ctx && ctx.recommendation && Array.isArray(ctx.recommendation.payPeriodViews)
       ? ctx.recommendation.payPeriodViews.filter(v => v && typeof v === 'object') : [];
     const key = ctx ? ctx.selectedPeriodKey : null;
-    if (key != null && key !== '') return views.find(v => v.start === key) || null;
+    if (key != null && key !== '') return drawn(views.find(v => v.start === key)) || null;
     return views.find(v => v.role === 'active') || views.find(v => v.timelineRole === 'current') || null;
   }
   // The Lunch Money name first (StackBlocks.cardName), else the plan's debt label, else the id.
@@ -263,7 +265,7 @@
       const minimums = view.stackSummary?.bills?.cardMinimums;
       return Array.isArray(minimums) ? minimums.filter(item => item && item.amount !== 0).map(item =>
         `<li class="wf-card" data-row="card" data-debt-id="${escape(item.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, item.debtId))}</b></span>`
-        + `<span class="wf-amt wf-card-figures"><span class="wf-card-ratio">${NO_ACTIVITY()} <i aria-hidden="true"> / </i> ${NO_ACTIVITY()}</span></span></li>`).join('') : '';
+        + `<span class="wf-amt wf-card-figures"><span class="wf-card-ratio">${NO_ACTIVITY()} <i aria-hidden="true"> / </i> ${isAmount(item.amount) ? ROW_SIDE(item.amount) : NO_ACTIVITY()}</span></span></li>`).join('') : '';
     }
     return lines.map((line, index) => {
       if (!line) return '';
@@ -470,7 +472,8 @@
       || (!isAmount(paid) && isAmount(combPaid) && totals?.combinedRepaid?.paymentTotals === true)
       // CORE1-r4 R8 (TL decision 2): a no-feed card's printed posted payment is in the combined paid side only.
       || (isAmount(combPaid) && totals?.combinedRepaid?.noFeedPaid === true);
-    // CORE1-r4 R29 (C8, clarification 3): the current period's Credit line is the sum of its rows (Forecast's rowTotals), nothing else.
+    // CORE1-r4 R29 (C8, clarification 3): the Credit line is the sum of its rows (Forecast's rowTotals), nothing else, in the current
+    // period and in a finished one (TL ruling, 2026-12-22). An upcoming period keeps its planned deduction.
     const rowTotals = view.role === 'active' && !view.capturedClose ? view.stackSummary?.credit?.totals?.rowTotals : null;
     const displayAmount = rowTotals ? '<span class="wf-of">' + ROW_SIDE(rowTotals.paid) + ' / ' + ROW_SIDE(rowTotals.total) + '</span>'
       : useCombined

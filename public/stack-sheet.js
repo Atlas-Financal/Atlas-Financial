@@ -24,8 +24,10 @@
   const date = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso) ? day.format(new Date(`${iso}T12:00:00Z`)) : '');
 
   let ctx = null, lastRow = null, container = null;
+  // Forecast's creditDisplayView adds the Credit pair to a finished or upcoming period, as the Credit card draws it.
+  const drawn = v => (typeof ForecastCardPeriod !== 'undefined' && ForecastCardPeriod.creditDisplayView ? ForecastCardPeriod.creditDisplayView(v) : v);
   const view = () => (ctx && ctx.recommendation && Array.isArray(ctx.recommendation.payPeriodViews)
-    ? ctx.recommendation.payPeriodViews.find(v => v && v.start === ctx.selectedPeriodKey) : null) || null;
+    ? drawn(ctx.recommendation.payPeriodViews.find(v => v && v.start === ctx.selectedPeriodKey)) : null) || null;
   // cls: the shell's trust treatment for the value (StackBlocks.estClass: now always ''), from the value's published trust.
   // labelCls: the same treatment for a label that carries a figure of its own (Credit's "Minimum $30").
   const row = (label, value, cls = '', labelCls = '') => {

@@ -2470,7 +2470,8 @@
       const provedZero = rowAmount(line.spent) === 0 && ROW_TRUST.includes(line.spent.trust)
         && Array.isArray(line.spent.reasons) && line.spent.reasons.length === 0;
       const unknown = HELD_ROW_UNKNOWN === 'zero' ? 0 : null; // R31 (ruling 6 revised): $0, never a dash
-      const heldTotal = spent !== null && spent > 0 ? spent : provedZero ? 0 : unknown;
+      // With no spending reading at all, a known minimum due is what the card's total is known to be (TL ruling, 2026-12-22).
+      const heldTotal = spent !== null && spent > 0 ? spent : provedZero ? 0 : spent === null && minimumDue > 0 ? minimumDue : unknown;
       return { paid: byAmount !== null && heldTotal !== null ? Math.min(byAmount, heldTotal) : paid !== null ? paid : unknown,
         total: heldTotal, held: true, exact };
     }
@@ -2483,5 +2484,20 @@
     const side = k => (rows.some(row => row[k] === null) ? null : rows.reduce((sum, row) => sum + Math.round(row[k] * 100), 0) / 100);
     return { ...credit, lines, totals: { ...(credit.totals || {}), rowTotals: { paid: side('paid'), total: side('total') } } };
   }
-  return { publishCreditRows, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer };
+  // The view a page draws. The current period publishes its {paid, total} pairs; an upcoming one gets the same pairs from
+  // the same rule when it is drawn (TL ruling, 2026-12-22), so its published record stays exactly as it was. A saved close is
+  // returned untouched, and nothing here is read back by any other figure.
+  function creditDisplayView(view) {
+    const credit = view?.stackSummary?.credit;
+    if (!credit || !Array.isArray(credit.lines) || view.capturedClose || credit.totals?.rowTotals
+      || view.role === 'lookback') return view;
+    // Only the current period's lines carry creditDisplay; the same rule's keys go on these, so the row, its sheet and the heading
+    // print one paid figure.
+    const lines = credit.lines.map(line => {
+      const keys = line && typeof line === 'object' && !line.creditDisplay && creditDisplayKeys(line);
+      return keys ? { ...line, creditDisplay: keys } : line;
+    });
+    return { ...view, stackSummary: { ...view.stackSummary, credit: publishCreditRows({ ...credit, lines }) } };
+  }
+  return { publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer };
 });
