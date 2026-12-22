@@ -56,11 +56,12 @@ async function proveSecondEarnerEveryDepositOnce() {
     'one transfer that fits two deposits');
   // Both transfers of one part payment: 650 once, never 1,300.
   counted(await read(6, [atSource(4, 650), ...moved(4, 650), ...moved(5, 650)]), 6, [650], 650, PLAN, 'two equal transfers for half a pay');
-  // The two equal transfers fall in different pay periods, so which one carried the money is not certain: neither counts. The
-  // deposit at the source is certain, so its payday (Oct 23) shows it once: 2,314.42 + 1,337.40 = 3,651.82, not yet in Bills.
+  // The two equal transfers fall in different pay periods, so which one carried the money is not certain: neither counts.
+  // Changed expectation (independent check of job D). It was 3,651.82 for the payday (Oct 23), from the deposit at the source. "Pay
+  // sitting only in the other household account changes nothing yet": the plan stands, 2,314.42 + 1,300.00 = 3,614.42.
   const split = await read(14, [atSource(13, 1337.40), ...moved(13, 1337.40), ...moved(14, 1337.40)], 23);
   assert.deepEqual([split.asOf, split.plan, split.pays], [date(14), 'live', []], 'an uncertain period holds nothing');
-  assert.deepEqual([split.period(PERIOD).income, split.period(NEXT).income], [2314.42, 3651.82], 'an uncertain period: once, with its payday');
+  assert.deepEqual([split.period(PERIOD).income, split.period(NEXT).income], [2314.42, 3614.42], 'an uncertain period: the plan stands');
   assert.equal(split.period(NEXT).row.alreadyInCash, false);
 }
 

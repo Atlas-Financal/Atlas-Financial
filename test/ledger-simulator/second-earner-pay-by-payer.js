@@ -90,9 +90,11 @@ async function proveSecondEarnerPayByPayer() {
   received(await read(7, [pay(6, 1262.60)]), 7, 1262.6, 3577.02, 2894.66, '$1,262.60', 'under plan: Surplus goes down');
   received(await read(5, [pay(5, 1337.40)]), 5, 1337.4, 3651.82, 2969.46, '$1,337.40', 'paid into Bills a day early');
 
-  // At the source, before the move: income is known; Bills has not received it.
+  // At the source, before the move. Changed expectation (independent check of job D). It was: 3,651.82 and 2,969.46 at once. "Pay
+  // sitting only in the other household account changes nothing yet: the plan's amount stands until it reaches Bills."
+  // 2,314.42 + 1,300.00 = 3,614.42, less 682.36 = 2,932.06.
   const source = await read(6, [atSource(6, 1337.40)]);
-  assert.deepEqual([source.pays, source.period(PERIOD).income, source.period(PERIOD).surplus], [[], 3651.82, 2969.46]);
+  assert.deepEqual([source.pays, source.period(PERIOD).income, source.period(PERIOD).surplus], [[], 3614.42, 2932.06]);
   assert.equal(source.period(PERIOD).row.alreadyInCash, false, 'not in Bills yet');
 
   // Not pay: no payer, whatever the amount or date says.
@@ -139,9 +141,10 @@ async function proveSecondEarnerPayByPayer() {
   assert.deepEqual([before.asOf, before.plan, before.pays], [date(13), 'live', []], 'the page is on today');
   assert.deepEqual([before.period(PERIOD).income, before.period(PERIOD).surplus, before.period(NEXT).income],
     [3651.82, 2969.46, 2314.42], 'once across the two periods');
-  // The same deposit at the source on Oct 22, not moved yet: known for its payday, counted once.
+  // The same deposit at the source on Oct 22, not moved yet. Changed expectation, same ruling. It was 3,651.82 in the next period;
+  // the plan's amount stands there: 2,314.42 + 1,300.00 = 3,614.42.
   const waiting = await read(13, [atSource(13, 1337.40)], 23);
-  assert.deepEqual([waiting.pays, waiting.period(PERIOD).income, waiting.period(NEXT).income], [[], 2314.42, 3651.82],
+  assert.deepEqual([waiting.pays, waiting.period(PERIOD).income, waiting.period(NEXT).income], [[], 2314.42, 3614.42],
     'at the source the day before a payday in the next period');
 }
 
