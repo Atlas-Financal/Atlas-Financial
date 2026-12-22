@@ -3829,7 +3829,7 @@ function shortBillTie(rule, tx, amount, occurrence, recentPaid, input) {
   if (occurrence.kind !== 'bill' || (billAmountRuleExempt(rule) && !legs)
     || !(amount > 0 && amount + BILL_SETTLE_ROUNDING + IDENTITY_AMOUNT_EPSILON < need)) return null;
   const linked = billPieceLinked(rule, tx), stored = storedBillPiece(input, rule, tx);
-  if (stored && stored.date === occurrence.date) return { need, usual: stored.usual, piece: true };
+  if (stored && stored.usual !== null && stored.date === occurrence.date) return { need, usual: stored.usual, piece: true };
   if (!input) return linked ? { need, usual: 0, piece: true } : null;
   const { rows, total, usual, only } = billPieces(input, rule, tx);
   if (legs && !usual) return null;
@@ -3837,16 +3837,18 @@ function shortBillTie(rule, tx, amount, occurrence, recentPaid, input) {
   return linked || (only && (usual || recentPaid != null) && (piece || (!rows.length && billAmountPlausible(amount, need))))
     ? { need, usual, piece } : null;
 }
-// The pieces answer a reading keeps for its saved copy (ObservationMemory.billPieces): the 200-day history that decided it is never
-// kept, so without it the copy could not give the same bill again. Each answer is sealed with the payments it was given for.
-function billPiecesSeal({ billId, date, usual, ids }, transactions) {
+// What the 200-day history told a reading about a bill, for its saved copy (ObservationMemory.billPieces): how many pieces it comes
+// in, or, for one known by its shop's name only, the last amount paid. The history itself is never kept, so without the answer the
+// copy could not give the same bill again. Each answer is sealed with the payments it was given for.
+function billPiecesSeal({ billId, date, usual, paid, ids }, transactions) {
   const rows = ids.map(id => (transactions || []).filter(tx => hasPostedReceipt(tx) && String(tx.providerTransactionId) === id));
   if (rows.some(found => found.length !== 1)) return null;
-  return crypto.hash('sha256', JSON.stringify([billId, date, usual,
+  return crypto.hash('sha256', JSON.stringify([billId, date, usual, paid,
     ...rows.map(([tx]) => [tx.providerTransactionId, tx.providerAccountId, tx.amount, tx.date, tx.currency, tx.originalName].map(String))]));
 }
-function billPiecesAnswer(hit, transactions) {
-  const answer = { billId: hit.id, date: hit.date, usual: hit.tiedShort.usual, ids: candidateTransactionIds(hit).map(String).sort() };
+function billPiecesAnswer(hit, transactions, paid) {
+  if (!hit.tiedShort && paid == null) return [];
+  const answer = { billId: hit.id, date: hit.date, usual: hit.tiedShort?.usual ?? null, paid, ids: candidateTransactionIds(hit).map(String).sort() };
   const seal = billPiecesSeal(answer, transactions);
   return seal ? [{ ...answer, seal }] : [];
 }
@@ -4124,7 +4126,8 @@ function billRecentPaidAmount(input, rules, rule, tx, scheduledAmount, scheduled
     if (conflict) continue;
     best = { date: prior.date, amount: priorAmount };
   }
-  return best ? best.amount : null;
+  const stored = storedBillPiece(input, rule, tx);
+  return best ? best.amount : stored?.date === scheduledDate ? stored.paid : null;
 }
 function qualifyingBillPaymentHistory(input, rules, rule, tx, scheduledAmount, scheduledDate) {
   return billRecentPaidAmount(input, rules, rule, tx, scheduledAmount, scheduledDate) != null;
@@ -6284,7 +6287,12 @@ function representedEventHitGroups(input) {
   return { unique: surviving.map(hit => {
     const original = Forecast.statementOccurrenceIdentity(input.plan, hit.id, hit.date);
     return original === hit.date ? hit : { ...hit, scheduledDate: original };
-  }), ambiguous, billPieces: surviving.filter(hit => hit.tiedShort).flatMap(hit => billPiecesAnswer(hit, input.transactions)),
+  }), ambiguous, billPieces: surviving.filter(hit => hit.tiedShort || billMerchantEvidenceTier(hit.identityEvidence)).flatMap(hit => {
+    const rule = rules.find(row => row.eventId === hit.id), [event] = scheduledOccurrence(input.plan, hit.id, hit.date);
+    const tx = (input.transactions || []).find(row => row.providerTransactionId === hit.providerTransactionId);
+    return billPiecesAnswer(hit, input.transactions,
+      event?.kind === 'bill' ? billRecentPaidAmount(input, rules, rule, tx, event.amount, hit.date) : null);
+  }),
   postedBillReceipts: surviving.map(hit => receiptByHit.get(hit)).filter(Boolean), retainedBillOverlaps, nameOnlyBillPayments,
   ...(billReturns.size ? { billReturns } : {}) };
 }
@@ -11084,8 +11092,8 @@ function loadIdentity(file) {
 // The in-process receipt candidate list (display names and item notes, before it is scoped to counted receipts) never
 // leaves the process: the command-line report prints without it.
 function withoutReceiptCandidates(report) {
-  if (!report || typeof report !== 'object' || !Object.hasOwn(report, 'otherIncomeReceipts')) return report;
-  const { otherIncomeReceipts: _candidates, ...printable } = report;
+  if (!report || typeof report !== 'object' || !(Object.hasOwn(report, 'otherIncomeReceipts') || report.billPieces)) return report;
+  const { otherIncomeReceipts: _candidates, billPieces: _private, ...printable } = report;
   return printable;
 }
 async function run(argv) {

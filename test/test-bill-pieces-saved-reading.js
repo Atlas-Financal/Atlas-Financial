@@ -4,7 +4,9 @@
  * The invented household of test/release-replay: the phone bill, 88 a month due on the 3rd, is always paid as 50 + 38.
  *   Nov 3 and Nov 4, payday Nov 6. By hand: 50 paid and 38 still held on Nov 3, 88 paid and nothing held from Nov 4.
  *   Dec 2 and Dec 4, payday Dec 4. By hand: 50 paid and 38 still held on Dec 2 and 3, 88 paid and nothing held from Dec 4.
- * Nov 5 is left out: that day another bill, known by its shop's name and history alone, keeps the reading from saving, as it did before.
+ * The same for a bill known by its shop's name and payment history only, until the ledger links it a day or two later. By hand:
+ *   insurance 142.00 due Oct 26, paid Oct 28 and linked Oct 30; streaming 18.99 due Nov 2, paid Nov 5; hydro 140.00 paid Nov 19.
+ *   Then the hard case: the streaming payment posts ON the payday, Nov 6, still bare, and the period that owed it must save.
  * The real refresh, the real memory and archive, and the real Budget page. `node test/test-bill-pieces-saved-reading.js` */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -108,4 +110,67 @@ test('the saved copy: it re-checks, holds no history, and a changed answer or a 
       assert.notDeepEqual(before.data, live.data, day + ': and does not claim the answer it never had');
     } finally { await feed.close(); }
   }
+});
+
+const BARE = [['2026-10-28', 'insurance', '2026-10-26', 142], ['2026-10-29', 'insurance', '2026-10-26', 142],
+  ['2026-11-05', 'streaming', '2026-11-02', 18.99], ['2026-11-19', 'hydro', '2026-11-19', 140]];
+const row = (data, id, due) => data.liveOverlay.currentPeriodActuals.representedActuals.find(bill => bill.id === id && bill.date === due);
+
+test('a bill known by its shop and its history only: the reading saves, and a wrong answer or payment refuses it', async () => {
+  for (const [day, id, due, paid] of BARE) {
+    const feed = await World.provider();
+    try {
+      const live = await reading(feed, day);
+      assert.equal(row(live.data, id, due)?.actual, paid, day + ': the bill is paid');
+      assert.ok(live.check.evidence, day + ': the reading is saved');
+      const { evidence } = live.check, mine = list => list.find(answer => answer.billId === id && answer.date === due);
+      const saved = mine(evidence.payload.billPieces);
+      assert.deepEqual([saved.usual, saved.paid], [null, paid], day + ': one past payment amount is kept, and no pieces');
+      assert.equal(Object.hasOwn(evidence.payload, 'amountHistory'), false, day + ': the history itself is not kept');
+      assert.deepEqual((await reading(feed, day, evidence)).data, live.data, day + ': the copy gives the same picture');
+      // The browser gets the picture, never the answer.
+      assert.doesNotMatch(JSON.stringify(live.data), new RegExp('billPieces|' + saved.seal), day + ': nothing of the answer is served');
+
+      const phone = evidence.payload.billPieces.find(answer => answer.billId === 'phone');
+      if (day === '2026-11-05') assert.ok(phone, 'the phone bill has an answer of its own that day');
+      for (const [name, edit] of [
+        ['the past amount', answer => { answer.paid += 1; }],
+        ['no past amount', answer => { answer.paid = null; }],
+        ['a malformed amount', answer => { answer.paid = '142'; }],
+        ['the bill it names', answer => { answer.billId = 'gym'; }],
+        ...(phone ? [['another bill\'s answer', answer => { Object.assign(answer, structuredClone(phone), { billId: id, date: due }); }],
+          ['its name on another bill\'s answer', (answer, payload) => { payload.billPieces.find(other => other.billId === 'phone').billId = id; }]] : []),
+        ['its payment', (answer, payload) => { payload.transactions.find(tx => String(tx.id) === answer.ids[0]).amount = '1.0000'; }],
+      ]) {
+        const copy = structuredClone(evidence);
+        edit(mine(copy.payload.billPieces), copy.payload);
+        assert.ok(refused(await reading(feed, day, copy)), day + ': refused after a change to ' + name);
+      }
+      // A copy saved before this answer existed is still served, as before: without the answer.
+      const old = structuredClone(evidence);
+      delete old.payload.billPieces;
+      const before = await reading(feed, day, old);
+      assert.equal(before.data.liveOverlay.applied, true, day + ': an old copy still opens');
+      assert.notDeepEqual(before.data, live.data, day + ': and does not claim the answer it never had');
+    } finally { await feed.close(); }
+  }
+});
+
+test('such a bill posts on the payday itself: the period that owed it is saved, with nothing private in it', async () => {
+  const feed = await World.provider(), store = Atlas.archive(), server = Atlas.server(feed.base, store), payday = '2026-11-06';
+  try {
+    feed.day(payday);
+    feed.spoil({ transactions: rows => rows.map(tx => (tx.payee === 'INVENTED STREAMING' && tx.date === '2026-11-05'
+      ? { ...tx, date: payday, recurring_id: null, tag_ids: [], notes: null } : tx)) });
+    const good = await server.read(payday);
+    const bill = row(good.data, 'streaming', '2026-11-02');
+    assert.deepEqual([bill?.actual, bill?.postedOn], [18.99, payday], 'the bare payment is the streaming bill, paid on the payday');
+    assert.deepEqual(store.rows.filter(saved => saved.content.kind === 'closing').map(saved => saved.content.period.start), ['2026-10-23'],
+      'the close is saved');
+    feed.fail(true);
+    const failed = await server.read(payday, { hour: 'T22:30:00.000Z', archive: false });
+    assert.equal(failed.data?.liveOverlay?.observedAsOf, payday, 'and a failed refresh shows the payday\'s own reading');
+    for (const [what, seen] of [['the page', good.data], ['the page after a failed refresh', failed.data], ['the archive', store.rows]])
+      assert.doesNotMatch(JSON.stringify(seen), /billPieces|"seal"/, what + ' holds nothing of the answer');
+  } finally { await feed.close(); }
 });
