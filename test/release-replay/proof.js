@@ -4,16 +4,24 @@
 //
 // The known-good copy is a page written straight from the journal, in the shape page.js reads back. It must pass every check
 // on every day. Then each deliberate break spoils one thing in that copy, and the check meant for it must fail.
-module.exports = function proof({ J, World, ID, ROW, rowOf, usd, facts, say, found, again, openPeriod, closedPeriod, noBetter, on, setEvening }) {
+module.exports = function proof({ J, World, ID, ROW, rowOf, usd, facts, brief, readBills, say, found, again, openPeriod, closedPeriod, noBetter, on, setEvening }) {
   const pair = (a, b) => ({ text: `${usd(a)} / ${usd(b)}`, a, b });
   const total = rows => rows.reduce((t, x) => t + x, 0);
 
-  function page(e, asOf, surplus) {
+  // The Bills list as HTML in each of its two forms, so the known-good copy goes through the reader too.
+  const dollars = c => '$' + Math.round(c / 100), exact = c => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2 });
+  const openBills = e => Object.entries(e.bills.rows).map(([name, b]) => `<li class="sc-row sc-bill" data-stack-sheet="bill:${name}@${b.due}"><span class="sc-n">${name}</span>`
+    + (b.paid && b.left ? `<small class="sc-when">Paid ${dollars(b.paid)} · Left ${dollars(b.left)}</small>` : `<small class="sc-when">${b.left ? 'Due' : 'Paid'} Nov 3</small>`)
+    + `<span class="sc-a">${dollars(b.amount)}</span>${b.left ? '' : '<span class="sc-check" role="img" aria-label="Paid">\u2713</span>'}</li>`);
+  const savedBills = e => Object.entries(e.bills.rows).map(([name, b]) => `<li><details class="bill-detail"><summary class="operating-line" data-period-bill="${name}" data-bill-status="${b.left ? 'planned' : 'PAID'}" data-bill-date="${b.due}">`
+    + `<span>${name} · Nov 3</span><span>\u2212${exact(b.amount)}</span></summary><dl><div><dt>Planned</dt><dd>${exact(b.amount)}</dd></div><div><dt>Actual</dt><dd>${b.paid ? exact(b.paid) : 'Unavailable'}</dd></div>`
+    + `<div><dt>Remaining</dt><dd>${exact(b.left)}</dd></div></dl></details></li>`);
+
+  function page(e, asOf, surplus, billsAs = openBills) {
     const p = { key: e.period.start, lines: { dale: e.income.main, amanda: e.income.second, other: e.income.other, total: e.income.total, bills: e.bills.total,
       mortgage: e.mortgage, budget: e.budget.line, credit: e.credit.total, surplus }, unnamed: [], bills: {}, budget: {}, savings: {}, cards: {}, chips: {}, words: '' };
     if (e.credit.unnamed) p.unnamed.push({ text: 'Unidentified', amount: e.credit.unnamed });
-    for (const [name, b] of Object.entries(e.bills.rows)) p.bills[`${name}@${b.due}`] = { text: name, amount: b.amount, paid: b.left === 0,
-      part: b.paid && b.left ? { paid: b.paid, left: b.left } : { paid: null, left: null } };
+    p.bills = readBills(billsAs(e).join(''));
     for (const row of [...Object.values(ROW), 'other-spending']) p.budget[row] = { ...pair(0, 0), text: '' };
     for (const [cat, c] of Object.entries(e.budget.spentBy)) p.budget[rowOf(cat)].a += c;
     for (const [cat, c] of Object.entries(e.budget.targets)) p.budget[rowOf(cat)].b = c;
@@ -38,8 +46,8 @@ module.exports = function proof({ J, World, ID, ROW, rowOf, usd, facts, say, fou
       ...(x.to === 'bills' && within(J.seenTo(x)) ? [{ into: true, amount: x.amount }] : [])]);
     return { ...p, account: { balance: J.balance('bills', day), rows } };
   };
-  const shut = (period, day) => {
-    const p = page(J.closed(period, day), period.end, J.closedSurplus(period, day));
+  const shut = (period, day, billsAs = savedBills) => {
+    const p = page(J.closed(period, day), period.end, J.closedSurplus(period, day), billsAs);
     if (period.n === J.LATE.period && day >= J.LATE.from) p.words = 'Original close Budget spent ' + usd(J.LATE.was);
     return p;
   };
@@ -53,11 +61,26 @@ module.exports = function proof({ J, World, ID, ROW, rowOf, usd, facts, say, fou
     openPeriod(p, day, day);
     for (const period of J.PERIODS.filter(x => x.end < day)) closedPeriod(shut(period, day), period, day);
     noBetter('a good page', facts(p), facts(p), 1);
-    if (J.PERIODS.some(x => x.end === day)) setEvening(facts(p));
+    if (J.PERIODS.some(x => x.end === day)) setEvening(brief(p));
   }
   for (const f of found.slice(0, 20)) say(`  GOOD COPY FAILS  ${f.day} | ${f.what} | expected ${f.expected} | shown ${f.shown} | ${f.why}`);
   let ok = found.length === 0;
-  say(`Known-good copy: ${ok ? 'passes every check on every day' : found.length + ' failures'}`);
+  // Both forms of a closed period, with every bill there and then with each paid bill taken out in turn.
+  const asItStood = n => found.some(f => f.what === `closed period ${n}, every bill as it stood at the close`);
+  const strangerIn = n => found.some(f => f.what === `closed period ${n}, no row that is not one of its bills`);
+  const goodCopy = found.length;
+  for (const [form, billsAs] of [['saved', savedBills], ['open', openBills]]) {
+    let whole = 0, taken = 0, missed = 0;
+    for (const period of J.PERIODS.filter(x => x.end < J.LAST_DAY)) {
+      const day = J.addDays(period.end, 1), e = J.closed(period, day), run = html => { again(); on(day); closedPeriod({ ...shut(period, day), bills: readBills(html.join('')) }, period, day); };
+      run(billsAs(e)); if (asItStood(period.n) || strangerIn(period.n)) missed++; else whole++;
+      Object.values(e.bills.rows).forEach((b, i) => { if (b.left) return; run(billsAs(e).filter((_, j) => j !== i)); taken++; if (!asItStood(period.n)) missed++; });
+      run([...billsAs(e), '<li class="sc-row">Details unavailable</li>']); if (!strangerIn(period.n)) missed++;
+    }
+    if (missed) ok = false;
+    say(`  ${missed ? 'WRONG ' : 'right '}  a closed period in the ${form} form: ${whole} pass with all their bills, ${taken} fail with one paid bill taken out, and a row the reader does not know fails`);
+  }
+  say(`Known-good copy: ${goodCopy ? goodCopy + ' failures' : 'passes every check on every day'}`);
 
   // ---------------------------------------------------------------- the deliberate breaks
   const openBreak = (name, day, what, spoil) => ({ name, what, run() { on(day); const p = open(day); spoil(p); openPeriod(p, day, day); } });
@@ -89,8 +112,10 @@ module.exports = function proof({ J, World, ID, ROW, rowOf, usd, facts, say, fou
     shutBreak('both Credit headings of a close are blank', third, '2026-12-04', 'closed period 3, Credit heading, paid side = its rows and unnamed money', p => { p.creditHead = p.creditPair = { text: '', a: null, b: null }; }),
     shutBreak('the late purchase never reaches the close', fourth, '2026-12-20', 'closed period 4, Budget line', p => { p.lines.budget = J.LATE.was; }),
     shutBreak('the original close is lost', fourth, '2026-12-20', 'closed period 4, the original Budget is still in the details', p => { p.words = ''; }),
+    shutBreak('the mortgage is listed as a bill of a close', fourth, '2026-12-18', 'closed period 4, no row that is not one of its bills', p => { p.bills['mortgage-payment@2026-12-04'] = { saved: true, text: 'mortgage', amount: 110000, paid: true, part: { paid: 110000, left: 0 } }; }),
+    shutBreak('a saved bill is one cent off', fourth, '2026-12-18', 'closed period 4, every bill as it stood at the close', p => { p.bills['gym@2026-12-04'].part.paid += 1; }),
     { name: 'the first closed page is not the evening before', what: 'closed period 3, first closed page = the evening before', run() {
-      setEvening(facts(open('2026-12-03'))); on('2026-12-04'); const p = shut(third, '2026-12-04'); p.cards[ID.travel].text = 'other'; closedPeriod(p, third, '2026-12-04'); } },
+      setEvening(brief(open('2026-12-03'))); on('2026-12-04'); const p = shut(third, '2026-12-04'); p.cards[ID.travel].text = 'other'; closedPeriod(p, third, '2026-12-04'); } },
     { name: 'a close changes on a later day', what: 'closed period 3 stays as it was', run() {
       on('2026-12-05'); closedPeriod(shut(third, '2026-12-05'), third, '2026-12-05'); on('2026-12-06');
       const p = shut(third, '2026-12-06'); p.budget.groceries.text = 'other'; closedPeriod(p, third, '2026-12-06'); } },

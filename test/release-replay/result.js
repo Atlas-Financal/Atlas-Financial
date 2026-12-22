@@ -15,13 +15,13 @@ const keyOf = f => `${f.day} | ${f.period} | ${f.what}`;
 function lines(daily) {
   const out = [];
   for (const f of [...daily].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))) {
-    const same = out.find(x => nextDay(x.to) === f.day && x.period === f.period && x.id === f.id && x.what === f.what && x.status === f.status
+    const same = out.find(x => nextDay(x.to) === f.day && x.period === f.period && x.id === f.id && x.what === f.what && x.status === f.status && (x.why === f.why || !/^\n/.test(f.why || ''))
       && (f.gap !== null ? x.gap === f.gap : x.expected === f.expected && x.shown === f.shown));
     if (same) same.to = f.day; else out.push({ ...f, from: f.day, to: f.day });
   }
   return out;
 }
-const lineText = f => `${f.from}${f.to === f.from ? '' : ' to ' + f.to.slice(5)} | ${f.id} | ${f.what} | expected ${f.expected} | shown ${f.shown}${f.why ? ' | ' + f.why : ''}`;
+const lineText = f => `${f.from}${f.to === f.from ? '' : ' to ' + f.to.slice(5)} | ${f.id} | ${f.what} | expected ${f.expected} | shown ${f.shown}${f.why ? (/^\n/.test(f.why) ? '' : ' | ') + f.why : ''}`;
 
 // ------------------------------------------------------------------ cause groups
 // The story is fixed, so each known trouble has its own days and names. A total that is off only because a line above it is

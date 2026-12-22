@@ -22,6 +22,28 @@ function rows(html, open) {
   return out;
 }
 
+// The Bills list has two forms. An open period prints "Paid $50 · Left $38" in whole dollars. A saved one prints each bill with
+// its Actual and Remaining to the cent. A row in neither form is kept by its words, so it fails as a row nobody expected.
+function readBills(html) {
+  const bills = {};
+  for (const row of rows(html, /<li class="sc-row|<li><details/g)) {
+    const text = stripMarkup(row), sheet = attr(row, 'data-stack-sheet') || '', saved = attr(row, 'data-period-bill');
+    const fact = name => cents(stripMarkup((row.match(new RegExp(`<dt>${name}</dt><dd>([^<]*)</dd>`)) || [])[1]));
+    let id = 'a row that is not a bill: ' + text, bill = { text, part: { paid: null, left: null }, amount: null, paid: false };
+    if (saved) {
+      const face = stripMarkup((row.match(/<summary[^>]*>([\s\S]*?)<\/summary>/) || [])[1]), headline = cents(face), left = fact('Remaining');
+      id = saved + '@' + attr(row, 'data-bill-date');
+      bill = { saved: true, text: face, part: { paid: fact('Actual'), left }, amount: headline === null ? null : Math.abs(headline), paid: attr(row, 'data-bill-status') === 'PAID' && left === 0 };
+    } else if (sheet.startsWith('bill:')) {
+      id = sheet.slice(5);
+      bill = { text, part: { paid: cents((/\bPaid (\$[\d,.]+)/.exec(text) || [])[1]), left: cents((/\bLeft (\$[\d,.]+)/.exec(text) || [])[1]) },
+        amount: cents(stripMarkup((row.match(/<span class="sc-a"[^>]*>([\s\S]*?)<\/span>/) || [])[1])), paid: /aria-label="Paid">/.test(row) };
+    }
+    bills[id in bills ? id + ' a second time' : id] = bill;
+  }
+  return bills;
+}
+
 function readPage(page) {
   const wf = page.blockHtml('waterfall'), cards = page.blockHtml('cards'), credit = page.blockHtml('credit'), timeline = page.blockHtml('timeline');
   const out = { key: page.selectedKey(), lines: {}, unnamed: [], bills: {}, budget: {}, savings: {}, cards: {}, account: null, chips: {}, words: '' };
@@ -46,11 +68,7 @@ function readPage(page) {
   const head = html => html && pair(stripMarkup((html.match(/<span class="sc-f">([\s\S]*?)<\/span>/) || [])[1] || ''));
   const boxes = Object.fromEntries(['bills', 'budget', 'savings', 'billsacct'].map(name => [name, box(name)]));
   out.heads = Object.fromEntries(Object.entries(boxes).map(([name, html]) => [name, head(html)]));
-  for (const row of rows(boxes.bills || '', /<li class="sc-row[^>]*data-stack-sheet="bill:/g)) {
-    const id = attr(row, 'data-stack-sheet').slice(5), text = stripMarkup(row);
-    out.bills[id] = { text, part: { paid: cents((/\bPaid (\$[\d,.]+)/.exec(text) || [])[1]), left: cents((/\bLeft (\$[\d,.]+)/.exec(text) || [])[1]) }, amount: cents(stripMarkup((row.match(/<span class="sc-a"[^>]*>([\s\S]*?)<\/span>/) || [])[1])),
-      paid: /aria-label="Paid">/.test(row) };
-  }
+  out.bills = readBills(boxes.bills || '');
   for (const row of rows(boxes.budget || '', /<li class="sc-row[^>]*data-stack-sheet="budget:/g)) {
     const text = stripMarkup(row);
     out.budget[attr(row, 'data-stack-sheet').slice(7)] = { text, ...pair(text.slice(text.search(/[$\u2014]/))) };
@@ -100,9 +118,17 @@ function facts(p) {
   p.unnamed.forEach(row => put('line ' + row.text, row.amount));
   for (const name of ['bills', 'budget', 'savings', 'billsacct']) put('card ' + name, p.heads[name]?.text || null);
   put('card credit', p.creditHead.text || null);
-  for (const kind of ['bills', 'budget', 'savings', 'cards']) for (const [id, row] of Object.entries(p[kind])) put(`${kind} row ${id}`, kind === 'cards' ? `${row.balance} ${row.text}` : row.text);
+  for (const kind of ['bills', 'budget', 'savings', 'cards']) for (const [id, row] of Object.entries(p[kind])) put(`${kind} row ${id}`, kind === 'cards' ? `${row.balance === null ? '\u2014' : '$' + (row.balance / 100).toFixed(2)} owed, ${row.text}` : row.text);
   if (p.unallocated !== undefined) put('savings unallocated', p.unallocated);
   return out;
 }
 
-module.exports = { sheets, readPage, facts, cents };
+// The same, with each bill in few words and whole dollars, to compare an open page with a saved one.
+function brief(p) {
+  const out = facts(p), whole = c => (c === null ? '\u2014' : '$' + Math.round(c / 100));
+  for (const [id, b] of Object.entries(p.bills)) out['bills row ' + id] = b.paid ? 'paid ' + whole(b.amount)
+    : b.part.paid && b.part.left ? `paid ${whole(b.part.paid)}, left ${whole(b.part.left)}` : 'due ' + whole(b.amount);
+  return out;
+}
+
+module.exports = { brief, readBills, sheets, readPage, facts, cents };

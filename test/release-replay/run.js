@@ -29,7 +29,7 @@ const RESTART_DAY = '2027-01-10';
 const World = require('./world');
 if (!fs.existsSync(path.join(World.ROOT, 'scripts', 'server-live-refresh.js'))) throw new Error('no Atlas build in ' + World.ROOT);
 const Atlas = require('./atlas');
-const { readPage, facts, sheets } = require('./page');
+const { readPage, facts, brief, readBills, sheets } = require('./page');
 const Result = require('./result');
 
 // Each part starts on a payday.
@@ -100,6 +100,8 @@ function billId(name, bill, day) {
 // One bill against its row: settled at what it cost, part paid with both amounts under their own labels, or still planned.
 function billRow(row, b) {
   if (!row || row.paid !== (b.left === 0)) return false;
+  // A saved bill prints cents, and says what was paid and what was left on every row.
+  if (row.saved) return (row.part.paid || 0) === b.paid && row.part.left === b.left && (row.amount === b.amount || (b.paid > 0 && b.left > 0));
   if (b.paid && b.left) return near(row.part.paid, b.paid) && near(row.part.left, b.left);
   return near(row.amount, b.amount) && row.part.left === null;
 }
@@ -240,8 +242,9 @@ function closedPeriod(p, period, day) {
   h('BUD-06', 'Budget target', p.heads.budget?.b, e.budget.target);
   if (late) check('HIST-02', at + 'the original Budget is still in the details', p.words.includes(usd(J.LATE.was)), usd(J.LATE.was), 'nowhere', n);
   const off = Object.entries(e.bills.rows).filter(([name, b]) => !billRow(p.bills[`${name}@${b.due}`], b)), extra = strangers(p, e);
-  check('HIST-03', at + 'every bill as it stood at the close', !off.length && !extra.length, off.map(([name, b]) => `${name} ${billWords(b)}`).join(', ') || 'no other bill',
-    [...off.map(([name, b]) => p.bills[`${name}@${b.due}`]?.text.replace('Invented ', '') || name + ' absent'), ...extra.map(([id]) => 'extra ' + id)].join(', '), n);
+  check('HIST-03', at + 'every bill as it stood at the close', !off.length, off.map(([name, b]) => `${name} ${billWords(b)}`).join(', '),
+    off.map(([name, b]) => p.bills[`${name}@${b.due}`]?.text.replace('Invented ', '') || name + ' absent').join(', '), n);
+  check('HIST-03', at + 'no row that is not one of its bills', !extra.length, 'none', extra.map(([id, row]) => `${id} ${usd(row.amount)}`).join(', '), n);
   const spentBy = Object.fromEntries([...Object.values(ROW), 'other-spending'].map(row => [row, 0]));
   for (const [cat, c] of Object.entries(e.budget.spentBy)) spentBy[rowOf(cat)] += c;
   const wrong = Object.entries(spentBy).filter(([row, c]) => !near(p.budget[row]?.a, c) && !(c === 0 && !p.budget[row]));
@@ -254,11 +257,12 @@ function closedPeriod(p, period, day) {
   h('HIST-03,SAV-02', 'closing Savings balance', p.heads.savings?.a, J.savings(period.end).stock);
   const now = facts(p), before = frozen.get(n);
   const differ = (was, is, allowed) => [...new Set([...Object.keys(was), ...Object.keys(is)])].filter(k => (was[k] ?? null) !== (is[k] ?? null) && !allowed(k));
-  const list = (was, is, keys) => keys.slice(0, 4).map(k => `${k}: ${was[k] ?? 'absent'} -> ${is[k] ?? 'absent'}`).join('; ');
+  const word = v => (v === null || v === undefined ? 'absent' : typeof v === 'number' ? usd(v) : v);
+  const list = (was, is, keys) => keys.map(k => `\n      ${k}: ${word(was[k])} -> ${word(is[k])}`).join('');
   if (day === J.addDays(period.end, 1) && evening) {
     // Surplus becomes the payday sweep. The Bills account is a reading of today, so a closed page has none.
-    const changed = differ(evening, now, k => k === 'line surplus' || k === 'card billsacct');
-    check('HIST-01', at + 'first closed page = the evening before', !changed.length, 'no change but Surplus', `${changed.length} figures changed`, n, list(evening, now, changed));
+    const closed = brief(p), changed = differ(evening, closed, k => k === 'line surplus' || k === 'card billsacct');
+    check('HIST-01', at + 'first closed page = the evening before', !changed.length, 'no change but Surplus', `${changed.length} figures changed`, n, list(evening, closed, changed));
   }
   if (before) {
     const lateToday = n === J.LATE.period && day === J.LATE.from;
@@ -366,7 +370,7 @@ async function replay() {
     const day = J.addDays(first, -1);
     feed.day(day);
     const r = await server.read(day, { archive: false }), page = r.data && await Atlas.loadStackPage({ data: r.data });
-    if (page?.status() === 'rendered') evening = facts(readPage(page));
+    if (page?.status() === 'rendered') evening = brief(readPage(page));
   }
   for (let day = first; day <= last; day = J.addDays(day, 1)) {
     today = day; days++;
@@ -400,7 +404,7 @@ async function replay() {
       wording(c, period.n, 'closed page');
       if (day === J.addDays(period.end, 1)) openSheets(page, period.n, 'closed page');
     }
-    if (J.PERIODS.some(x => x.end === day)) evening = facts(p);
+    if (J.PERIODS.some(x => x.end === day)) evening = brief(p);
     if (SPOILED[day]) await spoiled(feed, day, p, n);
     if (day === World.OLD.day) await olderThanRead(feed, day, p, n);
   }
@@ -452,7 +456,7 @@ async function main() {
   const began = process.hrtime.bigint();
   if (option.proof) {
     const again = () => { found.length = 0; checked.clear(); frozen.clear(); evening = null; };
-    process.exitCode = require('./proof')({ J, World, ID, ROW, rowOf, usd, facts, say: Atlas.say, found, again, openPeriod, closedPeriod, noBetter, on: day => { today = day; }, setEvening: x => { evening = x; } }) ? 0 : 1;
+    process.exitCode = require('./proof')({ J, World, ID, ROW, rowOf, usd, facts, brief, readBills, say: Atlas.say, found, again, openPeriod, closedPeriod, noBetter, on: day => { today = day; }, setEvening: x => { evening = x; } }) ? 0 : 1;
     return;
   }
   if (part) { const result = await replay(); await new Promise(sent => process.send(result, sent)); return; }
