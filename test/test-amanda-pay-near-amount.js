@@ -233,8 +233,8 @@ console.log('6. Zero second cash and replay');
 console.log('7. The early-receipt hold still guards a salary transfer this rule did not settle');
 {
   // A TENNIS INCOME salary packet: the employer deposit, its TENNIS INCOME debit and the Bills credit, all one day.
-  const packet = (date, amount) => [
-    H.lm({ id: ++nextId, date, amount: -amount, category: 'Payroll', account: 'tennis', providerAccountId: TENNIS, payee: 'Invented Tennis PAY' }),
+  const packet = (date, amount, payee = 'Invented Tennis PAY') => [
+    H.lm({ id: ++nextId, date, amount: -amount, category: 'Payroll', account: 'tennis', providerAccountId: TENNIS, payee }),
     H.lm({ id: ++nextId, date, amount, category: 'Transfer', account: 'tennis', providerAccountId: TENNIS, payee: 'Invented transfer' }),
     bills(date, amount, { category: 'Transfer', payee: 'Invented transfer' }),
   ];
@@ -247,9 +247,16 @@ console.log('7. The early-receipt hold still guards a salary transfer this rule 
   const near = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2200) });
   ok(near.live && JSON.stringify(near.settled) === JSON.stringify(['MonthEnd@2026-10-31:2200']),
     'the same transfer on Fri Oct 30 settles Oct 31 once and the plan is live', JSON.stringify([near.live, near.settled]));
+  // Changed expectation (job D, 2026-12-21). It was: $10 off is not settled and holds the plan. The rule now is "the deposit
+  // is recognised by who paid it and when it is due, at whatever it really was, once, in the period it lands."
+  // Hand-derived: 1400 (first earner, Oct 23, planned) + 2210 = 3610.
   const off = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2210) });
-  ok(off.held && off.settled.length === 0, 'one $10 off the scheduled amount is not settled and holds the plan',
-    JSON.stringify([off.held, off.settled]));
+  ok(off.live && JSON.stringify(off.settled) === JSON.stringify(['MonthEnd@2026-10-31:2210']) && off.income === 3610,
+    'one $10 off the scheduled amount, paid by her employer, settles Oct 31 once at 2210 and the plan is live',
+    JSON.stringify([off.live, off.settled, off.income]));
+  // The same off-plan transfer with no proof of the payer is still not her pay.
+  const unknown = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2210, 'Invented stranger') });
+  ok(unknown.settled.length === 0, 'the same $10-off transfer from an unknown payer is not settled', JSON.stringify(unknown.settled));
 }
 
 if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }

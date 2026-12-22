@@ -78,6 +78,53 @@ function businessDaysApart(left, right) {
   return left <= right ? Forecast.businessDaysAfter(left, right) : Forecast.businessDaysAfter(right, left);
 }
 
+// Which posted deposit is a scheduled payday's pay. This one function is the whole reading rule; the callers only list
+// the deposits.
+// 1. By payer: the pay is the payer's one deposit within the rule's business days of the payday, at whatever amount it
+//    really was. The payer is proven only by salaryPayee (the bank's name for the sender, exactly one of the rule's
+//    salary names), on the deposit into Bills itself or on the deposit into the rule's salary source account that a
+//    transfer of the same amount then carried into Bills. Date and amount alone never prove a payer.
+// 2. Otherwise by amount, as before: within amountToleranceDollars of the planned pay. A payer deposit that fits by
+//    amount is read by this rule alone, so an on-plan payday reads as it always did.
+// An off-plan pay paid straight into Bills in another pay period than its payday is not read here: Forecast already counts
+// that cash once in the period it lands and drops the planned pay. A move from the source account is a transfer, which
+// Forecast never counts by itself, so it is read here and counts once, with its payday.
+// Two off-plan payer deposits in one window both qualify, so the classifier settles neither. A deposit of half the
+// planned pay or less, or of twice or more, may be part of a pay or two pays: it is left to the existing holds.
+const PAYER_AMOUNT_FLOOR = 0.5;
+const PAYER_AMOUNT_CEILING = 2;
+function depositIsPaydayPay(plan, candidate, event, candidates, payerDeposits) {
+  const { rule } = candidate, planned = Math.abs(Number(event.amount));
+  const near = row => row.rule === rule && businessDaysApart(row.tx.date, event.date) <= rule.postingBusinessDays;
+  const onPlan = row => Math.abs(Math.abs(row.amount) - planned) <= rule.amountToleranceDollars + IDENTITY_AMOUNT_EPSILON;
+  if (!near(candidate)) return false;
+  const paid = payerDeposits.filter(near);
+  const offPlan = !paid.some(onPlan) && paid.some(row => Math.abs(row.amount) > planned * PAYER_AMOUNT_FLOOR
+    && Math.abs(row.amount) < planned * PAYER_AMOUNT_CEILING);
+  const period = date => Forecast.spendingCycle(plan, date)?.start;
+  // The rows that brought a payer deposit into Bills: the deposit itself, or its equal transfer from the source account.
+  const carriers = !offPlan ? [] : candidates.filter(row => near(row) && paid.some(deposit =>
+    (deposit.tx === row.tx && (deposit.atSource || period(row.tx.date) === period(event.date)))
+    || (row.fromSalarySource && deposit.atSource && deposit.tx.date <= row.tx.date && amountsMatchExactly(deposit.amount, row.amount))));
+  if (!carriers.length || carriers.length < paid.length
+    || !paid.concat(carriers).every(row => wholeDeposit(row.tx, event.date))) return onPlan(candidate);
+  return carriers.includes(candidate) || (candidate.salaryEvidence && onPlan(candidate));
+}
+
+// The payer's name on a deposit: exactly one of the rule's salary names.
+function salaryPayee(tx, rule) {
+  return Array.isArray(rule.salaryReceiptPayeePatterns) && rule.salaryReceiptPayeePatterns.length > 0
+    && payeeMatchesRule(tx, { payeePatterns: rule.salaryReceiptPayeePatterns, payeeMatchMode: 'exact',
+      payeeExcludePatterns: ['REFUND', 'REVERSAL', 'REIMBURSEMENT'] });
+}
+
+// One whole posted row (not a group, a split part or an unresolved pending twin) whose note names no other payday.
+function wholeDeposit(tx, payday) {
+  const named = /early pay for scheduled payday\s*(\S*)/i.exec(typeof tx.notes === 'string' ? tx.notes : '');
+  return !tx.isGroup && !tx.isLedgerGroup && tx.parentId == null && !tx.splitIdentity && !tx.pendingPostedAmbiguous
+    && !tx.pendingReplacementHit && !tx.coverageCurrencyConflict && (!named || named[1] === payday);
+}
+
 // Q2 (owner decision 6967081727): the hits of the near-amount-and-payday rules.
 // Each qualifying credit is pushed under every occurrence it qualifies for; the
 // incumbent classifier then leaves two credits for one occurrence unresolved,
@@ -85,15 +132,19 @@ function businessDaysApart(left, right) {
 // qualifies for To confirm, before any occurrence is classified.
 function nearPaydaySalaryHits(input, rules, sourceOnly = false) {
   const hits = [];
-  for (const { tx, amount, rule, mapping } of nearPaydaySalaryCandidates(input, rules, sourceOnly)) {
+  const candidates = nearPaydaySalaryCandidates(input, rules, sourceOnly);
+  const payerDeposits = !candidates.length ? [] : [false, true].flatMap(atSource =>
+    (atSource === sourceOnly ? candidates : nearPaydaySalaryCandidates(input, rules, atSource))
+      .filter(row => salaryPayee(row.tx, row.rule)).map(row => ({ ...row, atSource })));
+  for (const candidate of candidates) {
+    const { tx, amount, rule, mapping } = candidate;
     // Each calendar day within reach of postingBusinessDays business days (a weekend adds at most
     // two days per five), read from the income's own schedule.
     const reach = rule.postingBusinessDays + 2 * Math.ceil((rule.postingBusinessDays + 1) / 5) + 2;
     const events = scheduledEventsOnRange(input.plan, Forecast.addDays(tx.date, -reach), Forecast.addDays(tx.date, reach))
       .filter(event => event && event.id === rule.eventId && event.kind === 'income' && event.amount > 0);
     for (const event of events) {
-      if (businessDaysApart(tx.date, event.date) > rule.postingBusinessDays) continue;
-      if (!(Math.abs(Math.abs(amount) - Math.abs(Number(event.amount))) <= rule.amountToleranceDollars + IDENTITY_AMOUNT_EPSILON)) continue;
+      if (!depositIsPaydayPay(input.plan, candidate, event, candidates, payerDeposits)) continue;
       if (scheduledOccurrence(input.plan, rule.eventId, event.date).length !== 1) continue;
       hits.push({
         id: rule.eventId,
@@ -182,11 +233,9 @@ function nearPaydaySalaryCandidates(input, rules, sourceOnly = false) {
       // Positive sign of salary, beyond passing the exclusions (#1334 review, lead rulings): a TENNIS INCOME transfer
       // leg, or a payee matching the rule's salary aliases. A category is never enough: the household files non-pay
       // credits under a generic income category.
-      const salaryEvidence = (!sourceOnly && transferFromSalarySource(tx, amount, rule.postingBusinessDays, rule))
-        || (Array.isArray(rule.salaryReceiptPayeePatterns) && rule.salaryReceiptPayeePatterns.length > 0
-          && payeeMatchesRule(tx, { payeePatterns: rule.salaryReceiptPayeePatterns, payeeMatchMode: 'exact',
-            payeeExcludePatterns: ['REFUND', 'REVERSAL', 'REIMBURSEMENT'] }));
-      if (!sourceOnly || salaryEvidence) candidates.push({ tx, amount, rule, mapping, salaryEvidence });
+      const fromSalarySource = !sourceOnly && transferFromSalarySource(tx, amount, rule.postingBusinessDays, rule);
+      const salaryEvidence = fromSalarySource || salaryPayee(tx, rule);
+      if (!sourceOnly || salaryEvidence) candidates.push({ tx, amount, rule, mapping, salaryEvidence, fromSalarySource });
     }
   }
   return candidates;
