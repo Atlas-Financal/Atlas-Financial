@@ -2489,7 +2489,7 @@
   // returned untouched, and nothing here is read back by any other figure.
   function creditDisplayView(view) {
     const credit = view?.stackSummary?.credit;
-    if (!credit || !Array.isArray(credit.lines) || view.capturedClose || credit.totals?.rowTotals) return view;
+    if (!credit || !Array.isArray(credit.lines) || view.role === 'active' || view.capturedClose || credit.totals?.rowTotals) return view;
     // Only the current period's lines carry creditDisplay; the same rule's keys go on these, so the row, its sheet and the heading
     // print one paid figure.
     const lines = credit.lines.map(line => {
