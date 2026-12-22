@@ -1594,6 +1594,13 @@
     const recon = debits.length || cashDebits.length ? reconcileCardPurchases(packet.transactions,
       { plan, asOf: day, packet, debts: opts?.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay }) : null;
     const allocated = new Set(), bare = new Set(), payLegs = new Set(), restLegs = new Map();
+    // A card payment dated on the reading day may or may not be in the reading. The pot stays the bank's figure, what the payment paid is
+    // released, and Stack shows only a goal the pot still covers with every such debit gone (datedBadgeMargin). Not for a pot already
+    // netted for a later debit: this payment has come off that one too.
+    const mark = datedLiabilities ? null : savingsReportBeforeTaggedDebit.get(reported);
+    const sameDay = tx => !datedLiabilities && !!tx && tx.date === dates.get(householdCashLocationId(tx))
+      && !Number.isSafeInteger(mark) && mark !== 'savings-transfer-overlap';
+    const holdOrder = () => savingsReportBeforeTaggedDebit.set(reported, 'savings-balance-card-payment-order-unconfirmed');
     // Allocations missing (not a complete empty list) with a candidate Savings debit on/after its reading: an unpooled goal's after-reading
     // payment is UNKNOWN, never zero (the native reader holds the same case).
     if (!Array.isArray(recon?.coveragePolicy?.payments) && debits.some(tx => tx.date >= dates.get(householdCashLocationId(tx))))
@@ -1627,7 +1634,8 @@
       // this payment. Do not hold its linked portion again at the goal.
       const netted = leg && savingsDate(cutoff) && leg.date > cutoff
         && Number.isSafeInteger(savingsReportBeforeTaggedDebit.get(reported));
-      if (leg && !duplicate && leg.pending === false && savingsDate(cutoff) && !datedLiabilities && !netted && leg.date >= cutoff) {
+      if (leg && !duplicate && leg.pending === false && sameDay(leg)) holdOrder();
+      else if (leg && !duplicate && leg.pending === false && savingsDate(cutoff) && !datedLiabilities && !netted && leg.date >= cutoff) {
         // FL-S3b: whatever part of this payment no tagged purchase received (no allocation, a split, a payment before the purchase, an untagged
         // excess) still left Savings once and nothing else here takes it off the pot. rest = that part in cents (null = unknown: unreadable or
         // over-placed amount, or the same-day order is unknown); card = the card it went to (card note, else the paired receipt's account).
@@ -1638,14 +1646,7 @@
           if (placedCents == null) whole = false; else placed += placedCents;
         }
         const paidCents = savingsCents(leg.amount, true);
-        // Fully placed, nothing is left over in either order, so the pot itself stays known. Which goals it still funds does not:
-        // the reading may or may not include the payment, so no share is poured from it. A pot already netted for a later debit
-        // has taken this payment off as well, so that one stays unknown.
-        const sameDay = leg.date === cutoff, mark = savingsReportBeforeTaggedDebit.get(reported);
-        const rest = !whole || paidCents == null || paidCents < placed
-          || sameDay && (paidCents !== placed || Number.isSafeInteger(mark)) ? null : paidCents - placed;
-        if (sameDay && rest === 0 && mark !== 'savings-transfer-overlap')
-          savingsReportBeforeTaggedDebit.set(reported, 'savings-balance-card-payment-order-unconfirmed');
+        const rest = !whole || paidCents == null || paidCents < placed || leg.date === cutoff ? null : paidCents - placed;
         if (rest !== 0) {
           const credit = payment.creditRef == null ? null : packet.transactions.find(tx => tx?.coverageRef === payment.creditRef);
           const own = credit && (credit.atlasAccountId || credit.accountId || credit.account);
@@ -1671,7 +1672,7 @@
         const proven = ['resolved', 'awaiting-coverage'].includes(recon.annotations?.get(part.purchaseRef)?.status);
         // A same-day posted withdrawal may or may not be in the dated
         // Stack balance. Never reserve it again or release it as a guess.
-        if (cents == null || !proven || (!datedLiabilities && leg.date === cutoff) || !ledgerInt(reserve.cents + cents))
+        if (cents == null || !proven || (!datedLiabilities && leg.date === cutoff && !sameDay(leg)) || !ledgerInt(reserve.cents + cents))
           reserve.cents = NaN;
         else reserve.cents += cents;
       }
@@ -1684,22 +1685,23 @@
       if (payLegs.has(tx) || tx.pending !== false || !savingsDate(place) || tx.date < place
           || !(typeof tx.cardPaymentNoteDestination === 'string' || isTdCardPaymentIdentity(tx))) continue;
       if (tx.date > place && Number.isSafeInteger(savingsReportBeforeTaggedDebit.get(reported))) continue;
+      if (sameDay(tx)) { holdOrder(); continue; }
       const cents = savingsCents(tx.amount, true);
       restLegs.set(tx, { rest: cents == null || cents <= 0 || tx.date === place ? null : cents, date: tx.date,
         card: typeof tx.cardPaymentNoteDestination === 'string' && tx.cardPaymentNoteDestination !== 'unknown' ? tx.cardPaymentNoteDestination : null });
     }
     for (const [key, row] of reserves) {
-      const unplaced = debits.some(tx => !allocated.has(tx) && row.firstDate && tx.date >= row.firstDate
+      const unplaced = debits.some(tx => !allocated.has(tx) && !sameDay(tx) && row.firstDate && tx.date >= row.firstDate
         && (datedLiabilities || tx.date <= dates.get(householdCashLocationId(tx)))
         && (typeof tx.cardPaymentNoteDestination === 'string'
           ? row.accounts.has(tx.cardPaymentNoteDestination) : isTdCardPaymentIdentity(tx)));
       // Unpooled: positive evidence the charge is unpaid is that no Savings payment to its card went unplaced since the charge. Such a
       // payment may have paid it (it is already in the reported stock or deducted as a later liability), so no reserve is added then.
-      const unplacedPaid = row.unpooled && debits.some(tx => bare.has(tx) && row.firstDate && tx.date >= row.firstDate
+      const unplacedPaid = row.unpooled && debits.some(tx => bare.has(tx) && !sameDay(tx) && row.firstDate && tx.date >= row.firstDate
         && (typeof tx.cardPaymentNoteDestination === 'string' ? row.accounts.has(tx.cardPaymentNoteDestination) : isTdCardPaymentIdentity(tx)));
       // S2 fail-safe: a Savings payment to this card on/after the reading that no purchase received (a split or multi-purchase payment) may
       // be owed by this item. "Paid after the reading" is then UNKNOWN, never 0: a blank (NaN) rather than a figure that leaves it out.
-      const unplacedAfter = debits.some(tx => bare.has(tx) && row.firstDate && tx.date >= row.firstDate && tx.date >= dates.get(householdCashLocationId(tx))
+      const unplacedAfter = debits.some(tx => bare.has(tx) && !sameDay(tx) && row.firstDate && tx.date >= row.firstDate && tx.date >= dates.get(householdCashLocationId(tx))
         && (typeof tx.cardPaymentNoteDestination === 'string' ? row.accounts.has(tx.cardPaymentNoteDestination) : isTdCardPaymentIdentity(tx)));
       // FL-S3b: a payment of unknown amount blanks the open-goal reserves on its card; one to an unknown card blanks every one (any could be its card).
       // A payment to a known card with a known rest is counted against the pot instead (below) and blanks nothing.
