@@ -613,8 +613,11 @@ function nearDueBillCandidateIds(collapsed, opts, linkedLocalIds, existingLocalI
       const near = nearestBillOccurrence(plan, rule.eventId, date);
       if (near && near.off <= near.reach && competingRow(date)) postedNear.add(rule.eventId + '@' + near.date);
       // Same-day identity is the matcher's to settle or leave ambiguous.
-      if (!near || near.off < 1 || near.off > near.reach) continue;
-      found.push({ id: rule.eventId, date: near.date, offsetDays: near.offsetDays });
+      // Operating Manual, month end: a bill stays in its own due period. Posted after a later payday, its payment is still held on it.
+      const late = !!near && near.offsetDays > near.reach && planBillIds.has(rule.eventId) && !!window && near.date >= window.startDate
+        && near.date < (Forecast.spendingCycle(plan, date) || {}).start;
+      if (!near || near.off < 1 || near.off > near.reach && !late) continue;
+      found.push({ id: rule.eventId, date: near.date, offsetDays: near.offsetDays, ...(late ? { late } : {}) });
     }
     const unique = found.filter((f, i, all) => all.findIndex(g => g.id === f.id && g.date === f.date) === i)
       .filter(f => {
@@ -630,12 +633,19 @@ function nearDueBillCandidateIds(collapsed, opts, linkedLocalIds, existingLocalI
         // Rule 3 settles within two days. A day further (near.reach) the bill stays due, and its tied payment is held on it:
         // left in Other spending it would be counted beside the reserve (BILL-02, BILL-04). Paid short, it is held the same way.
         // Neither is held by the payee alone where the shop also sells other things.
-        if ((Math.abs(f.offsetDays) > 2 || !billDebitAmountConsistent(billRule, amount, scheduledAmount)) && !billPaymentIsItsOwn(billRule, tx,
-          { plan, transactions: collapsed, billHistoryTransactions: opts.billHistoryTransactions })) return false;
-        return ownerNearDueHoldAllowed(tx, rules.find(rule => rule.eventId === f.id), plan,
-            (collapsed || []).concat(opts.billHistoryTransactions || []), scheduledAmount,
-            () => billCandidateConflicts(siblingInput, siblingRules, planBillIds,
-              rules.find(rule => rule.eventId === f.id), tx, amount, f.date, scheduledAmount, null));
+        const known = history => (Math.abs(f.offsetDays) <= 2 && billDebitAmountConsistent(billRule, amount, scheduledAmount)
+            || billPaymentIsItsOwn(billRule, tx, { plan, transactions: collapsed, billHistoryTransactions: history }))
+          && ownerNearDueHoldAllowed(tx, billRule, plan, (collapsed || []).concat(history), scheduledAmount,
+            () => billCandidateConflicts({ ...siblingInput, billHistoryTransactions: history }, siblingRules, planBillIds,
+              billRule, tx, amount, f.date, scheduledAmount, null));
+        // The 200-day history is never in a saved copy of the reading. Where it decides a late payment, its answer is, under a name no
+        // bill has, so that no settlement reads it.
+        const history = opts.billHistoryTransactions || [], answer = { billId: 'held:' + f.id, date: f.date, usual: null, paid: null,
+          ids: [String(tx.providerTransactionId)] }, kept = opts.billPieces?.get(answer.ids[0]);
+        if (kept && kept.billId === answer.billId && kept.date === answer.date) return true;
+        const held = known(history);
+        if (held && f.late && opts.heldAnswers && !known([])) opts.heldAnswers.push(answer);
+        return held;
       });
     if (unique.length === 1) {
       out.set(localId, pendingOnly.has(unique[0].id + '@' + unique[0].date)

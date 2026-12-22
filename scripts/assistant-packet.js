@@ -1832,6 +1832,7 @@ const HELD_REASONS = {
   'pets-not-dog-food': ['merchant', 'It is filed as pets but is not from a confirmed pet-food store.'],
   'personal-unassigned': ['owner', 'It is personal spending not yet assigned to one person.'],
   'bills-only-unmatched': ['bill', 'It is filed to a bills-only category but matches no planned bill.'],
+  'beyond-late-bill': ['bill', 'It is the part of a late bill payment that the bill\'s own pay period did not take.'],
   'possible-card-paid-bill-new-price': ['bill', 'It may be a card-paid bill at a new price.'],
 };
 const HELD_DEFAULT = ['other', 'Atlas could not place it in a budget row.'];

@@ -7856,7 +7856,10 @@ function observeCore(input, capture) {
     .filter(tx => tx?.is_pending === true && tx.atlasPendingAbsentAt === pendingListAcquiredAt)
     .map(tx => String(tx.id)));
   const pendingPayments = pendingBillPayments(matcherInput, hitGroups.unique, absentPendingIds);
+  const heldAnswers = [];
   const actualsPass = sanitizedCurrentPeriodActualsPass(assembled, {
+    billPieces,
+    heldAnswers,
     billReturns: hitGroups.billReturns,
     accountMap: mapDoc,
     transactionsPresent: normalized.transactionsPresent,
@@ -7892,7 +7895,8 @@ function observeCore(input, capture) {
     assembled.postedBillReceipts = hitGroups.postedBillReceipts;
   }
   // Internal to the report, for the saved copy only (live-plan).
-  const billPiecesFound = (hitGroups.billPieces || []).concat(pendingPayments.flatMap(hit => hit.pieces));
+  const billPiecesFound = (hitGroups.billPieces || []).concat(pendingPayments.flatMap(hit => hit.pieces),
+    heldAnswers.map(row => ({ ...row, seal: billPiecesSeal(row, collapsed.transactions) })).filter(row => row.seal));
   if (billPiecesFound.length) assembled.billPieces = billPiecesFound;
   // U4: an ordinary note requires a paired credit. A whole set of equivalent
   // posted legs may prove one household minimum without an individual link.
@@ -10440,6 +10444,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     asOf,
     ambiguousGroups: opts.ambiguousBillGroups,
     billHistoryTransactions: opts.billHistoryTransactions,
+    billPieces: opts.billPieces,
+    heldAnswers: opts.heldAnswers,
   }, linkedLocalIds, existingLocalId, representedActuals);
   // A posted debit that matches one still-due bill by payee, account, amount and date window, but has no qualifying
   // payment history, does not settle it (owner rule 2: a name alone never settles). It is that bill's candidate: held
