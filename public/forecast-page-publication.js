@@ -881,7 +881,7 @@
       // row model: each Credit line's {paid, total} and their sum. Display only; every other figure of the publication is unchanged,
       // and every other period keeps its Credit exactly as before.
       const creditShown = view.role === 'active' && !view.capturedClose && credit && Array.isArray(credit.lines)
-        && typeof CardPeriodMovement.publishCreditRows === 'function' ? CardPeriodMovement.publishCreditRows(credit) : credit;
+        && typeof CardPeriodMovement.publishCreditRows === 'function' ? CardPeriodMovement.publishCreditRows(credit, unidentifiedPaymentCents(credit)) : credit;
       view.stackSummary = Object.assign(view.stackSummary || {},
         dated ? { savingsAtBalance: dated } : {},
         closedBudget ? { closedBudget } : {},

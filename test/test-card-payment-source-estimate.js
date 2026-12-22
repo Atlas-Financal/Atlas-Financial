@@ -218,9 +218,12 @@ console.log('4. Still withheld, or unchanged, exactly as before');
   const other = run(world([purchase, credit(), ['card', 30, null, 'purchase', { is_pending: null }]]));
   check(other.coverage.status === 'unavailable' && codes(other).includes('coverage-payment-source-unconfirmed')
     && codes(other).length > 1 && other.coverage.toConfirm === undefined, 'beside another card issue: withheld, both listed');
-  const intoBills = run(world([purchase, credit(), ['bills', -60, null, 'cash']]));
-  check(intoBills.coverage.status === 'unavailable' && codes(intoBills).includes('coverage-payment-source-unconfirmed'),
-    'beside a credit into Bills: withheld, both listed');
+  // Named limit, not the rule: amendment 3.3 says one unsorted item does not withhold Surplus. When a credit into Weekly
+  // stops withholding, give this check another real hold.
+  const intoWeekly = run(world([purchase, credit(), ['weekly', -60, null, 'cash']]));
+  check(intoWeekly.coverage.status === 'unavailable' && codes(intoWeekly).includes('coverage-payment-source-unconfirmed')
+    && codes(intoWeekly).includes('coverage-payment-destination-unconfirmed'),
+    'beside a credit into Weekly: withheld, both listed');
   // A pending one is no payment yet: it withholds exactly as on main.
   const pending = run(world([purchase, credit(105, { is_pending: true })]));
   check(pending.coverage.status === 'unavailable' && pending.coverage.trust === undefined
@@ -242,7 +245,10 @@ console.log('5. Resolves exactly as today');
 console.log('6. No tag moves toward certainty');
 {
   // Withheld twin: the same credit beside a hold that still withholds.
-  const withheld = run(world([purchase, credit(), ['bills', -60, null, 'cash']]));
+  // Named limit, not the rule: amendment 3.3 says one unsorted item does not withhold Surplus. When a credit into Weekly
+  // stops withholding, give this check another real hold.
+  const withheld = run(world([purchase, credit(), ['weekly', -60, null, 'cash']]));
+  check(withheld.coverage.status === 'unavailable', 'the twin is withheld');
   const td = tags(degraded.advice), tw = tags(withheld.advice), tn = tags(noCredit.advice);
   let newlyPublished = 0;
   for (const [k, v] of Object.entries(td)) {
@@ -293,7 +299,11 @@ console.log('8. The assistant packet and the operating answer name this basis');
   // balance, so its provider-reported debt figures (available credit) differ
   // by input, not by card coverage; the withheld twin publishes the same
   // 1625 as the estimate. They are skipped against that truth only.
-  check(fd['current.debts.totalAvailableCredit'] === flat(packetOf([purchase, credit(), ['bills', -60, null, 'cash']]))['current.debts.totalAvailableCredit'],
+  // Named limit, not the rule: amendment 3.3 says one unsorted item does not withhold Surplus. When a credit into Weekly
+  // stops withholding, give this check another real hold.
+  const held = [purchase, credit(), ['weekly', -60, null, 'cash']];
+  check(run(world(held)).coverage.status === 'unavailable', 'the packet twin is withheld');
+  check(fd['current.debts.totalAvailableCredit'] === flat(packetOf(held))['current.debts.totalAvailableCredit'],
     'available credit is the provider figure: the same under the withheld twin');
   const grocerySpent = packet => packet.actuals.currentPeriodCategories.find(row => row.id === 'groceries')?.spent;
   assert.equal(grocerySpent(p), 80, 'the unresolved credit does not reduce grocery spending');

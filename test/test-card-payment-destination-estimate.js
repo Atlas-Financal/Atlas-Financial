@@ -167,11 +167,13 @@ console.log('3. Same class, other shapes');
 
 console.log('4. Still withheld, exactly as before');
 {
-  // Money back INTO Bills from an unknown card (a reversed payment, say),
+  // Money back into Weekly from an unknown card (a reversed payment, say),
   // filed as a card payment: ignoring it could leave a purchase looking covered.
-  const credit = run(world([purchase, ['bills', -105, null, 'cash']]));
+  // Named limit, not the rule: amendment 3.3 says one unsorted item does not withhold Surplus. When a credit into Weekly
+  // stops withholding, give this check another real hold.
+  const credit = run(world([purchase, ['weekly', -105, null, 'cash']]));
   check(credit.coverage.status === 'unavailable' && credit.coverage.trust === undefined
-    && codes(credit).includes('coverage-payment-destination-unconfirmed'), 'an unpaired credit into Bills still withholds');
+    && codes(credit).includes('coverage-payment-destination-unconfirmed'), 'an unpaired credit into Weekly still withholds');
   check(credit.period.fromTodayFunding.availableNow === null, 'and available now stays withheld');
   // Beside any other card issue, the destination withholds with it.
   const other = run(world([purchase, cashLeg(105), ['card', 30, null, 'purchase', { is_pending: null }]]));
@@ -205,11 +207,14 @@ console.log('5. Resolves exactly as today');
 console.log('6. No tag moves toward certainty');
 {
   // Baseline: today's behaviour, the withheld twin (the same world with the
-  // unpaired leg a card-payment credit back into Bills, section 4), which
+  // unpaired leg a card-payment credit back into Weekly, section 4), which
   // withholds every figure built on card coverage. Where both runs carry a
   // graded tag, the estimate is never more certain; where today's tag is
   // unknown or unavailable and a figure is now published, it is estimated.
-  const withheld = run(world([purchase, ['bills', -105, null, 'cash']]));
+  // Named limit, not the rule: amendment 3.3 says one unsorted item does not withhold Surplus. When a credit into Weekly
+  // stops withholding, give this check another real hold.
+  const withheld = run(world([purchase, ['weekly', -105, null, 'cash']]));
+  check(withheld.coverage.status === 'unavailable', 'the twin is withheld');
   const td = tags(degraded.advice), tw = tags(withheld.advice);
   let newlyPublished = 0;
   // A graded tag that exists only under the estimate is a newly published
@@ -300,7 +305,11 @@ console.log('8. The assistant packet: forward walks withheld, the rest estimated
   // Packet tag audit against the withheld twin; packet numbers against the truth.
   const flat = (o, pre = '', m = {}) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) {
     if (v === null || typeof v !== 'object') m[pre + k] = v; else flat(v, pre + k + '.', m); } return m; };
-  const fd = flat(p), fw = flat(packetOf([purchase, ['bills', -105, null, 'cash']]));
+  // Named limit, not the rule: amendment 3.3 says one unsorted item does not withhold Surplus. When a credit into Weekly
+  // stops withholding, give this check another real hold.
+  const held = [purchase, ['weekly', -105, null, 'cash']];
+  check(run(world(held)).coverage.status === 'unavailable', 'the packet twin is withheld');
+  const fd = flat(p), fw = flat(packetOf(held));
   const ft = flat(packetOf([purchase, cashLeg(105, { notes: TRAVEL })]));
   let graded = 0;
   for (const [k, v] of Object.entries(fd)) {

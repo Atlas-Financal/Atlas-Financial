@@ -10437,8 +10437,15 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // the line's payment, as if noted by amount (estimated, never the ledger's own note). The rule is Forecast's (lineOfCreditPayments).
   // The pair marker keeps it to this reading: no stored proof, so a later note naming another card still wins.
   const linePayments = Forecast.classifyCurrentPeriodTransaction.lineOfCreditPayments(txs);
+  // OD-044, Amendment 3.3(2): an earlier transfer proved this number another own account, yet the line answers this debit. Two proofs
+  // that disagree move nothing and release nothing: it counts once, unresolved. A number two payments put on the line proves no account.
+  const earlier = Forecast.observeTdTransferCounterparties(txs.filter(tx => tx.accountRole !== 'heloc'), transferDescriptors);
+  const sentTo = tx => String(transferDescriptors.get(tx) || '').trim().split(/\s+/).slice(2).join(' ').toUpperCase();
+  const onLine = txs.filter(tx => tx && linePayments.has(tx.id)).map(sentTo);
+  const disputed = new Set(txs.filter(tx => tx && linePayments.has(tx.id) && earlier.has(tx.id)
+    && onLine.filter(number => number === sentTo(tx)).length === 1).map(tx => tx.id));
   for (const tx of txs) {
-    if (tx && linePayments.has(tx.id)) Object.assign(tx, { cardPaymentNoteDestination: linePayments.get(tx.id), cardPaymentNoteByAmount: true, cardPaymentCreditPair: true });
+    if (tx && linePayments.has(tx.id) && !disputed.has(tx.id)) Object.assign(tx, { cardPaymentNoteDestination: linePayments.get(tx.id), cardPaymentNoteByAmount: true, cardPaymentCreditPair: true });
   }
   // CORE1-r4 R4, B4 (tech lead, B4C): once the posted row of a same-day pending/posted pair is the payment of a plan bill,
   // settled by the bill's own reviewed recurring item and marked bill verified (addRecurringVerifiedBillHits), the pending
@@ -10613,7 +10620,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (rawCoverageReady && inWindow.every(tx => !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate)) {
       const counterparties = Forecast.observeTdTransferCounterparties(inWindow, transferDescriptors);
       for (const tx of inWindow) {
-        if (counterparties.has(tx.id)) tx.tfrCounterpartyAccountId = counterparties.get(tx.id);
+        if (counterparties.has(tx.id) && !disputed.has(tx.id)) tx.tfrCounterpartyAccountId = counterparties.get(tx.id);
       }
     }
   }

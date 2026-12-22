@@ -110,7 +110,7 @@ function read2(card, wf) {
 // The agreement, read from the rendered page only, in cents.
 const cents = amount => (amount == null || Number.isNaN(amount) ? NaN : Math.round(amount * 100));
 // hand: every card's pair [paid, total], worked by hand for the world; the cards of the table are the expected membership.
-function agree(p, label, hand, expectedDropdownIds = Object.keys(hand)) {
+function agree(p, label, hand, expectedDropdownIds = Object.keys(hand), unnamed = 0) {
   // Expected membership is stated by each invented fixture, not inferred from
   // the tiles under test. Keep duplicates so an extra repeated row also fails.
   ok(Array.isArray(expectedDropdownIds), `${label}: the fixture states the expected dropdown membership`);
@@ -133,9 +133,10 @@ function agree(p, label, hand, expectedDropdownIds = Object.keys(hand)) {
       `${label}: ${id}'s paid side is the published paid back`, JSON.stringify([fig, d]));
     if (fig) ok(cents(d.target) === Math.max(cents(fig.target || 0), cents(fig.spent || 0)), `${label}: ${id}'s total is the larger of its spending and its minimum`, JSON.stringify([fig, t]));
   }
+  // `unnamed`: what no card is known for stands once in the paid side of the head and the line, on no row (Amendment 3.1-3).
   for (const [side, at, head, line] of [['paid', 0, p.headPaid, p.linePaid], ['target', 1, p.headTarget, p.lineCredit]]) {
     const sum = Object.values(hand).reduce((total, pair) => total + cents(pair[at]), 0);
-    ok(sum === [...p.drop.values()].reduce((total, t) => total + cents(t[side]), 0) && sum === cents(head) && sum === cents(line), `${label}: the rows' ${side} figures add up to the head and to the Credit line`, JSON.stringify([sum, head, line]));
+    ok(sum === [...p.drop.values()].reduce((total, t) => total + cents(t[side]), 0) && [head, line].every(shown => cents(shown) === sum + (side === 'paid' ? cents(unnamed) : 0)), `${label}: the rows' ${side} figures add up to the head and to the Credit line`, JSON.stringify([sum, head, line]));
   }
 }
 
@@ -226,10 +227,11 @@ console.log('3. A card over its limit');
   ok(Math.round(m.target.amount * 100) === 20000 && m.target.overLimitBy === 200, 'the over-limit card\'s target is its 200.00 over the limit', JSON.stringify(m.target));
   const p = page(read, rec, { debts: o.debts, asOf: w.asOf, plan: o.plan }, v.start);
   // By hand: the 60.00 names no card, so nothing is known to be posted to this one, its spending is unknown and its minimum is 25.00, so $0 / $25. The 200.00 over the
-  // limit is on the card's sheet, not in the pair, and the 165.00 deduction stays in the Surplus.
-  ok(p.drop.get('mbna').paid === 0 && p.drop.get('mbna').target === 25 && p.line === '− Credit $0 / $25' && !/\$200|\$165/.test(p.head + p.line),
-    'the over-limit card reads $0 / $25 and neither the head nor the line prints the 200 or the 165', JSON.stringify([[...p.drop], p.line, p.head]));
-  agree(p, 'over limit', OVER_HAND);
+  // limit is on the card's sheet, not in the pair, and the 165.00 deduction stays in the Surplus. The heading is the rows, 0, plus the 60.00 no card is known for,
+  // once (Amendment 3.1-3): $60 / $25.
+  ok(p.drop.get('mbna').paid === 0 && p.drop.get('mbna').target === 25 && p.line === '− Credit $60 / $25' && !/\$200|\$165/.test(p.head + p.line),
+    'the over-limit card reads $0 / $25, the unnamed 60 stands in the heading once, and neither the head nor the line prints the 200 or the 165', JSON.stringify([[...p.drop], p.line, p.head]));
+  agree(p, 'over limit', OVER_HAND, undefined, 60);
 }
 
 console.log('4. A card with nothing to pay back and no payment evidence does not blank the head');

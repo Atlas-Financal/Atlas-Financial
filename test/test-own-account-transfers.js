@@ -198,6 +198,7 @@ for (const [label, rows] of [
 // The bank can date the two sides a day apart. The one posted receipt of the same reference in the household's own cash settles
 // the debit; any other candidate, or a receipt that has not posted, leaves it unproved.
 const NEXT_DAY = '2026-08-19';
+const sourceAccountRow = result => result.packet.transactions.find(tx => tx.atlasAccountId === BILLS && tx.date === DAY && tx.amount === 26);
 const nextDay = { ...credit, date: NEXT_DAY };
 const dayApart = observe([debit, nextDay]);
 assert.equal(dayApart.movements.length, 1, 'a day apart, one posted receipt: one movement');
@@ -208,13 +209,19 @@ assert.equal(dayApart.view.billsAccountPeriodBalance.amount, 766.15);
 assert.equal(dayApart.view.billsAccountPeriodBalance.household.weeklyFunding, 26);
 assert.equal(dayApart.view.otherIncome.amount, 9);
 const inHeloc = { ...nextDay, providerTransactionId: 'heloc-in', providerAccountId: 'fake-heloc' };
-// A destination an earlier pair proved is not undone by a receipt of another day that is not this transfer.
-for (const other of [inHeloc, { ...nextDay, amount: -27 }]) {
+// A destination an earlier pair proved is not undone by a receipt of another day that is not this transfer. The receipt on
+// the line carries its own bank reference: with this transfer's reference the two proofs would disagree (below).
+const otherReference = { ...inHeloc, originalName: 'BB202 TFR-FR FAKE-BILLS-1063' };
+for (const other of [otherReference, { ...nextDay, amount: -27 }]) {
   const proved = observe([...learningPair, debit, other]);
   const kept = proved.movements.filter(movement => movement.date === DAY);
   assert.equal(kept.length, 1);
   assert.deepEqual([kept[0].destinationAccountId, kept[0].destinationTransactionId], [WEEKLY, null]);
 }
+// OD-044, Amendment 3.3(2): the same reference on the line disputes the earlier pair. No transfer to Weekly is recorded.
+const disputed = observe([...learningPair, debit, inHeloc]);
+assert.equal(disputed.movements.filter(movement => movement.date === DAY).length, 0, 'two proofs disagree: no own transfer');
+assert.equal(sourceAccountRow(disputed).cardPaymentCreditPair, undefined, 'two proofs disagree: no line payment');
 for (const [label, rows] of [
   ['receipt in a line of credit', [debit, inHeloc]],
   ['another receipt in a line of credit', [debit, nextDay, inHeloc]],

@@ -128,7 +128,7 @@ if (threads.isMainThread) (async () => {
     const page = await loadStackPage({ data });
     assert.equal(page.status(), 'rendered');
     const sheet = page.sandbox.StackSheet.html(page.context(), `card:${cardId}`);
-    assert.match(sheet, /<dt>Spent this pay period<\/dt><dd[^>]*><span class="">\$117<\/span>/);
+    assert.match(sheet, /<dt>Spent<\/dt><dd class="stack-n">\$117<\/dd>/);
     // The Target row would only repeat Spent here (both published and equal), so it is hidden; the figure stays on the head and row.
     assert.doesNotMatch(sheet, /<dt>Target<\/dt>/);
     assert.doesNotMatch(sheet, /Not yet known/);

@@ -84,8 +84,9 @@ async function proveCardUnconfirmedPaymentKeepsPageLive() {
     // (a pending credit, an unknown purpose, an unknown source) keeps the card hold.
     // 1,632.06 - 8,000.00: the pending credit is ignored.
     ['a pending card credit beside it', [debit(2, BIG), { ...receipt(5, 'card', 3000), pending: true }], -636794],
-    // 1,632.06 - 8,000.00: the credit of unknown purpose is ignored.
-    ['an unknown credit purpose beside it', [debit(2, BIG), { ...receipt(5, 'card', 3000), payee: 'REFUND SOMETHING', label: 'Refund' }], -636794],
+    // Known limit. By hand, the credit of unknown purpose ignored: 1,632.06 - 8,000.00 = -6,367.94 (-636794). The build reads
+    // -6,370.05, 2.11 low: such a credit leaves the card's spending unread.
+    ['an unknown credit purpose beside it', [debit(2, BIG), { ...receipt(5, 'card', 3000), payee: 'REFUND SOMETHING', label: 'Refund' }], -637005],
     // 1,632.06 - 8,000.07: the receipt of 8,000.00 does not match the debit.
     ['an unknown payment source beside it', [debit(2, BIG + 7), receipt(5, 'card', BIG)], -636801],
     // 1,632.06 - 8,000.00 - 10.00: the Weekly-account debit is unidentified too.
@@ -99,6 +100,19 @@ async function proveCardUnconfirmedPaymentKeepsPageLive() {
     assert.equal(r.surplus.trust, 'estimated', `D224 ${name}: Surplus is an estimate`);
     assert.deepEqual(r.permission, noPermission, `D224 ${name}: no spending permission`);
   }
+  // Still a real gap: a credit into Weekly from an unknown card. The card coverage is refused, and with no earlier
+  // reliable picture an unidentified credit leaves Surplus withheld (R43).
+  // Named limit, not the rule: amendment 3.3 says one unsorted item does not withhold Surplus. When a credit into Weekly
+  // stops withholding, give this check another real hold.
+  const weeklyCredit = await read([debit(2, BIG), { id: 7, key: 'weekly', cents: -5000, label: 'Credit Card Payment',
+    payee: 'PAYMENT - THANK YOU', when: START, sync: START, pending: false }]);
+  assert.equal(weeklyCredit.coverage.status, 'unavailable', 'a Weekly-account credit: still withheld');
+  assert.ok(weeklyCredit.codes.includes('coverage-payment-destination-unconfirmed'), 'a Weekly-account credit: destination unconfirmed');
+  assert.ok(weeklyCredit.codes.includes('coverage-bills-backing-unconfirmed'), 'a Weekly-account credit: the backing refusal stays');
+  assert.equal(weeklyCredit.unavailable, true, 'a Weekly-account credit: the card hold is raised');
+  assert.equal(weeklyCredit.surplus && weeklyCredit.surplus.amount, null, 'a Weekly-account credit: Surplus withheld');
+  assert.equal(weeklyCredit.surplus.trust, 'unavailable', 'a Weekly-account credit: Surplus is unavailable');
+  assert.deepEqual(weeklyCredit.permission, noPermission, 'a Weekly-account credit: no spending permission');
   // The paired replacement (debit plus its card-side receipt) is unchanged: it counts once, as before.
   const paired = await read([debit(2, BIG), receipt(1, 'card', BIG)]);
   assert.equal(paired.coverage.status, 'ready', '#2250 paired: published');

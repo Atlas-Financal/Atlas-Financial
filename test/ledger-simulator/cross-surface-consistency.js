@@ -210,9 +210,9 @@ async function observe(world, paid, held = 0) {
       sheetPrints: /<dt>Paid back<\/dt>/.test(sheet),
       currentRepaid: credit.currentPurchaseRepayment.amount === null ? null : dollarsToCents(credit.currentPurchaseRepayment.amount, 'Credit published current repayment'),
       credit: dollarsToCents(credit.paidBack.amount, 'Credit published Paid back'),
-      // The sheet's "To the minimum" row prints the part of the payments that covered the minimum (the owner's layout, 2026-12-10), so it
-      // agrees with the amount actually applied to the minimum, not with the minimum due.
-      sheetToMinimum: readAmount(sheet, /<dt>To the minimum<\/dt><dd[^>]*>\s*<span[^>]*>([^<]+)</, 'Credit sheet to the minimum'),
+      // The sheet prints the payments as "Paid back". This world's one payment is no greater than the minimum, so that figure agrees
+      // with the amount actually applied to the minimum, not with the minimum due.
+      sheetPaidBack: readAmount(sheet, /<dt>Paid back<\/dt><dd[^>]*>([^<]+)</, 'Credit sheet paid back'),
       minimumApplied: dollarsToCents(minimumRow.actual, 'actual applied to the minimum'),
       assistantMinimumApplied: dollarsToCents(actionRow.actual, 'assistant actual applied to the minimum'),
     },
@@ -265,12 +265,12 @@ function agree(record, e) {
   all('minimum', e.covered, minimum, ['covered', 'displayedCovered']);
   // This world has one remittance and it is no greater than the minimum.
   // Paid back and actual applied to minimum therefore coincide here only.
-  all('paidBack', e.paid, paidBack, ['credit', 'minimumApplied', 'assistantMinimumApplied', 'sheetToMinimum']);
-  // The stack row and sheet print the proved repayment of current spending: no purchase is proved repaid in this invented world, so Forecast
-  // publishes none and neither prints a Paid back amount (the paying-side figure above is not theirs to print).
+  all('paidBack', e.paid, paidBack, ['credit', 'minimumApplied', 'assistantMinimumApplied', 'sheetPaidBack']);
+  // The stack row and sheet print Forecast's one published pair, so each shows a paid figure. No purchase is proved repaid in this
+  // invented world: the current repayment stays unpublished.
   assert.equal(paidBack.currentRepaid, null, 'paidBack.currentRepaid');
-  assert.equal(paidBack.rowPrints, false, 'paidBack.rowPrints');
-  assert.equal(paidBack.sheetPrints, false, 'paidBack.sheetPrints');
+  assert.equal(paidBack.rowPrints, true, 'paidBack.rowPrints');
+  assert.equal(paidBack.sheetPrints, true, 'paidBack.sheetPrints');
   all('remaining', e.remaining, remaining, ['bills', 'billsClose', 'walk', 'assistant', 'assistantClose']);
   all('billsClose', e.billsClose, billsClose, ['published', 'assistant']);
   assert.equal(billsClose.observedCash, e.billsNow, 'billsClose.observedCash');
@@ -303,8 +303,8 @@ async function proveCrossSurfaceConsistency() {
     ['deficit', 'published', -2500], // the fallback figure where the bound applies
     ['minimum', 'displayedCovered', true],
     ['paidBack', 'credit', 3000],
-    ['paidBack', 'sheetPrints', true],
-    ['paidBack', 'rowPrints', true],
+    ['paidBack', 'sheetPrints', false],
+    ['paidBack', 'rowPrints', false],
     ['remaining', 'walk', 2000],
     ['billsClose', 'assistant', -2500],
     ['trust', 'assistantBillsClose', 'calculated'],

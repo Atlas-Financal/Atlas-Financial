@@ -166,8 +166,10 @@ async function proveCardGroupedRefundOriginal() {
   const sheet = page.sandbox.StackSheet.html(page.context(), 'budget:groceries')
     .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.doesNotMatch(sheet, /To confirm|Transaction group/);
-  // Hand: 18 + 30 + 40 - 40 (the refund 50 is capped at its original, 40) = 48 of the 150 budget, Left 102.
-  assert.match(sheet, /Groceries \$48 \/ \$150 Left \$102/);
+  // Hand: 18 + 30 + 40 - 40 (the refund 50 is capped at its original, 40) = 48 of the 150 budget, 102 left.
+  // The sheet prints no amount left (removed on purpose) and no block does, so the 102 is read from the publication.
+  assert.match(sheet, /Groceries \$48 \/ \$150/);
+  assert.equal(view.householdBudget.find(row => row.id === 'groceries').remaining, 102);
 }
 
 module.exports = { proveCardGroupedRefundOriginal };

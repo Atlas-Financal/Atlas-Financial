@@ -2364,7 +2364,9 @@
     // A quiet zero-target row with no open target does not enter either total.
     const coverageLines = lines.filter(hasOpenCreditTarget);
     const payments = coverageLines.map(line => creditAccountingPayment(line.paidBack));
-    const unseenPaid = payments.filter(figure => figure.amount === null);
+    // Amendments 3.1-1 and 3.6(b): where every card with something to pay back shows a dash, the zeros behind them are no total.
+    const dashed = coverageLines.filter(line => line.paidBack.amount === null).map(line => line.paidBack);
+    const unseenPaid = dashed.length && dashed.length === coverageLines.length ? dashed : payments.filter(figure => figure.amount === null);
     // An unidentified return withholds the paid side even with nothing to pay back, as it withholds minimumsPaid.
     // CORE1-r4 (amendment 3.3): this totals.paidBack and minimumsPaidCapped only. The heading's display totals below ignore an
     // unassigned card credit of unknown purpose until it is identified.
@@ -2374,7 +2376,7 @@
         reasons: [...new Set(unseenPaid.flatMap(figure => figure.reasons).concat(reversalHeld ? ['payment-direction-unresolved'] : []))] }
       : { amount: payments.reduce((sum, figure) => sum + cents(figure.amount), 0) / 100,
         trust: payments.length ? weakest(...payments.map(figure => figure.trust)) : weakest(...lines.map(line => line.target.trust)),
-        reasons: [...new Set(payments.flatMap(figure => figure.reasons))] };
+        reasons: [...new Set(payments.flatMap(figure => figure.reasons))], ...(dashed.length ? { partial: true } : {}) };
     const unseenTarget = coverageLines.filter(line => line.target.amount === null);
     out.target = unseenTarget.length
       ? { amount: null, trust: 'unavailable', reasons: [...new Set(unseenTarget.flatMap(line => line.target.reasons))] }
@@ -2499,7 +2501,7 @@
   //           purchases count 0 (owner: nothing known reads "$0 / $0"). The HELOC: its supported minimum, else 0.
   //   A held card keeps its own figures (paid as printed; total its spent, its proved $0); an unknown side is $0 (R31, ruling 6 revised; HELD_ROW_UNKNOWN).
   //   CORE1-r4 R31: a minimum settled before the period opened counts 0 (TL: ruling 2 replaced; SETTLED_BEFORE_PERIOD_ROW).
-  //   rowTotals = the sum of the rows' known figures (R31: no side is ever null for the current period); it need not equal the Credit
+  //   rowTotals = the sum of the rows' known figures, and on the paid side the unnamed payments once (Amendment 3.1-3; R31: no side is ever null for the current period); it need not equal the Credit
   //           deduction (ruling 3). Display only: no deduction, Surplus, minimum or saved figure reads any of it.
   // CORE1-r4 R31 (TL, 2026-12-18: C8 ruling 2 replaced): a minimum settled before the period opened (minimumSettledBeforePeriod)
   // with no payment this period owes nothing this period: its row reads "$0 / $0" and adds nothing to the header ('zero').
@@ -2551,10 +2553,12 @@
     const total = Math.max(spent !== null && spent > 0 ? spent : 0, minimumDue);
     return { paid: byAmount !== null ? Math.min(byAmount, total) : orZero(paid), total, held: false, exact };
   }
-  function publishCreditRows(credit) {
+  // Amendment 3.1-3: `unnamedCents`, the posted card payments no card is known for (Surplus takes the same figure off), are on no row and
+  // count once in the heading's paid side.
+  function publishCreditRows(credit, unnamedCents = 0) {
     const lines = credit.lines.map(line => (line && typeof line === 'object' ? { ...line, creditRow: creditRowOf(line) } : line));
     const rows = lines.filter(line => line && line.creditRow).map(line => line.creditRow);
-    const side = k => (rows.some(row => row[k] === null) ? null : rows.reduce((sum, row) => sum + Math.round(row[k] * 100), 0) / 100);
+    const side = k => (rows.some(row => row[k] === null) ? null : rows.reduce((sum, row) => sum + Math.round(row[k] * 100), k === 'paid' ? unnamedCents : 0) / 100);
     return { ...credit, lines, totals: { ...(credit.totals || {}), rowTotals: { paid: side('paid'), total: side('total') } } };
   }
   // The view a page draws. The current period publishes its {paid, total} pairs; a finished or upcoming one gets the same pairs from

@@ -256,12 +256,14 @@ console.log('4. Still withheld, exactly as before');
   const other = run(world([purchase, unknown(), ['card', 30, null, 'purchase', { is_pending: null }]]));
   check(other.coverage.status === 'unavailable' && codes(other).includes('coverage-payment-or-credit-purpose-unconfirmed')
     && codes(other).length > 1 && other.coverage.trust === undefined, 'beside another card issue: withheld, both listed');
-  // Beside an issue that still withholds (an unpaired credit back into Bills),
+  // Beside an issue that still withholds (an unpaired credit back into Weekly),
   // both codes are listed and nothing is estimated.
-  const intoBills = run(world([purchase, ['bills', -105, null, 'cash'], unknown()]));
-  check(intoBills.coverage.status === 'unavailable' && codes(intoBills).includes('coverage-payment-or-credit-purpose-unconfirmed')
-    && codes(intoBills).includes('coverage-payment-destination-unconfirmed') && intoBills.coverage.toConfirm === undefined,
-  'beside a credit into Bills: withheld, both listed, no To-confirm rows');
+  // Named limit, not the rule: amendment 3.3 says one unsorted item does not withhold Surplus. When a credit into Weekly
+  // stops withholding, give this check another real hold.
+  const intoWeekly = run(world([purchase, ['weekly', -105, null, 'cash'], unknown()]));
+  check(intoWeekly.coverage.status === 'unavailable' && codes(intoWeekly).includes('coverage-payment-or-credit-purpose-unconfirmed')
+    && codes(intoWeekly).includes('coverage-payment-destination-unconfirmed') && intoWeekly.coverage.toConfirm === undefined,
+  'beside a credit into Weekly: withheld, both listed, no To-confirm rows');
 }
 
 console.log('5. Resolves exactly as today');

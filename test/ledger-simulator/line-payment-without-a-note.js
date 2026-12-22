@@ -19,6 +19,32 @@ const sent = (amount = 70, date = DAY, ref = 'AB123', extra = {}) => row(date, a
 const landed = (amount = 70, date = DAY, ref = 'AB123', extra = {}) => row(date, -amount, LINE, ref + FROM_BILLS, extra);
 const drawn = (date, amount = 70) => [row(date, -amount, 'chequing-a', 'AB127 TFR-FR 7000009'), row(date, amount, LINE, 'AB127 TFR-TO 7000002')];
 const toSavings = [row(DAY, 70, 'chequing-a', 'AB125 TFR-TO 7000004'), row(DAY, -70, 'savings', 'AB125 TFR-FR 7000002')];
+// OD-044, Amendment 3.3(2): an earlier transfer proved the number to be Weekly and a receipt on the line answers the debit.
+// The two proofs disagree, so neither moves nor releases anything: the debit counts once, unresolved, whatever day it lands.
+const TO_WEEKLY = ' TFR-TO 7000006';
+const toWeekly = [row('2026-10-10', 40, 'chequing-a', 'AB120' + TO_WEEKLY), row('2026-10-10', -40, 'chequing-b', 'AB120' + FROM_BILLS)];
+const fromWeekly = [row('2026-10-10', 40, 'chequing-b', 'AB121 TFR-TO 7000002'), row('2026-10-10', -40, 'chequing-a', 'AB121 TFR-FR 7000006')];
+const toWeeklyNumber = row(DAY, 70, 'chequing-a', 'AB123' + TO_WEEKLY);
+// The line's own number, which an earlier transfer wrongly tied to Weekly.
+const wrongly = [row('2026-10-10', 40, 'chequing-a', 'XY111' + TO_LINE), row('2026-10-10', -40, 'chequing-b', 'XY111' + FROM_BILLS)];
+const earlierLine = [sent(20, '2026-10-11', 'AB121'), landed(20, '2026-10-11', 'AB121')];
+const counted = (surplus, spent) => ({ surplus, spent, paid: 0, minimumPaid: 0, available: surplus });
+const paidLine = (surplus, spent, paid) => ({ surplus, spent, paid, minimumPaid: 70 });
+const UNRESOLVED = [undefined, undefined], LINE_PAYMENT = [undefined, true];
+const PROVED = [
+  ['sent to Weekly before, receipt on the line next day', [...toWeekly, toWeeklyNumber, landed(70, '2026-10-14')], counted(860, 470), UNRESOLVED],
+  ['received from Weekly before, receipt on the line next day', [...fromWeekly, toWeeklyNumber, landed(70, '2026-10-14')], counted(860, 470), UNRESOLVED],
+  ['sent to Weekly before, receipt on the line the same day', [...toWeekly, toWeeklyNumber, landed()], counted(860, 470), UNRESOLVED],
+  ['sent to Weekly twice before, this one carries the line number', [...toWeekly, row('2026-10-11', 20, 'chequing-a', 'AB122' + TO_WEEKLY),
+    row('2026-10-11', -20, 'chequing-b', 'AB122' + FROM_BILLS), sent(), landed()], paidLine(930, 400, 70), LINE_PAYMENT],
+  ['the line number once tied to Weekly, 160 on the line next day', [...wrongly, sent(160), landed(160, '2026-10-14')], counted(770, 560), UNRESOLVED],
+  ['the line number once tied to Weekly, 160 on the line the same day', [...wrongly, sent(160), landed(160)], counted(770, 560), UNRESOLVED],
+  // A number that two payments put on the line proves no own account.
+  ['the line number seen on Weekly and twice on the line', [...wrongly, ...earlierLine, sent(160), landed(160, '2026-10-14')],
+    paidLine(820, 510, 180), LINE_PAYMENT],
+  ['no Weekly history, 160', [sent(160), landed(160, '2026-10-14')], paidLine(840, 490, 160), LINE_PAYMENT],
+  ['no Weekly history, 20 then 160', [...earlierLine, sent(160), landed(160, '2026-10-14')], paidLine(820, 510, 180), LINE_PAYMENT],
+];
 const NOTED = { notes: 'card payment: HELOC' }, PENDING = { pending: true };
 const CARD_PAYMENT = 111; // a ledger category that says "a card payment" and names no card
 
@@ -94,6 +120,7 @@ const CASES = [
 async function check([name, txs, expected, when]) {
   const seen = await read(txs, when);
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, seen[key]])), expected, name);
+  return seen;
 }
 
 // A ledger note always wins: the debit goes to the card it names, and the line keeps its whole minimum.
@@ -118,6 +145,15 @@ async function checkSavedClose() {
     assert.equal(H.dataOf(household([sent(70, '2026-10-22', 'AB123', extra), landed(70, NEXT)], NEXT, '2026-10-20')).error, null);
     const close = H.capturedRecords().find(record => record.content.kind === 'closing' && record.content.period.start === PERIOD);
     assert.equal(close?.content.publication.closeStackSurplus?.amount, 930);
+  }
+}
+
+// The figures, and what the packet says about the debit: the account it was proved to reach, or the line's payment.
+async function checkProvedElsewhere() {
+  for (const [name, txs, expected, proof] of PROVED) {
+    const seen = await check([name, txs, expected]);
+    const debit = seen.packet.transactions.find(tx => tx.atlasAccountId === 'chequing-a' && tx.date === DAY && tx.tfrDirection === 'TO');
+    assert.deepEqual([debit.tfrCounterpartyAccountId, debit.cardPaymentCreditPair], proof, name);
   }
 }
 
@@ -150,8 +186,9 @@ async function proveLinePaymentWithoutANote() {
   await checkNoteNamingACard();
   await checkPaidEarly();
   await checkSavedClose();
+  await checkProvedElsewhere();
 }
 
-module.exports = { proveLinePaymentWithoutANote, CASES, check, checkDoubts, checkNoteNamingACard, checkPaidEarly, checkSavedClose };
+module.exports = { proveLinePaymentWithoutANote, CASES, check, checkDoubts, checkNoteNamingACard, checkPaidEarly, checkSavedClose, checkProvedElsewhere, PROVED };
 if (require.main === module) proveLinePaymentWithoutANote().then(() => console.log('PASS line payment without a note'))
   .catch(error => { console.error(error); process.exitCode = 1; });

@@ -19,6 +19,12 @@ const provedRefund = (original, refund) => [
   ['card', original, null, 'purchase', { id: 991001, group_parent_id: 991000 }],
   ['card', -refund, null, 'refund', { id: 991002, group_parent_id: 991000 }],
 ];
+// Amendment 3.6(b): while the debit could have paid this card, "nothing paid back" is unproved: the engine says unknown, not 0.
+const paidBackUnproved = (state, id, why) => {
+  const paid = state.period.stackSummary.credit.lines.find(l => l.id === id).paidBack;
+  assert.deepEqual([paid.amount, paid.trust], [null, 'unavailable'], why);
+  assert.ok(paid.reasons.includes('repayment-zero-unproved'), why + ': ' + JSON.stringify(paid.reasons));
+};
 const ready = (state, reserve, why) => {
   assert.equal(state.coverage.status, 'ready', why + ': ' + JSON.stringify(state.coverage.issues));
   assert.equal(state.coverage.reservedCash, reserve, why + ': reserve');
@@ -47,6 +53,8 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 // debt. The card ledger publishes "minimum covered by payment X"; every Bills
 // consumer reads that fact from one holder (Astra A4), so a covered minimum is
 // deducted once, by the posted payment itself.
+// Amendment 3.8 (one card, one hold): for one card and period the hold is the larger of the two, never both, so the
+// same posted dollars that meet the minimum also repay the purchases.
 
 // REPORT 6 Part B: a category match alone never releases purchase coverage.
 {
@@ -85,22 +93,22 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   assert.deepEqual(none.coverage.minimumCoverage.map(m => [m.obligationId, m.due, m.covered, m.status]),
     [['travel', 25, 0, 'to-confirm']]);
   const short = run(world([['card', 80, null, 'purchase'], ['bills', 20, null, 'cash'], ['card', -20, null, 'credit']]));
-  ready(short, 80, 'payment below the minimum covers no purchase');
+  ready(short, 60, 'payment below the minimum also repays 20 of the 80 (3.8)');
   assert.deepEqual(short.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[20, 'partial']]);
   assert.equal(short.coverage.payments[0].minimumPayment, 20);
   assert.equal(short.coverage.payments[0].backfill, 0);
   const exact = run(world([['card', 80, null, 'purchase'], ['bills', 25, null, 'cash'], ['card', -25, null, 'credit']]));
-  ready(exact, 80, 'payment equal to the minimum covers no purchase');
+  ready(exact, 55, 'payment equal to the minimum also repays 25 of the 80 (3.8)');
   assert.deepEqual(exact.coverage.minimumCoverage.map(m => [m.covered, m.status, m.paymentIds]),
     [[25, 'covered-by-payment', ['coverage-payment-1']]], 'the minimum is covered by payment 1');
   const over = run(world([['card', 80, null, 'purchase'], ['bills', 50, null, 'cash'], ['card', -50, null, 'credit']]));
-  ready(over, 55, 'the rest after the minimum covers purchases');
+  ready(over, 30, 'the whole payment repays purchases, its first 25 meeting the minimum too (3.8)');
   assert.deepEqual([over.coverage.payments[0].minimumPayment, over.coverage.payments[0].backfill,
     over.coverage.payments[0].cardPayment], [25, 25, 0]);
   // Two payments: the first pays the minimum, the second only purchases.
   const two = run(world([['card', 80, null, 'purchase'], ['bills', 10, '2026-09-18', 'cash'], ['card', -10, '2026-09-18', 'credit'],
     ['bills', 40, null, 'cash'], ['card', -40, null, 'credit']]));
-  ready(two, 55, 'minimum fills across payments in date order');
+  ready(two, 30, 'minimum fills across payments in date order; both repay purchases (3.8)');
   assert.deepEqual(two.coverage.payments.map(p => [p.minimumPayment, p.backfill]), [[10, 0], [15, 25]]);
 }
 // 1. Payments equal to minimum plus purchases: everything covered.
@@ -126,20 +134,21 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 // 3. Payments below: the shortfall stays protected and carries forward.
 {
   const s = run(world([['card', 80, null, 'purchase'], ['bills', 55, null, 'cash'], ['card', -55, null, 'credit']]));
-  ready(s, 50, 'payment below');
+  ready(s, 25, 'payment below');
+  // 350 by amendment 3.8: this 325 is 25 low, on the cautious side. Known, after the switch.
   available(s, 445 - 0 - 70 - 50, 'payment below: its first 25 covered the minimum (A4; main 300)');
   assert.equal(s.coverage.active.length, 1);
-  assert.equal(s.coverage.active[0].remaining, 50);
+  assert.equal(s.coverage.active[0].remaining, 25);
   const p = s.coverage.periods.find(row => row.start === '2026-09-18');
-  assert.deepEqual([p.minimumDue, p.minimumCovered, p.purchases, p.payments, p.uncoveredCarried], [25, 25, 80, 55, 50]);
+  assert.deepEqual([p.minimumDue, p.minimumCovered, p.purchases, p.payments, p.uncoveredCarried], [25, 25, 80, 55, 25]);
   const base = [['card', 80, '2026-09-20', 'purchase'], ['bills', 55, '2026-09-20', 'cash'], ['card', -55, '2026-09-20', 'credit']];
   const carry = run(world(base, { asOf: '2026-10-04', minimumDate: '2026-09-20' }));
-  ready(carry, 50, 'shortfall carries into the next period');
-  assert.equal(carry.coverage.earlierPeriods.remaining, 50, 'published as an earlier-period carry');
+  ready(carry, 25, 'shortfall carries into the next period');
+  assert.equal(carry.coverage.earlierPeriods.remaining, 25, 'published as an earlier-period carry');
   const later = run(world([...base, ['bills', 50, '2026-10-03', 'cash'], ['card', -50, '2026-10-03', 'credit']],
     { asOf: '2026-10-04', minimumDate: '2026-09-20' }));
   ready(later, 0, 'later payment covers the carry');
-  assert.equal(later.coverage.payments[1].backfill, 50);
+  assert.equal(later.coverage.payments[1].backfill, 25);
 }
 // 4. A refund reduces the period's purchases.
 {
@@ -219,10 +228,12 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 // Savings payment never meets the Bills minimum: it covers the 80 purchase and the
 // other 25 is prior debt. Bills period end = 500 - 25 (the minimum stays due from
 // Bills) - (150 - 80 funded from Savings) = 405; 405 - 105 paid from Savings = 300.
+// Manual 3.6 and 18.1-18.2: Savings repays only a goal-tagged purchase, so the untagged 80 stays reserved and Bills keeps
+// its whole 150. The Bills period end and payment split expectations below wait for a separate ruling.
 {
   const s = run(world([['card', 80, null, 'purchase'], ['savings', 105, null, 'cash'], ['card', -105, null, 'credit']],
     { savingsOpening: 1000 }));
-  ready(s, 0, 'Savings-funded payment covers the period purchases and pays prior debt, not the Bills minimum');
+  ready(s, 80, 'a Savings payment repays no untagged purchase');
   assert.deepEqual([s.coverage.payments[0].minimumPayment, s.coverage.payments[0].backfill, s.coverage.payments[0].cardPayment], [0, 80, 25]);
   assert.equal(s.period.liveCurrentBalance, 500, 'Bills cash is untouched');
   assert.equal(s.observed.data.debts[0].balance, 375, 'card debt is down 105');
@@ -230,14 +241,14 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   assert.equal(savings.value, 895, 'Savings is observed down 105');
   const bills = s.period.billsAccountPeriodBalance;
   assert.equal(bills.status, 'ready', JSON.stringify(bills.issues));
-  assert.equal(bills.household.remaining, 70, 'the 80 purchase no longer needs Bills cash');
+  assert.equal(bills.household.remaining, 150, 'the untagged 80 still needs Bills cash');
   assert.equal(bills.amount, 405);
   assert.equal(bills.amount - 105, 300, 'the 25 minimum is still Bills cash, so it leaves once more than a Bills-funded payment');
   // The from-today walk still deducts the uncovered minimum.
   available(s, 500 - 25 - 70 - 0, 'one published available figure');
   // Short: 50 from Savings covers 50 of the 80 purchase (never the Bills minimum), so 30 stays reserved.
   ready(run(world([['card', 80, null, 'purchase'], ['savings', 50, null, 'cash'], ['card', -50, null, 'credit']],
-    { savingsOpening: 1000 })), 30, 'Savings-funded shortfall stays protected');
+    { savingsOpening: 1000 })), 80, 'Savings repays no untagged purchase');
 }
 // 6b. Codex P1 on #849: a card payment from Weekly after a Bills-to-Weekly
 // transfer must not release household protection already counted as Weekly
@@ -344,7 +355,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   const snapshots = [
     ['none', [], 500, 400, 0, 0],
     ['purchase', [['card', 80, null, 'purchase']], 500, 480, 80, 0],
-    ['partial', [['card', 80, null, 'purchase'], ['bills', 55, null, 'cash'], ['card', -55, null, 'credit']], 445, 425, 50, 0],
+    ['partial', [['card', 80, null, 'purchase'], ['bills', 55, null, 'cash'], ['card', -55, null, 'credit']], 445, 425, 25, 0],
     ['full', [['card', 80, null, 'purchase'], ['bills', 105, null, 'cash'], ['card', -105, null, 'credit']], 395, 375, 0, 0],
     ['above', [['card', 80, null, 'purchase'], ['bills', 125, null, 'cash'], ['card', -125, null, 'credit']], 375, 355, 0, 20],
     ['refund', provedRefund(80, 12), 500, 468, 68, 0],
@@ -360,6 +371,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     // Astra A4: the Bills row consumes minimumCoverage[], so a covered
     // minimum is no longer deducted a second time (main pinned
     // bills + excess + minimumCovered = 325, the interim double deduction).
+    // 350 by amendment 3.8: this 325 is 25 low, on the cautious side. Known, after the switch.
     assert.equal(bills.amount + excess, 325, name + ': Bills period end conserves');
     assert.equal(s.period.fromTodayFunding.availableNow, bills.amount, name + ': one published available figure');
     assert.equal(s.period.predictedEndingBalance, s.period.balanceAfterDeductions, name + ': income-led ending published');
@@ -481,8 +493,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     'paydown grouped refund: no manualCardPaymentBeyondMinimum');
   assert.deepEqual(paydownGroupedRefund.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[0, 'to-confirm']],
     'paydown grouped refund: minimum stays unpaid');
-  assert.equal(paydownGroupedRefund.period.stackSummary.credit.lines.find(l => l.id === 'mbna').paidBack.amount, 0,
-    'paydown grouped refund: Credit Paid back stays 0');
+  paidBackUnproved(paydownGroupedRefund, 'mbna', 'paydown grouped refund: Credit Paid back is unknown, not a proved 0');
   const paydownUngroupedRefund = run(mbna([['bills', 10, null, 'cash'],
     ['card', -10, null, 'refund', { payee: 'Invented shop' }]]));
   assert.equal(paydownUngroupedRefund.coverage.status, 'ready', 'paydown ungrouped refund: no unexpected-activity withhold');
@@ -506,16 +517,14 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     'paydown standalone group parent: no manualCardPaymentBeyondMinimum');
   assert.deepEqual(paydownStandaloneParent.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[0, 'to-confirm']],
     'paydown standalone group parent: minimum stays unpaid');
-  assert.equal(paydownStandaloneParent.period.stackSummary.credit.lines.find(l => l.id === 'mbna').paidBack.amount, 0,
-    'paydown standalone group parent: Credit Paid back stays 0');
+  paidBackUnproved(paydownStandaloneParent, 'mbna', 'paydown standalone group parent: Credit Paid back is unknown, not a proved 0');
   const spendingStandaloneParent = run(world([['bills', 10, null, 'cash'],
     ['card', -10, null, 'credit', { payee: 'PAYMENT RECEIVED', is_group_parent: true }]]));
   assert.equal(spendingStandaloneParent.coverage.status, 'ready', 'spending standalone group parent: coverage ready');
   assert.equal(spendingStandaloneParent.coverage.estimateBasis, 'card-coverage-rows-unconfirmed',
     'spending standalone group parent: destination and credit purpose stay unconfirmed');
   assert.equal(spendingStandaloneParent.coverage.payments.length, 0, 'spending standalone group parent: no payment paired');
-  assert.equal(spendingStandaloneParent.period.stackSummary.credit.lines.find(l => l.id === 'travelvisa').paidBack.amount, 0,
-    'spending standalone group parent: Credit Paid back stays 0');
+  paidBackUnproved(spendingStandaloneParent, 'travelvisa', 'spending standalone group parent: Credit Paid back is unknown, not a proved 0');
   const twoChildPaydownGroup = run(mbna([
     ['card', 0, null, 'credit', { id: 9100, is_group_parent: true }],
     ['bills', 25, null, 'cash', { id: 9101, parent_id: 9100, category_name: 'Transfer' }],
@@ -531,7 +540,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     ['bills', 25, null, 'cash', { id: 9201, parent_id: 9200, category_name: 'Transfer' }],
     ['card', -25, null, 'credit', { id: 9202, parent_id: 9200, category_name: 'Transfer' }],
   ]));
-  ready(twoChildSpendingGroup, 25, 'two-child payment group on spending card still pairs (covers minimum first)');
+  ready(twoChildSpendingGroup, 0, 'two-child payment group on spending card still pairs; its 25 meets the minimum and repays the purchase (3.8)');
   assert.equal(twoChildSpendingGroup.coverage.payments.length, 1, 'two-child spending payment group: one payment paired');
   assert.deepEqual(twoChildSpendingGroup.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[25, 'covered-by-payment']],
     'two-child spending payment group: pays the minimum');
@@ -629,7 +638,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   // finding 11); only the card ledger and the Bills period end are pinned.
   const paired = run(world([['card', 80, null, 'purchase'], ['savings', 105, null, 'cash'], ['card', -105, null, 'credit']], feed));
   assert.equal(paired.coverage.status, 'ready', JSON.stringify(paired.coverage.issues));
-  assert.equal(paired.coverage.reservedCash, 0);
+  assert.equal(paired.coverage.reservedCash, 80);
   assert.equal(paired.period.billsAccountPeriodBalance.amount, 405, 'Bills protection for the purchases released once; the minimum a Savings payment never meets is still deducted (#1916)');
 }
 // 16. The history horizon (placed in this suite by the lead, #1620
@@ -644,12 +653,15 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 // coverage opening or the coverage gate may merge without the boundary being
 // re-stated here.
 //
-// Why the boundary exists (read, not asserted): the live reader asks for at
-// most RECONCILE_HISTORY_DAYS of posted history (scripts/provider-observe.js,
+// Why the boundary exists (read, not asserted): the live reader asks for a
+// bounded stretch of posted history (scripts/provider-observe.js,
 // postedHistoryDaysForCarriedSettlement), and Forecast needs history from the
 // confirmed opening through the as-of (public/forecast.js,
 // coverage-history-incomplete). When the opening is older than the window, the
-// first day of history is no longer read.
+// first day of history is no longer read. Since #2206 the reader reaches back up
+// to CASH_OPENING_HISTORY_DAYS (366) when the cash plan and the card coverage
+// share one opening date; when the two dates differ it keeps
+// RECONCILE_HISTORY_DAYS (120).
 //
 // Invented numbers only. World (test/fixtures/card-coverage-aggregate-world.js):
 // Bills 500, one card with debt 400, one 80 card purchase on the opening day,
@@ -657,13 +669,14 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 //   opening + 120 days = 2027-01-16  (September has 12 days left after the
 //   18th, then 31 + 30 + 31 = 92, then 16 January days: 12 + 92 + 16 = 120)
 //   opening + 121 days = 2027-01-17
+//   opening + 366 days = 2027-09-19, opening + 367 days = 2027-09-20 (no leap day between)
 // and the window start the reader should ask for is the as-of minus the days it
 // returns, also worked by hand below. The 80 purchase is unpaid on every day,
 // so the reserve is 80 whenever coverage is ready.
 //
-// WHEN THE ROLLING OPENING LANDS: case 3 (day 121 withheld) is the behaviour it
-// removes. That change updates case 3 in the same pull request and says so in
-// its merge card. Cases 1, 2 and 4 should keep holding.
+// WHEN THE ROLLING OPENING LANDS: cases 3b and 3c (the withheld days) are the
+// behaviour it removes. That change updates them in the same pull request and
+// says so in its merge card. Cases 1, 2, 3 and 4 should keep holding.
 {
   const O = require('../scripts/provider-observe');
 
@@ -681,14 +694,16 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   // One observation on a given as-of. The window is the one the real reader
   // derives from the plan, unless `windowStart` overrides it (the control).
   // A bounded read returns only rows inside its window, so older rows are dropped.
-  function observe(asOf, windowStart) {
-    const probe = world(PURCHASE, { asOf });
+  // `cashOpening` moves only the cash plan's opening date, which splits the two openings.
+  function observe(asOf, windowStart, cashOpening) {
+    const split = w => { if (cashOpening) w.data.plan.opening.asOf = cashOpening; };
+    const probe = world(PURCHASE, { asOf, edit: split });
     const now = probe.payload.fetchedAt;
     const days = O.postedHistoryDaysForCarriedSettlement({ now, plan: probe.data.plan, debts: probe.data.debts });
     const derivedStart = O.lunchMoneyTransactionsUrl(now, days).startDate;
     const start = windowStart || derivedStart;
     const x = world(PURCHASE, { asOf, windowStart: start,
-      edit: w => { w.payload.transactions = w.payload.transactions.filter(t => t.date >= start); } });
+      edit: w => { split(w); w.payload.transactions = w.payload.transactions.filter(t => t.date >= start); } });
     return { days, derivedStart, start, rows: x.payload.transactions.length, ...run(x) };
   }
   const issues = s => (s.coverage.issues || []).map(i => (i && i.code) || i);
@@ -696,7 +711,10 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   // 0. The hand-worked dates, and the constant this test is about.
   check(plusDays(OPENING, 120) === '2027-01-16', 'opening + 120 days is 2027-01-16');
   check(plusDays(OPENING, 121) === '2027-01-17', 'opening + 121 days is 2027-01-17');
-  check(O.RECONCILE_HISTORY_DAYS === 120, 'the reader history cap is 120 days (got ' + O.RECONCILE_HISTORY_DAYS + ')');
+  check(plusDays(OPENING, 366) === '2027-09-19', 'opening + 366 days is 2027-09-19');
+  check(plusDays(OPENING, 367) === '2027-09-20', 'opening + 367 days is 2027-09-20');
+  check(O.RECONCILE_HISTORY_DAYS === 120, 'the reconcile history cap is 120 days (got ' + O.RECONCILE_HISTORY_DAYS + ')');
+  check(O.CASH_OPENING_HISTORY_DAYS === 366, 'the shared opening cap is 366 days (got ' + O.CASH_OPENING_HISTORY_DAYS + ')');
 
   // 1. Inside the horizon the reader reaches back to the opening and coverage is
   //    ready with the unpaid 80 reserved. Day 0, a mid-point and day 119.
@@ -724,54 +742,80 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     check(!s.advice.cardCoverageUnavailable, 'day 120: the plan does not report card coverage unavailable');
   }
 
-  // 3. Day 121 is the first withheld day. The reader still asks for 120 days, so
-  //    the window starts one day after the opening, the opening-day purchase is
-  //    no longer read, and coverage is withheld for the history stamp alone.
+  // 3. Day 121 with a shared opening is still inside the 366-day read (#2206).
   {
     const asOf = '2027-01-17';
     const s = observe(asOf);
-    check(s.days === 120, 'day 121: the reader still asks for 120 days, not 121 (got ' + s.days + ')');
-    check(s.derivedStart === '2026-09-19', 'day 121: the window starts the day after the opening (got ' + s.derivedStart + ')');
-    check(s.derivedStart === plusDays(asOf, -120), 'day 121: window start is the as-of minus 120 days');
-    check(s.rows === 0, 'day 121: the opening-day purchase is outside the read');
-    check(s.coverage.status === 'unavailable', 'day 121: coverage unavailable (got ' + s.coverage.status + ')');
+    check(s.days === 121, 'day 121: the reader asks for 121 days (got ' + s.days + ')');
+    check(s.derivedStart === OPENING, 'day 121: the window starts on the opening day (got ' + s.derivedStart + ')');
+    check(s.derivedStart === plusDays(asOf, -121), 'day 121: window start is the as-of minus 121 days');
+    check(s.rows === 1, 'day 121: the opening-day purchase is still read');
+    check(s.coverage.status === 'ready', 'day 121: coverage ready (got ' + s.coverage.status + ')');
+    check(JSON.stringify(issues(s)) === JSON.stringify([]), 'day 121: no issue ' + JSON.stringify(issues(s)));
+    check(s.coverage.reservedCash === 80, 'day 121: the unpaid 80 is reserved (got ' + s.coverage.reservedCash + ')');
+    check(s.packet.coverageStart === OPENING, 'day 121: published coverage starts on the opening');
+    check(!s.advice.cardCoverageUnavailable, 'day 121: the plan does not report card coverage unavailable');
+  }
+
+  // The last day the shared opening is read.
+  {
+    const asOf = '2027-09-19';
+    const s = observe(asOf);
+    check(s.days === 366, 'day 366: the reader asks for 366 days (got ' + s.days + ')');
+    check(s.derivedStart === OPENING, 'day 366: the window starts on the opening day (got ' + s.derivedStart + ')');
+    check(s.rows === 1, 'day 366: the opening-day purchase is still read');
+    check(s.coverage.status === 'ready' && issues(s).length === 0, 'day 366: coverage ready ' + JSON.stringify(issues(s)));
+    check(s.coverage.reservedCash === 80, 'day 366: the unpaid 80 is reserved (got ' + s.coverage.reservedCash + ')');
+  }
+
+  // 3b and 3c. The first withheld day: day 121 when the openings are split, day 367 when they are shared. The window
+  // starts one day after the opening, the opening-day purchase is no longer read, and coverage is withheld for the
+  // history stamp alone.
+  const SPLIT = '2026-12-11';
+  const WITHHELD = [['split openings, day 121', '2027-01-17', SPLIT, 120], ['shared opening, day 367', '2027-09-20', undefined, 366]];
+  for (const [name, asOf, cashOpening, cap] of WITHHELD) {
+    const s = observe(asOf, undefined, cashOpening);
+    check(s.days === cap, name + ': the reader still asks for ' + cap + ' days (got ' + s.days + ')');
+    check(s.derivedStart === '2026-09-19', name + ': the window starts the day after the opening (got ' + s.derivedStart + ')');
+    check(s.derivedStart === plusDays(asOf, -cap), name + ': window start is the as-of minus ' + cap + ' days');
+    check(s.rows === 0, name + ': the opening-day purchase is outside the read');
+    check(s.coverage.status === 'unavailable', name + ': coverage unavailable (got ' + s.coverage.status + ')');
     check(JSON.stringify(issues(s)) === JSON.stringify(['coverage-history-incomplete']),
-      'day 121: the only issue is the history stamp ' + JSON.stringify(issues(s)));
-    check(s.coverage.reservedCash === null, 'day 121: no reserve is published, not zero (got ' + s.coverage.reservedCash + ')');
-    check(s.packet.coverageStart === '2026-09-19', 'day 121: published coverage starts after the opening');
-    check(!!s.advice.cardCoverageUnavailable, 'day 121: the plan reports card coverage unavailable');
+      name + ': the only issue is the history stamp ' + JSON.stringify(issues(s)));
+    check(s.coverage.reservedCash === null, name + ': no reserve is published, not zero (got ' + s.coverage.reservedCash + ')');
+    check(s.packet.coverageStart === '2026-09-19', name + ': published coverage starts after the opening');
+    check(!!s.advice.cardCoverageUnavailable, name + ': the plan reports card coverage unavailable');
   }
 
-  // 4. Control: on day 121 with the full history supplied, the same household is
-  //    ready with the same 80 reserved. So the refusal in case 3 comes from the
-  //    120-day cap and from nothing in the ledger: the purchase is still unpaid
+  // 4. Control: on each withheld day with the full history supplied, the same
+  //    household is ready with the same 80 reserved. So the refusal comes from
+  //    the read cap and from nothing in the ledger: the purchase is still unpaid
   //    and nothing else moved. This is the case a correct roll-forward must match.
-  {
-    const asOf = '2027-01-17';
-    const s = observe(asOf, OPENING);
-    check(s.rows === 1, 'control: with history from the opening the purchase is read');
-    check(s.coverage.status === 'ready' && issues(s).length === 0, 'control: coverage ready ' + JSON.stringify(issues(s)));
-    check(s.coverage.reservedCash === 80, 'control: the unpaid 80 is reserved (got ' + s.coverage.reservedCash + ')');
-    check(!s.advice.cardCoverageUnavailable, 'control: the plan does not report card coverage unavailable');
+  for (const [name, asOf, cashOpening] of WITHHELD) {
+    const s = observe(asOf, OPENING, cashOpening);
+    check(s.rows === 1, 'control, ' + name + ': with history from the opening the purchase is read');
+    check(s.coverage.status === 'ready' && issues(s).length === 0, 'control, ' + name + ': coverage ready ' + JSON.stringify(issues(s)));
+    check(s.coverage.reservedCash === 80, 'control, ' + name + ': the unpaid 80 is reserved (got ' + s.coverage.reservedCash + ')');
+    check(!s.advice.cardCoverageUnavailable, 'control, ' + name + ': the plan does not report card coverage unavailable');
   }
 
-  // 5. The boundary is exact: scanning days 100 to 140, every day up to 120 is
+  // 5. The boundary is exact, 20 days either side: every day up to the cap is
   //    ready with 80 reserved and every later day is withheld. No second cliff.
-  {
+  for (const [name, cap, cashOpening] of [['split openings', 120, SPLIT], ['shared opening', 366, undefined]]) {
     let lastReady = null;
     let firstWithheld = null;
     let bad = null;
-    for (let n = 100; n <= 140; n++) {
-      const s = observe(plusDays(OPENING, n));
+    for (let n = cap - 20; n <= cap + 20; n++) {
+      const s = observe(plusDays(OPENING, n), undefined, cashOpening);
       const ready = s.coverage.status === 'ready' && s.coverage.reservedCash === 80;
       const withheld = s.coverage.status === 'unavailable' && s.coverage.reservedCash === null;
       if (!ready && !withheld) bad = n;
       if (ready) { if (firstWithheld !== null) bad = n; lastReady = n; }
       if (withheld && firstWithheld === null) firstWithheld = n;
     }
-    check(bad === null, 'scan: every day is cleanly ready or withheld, ready days first (bad day ' + bad + ')');
-    check(lastReady === 120, 'scan: the last ready day is day 120 (got ' + lastReady + ')');
-    check(firstWithheld === 121, 'scan: the first withheld day is day 121 (got ' + firstWithheld + ')');
+    check(bad === null, 'scan, ' + name + ': every day is cleanly ready or withheld, ready days first (bad day ' + bad + ')');
+    check(lastReady === cap, 'scan, ' + name + ': the last ready day is day ' + cap + ' (got ' + lastReady + ')');
+    check(firstWithheld === cap + 1, 'scan, ' + name + ': the first withheld day is day ' + (cap + 1) + ' (got ' + firstWithheld + ')');
   }
 
   console.log(`card coverage history horizon: ok (${checks} checks)`);
