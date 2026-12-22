@@ -64,13 +64,15 @@ async function proveStatementMinimumReserveOnce() {
     assertAgreement(world, label);
   }
 
-  // Control: no spill (nothing counted above). Bills already holds the minimum, Credit adds none, and the cutoff moves nothing.
-  for (const cutoff of ['2026-09-18', '2026-09-19', '2026-09-21']) {
+  // Nothing bought: 33 left Bills for the card (17 on 09-19, 16 on 09-21) and comes off once (amendment 3.11). What the issuer had counted by
+  // its reading settles nothing of the 24 (amendment 3.8), so the 24 stands beside that part.
+  // Read 09-18: 17 + 16 = 33, Balance 831 - 33 = 798. Read 09-19: 17 + 24 = 41, 790. Read 09-21: 33 + 24 = 57, 774.
+  for (const [cutoff, off] of [['2026-09-18', 33], ['2026-09-19', 41], ['2026-09-21', 57]]) {
     const world = await read(cutoff, []);
     const label = 'no spill, issuer cutoff ' + cutoff;
-    assert.equal(world.line, MINIMUM, label + ': Credit shows the card minimum');
+    assert.equal(world.line, off, label + ': Credit holds what left Bills and what is still owing, each once');
     assert.equal(world.adjustment, 0, label + ': no adjustment');
-    assert.equal(world.balance, FULL - MINIMUM, label + ': Bills holds the minimum once');
+    assert.equal(world.balance, FULL - off, label + ': Balance After Deductions carries both once');
     assertAgreement(world, label);
   }
 

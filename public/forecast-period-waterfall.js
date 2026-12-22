@@ -1259,11 +1259,13 @@
   // (its Budget purchases, its minimum, its other Credit deduction). Only the pay-down rows change; `nettedOf` stays where it is.
   function payDownCash(beyond, coverage, cycle, asOf, takenOf, nettedOf = () => 0) {
     if (!beyond || !cycle || !coverage?.payDownPaid) return beyond;
-    const through = cycle.end < asOf ? cycle.end : asOf, paid = new Map();
+    const through = cycle.end < asOf ? cycle.end : asOf, paid = new Map(), beside = new Map();
     for (const row of coverage.payDownPaid) {
       if (!(row.date >= cycle.start && row.date <= through)) continue;
       const card = paid.get(row.account) || { account: row.account, accountLabel: row.accountLabel || null, cents: 0, count: 0 };
       card.cents += savingsCents(row.amount, true); card.count += 1;
+      // A minimum the issuer read after this payment is still to be paid whole beside it.
+      if (row.minimumReadAfter) beside.set(row.account, (beside.get(row.account) ?? savingsCents(row.minimumReadAfter)) + savingsCents(row.amount, true));
       paid.set(row.account, card);
     }
     const rows = beyond.rows.slice();
@@ -1275,7 +1277,7 @@
       // A payment the card returned while the bank has not: that cash is gone as well, beside the payments that stand.
       const gone = (coverage.payDownBeyondMinimum || []).filter(row => row.account === card.account && row.spendingCardExcess === true
         && row.date >= cycle.start && row.date <= through).reduce((sum, row) => sum + savingsCents(row.amount, true), 0);
-      const now = Math.max(0, cents - taken) + gone + Math.min(had - gone, nettedOf(card.account));
+      const now = Math.max(0, cents - taken, (beside.get(card.account) || 0) - taken) + gone + Math.min(had - gone, nettedOf(card.account));
       total += now - had;
       if (at >= 0) rows.splice(at, 1);
       if (now > 0) rows.push({ ...card, amount: now / 100 });
