@@ -189,7 +189,29 @@ function isCapturedEngineCommit(candidate, commit) {
   const receipt = capturedEngineCommits.get(candidate);
   return !!receipt && receipt.commit === commit && receipt.captureId === candidate.captureId;
 }
-function selectedPublication(advice, period, kind, asOf) {
+// A bill paid in pieces: a close records what was paid by the period's last day. A piece that posted later was still due then and
+// changes nothing in the record. The bill keeps its whole cost, so its total and the Surplus stay the same. Bills left is what the rows
+// leave, also where only the first piece has been seen (as published, while the rest of one bill is unknown).
+function billsPaidByPeriodEnd(publication, period, packet) {
+  const sum = rows => rows.reduce((total, tx) => total + Math.round(tx?.amount * 100), 0);
+  for (const row of Array.isArray(publication.bills) ? publication.bills : []) {
+    if (row?.status !== 'PAID' || row.minimumCoverage) continue;
+    // A pending piece counts as its posted one does (OD-089); its entry stands beside that of the posted pieces.
+    const pieces = (packet?.representedActuals || []).filter(entry => entry?.id === row.id && [row.date, row.scheduledDate].includes(entry.date))
+      .flatMap(entry => entry.transactionIds || [entry.transactionId]).map(id => (packet.transactions || []).find(tx => tx?.id === id));
+    const whole = sum(pieces), before = sum(pieces.filter(tx => tx?.date <= period.end));
+    if (whole !== Math.round(row.actual * 100) || !(before > 0 && before < whole)) continue;
+    const left = (whole - before) / 100;
+    for (const [key, change] of [['paidBills', -left], ['unconfirmedBills', left]])
+      if (Number.isFinite(publication[key])) publication[key] = Math.round((publication[key] + change) * 100) / 100;
+    for (const key of ['excess', 'excessTrust', 'excessSource', 'excessReview']) delete row[key];
+    Object.assign(row, { actual: before / 100, movement: -before / 100, remaining: left, status: 'still due', glanceKind: 'still-due', partlyPaidRemainder: true,
+      paymentState: 'partly-paid', shortfall: left, shortfallTrust: 'calculated', shortfallSource: 'Forecast.billPaymentState' });
+  }
+  if (Number.isFinite(publication.remainingBills) && Number.isFinite(publication.unconfirmedBills)) publication.remainingBills = publication.unconfirmedBills;
+}
+
+function selectedPublication(advice, period, kind, asOf, packet) {
   const row = (advice.payPeriodViews || []).find(p => p.start === period.start && p.end === period.end);
   if (!row) fail('history-forecast-period-unavailable');
   const publication = safeJson(row);
@@ -226,6 +248,7 @@ function selectedPublication(advice, period, kind, asOf) {
   // keeps exactly the fields it saved before, every earlier contentKey is
   // unchanged, and a replayed close re-derives it from its saved figures.
   delete publication.stackSummary;
+  if (kind === 'closing') billsPaidByPeriodEnd(publication, period, packet);
   // Stack Wallet A3's per-bill paidState is derived from each row's own saved
   // fields (Forecast billPaidState), so it is not saved: the record keeps
   // exactly the fields it saved before, every earlier contentKey is
@@ -510,7 +533,7 @@ function capture(input, { now = () => new Date() } = {}) {
   const cycle = Forecast.spendingCycle(refreshed.data.plan, clean.periodStart ? date(clean.periodStart) : asOf);
   if (!cycle || (clean.periodStart && cycle.start !== clean.periodStart)) fail('history-period-invalid');
   const period = { start: date(cycle.start), end: date(cycle.end), timezone: Forecast.HOUSEHOLD_TIMEZONE };
-  const publication = selectedPublication(advice, period, kind, asOf);
+  const publication = selectedPublication(advice, period, kind, asOf, refreshed.data.liveOverlay?.currentPeriodActuals);
   if (kind === 'original' && (asOf !== period.start
       || Forecast.financialDate(capturedAt) !== period.start
       || Forecast.financialDate(fetchedAt) !== period.start

@@ -3065,6 +3065,8 @@
     // A qualified partial payment establishes the paid part only. Keep the
     // scheduled cost and the unconfirmed remainder together in this close.
     if (row.partlyPaidRemainder === true && historicalSettlementProven(row)) return row;
+    // So does a card minimum its posted payments cover in part.
+    if (row.minimumCoverage?.status === 'partial') return row;
     delete row.partlyPaidRemainder;
     applyHistoricalObservedAmount(row, 'out');
     if (row.needsDate) return row;

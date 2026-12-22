@@ -2612,16 +2612,17 @@
   //   paid      payment evidence: settled from a seen payment (PAID / represented, not on the owner's schedule-trust
   //             rule), a payment pending, money sent toward it (a minimum sent, allocation unconfirmed or partial);
   //   not-paid  everything else: schedule-trusted on its due date (not seen), inside the opening balance, due date
-  //             passed with nothing seen, needs a date, upcoming, unknown;
+  //             passed with nothing seen, needs a date, upcoming, unknown, still due in a saved close;
   //   carried   a completed period's copy of an occurrence the current period carries: not listed.
-  function billPaidState(row) {
+  function billPaidState(row, closed = false) {
     if (!row || typeof row !== 'object') return 'not-paid';
     if (row.status === 'carried' || row.settlement === 'carried') return 'carried';
     if (row.status === 'pending' || row.settlement === 'pending') return 'paid';
     if (row.cashPaymentStatus === 'sent') return 'paid';
     if (row.settlement === 'unverified' || row.settlement === 'unknown' || row.status === 'unknown') return 'not-paid';
     if (row.settlementBasis === 'schedule-trust-on-due') return 'not-paid';
-    return row.status === 'PAID' || row.settlement === 'represented' ? 'paid' : 'not-paid';
+    // A saved close that kept the bill as still due has a posted part of it only.
+    return row.status === 'PAID' || (row.settlement === 'represented' && !(closed && row.status === 'still due')) ? 'paid' : 'not-paid';
   }
   // Budget category transactions (owner ask, Dale, 2026-11-20; lead ruling on
   // CARDS' #1450): a page may list a household budget row's recon only when
@@ -2666,7 +2667,7 @@
   function publishBillPaidStates(result) {
     for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
       for (const row of (view && Array.isArray(view.bills) ? view.bills : [])) {
-        if (row && typeof row === 'object') row.paidState = billPaidState(row);
+        if (row && typeof row === 'object') row.paidState = billPaidState(row, !!view.capturedClose);
       }
     }
     return result;
