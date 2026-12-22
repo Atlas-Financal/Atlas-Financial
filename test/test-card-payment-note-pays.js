@@ -68,13 +68,23 @@ travelPaidOnce(run(world([purchase, cardCredit(105), cashLeg(105, { notes: TRAVE
 // debit pays no card. Since the lead's 2026-11-18 dispatch (Dale) that degrades
 // instead of withholding: the purchase stays reserved, coverage is an estimate,
 // and the debit is To confirm (test/test-card-payment-destination-estimate.js).
+// Amendment 3.3, decision 4: "Unchanged and strict: no spending permission, transfer or
+// sweep amount, and no card minimum marked paid, from unidentified evidence. Money that can be moved follows the real
+// account balance. Saved history is immutable."
+// Available now is treated as a figure of that kind: it is withheld while a card payment is unnamed.
+// Amendment 3.3, decision 2: "A posted payment that left a household account for a card
+// and is not yet identified counts against Surplus in full, once."
+// So Surplus and Balance After Deductions stay published and fall once, by the full payment.
+// By hand: 1,000 income - 25 minimum - 150 budget - 105 = 720.
 for (const [name, extra] of [['no note', {}], ['unknown card', { notes: 'card payment: Invented Personal Card ...9999' }],
   ['two cards', { notes: TRAVEL + '; ' + CASHBACK }], ['names no card', { notes: 'Invented memo' }]]) {
   const s = run(world([purchase, cashLeg(105, extra)]));
   check(s.coverage.status === 'ready' && s.coverage.trust === 'estimated', name + ', credit absent: an estimate');
   check(s.coverage.reservedCash === 80 && s.coverage.toConfirm.length === 1, name + ': the purchase stays reserved, one To-confirm row');
-  check(s.period.fromTodayFunding.availableNow === 220 && s.period.fromTodayFunding.trust === 'estimated',
-    name + ': available now 395 - 25 - 70 - 80 = 220, estimated');
+  check(s.period.fromTodayFunding.availableNow === null && s.period.fromTodayFunding.status === 'unavailable'
+    && s.period.fromTodayFunding.reason === 'Card payments to match', name + ': available now is withheld while the payment is unnamed');
+  check(s.period.balanceAfterDeductions === 720 && s.period.balanceAfterDeductionsTrust === 'estimated',
+    name + ': Balance After Deductions 1,000 - 25 - 150 - 105 = 720, estimated');
 }
 // 5. A pending debit is never a payment by its note: the result is exactly
 // that of the same pending debit with no note.
@@ -137,8 +147,11 @@ for (const [name, extra] of [['no note', {}], ['unknown card', { notes: 'card pa
       why + ': only the named debit is counted, once');
     check(s.coverage.toConfirm.length === 1 && s.coverage.toConfirm[0].basis === unresolvedBasis
       && s.coverage.toConfirm[0].amount === 5, why + ': the independent To-confirm detail remains');
-    check(s.period.fromTodayFunding.availableNow === (unresolved === unknownDebit ? 320 : 325),
-      why + ': cash already reflected in the opening is not deducted twice');
+    // The unnamed 5 withholds available now (amendment 3.3, decision 4, as in section 4 above).
+    check(s.period.fromTodayFunding.availableNow === (unresolved === unknownDebit ? null : 325),
+      why + ': withheld while a payment is unnamed; otherwise cash already reflected in the opening is not deducted twice');
+    // 1,000 income - 25 - 150 = 825, less the unnamed 5 once.
+    if (unresolved === unknownDebit) check(s.period.balanceAfterDeductions === 820, why + ': Balance After Deductions 825 - 5 = 820, once');
     const packet = require('../scripts/assistant-packet').buildPacket({
       data: s.observed.data, periods: { monthly: [] }, questionsMarkdown: '',
     });

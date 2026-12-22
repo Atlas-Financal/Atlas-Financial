@@ -23,6 +23,7 @@ try {
   const History = require('../scripts/private-period-history');
   const Assistant = require('../scripts/assistant-packet');
   const { world } = require('./fixtures/card-coverage-aggregate-world');
+  const { withInventedCards } = require('./lib/invented-card-evidence');
 
   function scenario(balance, charges, {
     editBills = rows => rows, editObservation = observation => observation, editInput = () => {}, extraRows = [], reserveSavings = false,
@@ -37,6 +38,7 @@ try {
       editInput(candidate);
     } });
     const { data, report } = Live.fromObservation(input);
+    data.debts = withInventedCards(input.asOf, data.debts);
     const cash = data.plan.startingCash;
     cash.breakdown = editBills(cash.breakdown);
     data.liveOverlay.observedCash = editObservation(data.liveOverlay.observedCash);

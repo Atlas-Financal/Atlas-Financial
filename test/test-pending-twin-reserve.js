@@ -31,6 +31,7 @@ try {
   const Assistant = require('../scripts/assistant-packet');
   const OA = require('../scripts/operating-answer');
   const { world } = require('./fixtures/card-coverage-aggregate-world');
+  const { withInventedCards } = require('./lib/invented-card-evidence');
 
   const TWIN = 'card-purchase-replacement-unresolved';
   const SHORTFALL = 'card-bills-backing-shortfall';
@@ -50,6 +51,7 @@ try {
       editInput(candidate);
     } });
     const { data, report } = Live.fromObservation(input);
+    data.debts = withInventedCards(input.asOf, data.debts);
     editData(data);
     const advice = Forecast.recommend(data.plan, input.asOf, Forecast.budgetRecommendInputs(data));
     const active = advice.payPeriodViews.find(view => view.role === 'active');

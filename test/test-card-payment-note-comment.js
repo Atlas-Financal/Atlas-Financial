@@ -12,8 +12,17 @@
  * card credit yet. Hand arithmetic:
  *   note names Travel Visa: the 105 pays the card (25 minimum, then the 80
  *     purchase): available now 500 - 105 - 70 (groceries left) = 325;
- *   no confirmed destination: the 105 pays nothing, so the 25 minimum and
- *     the 80 purchase are still owed: 395 - 25 - 70 - 80 = 220.
+ *   no confirmed destination: available now is withheld; Balance After
+ *     Deductions is 1,000 income - 25 - 150 budget - 105 = 720, against
+ *     1,000 - 25 - 150 = 825 once the note names the card.
+ *
+ * Amendment 3.3, decision 4: "Unchanged and strict: no spending permission, transfer or
+ * sweep amount, and no card minimum marked paid, from unidentified evidence. Money that can be moved follows the real
+ * account balance. Saved history is immutable."
+ * Available now is treated as a figure of that kind: it is withheld while a card payment is unnamed.
+ * Amendment 3.3, decision 2: "A posted payment that left a household account for a card
+ * and is not yet identified counts against Surplus in full, once."
+ * So Surplus and Balance After Deductions stay published and fall once, by the full payment.
  *
  * `node test/test-card-payment-note-comment.js`
  */
@@ -66,6 +75,8 @@ console.log('\n2. The page path: the suffixed note confirms the destination');
     const s = run(world([['card', 80, null, 'purchase'], cash(notes, extra)]));
     const debit = s.packet.transactions.find(t => t.amount === 105);
     return { s, debit, stamp: debit.cardPaymentNoteDestination, available: s.period.fromTodayFunding.availableNow,
+      withheld: s.period.fromTodayFunding.availableNow === null && s.period.fromTodayFunding.status === 'unavailable'
+        && s.period.fromTodayFunding.reason === 'Card payments to match', afterDeductions: s.period.balanceAfterDeductions,
       leaked: JSON.stringify(s.packet).includes('owner decision') };
   };
   const plain = go('card payment: Travel Visa ...0870');
@@ -77,9 +88,12 @@ console.log('\n2. The page path: the suffixed note confirms the destination');
   ok(suffixed.s.coverage.status === 'ready' && suffixed.available === 325,
     'the suffixed note pays the card exactly as the plain note: available now 500 - 105 - 70 = 325', String(suffixed.available));
   ok(!suffixed.leaked && !JSON.stringify(suffixed.s.packet).includes('card payment:'), 'the note text never enters the packet');
-  ok(none.available === 220, 'no note: no destination, the minimum and purchase still owed: 395 - 25 - 70 - 80 = 220', String(none.available));
-  ok(other.stamp === 'unknown' && other.available === 220,
-    'a comment naming a different card: unknown, nothing paid (220)', JSON.stringify({ stamp: other.stamp, available: other.available }));
+  ok(none.withheld, 'no note: no destination, so available now is withheld until the payment is named', String(none.available));
+  ok(other.stamp === 'unknown' && other.withheld,
+    'a comment naming a different card: unknown, available now withheld', JSON.stringify({ stamp: other.stamp, available: other.available }));
+  ok(plain.afterDeductions === 825 && none.afterDeductions === 720 && other.afterDeductions === 720,
+    'Balance After Deductions: named 1,000 - 25 - 150 = 825; unnamed 825 - 105 = 720, once and never blank',
+    JSON.stringify([plain.afterDeductions, none.afterDeductions, other.afterDeductions]));
 
   const byAmount = go('card payment: Travel Visa (BY   AMOUNT) - invented appendix');
   ok(plain.debit.cardPaymentNoteByAmount === false, 'the observer preserves explicit ordinary attribution');

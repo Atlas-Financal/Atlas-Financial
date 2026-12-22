@@ -16,11 +16,20 @@
  *   - nothing: available now = 500 - 25 - 150 = 325.
  *   - a pending 60 card payment (no identity, or the MBNA payee identity): withheld, "Unresolved pending household-
  *     cash debits of $60.00 still encumber household cash", as a pending 60 grocery charge already is.
- *   - the same 60 posted: no identity 440 - 25 - 150 = 265 (held, #1388); MBNA identity 440 - 150 = 290 (pays the
- *     minimum, #1394). Unchanged.
+ *   - the same 60 posted: no identity, available now withheld and Balance After Deductions 1,000 income - 25 - 150 - 60
+ *     = 765; MBNA identity 440 - 150 = 290 (pays the minimum, #1394).
  *   - a pending 60 Bills -> Weekly transfer whose TD reference pairs with the Weekly leg: an own-account move, not a
  *     card payment, so 325 as before.
- *   - a pending 60 that has since posted (its posted copy links the pending id): counted once, as posted, 265.
+ *   - a pending 60 that has since posted (its posted copy links the pending id): counted once, as posted: 290 with the
+ *     MBNA identity; with no identity available now is withheld and Balance After Deductions is 765 (twice would read 705).
+ *
+ * Amendment 3.3, decision 4: "Unchanged and strict: no spending permission, transfer or
+ * sweep amount, and no card minimum marked paid, from unidentified evidence. Money that can be moved follows the real
+ * account balance. Saved history is immutable."
+ * Available now is treated as a figure of that kind: it is withheld while a card payment is unnamed.
+ * Amendment 3.3, decision 2: "A posted payment that left a household account for a card
+ * and is not yet identified counts against Surplus in full, once."
+ * So Surplus and Balance After Deductions stay published and fall once, by the full payment.
  *
  * `node test/test-pending-card-payment-encumbers.js`
  */
@@ -37,8 +46,9 @@ const notInBalance = amount => x => { x.payload.accounts[0].balance += amount; }
 function funding(rows, edit) {
   const s = run(world(rows, { card: 'mbna', policy, ...(edit ? { edit } : {}) }));
   const f = s.period.fromTodayFunding;
-  return { status: f.status, available: f.availableNow, reason: f.reason || '' };
+  return { status: f.status, available: f.availableNow, reason: f.reason || '', afterDeductions: s.period.balanceAfterDeductions };
 }
+const unnamed = x => x.status === 'unavailable' && x.available === null && x.reason === 'Card payments to match';
 const WITHHELD_60 = 'Unresolved pending household-cash debits of $60.00 still encumber household cash';
 const withheld60 = x => x.status === 'unavailable' && x.available == null && x.reason.startsWith(WITHHELD_60);
 
@@ -59,10 +69,11 @@ console.log('1. A pending card payment encumbers household cash, as any pending 
   ok(withheld60(pendingTransfer), 'a pending 60 generic Transfer debit with nothing proving its other side withholds');
 }
 
-console.log('2. Posted card payments are unchanged');
+console.log('2. Posted card payments: withheld while unnamed, exact once named');
 {
   const postedPlain = funding([plain({})]);
-  ok(postedPlain.status === 'ready' && postedPlain.available === 265, 'posted, no identity: 265 (held once, #1388)', JSON.stringify(postedPlain));
+  ok(unnamed(postedPlain) && postedPlain.afterDeductions === 765,
+    'posted, no identity: available now withheld, Balance After Deductions 1,000 - 25 - 150 - 60 = 765 (once)', JSON.stringify(postedPlain));
   const postedMbna = funding([mbna({})]);
   ok(postedMbna.status === 'ready' && postedMbna.available === 290, 'posted, MBNA identity: 290 (pays the minimum, #1394)', JSON.stringify(postedMbna));
 }
@@ -101,8 +112,13 @@ console.log('4. A pending payment that has since posted counts once');
   const post = { plaid_metadata: JSON.stringify({ transaction_id: 'post-1', pending_transaction_id: 'pend-1' }) };
   const replaced = funding([['bills', 60, '2026-09-19', 'cash', { payee: 'Invented card co', category_name: 'Credit Card Payment', ...pend }],
     plain(post)], notInBalance(60));
-  ok(replaced.status === 'ready' && replaced.available === 265,
-    'the pending copy is replaced by its posted payment: 265 (the posted figure), not withheld and not counted twice', JSON.stringify(replaced));
+  ok(unnamed(replaced) && replaced.afterDeductions === 765,
+    'the pending copy is replaced by its unnamed posted payment: withheld as posted, Balance After Deductions 765, not counted twice',
+    JSON.stringify(replaced));
+  const named = funding([['bills', 60, '2026-09-19', 'cash', { payee: 'MBNA PAYMENT', category_name: 'Credit Card Payment', ...pend }],
+    mbna(post)], notInBalance(60));
+  ok(named.status === 'ready' && named.available === 290,
+    'the same replacement with its card named: 440 - 150 = 290 (the posted figure), not withheld and not counted twice', JSON.stringify(named));
 }
 
 console.log(`\nAll pending card payment checks passed (${checks}).`);
