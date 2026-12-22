@@ -18,6 +18,8 @@
 //               Money counts when it leaves (the owner, Dec 21): on a card being paid down, whatever Bills paid it this
 //               period counts this period. A minimum paid in an earlier period counted there and is not held again when due.
 //     Unnamed   a card payment with no note lowers Surplus in full until the note arrives.
+//     Line      a line of credit payment reads like a transfer between own accounts; only its note calls it a payment. It is
+//               never neutral: it lowers Surplus once, in full, in the period it leaves, with or without the note.
 //   Tagged goal purchases are paid by Savings, so they are in the goal and not in Budget.
 //
 // HAND at the bottom is typed by hand from the lines, not computed. test/release-replay/run.js checks the two agree
@@ -190,7 +192,7 @@ topup('2026-11-30', 10000);
 buy('2026-11-30', 6215, 'spend', 'Pets');
 payCard('2026-11-30', 10000, 'travel');
 payCard('2026-11-30', 10000, 'cashback');
-payCard('2026-12-01', 7000, 'line', { minimum: true });
+payCard('2026-12-01', 7000, 'line', { minimum: true, noted: '2026-12-02', say: 'the note arrives a day later; the money has gone either way' });
 buy('2026-12-01', 4790, 'spend', 'Groceries', { recat: ['2026-12-21', 'Restaurants'] });
 bill('2026-12-02', 'streaming', 1899, '2026-12-02');
 bill('2026-12-02', 'phone', 5000, '2026-12-03');
@@ -416,6 +418,10 @@ const HAND = {
   // income 1,900.00 + 1,337.40; bills 24.50 + 142.00 + 64.00 + 18.99 + 88.00 (38.00 of the phone still to come)
   // spent 518.63 is under 800.00; the 900.00 trip is Savings' own; line of credit 70.00
   // 3,237.40 - 337.49 - 1,100.00 - 800.00 - 70.00
+  // The line of credit payment, by day (LINE_DAYS below). Every bill counts at its planned amount, 337.49 in all.
+  //   Nov 30, not paid yet:       70.00 held for the minimum.  3,237.40 - 337.49 - 1,100.00 - 800.00 - 70.00 = 929.91
+  //   Dec 1, paid, no note yet:   the same 70.00 has left, once: not 0.00 (neutral), not 140.00 (held and unnamed). 929.91
+  //   Dec 2, the note arrives:    nothing moves. 929.91.  The line owes 8,930.00 on Nov 30 and 8,860.00 on both days
   3: { income: 323740, bills: 33749, mortgage: 110000, spent: 51863, budget: 80000, credit: 7000, unnamed: 0, surplus: 92991 },
   // income 1,900.00 + 1,250.00; bills 24.50 + 104.75 + 75.00; spent 1,023.65 (the 41.10 of Dec 16 is not in the ledger yet)
   // Emerald: interest 23.18 is under the 55.00 minimum, so 55.00; paid 55.00 - 55.00 + 55.00 + 120.00 = 175.00
@@ -440,8 +446,20 @@ const HAND = {
 };
 
 // The two workings agree, no account the household keeps in credit runs dry, and every line has one meaning.
+// Typed by hand. Nov 2 and Jan 4 are the normal months, with the note from the start.
+//   Nov 2: 3,200.00 (the second pay's 1,300.00 is in) - 337.49 - 1,100.00 - 800.00 - 70.00 = 892.51. The line owes 8,930.00
+//   Jan 4: 1,900.00 - bills (24.50 + 18.99 + 88.00 + 96.00 = 227.49) - 1,100.00 - 800.00 (850.00 starts Jan 5)
+//          - Credit (70.00 + Emerald's 55.00) = -352.49
+//          The line owes 8,790.00
+const LINE_DAYS = { '2026-11-02': [7000, 89251, 893000], '2026-11-30': [7000, 92991, 893000], '2026-12-01': [7000, 92991, 886000],
+  '2026-12-02': [7000, 92991, 886000], '2027-01-04': [12500, -35249, 879000] };
+
 function selfCheck() {
   const problems = [];
+  for (const [day, [credit, surplus, owes]] of Object.entries(LINE_DAYS)) {
+    const e = expected(day), got = [e.credit.total, e.surplus, balance('line', day)];
+    if (e.credit.unnamed || String(got) !== String([credit, surplus, owes])) problems.push(`line of credit on ${day}: typed ${[credit, surplus, owes]}, worked out ${got}, unnamed ${e.credit.unnamed}`);
+  }
   for (const period of PERIODS) {
     const e = expected(period.end, period), h = HAND[period.n];
     const got = { income: e.income.total, bills: e.bills.total, mortgage: e.mortgage, spent: e.budget.spent, budget: e.budget.line,
