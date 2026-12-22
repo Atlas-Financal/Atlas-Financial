@@ -13,7 +13,7 @@
     addDays, cardMinimumState, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
     CardPeriodMovement, cardMoneyCents, expectedCreditLineMinimumCents, incomingCardReversalIdentity, provenInternalMovementForTx,
     classifyCurrentPeriodTransaction, coverageEvidenceComplete, coverageRowFor, definiteNotedCard,
-    diffDays, financialDate, groupedRefundShare, householdBudgetSupportingRows, householdCashLocationId,
+    diffDays, financialDate, groupedRefundShare, householdBudgetSupportingRows, householdCashLocationId, ownerCategoryCreditShare,
     isRevolvingCardAccount, isRevolvingCardFinanceCharge, isTdCardPaymentCredit,
     isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
     obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
@@ -1664,7 +1664,11 @@
           const pendingBought = ordered.filter(row => row.pending && row.accountId === account && periodOf(row.date) === start
             && inBudget(row) && !period.purchases.some(posted => posted.amount === row.amount || (posted.date >= row.date
             && byRef.get(posted.ref)?.displayedPayee === byRef.get(row.ref).displayedPayee))).reduce((sum, row) => sum + savingsCents(row.amount), 0);
-          const chargeBase = purchased + pendingBought + interest - (netGroup ? refunded : 0);
+          // A refund without a ledger group that the Budget takes off its category makes these purchases cost Bills that much less, here too.
+          const budgetRefund = purchased > 0 && sortedPayments.length && (start === currentPeriodStart || closing)
+            ? purposeUnconfirmed.filter(leg => leg.account === account).reduce((sum, leg) => sum + (savingsCents(ownerCategoryCreditShare(
+              leg.tx, packet, plan, {}, start, closing ? addDays(currentPeriodStart, -1) : asOf)?.matched) || 0), 0) : 0;
+          const chargeBase = purchased + pendingBought + interest - (netGroup ? refunded : 0) - budgetRefund;
           // Savings can pay part of the minimum beside Bills (3.7). Its cents settle only the minimum and are no cost to Bills:
           // Bills' excess is Bills' own cents beyond the purchases or the part of the minimum Savings left open.
           // One from Savings that nothing names is no cash of Bills either. It settles nothing, and it is no doubt about what Bills paid.
@@ -2040,7 +2044,7 @@
           // account for the extra cash in projected Surplus.
           // Of this minimum Bills paid what came after the reading, a guessed payment too; not the part from Savings.
           const guessed = before => estimated.reduce((sum, leg) => sum + (!!readAfter(leg.tx).minimumReadAfter === before ? leg.cents : 0), 0);
-          const targetPaid = cutoffMinimum ? Math.max(purchased + interest,
+          const targetPaid = cutoffMinimum ? Math.max(purchased + interest - budgetRefund,
             Math.min(cutoffMinimum.cents - savedEarly, cutoffMinimum.covered + guessed(false)) - (outsideMinimums.get(account + '@' + start) || 0))
             : olderOpen + Math.max(chargeBase, (minimums[0]?.cents ?? 0) - savedEarly - (savingsIn && outsideMinimums.get(account + '@' + start) || 0));
           // Carry the verified paid charge base internally, including
@@ -2051,7 +2055,7 @@
             };
           }
           const excessProven = ownPeriod && !allocatedLater && billsIn > targetPaid && (estimated.length || sortedPayments.some(receiptOnly)
-            || (!state.queue.length && minimums.every(m => m === cutoffMinimum || m.covered >= m.cents - savedEarly)));
+            || (state.queue.reduce((sum, row) => sum + remainingCents(row), 0) <= budgetRefund && minimums.every(m => m === cutoffMinimum || m.covered >= m.cents - savedEarly)));
           const everyday = !payDownOnly.has(account), ownMinimums = minimums.filter(m => !m.carriedFrom);
           if (excessProven || (!everyday && estimated.length)) {
             // CROSS-1-P: read on a silent day, it still blocks a transfer as an unproved one does (below).
