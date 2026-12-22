@@ -3349,8 +3349,13 @@
       });
       const dalePaydayOpts = withDalePayrollWalkAdjustment(paydayOpts, dalePayroll);
       const alloc = paydayAllocation(plan, asOf, dalePaydayOpts);
+      // Beside a credit nobody has identified the schedule walks the cash without it, as the purchase verdicts it prints do.
+      const credited = withUnnamedCreditsMarked(plan, asOf, simOptions);
+      const scheduleSim = currentPeriodActualsPacket(credited)?.transactions?.some(tx => tx?.unprovenSecondPay === true)
+        ? simulateModel(plan, asOf, { ...credited, unprovenCreditOut: true, weeklyVariable: weeklyCap, horizonDays: horizon.days, viewDays: horizon.days })
+        : knowledgeSim;
       const planSpendFundingWalked = planSpendPaydayFunding(
-        plan, asOf, knowledgeSim, sequence, plans, alloc);
+        plan, asOf, scheduleSim, sequence, plans, alloc);
       // Lead ruling on #1358 (B2): the schedule walks forward at the cap, so
       // under an estimated card coverage its later paydays can exceed the truth.
       const walkCoverage = knowledgeSim && knowledgeSim.cardPurchaseCoverage;
