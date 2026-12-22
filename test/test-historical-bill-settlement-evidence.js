@@ -42,7 +42,9 @@ function input({ rules = [PAYROLL_RULE, PAYEE_RULE], billTx = true, billPending 
         confidence: 'confirmed', payingAccount: 'chequing-a' }],
       commitments: [], obligations: [], groups: [], funding: { options: [] },
       budget: { categories: [['groceries', 40], ['other-spend', 20]].map(([id, plannedPayday]) =>
-        ({ id, label: 'Invented ' + id, plannedPayday, class: 'essential', confidence: 'confirmed', from: id === 'groceries' ? ['Groceries'] : [] })) },
+        ({ id, label: 'Invented ' + id, plannedPayday, class: 'essential', confidence: 'confirmed', from: id === 'groceries' ? ['Groceries'] : [],
+          // Its target is in force from the period's first day, so the finished period's Surplus is known.
+          ...(id === 'other-spend' ? { targetEffectiveFrom: START } : {}) })) },
     } },
     accountMap: { provider: 'lunchmoney', schema: 'atlas-provider-account-map/v1', scope: 'owner-observed', mappings: ids.map((id, i) =>
       ({ providerAccountId: 'invented-account-' + i, atlasRole: 'household-cash', canonical: { id, collection: 'cash' } })) },
