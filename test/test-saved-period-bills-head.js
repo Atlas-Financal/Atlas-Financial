@@ -39,7 +39,7 @@ const cards = (() => {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-shell.js'), 'utf8'), sandbox);
   const shell = sandbox.window.StackBlocks;
   globalThis.StackBlocks = { register: () => {}, isEstimated: shell.isEstimated, estClass: shell.estClass,
-    budgetTrust: shell.budgetTrust, barWidth: shell.barWidth, money: shell.money };
+    budgetTrust: shell.budgetTrust, barWidth: shell.barWidth, money: shell.money, creditPairMoney: shell.creditPairMoney };
   return require('../public/stack-cards.js');
 })();
 
@@ -205,6 +205,9 @@ const closed = cardsOf(after.capturedClose);
 same([figureOf(closed, 'one'), figureOf(closed, 'two')], ['\u2014 / \u2014', '\u2014 / $40'], 'H9 no figure is a dash, a known one is printed');
 ok(closed.includes('data-unpublished>\u2014 / \u2014<'), 'H9 the heading is a dash too');
 same(figureOf(cardsOf(undefined), 'one'), '$0 / $0', 'H9 the open page keeps its 0 for a card with no known activity (amendment 3.6)');
+// Where a reading kept with the picture knows them (amendment 3.12), the stack prints the pair, and a dash for the side it does not know.
+const pairOf = rowTotals => lines({ ...after, stackSummary: { ...after.stackSummary, credit: { lines: [], totals: { rowTotals } } } }).credit;
+same([pairOf({ paid: 40, total: 180 }), pairOf({ paid: null, total: 180 })], ['\u2212 Credit $40 / $180', '\u2212 Credit \u2014 / $180'], 'H9 a saved period with a kept reading');
 
 // H10.
 const last = { closedPeriods: { readings: [{ start: START, end: END, amount: -115, budget: 500, asOf: END }] } };
