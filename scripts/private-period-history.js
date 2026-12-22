@@ -467,9 +467,13 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
   // Savings item takes nothing off Surplus), so not being paid or marked yet leaves nothing open here. One two payments could answer does.
   const laterRows = Array.isArray(recon?.occurrences)
     ? recon.occurrences.filter(row => row?.settlement === 'unverified' && row.date > period.end).length : 0;
+  // A payment two bills could claim keeps open only the periods it touches, by its own day or a due date it could pay. No such day told: refused.
+  const undecidedElsewhere = Array.isArray(recon?.undecidedPayments) && recon.undecidedPayments.length > 0
+    && recon.undecidedPayments.every(row => Array.isArray(row?.dates) && row.dates.length > 0
+      && row.dates.every(day => isDate(day) && (day < period.start || day > period.end)));
   if (!recon || typeof recon !== 'object') add('evidence:reconciliation-receipt-unavailable');
   else if (recon.trusted !== true || (Array.isArray(recon.failClosedReasons) && recon.failClosedReasons.length)
-      || recon.oneOccurrenceOneTransaction !== true || recon.noTransactionConsumedTwice !== true
+      || recon.oneOccurrenceOneTransaction !== true || (recon.noTransactionConsumedTwice !== true && !undecidedElsewhere)
       || recon.counts?.unverified !== laterRows || recon.counts.ambiguous !== 0) {
     add('evidence:reconciliation-unresolved');
   }

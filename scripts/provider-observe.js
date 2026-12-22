@@ -7248,6 +7248,14 @@ function reconciliationReceipt(report, opts) {
   let oneOccurrenceOneTransaction = true;
   let noTransactionConsumedTwice = groups.ambiguous
     .every(group => group.reason !== 'transaction-consumed-twice');
+  // Which payments two bills could claim, each with every day it is about: its own and the due dates it could pay. For income no day is told.
+  const rowDates = new Map((report.collapsedTransactions || report.transactions || []).map(tx => [String(tx?.providerTransactionId), tx?.date]));
+  const undecidedPayments = groups.ambiguous.filter(group => group.reason === 'transaction-consumed-twice').map(({ hits }) => {
+    const ids = [...new Set(hits.flatMap(candidateTransactionIds).map(String))];
+    return { evidenceFingerprints: ids.map(id => sanitizedEvidenceFingerprint(id)).sort(),
+      dates: hits.some(hit => (plan.income || []).some(row => row.id === hit.id)) ? []
+        : [...new Set([...hits.flatMap(hit => [hit.date, hit.postingDate]), ...ids.map(id => rowDates.get(id))])].map(day => day || null).sort() };
+  });
   for (const bill of states.bills || []) {
     if (!bill || !bill.id || !bill.date) continue;
     const key = bill.id + '@' + bill.date;
@@ -7431,6 +7439,7 @@ function reconciliationReceipt(report, opts) {
     counts,
     oneOccurrenceOneTransaction,
     noTransactionConsumedTwice,
+    ...(undecidedPayments.length ? { undecidedPayments } : {}),
     occurrences,
     unmatchedCashEvidence: unmatched,
   };
