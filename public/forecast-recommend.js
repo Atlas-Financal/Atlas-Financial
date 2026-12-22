@@ -2473,7 +2473,7 @@
         // lookup above cannot see it. Use the existing paired receipt
         // only within its own period, never next payday's money.
         if (past && complete && !sends.length && scheduledDate && packet.observationAsOf === asOf
-            && ['card-payment-note-and-credit', 'household-minimum-cohort'].includes(row.minimumConfirmationSource)
+            && ['card-payment-note-and-credit', 'household-minimum-cohort', 'household-category'].includes(row.minimumConfirmationSource)
             && row.cashPaymentStatus === 'sent' && row.householdPaymentStatus === 'paid'
             && row.issuerMinimumStatus === 'satisfied' && row.cashInclusionStatus === 'included'
             && row.settlement === 'represented' && row.cashPaid >= row.planned && row.planned > 0) {

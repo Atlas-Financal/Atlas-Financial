@@ -37,35 +37,40 @@ const back = (date, cents) => [{ acct: 'chequing-a', date, cents: -cents, cat: '
 async function live(rows, { days = ['2026-10-02', '2026-10-05'], own = ['triangle'], period = PERIOD, evening = LAST, due } = {}) {
   const world = rowsFor({ drop: e => e.kind === 'cardpay' && own.includes(e.econ.card),
     rows: () => [{ acct: 'chequing-b', date: '2026-09-25', cents: 82000, from: at('2026-09-25', 8) }, ...rows] });
-  const [pressed, timed] = [driver.session(), driver.session()], answers = [[], []], pages = [];
+  const [pressed, timed] = [driver.session(), driver.session()], answers = [[], []], pages = [], next = [];
   timed.saving = false;
   const step = (day, hour) => [H.iso(at(day, hour)), H.snapshot(world, at(day, hour) - 600000)];
   for (const session of [pressed, timed]) await session.refresh(household(due), ...step(evening, 21));
   for (const day of days) {
     const r = await pressed.refresh(household(due), ...step(day, 12));
     answers[0].push(r.cap.map(c => c.closing).join());
-    pages.push(reading(r.data, driver.advise(r.data)).period(period.start).surplus);
+    const page = reading(r.data, driver.advise(r.data));
+    pages.push(page.period(period.start).surplus);
+    next.push(page.surplus);
     answers[1].push(await timed.timed(household(due), ...step(day, 8), period));
   }
   const closes = [pressed, timed].map(session => session.rows.map(row => JSON.parse(row.record).content)
     .filter(c => c.kind === 'closing' && c.period.start === period.start).map(c => c.publication.closeStackSurplus?.amount));
-  return { answers, closes, pages };
+  return { answers, closes, pages, next };
 }
 const EARLY = '2026-09-28';
 // Both saves write it on the first day of the next period, at the figure worked out by hand, and the page shows that figure.
-const saved = async (rows, hand, options) => {
+// The period that follows, Oct 2 to 15, on its first days: 2,400 - 155 bills - 1,300 mortgage - 790 Budget - 60 minimums = 95. Nothing of this moves it.
+const saved = async (rows, hand, options, after = 95) => {
   const r = await live(rows, { days: ['2026-10-02'], ...options });
-  assert.deepEqual([r.answers, r.closes, r.pages], [[['appended'], ['appended']], [[hand], [hand]], [hand]]);
+  assert.deepEqual([r.answers, r.closes, r.pages, r.next], [[['appended'], ['appended']], [[hand], [hand]], [hand], [after]]);
 };
 // Not saved, or saved at no more than the figure worked out by hand; the page is blank or shows no more either.
 const never = async (rows, hand, options) => {
   const r = await live(rows, options);
   for (const shown of [...r.closes.flat(), ...r.pages]) assert.ok(shown === null || shown <= hand, `${shown} is above ${hand}`);
+  for (const shown of r.next) assert.ok(shown === null || shown <= 95, `next period: ${shown} is above 95`);
   return r;
 };
 
 // Oct 16 to 29: 2,400 + 700 = 3,100, gym 45, groceries 820, minimums 82: 3,100 - 45 - 82 - 820 = 2,153. When Triangle's 12, due Oct 20, left
 // whole on Oct 15, it was taken off in that period, once: 3,100 - 45 - 70 - 820 = 2,165.
+// The period that follows, Oct 30 to Nov 12: 2,400 - 205 bills - 1,300 mortgage - 790 Budget - 60 minimums = 45.
 const october = day => [sent('2026-09-18', 1200), got('2026-09-18', 1200), ...amazon, sent(day, 1200), got(day, 1200), ...amazon.map(row => ({ ...row, date: '2026-10-23', from: at('2026-10-23', 8) })),
   { acct: 'chequing-b', date: '2026-10-20', cents: 82000, from: at('2026-10-20', 8) }];
 const OCTOBER = { due: 20, own: ['triangle', 'mbna'], evening: '2026-10-29', days: ['2026-10-30'], period: { start: '2026-10-16', end: '2026-10-29' } };
@@ -77,6 +82,9 @@ const tests = {
   async 'the same on the last day of the period, and once saved it stays as it is'() {
     const r = await live([sent(LAST, 1200), got(LAST, 1200)]);
     assert.deepEqual([r.answers, r.closes, r.pages], [[['appended', 'already-captured'], ['appended', 'already-captured']], [[1948], [1948]], [1948, 1948]]);
+  },
+  async 'paid two days before its due date, both in the middle of the period'() {
+    await saved([sent('2026-09-22', 1200), got('2026-09-22', 1200)], 1948, { due: 24 });
   },
   async 'two cards settled this way in one period'() {
     await saved([sent(EARLY, 1200), got(EARLY, 1200), ...amazon], 1948, { own: ['triangle', 'mbna'] });
@@ -108,10 +116,10 @@ const tests = {
     assert.deepEqual((await never([bought], 1908)).closes, [[], []]);
   },
   async 'a later period, the payment made on its first day'() {
-    await saved(october('2026-10-16'), 2153, OCTOBER);
+    await saved(october('2026-10-16'), 2153, OCTOBER, 45);
   },
   async 'the whole minimum sent the day before the period opens, due inside it'() {
-    await saved(october('2026-10-15'), 2165, OCTOBER);
+    await saved(october('2026-10-15'), 2165, OCTOBER, 45);
   },
 };
 (async () => {
