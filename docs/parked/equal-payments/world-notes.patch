@@ -1,0 +1,18 @@
+diff --git a/test/release-replay/world.js b/test/release-replay/world.js
+index 681afeb63..8d3199b11 100644
+--- a/test/release-replay/world.js
++++ b/test/release-replay/world.js
+@@ -119,10 +119,10 @@ function rowsOf(line, day) {
+     const card = ACCOUNT[line.to];
+     const named = (!line.named || line.named <= day) && (!line.noted || line.noted <= day);
+     const toLine = line.to === 'line';
+-    show(line.from, 'from', cents, card.payee || ref + ' TFR-TO ' + (toLine ? NUMBER.line : 'C/C'), {
++    show(line.from, 'from', cents, card.payee && line.bankRef ? card.payee + ' ' + ref : card.payee || ref + ' TFR-TO ' + (toLine ? NUMBER.line : 'C/C'), {
+       category: line.minimum && card.minimum && line.from === 'bills' ? card.minimum : 'Transfer',
+-      notes: named ? 'card payment: ' + card.note : null });
+-    show(line.to, 'to', -cents, toLine ? ref + ' TFR-FR ' + NUMBER[line.from] : 'PAYMENT - THANK YOU', { category: 'Transfer' });
++      notes: named ? 'card payment: ' + card.note + (line.byAmount ? ' (by amount)' : '') : null });
++    show(line.to, 'to', -cents, toLine ? ref + ' TFR-FR ' + NUMBER[line.from] : line.rec || 'PAYMENT - THANK YOU', { category: line.recCat === undefined ? 'Transfer' : line.recCat });
+   } else if (line.what === 'reversed') {
+     show(line.from, 'from', cents, 'PAYMENT REVERSED', { category: 'Transfer' });
+     show('bills', 'to', -cents, 'RETURNED PAYMENT ' + ACCOUNT[line.from].note.toUpperCase(), { category: ACCOUNT[line.from].minimum,

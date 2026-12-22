@@ -1,0 +1,34 @@
+A1 C 100+60 unnoted, no Travel payment | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $0 / $233 ; C $160 / $125.65
+A2 same, both same day | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $0 / $233 ; C $160 / $125.65
+A3 C 100+60+30 unnoted | bought T 233.1 C 125.65 | hand 773.16 | page 773.16 | ok | T $0 / $233 ; C $190 / $125.65
+A4 C 80+80 unnoted, equal | bought T 233.1 C 125.65 | hand 803.16 | page 677.51 | low 125.65 | T $0 / $233 ; C $0 / $126
+A5 C 80+80 one noted | bought T 233.1 C 125.65 | hand 803.16 | page 757.51 | low 45.65 | T $0 / $233 ; C $80 / $126
+A6 C 80+80 both noted | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $0 / $233 ; C $160 / $125.65
+A7 C 60+60+60 unnoted, equal | bought T 233.1 C 125.65 | hand 783.16 | page 657.51 | low 125.65 | T $0 / $233 ; C $0 / $126
+B1 C 100 noted + 60 unnoted | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $0 / $233 ; C $160 / $125.65
+B2 C 100 unnoted + 60 noted | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $0 / $233 ; C $160 / $125.65
+C1 T 100 noted, C 100+60 unnoted | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $100 / $233.10 ; C $160 / $125.65
+C2 T 100, C 100+60, none noted | bought T 233.1 C 125.65 | hand 803.16 | page 637.51 | low 165.65 | T $0 / $233 ; C $0 / $126
+C3 T 100 unnoted, C 100+60 noted | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $100 / $233.10 ; C $160 / $125.65
+C4 all noted | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $100 / $233.10 ; C $160 / $125.65
+C5 T 160 noted, C 160 unnoted | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $160 / $233.10 ; C $160 / $125.65
+C6 T 160, C 160, none noted | bought T 233.1 C 125.65 | hand 803.16 | page 517.51 | low 285.65 | T $0 / $233 ; C $0 / $126
+C7 T 160 noted a day earlier, C 160 unnoted | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $160 / $233.10 ; C $160 / $125.65
+D1 no receipts: C 100+60 unnoted | bought T 233.1 C 125.65 | hand 677.51 | page 677.51 | ok | T $0 / $233 ; C $0 / $126
+D2 no receipts: T 100 noted, C 100+60 unnoted | bought T 233.1 C 125.65 | hand 677.51 | page 677.51 | ok | T $100 / $233.10 ; C $0 / $126
+D3 receipt of the 100 only | bought T 233.1 C 125.65 | hand 777.51 | page 777.51 | ok | T $100 / $233.10 ; C $100 / $125.65
+D4 receipt of the 60 only | bought T 233.1 C 125.65 | hand 737.51 | page 737.51 | ok | T $100 / $233 ; C $60 / $125.65
+D5 T receipt missing, C receipts there | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $100 / $233.10 ; C $160 / $125.65
+E1 T 300+100 unnoted, no C payment | bought T 233.1 C 125.65 | hand 670.61 | page 670.61 | ok | T $400 / $233.10 ; C $0 / $126
+E2 T 300+100 unnoted, C 100 noted | bought T 233.1 C 125.65 | hand 670.61 | page 670.61 | ok | T $400 / $233.10 ; C $100 / $125.65
+E3 T 300+100 unnoted, C 100 unnoted | bought T 233.1 C 125.65 | hand 670.61 | page 570.61 | low 100.00 | T $0 / $233 ; C $0 / $126
+F1 within purchases: C 60+40 unnoted | bought T 233.1 C 125.65 | hand 837.51 | page 837.51 | ok | T $0 / $233 ; C $100 / $125.65
+F2 within: T 100 noted, C 100 unnoted | bought T 233.1 C 125.65 | hand 837.51 | page 837.51 | ok | T $100 / $233.10 ; C $100 / $125.65
+F3 within: T 100, C 100 unnoted | bought T 233.1 C 125.65 | hand 837.51 | page 637.51 | low 200.00 | T $0 / $233 ; C $0 / $126
+F4 within: T 40+40 unnoted, C 40 unnoted | bought T 233.1 C 125.65 | hand 837.51 | page 717.51 | low 120.00 | T $0 / $233 ; C $0 / $126
+G1 T 100 noted with receipt, C 100 unnoted without | bought T 233.1 C 125.65 | hand 737.51 | page 737.51 | ok | T $100 / $233 ; C $0 / $126
+G2 T 160 noted, C 160 unnoted, 2 days apart | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $160 / $233.10 ; C $160 / $125.65
+G3 same, 4 days apart, seen Nov 7 | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $160 / $233.10 ; C $160 / $125.65
+G4 T 100+100 noted, C 100 unnoted +60 | bought T 233.1 C 125.65 | hand 803.16 | page 737.51 | low 65.65 | T $0 / $233 ; C $0 / $126
+G5 T 100 noted + T 100 unnoted, one T receipt, C 160 noted | bought T 233.1 C 125.65 | hand 703.16 | page 703.16 | ok | T $100 / $233 ; C $160 / $125.65
+G6 C 160 noted, T 160 unnoted + T 100 | bought T 233.1 C 125.65 | hand 776.26 | page 776.26 | ok | T $260 / $233.10 ; C $160 / $125.65

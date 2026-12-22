@@ -1,0 +1,16 @@
+4x130 T plain, C by amount | bought T 233.1 C 125.65 | hand 676.26 | page 676.26 | ok | T $260 / $233.10 ; C $126 / $126
+4x130 all four plain | bought T 233.1 C 125.65 | hand 676.26 | page 676.26 | ok | T $260 / $233.10 ; C $260 / $125.65
+4x130 none | bought T 233.1 C 125.65 | hand 676.26 | page 317.51 | low 358.75 | T $0 / $233 ; C $0 / $126
+4x130 only T noted | bought T 233.1 C 125.65 | hand 676.26 | page 550.61 | low 125.65 | T $0 / $233 ; C $0 / $126
+4x50 T plain, C by amount | bought T 233.1 C 125.65 | hand 837.51 | page 837.51 | ok | T $100 / $233.10 ; C $100 / $126
+4x50 all four plain | bought T 233.1 C 125.65 | hand 837.51 | page 837.51 | ok | T $100 / $233.10 ; C $100 / $125.65
+4x50 none | bought T 233.1 C 125.65 | hand 837.51 | page 637.51 | low 200.00 | T $0 / $233 ; C $0 / $126
+4x50 only T noted | bought T 233.1 C 125.65 | hand 837.51 | page 737.51 | low 100.00 | T $0 / $233 ; C $0 / $126
+4x80 T plain, C by amount | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $160 / $233.10 ; C $126 / $126
+4x80 all four plain | bought T 233.1 C 125.65 | hand 803.16 | page 803.16 | ok | T $160 / $233.10 ; C $160 / $125.65
+4x80 none | bought T 233.1 C 125.65 | hand 803.16 | page 517.51 | low 285.65 | T $0 / $233 ; C $0 / $126
+4x80 only T noted | bought T 233.1 C 125.65 | hand 803.16 | page 677.51 | low 125.65 | T $0 / $233 ; C $0 / $126
+4x80 same evening T plain, C by amount | bought T 233.1 C 125.65 | hand 858.16 | page 858.16 | ok | T $160 / $233.10 ; C $126 / $126
+4x80 same evening all four plain | bought T 233.1 C 125.65 | hand 858.16 | page 858.16 | ok | T $160 / $233.10 ; C $160 / $125.65
+4x80 same evening none | bought T 233.1 C 125.65 | hand 858.16 | page 572.51 | low 285.65 | T $0 / $233 ; C $0 / $126
+4x80 same evening only T noted | bought T 233.1 C 125.65 | hand 858.16 | page 732.51 | low 125.65 | T $0 / $233 ; C $0 / $126

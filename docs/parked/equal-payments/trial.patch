@@ -1,0 +1,30 @@
+diff --git a/public/forecast-card-purchase-matching.js b/public/forecast-card-purchase-matching.js
+index 0976d945b..de1cae4ef 100644
+--- a/public/forecast-card-purchase-matching.js
++++ b/public/forecast-card-purchase-matching.js
+@@ -883,14 +883,23 @@
+       const pairLegs = (cardLegs, cashLegs, reserveLegs, missing, onMissing, interchangeable = false) => {
+         const pairs = [];
+         const assignment = interchangeable ? interchangeableAssignment(cardLegs, cashLegs, reserveLegs) : new Map();
++        // Equal payments to two cards, one with a note: the note claims its own card's one receipt, so the payment without a note, the
++        // only candidate for the other card's receipt, is that card's. Two on the same card stay as they are.
++        const debits = interchangeable ? [...cashLegs, ...reserveLegs] : [];
++        const noteClaims = (card, cash) => cash.tx.pending === false && notePays(cash) === card.account && matches(card, cash)
++          && cardLegs.filter(other => other.account === card.account && matches(other, cash)).length === 1;
++        const elsewhere = (card, cash) => !notePays(cash) && debits.filter(other => noteClaims(card, other)).length === 1
++          && cardLegs.some(other => other.account !== card.account && other.tx.pending === false && matches(other, cash)
++            && debits.filter(debit => matches(other, debit)).length === 1);
++        const fits = (card, cash) => matches(card, cash) && !(interchangeable && elsewhere(card, cash));
+         for (const leg of cardLegs) {
+           // Owner rule (Dale, via the lead): money onto the card counts
+           // whatever household account it comes from, Savings included.
+-          const cash = assignment.has(leg) ? [assignment.get(leg)] : [...cashLegs, ...reserveLegs].filter(other => matches(leg, other));
++          const cash = assignment.has(leg) ? [assignment.get(leg)] : [...cashLegs, ...reserveLegs].filter(other => fits(leg, other));
+           // The same predicate in both directions (census rank 1): a cash
+           // leg whose note names one card does not also count as "near" an
+           // equal same-day credit on another card.
+-          const back = cash.length === 1 ? (assignment.has(leg) ? [leg] : cardLegs.filter(other => matches(other, cash[0]))) : [];
++          const back = cash.length === 1 ? (assignment.has(leg) ? [leg] : cardLegs.filter(other => fits(other, cash[0]))) : [];
+           // A debit whose note names this card is a payment on the debit's own
+           // date, credit or no credit (#1298 review): one date for both paths,
+           // so a later credit across an opening rollover cannot count it again.
