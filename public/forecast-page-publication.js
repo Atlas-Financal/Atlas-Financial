@@ -874,7 +874,7 @@
       // A bank reading and a withdrawal can have the same date without
       // proving their order. The dated allocation is useful for viewing
       // goals. It cannot release payment backing, cash or contributions.
-      const dated = savings?.totals?.reasons?.includes('savings-balance-withdrawal-order-unconfirmed')
+      const dated = savings?.totals?.reasons?.some(reason => SAVINGS_ORDER_UNKNOWN.includes(reason))
         && Number.isFinite(savings.totals.balance)
         ? stackSavings(view, result, asOf, plan, opts, true) : null;
       ({ credit, creditBreakdown } = extraOnItsCard(view, credit, creditBreakdown, bills, surplus));
@@ -1270,6 +1270,7 @@
   const savingsFigureCents = v => Math.round(v * 100);
   const stackWeakerTrust = (a, b) => a === 'unavailable' || b === 'unavailable' ? 'unavailable'
     : STACK_TRUST_RANK[b] > STACK_TRUST_RANK[a] ? b : a;
+  const SAVINGS_ORDER_UNKNOWN = ['savings-balance-withdrawal-order-unconfirmed', 'savings-balance-card-payment-order-unconfirmed'];
   function stackSavingsBalance(funding, pendingOutflowCents = 0) {
     const stock = funding && funding.stock && funding.stock.reportedStock;
     if (!stock || typeof stock !== 'object') return { cents: null, pourCents: null, trust: 'unavailable', reason: 'balance-unavailable' };
@@ -1440,7 +1441,7 @@
     const poured = new Map(), position = new Map();
     const balanceDates = atBalance ? funding?.stock?.reportedStock?.balanceDates?.map(row => row.date) : null;
     if (atBalance && (!coherent || !balanceDates?.length || !balanceDates.every(savingsDate)
-        || balance.pourReason !== 'savings-balance-withdrawal-order-unconfirmed')) return null;
+        || !SAVINGS_ORDER_UNKNOWN.includes(balance.pourReason))) return null;
     let left = coherent ? (atBalance ? balance.cents : balance.pourCents) : null;
     // Each tagged card charge leaves the pot before the first share. A share cut short that way is an estimate, as the charge's own is.
     const reservesHeld = left === null ? 0 : left - savingsLinkTarget.afterReserves(left, order.map(({ item }) => item ? reserveCents(item.key) : 0));
@@ -1479,6 +1480,7 @@
       left = share.left;
       if (hold > 0 && !reasons.includes('savings-card-reserve-held')) reasons.push('savings-card-reserve-held');
       if (margin !== null && left >= margin && share.saved === needed) backed.add(item.key);
+      else if (atBalance && needed > 0) { poured.set(item.key, null); continue; }
       running = stackWeakerTrust(running, hold > 0 ? 'estimated' : item.trust);
       if (reservesHeld > 0 && share.saved < needed) running = stackWeakerTrust(running, 'estimated');
       poured.set(item.key, { saved: boundedHold && share.saved !== needed ? null : share.saved, needed, trust: running });
