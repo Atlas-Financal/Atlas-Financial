@@ -785,7 +785,19 @@
           const cash = candidatesOf(leg);
           if (cash.length < 2 || handled.has(leg)) continue;
           const group = cardLegs.filter(other => candidatesOf(other).length === cash.length && candidatesOf(other).every(c => cash.includes(c)));
-          if (group.length !== cash.length) continue;
+          // SEAM1-r3 fix 1 (Amendment 3.1-1; Manual p.25): debits whose own ledger notes all name this very card (never by
+          // amount) are one cohort whichever household account each left: every pairing gives the card the same payments,
+          // so the account a debit left never makes the pairing matter. Each distinct debit still counts once.
+          const notedCohort = cash.every(c => notePays(c) === group[0].account && c.tx.cardPaymentNoteDestination === group[0].account
+            && c.tx.cardPaymentNoteByAmount === false && ['household-cash', 'household-reserve'].includes(c.tx.accountRole));
+          // Such debits may also lie on several days. When every day a receipt came in holds as many debits as receipts, each receipt
+          // answers a debit of its own day; a debit later than every receipt still waits for its own, and its note counts it once
+          // meanwhile. One paying account only: the account that paid first decides how much of the minimum Bills still owes.
+          const on = (list, date) => list.filter(l => l.tx.date === date).length;
+          const ownDay = notedCohort && cash.every(c => c.account === cash[0].account)
+            && group.every(g => on(group, g.tx.date) === on(cash, g.tx.date))
+            && cash.every(c => on(group, c.tx.date) || group.every(g => g.tx.date < c.tx.date));
+          if (group.length !== cash.length && !ownDay) continue;
           // Mutual: every debit matches exactly this group of receipts and no other.
           if (!cash.every(c => { const back = cardLegs.filter(other => matches(other, c)); return back.length === group.length && group.every(g => back.includes(g)); })) continue;
           // Household minimum evidence. In this
@@ -793,7 +805,7 @@
           // Preserve the whole debit set, never pick a receipt for a
           // debit. The ordinary pairing rule below still requires the
           // same day and remains authoritative for individual links.
-          if (group[0] === leg && (opts.onMinimumGroup || cash.every(c => c.tx.cardMinimumOwned === true))
+          if (group[0] === leg && group.length === cash.length && (opts.onMinimumGroup || cash.every(c => c.tx.cardMinimumOwned === true))
               && group.every(g => g.account === leg.account && isTdCardPaymentCredit(g.tx))
               && cash.every(c => notePays(c) === leg.account && c.tx.cardPaymentNoteDestination === leg.account
                 && c.tx.cardPaymentNoteByAmount === false && c.account === cash[0].account
@@ -829,26 +841,22 @@
               }
             }
           }
-          // SEAM1-r3 fix 1 (Amendment 3.1-1; Manual p.25): debits whose own ledger notes all name this very card (never by
-          // amount) are one cohort whichever household account each left: every pairing gives the card the same payments,
-          // so the account a debit left never makes the pairing matter. Each distinct debit still counts once.
-          const notedCohort = cash.every(c => notePays(c) === group[0].account && c.tx.cardPaymentNoteDestination === group[0].account
-            && c.tx.cardPaymentNoteByAmount === false && ['household-cash', 'household-reserve'].includes(c.tx.accountRole));
           const cashSignature = notedCohort ? leg => JSON.stringify([leg.cents, leg.tx.date, leg.tx.pending, leg.tx.savingsPostingEvidence ?? null,
             leg.tx.cardPaymentNoteDestination ?? null, leg.tx.cardPaymentNoteByAmount ?? null, leg.tx.parentId ?? null,
             leg.tx.paymentAllocation ? 1 : 0, leg.tx.contradictoryEvidence ? 1 : 0]) : cohortSignature;
-          if (new Set(group.map(cohortSignature)).size !== 1 || new Set(cash.map(cashSignature)).size !== 1) continue;
+          const undated = l => ownDay ? { ...l, tx: { ...l.tx, date: null } } : l;
+          if (new Set(group.map(undated).map(cohortSignature)).size !== 1 || new Set(cash.map(undated).map(cashSignature)).size !== 1) continue;
           const first = group[0];
           // Same day ACROSS the sides, not only within each side: `near` allows nearby days, so a whole side shifted to another day
           // would otherwise still pair. Posted; every debit, not only the first, is independently noted to this very card with no
           // payee/note conflict and unclaimed; every receipt is unclaimed; distinct references, nothing represented or scheduled.
-          if (cash.some(c => c.tx.date !== first.tx.date) || group.some(g => g.tx.date !== first.tx.date)) continue;
+          if (!ownDay && (cash.some(c => c.tx.date !== first.tx.date) || group.some(g => g.tx.date !== first.tx.date))) continue;
           if (group.some(g => g.tx.pending !== false || g.paired)
             || cash.some(c => c.tx.pending !== false || c.paired || notePays(c) !== first.account || cardPaymentDestinationConflict(c.tx))) continue;
           const refs = [...group, ...cash].map(l => l.tx.coverageRef);
           if (refs.some(ref => typeof ref !== 'string' || !ref) || new Set(refs).size !== refs.length) continue;
           if (cash.some(c => c.tx.id != null && representedIds.has(String(c.tx.id)))) continue;
-          const byRef = (a, b) => String(a.tx.coverageRef).localeCompare(String(b.tx.coverageRef));
+          const byRef = (a, b) => a.tx.date.localeCompare(b.tx.date) || String(a.tx.coverageRef).localeCompare(String(b.tx.coverageRef));
           const sortedCards = [...group].sort(byRef), sortedCash = [...cash].sort(byRef);
           sortedCards.forEach((g, i) => { assigned.set(g, sortedCash[i]); handled.add(g); });
         }

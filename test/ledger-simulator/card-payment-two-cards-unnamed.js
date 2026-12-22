@@ -38,7 +38,7 @@ function read(debit, { payDownOnly } = {}) {
   const bill = id => { const row = period.bills.find(part => part.id === id); return [row.status, row.remaining]; };
   const { credit, surplus } = period.stackSummary, alloc = advice.paydayAllocation;
   const deducted = id => credit.lines.find(line => line.id === id).deduction.amount;
-  return { figures: [surplus.amount, period.balanceAfterDeductions], available: period.fromTodayFunding.availableNow ?? null,
+  return { paydayPlan: advice.planSpendPaydayFunding.status, figures: [surplus.amount, period.balanceAfterDeductions], available: period.fromTodayFunding.availableNow ?? null,
     minimums: [bill('travel'), bill('mbna')], unnamed: Array.from(credit.unconfirmedPayments || [], row => row.amount),
     rest: { income: surplus.terms.income, budget: period.budgetHold, deducted: [deducted('travelvisa'), deducted('mbna')],
       coverage: coverage.status, issues: coverage.issues.length },
@@ -85,6 +85,9 @@ async function proveTwoCardsNamedIsUnnamed() {
   // A pending one has not left the account: neither figure falls.
   const pending = read({ payee: PAYEE_TWO, category: 'one', pending: true });
   assert.deepEqual([pending.figures, pending.minimums, pending.unnamed], [[785, 785], DUE, []], 'still pending');
+  // The spending plan for the paydays ahead is withheld once a two-card payment has posted, not while it is pending.
+  const plan = pending => read({ payee: PAYEE_TWO, note: 'one', pending }).paydayPlan;
+  assert.deepEqual([plan(true), plan(false)], ['ready', 'unavailable'], 'the payday plan: pending, then posted');
   console.log('PASS a payment naming two cards is unnamed: counted once, pays neither minimum, no permission from it');
 }
 

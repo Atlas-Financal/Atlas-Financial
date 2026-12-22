@@ -34,11 +34,14 @@ const cashBack = (amount, date, extra) => ['bills', -amount, date, 'cash',
 const manual = (amount, date, card = 'MBNA') => ['bills', amount, date, 'cash', { payee: card === 'MBNA' ? 'MBNA M/C' : 'CAN TIRE MC',
   original_name: card === 'MBNA' ? 'MBNA M/C' : 'CAN TIRE MC', category_name: 'Credit Card Payment', notes: 'card payment: ' + card }];
 
-async function read(rows, { asOf = TODAY, card = 'travelvisa', payDownOnly, due = '2026-09-28', dueTwo = '2026-09-29', statement = false } = {}) {
+async function read(rows, { asOf = TODAY, card = 'travelvisa', payDownOnly, due = '2026-09-28', dueTwo = '2026-09-29', statement = false, second = 'mbna' } = {}) {
   const x = world(rows, { asOf, minimumDate: due, twoCards: true, savingsOpening: 1000, payDownOnly, ...(card === 'travelvisa' ? {} : { card }), edit(example) {
     const plan = example.data.plan, first = plan.obligations[0];
     first.amount = 160;
-    plan.obligations.push({ ...first, id: 'second', label: 'Second invented minimum', debtId: 'mbna', amount: 50, date: dueTwo });
+    plan.obligations.push({ ...first, id: 'second', label: 'Second invented minimum', debtId: second, amount: 50, date: dueTwo });
+    // Another household card can stand in for the second one.
+    example.data.debts.find(debt => debt.id === 'mbna').id = second;
+    example.accountMap.mappings.find(row => row.canonical.id === 'mbna').canonical.id = second;
     if (statement) first.statementOccurrences = [{ scheduledDate: due, dueDate: due, minimum: 160, currency: 'cad', confidence: 'confirmed', dateConfidence: 'confirmed' }];
     plan.startingCash.breakdown[0].value = 2000;
     example.payload.accounts[0].balance += 1500;
@@ -55,10 +58,10 @@ async function read(rows, { asOf = TODAY, card = 'travelvisa', payDownOnly, due 
   const line = id => JSON.parse(JSON.stringify(view.stackSummary.credit.lines.find(row => row.id === id)));
   const cardFigures = id => ({ paidBack: line(id).paidToward.amount, still: line(id).stillToPayBack.amount,
     covered: line(id).minimumCovered.value, deducted: line(id).deduction.amount });
-  return { line, one: cardFigures(card), two: cardFigures('mbna'),
+  return { line, one: cardFigures(card), two: cardFigures(second),
     page: { coverage: coverage.status, issues: Array.from(coverage.issues, row => row.code), surplus: view.stackSummary.surplus.amount, left: view.balanceAfterDeductions },
     held: Array.from(coverage.unconfirmedCards || [], row => [row.cardId, ...row.codes]),
-    bills: Object.fromEntries(Array.from(view.bills).filter(row => ['mbna', card].includes(row.debtId) || /minimum/i.test(row.label) || row.id === 'travel')
+    bills: Object.fromEntries(Array.from(view.bills).filter(row => [second, card].includes(row.debtId) || /minimum/i.test(row.label) || row.id === 'travel')
       .map(row => [row.id === 'second' ? 'two' : 'one', [row.status, row.remaining]])) };
 }
 const READY = (surplus, left) => ({ coverage: 'ready', issues: [], surplus, left });
@@ -206,5 +209,5 @@ async function proveReversedPaymentReplaced() {
   console.log('PASS card reversed payment replaced: one payment cancelled, the minimum reopened and settled once, nothing else held');
 }
 
-module.exports = { proveReversedPaymentReplaced };
+module.exports = { proveReversedPaymentReplaced, read, sent, receipt, reversal };
 if (require.main === module) proveReversedPaymentReplaced().catch(error => { console.error(error); process.exit(1); });
