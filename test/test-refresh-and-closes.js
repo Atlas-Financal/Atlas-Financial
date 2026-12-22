@@ -56,9 +56,10 @@ const tests = {
       assert.deepEqual([x.surplus, x.spent], [95, 0]);
     }
   },
-  async 'a late card hold joins the closed period when it posts, once'() {
+  async 'a late card hold joins the closed period at once, and its posting adds nothing'() {
     const r = await play(driver, cases.lateCardHold);
-    assert.deepEqual(r.map(x => x.period('2026-09-18').spent), [820, 820, 900, 900]);
+    // OD-029: a pending charge counts as spent, once with its posting; OD-089: the first evidence of a purchase counts.
+    assert.deepEqual(r.map(x => row(x.period('2026-09-18'), 'surplus', 'spent')), [[1948, 820], ...Array(3).fill([1868, 900])]);
   },
   async 'a posted copy of a card purchase already counted while pending is not added again'() {
     const r = await play(driver, cases.lateCardCopy);
@@ -76,9 +77,10 @@ const tests = {
     assert.deepEqual([r[0].start, r[1].start, r[1].surplus], ['2026-10-02', '2026-10-16', 2183]);
     for (const x of r.slice(1)) assert.equal(x.period('2026-10-02').surplus, -115, x.at);
   },
-  async 'later spending that the last-day reading did not allow for turns it into a dash'() {
+  async 'later spending that the last-day reading did not allow for comes off it (amendment 3.12)'() {
     const r = await play(driver, cases.noCloseMoreSpent);
-    assert.deepEqual(r.slice(1).map(x => row(x.period('2026-10-02'), 'surplus', 'spent')), [[-115, 1000], [null, 1030]]);
+    // -115 - (1030 - 1000) = -145
+    assert.deepEqual(r.slice(1).map(x => row(x.period('2026-10-02'), 'surplus', 'spent')), [[-115, 1000], [-145, 1030]]);
   },
   async 'with no reading on its last day that period keeps the newest one it had, also through a restart'() {
     const missed = await play(driver, cases.noLastDay), restarted = await play(driver, cases.noCloseRestart);
@@ -91,9 +93,10 @@ const tests = {
     assert.deepEqual(row(r[0].period('2026-09-18'), 'surplus', 'spent', 'saved'), [1948, 820, true]);
     for (const x of r.slice(1)) assert.deepEqual(row(x.period('2026-09-18'), 'surplus', 'spent'), [1868, 900], x.at);
   },
-  async 'a correction whose own proof changes is withdrawn'() {
+  async 'a late purchase whose amount changes corrects the closed period by what it is now (amendment 3.12)'() {
     const r = await play(driver, cases.withdrawn);
-    assert.deepEqual(r.map(x => x.period('2026-09-18').spent), [820, 900, 820]);
+    // 3100 - 250 - (820 + 80) - 82 = 1868, then 3100 - 250 - (820 + 30) - 82 = 1918
+    assert.deepEqual(r.map(x => row(x.period('2026-09-18'), 'surplus', 'spent')), [[1948, 820], [1868, 900], [1918, 850]]);
   },
   async 'a payday reading that lost a purchase seen the day before does not close the old period'() {
     // 3100 - 250 bills - (820 + 50) spent - 82 minimums = 1898; without the lost 50 it would read 1948.

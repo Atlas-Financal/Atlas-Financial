@@ -950,7 +950,8 @@ function create() {
       let previousBudget = kept?.householdAccountId === clearDisplay?.householdAccountId ? slot?.previousBudget : null, ended = null;
       if (retained && clearDisplay === retained) {
         try {
-          previousBudget = PreviousBudget.advance(previousBudget, retained, activity, evidence.payload);
+          previousBudget = PreviousBudget.advance(previousBudget, retained, activity, evidence.payload,
+            kept?.householdAccountId === retained.householdAccountId ? kept : null);
         } catch (_) { previousBudget = null; } // A historical gap cannot block the live display.
         try { ended = ClosedPeriods.carry(kept?.householdAccountId === retained.householdAccountId ? kept : null, retained.data, previousBudget); }
         catch (_) { /* As above. */ }
