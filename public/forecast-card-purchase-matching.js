@@ -844,8 +844,9 @@
             && cash.every(c => on(group, c.tx.date) || group.every(g => g.tx.date < c.tx.date));
           // Debits from one account that all name this card, "(by amount)" included (OD-042), pay it whichever receipt answers which
           // debit, also when a receipt is late or missing (Amendment 3.11). A debit left without one keeps its own note.
+          // From several accounts they do too when each one's own note names it: Savings meets only what Bills left open, whoever paid first (3.7).
           const sameCard = group.length <= cash.length && [...group, ...cash].every(l => l.tx.savingsPostingEvidence === 'posted')
-            && cash.every(c => c.account === cash[0].account
+            && cash.every(c => (notedCohort || c.account === cash[0].account)
               && cardPaymentNoteEvidence(c.tx)?.destination === group[0].account && !cardPaymentDestinationConflict(c.tx));
           if (group.length !== cash.length && !ownDay && !sameCard) continue;
           // Mutual: every debit matches exactly this group of receipts and no other.

@@ -88,4 +88,4 @@ function proveOneDoubtfulPayment() {
   console.log(checks + ' checks passed');
 }
 if (require.main === module) proveOneDoubtfulPayment();
-module.exports = { open, saved, pay, savings, buy, NOTE, BOTH };
+module.exports = { observation, open, saved, pay, savings, buy, NOTE, BOTH };
