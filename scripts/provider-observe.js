@@ -3828,13 +3828,38 @@ function shortBillTie(rule, tx, amount, occurrence, recentPaid, input) {
   const legs = !!input && rule.singleLegSettles === true && rule.sameAccountSplitLegs === true && rule.settlesWhen === SETTLES_WHEN_TWO_LEG_SUM;
   if (occurrence.kind !== 'bill' || (billAmountRuleExempt(rule) && !legs)
     || !(amount > 0 && amount + BILL_SETTLE_ROUNDING + IDENTITY_AMOUNT_EPSILON < need)) return null;
-  const linked = billPieceLinked(rule, tx);
+  const linked = billPieceLinked(rule, tx), stored = storedBillPiece(input, rule, tx);
+  if (stored && stored.date === occurrence.date) return { need, usual: stored.usual, piece: true };
   if (!input) return linked ? { need, usual: 0, piece: true } : null;
   const { rows, total, usual, only } = billPieces(input, rule, tx);
   if (legs && !usual) return null;
   const piece = linked || (rows.length ? rows.some(row => row.id === String(tx.providerTransactionId)) : billAmountClose(total, need, recentPaid));
   return linked || (only && (usual || recentPaid != null) && (piece || (!rows.length && billAmountPlausible(amount, need))))
     ? { need, usual, piece } : null;
+}
+// The pieces answer a reading keeps for its saved copy (ObservationMemory.billPieces): the 200-day history that decided it is never
+// kept, so without it the copy could not give the same bill again. Each answer is sealed with the payments it was given for.
+function billPiecesSeal({ billId, date, usual, ids }, transactions) {
+  const rows = ids.map(id => (transactions || []).filter(tx => hasPostedReceipt(tx) && String(tx.providerTransactionId) === id));
+  if (rows.some(found => found.length !== 1)) return null;
+  return crypto.hash('sha256', JSON.stringify([billId, date, usual,
+    ...rows.map(([tx]) => [tx.providerTransactionId, tx.providerAccountId, tx.amount, tx.date, tx.currency, tx.originalName].map(String))]));
+}
+function billPiecesAnswer(hit, transactions) {
+  const answer = { billId: hit.id, date: hit.date, usual: hit.tiedShort.usual, ids: candidateTransactionIds(hit).map(String).sort() };
+  const seal = billPiecesSeal(answer, transactions);
+  return seal ? [{ ...answer, seal }] : [];
+}
+// A saved copy only (a reading with its own history never asks it). An answer that does not fit its own rows refuses the copy.
+function storedBillPieces(payload, transactions) {
+  if (payload?.amountHistory !== undefined || payload?.billPieces === undefined) return null;
+  const answers = ObservationMemory.billPieces(payload.billPieces);
+  if (answers.some(answer => billPiecesSeal(answer, transactions) !== answer.seal)) throw new Error('observation-input-invalid');
+  return new Map(answers.flatMap(answer => answer.ids.map(id => [id, answer])));
+}
+function storedBillPiece(input, rule, tx) {
+  const answer = input?.billPieces?.get(String(tx.providerTransactionId));
+  return answer && answer.billId === rule.eventId ? answer : null;
 }
 // Whether a payment short of the plan, or a third day off, is this bill's at all: linked, or at a shop with nothing else.
 function billPaymentIsItsOwn(rule, tx, input) {
@@ -4988,6 +5013,8 @@ function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits)
         Forecast.addDays(tx.date, -OFF_DUE_BILL_DAYS), Forecast.addDays(tx.date, OFF_DUE_BILL_DAYS))
         .filter(occurrence => occurrence.id === rule.eventId && occurrence.date !== tx.date);
       const specificLink = billSpecificLinkForRule(tx, rule), tied = billPieceLinked(rule, tx);
+      const stored = storedBillPiece(input, rule, tx);
+      if (!dates.length && stored) dates.push(...scheduledOccurrence(plan, rule.eventId, stored.date));
       if (!dates.length) {
         // D136: a linked piece further from the due day counts to the same bill while the pieces stay within the plan. One known by
         // its shop only does so (D148) when it completes the plan exactly, for a bill usually paid in pieces or within three days.
@@ -6257,7 +6284,8 @@ function representedEventHitGroups(input) {
   return { unique: surviving.map(hit => {
     const original = Forecast.statementOccurrenceIdentity(input.plan, hit.id, hit.date);
     return original === hit.date ? hit : { ...hit, scheduledDate: original };
-  }), ambiguous, postedBillReceipts: surviving.map(hit => receiptByHit.get(hit)).filter(Boolean), retainedBillOverlaps, nameOnlyBillPayments,
+  }), ambiguous, billPieces: surviving.filter(hit => hit.tiedShort).flatMap(hit => billPiecesAnswer(hit, input.transactions)),
+  postedBillReceipts: surviving.map(hit => receiptByHit.get(hit)).filter(Boolean), retainedBillOverlaps, nameOnlyBillPayments,
   ...(billReturns.size ? { billReturns } : {}) };
 }
 
@@ -6950,6 +6978,7 @@ function reconciliationReceipt(report, opts) {
     asOf: scheduleTrustAsOf,
     priorPostedBillReceipts: opts.priorPostedBillReceipts,
     billHistoryTransactions: opts.billHistoryTransactions,
+    billPieces: opts.billPieces,
   });
   const uniqueByKey = new Map();
   for (const candidate of groups.unique) {
@@ -7600,9 +7629,11 @@ function observeCore(input, capture) {
       occurrences: scheduledEventsOnRange(planForIdentity, salaryWindow.startDate, salaryWindow.endDate) }
     : undefined);
   const billHistoryTransactions = billHistoryTransactionsFor(input.payload, normalized);
+  const billPieces = storedBillPieces(input.payload, collapsed.transactions);
   const hitGroups = representedEventHitGroups({
     transactions: collapsed.transactions,
     billHistoryTransactions,
+    billPieces,
     rowLinksOnly: input.payload?.recurringItems == null,
     // CORE1-r4 R4 (B4): read only by addRecurringVerifiedBillHits.
     recurringItems: input.payload?.recurringItems,
@@ -7710,6 +7741,7 @@ function observeCore(input, capture) {
     identityRules: matchingRules,
     priorPostedBillReceipts: input.priorPostedBillReceipts,
     billHistoryTransactions,
+    billPieces,
   });
   // A qualified previous-day view evaluates cash at the balance instant.
   // Its complete pending list was acquired on the original provider request.
@@ -7751,6 +7783,8 @@ function observeCore(input, capture) {
   if (actualsPass.packet?.transactionCoverage === 'complete' && hitGroups.postedBillReceipts.length) {
     assembled.postedBillReceipts = hitGroups.postedBillReceipts;
   }
+  // Internal to the report, for the saved copy only (live-plan).
+  if (hitGroups.billPieces?.length) assembled.billPieces = hitGroups.billPieces;
   // U4: an ordinary note requires a paired credit. A whole set of equivalent
   // posted legs may prove one household minimum without an individual link.
   if (assembled.cardMinimumCategoryEvidence) {

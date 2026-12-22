@@ -489,6 +489,7 @@ function capture(input, { now = () => new Date() } = {}) {
       ...(derives ? { payload: { ...payload, amountHistory: clean.payload.amountHistory } } : {}) },
     { previousDayClosing: kind === 'closing', periodCapture: true });
     if (derives) payload.amountFixedDerivation = ObservationMemory.amountFixedDerivation(refreshed.report.derivedAmountFixed);
+    if (derives && refreshed.report.billPieces) payload.billPieces = refreshed.report.billPieces;
     // The bill sheet's payment series is a page view, never period history:
     // a captured close keeps no per-bill payment rows (Dale, 2026-11-18).
     if (refreshed.data && refreshed.data.liveOverlay) delete refreshed.data.liveOverlay.billPaymentHistory;

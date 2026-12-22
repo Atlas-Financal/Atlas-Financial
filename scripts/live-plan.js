@@ -2489,6 +2489,8 @@ async function applyForServer(canonical, env, options) {
             ...(judged.derivedAmountFixed ? { amountFixedDerivation: judged.derivedAmountFixed } : {}),
             ...(judged.billPaymentHistory ? { billPaymentHistory: judged.billPaymentHistory } : {}) };
           // Replace any provider-supplied list. An empty result stores nothing.
+          delete body.billPieces;
+          if (judged.billPieces) body.billPieces = judged.billPieces;
           if (nextProofs.length) body.provedPayerReceipts = nextProofs;
           else delete body.provedPayerReceipts;
           const inputs = ObservationMemory.sourceInputs(body);

@@ -161,6 +161,15 @@ function billPaymentHistory(value) {
   if (bills.some(row => !row)) return unavailable();
   return { source: value.source, status: 'complete', asOf: value.asOf, months: months.slice(), bills };
 }
+// The bills a reading found paid in pieces (provider-observe billPiecesAnswer): plan bill, due date, how many pieces it usually takes,
+// its payments' ids and the seal over them. Never a history row. Anything else is refused.
+function billPieces(value) {
+  const text = v => typeof v === 'string' && v.length > 0 && v.length <= 80;
+  if (!Array.isArray(value) || !value.every(row => row && text(row.billId) && /^\d{4}-\d{2}-\d{2}$/.test(row.date)
+    && Number.isInteger(row.usual) && row.usual >= 0 && Array.isArray(row.ids) && row.ids.length > 0 && row.ids.every(text)
+    && /^[a-f0-9]{64}$/.test(row.seal))) throw new Error('observation-input-invalid');
+  return value.map(row => ({ billId: row.billId, date: row.date, usual: row.usual, ids: row.ids.slice(), seal: row.seal }));
+}
 // A group parent's children: only their ids, account ids and parent id
 // (provider-observe groupParentAccountId). No payee, note, amount or metadata.
 const CHILD_ACCOUNT = ['id', 'plaid_account_id', 'manual_account_id', 'group_parent_id'];
@@ -241,6 +250,7 @@ function sourceInputs(payload) {
       ? { amountFixedDerivation: amountFixedDerivation(payload.amountFixedDerivation) } : {}),
     ...(Object.hasOwn(payload, 'billPaymentHistory')
       ? { billPaymentHistory: billPaymentHistory(payload.billPaymentHistory) } : {}),
+    ...(Object.hasOwn(payload, 'billPieces') ? { billPieces: billPieces(payload.billPieces) } : {}),
     ...(Object.hasOwn(payload, 'provedPayerReceipts')
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
   const numeric = value => typeof value === 'number' && Number.isFinite(value)
@@ -858,8 +868,9 @@ function capturedPageInputs(payload) {
     ...(typeof payload.payrollRecurringItemId === 'string' && /^[1-9]\d{0,9}$/.test(payload.payrollRecurringItemId)
       ? { payrollRecurringItemId: payload.payrollRecurringItemId } : {}),
     ...(Object.hasOwn(payload, 'lunchMoneyBudgets') ? { lunchMoneyBudgets: budgets(payload.lunchMoneyBudgets) } : {}),
+    ...(Object.hasOwn(payload, 'billPieces') ? { billPieces: billPieces(payload.billPieces) } : {}),
     ...(Object.hasOwn(payload, 'provedPayerReceipts')
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
 }
-module.exports = { SCHEMA, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, completeTransactionCohort,
+module.exports = { SCHEMA, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
   heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, create };
