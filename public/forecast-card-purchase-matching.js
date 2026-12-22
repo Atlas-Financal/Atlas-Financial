@@ -1673,7 +1673,7 @@
             m.from = cardMinimumPaidFrom(plan, debtRows, account, m.date);
             for (const part of m.carriedFrom ? [] : earlyParts.get(m.id + '@' + m.scheduledDate) || []) {
               m.covered = Math.min(m.cents, m.covered + part.cents);
-              m.counted = m.covered;
+              m.counted = m.before = m.covered;
               (m.payments = m.payments || []).push(part);
             }
           }
@@ -1984,6 +1984,9 @@
                 continue;
               }
               const take = Math.min(amount - toMinimum - (ahead?.cents || 0), minimum.cents - minimum.covered);
+              // An earlier period already sent some of this minimum: as much of this payment repays older purchases instead (Credit sheet only).
+              const instead = confirmedNote ? Math.min(amount - toMinimum - (ahead?.cents || 0) - Math.max(0, take), minimum.before || 0) : 0;
+              if (instead > 0) { minimum.before -= instead; pair.instead = (pair.instead || 0) + instead; }
               if (take <= 0) continue;
               minimum.covered += take; toMinimum += take;
               // #2496. A posted Bills payment can satisfy this period's
@@ -3372,12 +3375,14 @@
             // debit's confirmed card note can retire a carry. A matched backfill is not
             // that allocation. It may still cover this period's own purchases, once.
             minimum += pair.confirmedMinimumCents;
+            const before = purchases;
             for (const row of allocation.purchases) {
               if (row.date < from || row.date > through) continue;
               const cents = savingsCents(row.amount);
               if (cents === null) return null;
               purchases += cents;
             }
+            minimum += Math.max(0, Math.min(pair.instead || 0, pair.card.cents - pair.confirmedMinimumCents - (purchases - before)));
             if (!Number.isSafeInteger(minimum + purchases) || minimum + purchases > gross) return null;
           }
         }
