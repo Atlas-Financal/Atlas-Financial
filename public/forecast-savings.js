@@ -1638,7 +1638,14 @@
           if (placedCents == null) whole = false; else placed += placedCents;
         }
         const paidCents = savingsCents(leg.amount, true);
-        const rest = !whole || paidCents == null || paidCents < placed || leg.date === cutoff ? null : paidCents - placed;
+        // Fully placed, nothing is left over in either order, so the pot itself stays known. Which goals it still funds does not:
+        // the reading may or may not include the payment, so no share is poured from it. A pot already netted for a later debit
+        // has taken this payment off as well, so that one stays unknown.
+        const sameDay = leg.date === cutoff, mark = savingsReportBeforeTaggedDebit.get(reported);
+        const rest = !whole || paidCents == null || paidCents < placed
+          || sameDay && (paidCents !== placed || Number.isSafeInteger(mark)) ? null : paidCents - placed;
+        if (sameDay && rest === 0 && mark !== 'savings-transfer-overlap')
+          savingsReportBeforeTaggedDebit.set(reported, 'savings-balance-card-payment-order-unconfirmed');
         if (rest !== 0) {
           const credit = payment.creditRef == null ? null : packet.transactions.find(tx => tx?.coverageRef === payment.creditRef);
           const own = credit && (credit.atlasAccountId || credit.accountId || credit.account);
