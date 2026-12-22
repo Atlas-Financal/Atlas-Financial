@@ -1105,12 +1105,13 @@
       // all tie to nothing: that card alone is To confirm and its payments are not trusted. A tied payment paid nothing, so it
       // leaves the walk below whole, in its own pay period, and the obligation it met is open again.
       // The bank side is cancelled only by the bank's own posted credit of the same cents to the account that paid, from the day of
-      // the payment on. Income, a named card's money, a transfer between own accounts or a row filed as spending is not that credit.
+      // the payment on, filed as a transfer, a payment or that card's own minimum. Income, another card's money, a transfer between own
+      // accounts or a row filed as spending is not that credit.
       const bankCredits = pool.filter(tx => tx.pending === false && tx.savingsPostingEvidence === 'posted' && unit(tx) && money(tx) < 0
         && tx.accountRole === 'household-cash' && tx.isGroup !== true && tx.isIncome !== true && !tx.contradictoryEvidence
         && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate
         && (paymentLike(tx) || (tx.internalTransferIdentity !== true && tx.externalCashDeposit !== true
-          && (!tx.categoryLabel || TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))))));
+          && (!tx.categoryLabel || tx.minimumCategoryDebt || TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))))));
       const bankGaveBack = (pair, tx) => {
         const at = bankCredits.findIndex(row => -money(row) === pair.card.cents && mappedPayerId(row) === mappedPayerId(pair.cash.tx)
           && row.date >= pair.cash.tx.date && diffDays(tx.date, row.date) <= PAYMENT_RETURN_REACH_DAYS
