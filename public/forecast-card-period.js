@@ -2351,6 +2351,8 @@
   const displayAmount = figure => (!figure || typeof figure !== 'object' || cents(figure.amount) === null
     || (figure.amount === 0 && Array.isArray(figure.reasons) && figure.reasons.some(reason => DISPLAY_PLACEHOLDER_ZERO.includes(reason)))
     ? null : figure.amount);
+  // A payment with no card puts one of these reasons on every card's figure: the doubt is that payment's, not the card's.
+  const NO_CARD_DOUBT = ['card-payment-destination-unconfirmed', 'card-payment-destination-conflict'];
   function creditDisplayKeys(line) {
     if (!line || line.id === 'heloc' || line.state === 'not-a-spend-card') return null;
     // OD-028 (the incumbent order): the confirmed payment total, a payment above spending, else the current-purchase repayment.
@@ -2364,7 +2366,7 @@
         && cents(sent?.amount) > 0 && sent.trust === 'calculated' && Array.isArray(sent.reasons) && !sent.reasons.length) paid = 'postedPaymentSent';
       else if (CREDIT_DISPLAY_DEFAULTS.paidBackWhereWithheld && line.activityObservedAt == null && displayAmount(back) !== null
         && back.amount >= 0 && ['calculated', 'estimated'].includes(back.trust) && Array.isArray(back.reasons)
-        && !back.reasons.length) paid = 'paidBack';
+        && back.reasons.every(reason => NO_CARD_DOUBT.includes(reason))) paid = 'paidBack';
     }
     return { paid, spent };
   }
@@ -2563,10 +2565,11 @@
     const exact = !!(line.paymentAboveSpending || line.confirmedPaymentTotal);
     // CORE1-r4 R45 (display only): a payment assigned to this card by its provisional "(by amount)" note (R44; paidBack's one reason
     // card-payment-by-amount) prints on the row's paid side when the incumbent key has nothing, at most the row's total.
-    const byAmount = line.paidBack && Array.isArray(line.paidBack.reasons) && line.paidBack.reasons.length === 1
-      && line.paidBack.reasons[0] === 'card-payment-by-amount' && rowAmount(line.paidBack) > 0 && !(paid > 0) ? rowAmount(line.paidBack) : null;
+    const ownReasons = Array.isArray(line.paidBack?.reasons) ? line.paidBack.reasons.filter(reason => !NO_CARD_DOUBT.includes(reason)) : [];
+    const byAmount = ownReasons.length === 1 && ownReasons[0] === 'card-payment-by-amount' && rowAmount(line.paidBack) > 0 && !(paid > 0)
+      ? rowAmount(line.paidBack) : null;
     // One the card's own minimum category names prints in full, as with a note (Amendment 3.1-3).
-    const byCategory = line.paidBack?.reasons?.length === 1 && line.paidBack.reasons[0] === 'household-category' && !(paid > 0) ? rowAmount(line.paidBack) : null;
+    const byCategory = ownReasons.length === 1 && ownReasons[0] === 'household-category' && !(paid > 0) ? rowAmount(line.paidBack) : null;
     if (held) {
       const provedZero = rowAmount(line.spent) === 0 && ROW_TRUST.includes(line.spent.trust)
         && Array.isArray(line.spent.reasons) && line.spent.reasons.length === 0;
@@ -2601,7 +2604,8 @@
       const early = view.role === 'future' && line?.id !== 'heloc' && line?.minimumCovered?.value === true;
       return keys || early ? { ...line, ...(keys ? { creditDisplay: keys } : {}), ...(early ? { minimumSettledBeforePeriod: true } : {}) } : line;
     });
-    return { ...view, stackSummary: { ...view.stackSummary, credit: publishCreditRows({ ...credit, lines }) } };
+    // The payments with no card stay on no row and count once in the heading, as in the current period (Amendment 3.1-3).
+    return { ...view, stackSummary: { ...view.stackSummary, credit: publishCreditRows({ ...credit, lines }, cents(credit.unassignedConfirmed?.amount) || 0) } };
   }
   return { payerCoverageRefOf, namesOneCard, publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer };
 });
