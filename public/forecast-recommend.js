@@ -3922,7 +3922,10 @@
         // the visible slice, so a January commitment can be the bind.
         binding: next.min,
         bindingIsReal: below(next.min.balance, buffer),
-        holds: mode === null ? null : protectedAtCap.feasible,
+        // Beside a credit nobody has identified the plan holds only if it also does without it (amendment 3.3, decision 4).
+        holds: mode === null ? null : protectedAtCap.feasible && [withUnnamedCreditsMarked(plan, asOf, simOptions)].every(marked =>
+          !currentPeriodActualsPacket(marked)?.transactions?.some(tx => tx?.unprovenSecondPay === true) || protectedPlanCheck(plan, asOf,
+            { ...marked, weeklyVariable: weeklyCap, horizonDays: horizon.days, viewDays: horizon.days, seq: sequence }).feasible),
       }, planOptions, plan), plan, asOf, planOptions, horizon.days, weeklyCap), plan, asOf, planOptions);
       withholdUnprovenCreditMovable(qualified, withUnnamedCreditsMarked(plan, asOf, planOptions));
       publishCashAssessments(qualified, asOf, savingsClosingWalks.get(payPeriodTimelinePack.views),
