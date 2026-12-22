@@ -563,7 +563,7 @@
       // The amount built from them is withheld below; only an independent proof may keep one.
       const heldPlanTerms = !actual && !planTerms && view.role === 'active' && !view.capturedClose
         ? planTermsUnderHold.get(view) || null : null;
-      const saved = actual || stackSurplus(view, bills, planTerms || heldPlanTerms);
+      const saved = actual || lastDaySurplus(view, stackSurplus(view, bills, planTerms || heldPlanTerms), opts);
       const surplus = revisedBudget(view, saved, opts, asOf) || saved;
       // #1980: a card purchase Forecast cannot match holds the whole operating
       // answer. The page reaches this view only when no earlier reliable picture
@@ -1911,6 +1911,8 @@
             || !['calculated', 'estimated'].includes(surplus.trust)) continue;
       }
       const day = savingsDate(record.content.asOf) ? record.content.asOf : financialDate(record.capturedAt);
+      // A figure recorded before the period's last day (above all its opening day) is a plan, not how the period ended.
+      if (!((separate ? surplus.asOf : day) >= view.end)) continue;
       // A legacy balance can still contain a missing payday. Never
       // reintroduce that assumption as a recorded Surplus.
       if (!separate && Array.isArray(pub.income) && pub.income.some(row => row?.id === 'payroll'
@@ -2126,14 +2128,33 @@
     return { actual: { amount: spent / 100, trust }, planned: { amount: planned / 100, trust } };
   }
 
+  // A completed period with no saved close and no complete actuals: its own Surplus as last read on its last day, dated and
+  // no stronger than estimated. With no such reading it stays unavailable, never the figure of its opening day.
+  function lastDaySurplus(view, surplus, opts) {
+    if (!(view.timelineRole === 'past' || view.lookback === true) || view.capturedClose || view.savedHistoryUnavailable
+        || surplus?.terms || surplus?.recordedBalance || (surplus?.basis && !(surplus.asOf <= view.end))) return surplus;
+    const row = (opts?.closedPeriods?.readings || []).find(item => item?.start === view.start && item.end === view.end
+      && item.asOf === view.end && isStackFigure(item.amount));
+    if (!row) return surplus;
+    // Purchases that reached the ledger after that reading can exceed the Budget it set aside. The reading is then too high
+    // for what is known now, so the period shows a dash.
+    const spent = (view.householdBudget || []).reduce((sum, item) => sum + (Number.isFinite(item?.spent) ? stackCents(item.spent) : 0), 0);
+    if (!isStackFigure(row.budget) || spent > stackCents(row.budget))
+      return { amount: null, terms: null, trust: 'unavailable', projected: surplus?.projected === true, reason: STACK_SURPLUS_UNAVAILABLE,
+        ...(surplus?.deductions ? { deductions: surplus.deductions } : {}) };
+    const { reason, capturedAt, ...rest } = surplus;
+    return { ...rest, amount: row.amount, trust: 'estimated', basis: 'last-recorded-snapshot', asOf: row.asOf };
+  }
   // Apply a proved difference only to this read of the closed Budget.
   // The archive, bank balances, live period and cash walk remain unchanged.
   function revisedBudget(view, saved, opts, asOf) {
-    const proof = opts?.previousBudgetReview;
+    const own = row => row?.start === view.start && row.end === view.end;
+    const fresh = own(opts?.previousBudgetReview) ? opts.previousBudgetReview : null;
+    const proof = fresh || (opts?.closedPeriods?.reviews || []).find(own);
     if (!view.capturedClose || !proof || opts.periodHistoryStatus?.status === 'unavailable'
         || view.start !== proof.start || view.end !== proof.end || !Array.isArray(proof.rows)
         || proof.originalReadAt !== (view.budgetCloseReadAt ?? view.paydayTransferReadAt)
-        || !(Date.parse(opts.paydayTransferReadAt) > Date.parse(proof.originalReadAt))
+        || (fresh && !(Date.parse(opts.paydayTransferReadAt) > Date.parse(proof.originalReadAt)))
         || !Array.isArray(view.householdBudget) || !Number.isFinite(view.budgetHold)
         || !Number.isFinite(saved?.amount) || !['period-formula', 'posted-payday-transfer'].includes(saved.basis)) return null;
     const rows = [], changes = new Map();

@@ -64,6 +64,34 @@ const tests = {
     const r = await play(driver, cases.lateCardCopy);
     for (const x of r) assert.deepEqual(row(x.period('2026-09-18'), 'surplus', 'spent'), [1868, 900]);
   },
+  async 'a period that could not be saved shows its last-day reading, never its opening day'() {
+    const r = await play(driver, cases.noClose);
+    assert.deepEqual([r[0].surplus, r[1].surplus], [95, -115]);
+    for (const x of r.slice(2)) assert.deepEqual(row(x.period('2026-10-02'), 'surplus', 'trust', 'saved'), [-115, 'estimated', false]);
+  },
+  async 'the last-day reading is that period\'s own, even when payday starts on the evening before\'s bank data'() {
+    const r = await play(driver, cases.noCloseLateSync);
+    assert.deepEqual([r[0].start, r[1].start, r[1].surplus], ['2026-10-02', '2026-10-16', 2183]);
+    for (const x of r.slice(1)) assert.equal(x.period('2026-10-02').surplus, -115, x.at);
+  },
+  async 'later spending that the last-day reading did not allow for turns it into a dash'() {
+    const r = await play(driver, cases.noCloseMoreSpent);
+    assert.deepEqual(r.slice(1).map(x => row(x.period('2026-10-02'), 'surplus', 'spent')), [[-115, 1000], [null, 1030]]);
+  },
+  async 'with no reading on its last day that period shows a dash; a restart keeps the reading it had'() {
+    const missed = await play(driver, cases.noLastDay), restarted = await play(driver, cases.noCloseRestart);
+    assert.equal(missed[2].period('2026-10-02').surplus, null);
+    assert.equal(restarted[2].period('2026-10-02').surplus, -115);
+  },
+  async 'a corrected closed period stays corrected through a failed check and later periods'() {
+    const r = await play(driver, cases.corrected);
+    assert.deepEqual(row(r[0].period('2026-09-18'), 'surplus', 'spent', 'saved'), [1948, 820, true]);
+    for (const x of r.slice(1)) assert.deepEqual(row(x.period('2026-09-18'), 'surplus', 'spent'), [1868, 900], x.at);
+  },
+  async 'a correction whose own proof changes is withdrawn'() {
+    const r = await play(driver, cases.withdrawn);
+    assert.deepEqual(r.map(x => x.period('2026-09-18').spent), [820, 900, 820]);
+  },
 };
 (async () => {
   await driver.ready;

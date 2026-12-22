@@ -7,6 +7,7 @@ const Forecast = require('../public/forecast');
 // The refresh key includes loaded modules. Load the comparison before
 // taking that key so the first qualified response can be reused.
 const PreviousBudget = require('./previous-budget-evidence');
+const ClosedPeriods = require('./closed-period-display');
 const SCHEMA = 'atlas-provider-observation-memory/v1';
 const ACCOUNT = 'id name display_name institution_name institution type subtype type_name currency balance available_balance available credit_limit limit updated_at balance_as_of balance_last_update date_last_fetched last_fetch plaid_last_successful_update status'.split(' ');
 const CATEGORY = 'id name display_name is_income exclude_from_totals exclude_from_budget is_group is_group_parent archived is_archived group_id'.split(' ');
@@ -735,6 +736,11 @@ function create() {
           && checkedAt === budget.checkedAt && !planWithheld(data)) {
         data = { ...data, liveOverlay: { ...data.liveOverlay, previousBudgetReview: structuredClone(budget.review) } };
       }
+      const closed = slot?.clearDisplay;
+      if (closed?.data.liveOverlay.closedPeriods && closed.householdAccountId === householdAccountId
+          && isDeepStrictEqual(closed.context, context) && data?.liveOverlay?.applied) {
+        data = { ...data, liveOverlay: { ...data.liveOverlay, closedPeriods: structuredClone(closed.data.liveOverlay.closedPeriods) } };
+      }
       const held = slot?.cardActivity;
       if (!held || held.householdAccountId !== householdAccountId || !isDeepStrictEqual(held.context, context)
         || data?.liveOverlay?.applied !== true || planWithheld(data)) return data;
@@ -800,6 +806,10 @@ function create() {
         try {
           previousBudget = PreviousBudget.advance(previousBudget, retained, activity, evidence.payload);
         } catch (_) { previousBudget = null; } // A historical gap cannot block the live display.
+        const prior = kept?.householdAccountId === retained.householdAccountId ? kept : null;
+        let closedPeriods = null;
+        try { closedPeriods = ClosedPeriods.carry(prior, retained.data, previousBudget); } catch (_) { /* As above. */ }
+        if (closedPeriods) retained.data.liveOverlay.closedPeriods = structuredClone(closedPeriods);
       }
       // LANE-B3: a new picture keeps every purchase this pay period's earlier pictures (and the session-only
       // delivery) observed and it does not show, so a later reading that still lacks it is judged as having lost it.

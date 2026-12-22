@@ -33,4 +33,27 @@ module.exports = {
     { id: 9101, acct: 'travelvisa', date: '2026-10-01', cents: 8000, pending: true, plaid: 'P1', from: at('2026-10-03', 8), until: at('2026-10-05', 8) },
     { id: 9102, acct: 'travelvisa', date: '2026-10-01', cents: 8000, plaid: 'S1', pplaid: 'P1', from: at('2026-10-05', 8) }],
     reads: [['2026-10-02', 7.5], ['2026-10-03', 12], ['2026-10-05', 12], ['2026-10-06', 12]] },
+  // Finding 2: the phone bill is never seen paid, so the Oct 2 period cannot be saved as closed.
+  noClose: { drop: due('phone', '2026-10-15'), rows: at => [big(at)],
+    reads: [['2026-10-02', 12], ['2026-10-15', 21], ['2026-10-16', 9], ['2026-10-19', 12], ['2026-10-31', 12]] },
+  // On payday morning the bank has not synced since the evening before: the page rolls, its evidence is still Oct 15.
+  noCloseLateSync: { drop: due('phone', '2026-10-15'), rows: at => [big(at)],
+    reads: [['2026-10-15', 21], ['2026-10-16', 9, 'ok', null, ['2026-10-15', 22]], ['2026-10-19', 12]] },
+  // As noClose; a 30 purchase of Oct 15 reaches the ledger on Oct 18, so the last-day reading allowed too little.
+  noCloseMoreSpent: { drop: due('phone', '2026-10-15'), rows: at => [big(at),
+    { acct: 'chequing-b', date: '2026-10-15', cents: 3000, from: at('2026-10-18', 8) }],
+    reads: [['2026-10-15', 21], ['2026-10-16', 9], ['2026-10-19', 12]] },
+  noLastDay: { drop: due('phone', '2026-10-15'), rows: at => [big(at)],
+    reads: [['2026-10-02', 12], ['2026-10-14', 21], ['2026-10-16', 9]] },
+  noCloseRestart: { drop: due('phone', '2026-10-15'), rows: at => [big(at)],
+    reads: [['2026-10-02', 12], ['2026-10-15', 21], ['2026-10-16', 9, 'ok', 'restart']] },
+  // Finding 3: a chequing purchase of Oct 1 arrives on Oct 3 and corrects the saved Sep 18 close.
+  corrected: { rows: at => [groceries(82000, '2026-09-25', at),
+    { acct: 'chequing-b', date: '2026-10-01', cents: 8000, from: at('2026-10-03', 8) }],
+    reads: [['2026-10-02', 7.5], ['2026-10-03', 12], ['2026-10-04', 12, 'down'], ['2026-10-16', 12], ['2026-11-01', 12]] },
+  // The late row is changed the next day: its own proof no longer stands, so the correction is withdrawn.
+  withdrawn: { rows: at => [groceries(82000, '2026-09-25', at),
+    { id: 9101, acct: 'chequing-b', date: '2026-10-01', cents: 8000, from: at('2026-10-03', 8), until: at('2026-10-04', 8) },
+    { id: 9101, acct: 'chequing-b', date: '2026-10-01', cents: 3000, from: at('2026-10-04', 8) }],
+    reads: [['2026-10-02', 7.5], ['2026-10-03', 12], ['2026-10-04', 12]] },
 };

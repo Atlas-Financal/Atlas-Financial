@@ -1,6 +1,6 @@
 'use strict';
 // One quiet invented household (two incomes, bills, mortgage, five cards, a line of credit) plus the rows a case adds.
-// A case: { rows(at), reads: [[date, hour, provider mode, 'restart']], drop(event), capture }.
+// A case: { rows(at), reads: [[date, hour, provider mode, 'restart', bank sync [date, hour]]], drop(event), capture }.
 const H = require('./house'), G = require('./gen');
 const at = (date, hour) => G.at(H.day(date), hour);
 function rowsFor(sc) {
@@ -32,10 +32,10 @@ function reading(data, advice) {
 }
 async function play(driver, sc) {
   const rows = rowsFor(sc), session = driver.session(), out = [];
-  for (const [date, hour, mode, restart] of sc.reads) {
-    const t = at(date, hour);
+  for (const [date, hour, mode, restart, sync] of sc.reads) {
+    const t = at(date, hour), synced = sync ? at(...sync) : t - 600000;
     if (restart === 'restart') session.restart();
-    const r = await session.refresh(H.canonical(), H.iso(t), H.snapshot(rows, t - 600000), mode || 'ok', sc.capture !== false);
+    const r = await session.refresh(H.canonical(), H.iso(t), H.snapshot(rows, synced), mode || 'ok', sc.capture !== false);
     out.push({ ...reading(r.data, driver.advise(r.data)), at: date + ' ' + hour, close: r.cap.map(c => c.closing).join() });
   }
   return out;
