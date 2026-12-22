@@ -1262,6 +1262,10 @@ if (require.main === module && !process.argv.includes('--synthetic-negative-chil
   });
   test('purchase assignment preserves unresolved card opening and coverage holds in the complete view', async t => {
     const w = await startWorld(); t.after(w.close);
+    // The shared invented world now carries a confirmed card opening for the suites that need one.
+    // This case is about a world whose opening is still unresolved, so it takes that opening out
+    // of its own copy. Every expected value below is unchanged.
+    delete w.base.plan.cardPurchaseCoverage;
     w.base.liveOverlay.currentPeriodActuals.cardCoverageRequired = true;
     w.acquisition.packet.cardCoverageRequired = true;
     const coverage = data => Forecast.recommend(data.plan, data.meta.asOf,
