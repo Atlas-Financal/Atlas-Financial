@@ -1306,7 +1306,14 @@
       && !card.payerPaidIncludingPending && !card.payerIgnoredPaymentLike && !card.payerUnreviewedBillsDebit) {
       const refs = new Set(evidence.debits.map(d => d.ref)), receiptRefs = new Set();
       const receipts = (card.posted || []).filter(row => row && (row.kind === 'payment' || row.paymentAllocation));
+      // Display only. With no purchase on the card this period a receipt has nothing to be applied to. The paid figure is what left
+      // the paying account (OD-043), so that receipt, pending or posted, neither adds to it nor takes it away, in any order. A
+      // destination only inferred from amount and date stays unproved.
+      const noPurchase = [...(card.posted || []), ...(card.pending || [])].every(row => row.kind === 'payment' || row.kind === 'interest')
+        && evidence.debits.every(d => !d.inferred);
+      const idle = row => noPurchase && (row.pending || row.paymentAllocation?.reason === 'coverage-payment-or-credit-purpose-unconfirmed');
       const matched = receipts.every(row => {
+        if (idle(row)) return true;
         const ref = evidence.allocationPayers.get(row);
         if (row.kind !== 'payment' || row.paymentAllocation?.kind !== 'payment' || row.paymentAllocation.status !== 'reconciled'
           || !refs.has(ref) || receiptRefs.has(ref)) return false;
@@ -1315,7 +1322,7 @@
       });
       const paymentLike = row => row && (row.paymentAllocation || row.kind === 'payment' || row.kind === 'credit-unconfirmed');
       if (matched && !(card.posted || []).some(row => row && row.kind !== 'payment' && paymentLike(row))
-        && !(card.pending || []).some(paymentLike)) {
+        && (card.pending || []).filter(paymentLike).every(idle)) {
         displayProof.paymentTotal = { amount: cents(posted.amount) / 100, trust: posted.trust, reasons: [] };
       }
     }

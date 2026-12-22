@@ -379,14 +379,21 @@ console.log('The bill detail never claims a counted debit is kept out of househo
   ok(!candidateOf(uncat, 'Invented hydro') && !/data-bill-other-spending/.test(uncatHtml) && otherSpent(uncat) === 90,
     'cross-period, no ledger category: not named on the bill; 90 Other (Rule 2)', String(!!candidateOf(uncat, 'Invented hydro')));
   // A named cross-period candidate can still reach the detail renderer without qualifying as a hold.
-  const namedDetail = (res, categoryLabel) => {
+  const namedDetail = (res, categoryLabel, offsetDays) => {
     const packet = { ...res.packet, transactions: res.packet.transactions.map(tx =>
       tx.id === res.txOf('Invented hydro').id ? { ...tx, categoryLabel,
-        nearDueBillCandidate: { id: 'hydro', date: '2026-10-23', offsetDays: -3 } } : tx) };
+        nearDueBillCandidate: { id: 'hydro', date: '2026-10-23', offsetDays } } : tx) };
     return detail({ ...res, packet }, { id: 'hydro', label: 'Invented hydro', date: '2026-10-23' });
   };
-  for (const [res, category, label] of [[cross, 'Utilities', 'Utilities'], [uncat, '', 'Uncategorised']]) {
-    const html = namedDetail(res, category);
+  // D139: a named candidate is a tied payment, and up to three days off it is held on the bill, also across a payday.
+  const near = namedDetail(cross, 'Utilities', -3);
+  ok(near.includes('data-bill-payment-candidate') && !near.includes('data-bill-other-spending') && near.includes('2026-10-20'),
+    'a named debit three days before the due date is held on the bill across the payday, not listed as Other spending', near);
+  // Four days off is not held: it is Other spending, listed with its category.
+  const cross4 = run([{ ...HYDRO, day: 23 }], [debit('2026-10-19', 90, 'Invented hydro')], '2026-10-21');
+  const uncat4 = run([{ ...HYDRO, day: 23 }], [debit('2026-10-19', 90, 'Invented hydro', '')], '2026-10-21');
+  for (const [res, category, label] of [[cross4, 'Utilities', 'Utilities'], [uncat4, '', 'Uncategorised']]) {
+    const html = namedDetail(res, category, -4);
     ok(html.includes('data-bill-other-spending') && !html.includes('data-bill-payment-candidate')
       && html.includes('<dt>Category</dt><dd>' + label + '</dd>'),
     'a named cross-period debit prints its exact Other spending category: ' + label, html);

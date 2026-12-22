@@ -71,14 +71,15 @@ console.log('1. The rule: no payment pattern derives fixed');
 console.log('1b. The current occurrence\'s own payment never decides (Codex P1 on #1355)');
 {
   // The live 200-day read overlaps the current period. By hand: three completed $90 occurrences (Jul, Aug, Sep 12) plus
-  // the current Oct 12 payment of $40, in both reads. The bill is not fixed, so D2 keeps no remainder: PAID at 40.
+  // the current Oct 12 payment of $40, in both reads. The 40 carries the shop's name alone and is far below the plan and
+  // every earlier payment, so it is not this bill's payment: not fixed, and the 90 stays due.
   const current = pay(40, '2026-10-12');
   const s = fixedFor(monthly([90, 90, 90]).concat(current), { transactions: [current] });
   const rec = F.recommend(s.plan, s.w.asOf, { currentPeriodActuals: s.result.data.liveOverlay.currentPeriodActuals, debts: s.result.data.debts });
   const period = rec.defaultView.calendarPeriods.find(p => p.start <= s.w.asOf && p.end >= s.w.asOf);
   const row = period.bills.find(b => b.id === 'hydro');
-  ok(!s.fixed('hydro') && row && row.status === 'PAID' && row.actual === 40 && row.remaining === 0,
-    'three completed $90 payments plus a current $40 in the history: not fixed, PAID at 40 with nothing remaining',
+  ok(!s.fixed('hydro') && row && row.status !== 'PAID' && row.actual == null && row.remaining === 90,
+    'three completed $90 payments plus a current $40 in the history: not fixed, the payee-only 40 settles nothing, 90 stays due',
     row && `${s.fixed('hydro')} ${row.status} ${row.actual} ${row.remaining}`);
   // A price change shows on the first refresh after a completed occurrence at the new price.
   ok(!fixedFor(monthly([90, 90, 90]).concat(pay(85, '2026-10-12'))).fixed('hydro'),

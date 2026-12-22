@@ -36,9 +36,10 @@ async function proveCardSheetOneList() {
   assert.match(text(pendingSheet), / Spent \$41 Paid back — Still owing — Transactions /, 'Paid back is the dash, never $0 or the pending amount, and nothing is called settled');
   assert.doesNotMatch(text(pendingSheet), /✓/, 'a pending payment earns no tick');
 
-  // No Target row, also where the card's minimum (20) is more than its spending (7): the 43 payment settles both.
+  // No Target row, also where the card's minimum (20) is more than its spending (7): the 43 payment settles both. Interest only is
+  // no purchase, so the 43 sent stays the paid figure after the card's receipt, as before it (OD-043).
   const small = await render([R.named, R.receipt, R.interest]);
-  assert.match(text(small.sheet('travelvisa')), / Travel Spent \$7 Paid back \$7 Still owing \$0 Transactions /, 'spending above, no Target row');
+  assert.match(text(small.sheet('travelvisa')), / Travel Spent \$7 Paid back \$43 Still owing \$0 Transactions /, 'spending above, no Target row');
 
   // The head and the card row are unchanged: the new words live only in the sheet.
   assert.doesNotMatch(text(mixed.page.blockHtml('credit')), /Paid this pay period|To the minimum|Still owing/, 'the head and rows carry none of the sheet\'s words');

@@ -303,15 +303,18 @@ console.log('3b. One pay period later: a partial payment keeps its evidence in i
     });
   }
 
-  test('three distinct split receipts leave the occurrence unsettled', () => {
-    // Three qualifying legs settle nothing under the explicit two-leg rule (scripts/provider-observe.js:3584-3602).
-    // Even 40 + 30 + 20 = 90 cannot settle as three legs. Actual is absent and all 90 remains due.
+  test('three split receipts that add up to the plan settle it once', () => {
+    // Legs on one account that make the plan exactly are its payment (D148): 40 + 30 + 20 = 90. One posted actual of 90
+    // holding the three receipts, PAID, nothing left.
     const { links, bill, period } = observeSplit([
       first(), makeReceipt(510003, 30, 'Invented hydro third receipt'), makeReceipt(510004, 20, 'Invented hydro fourth receipt'),
     ]);
-    assert.deepEqual(links, [], 'three receipts produce no posted actual for this occurrence');
+    assert.deepEqual(links.map(link => link.actual), [90], 'observer emits one summed posted actual');
+    assert.equal(links[0].transactionIds?.length, 3, 'one link per receipt');
+    assert.equal(new Set(links[0].transactionIds.filter(Boolean)).size, 3, 'the receipt links are distinct');
     assert.deepEqual([bill.status, bill.actual, bill.remaining, period.remainingBills],
-      ['still due', null, 90, 90], 'the unconfirmed bill keeps its full reserve');
+      ['PAID', 90, 0, 0], 'Forecast assigns the three receipts once with nothing still to pay');
+    assert.equal(Object.hasOwn(bill, 'partlyPaidRemainder'), false, 'a fully paid bill has no partial remainder');
   });
 
   test('one ordinary unmatched receipt keeps the full bill due', () => {
