@@ -63,7 +63,11 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
   const History = require('./private-period-history');
   const result = { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   let rows, diagnostic = null;
-  try { rows = await store.read(); } catch (error) {
+  try {
+    rows = await store.read();
+    // What an earlier period really took off is what its saved close says, as on the page.
+    input = { ...input, earlierCloses: await require('./period-history-read').recordsFrom(store, rows.filter(row => ['closing', 'actual-correction'].includes(row.kind))) };
+  } catch (error) {
     const c = code(error, 'history-store-unavailable'); const d = diagnosticOf(error);
     return d ? { closing: c, opening: c, diagnostic: d } : { closing: c, opening: c };
   }

@@ -64,6 +64,46 @@ function served(record) {
   };
 }
 
+// The saved records behind `list`, as the page is given them: a complete close replaces a provisional one, and a payday
+// correction is merged into its close. The capture writers read the earlier closes through this too.
+async function recordsFrom(store, list) {
+  const out = [];
+  const closes = new Map();
+  for (const meta of list) {
+    if (meta?.kind === 'actual-correction') {
+      const correction = (await store.read({ revisionId: meta.revisionId }))?.content;
+      const close = correction && closes.get(correction.period.start);
+      if (close && close.content.period.end === correction.period.end && paydayCorrection(correction)) {
+        const { balanceAfterDeductions, paydayTransferDate } = correction.publication;
+        // CORE1-r4 R48 (B): the merged correction moves paydayTransferReadAt to the correction's read. The close's own
+        // read time travels as budgetCloseReadAt (the first one, across several corrections), so the page can tell an
+        // archived revision of a posted close from the close itself after a restart, as it does in memory before one.
+        const { budgetCloseReadAt, paydayTransferReadAt } = close.content.publication;
+        close.content.publication = { ...close.content.publication, balanceAfterDeductions,
+          afterHouseholdBudget: balanceAfterDeductions, balanceAfterDeductionsTrust: 'calculated',
+          predictedEndingBalanceTerms: null, paydayTransferDate, paydayTransferReadAt: correction.provenance.fetchedAt,
+          ...(budgetCloseReadAt ?? paydayTransferReadAt ? { budgetCloseReadAt: budgetCloseReadAt ?? paydayTransferReadAt } : {}) };
+      }
+      continue;
+    }
+    if (!meta || !['closing', 'original', 'first-observed', 'reconstructed', 'plan-amendment'].includes(meta.kind)) continue;
+    const record = await store.read({ revisionId: meta.revisionId });
+    const row = served(record);
+    if (row) {
+      // A complete close appended after a provisional one is the period's close.
+      const prior = row.content.kind === 'closing' ? closes.get(row.content.period.start) : null;
+      if (prior && prior.content.period.end === row.content.period.end) out.splice(out.indexOf(prior), 1);
+      out.push(row);
+      if (row.content.kind === 'closing') {
+        closes.set(row.content.period.start, row);
+        if (record.content.provenance?.fetchedAt) row.content.publication = {
+          ...row.content.publication, paydayTransferReadAt: record.content.provenance.fetchedAt };
+      }
+    }
+  }
+  return out;
+}
+
 function create({ env = process.env, openStore, clock = () => Date.now(), log = line => console.log(line), gate = SessionGate.shared } = {}) {
   const open = openStore || (() => require('./private-period-history-postgres').openPeriodHistoryPostgres({ env }));
   let records = null, loadedAt = -Infinity, loading = null, lastFailure = null;
@@ -72,40 +112,7 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
     try {
       store = await open();
       const list = await store.read();
-      const out = [];
-      const closes = new Map();
-      for (const meta of list) {
-        if (meta?.kind === 'actual-correction') {
-          const correction = (await store.read({ revisionId: meta.revisionId }))?.content;
-          const close = correction && closes.get(correction.period.start);
-          if (close && close.content.period.end === correction.period.end && paydayCorrection(correction)) {
-            const { balanceAfterDeductions, paydayTransferDate } = correction.publication;
-            // CORE1-r4 R48 (B): the merged correction moves paydayTransferReadAt to the correction's read. The close's own
-            // read time travels as budgetCloseReadAt (the first one, across several corrections), so the page can tell an
-            // archived revision of a posted close from the close itself after a restart, as it does in memory before one.
-            const { budgetCloseReadAt, paydayTransferReadAt } = close.content.publication;
-            close.content.publication = { ...close.content.publication, balanceAfterDeductions,
-              afterHouseholdBudget: balanceAfterDeductions, balanceAfterDeductionsTrust: 'calculated',
-              predictedEndingBalanceTerms: null, paydayTransferDate, paydayTransferReadAt: correction.provenance.fetchedAt,
-              ...(budgetCloseReadAt ?? paydayTransferReadAt ? { budgetCloseReadAt: budgetCloseReadAt ?? paydayTransferReadAt } : {}) };
-          }
-          continue;
-        }
-        if (!meta || !['closing', 'original', 'first-observed', 'reconstructed', 'plan-amendment'].includes(meta.kind)) continue;
-        const record = await store.read({ revisionId: meta.revisionId });
-        const row = served(record);
-        if (row) {
-          // A complete close appended after a provisional one is the period's close.
-          const prior = row.content.kind === 'closing' ? closes.get(row.content.period.start) : null;
-          if (prior && prior.content.period.end === row.content.period.end) out.splice(out.indexOf(prior), 1);
-          out.push(row);
-          if (row.content.kind === 'closing') {
-            closes.set(row.content.period.start, row);
-            if (record.content.provenance?.fetchedAt) row.content.publication = {
-              ...row.content.publication, paydayTransferReadAt: record.content.provenance.fetchedAt };
-          }
-        }
-      }
+      const out = await recordsFrom(store, list);
       records = out; lastFailure = null;
       log(JSON.stringify({ type: 'period-history-read', outcome: 'read', records: out.length }));
     } catch (error) {
@@ -177,4 +184,4 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
   return Object.freeze({ withHistory, prepareBudgetHold });
 }
 
-module.exports = { FLAG, REFRESH_MS, create, served };
+module.exports = { FLAG, REFRESH_MS, create, served, recordsFrom };
