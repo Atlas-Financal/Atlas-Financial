@@ -325,7 +325,7 @@
       completedText: item.completed && num(item.completed.plannedCost) ? txMoney(item.completed.plannedCost) : null };
   }
 
-  // A household budget category: spent of planned, and what is left (or over) as Forecast publishes it.
+  // A household budget category: spent of planned, and what is over as Forecast publishes it.
   function budgetHtml(item, v) {
     // Completed periods never borrow today's target from a rebuild.
     const targetPublished = !(v.role === 'lookback' || v.timelineRole === 'past' || v.lookback === true)
@@ -336,16 +336,17 @@
     const spent = est(t.spent, v), planned = est(t.planned, v), rest = est(t.remaining, v);
     const spentClass = spent.trim(), plannedClass = planned.trim();
     // Spent and planned each carry their own treatment, side by side (never nested, so neither inherits the other's).
-    // The headline carries Spent and the budget; the list below carries one row, Left (Over when over budget).
+    // The headline carries Spent and the budget; the list below carries Over when over budget, never Left (TL ruling, 2026-12-22).
     const groupNotices = !v?.capturedClose && Array.isArray(item.groupsToConfirm)
       ? item.groupsToConfirm.map(group => row('Transaction group · ' + date(group.date), '')).join('')
       : '';
+    const figures = (item.targetMissing === true && !v?.capturedClose ? row('Budget target', 'Missing: set it in Lunch Money') : '')
+      + (over ? row('Over', money(item.overspend), rest) : '');
     return head('Budget', item.label || '')
       + `<div class="stack-sheet-big stack-n"><span${spentClass ? ` class="${spentClass}"` : ''}>${num(item.spent) ? esc(money(item.spent)) : DASH}</span>`
       + `${targetPublished && num(item.planned) ? `<i${plannedClass ? ` class="${plannedClass}"` : ''}> / ${esc(money(item.planned))}</i>` : ''}</div>`
       // SEAM1-r2 D5 (principle 10): a target never set says what to fix, where the household sets it.
-      + '<dl>' + (item.targetMissing === true && !v?.capturedClose ? row('Budget target', 'Missing: set it in Lunch Money') : '')
-      + (over ? row('Over', money(item.overspend), rest) : row('Left', money(item.remaining), rest)) + '</dl>'
+      + (figures ? '<dl>' + figures + '</dl>' : '')
       + budgetTransactionsHtml(item, v)
       + (groupNotices ? '<dl data-stack-budget-group-status>' + groupNotices + '</dl>' : '')
       + budgetAlsoCountedHtml(item, v);

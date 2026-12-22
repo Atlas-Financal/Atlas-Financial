@@ -140,8 +140,8 @@ const futureProof = async mutation => {
     'future Stack figures do not print a trust tag or estimate marker');
   assert.equal(stripMarkup(row), 'Other Spend / $70', 'the future row prints the reserve, not posted spending');
   // Wording: spent is not posted in a future period, so the sheet's spent side prints the withheld dash (no figure); the
-  // reserve ($70) and what is left of it ($70 = 70 - 0) stay printed.
-  assert.match(stripMarkup(sheet), /Other Spend — \/ \$70 Left \$70$/, 'the sheet prints the reserve and its left amount');
+  // reserve ($70) stays printed, with no Left row (TL ruling, 2026-12-22).
+  assert.match(stripMarkup(sheet), /Other Spend — \/ \$70$/, 'the sheet prints the reserve and no Left row');
 };
 
 test('future Other Spend and the future Stack blocks do not print trust tags', async () => {

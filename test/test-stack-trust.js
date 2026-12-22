@@ -227,15 +227,15 @@ console.log('5. bill and budget sheets');
   }
   const g = win.StackSheet.html(ctx, 'budget:groceries');
   ok(/stack-sheet-big stack-n">/.test(g) && /<i> \//.test(g) && !/Spent<\/dt>|Budget<\/dt>/.test(g)
-    && /Left<\/dt><dd class="stack-n"/.test(g) && !/stack-est/.test(g),
-  'budget: spent, the estimated plan and Left all draw plain; no Spent or Budget row');
+    && !/Left<\/dt>/.test(g) && !/stack-est/.test(g),
+  'budget: spent and the estimated plan draw plain; no Spent, Budget or Left row');
   ok(!/stack-est/.test(win.StackSheet.html(context(view('projected')), 'bill:power@2031-03-06')), 'a projected period: a bill draws plain');
-  // Which of Spent, the plan and Left are drawn differently: none, whatever the row's trust.
+  // Which of Spent, the plan and Over are drawn differently: none, whatever the row's trust.
   const soft = key => {
     const h = win.StackSheet.html(ctx, key);
     const big = /<div class="stack-sheet-big stack-n"><span( class="stack-est")?>[^<]*<\/span>(?:<i( class="stack-est")?>)?/.exec(h);
     const dd = name => new RegExp(`${name}</dt><dd class="stack-n( stack-est)?"`).exec(h);
-    return [big && big[1] ? 'spent' : '', big && big[2] ? 'plan' : '', dd('Left')[1] ? 'Left' : ''].filter(Boolean).join(',');
+    return [big && big[1] ? 'spent' : '', big && big[2] ? 'plan' : '', dd('Over')?.[1] ? 'Over' : '', /<dt>Left/.test(h) ? 'a Left row' : ''].filter(Boolean).join(',');
   };
   for (const key of ['budget:carried', 'budget:dup', 'budget:other', 'budget:firm']) {
     ok(soft(key) === '', `${key}: nothing drawn differently (carried, possible duplicate, Other spending, calculated)`, soft(key));
