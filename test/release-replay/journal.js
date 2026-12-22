@@ -127,7 +127,7 @@ buy('2026-11-08', 3210, 'travel', 'Household');
 payCard('2026-11-09', 5500, 'emerald', { minimum: true });
 bill('2026-11-10', 'gas', 7120, '2026-11-10', { say: 'less than the 96.00 planned' });
 buy('2026-11-10', 4125, 'spend', 'Restaurants');
-payCard('2026-11-10', 15000, 'cashback', { named: '2026-11-12' });
+payCard('2026-11-10', 15000, 'cashback', { named: '2026-11-12', toSeen: '2026-11-12', say: 'the card shows it only when the note arrives' });
 buy('2026-11-11', 11860, 'cashback', 'Groceries', { pendingUntil: '2026-11-12' });
 add('2026-11-12', 'deposit', 1500, null, 'spend', { period: 2 });
 buy('2026-11-12', 12999, 'travel', 'Personal');
@@ -143,7 +143,7 @@ bill('2026-11-17', 'internet', 7500, '2026-11-17');
 add('2026-11-17', 'buy', 7500, 'bills', null, { cat: 'Unexplained', say: 'e-transfer out, no note' });
 buy('2026-11-18', 8315, 'cashback', 'Groceries');
 bill('2026-11-19', 'hydro', 14000, '2026-11-19', { say: 'the day before payday' });
-payCard('2026-11-19', 10000, 'travel', { named: '2026-11-21', say: 'the note arrives in the next period' });
+payCard('2026-11-19', 10000, 'travel', { named: '2026-11-21', toSeen: '2026-11-21', say: 'the note arrives in the next period, and so does the card side' });
 
 // Period 3. Nov 20 to Dec 3
 add('2026-11-20', 'pay', 190000, null, 'bills', { who: 'main', period: 3, newDescription: true });
