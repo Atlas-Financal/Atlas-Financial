@@ -10486,6 +10486,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (tx && !tx.billReturnMate && tx.representedBill !== true && !tx.nearDueBillCandidate && linkedMisfits.has(tx.id)) {
       tx.linkedBillMisfit = { ...linkedMisfits.get(tx.id) };
     }
+    if (tx && !tx.billReturnMate && tx.representedBill !== true && nearDueBills.named.has(tx.id)) tx.billNames = nearDueBills.named.get(tx.id);
     if (tx) {
       tx.pendingMatchingCardPaidBill = tx.pending === true
         && pendingCardPaidIds.has(tx.id)

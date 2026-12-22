@@ -2017,10 +2017,12 @@
   // reconcile to the terms in cents; a scheduled amount or an unobserved zero cannot close it (#1704).
   function historicalStackSurplusKnown(view, billCents) {
     const progress = view.budgetProgress;
+    // A bill still unpaid at the end is part of the period's cost: what was paid and what is still due make the Bills total.
+    const unpaid = (progress?.bills?.actual?.evidence || []).reduce((sum, row) => sum + stackCents(row.unpaid || 0), 0);
     if (progress?.source !== 'Forecast.budgetPeriodProgress' || progress.start !== view.start || progress.end !== view.end) return false;
     return [
       [progress.income?.actual, stackCents(view.incomeTotal)],
-      [progress.bills?.actual, billCents],
+      [progress.bills?.actual, billCents - unpaid],
       [progress.household?.actual, stackCents(view.budgetHold)],
     ].every(([actual, cents]) => actual?.completeness === 'complete'
       && (actual.trust === 'calculated' || actual.trust === 'estimated')

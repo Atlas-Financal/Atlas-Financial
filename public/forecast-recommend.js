@@ -23,7 +23,7 @@
   billsAccountRowEstimated, budgetAllowanceDays, budgetBreakdown, budgetSavingsCashSeed, calendarBillSections, calendarIncomeSections,
   canAutoCoverOpeningGap, capturedHistoryRecords, cardCoverageNoAdvice, cardCoverageState, cardCoverageTrust,
   cardEstimateCause, cardMatchPeriodRemaining, cardMinimumState, cardStrictEstimateBasis, cashWalkDate,
-  categoryCommittedActual, categoryRemainingClaimFrom, categorySpendingTrends, commitmentCashDate,
+  categoryCommittedActual, categoryRemainingClaimFrom, categorySpendingTrends, classifyCurrentPeriodTransaction, commitmentCashDate,
   commitmentFlexibility, commitmentSettledBy, composePayPeriodTimeline, confidenceOrEstimated,
   currentPeriodActualsPacket, currentPeriodInflows, currentPeriodObligationStates, dalePayrollWalkAdjustment,
   debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, drawnOn, emptyCategoryActuals,
@@ -2420,6 +2420,36 @@
     const plannedTrust = row => fieldTrust(row, 'plannedTrust',
       row && ['unknown', 'unavailable'].includes(row.confidence) ? 'unavailable'
         : row && row.confidence === 'confirmed' ? 'calculated' : 'estimated');
+    // Operating Manual, month end: an ordinary bill stays in its own due period. When the whole finished period was read and no debit
+    // could pay what is left of the bill, that rest is unpaid, not unknown. A debit could if the reading names this bill for it, if it
+    // bears the bill's name, or if it belongs to nothing yet and is the rest to the cent, or half to twice the rest from the bill's own
+    // account or sorted as a bill. Of the days before the period, names count from two weeks and the others from three days before the due date.
+    let openDebits;
+    const couldBePaid = (row, left) => {
+      if (!openDebits) {
+        const linked = new Set((packet.representedActuals || []).flatMap(entry => entry?.transactionIds || [entry?.transactionId]));
+        openDebits = packet.transactions.filter(tx => tx && tx.amount > 0 && tx.date <= through && !linked.has(tx.id)).map(tx => {
+          const found = tx.date >= addDays(period.start, -3) ? classifyCurrentPeriodTransaction(tx, plan, { ...opts, packet, currentPeriodActuals: packet }) : {};
+          return { tx, cents: savingsCents(tx.amount), open: found.needsConfirmation === true || found.reason === 'bill-label',
+            sortedAsBill: String(found.includeReason).startsWith('bills-only-unmatched'),
+            named: [tx.linkedBillMisfit?.id, tx.linkedBillMisfit?.otherId, tx.pendingPossibleCardPaidBill?.id].filter(Boolean) };
+        }).filter(({ tx, open, named }) => open || named.length || tx.representedBill === true || tx.nearDueBillCandidate || tx.billNames || tx.pendingMatchingCardPaidBill === true);
+      }
+      const near = (tx, days) => tx.date >= period.start || diffDays(tx.date, row.date) <= days;
+      return openDebits.some(({ tx, cents, open, sortedAsBill, named }) => tx.representedBill === true
+        || near(tx, 14) && (named.includes(row.id) || tx.billNames?.includes(row.id) && (open || cents <= left * 2))
+        || tx.nearDueBillCandidate?.id === row.id && [row.date, row.scheduledDate].includes(tx.nearDueBillCandidate.date)
+        || tx.pendingMatchingCardPaidBill === true && row.cardPaid === true
+        || open && near(tx, 3) && (cents === left || (sortedAsBill || !row.payingAccount || tx.atlasAccountId === row.payingAccount)
+          && cents * 2 >= left && cents <= left * 2));
+    };
+    const unpaidBill = row => {
+      const left = savingsCents(row.planned);
+      return past && complete && row.kind === 'bill' && row.status === 'planned' && row.settlement === 'unverified' && row.actual == null
+        && left > 0 && savingsCents(row.remaining) === left && trusted(plannedTrust(row)) && row.notReliedUpon !== true && row.paymentPending !== true
+        && !(packet.representedActuals || []).some(entry => entry?.id === row.id && [row.date, row.scheduledDate].includes(entry.date))
+        && !couldBePaid(row, left);
+    };
     const settledActual = (rows, direction) => {
       if (!readable || invalidEvidence || !Array.isArray(rows)) return unknown(actualReason || 'Actual evidence unavailable.');
       let amount = 0, missing = 0, known = 0, trust = 'calculated';
@@ -2526,8 +2556,11 @@
           const actual = direction === 'income' ? incomeReceivedAmount(row) : row.actual;
           amount = roundCent(amount + actual); known++;
           if (rowTrust === 'estimated') trust = 'estimated';
+          // Of a bill paid in part, the rest is still due.
+          const left = past && complete && row.kind === 'bill' && row.partlyPaidRemainder === true ? savingsCents(row.remaining) : 0;
+          if (left > 0 && couldBePaid(row, left)) missing++;
           evidence.push({ id: row.id || null, date: row.date, actual,
-            settlement: row.settlement, status: row.status });
+            settlement: row.settlement, status: row.status, ...(left > 0 ? { unpaid: row.remaining } : {}) });
         } else if (past && complete && scheduledDate && finite(row.planned) && (receiptCoverage ||= cardCoverageState(plan, asOf, opts)).status === 'ready'
             && receiptCoverage.minimumCoverage?.some(paid => paid.sentWhole && !paid.carriedFrom && paid.obligationId === row.id && paid.scheduledDate === scheduledDate)) {
           // Money for the whole minimum left in this period, part of it before the statement closed. That part settles nothing: it stays
@@ -2536,6 +2569,9 @@
           evidence.push({ id: row.id, date: row.date, scheduledDate, actual: row.planned, kind: 'minimum-cash-sent-early' });
         } else if (!contradiction && row.date > through && !settled) {
           known++; // no actual receipt/payment after the observation boundary
+        } else if (direction === 'bills' && unpaidBill(row)) {
+          known++;
+          evidence.push({ id: row.id || null, date: row.date, actual: 0, unpaid: row.planned });
         } else missing++;
       }
       if (!finite(amount)) return unknown();
