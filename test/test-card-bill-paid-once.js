@@ -4,8 +4,9 @@
  * only the rest is extra (Amendments 3.8 and 3.11). By hand, bill 100, purchases P in the Budget, minimum M, Bills paid B:
  *   open pay period  1500 income - 200 Budget - 100 - (the larger of M, B and P + 100, less P + 100)
  *   saved close      1500 - P - 100 - the same rest
- * What Bills sends after the next statement closed first pays that minimum, due after the payday: it comes off here once and repays no
- * bill and no purchase. Only the rest of the payment does.
+ * What Bills sends after the next statement closed, with a note naming that statement, first pays its minimum, due after the payday: it
+ * comes off here once and repays no bill and no purchase. Only the rest of the payment does. With a note naming only the card it repays
+ * the bill and the purchases first: only what goes beyond them comes off, and the whole payment still counts toward that minimum.
  * A purchase tagged for a Savings goal is no bill: Savings pays it by default (Amendment 3.5). It comes off nowhere, and repaying the card
  * for it is no extra either; only what Bills pays beyond everything on the card is (test-goal-purchase-repaid-by-bills.js).
  *
@@ -13,7 +14,7 @@
  */
 const assert = require('node:assert/strict');
 const H = require('./acceptance/harness');
-const { open, saved, pay, buy } = require('./test-one-doubtful-card-payment');
+const { open, saved, pay, buy, NOTE } = require('./test-one-doubtful-card-payment');
 
 const CARD = 'travelvisa', none = { minimum: 0 };
 const charge = (w, id, day, amount, pending, fields) => {
@@ -56,6 +57,10 @@ function proveCardBill() {
     ['the next 60 and 70 of the bill paid', [pay(18, 130)], 1140, 1340],
     ['the next 60, the bill and 30 more paid', [pay(18, 190)], 1110, 1310],
     ['40 paid before that statement closed', [pay(12, 40)], 1200, 1400],
+    // The card line alone: 1500 - 200 - 100 - what goes beyond the 100: nothing, 30 and 90.
+    ['40 paid, the card line alone', [pay(18, 40, undefined, NOTE)], 1200, 1400],
+    ['130 paid, the card line alone', [pay(18, 130, undefined, NOTE)], 1170, 1370],
+    ['190 paid, the card line alone', [pay(18, 190, undefined, NOTE)], 1110, 1310],
   ]) rows.push(['a ' + kind + ' bill, ' + name, paid, hand, closed, { minimum: 60, edit: both(nextMinimum, bill(pending)) }]);
   // The goal purchase never lowers Surplus, alone or beside a bill, whoever pays the card. What Bills pays beyond them all does.
   for (const [name, paid, alone = 0, beside = 0] of [['nobody paid', []], ['Bills paid 230', [pay(18, 230)], 130, 30], ['Savings paid the 100', [pay(18, 100, 'savings')]]]) {

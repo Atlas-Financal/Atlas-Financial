@@ -10245,6 +10245,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         && MinimumCategory.precedesMarkedStatement(tx, flags.cardPaymentNoteDestination, payeeDestination)
         ? { cardMinimumBeforeClose: true } : {}),
       ...(amount > 0 && MinimumCategory.namesOlderStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumOlderStatement: true } : {}),
+      ...(amount > 0 && MinimumCategory.namesStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumNamed: true } : {}),
       ...opts.unassignedPayroll?.get(tx),
       outgoingETransferIdentity,
       ...(eTransferDescriptor ? { eTransferDescriptor: true } : {}),

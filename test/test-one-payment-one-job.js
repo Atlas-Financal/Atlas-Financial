@@ -1,7 +1,8 @@
 'use strict';
 // Manual 17.1, Amendments 3.8 and 3.11, and the owner's rule of Dec 10: a payment noted for a card, sent after a statement closed and by its due
 // date, pays that statement's minimum, also from the pay period before and with the plain "card payment:" line alone. It comes off once, in the
-// period it leaves, and pays nothing else. The bill's word, what is still owing and what Surplus holds say the same.
+// period it leaves, and pays nothing else. With the plain line alone it first repays what the card already had off for purchases, from this
+// period or before (the rule of Dec 22): only what goes beyond them comes off, and all of it still counts toward the minimum. The bill's word, what is still owing and what Surplus holds say the same.
 // The real refresh and the real page on the launch test's invented household. `node test/test-one-payment-one-job.js`
 const path = require('node:path');
 process.env.ATLAS_REPLAY_ROOT = path.resolve(__dirname, '..');
@@ -41,31 +42,35 @@ function household(day, records, closes) {
 //   Nov 5   837.51, the period from Oct 23     Dec 3   929.91, the period from Nov 20
 // Before the minimums of Travel 25.00 and Cash Back 30.00:
 //   Nov 6   809.50 (Emerald's 55.00 was paid on Nov 3)     Dec 4   894.50 (Emerald's 55.00 is off)
+// Bought and still to repay when the plain payments are sent, by hand from journal.js:
+//   Oct 23 to Nov 5: Travel 84.20 + 96.75 + 52.15 = 233.10, Cash Back 57.10 + 28.30 + 40.25 = 125.65
+//   Nov 20 to Dec 3: Travel 91.30 + 33.33 = 124.63, Cash Back 60.05 + 102.40 + 29.95 = 192.40, and older ones; Emerald nothing
 // Each case: what, the evening before payday [Surplus, still owing], payday [Surplus, still owing], the lines, the statement records.
 const nov = (what, evening, payday, lines, more) => ({ what, days: [['2026-11-05', ...evening], ['2026-11-06', ...payday]], lines, ...more });
 const dec = (what, evening, payday, lines, more) => ({ what, days: [['2026-12-03', ...evening], ['2026-12-04', ...payday]], lines, ...more });
 const CASES = [];
 for (const [form, how, records] of [['plain line, statement records', undefined, stated()], ['plain line, planned minimums', undefined, null],
   ['both lines', '2026-11-20', stated()], ['category', 'category', stated()]]) {
-  CASES.push(dec(form + ': 25.00 and 30.00 after the close: 929.91 - 55.00, then 894.50', [87491, { travel: 0, cashback: 0 }], [89450, { travel: 0, cashback: 0 }],
+  const plain = !how; // it repays purchases that came off already
+  CASES.push(dec(form + ': 25.00 and 30.00 after the close: 929.91' + (plain ? '' : ' - 55.00') + ', then 894.50', [plain ? 92991 : 87491, { travel: 0, cashback: 0 }], [89450, { travel: 0, cashback: 0 }],
     [...without(T, C), pay('2026-11-30', 2500, 'travel', how), pay('2026-11-30', 3000, 'cashback', how)], { records }));
-  if (how !== 'category') CASES.push(dec(form + ': 20.00 of the 30.00, Emerald 40.00 of the 55.00: 929.91 - 60.00, then 894.50 + 40.00 - 25.00 - 10.00',
-    [86991, { travel: 2500, cashback: 1000, emerald: 1500 }], [89950, { travel: 2500, cashback: 1000, emerald: 1500 }],
+  if (how !== 'category') CASES.push(dec(form + ': 20.00 of the 30.00, Emerald 40.00 of the 55.00: 929.91 - ' + (plain ? '40.00' : '60.00') + ', then 894.50 + 40.00 - 25.00 - 10.00',
+    [plain ? 88991 : 86991, { travel: 2500, cashback: 1000, emerald: 1500 }], [89950, { travel: 2500, cashback: 1000, emerald: 1500 }],
     [...without(T, C), pay('2026-11-30', 2000, 'cashback', how), pay('2026-11-30', 4000, 'emerald', how)], { records }));
 }
 CASES.push(
-  dec('100.00 for the 30.00, 70.00 repaid purchases, and Emerald 55.00: 929.91 - 85.00, then 894.50 + 55.00 - 25.00', [84491, { travel: 2500, cashback: 0, emerald: 0 }], [92450, { travel: 2500, cashback: 0, emerald: 0 }],
+  dec('100.00 on Cash Back, all of it repaid purchases, and Emerald 55.00: 929.91 - 55.00, then 894.50 + 55.00 - 25.00', [87491, { travel: 2500, cashback: 0, emerald: 0 }], [92450, { travel: 2500, cashback: 0, emerald: 0 }],
     [...without(T, C), pay('2026-11-30', 10000, 'cashback'), pay('2026-11-30', 5500, 'emerald')], { records: stated() }),
   dec('30.00 and Emerald 55.00 before the close: 929.91, then 894.50 - 55.00', [92991, { travel: 2500, cashback: 3000, emerald: 5500 }], [83950, { travel: 2500, cashback: 3000, emerald: 5500 }],
     [...without(T, C), pay('2026-11-18', 3000, 'cashback'), pay('2026-11-18', 5500, 'emerald')], { records: stated() }));
 CASES.push(
-  nov('Travel 100.00 and 50.00, Cash Back 100.00, all plain: 837.51 - 55.00, then 809.50', [78251, { travel: 0, cashback: 0 }], [80950, { travel: 0, cashback: 0 }], JOURNAL),
-  nov('160.00 for Cash Back, 125.65 bought: 837.51 - 25.00 - 30.00 - 4.35, then 809.50', [77816, { cashback: 0 }], [80950, { cashback: 0 }],
+  nov('Travel 100.00 and 50.00, Cash Back 100.00, all plain, all repaid purchases: 837.51, then 809.50', [83751, { travel: 0, cashback: 0 }], [80950, { travel: 0, cashback: 0 }], JOURNAL),
+  nov('160.00 for Cash Back, 125.65 bought: 837.51 - 34.35, then 809.50', [80316, { cashback: 0 }], [80950, { cashback: 0 }],
     [...without('2026-11-04 travel', '2026-11-02 cashback'), pay('2026-11-02', 16000, 'cashback')]),
   // The issuer's figure of 60.00: with nothing said it is the statement's own; read on Dec 1 it had already counted the 40.00 of Nov 30.
-  dec('40.00 of 60.00: 929.91 - 40.00, then 894.50 - 20.00 - 30.00', [88991, { travel: 2000 }], [84450, { travel: 2000 }],
+  dec('40.00 of 60.00, repaid purchases: 929.91, then 894.50 - 20.00 - 30.00', [92991, { travel: 2000 }], [84450, { travel: 2000 }],
     [...without(T, C), pay('2026-11-30', 4000, 'travel')], { records: stated({ 'travel 2026-12': [6000] }) }),
-  dec('the same 40.00, already in the 60.00 the issuer read on Dec 1: 929.91 - 40.00, then 894.50 - 60.00 - 30.00', [88991, { travel: 6000 }], [80450, { travel: 6000 }],
+  dec('the same 40.00, already in the 60.00 the issuer read on Dec 1: 929.91, then 894.50 - 60.00 - 30.00', [92991, { travel: 6000 }], [80450, { travel: 6000 }],
     [...without(T, C), pay('2026-11-30', 4000, 'travel')], { records: stated({ 'travel 2026-12': [6000, '2026-12-01'] }) }),
   // 20.00 of the 35.00 pay the rest, 15.00 repay what Travel bought in the period before (124.63).
   { what: '40.00 of 60.00 and 35.00 on payday: 894.50 - 20.00 - 30.00', days: [['2026-12-04', 84450, { travel: 0 }]],
@@ -83,11 +88,11 @@ CASES.push(
   // Savings takes nothing off Surplus (3.7), and what it paid is not held or asked for again.
   dec('Savings pays the 30.00: 929.91, then 894.50 - 25.00', [92991, { travel: 2500, cashback: 0 }], [86950, { travel: 2500, cashback: 0 }],
     [...without(T, C), pay('2026-11-30', 3000, 'cashback', undefined, { from: 'savings' })], { records: stated() }),
-  dec('due on payday, 30.00 paid the day before, the card shows it two days later: 929.91 - 30.00, then 894.50 - 25.00', [89991, { cashback: 0 }], [86950, { cashback: 0 }],
+  dec('due on payday, 30.00 paid the day before, the card shows it two days later, repaid purchases: 929.91, then 894.50 - 25.00', [92991, { cashback: 0 }], [86950, { cashback: 0 }],
     [...without(T, C), pay('2026-12-03', 3000, 'cashback', undefined, { toSeen: '2026-12-05' })], { due: 4 }),
   dec('no card feed, by category', [89991, { cashback: 0 }], [86950, { cashback: 0 }],
     [...without(T, C), pay('2026-11-30', 3000, 'cashback', 'category', { toSeen: '2027-06-30' })], { records: stated() }),
-  dec('no card feed, plain line', [89991, { cashback: 0 }], [86950, { cashback: 0 }],
+  dec('no card feed, plain line, repaid purchases', [92991, { cashback: 0 }], [86950, { cashback: 0 }],
     [...without(T, C), pay('2026-11-30', 3000, 'cashback', undefined, { toSeen: '2027-06-30' })], { records: stated() }));
 
 // Cash Back's 30.00 due Nov 18, its statement closed on Nov 10, both in the period from Nov 6. What was sent before that day pays none of it:
