@@ -5,8 +5,10 @@
  * also settles that month's occurrence (singleLegSettles on the standing
  * rule only). Amount is not identity. The September once keeps its own grace and cannot be reused.
  * One payment's transaction ids cannot settle both occurrences. The
- * Travel Visa single-debit rule remains. Synthetic fixtures and
- * independent arithmetic (L-002 / L-006).
+ * Travel Visa single-debit rule remains, but a debit at another amount
+ * than the plan needs its Lunch Money recurring link, not its name alone
+ * (OD-016, OD-050). A card charge at exactly the planned amount is not
+ * tested here. Synthetic fixtures and independent arithmetic (L-002 / L-006).
  *
  * `node test/test-bell-standing-bills-split.js`
  */
@@ -38,6 +40,9 @@ const OTHER_TX = 19.17;
 const VISA_TX = 159.03;
 const TRAVEL_PROVIDER_ID = 2004;
 const EARLY_RULE = 'covers-early-or-due-on-or-before-posting';
+// Invented recurring item id: the agreed evidence for a Travel Visa Bell debit.
+const VISA_ITEM = 990001;
+const VISA_LINK = { recurring_id: VISA_ITEM, tags: [{ id: 990002, name: 'bill verified' }] };
 
 function liveData() {
   return load('data.json');
@@ -59,6 +64,19 @@ function withoutStandingBillsRule(identity) {
   next.rules = (next.rules || []).filter(rule => !(rule
     && rule.eventId === REC_ID && rule.atlasAccountId === 'chequing-a'));
   return next;
+}
+// The same identities, with the Travel Visa rule naming the invented item.
+function linkedVisaIdentity() {
+  const next = JSON.parse(JSON.stringify(identityDoc()));
+  next.rules.find(rule => rule && rule.eventId === REC_ID && rule.atlasAccountId === 'travelvisa')
+    .lunchMoneyRecurringIds = [String(VISA_ITEM)];
+  return next;
+}
+function visaTx(extra) {
+  return Object.assign({
+    id: 9711, account_id: TRAVEL_PROVIDER_ID, date: OCT_AS_OF, amount: VISA_TX,
+    is_pending: false, payee: 'Bell Mobility', original_name: 'BELLMOBILITY',
+  }, extra || {});
 }
 function payload(asOf, txs) {
   return {
@@ -445,50 +463,84 @@ console.log('\n=== fail closed ===');
     'two BILLS Bell debits on two posting dates for one occurrence still settle nothing');
 }
 
-console.log('\n=== Travel Visa standing behavior remains ===');
+console.log('\n=== Travel Visa standing behavior: at another amount than the plan, the link settles and the name alone does not ===');
 {
-  const identity = identityDoc();
-  const visaOnly = observeWith(identity, OCT_AS_OF, [{
-    id: 9711, account_id: TRAVEL_PROVIDER_ID, date: OCT_AS_OF, amount: VISA_TX,
-    is_pending: false, payee: 'Bell Mobility', original_name: 'BELLMOBILITY',
-  }, otherTx()]);
+  const identity = linkedVisaIdentity();
+  const bellView = report => {
+    const advice = recommendFromReport(report, OCT_AS_OF);
+    const active = period(advice.defaultView, 'this-pay-period');
+    const other = otherRow(active);
+    return { bell: actionBill(advice, REC_ID) || billRow(active, REC_ID), other,
+      recon: ((other && other.recon) || []).filter(tx =>
+        tx && /bell/i.test(String(tx.displayedPayee || tx.originalMerchant || ''))) };
+  };
+
+  // OD-016: a bill reads paid only from Lunch Money's own recurring match.
+  // At an amount below or above the planned 160, the name alone settles nothing;
+  // nor, at 159.03, does the name with the 'bill verified' tag and no link.
+  // By hand, all still spending beside Dollarama: 159.03 + 19.17 = 178.20; 165.50 + 19.17 = 184.67.
+  for (const [label, extra, amount, spent] of [
+    ['by name only', {}, VISA_TX, 178.20],
+    ['with the tag and no link', { tags: VISA_LINK.tags }, VISA_TX, 178.20],
+    ['by name only, above the planned amount', { amount: 165.50 }, 165.50, 184.67],
+  ]) {
+    const report = observeWith(identity, OCT_AS_OF, [visaTx(extra), otherTx()]);
+    ok(!standingHit(report) && !septemberHit(report),
+      `one Travel Visa Bell debit ${label} settles neither standing bell nor September (OD-016)`);
+    const { bell, other, recon } = bellView(report);
+    ok(bell && bell.status !== 'PAID' && bell.settlement !== 'represented'
+        && near(bell.planned != null ? bell.planned : bell.amount, PLANNED)
+        && (bell.remaining == null || near(bell.remaining, PLANNED)),
+      `a Travel Visa Bell debit ${label} leaves standing bell due at the planned $160 (OD-016)`);
+    ok(recon.length === 1 && near(recon[0].amount, amount) && other && near(other.spent, spent),
+      `a Travel Visa Bell debit ${label} stays in Other Spending: ${amount} + 19.17 = ${spent}`);
+  }
+
+  // OD-016 and OD-050: the linked debit pays the bill in full at the posted amount.
+  const visaOnly = observeWith(identity, OCT_AS_OF, [visaTx(VISA_LINK), otherTx()]);
   const visaHit = standingHit(visaOnly);
   ok(visaHit && visaHit.atlasAccountId === 'travelvisa' && visaHit.amountNotUsed === true
       && visaHit.sameAccountSplitLegs !== true
       && near(visaHit.observedAmount, VISA_TX)
       && !septemberHit(visaOnly)
       && candidates(visaOnly).filter(c => c && c.id === REC_ID).length === 1,
-    'one Travel Visa Bell debit still settles standing bell and not September');
-  const withStrayLeg = observeWith(identity, OCT_AS_OF, [
-    {
-      id: 9711, account_id: TRAVEL_PROVIDER_ID, date: OCT_AS_OF, amount: VISA_TX,
-      is_pending: false, payee: 'Bell Mobility', original_name: 'BELLMOBILITY',
-    },
-    bellTx(9721, LEG_A),
-  ]);
-  ok(!standingHit(withStrayLeg) && !septemberHit(withStrayLeg),
-    'owner 2026-11-21: one BILLS debit is now a payment, so it and a Travel Visa debit for the same occurrence settle neither');
-  const bothShapes = observeWith(identity, OCT_AS_OF, [
-    {
-      id: 9711, account_id: TRAVEL_PROVIDER_ID, date: OCT_AS_OF, amount: VISA_TX,
-      is_pending: false, payee: 'Bell Mobility', original_name: 'BELLMOBILITY',
-    },
-    bellTx(9731, LEG_A),
-    bellTx(9732, LEG_B),
-  ]);
-  ok(!standingHit(bothShapes) && !septemberHit(bothShapes),
-    'an accepted BILLS pair and a Travel Visa debit for the same occurrence settle neither');
-  const advice = recommendFromReport(visaOnly, OCT_AS_OF);
-  const active = period(advice.defaultView, 'this-pay-period');
-  const bell = actionBill(advice, REC_ID) || billRow(active, REC_ID);
-  const other = otherRow(active);
+    'one linked Travel Visa Bell debit settles standing bell and not September (OD-016)');
+
+  // OD-016, OD-043: the unlinked Travel Visa debit is no payment of this bill, so it
+  // cannot cancel the money that left BILLS. One BILLS debit settles alone (owner 2026-11-21).
+  const withStrayLeg = observeWith(identity, OCT_AS_OF, [visaTx(), bellTx(9721, LEG_A)]);
+  const strayHit = standingHit(withStrayLeg);
+  ok(strayHit && strayHit.atlasAccountId === 'chequing-a' && txIds(strayHit).join(',') === '9721'
+      && near(strayHit.observedAmount, LEG_A) && !septemberHit(withStrayLeg),
+    'one BILLS debit beside an unlinked Travel Visa debit: the BILLS debit alone settles at 90.40 (OD-043)');
+  // By hand: 90.40 + 41.15 = 131.55.
+  const bothShapes = observeWith(identity, OCT_AS_OF, [visaTx(), bellTx(9731, LEG_A), bellTx(9732, LEG_B)]);
+  const pairHit = standingHit(bothShapes);
+  ok(pairHit && pairHit.atlasAccountId === 'chequing-a' && txIds(pairHit).join(',') === '9731,9732'
+      && near(pairHit.observedAmount, 131.55) && !septemberHit(bothShapes),
+    'a BILLS pair beside an unlinked Travel Visa debit: the pair alone settles at 131.55 (OD-043)');
+  // The Travel Visa debit in each of those is still spending, counted once.
+  for (const [label, report] of [['one BILLS debit', withStrayLeg], ['a BILLS pair', bothShapes]]) {
+    const { other, recon } = bellView(report);
+    ok(recon.length === 1 && other && near(other.spent, VISA_TX),
+      `beside ${label}, only the unlinked Travel Visa 159.03 is in Other Spending`);
+  }
+  // Two accepted payments for one occurrence still settle neither.
+  const linkedStray = observeWith(identity, OCT_AS_OF, [visaTx(VISA_LINK), bellTx(9721, LEG_A)]);
+  ok(!standingHit(linkedStray) && !septemberHit(linkedStray),
+    'owner 2026-11-21: one BILLS debit is a payment, so it and a linked Travel Visa debit for the same occurrence settle neither');
+  const linkedBoth = observeWith(identity, OCT_AS_OF,
+    [visaTx(VISA_LINK), bellTx(9731, LEG_A), bellTx(9732, LEG_B)]);
+  ok(!standingHit(linkedBoth) && !septemberHit(linkedBoth),
+    'an accepted BILLS pair and a linked Travel Visa debit for the same occurrence settle neither');
+
+  const { bell, other, recon } = bellView(visaOnly);
   ok(bell && (bell.status === 'PAID' || bell.settlement === 'represented')
+      && near(bell.remaining, 0)
       && near(bell.planned != null ? bell.planned : bell.amount, PLANNED)
       && near(bell.actual, VISA_TX),
-    'Travel Visa settlement keeps planned $160 and records the observed debit');
-  const bellRecon = ((other && other.recon) || []).filter(tx =>
-    tx && /bell/i.test(String(tx.displayedPayee || tx.originalMerchant || '')));
-  ok(bellRecon.length === 0 && other && near(other.spent, OTHER_TX),
+    'linked Travel Visa settlement: remaining $0, planned $160 kept, actual is the observed debit (OD-050)');
+  ok(recon.length === 0 && other && near(other.spent, OTHER_TX),
     'the represented Travel Visa Bell debit is not in Other Spending');
 }
 
