@@ -29,6 +29,7 @@ const offers = [];
 Capture.create = () => Object.freeze({ offer(input) { offers.push(input); return 'counted'; } });
 
 let checks = 0;
+const openWords = [];
 const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expected, label); checks++; console.log('  PASS  ' + label); };
 const quiet = async fn => { const e = console.error, l = console.log; console.error = console.log = () => {};
   try { return await fn(); } finally { console.error = e; console.log = l; } };
@@ -50,7 +51,6 @@ const answer = edit => {
   return p;
 };
 const text = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-const PAYDAY_CHECK_UNAVAILABLE = 'Payday check unavailable';
 const paydayMarkers = html => [...html.matchAll(
   /<span[^>]+data-shortfall-(?:reported|unavailable)[^>]*>([^<]*)<\/span>/g,
 )].map(match => match[1]);
@@ -89,6 +89,8 @@ const line = (cards, label, next) => {
     const cleanPage = await page(clean.data);
     eq([clean.check.qualified, clean.data.liveOverlay.operatingPlan], [true, 'live'], 'the clean refresh is current');
     eq(line(cleanPage.cards, 'Groceries', 'Fuel'), 'Groceries $309 / $450', 'Groceries counts 212.40 + 96.15');
+    // One pot (Amendment 3.7): the larger of 450 + 160 + 120 = 730 and 212.40 + 96.15 + 74.20 + 38.75 + 1,400 + 22.99 = 1,844.49.
+    eq(line(cleanPage.waterfall, '− Budget', '− Mortgage'), '− Budget $1,844.49', 'the clean Budget line is all that was spent');
 
     for (const [name, edit] of FAULTS) {
       console.log('2. ' + name + ', fresh process (no retained picture)');
@@ -104,20 +106,24 @@ const line = (cards, label, next) => {
         ['Hydro', 'Internet'], ['Internet', 'Budget']]) {
         eq(line(coldPage.cards, label, next), line(cleanPage.cards, label, next), name + ': ' + label + ' shows the clean figure');
       }
-      for (const label of ['Bills $1,605', 'Budget $2,152.99']) {
-        eq(coldPage.waterfall.includes('− ' + label), true, name + ': ' + label + ' plan total shows');
-      }
+      eq(coldPage.waterfall.includes('− Bills $1,605'), true, name + ': Bills $1,605 plan total shows');
+      // The Budget line is one pot, the larger of 730 planned and all that was spent (Amendment 3.7). Without the held-out row nobody
+      // knows what was spent, and the known 1,535.94 would read too low and lift Surplus, so the line is a dash (3.6: a blank stays a
+      // blank; 3.3: Surplus never high). The card still prints what is known: 74.20 + 38.75 + 1,400 + 22.99 = 1,535.94, of 730.
+      eq(line(coldPage.waterfall, '− Budget', '− Mortgage'), '− Budget —', name + ': the Budget line shows the dash');
+      eq(coldPage.cards.includes('Budget Subtotal known spending / budget $1,536 / $730 '), true,
+        name + ': the Budget card shows the known spending, as a subtotal');
       // The row's own category shows the existing dash (no spent figure), without a row-specific notice.
-      eq(line(coldPage.cards, 'Groceries', 'Fuel'), 'Groceries / $450', name + ': Groceries spent shows the dash');
+      eq(line(coldPage.cards, 'Groceries', 'Fuel'), 'Groceries — / $450', name + ': Groceries spent shows the dash');
       eq(coldPage.waterfall.endsWith('Surplus after deductions —'), true, name + ': Surplus shows the dash');
-      // #2095's separate, unready payday check allows only one exact, amount-free line on the closed Bills account
-      // card. Nothing about the held-out transaction itself is labelled; every other word faces the original check.
+      // The payday check cannot run on this reading, and it says nothing about it anywhere (docs/OWNER_DECISIONS.md, Display:
+      // "no label and no discriptor"). Every word on the cards faces the check below, with none let off.
       eq(coldPage.currentContribution, null, name + ': the payday check publishes no contribution');
-      eq(coldPage.billsHeadMarkers, [PAYDAY_CHECK_UNAVAILABLE], name + ': one neutral marker on the closed Bills account card');
-      eq(coldPage.paydayMarkers, [PAYDAY_CHECK_UNAVAILABLE], name + ': no report, amount or second marker');
-      const unlabelled = coldPage.cards.replace(PAYDAY_CHECK_UNAVAILABLE, '');
-      eq(unlabelled.replace(/\$[\d,]+|—|\//g, '').split(/\s+/).filter(word => !cleanPage.cards.includes(word)), [],
-        name + ': no other word the clean page does not already use');
+      eq(coldPage.billsHeadMarkers, [], name + ': no notice on the closed Bills account card');
+      eq(coldPage.paydayMarkers, [], name + ': no report, amount or notice on any card');
+      const extra = coldPage.cards.replace(/\$[\d,]+|—|\//g, '').split(/\s+/).filter(word => !cleanPage.cards.includes(word));
+      eq(extra.filter(word => !['Subtotal', 'known'].includes(word)), [], name + ': no word about the held-out row or a check');
+      openWords.push([extra, name]);
 
       console.log('3. ' + name + ', then a clean ledger on the next ordinary load, same process');
       const Cold = freshProcess();
@@ -146,6 +152,9 @@ const line = (cards, label, next) => {
       eq(again.data.liveOverlay.currentPeriodActuals.transactionCoverage, 'complete', name + ': the retained full picture still stands');
       eq(offers.length, 1, name + ': and is still not offered to period capture');
     }
+    // OPEN, left red and asked last (tech lead, 2026-12-22): beside the known spending the Budget card adds "Subtotal known spending".
+    // No recorded rule says whether those words may stay on a partial sum.
+    for (const [extra, name] of openWords) eq(extra, [], name + ': no other word the clean page does not already use');
   } finally {
     Date.now = realNow;
     await mock.close();
