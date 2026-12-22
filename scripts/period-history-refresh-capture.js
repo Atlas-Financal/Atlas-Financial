@@ -6,7 +6,8 @@
 // one background worker thread re-runs the existing capture seam
 // (scripts/private-period-history.js) and appends to the hosted PostgreSQL
 // archive (scripts/private-period-history-postgres.js):
-//   - the latest fully-ended period as one `closing` record; and
+//   - the latest fully-ended period as one `closing` record, and any earlier
+//     ended period the archive knows whose close is missing or not final; and
 //   - the current period's baseline, `original` when the observation falls
 //     on the opening household day, otherwise `first-observed`.
 // A period that already has a closing (or a baseline) is a no-op, so every
@@ -25,6 +26,7 @@ const SessionGate = require('./period-history-session-gate');
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
 const RETRY_MS = 10 * 60 * 1000;
 const WORKER_TIMEOUT_MS = 120000;
+const DAY_MS = 86400000;
 const TERMINAL = new Set(['appended', 'duplicate', 'already-captured', 'not-due']);
 
 function code(error, fallback) {
@@ -72,18 +74,47 @@ async function captureOnce({ input, store, transferPeriods = [], now = () => new
         ? 'already-captured' : code(error, 'history-store-unavailable');
     }
   }
+  const closed = rows.filter(row => row.kind === 'closing');
+  const complete = content => content.sourceCompleteness?.status === 'complete';
+  const saves = content => !closed.some(row => samePeriod(row, content.period) && !(complete(content) && History.closeNotFinal(row)));
+  // Earlier ended periods still without a final close. Their next payday has passed, so one with none at all is now saved
+  // as it stands, marked provisional, unless the read itself was cut short. Runs last, and at most one missing and one
+  // provisional period a run, in turn: this run holds the archive's only session, which the page and the saved picture
+  // also need. While a missing one remains the day is not done, so the next visit goes on.
+  async function catchUp(after) {
+    const due = History.earlierEndedPeriods(input.data.plan, after, rows)
+      .filter(period => !closed.some(row => samePeriod(row, period) && !History.closeNotFinal(row)));
+    const missing = due.filter(period => !closed.some(row => samePeriod(row, period)));
+    const inTurn = (list, every) => list.length ? [list[Math.floor(now().getTime() / every) % list.length]] : [];
+    let left = missing.length;
+    for (const period of [...inTurn(missing, RETRY_MS), ...inTurn(due.filter(row => !missing.includes(row)), DAY_MS)]) {
+      let outcome;
+      try {
+        const earlier = History.capture({ ...input, kind: 'closing', periodStart: period.start }, { now });
+        if (!saves(earlier.content) || (!complete(earlier.content)
+          && earlier.content.sourceCompleteness.reasons.some(reason => reason.startsWith('transport:')))) continue;
+        outcome = await append(earlier, () => false);
+      } catch (error) { outcome = code(error, 'history-capture-failed'); }
+      // Forecast no longer publishes a period this old: nothing can ever be saved for it.
+      const over = outcome === 'history-forecast-period-unavailable';
+      if (missing.includes(period) && (over || TERMINAL.has(outcome))) left--;
+      if (over) continue;
+      if (outcome === 'appended' ? result.closing === 'already-captured' : !TERMINAL.has(outcome)) result.closing = outcome;
+    }
+    if (left) result.remaining = true;
+  }
+  let latest = null;
   try {
     const candidate = History.captureClosing(input, { now });
-    const closed = rows.filter(row => row.kind === 'closing');
+    latest = candidate.content.period;
     // What was not good enough to display is not good enough to save (TL rulings
     // D15 and G2, the same guard as period-history-auto-capture.js runOnce): a
     // close whose own source completeness is not complete is a provisional
     // incomplete close, which does not count as saved history. Save nothing, so
     // a later complete reading can still save the close. An existing close wins.
-    const exists = period => closed.some(row => samePeriod(row, period));
-    const completeness = candidate.content.sourceCompleteness;
-    result.closing = !exists(candidate.content.period) && (!completeness || completeness.status !== 'complete')
-      ? 'history-closing-incomplete' : await append(candidate, exists);
+    // One that is not final (provisional) can still be completed, once.
+    result.closing = saves(candidate.content) && !complete(candidate.content)
+      ? 'history-closing-incomplete' : await append(candidate, period => !saves(candidate.content));
     // The ordinary qualified refresh already holds the payload. Reproduce each
     // observed surplus through capture; a wake-up hint alone never enters history.
     const starts = new Set(transferPeriods.map(period => period.start));
@@ -129,6 +160,7 @@ async function captureOnce({ input, store, transferPeriods = [], now = () => new
     const BASELINES = ['original', 'first-observed', 'reconstructed'];
     result.opening = await append(candidate, period => rows.some(row => BASELINES.includes(row.kind) && samePeriod(row, period)));
   } catch (error) { result.opening = code(error, 'history-capture-failed'); }
+  try { if (latest) await catchUp(latest); } catch (error) { result.closing = code(error, 'history-capture-failed'); }
   if (diagnostic) result.diagnostic = diagnostic;
   return result;
 }
@@ -225,12 +257,13 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
         const finish = outcome => {
           if (settled) return;
           settled = true; running = false; clearTimeout(timer); release();
-          const ok = outcome && TERMINAL.has(outcome.closing) && TERMINAL.has(outcome.opening);
+          const ok = outcome && TERMINAL.has(outcome.closing) && TERMINAL.has(outcome.opening) && outcome.remaining !== true;
           if (ok && day) { doneDay = day; doneTransfers = transfers; }
           const diagnostic = outcome ? cleanDiagnostic(outcome.diagnostic) : null;
           log(JSON.stringify({ type: 'period-history-capture',
             closing: outcome && typeof outcome.closing === 'string' ? outcome.closing : 'history-capture-failed',
             opening: outcome && typeof outcome.opening === 'string' ? outcome.opening : 'history-capture-failed',
+            ...(outcome?.remaining === true ? { remaining: true } : {}),
             ...(diagnostic ? { diagnostic } : {}) }));
         };
         try {

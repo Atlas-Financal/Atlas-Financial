@@ -577,8 +577,8 @@ function addDays(day, count) {
 function latestClosedPeriod(clean) {
   // Read-only pipeline head, mirroring capture(): derive the observation
   // as-of, take the Forecast cycle containing it, and walk back one cycle.
-  // The named period is the most recent one that has fully ended; earlier
-  // missed periods are not backfilled by this seam and stay not-captured.
+  // The named period is the most recent one that has fully ended;
+  // earlierEndedPeriods names the ones before it.
   const payload = capturePayload(clean.payload);
   let refreshed, asOf, priorCycle;
   try {
@@ -609,6 +609,24 @@ function latestClosedPeriod(clean) {
   }
   return { start: date(previous.start), end: date(previous.end) };
 }
+// The ended periods before `latest`, newest first, back to the earliest period the archive already knows: one from
+// before the archive began is not invented. Forecast publishes six completed periods, so five can be earlier.
+function earlierEndedPeriods(plan, latest, rows) {
+  const known = rows.map(row => row.period.start).sort()[0];
+  const periods = [];
+  for (let start = latest.start; known && periods.length < 5;) {
+    const cycle = Forecast.spendingCycle(plan, dayBefore(start));
+    if (!cycle || !isDate(cycle.start) || !isDate(cycle.end) || cycle.end >= start || cycle.start < known) break;
+    periods.push({ start: cycle.start, end: cycle.end });
+    start = cycle.start;
+  }
+  return periods;
+}
+// A saved close that is not final: provisional, or dated on the period's own last day (saved before closes waited for
+// later evidence). It keeps its row; one complete close may be appended after it. Takes a record's content or metadata.
+function closeNotFinal(close) {
+  return close.closingState === 'provisional' || (isDate(close.asOf) && close.asOf <= close.period.end);
+}
 function captureClosing(input, { now = () => new Date() } = {}) {
   // Rollover seam (issue #818 slice 1): given an already-read private
   // observation, capture the latest closed period as a `closing` record.
@@ -632,9 +650,11 @@ function appendClosing({ destination, enabled = false, input, now } = {}) {
   // and bound by the same private-destination rules as append().
   if (enabled !== true) fail('history-capture-disabled');
   const candidate = captureClosing(input, { now });
+  // The exception is a close that is not final, which a complete one completes.
   const existing = read({ destination }).find(row => row.kind === 'closing'
     && row.period.start === candidate.content.period.start
-    && row.period.end === candidate.content.period.end);
+    && row.period.end === candidate.content.period.end
+    && !(closeNotFinal(row) && candidate.content.closingState === 'complete-at-capture'));
   if (existing) return { status: 'already-captured', ...existing };
   return append({ destination, enabled: true, candidate });
 }
@@ -813,12 +833,20 @@ function planAppend(rows, candidate) {
   const identicalCapture = samePeriod.find(row => row.captureId === candidate.captureId);
   if (identicalCapture) return { status: 'duplicate', row: identicalCapture };
   const kind = candidate.content.kind;
+  // One complete close may follow a period's only close when that one is not final. The earlier row is never touched.
+  // A payday transfer the period already proves must still be in it, dated no later.
+  const closings = samePeriod.filter(row => row.content.kind === 'closing');
+  const proved = samePeriod.filter(row => paydayTransferAmount(row.content) !== null).at(-1);
+  const completes = kind === 'closing' && closings.length === 1 && closeNotFinal(closings[0].content)
+    && candidate.content.closingState === 'complete-at-capture' && !closeNotFinal(candidate.content)
+    && (!proved || (paydayTransferAmount(candidate.content) !== null
+      && candidate.content.publication.paydayTransferDate <= proved.content.publication.paydayTransferDate));
   // A regenerated capture has a new wall-clock ID. Match any retained
   // semantic revision before allowing old evidence to become the newest head.
-  const semanticMatch = samePeriod.find(row => row.content.kind === kind && row.contentKey === key);
+  const semanticMatch = !completes && samePeriod.find(row => row.content.kind === kind && row.contentKey === key);
   if (semanticMatch) return { status: 'duplicate', row: semanticMatch };
   const baseline = samePeriod.find(row => BASELINES.includes(row.content.kind));
-  const singleton = BASELINES.includes(kind) ? baseline : kind === 'closing' ? samePeriod.find(row => row.content.kind === 'closing') : null;
+  const singleton = BASELINES.includes(kind) ? baseline : kind === 'closing' && !completes ? closings[0] : null;
   if (singleton) fail('history-original-or-closing-conflict');
   if (kind === 'plan-amendment' && !baseline) fail('history-baseline-required');
   if (kind === 'actual-correction' && !samePeriod.some(row => row.content.kind === 'closing')) fail('history-closing-required');
@@ -892,7 +920,7 @@ function replayPublication(row) {
   if (digest(actual) !== digest(c.publication)) fail('history-replay-mismatch');
   return actual;
 }
-module.exports = { PAYDAY_TRANSFER_CORRECTION, paydayTransferAmount, paydayCorrection, SCHEMA, LEGACY_SCHEMA, REASONS, KINDS, capture, captureClosing, append, appendClosing,
+module.exports = { PAYDAY_TRANSFER_CORRECTION, paydayTransferAmount, paydayCorrection, closeNotFinal, earlierEndedPeriods, SCHEMA, LEGACY_SCHEMA, REASONS, KINDS, capture, captureClosing, append, appendClosing,
   read, metadata, completeness, sourceCompletenessFor, closingStateFor, replayPublication, isCapturedEngineCommit,
   // Record-contract helpers for other storage backends; no file access.
   contract: Object.freeze({ canonical, digest, safeJson, validateCandidate, planAppend, periodKey, validBankBalances, periodBankBalancesFor, exactCents }) };

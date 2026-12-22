@@ -82,8 +82,8 @@ appends the candidate under the same disabled-by-default, private-destination
 rules as `append`, except that an existing `closing` record for the period is
 a clean `already-captured` no-op instead of a singleton conflict, so a
 rollover trigger may observe the same rollover repeatedly. Only the latest
-closed period is named: earlier missed periods are not backfilled and stay
-not-captured. Besides the CLI `capture-closing` verb, its one automatic
+closed period is named by this seam. The capture-on-refresh writer also tries
+earlier ended periods (below); the scheduled writer never does. Besides the CLI `capture-closing` verb, its one automatic
 caller is the capture-on-refresh writer below, which is off unless the owner
 turns it on.
 
@@ -116,7 +116,12 @@ a malicious process with the same user's filesystem access.
 - `actual-correction`: requires a closing observation and appends another
   revision with a reason for changed posting, categorization, source/config or engine evidence.
 
-Opening baselines and closing observations cannot be replaced. A matching retry
+Opening baselines and final closes cannot be replaced. A close that is not
+final (provisional, or dated on the period's own last day) keeps its row, and
+exactly one `complete-at-capture` close may be appended after it. That close
+must still hold any payday transfer the period already proves. The read side
+serves the complete one; until then it serves the period as `provisional`, with
+no figure of it tagged stronger than estimated (a proved transfer excepted). A matching retry
 returns the existing revision. Identical financial/source content at a later
 fetch/capture clock is a no-op; changed private evidence remains a revision even
 when the published amounts agree. Prior periods without captured originals keep
@@ -502,13 +507,17 @@ capture at rollover below.
   than ten minutes later. Each outcome is logged as
   `{"type":"period-history-capture","closing":<code>,"opening":<code>}`, with
   fixed codes only.
-- A period's closing is captured once and never upgraded. It is recorded as
-  `provisional` unless its gates pass at that capture (for example, when the
-  refresh's posted window does not reach the period's start), and a later
-  refresh leaves it as it is.
+- An incomplete close is refused while its period is the latest ended one. At
+  the next payday a period still without a close is saved as `provisional`,
+  unless the read itself was cut short. A later complete reading then appends
+  one complete close.
 - If nobody opens Atlas near a payday, a late refresh still records the close,
-  and the opening is `first-observed`. A period with no refresh at all before
-  the next one ends is never captured (no backfill).
+  and the opening is `first-observed`. An earlier ended period with no final
+  close is tried again on each capture, back to the earliest period the archive
+  knows and as far as Forecast publishes (six completed periods). One capture
+  takes at most one missing and one provisional period, in turn, so the
+  archive's single session is released quickly; `remaining: true`
+  in the outcome means more is left for the next visit.
 - Engine identity: when `.git` exists, the capture must resolve this checkout's
   HEAD and verify the engine files are clean. With no `.git`, a Render runtime
   (`RENDER=true`) can supply its 40-hex `RENDER_GIT_COMMIT`. Capture records file

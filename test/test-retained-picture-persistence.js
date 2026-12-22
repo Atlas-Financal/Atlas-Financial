@@ -262,6 +262,22 @@ test('R9 the archive release saves the newest clear picture, without another ref
   assert.equal(reboot.observations.readClearDisplay(CONTEXT).checkedAt, latest);
 });
 
+test('R9a a page read that takes the session right after a long capture does not cost the save', async () => {
+  const db = fakeDatabase(), gate = SessionGate.create(), capture = gate.tryAcquire();
+  const observations = Memory.create(), notice = busyNotice(quiet());
+  const store = Pictures.create({ env: ENV, observations, open: db.open, gate, log: notice.log,
+    sessionWaitMs: 7000, busyRetryWaitMs: 20000 });
+  observations.publish('k', evidence, display(complete()));
+  const saved = store.offer(ENV);
+  await notice.busy;
+  await settle(); // the save is now waiting for the capture to finish
+  capture();
+  const read = gate.tryAcquire(); // the page's read is next, and holds the session longer than a validation takes
+  setTimeout(read, 5000);
+  await saved;
+  assert.deepEqual(db.writes.map(row => row.checkedAt), [goodAt], 'saved after the short read, not dropped');
+});
+
 test('R9b a release after the retry bound does not write or spin', async () => {
   const db = fakeDatabase();
   const gate = SessionGate.create(), release = gate.tryAcquire();

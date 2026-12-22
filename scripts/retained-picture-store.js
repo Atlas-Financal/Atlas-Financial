@@ -500,7 +500,8 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     return result.status === 'busy';
   }
   // A busy attempt retains only one intent. After the holder releases, read
-  // the current clear slot again and attempt once, without another gate wait.
+  // the current clear slot again and attempt once more, with the ordinary short
+  // session wait: a page read may take the session first.
   // A timeout or I/O failure does not schedule recurring work.
   function offer(callerEnv) {
     env = callerEnv || baseEnv;
@@ -512,7 +513,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
       if (!busy) return;
       const released = await waitForArchiveRelease();
       pending = false; // All offers during this busy chain were coalesced.
-      if (released) await saveNewest(false);
+      if (released) await saveNewest(true);
     }).catch(() => {}).finally(() => {
       saving = false;
       if (pending) { pending = false; offer(env); }
