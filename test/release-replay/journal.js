@@ -11,7 +11,9 @@
 //     Income    planned pay until the deposit posts, then the posted amount. Small deposits count when they land.
 //     Bills     every bill due in the period: planned amount until paid, then what it really cost, nothing left owing.
 //               The phone bill always comes in two pieces, so the rest is held until the second piece arrives.
-//     Budget    one pot: the larger of total budgeted and total spent.
+//     Budget    one pot: the larger of total budgeted and total spent, while the period is open. Once it has ended, what was
+//               spent and nothing more: the unspent part is let go (docs/PRIVATE_PERIOD_HISTORY.md, "What a captured close
+//               is, and what it is not": "Once the period has ended, Forecast deducts what was actually spent").
 //     Credit    for each card, the larger of (its purchases plus interest and fees this period) and its minimum, less what
 //               Budget already counts (its purchases, and a fee the ledger files as spending). A minimum paid from Savings
 //               is given back.
@@ -20,8 +22,9 @@
 //     Unnamed   a card payment with no note lowers Surplus in full until the note arrives.
 //     Line      a line of credit payment reads like a transfer between own accounts; only its note calls it a payment. It is
 //               never neutral: it lowers Surplus once, in full, in the period it leaves, with or without the note.
-//     Closed    a saved close keeps what the page said on its last evening. A name, a note or a bill piece that arrives later
-//               changes nothing in it; the money counts in the period it leaves. Only a late purchase is added (see closed()).
+//     Closed    a saved close keeps what the page said on its last evening, except that the unspent Budget is let go. A name, a
+//               note or a bill piece that arrives later changes nothing in it; the money counts in the period it leaves. Only a
+//               late purchase is added (see closed()).
 //   Tagged goal purchases are paid by Savings, so they are in the goal and not in Budget.
 //
 // HAND at the bottom is typed by hand from the lines, not computed. test/release-replay/run.js checks the two agree
@@ -285,7 +288,7 @@ payCard('2027-01-12', 10000, 'cashback');
 buy('2027-01-13', 10935, 'travel', 'Groceries');
 payCard('2027-01-14', 2000, 'triangle', { minimum: true, due: '2027-01-15', say: 'second piece, the day before payday' });
 
-// Jan 15: the next payday. No sweep this time, so period 6 keeps the surplus it closed with.
+// Jan 15: the next payday. No sweep this time, so period 6 keeps its own surplus.
 add('2027-01-15', 'pay', 190000, null, 'bills', { who: 'main', period: 7 });
 bill('2027-01-15', 'mortgage', 110000, '2027-01-15');
 bill('2027-01-15', 'gym', 2450, '2027-01-15');
@@ -388,14 +391,18 @@ function expected(day, period = periodOf(day), purchasesSeen = day) {
     budget: { target, targets, spent, spentBy, line: budget }, credit: { cards: credit, minimums, charged, total: creditTotal, unnamed }, surplus };
 }
 
-// What a closed period's page says on any later day: its last evening, plus a purchase that reached the ledger late.
-const closed = (period, day) => expected(period.end, period, day);
+// What a closed period's page says on any later day: its last evening with the unspent Budget let go, plus a purchase that
+// reached the ledger late. `surplus` is the period's own; the page shows the payday sweep instead when there was one.
+function closed(period, day) {
+  const e = expected(period.end, period, day), { line, spent } = e.budget;
+  return { ...e, budget: { ...e.budget, line: spent }, surplus: e.surplus + line - spent };
+}
 
 // What a closed period shows as its Surplus: the sweep made on the next payday. With no sweep, the surplus it closed with.
 function closedSurplus(period, day) {
   const swept = LINES.filter(l => l.sweep && l.d === addDays(period.end, 1) && l.d <= day);
   if (swept.length) return sum(swept);
-  return period.n ? expected(period.end, period).surplus : null;
+  return period.n ? closed(period, period.end).surplus : null;
 }
 
 // Savings, poured into the goals in date order. A finished goal claims nothing more.
@@ -473,16 +480,31 @@ const LINE_DAYS = { '2026-11-02': [7000, 89251, 893000], '2026-11-30': [7000, 92
 const GAS_DAYS = { '2026-11-10': [33550, 65950], '2026-11-11': [33550, 65950], '2026-11-12': [31070, 84930] };
 
 // The closed pages, typed by hand: bills paid, all bills, unnamed, Travel paid back, Budget line, closing Savings, Surplus (the
-// payday sweep; period 6 has none and keeps its own).
+// payday sweep; period 6 has none and keeps its own), and the period's own surplus, before any sweep.
+// The Budget line of an ended period is what was spent (docs/PRIVATE_PERIOD_HISTORY.md, "What a captured close is, and what it
+// is not"). Added up from the purchases above, by category; the own surplus is income - bills - 1,100.00 - spent - Credit - unnamed:
+//   1  groceries 356.45 + restaurants 135.15 + fuel 57.10 + pets 45.00 + household 28.30 = 622.00, not the 800.00 budgeted
+//      3,200.00 - 337.49 - 1,100.00 - 622.00 - 125.00 = 1,015.51
+//   2  groceries 519.50 + restaurants 117.60 + fuel 64.80 + pets 129.99 + household 108.45 + unexplained 75.00 = 1,015.34
+//      3,168.00 - 310.70 - 1,100.00 - 1,015.34 - 105.00 - 100.00 = 536.96
+//   3  groceries 296.35 + restaurants 66.75 + fuel 60.05 + pets 62.15 + household 33.33 = 518.63, not 800.00
+//      3,237.40 - 337.49 - 1,100.00 - 518.63 - 70.00 = 1,211.28
+//   4  groceries 406.95 + restaurants 160.85 + fuel 66.40 + pets 208.45 + household 61.00 + the fee 120.00 = 1,023.65
+//      3,150.00 - 204.25 - 1,100.00 - 1,023.65 - 280.00 = 542.10 (662.10 with the switch off); 41.10 less from Dec 20
+//   5  groceries 342.65 + restaurants 79.00 + fuel 53.20 + pets 84.00 + household 39.60 = 598.45, not 800.00
+//      3,200.00 - 364.10 - 1,100.00 - 598.45 - 12.40 = 1,125.05
+//   6  groceries 257.10 + restaurants 86.20 + fuel 49.90 + pets 36.00 + household 45.20 = 474.40, not 850.00
+//      1,900.00 - 227.49 - 1,100.00 - 474.40 - 115.00 = -16.89
+// Also:
 //   2  the Nov 19 payment stays unnamed 100.00 and Travel paid back 0.00, whatever Nov 21 says
 //   3  phone 50.00 paid, 38.00 left: 24.50 + 142.00 + 64.00 + 18.99 + 50.00 = 299.49 of 337.49. The 38.00 leaves in period 4
 //      Travel 612.40 from Savings for the trip + 100.00 = 712.40
 //   4  internet not paid: 24.50 + 104.75 = 129.25 of 204.25. The 75.00 leaves in period 5
 //      Budget 1,023.65, and 1,064.75 from Dec 20 with the late 41.10
 const CLOSED = {
-  1: [33749, 33749, 0, 15000, 80000, 181000, 105000], 2: [31070, 31070, 10000, 0, 101534, 286000, 48000],
-  3: [29949, 33749, 0, 71240, 80000, 244000, 110000], 4: [12925, 20425, 0, 20000, 102365, 354000, 54000],
-  5: [36410, 36410, 0, 15000, 80000, 408000, 100000], 6: [22749, 22749, 0, 10000, 85000, 502500, -39249],
+  1: [33749, 33749, 0, 15000, 62200, 181000, 105000, 101551], 2: [31070, 31070, 10000, 0, 101534, 286000, 48000, 53696],
+  3: [29949, 33749, 0, 71240, 51863, 244000, 110000, 121128], 4: [12925, 20425, 0, 20000, 102365, 354000, 54000, EXTRA_PAYMENT_LOWERS_SURPLUS ? 54210 : 66210],
+  5: [36410, 36410, 0, 15000, 59845, 408000, 100000, 112505], 6: [22749, 22749, 0, 10000, 47440, 502500, -1689, -1689],
 };
 const LATE = { period: 4, from: '2026-12-20', budget: 106475, was: 102365 };
 
@@ -509,9 +531,9 @@ function selfCheck() {
   for (const [day, typed] of Object.entries(GAS_DAYS)) { const e = expected(day); same('gas on ' + day, typed, [e.bills.total, e.surplus]); }
   for (const period of PERIODS.filter(p => p.end < LAST_DAY)) for (let day = addDays(period.end, 1); day <= LAST_DAY; day = addDays(day, 1)) {
     const e = closed(period, day), typed = [...CLOSED[period.n]];
-    if (period.n === LATE.period && day >= LATE.from) typed[4] = LATE.budget;
+    if (period.n === LATE.period && day >= LATE.from) { typed[4] = LATE.budget; typed[7] -= 4110; }
     same(`closed period ${period.n} on ${day}`, typed, [e.bills.paid, e.bills.total, e.credit.unnamed, e.credit.charged.travel.paidBack, e.budget.line,
-      savings(period.end).stock, closedSurplus(period, day)]);
+      savings(period.end).stock, closedSurplus(period, day), e.surplus]);
   }
   for (const day of ['2026-11-22', '2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27']) same('unallocated on ' + day, 114000, savings(day).unallocated);
   for (const [day, typed] of Object.entries(REPAYS_EARLIER)) {

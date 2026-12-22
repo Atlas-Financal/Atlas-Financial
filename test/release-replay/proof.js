@@ -122,6 +122,11 @@ module.exports = function proof({ J, World, ID, ROW, rowOf, usd, facts, brief, r
     openBreak('a late bill counts again in the next period', '2026-12-19', ['Bills line', 'no bill listed that is not due in this period'], p => {
       p.bills['internet@2026-12-17'] = { text: 'internet', amount: 7500, paid: true, part: { paid: null, left: null } };
       p.lines.bills += 7500; p.heads.bills = pair(p.heads.bills.a + 7500, p.heads.bills.b + 7500); p.lines.surplus -= 7500; p.chips[p.key] -= 7500; }),
+    // The unspent 850.00 - 474.40 = 375.60 is let go when the period ends, and not a day before.
+    shutBreak('a close still holds the unspent Budget', sixth, '2027-01-15', ['closed period 6, Budget line', 'period 6 actual surplus'], p => { p.lines.budget = 85000; p.lines.surplus -= 37560; }),
+    shutBreak('a close misses a purchase', sixth, '2027-01-15', ['closed period 6, Budget line', 'period 6 actual surplus'], p => { p.lines.budget -= 3600; p.lines.surplus += 3600; }),
+    shutBreak('a swept close still holds the unspent Budget', third, '2026-12-04', 'closed period 3, Budget line', p => { p.lines.budget = 80000; }),
+    openBreak('an open period lets go of its unspent Budget', '2027-01-14', ['Budget line', 'Surplus after deductions'], p => { p.lines.budget -= 37560; p.lines.surplus += 37560; p.chips[p.key] += 37560; }),
     shutBreak('zero income is blank', sixth, '2027-01-15', 'closed period 6, second pay', p => { p.lines.amanda = null; }),
     shutBreak('the closing Savings balance is today\'s', third, '2026-12-04', 'closed period 3, closing Savings balance', p => { p.heads.savings.a = 354000; }),
     shutBreak('both Credit headings of a close are blank', third, '2026-12-04', 'closed period 3, Credit heading, paid side = its rows and unnamed money', p => { p.creditHead = p.creditPair = { text: '', a: null, b: null }; }),

@@ -267,10 +267,11 @@ function closedPeriod(p, period, day) {
   const word = v => (v === null || v === undefined ? 'absent' : typeof v === 'number' ? usd(v) : v);
   const list = (was, is, keys) => keys.map(k => `\n      ${k}: ${word(was[k])} -> ${word(is[k])}`).join('');
   if (day === J.addDays(period.end, 1) && evening) {
-    // Surplus becomes the payday sweep. The Bills account is a reading of today, so a closed page has none.
-    const closed = brief(p), changed = differ(evening, closed, k => k === 'line surplus' || k === 'card billsacct' || shownPaid.some(([name, b]) => k === `bills row ${name}@${b.due}`)
+    // Surplus becomes the payday sweep. The unspent Budget is let go, so the Budget line may move: it is checked to the cent above.
+    // The Bills account is a reading of today, so a closed page has none.
+    const closed = brief(p), changed = differ(evening, closed, k => k === 'line surplus' || k === 'line budget' || k === 'card billsacct' || shownPaid.some(([name, b]) => k === `bills row ${name}@${b.due}`)
       || (k === 'card bills' && shownPaid.length > 0 && near(p.heads.bills?.a, billsPaid) && near(p.heads.bills?.b, e.bills.total)));
-    check('HIST-01', at + 'first closed page = the evening before', !changed.length, 'no change but Surplus', `${changed.length} figures changed`, n, list(evening, closed, changed));
+    check('HIST-01', at + 'first closed page = the evening before', !changed.length, 'no change but Surplus and the Budget line', `${changed.length} figures changed`, n, list(evening, closed, changed));
   }
   if (before) {
     const lateToday = n === J.LATE.period && day === J.LATE.from;
