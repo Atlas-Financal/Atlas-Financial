@@ -215,18 +215,23 @@ test('a fee beside any receipt, and two payments', async () => {
 
 test('a refund or an unsorted credit is never read as a receipt', async () => {
   const receipt = words('PAYMENT', 43);
-  for (const rows of [
-    [fromBills(43), onFeed(-30, 'Invented grocer', 'Groceries')],
-    [fromBills(43), receipt, onFeed(-30, 'Invented grocer', 'Groceries')],
-    [fromBills(43), onFeed(-43, 'MISC CREDIT', 'Uncategorized')],
-    [fromBills(43), onFeed(-43, 'PAYMENT', null)],
-    [receipt],
-  ]) await shows(rows, 0);
+  // Paid back is the 43 that left Bills for this card (OD-043). A credit on the card adds nothing to it and never stands in for it.
+  for (const credits of [
+    [onFeed(-30, 'Invented grocer', 'Groceries')],
+    [receipt, onFeed(-30, 'Invented grocer', 'Groceries')],
+    [onFeed(-43, 'MISC CREDIT', 'Uncategorized')],
+    [onFeed(-43, 'PAYMENT', null)],
+  ]) {
+    await shows([fromBills(43), ...credits], 43);
+    const alone = await observed(credits);
+    assert.ok(alone.row.endsWith('$0 / $25'), alone.row);
+  }
+  await shows([receipt], 0);
 });
 
-test('a card with a purchase and one of these receipts reads as before', async () => {
+test('a card with a purchase and one of these receipts reads the money sent: 43, also above the 30 bought', async () => {
   const page = await observed([fromBills(43), words('PAYMENT', 43), onFeed(30, 'Invented grocer', 'Groceries')]);
-  assert.ok(page.row.endsWith('$30 / $30'), page.row);
+  assert.ok(page.row.endsWith('$43 / $30'), page.row);
 });
 
 test('a card without a feed: its sheet reads the paid figure its row reads', async () => {
