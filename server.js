@@ -53,8 +53,8 @@ function claimProcessWarmUp() { if (processWarmUpStarted) return false; processW
 function createApplication(options = {}) {
 const environment = options.env || process.env;
 const baseSource = options.baseSource;
-// #818: captured period history for the browser's /data.json only. Off unless
-// ATLAS_PERIOD_HISTORY_CAPTURE=on; attach() never throws or waits on the store.
+// #818: captured period history for the browser's /data.json only. Read whenever the archive is configured, also
+// while ATLAS_PERIOD_HISTORY_CAPTURE holds every write; attach() never throws or waits on the store.
 const periodHistoryRead = require('./scripts/period-history-read.js').create({ env: environment });
 const preactivationOnly = options[PREACTIVATION_BOOT] === true;
 if (preactivationOnly && Object.hasOwn(options, 'settlement')) throw new TypeError('sealed preactivation rejects settlement dependencies');
@@ -1214,7 +1214,7 @@ if (require.main === module) {
     // Period-close capture at rollover (ARCHITECTURE.md "Period-close
     // capture"). Off unless both period-history switches are 'on'; it reads
     // data.json from disk and never touches what a page load is served.
-    require('./scripts/period-history-auto-capture.js').start({ env: process.env,
+    require('./scripts/period-history-auto-capture.js').start({ env: process.env, closeKnown: ServerLiveRefresh.closeKnown,
       loadCanonical: () => JSON.parse(fs.readFileSync(path.join(__dirname, 'data.json'), 'utf8')) });
     for (const signal of ['SIGINT','SIGTERM']) process.once(signal,() => {
       // The composition root owns confirmed custody closure: GAP-1's

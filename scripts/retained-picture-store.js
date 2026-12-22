@@ -167,6 +167,32 @@ function decode(text, onTiming) {
   }
 }
 
+// The picture the servers share, read just before a first close is saved (server-observation-memory.js closeGap). Null:
+// none is saved, or this server has no picture store at all. Without `data`: it cannot be read. Never throws.
+async function readShared(env, open = () => require('./private-period-history-postgres').openRetainedPicturePostgres({ env })) {
+  if (!enabled(env)) return null;
+  let store = null;
+  try {
+    store = await open();
+    const text = await store.readPicture();
+    if (text == null) return null;
+    const saved = JSON.parse(text);
+    return saved.schema === SCHEMA && isObject(saved.picture?.data) ? saved.picture : {};
+  } catch (_) { return {}; }
+  finally { if (store) { try { await store.retire(); } catch (_) { /* The owner retires. */ } } }
+}
+// The record about to replace the saved one, with what the saved one says was shown (joinClosedPeriods): it can be another
+// server's. A saved text that cannot be read is replaced as it is.
+function joined(record, before) {
+  try {
+    const next = JSON.parse(record), earlier = JSON.parse(before)?.picture;
+    if (!earlier) return record;
+    ObservationMemory.joinClosedPeriods(next.picture, [earlier]);
+    const text = JSON.stringify(next);
+    return Buffer.byteLength(text, 'utf8') <= MAX_BYTES ? text : record;
+  } catch (_) { return record; }
+}
+
 // At most one save and one restore can reach this executor at a time per store.
 // No credentials, archive connection or retries belong to the validation worker.
 // `report` is told why a null result is not an answer about the picture: 'timeout' (the worker did not finish in time) or
@@ -494,13 +520,15 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
           current.householdAccountId !== picture.householdAccountId ||
           !isDeepStrictEqual(current.context, picture.context)) return false;
     }
-    const result = await withStore(store => store.writePicture({ checkedAt: picture.checkedAt, record }), wait);
+    const result = await withStore(async store => store.writePicture({ checkedAt: picture.checkedAt,
+      record: joined(record, await store.readPicture()) }), wait);
     if (result.status === 'ok') { savedAt = picture.checkedAt; note(result.value, { validationMs }, workerTiming); }
     else note(result.status === 'busy' ? 'busy' : result.code);
     return result.status === 'busy';
   }
   // A busy attempt retains only one intent. After the holder releases, read
-  // the current clear slot again and attempt once, without another gate wait.
+  // the current clear slot again and attempt once more, with the ordinary short
+  // session wait: a page read may take the session first.
   // A timeout or I/O failure does not schedule recurring work.
   function offer(callerEnv) {
     env = callerEnv || baseEnv;
@@ -512,7 +540,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
       if (!busy) return;
       const released = await waitForArchiveRelease();
       pending = false; // All offers during this busy chain were coalesced.
-      if (released) await saveNewest(false);
+      if (released) await saveNewest(true);
     }).catch(() => {}).finally(() => {
       saving = false;
       if (pending) { pending = false; offer(env); }
@@ -523,5 +551,5 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
 
 module.exports = {
   FLAG, URL_ENV, DIAGNOSTIC_ENV, WORKER_TIMING_MESSAGE, READY_OUTCOMES, ATTEST_STATES, RESTORE_STATES,
-  SCHEMA, MAX_BYTES, VALIDATION_WAIT_MS, RESTORE_VALIDATION_WAIT_MS, enabled, encode, decode, validateOffThread, create,
+  SCHEMA, MAX_BYTES, VALIDATION_WAIT_MS, RESTORE_VALIDATION_WAIT_MS, enabled, encode, decode, readShared, validateOffThread, create,
 };

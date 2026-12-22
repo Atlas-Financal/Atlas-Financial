@@ -3643,6 +3643,9 @@ function classifyOccurrenceHits(key, hits, scheduledAmount) {
     && hit.date === hits[0].date);
   // D126: the short payments tied to one occurrence add up; others at the shop stay spending. Known by the shop only and no set of
   // pieces: a payment of the whole bill wins, else the one nearest the plan is the bill.
+  // The receipt the opening had settled, and every other payment tied to that due date: each counts, once.
+  const settled = sameOccurrence && hits.find(hit => hit.tiedShort?.settled);
+  if (settled) return { unique: { ...combineTwoLegHits(hits), identity: settled.identity, settlesWhen: null, tiedShort: settled.tiedShort }, ambiguous: null };
   const short = sameOccurrence ? hits.filter(hit => hit.tiedShort) : [], whole = hits.filter(hit => !(hit && hit.tiedShort));
   if (short.length && !whole.length) {
     const pieces = short.filter(hit => hit.tiedShort.piece), off = hit => Math.abs(hit.tiedShort.need - hit.observedAmount);
@@ -3825,6 +3828,14 @@ function billPieces(input, rule, tx) {
   return { event, ...picked, usual, only, total: sum(picked.rows.length ? picked.rows : own.rows),
     onTime: picked.rows.some(row => Math.abs(Forecast.diffDays(row.date, event.date)) <= OFF_DUE_BILL_DAYS) };
 }
+// The opening says a due date is paid, not by which receipt: the payment tied to the bill that had posted by then is that receipt (known by
+// its shop only: when it is the one payment there), and keeps paying that due date at its own amount when the bill's price changes.
+function openingSettledReceipt(rule, tx, { id, date }, plan, transactions) {
+  const near = row => hasPostedReceipt(row) && lunchMoneyDebitAmount(row.amount) > 0
+    && Math.abs(Forecast.diffDays(row.date, date)) <= LINKED_BILL_DAYS && transactionIdentityEvidence(row, rule);
+  return hasPostedReceipt(tx) && (billPieceLinked(rule, tx) || (!billTieWithdrawn(tx) && near(tx) && transactions.filter(near).length === 1))
+    && (plan.opening?.representedEvents || []).some(row => row?.id === id && row.date === date && tx.date <= (row.effectiveAsOf || plan.opening.asOf));
+}
 // D126: a payment below the plan is its bill's, at what was paid, when a note, a recurring link or the bill's own payee history
 // ties it: null, or the plan, the pieces to expect and whether this is one of the pieces. The amount alone never ties, and
 // neither does payee history (recentPaid, or earlier pieces) where the shop also sold other things.
@@ -3832,6 +3843,8 @@ function shortBillTie(rule, tx, amount, occurrence, recentPaid, input) {
   const need = Math.abs(Number(occurrence.amount));
   // A "two legs, one leg settles" rule is asked only for a bill known to come in pieces.
   const legs = !!input && rule.singleLegSettles === true && rule.sameAccountSplitLegs === true && rule.settlesWhen === SETTLES_WHEN_TWO_LEG_SUM;
+  if (input && occurrence.kind === 'bill' && (legs || !billAmountRuleExempt(rule)) && !billDebitWithinRange(rule, amount, need, recentPaid)
+    && openingSettledReceipt(rule, tx, occurrence, input.plan, input.transactions || [])) return { need, usual: 0, piece: true, settled: true };
   if (occurrence.kind !== 'bill' || (billAmountRuleExempt(rule) && !legs)
     || !(amount > 0 && amount + BILL_SETTLE_ROUNDING + IDENTITY_AMOUNT_EPSILON < need)) return null;
   const linked = billPieceLinked(rule, tx), stored = storedBillPiece(input, rule, tx);
@@ -6104,7 +6117,11 @@ function representedEventHitGroups(input) {
     }
   }
   const nearShared = new Set([...nearKeysByTx.values()].filter(keys => keys.size > 1).flatMap(keys => [...keys]));
-  for (const [key, hits] of eventHits) {
+  // A payment the bank returned pays nothing, alone or beside the payment made again for that due date.
+  const returnsIn = hits => returnedBillPairs(input.transactions || [], hits, input.plan, rules, input.transactionWindow, input.asOf);
+  const billReturns = returnsIn([...eventHits.values()].flat());
+  for (const [key, found] of eventHits) {
+    const hits = found.filter(hit => !billReturns.has(hit?.providerTransactionId));
     if (nearShared.has(key) || offDueShared?.has(key) || ownerShared?.has(key)) {
       ambiguous.push({ key, id: hits[0] && hits[0].id, date: hits[0] && hits[0].date, hits,
         reason: 'transaction-consumed-twice' });
@@ -6293,7 +6310,7 @@ function representedEventHitGroups(input) {
     nameOnlyBillPayments.push(row);
   }
   nameOnlyBillPayments.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
-  const billReturns = returnedBillPairs(input.transactions || [], uniqueOnce, input.plan, rules, input.transactionWindow, input.asOf);
+  for (const [id, mate] of returnsIn(uniqueOnce)) billReturns.set(id, mate);
   const surviving = billReturns.size
     ? uniqueOnce.filter(hit => !billReturns.has(hit.providerTransactionId)) : uniqueOnce;
   return { unique: surviving.map(hit => {
@@ -7506,12 +7523,13 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
     const start = paydayFromPlan(plan, debit.date);
     if (!start || window.startDate > start || aboveRangeIdentityConflict(owner[0], debit)
         || aboveRangeIdentityConflict(owner[0], credit)) continue;
-    const accepted = hits.filter(hit => hit.id === owner[0].eventId && hit.date >= start && hit.date <= asOf
+    const accepted = hits.filter(hit => hit.id === owner[0].eventId && hit.date >= start
       && paydayFromPlan(plan, hit.date) === start
       && hit.providerAccountId === debit.providerAccountId && hit.observedAmount === debit.amount
       && ['chequing-a', 'chequing-b'].includes(hit.atlasAccountId) && candidateTransactionIds(hit).length === 1);
-    if (accepted.length !== 1) continue;
-    const [hit] = accepted;
+    // Paid again at the same amount: the receipt that came back is this debit's own.
+    const own = accepted.filter(hit => hit.providerTransactionId === debit.providerTransactionId), [hit, other] = own.length ? own : accepted;
+    if (!hit || other) continue;
     if (hit.providerTransactionId !== debit.providerTransactionId
         && (hit.postingDateRelation !== LM_MATCHED_RELATION || hit.postingDate <= credit.date
           || debit.date !== hit.date)) continue;

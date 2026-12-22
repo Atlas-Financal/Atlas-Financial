@@ -21,7 +21,7 @@
 // Expected figures come from the invented rows (the purchase and the minimum), never from the code under test.
 // Amendment 3.8 (TL 2026-12-18, CORE1-r4 R36; SWITCH2i re-point) replaces OD-088's unpaid-minimum spill: the 2.11 grocery already in
 // the household budget offsets the 34.42 minimum in Credit, so the dated reading deducts 34.42 − 2.11 = 32.31. The undated fallback
-// keeps the full 34.42 (cautious, as Revised A1 intends), so it is stricter than the dated reading by exactly the 2.11 offset.
+// deducts the same, the purchase counted once; what the missing date still takes away is the card's Spent (Revised A1).
 // Retired row (RETIRE.md, amendment 3.8): the precondition that the purchase 'does not cancel the unpaid minimum' (OD-088).
 const assert = require('node:assert/strict');
 const { date, providerId, world } = require('./household');
@@ -107,11 +107,12 @@ async function proveCardMatchProvenDate() {
   assert.equal(refused.line.spent.amount, null);
   assert.ok(refused.line.spent.reasons.includes('account-date-evidence-unavailable'),
     'control: an unproven MATCH date is still refused');
-  // The dated reading offsets the 2.11 (3.8); the undated fallback keeps the full minimum, so it is stricter by exactly that 2.11.
-  assert.equal(refused.line.deduction.amount, MINIMUM,
-    'control: the fallback deducts the full minimum, as Revised A1 intends');
-  assert.equal(cents(held.bad) - cents(refused.bad), cents(PURCHASE),
-    'control: the fallback is stricter than the dated reading by exactly the purchase the dated reading offsets (amendment 3.8)');
+  // 3.8: the 2.11 is in the household budget with or without a balance date, so it is counted once here too: 34.42 − 2.11.
+  assert.equal(cents(refused.line.deduction.amount), cents(MINIMUM) - cents(PURCHASE),
+    'control: the undated reading counts the purchase once too (amendment 3.8)');
+  assert.ok(Number.isFinite(refused.bad), 'control: the undated reading still prints Balance After Deductions');
+  assert.equal(cents(held.bad) - cents(refused.bad), 0,
+    'control: so both readings leave the same Balance After Deductions (amendment 3.8)');
 
   // Control: a marker carried in saved data is never reused.
   const carried = await read({ payment: true, undated: true, carriedMarker: true });

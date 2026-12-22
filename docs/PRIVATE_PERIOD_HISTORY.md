@@ -82,8 +82,8 @@ appends the candidate under the same disabled-by-default, private-destination
 rules as `append`, except that an existing `closing` record for the period is
 a clean `already-captured` no-op instead of a singleton conflict, so a
 rollover trigger may observe the same rollover repeatedly. Only the latest
-closed period is named: earlier missed periods are not backfilled and stay
-not-captured. Besides the CLI `capture-closing` verb, its one automatic
+closed period is named by this seam. The capture-on-refresh writer also tries
+earlier ended periods (below); the scheduled writer never does. Besides the CLI `capture-closing` verb, its one automatic
 caller is the capture-on-refresh writer below, which is off unless the owner
 turns it on.
 
@@ -108,13 +108,25 @@ a malicious process with the same user's filesystem access.
 - `plan-amendment`: requires an existing baseline, separate `declaredAt` and
   `effectiveFrom`, a revision reason, and preserves that baseline. Those are caller-supplied owner
   evidence, not inferred approval or a new policy authoring path.
-- `closing`: one observed publication after period end; as-of must reach its
-  end. Source coverage and native unavailable values can remain incomplete.
+- `closing`: one observed publication after period end. Its as-of and both
+  chequing balances must be dated after the period's last day. A reading still
+  dated on that day (payday morning, before the bank feed updates) is refused
+  as `history-closing-date-invalid` and tried again that day or later. Source coverage and native unavailable values can remain incomplete.
   A paginated-complete fetch does not prove all bank postings are final.
 - `actual-correction`: requires a closing observation and appends another
   revision with a reason for changed posting, categorization, source/config or engine evidence.
+  The automatic payday-transfer correction is judged on the proof of that
+  transfer: both sides posted and paired, in a read that was not cut short and
+  shows the period's income. Its own completeness label may still say
+  `incomplete` for an unrelated bill.
 
-Opening baselines and closing observations cannot be replaced. A matching retry
+Opening baselines and final closes cannot be replaced. A close that is not
+final (provisional, or dated on the period's own last day) keeps its row, and
+exactly one `complete-at-capture` close may be appended after it. That close
+must still hold any payday transfer the period already proves. The read side
+serves the complete one; until then it serves the row it has. No figure of a row
+saved as `provisional` is tagged stronger than estimated (a proved transfer
+excepted); a row saved as complete is served exactly as saved. A matching retry
 returns the existing revision. Identical financial/source content at a later
 fetch/capture clock is a no-op; changed private evidence remains a revision even
 when the published amounts agree. Prior periods without captured originals keep
@@ -144,8 +156,8 @@ are not a planner input.
   or publication gap stays `provisional` even after the date passes.
   **Complete-at-capture means complete against the declared scope at the time
   of capture, after the period closed.** It does not mean every bank posting
-  is final. The existing `closing`-kind gate (capture after the period end,
-  as-of reaching the end) is unchanged and separate from this label.
+  is final. The `closing`-kind gate (capture after the period end, evidence
+  dated after it) is separate from this label.
 - `sourceCompleteness: { status, reasons[] }`. This is declared evidence
   coverage at capture, not final household truth. `status` is `complete` only
   when `reasons` is empty. Otherwise it is `incomplete`. Reasons use a fixed,
@@ -300,6 +312,10 @@ contains provider text from that capture's evidence:
   fixed identity strings. A budget-row label exactly equal to a category name is
   allowed, because Forecast's fixed budget labels ("Groceries", "Fuel") share
   that vocabulary.
+- A projected value that is exactly one of Atlas's own headings ("Other
+  spending", "This Pay Period", "Oct 9–Oct 22") is code vocabulary, not a leak,
+  so a category called "Other", "Pay" or "Oct" never refuses a save. Any other
+  text in the same place is still checked.
 - A projected value that is exactly an owner plan string, and provider text that
   is exactly an owner plan string, are owner vocabulary and are not leaks.
 
@@ -500,13 +516,30 @@ capture at rollover below.
   than ten minutes later. Each outcome is logged as
   `{"type":"period-history-capture","closing":<code>,"opening":<code>}`, with
   fixed codes only.
-- A period's closing is captured once and never upgraded. It is recorded as
-  `provisional` unless its gates pass at that capture (for example, when the
-  refresh's posted window does not reach the period's start), and a later
-  refresh leaves it as it is.
+- A close is not saved from a reading that lacks a purchase the ended period had
+  shown (a bank list can drop one for a day and bring it back), and not while
+  nobody can say what the period had shown: the server started after the period
+  ended and has no saved picture from its last day or later. The close waits, at
+  most three days after the period's end, and is then saved once. The scheduled
+  save below asks the same question of its own reading. The saved picture keeps
+  the two lists this needs (`liveOverlay.closedPeriods.lost` and `.missing`,
+  row references and times only), so a restart does not lose them. Two servers
+  share that picture: each save of a close first reads it again and adds what it
+  says to what its own server knows, and a new picture takes over the lists of
+  the one it replaces. If it cannot be read, the close waits the same three days
+  at most. An archive that has never held a row is the one exception to the
+  second reason.
+- An incomplete close is refused while its period is the latest ended one. At
+  the next payday a period still without a close is saved as `provisional`,
+  unless the read itself was cut short. A later complete reading then appends
+  one complete close.
 - If nobody opens Atlas near a payday, a late refresh still records the close,
-  and the opening is `first-observed`. A period with no refresh at all before
-  the next one ends is never captured (no backfill).
+  and the opening is `first-observed`. An earlier ended period with no final
+  close is tried again on each capture, back to the earliest period the archive
+  knows and as far as Forecast publishes (six completed periods). One capture
+  takes at most one missing and one provisional period, in turn, so the
+  archive's single session is released quickly; `remaining: true`
+  in the outcome means more is left for the next visit.
 - Engine identity: when `.git` exists, the capture must resolve this checkout's
   HEAD and verify the engine files are clean. With no `.git`, a Render runtime
   (`RENDER=true`) can supply its 40-hex `RENDER_GIT_COMMIT`. Capture records file
@@ -619,8 +652,10 @@ opening, or the close plus the released hold. Acceptance 5.8 reads the
 last-day figure as the close and stays open for that decision.
 
 `scripts/period-history-read.js` attaches the archive's records to the
-browser's `/data.json` as `periodHistory`. It is off unless
-`ATLAS_PERIOD_HISTORY_CAPTURE` is exactly `on`, the same switch as capture.
+browser's `/data.json` as `periodHistory` whenever the archive database is
+configured. Any `ATLAS_PERIOD_HISTORY_CAPTURE` value but exactly `on` blocks every
+write to the archive and the saved picture, but not this read. Exactly `hold`
+blocks this read too: every past period is then shown as unavailable.
 `withHistory()` never throws and never waits on the store. It serves the last
 completed read, or nothing, and starts one background read when that read is
 older than ten minutes. A failed or slow read serves the page exactly as it

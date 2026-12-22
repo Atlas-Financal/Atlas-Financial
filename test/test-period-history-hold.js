@@ -22,7 +22,8 @@ const currency = /\$\s*[\d,]/;
 const quiet = () => {};
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const settings = mode => ({ [Read.FLAG]: mode, [Auto.FLAG]: 'on', [Retained.URL_ENV]: 'invented' });
-const offlineReader = mode => Read.create({ env: settings(mode),
+// 'off' stands for a household without an archive: nothing saved to show, so the page is Forecast's own.
+const offlineReader = mode => Read.create({ env: mode === 'off' ? { ...settings(mode), [Retained.URL_ENV]: '' } : settings(mode),
   openStore: () => assert.fail('unexpected archive open'), log: quiet });
 
 function observe(world) {
@@ -187,6 +188,10 @@ async function savedCloseReplay() {
   assert.equal(opens, 1, 'hold neither reads nor evicts the cached close');
   env[Read.FLAG] = 'on';
   assert.deepEqual(await printed(archive.withHistory(source), START), originalPage, 'unhold restores the corrected close');
+  for (const mode of ['off', 'HOLD', ' hold ', 'hold\n', undefined]) {
+    env[Read.FLAG] = mode;
+    assert.deepEqual(await printed(archive.withHistory(source), START), originalPage, 'saving is off, the saved close still shows: ' + mode);
+  }
   console.log('PASS preattached and cached corrected close hidden, same page after release');
 }
 
@@ -202,9 +207,7 @@ async function main() {
   assert.deepEqual(heldData.periodHistoryStatus, { status: 'unavailable', reason: 'history-held' }, 'reader hunk: exact hold marker');
   assert(!Object.hasOwn(heldData, 'periodHistory'), 'reader hunk: preattached history is removed');
   assert.equal(injected.periodHistory.length, 1, 'reader leaves the input intact');
-  for (const mode of ['off', 'HOLD', ' hold ', 'hold\n', undefined]) {
-    assert.equal(offlineReader(mode).withHistory(injected), injected, 'non-exact hold leaves the document intact');
-  }
+  assert.equal(off.withHistory(injected), injected, 'no archive: the document is left intact');
 
   for (const [label, data, key, expected] of [
     ['reconstruction', known.data, PAST, 1400],

@@ -15308,9 +15308,9 @@
     for (const view of views) {
       if (!view || !(view.timelineRole === 'past' || view.lookback === true)) continue;
       const same = records.filter(record => record.content.period.start === view.start && record.content.period.end === view.end);
-      const closing = same.filter(record => record.content.kind === 'closing')
-        .sort((a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt)))[0];
-      if (!closing) { markUnavailable(view); if (!unavailable) recordPeriodSnapshot(view, same, BASELINE_KINDS); continue; }
+      // A close first saved after the next period had ended too waits until nothing can rebuild this one: a finished period keeps what it showed.
+      const closing = same.filter(({ content }) => content.kind === 'closing' && !(Array.isArray(view.bills) && views.some(next => next?.start > view.end && next.end < content.asOf))).sort((a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt)))[0];
+      if (!closing) { markUnavailable(view); if (!unavailable) recordPeriodSnapshot(view, same, [...BASELINE_KINDS, 'closing']); continue; }
       const earlier = same.filter(record => BASELINE_KINDS.includes(record.content.kind)
         && String(record.capturedAt) <= String(closing.capturedAt))
         .sort((a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt))).pop() || null;

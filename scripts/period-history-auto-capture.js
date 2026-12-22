@@ -105,11 +105,11 @@ async function observeLive(canonical, env, signal) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), OBSERVATION_TIMEOUT_MS);
   if (signal) { if (signal.aborted) controller.abort(); else signal.addEventListener('abort', () => controller.abort(), { once: true }); }
-  let check = null;
+  let check = null, data = null;
   try {
-    await Live.applyForServer(canonical, env, { signal: controller.signal, onObservation: value => { check = value; } });
+    data = await Live.applyForServer(canonical, env, { signal: controller.signal, onObservation: value => { check = value; } });
   } finally { clearTimeout(timer); }
-  return check;
+  return check && { ...check, data };
 }
 async function openArchive(env) {
   return require('./private-period-history-postgres').openPeriodHistoryPostgres({ env });
@@ -122,16 +122,19 @@ async function openArchive(env) {
 // connect while it is held, is refused before any provider request, and once
 // the session ends finds the closing already saved. Exported for tests;
 // production reaches it only through the worker below. Never throws.
-async function runOnce({ canonical, env, period, windowStart, openStore = () => openArchive(env), observe = observeLive,
+// `known`: what the server had shown of the period (server-live-refresh closeKnown); its rule is the refresh's (closeGap).
+async function runOnce({ canonical, env, period, windowStart, known, readShared, openStore = () => openArchive(env), observe = observeLive,
   buildInput = Capture.inputFor, now } = {}) {
   const History = require('./private-period-history');
-  let store = null;
+  let store = null, rows = [];
   try {
     if (!period || !isDay(period.start) || !isDay(period.end)
       || typeof windowStart !== 'string' || Number.isNaN(Date.parse(windowStart))) return { closing: 'not-due', provider: false };
+    const shared = known && await (readShared || require('./retained-picture-store').readShared)(env);
     try {
       store = await openStore();
-      if ((await store.read()).some(row => sameKey(row, period))) return { closing: 'already-captured', provider: false };
+      rows = await store.read();
+      if (rows.some(row => sameKey(row, period))) return { closing: 'already-captured', provider: false };
     } catch (error) { return { closing: code(error, 'history-store-unavailable'), provider: false }; }
     // The archive session is the cross-instance lock, so the observation lives
     // only while this instance holds it. The connection owner calls onLoss
@@ -176,6 +179,12 @@ async function runOnce({ canonical, env, period, windowStart, openStore = () => 
     // later clean refresh offer) can still save a complete one.
     const completeness = candidate.content.sourceCompleteness;
     if (!completeness || completeness.status !== 'complete') return { closing: 'history-closing-incomplete', provider: true };
+    if (known) {
+      const Memory = require('./server-observation-memory');
+      if (Capture.mustWait(check.data ? Memory.closeGap(known, Memory.periodPurchases(check.data), shared) : 'unseen', rows)) {
+        return { closing: 'history-closing-incomplete', provider: true };
+      }
+    }
     try {
       const appended = await store.append({ enabled: true, candidate });
       return { closing: appended && typeof appended.status === 'string' ? appended.status : 'history-capture-failed', provider: true };
@@ -188,13 +197,14 @@ async function runOnce({ canonical, env, period, windowStart, openStore = () => 
 }
 
 if (!isMainThread && workerData && workerData.periodHistoryAutoCapture === true) {
-  runOnce({ canonical: workerData.canonical, env: process.env, period: workerData.period, windowStart: workerData.windowStart })
+  runOnce({ canonical: workerData.canonical, env: process.env, period: workerData.period, windowStart: workerData.windowStart,
+    known: workerData.known })
     .then(message => parentPort.postMessage(message));
 }
 
 // Main-thread owner: one attempt at a time, the session gate shared with the
 // archive read and the capture-on-refresh writer, and the per-day bound.
-function create({ env = process.env, loadCanonical, clock = () => Date.now(), log = line => console.log(line),
+function create({ env = process.env, loadCanonical, closeKnown, clock = () => Date.now(), log = line => console.log(line),
   run, spawn, workerTimeoutMs = WORKER_TIMEOUT_MS, gate = SessionGate.shared } = {}) {
   const Forecast = require('../public/forecast');
   const bootedAt = clock();
@@ -239,7 +249,8 @@ function create({ env = process.env, loadCanonical, clock = () => Date.now(), lo
       running = mine = true;
       triedSlot = slot.key;
       let outcome = null;
-      try { outcome = await launch({ canonical, period, windowStart: new Date(slot.opened).toISOString() }); } catch (_) { outcome = null; }
+      try { outcome = await launch({ canonical, period, windowStart: new Date(slot.opened).toISOString(),
+        ...(closeKnown ? { known: closeKnown(canonical, env, period.end) } : {}) }); } catch (_) { outcome = null; }
       const provider = !outcome || outcome.provider !== false;
       const closing = outcome && typeof outcome.closing === 'string' ? outcome.closing : 'history-capture-failed';
       if (SAVED.has(closing)) savedKey = key;

@@ -329,7 +329,13 @@ if (!isMainThread) {
     const categories = (canonical.plan?.budget?.categories || []).map(row => ({
       id: row.id, from: row.from, class: row.class,
     }));
-    return { accountMap: map, categoryMapping: categories };
+    // Without blank fields: a saved picture's identity went through JSON, which drops them, and must still compare equal.
+    return JSON.parse(JSON.stringify({ accountMap: map, categoryMapping: categories }));
+  }
+  // What this server has shown of the period that ended on `end`, for the timed save's own reading (closeGap). If that
+  // cannot be answered, nobody can say.
+  function closeKnown(canonical, env, end) {
+    try { return observations.closeKnown(displayKey(canonical, env), end); } catch (_) { return { end, refs: [], unseen: true }; }
   }
   function unresolvedIncomeHold(data) {
     return ObservationMemory.planWithheld(data)
@@ -492,8 +498,10 @@ if (!isMainThread) {
   function lostObservedPurchase(canonical, env, result, accountId) {
     try {
       if (!Credentials.envToken(env || process.env) || !ObservationMemory.completeTransactionCohort(result?.data)) return false;
-      return observations.lostPurchases(displayKey(canonical, env), accountId || null, result.data,
-        result.check?.checkedAt, result.check?.cashEvidenceAt).length > 0;
+      const context = displayKey(canonical, env);
+      return observations.emptiedList(context, accountId || null, result.data)
+        || observations.lostPurchases(context, accountId || null, result.data,
+          result.check?.checkedAt, result.check?.cashEvidenceAt).length > 0;
     } catch (_) { return false; }
   }
   // True only for a failed provider check attempted within the retry gap. A
@@ -888,11 +896,13 @@ if (!isMainThread) {
         if (olderThanHeld) {
           // Held evidence, replay evidence, receipts and the replay hold stay exactly as they were.
         } else if (!job.evidence && result?.data) {
-          let published = false;
+          let published = false, closeWaits = false;
           if (job.cacheable && metadata.readable && matches && result.check?.qualified === true && result.check.evidence && !heldRowOnly
             && Forecast.financialDate(result.check.checkedAt) === financialDay()) {
             try {
               const accountId = result.check.householdAccountId;
+              // Asked before the new picture replaces the one that saw the ended period's last purchases.
+              closeWaits = completeDisplay && observations.closeWaits(displayKey(canonical, env), accountId || null, result.data);
               observations.publish(job.context, result.check.evidence, completeDisplay && accountId && result.check.credentialSource === 'env' ? {
                 context: displayKey(canonical, env), householdAccountId: accountId, lastBudgetAccountId: accountId, credentialSource: 'env',
                 checkedAt: result.check.checkedAt, planFingerprint: planFingerprint(canonical), data: result.data,
@@ -918,7 +928,8 @@ if (!isMainThread) {
             if (completeDisplay && (checked.householdAccountId ?? null) === (job.householdAccountId ?? null)
                 && observations.admitCapture(job.context, job.day, job.householdAccountId,
                   checked.checkedAt, checked.evidence.payload?.fetchedAt)) {
-              periodCapture.offer({ canonical, evidence: checked.evidence, env, day: job.day, transferPeriods: result.transferPeriods });
+              periodCapture.offer({ canonical, evidence: checked.evidence, env, day: job.day, transferPeriods: result.transferPeriods,
+                ...(closeWaits ? { closeWaits } : {}) });
             }
             // Save the last good picture when this publication made a newer one. Nothing served waits on it.
             retainedPictures.offer(env);
@@ -1491,6 +1502,6 @@ if (!isMainThread) {
       if (fresh) startJob(job, input, workerEnv);
     });
   }
-  module.exports = { serve, servePage, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
+  module.exports = { serve, servePage, displayKey, closeKnown, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
     FAILED_CHECK_RETRY_GAP_MS, PAGE_SLOT_MILESTONES };
 }

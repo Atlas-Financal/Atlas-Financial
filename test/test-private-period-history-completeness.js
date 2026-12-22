@@ -495,19 +495,25 @@ try {
     const lateDay = capture(pstInput('2025-02-14', 'first-observed', { fetchedAt: '2025-02-15T07:58:00Z', capturedAt: '2025-02-15T07:59:00Z' }));
     assert.equal(lateDay.content.closingState, 'provisional');
     assert.ok(reasonsOf(lateDay).includes('transport:source-fetched-before-cutoff'));
-    // Fetched 23:59, captured 00:00: the capture clock is not the cutoff.
-    const straddle = capture(pstInput('2025-02-14', 'closing', { fetchedAt: '2025-02-15T07:59:00Z', capturedAt: '2025-02-15T08:00:00Z' }));
+    // Fetched 23:59, captured 00:00: the capture clock is not the cutoff. No close is saved from it at all, and the
+    // label a baseline would carry is still provisional.
+    const straddled = { fetchedAt: '2025-02-15T07:59:00Z', capturedAt: '2025-02-15T08:00:00Z' };
+    rejects(() => capture(pstInput('2025-02-14', 'closing', straddled)), 'history-closing-date-invalid');
+    const straddle = capture(pstInput('2025-02-14', 'first-observed', straddled));
     assert.equal(straddle.content.closingState, 'provisional');
     assert.deepEqual(transport(straddle), ['transport:source-fetched-before-cutoff']);
     assert.deepEqual(straddle.content.cutoff, { rule: 'household-day', end: '2025-02-14', tz: 'America/Vancouver' });
     // Date gate open but missing income: still provisional.
-    const midnightGap = capture(pstInput('2025-02-15', 'closing', { fetchedAt: '2025-02-15T08:00:00Z', capturedAt: '2025-02-15T08:01:00Z' }));
+    // (This invented bank balance is stamped one minute before the fetch: fetched exactly at midnight it is still
+    // dated the last day, and no close is saved from it.)
+    rejects(() => capture(pstInput('2025-02-15', 'closing', { fetchedAt: '2025-02-15T08:00:00Z', capturedAt: '2025-02-15T08:01:00Z' })), 'history-closing-date-invalid');
+    const midnightGap = capture(pstInput('2025-02-15', 'closing', { fetchedAt: '2025-02-15T08:01:00Z', capturedAt: '2025-02-15T08:02:00Z' }));
     assert.equal(midnightGap.content.sourceCompleteness.status, 'incomplete');
     assert.equal(midnightGap.content.closingState, 'provisional');
     assert.deepEqual(transport(midnightGap), []);
     // Same midnight clocks with complete declared scope: complete-at-capture.
     const midnightComplete = capture(pstInput('2025-02-15', 'closing', {
-      settleIncome: true, fetchedAt: '2025-02-15T08:00:00Z', capturedAt: '2025-02-15T08:01:00Z',
+      settleIncome: true, fetchedAt: '2025-02-15T08:01:00Z', capturedAt: '2025-02-15T08:02:00Z',
     }));
     assert.deepEqual(midnightComplete.content.sourceCompleteness, { status: 'complete', reasons: [] });
     assert.equal(midnightComplete.content.closingState, 'complete-at-capture');
@@ -522,13 +528,14 @@ try {
     const before = capture(input('2025-03-14', 'first-observed', { start: START, incomeAnchor: START, fetchedAt: '2025-03-15T06:59:00Z' }));
     assert.deepEqual([before.content.period.end, before.content.closingState], ['2025-03-14', 'provisional']);
     // Date gate open, income unsettled: provisional.
-    const afterGap = capture(input('2025-03-15', 'closing', { start: START, incomeAnchor: START, fetchedAt: '2025-03-15T07:00:00Z' }));
+    rejects(() => capture(input('2025-03-15', 'closing', { start: START, incomeAnchor: START, fetchedAt: '2025-03-15T07:00:00Z' })), 'history-closing-date-invalid');
+    const afterGap = capture(input('2025-03-15', 'closing', { start: START, incomeAnchor: START, fetchedAt: '2025-03-15T07:01:00Z' }));
     assert.equal(afterGap.content.sourceCompleteness.status, 'incomplete');
     assert.deepEqual([afterGap.content.closingState, afterGap.content.cutoff.end], ['provisional', '2025-03-14']);
     assert.deepEqual(transport(afterGap), []);
     // Same PDT midnight with complete declared scope: complete-at-capture.
     const afterComplete = capture(input('2025-03-15', 'closing', {
-      start: START, incomeAnchor: START, settleIncome: true, fetchedAt: '2025-03-15T07:00:00Z',
+      start: START, incomeAnchor: START, settleIncome: true, fetchedAt: '2025-03-15T07:01:00Z',
     }));
     assert.deepEqual(afterComplete.content.sourceCompleteness, { status: 'complete', reasons: [] });
     assert.deepEqual([afterComplete.content.closingState, afterComplete.content.cutoff.end],
@@ -577,12 +584,12 @@ try {
     rejects(() => capture(late(true)), 'history-forecast-capture-failed');
   });
 
-  check('the automatic rollover entry point (captureClosing) judges freshness against the closing day', () => {
-    // ChatGPT 7104424942 / Codex 4667268047 on #1606: the rollover fetch and
-    // opening are Feb 15. Balances all dated Feb 14, the period's last day,
-    // are a valid close and must be captured through captureClosing, not only
-    // through capture(). One account dated Feb 13, before the closing day,
-    // is the lagging-sibling defect and is refused.
+  check('the automatic rollover entry point (captureClosing) needs balances dated after the closing day', () => {
+    // The rollover fetch and opening are Feb 15. Balances dated Feb 14, the
+    // period's last day, were accepted as a close (#1606). The switch
+    // rehearsal showed that such a close can miss late postings and is then
+    // final, so they are refused and the close waits for a later reading.
+    // One account dated Feb 13, before the closing day, is still refused.
     const rollover = (dates) => {
       const x = input('2025-02-15', 'closing', { start: '2025-02-01', incomeAnchor: '2025-02-01', fetchedAt: '2025-02-15T18:00:00Z', capturedAt: '2025-02-15T18:01:00Z' });
       delete x.kind; delete x.periodStart;
@@ -591,11 +598,10 @@ try {
     };
     const closeRollover = x => { const clean = clone(x), time = clean.capturedAt; delete clean.capturedAt;
       return History.captureClosing(clean, { now: () => new Date(time) }); };
-    const consistent = closeRollover(rollover(['2025-02-14', '2025-02-14', '2025-02-14']));
-    assert.equal(consistent.content.kind, 'closing');
-    assert.deepEqual([consistent.content.period.start, consistent.content.period.end], ['2025-02-01', '2025-02-14']);
+    rejects(() => closeRollover(rollover(['2025-02-14', '2025-02-14', '2025-02-14'])), 'history-closing-date-invalid');
     const fresh = closeRollover(rollover(['2025-02-15', '2025-02-15', '2025-02-15']));
-    assert.equal(fresh.content.kind, 'closing', 'balances dated the fetch day are accepted too');
+    assert.equal(fresh.content.kind, 'closing', 'balances dated the fetch day are accepted');
+    assert.deepEqual([fresh.content.period.start, fresh.content.period.end], ['2025-02-01', '2025-02-14']);
     rejects(() => closeRollover(rollover(['2025-02-14', '2025-02-13', '2025-02-14'])), 'history-forecast-capture-failed');
   });
 

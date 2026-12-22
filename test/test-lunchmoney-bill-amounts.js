@@ -16,8 +16,6 @@ let failures = 0, checks = 0;
 const ok = (cond, label, detail = '') => { checks++; if (!cond) failures++;
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail ? ' — ' + detail : ''}`); };
 const J = JSON.stringify;
-// A rule the build does not meet yet is set aside by name: printed, kept here, not run and never counted as passed.
-const setAside = (name, rule, shows, check) => console.log(`  SET ASIDE  ${name} — rule: ${rule}; today: ${shows}`);
 const ID = '7123460';
 const BILL = { id: 'band', label: 'Invented band room', amount: 80, frequency: 'monthly', day: 20, firstDue: '2026-10-01',
   confidence: 'estimated', dateConfidence: 'estimated', payingAccount: 'chequing-a', householdObligation: true };
@@ -146,10 +144,12 @@ for (const [price, payment, expectedPaid, expectedRemaining, expectedBalance] of
   }
 }
 
-console.log('5d. A recorded opening keeps its occurrence settled across a price drop; with no receipt bound to it, no actual is published (review 7073788253)');
+console.log('5d. A recorded opening keeps its occurrence settled across a price drop; the payment tied to the bill that had posted by then is its receipt, and pays it at its own amount (Amendment 3, OD-050)');
 {
-  // An opening's representedEvents row names the bill and the date only (no receipt id, no actual), so no later
-  // receipt can claim the opening's settlement as its actual: one contract on both matching paths.
+  // An opening's representedEvents row names the bill and the date only (no receipt id, no actual). The payment tied to
+  // the bill that had posted by the opening is that receipt, whatever the price is now: one contract on both matching paths.
+  // By hand: paid at the receipt's own 79.50 (unchanged) or 93.25 (replaced or edited), nothing left of the bill, and the
+  // projected Bills balance is posted cash - 400.00 budget: 1,320.50 - 400 = 920.50 and 1,306.75 - 400 = 906.75.
   const tx = posted(79.5, '2026-10-14');
   for (const pairing of [false, true]) {
     const route = pairing ? 'provider-paired' : 'date-qualified';
@@ -172,16 +172,12 @@ console.log('5d. A recorded opening keeps its occurrence settled across a price 
     ]) {
       const s = serve([it('40.00', receipt)], { asOf: '2026-10-21', transactions: [receipt], rules: [r], postedCash: cash, opening });
       const row = s.cur[0];
-      ok(row?.status === 'PAID' && row.amount === 40 && (row.actual ?? null) === null && row.remaining === 0
+      ok(row?.status === 'PAID' && row.amount === 40 && row.actual === Number(receipt.amount) && row.remaining === 0
         && s.billsBalance.remainingBills === 0,
-        `${route}, ${label}: still settled by the opening, no bill reserve, no actual published`,
+        `${route}, ${label}: still settled by the opening, no bill reserve, paid at what was paid`,
         J([row?.status, row?.actual, row?.remaining, s.billsBalance.amount]));
-      // By hand: projected Bills balance after bills = posted cash - 400.00 budget: 920.50 (1,320.50) and 906.75 (1,306.75).
-      setAside(`one-receipt-counts-once (${route}, ${label})`, 'a receipt the opening already settled is not spent a second time',
-        `the projected Bills balance (not the account card) is ${s.billsBalance.amount} where ${cash - 400} is due`, () => {
-          ok(s.billsBalance.amount === cash - 400, `${route}, ${label}: the receipt is not counted a second time`,
-            J([row?.status, row?.actual, row?.remaining, s.billsBalance.amount]));
-        });
+      ok(s.billsBalance.amount === cash - 400, `${route}, ${label}: the receipt is not counted a second time`,
+        J([row?.status, row?.actual, row?.remaining, s.billsBalance.amount]));
     }
   }
 }

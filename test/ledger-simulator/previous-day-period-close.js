@@ -116,33 +116,30 @@ async function provePreviousDayPeriodClose() {
   const served = await servedReading(input);
   assert.equal(served.qualified, true, 'a previous-day reading exactly 60 minutes apart qualifies');
   assert.equal(served.asOf, period.end);
+  // The live page may show the coherent evening-before reading, but it is still dated on the period's own last day.
+  // It can miss what posts late to that day, so it never supplies the close (this reverses #1718's save).
   const automatic = memoryArchive(), online = memoryArchive();
-  assert.deepEqual(await scheduled(input, automatic), { closing: 'appended', provider: true });
+  assert.deepEqual(await scheduled(input, automatic), { closing: 'not-due', provider: true });
   assert.deepEqual(await Capture.captureOnce({ input, store: online, now }),
-    { closing: 'appended', opening: 'history-forecast-capture-failed' });
-
+    { closing: 'history-closing-date-invalid', opening: 'history-forecast-capture-failed' });
+  assert.deepEqual([automatic.rows, online.rows], [[], []]);
+  // Evidence dated after the last day supplies the close, once.
+  const next = inventedReading('2026-08-28T07:04:00.000Z');
+  next.payload.accounts[0].balance = 1440;
+  assert.deepEqual(await scheduled(next, automatic), { closing: 'appended', provider: true });
   assert.equal(automatic.rows.length, 1);
-  assert.deepEqual(automatic.rows, online.rows);
   const close = automatic.rows[0];
   assert.equal(close.content.kind, 'closing');
   assert.deepEqual(close.content.period, { ...period, timezone: 'America/Vancouver' });
-  assert.equal(close.content.asOf, period.end);
-  assert.equal(close.content.provenance.fetchedAt, fetchedAt);
+  assert.equal(close.content.asOf, '2026-08-28');
   assert.deepEqual(close.content.periodBankBalances.accounts, [
-    { id: 'chequing-a', balance: 1215, evidenceDate: period.end },
-    { id: 'chequing-b', balance: 160, evidenceDate: period.end },
+    { id: 'chequing-a', balance: 1440, evidenceDate: '2026-08-28' },
+    { id: 'chequing-b', balance: 160, evidenceDate: '2026-08-28' },
   ]);
   assert.deepEqual(History.replayPublication(close), close.content.publication);
   const saved = structuredClone(automatic.rows);
-  const next = inventedReading('2026-08-28T07:04:00.000Z');
-  next.payload.accounts[0].balance = 1440;
   assert.deepEqual(await scheduled(next, automatic), { closing: 'already-captured', provider: false });
   assert.deepEqual(automatic.rows, saved);
-
-  const sameDay = memoryArchive();
-  assert.deepEqual(await scheduled(next, sameDay), { closing: 'appended', provider: true });
-  assert.deepEqual(sameDay.rows[0].content.periodBankBalances.accounts[0],
-    { id: 'chequing-a', balance: 1440, evidenceDate: '2026-08-28' });
 
   const tooOld = inventedReading('2026-08-27T06:20:00.000Z');
   const afterBalance = inventedReading();
@@ -163,23 +160,23 @@ async function provePreviousDayPeriodClose() {
 
   // D15/G2: a close whose own source is incomplete is refused, not saved. The same household and the same good reading, with only
   // the August hydro payment missing: nothing is saved, automatically or online.
-  const unread = setBillsReadTime(inventedReading(), '2026-08-28T05:20:00.000Z');
+  const unread = inventedReading('2026-08-28T07:04:00.000Z');
   unread.payload.transactions = unread.payload.transactions.filter(row => row.id !== 92102);
-  assert.equal(unread.payload.transactions.length, input.payload.transactions.length - 1, 'exactly one payment is missing');
+  assert.equal(unread.payload.transactions.length, next.payload.transactions.length - 1, 'exactly one payment is missing');
   const unsaved = memoryArchive();
   assert.deepEqual(await scheduled(unread, unsaved), { closing: 'history-closing-incomplete', provider: true });
   assert.equal((await Capture.captureOnce({ input: unread, store: unsaved, now })).closing, 'history-closing-incomplete');
-  assert.equal(unsaved.rows.length, 0, 'an incomplete close is never saved');
+  assert.deepEqual(unsaved.rows.filter(row => row.content.kind === 'closing'), [], 'an incomplete close is never saved');
 
   const nextRequest = '2026-08-29T07:05:00.000Z';
   const pastEdge = inventedReading('2026-08-29T06:20:00.000Z', nextRequest);
   assert.deepEqual(await servedReading(pastEdge),
     { qualified: true, asOf: '2026-08-28', reason: null });
-  const wrongDate = memoryArchive();
-  assert.equal((await Capture.captureOnce({ input: pastEdge, store: wrongDate,
-    now: () => new Date(nextRequest) })).closing, 'history-forecast-capture-failed',
-    'a coherent previous-day reading for another day cannot supply the close');
-  assert.equal(wrongDate.rows.length, 0);
+  // The morning after payday the reading is dated payday: after the period, so it supplies the close.
+  const morningAfter = memoryArchive();
+  assert.equal((await Capture.captureOnce({ input: pastEdge, store: morningAfter,
+    now: () => new Date(nextRequest) })).closing, 'appended');
+  assert.deepEqual(morningAfter.rows.filter(row => row.content.kind === 'closing').map(row => row.content.asOf), ['2026-08-28']);
 
   const today = inventedReading('2026-08-28T17:20:00.000Z', '2026-08-28T18:00:00.000Z');
   assert.equal((await servedReading(setBillsReadTime(today, '2026-08-28T16:20:00.000Z'))).qualified, true,
