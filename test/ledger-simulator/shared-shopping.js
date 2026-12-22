@@ -34,8 +34,14 @@ function sharedShoppingControl({ seed, day, events, baseline }, view) {
   assert.ok(!(other?.rows || []).some(row => row.id === debit.id), 'it is not in the Other detail');
   for (const field of ['spending', 'bad', 'surplus']) assert.ok(Number.isSafeInteger(baseline.amounts[field]));
   assert.equal(view.amounts.spending, baseline.amounts.spending + debit.cents, 'total spending');
-  assert.equal(view.amounts.bad, baseline.amounts.bad - debit.cents, 'Balance After Deductions');
-  assert.equal(view.amounts.surplus, baseline.amounts.surplus - debit.cents, 'Surplus');
+  // Owner amendment 3.7: the Budget is one pot, the larger of total budgeted and total spent. The purchase takes room the pot already
+  // holds, so it lowers the money left only by what the total goes over the pot.
+  const pot = baseline.amounts.householdHold;
+  assert.ok(Number.isSafeInteger(pot) && pot >= baseline.amounts.spending, 'the baseline pot is its budget');
+  const over = Math.max(0, view.amounts.spending - pot);
+  assert.equal(view.amounts.householdHold, pot + over, 'Budget pot');
+  assert.equal(view.amounts.bad, baseline.amounts.bad - over, 'Balance After Deductions');
+  assert.equal(view.amounts.surplus, baseline.amounts.surplus - over, 'Surplus');
   return { seed, panel: event.habit, debit: debit.id, allocations: owners,
     spending: view.amounts.spending, bad: view.amounts.bad, surplus: view.amounts.surplus };
 }

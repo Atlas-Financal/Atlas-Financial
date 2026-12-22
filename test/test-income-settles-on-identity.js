@@ -9,6 +9,9 @@
  *      date for the same amount to the cent settles it (as on main);
  *   3. any other unlinked receipt in its window leaves the expectation
  *      listed at its planned amount, To confirm and not counted;
+ *      Only posted receipts count as actuals (public/forecast.js, the
+ *      expected-income rules): one pending echo of the same date and amount
+ *      adds nothing and leaves the plan counted as planned, once;
  *   4. with no unlinked receipt in its window it is counted as planned.
  *
  * Invented figures only. Expectations are hand-derived: payroll 1,000 is
@@ -97,8 +100,13 @@ console.log('\n=== 3. two exact candidates fall to rule 3 ===');
 console.log('\n=== 4. a pending exact match does not settle ===');
 {
   const r = view(plan(), packet([tx('p', DATE, 200, { pending: true })]));
-  ok(held(r.rebate), 'the pending 200 does not settle the rebate');
-  ok(r.v.available === PAYROLL + REBATE, 'the 200 is counted once, from the pending receipt',
+  ok(r.rebate && r.rebate.status === 'arriving' && r.rebate.actual == null && r.rebate.planned === REBATE
+      && r.rebate.toConfirm !== true && r.rebate.notReliedUpon !== true,
+    'the pending 200 does not settle the rebate: it stays arriving at its plan');
+  ok(r.receipts.length === 1 && r.receipts[0].actual === null && r.receipts[0].amount === 200
+      && r.receipts[0].toConfirm === true && r.receipts[0].notReliedUpon === true,
+    'the pending receipt is listed at 200 To confirm and adds nothing');
+  ok(r.v.available === PAYROLL + REBATE, 'the 200 is counted once, from the plan',
     String(r.v.available));
 }
 
@@ -168,8 +176,20 @@ console.log('\n=== 8. the forward walk excludes a held expectation exactly as th
     ['near-miss: future 200 beside a 190 receipt', '2026-09-02', '2026-09-08', 200, 1000, [tx('g', '2026-09-02', 190)]],
     ['pending: future 200 beside a pending 200', '2026-09-02', '2026-09-08', 200, 1000, [tx('p', '2026-09-02', 200, { pending: true })]],
     ['two exact candidates (dated occurrence)', '2026-09-09', DATE, 200, 1000, [tx('a', DATE, 200), tx('b', DATE, 200)]],
-    ['pending exact (dated occurrence)', '2026-09-09', DATE, 200, 1000, [tx('p', DATE, 200, { pending: true })]],
   ];
+  {
+    // The one pending echo (same date and amount) holds nothing: the plan is relied upon, so the Payday balance is the 1,000
+    // payroll + 200, against 1,000 without the expectation. The occurrence is dated before the as-of, so the forward walk
+    // carries neither the plan nor the pending credit and its ending, lowest and income are the same in both worlds.
+    const echo = [tx('p', DATE, 200, { pending: true })];
+    const relied = walkWorld('2026-09-09', DATE, 200, 1000, true, echo);
+    const without = walkWorld('2026-09-09', DATE, 200, 1000, false, echo);
+    ok(!relied.held, 'pending exact (dated occurrence): the expectation is relied upon, not held');
+    ok(relied.figures.payday === 1200 && without.figures.payday === 1000
+        && JSON.stringify({ ...relied.figures, payday: 0 }) === JSON.stringify({ ...without.figures, payday: 0 }),
+      'pending exact (dated occurrence): Payday balance counts the 200 once; advice.sim ending/lowest/income equal the world without it',
+      `${JSON.stringify(relied.figures)} vs ${JSON.stringify(without.figures)}`);
+  }
   for (const [label, asOf, date, amount, payroll, txs] of cases) {
     const held = walkWorld(asOf, date, amount, payroll, true, txs);
     const without = walkWorld(asOf, date, amount, payroll, false, txs);

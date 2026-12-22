@@ -363,12 +363,17 @@ console.log('\n=== 3. posted cash purchase moves starting cash and safe-to-spend
     debts: result.data.debts,
     revolvingExtra: result.data.revolvingExtra,
   });
-  ok(recAfter && (recAfter.weekly != null || recAfter.mode === 'infeasible'),
-    'Forecast.recommend still answers on the overlaid opening');
+  // Whenever the from-today funding is unavailable, for any reason, there is no basis for a weekly cap (fix 6a,
+  // public/forecast-recommend.js). This opening has no confirmed Savings backing, so both caps are withheld and the walk still
+  // answers: the spending it could carry over the window is what is compared.
+  const fundingOf = rec => ((rec.payPeriodViews || []).find(row => row.role === 'active') || {}).fromTodayFunding || {};
+  const walkSpending = rec => rec.sim && rec.sim.totals && rec.sim.totals.variable;
+  ok(recAfter && fundingOf(recAfter).status === 'unavailable' && recAfter.weekly === null && recBefore.weekly === null
+      && recAfter.mode === 'normal' && Number.isFinite(walkSpending(recAfter)),
+    'Forecast.recommend still answers on the overlaid opening, with the weekly cap withheld');
   if (recBefore.mode !== 'infeasible' && recAfter.mode !== 'infeasible') {
-    ok(recAfter.weekly <= recBefore.weekly + 0.005,
-      'safe-to-spend does not rise after a cash purchase',
-      `${recBefore.weekly} → ${recAfter.weekly}`);
+    ok(walkSpending(recAfter) > 0 && walkSpending(recAfter) < walkSpending(recBefore),
+      'safe-to-spend does not rise after a cash purchase');
   } else {
     ok(recBefore.mode === recAfter.mode || recAfter.mode === 'infeasible',
       'a cash purchase does not invent a newly feasible cap');
@@ -807,9 +812,21 @@ console.log('\n=== 11c. #1714: one cash account a day behind keeps the period ==
   const split = view => [present(view && view.incomeTotal), present(view && view.budgetHold),
     view && view.stackSummary && view.stackSummary.surplus && present(view.stackSummary.surplus.amount),
     view && view.operatingPlanUnavailable === true];
-  ok(JSON.stringify(split(current)) === JSON.stringify([true, true, false, false]),
-    'undated canonical row: income and Household hold are published, surplus is withheld, plan not held',
+  // The period's Surplus is earned income less its deductions and never reads opening cash, so it stays, estimated, on its own
+  // reconciled terms (public/forecast-recommend.js, withholdCurrentOperatingClaims). Everything that does read cash is null.
+  ok(JSON.stringify(split(current)) === JSON.stringify([true, true, true, false]),
+    'undated canonical row: income, Household hold and the income-only surplus are published, plan not held',
     split(current));
+  const laggedSurplus = current.stackSummary.surplus;
+  const cents = value => Math.round(Number(value) * 100);
+  const terms = laggedSurplus.terms;
+  ok(laggedSurplus.trust === 'estimated' && ['income', 'bills', 'household', 'mortgage', 'credit'].every(key => present(terms[key]))
+    && cents(laggedSurplus.amount) === cents(terms.income) - cents(terms.bills) - cents(terms.household) - cents(terms.mortgage)
+      - cents(terms.credit) - cents(terms.savingsItemSpending || 0) - cents(laggedSurplus.unassignedPayments || 0),
+    'undated canonical row: the surplus is estimated and closes on its published terms, with no cash term');
+  ok(current.available === null && current.balanceAfterDeductions === null && current.plannedPeriodClose === null
+    && advice.weekly === null,
+    'undated canonical row: available cash, Balance After Deductions, the close and the weekly cap stay withheld');
   ok(typeof bRow.laggedEvidenceDate === 'string' && bRow.evidenceDate == null,
     'the lag marker carries the provider\'s qualified date; the canonical row is not given one');
   // Same admitted provider evidence, only the canonical row's date varied: the dated variant must
@@ -2126,9 +2143,9 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
       && trustedActive.operatingPlanUnavailable !== true,
     'trusted Aug 31 as-of publishes Household Budget Aug 28–Sep 10');
   ok(trustedAdvice.operatingPlanUnavailable !== true
-      && trustedAdvice.weekly === 0
+      && trustedAdvice.weekly === null && trustedActive.fromTodayFunding.status === 'unavailable'
       && !(trustedAdvice.currentPeriodAction && trustedAdvice.currentPeriodAction.unavailable),
-    'trusted control keeps the current period published while weekly sits at the zero unsupported-cap sentinel');
+    'trusted control keeps the current period published while the weekly cap is withheld with the from-today funding');
   // ATLAS-076 (B1): the canonical plan declares four funding options, but
   // none is an eligible automatic cash source in this scenario - the
   // tennis-account option resolves to zero under the Q25 observational
@@ -2143,8 +2160,8 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
       && Number(trustedAdvice.funding.borrowed) === 0
       && (trustedAdvice.funding.parts || []).length === 0
       && (trustedAdvice.simOptions.injections || []).length === 0
-      && trustedAdvice.weekly === 0,
-    'trusted control opening gap is honestly unfunded: infeasible funding, full shortfall, zero allocation/borrowing/parts/injections, weekly zero');
+      && trustedAdvice.weekly === null,
+    'trusted control opening gap is honestly unfunded: infeasible funding, full shortfall, zero allocation/borrowing/parts/injections, no weekly cap');
   const trustedOperating = OA.fromRefreshedState(trustedServed, { mode: 'live-overlay' });
   ok(trustedOperating.currentSpendingPermission.weekly === null
       && trustedOperating.moneyAvailable.value === null

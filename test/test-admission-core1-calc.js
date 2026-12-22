@@ -101,5 +101,29 @@ function observe(w) {
   const s2 = active(advise(observe(w2))).stackSummary.surplus;
   check('I-3 linked 35 pending / 45 posted: Surplus (the posted 45 once)', s2.amount, S(1400, 400, 410 + 45), ':121, :122');
 }
+
+// I-4 one pot, corrected pair (3.7 :313; :122): one authorization the shop posts as two receipts (both name it) is counted three
+// times by the held reading, so the row reads over its plan and borrows room from Fuel. The corrected figure must give that room back:
+// the deduction is still max(total budgeted 600, total spent), never less than the 600 budgeted.
+{
+  const split = (rows, fuel) => {
+    const w = world();
+    w.budget.push({ id: 'fuel', label: 'Fuel', class: 'essential', plannedPayday: 200, confidence: 'confirmed', from: ['Fuel'] });
+    w.categories.push({ id: 112, name: 'Fuel' });
+    const extra = fuel ? { category: 'Fuel', payee: 'Invented Gas' } : {};
+    if (fuel) tx(w, B, 460);
+    tx(w, A, rows[0], { ...extra, pending: true }, { plaidTransactionId: 'p001' });
+    tx(w, A, rows[1], extra, { plaidTransactionId: 's001', plaidPendingTransactionId: 'p001' });
+    tx(w, A, rows[2], extra, { plaidTransactionId: 's002', plaidPendingTransactionId: 'p001' });
+    return active(advise(observe(w)));
+  };
+  const read = v => [v.stackSummary.surplus.amount, v.budgetHold, v.householdBudget.find(r => r.id === 'fuel').hold];
+  // Groceries 300 pending, 200 + 90 posted: spent 300 + 90 = 390 of 400, nothing over. 1400 - max(600, 390) = 800.
+  check('I-4 the overspent row was only a doubled authorization: [Surplus, Budget deduction, Fuel hold]',
+    read(split([300, 200, 90])), [S(1400, 600, 390), 600, 200], ':313 the full budget is held; :75 low, never high');
+  // Groceries 460 of 400 (60 over, drawn from Fuel); Fuel 50 pending, 30 + 10 posted: spent 60 of 200. 1400 - max(600, 520) = 800.
+  check('I-4 the doubled authorization sits in the row that lends: [Surplus, Budget deduction, Fuel hold]',
+    read(split([50, 30, 10], true)), [S(1400, 600, 460 + 60), 600, 140], ':313 the 60 over is deducted once');
+}
 console.log(`${checks - failures}/${checks} passed`);
 assert.equal(failures, 0);

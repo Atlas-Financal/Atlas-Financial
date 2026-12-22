@@ -178,6 +178,14 @@ function served(opts = {}) {
       tx(92102, 1002, '2026-08-05', 19.50, 'Synthetic historical fuel', 12));
     if (opts.fundingHistory === 'paid') observed.transactions.push(tx(92103, 1001, '2026-08-07', 105, 'Synthetic historical service', 16));
   }
+  if (opts.mortgagePaidBefore) {
+    // Owner rule 2 (scripts/provider-observe.js): a payee name settles a recurring bill only after an earlier posted payment of the same
+    // bill. The separate payment-history read carries July's invented mortgage payment; the observation window is unchanged.
+    observed.amountHistory = {
+      transactionWindow: { startDate: '2026-02-01', endDate: AS_OF, complete: true, hasMore: false, truncated: false },
+      transactions: [tx(92100, 1001, '2026-07-15', 1400, 'Synthetic mortgage', 16)],
+    };
+  }
   if (opts.mortgageObligation) {
     // Stack Wallet: the mortgage as the plan models a real one, a payment
     // obligation on the mortgage debt (planHasMortgagePayment), so the bills

@@ -7,7 +7,7 @@ const { EventEmitter, once } = require('node:events');
 const path = require('node:path');
 const Fixture = require('../fixtures/budget-surface-data');
 const { loadStackPage } = require('../lib/budget-page-harness');
-const { provider, environment, PASS, settledBrowserPage, until } = require('../test-server-observation-memory');
+const { provider, environment, CLOCK, PASS, settledBrowserPage, until } = require('../test-server-observation-memory');
 const { providerPayload } = require('./early-employer-picture');
 
 const start = '2026-07-31';
@@ -85,6 +85,7 @@ async function serveInvented(history) {
   await once(server, 'listening');
   process.send({ port: server.address().port });
   process.on('message', message => {
+    if (message?.now) { process.env.ATLAS_LIVE_OVERLAY_NOW = message.now; process.send({ now: message.now }); }
     if (message === 'archive-status') process.send({ offered, released, opens });
   });
 }
@@ -128,7 +129,16 @@ async function withRestart(mock, canonical, history, run) {
       }
       return data;
     };
-    await run(pageData);
+    // The server's clock is pinned; evidence is ordered by its check instant (TL s22 ruling 4, scripts/server-observation-memory.js
+    // evidenceOlder), so a changed reading is checked a minute after the one before it, as a real clock would have it.
+    let now = CLOCK;
+    const tick = async () => {
+      now = new Date(Date.parse(now) + 60000).toISOString();
+      const moved = once(child, 'message');
+      child.send({ now });
+      assert.deepEqual((await moved)[0], { now });
+    };
+    await run(pageData, tick);
     const report = once(child, 'message');
     child.send('archive-status');
     assert.deepEqual((await report)[0], { offered: true, released: true, opens: 1 });
@@ -246,11 +256,12 @@ async function proveColdEmployerSavedClose() {
       });
     }
     mock.payload(providerPayload(false));
-    await withRestart(mock, canonical, 'saved', async read => {
+    await withRestart(mock, canonical, 'saved', async (read, tick) => {
       const clear = await read();
       assert.equal(clear.liveOverlay.operatingPlan, 'live');
       mock.mode('failure');
       try {
+        await tick();
         const failed = await read(true);
         assert.equal(failed.liveOverlay.retainedRefresh.attempt.reason, 'provider-unavailable');
         assert.equal(failed.liveOverlay.retainedRefresh.figureTrust, undefined);
@@ -261,6 +272,7 @@ async function proveColdEmployerSavedClose() {
           .find(row => row.role === 'active').stackSummary.income.total.trust, 'calculated');
       } finally { mock.mode('ok'); }
       mock.payload(providerPayload(true));
+      await tick();
       const warm = await read(true);
       assert.equal(warm.liveOverlay.retainedRefresh.figureTrust, 'estimated');
       assert.deepEqual(warm.plan, clear.plan);

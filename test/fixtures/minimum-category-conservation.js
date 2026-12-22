@@ -211,6 +211,17 @@ module.exports = function minimumCategoryExpectation(report, input, historicalOb
     assert.ok(competing.length, 'an ambiguity row implies at least one paired Bills credit');
     row.earliestPostingDate = competing[0];
   }
+  // Identity evidence addition (owner rules 1 and 2, 2026-12-16: a specific link outranks a payee, and a payee alone
+  // never settles a bill): a candidate that one posted row matched carries the tier that matched it. These salary
+  // ledgers identify a credit by its payee pattern alone (no recurring link, category, note or tag in the raw invented
+  // row), so the exact expectation is 'payee'; a paired salary transfer is not matched by a tier and carries no leaf.
+  for (const candidate of expected.representedEventCandidates || []) {
+    assert.ok(!Object.hasOwn(candidate, 'identityEvidence'), 'historical candidate predates the identity-evidence leaf');
+    const raw = rawRows.find(row => String(row.id) === String(candidate.providerTransactionId));
+    assert.ok(raw && typeof raw.payee === 'string' && raw.payee.trim(), 'every candidate has its raw invented row');
+    assert.ok(raw.recurring_id == null && raw.category_id == null, 'salary fixtures carry no specific link');
+    if (candidate.identity === 'payee+account+date') candidate.identityEvidence = 'payee';
+  }
   // Stack card names addition (owner, Dale, 2026-11-20; Grok Bot, rule 17):
   // every mapped entry carries its account's Lunch Money name, display_name
   // first, else name. Derived here from the raw invented account by provider

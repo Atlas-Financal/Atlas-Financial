@@ -110,10 +110,16 @@ ok(beforeSchedule.status === 'funding-gap' && beforeSchedule.gap
   'all protected costs before the first payday are aggregated into the imminent gap');
 
 const asOf = data.meta.asOf;
-const advice = F.recommend(data.plan, asOf, {
+const adviceOpts = {
   fundingSources: data.plan.funding && data.plan.funding.options,
   debts: data.debts, extraFacilities: data.revolvingExtra, periods,
-});
+};
+const advice = F.recommend(data.plan, asOf, adviceOpts);
+// fix 6a (forecast-recommend.js): the stored plan carries no current-period transactions, so its from-today funding is
+// unavailable and the weekly cap is not published. The walk still spends the measured amount, read from Forecast.recommendWeekly.
+const selectedWeekly = F.recommendWeekly(data.plan, asOf, adviceOpts);
+ok(advice.weekly === null && Number.isFinite(selectedWeekly),
+  'no weekly cap is published without current-period actuals; the measured amount is still a number');
 const schedule = advice.planSpendPaydayFunding;
 const paydayPlan = fixture(100, 150, false);
 paydayPlan.opening.asOf = '2026-01-02';
@@ -139,7 +145,7 @@ ok(serialNamed === incumbentNamed,
 ok(schedule && schedule.status === 'ready', 'explicit no-earmark fixture preserves the incumbent complete schedule');
 const horizon = advice.knowledge.days;
 const sim = F.simulate(data.plan, asOf, Object.assign({}, advice.simOptions, {
-  weeklyVariable: advice.weekly, horizonDays: horizon, viewDays: horizon,
+  weeklyVariable: selectedWeekly, horizonDays: horizon, viewDays: horizon,
   viewStart: asOf,
 }));
 const independentPaydays = paydays(data.plan.income.find(row => row.id === 'payroll').anchor,
@@ -264,7 +270,7 @@ for (const day of sim.daily) {
 }
 ok(held === protectedBalance, 'day-by-day reserve replay reaches the published ending balance');
 const simAgain = F.simulate(data.plan, asOf, Object.assign({}, advice.simOptions, {
-  weeklyVariable: advice.weekly, horizonDays: horizon, viewDays: horizon, viewStart: asOf,
+  weeklyVariable: selectedWeekly, horizonDays: horizon, viewDays: horizon, viewStart: asOf,
 }));
 ok(JSON.stringify(simAgain.daily) === JSON.stringify(sim.daily)
   && JSON.stringify(simAgain.events) === JSON.stringify(sim.events),

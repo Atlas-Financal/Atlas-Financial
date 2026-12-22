@@ -293,8 +293,14 @@ scope(recommendation.mode === 'normal' && !recommendation.simOptions.variableFro
   && !(recommendation.simOptions.injections || []).length,
   'opening-gap recovery requires a separate independently reconciled cash source');
 near(recommendation.knowledge.days, fullDays, 'source-derived master horizon');
+// fix 6a (forecast-recommend.js): the stored plan carries no current-period transactions, so its from-today funding is
+// unavailable and the weekly cap is not published. The walk still spends the measured amount, read from Forecast.recommendWeekly.
+assert.equal(recommendation.weekly, null, 'no weekly cap is published without current-period actuals');
+checks++;
+const selectedWeekly = F.recommendWeekly(plan, start, opts);
+scope(Number.isFinite(selectedWeekly), 'the measured weekly amount must be a number');
 const full = F.simulate(plan, start, Object.assign({}, recommendation.simOptions, {
-  weeklyVariable: recommendation.weekly, viewDays: fullDays,
+  weeklyVariable: selectedWeekly, viewDays: fullDays,
 }));
 
 for (const [days, sim] of [[plan.windowDays, recommendation.sim], [fullDays, full]]) {
@@ -305,9 +311,9 @@ for (const [days, sim] of [[plan.windowDays, recommendation.sim], [fullDays, ful
   }
   const reserved = total(expected.filter(row => row.kind === 'reserved'))
     + undatedMonthly * 12 / 365.25 * days;
-  // The published weekly amount is the selected spend input to this cash
+  // The measured weekly amount is the selected spend input to this cash
   // identity, not an independently proved optimum. Synthetic tests prove that.
-  const variable = recommendation.weekly * days / 7;
+  const variable = selectedWeekly * days / 7;
   near(sim.totals.reserved, reserved, `${days}-day service reserves counted once`);
   near(sim.totals.variable, variable, `${days}-day selected weekly spending`);
   near(sim.totals.extra, 0, `${days}-day no unsolicited extra debt payment`);

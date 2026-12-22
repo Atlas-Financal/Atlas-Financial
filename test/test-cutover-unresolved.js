@@ -13,6 +13,7 @@
  */
 const { readForecastSource, readForecastTrajectorySource } = require('./lib/engine-source');
 const { runForecastSource, runForecastTrajectorySource } = require('./lib/engine-scripts');
+const { inventedCardOpts } = require('./lib/invented-card-evidence');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -65,6 +66,28 @@ function recOpts(extra) {
     extraDebtMonthly: 0,
     targetBuffer: BUFFER,
   }, extra || {});
+}
+
+// A weekly cap needs today's evidence: whenever the from-today funding is unavailable there is no basis for it (fix 6a,
+// public/forecast-recommend.js). A case that compares caps therefore dates the opening and both chequing rows to its own start and
+// adds a complete, empty ledger packet. The cash, the pay and the obligation stay as written; nothing here settles anything.
+function recommendFromToday(engine, plan, start, options) {
+  const dated = Object.assign({}, plan, {
+    startingCash: { breakdown: [
+      { id: 'chequing-a', label: 'Invented bills account', value: CASH, class: 'spendable', evidenceDate: start },
+      { id: 'chequing-b', label: 'Invented weekly account', value: 0, class: 'spendable', evidenceDate: start },
+    ] },
+    opening: { asOf: start, representedEvents: [] },
+    // Used only with declared debts: the confirmed card-coverage opening those worlds need, with no purchases.
+    cardPurchaseCoverage: { rule: 'aggregate-per-card-per-pay-period',
+      opening: { asOf: '2026-08-14', confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } },
+  });
+  const evidenced = Object.assign({}, options, { currentPeriodActuals: {
+    schema: 'atlas-current-period-actuals/v1', observationAsOf: start, coverageStart: '2026-08-14', coverageThrough: start,
+    pendingCoverage: 'complete', transactionCoverage: 'complete', transactions: [], representedActuals: [],
+  } });
+  // A world that declares a debt also needs its cards known, or the Credit deduction (and with it the cap) is withheld.
+  return engine.recommend(dated, start, evidenced.debts ? inventedCardOpts(start, '2026-08-14', evidenced) : evidenced);
 }
 
 function owedPlan(extra) {
@@ -344,15 +367,18 @@ console.log('\n=== CASE 7 — advancing start alone must not manufacture weekly 
 {
   const withOwed = owedPlan();
   const withoutOwed = owedPlan({ bills: [] });
-  const recOpen = F.recommend(withOwed, OPENING, recOpts());
-  const recLater = F.recommend(withOwed, LATER, recOpts());
-  const recDropped = F.recommend(withoutOwed, LATER, recOpts());
+  const recOpen = recommendFromToday(F, withOwed, OPENING, recOpts());
+  const recLater = recommendFromToday(F, withOwed, LATER, recOpts());
+  const recDropped = recommendFromToday(F, withoutOwed, LATER, recOpts());
   ok(typeof recLater.weekly === 'number' && recLater.weekly >= 0,
     'later start still produces a weekly figure', String(recLater.weekly));
   ok(reservedAmount(recLater.sim.events, 'owed') === OWED,
     'the later recommendation walk still contains the $100 obligation');
   ok(reservedAmount(recDropped.sim.events, 'owed') === 0,
     'removing the row is the settlement path — that walk has no $100');
+  // Neither the obligation nor the cash changed, so the caps are the ones published before the rule: 520 with it, 525 without.
+  ok(recLater.weekly === 520 && recDropped.weekly === 525, 'the two weekly caps are 520 and 525',
+    `${recLater.weekly} / ${recDropped.weekly}`);
   ok(recDropped.weekly > recLater.weekly,
     'dropping the obligation is what raises the recommendation',
     `${money(recLater.weekly)}/week with it vs ${money(recDropped.weekly)}/week without`);
@@ -480,14 +506,16 @@ console.log('\n=== CASE 10 — carried once cash debt obligation survives absorp
     'absorption still keys 2026-08-16:lender, not the later start');
   ok(proj.obligationAbsorbed[LATER + ':lender'] == null,
     'no rewritten-start absorption key is created');
-  const rec = F.recommend(plan, LATER, recOpts({ debts }));
+  const rec = recommendFromToday(F, plan, LATER, recOpts({ debts }));
   const recEvent = rec.sim.events.find(e => e.id === 'lender');
   ok(recEvent && recEvent.date === OPENING && near(-recEvent.amount, OWED),
     'recommend still contains the carried $100 after caps',
     recEvent ? `${recEvent.date} ${money(-recEvent.amount)}` : 'missing');
   ok(reservedAmount(rec.sim.events, 'lender') === OWED,
     'the capped recommendation walk still reserves $100');
-  const recDropped = F.recommend(owedPlan({ bills: [], obligations: [] }), LATER, recOpts({ debts }));
+  const recDropped = recommendFromToday(F, owedPlan({ bills: [], obligations: [] }), LATER, recOpts({ debts }));
+  ok(rec.weekly === 520 && recDropped.weekly === 525, 'the two weekly caps are 520 and 525 here too',
+    `${rec.weekly} / ${recDropped.weekly}`);
   ok(recDropped.weekly > rec.weekly,
     'dropping the lender row is what raises the recommendation, not the later start',
     `${money(rec.weekly)}/week with it vs ${money(recDropped.weekly)}/week without`);
@@ -511,8 +539,8 @@ console.log('\n=== mutation: window-only once outflows recreate the defect ===')
   const mutantEvents = mutant.expandEvents(plan, LATER, windowEnd(LATER), {});
   ok(!mutantEvents.some(e => e.id === 'owed'),
     'window-only once semantics drop the unresolved $100 at a later start');
-  const real = F.recommend(plan, LATER, recOpts());
-  const broken = mutant.recommend(plan, LATER, recOpts());
+  const real = recommendFromToday(F, plan, LATER, recOpts());
+  const broken = recommendFromToday(mutant, plan, LATER, recOpts());
   ok(broken.weekly > real.weekly,
     'that drop manufactures a higher weekly recommendation',
     `${money(real.weekly)}/week real vs ${money(broken.weekly)}/week mutant`);
@@ -539,8 +567,8 @@ console.log('\n=== mutation: debt walk that ignores dates before start recreates
   ok(brokenCard && near(brokenCard.paid, 0) && near(brokenCard.balance, DEBT_OPENING),
     'window-only debt walk never absorbs the carried $100',
     brokenCard ? money(brokenCard.paid) : 'missing');
-  const real = F.recommend(plan, LATER, recOpts({ debts }));
-  const broken = mutant.recommend(plan, LATER, recOpts({ debts }));
+  const real = recommendFromToday(F, plan, LATER, recOpts({ debts }));
+  const broken = recommendFromToday(mutant, plan, LATER, recOpts({ debts }));
   ok(!broken.sim.events.some(e => e.id === 'lender'),
     'empty absorption then caps the carried obligation to zero in recommend');
   ok(reservedAmount(real.sim.events, 'lender') === OWED,

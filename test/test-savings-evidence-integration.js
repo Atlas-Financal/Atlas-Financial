@@ -96,8 +96,12 @@ function forecastOf(served) {
   return { advice, row, proposal: row?.fromTodayFunding };
 }
 async function main() {
-  await withServer(fixture(), async server => {
-    for (const [sameDate, expectReady] of [[false, false], [true, true]]) {
+  // Evidence is ordered by its check instant (TL s22 ruling 4, scripts/server-observation-memory.js), so each world gets its own server
+  // and every changed reading is checked a minute after the one before it.
+  for (const [sameDate, expectReady] of [[false, false], [true, true]]) {
+    await withServer(fixture(sameDate), async raw => {
+      const server = { ...raw, write: next => {
+        next.payload.fetchedAt = new Date(Date.parse(next.payload.fetchedAt) + 60000).toISOString(); raw.write(next); } };
       const input = fixture(sameDate); server.write(input);
       const complete = await server.get();
       assert.equal(complete.liveOverlay.applied, true);
@@ -110,12 +114,17 @@ async function main() {
       const held = await server.get(), shown = forecastOf(held);
       assert.equal(held.liveOverlay.applied, true);
       assert.equal(held.liveOverlay.currentPeriodActuals.pendingCoverage, 'complete');
-      assert.ok(held.liveOverlay.currentPeriodActuals.transactions.some(t => t.pendingPostedDuplicate));
-      assert.equal(shown.proposal.status, 'unavailable');
-      assert.equal(shown.proposal.contribution, null);
-      assert.deepEqual(shown.proposal.evidenceFailures.map(r => r.code), ['card-purchase-coverage-unconfirmed', 'pending-possible-replacement']);
+      // Both rows count (forecast-ledger-reading.js, Dec 17): a pending and a posted card purchase with no link between them are two
+      // purchases, so nothing is held. By hand: 100 spent of 300, and 100 on the card.
+      assert.deepEqual(held.liveOverlay.currentPeriodActuals.transactions.map(t => [t.amount, t.pending, t.pendingPostedDuplicate]),
+        [[50, true, false], [50, false, false]]);
+      assert.equal(shown.proposal.status, 'ready');
+      assert.equal(shown.proposal.remainingHousehold, 300 - 50 - 50);
+      assert.equal(shown.proposal.availableNow, 1000 - 200 - 150 - 25 - (300 - 100) - 100 - 50);
+      assert.equal(shown.proposal.contribution, 250);
+      assert.equal(shown.proposal.evidenceFailures, undefined);
       assert.deepEqual(forecastOf(await server.get()).proposal, shown.proposal, 'same-date observation is idempotent');
-      // Advance all evidence together: the unresolved pair remains a hold.
+      // Advance all evidence together: the pair is still two purchases.
       input.payload.fetchedAt = '2026-08-21T18:00:00.000Z';
       input.payload.transactionWindow.endDate = '2026-08-21';
       input.payload.accounts.forEach(a => { a.updated_at = '2026-08-21T17:55:00.000Z'; a.balance_last_update = '2026-08-21T17:55:00.000Z'; });
@@ -123,22 +132,25 @@ async function main() {
       const advanced = forecastOf(await server.get());
       assert.equal(advanced.proposal.asOf, '2026-08-21');
       assert.deepEqual(advanced.proposal.evidenceFailures, shown.proposal.evidenceFailures);
+      assert.equal(advanced.proposal.remainingHousehold, shown.proposal.remainingHousehold);
       // Real directed provider identity collapses the pair. No matcher is
       // added for diagnostics, and a changed posted amount still wins once.
       input.payload.transactions[1].plaid_metadata.pending_transaction_id = 'synthetic-pending-identity';
-      input.payload.transactions[1].amount = 45;
-      input.payload.accounts[3].balance = 445;
+      input.payload.transactions[1].amount = 55;
+      input.payload.accounts[3].balance = 455;
       server.write(input);
       const settledData = await server.get(), settled = forecastOf(settledData);
       assert.equal(settledData.liveOverlay.applied, true, JSON.stringify(settledData.liveOverlay));
       assert.equal(settledData.liveOverlay.currentPeriodActuals.transactions.length, 1);
       assert.equal(settledData.debts[0].pending, 0);
       assert.equal(settled.proposal.status, 'ready');
-      assert.equal(settled.proposal.remainingHousehold, 300 - 45);
+      assert.equal(settled.proposal.remainingHousehold, 300 - 55);
       assert.equal(settled.proposal.evidenceFailures, undefined);
       input.payload.transactions.shift(); server.write(input);
       assert.deepEqual(withoutDiagnostics(forecastOf(await server.get()).proposal), withoutDiagnostics(settled.proposal),
         'posted-only refresh equals directed pending-to-posted survivor');
+    });
+    await withServer(fixture(sameDate), async server => {
       // Missing same-date stock cannot inherit a canonical account balance.
       const missing = fixture(sameDate); missing.payload.accounts.splice(1, 1); server.write(missing);
       const absent = forecastOf(await server.get());
@@ -146,9 +158,21 @@ async function main() {
         assert.equal(absent.proposal.status, 'unavailable');
         assert.ok(absent.proposal.evidenceFailures.some(r => r.code === 'cash-observation-account'));
       } else assert.equal(absent.advice.operatingPlanUnavailable, true);
-    }
-  });
+    });
+  }
   console.log('PASS savings evidence integration: authenticated server -> observer -> reconciliation -> overlay -> Forecast; same/advancing dates, pending/posted changes, missing accounts');
 }
 module.exports = { fixture, addPair, forecastOf, withServer };
-if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
+// The duplicate check that counting both rows leaves in place: the same pair paid from household cash still holds the proposal.
+async function cashPair() {
+  const input = fixture(true);
+  input.payload.transactions[0].account_id = 1001; addPair(input.payload);
+  await withServer(input, async server => {
+    const held = await server.get(), shown = forecastOf(held);
+    assert.deepEqual(held.liveOverlay.currentPeriodActuals.transactions.map(t => t.pendingPostedDuplicate), [true, true]);
+    assert.equal(shown.proposal.status, 'unavailable');
+    assert.equal(shown.proposal.contribution, null);
+    assert.deepEqual(shown.proposal.evidenceFailures.map(r => r.code), ['pending-account-unresolved']);
+  });
+}
+if (require.main === module) main().then(cashPair).catch(error => { console.error(error); process.exitCode = 1; });

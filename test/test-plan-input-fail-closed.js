@@ -52,8 +52,12 @@ const plan = mut => {
   if (mut) mut(p);
   return p;
 };
-const read = (p, opts) => {
-  const r = F.recommend(p, AS_OF, Object.assign({ debts: [] }, opts || {}));
+// `current`: the world also states what its accounts read (Amendment 3.3, decision 4: unidentified evidence gives no spending
+// permission, transfer or sweep amount; without a reading the sweep and the allocation are withheld).
+const { recommendWithCurrentReading } = require('./lib/invented-current-reading');
+const read = (p, opts, current = true) => {
+  const all = Object.assign({ debts: [] }, opts || {});
+  const r = current ? recommendWithCurrentReading(F, p, AS_OF, all) : F.recommend(p, AS_OF, all);
   const v = r.defaultView;
   const by = id => v.calendarPeriods.find(x => x.id === id);
   return { r, v, cur: by('this-pay-period'), next: by('next-pay-period'),
@@ -94,6 +98,13 @@ console.log('\n=== 1. controls: a well-formed plan is known and unchanged ===');
     'the payday allocation reads the 500 buffer and allocates');
   ok(typeof g.next.opening === 'number' && typeof g.next.paydaySweep === 'number',
     'the next period publishes an opening and a sweep');
+  ok(Math.round((g.next.paydaySweep - g.next.opening) * 100) === 40000,
+    'by hand the sweep is that opening plus 1,400 pay less 900 rent less 100 budget: 400 more',
+    JSON.stringify([g.next.opening, g.next.paydaySweep]));
+  const unread = read(plan(), {}, false);
+  ok(unread.status === 'ready' && unread.r.weekly === null && nullish(unread.next.paydaySweep),
+    'with no account reading the same plan publishes no cap and no sweep');
+  ok(typeof g.r.weekly === 'number', 'with the reading the weekly cap is published');
   const zeroTarget = read(plan(p => { p.budget.categories[0].plannedPayday = 0; }));
   ok(zeroTarget.status === 'ready' && zeroTarget.cur.budgetHold === 0 && zeroTarget.cur.balanceAfterDeductions === 1310,
     'a declared target of 0 is a real zero: hold 0, Balance After Deductions 1,310');
@@ -109,7 +120,7 @@ console.log('\n=== 2. the cash buffer: text, blank, true, an array, NaN or a neg
 for (const [label, value] of [['text "500"', '500'], ['text "tbd"', 'tbd'], ['blank ""', ''], ['blank " "', ' '],
   ['true', true], ['array [500]', [500]], ['NaN', NaN], ['negative -1', -1], ['Infinity', Infinity]]) {
   for (const where of ['plan default', 'caller override']) {
-    const g = where === 'plan default'
+    let g = where === 'plan default'
       ? read(plan(p => { p.defaults.targetBuffer = value; }))
       : read(plan(), { targetBuffer: value });
     const named = g.unknowns.some(u => u.carrier === 'buffer');
@@ -121,6 +132,10 @@ for (const [label, value] of [['text "500"', '500'], ['text "tbd"', 'tbd'], ['bl
       `${label} (${where}): the cash walk and the weekly cap are withheld`);
     ok(g.next.opening === null && g.next.paydaySweep === null,
       `${label} (${where}): the next period's opening and sweep are withheld with the rest (no half-state)`);
+    // The buffer as a figure is read on the plan alone, as this check always did.
+    g = where === 'plan default'
+      ? read(plan(p => { p.defaults.targetBuffer = value; }), {}, false)
+      : read(plan(), { targetBuffer: value }, false);
     ok(textBuffers(g.r).length === 0,
       `${label} (${where}): the buffer is not republished as a figure`, textBuffers(g.r).join(', '));
   }

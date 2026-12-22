@@ -229,7 +229,7 @@
           {
             "id": "payroll",
             "date": "2026-10-02",
-            "actual": 200,
+            "actual": -200,
             "transactionId": "income-1"
           }
         ],

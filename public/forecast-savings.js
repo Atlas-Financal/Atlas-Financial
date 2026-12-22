@@ -958,8 +958,11 @@
     return stack;
   };
 
+  // A goal the owner closed has left the pool as a finished one has, so its already proved opening is carried and served the same way.
+  // Its Completed row asks for that opening as tally-only (completedFunded, forecast-page-publication.js).
   savingsLinkTarget.isTallyOnly = function (current, row) {
-    return current.stackSummary?.savings?.details?.some(detail => detail.key === row.key && detail.tallyOnly === true) === true;
+    return current.stackSummary?.savings?.details?.some(detail => detail.key === row.key
+      && (detail.tallyOnly === true || detail.ownerPaid === true)) === true;
   };
 
   // What the tagged display publishes beside a row's tally: the funding proof,

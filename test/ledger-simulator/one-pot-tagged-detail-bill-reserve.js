@@ -156,8 +156,8 @@ async function proveOnePotTaggedDetailBillReserve() {
       assert.equal(JSON.stringify(item), JSON.stringify({ id: served.key, ...MAIN(labelOf) }), at('assistant ' + state) + ': main\'s full item projection');
       const gift = packet.forecast.savingsItems.items.find(entry => entry.id === 'commitment:gift');
       assert.equal(JSON.stringify(gift), JSON.stringify({ id: 'commitment:gift', label: 'Invented gift', fundedAmount: 600, fundedTrust: 'calculated',
-        fundingBasis: null, spent: { status: 'unpublished', amount: null }, remaining: { status: 'unpublished', amount: null, trust: null }, completed: null }),
-      at('assistant ' + state) + ': the commitment item is unchanged');
+        fundingBasis: { plannedCost: 600, funded: null }, spent: { status: 'unpublished', amount: null }, remaining: { status: 'unpublished', amount: null, trust: null }, completed: null }),
+      at('assistant ' + state) + ': the commitment item is unchanged beside the Goal its sheet prints');
       assert.ok(!JSON.stringify(packet).includes('sheetOnly'), at('assistant ' + state) + ': the sheet-only marker never reaches the packet');
       if (state === 'posted') assert.equal(served.spent, '$60', at('assistant posted') + ': while the sheet shows the new Spent');
     }

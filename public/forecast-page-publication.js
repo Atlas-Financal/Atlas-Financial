@@ -938,6 +938,13 @@
       posted: mates.map(t => ({ cents: cents(t.amount), row: rowOf.get(String(t.id)) })) });
     }
     const deltas = CoreFigures.pairDeltas(groups);
+    // The spending each row's hold stands for, as the reading's one pot counts it: Shopping with no plan is held on Other spending.
+    const shopRow = unheld.items.some(row => row?.id === 'other-spending')
+      && unheld.items.find(row => row?.id === 'shopping' && row.hold === 0) || null;
+    const heldOf = row => (row === shopRow ? 0
+      : cents(householdRowSpent(row)) + (shopRow && row?.id === 'other-spending' ? cents(householdRowSpent(shopRow)) : 0));
+    const heldDelta = row => (row === shopRow ? 0
+      : (deltas.get(row?.id) || 0) + (shopRow && row?.id === 'other-spending' ? deltas.get(shopRow.id) || 0 : 0));
     const rows = unheld.items.map(row => {
       const other = row?.id === 'other-spending';
       const unsorted = other ? (row.recon || []).filter(t => t?.includeReason === 'no-category' && t.amount > 0
@@ -946,11 +953,15 @@
       const spent = cents(row?.spent);
       const delta = deltas.get(row?.id) || 0;
       return { id: row?.id, planned: cents(row?.planned), spent: spent === null ? null : spent + delta,
-        hold: cents(row?.hold), adjusted: delta !== 0, other, unsorted };
+        hold: cents(row?.hold), adjusted: delta !== 0, other, unsorted, folded: row === shopRow, held: heldOf(row) + heldDelta(row) };
     });
+    // The reading held one pot when every row's hold, with the room it lent, is the larger of its plan and its spending.
+    const onePot = unheld.spentReady === true && !unheld.coverageLost && !unheld.ledgerTargetWithheld && !unheld.holdDependsOnMissing
+      && unheld.items.every((row, i) => rows[i].spent !== null && Number.isSafeInteger(rows[i].hold)
+        && rows[i].hold + (cents(row.pooledRoomLent) || 0) === Math.max(row === shopRow ? 0 : Math.max(0, rows[i].planned || 0), heldOf(row)));
     // The reading's own reserve is the same arithmetic before any core adjustment; otherwise the core does not publish.
     if (rows.reduce((sum, row) => sum + (row.hold || 0), 0) !== cents(unheld.hold)) return null;
-    const budget = CoreFigures.budgetReserve(rows);
+    const budget = CoreFigures.budgetReserve(rows, onePot);
     if (!budget) return null;
     // CORE1-r2 fix 2: plan-only reserve. Each Budget row holds max(its planned hold, the period's known household outflows
     // its plan category names: card and cash, posted and pending; unsorted rows in Other). Never below the plan, so the
@@ -1074,8 +1085,10 @@
         const copy = { ...row };
         delete copy.pendingAllocation;
         if (copy.withheldReason === 'card-purchase-coverage') delete copy.withheldReason;
-        if (fig && deltas.get(row.id)) {
+        if (fig && (deltas.get(row.id) || (fig.lent !== undefined && fig.hold !== cents(row.hold)))) {
           Object.assign(copy, { spent: fig.spent / 100, hold: fig.hold / 100 });
+          if (fig.lent > 0) copy.pooledRoomLent = fig.lent / 100;
+          else if (fig.lent === 0) delete copy.pooledRoomLent;
           if (copy.remaining != null) copy.remaining = fig.remaining === null ? null : fig.remaining / 100;
           if (copy.overspend != null) copy.overspend = fig.overspend === null ? null : fig.overspend / 100;
         }

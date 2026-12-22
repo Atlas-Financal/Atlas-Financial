@@ -293,8 +293,10 @@ async function checkHeldStackBills() {
     ok(card?.paidBack === 105 && card.target === 25 && card.newChargesUnavailable,
       'the packet copies the current Credit payment and published nonzero target');
     const unknown = released.find(line => line.id === 'cashback');
-    ok(unknown?.paidBack === 0 && unknown.target === null && unknown.newChargesUnavailable,
-      'a known zero payment survives beside an unavailable Credit target');
+    // repayment-zero-unproved (forecast-card-period.js, rowPayment): a $0 that only means no confirmed payer debit was found is
+    // not a proved zero, so the packet says unavailable. The page prints its $0 placeholder (rule R31).
+    ok(unknown?.paidBack === null && unknown.paidBackTrust === 'unavailable' && unknown.target === null && unknown.newChargesUnavailable,
+      'an unproved zero payment stays unavailable beside an unavailable Credit target');
     const heloc = released.find(line => line.id === 'heloc');
     ok(heloc?.target === 0 && !heloc.newChargesUnavailable, 'a known zero target stays zero');
     const held = repayments('card-paid-held').find(line => line.id === 'travelvisa');
@@ -487,13 +489,14 @@ async function checkHeldStackBills() {
     const dollar = value => '$' + new Intl.NumberFormat('en-CA', {
       minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2,
     }).format(value);
-    for (const [caseName, data, status, amount] of [
-      // Remaining is the goal 251.85 less the known Spent (Dale, #821 7556473671), whatever opening exists.
-      ['spend below the goal', charged, 'known', 222.86], // 251.85 - 28.99
-      ['spend below the goal, thin pot', zero, 'known', 222.86], // the pot does not change the goal
-      ['nothing spent yet', cold, 'known', 251.85],
+    for (const [caseName, data, status, amount, funded] of [
+      // TL ruling D6 (Dec 19): Remaining is what is funded less what is spent, 9.16 here, not the goal less spent (222.86). The other
+      // reserved 251.85 comes out of the pot first: 290.00 - 251.85 = 38.15 funded; 280.84 - 251.85 = 28.99; 503.70 - 251.85 = 251.85.
+      ['spend below the goal', charged, 'known', 9.16, 38.15], // 38.15 - 28.99
+      ['spend below the goal, thin pot', zero, 'known', 0, 28.99], // 28.99 - 28.99
+      ['nothing spent yet', cold, 'known', 38.15, 38.15],
       ['retained Spent', retained, 'withheld', null],
-      ['unrelated unreviewed row (no longer a hold)', held, 'known', 251.85],
+      ['unrelated unreviewed row (no longer a hold)', held, 'known', 251.85, 251.85],
       ['owner-paid', paid, 'unpublished', null],
     ]) {
       const page = await loadStackPage({ data });
@@ -511,7 +514,10 @@ async function checkHeldStackBills() {
       assert.equal(terms.get('Remaining'), shown, caseName + ': the served sheet control');
       assert.deepEqual(item.remaining, { status, amount, trust: detail.itemFunding?.remaining.trust ?? null },
         caseName + ': packet copies the same visible Forecast fact and its trust');
-      assert.equal(terms.get('Funded'), item.fundedAmount == null ? (detail.ownerPaid ? undefined : '—') : dollar(item.fundedAmount));
+      if (funded !== undefined) assert.equal(terms.get('Funded'), dollar(funded), caseName + ': the hand-worked funded amount');
+      // Recorded, not thrown: the cases below still run when the two disagree.
+      ok(terms.get('Funded') === (item.fundedAmount == null ? (detail.ownerPaid ? undefined : '—') : dollar(item.fundedAmount)),
+        'the packet states the Funded amount the page prints — ' + caseName, `${terms.get('Funded')} vs ${item.fundedAmount}`);
       assert.equal(terms.get('Spent')?.split(' · as of ')[0], item.spent.amount == null ? '—' : dollar(item.spent.amount));
       const publishedDate = page.sandbox.StackSheet.savingsRowFacts(ctx, detail)?.retainedAsOf ?? null;
       assert.equal(item.spent.retainedAsOf ?? null, publishedDate);

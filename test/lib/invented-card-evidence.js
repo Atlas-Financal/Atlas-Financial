@@ -106,7 +106,8 @@ module.exports.recommendWithInventedCards = recommendWithInventedCards;
 //    quiet-card-reading-date) need the observation's own dating left alone, and the cards in the simulator already carry it.
 // The period start comes from a first Forecast pass over the observed data (the current pay period's first day).
 // No figure here belongs to any household.
-function withSimulatorCardEvidence(data, F) {
+// `unread` names cards whose bank feed the world cut on purpose. They get no evidence at all.
+function withSimulatorCardEvidence(data, F, unread = []) {
   const lo = data && data.liveOverlay;
   if (!lo || lo.applied !== true) return data;
   const asOf = data.meta && data.meta.asOf;
@@ -117,7 +118,7 @@ function withSimulatorCardEvidence(data, F) {
   if (!start) return data;
   const packet = lo.currentPeriodActuals || {};
   const rows = Array.isArray(packet.transactions) ? packet.transactions : [];
-  const cards = data.debts.filter(d => d && d.id && d.id !== 'heloc' && Number.isFinite(d.balance));
+  const cards = data.debts.filter(d => d && d.id && d.id !== 'heloc' && Number.isFinite(d.balance) && !unread.includes(d.id));
   const cents = n => Math.round(Number(n) * 100);
   const point = (id, date, amountCents, claim) => ({ confirmed: true, currency: 'CAD', date, amount: amountCents / 100,
     temporalClaim: claim, evidenceRef: 'invented-sim-' + id + '-' + date + '-' + claim });

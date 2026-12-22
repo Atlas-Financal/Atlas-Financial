@@ -280,11 +280,17 @@ console.log('\n=== 7. the published plan reconciles ===');
  * engine's own arithmetic. */
 {
   const plan = data.plan, asOf = data.meta.asOf;
-  const adv = F.recommend(plan, asOf, {
+  const advOpts = {
     scenario: plan.defaults.scenario, targetBuffer: plan.defaults.targetBuffer,
     extraDebtMonthly: 0, incomeOverrides: {}, disabled: [], debts: data.debts,
     extraDebtTarget: plan.nextDollar.target, fundingSources: plan.funding.options,
-  });
+  };
+  // fix 6a: with no live funding evidence no spend permission or weekly cap is published; the solver beside it still answers.
+  const published = F.recommend(plan, asOf, advOpts);
+  ok(published.weekly === null
+    && published.payPeriodViews.find(v => v.role === 'active').fromTodayFunding.status === 'unavailable', 'the plan alone publishes no weekly cap');
+  const adv = { weekly: F.recommendWeekly(plan, asOf, advOpts) };
+  ok(Number.isFinite(adv.weekly), 'the solver answers a weekly cap for the published plan', String(adv.weekly));
   const b = F.budgetBreakdown(plan, periods, {
     asOf,
     paypalPerMonth: data.paypal.perMonth, disabled: [],
@@ -301,7 +307,7 @@ console.log('\n=== 7. the published plan reconciles ===');
     .filter(cat => cat.class === 'essential' || cat.class === 'unknown')
     .reduce((s, cat) => s + (cat.reserved || 0), 0);
   ok(near(c.monthly, adv.weekly * WEEKS),
-    `the published $${adv.weekly}/week cap is $${c.monthly.toFixed(2)}/month`);
+    `the solved $${adv.weekly}/week cap is $${c.monthly.toFixed(2)}/month`);
   ok(near(b.requiredMonthly, inCapRequired + reservedRequired),
     'coverage required still includes reserved current-regime',
     `${b.requiredMonthly.toFixed(2)} = ${inCapRequired.toFixed(2)} + ${reservedRequired.toFixed(2)}`);

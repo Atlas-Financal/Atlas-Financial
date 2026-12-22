@@ -23,7 +23,7 @@ const cases = [
   },
   {
     name: 'qualified Bills and Budget with both sides',
-    data: () => served(),
+    data: () => served({ mortgagePaidBefore: true }),
     expected: { bills: '$1,400 / $1,605', budget: '$444 / $730' },
   },
 ];

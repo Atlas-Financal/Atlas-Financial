@@ -816,8 +816,14 @@ function projectSavingsItems(data, advice) {
     const fundedFigure = published?.itemFunding ? published.itemFunding.funded : { amount: row?.saved, trust: row?.trust };
     const amount = published?.ownerPaid ? null : fundedFigure?.amount;
     const trust = fundedFigure?.trust;
-    // The Goal those surfaces print beside it: a group's open members only (goalDisplay), as Remaining already is.
-    const basis = detail?.fundingBasis && { ...detail.fundingBasis, ...(detail.goalDisplay ? { plannedCost: detail.goalDisplay.plannedCost } : {}) };
+    // The Goal those surfaces print beside it (stack-sheet.js savingsHtml, same order): a group's open members only (goalDisplay), else the
+    // published basis, original cost, completed plan, the goal's own plan amount or the row's need. A paid item prints its planned cost.
+    const planned = detail?.commitmentCost?.originalCost?.status === 'known' ? detail.commitmentCost.originalCost.amount : null;
+    const goal = sheetOnly ? null : detail?.ownerPaid || detail?.linkedPaid ? planned
+      : detail?.goalDisplay ? detail.goalDisplay.plannedCost
+      : [detail?.fundingBasis?.plannedCost, planned, detail?.completed?.plannedCost, detail && data.plan?.commitments?.find(entry =>
+        Number.isFinite(entry?.amount) && [detail.key, detail.key.replace(/^commitment:/, '')].includes(entry.id))?.amount,
+      (view.stackSummary.savingsAtBalance || savings).items.find(entry => entry.id === id)?.needed].find(Number.isFinite);
     const spend = detail && Forecast.savingsLinkTarget.displaySpend(detail, Forecast.budgetAsOf(data), data.liveOverlay);
     const spent = spend?.status === 'known' && Number.isFinite(spend.amount)
       ? { status: 'known', amount: spend.amount,
@@ -832,8 +838,8 @@ function projectSavingsItems(data, advice) {
       label: clipPacketText(detail?.label ?? row?.label, 120),
       fundedAmount: Number.isFinite(amount) ? amount : null,
       fundedTrust: Number.isFinite(amount) ? savingsStatusWord(trust) : null,
-      fundingBasis: Number.isFinite(basis?.plannedCost) && typeof basis.funded === 'boolean'
-        ? { plannedCost: basis.plannedCost, funded: basis.funded } : null,
+      // funded is Forecast's published verdict; null (not known, never "not funded") where it publishes none.
+      fundingBasis: Number.isFinite(goal) ? { plannedCost: goal, funded: detail?.fundingBasis?.funded ?? null } : null,
       spent,
       remaining: {
         status: remainingKnown ? 'known' : remaining ? 'withheld' : 'unpublished',
@@ -1246,7 +1252,8 @@ function currentCreditRepayments(credit) {
         ...(held ? { status: 'to-confirm' } : {}),
         ...(held && confirmedPaymentSent?.trust === 'calculated' && Number.isFinite(confirmedPaymentSent.amount)
           && confirmedPaymentSent.amount > 0 ? { confirmedPaymentSent: money(confirmedPaymentSent.amount) } : {}),
-        ...(held && line.cardActivityAsOf ? { retainedAsOf: line.cardActivityAsOf } : {}),
+        // Only where the opened card prints "As of" (stack-credit.js holdNote).
+        ...(held && line.cardActivityAsOf && !line.independentSpend && !line.independentPurchaseProgress ? { retainedAsOf: line.cardActivityAsOf } : {}),
       };
     }),
   };

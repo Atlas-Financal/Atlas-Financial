@@ -33,6 +33,9 @@ function serve(items, rules, asOf, payments, bill = BILL) {
   w.identityRules = w.identityRules.concat(rules);
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
     ...payments.map(pay)];
+  // Owner rule 2 (scripts/provider-observe.js: a name alone never settles a bill): this payment carries no link of its own, so the
+  // 200-day history read supplies the bill's September payment as well.
+  if (payments.length) w.amountHistory = { transactions: [pay('2026-09-15')] };
   H.productionOpening(w);
   const canonical = H.canonicalOf(w, H.planOf(w));
   const r = Live.fromObservation({ data: canonical, payload: { ...H.rawPayload(w), recurringItems: read(items) },

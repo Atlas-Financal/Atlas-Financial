@@ -39,9 +39,27 @@
   // CORE1-r4 R32 (N4-U, TL 2026-12-18): the unsorted set's reserve joins the pot and is NEVER added on top (ADDENDUM-D2's
   // max(0, U - dOther) is withdrawn): the Budget deduction is max(total budgeted, total spent), the unsorted items counted once,
   // in Other's spent. unsortedReserve is kept in the result, always 0.
-  function budgetReserve(rows) {
+  // pot (R28): the reading held these rows as one pot. A pair that changes a row's spending changes what the rows over their
+  // plan draw, so the room is lent again from the corrected spending, never kept as the reading lent it.
+  //   held: the spending the row's hold stands for (Shopping with no plan is held on Other spending: folded, 0)
+  function budgetReserve(rows, pot = false) {
     let reserve = 0, spent = 0, unsortedReserve = 0;
     const out = [];
+    if (pot && rows.some(row => row.adjusted)) {
+      const planOf = row => (!row.folded && isCents(row.planned) ? Math.max(0, row.planned) : 0);
+      let left = rows.reduce((sum, row) => sum + Math.max(0, row.held - planOf(row)), 0);
+      for (const row of rows) {
+        const lent = Math.min(left, Math.max(0, planOf(row) - row.held));
+        const hold = Math.max(planOf(row), row.held) - lent;
+        left -= lent;
+        reserve += hold;
+        spent += row.spent;
+        out.push({ id: row.id, spent: row.spent, hold, lent, unsortedReserve: 0,
+          remaining: isCents(row.planned) ? Math.max(0, row.planned - row.spent - lent) : null,
+          overspend: isCents(row.planned) ? Math.max(0, row.spent - row.planned) : null });
+      }
+      return isCents(reserve) ? { rows: out, reserve, spent, unsortedReserve } : null;
+    }
     for (const row of rows || []) {
       // A row the reading publishes without a spent figure (an informational row) keeps its own reserve as read.
       if (!isCents(row.spent)) {

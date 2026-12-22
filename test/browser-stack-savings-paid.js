@@ -2,6 +2,38 @@
 
 const assert = require('node:assert/strict');
 const H = require('./acceptance/harness');
+const F = require('../public/forecast');
+const Memory = require('../scripts/server-observation-memory');
+
+// Savings rule (public/forecast-savings.js itemFunding): a completed goal's row reads Spent of what the goal HELD, not of its planned cost, and what it held
+// is only ever the opening the server proved from earlier readings. So the household is served as the server serves it: untouched on
+// Oct 11 (300 in Savings), the goal bought on Oct 12 and still open on Oct 13 (200 left), then this closed reading, through the real memory.
+function servedBySession(world) {
+  const memory = Memory.create(), context = 'invented-savings-session';
+  const serve = w => {
+    const { data, error } = H.dataOf(w);
+    assert.equal(error, null);
+    const advice = F.recommend(data.plan, F.budgetAsOf(data), F.budgetRecommendInputs(data));
+    const display = F.savingsLinkTarget.taggedDisplay(data, advice), raw = H.rawPayload(w), checkedAt = raw.fetchedAt;
+    const payload = { ...raw, provider: 'lunchmoney', accounts: raw.plaid_accounts,
+      transactionWindow: { ...raw.transactionWindow, truncated: false }, pendingCoverage: { ...raw.pendingCoverage, truncated: false } };
+    memory.observeBudget(context);
+    memory.publish(context, { schema: Memory.SCHEMA, payload }, { context, householdAccountId: context, lastBudgetAccountId: context,
+      credentialSource: 'env', checkedAt, data }, undefined, F.cardActivityForDisplay(data, advice), display);
+    return memory.withLastKnownSavingsDisplay(context, context, checkedAt, data, display).liveOverlay;
+  };
+  const earlier = (asOf, savings, bought) => {
+    const w = H.clone(world);
+    w.asOf = asOf;
+    w.accounts.find(account => account.id === 'savings').value = savings;
+    delete w.commitments.find(goal => goal.id === 'settled').settledOn;
+    if (!bought) w.transactions = [];
+    return w;
+  };
+  serve(earlier('2026-10-11', 300, false));
+  serve(earlier('2026-10-13', 200, true));
+  return serve(H.clone(world)).savingsItemOpenings;
+}
 
 async function run() {
   const world = H.baseWorld();
@@ -17,6 +49,10 @@ async function run() {
     occurrenceDate: goal.date, effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
   world.transactions.push(H.lm({ date: '2026-10-12', amount: 100, category: 'Trip', tagIds: [701],
     account: 'savings', payee: 'Invented shop' }));
+  const openings = servedBySession(world);
+  assert.deepEqual(openings?.rows, [{ key: 'commitment:settled', members: ['settled@2026-11-20'], asOf: '2026-10-11', amount: 100, trust: 'calculated',
+    tallyOnly: true }], 'the closed goal keeps the 100 it was proved to hold before its purchase');
+  world.dataPatch = data => { data.liveOverlay.savingsItemOpenings = openings; };
   await H.withBudget(world, async ({ page }) => {
     const card = page.locator('#stack-root [data-stack-card="savings"]');
     await card.locator(':scope > summary').click();

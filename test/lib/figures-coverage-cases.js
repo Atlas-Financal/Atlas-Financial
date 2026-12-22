@@ -711,6 +711,11 @@ test('E19, E27 and E28 read changed on this check and move 0 keys on the pre-G1 
       assert.equal(F[name], undefined, name + ' is no longer a Forecast export');
       F[name] = retired[name];
     }
+    // Amendment 3.3, decision 4: unidentified evidence gives no spending permission, so the dated plan, which has
+    // no reading, publishes no weekly cap. The pre-G1 script reads that cap without a null check: an empty one lets it run, and
+    // it prints the cap's figures as absent. The cap is outside E19, E27 and E28 too.
+    const breakdown = F.budgetBreakdown;
+    F.budgetBreakdown = (...args) => { const budget = breakdown(...args); return budget && budget.cap === null ? { ...budget, cap: {} } : budget; };
     try {
     const preBase = json(pre.buildFiguresSnapshot(canonical.data, canonical.periods));
     for (const [name, family] of [['E19', 'Trust'], ['E27', 'Budget'], ['E28', 'Trust']]) {
@@ -728,6 +733,7 @@ test('E19, E27 and E28 read changed on this check and move 0 keys on the pre-G1 
       assert.match(result.annotations[0], /acceptance withheld/);
     }
     } finally {
+      F.budgetBreakdown = breakdown;
       for (const name of Object.keys(retired)) delete F[name];
     }
   } finally {

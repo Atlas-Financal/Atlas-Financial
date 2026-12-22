@@ -363,10 +363,15 @@ console.log('\n=== 4. Hold is max(planned, eligible actual); under-plan spend is
 console.log('\n=== 5. Balance After Household Budget moves by the reserve difference from $450 ===');
 {
   const cases = [
-    { label: 'no actuals', spent: null, expectedDelta: RESERVE_DELTA },
-    { label: 'spent $200 under both reserves', spent: 200, expectedDelta: RESERVE_DELTA },
-    { label: 'spent $600 between the reserves', spent: 600, expectedDelta: roundCent(GROCERY_PAYDAY - 600) },
-    { label: 'spent $1,100 over both reserves', spent: 1100, expectedDelta: 0 },
+    // Owner amendment 3.7 (rule R28, one pot): the period's deduction is max(total budgeted, total spent).
+    // The other rows plan 325 + 200 + 150 + 150 = 825 here, so the totals are 1,725 now and 1,275 with the retired reserve.
+    // periodDelta = max(1725, spent) - max(1275, spent); the grocery row's own hold still moves by expectedDelta.
+    { label: 'no actuals', spent: null, expectedDelta: RESERVE_DELTA, periodDelta: 450 },
+    { label: 'spent $200 under both reserves', spent: 200, expectedDelta: RESERVE_DELTA, periodDelta: 450 },
+    { label: 'spent $600 between the reserves', spent: 600, expectedDelta: roundCent(GROCERY_PAYDAY - 600), periodDelta: 450 },
+    { label: 'spent $1,100 over both reserves', spent: 1100, expectedDelta: 0, periodDelta: 450 },
+    { label: 'spent $1,500, over the whole retired budget', spent: 1500, expectedDelta: 0, periodDelta: 225 },
+    { label: 'spent $1,900, over both whole budgets', spent: 1900, expectedDelta: 0, periodDelta: 0 },
   ];
   for (const item of cases) {
     const opts = { targetBuffer: 500, debts };
@@ -388,10 +393,13 @@ console.log('\n=== 5. Balance After Household Budget moves by the reserve differ
       `${item.label}: grocery hold differs by the independent reserve gap`,
       nowG && priorG ? `${nowG.hold} − ${priorG.hold}` : 'missing');
     ok(nowPeriod && priorPeriod
-        && near(priorPeriod.afterHouseholdBudget - nowPeriod.afterHouseholdBudget, item.expectedDelta)
-        && near(nowPeriod.budgetHold - priorPeriod.budgetHold, item.expectedDelta)
+        && Number.isFinite(nowPeriod.afterHouseholdBudget) && Number.isFinite(priorPeriod.afterHouseholdBudget)
+        && near(nowPeriod.budgetHold, Math.max(1725, item.spent || 0))
+        && near(priorPeriod.budgetHold, Math.max(1275, item.spent || 0))
+        && near(priorPeriod.afterHouseholdBudget - nowPeriod.afterHouseholdBudget, item.periodDelta)
+        && near(nowPeriod.budgetHold - priorPeriod.budgetHold, item.periodDelta)
         && near(nowPeriod.afterBills, priorPeriod.afterBills),
-      `${item.label}: Balance After Household Budget falls by that same gap and bills do not move`,
+      `${item.label}: Balance After Household Budget falls by the pooled budget gap and bills do not move`,
       nowPeriod && priorPeriod
         ? `${priorPeriod.afterHouseholdBudget} − ${nowPeriod.afterHouseholdBudget}` : 'missing');
     ok(budgetRow(nowPeriod, 'fuel') && budgetRow(priorPeriod, 'fuel')

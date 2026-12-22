@@ -217,11 +217,17 @@ ok(budget.reserveMonthly === 0 && periods.source.categoryClaim === 'incomplete',
   money(budget.reserveMonthly));
 
 console.log('\n=== reconciles against the recommendation ===');
-const advice = F.recommend(plan, asOf, {
+const adviceOpts = {
   scenario: 'expected', incomeOverrides: {}, disabled: [], extraDebtMonthly: 0,
   targetBuffer: plan.defaults.targetBuffer,
-});
-const capMonthly = advice.weekly * WEEKS_PER_MONTH;
+};
+const advice = F.recommend(plan, asOf, adviceOpts);
+// fix 6a: with no live funding evidence no spend permission or weekly cap is published; the solver beside it still answers.
+ok(advice.weekly === null
+  && advice.payPeriodViews.find(v => v.role === 'active').fromTodayFunding.status === 'unavailable',
+  'the plan alone publishes no weekly cap');
+const capWeekly = F.recommendWeekly(plan, asOf, adviceOpts);
+const capMonthly = capWeekly * WEEKS_PER_MONTH;
 ok(capMonthly > 0, 'the cap converts to a positive monthly figure', money(capMonthly));
 ok(capMonthly > 0,
   'the cap is a positive monthly figure',
@@ -248,7 +254,7 @@ ok(discretionaryRoom < budget.discretionaryMonthly,
 // `budgetBreakdown` owns the conversion, this file's independent copy becomes a
 // real cross-check: the engine has to land on the figures worked out here.
 const engineCap = F.budgetBreakdown(plan, periods, {
-  asOf, paypalPerMonth: data.paypal.perMonth, weeklyCap: advice.weekly,
+  asOf, paypalPerMonth: data.paypal.perMonth, weeklyCap: capWeekly,
 }).cap;
 ok(near(engineCap.monthly, capMonthly, 0.005),
   'the engine converts the cap to the same month this file computed independently',

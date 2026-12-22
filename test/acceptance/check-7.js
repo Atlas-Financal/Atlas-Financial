@@ -342,7 +342,8 @@ const scenarios = [
     id: '7.15', basis: 'audit', name: 'an untargeted category with a purchase and a refund nets once in Other (#888)',
     // Fuel has an explicit zero monthly target. Purchase 45 and a posted
     // refund of 15 in Fuel: the refund inherits the purchase's bucket, so
-    // Other spending nets to 30 and the remainder is 1,400 - 400 - 30 = 970.
+    // Other spending nets to 30. The Budget is one pot (rule R28, public/forecast-period-waterfall.js): the 30 fits
+    // inside the 400 budgeted, so the remainder is 1,400 - max(400, 30) = 1,000.
     async run(H) {
       const w = txWorld(H);
       w.budget.push({ id: 'fuel', label: 'Fuel', class: 'essential', plannedMonthly: 0, confidence: 'confirmed', from: ['Fuel'] });
@@ -352,7 +353,7 @@ const scenarios = [
         H.lm({ date: '2026-10-13', amount: -15, category: 'Fuel', payee: 'Invented fuel stop', raw: { parent_id: 900050 } }));
       await H.withBudget(w, p => checkLinkedRefund(p, {
         id: 'other-spending', label: 'Other spending', payee: 'Invented fuel stop', purchase: '$45', refund: '−$15',
-        surplus: 970, surplusText: '+$970',
+        surplus: 1000, surplusText: '+$1,000',
       }), { view: 'stack' });
     },
   },
@@ -441,8 +442,8 @@ const scenarios = [
   },
   {
     id: '7.20', basis: 'audit', name: 'a named non-calendar purchase and its refund net once in Other (#821)',
-    // Health 40 purchase and a posted 10 refund in Health: Other nets to 30,
-    // remainder 1,400 - 400 - 30 = 970.
+    // Health 40 purchase and a posted 10 refund in Health: Other nets to 30, inside the one 400 pot
+    // (rule R28), so the remainder is 1,400 - max(400, 30) = 1,000.
     async run(H) {
       const w = txWorld(H);
       w.categories.push({ id: 111, name: 'Health' });
@@ -454,7 +455,7 @@ const scenarios = [
       await H.withBudget(w, p => checkLinkedRefund(p, {
         // The observer withholds the purchase payee; Budget shows its missing-name dash. The linked refund stays unnamed.
         id: 'other-spending', label: 'Other spending', payee: '—', purchase: '$40', refund: '−$10',
-        surplus: 970, surplusText: '+$970',
+        surplus: 1000, surplusText: '+$1,000',
       }), { view: 'stack' });
     },
   },

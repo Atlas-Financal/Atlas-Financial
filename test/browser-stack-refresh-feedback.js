@@ -54,11 +54,16 @@ const types = { '.js': 'application/javascript', '.css': 'text/css', '.html': 't
     for (const outcome of ['retained', 'qualified', 'error']) {
       responseGate = new Promise(resolve => { release = resolve; });
       await page.locator('[data-stack-refresh]').click();
+      // app.js initialData: the dated Budget already on screen stays usable while a manual refresh is waiting for its answer.
+      await notice.getByText('Refreshing…', { exact: false }).waitFor();
       const pending = await notice.evaluate(el => {
         const st = getComputedStyle(el);
         return { text: el.textContent, fontSize: parseFloat(st.fontSize), color: st.color };
       });
-      assert.match(pending.text, /Checking Lunch Money/);
+      assert.equal(pending.text, 'Refreshing… Cancel');
+      assert.equal(await notice.isVisible(), true);
+      assert.equal(await asOf.textContent(), originalAsOf, 'the Budget on screen keeps its own time while the refresh is pending');
+      assert.equal(await page.locator('[data-stack-credit-toggle]').isVisible(), true, 'the Budget on screen stays usable while the refresh is pending');
       assert.ok(pending.fontSize > 0 && pending.color !== 'rgba(0, 0, 0, 0)', 'manual checking text is visible');
       result = outcome;
       if (outcome === 'error') {

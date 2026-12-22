@@ -1380,9 +1380,10 @@ ok((periods.monthly || []).length > 0, 'and a monthly series', `${periods.monthl
 // will drift out of date unnoticed.
 // The readers are the engine files below and every script the page loads (the Stack page included); the classic page's
 // script, a reader before C1 S7, is deleted. A `stackSummary.<field>` path is a name for a published Forecast field, not
-// a read of a data.json key, so it is taken out of the scan.
+// a read of a data.json key, so it is taken out of the scan. So is `parts.mortgage` in forecast.js: the mortgage share of
+// periodAssignedBillParts' bill split, not data.json's `mortgage` record.
 const allScripts = ['forecast.js', 'forecast-budget-inputs.js', 'forecast-recommend.js', FORECAST_SAVINGS_SCRIPT]
-  .map(file => read('public/' + file))
+  .map(file => read('public/' + file).replace(/\bparts\.mortgage\b/g, ''))
   .concat(require('./lib/page-scripts').pageScripts().map(s => s.source.replace(/stackSummary(?:\.\w+)+/g, '')))
   .join('\n');
 // The Deep Dive and Records pages were removed under #822. They were the only

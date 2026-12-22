@@ -5,9 +5,7 @@ const assert = require('node:assert/strict');
 const sources = {
   bills: 'stackSummary.bills.other',
   mortgage: 'stackSummary.bills.mortgage',
-  // Since D3c the Credit row prints the planned-repayment totals; this helper checks the planned total
-  // (minimumsDue, the figure that stands where the deduction stood). The deduction itself remains
-  // published in the Surplus terms and is checked through the Surplus row.
+  // The published planned total; what the page prints for it is checked by period below (rule R29).
   credit: 'stackSummary.credit.totals.minimumsDue',
   surplus: 'stackSummary.surplus.amount',
 };
@@ -34,16 +32,26 @@ function assertStackBillPeriod(page, start, figures, occurrences) {
     const publishedAmount = row === 'credit' ? published?.amount : published;
     const parts = waterfall.split(`data-row="${row}"`);
     assert.equal(parts.length, 2, `one ${row} row`);
-    // The Credit line also prints the capped paid total before its planned total; this helper checks
-    // the planned total, so the paid cell is filtered out as the old paid-back cell was.
-    const cells = [...parts[1].split('data-row=')[0].matchAll(
-      /<span class="n(?: [^"]*)?" data-source="([^"]+)"([^>]*)>([^<]*)<\/span>/g)]
-      .filter(cell => cell[1] !== 'stackSummary.credit.totals.paidBack.amount'
-        && cell[1] !== 'stackSummary.credit.totals.minimumsPaidCapped.amount');
+    // rule R29 (C8, clarification 3): the selected period that holds today prints Credit as paid / total, the sums of its
+    // rows (credit.totals.rowTotals); any other period prints the Credit deduction on its own. R31: an unknown row
+    // counts 0 in the pair, never a dash, so a withheld target is checked at the published figure and in the Surplus row.
+    const block = parts[1].split('data-row=')[0];
+    const rowTotals = row === 'credit' ? view.stackSummary.credit.totals.rowTotals : null;
+    if (rowTotals) {
+      const pair = [...block.matchAll(/<span class="wf-of"><span class="n">([^<]*)<\/span> \/ <span class="n">([^<]*)<\/span><\/span>/g)];
+      assert.equal(pair.length, 1, 'one credit pair');
+      assert.doesNotMatch(block, /<span class="n[^>]*data-source=/, 'no other credit amount');
+      assert.equal(rowTotals.total, expected === null ? 0 : expected, 'credit rows add up to the period target');
+      assert.deepEqual(pair[0].slice(1), [dollars(rowTotals.paid, false, true), dollars(rowTotals.total, false, true)], 'credit displayed pair');
+      if (expected === null) assert.ok(publishedAmount == null, 'credit withheld by Forecast');
+      else assert.equal(publishedAmount, expected, 'credit published to the cent');
+      continue;
+    }
+    const cells = [...block.matchAll(
+      /<span class="n(?: [^"]*)?" data-source="([^"]+)"([^>]*)>([^<]*)<\/span>/g)];
     assert.equal(cells.length, 1, `one ${row} amount cell`);
     const [cell] = cells;
-    // A figure object prints at its amount path; the raw-amount rows print at the source itself.
-    assert.equal(cell[1], row === 'credit' ? source + '.amount' : source, `${row} source`);
+    assert.equal(cell[1], row === 'credit' ? 'stackSummary.surplus.terms.credit' : source, `${row} source`);
     if (expected === null) {
       assert.ok(publishedAmount == null, `${row} withheld by Forecast`);
       assert.match(cell[2], /data-unpublished="true"/, `${row} withheld on Stack`);

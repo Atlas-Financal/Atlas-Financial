@@ -132,11 +132,17 @@ console.log('5. The history read moves nothing but the bill sheet\'s history');
   // which recommend() never reads.
   const strip = v => JSON.parse(JSON.stringify(v, (k, x) => (k === 'amountFixed' || k === 'derivedAmountFixed'
     || k === 'billPaymentHistory' ? undefined : x)));
-  const txs = [pay(90, '2026-10-12'), H.lm({ date: '2026-10-13', amount: 42, category: 'Groceries', payee: 'Invented grocer' })];
-  const without = serve({ transactions: txs });
+  // Owner rule 2 (2026-12-16, scripts/provider-observe.js): a payee alone settles a recurring bill only with payment
+  // history, so the read could now be the evidence that settles it. The payment carries the bill's own ledger link, which
+  // settles it in both worlds, so what is compared here is still only what the read itself moves.
+  const linkedHydro = [{ ...HYDRO, rule: { lunchMoneyRecurringIds: ['777'] } }];
+  const txs = [pay(90, '2026-10-12', { raw: { recurring_id: 777 } }), H.lm({ date: '2026-10-13', amount: 42, category: 'Groceries', payee: 'Invented grocer' })];
+  const without = serve({ bills: linkedHydro, transactions: txs });
   const withRead = fixedFor(monthly([90, 90, 90]).concat(monthly([110, 110, 110]).map(t => ({ ...t, payee: 'Invented other' }))),
-    { transactions: txs });
+    { bills: linkedHydro, transactions: txs });
   ok(!withRead.fixed('hydro') && !without.fixed('hydro'), 'control: the read derives no flag, and without it there is none');
+  const settled = s => (s.report.representedEventCandidates || []).filter(c => c.id === 'hydro' && c.date === '2026-10-12' && c.observedAmount === 90).length;
+  ok(settled(without) === 1 && settled(withRead) === 1, 'control: the linked 90 settles the Oct 12 bill in both worlds');
   const recOf = s => F.recommend(s.plan, s.w.asOf, { currentPeriodActuals: s.result.data.liveOverlay.currentPeriodActuals, debts: s.result.data.debts });
   const same = (a, b) => JSON.stringify(strip(a)) === JSON.stringify(strip(b));
   ok(same(without.result.data, withRead.result.data), 'the served data is identical apart from amountFixed and the bill sheet\'s series');

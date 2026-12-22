@@ -18,6 +18,13 @@ function activity(data) {
 }
 const context = 'invented-ledger-simulator';
 
+// The budget read now records its own query bounds beside its rows (raw.request, scripts/provider-observe.js). They are not provider
+// evidence, so the digest that ties the frozen historical captures to their rows reads the input without them.
+function withoutRequestBounds(input) {
+  const { request, ...lunchMoneyBudgets } = input.payload.lunchMoneyBudgets || {};
+  return request ? { ...input, payload: { ...input.payload, lunchMoneyBudgets } } : input;
+}
+
 async function observation(seed, day, events, fault, input = world(seed, day, events)) {
   // Transport / fixture failures escape. Only exceptions from the application
   // refresh itself are product observations.
@@ -33,7 +40,8 @@ async function observation(seed, day, events, fault, input = world(seed, day, ev
   }
   const data = result.data;
   // The simulator household world: true card endpoint evidence from its own journal (SWITCH2c).
-  if (!exception) withSimulatorCardEvidence(data, F);
+  // The thin-card fault cuts that card’s feed: nobody read it, so the setup must not vouch for it (worked.js treats it as unobserved).
+  if (!exception) withSimulatorCardEvidence(data, F, fault === 'thin-card' ? ['travelvisa'] : []);
   const qualified =
     data.liveOverlay.applied === true &&
     result.report?.observationReceipt?.readyForReconciliation === true &&
@@ -58,7 +66,7 @@ async function observation(seed, day, events, fault, input = world(seed, day, ev
     );
     join = acquisition.join;
   }
-  return { day, data, qualified, heldRow, join, exception, fault, payload: input.payload, inputDigest: digest(input) };
+  return { day, data, qualified, heldRow, join, exception, fault, payload: input.payload, inputDigest: digest(withoutRequestBounds(input)) };
 }
 function remember(today, prior) {
   const history = prior?.history || [];

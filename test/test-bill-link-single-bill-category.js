@@ -33,7 +33,7 @@ const accountMap = load('docs/connectivity/fixtures/provider-account-map.json');
 const baseIdentity = load('docs/connectivity/transaction-identity.json');
 
 function bill(id, amount) {
-  return { id, label: id, frequency: 'monthly', day: 1, firstDue: DUE, amount,
+  return { id, label: id, frequency: 'monthly', day: 1, firstDue: '2026-10-01', amount,
     confidence: 'confirmed', householdObligation: true, payingAccount: 'chequing-a' };
 }
 function rule(eventId, payeePatterns, extra) {
@@ -52,6 +52,11 @@ function identityWith(powerExtra, waterExtra) {
   ]);
   return ident;
 }
+// Owner rule 2 (scripts/provider-observe.js: a name alone never settles a bill): the payee rule links only with the bill's own earlier
+// payment. The complete history read carries the October one, so each payee outcome below keeps its meaning.
+const HISTORY = { transactionWindow: { startDate: '2026-04-17', endDate: '2026-11-03', complete: true, hasMore: false, truncated: false },
+  transactions: [{ id: 8800901, account_id: 1001, date: '2026-10-01', amount: 63.21, currency: 'cad', is_pending: false,
+    payee: 'ACME POWER', original_name: 'ACME POWER PAP' }] };
 function payload(txs) {
   const base = load('docs/connectivity/fixtures/automatic-payment-settlement.json');
   base.accounts = base.accounts.map(a => Object.assign(a, {
@@ -62,6 +67,7 @@ function payload(txs) {
     categories: (base.categories || []).concat([{ id: Number(CAT), name: CAT_NAME }, { id: Number(OTHER_CAT), name: 'Invented Other' }]),
     transactionWindow: { startDate: '2026-10-25', endDate: '2026-11-03', complete: true, hasMore: false, truncated: false },
     transactions: txs,
+    amountHistory: clone(HISTORY),
   });
 }
 function row(extra) {

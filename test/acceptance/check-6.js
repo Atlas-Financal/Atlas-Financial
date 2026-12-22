@@ -76,6 +76,8 @@ function billsWorld(H) {
   return w;
 }
 const pay = (H, date, amount, payee = 'Invented hydro') => H.lm({ date, amount, category: 'Utilities', account: 'chequing-a', payee });
+// Owner rule 2 (scripts/provider-observe.js): a payee name settles a recurring bill only beside an earlier posted payment of it.
+const paidBefore = (H, dates = ['2026-08-12', '2026-09-12']) => ({ transactions: dates.map(date => pay(H, date, 90)) });
 
 // Read the selected period from the same Stack controls a viewer uses. Each
 // expected date below is assigned from the invented calendar before rendering.
@@ -112,6 +114,7 @@ const scenarios = [
     id: '6.1', basis: 'derived', name: 'bill paid on its due date by its own payee shows Paid and leaves Other',
     async run(H) {
       const w = billsWorld(H);
+      w.amountHistory = paidBefore(H);
       w.transactions.push(pay(H, '2026-10-12', 90));
       w.transactions.push(H.lm({ date: '2026-10-11', amount: 7.25, category: 'Groceries', payee: 'Invented market' }));
       await H.withBudget(w, async p => {
@@ -125,6 +128,7 @@ const scenarios = [
     id: '6.2', basis: 'derived', name: 'Bills header: paid 90 of planned 150, 60 still to pay',
     async run(H) {
       const w = billsWorld(H);
+      w.amountHistory = paidBefore(H);
       w.transactions.push(pay(H, '2026-10-12', 90));
       await H.withBudget(w, async p => {
         await stackBillVerdict(p, 'hydro', '2026-10-12', 90, '$90', 'posted-equal', true);
@@ -203,6 +207,7 @@ const scenarios = [
       // by the lead): this bill's rule accepts payment up to 2 days after the
       // due date. Rules without a window stay same-day.
       w.bills[0].rule = { postingDateRule: 'due-or-up-to-two-days-after' };
+      w.amountHistory = paidBefore(H);
       w.transactions.push(pay(H, '2026-10-14', 90));
       await H.withBudget(w, async p => {
         await stackBillVerdict(p, 'hydro', '2026-10-12', 90, '$90', 'posted-equal', true);
@@ -216,6 +221,7 @@ const scenarios = [
     // September occurrence must not also be marked Paid by it.
     async run(H) {
       const w = billsWorld(H);
+      w.amountHistory = paidBefore(H, ['2026-08-12']); // nothing in September
       w.transactions.push(pay(H, '2026-10-12', 90));
       await H.withBudget(w, async p => {
         await stackBillVerdict(p, 'hydro', '2026-10-12', 90, '$90', 'posted-equal', true);
@@ -233,6 +239,9 @@ const scenarios = [
         const w = billsWorld(H);
         w.bills = [w.bills[0]].concat(water ? [{ id: 'water', label: 'Invented water', amount: 120, frequency: 'monthly',
           day: 1, confidence: 'confirmed', payee: 'Invented water co' }] : []);
+        // The water bill's own earlier payments, so its name can settle October's (owner rule 2).
+        if (water) w.amountHistory = { transactions: ['2026-08-01', '2026-09-01'].map(date => H.lm({ date, amount: 120, category: 'Utilities',
+          account: 'chequing-a', payee: 'Invented water co' })) };
         if (extra) w.transactions.push(extra);
         H.productionOpening(w);
         const patch = w.planPatch;
@@ -334,6 +343,7 @@ const scenarios = [
       // Explicit early-window qualifier (bills blueprint): this bill's rule
       // accepts payment up to 2 days before the due date.
       w.bills[0].rule = { postingDateRule: 'covers-early-or-due-on-or-before-posting', earlyPayLookaheadDays: 2 };
+      w.amountHistory = paidBefore(H);
       w.transactions.push(pay(H, '2026-10-10', 90));
       await H.withBudget(w, async p => {
         const bill = await stackBillVerdict(p, 'hydro', '2026-10-12', 90, '$90', 'posted-equal', true);
@@ -382,11 +392,10 @@ const scenarios = [
     },
   },
   {
-    id: '6.16', basis: 'audit', name: 'bill payments a day or two off the due date are not household spending (D3)',
+    id: '6.16', basis: 'audit', name: 'name-only bill payments a day or two off the due date settle nothing and are listed once (D3, owner rule 2/3)',
     // #962 D3: hydro 90 due Oct 12 paid Oct 10, internet 60 due Oct 11 paid
-    // Oct 13, stock LM categories. Neither settles (same-day identity), so
-    // both bills stay To confirm and reserved; neither payment may also be
-    // deducted as Other household spending.
+    // Oct 13, stock LM categories, and no earlier payment of either in view. Neither
+    // settles, so both bills stay To confirm and reserved.
     async run(H) {
       const w = billsWorld(H);
       w.bills[1].day = 11;
@@ -398,8 +407,11 @@ const scenarios = [
           const bill = await stackBillVerdict(p, id, due, amount, printed, 'none', false);
           assert.equal(bill.settlement, 'unverified', 'a held payment leaves its bill to confirm');
         }
-        assert.deepEqual(await stackCategoryPayments(p), [['budget:groceries', 'Invented market', '$7.25']],
-          'neither possible bill payment appears in household spending');
+        // Bills rule 2 (scripts/provider-observe-bills.js, ownerNearDueHoldAllowed): with no earlier payment in view, a name and a date
+        // alone settle nothing. Both bills stay due; each debit is listed once, as spending.
+        assert.deepEqual((await stackCategoryPayments(p)).sort(), [['budget:groceries', 'Invented market', '$7.25'],
+          ['budget:other-spending', 'Invented hydro', '$90'], ['budget:other-spending', 'Invented net co', '$60']],
+        'a name-only debit off the due date is ordinary spending, once');
       });
     },
   },
