@@ -65,29 +65,37 @@ function served(record) {
 }
 
 // The saved records behind `list`, as the page is given them: a complete close replaces a provisional one, and a payday
-// correction is merged into its close. The capture writers read the earlier closes through this too.
-async function recordsFrom(store, list) {
+// correction is merged into its close. A row whose record is empty or not what the list says is left out, unless `whole`: then it is refused.
+async function recordsFrom(store, list, { whole = false } = {}) {
   const out = [];
   const closes = new Map();
+  const check = (meta, content) => {
+    if (whole && !(content?.publication && content.kind === meta.kind && content.period?.start === meta.period.start
+      && content.period.end === meta.period.end)) throw Object.assign(new Error('history-record-invalid'), { code: 'history-record-invalid' });
+  };
   for (const meta of list) {
     if (meta?.kind === 'actual-correction') {
       const correction = (await store.read({ revisionId: meta.revisionId }))?.content;
+      check(meta, correction);
       const close = correction && closes.get(correction.period.start);
       if (close && close.content.period.end === correction.period.end && paydayCorrection(correction)) {
         const { balanceAfterDeductions, paydayTransferDate } = correction.publication;
         // CORE1-r4 R48 (B): the merged correction moves paydayTransferReadAt to the correction's read. The close's own
         // read time travels as budgetCloseReadAt (the first one, across several corrections), so the page can tell an
         // archived revision of a posted close from the close itself after a restart, as it does in memory before one.
-        const { budgetCloseReadAt, paydayTransferReadAt } = close.content.publication;
+        // What the close itself took off travels as originalClose (the first one), for the next period's early card payments.
+        const { budgetCloseReadAt, paydayTransferReadAt, originalClose, ...was } = close.content.publication;
         close.content.publication = { ...close.content.publication, balanceAfterDeductions,
           afterHouseholdBudget: balanceAfterDeductions, balanceAfterDeductionsTrust: 'calculated',
           predictedEndingBalanceTerms: null, paydayTransferDate, paydayTransferReadAt: correction.provenance.fetchedAt,
+          originalClose: originalClose ?? { balanceAfterDeductions: was.balanceAfterDeductions, predictedEndingBalanceTerms: was.predictedEndingBalanceTerms },
           ...(budgetCloseReadAt ?? paydayTransferReadAt ? { budgetCloseReadAt: budgetCloseReadAt ?? paydayTransferReadAt } : {}) };
       }
       continue;
     }
     if (!meta || !['closing', 'original', 'first-observed', 'reconstructed', 'plan-amendment'].includes(meta.kind)) continue;
     const record = await store.read({ revisionId: meta.revisionId });
+    check(meta, record?.content);
     const row = served(record);
     if (row) {
       // A complete close appended after a provisional one is the period's close.
@@ -103,6 +111,9 @@ async function recordsFrom(store, list) {
   }
   return out;
 }
+// The earlier closes for a capture writer. One that is listed but cannot be read stops the save: skipped, this period would be saved
+// as if that one had taken every early card payment off. A period that was never saved is simply not here.
+const earlierCloses = (store, rows) => recordsFrom(store, rows.filter(row => ['closing', 'actual-correction'].includes(row.kind)), { whole: true });
 
 function create({ env = process.env, openStore, clock = () => Date.now(), log = line => console.log(line), gate = SessionGate.shared } = {}) {
   const open = openStore || (() => require('./private-period-history-postgres').openPeriodHistoryPostgres({ env }));
@@ -184,4 +195,4 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
   return Object.freeze({ withHistory, prepareBudgetHold });
 }
 
-module.exports = { FLAG, REFRESH_MS, create, served, recordsFrom };
+module.exports = { FLAG, REFRESH_MS, create, served, recordsFrom, earlierCloses };

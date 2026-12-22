@@ -1323,6 +1323,7 @@
         const owed = inCycle(coverage.payDownEarlyMinimum) + inCycle((coverage.payDownBeyondMinimum || []).filter(r => r.ahead !== true));
         room.set(cycle.start, !closes.length ? Infinity : Math.min(...closes.map(({ content: { publication: pub } }) => {
           if (pub?.closeStackSurplus?.basis === 'posted-payday-transfer') return Infinity;
+          if (pub?.originalClose) pub = { ...pub, ...pub.originalClose }; // before a later transfer correction: what the close itself took off
           if (!Number.isFinite(pub?.closeStackSurplus?.amount) || !Number.isFinite(pub.balanceAfterDeductions)) return 0;
           const took = cents(pub.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum) + Math.round((pub.balanceAfterDeductions - pub.closeStackSurplus.amount) * 100);
           return Math.max(0, inCycle(coverage.payDownEarlyMinimum) - Math.max(0, owed - took));

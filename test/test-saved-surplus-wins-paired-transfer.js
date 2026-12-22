@@ -84,7 +84,8 @@ test('an out-of-window archived period cannot block a later qualified correction
   async function run(transferPeriods, { failWrite = false } = {}) {
     const corrections = [];
     const store = {
-      read: async () => [earlier, newer],
+      read: async ({ revisionId } = {}) => revisionId === undefined ? [{ ...earlier, revisionId: 'earlier' }, { ...newer, revisionId: 'newer' }]
+        : { content: revisionId === 'newer' ? newer : { ...earlier, publication: {} } },
       append: async ({ candidate }) => {
         if (candidate.content.kind === 'actual-correction') {
           corrections.push(candidate.content);

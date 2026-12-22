@@ -85,7 +85,7 @@ function memoryArchive() {
   const rows = [];
   return {
     rows,
-    read: async () => rows.map(History.metadata),
+    read: async ({ revisionId } = {}) => revisionId === undefined ? rows.map(History.metadata) : rows.find(row => row.revisionId === revisionId),
     claimWindow: async () => true,
     onLoss: () => () => {},
     append: async ({ candidate }) => {
