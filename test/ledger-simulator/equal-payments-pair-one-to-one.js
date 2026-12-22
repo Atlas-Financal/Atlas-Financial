@@ -1,9 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { world, run } = require('../fixtures/card-coverage-aggregate-world');
+const { world, run } = loadWithInventedIdentity('card-coverage-aggregate-world');
 
 // Equal same-day payments pair one to one (owner priority 2026-12-10; Dot's FINISH #2307 7575019352). Two posted debits of the SAME
 // amount from the same account, both noted to the same card, and two posted receipts of that amount on the card the same day:

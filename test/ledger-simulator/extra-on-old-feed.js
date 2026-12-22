@@ -2,11 +2,12 @@
 // Amendment 3.11: a payment that left the Bills account beyond the card's purchases and minimum is off Surplus once, whatever the card's own bank
 // feed says. A feed that is days old may leave Surplus low, never high. Invented data only.
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const fs = require('node:fs');
 const H = require('../acceptance/harness');
 const { loadStackPage } = require('../lib/budget-page-harness');
 const { withInventedCards } = require('../lib/invented-card-evidence');
-const { world } = require('../fixtures/card-coverage-aggregate-world');
+const { world } = loadWithInventedIdentity('card-coverage-aggregate-world');
 const History = require('../../scripts/private-period-history'), Pg = require('../../scripts/private-period-history-postgres');
 const Live = require('../../scripts/live-plan');
 

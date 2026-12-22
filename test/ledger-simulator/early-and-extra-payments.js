@@ -3,11 +3,12 @@
 // period does not already take off (nor an earlier one, for purchases it counted). Savings and the everyday account take nothing off. A minimum paid early is such a payment, also in pieces, and the next
 // period then no longer holds the part paid. Invented data only; every figure is worked out by hand in the comments.
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const fs = require('node:fs');
 const H = require('../acceptance/harness');
 const { loadStackPage } = require('../lib/budget-page-harness');
 const { withInventedCards, withSimulatorCardEvidence } = require('../lib/invented-card-evidence');
-const { world } = require('../fixtures/card-coverage-aggregate-world');
+const { world } = loadWithInventedIdentity('card-coverage-aggregate-world');
 const History = require('../../scripts/private-period-history'), Pg = require('../../scripts/private-period-history-postgres');
 const Live = require('../../scripts/live-plan'), Forecast = require('../../public/forecast');
 

@@ -8,13 +8,14 @@
 //   an unnamed 60.00 debit: 163206 - 6000 = 157206, with or without the 50.00 credit.
 //   an unnamed 8,000.00 debit: 163206 - 800000 = -636794, with or without the 50.00 credit.
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const { world } = require('./household');
 const { observation, publish } = require('./replay');
 const F = require('../../public/forecast');
 const Assistant = require('../../scripts/assistant-packet');
 const Operating = require('../../scripts/operating-answer');
 const Live = require('../../scripts/live-plan');
-const aggregate = require('../fixtures/card-coverage-aggregate-world');
+const aggregate = loadWithInventedIdentity('card-coverage-aggregate-world');
 const { loadStackPage, stripMarkup } = require('../lib/budget-page-harness');
 const { withSimulatorCardEvidence } = require('../lib/invented-card-evidence');
 // The two places that state money available in words: the assistant's spendable cash and the operating answer.

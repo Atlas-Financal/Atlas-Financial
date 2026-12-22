@@ -10,11 +10,12 @@
 //   Available for Savings now: 500 - 25 - 150 = 325. With a named 80 credit: 405.
 //   Goal contributions: 120 on October 2 and 300 on November 13, the last paydays before each cost.
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const F = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 const Assistant = require('../../scripts/assistant-packet');
 const Operating = require('../../scripts/operating-answer');
-const aggregate = require('../fixtures/card-coverage-aggregate-world');
+const aggregate = loadWithInventedIdentity('card-coverage-aggregate-world');
 const { withSimulatorCardEvidence } = require('../lib/invented-card-evidence');
 
 const extraDebtOn = x => {

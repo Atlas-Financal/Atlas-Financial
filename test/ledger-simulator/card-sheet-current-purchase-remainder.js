@@ -7,6 +7,7 @@
 // went to the earlier balance, the minimum or the over-the-limit part reduced it while Paid back did not, so the sheet's rows did not
 // add up. Invented data only; every expected figure is hand arithmetic on the invented rows (a 80 purchase and an 80 payment).
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const Cards = require('../../public/forecast-card-period');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
@@ -14,7 +15,7 @@ const text = html => html.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replac
 const fig = (amount, trust = 'calculated', reasons = []) => ({ amount, trust, reasons });
 
 async function served(purpose, edit) {
-  const fixture = require('../fixtures/card-purchase-coverage-data');
+  const fixture = loadWithInventedIdentity('card-purchase-coverage-data');
   const Live = require('../../scripts/live-plan');
   const x = fixture('backfill');
   x.payload.transactions.slice(1).forEach(tx => { tx.category_name = 'Payment, Transfer'; tx.notes = null; });

@@ -13,9 +13,10 @@
 // still gone from Bills, so it comes off both figures once more, beside the minimum: 200 paid and reversed on the card alone leaves
 // 640 - 200 = 440 and Surplus -360 - 200 = -560. When the credit arrives they are 640 and -360 again.
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const Live = require('../../scripts/live-plan');
 const Forecast = require('../../public/forecast');
-const { world } = require('../fixtures/card-coverage-aggregate-world');
+const { world } = loadWithInventedIdentity('card-coverage-aggregate-world');
 const { withSimulatorCardEvidence } = require('../lib/invented-card-evidence');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
