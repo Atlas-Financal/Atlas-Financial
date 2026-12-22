@@ -64,11 +64,23 @@ module.exports = function proof({ J, World, ID, ROW, rowOf, usd, facts, brief, r
     if (J.PERIODS.some(x => x.end === day)) setEvening(brief(p));
   }
   for (const f of found.slice(0, 20)) say(`  GOOD COPY FAILS  ${f.day} | ${f.what} | expected ${f.expected} | shown ${f.shown} | ${f.why}`);
-  let ok = found.length === 0;
+  const goodCopy = found.length;
+  let ok = goodCopy === 0;
+  // Period 4's internet is due on the last day and posts on payday: its close may also show it Paid, with the paid total to match.
+  const lateDay = J.addDays(J.PERIODS[3].end, 1), asPaid = total => {
+    again(); on(lateDay); setEvening(brief(open(J.PERIODS[3].end)));
+    const p = shut(J.PERIODS[3], lateDay);
+    p.bills['internet@2026-12-17'] = { saved: true, text: 'internet', amount: 7500, paid: true, part: { paid: 7500, left: 0 } };
+    p.heads.bills = pair(total, 20425);
+    closedPeriod(p, J.PERIODS[3], lateDay);
+    return found.map(f => f.what);
+  };
+  const matching = asPaid(20425), notMatching = asPaid(12925).includes('closed period 4, Bills card, paid');
+  if (matching.length || !notMatching) ok = false;
+  say(`  ${matching.length || !notMatching ? 'WRONG ' : 'right '}  a late internet bill shown as Paid passes with 204.25 paid, and fails with 129.25 paid`);
   // Both forms of a closed period, with every bill there and then with each paid bill taken out in turn.
   const asItStood = n => found.some(f => f.what === `closed period ${n}, every bill as it stood at the close`);
   const strangerIn = n => found.some(f => f.what === `closed period ${n}, no row that is not one of its bills`);
-  const goodCopy = found.length;
   for (const [form, billsAs] of [['saved', savedBills], ['open', openBills]]) {
     let whole = 0, taken = 0, missed = 0;
     for (const period of J.PERIODS.filter(x => x.end < J.LAST_DAY)) {
@@ -106,7 +118,10 @@ module.exports = function proof({ J, World, ID, ROW, rowOf, usd, facts, brief, r
     shutBreak('a card is named after the close', second, '2026-11-21', 'closed period 2, travel paid back', p => { p.cards[ID.travel].a = 10000; }),
     shutBreak('unnamed money disappears from a close', second, '2026-11-21', 'closed period 2, unnamed card payments', p => { p.unnamed = []; }),
     shutBreak('a late phone piece settles a closed bill', third, '2026-12-04', 'closed period 3, every bill as it stood at the close', p => { Object.assign(p.bills['phone@2026-12-03'], { paid: true, part: { paid: null, left: null } }); }),
-    shutBreak('a late internet payment settles a closed bill', fourth, '2026-12-18', 'closed period 4, every bill as it stood at the close', p => { p.bills['internet@2026-12-17'].paid = true; }),
+    shutBreak('a late internet bill is marked paid with nothing paid', fourth, '2026-12-18', 'closed period 4, every bill as it stood at the close', p => { p.bills['internet@2026-12-17'].paid = true; }),
+    openBreak('a late bill counts again in the next period', '2026-12-19', ['Bills line', 'no bill listed that is not due in this period'], p => {
+      p.bills['internet@2026-12-17'] = { text: 'internet', amount: 7500, paid: true, part: { paid: null, left: null } };
+      p.lines.bills += 7500; p.heads.bills = pair(p.heads.bills.a + 7500, p.heads.bills.b + 7500); p.lines.surplus -= 7500; p.chips[p.key] -= 7500; }),
     shutBreak('zero income is blank', sixth, '2027-01-15', 'closed period 6, second pay', p => { p.lines.amanda = null; }),
     shutBreak('the closing Savings balance is today\'s', third, '2026-12-04', 'closed period 3, closing Savings balance', p => { p.heads.savings.a = 354000; }),
     shutBreak('both Credit headings of a close are blank', third, '2026-12-04', 'closed period 3, Credit heading, paid side = its rows and unnamed money', p => { p.creditHead = p.creditPair = { text: '', a: null, b: null }; }),
@@ -124,9 +139,9 @@ module.exports = function proof({ J, World, ID, ROW, rowOf, usd, facts, brief, r
   ];
   for (const b of breaks) {
     again(); b.run();
-    const caught = found.some(f => f.what === b.what);
+    const caught = [b.what].flat().every(what => found.some(f => f.what === what));
     if (!caught) ok = false;
-    say(`  ${caught ? 'caught' : 'MISSED'}  ${b.name} | ${b.what}`);
+    say(`  ${caught ? 'caught' : 'MISSED'}  ${b.name} | ${[b.what].flat().join(' + ')}`);
   }
   say(`${ok ? 'PROOF PASSES' : 'PROOF FAILS'}: ${breaks.length} deliberate breaks`);
   return ok;

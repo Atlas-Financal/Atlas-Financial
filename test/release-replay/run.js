@@ -217,6 +217,11 @@ function cash(data, day, asOf) {
 }
 
 // ------------------------------------------------------------------ closed periods
+// A bill due in the last two days of a period that posts one or two days after it stays in the period it was due in, even across
+// a payday. Its saved close may show it Due, as it stood that evening, or Paid; the paid total must match the one it shows. The
+// scheduled total is the same either way, and the next period never counts it. A bill part paid by the close is not one of these.
+const postsJustAfter = (period, name, b) => b.paid === 0 && b.left > 0 && b.due >= J.addDays(period.end, -1)
+  && J.LINES.some(x => x.what === 'bill' && x.bill === name && x.due === b.due && x.amount === b.amount && x.d > period.end && x.d <= J.addDays(period.end, 2));
 const frozen = new Map();
 let evening = null; // the page as it was on the last evening of the period that has just closed
 function closedPeriod(p, period, day) {
@@ -237,11 +242,13 @@ function closedPeriod(p, period, day) {
   h('HIST-03,CARD-04', 'unnamed card payments', sum(p.unnamed, u => u.amount), e.credit.unnamed, true);
   creditHeading('HIST-03,CARD-02', at + 'Credit heading, paid side = its rows and unnamed money', p, n);
   h('HIST-03', 'Bills card total', p.heads.bills?.b, e.bills.total);
-  h('HIST-03', 'Bills card, paid', p.heads.bills?.a, e.bills.paid);
+  const shownPaid = Object.entries(e.bills.rows).filter(([name, b]) => postsJustAfter(period, name, b) && billRow(p.bills[`${name}@${b.due}`], { ...b, paid: b.amount, left: 0 }));
+  const billsPaid = e.bills.paid + sum(shownPaid, ([, b]) => b.amount);
+  h('HIST-03', 'Bills card, paid', p.heads.bills?.a, billsPaid);
   h(hist, 'Budget spent' + (late ? ', with the late Dec 16 purchase' : ''), p.heads.budget?.a, e.budget.spent);
   h('BUD-06', 'Budget target', p.heads.budget?.b, e.budget.target);
   if (late) check('HIST-02', at + 'the original Budget is still in the details', p.words.includes(usd(J.LATE.was)), usd(J.LATE.was), 'nowhere', n);
-  const off = Object.entries(e.bills.rows).filter(([name, b]) => !billRow(p.bills[`${name}@${b.due}`], b)), extra = strangers(p, e);
+  const off = Object.entries(e.bills.rows).filter(([name, b]) => !billRow(p.bills[`${name}@${b.due}`], b) && !shownPaid.some(([x]) => x === name)), extra = strangers(p, e);
   check('HIST-03', at + 'every bill as it stood at the close', !off.length, off.map(([name, b]) => `${name} ${billWords(b)}`).join(', '),
     off.map(([name, b]) => p.bills[`${name}@${b.due}`]?.text.replace('Invented ', '') || name + ' absent').join(', '), n);
   check('HIST-03', at + 'no row that is not one of its bills', !extra.length, 'none', extra.map(([id, row]) => `${id} ${usd(row.amount)}`).join(', '), n);
@@ -261,7 +268,8 @@ function closedPeriod(p, period, day) {
   const list = (was, is, keys) => keys.map(k => `\n      ${k}: ${word(was[k])} -> ${word(is[k])}`).join('');
   if (day === J.addDays(period.end, 1) && evening) {
     // Surplus becomes the payday sweep. The Bills account is a reading of today, so a closed page has none.
-    const closed = brief(p), changed = differ(evening, closed, k => k === 'line surplus' || k === 'card billsacct');
+    const closed = brief(p), changed = differ(evening, closed, k => k === 'line surplus' || k === 'card billsacct' || shownPaid.some(([name, b]) => k === `bills row ${name}@${b.due}`)
+      || (k === 'card bills' && shownPaid.length > 0 && near(p.heads.bills?.a, billsPaid) && near(p.heads.bills?.b, e.bills.total)));
     check('HIST-01', at + 'first closed page = the evening before', !changed.length, 'no change but Surplus', `${changed.length} figures changed`, n, list(evening, closed, changed));
   }
   if (before) {
