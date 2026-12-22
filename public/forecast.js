@@ -13029,7 +13029,7 @@
         const cardDebits = new Set();
         publication.unconfirmedPayments = publication.unconfirmedPayments.filter(payment => {
           if (!(payment.amount > 0)) return true;
-          const tx = byKey.get(payment.payerCoverageRef);
+          const tx = byKey.get(CardPeriodMovement.payerCoverageRefOf(payment));
           if (!tx || tx.amount <= 0) return true;
           if (!competingTransferCardEvidence(tx)) return false;
           cardDebits.add(tx);

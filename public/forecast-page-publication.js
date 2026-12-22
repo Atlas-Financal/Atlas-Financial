@@ -878,7 +878,7 @@
   // aliases) had not taken the payment off as the Surplus does. With the hold open forecast-recommend already took it off once.
   // The part of the same payment the terms already carry as beyond the minimum is not taken off again.
   function balanceLessUnidentified(view, credit, coverage) {
-    const beyond = (coverage?.payDownBeyondMinimum || []).filter(row => row.ref && credit?.unconfirmedPayments?.some(p => p.payerCoverageRef === row.ref));
+    const beyond = (coverage?.payDownBeyondMinimum || []).filter(row => row.ref && credit?.unconfirmedPayments?.some(p => CardPeriodMovement.payerCoverageRefOf(p) === row.ref));
     const carried = Math.min(stackCents(view.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum || 0), beyond.reduce((sum, row) => sum + stackCents(row.amount), 0));
     const cents = Number.isFinite(view.balanceAfterDeductions) && view.balanceAfterDeductionsTrust !== 'unavailable'
       ? unidentifiedPaymentCents(credit) - carried : 0;
