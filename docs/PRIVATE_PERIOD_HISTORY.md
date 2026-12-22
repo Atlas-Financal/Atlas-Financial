@@ -311,6 +311,10 @@ contains provider text from that capture's evidence:
   fixed identity strings. A budget-row label exactly equal to a category name is
   allowed, because Forecast's fixed budget labels ("Groceries", "Fuel") share
   that vocabulary.
+- A projected value that is exactly one of Atlas's own headings ("Other
+  spending", "This Pay Period", "Oct 9–Oct 22") is code vocabulary, not a leak,
+  so a category called "Other", "Pay" or "Oct" never refuses a save. Any other
+  text in the same place is still checked.
 - A projected value that is exactly an owner plan string, and provider text that
   is exactly an owner plan string, are owner vocabulary and are not leaks.
 

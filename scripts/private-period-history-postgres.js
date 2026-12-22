@@ -242,9 +242,22 @@ const FIXED_VOCABULARY = (() => {
     evidenceState: words(['historical', 'live']), role: words(['active', 'lookback']), timelineRole: words(['current', 'past']),
     rule: words(['household-day']), timezone: HOUSEHOLD_TZ, tz: HOUSEHOLD_TZ, provider: words(['lunchmoney']),
     openingSource: words(['snapshot']), identity: IDENTITY, predictedEndingBalanceIdentity: IDENTITY,
+    // The headings Forecast prints itself (public/forecast.js). A ledger category called "Other", "Pay" or "Eat" is a piece
+    // of one and refused every save.
+    label: words(['This Pay Period', 'Next Pay Period', 'Previous Pay Period', 'Other spending', 'Other spending · subtotal']),
+    id: words(['this-pay-period', 'next-pay-period', 'other-spending']),
   }));
 })();
-const fixedVocabulary = ({ key, text }) => typeof key === 'string' && !!FIXED_VOCABULARY[key] && FIXED_VOCABULARY[key].has(text);
+// Forecast's fixed budget-row labels (DEFAULT_VIEW_BUDGET_LABELS), on a budget row only.
+const BUDGET_LABELS = new Set(['groceries', 'fuel', 'dog food', 'eating out', 'household', 'dale guilt-free spending',
+  'amanda guilt-free spending', 'other spend', 'shopping']);
+// A calendar range Forecast prints ("Oct 9–Oct 22"), and a past period's id ("past:2026-10-09").
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)';
+const RANGE = new RegExp('^' + MONTH + ' \\d{1,2}–' + MONTH + ' \\d{1,2}$');
+const PAST_ID = /^past:\d{4}-\d{2}-\d{2}$/;
+const fixedVocabulary = ({ key, budgetRow, text }) => typeof key === 'string' && (!!FIXED_VOCABULARY[key] && FIXED_VOCABULARY[key].has(text)
+  || key === 'label' && budgetRow && BUDGET_LABELS.has(text)
+  || (key === 'rangeLabel' || key === 'label') && !budgetRow && RANGE.test(text) || key === 'id' && !budgetRow && PAST_ID.test(text));
 function strings(value, out = []) {
   if (typeof value === 'string') out.push(value);
   else if (Array.isArray(value)) value.forEach(item => strings(item, out));
@@ -297,9 +310,9 @@ function providerTextLeaks(candidate, content) {
   // the capture that produced the candidate vouches for its commit.
   const { commit, ...engine } = content.engine;
   const scanned = History.isCapturedEngineCommit(candidate, commit) ? { ...content, engine } : content;
-  const values = projectedValues(scanned).filter(({ key, text }) => !HEX64.test(text) && !DATE.test(text)
+  const values = projectedValues(scanned).filter(({ key, budgetRow, text }) => !HEX64.test(text) && !DATE.test(text)
     && !/^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d{3})?z$/.test(text) && !plan.has(text.trim())
-    && !fixedVocabulary({ key, text })); // CORE1-r4 R49b: the closed fixed vocabulary above
+    && !fixedVocabulary({ key, budgetRow, text })); // CORE1-r4 R49b: the closed fixed vocabulary above
   // Provider text identical to an owner plan string is owner vocabulary.
   const own = list => list.filter(value => !plan.has(value));
   const found = providerText(candidate), free = own(found.free), categories = own(found.categories);
