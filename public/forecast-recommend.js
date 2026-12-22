@@ -1457,6 +1457,7 @@
         if (opts.operatingPlan !== 'unavailable') result.available = null;
         result.paydayShellTrust.available = 'unknown';
       }
+      if (cardCoverage.unidentifiedReturn === true) { if (opts.operatingPlan !== 'unavailable') result.available = null; result.paydayShellTrust.available = 'unknown'; }
       result.extraDebt = { status: 'unavailable', allocated: null, absorbable: null,
         target: null, consequence: null, reason: proposalReason };
       result.protectedPath = protectedPathUnavailable(proposalReason);

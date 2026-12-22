@@ -300,6 +300,8 @@
     // Posted debits out of a household account whose destination card is
     // unconfirmed: applied to no card, listed To confirm (see the pairing below).
     const destinationUnconfirmed = [];
+    // Posted card-type credits into Bills from an unknown card: counted toward nothing, only ever an estimate.
+    const returnUnconfirmed = [];
     let pendingPaymentLeg = false;
     const minimumMovementHolds = new Set();
     // Posted card credits whose purpose (payment or refund) is unconfirmed:
@@ -1203,7 +1205,8 @@
           const location = householdCashLocationId(leg.tx);
           const fromBillsOrSavings = location === BILLS_ACCOUNT_ID || location === DESIGNATED_RESERVE_ID
             || leg.tx.accountRole === 'household-reserve';
-          if (legs.cashCredit.includes(leg) || !fromBillsOrSavings) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
+          if (legs.cashCredit.includes(leg) && location === BILLS_ACCOUNT_ID && leg.tx.accountRole === 'household-cash') returnUnconfirmed.push(leg);
+          else if (legs.cashCredit.includes(leg) || !fromBillsOrSavings) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
           else {
             destinationUnconfirmed.push(leg);
             // Today's observed cash already reflects the debit. The
@@ -2437,7 +2440,7 @@
     }
     const belowReserve = billsBalance != null && billsBalance < knownReserve;
     const verifiedShortfall = aggregate && belowReserve && !issues.length
-      && !destinationUnconfirmed.length && !purposeUnconfirmed.length && !sourceUnconfirmed.length
+      && !destinationUnconfirmed.length && !returnUnconfirmed.length && !purposeUnconfirmed.length && !sourceUnconfirmed.length
       && packet.observationAsOf === asOf && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
     // #2250: when the ONLY reason Bills sits below its reserve is an unconfirmed posted card-payment
     // DESTINATION (never a credit purpose or source), and Bills' own backing is independently proved
@@ -2458,7 +2461,7 @@
     // SEAM1-r3 fix 1 (Amendment 3.1-1): which bank debit matches which issuer credit changes no card's spending and no
     // other card's figures, so a pairing ambiguity alone never turns another estimate leg into a withholding issue.
     const withholding = issues.some(row => row.code !== 'coverage-bills-backing-unconfirmed' && row.code !== 'coverage-payment-pair-ambiguous');
-    if (withholding) for (const leg of destinationUnconfirmed) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
+    if (withholding) for (const leg of [...destinationUnconfirmed, ...returnUnconfirmed]) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
     if (withholding) for (const leg of purposeUnconfirmed) issue('coverage-payment-or-credit-purpose-unconfirmed', leg.tx.coverageRef);
     if (withholding) for (const leg of sourceUnconfirmed) issue('coverage-payment-source-unconfirmed', leg.tx.coverageRef);
     // Display-only proof for a native predecessor claimed by several
@@ -2658,7 +2661,7 @@
     })();
     // One basis per kind of unconfirmed row; more than one kind is the
     // combined basis.
-    const estimateKinds = [[destinationUnconfirmed, CARD_DESTINATION_ESTIMATE_BASIS],
+    const estimateKinds = [[[...destinationUnconfirmed, ...returnUnconfirmed], CARD_DESTINATION_ESTIMATE_BASIS],
       [purposeUnconfirmed, CARD_CREDIT_PURPOSE_ESTIMATE_BASIS], [sourceUnconfirmed, CARD_PAYMENT_SOURCE_ESTIMATE_BASIS]]
       .filter(([rows]) => rows.length > 0).map(([, basis]) => basis);
     const destinationEstimate = !issues.length && estimateKinds.length > 0;
@@ -2805,6 +2808,7 @@
         && tx.pending === false && tx.date >= activeCycle.start && tx.date <= asOf) ? activeCycle.start : null;
     const holdScope = issues.length || cardIssues.size;
     const publication = { status: issues.length ? 'unavailable' : 'ready', asOf,
+      ...(returnUnconfirmed.length ? { unidentifiedReturn: true } : {}),
       source: 'Forecast.visaPaymentReconciliation', currency: 'cad', fundingAccountId: 'chequing-a',
       reason: !issues.length ? null : aggregate
         ? 'Confirm the card-coverage opening, transaction units, and the account and direction of each card payment before using available cash.'

@@ -2419,14 +2419,16 @@
         ? roundCent(Math.max(0, availableRemainder)) : null;
       let extraAllocated = 0;
       let extraDebt;
-      if (planUnavailable || (!lookback && (cardCoverage.status === 'unavailable' || annualSavingsUnknown))) {
+      // Amendment 3.3, decision 4: an unidentified credit into Bills pays no extra debt and carries or sweeps no cash, in any period.
+      const unidentifiedCredit = !lookback && cardCoverage.unidentifiedReturn === true;
+      if (planUnavailable || (!lookback && (cardCoverage.status === 'unavailable' || unidentifiedCredit || annualSavingsUnknown))) {
         extraDebt = {
           allocated: null,
           target: null,
           status: 'unavailable',
           reason: planUnavailable
             ? opts.operatingPlanNote || 'Current plan unavailable. The dated opening is stale.'
-            : annualSavingsUnknown ? 'An annual planned savings cost has unknown amount or timing.' : cardCoverage.reason,
+            : annualSavingsUnknown ? 'An annual planned savings cost has unknown amount or timing.' : cardCoverage.reason || cardCoverage.estimateReason,
         };
       } else {
         if (!lookback && afterHouseholdBudget != null) {
@@ -2474,6 +2476,9 @@
       if (planUnavailable || (lagOpening && role === 'active')) {
         previousEnding = null;
         unavailableOpeningLost = true;
+        openingChainLost = true;
+      } else if (unidentifiedCredit) {
+        previousEnding = null;
         openingChainLost = true;
       } else if (role === 'active' || (role === 'future' && openingKnown)) {
         // The next period opens from this period's physical cash leftover
@@ -3552,6 +3557,10 @@
           const reason = 'Confirm whether the later card minimum includes the earlier amount still owing.';
           current.fromTodayFunding = { ...todayUnavailable(reason, [failure('card-minimum-overlap-unconfirmed', reason)]),
             unresolvedArrears: coverage.unresolvedArrears, availableNow: null };
+        } else if (coverage.unidentifiedReturn === true) {
+          // Amendment 3.3, decision 4: no spending permission, transfer or sweep amount from unidentified evidence.
+          const reason = 'A credit into Bills is not identified yet.';
+          current.fromTodayFunding = { ...todayUnavailable(reason, [failure('card-credit-unidentified', reason)]), availableNow: null };
         } else if (pendingBillAboveWalk(plan, asOf, current, actuals, sim)) {
           if (heldPublication) return unavailable();
           const reason = 'A pending bill payment may exceed the cash reserved for it.';

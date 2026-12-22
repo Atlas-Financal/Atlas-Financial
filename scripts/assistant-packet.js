@@ -1362,9 +1362,9 @@ function currentBlock(data, asOf, advice, used, settlement) {
     && scheduledUnknownWithin(schedAmounts, asOf, advice.nearBoundary.until);
   const nextClaimsQualified = nextDueWithheld || nextOutWithheld || nearBoundaryWithheld;
   return {
-    spendableHouseholdCash: advice?.cardCoverageUnavailable === true
+    spendableHouseholdCash: (advice?.cardCoverageUnavailable === true || advice?.cardPurchaseCoverage?.unidentifiedReturn === true)
       && !(data.liveOverlay && data.liveOverlay.operatingPlan === 'unavailable')
-      ? { status: 'unavailable', value: null, reason: unavailableReason,
+      ? { status: 'unavailable', value: null, reason: advice.cardCoverageUnavailable === true ? unavailableReason : 'A credit into Bills is not identified yet.',
         ...cardCoverageIssueFields(data, advice),
         observedCash: Number.isFinite(spendable) ? money(spendable) : null,
         asOf: openingCash.asOf, source: 'Forecast.recommend' }

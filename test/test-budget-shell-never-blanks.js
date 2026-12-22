@@ -125,8 +125,8 @@ async function shellHolds(d, why) {
     const healthy = await loadStackPage({ data: base });
     check(healthy.status() === 'rendered' && amounts(healthy.blockHtml('waterfall')).length > 0 && amounts(healthy.blockHtml('cards')).length > 0
       && amounts(chipOf(healthy, CURRENT)).length > 0, 'a healthy world prints its figures (waterfall, cards, current chip)');
-    // A card-coverage hold (an unpaired credit back into Bills) withholds only the coverage figures: the figures stay.
-    const heldData = observed([purchase, ['bills', -105, null, 'cash']]);
+    // A card-coverage hold (a card row whose pending state is unknown) withholds only the coverage figures: the figures stay.
+    const heldData = observed([purchase, ['card', 30, null, 'purchase', { is_pending: null }]]);
     const held = await loadStackPage({ data: heldData });
     check(held.context().recommendation.cardPurchaseCoverage.status === 'unavailable', 'the coverage hold is in force');
     check(held.status() === 'rendered' && amounts(held.blockHtml('waterfall')).length > 0 && amounts(held.blockHtml('cards')).length > 0,

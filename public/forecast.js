@@ -6132,7 +6132,7 @@
       return unavailableWithRoster(sim.scheduledAmounts.reason);
     }
     const cardCash = sim.cardPurchaseCoverage;
-    if (cardCash?.status === 'unavailable') return unavailableWithRoster(cardCash.reason);
+    if (cardCash?.status === 'unavailable' || cardCash?.unidentifiedReturn === true) return unavailableWithRoster(cardCash.reason || cardCash.estimateReason);
     if (cardCash?.unresolvedArrears?.length)
       return unavailableWithRoster('Confirm whether the later card minimum includes the earlier amount still owing.');
     if (savingsCombinedPolicy(plan?.savingsEarmarks?.allocationPolicy, asOf)) seq = [...seq]

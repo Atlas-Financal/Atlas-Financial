@@ -3549,7 +3549,7 @@
     // also blocks this period's proposal. Keep the goal rows in shell.
     if (coverage.unresolvedArrears?.length)
       return unknown('Confirm whether the later card minimum includes the earlier amount still owing.');
-    if (cardStrictEstimateBasis(coverage)) return unknown(coverage.estimateReason);
+    if (cardStrictEstimateBasis(coverage) || coverage.unidentifiedReturn === true) return unknown(coverage.estimateReason);
     // PA-4a-2b: an eligible matching-only card hold may still supply a private
     // ESTIMATED planning basis. Every other card hold returns here unchanged.
     const cardEstimate = coverage.status === 'unavailable' && cardMatchEstimateEligible(plan, coverage, opts);
@@ -3779,7 +3779,7 @@
     if (opening == null) return unavailable('The validated operating opening is unknown or outside supported cents.');
     const coverage = cardCoverageState(plan, day, opts);
     if (!['incumbent', 'ready'].includes(coverage.status)) return unavailable(coverage.reason);
-    if (cardStrictEstimateBasis(coverage)) return unavailable(coverage.estimateReason);
+    if (cardStrictEstimateBasis(coverage) || coverage.unidentifiedReturn === true) return unavailable(coverage.estimateReason);
     const inventory = savingsInventory(plan, day);
     if (inventory.status !== 'ready' || plan.savingsPoolObservation?.asOf !== day
         || !Array.isArray(plan.savingsPoolObservation?.accounts)
