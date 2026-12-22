@@ -19,6 +19,9 @@ async function check(data) {
     // (owner, Dale, 2026-12-10). $172.40 + $63.75 + $6.25 + $28.60 = $271 spent; $271 - $100 = $171 still owing.
     receipt = await page.locator('.stack-sheet li:visible').filter({ hasText: '$100' }).allInnerTexts();
     assert.deepEqual(receipt, ['Aug 18\nPayment sent\n+$100']);
+    // One list, newest day first; on one day the purchase before the payment.
+    assert.deepEqual((await page.locator('.stack-sheet-tx li:visible').allInnerTexts()).map(row => row.split('\n').filter((_, i, a) => i === 0 || i === a.length - 1).join(' ')),
+      ['Aug 20 $28.60', 'Aug 19 $6.25', 'Aug 18 $63.75', 'Aug 18 +$100', 'Aug 16 $172.40']);
     assert.equal(await page.locator('.stack-sheet').getByText('Card-side').count(), 0, 'no card-side copy of the payment');
     assert.deepEqual(await page.locator('.stack-sheet dl > *').allInnerTexts(),
       ['Spent\n$271', 'Paid back\n$100', 'Still owing\n$171']);
