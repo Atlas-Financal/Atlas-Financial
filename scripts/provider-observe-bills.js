@@ -489,6 +489,7 @@ function ownerNearDueHoldAllowed(tx, rule, plan, collapsed, scheduledAmount, sib
 }
 function nearDueBillCandidateIds(collapsed, opts, linkedLocalIds, existingLocalId, representedActuals) {
   const out = new Map();
+  out.named = new Map(); // unlinked debit -> the ids of the bills whose name it bears, whatever account paid and whatever the amount
   // An occurrence already settled by its own matched payment has nothing to
   // confirm: a second identity debit near it stays ordinary spending. A
   // pending-only row (pendingOnlyBillActuals, pending: true) is linked
@@ -565,6 +566,11 @@ function nearDueBillCandidateIds(collapsed, opts, linkedLocalIds, existingLocalI
   const futurePosted = new Set();
   const competingRow = date => !observedOn || date <= observedOn;
   for (const tx of collapsed || []) {
+    const debitId = tx && lunchMoneyDebitAmount(tx.amount) > 0 ? existingLocalId(tx.providerTransactionId) : null;
+    if (debitId && !(linkedLocalIds && linkedLocalIds.has(debitId))) {
+      const ids = rules.filter(rule => planBillIds.has(rule.eventId) && matchesIdentityFields(tx, rule)).map(rule => rule.eventId);
+      if (ids.length) out.named.set(debitId, [...new Set(ids)]);
+    }
     if (tx && tx.pending === true) {
       if (tx.contradictoryEvidence === true || tx.pendingPostedAmbiguous === true) continue;
       const localId = existingLocalId(tx.providerTransactionId);

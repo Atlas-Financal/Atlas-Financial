@@ -159,14 +159,21 @@ async function provePreviousDayPeriodClose() {
   }
 
   // D15/G2: a close whose own source is incomplete is refused, not saved. The same household and the same good reading, with only
-  // the August hydro payment missing: nothing is saved, automatically or online.
+  // the August hydro payment under a name that proves nothing: nothing is saved, automatically or online.
   const unread = inventedReading('2026-08-28T07:04:00.000Z');
-  unread.payload.transactions = unread.payload.transactions.filter(row => row.id !== 92102);
-  assert.equal(unread.payload.transactions.length, next.payload.transactions.length - 1, 'exactly one payment is missing');
+  unread.payload.transactions.find(row => row.id === 92102).payee = 'Synthetic cheque';
   const unsaved = memoryArchive();
   assert.deepEqual(await scheduled(unread, unsaved), { closing: 'history-closing-incomplete', provider: true });
   assert.equal((await Capture.captureOnce({ input: unread, store: unsaved, now })).closing, 'history-closing-incomplete');
   assert.deepEqual(unsaved.rows.filter(row => row.content.kind === 'closing'), [], 'an incomplete close is never saved');
+  // Operating Manual, month end: with no such payment at all the bill is unpaid, not unread. The close is saved and keeps it as due.
+  const unpaid = inventedReading('2026-08-28T07:04:00.000Z');
+  unpaid.payload.transactions = unpaid.payload.transactions.filter(row => row.id !== 92102);
+  assert.equal(unpaid.payload.transactions.length, next.payload.transactions.length - 1, 'exactly one payment is missing');
+  const kept = memoryArchive();
+  assert.deepEqual(await scheduled(unpaid, kept), { closing: 'appended', provider: true });
+  const hydro = kept.rows.find(row => row.content.kind === 'closing').content.publication.bills.find(row => row.id === 'hydro');
+  assert.deepEqual([hydro.date, hydro.planned, hydro.actual, hydro.remaining], ['2026-08-18', 120, null, 120]);
 
   const nextRequest = '2026-08-29T07:05:00.000Z';
   const pastEdge = inventedReading('2026-08-29T06:20:00.000Z', nextRequest);

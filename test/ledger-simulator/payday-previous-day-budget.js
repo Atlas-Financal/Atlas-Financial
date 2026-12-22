@@ -239,7 +239,14 @@ async function provePaydayPreviousDayBudget() {
     const afterView = await render(after.data);
     assert.deepEqual([afterView.current.start, afterView.current.end], [PAYDAY, END], 'the period stays selected after sync');
     const afterEnded = afterView.recommendation.payPeriodViews.find(row => row.start === BEFORE);
-    assert.deepEqual(historicalBillFacts(afterEnded), unposted, 'payroll posting does not settle the prior utility');
+    // Operating Manual, month end: this reading holds the whole finished period and no debit in it could be the bill. It is unpaid, not unread.
+    assert.deepEqual(historicalBillFacts(afterEnded), { ...unposted, actual: [0, 'calculated', 'complete', 1] },
+      'payroll posting does not settle the prior utility');
+    const [stillDue] = afterEnded.budgetProgress.bills.actual.evidence;
+    assert.deepEqual([stillDue.id, stillDue.actual, stillDue.unpaid, afterEnded.paidBills], [OLD_UTILITY.id, 0, 70, 0],
+      'the bill is not paid and its whole 70 is still due');
+    assert.deepEqual([afterEnded, paidEnded].map(row => [row.stackSummary.surplus.terms.bills, row.stackSummary.surplus.amount]),
+      [[70, 685.51], [70, 685.51]], 'Surplus 2,600 - 70 - 1,844.49: not a cent higher than with the bill paid');
     assertBillPeriod(afterView.page, BEFORE, OLD_UTILITY, { paid: false, trust: 'calculated' });
     const income = afterView.current.income.find(row => row.id === 'payroll' && row.date === PAYDAY);
     assert.equal(income.status, 'received', 'the matching posted payroll is received after sync');
