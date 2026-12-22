@@ -1408,7 +1408,7 @@
       };
       const goalTagged = row => classifyCurrentPeriodTransaction(byRef.get(row.ref) || {}, plan, { packet }).tagged === true;
       // Bills charged to a card. The Bills section of the same pay period holds exactly these cents, pending as posted, so repaying the
-      // card for one is no extra (3.11). A purchase tagged for a goal is no bill: a card that holds one stays entirely as it is (3.5).
+      // card for one is no extra (3.11).
       const billCharges = ordered.filter(row => {
         const tx = byRef.get(row.ref), entries = tx?.representedBill === true && billEntries.get(String(tx.id));
         return entries?.length === 1 && savingsCents(entries[0].actual, true) === savingsCents(row.amount)
@@ -1709,17 +1709,27 @@
             && refund.original.date <= refund.tx.date && refunded === savingsCents(-refund.tx.amount)
             && sortedPayments.every(p => refund.tx.date < p.cash.tx.date && refund.tx.date < p.card.tx.date);
           // OD-029: a pending purchase is in this period's Budget too, so repaying it is no extra (3.11 (a)); one that may be a posted row's copy is not counted.
+          const mayBeCopy = (posted, row) => posted.amount === row.amount || (posted.date >= row.date
+            && byRef.get(posted.ref)?.displayedPayee === byRef.get(row.ref).displayedPayee);
           const pendingBought = ordered.filter(row => row.pending && row.accountId === account && periodOf(row.date) === start
-            && inBudget(row) && !period.purchases.some(posted => posted.amount === row.amount || (posted.date >= row.date
-            && byRef.get(posted.ref)?.displayedPayee === byRef.get(row.ref).displayedPayee))).reduce((sum, row) => sum + savingsCents(row.amount), 0);
+            && inBudget(row) && !period.purchases.some(posted => mayBeCopy(posted, row))).reduce((sum, row) => sum + savingsCents(row.amount), 0);
           // A refund without a ledger group that the Budget takes off its category makes these purchases cost Bills that much less, here too.
           const budgetRefund = purchased > 0 && sortedPayments.length && (start === currentPeriodStart || closing)
             ? purposeUnconfirmed.filter(leg => leg.account === account).reduce((sum, leg) => sum + (savingsCents(ownerCategoryCreditShare(
               leg.tx, packet, plan, {}, start, closing ? addDays(currentPeriodStart, -1) : asOf)?.matched) || 0), 0) : 0;
           const inPeriod = row => row.accountId === account && periodOf(row.date) === start, ownBills = billCharges.filter(inPeriod);
-          if (ownBills.length && ordered.some(row => inPeriod(row) && goalTagged(row))) ownBills.length = 0;
+          // A purchase tagged for a goal comes off nowhere (3.5), so repaying the card for it is no extra either, pending as posted: only what
+          // goes beyond everything on the card is. With a pending one that may be a posted row's copy, the card stays as it was.
+          const goals = ordered.filter(row => inPeriod(row) && goalTagged(row) && !ownBills.includes(row));
+          if (goals.some(row => row.pending && period.purchases.some(posted => !ownBills.includes(posted) && mayBeCopy(posted, row)))) goals.length = ownBills.length = 0;
           const billed = rows => rows.reduce((sum, row) => sum + savingsCents(row.amount), 0);
-          const chargeBase = purchased + pendingBought + billed(ownBills.filter(row => row.pending)) + interest - (netGroup ? refunded : 0) - budgetRefund;
+          // What Savings repaid of its own goal purchase (RF5), of this period or an older one, is no cost to Bills.
+          const goalRepaid = own => sortedPayments.reduce((sum, pair) => { let left = effective.get(pair);
+            for (const row of [].concat(savingsMatches.get(pair) || [])) { const cents = Math.min(left, remainingCents(row)); left -= cents; if (inPeriod(row) === own) sum += cents; }
+            return sum; }, 0);
+          const goalOpen = billed(goals) - goalRepaid(true), olderDue = olderOpen - goalRepaid(false);
+          const goalShift = goalOpen - billed(goals.filter(row => !row.pending));
+          const chargeBase = purchased + pendingBought + billed(ownBills.filter(row => row.pending)) + goalShift + interest - (netGroup ? refunded : 0) - budgetRefund;
           // Savings can pay part of the minimum beside Bills (3.7). Its cents settle only the minimum and are no cost to Bills:
           // Bills' excess is Bills' own cents beyond the purchases or the part of the minimum Savings left open.
           // One from Savings that nothing names is no cash of Bills either. It settles nothing, and it is no doubt about what Bills paid.
@@ -1728,7 +1738,7 @@
           const savingsIn = sortedPayments.reduce((sum, pair) => sum + (savingsPart(pair) ? effective.get(pair) : 0), 0);
           const unnamedIn = sortedPayments.reduce((sum, pair) => sum + (savingsOwn(pair) ? effective.get(pair) : 0), 0) - savingsIn;
           // Every identified payment from Bills counts, whatever their number, sizes and order. One from Weekly takes nothing off.
-          const billsPairs = sortedPayments.filter(pair => householdCashLocationId(pair.cash.tx) !== WEEKLY_ACCOUNT_ID && !savingsOwn(pair));
+          const billsPairs = sortedPayments.filter(pair => householdCashLocationId(pair.cash.tx) !== WEEKLY_ACCOUNT_ID && !savingsLegOf(pair.cash.tx));
           const estimated = period.estimated || [];
           // A payment noted for this card, sent after the next statement closed, pays that minimum: its own period's open minimum
           // first, unless the ledger names the statement. The rest repays purchases as before.
@@ -1761,7 +1771,7 @@
           // A close gives back what an earlier period took off for this minimum, whoever paid it: only the rest is still to be met here.
           const savedEarly = payDownEarly.reduce((sum, row) => sum + ((row.savings || closing) && row.date < start && row.account === account && row.due === minimums[0]?.date
             && row.date >= (cardMinimumPaidFrom(plan, debtRows, account, row.due) || '~') ? row.cents : 0), 0) + (settledBefore(minimums[0]) ? minimums[0].cents : 0);
-          const cashTarget = olderOpen + Math.max(chargeBase, (minimums[0]?.cents ?? 0) - savingsIn - savedEarly);
+          const cashTarget = olderDue + Math.max(chargeBase, (minimums[0]?.cents ?? 0) - savingsIn - savedEarly);
           // OD-044. A qualified, unambiguous posted note already proves
           // the destination. Its later issuer mirror is the same debit.
           const confirmedDestination = pair => pair.cash.tx !== pair.card.tx
@@ -1800,9 +1810,9 @@
             && (!notedOnly || notePrincipal)
             && minimums.length <= 1 && minimums.every(m => !m.carriedFrom && !m.missed && !m.held)
             && (cutoffMinimum || billsIn > cashTarget)
-            && period.purchases.every(row => ordinaryPurchase(row) || ownBills.includes(row))
+            && period.purchases.every(row => ordinaryPurchase(row) || ownBills.includes(row) || goals.includes(row))
             && sortedPayments.every(pair => !pair.scheduled && confirmedDestination(pair)
-              && ([BILLS_ACCOUNT_ID, WEEKLY_ACCOUNT_ID].includes(householdCashLocationId(pair.cash.tx)) || savingsOwn(pair))
+              && ([BILLS_ACCOUNT_ID, WEEKLY_ACCOUNT_ID].includes(householdCashLocationId(pair.cash.tx)) || savingsLegOf(pair.cash.tx))
               && pair.cash.tx.savingsPostingEvidence === 'posted' && pair.card.tx.savingsPostingEvidence === 'posted'
               && periodOf(pair.cash.tx.date) === start && periodOf(pair.card.tx.date) === start
               && !returnedAfter(account, pair.cash.tx.date, pair).length && (!excludeMinimum(pair) || receiptOnly(pair)));
@@ -2143,18 +2153,19 @@
           // account for the extra cash in projected Surplus.
           // Of this minimum Bills paid what came after the reading, a guessed payment too; not the part from Savings.
           const guessed = before => estimated.reduce((sum, leg) => sum + (!!readAfter(leg.tx).minimumReadAfter === before ? leg.cents : 0), 0);
-          const targetPaid = cutoffMinimum ? Math.max(purchased + interest - budgetRefund,
+          const target = goal => cutoffMinimum ? Math.max(purchased + goalShift - goal + interest - budgetRefund,
             Math.min(cutoffMinimum.cents - savedEarly, cutoffMinimum.covered + guessed(false)) - (outsideMinimums.get(account + '@' + start) || 0))
-            : olderOpen + Math.max(chargeBase, (minimums[0]?.cents ?? 0) - savedEarly - (savingsIn && outsideMinimums.get(account + '@' + start) || 0));
+            : olderDue + Math.max(chargeBase - goal, (minimums[0]?.cents ?? 0) - savedEarly - (savingsIn && outsideMinimums.get(account + '@' + start) || 0));
+          const targetPaid = target(0);
           // Carry the verified paid charge base internally, including
           // exact payments where no excess principal will be emitted.
-          if (opts.paymentDiagnostics && cutoffMinimum && ownPeriod && !allocatedLater && (!state.queue.length || paidIn - unnamedIn < purchased)) {
+          if (opts.paymentDiagnostics && cutoffMinimum && ownPeriod && !goals.length && !allocatedLater && (!state.queue.length || paidIn - unnamedIn < purchased)) {
             issuerMinimumsByPeriod.get(account + '@' + start)[0].paidCharges = {
               purchased, total: purchased + interest, paid: Math.min(paidIn - unnamedIn + guessed(true), purchased + interest),
             };
           }
           const excessProven = ownPeriod && !allocatedLater && billsIn > targetPaid && (estimated.length || sortedPayments.some(receiptOnly)
-            || (state.queue.reduce((sum, row) => sum + remainingCents(row), 0) <= budgetRefund && minimums.every(m => m === cutoffMinimum || m.covered >= m.cents - savedEarly)));
+            || (state.queue.reduce((sum, row) => sum + (goals.includes(row) ? 0 : remainingCents(row)), 0) <= budgetRefund && minimums.every(m => m === cutoffMinimum || m.covered >= m.cents - savedEarly)));
           const ownMinimums = minimums.filter(m => !m.carriedFrom);
           if (excessProven || (!everyday && estimated.length)) {
             // CROSS-1-P: read on a silent day, it still blocks a transfer as an unproved one does (below).
@@ -2163,7 +2174,7 @@
             // The cash stock already includes it. Only the income-led close
             // needs the extra deduction, via the existing principal term.
             // On a pay-down card the walk above placed the proved payments; only the estimated ones are left.
-            let needed = everyday ? targetPaid : ownMinimums.reduce((sum, m) => sum + m.cents - m.covered, 0), older = everyday ? olderOpen + billed(ownBills) : 0;
+            let needed = everyday ? targetPaid : ownMinimums.reduce((sum, m) => sum + m.cents - m.covered, 0), older = everyday ? olderDue + billed(ownBills) + targetPaid - target(goalOpen) : 0;
             for (const { tx, cents: paid } of [...(everyday ? billsPairs.map(pair => ({ ...pair.cash, cents: pair.cash.cents - (early.get(pair)?.cents || 0) })) : []), ...estimated]
               .sort((a, b) => Number(estimated.includes(a)) - Number(estimated.includes(b)) || a.tx.date.localeCompare(b.tx.date))) {
               const { date, coverageRef: ref } = tx;

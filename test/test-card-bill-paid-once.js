@@ -6,7 +6,8 @@
  *   saved close      1500 - P - 100 - the same rest
  * What Bills sends after the next statement closed first pays that minimum, due after the payday: it comes off here once and repays no
  * bill and no purchase. Only the rest of the payment does.
- * A purchase tagged for a Savings goal is no bill: Savings pays it by default (Amendment 3.5), and a card that holds one reads as it did.
+ * A purchase tagged for a Savings goal is no bill: Savings pays it by default (Amendment 3.5). It comes off nowhere, and repaying the card
+ * for it is no extra either; only what Bills pays beyond everything on the card is (test-goal-purchase-repaid-by-bills.js).
  *
  * Invented world: see test-one-doubtful-card-payment.js. `node test/test-card-bill-paid-once.js`
  */
@@ -56,13 +57,13 @@ function proveCardBill() {
     ['the next 60, the bill and 30 more paid', [pay(18, 190)], 1110, 1310],
     ['40 paid before that statement closed', [pay(12, 40)], 1200, 1400],
   ]) rows.push(['a ' + kind + ' bill, ' + name, paid, hand, closed, { minimum: 60, edit: both(nextMinimum, bill(pending)) }]);
-  // The goal purchase never starts to lower Surplus, alone or beside a bill, whoever pays the card.
-  for (const [name, paid] of [['nobody paid', []], ['Bills paid 230', [pay(18, 230)]], ['Savings paid the 100', [pay(18, 100, 'savings')]]]) {
-    rows.push(['a goal purchase, ' + name, paid, 1300, 1500, { ...none, edit: goal(false) }]);
-    rows.push(['a goal purchase beside a posted bill, ' + name, paid, 1200, 1400, { ...none, edit: both(goal(false), bill(false)) }]);
-    rows.push(['a goal purchase beside a pending bill, ' + name, paid, 1200, 1400, { ...none, edit: both(goal(false), bill(true)) }]);
+  // The goal purchase never lowers Surplus, alone or beside a bill, whoever pays the card. What Bills pays beyond them all does.
+  for (const [name, paid, alone = 0, beside = 0] of [['nobody paid', []], ['Bills paid 230', [pay(18, 230)], 130, 30], ['Savings paid the 100', [pay(18, 100, 'savings')]]]) {
+    rows.push(['a goal purchase, ' + name, paid, 1300 - alone, 1500 - alone, { ...none, edit: goal(false) }]);
+    rows.push(['a goal purchase beside a posted bill, ' + name, paid, 1200 - beside, 1400 - beside, { ...none, edit: both(goal(false), bill(false)) }]);
+    rows.push(['a goal purchase beside a pending bill, ' + name, paid, 1200 - beside, 1400 - beside, { ...none, edit: both(goal(false), bill(true)) }]);
   }
-  rows.push(['a pending goal purchase beside a posted bill, Bills paid 230', [pay(18, 230)], 1200, 1400, { ...none, edit: both(goal(true), bill(false)) }]);
+  rows.push(['a pending goal purchase beside a posted bill, Bills paid 230', [pay(18, 230)], 1170, 1370, { ...none, edit: both(goal(true), bill(false)) }]);
   for (const [name, paid, hand, closed, options] of rows)
     for (const [when, read, want] of [['open pay period', open, hand], ['saved close', saved, closed]]) {
       if (want === undefined) continue;
