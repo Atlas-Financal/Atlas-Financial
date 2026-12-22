@@ -437,18 +437,15 @@ function cardTile(html, line) {
   if (line.creditRow) {
     // the Credit tile prints Forecast's one published row pair, creditRow paid / total
     // (paid uncapped, no plus sign, no tick), display only. HAND VALUES: p0 Travel paid 25, total max(spent 80, minimum 25) = 80 -> '$25 / $80';
-    // p1 paid 21.01, total 44.30 -> '$21.01 / $44.30' (cents on a fractional figure when exact, short, or under 50 cents: stack-credit progressMoney).
+    // p1 paid 21.01, total 44.30 -> '$21.01 / $44.30' (3.8: the row prints what was paid, so a fractional figure keeps its cents).
     const row = line.creditRow;
     const whole = v => Math.round(v).toLocaleString('en-US');
     const centsText = v => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const moneyLike = (v, exact) => {
+    const moneyLike = v => {
       if (v === null) return '\u2014';
-      const roundedToZero = v > 0 && v < 0.5;
-      const cents = !Number.isInteger(v) && (exact || roundedToZero);
-      return (v < 0 ? '\u2212' : '') + '$' + (cents ? centsText(Math.abs(v)) : whole(Math.abs(v)));
+      return (v < 0 ? '\u2212' : '') + '$' + (!Number.isInteger(v) ? centsText(Math.abs(v)) : whole(Math.abs(v)));
     };
-    const hidesShortfall = row.paid !== null && row.total !== null && row.paid < row.total && whole(row.paid) === whole(row.total);
-    assert.equal(figure, moneyLike(row.paid, row.exact || hidesShortfall) + ' / ' + moneyLike(row.total, row.exact || row.paid === null || hidesShortfall), 'R29: rendered creditRow paid / total');
+    assert.equal(figure, moneyLike(row.paid) + ' / ' + moneyLike(row.total), 'R29: rendered creditRow paid / total');
     const repaidG = line.currentPurchaseRepayment, spentG = line.spent;
     const currentG = trust => ['calculated', 'verified'].includes(trust);
     const greenG = repaidG && spentG && repaidG.amount !== null && spentG.amount !== null && spentG.amount > 0 && repaidG.amount >= spentG.amount

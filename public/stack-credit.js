@@ -266,11 +266,11 @@
   }
   // CORE1-r4 R29 (C8): a current-period row prints Forecast's one published pair (line.creditRow) and nothing else: no "Minimum",
   // no single figure. A null side is a dash (a held card, or the paid side of an unproved bank-side payment); every other side is a
-  // figure, $0 included. The stack's own rounding (whole dollars unless the row prints cents) is unchanged.
+  // figure, $0 included. A figure with cents prints them, as the head and the dropdown do (3.8).
   function creditRowHtml(line, view) {
     const row = line.creditRow;
     const r = Object.assign(readLine(line, view), { x: row.paid, target: row.total, targetOff: row.total === null,
-      held: row.paid === null || row.total === null, paidPending: false, exactPayment: row.exact === true,
+      held: row.paid === null || row.total === null, paidPending: false, exactPayment: true,
       repaidCurrent: false, minimumDivisor: false, rowTotal: true });
     return figureHtml(r, true);
   }
