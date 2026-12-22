@@ -6899,6 +6899,23 @@ function previousSeaspanCycleStart(plan, asOf) {
   return prior.start;
 }
 
+// The child benefit is matched by calendar month (Forecast.overlayChildBenefitPairing), and it can reach the bank before the ledger read
+// begins. Where its planned day lies in the open or the previous pay period, that month's posted deposits of its exact amount on its own
+// account, from the 1st up to the read's first day, join the reading from the 200-day history of the same refresh. Nothing else does, the
+// read's first day stays, and the kept copy holds the row, so a replay and both period writers see it too. An incomplete history adds nothing.
+function withEarlierBenefitDeposits(payload, plan, accountMap) {
+  const stream = (plan?.income || []).find(row => row?.id === 'childBenefit' && row.frequency === 'monthly');
+  const asOf = dateOnly(payload?.fetchedAt), start = payload?.transactionWindow?.startDate, { transactions, transactionWindow: window } = payload?.amountHistory || {};
+  const since = stream && start && window?.complete === true && window.truncated !== true && window.hasMore !== true && previousSeaspanCycleStart(plan, asOf);
+  if (!since) return payload;
+  const months = new Set(Forecast.occurrences(stream, since, Forecast.spendingCycle(plan, asOf).end).map(day => day.slice(0, 7)));
+  const account = (accountMap?.mappings || []).find(row => row?.canonical?.id === 'chequing-b');
+  const early = transactions.filter(raw => raw?.date < start && months.has(raw.date.slice(0, 7)) && raw.is_pending === false
+    && account && String(lunchMoneyTransactionAccountId(raw)) === String(account.providerAccountId)
+    && Math.round(Number(raw.amount) * -100) === Math.round(Number(stream.amount) * 100));
+  return early.length ? { ...payload, transactions: early.concat(payload.transactions) } : payload;
+}
+
 function postedHistoryDaysForCarriedSettlement(opts) {
   const now = opts && opts.now;
   const ordinary = CURRENT_STATE_HISTORY_DAYS;
@@ -11392,6 +11409,7 @@ const api = {
   parseArgs,
   historyDaysFromArgs,
   postedHistoryDaysForCarriedSettlement,
+  withEarlierBenefitDeposits,
   resolveMapPath,
   lunchMoneyApiBase,
   loadLiveAccountMap,

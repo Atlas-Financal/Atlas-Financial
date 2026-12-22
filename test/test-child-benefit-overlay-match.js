@@ -4,8 +4,8 @@
  * Live overlay Income credits have payee/merchant stripped, so the
  * CHILD TAX BEN / CCB blob in txMatchesScheduledIncome misses them.
  * A unique chequing-b credit equal to plan.income.childBenefit in the
- * Friday-before-Sunday / same-day window around scheduled day 20
- * represents that occurrence once: omit from Other income, mark the
+ * calendar month of scheduled day 20 (one deposit a month, whatever its
+ * day: the lead, Dec 22) represents that occurrence once: omit from Other income, mark the
  * scheduled row paid/represented, and keep incomeTotal to one copy.
  *
  * Independent arithmetic (L-002 / L-006): fixture Dale + one fixture
@@ -195,7 +195,7 @@ console.log('\n=== 2. Same-day null-payee CCB overlay also represents childBenef
     'same-day incomeTotal counts CCB once');
 }
 
-console.log('\n=== 3. Before the Friday window fails closed ===');
+console.log('\n=== 3. Earlier than the Friday before, same month: still the benefit of that month ===');
 {
   const early = incomeTx('tx-early', '2026-09-17', -CCB);
   const advice = recommend([early]);
@@ -203,11 +203,11 @@ console.log('\n=== 3. Before the Friday window fails closed ===');
   const child = childRow(active);
   const items = otherItems(active);
   const earlyRows = items.filter(r => r && r.id === 'other-income:tx-early');
-  ok(child && child.status === 'arriving' && child.settlement !== 'represented',
-    'Thursday 219.45 does not mark Sunday childBenefit paid',
+  ok(child && child.status === 'received' && child.settlement === 'represented',
+    'Thursday 219.45 pays Sunday childBenefit',
     child && `${child.status} / ${child.settlement}`);
-  ok(earlyRows.length === 1 && near(earlyRows[0].amount, CCB),
-    'credit before the Friday-before-Sunday window stays Other income');
+  ok(earlyRows.length === 0 && near(active.incomeTotal, roundCent(DALE + CCB)),
+    'and is not Other income as well: the period counts it once');
 }
 
 console.log('\n=== 4. Wrong amount fails closed ===');
