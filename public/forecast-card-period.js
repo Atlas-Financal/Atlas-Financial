@@ -2075,6 +2075,8 @@
         && coveragePaid !== postedMinimum && !!occurrencePaid && occurrencePaid.reversed !== true
         && !scoped(card.id) && !hasUnassignedReversal
         && settledBeforeCards.get(split?.occurrencePaid)?.has(String(card.id)) === true;
+      // What earlier periods already paid of it, whoever paid and whether it was all or a part: the row asks only for the rest.
+      const paidBefore = hasUnassignedReversal ? 0 : earlyPaidCards.get(split?.occurrencePaid)?.get(String(card.id))?.paid || 0;
       // CROSS-1-P (3.1-1, 3.8; D165): a card with no evidence today takes what its known rows and its known minimum take on a working
       // day: the larger of the two, less the charges already counted above, estimated. Never its carried balance, and never a blank
       // for the other cards.
@@ -2154,7 +2156,7 @@
           trust: covered === 'unknown' ? 'unavailable' : weakest(coveragePaid.trust, minimum.trust),
           reasons: covered === 'unknown' ? [...new Set(coveragePaid.reasons.concat(minimum.reasons,
             issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : []))] : [] }, minimumPaid,
-        ...(settledBefore ? { minimumSettledBeforePeriod: true } : {}) };
+        ...(settledBefore ? { minimumSettledBeforePeriod: true } : {}), ...(paidBefore > 0 ? { minimumPaidBefore: paidBefore / 100 } : {}) };
       if (!scoped(card.id)) {
         const posted = published(card.id)?.payerPaid;
         if (publication.role === 'current' && cents(posted?.amount) > 0
@@ -2565,7 +2567,8 @@
     const held = line.cardActivityHold === true;
     const minimum = rowAmount(line.minimum);
     const minimumDue = minimum !== null && minimum > 0
-      && !(line.minimumSettledBeforePeriod === true && SETTLED_BEFORE_PERIOD_ROW === 'zero') ? minimum : 0;
+      && !(line.minimumSettledBeforePeriod === true && SETTLED_BEFORE_PERIOD_ROW === 'zero')
+      ? Math.max(0, Math.round((minimum - (line.minimumPaidBefore || 0)) * 100) / 100) : 0;
     // CORE1-r4 R31 (ruling 6 revised): an unknown side, an unproved bank-side payment's included, prints $0, never a dash.
     const orZero = v => (v !== null ? v : 0);
     if (line.id === 'heloc') {
