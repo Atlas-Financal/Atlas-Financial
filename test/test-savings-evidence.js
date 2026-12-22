@@ -83,7 +83,6 @@ const cases = [
   ['missing account', s => { delete s.packet.transactions[0].account; }, 'pending-account-unresolved'],
   ['ambiguous settlement link', s => { s.packet.transactions[0].pendingPostedAmbiguous = true; }, 'pending-settlement-ambiguous'],
   ['provider possible replacement flag', s => { s.packet.transactions[0].pendingPostedDuplicate = true; }, 'pending-possible-replacement'],
-  ['unresolved pending posted twin', possiblePair, 'pending-possible-replacement'],
   ['missing matching facility', s => { s.data.debts = []; }, 'pending-card-exposure-unavailable'],
   ['unknown pending balance', s => { s.data.debts[0].pending = null; }, 'pending-card-exposure-unavailable'],
   ['negative pending balance', s => { s.data.debts[0].pending = -1; }, 'pending-card-exposure-unavailable'],
@@ -137,6 +136,17 @@ function main() {
   assert.equal(control.contribution, 600 - (1000 - 200 - 150 - 300));
   assert.equal(control.status, 'ready');
   assert.equal(control.evidenceFailures, undefined);
+  {
+    // Amendment 3.3: "unlinked look-alikes stay separate". A posted 50 beside the pending 50 is a second purchase: 100 of the 300
+    // groceries are spent and 100 waits for the card. The hold stays 300, so the contribution is the control's 250, and available
+    // now is 1,000 - (200 + 150 + 25) - (300 - 100) - 100 - 50 = 275, as in the control.
+    const s = state(); possiblePair(s);
+    const two = run(s), got = check(s);
+    const groceries = two.payPeriodViews.find(p => p.start === '2026-08-14').householdBudget[0];
+    assert.deepEqual([groceries.spent, groceries.hold], [100, 300], 'an unlinked look-alike is a second purchase');
+    assert.deepEqual([got.status, got.contribution, got.availableNow, got.evidenceFailures],
+      ['ready', 600 - (1000 - 200 - 150 - 300), 1000 - (200 + 150 + 25) - (300 - 100) - 100 - 50, undefined], 'and blocks nothing');
+  }
   for (const [name, change, code] of cases) {
     const s = state(); change(s);
     const got = check(s);
