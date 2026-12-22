@@ -480,13 +480,17 @@ function capture(input, { now = () => new Date() } = {}) {
     // A caller holding the raw 200-day history (the operator CLI) derives the
     // record exactly as live does; only the record is kept, never the rows.
     const derives = Object.hasOwn(clean.payload, 'amountHistory') && !Object.hasOwn(clean.payload, 'amountFixedDerivation');
+    // A refresh's evidence carries only the past payments that prove a bill. The close reads them, so a bill the page
+    // showed paid is paid here too; like the full history they are never kept in the record.
+    const proofs = !derives && Array.isArray(clean.payload.billHistoryProofs);
     // Rebuild the served receipt linkage for this capture. The archive retains
     // the resulting sanitized evidence; the process-local receipt keys stay out.
     // A refresh replayed from retained evidence hands the observer the proved payer receipts that evidence carries
     // (live-plan.js: priorProofs = payload.provedPayerReceipts); the capture does the same (R48 A).
     refreshed = Live.fromObservation({ ...evidenceInput, priorPostedBillReceipts: clean.priorPostedBillReceipts,
       ...(Object.hasOwn(payload, 'provedPayerReceipts') ? { provedPayerReceipts: payload.provedPayerReceipts } : {}),
-      ...(derives ? { payload: { ...payload, amountHistory: clean.payload.amountHistory } } : {}) },
+      ...(derives ? { payload: { ...payload, amountHistory: clean.payload.amountHistory } }
+        : proofs ? { payload: { ...payload, billHistoryProofs: clean.payload.billHistoryProofs } } : {}) },
     { previousDayClosing: kind === 'closing', periodCapture: true });
     if (derives) payload.amountFixedDerivation = ObservationMemory.amountFixedDerivation(refreshed.report.derivedAmountFixed);
     // The bill sheet's payment series is a page view, never period history:

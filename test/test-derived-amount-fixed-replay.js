@@ -89,6 +89,10 @@ async function stub(payload) {
     // nothing else of the row: no payee, no provider id.
     ok(!JSON.stringify(kept).includes('93101') && !JSON.stringify(kept.billPaymentHistory).includes('TD WATERHOUSE'),
       'no history row is retained in memory: the series keeps dates and amounts only');
+    // The past payments that prove a bill replay from account, date, amount and bill id alone.
+    ok(kept.billHistoryProofs?.length > 0 && kept.billHistoryProofs.every(row =>
+      JSON.stringify(Object.keys(row).sort()) === JSON.stringify(['accountId', 'amount', 'billIds', 'date'])),
+      'the proofs of a bill\'s past payments keep no payee and no provider id', JSON.stringify(kept.billHistoryProofs));
     const before = mock.calls.length;
     const warm = await Live.applyForServer(canonical, env, { evidence: structuredClone(observation.evidence) });
     ok(mock.calls.length === before, 'warm read replays from memory with 0 provider GETs', String(mock.calls.length - before));

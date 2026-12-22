@@ -121,6 +121,12 @@ function amountFixedDerivation(value) {
 // and its payments' dates and amounts, month-level exclusions and the read date.
 // Anything not in exactly this clean shape replays as unavailable.
 const BILL_HISTORY_REASONS = new Set(['history-unavailable', 'history-incomplete', 'history-too-short']);
+function billHistoryProofs(value) {
+  const text = v => typeof v === 'string' && v.length > 0;
+  return (Array.isArray(value) ? value : []).filter(row => row && text(row.accountId) && /^\d{4}-\d{2}-\d{2}$/.test(row.date)
+    && Number.isFinite(row.amount) && row.amount > 0 && Array.isArray(row.billIds) && row.billIds.length && row.billIds.every(text))
+    .map(row => ({ accountId: row.accountId, date: row.date, amount: row.amount, billIds: [...row.billIds] }));
+}
 function billPaymentHistory(value) {
   const day = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
     && new Date(v + 'T00:00:00Z').toISOString().slice(0, 10) === v;
@@ -241,6 +247,8 @@ function sourceInputs(payload) {
       ? { amountFixedDerivation: amountFixedDerivation(payload.amountFixedDerivation) } : {}),
     ...(Object.hasOwn(payload, 'billPaymentHistory')
       ? { billPaymentHistory: billPaymentHistory(payload.billPaymentHistory) } : {}),
+    // Account, date, amount and bill ids of the past payments that prove a bill; the 200-day history rows are never kept.
+    ...(Object.hasOwn(payload, 'billHistoryProofs') ? { billHistoryProofs: billHistoryProofs(payload.billHistoryProofs) } : {}),
     ...(Object.hasOwn(payload, 'provedPayerReceipts')
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
   const numeric = value => typeof value === 'number' && Number.isFinite(value)
@@ -833,5 +841,5 @@ function capturedPageInputs(payload) {
     ...(Object.hasOwn(payload, 'provedPayerReceipts')
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
 }
-module.exports = { SCHEMA, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, completeTransactionCohort,
+module.exports = { SCHEMA, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billHistoryProofs, completeTransactionCohort,
   heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, create };

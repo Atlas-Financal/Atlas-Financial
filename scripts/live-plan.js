@@ -2483,11 +2483,13 @@ async function applyForServer(canonical, env, options) {
           // The fixed-amount derivation replays as its outcome record only (#1355):
           // the 200-day history rows are never kept.
           // So does the bill sheet's payment history: its clean per-row series only.
+          // And so do the past payments that prove a bill: account, date, amount and bill id only.
           const nextProofs = Forecast.nextProvedPayerReceipts(
             judged.currentPeriodActuals && judged.currentPeriodActuals.transactions, priorProofs);
           const body = { ...payload,
             ...(judged.derivedAmountFixed ? { amountFixedDerivation: judged.derivedAmountFixed } : {}),
-            ...(judged.billPaymentHistory ? { billPaymentHistory: judged.billPaymentHistory } : {}) };
+            ...(judged.billPaymentHistory ? { billPaymentHistory: judged.billPaymentHistory } : {}),
+            ...(judged.billHistoryProofs ? { billHistoryProofs: judged.billHistoryProofs } : {}) };
           // Replace any provider-supplied list. An empty result stores nothing.
           if (nextProofs.length) body.provedPayerReceipts = nextProofs;
           else delete body.provedPayerReceipts;

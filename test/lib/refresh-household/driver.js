@@ -1,0 +1,95 @@
+'use strict';
+// The real refresh path (server-live-refresh, observation memory, close capture, saved-history read) in one process, fed by
+// an invented Lunch Money-style provider on loopback. Household files are refused and no other host can be reached.
+const Path=require('node:path'),fs=require('node:fs'),Module=require('node:module'),http=require('node:http'),net=require('node:net');
+const {EventEmitter}=require('node:events'); const vm=require('node:vm');
+const keep={}; for(const k of ['PATH','HOME','TMPDIR'])if(process.env[k])keep[k]=process.env[k];
+for(const k of Object.keys(process.env))delete process.env[k]; Object.assign(process.env,keep);
+module.exports=function createDriver(root,{identity}){
+  const banned=/(^|\/)(data\.json|snapshots(\/|$)|raw(\/|$)|derived(\/|$)|positions\.csv|\.env)/;
+  const rd=fs.readFileSync, ex=fs.existsSync, rootS=root+Path.sep;
+  fs.readFileSync=function(f,...a){ if(typeof f==='string'){const r=Path.resolve(f); if(r.startsWith(rootS)){const rel=r.slice(rootS.length);
+    if(rel==='docs/connectivity/transaction-identity.json')return JSON.stringify(identity);
+    if(rel==='public/periods.json')return '{"monthly":[]}';
+    if(banned.test(rel)||/^public\/balance-history\.json$/.test(rel))throw Object.assign(Error('household file refused '+rel),{code:'ENOENT'});}}
+    return rd.call(this,f,...a);};
+  fs.existsSync=function(f){ if(typeof f==='string'&&Path.resolve(f).startsWith(rootS)&&banned.test(Path.resolve(f).slice(rootS.length)))return false; return ex.call(this,f);};
+  const conn=net.Socket.prototype.connect; net.Socket.prototype.connect=function(...a){const o=Array.isArray(a[0])?a[0][0]:a[0]; const h=o&&o.host||(typeof a[1]==='string'?a[1]:null); if(h&&!['127.0.0.1','localhost'].includes(h))throw Error('network refused '+h); return conn.apply(this,a);};
+  // clock
+  const RealDate=Date; let now=RealDate.now();
+  class SimDate extends RealDate{constructor(...a){super(...(a.length?a:[now]));} static now(){return now;}}
+  global.Date=SimDate;
+  const R=f=>require(Path.join(root,f));
+  // credentials: no token exists; placeholder only ever sent to loopback
+  const cred=Path.join(root,'scripts/local-credentials.js'); const C=require(cred);
+  C.envToken=()=>'invented-placeholder'; C.resolveLunchMoneyAccessToken=async()=>({token:'invented-placeholder',source:'env'});
+  // provider
+  let state=null,mode='ok',served=0;
+  const server=http.createServer((q,r)=>{ const u=new URL(q.url,'http://x'),e=u.pathname.split('/').slice(2).join('/'); served++;
+    const send=(s,b)=>{r.writeHead(s,{'content-type':'application/json'});r.end(JSON.stringify(b));};
+    if(q.method!=='GET')return send(500,{});
+    if(mode==='down')return send(503,{});
+    if(e==='me')return send(200,{id:1,account_id:424242});
+    if(mode==='late503')return send(503,{});
+    if(e==='plaid_accounts')return send(200,{plaid_accounts:mode==='noaccounts'?[]:state.accounts});
+    if(e==='manual_accounts')return send(200,{manual_accounts:state.manual||[]});
+    if(e==='categories')return send(200,{categories:state.categories});
+    if(e==='tags')return send(200,{tags:state.tags});
+    if(e==='recurring_items')return send(200,{recurring_items:state.recurring||[]});
+    if(e==='budgets/settings')return send(200,{budget_period_granularity:'month',budget_period_quantity:1,budget_period_anchor_date:'2026-01-01'});
+    if(e==='summary')return send(200,{aligned:false,categories:[]});
+    if(e==='transactions'){ if(mode==='empty')return send(200,{transactions:[],has_more:false});
+      const p=u.searchParams,off=+p.get('offset')||0,lim=+p.get('limit')||100; let rows=state.transactions;
+      if(p.get('is_pending')==='true')rows=rows.filter(t=>t.is_pending);
+      else rows=rows.filter(t=>t.date>=p.get('start_date')&&t.date<=p.get('end_date'));
+      if(mode==='partial'&&p.get('is_pending')!=='true')return send(200,{transactions:rows.slice(0,Math.floor(rows.length/2))});
+      return send(200,{transactions:rows.slice(off,off+lim),has_more:off+lim<rows.length});}
+    send(404,{});
+  });
+  const listening=new Promise(res=>server.listen(0,'127.0.0.1',()=>{process.env.ATLAS_LUNCHMONEY_API_BASE='http://127.0.0.1:'+server.address().port+'/v2';res();}));
+  const Memory=R('scripts/server-observation-memory'),Store=R('scripts/retained-picture-store'),Observer=R('scripts/provider-observe'),Live=R('scripts/live-plan'),F=R('public/forecast');
+  const Capture=R('scripts/period-history-refresh-capture'),HRead=R('scripts/period-history-read'),Pg=R('scripts/private-period-history-postgres');
+  const file=Path.join(root,'scripts/server-live-refresh.js'),src=rd.call(fs,file,'utf8'),req=Module.createRequire(file);
+  const wrapped=vm.runInThisContext('(function(require,module,exports,__filename,__dirname,console){'+src+'\n})',{filename:file});
+  const logs=[]; const quiet={log:l=>logs.push(String(l)),warn(){},error(){}};
+  const load=subs=>{const m={exports:{}};wrapped(Object.assign(k=>Object.hasOwn(subs,k)?subs[k]:req(k),req),m,m.exports,file,Path.dirname(file),quiet);return m.exports;};
+  class LocalWorker extends EventEmitter{ constructor(_f,o){super();const self=this;this.dead=false;
+      const pp=new EventEmitter();pp.postMessage=m=>{const c=structuredClone(m);setImmediate(()=>{if(!self.dead)self.emit('message',c);});};this.pp=pp;
+      setImmediate(()=>{self.emit('online');const wd=structuredClone(o.workerData);
+        const roFs=new Proxy(fs,{get:(t,k)=>k==='promises'?{...t.promises}:t[k],set:()=>true});
+        load({'node:worker_threads':{isMainThread:false,parentPort:pp,workerData:wd},'node:fs':roFs});});}
+    postMessage(m){this.pp.emit('message',m);} async terminate(){if(!this.dead){this.dead=true;this.emit('exit',0);}} }
+  const env=()=>({ATLAS_LIVE_OVERLAY:'live',ATLAS_PERIOD_HISTORY_CAPTURE:'on',ATLAS_PERIOD_HISTORY_DATABASE_URL:'invented-local-double',ATLAS_LUNCHMONEY_API_BASE:process.env.ATLAS_LUNCHMONEY_API_BASE,ATLAS_PROVIDER_ACCOUNT_MAP_JSON:process.env.ATLAS_PROVIDER_ACCOUNT_MAP_JSON});
+  function session(){ // one household archive across restarts
+    const rows=[];let saved=null,mem,ctrl,hread,capt=[],pend=[],savePending=[];
+    const client={async query(sql,v=[]){ if(['BEGIN','ROLLBACK','COMMIT'].includes(sql))return{command:sql,rows:[]};
+      if(sql.includes('advisory_xact_lock'))return{command:'SELECT',rows:[{locked:true}]};
+      if(sql.startsWith('SELECT sequence'))return{command:'SELECT',rows:structuredClone(rows)};
+      if(sql.startsWith('INSERT INTO ')&&sql.includes('.revisions')){rows.push({sequence:v[0],revision_id:v[1],record:v[2]});return{command:'INSERT',rowCount:1,rows:[]};} throw Error('sql '+sql);}};
+    const open=async()=>{const s=Pg.createPeriodHistoryPostgresStore({client});return {read:(...a)=>s.read(...a),append:(...a)=>s.append(...a),retire:async()=>{}};};
+    const pic=async()=>({readPicture:async()=>saved,writePicture:async(t,...r)=>{saved=typeof t==='string'?t:t;return{status:'saved'};},retire:async()=>{}});
+    function boot(){ mem=Memory.create(); const gate=R('scripts/period-history-session-gate').create?.()||undefined;
+      ctrl=load({'node:worker_threads':{isMainThread:true,Worker:LocalWorker},
+        './server-observation-memory':{...Memory,create:()=>mem},
+        // Durable picture: same encode/decode validity rule, kept in process.
+        './retained-picture-store':{...Store,create:()=>({ready(){return null;},attestRestore(_k,who,cur){if(cur())mem.confirmRestored(who);},
+          offer(){const p=mem.exportClear();if(p)saved=JSON.stringify(p);},diagnosticState(){return'confirmed';}})},
+        './period-history-refresh-capture':{create:()=>({offer:r=>{capt.push(structuredClone(r));}})}});
+      if(saved)mem.restoreClear(JSON.parse(saved)); }
+    boot();
+    async function drainCapture(){ const out=[];for(const c of capt.splice(0)){ // production throttle is per day; run the last offer of each reading
+        out.push(await Capture.runWorker({canonical:c.canonical,payload:c.evidence.payload,priorPostedBillReceipts:c.evidence.postedBillReceipts,transferPeriods:c.transferPeriods,env:env(),now:()=>new Date(now+60000),open}));}return out;}
+    async function history(data){const h=HRead.create({env:env(),openStore:open,clock:()=>now,log(){}});h.withHistory(data);for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));}
+      return h.withHistory(data);}
+    // The household presses Refresh, the background job runs, the page polls.
+    async function refresh(canonical,t,st,m='ok',capture=true){ now=RealDate.parse(t);state=st;mode=m;const e=env();let bg=false,check=null;
+      process.env.ATLAS_LIVE_OVERLAY='live';process.env.ATLAS_PERIOD_HISTORY_CAPTURE='on';process.env.ATLAS_LIVE_OVERLAY_NOW=t;
+      logs.length=0;ctrl.servePage(canonical,e,{forceRefresh:true,browserActor:'one',onBackgroundRefresh(){bg=true;}});
+      let data;for(;;){await new Promise(r=>setImmediate(r));let running=false;check=null;let adm=null;data=ctrl.servePage(canonical,e,{refreshStatusOnly:true,browserActor:'one',onCheck:c=>{check=c;},onBackgroundRefresh(){running=true;},onPageAdmission(a){adm=a;}});data=await data;if(!running){data.__adm=adm;break;}}
+      const adm=data.__adm;delete data.__adm;const doCap=capture;const cap=doCap?await drainCapture():(capt.length=0,[]);if(doCap){now+=700000;data=await history(data);now-=700000;}
+      return {data,check,cap,adm,logs:logs.slice()};}
+    return {refresh,restart:boot,rows,get mem(){return mem;},open};
+  }
+  function advise(data,opts={}){return F.recommend(data.plan,F.budgetAsOf(data),F.budgetRecommendInputs(data,{periods:{monthly:[]},...opts}));}
+  return {root,F,Live,Observer,Memory,session,advise,setNow(t){now=RealDate.parse(t);},ready:listening,close:()=>server.close(),setMap(m){process.env.ATLAS_PROVIDER_ACCOUNT_MAP_JSON=JSON.stringify(m);}};
+};

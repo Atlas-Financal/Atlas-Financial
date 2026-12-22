@@ -2140,6 +2140,8 @@ const LM_FOUND_AMBIGUOUS = new WeakSet();
 // Only distinct, uniquely configured bill owners can establish this veto.
 // It never supplies a payment identity or changes the recorded debit.
 const conflictingBillLinks = new WeakMap();
+// Past payments rebuilt from their proofs (replayedBillHistory): the bills each one's identity named when it was read live.
+const replayedHistoryBills = new WeakMap();
 function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan) {
   for (const tx of transactions || []) if (tx && typeof tx === 'object') {
     LM_FOUND_ITEM.delete(tx);
@@ -2449,6 +2451,7 @@ function claimProvedPayerReceipts(transactions, proofs, accountMap, plan) {
 function transactionIdentityEvidence(tx, rule, previouslyProvedPayee = false, readRetainedRecurring = false) {
   if (conflictingBillLinks.has(tx)) return null;
   if (!tx || !rule) return null;
+  if (replayedHistoryBills.has(tx)) return replayedHistoryBills.get(tx).has(rule.eventId) ? 'payee' : null;
   // Settlement respects the payer claim. The cash overlap probe can read an explicit recurring link.
   const payerClaimed = provedPayerReceiptClaims.has(tx);
   if (payerClaimed && !readRetainedRecurring) return null;
@@ -5553,6 +5556,8 @@ function unsupportedAnnualFee(hit, ids, txById, input, rules, eventHits) {
 // a complete read, and never one with a colliding account (the same guard as
 // the bill sheet's history below). Posted rows only; never a settlement itself.
 function billHistoryTransactionsFor(payload, normalized) {
+  if (payload && payload.amountHistory === undefined && payload.billHistoryProofs !== undefined)
+    return replayedBillHistory(payload.billHistoryProofs, normalized);
   const history = payload && payload.amountHistory;
   const window = history && history.transactionWindow;
   if (!window || window.complete !== true || window.truncated === true || window.hasMore === true
@@ -5561,6 +5566,26 @@ function billHistoryTransactionsFor(payload, normalized) {
       && normalized.ambiguousAccountIds.has(String(lunchMoneyTransactionAccountId(raw))))) return [];
   return normalizeLunchMoneyPayload({ transactions: history.transactions, categories: payload.categories || [],
     tags: payload.tags || [] }, normalized.fetchedAt).transactions.filter(tx => hasPostedReceipt(tx));
+}
+// What a replay and a close need of that history, or a bill the live reading proved by its past payments would be unproved
+// there and the reading refused: each past payment's account, date, amount and the bills its identity named. No row is
+// kept: no payee, note or provider transaction id. A row the observation window also lists is already there in full.
+function billHistoryProofsFor(payload, billHistoryTransactions, windowTransactions, rules) {
+  if (payload.amountHistory === undefined) return payload.billHistoryProofs || [];
+  const debits = (rules || []).filter(rule => rule && rule.direction === 'debit');
+  const listed = new Set((windowTransactions || []).map(tx => String(tx.providerTransactionId)));
+  return (billHistoryTransactions || []).filter(tx => !listed.has(String(tx.providerTransactionId))).map(tx => ({
+    accountId: String(tx.providerAccountId), date: tx.date, amount: lunchMoneyDebitAmount(tx.amount),
+    billIds: [...new Set(debits.filter(rule => transactionIdentityEvidence(tx, rule)).map(rule => rule.eventId))] }))
+    .filter(proof => proof.billIds.length && Number.isFinite(proof.amount) && proof.amount > 0);
+}
+function replayedBillHistory(proofs, normalized) {
+  return ObservationMemory.billHistoryProofs(proofs).map((proof, index) => {
+    const tx = { providerTransactionId: 'bill-history:' + index, providerAccountId: proof.accountId, date: proof.date,
+      amount: proof.amount, pending: false, savingsPostingEvidence: 'posted' };
+    replayedHistoryBills.set(tx, new Set(proof.billIds));
+    return tx;
+  }).filter(tx => !normalized.ambiguousAccountIds.has(tx.providerAccountId));
 }
 function representedEventHitGroups(input) {
   const diagnostic = input.salaryDiagnostic;
@@ -7649,6 +7674,10 @@ function observeCore(input, capture) {
   } else if (input.payload && input.payload.billPaymentHistory !== undefined) {
     assembled.billPaymentHistory = ObservationMemory.billPaymentHistory(input.payload.billPaymentHistory);
   }
+  // For observation memory and the close only: never enumerable, so no report, page or log carries it.
+  const billHistoryProofs = billHistoryProofsFor(input.payload || {}, billHistoryTransactions, collapsed.transactions,
+    stampRuleSetClaims(matchingRules));
+  if (billHistoryProofs.length) Object.defineProperty(assembled, 'billHistoryProofs', { value: billHistoryProofs, enumerable: false });
   if (capture) {
     capture.packet = actualsPass.packet;
     capture.join = actualsPass.join;
