@@ -473,6 +473,8 @@ console.log('\n=== C. fail closed: no merchant/amount collapse, wrong account, w
       truncated: false,
     },
   });
+  // Decision of Dec 16 (manual p.27, p.28): an occurrence is identified by the specific recurring link or qualifying bill
+  // history, never by timing alone.
   // The $90.11 authorization is below the plan amount, so it claims no September occurrence for the posted row to inherit.
   const splitHits = nobleCandidates(splitOccurrence.report), splitActuals = nobleActuals(packetOf(splitOccurrence));
   ok(splitHits.length === 1 && splitHits[0].date === NEXT_DUE && splitHits[0].postingDateRelation === 'same-day'

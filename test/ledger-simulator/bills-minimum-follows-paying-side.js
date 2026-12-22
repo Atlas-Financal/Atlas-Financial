@@ -41,7 +41,7 @@ async function proveBillsMinimumFollowsPayingSide() {
   // evidence; 3.1-3 unidentified payment on no card; TL D5: L15 over OD-044): the card is not paid, the minimum stays held,
   // and the account leaves the 20 once (the debit) with the minimum still reserved, so the close is the unpaid close.
   const inferred = await read([debit(9101, 2000)]);
-  assert.deepEqual([inferred.paid, inferred.covered], [0, false], 'an unnoted debit equal to the minimum pays no card');
+  assert.deepEqual([inferred.paid, inferred.paidTrust, inferred.covered], [0, 'estimated', false], 'an unnoted debit equal to the minimum pays no card');
   assert.equal(inferred.due, MINIMUM, 'Bills keeps the minimum while nothing proves the payment');
   // The debit has left the account (20) and the minimum stays reserved (20): the close is 20 below the unpaid close, low (safe).
   assert.equal(inferred.close, none.close - 20, 'the debit left the account and the unreleased minimum is still held');
