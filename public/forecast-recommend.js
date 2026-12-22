@@ -2466,6 +2466,25 @@
               && roundCent(records.reduce((sum, paid) => sum + paid.cashPaid, 0)) === row.cashPaid)
             sends = [{ ...records[0], cashPaid: row.planned }];
         }
+        // The same for a payment whose own ledger line names this card and statement. The posted debit is the proof, so no
+        // card-side receipt is asked for. Only debits inside this period count, up to the minimum; if they fall short of
+        // it, the amount stays unknown.
+        if (past && complete && !sends.length && scheduledDate && packet.observationAsOf === asOf
+            && row.minimumConfirmationSource === 'household-statement-note' && row.householdPaymentStatus === 'paid'
+            && row.settlement === 'represented' && row.planned > 0) {
+          let left = savingsCents(row.planned);
+          observedMinimums ||= cardMinimumState(plan, asOf, opts);
+          const parts = observedMinimums.payments.filter(paid => paid.id === row.id && paid.scheduledDate === scheduledDate
+            && paid.date === row.date && paid.minimumConfirmationSource === row.minimumConfirmationSource
+            && paid.cashInclusionStatus === 'included' && paid.issuerMinimumStatus === 'satisfied'
+            && paid.cashSentOn >= period.start && paid.cashSentOn <= through)
+            .map(paid => {
+              const part = Math.min(left, savingsCents(paid.cashPaid));
+              left -= part;
+              return { ...paid, cashPaid: part / 100 };
+            }).filter(paid => paid.cashPaid > 0);
+          if (left === 0) sends = parts;
+        }
         const nativeMinimum = sends.length || obligation && (row.cashPaymentStatus === 'sent'
           || obligation.sentPayments != null && (!Array.isArray(obligation.sentPayments)
             || obligation.sentPayments.some(item => item?.scheduledDate === scheduledDate)));
