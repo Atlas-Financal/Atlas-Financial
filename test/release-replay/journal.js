@@ -20,6 +20,8 @@
 //     Unnamed   a card payment with no note lowers Surplus in full until the note arrives.
 //     Line      a line of credit payment reads like a transfer between own accounts; only its note calls it a payment. It is
 //               never neutral: it lowers Surplus once, in full, in the period it leaves, with or without the note.
+//     Closed    a saved close keeps what the page said on its last evening. A name, a note or a bill piece that arrives later
+//               changes nothing in it; the money counts in the period it leaves. Only a late purchase is added (see closed()).
 //   Tagged goal purchases are paid by Savings, so they are in the goal and not in Budget.
 //
 // HAND at the bottom is typed by hand from the lines, not computed. test/release-replay/run.js checks the two agree
@@ -139,7 +141,7 @@ buy('2026-11-06', 13245, 'travel', 'Groceries');
 buy('2026-11-06', 6480, 'cashback', 'Fuel');
 buy('2026-11-07', 8810, 'spend', 'Groceries');
 buy('2026-11-08', 3210, 'travel', 'Household');
-bill('2026-11-10', 'gas', 7120, '2026-11-10', { say: 'less than the 96.00 planned' });
+bill('2026-11-10', 'gas', 7120, '2026-11-10', { knownFrom: '2026-11-12', say: 'less than the 96.00 planned; linked two days later' });
 buy('2026-11-10', 4125, 'spend', 'Restaurants');
 payCard('2026-11-10', 15000, 'cashback', { named: '2026-11-12', toSeen: '2026-11-12', say: 'the card shows it only when the note arrives' });
 buy('2026-11-11', 11860, 'cashback', 'Groceries', { pendingUntil: '2026-11-12' });
@@ -313,10 +315,12 @@ const dueIn = (period, dayOfMonth) => {
   return null;
 };
 
-function expected(day, period = periodOf(day)) {
+function expected(day, period = periodOf(day), purchasesSeen = day) {
   const upTo = day > period.end ? period.end : day;
   const inPeriod = line => line.d >= period.start && line.d <= period.end;
-  const lines = LINES.filter(line => counts(line, day));
+  const lines = LINES.filter(line => counts(line, line.what === 'buy' ? purchasesSeen : day));
+  // A payment outside the bill's past payments and more than 10% off its plan is not that bill until the ledger says so.
+  const notYetKnown = line => line.what === 'bill' && line.knownFrom > day;
 
   // Income
   const main = sum(lines.filter(l => l.what === 'pay' && l.who === 'main' && l.period === period.n)) || PAY.main;
@@ -329,7 +333,7 @@ function expected(day, period = periodOf(day)) {
   for (const [name, term] of Object.entries(BILLS)) {
     const due = term.every === 'payday' ? period.start : dueIn(period, term.day);
     if (!due) continue;
-    const pieces = lines.filter(l => l.what === 'bill' && l.bill === name && l.due === due);
+    const pieces = lines.filter(l => l.what === 'bill' && l.bill === name && l.due === due && !notYetKnown(l));
     const paid = sum(pieces);
     const settled = pieces.length >= (term.pieces || 1);
     bills[name] = { due, paid, left: settled ? 0 : term.amount - paid, amount: settled ? paid : term.amount };
@@ -340,7 +344,9 @@ function expected(day, period = periodOf(day)) {
   const billPaid = sum(Object.values(billRows), r => r.paid);
 
   // Budget: one pot
-  const spending = lines.filter(l => l.what === 'buy' && !l.goal && inPeriod(l));
+  // Money that left with nothing to say what it was for is spending until it is known.
+  const spending = lines.filter(l => ((l.what === 'buy' && !l.goal) || notYetKnown(l)) && inPeriod(l))
+    .map(l => (l.what === 'bill' ? { ...l, cat: 'Unexplained' } : l));
   const spentBy = {};
   for (const line of spending) spentBy[line.cat] = (spentBy[line.cat] || 0) + line.amount;
   const spent = sum(spending);
@@ -382,6 +388,9 @@ function expected(day, period = periodOf(day)) {
     budget: { target, targets, spent, spentBy, line: budget }, credit: { cards: credit, minimums, charged, total: creditTotal, unnamed }, surplus };
 }
 
+// What a closed period's page says on any later day: its last evening, plus a purchase that reached the ledger late.
+const closed = (period, day) => expected(period.end, period, day);
+
 // What a closed period shows as its Surplus: the sweep made on the next payday. With no sweep, the surplus it closed with.
 function closedSurplus(period, day) {
   const swept = LINES.filter(l => l.sweep && l.d === addDays(period.end, 1) && l.d <= day);
@@ -401,7 +410,9 @@ function savings(day) {
     left -= set;
     goals[goal.id] = { goal: goal.amount, spent, funded: spent + set, done: spent >= goal.amount };
   }
-  return { stock, goals, unallocated: left };
+  // Goal purchases another account paid for and Savings has not repaid yet are owed, so that money is not free either.
+  const bought = sum(LINES.filter(l => l.what === 'buy' && l.goal && counts(l, day))), repaid = sum(LINES.filter(l => l.what !== 'buy' && l.goal && l.from === 'savings' && counts(l, day)));
+  return { stock, goals, unallocated: left - (bought - repaid) };
 }
 
 // ------------------------------------------------------------------ typed by hand, last evening of each period (Jan 15 for period 7)
@@ -454,8 +465,48 @@ const HAND = {
 const LINE_DAYS = { '2026-11-02': [7000, 89251, 893000], '2026-11-30': [7000, 92991, 893000], '2026-12-01': [7000, 92991, 886000],
   '2026-12-02': [7000, 92991, 886000], '2027-01-04': [12500, -35249, 879000] };
 
+// Gas, typed by hand. Its six past payments were all 96.00 and 71.20 is more than 10% under the plan, so on Nov 10 and 11 the
+// bare 71.20 is not the gas bill: gas still holds 96.00, and the 71.20 is spending nobody has explained, inside the 800.00.
+//   bills 24.50 + 96.00 + 75.00 + 140.00 = 335.50.  Credit 105.00, and 150.00 to a card not named until Nov 12
+//   3,150.00 - 335.50 - 1,100.00 - 800.00 - 105.00 - 150.00 = 659.50
+//   Nov 12, linked and named: income + 15.00; bills 310.70.  3,165.00 - 310.70 - 1,100.00 - 800.00 - 105.00 = 849.30
+const GAS_DAYS = { '2026-11-10': [33550, 65950], '2026-11-11': [33550, 65950], '2026-11-12': [31070, 84930] };
+
+// The closed pages, typed by hand: bills paid, all bills, unnamed, Travel paid back, Budget line, closing Savings, Surplus (the
+// payday sweep; period 6 has none and keeps its own).
+//   2  the Nov 19 payment stays unnamed 100.00 and Travel paid back 0.00, whatever Nov 21 says
+//   3  phone 50.00 paid, 38.00 left: 24.50 + 142.00 + 64.00 + 18.99 + 50.00 = 299.49 of 337.49. The 38.00 leaves in period 4
+//      Travel 612.40 from Savings for the trip + 100.00 = 712.40
+//   4  internet not paid: 24.50 + 104.75 = 129.25 of 204.25. The 75.00 leaves in period 5
+//      Budget 1,023.65, and 1,064.75 from Dec 20 with the late 41.10
+const CLOSED = {
+  1: [33749, 33749, 0, 15000, 80000, 181000, 105000], 2: [31070, 31070, 10000, 0, 101534, 286000, 48000],
+  3: [29949, 33749, 0, 71240, 80000, 244000, 110000], 4: [12925, 20425, 0, 20000, 102365, 354000, 54000],
+  5: [36410, 36410, 0, 15000, 80000, 408000, 100000], 6: [22749, 22749, 0, 10000, 85000, 502500, -39249],
+};
+const LATE = { period: 4, from: '2026-12-20', budget: 106475, was: 102365 };
+
+// A RULE QUESTION WITH THE OWNER, scored neither way. A payment on an everyday card is larger than what that card bought this
+// period: does the extra come off Surplus? Both answers, typed by hand.
+//   Nov 30 and Dec 1: Travel bought 91.30 and was paid 100.00, so 8.70 more.   929.91, or 929.91 - 8.70 = 921.21
+//   Dec 28 and 29: Cash Back bought 47.75 + 95.10 = 142.85 and was paid 150.00, so 7.15 more.   923.50, or 916.35
+const RULE_QUESTION = {
+  '2026-11-30': { credit: [7000, 7870], surplus: [92991, 92121] }, '2026-12-01': { credit: [7000, 7870], surplus: [92991, 92121] },
+  '2026-12-28': { credit: [1240, 1955], surplus: [92350, 91635] }, '2026-12-29': { credit: [1240, 1955], surplus: [92350, 91635] },
+};
+
 function selfCheck() {
   const problems = [];
+  const same = (what, typed, got) => { if (String(typed) !== String(got)) problems.push(`${what}: typed ${typed}, worked out ${got}`); };
+  for (const [day, typed] of Object.entries(GAS_DAYS)) { const e = expected(day); same('gas on ' + day, typed, [e.bills.total, e.surplus]); }
+  for (const period of PERIODS.filter(p => p.end < LAST_DAY)) for (let day = addDays(period.end, 1); day <= LAST_DAY; day = addDays(day, 1)) {
+    const e = closed(period, day), typed = [...CLOSED[period.n]];
+    if (period.n === LATE.period && day >= LATE.from) typed[4] = LATE.budget;
+    same(`closed period ${period.n} on ${day}`, typed, [e.bills.paid, e.bills.total, e.credit.unnamed, e.credit.charged.travel.paidBack, e.budget.line,
+      savings(period.end).stock, closedSurplus(period, day)]);
+  }
+  for (const day of ['2026-11-22', '2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27']) same('unallocated on ' + day, 114000, savings(day).unallocated);
+  for (const [day, both] of Object.entries(RULE_QUESTION)) { const e = expected(day); same('rule question on ' + day, [both.credit[0], both.surplus[0]], [e.credit.total, e.surplus]); }
   for (const [day, [credit, surplus, owes]] of Object.entries(LINE_DAYS)) {
     const e = expected(day), got = [e.credit.total, e.surplus, balance('line', day)];
     if (e.credit.unnamed || String(got) !== String([credit, surplus, owes])) problems.push(`line of credit on ${day}: typed ${[credit, surplus, owes]}, worked out ${got}, unnamed ${e.credit.unnamed}`);
@@ -476,7 +527,7 @@ function selfCheck() {
 }
 
 module.exports = { EXTRA_PAYMENT_LOWERS_SURPLUS, OPENING, PERIODS, LAST_DAY, BEFORE, OPEN, OWED, TARGETS, TARGET_CHANGE, targetsOn, GOALS, PAY, SECOND_DUE, BILLS, MINIMUMS,
-  LINES, HAND, addDays, periodOf, balance, expected, closedSurplus, savings, selfCheck, seenFrom, seenTo };
+  LINES, HAND, LATE, RULE_QUESTION, addDays, periodOf, balance, expected, closed, closedSurplus, savings, selfCheck, seenFrom, seenTo };
 
 if (require.main === module) {
   const problems = selfCheck();
