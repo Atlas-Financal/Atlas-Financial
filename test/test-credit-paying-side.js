@@ -147,9 +147,15 @@ function checkPublished(page, { cardId = 'travelvisa', paidBack, trust, reason, 
   assert.equal(credit.totals.paidBack.amount, paidBack === null ? null : sumOf(credit, 'paidBack'));
   assert.equal(credit.totals.target.amount, sumOf(credit, 'target'));
   const sheetHtml = page.sheet(cardId);
-  assert.ok(plain(sheetHtml).includes(sheet + ' Transactions'), 'the sheet reads "' + sheet + '": ' + plain(sheetHtml));
+  if (sheet !== 'its own test') checkSheet(page, cardId, sheet);
   // A pending payment is listed, never marked as a repayment.
   assert.ok(!sheetHtml.includes('stack-credit-pend') && !/aria-label="Payment pending"/.test(sheetHtml), 'the sheet shows no pending mark');
+}
+
+// The one figure pair of the sheet, on its own.
+function checkSheet(page, cardId, sheet) {
+  const text = plain(page.sheet(cardId));
+  assert.ok(text.includes(sheet + ' Transactions'), 'the sheet reads "' + sheet + '": ' + text);
 }
 
 function checkPayment(page, expected) {
@@ -158,9 +164,10 @@ function checkPayment(page, expected) {
 }
 
 // 43 paid to Travel by name, against its 20 minimum. Row 43 / max(0, 20) = 43 / 20. Head 43 + 0 over 20 + 0. The sheet lists the minimum
-// alone, because nothing was bought: 20 of the 43 pays it, 20 - 20 = 0 is still owing. Of purchases, 0 was there to repay.
+// alone, because nothing was bought, and the whole 43 that left Bills for this card as paid back: max(0, 20 - 43) = 0 is still owing.
+// Of purchases, 0 was there to repay.
 const NAMED_43 = { paidBack: 43, trust: 'calculated', covered: true, repaid: [0, 'calculated'],
-  sheet: 'Minimum $20 Paid back $20 Still owing $0', rows: { travelvisa: [43, 20] }, head: [43, 20] };
+  sheet: 'Minimum $20 Paid back $43 Still owing $0', rows: { travelvisa: [43, 20] }, head: [43, 20] };
 // Nothing paid: 0 / 20, and 20 - 0 = 20 is still owing.
 const UNPAID = { covered: false, minimumsPaid: 0, sheet: 'Minimum $20 Paid back $0 Still owing $20', rows: { travelvisa: [0, 20] }, head: [0, 20] };
 // The card shows a receipt of 43 with no payment from the household: whether anything was paid back is not known, so no figure claims a zero.
@@ -572,7 +579,7 @@ test('the head retains the unidentified debit reason even when no card has a min
 
 const PENDING_20 = { ...UNPAID, paidBack: 20, minimumsPaid: 20, trust: 'estimated', reason: 'includes-pending', repaid: [null, 'unavailable'] };
 // 20 paid of max(0, 20) = 20, and 20 - 20 = 0 is owing.
-const POSTED_20 = { ...NAMED_43, paidBack: 20, rows: { travelvisa: [20, 20] }, head: [20, 20] };
+const POSTED_20 = { ...NAMED_43, paidBack: 20, sheet: 'Minimum $20 Paid back $20 Still owing $0', rows: { travelvisa: [20, 20] }, head: [20, 20] };
 test('OD-056 counts a named pending Bills payment once until posted or withdrawn (#1872)', async () => {
   const pending = payment(EXACT, { amount: 20, pending: true });
   const posted = payment(EXACT, { amount: 20, id: 'posted' });
@@ -653,22 +660,30 @@ test('a named reserve debit pays the minimum even with no issuer sync evidence',
   assert.doesNotMatch(page.sheet('travelvisa'), /data-stack-unconfirmed-payments/);
 });
 
-test('a manual-statement card receives its named payment from the payer alone', async () => {
+function manualCardWorld() {
   const data = world(FIRST, [payment('card payment: Triangle Mastercard')]);
   const packet = data.liveOverlay.currentPeriodActuals;
   packet.syncEvidence = packet.syncEvidence.filter(account => account.id !== 'triangle');
   data.plan.obligations.find(item => item.debtId === 'travelvisa').debtId = 'triangle';
+  return data;
+}
 
+test('a manual-statement card receives its named payment from the payer alone', async () => {
+  const data = manualCardWorld();
   const page = await renderWorld(data);
   const movements = Forecast.cardPeriodMovements(data.plan, data.debts, FIRST, page.period, data.liveOverlay);
   const manual = movements.cards.find(card => card.id === 'triangle');
   assert.equal(manual.manualStatement, true);
   assert.deepEqual(manual.posted, []);
   assert.deepEqual(manual.pending, []);
-  // This card never has a feed, so its sheet lists its minimum alone: 20 of the 43 pays it, 20 - 20 = 0 is owing. The minimum moved here
-  // from Travel, whose row is 0 / 0.
-  checkPayment(page, { ...NAMED_43, cardId: 'triangle', repaid: [null, 'unavailable'], rows: { triangle: [43, 20] } });
+  // The minimum moved here from Travel, whose row is 0 / 0.
+  checkPayment(page, { ...NAMED_43, cardId: 'triangle', repaid: [null, 'unavailable'], rows: { triangle: [43, 20] }, sheet: 'its own test' });
   assert.equal(page.credit.lines.find(card => card.id === 'travelvisa').paidBack.amount, 0);
+});
+
+// The same 43 that left Bills for this card, as on its row and as on the sheet of a card with a feed: 20 - 43 leaves 0 owing.
+test('the sheet of a manual-statement card shows the whole payment, as its row does', async () => {
+  checkSheet(await renderWorld(manualCardWorld()), 'triangle', NAMED_43.sheet);
 });
 
 // Nothing paid is known, so every row prints $0 of its total: Travel 0 / 20 (or what `printed` says).
