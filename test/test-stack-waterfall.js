@@ -495,10 +495,12 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
   ok(!/savings-item|Savings items/.test(snapOut) && !/\$200/.test(snapOut) && /As of Jan 25/.test(snapOut),
     'a snapshot period prints no Savings items line and no deduction amount, whatever deductions are published');
 
-  // A real Forecast recommendation (invented harness world: $1,400 payroll, $400 Budget, $400 of groceries, and $200 in a category
-  // linked to a savings goal). A goal purchase has no deduction of its own (amendment 3.5): only an exact tag makes it the goal's, and
-  // a category does not, so the $200 is Budget spending. Budget is the larger of 400 and 400 + 200, and Surplus is 1,400 − 600 = 800.
-  {
+  // A real Forecast recommendation (invented harness world: $1,400 payroll, $400 Budget and $200 in a category linked to a savings
+  // goal). A goal purchase has no deduction of its own (amendment 3.5): only an exact tag makes it the goal's, and a category does
+  // not, so the $200 is Budget spending, and Budget is the larger of the allowance and what was spent.
+  //   No groceries:      the larger of 400 and 200 is 400, and Surplus is 1,400 − 400 = 1,000.
+  //   $400 of groceries: the larger of 400 and 400 + 200 is 600, and Surplus is 1,400 − 600 = 800.
+  for (const [groceries, budget, surplus] of [[0, 400, 1000], [400, 600, 800]]) {
     const H = require('./acceptance/harness.js');
     const F = require('../public/forecast.js');
     const w = H.baseWorld();
@@ -507,16 +509,17 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
     w.savingsPool = { value: 1000 };
     w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
     w.transactions.push(H.lm({ date: '2026-10-12', amount: 200, category: 106, account: 'chequing-a', payee: 'Invented outfitter' }));
-    w.transactions.push(H.lm({ date: '2026-10-11', amount: 400, category: 'Groceries', account: 'chequing-a', payee: 'Invented market' }));
+    if (groceries) w.transactions.push(H.lm({ date: '2026-10-11', amount: groceries, category: 'Groceries', account: 'chequing-a', payee: 'Invented market' }));
     const { data, packet, error } = H.dataOf(w);
     if (error) throw error;
     const rec = F.recommend(data.plan, w.asOf, { debts: data.debts, currentPeriodActuals: packet });
     const cur = rec.payPeriodViews.find(v => v.start === '2026-10-09');
     const render = (v, mod) => (mod || W).html({ data, plan: data.plan, recommendation: rec, selectedPeriodKey: v.start, Forecast: F }, {});
     const s = sumsOnScreen(render(cur));
-    ok(cur && cur.stackSummary.surplus.terms.savingsItemSpending === undefined && cur.stackSummary.surplus.amount === 800
-      && s.total === 1400 && s.surplus === 800 && s.minus.includes(600) && !/savings-item/.test(render(cur)) && reconciles(s),
-    'on the real Forecast publication: the printed rows add up to the published +$800 Surplus', JSON.stringify([cur && cur.stackSummary.surplus, s]));
+    ok(cur && cur.stackSummary.surplus.terms.savingsItemSpending === undefined && cur.stackSummary.surplus.terms.household === budget
+      && cur.stackSummary.surplus.amount === surplus && s.total === 1400 && s.surplus === surplus && s.minus.includes(budget)
+      && !/savings-item/.test(render(cur)) && reconciles(s),
+    `on the real Forecast publication: Budget is ${budget} and the printed rows add up to the published Surplus of ${surplus}`, JSON.stringify([cur && cur.stackSummary.surplus, s]));
     let checked = 0, withheld = 0;
     const broke = [];
     for (const v of rec.payPeriodViews) {
@@ -665,12 +668,18 @@ async function proveOverduePayroll() {
   }
 
   const beyond = await render('2026-10-14', [credit('2026-10-13', 1350)]);
-  // The 1,350 did arrive in Bills, but on the second business day after payday and with nothing tying it to that payday. It counts
-  // once, as Other income, and the payday stays to confirm: 0 + 1,350 = 1,350, and Surplus is 1,350 − 400 = 950.
+  // The 1,350 is filed as income (`credit` gives it the Payroll category), but it arrived on the second business day after payday with
+  // nothing tying it to that payday. It counts once, as Other income, and the payday stays to confirm: 0 + 1,350 = 1,350, and
+  // Surplus is 1,350 − 400 = 950.
   const beyondCells = new Map(cells(beyond.page.blockHtml('waterfall')).map(cell => [cell.source, cell]));
   assert.equal(beyond.payroll.depositStatus, 'to-confirm');
   assert.deepEqual(['dale', 'other', 'total', 'surplus'].map(key => beyondCells.get(W.LINE_SOURCES[key]).text), ['', '$1,350', '$1,350', '+$950'],
-    'an out-of-window credit counts once, as Other income');
+    'an out-of-window credit filed as income counts once, as Other income');
+  // The same deposit with no category, from a payee nobody can identify, allows no spending: income 0, Surplus 0 − 300 − 100 = −400.
+  const unfiled = await render('2026-10-14', [H.lm({ date: '2026-10-13', amount: -1350, account: 'chequing-a', category: null, payee: 'Invented unknown sender' })]);
+  assert.equal(unfiled.payroll.depositStatus, 'to-confirm');
+  expectWaterfall(unfiled.page, 'late', 'an unfiled deposit nobody can identify');
+  assert.ok(!cells(unfiled.page.blockHtml('waterfall')).some(cell => cell.text === '$1,350'), 'an unfiled deposit is not shown as income');
   const unknown = await render('2026-10-14', [], { unknown: true });
   expectWaterfall(unknown.page, null, 'unknown scheduled income');
   const ambiguous = await render('2026-10-27', [

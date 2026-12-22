@@ -155,6 +155,11 @@ function membersAgree(r, label) {
     'the Credit line\'s left figure is the retained 92, estimated', JSON.stringify(held.s.creditBreakdown.stillToPayBack));
   ok(held.s.credit.totals.paidBack.amount === 25 && held.s.credit.totals.target.amount === 117 && held.s.credit.totals.target.trust === 'estimated',
     'the head is $25 / $117 over the line shown, estimated');
+  // A retained line proves no repayment of current spending, so both current-spending totals stay withheld, each with its reasons.
+  for (const key of ['currentSpent', 'currentRepaid']) {
+    const total = held.s.credit.totals[key];
+    ok(total.amount === null && total.reasons.length > 0, `the retained line leaves ${key} withheld, with its reasons`, JSON.stringify(total));
+  }
   membersAgree(held, 'retained');
   ok(cents(held.s.creditBreakdown.total) === cents(cold.s.creditBreakdown.total)
     && JSON.stringify(held.s.surplus) === JSON.stringify(cold.s.surplus),

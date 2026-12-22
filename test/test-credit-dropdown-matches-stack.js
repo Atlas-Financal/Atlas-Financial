@@ -124,6 +124,11 @@ async function run() {
     'header paidBack sums only included open-target cards ($40, not $240)');
   ok(credit1.totals.target.amount === expectedTarget1 && expectedTarget1 === 120,
     'header target sums the same included open-target cards ($120)');
+  // Travel's 200 has no proved purchase behind it, so Forecast withholds BOTH current-spending totals, for the same reasons.
+  const { currentSpent, currentRepaid } = credit1.totals;
+  ok(currentSpent.amount === null && currentRepaid.amount === null
+    && currentSpent.reasons.length > 0 && JSON.stringify(currentSpent.reasons) === JSON.stringify(currentRepaid.reasons),
+    'Forecast withholds both current-spending totals together, for the same reasons (one set of cards behind both)');
 
   // Travel: 200 paid, nothing bought, no minimum: 200 / 0. The household card: 40 paid of max(120, 120) = 120. Head: 200 + 40 over 0 + 120.
   const rows1 = { travelvisa: '$200 / $0', mbna: '$40 / $120' };
@@ -179,6 +184,26 @@ async function run() {
     'an overpaid over-limit card: Forecast counts the 250, its total is max(0, 25) = 25, and the dropdown prints no "Left" and no "≥"');
   knownGaps.push(['a payment matched to its over-limit card by the receipt shows on the row ($250 / $25)',
     () => assertPrinted(page3, { travelvisa: '$250 / $25' }, '$250 / $25')]);
+  // The same payment as a bank writes it: a reference on the Bills side, "PAYMENT - THANK YOU" on the card, and no note. By hand:
+  //   over the limit, nothing bought: 250 / max(0, 25) = $250 / $25, and Surplus is 1000 - 150 - 250 = 600
+  //   120 bought, 40 paid:            40 / max(120, 25) = $40 / $120, and Surplus is 1000 - 150 = 850
+  for (const [bought, paid, row, surplus] of [[0, 250, '$250 / $25', 600], [120, 40, '$40 / $120', 850]]) {
+    const real = await open(Live.fromObservation(agg.world([
+      ...(bought ? [['card', bought, '2026-09-19', 'purchase', {}]] : []),
+      ['bills', paid, null, 'cash', { original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer' }],
+      ['card', -paid, null, 'credit', { original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }],
+    ], {
+      edit: y => {
+        for (const account of y.payload.accounts) account.last_fetch = y.asOf + 'T17:00:00Z';
+        if (bought) return;
+        const debt = y.data.debts.find(d => d.id === 'travelvisa');
+        y.payload.accounts[3].balance = debt.balance = (debt.limit || 1000) + 100;
+      },
+    })).data);
+    printed(real, { travelvisa: row }, row, `a payment without a note prints ${row} once the card shows the bank's receipt`);
+    const { surplus: published } = real.context().recommendation.payPeriodViews.find(v => v.role === 'active').stackSummary;
+    ok(published.amount === surplus, `and Surplus is ${surplus}`);
+  }
 
   // 4. A card with no minimum, unavailable new charges and a named 20 payment: 20 is known paid, over max(unknown, 0) = 0 known.
   console.log('4. Named payment, no minimum, new charges unavailable');
