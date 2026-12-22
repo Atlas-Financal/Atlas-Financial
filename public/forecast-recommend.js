@@ -18,7 +18,7 @@
   publishBudgetPeriodFundingCore, savingsClosingWalks, cashAssessmentByPeriod, laggedPeriodTerms, planTermsUnderHold, billsAccountReadingByPublication,
   BILLS_ACCOUNT_ID, CALENDAR_MONTH_DAYS, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_ESTIMATE_CAUSE, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
   DALE_PAYROLL_REGIME_FROM, EPSILON, EXTRA_FACILITY_HEADROOM, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
-  REFUND_LABELS, actualsCoverageState, addDays, applyCapturedPeriodHistory, assetRows, atLeast, below,
+  REFUND_LABELS, actualsCoverageState, addDays, cardMinimumPaidFrom, applyCapturedPeriodHistory, assetRows, atLeast, below,
   billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billPaymentVerified, billScheduleDisplayTrust,
   billsAccountRowEstimated, budgetAllowanceDays, budgetBreakdown, budgetSavingsCashSeed, calendarBillSections, calendarIncomeSections,
   canAutoCoverOpeningGap, capturedHistoryRecords, cardCoverageNoAdvice, cardCoverageState, cardCoverageTrust,
@@ -2487,7 +2487,10 @@
           const paired = (receiptCoverage.payments || []).filter(payment =>
             payment.minimumOccurrences?.some(part => part.obligationId === row.id
               && part.scheduledDate === scheduledDate));
-          const within = day => savingsDate(day) && day >= period.start && day <= through;
+          // Sent once this statement had closed, it pays this minimum also from the period before, as a payment that names the statement does.
+          const closed = cardMinimumPaidFrom(plan, opts?.debts || plan?.debts, obligation.debtId, scheduledDate);
+          const from = closed && closed < period.start ? closed : period.start;
+          const within = day => savingsDate(day) && day >= from && day <= through;
           if (observedMinimums.status === 'ready' && records.length && receiptCoverage.status === 'ready'
               && paired.every(payment => payment.status === 'reconciled' && payment.minimumOccurrences.length === 1 && within(payment.date))
               && roundCent(paired.reduce((sum, payment) => sum + payment.minimumOccurrences[0].amount, 0)) === row.planned
