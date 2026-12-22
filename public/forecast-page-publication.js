@@ -12,6 +12,7 @@
     billsAccountTransactionsByPublication, calendarIncomeContribution, currentPeriodActualsPacket, historicalIncomeRowUnproven,
     expandEvents, financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
     householdInternalMovements, householdRowSpent, independentCardPlan, closeCardHold, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff, skipSplitParent,
+    billAssignedAmount, stackBillPartContext, stackBillPartOf,
   } = lookup;
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
   // reshaped by Dale to Income − Bills − Budget − Mortgage − Credit). The one
@@ -593,7 +594,7 @@
       // The amount built from them is withheld below; only an independent proof may keep one.
       const heldPlanTerms = !actual && !planTerms && view.role === 'active' && !view.capturedClose
         ? planTermsUnderHold.get(view) || null : null;
-      const saved = actual || closedLessUnidentified(view, stackSurplus(view, bills, planTerms || heldPlanTerms, payDownExtraCents(view, credit, result?.cardPurchaseCoverage)), credit);
+      const saved = actual || closedLessUnidentified(view, lastDaySurplus(view, stackSurplus(view, bills, planTerms || heldPlanTerms, payDownExtraCents(view, credit, result?.cardPurchaseCoverage)), opts), credit);
       const surplus = revisedBudget(view, saved, opts, asOf) || saved;
       // #1980: a card purchase Forecast cannot match holds the whole operating
       // answer. The page reaches this view only when no earlier reliable picture
@@ -815,8 +816,7 @@
         if (saved && ['calculated', 'estimated'].includes(saved.periodBillLoadTrust)) {
           bills.atClose = {
             assigned: isStackFigure(saved.periodBillLoad) ? saved.periodBillLoad : null,
-            paid: isStackFigure(saved.paidBills) ? saved.paidBills : null,
-            total: isStackFigure(saved.totalBillsThisPeriod) ? saved.totalBillsThisPeriod : null,
+            ...savedHouseholdBills(saved, plan),
             trust: saved.periodBillLoadTrust,
           };
         }
@@ -1942,6 +1942,59 @@
       trust: view.periodBillLoadTrust || 'calculated',
     };
   }
+  // A saved period's Bills head is the open period's: household bills only, no mortgage and no card minimums, each at
+  // the amount the bills load counted (billAssignedAmount). Paid is where that amount is the payment that posted, and
+  // the posted piece of a bill that closed part paid.
+  // The close keeps no split, so its saved rows are sorted by the same rule (stackBillPartOf), with two marks a saved row
+  // loses read back: a credit line's cash minimum (the row's id is that obligation) and a carried card minimum (its id is
+  // '<obligation>#carried@<date>'). A short payment that was the whole bill (tied or verified) counted at what posted, and
+  // the close keeps the load but not the mark: take the one reading of the short rows that adds back to the saved load.
+  // A dash unless today's plan still knows every saved obligation and exactly one reading adds up.
+  function savedHouseholdBills(saved, plan) {
+    const context = stackBillPartContext(plan);
+    const known = new Set((plan?.obligations || []).map(o => String(o?.id)));
+    let sortable = true, every = 0, total = 0, paid = 0, mortgage = 0;
+    const short = [], listed = [];
+    for (const row of saved.bills || []) {
+      if (!row) continue;
+      const id = String(row.id).split('#carried@')[0];
+      if (row.kind === 'obligation' && !known.has(id)) sortable = false;
+      const cents = stackCents(billAssignedAmount(row));
+      every += cents;
+      const posted = row.status === 'PAID' && row.settlement === 'represented' && isStackFigure(row.actual)
+        ? stackCents(row.actual) : null;
+      const part = stackBillPartOf({ ...row, id, cashMinimum: context.cashMinimumOf.has(id) }, context)?.part, household = part === 'other';
+      if (posted !== null && posted < cents) short.push({ gave: cents - posted, posted, part });
+      if (part === 'mortgage') mortgage += cents;
+      if (!household) continue;
+      listed.push(row.id + '@' + row.date);
+      total += cents;
+      if (posted === cents) paid += cents;
+      // A bill that closed part paid: the close keeps 'still due' with a posted part only where that part is proven.
+      if (row.status === 'still due' && row.settlement === 'represented' && isStackFigure(row.actual)
+          && stackCents(row.actual) < cents) paid += stackCents(row.actual);
+    }
+    // By how much the short rows together gave up: what they add to the two heads, or null where two sets differ.
+    const gap = isStackFigure(saved.periodBillLoad) ? every - stackCents(saved.periodBillLoad) : -1;
+    const readings = new Map([[0, { total: 0, paid: 0, mortgage: 0 }]]);
+    for (const { gave, posted, part } of short) {
+      const household = part === 'other';
+      for (const [given, reading] of [...readings]) {
+        const sum = given + gave;
+        if (sum > gap) continue;
+        const next = reading && { total: reading.total - (household ? gave : 0), paid: reading.paid + (household ? posted : 0),
+          mortgage: reading.mortgage - (part === 'mortgage' ? gave : 0) };
+        const had = readings.get(sum);
+        if (had === undefined) readings.set(sum, next);
+        else if (!had || !next || had.total !== next.total || had.paid !== next.paid || had.mortgage !== next.mortgage) readings.set(sum, null);
+      }
+    }
+    const read = sortable ? readings.get(gap) : null;
+    const figure = (recorded, cents) => (read && isStackFigure(recorded) ? cents / 100 : null);
+    return { paid: figure(saved.paidBills, paid + read?.paid), total: figure(saved.totalBillsThisPeriod, total + read?.total),
+      ...(read ? { mortgage: (mortgage + read.mortgage) / 100 } : {}), ...(sortable ? { listed } : {}) };
+  }
+
   // "Surplus after deductions": Income − Bills (other) − Budget (the Household
   // budget hold) − Mortgage − Credit (the card minimums), less savings-item
   // spending and qualifying unexplained posted cash debits (OD-072, #1758).
@@ -2234,6 +2287,9 @@
 
   // A close has no live budgetProgress. Reconcile its own dated category
   // rows to the period total, retaining the saved plan and confidence.
+  // A category with no plan (Other spending with no target) is stored with a
+  // null plan and 'unavailable' trust: what it spent still counts, and the
+  // period's plan is unknown rather than a sum without it.
   function savedBudgetFigures(view, opts) {
     if (!view.capturedClose || view.budgetHoldTrust === 'unavailable' || !Array.isArray(opts?.periodHistory) || !view.householdBudget?.length
         || !Number.isFinite(view.budgetHold)) return null;
@@ -2242,32 +2298,57 @@
       && record.content.period?.end === view.end)?.content.publication?.householdBudget;
     if (!Array.isArray(source) || source.length !== view.householdBudget.length) return null;
     const seen = new Set();
-    let spent = 0, planned = 0, estimate = view.budgetHoldTrust === 'estimated';
+    let spent = 0, planned = 0, everyPlan = true, estimate = view.budgetHoldTrust === 'estimated';
     for (const [i, row] of source.entries()) {
       const actual = view.householdBudget[i];
-      if (!row?.id || seen.has(row.id) || row.id !== actual?.id || row.projected
-          || !Number.isFinite(row.planned) || row.planned < 0 || !Number.isFinite(row.spent)
+      const unplanned = row?.planned === null && ['calculated', 'estimated', 'unavailable'].includes(row.trust);
+      if (!row?.id || seen.has(row.id) || row.id !== actual?.id || row.projected || !Number.isFinite(row.spent)
           || !Number.isFinite(actual.spent) || actual.hold !== actual.spent
-          || !['calculated', 'estimated'].includes(row.trust)
-          || !['calculated', 'estimated'].includes(row.plannedTrust ?? row.trust)) return null;
+          || !unplanned && (!Number.isFinite(row.planned) || row.planned < 0
+            || !['calculated', 'estimated'].includes(row.trust)
+            || !['calculated', 'estimated'].includes(row.plannedTrust ?? row.trust))) return null;
       seen.add(row.id);
+      everyPlan &&= !unplanned;
       estimate ||= row.trust === 'estimated' || row.plannedTrust === 'estimated';
       spent += Math.round(actual.spent * 100);
       planned += Math.round(row.planned * 100);
     }
     if (!Number.isSafeInteger(planned) || !Number.isSafeInteger(spent) || Math.round(view.budgetHold * 100) !== spent) return null;
     const trust = estimate ? 'estimated' : 'calculated';
-    return { actual: { amount: spent / 100, trust }, planned: { amount: planned / 100, trust } };
+    return { actual: { amount: spent / 100, trust },
+      planned: everyPlan ? { amount: planned / 100, trust } : { amount: null, trust: 'unavailable' } };
   }
 
+  // A completed period with no saved close and no complete actuals: its own Surplus as last read while it was open, dated and
+  // no stronger than estimated (OD-045). An older row of the archive, such as its opening day's, never stands before that reading.
+  function lastDaySurplus(view, surplus, opts) {
+    // A purchase the period had shown is missing from today's ledger: a total worked out without it would be too high.
+    const lacking = opts?.closedPeriods?.missing?.end === view.end && opts.closedPeriods.missing.refs?.length > 0;
+    if (!(view.timelineRole === 'past' || view.lookback === true) || view.savedHistoryUnavailable
+        || (view.capturedClose && !(view.capturedClose.closingState === 'provisional' && surplus?.amount === null))
+        || (!lacking && (surplus?.terms || surplus?.recordedBalance || (surplus?.basis && !(surplus.asOf <= view.end))))) return surplus;
+    const row = (opts?.closedPeriods?.readings || []).find(item => item?.start === view.start && item.end === view.end
+      && isStackFigure(item.amount) && !(item.asOf < surplus?.asOf));
+    if (!row && !lacking) return surplus;
+    // Purchases that reached the ledger after that reading can exceed the Budget it set aside. The reading is then too high
+    // for what is known now, so the period shows a dash.
+    const spent = (view.householdBudget || []).reduce((sum, item) => sum + (Number.isFinite(item?.spent) ? stackCents(item.spent) : 0), 0);
+    if (!isStackFigure(row?.budget) || spent > stackCents(row.budget))
+      return { amount: null, terms: null, trust: 'unavailable', projected: surplus?.projected === true, reason: STACK_SURPLUS_UNAVAILABLE,
+        ...(surplus?.deductions ? { deductions: surplus.deductions } : {}) };
+    const { reason, capturedAt, recordedBalance, ...rest } = surplus;
+    return { ...rest, terms: null, amount: row.amount, trust: 'estimated', basis: 'last-recorded-snapshot', asOf: row.asOf };
+  }
   // Apply a proved difference only to this read of the closed Budget.
   // The archive, bank balances, live period and cash walk remain unchanged.
   function revisedBudget(view, saved, opts, asOf) {
-    const proof = opts?.previousBudgetReview;
+    const own = row => row?.start === view.start && row.end === view.end;
+    const fresh = own(opts?.previousBudgetReview) ? opts.previousBudgetReview : null;
+    const proof = fresh || (opts?.closedPeriods?.reviews || []).find(own);
     if (!view.capturedClose || !proof || opts.periodHistoryStatus?.status === 'unavailable'
         || view.start !== proof.start || view.end !== proof.end || !Array.isArray(proof.rows)
         || proof.originalReadAt !== (view.budgetCloseReadAt ?? view.paydayTransferReadAt)
-        || !(Date.parse(opts.paydayTransferReadAt) > Date.parse(proof.originalReadAt))
+        || (fresh && !(Date.parse(opts.paydayTransferReadAt) > Date.parse(proof.originalReadAt)))
         || !Array.isArray(view.householdBudget) || !Number.isFinite(view.budgetHold)
         || !Number.isFinite(saved?.amount) || !['period-formula', 'posted-payday-transfer'].includes(saved.basis)) return null;
     const rows = [], changes = new Map();

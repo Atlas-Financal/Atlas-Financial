@@ -55,6 +55,8 @@
       ...(overlay?.lastKnownCardActivity ? { lastKnownCardActivity: overlay.lastKnownCardActivity } : {}),
       ...(overlay?.applied === true && !overlay.retainedRefresh && overlay.previousBudgetReview
         ? { previousBudgetReview: overlay.previousBudgetReview } : {}),
+      // Dated figures of periods already ended: a later picture that could not refresh does not make them wrong.
+      ...(overlay?.applied === true && overlay.closedPeriods ? { closedPeriods: overlay.closedPeriods } : {}),
       // Receipt-only identity for the Other income list: a live, applied overlay only (a retained or restored view carries none).
       ...(overlay?.applied === true && !overlay.retainedRefresh && Array.isArray(overlay.otherIncomeReceipts)
         ? { otherIncomeReceipts: overlay.otherIncomeReceipts } : {}),

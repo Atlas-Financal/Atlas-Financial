@@ -206,15 +206,16 @@
     // A captured close may preserve the bill rows without the later split.
     // Reuse the original list. Never infer a current paid or owed figure.
     if (view.capturedClose) {
-      var saved = root.StackWaterfall?.savedBillRows?.(view);
       var archived = split.atClose;
+      // The same bills the head counts. Where today's plan cannot sort the saved rows, all of them.
+      var saved = root.StackWaterfall?.savedBillRows?.(view, archived?.listed);
       var recordedPaid = money(archived?.paid), recordedTotal = money(archived?.total);
       if (recordedPaid != null && recordedTotal == null) recordedTotal = '—';
       var state = view.capturedClose.closingState;
       // CORE1-r4 R30 (M1): "At close" only; no "Provisional" or "Status unknown".
       var subtitle = state === 'complete-at-capture' ? 'At close' : '';
       return strip('bills', 'Bills', subtitle, recordedPaid, recordedTotal, 0,
-        '<ul class="sc-list" data-bills-at-close>' + (saved || '<li class="sc-row">Details unavailable</li>') + '</ul>',
+        '<ul class="sc-list" data-bills-at-close>' + (saved || (archived?.listed ? '' : '<li class="sc-row">Details unavailable</li>')) + '</ul>',
         null, null, isEst(archived?.trust), true, null, true);
     }
     var rows = split.minimumGapDisplay ? split.minimumGapDisplay.rows : stackBillRows(view);

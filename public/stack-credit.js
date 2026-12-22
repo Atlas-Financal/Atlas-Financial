@@ -279,7 +279,7 @@
     + (rt.paid !== null ? '<span class="stack-credit-x">' + esc(pairMoney(rt.paid)) + '</span>' : dash)
     + '<i> / ' + (rt.total !== null ? esc(pairMoney(rt.total)) : dash) + '</i></span>';
   function lineHtml(line, view, ctx) {
-    const r = Object.assign(readLine(line, view), { held: line.cardActivityHold === true }); // CORE1-r4 R18 (N2)
+    const r = Object.assign(readLine(line, view), { held: line.cardActivityHold === true || !!view.capturedClose }); // CORE1-r4 R18 (N2); a saved close keeps no card figure: a dash
     // The HELOC prints its own Paid back over its supported minimum like every other line: a proved $0 with no minimum due
     // reads "$0 / $0" (the waterfall's parent row says the same). Only an unknown repayment or an absent minimum prints a dash.
     const progress = line.creditRow ? creditRowHtml(line, view) : minimumOnlyRow(line) ? minimumFigureHtml(line, view) : figureHtml(r, true);

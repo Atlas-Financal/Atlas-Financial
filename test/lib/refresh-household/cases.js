@@ -10,6 +10,16 @@ const hold50 = (at, posts) => [
   { id: 9101, acct: 'chequing-b', date: '2026-10-01', cents: 5000, pending: true, plaid: 'P1', from: at('2026-10-01', 8), until: at('2026-10-02', 5) },
   { id: 9102, acct: 'chequing-b', date: '2026-10-01', cents: 5000, plaid: 'S1', pplaid: 'P1', from: at(...posts) }];
 const NOTE = { notes: 'bill paid: Invented Phone Co' };
+// A phone payment of Oct 1 that may be October's, paid early, or September's, paid late (no trace of a September one): whether
+// October's bill is paid cannot be known, so the Oct 2 period cannot be saved as closed. A bill that is merely unpaid could be.
+const unsure = { drop: e => due('phone', '2026-10-15')(e) || (e.kind === 'hist' && e.rows[0].cat === 'Phone') };
+const either = at => [big(at), phone('2026-10-01', at, NOTE)];
+// 40 sent to a card on Sep 20; its note is another one from Oct 4 on. `seen`: the card shows it arrive.
+const marked = (first, then, seen) => ({ drop: e => e.kind === 'cardpay' && e.econ.card === 'triangle' && e.econ.due < day('2026-10-01'),
+  rows: at => { const sent = { id: 9101, acct: 'chequing-a', date: '2026-09-20', cents: 4000, cat: 'Transfer', payee: 'TR123 TFR-TO C/C' };
+    return [groceries(82000, '2026-09-25', at), { ...sent, notes: first, from: at('2026-09-20', 8), until: at('2026-10-04', 8) }, { ...sent, notes: then, from: at('2026-10-04', 8) },
+      ...(seen ? [{ id: 9102, acct: 'triangle', date: '2026-09-20', cents: -4000, cat: 'Transfer', payee: 'PAYMENT - THANK YOU', from: at('2026-09-20', 8) }] : [])]; },
+  reads: [['2026-10-01', 21], ['2026-10-02', 7.5], ['2026-10-03', 12], ['2026-10-04', 12], ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-16', 12]] });
 module.exports = {
   // Finding 1: the phone bill is proved only by its earlier payments.
   provedByHistory: { drop: due('phone', '2026-10-15'), rows: at => [big(at), phone('2026-10-15', at)],
@@ -20,7 +30,7 @@ module.exports = {
   paidEarly: { drop: due('phone', '2026-10-15'), rows: at => [groceries(82000, '2026-09-25', at), phone('2026-10-01', at, NOTE)],
     reads: [['2026-10-01', 12], ['2026-10-02', 12], ['2026-10-05', 12], ['2026-10-16', 9]] },
   // The same payment with no trace of a September phone payment: it may be September's, paid late.
-  paidEarlyOrLate: { drop: e => due('phone', '2026-10-15')(e) || (e.kind === 'hist' && e.rows[0].cat === 'Phone'),
+  paidEarlyOrLate: { ...unsure,
     rows: at => [groceries(82000, '2026-09-25', at), phone('2026-10-01', at, NOTE)], reads: [['2026-10-02', 12]] },
   // Finding 6: a card purchase of Oct 1 reaches the ledger on Oct 3, after the Sep 18 period closed.
   lateCard: { rows: at => [groceries(82000, '2026-09-25', at),
@@ -36,14 +46,14 @@ module.exports = {
     { id: 9101, acct: 'travelvisa', date: '2026-10-01', cents: 8000, pending: true, plaid: 'P1', from: at('2026-10-03', 8), until: at('2026-10-05', 8) },
     { id: 9102, acct: 'travelvisa', date: '2026-10-01', cents: 8000, plaid: 'S1', pplaid: 'P1', from: at('2026-10-05', 8) }],
     reads: [['2026-10-02', 7.5], ['2026-10-03', 12], ['2026-10-05', 12], ['2026-10-06', 12]] },
-  // Finding 2: the phone bill is never seen paid, so the Oct 2 period cannot be saved as closed.
-  noClose: { drop: due('phone', '2026-10-15'), rows: at => [big(at)],
+  // Finding 2: the Oct 2 period cannot be saved as closed (unsure, above).
+  noClose: { ...unsure, rows: either,
     reads: [['2026-10-02', 12], ['2026-10-15', 21], ['2026-10-16', 9], ['2026-10-19', 12], ['2026-10-31', 12]] },
   // On payday morning the bank has not synced since the evening before: the page rolls, its evidence is still Oct 15.
-  noCloseLateSync: { drop: due('phone', '2026-10-15'), rows: at => [big(at)],
+  noCloseLateSync: { ...unsure, rows: either,
     reads: [['2026-10-15', 21], ['2026-10-16', 9, 'ok', null, ['2026-10-15', 22]], ['2026-10-19', 12]] },
   // As noClose; a 30 purchase of Oct 15 reaches the ledger on Oct 18, so the last-day reading allowed too little.
-  noCloseMoreSpent: { drop: due('phone', '2026-10-15'), rows: at => [big(at),
+  noCloseMoreSpent: { ...unsure, rows: at => [...either(at),
     { acct: 'chequing-b', date: '2026-10-15', cents: 3000, from: at('2026-10-18', 8) }],
     reads: [['2026-10-15', 21], ['2026-10-16', 9], ['2026-10-19', 12]] },
   // A pending 50 of Oct 1 is missing from the ledger on payday morning; it posts at noon, or only the next day.
@@ -54,9 +64,18 @@ module.exports = {
   // The 50 was a hold the shop cancelled: it never comes back.
   goneForGood: { rows: at => [groceries(82000, '2026-09-25', at), hold50(at, ['2026-10-02', 12])[0]],
     reads: [['2026-10-01', 12], ['2026-10-01', 21], ['2026-10-02', 7.5], ['2026-10-04', 12], ['2026-10-05', 12]] },
-  noLastDay: { drop: due('phone', '2026-10-15'), rows: at => [big(at)],
+  // A payment of the period that ended gets another name in the ledger on Oct 4: for a later statement, for the line of credit, or its first one.
+  markedForLater: marked('card payment: Triangle Mastercard', 'minimum: Triangle Mastercard, 2026-10-20 statement', true),
+  markedForCredit: marked('card payment: Triangle Mastercard', 'card payment: HELOC', false),
+  markedAtLast: marked(null, 'card payment: Triangle Mastercard', true),
+  // The phone bill is still pending on the period's last day and posts under a new, linked id in the next one.
+  pendingAcross: { drop: due('phone', '2026-10-15'), rows: at => [big(at),
+    phone('2026-10-15', at, { ...NOTE, id: 9201, pending: true, plaid: 'P2', until: at('2026-10-17', 8) }),
+    phone('2026-10-16', at, { ...NOTE, id: 9202, plaid: 'S2', pplaid: 'P2', from: at('2026-10-17', 8) })],
+    reads: [['2026-10-02', 12], ['2026-10-15', 21], ['2026-10-16', 9], ['2026-10-17', 12], ['2026-10-30', 12]] },
+  noLastDay: { ...unsure, rows: either,
     reads: [['2026-10-02', 12], ['2026-10-14', 21], ['2026-10-16', 9]] },
-  noCloseRestart: { drop: due('phone', '2026-10-15'), rows: at => [big(at)],
+  noCloseRestart: { ...unsure, rows: either,
     reads: [['2026-10-02', 12], ['2026-10-15', 21], ['2026-10-16', 9, 'ok', 'restart']] },
   // Finding 3: a chequing purchase of Oct 1 arrives on Oct 3 and corrects the saved Sep 18 close.
   corrected: { rows: at => [groceries(82000, '2026-09-25', at),
