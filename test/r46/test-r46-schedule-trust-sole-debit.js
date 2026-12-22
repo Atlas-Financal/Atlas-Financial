@@ -2,6 +2,8 @@
 // Invented Bills opening 958.38, income 1,000, minimum 25, Budget pot 150.
 // CITATIONS.md:14: identify the occurrence by a recurring link or qualifying bill history.
 // TL-DECISIONS-OPEN.md:25 and :215: item notes qualify; unsupported debits stay in Other.
+// 3.1-1 (keep uncertainty local) and 3.3 decision 1 (Surplus is a planning figure and shows a number): from Sep 24 the invented
+// pay has not arrived, so it counts 0 and Surplus = 0 - bill - Budget 150 - card minimum 25, estimated.
 const reg = require.resolve('../../docs/connectivity/transaction-identity.json');
 const identity = { rules: [], billPaymentPayees: [] };
 require.cache[reg] = { id: reg, loaded: true, exports: identity };
@@ -27,6 +29,10 @@ const billOf = (id, amount = 17.23, day = 19) => ({ id, label: LABEL[id], amount
   firstDue: '2026-08-' + String(day).padStart(2, '0'), confidence: 'confirmed', payingAccount: 'chequing-a', householdObligation: true });
 const DEBIT = (amount = 17.23, date = '2026-09-19', payee = 'Invented merchant', extra = {}) => ['bills', amount, date, 'purchase',
   { payee, category_name: 'Subscriptions', ...extra }];
+
+const figureOf = f => f && [f.amount, f.terms?.income, f.terms?.bills, f.terms?.household, f.terms?.mortgage, f.terms?.credit, f.trust, f.incomeBasis];
+const overdue = (r, name, bill, amount) => ok(JSON.stringify(figureOf(r.figure)) === JSON.stringify([amount, 0, bill, 150, 0, 25, 'estimated', 'verified-only']),
+  `${name}: Surplus is estimated, overdue pay counted as 0`, JSON.stringify(figureOf(r.figure)));
 
 async function read(rows, { bills, rules, asOf, windowStart, prior, reviewedRecurringId }) {
   identity.rules = rules;
@@ -69,7 +75,8 @@ async function read(rows, { bills, rules, asOf, windowStart, prior, reviewedRecu
     budget: /Budget spent \/ budget (\$[\d,.]+ \/ \$[\d,.]+)/.exec(cards)?.[1] ?? null,
     other: /Other spending (\$[\d,.]+)/.exec(cards)?.[1] ?? null,
     bill: label => new RegExp(label.replace(/ /g, ' ') + ' (Paid|Due) ').exec(cards)?.[1] ?? null,
-    surplus: /Surplus after deductions (\S+)/.exec(plain(page.blockHtml('waterfall')))?.[1] ?? null };
+    surplus: /Surplus after deductions (\S+)/.exec(plain(page.blockHtml('waterfall')))?.[1] ?? null,
+    figure: page.context().recommendation.payPeriodViews.find(v => v.role === 'active')?.stackSummary.surplus };
 }
 function expect(r, name, { close, budget, other, bills, surplus = '+$807.77' }) {
   ok(r.status === 'rendered' && typeof r.close === 'number' && r.close === close,
@@ -167,10 +174,11 @@ const OWED = (label, spent = '$17') => ({ close: 783.38, budget: `${spent} / $15
   ok(twoDebits.receipt(video).length === 0, 'two candidates: zero paid receipts');
   // CITATIONS.md:14: timing alone proves neither +3 nor +2. Each is 17.23 in Other.
   console.log('C3 a debit 3 days and 2 days after the due date both lack bill identity (as of Sep 24)');
-  expect(await read([DEBIT(17.23, '2026-09-22')], { asOf: '2026-09-24', bills: [billOf('youtube-premium')], rules: [ruleOf('youtube-premium')] }),
-    'outside the window (+3 days)', { ...OWED(LABEL['youtube-premium']), surplus: '—' });
-  expect(await read([DEBIT(17.23, '2026-09-21')], { asOf: '2026-09-24', bills: [billOf('youtube-premium')], rules: [ruleOf('youtube-premium')] }),
-    'inside the window (+2 days)', { ...OWED(LABEL['youtube-premium']), surplus: '—' });
+  for (const [date, name] of [['2026-09-22', 'outside the window (+3 days)'], ['2026-09-21', 'inside the window (+2 days)']]) {
+    const late = await read([DEBIT(17.23, date)], { asOf: '2026-09-24', bills: [billOf('youtube-premium')], rules: [ruleOf('youtube-premium')] });
+    expect(late, name, { ...OWED(LABEL['youtube-premium']), surplus: '−$192.23' });
+    overdue(late, name, 17.23, -192.23);
+  }
   // D24: merchant name without earlier history settles nothing. 943.38 - 25 - (150 - 15) = 783.38.
   console.log('C4 a name alone with another amount (15.00, payee named like the bill) binds nothing');
   expect(await read([DEBIT(15, '2026-09-19', 'Invented video')], { bills: [billOf('youtube-premium')], rules: [ruleOf('youtube-premium')] }),
@@ -195,7 +203,8 @@ const OWED = (label, spent = '$17') => ({ close: 783.38, budget: `${spent} / $15
     { asOf: '2026-09-24', bills: [billOf('spotify', ownerConfirmation.amount, 23)], rules: [ruleOf('spotify')] },
   ));
   expect(special, 'explicit owner-confirmed item',
-    { close: 760.77, budget: '$0 / $150', other: null, bills: [[LABEL.spotify, 'Paid']], surplus: '—' });
+    { close: 760.77, budget: '$0 / $150', other: null, bills: [[LABEL.spotify, 'Paid']], surplus: '−$197.61' });
+  overdue(special, 'explicit owner-confirmed item', 22.61, -197.61);
   console.log(`\n${checks - failures}/${checks} passed`);
   process.exit(failures ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

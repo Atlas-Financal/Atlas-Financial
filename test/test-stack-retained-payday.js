@@ -189,10 +189,12 @@ test('the retained Budget crosses payday by its calendar, not by advancing the e
     assert.equal((await render(earlierAttempt)).selectedKey(), OLD, 'an attempt before its retained evidence cannot advance');
     // Several paydays can pass behind the refused attempt: it still opens on the calendar's current period, with the
     // same plan-only reading, and a period skipped on the way was never observed, so it shows no amounts.
-    // RE-POINT (owner decision 2): the period it opens on shows its planned figure when the plan names its income; `amount` is the chip text,
-    // `surplusAmt` the published Surplus, `terms` the hand terms (null where income is not planned), `text` the waterfall text.
+    // RE-POINT (owner decision 2): the period it opens on shows its planned figure when its income is available to it; `amount` is the chip text,
+    // `surplusAmt` the published Surplus, `terms` the hand terms (income left out where no total prints), `text` the waterfall text.
     //   Sep 11: income 2,600 - Bills 1,605 - Budget 730 - Mortgage 0 - Credit 60 (the one minimum, counted ONCE) = +205.
-    //   Oct 23: the plan names no income for it -> '—' / null, exactly as before.
+    //   Oct 23: the plan has 2,600 of income, not available for this Surplus -> '—' / null. 3.1-1 (keep uncertainty local; OD-045: a figure Atlas knew does
+    //   not turn unknown): the terms known from the plan still show - Bills 85 (the one Oct 24 bill), Budget 730 (450 + 160 + 120),
+    //   Mortgage 0, Credit 0 - and income is left out, so no total prints.
     const later = (attemptedAt, expected, skipped, amount, surplusAmt, terms, text) => async () => {
       const doc = structuredClone(held);
       doc.liveOverlay.retainedRefresh.attempt.attemptedAt = attemptedAt;
@@ -207,9 +209,14 @@ test('the retained Budget crosses payday by its calendar, not by advancing the e
       assert.deepEqual(JSON.parse(JSON.stringify(view.stackSummary.surplus.terms)), terms); // JSON round trip: the page runs in a vm realm
       assert.equal(view.stackSummary.bills.paid, null);
       assertScheduledStacks(laterPage, text);
+      if (surplusAmt === null) {
+        const waterfall = stripMarkup(laterPage.blockHtml('waterfall'));
+        assert.match(waterfall, /Bills \$85 − Budget \$730 /, 'the known terms print');
+        assert.doesNotMatch(waterfall, /Total income [+−-]?\$|Surplus after deductions [+−-]?\$|\$815/, 'no total prints');
+      }
     };
     await later('2026-09-11T07:00:00Z', '2026-09-11', [NEXT], '+$205', 205, { income: 2600, bills: 1605, household: 730, mortgage: 0, credit: 60 }, '+$205')();
-    await later('2026-10-30T18:00:00Z', '2026-10-23', [NEXT, '2026-09-11', '2026-09-25', '2026-10-09'], '—', null, null, '—')();
+    await later('2026-10-30T18:00:00Z', '2026-10-23', [NEXT, '2026-09-11', '2026-09-25', '2026-10-09'], '—', null, { bills: 85, household: 730, mortgage: 0, credit: 0 }, '—')();
 
     // A provider-qualified but unresolved extra receipt in the new period
     // also advances only the calendar, not the displayed old cash.

@@ -72,7 +72,19 @@ async function proveBillPaidFromAnotherAccount() {
     assert.deepEqual(actual.owners, [], mode + ': linked debit does not enter Budget, including Other');
     assert.equal(actual.surplus, baseline.surplus, mode + ': the debit replaces the scheduled bill deduction, not an extra one');
   }
-  for (const mode of ['original', 'category-and-tag', 'wrong-item', 'pending']) {
+  {
+    // OD-089: the linked debit from Weekly, still pending, pays the bill once, with no pending mark.
+    const actual = await read('pending');
+    assert.deepEqual(actual.links.map(row => [row.transactionId, cents(row.actual)]), [[actual.localId, CENTS]],
+      'pending: one receipt for the right bill');
+    assert.equal(actual.bill.stackBillPaid, true, 'pending: counts as paid');
+    assert.equal(cents(actual.bill.remaining), 0);
+    assert.match(actual.cardRow, /aria-label="Paid"/);
+    assert.doesNotMatch(actual.cardRow, /sc-pend/);
+    assert.deepEqual(actual.owners, [], 'pending: the linked debit does not also enter Budget');
+    assert.equal(actual.surplus, baseline.surplus, 'pending: it replaces the scheduled bill deduction, not an extra one');
+  }
+  for (const mode of ['original', 'category-and-tag', 'wrong-item']) {
     const actual = await read(mode);
     assert.deepEqual(actual.links, [], mode + ': no qualifying posted recurring link');
     assert.equal(actual.bill.stackBillPaid, false);

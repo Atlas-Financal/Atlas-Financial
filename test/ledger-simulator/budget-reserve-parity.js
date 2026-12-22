@@ -19,11 +19,13 @@ async function proveBudgetReserveParity() {
   // Row 2: spent 230.98 is under the 925 target, so the reserve holds and the balance rises by the debit (381.28 + 93.72).
   // 3.7 ONE POT (hand): plan 220+85+60+35+45+30+450 = 925. Row 1 spent 1,034.19 + 110.37 + 93.72 = 1,238.28 > 925, so the
   // Budget deduction is max(925, 1,238.28) = 1,238.28 (the 93.72 counted once). Row 2 spent 341.35 < 925: 925.
-  // BAD is withheld (null) in this fixture (no card evidence / no posted payroll); it is never higher.
-  for (const [other, reserve, target, balance, invalidTarget] of [
-    [1034.19, '$1,238.28', '$925', null, false],
-    [137.26, '$925', '$925', null, false],
-    [137.26, '', '', null, true],
+  // 3.7 (the larger of total budgeted and total spent) and 3.1-1: the plan figure after deductions is the planned pay 1,400
+  // less that deduction, an estimate: 161.72 and 475. 3.3 decision 1: Surplus counts the pay as 0 while it is not confirmed
+  // (due Sep 25, no verified receipt on Oct 4), so it reads -1,238.28 and -925. The plan figure is never money to spend.
+  for (const [other, reserve, target, balance, surplus, invalidTarget] of [
+    [1034.19, '$1,238.28', '$925', 161.72, -1238.28, false],
+    [137.26, '$925', '$925', 475, -925, false],
+    [137.26, '', '', null, null, true],
   ]) {
     const input = build(other);
     if (invalidTarget) input.plan.budget.categories[0].plannedPayday = 'invalid';
@@ -45,6 +47,15 @@ async function proveBudgetReserveParity() {
     else assert.doesNotMatch(cardReserve, /\$0/, 'an unpublished reserve does not show a false zero');
     const view = page.context().recommendation.payPeriodViews.find(view => view.start === input.start);
     assert.equal(view.balanceAfterDeductions ?? null, balance, 'the Budget deduction counts the unassigned debit once');
+    const current = view.stackSummary.surplus;
+    assert.equal(current.amount, surplus, 'current Surplus excludes the pay that is not confirmed');
+    if (surplus !== null) {
+      assert.deepEqual([current.terms.income, current.terms.household, current.trust, current.incomeBasis],
+        [0, -surplus, 'estimated', 'verified-only'], 'current Surplus is an estimate that counts no unconfirmed pay');
+      const printed = page.blockHtml('waterfall').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      const shown = '−$' + (-surplus).toLocaleString('en-US');
+      assert.ok(printed.endsWith('Surplus after deductions ' + shown), 'the page prints current Surplus ' + shown);
+    }
     if (reserve) await proveNoReserveOnRecordedBases(page, input.start);
   }
 }

@@ -14,7 +14,7 @@
   else root.ForecastRecommend = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastRecommend({
   OWNER_HIGHEST_INTEREST_POLICY,
-  periodCardCreditByPeriod,
+  periodCardCreditByPeriod, CardPeriodMovement,
   publishBudgetPeriodFundingCore, savingsClosingWalks, cashAssessmentByPeriod, laggedPeriodTerms, planTermsUnderHold, billsAccountReadingByPublication,
   BILLS_ACCOUNT_ID, CALENDAR_MONTH_DAYS, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_ESTIMATE_CAUSE, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
   DALE_PAYROLL_REGIME_FROM, EPSILON, EXTRA_FACILITY_HEADROOM, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
@@ -2054,9 +2054,10 @@
     // or any card is held, there is no basis for a spend permission, weekly cap or supported allowance.
     const coverageNow = result?.cardPurchaseCoverage;
     // P3 (Amendment 3.3; TL D161): a card that may owe something has no evidence today, and nobody named a card payment of this
-    // period. The plan figures stand; what may be spent today has no basis.
+    // period. The plan figures stand; what may be spent today has no basis. A payment whose bank text names its card is named.
     const creditNow = activeView && periodCardCreditByPeriod?.get(activeView)?.credit;
     const unnamedOnSilentDay = creditNow?.unassignedConfirmed?.amount > 0
+      && creditNow.unconfirmedPayments.some(payment => payment.amount > 0 && !CardPeriodMovement.namesOneCard(payment, creditNow.lines))
       && creditNow.lines.some(line => line?.balance?.amount !== 0 && line?.deduction?.reasons?.includes('already-counted-unavailable'));
     if (unnamedOnSilentDay && activeView.fromTodayFunding) activeView.fromTodayFunding.availableNow = null;
     const anyCardHeld = !!cardUnknown || !!competing || !!unassigned || unnamedOnSilentDay

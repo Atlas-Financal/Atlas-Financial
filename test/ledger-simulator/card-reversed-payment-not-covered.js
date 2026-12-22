@@ -77,7 +77,7 @@ const coverage = r => { const l = creditLine(r.view); return [l.minimumCovered.v
 const WITHDRAWN = [ 'unknown', 'unavailable', null, 'unavailable' ];
 
 // Both periods read the same way: Bills keeps its still-due verdict, Credit shows no paid claim and no proved-unpaid claim.
-// surplusCredit is worked out by hand for each case (HAND, below); every other figure equals the reading with the same card rows and no payment.
+// surplusCredit, which the one card's own line holds too, is worked out by hand for each case (HAND, below); every other figure equals the reading with the same card rows and no payment.
 function assertWithdrawn(label, r, base, sameCardRows, surplusCredit) {
   assert.deepEqual(coverage(r), WITHDRAWN, label + ': Credit shows no paid check and no minimum-paid figure (unknown, not covered, not zero)');
   assert.notEqual(creditLine(r.view).minimumCovered.value, false, label + ': and does not claim the minimum proved unpaid');
@@ -87,7 +87,7 @@ function assertWithdrawn(label, r, base, sameCardRows, surplusCredit) {
   assert.equal(r.row.paymentReversed, true, label + ': Bills marks only this occurrence');
   assert.equal(r.row.date, base.row.date, label + ': the planned and due row is unmoved');
   assert.equal(r.row.planned ?? r.row.amount, base.row.planned ?? base.row.amount, label + ': and its planned amount');
-  assert.deepEqual(deductions(r.view), { ...deductions(sameCardRows.view), surplusCredit }, label + ': the Credit term of Surplus as worked out by hand; deductions and Bills figures equal the reading with the same card rows and no payment');
+  assert.deepEqual(deductions(r.view), { ...deductions(sameCardRows.view), creditDeduction: surplusCredit, surplusCredit }, label + ': the Credit term of Surplus and the card line that holds it, as worked out by hand; the Bills figures equal the reading with the same card rows and no payment');
 }
 
 // The Credit term of Surplus, by hand. Money that left Bills counts once (Amendment 3.11) until the bank's own credit is seen, and the

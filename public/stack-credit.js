@@ -464,7 +464,8 @@
   function sheetHtml(line, h, view) {
     const { esc: escape, date: formatDate, head } = h;
     // A repayment that Forecast counted as zero only because it was unavailable is a dash here too, never $0 (the row's rule).
-    const repaidFigure = figure => (paidAmount(figure) == null ? { amount: null } : figure);
+    const unnamedReturn = line.id !== 'heloc' && ['payment-direction-unresolved', 'card-payment-destination-unconfirmed'].every(why => line.minimumCovered?.reasons?.includes(why)); // a return that names no card: a dash, never a guess
+    const repaidFigure = figure => (unnamedReturn || paidAmount(figure) == null ? { amount: null } : figure);
     const payment = repaidFigure(paidShown(line));
     // CORE1-r4 R5 (RC4; C2 extended): Still owing is max(0, printed Spent (or Charges) - printed Paid back), in cents, when both
     // print as numbers, and a dash otherwise. It never prints another figure (the purchase remainder, stillToPayBack or the card's
@@ -508,7 +509,7 @@
     const onlyMinimum = loan || (minimumOnlyRow(line) && amountOf(line.minimum) > 0);
     const extra = (earlier ? item('Earlier purchases to repay', earlier) : '') + (over ? item('Over the limit by', over) : '');
     const rows = onlyMinimum
-      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && line.confirmedPaymentTotal) || line.minimumPaid)) + extra + item('Still owing', loan ? helocStillOwing(line) : owing(line.minimumRemainder))
+      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (line.confirmedPaymentTotal || (line.noFeed && line.creditDisplay?.paid === 'postedPaymentSent' && line.postedPaymentSent))) || line.minimumPaid)) + extra + item('Still owing', loan ? helocStillOwing(line) : owing(line.minimumRemainder))
       : (!line.observedCharges ? item('Spent', spentShown(line)) + item('Paid back', payment)
         : item('Charges', line.observedCharges) + item('Paid back', payment))
         + extra + item('Still owing', sheetLeft);

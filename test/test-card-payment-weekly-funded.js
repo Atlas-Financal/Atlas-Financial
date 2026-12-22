@@ -20,6 +20,9 @@
 // minimum stays due from Bills (remaining bills 25).
 const assert = require('node:assert/strict');
 const { world, run } = require('./fixtures/card-coverage-aggregate-world');
+const F = require('../public/forecast');
+const Live = require('../scripts/live-plan');
+const { withSimulatorCardEvidence } = require('./lib/invented-card-evidence');
 
 const T = { category_name: 'Transfer' };
 const purchase = ['card', 80, null, 'purchase'];
@@ -28,6 +31,22 @@ const xfer = amount => [['bills', amount, null, 'cash', { payee: 'AB123 TFR-TO 0
   ['weekly', -amount, null, 'cash', { payee: 'AB123 TFR-FR 0000', original_name: 'AB123 TFR-FR 0000', ...T }]];
 const weeklyOpening = x => { x.payload.accounts[1].balance += 300; };
 const go = rows => run(world(rows, { edit: weeklyOpening }));
+// The same world with a card reading: dated card balances and a proven sync.
+const goRead = rows => {
+  const x = world(rows, { edit: weeklyOpening });
+  const { data } = Live.fromObservation(x);
+  withSimulatorCardEvidence(data, F);
+  const advice = F.recommend(data.plan, x.asOf, F.budgetRecommendInputs(data, { periods: [], settlementEvidence: null }));
+  return { advice, period: advice.payPeriodViews.find(p => p.role === 'active'), coverage: advice.cardPurchaseCoverage };
+};
+// 3.3 decision 4 (family D270): an unnamed payment from Weekly to a card without a reading keeps available now blank.
+const blankReason = (s, why) => {
+  const card = s.period.stackSummary.credit.lines.find(line => line.id === 'travelvisa');
+  check(card.balance.reasons.includes('balance-date-unavailable') && card.deduction.reasons.includes('already-counted-unavailable'),
+    why + ': the card has no reading ' + JSON.stringify([card.balance.reasons, card.deduction.reasons]));
+  check(s.period.stackSummary.surplus.unassignedPayments === 105, why + ': the 105 is unnamed (got '
+    + s.period.stackSummary.surplus.unassignedPayments + ')');
+};
 let checks = 0;
 const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
 const issues = s => (s.coverage.issues || []).map(i => i.code);
@@ -63,12 +82,15 @@ const orders = rows => [['in order', rows], ['reversed', rows.slice().reverse()]
 
 // 1. Weekly-funded pair, no transfer this period. Weekly pays 105: the 80
 // purchase, then 25 prior debt (never the Bills minimum). Bills stays 500 (no fictitious debit).
-// Available now: Bills 500 + Weekly 195 - 25 minimum - 70 groceries left - 0 = 600.
+// Available now: Bills 500 + Weekly 195 - 25 minimum - 70 groceries left - 0 = 600, with a card reading.
 // Bills end: 500 - 25 - max(0, 150 - 0, 0) = 325.
 for (const [name, rows] of orders([purchase, ...pay('weekly', 105)])) {
-  const b = figures(go(rows), 600, 325, 'Weekly-funded, ' + name);
+  const b = figures(goRead(rows), 600, 325, 'Weekly-funded, ' + name);
   check(b.observedCash === 500, 'Weekly-funded, ' + name + ': Bills cash 500, untouched by the Weekly payment');
-  check(!issues(go(rows)).includes('coverage-weekly-funded-payment-unmodeled'), 'Weekly-funded, ' + name + ': no Weekly hold');
+  check(!issues(goRead(rows)).includes('coverage-weekly-funded-payment-unmodeled'), 'Weekly-funded, ' + name + ': no Weekly hold');
+  // Without a card reading: available now is blank; the payment still covers the purchase and the Bills end is the same.
+  figures(go(rows), null, 325, 'Weekly-funded without a card reading, ' + name);
+  blankReason(go(rows), 'Weekly-funded without a card reading, ' + name);
 }
 // 2. Bills-funded control, the same payment from Bills.
 // Available now: Bills 395 + Weekly 300 - 0 - 70 - 0 = 625 (the same household money).
@@ -79,11 +101,13 @@ for (const [name, rows] of orders([purchase, ...pay('bills', 105)])) {
 }
 // 3. Bills sends 150 to Weekly, then Weekly pays the card 105. Its non-
 // household share is 105 - 80 = 25 (prior debt), so funded = 150 - 25 = 125.
-// Available now: Bills 350 + Weekly 345 - 25 minimum - 70 - 0 = 600.
+// Available now: Bills 350 + Weekly 345 - 25 minimum - 70 - 0 = 600, with a card reading; blank without one.
 // Bills end: 350 - 25 - max(0, 150 - 125, 0) = 300. Without the reconciliation
 // it would read 325: the 25 released once as household funding and again.
 for (const [name, rows] of orders([purchase, ...xfer(150), ...pay('weekly', 105)])) {
-  figures(go(rows), 600, 300, 'transfer then Weekly payment, ' + name);
+  figures(goRead(rows), 600, 300, 'transfer then Weekly payment, ' + name);
+  figures(go(rows), null, 300, 'transfer then Weekly payment without a card reading, ' + name);
+  blankReason(go(rows), 'transfer then Weekly payment without a card reading, ' + name);
 }
 // 4. An unpaired Weekly debit (no card credit) still holds, as today.
 for (const [name, rows] of orders([purchase, ['weekly', 105, null, 'cash']])) {

@@ -6,14 +6,13 @@
  *   - The marker: exactly "bill verified" at the start of any line of the posted payment's note, then the end of the
  *     line or a comment starting " - " or " (". Case-sensitive. Read by the observer, which emits only a boolean on posted
  *     rows (billVerifiedNote), never the note text.
- *   - A verified posted payment is the occurrence's amount (lead ruling (A)): billAssignedAmount counts it, above or below
- *     the plan, so the check always stands beside what was paid. Balance After Deductions moves by exactly the difference.
- *   - The payment evidence is 'posted-verified' and paidConfirmed is true: the Stack Bills card and the bill sheet show the
- *     check. Posted-equal still confirms; pending never does; an unverified differing payment stays at the plan, unchecked.
- *   - The note is append-only (Grok Bot, Plan #6 thread, after ts 1795212883.667279), so "bill not verified", with the
- *     same line grammar, withdraws it: the LAST marker line in the note decides.
- *   - Only the occurrence's own fully posted link counts: a note on a pending row, on a row linked to another occurrence,
- *     or an occurrence with a pending linked row, verifies nothing.
+ *   - "bill verified" is only a tag beside a tie (recurring link, "bill paid: <name>" note, or the bill's own payment history).
+ *     Alone, as a note, it ties nothing: an untied differing payment stays at the plan, unchecked.
+ *   - A tied payment is the occurrence's amount, above or below the plan (OD-050): Balance After Deductions moves by exactly the
+ *     difference, and the check stands beside what was paid. A verified one reads 'posted-verified'.
+ *   - The note is append-only, so "bill not verified", with the same line grammar, withdraws it: the LAST marker line in the
+ *     note decides.
+ *   - A tied pending payment counts as paid, once (OD-089). The note on a pending row verifies nothing.
  *
  * Proof, independent of the code under test: hand-derived expectations on invented Lunch Money rows driven through the
  * observer, Forecast and the rendered Stack Bills card and the bill history (paidConfirmed, which the bill sheet reads); then mutants. Invented names and amounts only.
@@ -65,9 +64,12 @@ const cards = (() => {
 // An invented 90 monthly hydro bill due on the 12th; as of 2026-10-14. September paid 90 (posted). October's payment varies.
 const HYDRO = { id: 'hydro', label: 'Invented hydro', amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed', payee: 'Invented hydro' };
 const pay = (date, amount, extra = {}) => H.lm({ date, amount, category: 'Utilities', account: 'chequing-a', payee: 'Invented hydro', ...extra });
-function observe(october, { september = pay('2026-09-12', 90), tags = [], packet = p => p } = {}) {
+// The tied side of every case: the same bill and payment with the recurring link.
+const LINKED = { ...HYDRO, rule: { lunchMoneyRecurringIds: ['7001'] } };
+const link = { raw: { recurring_id: 7001 } };
+function observe(october, { september = pay('2026-09-12', 90), tags = [], packet = p => p, bill = HYDRO } = {}) {
   const w = H.baseWorld();
-  w.bills = [HYDRO];
+  w.bills = [bill];
   w.transactions = [september, ...october];
   w.tags = tags;
   const o = H.observe(w);
@@ -112,72 +114,84 @@ console.log('1. The marker (observer)');
 
 console.log('2. Hand-derived worlds through the Stack Bills card and the bill sheet (plan 90, October)');
 const NOTE = 'bill verified';
+const tiedRun = (rows, opts = {}) => october(run(rows, { bill: LINKED, ...opts }));
+const paid40 = (amount, extra = {}) => tiedRun([pay('2026-10-12', amount, { ...link, ...extra })]);
+// A 120 tied by the payee's history: only a verification note or tag changes its label.
+const over = (extra = {}, opts = {}) => october(run([pay('2026-10-12', 120, extra)], opts));
+const unverified120 = r => r.evidence === 'posted-differs' && r.counted === 120 && r.cardCheck;
+// An untied payment changes nothing: the plan 90 is counted, with no check and no paid mark on the bill sheet.
+const untiedAt90 = r => r.counted === 90 && !r.cardCheck && r.paidConfirmed === false;
 {
   // Posted 90, no note: posted-equal, counted 90, checked.
   const a = october(run([pay('2026-10-12', 90)]));
   ok(a.evidence === 'posted-equal' && a.counted === 90 && a.cardCheck && a.paidConfirmed === true,
     'posted equal to the plan: confirmed, counted 90, check on the card, paid on the bill sheet', JSON.stringify([a.evidence, a.counted, a.cardCheck, a.paidConfirmed]));
-  // Posted 40, no note: posted-differs, counted at the plan 90, no check.
+  // Posted 40 named by payee only: the history is one 90, so nothing ties it.
+  const none = october(run([]));
   const b = october(run([pay('2026-10-12', 40)]));
-  ok(b.evidence === 'posted-differs' && b.counted === 90 && !b.cardCheck && b.paidConfirmed === false,
-    'posted 40, no note: not confirmed, counted at the plan 90, no check', JSON.stringify([b.evidence, b.counted, b.cardCheck, b.paidConfirmed]));
-  // Posted 40 with the note: verified, counted 40, checked; Balance After Deductions up by exactly 90 - 40 = 50.
+  ok(untiedAt90(b), 'posted 40, no note, untied: counted at the plan 90, no check', JSON.stringify([b.evidence, b.counted, b.cardCheck, b.paidConfirmed]));
   const c = october(run([pay('2026-10-12', 40, { notes: NOTE })]));
-  ok(c.evidence === 'posted-verified' && c.counted === 40 && c.cardCheck && c.paidConfirmed === true,
-    'posted 40 with "bill verified": confirmed, counted 40 (what was paid), check on the card, paid on the bill sheet',
-    JSON.stringify([c.evidence, c.counted, c.cardCheck, c.paidConfirmed]));
-  ok(Math.round((c.bad - b.bad) * 100) === 5000, 'Balance After Deductions moves by exactly the plan minus the posted payment, 50.00',
-    JSON.stringify([b.bad, c.bad]));
-  ok(sumOther(c.view) === Math.round(c.other * 100) && Math.round((b.other - c.other) * 100) === 5000,
-    'the Bills rows still add up to the head, which is 50.00 lower', JSON.stringify([b.other, c.other]));
-  ok(/Paid \$40/.test(c.cardName || ''), 'the card names what was paid, "Paid $40"', c.cardName);
+  ok(untiedAt90(c), 'posted 40 with "bill verified" and no tie: the tag alone pays nothing', JSON.stringify([c.evidence, c.counted, c.cardCheck, c.paidConfirmed]));
+  ok(Math.round(b.bad * 100) === Math.round(none.bad * 100) && Math.round(c.bad * 100) === Math.round(none.bad * 100),
+    'Balance After Deductions does not move for an untied payment', JSON.stringify([none.bad, b.bad, c.bad]));
+  // The same 40 with the recurring link: paid at what left the account.
+  const noneTied = tiedRun([]);
+  const bt = paid40(40);
+  ok(bt.counted === 40 && bt.cardCheck && bt.paidConfirmed === true,
+    'linked 40, no note: paid at 40, ticked, paid on the bill sheet', JSON.stringify([bt.evidence, bt.counted, bt.cardCheck, bt.paidConfirmed]));
+  const ct = paid40(40, { notes: NOTE });
+  ok(ct.evidence === 'posted-verified' && ct.counted === 40 && ct.cardCheck && ct.paidConfirmed === true,
+    'linked 40 with "bill verified": the same figures', JSON.stringify([ct.evidence, ct.counted, ct.cardCheck, ct.paidConfirmed]));
+  ok(Math.round((ct.bad - noneTied.bad) * 100) === 5000 && Math.round((bt.bad - noneTied.bad) * 100) === 5000,
+    'Balance After Deductions moves by exactly the plan minus the linked payment, 50.00, with or without the note',
+    JSON.stringify([noneTied.bad, bt.bad, ct.bad]));
+  ok(sumOther(ct.view) === Math.round(ct.other * 100) && Math.round((noneTied.other - ct.other) * 100) === 5000,
+    'the Bills rows still add up to the head, which is 50.00 lower', JSON.stringify([noneTied.other, ct.other]));
+  ok(/Paid \$40/.test(ct.cardName || ''), 'the card names what was paid, "Paid $40"', ct.cardName);
   // The note on line 3, and with a comment.
   for (const [label, notes] of [['on line 3', 'ref 7\nchecked statement\nbill verified'], ['with a " - " comment', 'bill verified - short by the waived fee'],
     ['with a " (" comment', 'bill verified (Grok)']]) {
-    const d = october(run([pay('2026-10-12', 40, { notes })]));
-    ok(d.evidence === 'posted-verified' && d.counted === 40 && d.cardCheck, `the marker ${label}: confirmed at 40`, JSON.stringify([d.evidence, d.counted]));
+    const d = over({ notes });
+    ok(d.evidence === 'posted-verified' && d.counted === 120 && d.cardCheck, `the marker ${label} on a history-tied 120: verified`, JSON.stringify([d.evidence, d.counted]));
+    ok(untiedAt90(october(run([pay('2026-10-12', 40, { notes })]))), `the marker ${label}, untied: counted at the plan`);
   }
-  // Withdrawn and re-verified, appended as Grok Bot appends: the last marker decides.
+  // Withdrawn without a tie, and re-verified, appended in order: the last marker decides.
   const w = october(run([pay('2026-10-12', 40, { notes: 'bill verified\nbill not verified - amount under correction' })]));
-  ok(w.evidence === 'posted-differs' && w.counted === 90 && !w.cardCheck && w.paidConfirmed === false,
-    'verified then "bill not verified": no check, counted at the plan 90', JSON.stringify([w.evidence, w.counted]));
-  const rv = october(run([pay('2026-10-12', 40, { notes: 'bill not verified\nbill verified' })]));
-  ok(rv.evidence === 'posted-verified' && rv.counted === 40 && rv.cardCheck, 'not verified then "bill verified": confirmed at 40', JSON.stringify([rv.evidence, rv.counted]));
-  const it = october(run([pay('2026-10-12', 40, { notes: 'item: invented widget\nbill verified' })]));
-  ok(it.evidence === 'posted-verified' && it.counted === 40 && it.cardCheck, 'a marker appended after an "item:" line still reads', JSON.stringify([it.evidence, it.counted]));
+  ok(untiedAt90(w), 'verified then "bill not verified", untied: counted at the plan', JSON.stringify([w.evidence, w.counted]));
+  const rv = over({ notes: 'bill not verified\nbill verified' });
+  ok(rv.evidence === 'posted-verified' && rv.counted === 120 && rv.cardCheck, 'not verified then "bill verified": verified', JSON.stringify([rv.evidence, rv.counted]));
+  const it = over({ notes: 'item: invented widget\nbill verified' });
+  ok(it.evidence === 'posted-verified' && it.counted === 120 && it.cardCheck, 'a marker appended after an "item:" line: verified', JSON.stringify([it.evidence, it.counted]));
   // Near misses: as if no note.
   for (const notes of ['bill verified?', 'Bill verified', 'not bill verified']) {
-    const e = october(run([pay('2026-10-12', 40, { notes })]));
-    ok(e.evidence === 'posted-differs' && e.counted === 90 && !e.cardCheck, `near miss ${JSON.stringify(notes)}: not confirmed, counted at the plan`);
+    const e = paid40(40, { notes });
+    ok(e.counted === 40 && e.cardCheck, `near miss ${JSON.stringify(notes)}, linked: paid at 40 as with no note`);
+    ok(unverified120(over({ notes })), `near miss ${JSON.stringify(notes)} on a history-tied 120: not verified`);
+    ok(untiedAt90(october(run([pay('2026-10-12', 40, { notes })]))), `near miss ${JSON.stringify(notes)}, untied: counted at the plan`);
   }
   // Overpaid and verified: counted at the posted 120, as an overpayment already was, now checked.
   const f = october(run([pay('2026-10-12', 120, { notes: NOTE })]));
   const g = october(run([pay('2026-10-12', 120)]));
-  ok(f.evidence === 'posted-verified' && f.counted === 120 && f.cardCheck && g.evidence === 'posted-differs' && g.counted === 120 && !g.cardCheck
+  ok(f.evidence === 'posted-verified' && f.counted === 120 && f.cardCheck && g.evidence === 'posted-differs' && g.counted === 120 && g.cardCheck
     && Math.round(f.bad * 100) === Math.round(g.bad * 100),
-  'overpaid 120: counted 120 either way; the note adds only the check, and Balance After Deductions does not move', JSON.stringify([f.evidence, g.evidence, f.bad, g.bad]));
+  'overpaid 120: paid at 120 and ticked with or without the note, and Balance After Deductions does not move', JSON.stringify([f.evidence, g.evidence, f.bad, g.bad]));
 }
 
 console.log('3. What verifies nothing');
 {
-  // The note on a pending payment: pending, plan, no check.
+  // The tag on an untied pending payment: nothing is paid.
   const p = october(run([pay('2026-10-12', 40, { pending: true, notes: NOTE })]));
-  ok(p.evidence === 'pending' && p.counted === 90 && !p.cardCheck && p.paidConfirmed === false,
-    'the note on a pending payment: not confirmed, counted at the plan', JSON.stringify([p.evidence, p.counted]));
-  // The note on September's payment (another occurrence): October stays unverified.
-  const q = october(run([pay('2026-10-12', 40)], { september: pay('2026-09-12', 90, { notes: NOTE }) }));
-  ok(q.evidence === 'posted-differs' && q.counted === 90 && !q.cardCheck, 'the note on another occurrence\'s payment: October not confirmed, at the plan');
-  // October's occurrence linked to its posted, noted row AND a pending row: not fully posted, so nothing verifies.
-  const withPending = packet => {
-    const claim = packet.representedActuals.find(item => item.id === 'hydro' && item.date === '2026-10-12');
-    const posted = packet.transactions.find(tx => tx.id === (claim.transactionId || claim.transactionIds[0]));
-    packet.transactions.push({ ...posted, id: posted.id + '-pending', pending: true });
-    claim.transactionIds = [...new Set([...(claim.transactionIds || []), claim.transactionId, posted.id + '-pending'].filter(Boolean))];
-    return packet;
-  };
-  const r = october(run([pay('2026-10-12', 40, { notes: NOTE })], { packet: withPending }));
-  ok(r.evidence !== 'posted-verified' && r.counted === 90 && !r.cardCheck && r.paidConfirmed === false,
-    'one posted noted row plus one pending linked row: not confirmed, counted at the plan', JSON.stringify([r.evidence, r.counted]));
+  ok(untiedAt90(p), 'the note on an untied pending payment: not confirmed, counted at the plan', JSON.stringify([p.evidence, p.counted]));
+  // Tied by the link, the pending payment counts as paid at its amount (OD-089).
+  const tp = paid40(40, { pending: true });
+  ok(tp.counted === 40 && tp.cardCheck, 'a linked pending 40 counts as paid at 40', JSON.stringify([tp.evidence, tp.counted, tp.cardCheck]));
+  // The note on September's payment (another occurrence) does nothing for October.
+  const noted = { september: pay('2026-09-12', 90, { notes: NOTE }) };
+  ok(untiedAt90(october(run([pay('2026-10-12', 40)], noted))), 'the note on another occurrence\'s payment changes nothing: the untied 40 is counted at the plan');
+  ok(unverified120(over({}, noted)), 'and a history-tied 120 is not labelled verified by it');
+  // A posted linked payment and its pending twin: the money left once.
+  const r = tiedRun([pay('2026-10-12', 40, { ...link, notes: NOTE }), pay('2026-10-12', 40, { ...link, pending: true })]);
+  ok(r.counted === 40 && r.cardCheck, 'a posted linked row and its pending twin: 40 counted once', JSON.stringify([r.evidence, r.counted]));
   // The packet never carries the note text.
   const { packet } = observe([pay('2026-10-12', 40, { notes: 'bill verified - private comment xyz' })]);
   ok(!JSON.stringify(packet).includes('private comment xyz') && packet.transactions.some(tx => tx.billVerifiedNote === true),
@@ -189,25 +203,25 @@ console.log('4. Receipt verification by the exact payment tag (OD-067)');
   const tagged = pay('2026-10-12', 40, { tagIds: [701] });
   const tags = [{ id: 701, name: NOTE }];
   const named = pay('2026-10-12', 40, { tags: [NOTE] });
-  const byId = october(run([tagged], { tags }));
-  const byName = october(run([named]));
-  const byNote = october(run([pay('2026-10-12', 40, { notes: NOTE })]));
+  const linkedTagged = pay('2026-10-12', 40, { tagIds: [701], ...link });
+  const byId = tiedRun([linkedTagged], { tags });
+  const byName = paid40(40, { tags: [NOTE] });
+  const byNote = paid40(40, { notes: NOTE });
   ok([byId, byName].every(result => result.evidence === 'posted-verified' && result.counted === 40
     && result.cardCheck && result.paidConfirmed === true && result.bad === byNote.bad),
-  'the exact inline tag and the catalog-resolved tag confirm the same posted deduction as the note');
+  'linked: the exact inline tag and the catalog-resolved tag give the same posted deduction as the note');
+  ok(untiedAt90(october(run([tagged], { tags }))) && untiedAt90(october(run([named]))), 'a tag without a tie pays nothing');
   const { packet } = observe([tagged], { tags });
   ok(packet.transactions.some(tx => tx.billVerifiedNote === true)
     && !packet.transactions.some(tx => Object.hasOwn(tx, 'tagIds') || Object.hasOwn(tx, 'tags'))
     && !JSON.stringify(packet).includes(NOTE), 'the observer publishes the verification bit without tag identity');
 
   for (const name of ['Bill verified', 'bill verified - checked', ' bill verified', 'bill verified ']) {
-    const result = october(run([pay('2026-10-12', 40, { tags: [name] })]));
-    ok(result.evidence === 'posted-differs' && result.counted === 90 && !result.cardCheck,
-      'a near-match tag leaves the differing payment unverified');
+    ok(unverified120(over({ tags: [name] })), 'a near-match tag changes nothing: the history-tied 120 is not labelled verified');
   }
-  const missingCatalog = october(run([tagged]));
-  ok(missingCatalog.evidence === 'posted-differs' && !missingCatalog.cardCheck,
-    'an unresolved tag ID supplies no verification');
+  ok(unverified120(over({ tagIds: [701] })), 'an unresolved tag ID supplies no verification');
+  const missingCatalog = tiedRun([linkedTagged]);
+  ok(missingCatalog.counted === 40 && missingCatalog.cardCheck, 'and the linked 40 is paid without it');
 
   const pendingTag = pay('2026-10-12', 40, { pending: true, tags: [NOTE] });
   const unknownPosting = { ...named };
@@ -219,27 +233,25 @@ console.log('4. Receipt verification by the exact payment tag (OD-067)');
     ok(!result.packet.transactions.some(tx => tx.billVerifiedNote), 'the exact tag cannot verify a ' + label);
   }
   const withdrawn = october(run([pay('2026-10-12', 40, { notes: 'bill verified\nbill not verified', tags: [NOTE] })]));
-  ok(withdrawn.evidence === 'posted-differs' && withdrawn.counted === 90 && !withdrawn.cardCheck,
-    'an explicit note withdrawal still wins when the tag is present');
-  const otherOccurrence = october(run([pay('2026-10-12', 40)], {
-    september: pay('2026-09-12', 90, { tags: [NOTE] }),
-  }));
-  ok(otherOccurrence.evidence === 'posted-differs' && otherOccurrence.counted === 90 && !otherOccurrence.cardCheck,
-    'the tag on another posted occurrence does not verify the current payment');
+  ok(untiedAt90(withdrawn), 'an explicit note withdrawal beside the tag, untied: counted at the plan');
+  const september = { september: pay('2026-09-12', 90, { tags: [NOTE] }) };
+  ok(untiedAt90(october(run([pay('2026-10-12', 40)], september))), 'the tag on another posted occurrence is irrelevant to an untied 40');
+  ok(unverified120(over({}, september)), 'and a history-tied 120 is not labelled verified by it');
 }
 
 console.log('5. Mutants are caught');
 {
-  const noCount = compile(swap(SOURCE, '    if (actual != null && billPaymentVerified(row, asOf, opts)) return actual;\n', '', 'count'), 'no-count');
-  const m1 = october(run([pay('2026-10-12', 40, { notes: NOTE })], {}, noCount));
+  const noCount = compile(swap(SOURCE, /    if \(actual != null && [^\n]*billPaymentVerified\(row, asOf, opts\)[^\n]*\) return actual;\n/, '', 'count'), 'no-count');
+  const m1 = october(run([pay('2026-10-12', 40, { ...link, notes: NOTE })], { bill: LINKED }, noCount));
   ok(!(m1.evidence === 'posted-verified' && m1.counted === 40 && m1.cardCheck), 'counting the plan for a verified payment is caught (no check beside the plan)');
   const probe = readForecastPageProbe();
-  const publication = swap(probe.publication, ' || row.billPaymentVerified === true);', ');', 'paidConfirmed');
+  const publication = swap(probe.publication, ' || row.billPaymentVerified === true\n        || (row.stackBillPaid', '\n        || (row.stackBillPaid', 'paidConfirmed'); // the clause is followed by the off-plan clause
   const noConfirm = compileForecastPageProbe({ ...probe, publication }, module, 'no-confirm');
-  ok(october(run([pay('2026-10-12', 40, { notes: NOTE })], {}, noConfirm)).paidConfirmed === false, 'dropping the verified clause from paidConfirmed is caught');
+  ok(october(run([pay('2026-10-12', 40, { ...link, notes: NOTE })], { bill: LINKED }, noConfirm)).paidConfirmed === false, 'dropping the verified clause from paidConfirmed is caught');
   const anyRow = compile(swap(SOURCE, '      if (found.some(row => row.billVerifiedNote === true)) verified = true;',
     "      if (packet.transactions.some(row => row.billVerifiedNote === true)) verified = true;", 'any row'), 'any-row');
-  ok(october(run([pay('2026-10-12', 40)], { september: pay('2026-09-12', 90, { notes: NOTE }) }, anyRow)).evidence === 'posted-verified',
+  // A history-tied 120 reads 'posted-differs'; only its own note may make it verified.
+  ok(october(run([pay('2026-10-12', 120)], { september: pay('2026-09-12', 90, { notes: NOTE }) }, anyRow)).evidence === 'posted-verified',
     'reading the marker from any packet row (not the occurrence\'s own link) is caught');
   const observeMutant = (from, to, label) => compile(swap(OBSERVE_SOURCE, from, to, label), label, OBSERVE_FILE).billVerifiedMarker;
   const DECIDE = '    if (m) verified = m[1] === undefined;';

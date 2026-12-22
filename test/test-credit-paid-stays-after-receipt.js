@@ -23,9 +23,11 @@ const onCard = (id, amount, payee, kindHint) => ({ id, date: '2026-08-19', atlas
 const interest = onCard('int', 5.10, 'PURCHASE INTEREST', 'interest');
 const purchase = onCard('buy', 30, 'Invented grocer');
 
-async function read(rows, minimum = 20) {
+async function read(rows, minimum = 20, card = 'travelvisa') {
   const { plan, debts, overlay, packet } = fixture(), asOf = '2026-08-22';
-  plan.obligations.find(o => o.debtId === 'travelvisa').amount = minimum;
+  const due = plan.obligations.find(o => o.debtId === card);
+  if (due) due.amount = minimum;
+  else plan.obligations.push({ ...plan.obligations[0], id: card + '-minimum', debtId: card, amount: minimum });
   plan.cardPurchaseCoverage.opening.asOf = '2026-08-13';
   packet.syncEvidence.push({ id: 'chequing-a', role: 'household-cash', syncEvidence: 'proven', fields: { last_fetch: true } });
   Object.assign(packet, { observationAsOf: asOf, coverageThrough: asOf });
@@ -40,14 +42,14 @@ async function read(rows, minimum = 20) {
     liveOverlay: { ...overlay, operatingPlan: 'live', currentPeriodActuals: packet } } });
   assert.equal(page.status(), 'rendered');
   const view = page.context().recommendation.payPeriodViews.find(v => v.start === page.selectedKey());
-  const credit = view.stackSummary.credit, line = credit.lines.find(l => l.id === 'travelvisa');
+  const credit = view.stackSummary.credit, line = credit.lines.find(l => l.id === card);
   const text = html => String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   const row = page.blockHtml('credit');
-  const cardRow = row.split('<li>').find(s => s.includes('data-stack-sheet="card:travelvisa"')).split('</li>')[0];
-  const item = page.sandbox.StackWaterfall.html(page.context(), { creditOpen: true }).split('<li').find(s => s.includes('data-debt-id="travelvisa"'));
+  const cardRow = row.split('<li>').find(s => s.includes(`data-stack-sheet="card:${card}"`)).split('</li>')[0];
+  const item = page.sandbox.StackWaterfall.html(page.context(), { creditOpen: true }).split('<li').find(s => s.includes(`data-debt-id="${card}"`));
   return { line, credit, row: text(cardRow), dropdown: text('<li' + item.split('</li>')[0]),
     head: text((/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span>/.exec(row) || [])[1]),
-    sheet: text(page.sandbox.StackSheet.html(page.context(), 'card:travelvisa')) };
+    sheet: text(page.sandbox.StackSheet.html(page.context(), 'card:' + card)) };
 }
 
 const money = line => [line.minimumCovered.value, line.stillToPayBack.amount, line.deduction.amount];
@@ -150,4 +152,100 @@ test('three equal payments: 129 in every order of the payments, with the receipt
     await pair(debits.concat(credits), 129, 20);
     await pair(credits.slice().reverse().concat(debits), 129, 20);
   }
+});
+
+// The receipts below come through the observer, as the bank's rows do: no payment hint, only the words and the ledger's payment
+// category. A card with no purchase shows what left the paying account, whatever the receipt says and whether or not it has posted.
+const { world } = require('./fixtures/card-coverage-aggregate-world');
+const Live = require('../scripts/live-plan');
+const fromBills = (amount, date = '2026-09-18') => ['bills', amount, date, 'cash', { payee: TEXT, original_name: TEXT, notes: NOTE }];
+const onFeed = (amount, payee, category, extra = {}) => ['card', amount, '2026-09-19', amount > 0 ? 'purchase' : 'credit',
+  { payee, original_name: payee, category_name: category, ...extra }];
+const words = (payee, amount, extra) => onFeed(-amount, payee, 'Payment, Transfer', extra);
+const charge = onFeed(12, 'PURCHASE INTEREST', 'Interest charge'), fee = onFeed(9, 'ANNUAL FEE', 'Bank Fees');
+const WORDINGS = ['PAYMENT', 'TD BANKLINE/TELELIGNE T.D.', 'PAYMENT - THANK YOU'];
+
+async function observed(rows, opts = {}) {
+  const input = world(rows, { identity: { rules: [], billPaymentPayees: [] }, minimumDate: '2026-09-20',
+    edit(w) { for (const account of w.payload.accounts) account.last_fetch = w.asOf + 'T17:00:00Z'; }, ...opts });
+  const page = await loadStackPage({ data: Live.fromObservation({ ...input, periods: [] }).data });
+  assert.equal(page.status(), 'rendered');
+  const view = page.context().recommendation.payPeriodViews.find(v => v.role === 'active');
+  const line = view.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
+  const text = html => String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const html = page.blockHtml('credit');
+  return { row: text(html.split('<li>').find(s => s.includes('data-stack-sheet="card:travelvisa"')).split('</li>')[0]),
+    head: text((/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span>/.exec(html) || [])[1]),
+    sheet: text(page.sandbox.StackSheet.html(page.context(), 'card:travelvisa')),
+    held: [line.minimumCovered.value, line.deduction.amount, view.stackSummary.surplus.amount] };
+}
+
+// row, heading and sheet all read `paid`, on a minimum of 25.
+async function shows(rows, paid, opts) {
+  const page = await observed(rows, opts);
+  assert.ok(page.row.endsWith(`$${paid} / $25`), page.row);
+  assert.equal(page.head, `$${paid} / $25`);
+  assert.match(page.sheet, new RegExp(`Paid back \\$${paid}(\\.00)? `), page.sheet);
+  return page;
+}
+
+for (const [kind, opts] of [['everyday card', {}], ['pay-down card', { payDownOnly: ['travelvisa'] }]]) {
+  for (const payee of WORDINGS) {
+    test(`${kind}, receipt "${payee}": 25 and 43 stay the paid figure, with and without interest`, async () => {
+      for (const [paid, extra] of [[25, []], [43, []], [43, [charge]]]) {
+        const before = await shows([fromBills(paid), ...extra], paid, opts);
+        for (const pending of [false, true]) {
+          const after = await shows([fromBills(paid), words(payee, paid, { is_pending: pending }), ...extra], paid, opts);
+          assert.deepEqual(after.held, before.held, 'the receipt moves no held figure');
+        }
+      }
+    });
+  }
+}
+
+test('a fee beside any receipt, and two payments', async () => {
+  for (const payee of WORDINGS) {
+    for (const pending of [false, true]) {
+      await shows([fromBills(43), words(payee, 43, { is_pending: pending }), fee], 43);
+      await shows([fromBills(43), fromBills(25, '2026-09-19'), words(payee, 43, { is_pending: pending }), words(payee, 25, { is_pending: pending })], 68);
+    }
+  }
+});
+
+test('a refund or an unsorted credit is never read as a receipt', async () => {
+  const receipt = words('PAYMENT', 43);
+  for (const rows of [
+    [fromBills(43), onFeed(-30, 'Invented grocer', 'Groceries')],
+    [fromBills(43), receipt, onFeed(-30, 'Invented grocer', 'Groceries')],
+    [fromBills(43), onFeed(-43, 'MISC CREDIT', 'Uncategorized')],
+    [fromBills(43), onFeed(-43, 'PAYMENT', null)],
+    [receipt],
+  ]) await shows(rows, 0);
+});
+
+test('a card with a purchase and one of these receipts reads as before', async () => {
+  const page = await observed([fromBills(43), words('PAYMENT', 43), onFeed(30, 'Invented grocer', 'Groceries')]);
+  assert.ok(page.row.endsWith('$30 / $30'), page.row);
+});
+
+test('a card without a feed: its sheet reads the paid figure its row reads', async () => {
+  for (const [card, name] of [['mbna', 'MBNA'], ['triangle', 'Triangle Mastercard']]) {
+    for (const [paid, owing] of [[43, 0], [12, 8]]) {
+      const page = await read([sent(paid, { notes: 'card payment: ' + name })], 20, card);
+      assert.ok(page.row.endsWith(`$${paid} / $20`), page.row);
+      assert.ok(page.sheet.includes(`Minimum $20 Paid back $${paid} Still owing $${owing} `), page.sheet);
+    }
+  }
+});
+
+// The money came back and nobody can say to which card: the sheet says neither what was paid nor what is owing.
+test('a returned payment that names no card: a dash on the sheet, whatever receipt stands beside it', async () => {
+  const back = fromBills(-43, '2026-09-20');
+  back[4].notes = null;
+  for (const receipts of [[], [words('PAYMENT', 43)], [words('PAYMENT - THANK YOU', 43)]]) {
+    const page = await observed([fromBills(43), ...receipts, back]);
+    assert.match(page.sheet, /Paid back — Still owing — /, page.sheet);
+  }
+  const noFeed = await read([sent(43, { notes: 'card payment: MBNA' }), sent(-43, { id: 'back', date: '2026-08-20', notes: undefined })], 20, 'mbna');
+  assert.match(noFeed.sheet, /Paid back — Still owing — /, noFeed.sheet);
 });

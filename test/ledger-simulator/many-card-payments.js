@@ -94,9 +94,9 @@ const bought = card => { const p = (amount, day) => pay(card, amount, day), b = 
   // Nobody has sorted the 30 yet: a purchase in Other spending. Sorted the next day, the figure is the same.
   ...[['posted, not sorted', unsorted], ['sorted', {}]]
     .flatMap(([state, more]) => [50, 0].map(minimum => [`30 bought (${state}), 200 paid, minimum ${minimum}`, [b(30, 12, more), ...p(200, 14)], 670, 1040, minimum])),
-  // While it is pending the 200 repays nothing of it, sorted or not: with no minimum 640, low by the 30 until it posts. Never high.
-  ...[['not sorted', unsorted], ['sorted', {}]].flatMap(([state, more]) => [[50, 670], [0, 640]]
-    .map(([minimum, reads]) => [`30 bought (pending, ${state}), 200 paid, minimum ${minimum}`, [b(30, 12, { ...more, pending: true }), ...p(200, 14)], reads, undefined, minimum])),
+  // While it is pending it is in the Budget too (OD-029), sorted or not: the figure is the same before and after it posts.
+  ...[['not sorted', unsorted], ['sorted', {}]].flatMap(([state, more]) => [50, 0]
+    .map(minimum => [`30 bought (pending, ${state}), 200 paid, minimum ${minimum}`, [b(30, 12, { ...more, pending: true }), ...p(200, 14)], 670, undefined, minimum])),
 ]; };
 
 // 80 twice, all four rows naming one card, but one row is not confirmed as posted: the page keeps its warning. By hand 680.

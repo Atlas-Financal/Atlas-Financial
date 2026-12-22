@@ -123,7 +123,7 @@ console.log('One payment settles at most one occurrence');
   ok(got.length === 0, 'two candidate payments for one occurrence: ambiguous, not settled twice', JSON.stringify(got));
 }
 
-console.log('Pending evidence never settles under the window (Systems Review #918)');
+console.log('A tied pending debit inside the window counts as paid, once (OD-089)');
 const F = require('../public/forecast.js');
 function billRow(w, id = 'hydro') {
   const r = H.observe(w);
@@ -135,13 +135,28 @@ function billRow(w, id = 'hydro') {
 const pendingPay = (date, extra) => H.lm({ date, amount: 90, category: 'Utilities', account: 'chequing-a',
   payee: 'Invented hydro', pending: true, ...(extra || {}) });
 for (const date of ['2026-10-12', '2026-10-13', '2026-10-14']) {
-  // A pending debit alone, inside the window: identity only, never settlement.
+  // A pending debit inside the window, tied by the bill's own history.
   const w = world([windowed()], [pendingPay(date)]);
   const got = hydro(represented(w));
-  ok(got.length === 0, `a pending-only debit on ${date} publishes no represented actual`, JSON.stringify(got));
+  ok(got.length === 1 && got[0].actual === 90, `a tied pending debit on ${date} is credited to Oct 12 once, at 90`, JSON.stringify(got));
   const row = billRow(w);
-  ok(row && row.status !== 'PAID' && row.settlement !== 'represented',
-    `a pending-only debit on ${date}: the published bill row is not Paid`, row && `${row.status}/${row.settlement}`);
+  ok(row && row.status === 'PAID' && row.actual === 90 && row.remaining === 0 && !row.paymentPending,
+    `a tied pending debit on ${date}: the bill row is paid, with no pending mark`,
+    row && `${row.status}/${row.actual}/${row.remaining}/${row.paymentPending}`);
+}
+{
+  // A day early settles a posted debit (above), so it settles a pending one.
+  const w = world([windowed()], [pendingPay('2026-10-11')]);
+  const got = hydro(represented(w));
+  const row = billRow(w);
+  ok(got.length === 1 && got[0].actual === 90 && row && row.status === 'PAID', 'a tied pending debit one day early is paid once, at 90', JSON.stringify(got));
+}
+{
+  // The window still bounds it: three days late settles neither a posted debit (above) nor a pending one.
+  const w = world([windowed()], [pendingPay('2026-10-15')], '2026-10-15');
+  const got = hydro(represented(w));
+  const row = billRow(w);
+  ok(got.length === 0 && row && row.status !== 'PAID', 'a pending debit three days late pays nothing', JSON.stringify(got));
 }
 {
   // Positive control: the same window with a posted debit on +1 is Paid.
