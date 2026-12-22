@@ -166,7 +166,9 @@ function runGit(args) {
   return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 }
 // A local .git directory or worktree marker must resolve to this checkout.
-// Render's runtime metadata is used only in a deployment without that marker.
+// Without that marker, only Render's runtime metadata names the commit.
+// With it, every engine file must equal HEAD, except for the host's own build
+// step (onlyBuildRewrote).
 function engineCommit(files) {
   let marker;
   try {
@@ -178,11 +180,35 @@ function engineCommit(files) {
     fail('history-engine-version-unavailable');
   }
   try {
-    const [top, commit] = runGit(['rev-parse', '--show-toplevel', 'HEAD^{commit}']).trim().split(/\r?\n/);
+    const [top, commit, gitDir] = runGit(['rev-parse', '--show-toplevel', 'HEAD^{commit}', '--absolute-git-dir']).trim().split(/\r?\n/);
     if (fs.realpathSync(top) !== fs.realpathSync(ROOT) || !/^[a-f0-9]{40}$/.test(commit)) fail('history-engine-version-unavailable');
-    runGit(['diff', '--quiet', commit, '--', ...files.map(file => file.path)]);
+    try { runGit(['diff', '--quiet', commit, '--', ...files.map(file => file.path)]); }
+    catch (error) { if (!onlyBuildRewrote(commit, gitDir, files)) throw error; }
     return commit;
   } catch (_) { fail('history-engine-version-unavailable'); }
+}
+// On the host the build step (scripts/minify-public.js) has rewritten
+// public/*.js, so those never equal the commit. It left a list: the commit, and
+// per script the committed bytes it read and the bytes it wrote. That list must
+// be, to the letter, the one this commit and the bytes now on disk give: every
+// committed script, no other, for an engine file with the very fingerprint this
+// capture records. Everything else, and all of scripts/ (the build step itself
+// is there), must equal the commit. The list is not signed: whoever can write in
+// the git directory can forge it together with a script, as they can already
+// move HEAD.
+function onlyBuildRewrote(commit, gitDir, files) {
+  if (process.env.RENDER !== 'true' || process.env.RENDER_GIT_COMMIT !== commit) return false;
+  const committed = new Map(runGit(['ls-tree', '-r', '-z', commit, '--', 'public', 'scripts']).split('\0').filter(Boolean)
+    .map(row => [row.slice(row.indexOf('\t') + 1), row.split(/[ \t]/)[2]]));
+  if (!files.every(file => committed.has(file.path))) return false;
+  const built = [...committed.keys()].filter(file => /^public\/[^/]+\.js$/.test(file));
+  const onDisk = new Map(fingerprintFiles(built).map(file => [file.path, file.sha256]));
+  // Read a second time: a file that changed since this capture recorded it refuses.
+  if (files.some(file => onDisk.has(file.path) && onDisk.get(file.path) !== file.sha256)) return false;
+  const expected = JSON.stringify({ commit, files: built.map(file => ({ path: file, source: committed.get(file), output: onDisk.get(file) })) });
+  if (fs.readFileSync(path.join(gitDir, 'atlas-public-build.json'), 'utf8') !== expected) return false;
+  runGit(['diff', '--quiet', commit, '--', 'scripts', ...files.map(file => file.path).filter(file => !built.includes(file))]);
+  return true;
 }
 
 function isCapturedEngineCommit(candidate, commit) {
