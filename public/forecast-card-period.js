@@ -1467,7 +1467,7 @@
     if (minimums.length) minimumBillRows.set(minimums, rows.filter(part => part?.part === 'cardMinimum'));
   }
   // Amendment 3.11: per earlyMinimumPayments result, what earlier periods already took off for a pay-down card's minimum.
-  const earlyPaidCards = new WeakMap();
+  const earlyPaidCards = new WeakMap(), ledgerOnly = new WeakSet();
   function earlyMinimumPayments(minimums, start, cycleOf, expectedMinimums, unresolvedArrears, statementDateOf, earlyPaid) {
     const result = new Map();
     // A payment made before the statement closed cannot pay that statement's minimum (statementDateOf, as below; unknown: never).
@@ -1505,6 +1505,12 @@
       }
       if (rows.length !== 1) continue;
       const { row } = rows[0];
+      // The card ledger gave part of an earlier payment to this very minimum: the card says what its bill says, whoever paid.
+      if (!row.householdPaymentStatus && earlyPaidCards.get(result).get(String(debtId))?.paid > 0 && cents(row.minimumCoverage?.covered) > 0) {
+        result.set(String(debtId), { amount: row.minimumCoverage.covered, trust: 'calculated', reasons: [] });
+        ledgerOnly.add(result.get(String(debtId)));
+        continue;
+      }
       // These fields come from Forecast.minimumPaymentFor, not from a card
       // amount, pending row, or an inferred matching date.
       if (!['paid', 'partial'].includes(row.householdPaymentStatus)
@@ -2035,7 +2041,7 @@
       // unobserved: only the occurrence proof is used, and a card held To confirm or with an unassigned reversal keeps out.
       // Only a payment that covers the whole minimum is read: a part payment keeps the published unknown (the owner's rule:
       // covered reads paid, otherwise unpaid).
-      const upcomingProof = future && occurrencePaid && !unconfirmedCards.has(String(card.id)) && !hasUnassignedReversal
+      const upcomingProof = future && occurrencePaid && !ledgerOnly.has(occurrencePaid) && !unconfirmedCards.has(String(card.id)) && !hasUnassignedReversal
         && occurrencePaid.trust === 'calculated' && minimum.amount !== null && cents(occurrencePaid.amount) >= cents(minimum.amount);
       const coveragePaid = occurrencePaid?.reversed === true ? { amount: null, trust: 'unavailable', reasons: occurrencePaid.reasons.slice() }
         : upcomingProof ? { ...occurrencePaid }

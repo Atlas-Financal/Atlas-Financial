@@ -1176,8 +1176,10 @@
         if (!part.outsideCents || part.early || part.debitDate < window.start || part.debitDate > window.end) continue;
         const matches = bills.filter(b => b.id === part.obligationId && (b.scheduledDate || b.date) === part.scheduledDate);
         const bill = matches[0];
-        if (matches.length !== 1 || bill.status !== 'PAID' || bill.remaining !== 0
-            || !bill.minimumCoverage?.paymentIds?.includes(payment.id)) continue;
+        // Part of it was sent before its statement and is still owing: what paid the rest is given back all the same.
+        const met = matches.length === 1 && (bill.status === 'PAID' ? bill.remaining === 0 : coverage.minimumCoverage.some(row => row.sentWhole
+          && row.obligationId === bill.id && row.scheduledDate === part.scheduledDate));
+        if (!met || !bill.minimumCoverage?.paymentIds?.includes(payment.id)) continue;
         const minimum = parts.cardMinimums.find(row => row.debtId === part.account);
         if (!minimum) continue;
         // A minimum paid from income is given back only against purchases this closed Budget counts, with no credit beside them.
@@ -1236,6 +1238,18 @@
     return Number.isSafeInteger(total + outside) && total <= savingsCents(budget.hold) ? total + outside : 0;
   }
 
+  // Per card: the part of a finished period's minimum that the period the money left took off, never more than is still held for it.
+  // What settles nothing of that minimum (settlesNothing) gives nothing back.
+  function earlierMinimumCents(earlyPaid, minimums, givenByCard) {
+    const early = new Map();
+    for (const [id, parts] of earlyPaid || []) {
+      const held = (minimums || []).filter(row => row.debtId === id).reduce((sum, row) => sum + savingsCents(row.amount, true), 0) - (givenByCard.get(id) || 0);
+      const cents = Math.min(held, parts.reduce((sum, part) => sum + (part.settlesNothing ? 0 : part.counted), 0));
+      if (cents > 0) early.set(id, cents);
+    }
+    return early;
+  }
+
   // A completed period's purchases on one card, each once, as its Budget counts them.
   function cardPurchaseCents(budget, id) {
     const counted = new Map((budget.items || []).flatMap(item => item.recon || []).filter(row => row.account === id).map(row => [row.id ?? row, row]));
@@ -1280,8 +1294,8 @@
       const at = rows.findIndex(row => row.account === card.account), had = at < 0 ? 0 : savingsCents(rows[at].amount, true);
       const taken = takenOf(card.account);
       if (!Number.isSafeInteger(taken)) continue;
-      // A payment the card returned while the bank has not: that cash is gone as well, beside the payments that stand.
-      const gone = (coverage.payDownBeyondMinimum || []).filter(row => row.account === card.account && row.spendingCardExcess === true
+      // A payment the card returned while the bank has not, or one that paid the next minimum: gone as well, beside the payments that stand.
+      const gone = (coverage.payDownBeyondMinimum || []).filter(row => row.account === card.account && (row.spendingCardExcess === true || row.ahead === true)
         && row.date >= cycle.start && row.date <= through).reduce((sum, row) => sum + savingsCents(row.amount, true), 0);
       const now = Math.max(0, cents - taken, (beside.get(card.account) || 0) - taken) + gone + Math.min(had - gone, nettedOf(card.account));
       total += now - had;
@@ -1306,7 +1320,7 @@
         const closes = (Array.isArray(history) ? history : []).filter(record => record?.content?.kind === 'closing'
           && record.content.period?.start <= row.date && record.content.period.end >= row.date);
         const inCycle = list => (list || []).filter(r => r.date >= cycle.start && r.date <= cycle.end).reduce((sum, r) => sum + cents(r.amount), 0);
-        const owed = inCycle(coverage.payDownEarlyMinimum) + inCycle(coverage.payDownBeyondMinimum);
+        const owed = inCycle(coverage.payDownEarlyMinimum) + inCycle((coverage.payDownBeyondMinimum || []).filter(r => r.ahead !== true));
         room.set(cycle.start, !closes.length ? Infinity : Math.min(...closes.map(({ content: { publication: pub } }) => {
           if (pub?.closeStackSurplus?.basis === 'posted-payday-transfer') return Infinity;
           if (!Number.isFinite(pub?.closeStackSurplus?.amount) || !Number.isFinite(pub.balanceAfterDeductions)) return 0;
@@ -1316,7 +1330,8 @@
       }
       const counted = row.savings ? cents(row.amount) : Math.min(cents(row.amount), room.get(cycle.start));
       if (!row.savings) room.set(cycle.start, room.get(cycle.start) - counted);
-      earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: cents(row.amount), counted }));
+      earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: cents(row.amount), counted,
+        ...(row.settlesNothing ? { settlesNothing: true } : {}) }));
     }
     terms.earlyPaid = earlyPaid;
     return terms;
@@ -2209,15 +2224,18 @@
       // named term, cardRepaymentAdjustment = Credit − the minimums. Current and upcoming views only: a completed or saved
       // period keeps its published remainder (its card evidence is history the targets do not read).
       // A completed period still publishes its lines (the Credit tile reads them), without the adjustment.
+      const beyondTerms = planUnavailable ? null : withEarlyPaid(cardTargetBeyondMinimum(cardCoverage, window, asOf), cardCoverage, window, plan, opts.periodHistory);
       const cardCredit = !planUnavailable
-        ? periodCardCredit(plan, debts, asOf, window, budgetOpts, billLoadParts && billLoadParts.cardMinimums, periodBillLoadTrust,
-          withEarlyPaid(cardTargetBeyondMinimum(cardCoverage, window, asOf), cardCoverage, window, plan, opts.periodHistory), budget.otherCardCharges,
+        ? periodCardCredit(plan, debts, asOf, window, budgetOpts, billLoadParts && billLoadParts.cardMinimums, periodBillLoadTrust, beyondTerms, budget.otherCardCharges,
           cardCoverage.unconfirmedCards || [], displayMinimums) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
       const overlapByCard = new Map(), offsetByCard = new Map(), interestByCard = new Map();
       const paidOverlap = lookback && cardCredit ? closedMinimumOffset(cardCoverage, window, budget, bills, billLoadParts, overlapByCard, offsetByCard) : 0;
-      const overlap = paidOverlap - (lookback && cardCredit && billLoadParts?.cardMinimums
-        ? closedCardInterest(cardCredit.credit?.lines, budget, billLoadParts, paidOverlap ? overlapByCard : new Map(), interestByCard) : 0);
+      // What an earlier period already took off for a minimum due here is given back in the finished period too (3.11): off once.
+      const earlyByCard = lookback && cardCredit ? earlierMinimumCents(beyondTerms?.earlyPaid, billLoadParts?.cardMinimums, paidOverlap ? offsetByCard : new Map()) : new Map();
+      const overlap = paidOverlap + [...earlyByCard.values()].reduce((sum, cents) => sum + cents, 0) - (lookback && cardCredit && billLoadParts?.cardMinimums
+        ? closedCardInterest(cardCredit.credit?.lines, budget, { cardMinimums: billLoadParts.cardMinimums.map(row => ({ ...row,
+          amount: row.amount - (earlyByCard.get(row.debtId) || 0) / 100 })) }, paidOverlap ? overlapByCard : new Map(), interestByCard) : 0);
       if (cardAdjusts) {
         // A held card's line does not say which purchases Budget holds: its Budget rows do. A withheld deduction takes nothing here.
         const held = coreUnheldBudget || budget;
@@ -2228,7 +2246,7 @@
       } else if (lookback && billLoadParts?.cardMinimums && Number.isFinite(budget.hold)) {
         beyondMinimum = payDownCash(beyondMinimum, cardCoverage, budget.spendingCycle, asOf, id => cardPurchaseCents(budget, id)
           + billLoadParts.cardMinimums.filter(row => row.debtId === id).reduce((sum, row) => sum + savingsCents(row.amount, true), 0)
-          - (paidOverlap ? offsetByCard.get(id) || 0 : 0) + (interestByCard.get(id) || 0));
+          - (paidOverlap ? offsetByCard.get(id) || 0 : 0) - (earlyByCard.get(id) || 0) + (interestByCard.get(id) || 0));
       }
       // SEAM1 (Amendment 3.1-1): under a scoped refresh whose affected cards are named, the Credit
       // deduction stays supported unless a held card's own deduction is unknown. Cash claims built on it

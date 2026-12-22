@@ -2528,6 +2528,12 @@
           if (rowTrust === 'estimated') trust = 'estimated';
           evidence.push({ id: row.id || null, date: row.date, actual,
             settlement: row.settlement, status: row.status });
+        } else if (past && complete && scheduledDate && finite(row.planned) && (receiptCoverage ||= cardCoverageState(plan, asOf, opts)).status === 'ready'
+            && receiptCoverage.minimumCoverage?.some(paid => paid.sentWhole && !paid.carriedFrom && paid.obligationId === row.id && paid.scheduledDate === scheduledDate)) {
+          // Money for the whole minimum left in this period, part of it before the statement closed. That part settles nothing: it stays
+          // owing on the bill and is carried once (OD-055). The period itself is known.
+          amount = roundCent(amount + row.planned); known++;
+          evidence.push({ id: row.id, date: row.date, scheduledDate, actual: row.planned, kind: 'minimum-cash-sent-early' });
         } else if (!contradiction && row.date > through && !settled) {
           known++; // no actual receipt/payment after the observation boundary
         } else missing++;

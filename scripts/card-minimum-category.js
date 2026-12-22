@@ -58,6 +58,15 @@ function precedesMarkedStatement(tx, noted, payeeCard) {
     && [noted, tx.minimumCategoryDebt, payeeCard].some(card => CARD_IDS.has(card));
 }
 
+// The note names a statement that a newer one had already followed when the money was sent: it pays nothing of the newer one.
+function namesOlderStatement(tx, noted) {
+  const marker = statementNote(tx.notes);
+  if (!marker || marker.card !== noted || !iso(tx.date)) return false;
+  const [year, month, day] = marker.statementDate.split('-').map(Number);
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return tx.date >= new Date(Date.UTC(year, month, Math.min(day, last))).toISOString().slice(0, 10);
+}
+
 function observe(input) {
   const { plan, accountMap, asOf, transactionWindow: window, pendingCoverage,
     transactions = [], matchesIdentity, matchesPendingIdentity, matchesReversalIdentity, alreadyAllocated, cycleOpensOn,
@@ -325,4 +334,4 @@ function qualifyNotePayments(packet, receipts, groups = []) {
   return { ...packet, payments };
 }
 
-module.exports = { SOURCE, CATEGORIES, NOTE_CARD_IDS, categoryDebt, paymentReversal, precedesMarkedStatement, observe, qualifyNotePayments };
+module.exports = { SOURCE, CATEGORIES, NOTE_CARD_IDS, categoryDebt, paymentReversal, precedesMarkedStatement, namesOlderStatement, observe, qualifyNotePayments };

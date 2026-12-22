@@ -10130,6 +10130,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         && atlasAccountRole(mapping) === 'household-cash'
         && MinimumCategory.precedesMarkedStatement(tx, flags.cardPaymentNoteDestination, payeeDestination)
         ? { cardMinimumBeforeClose: true } : {}),
+      ...(amount > 0 && MinimumCategory.namesOlderStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumOlderStatement: true } : {}),
       ...opts.unassignedPayroll?.get(tx),
       outgoingETransferIdentity,
       ...(eTransferDescriptor ? { eTransferDescriptor: true } : {}),
