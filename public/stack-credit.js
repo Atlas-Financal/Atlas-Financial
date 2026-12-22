@@ -472,8 +472,24 @@
     const spentPrinted = line.observedCharges || spentShown(line);
     const spentCents = num(amountOf(spentPrinted)) ? Math.round(amountOf(spentPrinted) * 100) : null;
     const paidCents = num(amountOf(payment)) ? Math.round(amountOf(payment) * 100) : null;
-    const sheetLeft = { amount: spentCents != null && paidCents != null ? Math.max(0, spentCents - paidCents) / 100 : null };
-    const together = [spentPrinted, payment, sheetLeft].map(amountOf);
+    // The card's own total can hold more than this period's spending: earlier purchases not yet repaid, and the amount over the
+    // limit. Each has its own row, and Still owing then reads Forecast's stillToPayBack (the rest of that same total) when it is
+    // the larger, so the sheet never says $0 owing beside a card that owes money. Unknown stays a dash; nothing is added here.
+    const positive = amount => (num(amount) && amount > 0 ? { amount, trust: trustOf(line.target) } : null);
+    const earlier = line.cardActivityHold === true ? null : positive(line.target?.priorPurchaseRemaining);
+    const over = positive(line.target?.overLimitBy);
+    const wholeTotal = amountOf(line.stillToPayBack);
+    // Earlier purchases Forecast counts or still has to confirm, with no amount left published: a $0 would be a guess.
+    const unsettled = wholeTotal == null && (line.target?.priorPurchaseRepayment > 0
+      || (line.target?.reasons || []).includes('previous-card-purchases-to-confirm'));
+    const owing = own => {
+      const left = amountOf(own);
+      if (!earlier && !over) return unsettled && left === 0 ? { amount: null } : own;
+      if (wholeTotal != null) return left != null && left >= wholeTotal ? own : line.stillToPayBack;
+      return earlier || left === 0 ? { amount: null } : own;
+    };
+    const sheetLeft = owing({ amount: spentCents != null && paidCents != null ? Math.max(0, spentCents - paidCents) / 100 : null });
+    const together = [spentPrinted, payment, sheetLeft, earlier, over].filter(Boolean).map(amountOf);
     const exact = together.every(num) && together.some(n => !Number.isInteger(n));
     const item = (label, figure) => {
       const value = amountOf(figure);
@@ -483,11 +499,12 @@
     const tx = Array.isArray(line.transactions) ? line.transactions : [];
     const loan = line.id === 'heloc';
     const onlyMinimum = loan || (minimumOnlyRow(line) && amountOf(line.minimum) > 0);
+    const extra = (earlier ? item('Earlier purchases to repay', earlier) : '') + (over ? item('Over the limit by', over) : '');
     const rows = onlyMinimum
-      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : line.minimumPaid)) + item('Still owing', loan ? helocStillOwing(line) : line.minimumRemainder)
+      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : line.minimumPaid)) + extra + item('Still owing', loan ? helocStillOwing(line) : owing(line.minimumRemainder))
       : (!line.observedCharges ? item('Spent', spentShown(line)) + item('Paid back', payment)
         : item('Charges', line.observedCharges) + item('Paid back', payment))
-        + item('Still owing', sheetLeft);
+        + extra + item('Still owing', sheetLeft);
     return head('Credit', line.label || '')
       + (line.cardActivityHold === true && holdNote(line, formatDate) ? '<p>' + escape(holdNote(line, formatDate)) + '</p>' : '')
       + '<dl>' + rows

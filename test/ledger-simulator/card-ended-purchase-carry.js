@@ -27,11 +27,12 @@ function paid(amount, date = '2026-09-30') {
       category_name: 'Transfer' }],
   ];
 }
-async function read(world, day, rows, { stale = false, minimum = 25, secondMinimum = null, cardBalance = null, statement = false } = {}) {
+async function read(world, day, rows, { stale = false, minimum = 25, secondMinimum = null, cardBalance = null, limit = null, statement = false } = {}) {
   const expectedStart = day === CLOSE ? BASE : NEXT;
   const input = world(rows, { asOf: day, minimumDate: '2026-09-25', identity, edit(candidate) {
     candidate.data.plan.obligations[0].amount = minimum;
     if (cardBalance !== null) candidate.payload.accounts[3].balance = cardBalance;
+    if (limit !== null) candidate.data.debts.find(debt => debt.id === 'travelvisa').limit = limit;
     if (secondMinimum !== null) candidate.data.plan.obligations.push({ ...candidate.data.plan.obligations[0],
       id: 'invented-next-card-minimum', date: '2026-10-11', amount: secondMinimum });
     // Only a shortfall against a statement minimum carries (Dale, #821 7551918654; #2379).
@@ -142,7 +143,7 @@ async function proveUnpaidCardPurchaseCarry() {
   assert.deepEqual([pending.line.stillToPayBack.amount, disappeared.line.stillToPayBack.amount],
     [55, 55], 'an in-flight or disappeared payment cannot settle the carry');
 }
-module.exports = { proveUnpaidCardPurchaseCarry };
+module.exports = { proveUnpaidCardPurchaseCarry, read, loadWorld, paid, purchase, NEXT, NEXT_LATE };
 if (require.main === module) {
   proveUnpaidCardPurchaseCarry().then(() => console.log('PASS unpaid card purchase carry'))
     .catch(error => { console.error(error); process.exitCode = 1; });
