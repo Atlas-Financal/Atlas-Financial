@@ -216,5 +216,5 @@ function cases() {
   };
   return { check, done };
 }
-module.exports = { root, R, F, Memory, A, B, id, day, env, at, clock, world, tx, sample, worker, controller, view, capture, cases, advise, active };
+module.exports = { root, R, F, Memory, A, B, id, day, env, at, clock, world, tx, observe, sample, worker, controller, view, capture, cases, advise, active };
 if (require.main === module) console.log('helper module for test-admission-b-*.js; runs nothing by itself');

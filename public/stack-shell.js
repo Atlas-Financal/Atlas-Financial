@@ -214,7 +214,7 @@ try {
     return Object.assign({}, recommendation, { payPeriodViews: list.map(view => {
       if (!historyUnavailable(view)) return view;
       const identity = Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.prototype.hasOwnProperty.call(view, key)).map(key => [key, view[key]]));
-      const kept = provedSurplus(view);
+      const kept = view.savedHistoryUnavailable.reason === 'history-held' ? null : provedSurplus(view);
       return kept ? { ...identity, stackSummary: { surplus: kept } } : identity;
     }) });
   }

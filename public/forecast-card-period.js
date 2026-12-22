@@ -1664,7 +1664,7 @@
       const v = beyondMinimumPaid instanceof Map ? beyondMinimumPaid.get(id) : null;
       return Number.isSafeInteger(v) && v > 0 ? v : 0;
     };
-    const deductionOf = (card, target, occurrenceMinimumPaid, minimumCovered, proved, settledBefore) => {
+    const deductionOf = (card, target, occurrenceMinimumPaid, minimumCovered, proved) => {
       if (target.amount === null) return { amount: null, trust: 'unavailable', reasons: ['target-unavailable'].concat(target.reasons),
         target: null, alreadyCounted: null, beyondMinimumPaid: null };
       // #1723 (desk ruling (E) stands; LEAD 15, corrected ruling): a posted payment whose card-side receipt is an
@@ -1774,10 +1774,9 @@
       const source = published(card.id);
       const outside = repaymentEvidence.get(source)?.outsideMinimum || 0;
       // A pot-funded charge (potCents) is not payment and never releases the minimum: only outside evidence does (FL-C).
-      // CORE1-r4 R31 (CC1): a minimum settled before the period opened is released in full: it is not deducted again. The target
-      // falls to the period's own charges and over-limit amount; unknown new charges keep the minimum (the cautious side).
-      const released = settledBefore === true && target.newCharges !== null ? minimumCents
-        : publication.role === 'current' && !scoped(card.id) && !hasUnassignedReversal
+      // TL D125 (F5): a minimum settled before the period opened stays deducted here, once. The closed period that paid it deducts
+      // its own bills and spending, never this one, so releasing it (CORE1-r4 R31) left it deducted in no period.
+      const released = publication.role === 'current' && !scoped(card.id) && !hasUnassignedReversal
         && proved?.trust === 'calculated' && target.newCharges !== null
         ? Math.min(minimumCents, cents(proved.amount) || 0, outside) : 0;
       if ((potCents > 0 || released > 0) && target.newCharges !== null) {
@@ -1962,12 +1961,13 @@
       // capped by its issuer remainder. CORE1-r4 R36 (3.8): the spill it
       // cancelled is gone; deductionOf no longer reads this argument.
       // CORE1-r4 R31 (CC1): this card's minimum was settled before the period opened (earlyMinimumPayments' guarded set), the
-      // coverage reads that same occurrence proof, and nothing holds the card. Current period, cards only (not the HELOC).
+      // coverage reads that same occurrence proof, and nothing holds the card. Current period, cards only (not the HELOC). It sets
+      // only the card row's display (0 / 0, D46), never the deduction.
       const settledBefore = publication.role === 'current' && !future && card.id !== 'heloc' && covered === true
         && coveragePaid !== postedMinimum && !!occurrencePaid && occurrencePaid.reversed !== true && !upcomingProof
         && !scoped(card.id) && !hasUnassignedReversal
         && settledBeforeCards.get(split?.occurrencePaid)?.has(String(card.id)) === true;
-      const baseDeduction = deductionOf(card, baseTarget, coveragePaid !== postedMinimum && occurrencePaid?.reversed !== true ? minimumPaid : null, covered === true, minimumPaid, settledBefore);
+      const baseDeduction = deductionOf(card, baseTarget, coveragePaid !== postedMinimum && occurrencePaid?.reversed !== true ? minimumPaid : null, covered === true, minimumPaid);
       // Carried purchases were already reserved in their earlier period.
       const deduction = carry && target.priorPurchaseRepayment != null
         ? { ...baseDeduction, target: target.amount, priorPurchaseOffset: (cents(target.amount) - cents(baseTarget.amount)) / 100 }

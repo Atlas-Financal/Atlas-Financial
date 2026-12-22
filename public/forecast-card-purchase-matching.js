@@ -1524,6 +1524,8 @@
               && !laterPayments.has(pair.cash.tx) && !returnedAfter(account, pair.cash.tx.date, pair).length && !excludeMinimum(pair));
           let allocatedLater = false;
           const sharedMinimums = [];
+          // TL D104/D107 (F3): minimums another household account paid. That cash is the period's own income.
+          const incomePaidMinimums = [], overlapped = new Map();
           let unmatchedPrincipalDay = null;
           for (const pair of sortedPayments) {
             while (feeCredits.length && feeCredits[0].tx.date < pair.card.tx.date) applyLinkedRefund(feeCredits.shift());
@@ -1587,10 +1589,13 @@
                   appliedBeforeCarry: confirmedNote && !minimum.carriedFrom && !minimum.missed });
                 (minimum.payments = minimum.payments || []).push({ creditRef: pair.card.tx.coverageRef, cents: reserveTake, confirmedNote });
                 if (!minimum.carriedFrom && !minimum.missed) {
-                  outsideParts.push({ account, obligationId: minimum.id, scheduledDate: minimum.scheduledDate,
-                    outsideCents: reserveTake, debitDate: pair.cash.tx.date });
+                  const part = { account, obligationId: minimum.id, scheduledDate: minimum.scheduledDate,
+                    outsideCents: reserveTake, debitDate: pair.cash.tx.date };
+                  outsideParts.push(part);
+                  if (!savingsLegOf(pair.cash.tx)) incomePaidMinimums.push(part);
                   const key = account + '@' + start;
-                  outsideMinimums.set(key, (outsideMinimums.get(key) || 0) + reserveTake);
+                  // Only Savings releases a current minimum too (rule 3.7): any other payer's cash is the period's own income.
+                  if (savingsLegOf(pair.cash.tx)) outsideMinimums.set(key, (outsideMinimums.get(key) || 0) + reserveTake);
                 }
                 continue;
               }
@@ -1660,7 +1665,7 @@
             if (alreadyPostedBeyond) {
               // Never blank: cash that left Bills above the minimum is gone whether or not the card also holds an unexpected
               // row this period. That row holds only its own effect (cardIssue); it never hides this payment.
-              payDownBeyond.push({ account, accountLabel: label(account), date: pair.cash.tx.date, cents: beyond });
+              payDownBeyond.push({ account, accountLabel: label(account), date: pair.cash.tx.date, ref: pair.cash.tx.coverageRef, cents: beyond });
             }
             // #2482. A pay-down-only card already has a separate deduction.
             // Other cards' residual principal is outside both the period
@@ -1755,6 +1760,7 @@
               // Retain the allocation's purchase identity privately. Dates and amounts cannot establish it.
               const offsets = minimumPurchaseOffsets.get(payment) || [];
               offsets.push({ id: byRef.get(row.ref)?.id, account, cents: take });
+              overlapped.set(row, (overlapped.get(row) || 0) + take);
               minimumPurchaseOffsets.set(payment, offsets);
               // Reclassify this part of the actual debit in the Bills
               // funding breakdown. Its cash allocation must still sum to
@@ -1773,6 +1779,21 @@
             state.queue = state.queue.filter(row => remainingCents(row) > 0);
           }
           for (const refund of feeCredits) applyLinkedRefund(refund);
+          // Only Savings gives a closed minimum back in full. Any other payer gives back just what the card's own purchases
+          // of this period deduct as well (amendment 3.8: one card, one hold), each purchase cent once.
+          for (const part of incomePaidMinimums) {
+            const open = part.outsideCents;
+            part.outsideCents = 0;
+            part.purchases = [];
+            for (const row of period.purchases.filter(ordinaryPurchase)) {
+              const take = Math.min(open - part.outsideCents,
+                savingsCents(row.amount) - savingsCents(row.refunded) - (overlapped.get(row) || 0));
+              if (!(take > 0)) continue;
+              overlapped.set(row, (overlapped.get(row) || 0) + take);
+              part.outsideCents += take;
+              part.purchases.push({ ref: byRef.get(row.ref)?.id, cents: take });
+            }
+          }
           // A remaining issuer minimum is still reserved separately.
           // Only the part actually applied can overlap posted payments.
           // Keep the transfer hold on cutoff cases even when we can

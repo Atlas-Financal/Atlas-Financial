@@ -1103,7 +1103,7 @@ const App = (() => {
       isolateShell();
       refresh.disabled = true;
       const controller = new AbortController();
-      let publicationStarted = false, backgroundRefresh = false;
+      let publicationStarted = false, backgroundRefresh = false, ordinary = false;
       const attempt = { signal: controller.signal,
         current: () => activeLoad === attempt && !cancelled && DATA === null && !publicationStarted };
       activeLoad = attempt;
@@ -1130,6 +1130,7 @@ const App = (() => {
       // path with no pending settlement (initialData passes early: true) takes it; every other read, including the one
       // after a settlement outcome, is a fresh request, and an unused early request is cancelled.
       const wants = [SettlementSave.initialData(ordinaryRead => {
+        ordinary = ordinaryRead?.early === true;
         // Only after the settlement reader has confirmed an ordinary
         // read, let the already displayed, dated Budget remain navigable
         // while the manual request is awaiting its response. This never
@@ -1231,6 +1232,21 @@ const App = (() => {
       }).catch(err => {
         if (publicationStarted) publicationFailed = true;
         if (err.message === 'auth') return;
+        // A manual refresh that brought nothing back takes nothing away: the figures already on the page stay, under the date they
+        // already carry, beside a notice that says it failed. Never after a settlement outcome or a publication that had begun.
+        if (forceRefresh && ordinary && DATA !== null && !publicationStarted) {
+          controller.abort();
+          restoreShell();
+          notice.className = 'note-box';
+          notice.textContent = (cancelled ? 'Refresh cancelled.' : 'Provider refresh failed.')
+            + ' This page has not been updated. ' + formatSiteAsOfChip(DATA, PERIODS) + '. ';
+          const again = document.createElement('button');
+          again.type = 'button';
+          again.textContent = 'Retry';
+          again.addEventListener('click', () => load(true));
+          notice.append(again);
+          return;
+        }
         isolateShell();
         controller.abort();
         notice.className = 'note-box crit';

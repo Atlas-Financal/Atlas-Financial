@@ -1164,7 +1164,7 @@
 
   // The closed Budget includes actual purchases. Remove only the part also
   // paid by an included, settled minimum in this same period.
-  function closedMinimumOffset(coverage, window, budget, bills, parts) {
+  function closedMinimumOffset(coverage, window, budget, bills, parts, byCard = new Map()) {
     if (coverage.status !== 'ready' || !parts?.cardMinimums?.length || !Number.isFinite(budget.hold)) return 0;
     const used = new Map();
     let total = 0, outside = 0;
@@ -1180,12 +1180,20 @@
             || !bill.minimumCoverage?.paymentIds?.includes(payment.id)) continue;
         const minimum = parts.cardMinimums.find(row => row.debtId === part.account);
         if (!minimum) continue;
+        // A minimum paid from income is given back only against purchases this closed Budget counts, with no credit beside them.
+        if (part.purchases?.some(link => {
+          const items = budget.items.filter(item => (item.recon || []).some(row => row.id === link.ref));
+          return !link.ref || items.length !== 1 || items[0].withheldReason || items[0].recon.some(t => t.amount < 0
+            || t.id === link.ref && (t.account !== part.account || t.pending !== false || t.date < window.start || t.date > window.end
+              || savingsCents(t.amount) < link.cents));
+        })) continue;
         for (const [key, amount] of [[payment, payment.amount], [bill, bill.actual], [minimum, minimum.amount]]) {
           const allocated = (used.get(key) || 0) + part.outsideCents;
           if (!Number.isSafeInteger(allocated) || allocated > savingsCents(amount)) return 0;
           used.set(key, allocated);
         }
         outside += part.outsideCents;
+        if (part.purchases) byCard.set(part.account, (byCard.get(part.account) || 0) + part.outsideCents);
       }
       if (!payment.minimumOverlap) continue;
       const links = minimumPurchaseOffsets(payment);
@@ -1214,9 +1222,27 @@
           used.set(key, allocated);
         }
         total += link.cents;
+        byCard.set(link.account, (byCard.get(link.account) || 0) + link.cents);
       }
     }
     return Number.isSafeInteger(total + outside) && total <= savingsCents(budget.hold) ? total + outside : 0;
+  }
+
+  // TL D125 (F6; 3.8): the interest a completed period's cards were charged. No Budget row holds it. Per card the period owes the
+  // larger of purchases plus interest and the minimum; the Budget and the Bills already took the purchases and the minimum, less the
+  // overlap above (byCard), so only the interest neither covers is still to deduct. Never more than the interest itself.
+  function closedCardInterest(lines, budget, parts, byCard) {
+    let total = 0;
+    for (const line of lines || []) {
+      const interest = line.id === 'heloc' ? 0 : (line.transactions || []).filter(row => row.kind === 'interest' && row.pending !== true)
+        .reduce((sum, row) => sum + savingsCents(row.amount, true), 0);
+      if (!(interest > 0)) continue;
+      const counted = new Map(budget.items.flatMap(item => item.recon || []).filter(row => row.account === line.id).map(row => [row.id ?? row, row]));
+      const purchases = Math.max(0, [...counted.values()].reduce((sum, row) => sum + savingsCents(row.amount, true), 0));
+      const minimum = parts.cardMinimums.filter(row => row.debtId === line.id).reduce((sum, row) => sum + savingsCents(row.amount, true), 0);
+      total += Math.min(interest, Math.max(0, Math.max(purchases + interest, minimum) - purchases - minimum + (byCard.get(line.id) || 0)));
+    }
+    return Number.isSafeInteger(total) ? total : 0;
   }
 
   function calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts, opts) {
@@ -2111,7 +2137,10 @@
           cardTargetBeyondMinimum(cardCoverage, window, asOf), budget.otherCardCharges,
           cardCoverage.unconfirmedCards || [], displayMinimums) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
-      const overlap = lookback && cardCredit ? closedMinimumOffset(cardCoverage, window, budget, bills, billLoadParts) : 0;
+      const overlapByCard = new Map();
+      const paidOverlap = lookback && cardCredit ? closedMinimumOffset(cardCoverage, window, budget, bills, billLoadParts, overlapByCard) : 0;
+      const overlap = paidOverlap - (lookback && cardCredit && billLoadParts?.cardMinimums
+        ? closedCardInterest(cardCredit.credit?.lines, budget, billLoadParts, paidOverlap ? overlapByCard : new Map()) : 0);
       // SEAM1 (Amendment 3.1-1): under a scoped refresh whose affected cards are named, the Credit
       // deduction stays supported unless a held card's own deduction is unknown. Cash claims built on it
       // are still withheld by recommend; only the plan term survives.

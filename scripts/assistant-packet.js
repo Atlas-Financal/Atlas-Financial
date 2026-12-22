@@ -812,11 +812,12 @@ function projectSavingsItems(data, advice) {
     const sheetOnly = published?.commitmentCost?.taggedSpend?.sheetOnly === true;
     const detail = sheetOnly ? { key: published.key, label: published.label, ownerPaid: published.ownerPaid } : published;
     const id = detail?.key ?? row?.id;
-    // SR2: the sheet detail's funded field is the gross display figure; the assistant keeps the net share projection.
-    const fundedFigure = detail?.itemFunding?.fundedNet ?? detail?.itemFunding?.funded;
-    const amount = detail?.ownerPaid ? null : detail?.itemFunding ? fundedFigure?.amount : row?.saved;
-    const trust = detail?.itemFunding ? fundedFigure?.trust : row?.trust;
-    const basis = detail?.fundingBasis;
+    // Funded is the figure the card row and its sheet print (itemFunding.funded), a sheet-only item's too; null where they print a dash.
+    const fundedFigure = published?.itemFunding ? published.itemFunding.funded : { amount: row?.saved, trust: row?.trust };
+    const amount = published?.ownerPaid ? null : fundedFigure?.amount;
+    const trust = fundedFigure?.trust;
+    // The Goal those surfaces print beside it: a group's open members only (goalDisplay), as Remaining already is.
+    const basis = detail?.fundingBasis && { ...detail.fundingBasis, ...(detail.goalDisplay ? { plannedCost: detail.goalDisplay.plannedCost } : {}) };
     const spend = detail && Forecast.savingsLinkTarget.displaySpend(detail, Forecast.budgetAsOf(data), data.liveOverlay);
     const spent = spend?.status === 'known' && Number.isFinite(spend.amount)
       ? { status: 'known', amount: spend.amount,
@@ -1222,41 +1223,30 @@ function currentCreditRepayments(credit) {
     status: 'ok',
     source: 'Forecast.payPeriodViews.stackSummary.credit.lines',
     ...(unconfirmedPaymentCount ? { unconfirmedPaymentCount } : {}),
-    lines: lines.map(({ id, label, paidBack, target, cardActivityHold, cardActivityAsOf, confirmedPaymentSent,
-      state, spent, currentPurchaseRepayment }) => {
-      if (cardActivityHold === true) {
-        // The hosted Budget page can show the dated card reading; this
-        // packet's current-only fields must not repeat it as the new reading.
-        return { id, label, paidBack: null, paidBackIncludesPending: false, target: null,
-          newChargesUnavailable: true, status: 'to-confirm',
-          ...(confirmedPaymentSent?.trust === 'calculated' && Number.isFinite(confirmedPaymentSent.amount)
-            && confirmedPaymentSent.amount > 0 ? { confirmedPaymentSent: money(confirmedPaymentSent.amount) } : {}),
-          ...(cardActivityAsOf
-            ? { retainedAsOf: cardActivityAsOf } : {}) };
-      }
-      // Match the current Credit row (StackCredit.readLine). A payment of
-      // prior debt is not repayment of this period's spending. The existing
-      // target slot carries that same row's divisor, never a fallback minimum.
-      if (id !== 'heloc' && state !== 'not-a-spend-card') {
-        const charges = Number.isFinite(spent?.amount) ? money(spent.amount) : null;
-        const repaid = charges != null && Number.isFinite(currentPurchaseRepayment?.amount)
-          ? money(currentPurchaseRepayment.amount) : null;
-        return {
-          id, label, paidBack: repaid,
-          paidBackTrust: repaid == null ? 'unavailable' : currentPurchaseRepayment.trust,
-          paidBackIncludesPending: false,
-          target: charges, newChargesUnavailable: charges == null,
-        };
-      }
-      // The facility retains its separate transfer and target measures.
-      const chargesUnknown = target?.reasons?.includes('new-charges-unavailable') === true;
+    lines: lines.map(line => {
+      const { id, label, paidBack, target, confirmedPaymentSent } = line;
+      // The current Credit row prints Forecast's one pair, creditRow (stack-credit.js creditRowHtml), a held card's included. State
+      // that pair to the cent, null only where the row prints a dash. The words beside it say what backs it: a $0 printed for an
+      // unknown side reads unavailable, and a held card's figures stay to-confirm at their own date, never a new reading.
+      const pair = line.creditRow, held = line.cardActivityHold === true;
+      const card = id !== 'heloc' && line.state !== 'not-a-spend-card';
+      const printed = line[line.creditDisplay?.paid || (card ? 'currentPurchaseRepayment' : 'paidBack')];
+      // A payment noted to this card by amount prints from paidBack, at most the row's total.
+      const paidFigure = printed?.amount === pair?.paid ? printed : pair?.paid > 0 ? paidBack : null;
+      const charges = line.creditDisplay?.spent === 'displaySpent' ? line.displaySpent : line.spent;
       return {
         id, label,
-        paidBack: money(paidBack?.amount),
-        paidBackTrust: paidBack?.trust || 'unavailable',
-        paidBackIncludesPending: paidBack?.reasons?.includes('includes-pending') === true,
-        target: chargesUnknown && target.amount === 0 ? null : money(target?.amount),
-        newChargesUnavailable: chargesUnknown,
+        paidBack: money(pair?.paid),
+        paidBackTrust: paidFigure?.trust || 'unavailable',
+        paidBackIncludesPending: !card && paidBack?.reasons?.includes('includes-pending') === true,
+        target: money(pair?.total),
+        newChargesUnavailable: held || (card
+          ? !Number.isFinite(charges?.amount) || ['unknown', 'unavailable'].includes(charges.trust)
+          : target?.reasons?.includes('new-charges-unavailable') === true),
+        ...(held ? { status: 'to-confirm' } : {}),
+        ...(held && confirmedPaymentSent?.trust === 'calculated' && Number.isFinite(confirmedPaymentSent.amount)
+          && confirmedPaymentSent.amount > 0 ? { confirmedPaymentSent: money(confirmedPaymentSent.amount) } : {}),
+        ...(held && line.cardActivityAsOf ? { retainedAsOf: line.cardActivityAsOf } : {}),
       };
     }),
   };

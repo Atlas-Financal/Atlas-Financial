@@ -307,20 +307,26 @@ function displayWithheld(data) {
 function evidenceStamp(data, checkedAt, cashEvidenceAt) {
   const rows = (data?.liveOverlay?.currentPeriodActuals?.transactions || [])
     .map(row => [row?.coverageRef ?? null, row?.amount ?? null, row?.pending === true, row?.date ?? null]);
-  let surplus;
+  let figures;
+  const read = () => figures || (figures = readingFigures(data));
   return { day: data?.meta?.asOf, checkedAt, cashEvidenceAt: cashEvidenceAt ?? null,
     rows: JSON.stringify(rows.map(row => JSON.stringify(row)).sort()),
-    // Forecast's own Surplus for this reading, worked out only when a same-instant conflict needs it.
-    surplus: () => (surplus === undefined ? (surplus = readingSurplus(data)) : surplus) };
+    // Forecast's own Surplus and Budget spending for this reading, worked out once, only when a conflict needs them.
+    surplus: () => read().surplus, spent: () => read().spent };
 }
-// Surplus as the page reads it (Forecast recommend, active pay period); null when Forecast withholds or fails.
-function readingSurplus(data) {
+// Surplus, and the Budget's spent figure, as the page reads them (Forecast recommend, active pay period); each is null
+// when Forecast withholds it, publishes only part of it, or fails.
+function readingFigures(data) {
   try {
     const advice = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), Forecast.budgetRecommendInputs(data));
-    const amount = advice?.payPeriodViews?.find(view => view.role === 'active')?.stackSummary?.surplus?.amount;
-    return Number.isFinite(amount) ? amount : null;
-  } catch (_) { return null; }
+    const view = advice?.payPeriodViews?.find(row => row.role === 'active');
+    const amount = view?.stackSummary?.surplus?.amount, actual = view?.budgetProgress?.household?.actual;
+    return { surplus: Number.isFinite(amount) ? amount : null,
+      spent: actual?.completeness === 'complete' && Number.isFinite(actual.amount) ? actual.amount : null };
+  } catch (_) { return { surplus: null, spent: null }; }
 }
+// TL D104/D107 (F1 b): a purchase missing from every complete reading for this long no longer refuses a reading.
+const LOST_PURCHASE_HOLD_MS = 24 * 60 * 60 * 1000;
 // True when `next` must not displace `held`. Unreadable or future-dated evidence never displaces a held picture.
 // `sameInstant` decides a same-instant conflict (different rows or bank time); by default the pairwise H1 rule.
 function evidenceOlder(next, held, sameInstant = (a, b) => !conservativeTie(a, b)) {
@@ -519,6 +525,11 @@ function create() {
   // carries, because a lower reading that lost them was installed. They stay remembered until a reading shows them
   // again (or links them), the pay period ends, or memory is cleared. Process-local, like `accepted`.
   let carried = null;
+  // TL D104/D107 (F1 b): when each purchase was first missing from a complete reading of this pay period. A complete
+  // reading that shows the purchase again drops its entry. Process-local, like `carried`: a restart loses it. With a
+  // restored picture the clock starts again at the first reading that misses the purchase, so it ends later, never
+  // earlier; with no restored picture nothing is held, so nothing is refused (as before this clock).
+  let missing = null;
   const same = (entry, context, accountId) => isDeepStrictEqual(entry.context, context)
     && (accountId == null || entry.householdAccountId === accountId);
   const eligible = (entry, context, accountId) => !!entry && !unconfirmed(entry) && entry.credentialSource === 'env'
@@ -552,8 +563,18 @@ function create() {
   };
   const carriedRefs = (context, accountId, period) => carried && same(carried, context, accountId)
     && carried.start === period.start && carried.end === period.end ? carried.refs : [];
+  // The lost purchases that still refuse this complete reading (F1 b), keeping each one's clock. Only a reading newer
+  // than everything held moves a clock.
+  const stillHeld = (context, accountId, period, lost, next, held) => {
+    if (held.some(entry => evidenceOlder(next, entry.stamp, () => true))) return lost;
+    const at = Date.parse(next.checkedAt), kept = missing && same(missing, context, accountId)
+      && missing.start === period.start && missing.end === period.end ? missing.since : null;
+    const since = new Map(lost.map(ref => [ref, kept?.get(ref) ?? at]));
+    missing = { context: structuredClone(context), householdAccountId: accountId, start: period.start, end: period.end, since };
+    return lost.filter(ref => !(at - since.get(ref) >= LOST_PURCHASE_HOLD_MS));
+  };
   return Object.freeze({
-    clear() { slot = null; pending = null; accepted = null; carried = null; captureTimes.clear(); },
+    clear() { slot = null; pending = null; accepted = null; carried = null; missing = null; captureTimes.clear(); },
     // Ruling 4 order against every held entry (both pictures and the session-only delivery); a same-instant conflict
     // with any of them is decided once, against the served picture (LANE-B3), never against an unserved entry.
     // LANE-B5 (TL ruling 4: no lane serves a figure above BASE): only a held picture refuses an older reading. A
@@ -576,13 +597,20 @@ function create() {
       if (!current || !held.length) return [];
       const refs = new Set([...held.flatMap(entry => entry.purchases?.start === current.start
         && entry.purchases.end === current.end ? entry.purchases.refs : []), ...carriedRefs(context, accountId, current)]);
-      const lost = [...refs].filter(ref => !current.present.has(ref)).sort();
+      const next = evidenceStamp(data, checkedAt, cashEvidenceAt);
+      const lost = stillHeld(context, accountId, current, [...refs].filter(ref => !current.present.has(ref)).sort(), next, held);
       if (!lost.length) return lost;
       // LANE-B2/B3 (TL D1, H1 and H1b): a reading that lost a purchase but reads LOWER than the served picture cannot
       // raise Surplus; refusing it would serve more than the reading itself (BASE's). It is installed, at the same
       // check instant or later, and what it lost is carried. Ordering still refuses anything older; equal or unknown
       // keeps the refusal, whose served picture is then not higher than the reading.
-      if (lowerThanServed(evidenceStamp(data, checkedAt, cashEvidenceAt), held)) return [];
+      if (lowerThanServed(next, held)) return [];
+      // TL D104/D107 (F1 a): a reading that shows more spent than the served picture, and a Surplus that is not higher,
+      // is installed too, and what it lost is carried. All four figures must be published, for the same pay period.
+      const served = held.find(entry => entry.served);
+      const known = [next.spent(), served?.stamp.spent(), next.surplus(), served?.stamp.surplus()];
+      if (served?.period?.start === current.start && served.period.end === current.end && known.every(Number.isFinite)
+        && known[0] > known[1] && known[2] <= known[3]) return [];
       return lost;
     },
     noteDelivery(context, accountId, data, checkedAt, cashEvidenceAt) {

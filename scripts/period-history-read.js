@@ -131,6 +131,11 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
   }
   function withHistory(data, { deferRefresh = false } = {}) {
     try {
+      if (env?.[FLAG] === 'hold' && data && typeof data === 'object') {
+        const held = { ...data, periodHistoryStatus: { status: 'unavailable', reason: 'history-held' } };
+        delete held.periodHistory;
+        return held;
+      }
       if (!env || env[FLAG] !== 'on' || !data || typeof data !== 'object') return data;
       // A cold browser response must not race the owned refresh for the
       // archive session. Previously loaded records remain safe to attach.

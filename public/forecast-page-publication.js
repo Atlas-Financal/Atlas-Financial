@@ -563,7 +563,7 @@
       // The amount built from them is withheld below; only an independent proof may keep one.
       const heldPlanTerms = !actual && !planTerms && view.role === 'active' && !view.capturedClose
         ? planTermsUnderHold.get(view) || null : null;
-      const saved = actual || stackSurplus(view, bills, planTerms || heldPlanTerms);
+      const saved = actual || closedLessUnidentified(view, stackSurplus(view, bills, planTerms || heldPlanTerms), credit);
       const surplus = revisedBudget(view, saved, opts, asOf) || saved;
       // #1980: a card purchase Forecast cannot match holds the whole operating
       // answer. The page reaches this view only when no earlier reliable picture
@@ -804,6 +804,8 @@
           if (!surplus.dependsOn.length) delete surplus.dependsOn;
         }
       }
+      if (!actual && !independent && view.role === 'active' && !view.capturedClose && !view.paydayTransferDate
+          && coverageNow?.unassignedPaymentPeriod !== view.start) balanceLessUnidentified(view, credit, coverageNow);
       const closedBudget = savedBudgetFigures(view, opts);
       const budgetRows = budgetListRows(view);
       const categoryOverage = currentBudgetOverage(view, surplus, budgetRows);
@@ -859,6 +861,35 @@
     return result;
   }
 
+  // Amendment 3.3(2): the posted card payments no evidence identifies, in cents, each once and in full. The current and the
+  // closed period read this one total.
+  function unidentifiedPaymentCents(credit) {
+    return Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned)
+      : (credit?.unconfirmedPayments || []).filter(p => p?.amount > 0).reduce((sum, p) => sum + stackCents(p.amount), 0);
+  }
+  // TL D104/D107 (F2): a completed period's formula Surplus takes them off too, as the current period's does, so the close
+  // saves it lower and never higher. A saved close, a posted payday transfer and a recorded snapshot are read as they stand.
+  function closedLessUnidentified(view, figure, credit) {
+    const cents = (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose && !figure.basis
+      && Number.isFinite(figure.amount) ? unidentifiedPaymentCents(credit) : 0;
+    return cents > 0 ? { ...figure, amount: (stackCents(figure.amount) - cents) / 100, trust: 'estimated', unassignedPayments: cents / 100 } : figure;
+  }
+  // TL D125 (H1): while the card receipt is still pending no payment hold is open, so Balance After Deductions (and its two
+  // aliases) had not taken the payment off as the Surplus does. With the hold open forecast-recommend already took it off once.
+  // The part of the same payment the terms already carry as beyond the minimum is not taken off again.
+  function balanceLessUnidentified(view, credit, coverage) {
+    const beyond = (coverage?.payDownBeyondMinimum || []).filter(row => row.ref && credit?.unconfirmedPayments?.some(p => p.payerCoverageRef === row.ref));
+    const carried = Math.min(stackCents(view.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum || 0), beyond.reduce((sum, row) => sum + stackCents(row.amount), 0));
+    const cents = Number.isFinite(view.balanceAfterDeductions) && view.balanceAfterDeductionsTrust !== 'unavailable'
+      ? unidentifiedPaymentCents(credit) - carried : 0;
+    if (!(cents > 0)) return;
+    const less = value => (stackCents(value) - cents) / 100;
+    for (const key of ['balanceAfterDeductions', 'afterHouseholdBudget', 'predictedEndingBalance']) if (Number.isFinite(view[key])) view[key] = less(view[key]);
+    view.balanceAfterDeductionsTrust = 'estimated';
+    const terms = view.predictedEndingBalanceTerms;
+    if (Number.isFinite(terms?.balanceAfterDeductions)) view.predictedEndingBalanceTerms = { ...terms,
+      heldOutflowSpending: (stackCents(terms.heldOutflowSpending || 0) + cents) / 100, balanceAfterDeductions: less(terms.balanceAfterDeductions) };
+  }
   // CORE1: the reference calculator (public/forecast-core-figures.js), pure and stateless.
   const CoreFigures = typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-core-figures') : (typeof window !== 'undefined' ? window : globalThis).ForecastCoreFigures;
@@ -1003,8 +1034,7 @@
         && t.accountRole !== 'revolving-credit' && t.accountRole !== 'heloc'
         && !(typeof t.cardPaymentNoteDestination === 'string' && t.cardPaymentNoteDestination && t.cardPaymentNoteByAmount === false))
         .reduce((sum, t) => sum + cents(t.amount), 0)
-      : Number.isFinite(credit?.postedSent?.unassigned) ? cents(credit.postedSent.unassigned)
-      : (credit?.unconfirmedPayments || []).filter(p => p?.amount > 0).reduce((sum, p) => sum + cents(p.amount), 0);
+      : unidentifiedPaymentCents(credit);
 
     // Surplus terms: the engine's own published (or kept) terms; Budget and Credit replaced by the core figures.
     const base = surplus.terms || keptTerms || null;
