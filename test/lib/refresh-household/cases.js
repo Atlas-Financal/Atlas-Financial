@@ -6,6 +6,9 @@ const due = (id, date) => e => e.econ && e.econ.id === id && e.econ.due === day(
 const big = at => ({ acct: 'chequing-b', date: '2026-10-10', cents: 100000, from: at('2026-10-11', 8) });
 const phone = (date, at, more) => ({ acct: 'chequing-a', date, cents: 7000, cat: 'Phone', payee: 'Invented Phone Co', from: at(date, 8), ...more });
 const groceries = (cents, date, at) => ({ acct: 'chequing-b', date, cents, from: at(date, 8) });
+const hold50 = (at, posts) => [
+  { id: 9101, acct: 'chequing-b', date: '2026-10-01', cents: 5000, pending: true, plaid: 'P1', from: at('2026-10-01', 8), until: at('2026-10-02', 5) },
+  { id: 9102, acct: 'chequing-b', date: '2026-10-01', cents: 5000, plaid: 'S1', pplaid: 'P1', from: at(...posts) }];
 const NOTE = { notes: 'bill paid: Invented Phone Co' };
 module.exports = {
   // Finding 1: the phone bill is proved only by its earlier payments.
@@ -43,6 +46,14 @@ module.exports = {
   noCloseMoreSpent: { drop: due('phone', '2026-10-15'), rows: at => [big(at),
     { acct: 'chequing-b', date: '2026-10-15', cents: 3000, from: at('2026-10-18', 8) }],
     reads: [['2026-10-15', 21], ['2026-10-16', 9], ['2026-10-19', 12]] },
+  // A pending 50 of Oct 1 is missing from the ledger on payday morning; it posts at noon, or only the next day.
+  goneAtClose: { rows: at => [groceries(82000, '2026-09-25', at), ...hold50(at, ['2026-10-02', 12])],
+    reads: [['2026-10-01', 12], ['2026-10-01', 21], ['2026-10-02', 7.5], ['2026-10-02', 9, 'ok', 'restart'], ['2026-10-02', 13], ['2026-10-03', 12]] },
+  goneAllPayday: { rows: at => [groceries(82000, '2026-09-25', at), ...hold50(at, ['2026-10-03', 5])],
+    reads: [['2026-10-01', 12], ['2026-10-01', 21], ['2026-10-02', 7.5], ['2026-10-02', 13], ['2026-10-03', 12]] },
+  // The 50 was a hold the shop cancelled: it never comes back.
+  goneForGood: { rows: at => [groceries(82000, '2026-09-25', at), hold50(at, ['2026-10-02', 12])[0]],
+    reads: [['2026-10-01', 12], ['2026-10-01', 21], ['2026-10-02', 7.5], ['2026-10-04', 12], ['2026-10-05', 12]] },
   noLastDay: { drop: due('phone', '2026-10-15'), rows: at => [big(at)],
     reads: [['2026-10-02', 12], ['2026-10-14', 21], ['2026-10-16', 9]] },
   noCloseRestart: { drop: due('phone', '2026-10-15'), rows: at => [big(at)],

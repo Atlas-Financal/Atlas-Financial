@@ -52,7 +52,7 @@ function samePeriod(row, period) { return row.period.start === period.start && r
 
 // Decides and appends against an already-open store. Exported for tests;
 // production reaches it only through the worker below. Never throws.
-async function captureOnce({ input, store, transferPeriods = [], now = () => new Date() }) {
+async function captureOnce({ input, store, transferPeriods = [], closeWaits = false, now = () => new Date() }) {
   const History = require('./private-period-history');
   const result = { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   let rows, diagnostic = null;
@@ -80,9 +80,10 @@ async function captureOnce({ input, store, transferPeriods = [], now = () => new
     // close whose own source completeness is not complete is a provisional
     // incomplete close, which does not count as saved history. Save nothing, so
     // a later complete reading can still save the close. An existing close wins.
+    // closeWaits: the reading lost a purchase the ended period had already shown (server-observation-memory closeLacksPurchases).
     const exists = period => closed.some(row => samePeriod(row, period));
     const completeness = candidate.content.sourceCompleteness;
-    result.closing = !exists(candidate.content.period) && (!completeness || completeness.status !== 'complete')
+    result.closing = !exists(candidate.content.period) && (closeWaits || !completeness || completeness.status !== 'complete')
       ? 'history-closing-incomplete' : await append(candidate, exists);
     // The ordinary qualified refresh already holds the payload. Reproduce each
     // observed surplus through capture; a wake-up hint alone never enters history.
@@ -153,7 +154,7 @@ function inputFor(canonical, payload, env, options = {}) {
 // The worker's whole job, as a function so it can be exercised in-process.
 // Resolves to the one message the worker posts: fixed codes, plus the
 // connection owner's sanitized diagnostic when the store refused. Never throws.
-async function runWorker({ canonical, payload, priorPostedBillReceipts, transferPeriods, env, open, buildInput = inputFor, now } = {}) {
+async function runWorker({ canonical, payload, priorPostedBillReceipts, transferPeriods, closeWaits, env, open, buildInput = inputFor, now } = {}) {
   let store = null;
   try {
     let input;
@@ -165,7 +166,7 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
       const c = code(error, 'history-store-unavailable'); const d = diagnosticOf(error);
       return d ? { closing: c, opening: c, diagnostic: d } : { closing: c, opening: c };
     }
-    return await captureOnce({ input, store, transferPeriods, now });
+    return await captureOnce({ input, store, transferPeriods, closeWaits, now });
   } catch (_) {
     return { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   } finally {
@@ -175,7 +176,8 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
 
 if (!isMainThread && workerData && workerData.periodHistoryCapture === true) {
   runWorker({ canonical: workerData.canonical, payload: workerData.payload,
-    priorPostedBillReceipts: workerData.priorPostedBillReceipts, transferPeriods: workerData.transferPeriods, env: process.env })
+    priorPostedBillReceipts: workerData.priorPostedBillReceipts, transferPeriods: workerData.transferPeriods,
+    closeWaits: workerData.closeWaits === true, env: process.env })
     .then(message => parentPort.postMessage(message));
 }
 
@@ -201,7 +203,7 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
     return 'busy';
   }
   function offer(request = {}) {
-    const { canonical, evidence, env, day, transferPeriods = [] } = request;
+    const { canonical, evidence, env, day, transferPeriods = [], closeWaits = false } = request;
     let release = null;
     try {
       if (!env || env[FLAG] !== 'on') return 'disabled';
@@ -233,7 +235,7 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
             ...(diagnostic ? { diagnostic } : {}) }));
         };
         try {
-          worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload, transferPeriods,
+          worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload, transferPeriods, ...(closeWaits ? { closeWaits } : {}),
             priorPostedBillReceipts: evidence.postedBillReceipts }, env);
           timer = setTimeout(() => {
             timedOut = true;

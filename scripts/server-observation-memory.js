@@ -386,6 +386,17 @@ function periodPurchases(data) {
     present: new Set(rows.flatMap(row => [row?.coverageRef, row?.annualFeeReversalOf]).filter(Boolean)) };
 }
 
+// The purchases of the period just before `current` that a held picture saw and `current` (periodPurchases of a new reading)
+// does not list. A picture of the ended period supplies its own; one of the same new period supplies what was still missing.
+// A cancelled hold never comes back, so the wait ends CLOSE_WAIT_DAYS after the period does.
+const CLOSE_WAIT_DAYS = 3;
+function missingFromClose(heldData, current, day) {
+  const held = periodPurchases(heldData);
+  const kept = held?.start === current.start ? heldData.liveOverlay?.closedPeriods?.missing : held;
+  if (!kept || kept.end !== Forecast.addDays(current.start, -1) || day > Forecast.addDays(kept.end, CLOSE_WAIT_DAYS)) return [];
+  return kept.refs.filter(ref => !current.present.has(ref)).sort();
+}
+
 // LANE-B6: the pay period a reading belongs to (Forecast's own cycle at its budget as-of), or null when unknown.
 function readingPeriod(data) {
   const period = Forecast.spendingCycle(data?.plan, Forecast.budgetAsOf(data));
@@ -600,6 +611,15 @@ function create() {
       const listed = picture => picture?.liveOverlay?.currentPeriodActuals?.transactions?.length;
       return listed(data) === 0 && [slot?.display, slot?.clearDisplay]
         .some(entry => eligible(entry, context, accountId) && listed(entry.data) > 0);
+    },
+    // Purchases of the pay period that has just ended, seen in its last held pictures and absent from this reading of the
+    // next period without a linked explanation. Such a reading is incomplete for the period that ended: it must not close it.
+    // Held pictures answer until the new period's first one replaces them; that one keeps the list (closedPeriods.missing).
+    closeLacksPurchases(context, accountId, data) {
+      const current = periodPurchases(data);
+      if (!current) return false;
+      return [slot?.display, slot?.clearDisplay].some(entry => eligible(entry, context, accountId)
+        && missingFromClose(entry.data, current, Forecast.budgetAsOf(data)).length > 0);
     },
     noteDelivery(context, accountId, data, checkedAt, cashEvidenceAt) {
       if (typeof accountId !== 'string') return;
@@ -816,6 +836,11 @@ function create() {
         const prior = kept?.householdAccountId === retained.householdAccountId ? kept : null;
         let closedPeriods = null;
         try { closedPeriods = ClosedPeriods.carry(prior, retained.data, previousBudget); } catch (_) { /* As above. */ }
+        let refs = [];
+        const now = prior && periodPurchases(retained.data);
+        if (now) refs = missingFromClose(prior.data, now, Forecast.budgetAsOf(retained.data));
+        if (refs.length) closedPeriods = { readings: [], reviews: [], ...closedPeriods,
+          missing: { end: Forecast.addDays(now.start, -1), refs } };
         if (closedPeriods) retained.data.liveOverlay.closedPeriods = structuredClone(closedPeriods);
       }
       // LANE-B3: a new picture keeps every purchase this pay period's earlier pictures (and the session-only

@@ -78,7 +78,7 @@ module.exports=function createDriver(root,{identity}){
       if(saved)mem.restoreClear(JSON.parse(saved)); }
     boot();
     async function drainCapture(){ const out=[];for(const c of capt.splice(0)){ // production throttle is per day; run the last offer of each reading
-        out.push(await Capture.runWorker({canonical:c.canonical,payload:c.evidence.payload,priorPostedBillReceipts:c.evidence.postedBillReceipts,transferPeriods:c.transferPeriods,env:env(),now:()=>new Date(now+60000),open}));}return out;}
+        out.push(await Capture.runWorker({canonical:c.canonical,payload:c.evidence.payload,priorPostedBillReceipts:c.evidence.postedBillReceipts,transferPeriods:c.transferPeriods,closeWaits:c.closeWaits,env:env(),now:()=>new Date(now+60000),open}));}return out;}
     async function history(data){const h=HRead.create({env:env(),openStore:open,clock:()=>now,log(){}});h.withHistory(data);for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));}
       return h.withHistory(data);}
     // The household presses Refresh, the background job runs, the page polls.

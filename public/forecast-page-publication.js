@@ -2131,19 +2131,21 @@
   // A completed period with no saved close and no complete actuals: its own Surplus as last read on its last day, dated and
   // no stronger than estimated. With no such reading it stays unavailable, never the figure of its opening day.
   function lastDaySurplus(view, surplus, opts) {
+    // A purchase the period had shown is missing from today's ledger: a total worked out without it would be too high.
+    const lacking = opts?.closedPeriods?.missing?.end === view.end;
     if (!(view.timelineRole === 'past' || view.lookback === true) || view.capturedClose || view.savedHistoryUnavailable
-        || surplus?.terms || surplus?.recordedBalance || (surplus?.basis && !(surplus.asOf <= view.end))) return surplus;
+        || (!lacking && (surplus?.terms || surplus?.recordedBalance || (surplus?.basis && !(surplus.asOf <= view.end))))) return surplus;
     const row = (opts?.closedPeriods?.readings || []).find(item => item?.start === view.start && item.end === view.end
       && item.asOf === view.end && isStackFigure(item.amount));
-    if (!row) return surplus;
+    if (!row && !lacking) return surplus;
     // Purchases that reached the ledger after that reading can exceed the Budget it set aside. The reading is then too high
     // for what is known now, so the period shows a dash.
     const spent = (view.householdBudget || []).reduce((sum, item) => sum + (Number.isFinite(item?.spent) ? stackCents(item.spent) : 0), 0);
-    if (!isStackFigure(row.budget) || spent > stackCents(row.budget))
+    if (!isStackFigure(row?.budget) || spent > stackCents(row.budget))
       return { amount: null, terms: null, trust: 'unavailable', projected: surplus?.projected === true, reason: STACK_SURPLUS_UNAVAILABLE,
         ...(surplus?.deductions ? { deductions: surplus.deductions } : {}) };
-    const { reason, capturedAt, ...rest } = surplus;
-    return { ...rest, amount: row.amount, trust: 'estimated', basis: 'last-recorded-snapshot', asOf: row.asOf };
+    const { reason, capturedAt, recordedBalance, ...rest } = surplus;
+    return { ...rest, terms: null, amount: row.amount, trust: 'estimated', basis: 'last-recorded-snapshot', asOf: row.asOf };
   }
   // Apply a proved difference only to this read of the closed Budget.
   // The archive, bank balances, live period and cash walk remain unchanged.

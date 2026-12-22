@@ -92,6 +92,21 @@ const tests = {
     const r = await play(driver, cases.withdrawn);
     assert.deepEqual(r.map(x => x.period('2026-09-18').spent), [820, 900, 820]);
   },
+  async 'a payday reading that lost a purchase seen the day before does not close the old period'() {
+    // 3100 - 250 bills - (820 + 50) spent - 82 minimums = 1898; without the lost 50 it would read 1948.
+    const r = await play(driver, cases.goneAtClose);
+    assert.deepEqual(r.map(x => x.start), ['2026-09-18', '2026-09-18', ...Array(4).fill('2026-10-02')]);
+    assert.deepEqual(r.slice(2).map(x => x.close), ['history-closing-incomplete', 'history-closing-incomplete', 'appended', 'already-captured']);
+    for (const x of r.slice(2)) assert.equal(x.period('2026-09-18').surplus, 1898, x.at);
+    const all = await play(driver, cases.goneAllPayday);
+    assert.deepEqual(all.slice(2).map(x => x.close), ['history-closing-incomplete', 'history-closing-incomplete', 'appended'], 'saved once it is back');
+    for (const x of all.slice(2)) assert.equal(x.period('2026-09-18').surplus, 1898, x.at);
+  },
+  async 'a cancelled hold delays that close by three days at most'() {
+    const r = await play(driver, cases.goneForGood);
+    assert.deepEqual(r.slice(2).map(x => [x.close, x.period('2026-09-18').surplus]),
+      [['history-closing-incomplete', 1898], ['history-closing-incomplete', 1898], ['appended', 1948]]);
+  },
   async 'an empty bank list never replaces a picture that has transactions'() {
     // 3100 - 45 - 790 - 82 = 2183: the 200 is inside the 790 budget.
     const r = await play(driver, cases.emptied);

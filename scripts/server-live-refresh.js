@@ -890,11 +890,13 @@ if (!isMainThread) {
         if (olderThanHeld) {
           // Held evidence, replay evidence, receipts and the replay hold stay exactly as they were.
         } else if (!job.evidence && result?.data) {
-          let published = false;
+          let published = false, closeWaits = false;
           if (job.cacheable && metadata.readable && matches && result.check?.qualified === true && result.check.evidence && !heldRowOnly
             && Forecast.financialDate(result.check.checkedAt) === financialDay()) {
             try {
               const accountId = result.check.householdAccountId;
+              // Asked before the new picture replaces the one that saw the ended period's last purchases.
+              closeWaits = completeDisplay && observations.closeLacksPurchases(displayKey(canonical, env), accountId || null, result.data);
               observations.publish(job.context, result.check.evidence, completeDisplay && accountId && result.check.credentialSource === 'env' ? {
                 context: displayKey(canonical, env), householdAccountId: accountId, lastBudgetAccountId: accountId, credentialSource: 'env',
                 checkedAt: result.check.checkedAt, planFingerprint: planFingerprint(canonical), data: result.data,
@@ -920,7 +922,8 @@ if (!isMainThread) {
             if (completeDisplay && (checked.householdAccountId ?? null) === (job.householdAccountId ?? null)
                 && observations.admitCapture(job.context, job.day, job.householdAccountId,
                   checked.checkedAt, checked.evidence.payload?.fetchedAt)) {
-              periodCapture.offer({ canonical, evidence: checked.evidence, env, day: job.day, transferPeriods: result.transferPeriods });
+              periodCapture.offer({ canonical, evidence: checked.evidence, env, day: job.day, transferPeriods: result.transferPeriods,
+                ...(closeWaits ? { closeWaits } : {}) });
             }
             // Save the last good picture when this publication made a newer one. Nothing served waits on it.
             retainedPictures.offer(env);
