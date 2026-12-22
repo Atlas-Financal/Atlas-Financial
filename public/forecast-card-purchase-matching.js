@@ -807,7 +807,12 @@
           const ownDay = notedCohort && cash.every(c => c.account === cash[0].account)
             && group.every(g => on(group, g.tx.date) === on(cash, g.tx.date))
             && cash.every(c => on(group, c.tx.date) || group.every(g => g.tx.date < c.tx.date));
-          if (group.length !== cash.length && !ownDay) continue;
+          // Debits from one account that all name this card, "(by amount)" included (OD-042), pay it whichever receipt answers which
+          // debit, also when a receipt is late or missing (Amendment 3.11). A debit left without one keeps its own note.
+          const sameCard = group.length <= cash.length && [...group, ...cash].every(l => l.tx.savingsPostingEvidence === 'posted')
+            && cash.every(c => c.account === cash[0].account
+              && cardPaymentNoteEvidence(c.tx)?.destination === group[0].account && !cardPaymentDestinationConflict(c.tx));
+          if (group.length !== cash.length && !ownDay && !sameCard) continue;
           // Mutual: every debit matches exactly this group of receipts and no other.
           if (!cash.every(c => { const back = cardLegs.filter(other => matches(other, c)); return back.length === group.length && group.every(g => back.includes(g)); })) continue;
           // Household minimum evidence. In this
@@ -855,19 +860,21 @@
             leg.tx.cardPaymentNoteDestination ?? null, leg.tx.cardPaymentNoteByAmount ?? null, leg.tx.parentId ?? null,
             leg.tx.paymentAllocation ? 1 : 0, leg.tx.contradictoryEvidence ? 1 : 0]) : cohortSignature;
           const undated = l => ownDay ? { ...l, tx: { ...l.tx, date: null } } : l;
-          if (new Set(group.map(undated).map(cohortSignature)).size !== 1 || new Set(cash.map(undated).map(cashSignature)).size !== 1) continue;
+          if (!sameCard && (new Set(group.map(undated).map(cohortSignature)).size !== 1 || new Set(cash.map(undated).map(cashSignature)).size !== 1)) continue;
           const first = group[0];
           // Same day ACROSS the sides, not only within each side: `near` allows nearby days, so a whole side shifted to another day
           // would otherwise still pair. Posted; every debit, not only the first, is independently noted to this very card with no
           // payee/note conflict and unclaimed; every receipt is unclaimed; distinct references, nothing represented or scheduled.
-          if (!ownDay && (cash.some(c => c.tx.date !== first.tx.date) || group.some(g => g.tx.date !== first.tx.date))) continue;
+          if (!ownDay && !sameCard && (cash.some(c => c.tx.date !== first.tx.date) || group.some(g => g.tx.date !== first.tx.date))) continue;
           if (group.some(g => g.tx.pending !== false || g.paired)
-            || cash.some(c => c.tx.pending !== false || c.paired || notePays(c) !== first.account || cardPaymentDestinationConflict(c.tx))) continue;
+            || cash.some(c => c.tx.pending !== false || c.paired || (!sameCard && notePays(c) !== first.account) || cardPaymentDestinationConflict(c.tx))) continue;
           const refs = [...group, ...cash].map(l => l.tx.coverageRef);
           if (refs.some(ref => typeof ref !== 'string' || !ref) || new Set(refs).size !== refs.length) continue;
           if (cash.some(c => c.tx.id != null && representedIds.has(String(c.tx.id)))) continue;
           const byRef = (a, b) => a.tx.date.localeCompare(b.tx.date) || String(a.tx.coverageRef).localeCompare(String(b.tx.coverageRef));
-          const sortedCards = [...group].sort(byRef), sortedCash = [...cash].sort(byRef);
+          // With fewer receipts than debits, the receipts go first to the debits whose own note proves them: what is left has no proof (Amendments 3.2, 3.3).
+          const answered = [...cash].sort((a, b) => Number(!notePays(a)) - Number(!notePays(b)) || byRef(a, b)).slice(0, group.length);
+          const sortedCards = [...group].sort(byRef), sortedCash = answered.sort(byRef);
           sortedCards.forEach((g, i) => { assigned.set(g, sortedCash[i]); handled.add(g); });
         }
         return assigned;
@@ -906,8 +913,9 @@
             // (notePaid), and the receipt counts nothing until it posts, when
             // the pair above counts it instead. Without the note nothing
             // changes (OD-044; desk ruling E: a ledger note always wins).
+            // One noted "(by amount)" to this card stays free too: it is estimated, and its cash has left Bills (OD-042, Amendment 3.11).
             const notedBesidePending = leg.tx.pending === true && cash[0].tx.pending === false
-              && notePays(cash[0]) === leg.account;
+              && (notePays(cash[0]) === leg.account || payingSidePayment(cash[0].tx)?.byAmountCard === leg.account);
             if (!notedBesidePending) cash[0].paired = true;
             if (counted && leg.tx.pending === false && cash[0].tx.pending === false) pairs.push({ card: leg, cash: cash[0], date });
           } else if (leg.tx.date < origin || leg.tx.pending === true) continue;
@@ -1242,6 +1250,13 @@
       for (const row of refundRows) bucket(row.account, row.tx.date)?.refunds.push(row);
       for (const pair of paid) bucket(pair.card.account, pair.date || pair.card.tx.date)?.payments.push(pair);
       for (const pair of reversed) bucket(pair.card.account, pair.card.tx.date)?.reversals.push(pair);
+      // A posted Bills payment noted "(by amount)" goes to the card it names as an estimate (OD-042). With no proved receipt it pays
+      // no minimum and no purchase here; only its cash is added to what Bills paid that card (Amendment 3.11).
+      for (const leg of destinationUnconfirmed) {
+        const named = billsCash(leg.tx) && leg.tx.savingsPostingEvidence === 'posted' && payingSidePayment(leg.tx)?.byAmountCard;
+        const period = named ? bucket(named, leg.tx.date) : null;
+        if (period) (period.estimated ||= []).push(leg);
+      }
       // RF5 (NF1; owner rule: preserve known payment and cash facts). A posted payment reversal identifies the payment it
       // returns when that card, source account and cents paid it in the same pay period, on or before the reversal.
       // Same-source equal payments are the same cash, so the latest is cut (the existing order). Only an identified
@@ -1352,8 +1367,9 @@
         const tx = byRef.get(row.ref);
         const kind = classifyCurrentPeriodTransaction(tx, plan, { packet });
         return tx?.pending === false && tx.savingsPostingEvidence === 'posted'
-          && !tx.representedBill && kind.kind === 'spend' && kind.householdSpending === true
-          && !kind.tagged && !kind.needsConfirmation;
+          && !tx.representedBill && kind.householdSpending === true && !kind.tagged
+          // A charge nobody has sorted yet is a purchase in Other spending, inside the Budget (Amendments 3.3, 3.11).
+          && (kind.kind === 'unclassified' || (kind.kind === 'spend' && !kind.needsConfirmation));
       };
       const byLegDate = (a, b) => a.card.tx.date.localeCompare(b.card.tx.date)
         || String(a.card.tx.coverageRef).localeCompare(String(b.card.tx.coverageRef));
@@ -1614,12 +1630,23 @@
           // Bills' excess is Bills' own cents beyond the purchases or the part of the minimum Savings left open.
           const savingsPart = pair => !cutoffMinimum && savingsLegOf(pair.cash.tx) && !savingsMatches.has(pair) && confirmedCardPaymentNote(pair, account);
           const savingsIn = sortedPayments.reduce((sum, pair) => sum + (savingsPart(pair) ? effective.get(pair) : 0), 0);
-          const billsIn = paidIn - savingsIn;
+          // Every identified payment from Bills counts, whatever their number, sizes and order. One from Weekly takes nothing off.
+          const billsPairs = sortedPayments.filter(pair => householdCashLocationId(pair.cash.tx) !== WEEKLY_ACCOUNT_ID && !savingsPart(pair));
+          const estimated = period.estimated || [];
+          const billsIn = billsPairs.reduce((sum, pair) => sum + effective.get(pair), 0) + estimated.reduce((sum, leg) => sum + leg.cents, 0);
           const cashTarget = olderOpen + Math.max(chargeBase, (minimums[0]?.cents ?? 0) - savingsIn);
           // OD-044. A qualified, unambiguous posted note already proves
           // the destination. Its later issuer mirror is the same debit.
           const confirmedDestination = pair => pair.cash.tx !== pair.card.tx
-            || incumbentNotePays(pair.cash) === account;
+            || notePays(pair.cash) === account;
+          // Receipts nobody can tell apart leave each payment its own note: it still names this card.
+          const receiptOnly = pair => excludeMinimum(pair) && notePays(pair.cash) === account && !pair.cash.tx.cardMinimumBeforeClose
+            && !pairReturned(pair) && !returnedAfter(account, pair.cash.tx.date, pair).length;
+          // Such receipts, a payment still pending (or a posted one that looks like it, on either side) and one from Weekly are no
+          // doubt about what Bills paid this card. A refund, or a charge, that may be a copy of another row keeps its doubt.
+          const otherDoubt = ({ code, ref }) => code !== 'coverage-payment-pair-ambiguous' && byRef.get(ref)?.pending !== true
+            && !(code === 'coverage-payment-destination-unconfirmed' && householdCashLocationId(byRef.get(ref)) === WEEKLY_ACCOUNT_ID)
+            && !(code === 'coverage-replacement-ambiguous' && paymentLike(byRef.get(ref)));
           // A payment alone proves cash left Bills, not the total spent.
           // With a missing card feed the Credit fallback still reserves
           // the minimum. Do not also classify a guessed excess as debt.
@@ -1629,11 +1656,9 @@
           // single current-cycle cash obligation. The card's feed may be days old: the cash left Bills either way.
           const freshPrincipal = !cutoffMinimum && !period.refunds.length && billsIn > cashTarget
             && !unpostedInterest.has(account);
-          const principalOnly = freshPrincipal && !purchased && !period.purchases.length && sortedPayments.length > 0;
+          const principalOnly = freshPrincipal && !purchased && !period.purchases.length && sortedPayments.length + estimated.length > 0;
           const notedOnly = billsNoteOnlyPeriods.has(paymentPeriodKey(account, start));
-          const notePrincipal = notedOnly && freshPrincipal
-            && sortedPayments.length === 1 && sortedPayments[0].cash.tx === sortedPayments[0].card.tx
-            && billsNoteCard(sortedPayments[0].cash.tx) === account;
+          const notePrincipal = notedOnly && freshPrincipal;
           // CROSS-1-P (D165): a card whose feed is silent today settles its known rows as on a working day. The cash that left Bills
           // is gone either way. It opens no transfer (principalDay below).
           const silentToday = Array.isArray(packet?.syncEvidence)
@@ -1642,19 +1667,18 @@
             && ownSync[0].syncEvidence === 'proven' && !ownSync[0].reason
             && (ownSync[0].fields?.last_fetch === true || ownSync[0].fields?.plaid_last_successful_update === true)))
             && (start === currentPeriodStart || closing) && (purchased > 0 || principalOnly || (cutoffMinimum && interest > 0 && paidIn > 0))
-            && (!priorOutstanding || !(cutoffMinimum || netGroup)) && !issues.length
+            && (!priorOutstanding || !(cutoffMinimum || netGroup)) && !issues.some(otherDoubt)
             && !payDownOnly.has(account) && !cardIssues.has(account)
             && (!period.refunds.length || netGroup) && !period.reversals.length
-            && !ambiguousPaymentPeriods.has(paymentPeriodKey(account, start))
             && (!notedOnly || notePrincipal)
             && minimums.length <= 1 && minimums.every(m => !m.carriedFrom && !m.missed && !m.held)
             && (cutoffMinimum ? paidIn >= purchased : billsIn > cashTarget)
             && period.purchases.every(ordinaryPurchase)
-            && sortedPayments.every(pair => !pair.scheduled && (confirmedDestination(pair) || notePrincipal)
-              && (householdCashLocationId(pair.cash.tx) === BILLS_ACCOUNT_ID || savingsPart(pair))
+            && sortedPayments.every(pair => !pair.scheduled && confirmedDestination(pair)
+              && ([BILLS_ACCOUNT_ID, WEEKLY_ACCOUNT_ID].includes(householdCashLocationId(pair.cash.tx)) || savingsPart(pair))
               && pair.cash.tx.savingsPostingEvidence === 'posted' && pair.card.tx.savingsPostingEvidence === 'posted'
               && periodOf(pair.cash.tx.date) === start && periodOf(pair.card.tx.date) === start
-              && !returnedAfter(account, pair.cash.tx.date, pair).length && !excludeMinimum(pair));
+              && !returnedAfter(account, pair.cash.tx.date, pair).length && (!excludeMinimum(pair) || receiptOnly(pair)));
           let allocatedLater = false;
           const sharedMinimums = [];
           // TL D104/D107 (F3): minimums another household account paid. That cash is the period's own income.
@@ -1809,9 +1833,7 @@
             let beyond = left;
             // A carried line is not the period's own minimum: a payment beyond it still meets the card's next minimum early.
             // Two equal payments a few days apart leave only their receipts unmatched: each note still names this card (Amendment 3.11).
-            const receiptOnly = excluded && notePays(pair.cash) === account && !pair.cash.tx.cardMinimumBeforeClose
-              && !pairReturned(pair) && !returnedAfter(account, pair.cash.tx.date, pair).length;
-            if ((!holdRemainder || receiptOnly) && payDownOnly.has(account) && left > 0 && !minimums.some(m => !m.carriedFrom)) {
+            if ((!holdRemainder || receiptOnly(pair)) && payDownOnly.has(account) && left > 0 && !minimums.some(m => !m.carriedFrom)) {
               const { meet, due } = meetNextMinimum(beyond);
               beyond -= meet;
               payDownEarlyPart(pair, account, meet, due);
@@ -1969,31 +1991,35 @@
               purchased, total: purchased + interest, paid: Math.min(paidIn, purchased + interest),
             };
           }
-          const excessProven = ownPeriod && !allocatedLater && !state.queue.length && billsIn > targetPaid
-            && minimums.every(m => m === cutoffMinimum || m.covered === m.cents);
-          if (excessProven) {
+          const excessProven = ownPeriod && !allocatedLater && billsIn > targetPaid && (estimated.length || sortedPayments.some(receiptOnly)
+            || (!state.queue.length && minimums.every(m => m === cutoffMinimum || m.covered === m.cents)));
+          const everyday = !payDownOnly.has(account), ownMinimums = minimums.filter(m => !m.carriedFrom);
+          if (excessProven || (!everyday && estimated.length)) {
             // CROSS-1-P: read on a silent day, it still blocks a transfer as an unproved one does (below).
             if (silentToday && unmatchedPrincipalDay && (!principalDay || unmatchedPrincipalDay > principalDay)) principalDay = unmatchedPrincipalDay;
             // Date the excess on the debit that actually crossed the target.
             // The cash stock already includes it. Only the income-led close
             // needs the extra deduction, via the existing principal term.
-            let needed = targetPaid, older = olderOpen;
-            for (const pair of sortedPayments.filter(p => !savingsPart(p)).sort((a, b) => a.cash.tx.date.localeCompare(b.cash.tx.date))) {
-              const { date, coverageRef: ref } = pair.cash.tx, paid = pair.card.cents;
+            // On a pay-down card the walk above placed the proved payments; only the estimated ones are left.
+            let needed = everyday ? targetPaid : ownMinimums.reduce((sum, m) => sum + m.cents - m.covered, 0), older = everyday ? olderOpen : 0;
+            for (const { tx, cents: paid } of [...(everyday ? billsPairs.map(pair => pair.cash) : []), ...estimated]
+              .sort((a, b) => Number(estimated.includes(a)) - Number(estimated.includes(b)) || a.tx.date.localeCompare(b.tx.date))) {
+              const { date, coverageRef: ref } = tx;
               // A close compares what Bills paid with what it takes for the card itself (payDownCash), as for a pay-down card.
               const repaid = Math.min(paid, older);
               older -= repaid;
-              if (closing && paid > repaid) payDownPaid.push({ account, accountLabel: label(account), date, ref, cents: paid - repaid });
+              if ((closing || !everyday) && paid > repaid) payDownPaid.push({ account, accountLabel: label(account), date, ref, cents: paid - repaid });
               const applied = Math.min(paid, needed);
               needed -= applied;
               if (paid > applied) {
                 const excess = paid - applied;
-                const { meet, due } = !closing || minimums.length ? { meet: 0 } : meetNextMinimum(excess);
+                // An estimated payment stays reserved until confirmed (Amendment 3.2): it meets no later minimum, and the proven ones come first.
+                const { meet, due } = (everyday && !closing) || ownMinimums.length || estimated.some(leg => leg.tx === tx) ? { meet: 0 } : meetNextMinimum(excess);
                 if (meet) payDownEarly.push({ account, date, ref, due, cents: meet });
-                if (closing) continue;
+                if (closing && everyday) continue;
                 const debit = closeDebits.get(ref);
                 if (debit) debit.excess = excess;
-                payDownBeyond.push({ account, accountLabel: label(account), date, spendingCardExcess: true, cents: excess });
+                payDownBeyond.push({ account, accountLabel: label(account), date, ...(everyday ? { spendingCardExcess: true } : { ref }), cents: excess - (everyday ? 0 : meet) });
               }
             }
           }

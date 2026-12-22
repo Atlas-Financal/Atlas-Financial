@@ -50,7 +50,7 @@ for (const early of [true, 'next-period']) for (const stage of ['pending', 'post
   ok(!(r.data.plan.opening.representedEvents || []).some(row => row.id === 'invented-card-service'),
     label + ': future card purchases never acquire a cash-omit receipt from backfill');
   ok(r.packet.representedActuals.filter(row => row.id === 'invented-card-service').length
-      === (pending ? 0 : 1), label + ': only posted purchase evidence supplies an observed actual');
+      === 1, label + ': the purchase, pending or posted, supplies one observed actual');
   const advice = F.recommend(r.data.plan, r.input.asOf, r.opts);
   const target = early === true ? advice.defaultView
     : advice.payPeriodViews.find(period => period.start === '2034-10-13');
@@ -58,8 +58,8 @@ for (const early of [true, 'next-period']) for (const stage of ['pending', 'post
     label + ': the owning Budget period keeps one planned deduction');
   const bill = advice.defaultView.bills.find(row => row.id === 'invented-card-service'
     && row.date === nextMonth(r.data.plan.bills[0].firstDue));
-  ok(bill && cents(bill.planned) === 7321 && (!pending || bill.status !== 'PAID'),
-    label + ': planned amount stays intact and pending never becomes Paid');
+  ok(bill && cents(bill.planned) === 7321 && (!pending || bill.status === 'PAID'),
+    label + ': planned amount stays intact and a pending purchase pays it (OD-089)');
   ok(sim.cardPurchaseCoverage.payments.every(payment => payment.satisfiesMinimum === false),
     label + ': a purchase backfill does not settle an issuer minimum');
 }

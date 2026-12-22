@@ -1283,7 +1283,8 @@ function currentBlock(data, asOf, advice, used, settlement) {
   const action = advice?.currentPeriodAction;
   const scheduleOnly = action?.scheduledActionsOnly === true;
   const dueDay = scheduleOnly ? action.asOf : asOf;
-  const dueEvents = scheduleOnly ? scheduledPaymentEvents(action, events) : events;
+  // A bill its pending payment has paid is not due again (Forecast's own list, OD-089).
+  const dueEvents = scheduleOnly ? scheduledPaymentEvents(action, events) : events && (advice.eventsToPay || events);
   const nextDue = dueEvents ? Forecast.nextDue(dueEvents, dueDay) : null;
   const nextOut = dueEvents ? Forecast.nextPaymentOut(dueEvents, dueDay) : null;
   const active = advice?.payPeriodViews?.find(view => view.timelineRole === 'current');

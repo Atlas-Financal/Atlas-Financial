@@ -2200,8 +2200,14 @@ function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan
 // obligation rule keeps its account, a transfer rule keeps its account, and a rule linked only by payee or category
 // keeps its account pin (no tie, no widening).
 const HOUSEHOLD_CHEQUING_ACCOUNT_IDS = new Set(['chequing-a', 'chequing-b']);
+// OD-043: Bills and Weekly spend are the accounts that pay a bill. A rule that names no account lets in no other one, except the
+// card its bill is charged to; the bank's own fee on each account (two-leg-sum) is no payment from another account.
 function ruleAccountAccepts(rule, accountId, tx, plan, tied) {
-  if (!rule || !rule.atlasAccountId || accountId === rule.atlasAccountId) return true;
+  if (!rule || accountId === rule.atlasAccountId) return true;
+  if (!rule.atlasAccountId) {
+    const bill = rule.direction === 'debit' && rule.settlesWhen !== SETTLES_WHEN_TWO_LEG_SUM && plan?.bills?.find(row => row?.id === rule.eventId);
+    return !bill || HOUSEHOLD_CHEQUING_ACCOUNT_IDS.has(accountId) || accountId === bill.payingAccount;
+  }
   if (rule.direction !== 'debit' || rule.transactionKind === 'transfer') return false;
   if (!HOUSEHOLD_CHEQUING_ACCOUNT_IDS.has(rule.atlasAccountId) || !HOUSEHOLD_CHEQUING_ACCOUNT_IDS.has(accountId)) return false;
   if (!(plan && Array.isArray(plan.bills) && plan.bills.some(bill => bill && bill.id === rule.eventId))) return false;
@@ -3841,10 +3847,10 @@ function shortBillTie(rule, tx, amount, occurrence, recentPaid, input) {
 // in, or, for one known by its shop's name only, the last amount paid. The history itself is never kept, so without the answer the
 // copy could not give the same bill again. Each answer is sealed with the payments it was given for.
 function billPiecesSeal({ billId, date, usual, paid, ids }, transactions) {
-  const rows = ids.map(id => (transactions || []).filter(tx => hasPostedReceipt(tx) && String(tx.providerTransactionId) === id));
+  const rows = ids.map(id => (transactions || []).filter(tx => (tx?.pending === true || hasPostedReceipt(tx)) && String(tx.providerTransactionId) === id));
   if (rows.some(found => found.length !== 1)) return null;
   return crypto.hash('sha256', JSON.stringify([billId, date, usual, paid,
-    ...rows.map(([tx]) => [tx.providerTransactionId, tx.providerAccountId, tx.amount, tx.date, tx.currency, tx.originalName].map(String))]));
+    ...rows.map(([tx]) => [tx.providerTransactionId, tx.providerAccountId, tx.amount, tx.date, tx.currency, tx.originalName, ...(tx.pending ? ['pending'] : [])].map(String))]));
 }
 function billPiecesAnswer(hit, transactions, paid) {
   if (!hit.tiedShort && paid == null) return [];
@@ -4469,11 +4475,17 @@ function stampPendingReplacementHits(preTransactions, collapsedTransactions, inp
     }
     const postedAmount = lunchMoneyDebitAmount(link.posted.amount);
     const samePostedDate = hits[0].date === postedDate;
+    // OD-089: the posted payment takes the place of its pending row, tie included, below the plan too. One marked not verified has none.
+    if (billTieWithdrawn(survivors[0])) continue;
+    const due = scheduledOccurrence(input.plan, hits[0].id, hits[0].date);
+    const tiedShort = due.length === 1 && [survivors[0], link.pending].flatMap(tx => rules.filter(rule => rule.eventId === hits[0].id)
+      .map(rule => shortBillTie(rule, tx, postedAmount, due[0], null, { ...input, ...input.billHistory }))).find(Boolean);
     survivors[0].pendingReplacementHit = Object.assign({}, hits[0], {
       providerTransactionId: postedId,
       providerAccountId: link.posted.providerAccountId,
       observedAmount: postedAmount != null ? postedAmount : hits[0].observedAmount,
       inheritedPendingReplacement: true,
+      ...(tiedShort ? { tiedShort } : {}),
       postingDate: postedDate,
       postingDateRelation: samePostedDate
         ? (hits[0].postingDateRelation || 'same-day')
@@ -5005,7 +5017,7 @@ function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits)
       if (claimed.has(id)) continue;
       if (tx.pendingReplacementHit || tx.pendingPostedAmbiguous) continue;
       const mapping = mappingFor(accountMap, tx.providerAccountId);
-      if (!mapping?.canonical || !(rule.atlasAccountId ? ruleAccountAccepts(rule, mapping.canonical.id, tx, plan) : billPieceLinked(rule, tx))) continue;
+      if (!mapping?.canonical || !ruleAccountAccepts(rule, mapping.canonical.id, tx, plan) || !(rule.atlasAccountId || billPieceLinked(rule, tx))) continue;
       if (!ruleCurrencyQualified(tx, rule) || identityEvidenceExcluded(tx, rule)) continue;
       if (aboveRangeIdentityConflict(rule, tx) || billLinkShared(rule, tx, plan)) continue;
       const tier = transactionIdentityEvidence(tx, rule);
@@ -6316,6 +6328,34 @@ function sanitizedSameDayInboundAmbiguity(groups) {
 
 function representedEventCandidates(input) {
   return representedEventHitGroups(input).unique;
+}
+// OD-089 (owner): a pending debit pays a household bill on the evidence that settles it once it has posted. The posted matcher runs once
+// more with the pending debits standing in as posted. Posted money that pays its bill keeps it; when more pieces
+// are still to come it keeps its own row, and only the pending pieces make this one.
+function pendingBillPayments(input, posted, absentPendingIds) {
+  const { plan, transactions } = input, standIns = new Map(), pendingAmounts = new Map();
+  for (const tx of transactions || []) {
+    if (!tx || tx.pending !== true || tx.contradictoryEvidence === true || tx.pendingPostedDuplicate === true || tx.pendingPostedAmbiguous === true
+      || absentPendingIds.has(String(tx.providerTransactionId)) || !(lunchMoneyDebitAmount(tx.amount) > 0)
+      || !['household-cash', 'revolving-credit'].includes(atlasAccountRole(mappingFor(input.accountMap, tx.providerAccountId)))) continue;
+    standIns.set(tx, Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(tx)), { pending: false, savingsPostingEvidence: 'posted' }));
+    pendingAmounts.set(String(tx.providerTransactionId), lunchMoneyDebitAmount(tx.amount));
+  }
+  if (!standIns.size) return [];
+  stampRecurringFoundTransactions([...standIns.values()], input.recurringItems, input.identityRules, plan);
+  const idsOf = hit => candidateTransactionIds(hit).map(String);
+  const found = representedEventHitGroups({ ...input, transactions: transactions.map(tx => standIns.get(tx) || tx), salaryDiagnostic: null });
+  return found.unique.flatMap(hit => {
+    const bill = plan?.bills?.find(row => row?.id === hit.id), ids = idsOf(hit).filter(id => pendingAmounts.has(id));
+    if (!bill || !ids.length) return [];
+    const pieces = found.billPieces.filter(row => row.billId === hit.id && row.date === hit.date).map(row => ({ ...row, seal: billPiecesSeal(row, transactions) }));
+    const before = (posted || []).find(row => row.id === hit.id && row.date === hit.date), short = before && before.tiedShort;
+    if (!before) return [{ ...hit, pieces }];
+    if (!short || !(idsOf(before).length < short.usual) || !idsOf(before).every(id => idsOf(hit).includes(id))) return [];
+    return [{ ...hit, pieces, providerTransactionId: ids[0], providerTransactionIds: ids,
+      observedAmount: Math.round(ids.reduce((sum, id) => sum + pendingAmounts.get(id), 0) * 100) / 100,
+      tiedShort: { ...short, usual: short.usual - idsOf(before).length } }];
+  });
 }
 
 // A qualified posted receipt can be in today's stock before its nominal
@@ -7656,11 +7696,14 @@ function observeCore(input, capture) {
   stampLunchMoneyMatched(collapsed.transactions, matchingRules, planForIdentity, mapDoc,
     input.payload && input.payload.recurringItems, normalized.transactionWindow, recurringSchedules,
     preCollapseTransactions, scheduleTrustAsOf);
+  const billHistoryTransactions = billHistoryTransactionsFor(input.payload, normalized);
+  const billPieces = storedBillPieces(input.payload, collapsed.transactions);
   stampPendingReplacementHits(normalized.transactions, collapsed.transactions, {
     accountMap: mapDoc,
     plan: planForIdentity,
     identityRules,
     transactions: normalized.transactions,
+    billHistory: { billHistoryTransactions, billPieces },
   });
   // Observation has no selected current salary identity. Derive a diagnostic
   // target only if the incumbent native schedule provides one occurrence for
@@ -7674,9 +7717,7 @@ function observeCore(input, capture) {
     ? { startDate: salaryWindow.startDate, endDate: salaryWindow.endDate,
       occurrences: scheduledEventsOnRange(planForIdentity, salaryWindow.startDate, salaryWindow.endDate) }
     : undefined);
-  const billHistoryTransactions = billHistoryTransactionsFor(input.payload, normalized);
-  const billPieces = storedBillPieces(input.payload, collapsed.transactions);
-  const hitGroups = representedEventHitGroups({
+  const matcherInput = {
     transactions: collapsed.transactions,
     billHistoryTransactions,
     billPieces,
@@ -7693,7 +7734,8 @@ function observeCore(input, capture) {
     priorPostedBillReceipts: input.priorPostedBillReceipts,
     provedPayerReceipts: input.provedPayerReceipts,
     captureRetainedBillOverlaps: true,
-  });
+  };
+  const hitGroups = representedEventHitGroups(matcherInput);
   const represented = hitGroups.unique.map(c => classifyRepresentedCandidate(c, openingAsOf));
   const explicitlyPostedCounts = new Map();
   for (const raw of input.payload?.transactions || []) if (raw.is_pending === false && raw.id != null) {
@@ -7795,6 +7837,7 @@ function observeCore(input, capture) {
   const absentPendingIds = new Set((input.payload.transactions || [])
     .filter(tx => tx?.is_pending === true && tx.atlasPendingAbsentAt === pendingListAcquiredAt)
     .map(tx => String(tx.id)));
+  const pendingPayments = pendingBillPayments(matcherInput, hitGroups.unique, absentPendingIds);
   const actualsPass = sanitizedCurrentPeriodActualsPass(assembled, {
     billReturns: hitGroups.billReturns,
     accountMap: mapDoc,
@@ -7822,6 +7865,7 @@ function observeCore(input, capture) {
     retainedBillOverlaps: hitGroups.retainedBillOverlaps,
     unassignedPayroll: incomeUncertainty.unassignedPayroll,
     absentPendingIds,
+    pendingBillPayments: pendingPayments,
   });
   assembled.currentPeriodActuals = actualsPass.packet;
   if (actualsPass.otherIncomeReceipts && actualsPass.otherIncomeReceipts.length) assembled.otherIncomeReceipts = actualsPass.otherIncomeReceipts;
@@ -7830,7 +7874,8 @@ function observeCore(input, capture) {
     assembled.postedBillReceipts = hitGroups.postedBillReceipts;
   }
   // Internal to the report, for the saved copy only (live-plan).
-  if (hitGroups.billPieces?.length) assembled.billPieces = hitGroups.billPieces;
+  const billPiecesFound = (hitGroups.billPieces || []).concat(pendingPayments.flatMap(hit => hit.pieces));
+  if (billPiecesFound.length) assembled.billPieces = billPiecesFound;
   // U4: an ordinary note requires a paired credit. A whole set of equivalent
   // posted legs may prove one household minimum without an individual link.
   if (assembled.cardMinimumCategoryEvidence) {
@@ -10294,7 +10339,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const linkedLocalIds = new Set();
   // CORE1-r4 R4 (B4): local ids of payments settled by addRecurringVerifiedBillHits (internal to this pass).
   const recurringVerifiedLocalIds = new Set();
-  for (const candidate of (report && report.representedEventCandidates) || []) {
+  const pendingPayments = opts.pendingBillPayments || [];
+  for (const candidate of ((report && report.representedEventCandidates) || []).concat(pendingPayments)) {
     if (!candidate || !candidate.id || !candidate.date) continue;
     const amt = Number(candidate.observedAmount);
     if (!isFinite(amt)) continue;
@@ -10303,6 +10349,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       date: candidate.date,
       actual: Math.round(amt * 100) / 100,
       postedOn: candidate.postingDate || candidate.date,
+      ...(pendingPayments.includes(candidate) ? { pending: true, sortedPending: true } : {}),
     };
     const localIds = [];
     const seenLocal = new Set();

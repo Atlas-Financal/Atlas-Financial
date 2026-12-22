@@ -69,9 +69,9 @@ async function proveClosedExtraPayments() {
       ['160 on each side of the payday: each close its own', [...pay(160, '13'), ...pay(160, '24'), ...other], 1040, 1090],
       ['160 more from the everyday account: nothing more leaves Bills', [...pay(160, '13'), ...pay(100, '19', { from: 'chequing-b' }), ...other], 1040, 1250],
     ]) if (ownDay || !needsRepair) assert.deepEqual([savedSurplus(capture(rows, PAYDAYS[1], two)), savedSurplus(capture(rows, PAYDAYS[2], two))], [close, next], kind + name);
-    // The minimum and 15 more in ONE payment: Surplus is withheld at that close, as before; Balance After Deductions carries the 15.
+    // The minimum and 15 more in ONE payment read as in two.
     const once = capture([...pay(175, '13'), ...other], PAYDAYS[1], two);
-    assert.deepEqual([savedSurplus(once), once.content.publication.balanceAfterDeductions], [undefined, 1025], kind + '175 at once');
+    assert.deepEqual([savedSurplus(once), once.content.publication.balanceAfterDeductions], [1025, 1025], kind + '175 at once');
 
     // One minimum of 60, due Oct 27 in the next period. That period's Budget is 400: 1,400 - 400 - what is still held of the 60.
     const early = { payDown, minimums: [['travelvisa', 60, '2026-10-27']] };

@@ -53,7 +53,7 @@
   staleCardBalanceList, statementOccurrenceIdentity, sumCategoryActuals, suppliedConfidence, thisPaydayDate,
   thisPaydayDueFrom, thisPaydayPaidFrom, thisPeriodGlanceFrom, trajectoryEventsStatus, trajectoryWeakerStatus,
   transactionCoverageStatus, transactionPendingState, utilisation, viewRange, withCardBalanceFreshness,
-  withCoveredCardMinimums, withDalePayrollWalkAdjustment, withholdCommitmentCost,
+  withCoveredCardMinimums, withPendingBillCashHolds, billEventsToPay, withDalePayrollWalkAdjustment, withholdCommitmentCost,
 }) {
   // #2093 (lead ruling B5, display only): the Bills card's "Upcoming annual bills". A yearly card-paid bill marked
   // savingsGoal: false stays a bill and is not on the Savings list (Dale, 2026-11-21), so no other publication names its
@@ -165,7 +165,7 @@
     const noAdvice = cardCoverageNoAdvice(alloc.cardPurchaseCoverage);
     const todayActions = [];
     for (const bill of noAdvice ? [] : bills) {
-      if (bill.settlement === 'upcoming' && bill.date === actionDay) {
+      if ((bill.settlement === 'upcoming' || bill.partlyPaidRemainder === true) && bill.date === actionDay) {
         todayActions.push({
           kind: 'pay',
           id: bill.id,
@@ -872,7 +872,7 @@
     const carriedByItem = new Map();
     // H2-9: a card minimum the card ledger already covered with a posted payment left cash
     // once; only its uncovered remainder is still wanted (the same mapping as the walk, A4).
-    const periodEvents = withCoveredCardMinimums(plan, asOf, expandEvents(plan, asOf, periodLast, opts), opts,
+    const periodEvents = withCoveredCardMinimums(plan, asOf, withPendingBillCashHolds(plan, asOf, expandEvents(plan, asOf, periodLast, opts), opts), opts,
       { start: asOf, end: periodLast });
     const obligationKeys = new Set();
     for (const e of periodEvents) {
@@ -2442,29 +2442,28 @@
         // lookup above cannot see it. Use the existing paired receipt
         // only within its own period, never next payday's money.
         if (past && complete && !sends.length && scheduledDate && packet.observationAsOf === asOf
-            && row.minimumConfirmationSource === 'card-payment-note-and-credit'
+            && ['card-payment-note-and-credit', 'household-minimum-cohort'].includes(row.minimumConfirmationSource)
             && row.cashPaymentStatus === 'sent' && row.householdPaymentStatus === 'paid'
             && row.issuerMinimumStatus === 'satisfied' && row.cashInclusionStatus === 'included'
-            && row.settlement === 'represented' && row.cashPaid === row.planned && row.cashPaid > 0) {
+            && row.settlement === 'represented' && row.cashPaid >= row.planned && row.planned > 0) {
           observedMinimums ||= cardMinimumState(plan, asOf, opts);
           const records = observedMinimums.payments.filter(item => item.id === row.id
             && item.scheduledDate === scheduledDate && item.date === row.date);
-          const [paid] = records;
+          // Only the minimum settles here. What was sent beyond it is deducted on its own (Amendment 3.11).
           // The receiving side has its own date. A debit at the end of
           // the period cannot borrow issuer satisfaction from tomorrow.
           receiptCoverage ||= cardCoverageState(plan, asOf, opts);
           const paired = (receiptCoverage.payments || []).filter(payment =>
             payment.minimumOccurrences?.some(part => part.obligationId === row.id
               && part.scheduledDate === scheduledDate));
-          if (observedMinimums.status === 'ready' && records.length === 1
-              && receiptCoverage.status === 'ready' && paired.length === 1
-              && paired[0].status === 'reconciled' && paired[0].minimumOccurrences.length === 1
-              && paired[0].amount === row.cashPaid && paired[0].minimumOccurrences[0].amount === row.cashPaid
-              && savingsDate(paired[0].date) && paired[0].date >= period.start && paired[0].date <= through
-              && paid.minimumConfirmationSource === row.minimumConfirmationSource && paid.cashPaid === row.cashPaid
-              && paid.cashInclusionStatus === 'included' && paid.issuerMinimumStatus === 'satisfied'
-              && paid.cashSentOn === row.cashSentOn && savingsDate(paid.cashSentOn)
-              && paid.cashSentOn >= period.start && paid.cashSentOn <= through) sends = records;
+          const within = day => savingsDate(day) && day >= period.start && day <= through;
+          if (observedMinimums.status === 'ready' && records.length && receiptCoverage.status === 'ready'
+              && paired.every(payment => payment.status === 'reconciled' && payment.minimumOccurrences.length === 1 && within(payment.date))
+              && roundCent(paired.reduce((sum, payment) => sum + payment.minimumOccurrences[0].amount, 0)) === row.planned
+              && records.every(paid => paid.minimumConfirmationSource === row.minimumConfirmationSource
+                && paid.cashInclusionStatus === 'included' && paid.issuerMinimumStatus === 'satisfied' && within(paid.cashSentOn))
+              && roundCent(records.reduce((sum, paid) => sum + paid.cashPaid, 0)) === row.cashPaid)
+            sends = [{ ...records[0], cashPaid: row.planned }];
         }
         const nativeMinimum = sends.length || obligation && (row.cashPaymentStatus === 'sent'
           || obligation.sentPayments != null && (!Array.isArray(obligation.sentPayments)
@@ -3895,7 +3894,9 @@
         // Named joint-cash obligations already in `zero.events` on the next
         // payday and the following calendar day. Derived, not stored, and not
         // a second horizon: the weekly search and the balances are unchanged.
-        nearBoundary: nearBoundaryObligations(zeroSim.events, asOf, payFloor),
+        // The walk's events without the bills a pending payment has paid: that cash is still to leave, the bill is not due again.
+        eventsToPay: billEventsToPay(plan, viewSim.events, asOf, planOptions),
+        nearBoundary: nearBoundaryObligations(billEventsToPay(plan, zeroSim.events, asOf, planOptions), asOf, payFloor),
         paydayAllocation: alloc,
         // Trust tags for the payday instruction shell (AMANDA SLICE 1).
         // Composed above from the incumbent allocation plus the buffer.

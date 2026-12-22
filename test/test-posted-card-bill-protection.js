@@ -31,8 +31,8 @@ for (const early of [true, 'next-period']) {
       mode + '/' + early + ': no payment allocation is invented');
     const bill = r.advice.defaultView.bills.find(row => row.id === 'invented-card-service'
       && row.date === (early === true ? '2034-11-03' : '2034-10-14'));
-    ok(bill && cents(bill.planned) === 7321 && (mode === 'posted' || bill.status !== 'PAID'),
-      mode + '/' + early + ': scheduled amount remains; pending never appears paid');
+    ok(bill && cents(bill.planned) === 7321 && (mode === 'posted' || bill.status === 'PAID'),
+      mode + '/' + early + ': scheduled amount remains; a pending purchase pays it (OD-089)');
     const target = early === true ? r.advice.defaultView
       : r.advice.payPeriodViews.find(p => p.start === '2034-10-13');
     ok(target && cents(target.balanceAfterDeductions) === -7321,
@@ -57,9 +57,8 @@ for (const mode of ['pending', 'posted']) {
     row.id === 'invented-card-service' && row.date === '2034-10-03');
   ok(cents(r.simulate(1).ending - r.simulate(1).requiredCashFloor) === 42679,
     mode + ': incumbent overdue behavior protects once');
-  ok(bill && (mode === 'posted' ? bill.status === 'PAID'
-    : bill.status !== 'PAID' && bill.actual === null && bill.settlement === 'unverified'),
-    mode + ': active Budget retains the honest settlement status');
+  ok(bill && bill.status === 'PAID' && bill.actual === 73.21 && bill.settlement === 'represented',
+    mode + ': active Budget reads the purchase as the bill\'s payment');
 }
 for (const mode of ['wrong-merchant', 'wrong-amount', 'wrong-account', 'authorization',
   'duplicate', 'foreign-currency', 'insufficient-backing']) {

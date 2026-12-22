@@ -1,8 +1,9 @@
 'use strict';
 // Equal payments to one card on nearby days, every one noted to that card, with the card's own receipts. Each receipt is near every
 // debit, so none could be told apart and the whole page was held. Which receipt answers which debit changes no figure: each takes a
-// debit of its own day, and a debit whose receipt has not arrived yet is counted by its note. A debit with no note counts once as
-// unidentified (Amendment 3.3, decision 2); the other shapes below stay held.
+// debit of its own day, and a debit whose receipt has not arrived yet is counted by its note, also when it
+// arrives late (Amendment 3.11). A debit with no note counts once as unidentified (Amendment 3.3, decision 2). Payments from two
+// accounts over two days stay held.
 // Invented data, hand figures, in the world of card-reversed-payment-replaced: groceries 150, card one minimum 160, card two 50.
 // Nothing paid: Surplus 0 - 150 - 160 - 50 = -360, left after deductions 1000 - 360 = 640. Cash beyond a minimum lowers each once.
 const assert = require('node:assert/strict');
@@ -74,13 +75,18 @@ async function proveEqualPaymentsOwnDay() {
     one: { paidBack: 160, still: 0, covered: true, deducted: 160 }, two: unpaidTwo, bills: { one: ['PAID', 0], two: ['still due', 50] },
     held: [] }, 'one debit has no note');
 
+  // Every debit names card one, so it paid card one, whichever receipt answers it. Two of 160: 160 beyond the minimum, -360 - 160 = -520,
+  // left 480. Three: 320 beyond, -680, left 320.
+  for (const [name, rows, surplus, left] of [
+    ['every receipt a day after its debit', [sent(160, D1), sent(160, D2), receipt(160, D2), receipt(160, D3)], -520, 480],
+    ['both receipts on the day after both debits', [sent(160, D1), sent(160, D1), receipt(160, D2), receipt(160, D2)], -520, 480],
+    ['two receipts on one day, debits on two', [sent(160, D1), sent(160, D2), receipt(160, D1), receipt(160, D1)], -520, 480],
+    ['an earlier debit still has no receipt', [sent(160, D1), sent(160, D2), receipt(160, D2)], -520, 480],
+    ['one receipt for two debits of its day', [sent(160, D1), sent(160, D1), sent(160, D2), receipt(160, D1)], -680, 320],
+  ]) for (const order of [rows, [...rows].reverse()]) assert.deepEqual((await read(order)).page, ready(surplus, left), name);
+
   // Still held, as before.
   for (const [name, rows] of Object.entries({
-    'every receipt a day after its debit': [sent(160, D1), sent(160, D2), receipt(160, D2), receipt(160, D3)],
-    'both receipts on the day after both debits': [sent(160, D1), sent(160, D1), receipt(160, D2), receipt(160, D2)],
-    'two receipts on one day, debits on two': [sent(160, D1), sent(160, D2), receipt(160, D1), receipt(160, D1)],
-    'an earlier debit still has no receipt': [sent(160, D1), sent(160, D2), receipt(160, D2)],
-    'one receipt for two debits of its day': [sent(160, D1), sent(160, D1), sent(160, D2), receipt(160, D1)],
     'two household accounts over two days': [sent(100, D1, 'savings'), sent(100, D2), receipt(100, D1), receipt(100, D2)],
   })) {
     const { page } = await read(rows);

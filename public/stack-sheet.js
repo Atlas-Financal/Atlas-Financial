@@ -146,7 +146,7 @@
     const earlier = asOf ? list.filter(e => e !== match && (!keyed || e.occurrence !== identity) && e.date < bill.date && e.date <= asOf) : [];
     const linked = (kicker === 'Bill' || kicker === 'Mortgage') && v.role === 'active' && !v.capturedClose && entry?.paidConfirmed === true
       ? window.BillDetail?.evidence?.(bill, ctx.data)?.payments || [] : [];
-    const history = linked.filter(payment => !payment.pending).map(payment => ({
+    const history = linked.filter(payment => !payment.pending || paidAtFirstEvidence(bill)).map(payment => ({
       date: payment.date, amount: payment.amount, amountBasis: 'posted-actual',
       trust: entry.trust, paidState: 'paid', paidConfirmed: true,
     })).concat(earlier);

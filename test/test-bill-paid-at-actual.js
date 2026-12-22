@@ -2,7 +2,7 @@
 /* D126: a payment tied to a bill by a note, a recurring link or payee history pays that bill at what was paid: nothing still
  * owed, not in Other spending. Payee history alone does so only within 10 percent of the plan or inside the range of the bill's own
  * earlier payments. Several payments tied to one occurrence add up. The amount alone never ties, a pending payment
- * pays nothing, and a bill marked fixed keeps its remainder.
+ * pays as a posted one does (OD-089), and a bill marked fixed keeps its remainder.
  * D136: when the bill's own past occurrences were paid in more than one piece, the rest of the plan stays held after the first
  * piece until the next one arrives.
  * Invented world, real Live observation and Stack page: pay 1,400, Budget 400 (fully spent), one bill planned at 90.
@@ -66,7 +66,7 @@ for (const [name, rows, options, expected] of [
   ['40 and 50 by payee history', [paid(40, '2026-10-12'), paid(50, '2026-10-13')], { history: past }, ['hydro Paid Oct 13 $90 ✓', 90, 0, 910]],
   ['30 and 40 at the same payee are not the usual 90', [paid(30, '2026-10-12'), paid(40, '2026-10-13')], { history: past }, ['hydro Due Oct 12 $90', 90, 70, 840]],
   ['84 with no tie', [paid(84, '2026-10-12', { payee: 'Invented hardware shop' })], {}, ['hydro Due Oct 12 $90', 90, 84, 826]],
-  ['84 pending with the note', [paid(84, '2026-10-12', { ...note, pending: true })], {}, ['hydro Due Oct 12 $90', 90, 0, 910]],
+  ['84 pending with the note (OD-089)', [paid(84, '2026-10-12', { ...note, pending: true })], {}, ['hydro $84 ✓', 84, 0, 916]],
   ['84 for one of two bills with one payee', [paid(84, '2026-10-12')], { history: past, bills: [BILL, TWIN] },
     ['cabin hydro Due Oct 12 $90 + hydro Due Oct 12 $90', 180, 84, 736]],
   ['40, the bill was always paid whole', [paid(40, '2026-10-12', note)], { history: past }, ['hydro Paid Oct 12 $40 ✓', 40, 0, 960]],

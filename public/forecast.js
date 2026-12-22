@@ -8532,7 +8532,7 @@
           ? { actual: covered.evidence.paid ?? covered.evidence.covered, remaining: 0, settlement: 'represented', minimumCoverage: covered.evidence }
           : { actual: covered.evidence.covered, remaining: (covered.due - covered.covered) / 100,
             minimumCoverage: covered.evidence } : {}),
-        ...occurrenceTrustFields(e),
+        ...occurrenceTrustFields(e), ...pendingBillAnswer(plan, e, asOf, opts),
       });
     }
     // A settlement-uncertain commitment whose link was already effective
@@ -8758,7 +8758,7 @@
       const bill = byKey.get((item.id || '') + '@' + item.date);
       // D2: a fixed bill paid in part is still due this payday for its remainder.
       if (bill && bill.settlement === 'represented' && bill.partlyPaidRemainder !== true) continue;
-      const amount = roundCent(alloc ? item.amount : item.planned);
+      const amount = roundCent(!alloc ? item.planned : bill && bill.partlyPaidRemainder ? bill.remaining : item.amount);
       const remaining = bill && bill.remaining != null ? bill.remaining : amount;
       items.push({
         id: item.id,
@@ -8767,7 +8767,7 @@
         date: item.date,
         planned: amount,
         amount,
-        allocated: item.allocated != null ? item.allocated : null,
+        allocated: item.allocated != null ? Math.min(item.allocated, amount) : null,
         remaining,
         actual: bill && (alloc || bill.settlement === 'represented') && bill.actual != null ? bill.actual : null,
         settlement: (bill && bill.settlement) || item.settlement,
@@ -9059,10 +9059,10 @@
       const amt = -e.amount;
       if (!(amt > EPSILON)) continue;
       const paid = !!(e.id && represented.has(e.id + '@' + e.date));
-      let settlement;
-      let actual;
-      let remaining;
-      if (paid) {
+      const pending = pendingBillAnswer(plan, e, asOf, opts);
+      let settlement, actual, remaining;
+      if (pending) ({ settlement, actual, remaining } = pending);
+      else if (paid) {
         settlement = 'represented';
         actual = observedActual(observed, e.id, e.date);
         remaining = 0;
@@ -9075,7 +9075,7 @@
         actual = null;
         remaining = roundCent(amt);
       }
-      const raw = paid && actual != null ? actual : (remaining != null ? remaining : amt);
+      const raw = (paid || pending) && actual != null ? actual : (remaining != null ? remaining : amt);
       const status = glanceBillStatus(settlement, asOf, e.date);
       const trustedBasis = paid ? observedSettlementBasis(observed, e.id, e.date) : null;
       push({
@@ -12677,9 +12677,9 @@
     if (row.planned != null && isFinite(Number(row.planned))) planned = Math.abs(Number(row.planned));
     else if (row.amount != null && isFinite(Number(row.amount))) planned = Math.abs(Number(row.amount));
     // A sorted pending payment (OD-089, owner decision #2005) is final and its debit is leaving Bills: the plan deducts what it
-    // is, never less than what is leaving. At or below the plan it keeps the plan, as a posted one does (errs low, never high).
+    // is, below the plan too when its row carries the bill-paid tie, as a posted one does. Without the tie it keeps the plan.
     const actual = billObservedPaidAmount(row, asOf, opts) ?? billSortedPendingAmount(row);
-    if (actual != null && billPaymentVerified(row, asOf, opts)) return actual;
+    if (actual != null && (billPaymentVerified(row, asOf, opts) || sortedPendingBillActual(opts, row)?.paidTie === true)) return actual;
     if (planned == null) return actual != null ? actual : 0;
     return actual != null && actual > planned ? actual : planned;
   }
@@ -19017,7 +19017,7 @@
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, pendingBillReplacement, withPendingBillCashHolds,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, sortedPendingBillActual, pendingBillAnswer, pendingBillReplacement, withPendingBillCashHolds,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-bills') : root.ForecastBills);
 

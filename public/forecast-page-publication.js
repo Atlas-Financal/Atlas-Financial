@@ -2773,8 +2773,9 @@
     // differing posted payment is not confirmed (until Grok Bot verifies it).
     // Or verified by Grok Bot's "bill verified" note on that posted payment (billPaymentVerified), at any amount.
     // Or a posted payment of another amount that the Bills figures count as it was paid (stackBillPostedOffPlanPaid), which
-    // the Bills card checks, so the sheet checks it too.
-    const paidConfirmed = row.paidState === 'paid' && basis === 'posted-actual' && amount !== null
+    // the Bills card checks, so the sheet checks it too. A pending payment that pays its bill (OD-089) reads as a posted one.
+    const pendingPaid = row.stackBillPaid === true && row.stackBillPaymentEvidence === 'sorted-pending';
+    const paidConfirmed = pendingPaid || row.paidState === 'paid' && basis === 'posted-actual' && amount !== null
       && (Math.round(amount * 100) === stackBillPlannedCents(row) || row.billPaymentVerified === true
         || (row.stackBillPaid === true && row.stackBillPaymentEvidence === 'posted-differs'));
     return { date: row.date, amount, amountBasis: actual ? basis : 'schedule', trust, paidState: row.paidState,

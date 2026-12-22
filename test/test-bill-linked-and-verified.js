@@ -4,7 +4,7 @@
  * payments, up to five days before or after the due date, also across a payday; and the close is saved. The link alone does the same,
  * but not above one and a half times the plan (#2097). A "bill verified" line that names the bill does it too, on a row that could not
  * be linked; the bare line leaves the row to its payee's history, as without it. "bill not verified" as the last line withdraws it, an
- * item shared by two bills names neither, and a pending payment pays nothing (D125).
+ * item shared by two bills names neither, and a pending payment pays the bill as a posted one does (OD-089).
  * Invented world: pay 1,000, Groceries 200 of 200 spent, one bill "Invented hydro" planned at 120, due Oct 14.
  * By hand: Surplus = 800 - Bills - Other spending. `node test/test-bill-linked-and-verified.js` */
 const test = require('node:test');
@@ -104,9 +104,9 @@ for (const [name, rows, world, ...expected] of [
   ['the same, three days late', [paid(112, '17')], { bills: [bill(), cabin(ITEM)] }, 'cabin Due Oct 14 $90 + ' + DUE, 478, WAITS],
   ['112, "bill not verified" as the last line', [paid(112, '14', twice('bill verified\nbill not verified'))], {}, DUE, 568, WAITS],
   ['the same, three days late', [paid(112, '17', twice('bill verified\nbill not verified'))], {}, DUE, 568, WAITS],
-  ['pending 120, tagged', [paid(120, '14', TAG, { pending: true })], {}, DUE + ' …', 680, WAITS],
-  ['pending 112, tagged, three days late', [paid(112, '17', TAG, { pending: true })], {}, DUE + ' …', 680, WAITS],
-  ['pending 150, tagged: more than the plan is spending until it posts', [paid(150, '14', TAG, { pending: true })], {}, DUE, 530, WAITS],
+  ['pending 120, tagged (OD-089)', [paid(120, '14', TAG, { pending: true })], {}, 'hydro $120 ✓', 680, 680],
+  ['pending 112, tagged, three days late (OD-089)', [paid(112, '17', TAG, { pending: true })], {}, 'hydro $112 ✓', 688, 688],
+  ['pending 150, tagged, more than the plan (OD-089)', [paid(150, '14', TAG, { pending: true })], {}, 'hydro $150 ✓', 650, 650],
   ['two tagged payments of the whole bill, two and three days late', [paid(120, '16'), paid(120, '17')], {}, PAID(120, 16), 560, 560],
   ['two tagged payments of 112 for one due date', [paid(112, '14'), paid(112, '19')], {}, PAID(224, 19), 576, 576],
 ]) test(name, async () => {

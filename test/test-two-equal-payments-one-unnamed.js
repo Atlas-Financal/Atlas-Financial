@@ -71,11 +71,12 @@ async function read(rows, { silent = false, payDownOnly } = {}) {
   // One receipt too few: which payment it belongs to is not this card's doubt alone, so nothing is released (unchanged).
   check('two payments and one receipt stay held', (await read([paid(160, day), named(160, '2026-09-20'), receipt(160, day)])).coverage, 'unavailable');
 
-  // A note that names the card by the amount alone names nobody, and is on no list of unnamed payments either: held as before, never 640.
+  // A note that names the card by the amount alone (OD-042) still says which card the cash went to: it counts once, 480 and never 640
+  // (Amendment 3.11), and ticks no minimum by itself.
   const guessed = date => paid(160, date, 'card payment: Travel Visa (by amount)');
   for (const [name, debits] of [['the second', [named(160, day), guessed('2026-09-20')]], ['the first', [guessed(day), named(160, '2026-09-20')]]]) {
-    const held = await read([...debits, receipt(160, day), receipt(160, '2026-09-20')]);
-    check(`${name} of two named by the amount alone: held`, [held.coverage, held.surplus, held.left], ['unavailable', null, null]);
+    const counted = await read([...debits, receipt(160, day), receipt(160, '2026-09-20')]);
+    check(`${name} of two named by the amount alone: counted once`, [counted.coverage, counted.surplus, counted.left], ['ready', -520, 480]);
   }
 
   // The return that only the card shows gives no cash back, on a working day and on a silent one.

@@ -161,13 +161,24 @@ async function proveBillOffDueDateEvidence() {
   expectSettled(read('bill-renamed', 4, { history: false, configure(_input, { current }) {
     current.notes = 'item: ' + ITEM_NAME;
   } }), 4, 'generic item note without earlier posts');
-  expectUnsettled(read('bill-weekly', 4, { history: false, configure(_input, { current }) {
+  // OD-043 names Bills and Weekly spend as the accounts that pay a bill, and OD-050 calls it paid at what was posted: with the note
+  // a debit from Weekly settles it. From any other account the bill stays due, note or not.
+  expectSettled(read('bill-weekly', 4, { history: false, configure(_input, { current }) {
     current.notes = 'bill paid: ' + ITEM_NAME;
-  } }), 'exact paid note on the wrong account');
+  } }), 4, 'exact paid note from the Weekly spend account');
+  expectUnsettled(read('bill-weekly', 4, { history: false, configure(_input, { current }) {
+    Object.assign(current, { notes: 'bill paid: ' + ITEM_NAME, plaid_account_id: providerId('pool') });
+  } }), 'exact paid note from the Savings account');
 
   const pending = read('bill-due-late-1', 4, { pending: true, readDay: 4 });
   assert.equal(pending.rawCurrent.is_pending, true);
-  expectUnsettled(pending, 'visible pending debit');
+  // OD-089 (owner): a pending payment counts as paid. This debit is tied by the evidence that settles it once it has posted, so it pays
+  // the bill now; it is still no posted settlement candidate.
+  assert.deepEqual(pending.candidates, [], 'visible pending debit produces no posted settlement candidate');
+  assert.deepEqual(pending.settlements.map((row) => [row.postedOn, Math.round(row.actual * 100), row.pending]), [[date(4), CENTS, true]],
+    'visible pending debit produces one pending link for the journal amount');
+  assert.equal(pending.bill.stackBillPaid, true, 'visible pending debit marks the bill paid');
+  assert.equal(Math.round(pending.bill.remaining * 100), 0, 'visible pending debit leaves no amount due');
   const disappeared = read('bill-due-late-1', 4, { pending: true });
   assert.equal(disappeared.rawCurrent, undefined);
   expectUnsettled(disappeared, 'disappearing pending debit');

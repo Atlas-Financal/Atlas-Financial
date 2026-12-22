@@ -496,7 +496,8 @@ function nearDueBillCandidateIds(collapsed, opts, linkedLocalIds, existingLocalI
   // debit near it (typically that pending charge posting days later without a
   // provider link) is still held To confirm on the bill. Counting it as
   // spending while the bill is reserved would deduct the payment twice.
-  const settled = new Set((representedActuals || []).filter(row => row && row.id && row.date && row.pending !== true)
+  // A pending payment that pays its bill (OD-089) settles it: an equal debit beside it with no link to it is a second one, and counts.
+  const settled = new Set((representedActuals || []).filter(row => row && row.id && row.date && (row.pending !== true || row.sortedPending === true))
     .map(row => row.id + '@' + row.date));
   // The occurrences only a pending-only row stands on. A debit held To confirm
   // on one of them carries pendingOnlyOccurrence: the pending copy and the
@@ -1041,8 +1042,8 @@ function pendingOnlyBillActuals(collapsed, opts, representedActuals, existingLoc
       && !isCardPaidPlanBill(plan, hits[0].id);
     const fellOff = !!(absent && tx.providerTransactionId != null && absent.has(String(tx.providerTransactionId)));
     // A fell-off pre-authorisation is not a payment. Keep the link so the debit is not spent beside the bill.
-    // A pending debit never pays a household bill, whatever ties it (link, tag, note, payee or category): it is linked, counted once
-    // and the bill stays due until it posts (D125).
+    // A pending debit that pays its household bill has its row already (OD-089, pendingBillPayments). One that does not is linked, counted
+    // once and the bill stays due.
     let disposition = null;
     if (householdBill && fellOff) disposition = 'mismatch';
     else if (householdBill) disposition = 'unsorted';
