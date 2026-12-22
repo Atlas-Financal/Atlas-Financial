@@ -141,7 +141,7 @@ async function proveReversedPaymentReplaced() {
   const T = 'Triangle Mastercard', stray = reversal(100, '2026-09-25');
   for (const [label, rows, surplus, left, options] of [['160 and 15', [...pay(160, PAID), ...pay(15, AGAIN)], -375, 625],
     ['one payment of 220', pay(220, PAID), -420, 580],
-    ['a manual card', [manual(160, PAID, T), manual(15, AGAIN, T)], -360, 625, { card: 'triangle', payDownOnly: ['triangle', 'mbna'] }]]) {
+    ['a manual card', [manual(160, PAID, T), manual(15, AGAIN, T)], -375, 625, { card: 'triangle', payDownOnly: ['triangle', 'mbna'] }]]) {
     assert.deepEqual((await read(rows, options)).page, READY(surplus, left), label + ': before the reversal');
     assert.deepEqual((await read([...rows, stray], options)).page, READY(surplus, left), label + ': an unidentified reversal raises nothing');
   }
@@ -178,10 +178,10 @@ async function proveReversedPaymentReplaced() {
   assert.deepEqual([arrears.page.coverage, arrears.held, arrears.page.surplus], ['ready', [], 640], 'a closed period payment reversed: 160 is owed again');
 
   // (8) A manual pay-down-only card (new activity there is normally unexpected): the same example gives the same card figures. On such a
-  // card the 15 beyond the minimum comes off what is left (640 - 15 = 625), as it does with no reversal; Surplus reads minimums only.
+  // card the 15 beyond the minimum comes off once (Amendment 3.11), as it does with no reversal: Surplus -360 - 15 = -375, left 625.
   const byHand = [manual(160, PAID, 'Triangle Mastercard'), reversal(160, REVERSED), cashBack(160, REVERSED, { category_name: 'Credit Card Payment' }),
     manual(160, AGAIN, 'Triangle Mastercard'), manual(15, AGAIN, 'Triangle Mastercard'), manual(20, PART)];
-  same(await read(byHand, { card: 'triangle', payDownOnly: ['triangle', 'mbna'] }), { page: READY(-360, 625), held: [], two: PART_TWO,
+  same(await read(byHand, { card: 'triangle', payDownOnly: ['triangle', 'mbna'] }), { page: READY(-375, 625), held: [], two: PART_TWO,
     one: { paidBack: 175, still: 0, covered: true, deducted: 160 }, bills: { one: ['PAID', 0], two: ['still due', 30] } }, 'a manual pay-down card');
 
   // (9) 200 paid, 40 beyond the minimum: -400 and 600. Then each side of the reversal arrives on its own day.

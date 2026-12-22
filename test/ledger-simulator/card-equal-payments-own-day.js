@@ -1,7 +1,8 @@
 'use strict';
 // Equal payments to one card on nearby days, every one noted to that card, with the card's own receipts. Each receipt is near every
 // debit, so none could be told apart and the whole page was held. Which receipt answers which debit changes no figure: each takes a
-// debit of its own day, and a debit whose receipt has not arrived yet is counted by its note. Anything else stays held.
+// debit of its own day, and a debit whose receipt has not arrived yet is counted by its note. A debit with no note counts once as
+// unidentified (Amendment 3.3, decision 2); the other shapes below stay held.
 // Invented data, hand figures, in the world of card-reversed-payment-replaced: groceries 150, card one minimum 160, card two 50.
 // Nothing paid: Surplus 0 - 150 - 160 - 50 = -360, left after deductions 1000 - 360 = 640. Cash beyond a minimum lowers each once.
 const assert = require('node:assert/strict');
@@ -67,12 +68,17 @@ async function proveEqualPaymentsOwnDay() {
     one: { paidBack: 160, still: 0, covered: true, deducted: 160 }, two: unpaidTwo,
     bills: { one: ['PAID', 0], two: ['still due', 50] }, held: [] }, 'one payment on each side of payday');
 
+  // One of the two has no note: it counts once as unidentified (3.3, decision 2) and nothing is held. By hand both 160s left Bills and
+  // the minimum is 160: Surplus -360 - 160 = -520, left 1000 - 520 = 480. The card shows the noted 160 paid back.
+  assert.deepEqual(all(await read([sent(160, D1), plain(sent(160, D2)), receipt(160, D1), receipt(160, D2)])), { page: ready(-520, 480),
+    one: { paidBack: 160, still: 0, covered: true, deducted: 160 }, two: unpaidTwo, bills: { one: ['PAID', 0], two: ['still due', 50] },
+    held: [] }, 'one debit has no note');
+
   // Still held, as before.
   for (const [name, rows] of Object.entries({
     'every receipt a day after its debit': [sent(160, D1), sent(160, D2), receipt(160, D2), receipt(160, D3)],
     'both receipts on the day after both debits': [sent(160, D1), sent(160, D1), receipt(160, D2), receipt(160, D2)],
     'two receipts on one day, debits on two': [sent(160, D1), sent(160, D2), receipt(160, D1), receipt(160, D1)],
-    'one debit has no note': [sent(160, D1), plain(sent(160, D2)), receipt(160, D1), receipt(160, D2)],
     'an earlier debit still has no receipt': [sent(160, D1), sent(160, D2), receipt(160, D2)],
     'one receipt for two debits of its day': [sent(160, D1), sent(160, D1), sent(160, D2), receipt(160, D1)],
     'two household accounts over two days': [sent(100, D1, 'savings'), sent(100, D2), receipt(100, D1), receipt(100, D2)],

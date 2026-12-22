@@ -94,7 +94,8 @@ function mutantResults(from, to) {
   // A mutant that makes the page code throw is caught as surely as one that changes a result.
   return res.status === 0 ? JSON.parse(res.stdout) : 'CRASH: ' + res.stderr.split('\n').find(line => /Error/.test(line));
 }
-const statuses = () => scenarios().map(([name, s]) => [name, s.coverage.status]);
+// A mutant shows in the hold or in a figure: a debit nobody noted is not held, so the status alone would miss its guard.
+const statuses = () => scenarios().map(([name, s]) => [name, s.coverage.status, s.period.stackSummary.surplus.amount, s.period.fromTodayFunding.availableNow]);
 
 async function proveEqualPaymentsPairOneToOne() {
   const all = scenarios();
@@ -133,7 +134,17 @@ async function proveEqualPaymentsPairOneToOne() {
   held(byName['one debit, two receipts'], 'one debit, two receipts');
   held(byName['two debits, three receipts'], 'two debits, three receipts');
   assert.equal(byName['different amounts pair normally'].coverage.status, 'ready', 'unequal amounts are two unique pairs, not a cohort');
-  for (const name of ['a whole side shifted across the period boundary', 'a whole side shifted to a nearby day', 'both debits have no note', 'one debit has no note', 'one debit noted to another card', 'first debit noted to another card, second to this one', 'one receipt on another day', 'one receipt pending']) assert.equal(byName[name].coverage.status, 'unavailable', name + ': stays held');
+  for (const name of ['a whole side shifted across the period boundary', 'a whole side shifted to a nearby day', 'one debit noted to another card', 'first debit noted to another card, second to this one', 'one receipt on another day', 'one receipt pending']) assert.equal(byName[name].coverage.status, 'unavailable', name + ': stays held');
+
+  // A debit nobody noted, among equal receipts on one card with no reading, counts once as unidentified (Amendment 3.3, decision 2; the
+  // doubt stays on that card, 3.1-1): not held, money available withheld (3.3, decision 4). Surplus by hand: both unnoted 850 - 105 - 105
+  // = 640, the 80 still reserved. One noted: the 25 above the 80 comes off (3.11), 825 - 105 = 720, nothing reserved.
+  for (const [name, surplus, unnamed, reserved] of [['both debits have no note', 640, 210, 80], ['one debit has no note', 720, 105, 0]]) {
+    const s = byName[name];
+    assert.deepEqual([s.coverage.status, (s.coverage.issues || []).length, s.period.stackSummary.surplus.amount,
+      s.period.stackSummary.surplus.unassignedPayments, s.coverage.reservedCash, s.period.fromTodayFunding.availableNow,
+      s.period.householdBudget[0].spent], ['ready', 0, surplus, unnamed, reserved, null, 80], name);
+  }
 
   // MUTANTS: each guard, removed, must flip an expectation above.
   const baseline = JSON.stringify(statuses());

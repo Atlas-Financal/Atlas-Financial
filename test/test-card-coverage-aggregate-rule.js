@@ -242,21 +242,28 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 // 6b. Codex P1 on #849: a card payment from Weekly after a Bills-to-Weekly
 // transfer must not release household protection already counted as Weekly
 // funding. Lead dispatch U3 (census 11) reconciles it: the payment covers the
-// card once. #1916 (Grok Bot, rule 17): only a debit from Bills meets the Bills
-// minimum, so the Weekly payment covers the 80 purchase and the other 125 is prior
-// debt; its non-household share (125) comes off the 205 Weekly funding. Hand-derived:
-// available now = Bills 295 + Weekly 0 - 25 minimum (still due from Bills) - 70
-// groceries left = 200; Bills period end = 295 - 25 - (150 - (205 - 125)) = 200.
-// The two views agree.
+// card once.
+// Without a note the payment is unnamed, and the card has no reading that day.
+// The card's receipt still covers the 80 bought and pays 125 of earlier debt,
+// and the 25 minimum is still to leave Bills at period end (295 - 25 - 70 = 200),
+// but money available is withheld (Amendment 3.3, decision 4).
+// With a note naming the card the same payment also meets the minimum: any account
+// may pay one (manual 17.5). Available now = Bills 295 - 70 groceries left = 225,
+// and Bills period end is the same.
 {
-  const s = run(world([['card', 80, null, 'purchase'],
+  const rows = notes => [['card', 80, null, 'purchase'],
     ['bills', 205, null, 'cash', { payee: 'AB123 TFR-TO 0000', original_name: 'AB123 TFR-TO 0000', category_name: 'Transfer' }],
     ['weekly', -205, null, 'cash', { payee: 'AB123 TFR-FR 0000', original_name: 'AB123 TFR-FR 0000', category_name: 'Transfer' }],
-    ['weekly', 205, null, 'cash'], ['card', -205, null, 'credit']]));
+    ['weekly', 205, null, 'cash', { notes }], ['card', -205, null, 'credit']];
+  const s = run(world(rows(null)));
   ready(s, 0, 'a Weekly-funded card payment covers the card once');
   assert.deepEqual([s.coverage.payments[0].minimumPayment, s.coverage.payments[0].backfill, s.coverage.payments[0].cardPayment], [0, 80, 125]);
-  available(s, 200, 'Weekly-funded: available now');
-  assert.equal(s.period.billsAccountPeriodBalance.amount, 200, 'Weekly-funded: Bills period end agrees');
+  available(s, null, 'Weekly payment without a note: available now is withheld');
+  assert.equal(s.period.billsAccountPeriodBalance.amount, 200, 'Weekly-funded: Bills period end');
+  const named = run(world(rows('card payment: Travel Visa')));
+  ready(named, 0, 'a named Weekly payment covers the card once');
+  available(named, 225, 'named Weekly payment: available now');
+  assert.equal(named.period.billsAccountPeriodBalance.amount, 225, 'named Weekly payment: Bills period end agrees');
 }
 // 7. A foreign-currency row withholds.
 {
