@@ -159,7 +159,8 @@
   // payment carries the bill-paid tie on every entry. Grok Bot, rule 17 (Plan #6, 2026-11-25): the tie is the Lunch Money
   // recurring-item match or the "bill paid: <name>" note line; a category, payee or amount alone never is.
   function ordinaryBillPaidTie(event, observed) {
-    if (!event || event.kind !== 'bill' || event.cardPaid === true || !event.id || !event.date) return false;
+    // D126: a bill marked fixed keeps its unpaid remainder, tied or not.
+    if (!event || event.kind !== 'bill' || event.cardPaid === true || event.amountFixed === true || !event.id || !event.date) return false;
     const seen = observed && observed.get(event.id + '@' + event.date);
     return !!(seen && seen.paidTie === true && !seen.settlementBasis);
   }
@@ -237,12 +238,14 @@
   // schedule-trusted settlement (no payment seen) are not here either.
   function fixedBillPartialPayment(event, planned, observed) {
     if (!event || (event.kind !== 'bill' && event.kind !== 'obligation') || !event.id || !event.date || event.id === 'tdfees'
-      || event.cardPaid === true || event.amountFixed !== true || event.confidence !== 'confirmed') return null;
+      || event.cardPaid === true) return null;
     // A plain payment obligation only (the mortgage): never a card minimum or
     // statement occurrence, a capitalising cash leg, or a sent minimum.
     if (event.kind === 'obligation' && (event.effect !== 'payment' || event.cashMinimum === true
       || event.minimumPayment || event.minimumAmount != null || event.occurrenceKey)) return null;
     const seen = observed && observed.get(event.id + '@' + event.date);
+    // D136: a bill usually paid in pieces keeps the rest of its plan the same way until the next piece.
+    if (!(event.amountFixed === true && event.confidence === 'confirmed') && !(seen && seen.morePieces === true)) return null;
     // A tied ordinary bill is paid in full at what was posted: no remainder (ordinaryBillPaidTie).
     if (ordinaryBillPaidTie(event, observed)) return null;
     // One linked posted instalment only: several entries for one occurrence
