@@ -189,6 +189,10 @@
   // out (doubtCards), never about every card. Each unconfirmed entry keeps those cards here, in-process; an entry with no
   // record (a copy) keeps the old every-card doubt.
   const unconfirmedDoubt = new WeakMap();
+  // The ledger row behind an unassigned payment, for Forecast's own single-count check only. Kept here, in-process: it is an
+  // internal identifier, so it is never on the published row the browser receives (TL ruling, 2026-12-22).
+  const payerCoverage = new WeakMap();
+  const payerCoverageRefOf = payment => payerCoverage.get(payment) ?? null;
   const doubtsCard = (payment, id) => { const ids = unconfirmedDoubt.get(payment); return !ids || ids.includes(id); };
   // The paying account owns this figure. Card postings, allocations and balances cannot establish who sent a payment.
   function periodPayerPayments(packet, start, through, observed, primitives, end, unpairedLater, plan) {
@@ -424,11 +428,11 @@
           // Provenance only: no allocation, minimum release or cash authority reads it.
           const coverageKey = typeof tx.coverageRef === 'string' && tx.coverageRef.trim() ? tx.coverageRef
             : (tx.id != null && String(tx.id).trim() ? String(tx.id) : null);
-          const payerCoverageRef = coverageKey && !unconfirmedPayments.some(payment => payment.payerCoverageRef === coverageKey)
+          const payerCoverageRef = coverageKey && !unconfirmedPayments.some(payment => payerCoverageRefOf(payment) === coverageKey)
             ? coverageKey : null;
           const entry = { date: tx.date, amount: value / 100, ...(reason ? { reason } : {}),
-            ...(silentDestination ? { silentDestination: true } : {}),
-            ...(payerCoverageRef ? { payerCoverageRef } : {}) };
+            ...(silentDestination ? { silentDestination: true } : {}) };
+          if (payerCoverageRef) payerCoverage.set(entry, payerCoverageRef);
           unconfirmedDoubt.set(entry, doubtCards(tx, primitives, plan, id => byCard.has(id)));
           unconfirmedPayments.push(entry);
         }
@@ -2498,5 +2502,5 @@
     });
     return { ...view, stackSummary: { ...view.stackSummary, credit: publishCreditRows({ ...credit, lines }) } };
   }
-  return { publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer };
+  return { payerCoverageRefOf, publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer };
 });
