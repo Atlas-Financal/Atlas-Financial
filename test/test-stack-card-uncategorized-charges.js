@@ -236,7 +236,7 @@ const knownGaps = [];
       // The stale coverage leaves the payment unconfirmed too: nothing known paid, of the known 25 minimum.
       assertPair(page, '$0 / $25');
       assertSheet(page, { 'Paid back': '—' });
-      knownGaps.push(['a ledger read that ends a day early leaves Surplus at 1000 - 150 = 850', 'the purchases and the payment are taken off beside the whole allowance',
+      knownGaps.push(['a ledger read that ends a day early leaves Surplus at 1000 - 150 = 850', 'rule 3.7, Budget is one pot: the page shows 708, 142 low, taking the 117 bought and the 25 paid off beside the whole allowance',
         () => assert.equal(page.summary.surplus.amount, 850)]);
     }
   }
@@ -259,7 +259,7 @@ const knownGaps = [];
     assertUnknownStillOwing(page);
     // The 80 is inside the 150. The unclear 37 comes off beside it: 1000 - 150 - 37 = 813, low, never high.
     assert.equal(page.summary.surplus.amount, 813);
-    knownGaps.push(['the known 80 of groceries stays on the row beside an unclear 37 (' + (row[4].category_name || options?.kindHint || 'income') + ')', 'one unclear row hides the card\'s known purchases',
+    knownGaps.push(['the known 80 of groceries stays on the row beside an unclear 37 (' + (row[4].category_name || options?.kindHint || 'income') + ')', 'rule 3.8, the total is the larger of the known purchases and the minimum: the page shows $25 / $25, row only',
       () => assertPair(page, '$25 / $80')]);
   }
 
@@ -286,7 +286,7 @@ const knownGaps = [];
   assertPaidMinimum(nearlyCovered, 116.60, 117);
   assertHeadAndDropdown(nearlyCovered, '$116.60 / $25');
   assertSheet(nearlyCovered, { 'Paid back': '$116.60' });
-  knownGaps.push(['the card row prints the 116.60 paid as the head and the dropdown do', 'the row rounds a payment above its total to $117',
+  knownGaps.push(['the card row prints the 116.60 paid as the head and the dropdown do', 'rule 3.8, the row prints what was paid: the page shows $117 / $25, display only',
     () => assertPair(nearlyCovered, '$116.60 / $25')]);
 
   const belowMinimum = await render([candidate('Transfer')], { paymentAmount: 12 });

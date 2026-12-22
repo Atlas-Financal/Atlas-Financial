@@ -8,7 +8,6 @@
  * All fixtures and figures are invented.
  */
 const assert = require('node:assert/strict');
-const { test } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -78,19 +77,17 @@ async function run() {
   const lineOf = (page, id) => activeCredit(page).lines.find(line => line.id === id);
   const printed = (page, rows, head, msg) => { assertPrinted(page, rows, head); checks++; console.log('  PASS  ' + msg); };
   const open = async data => { const page = await loadStackPage({ data }); assert.equal(page.status(), 'rendered'); return page; };
-  // Known gaps, kept as todo: right by hand, not printed yet. They do not fail the suite.
-  const knownGaps = [];
   const ok = (cond, msg) => { assert.ok(cond, msg); checks++; console.log('  PASS  ' + msg); };
 
   // 1. Overpaid business card (target 0, paidBack 200) + partly paid household card (target 120, paidBack 40).
   console.log('1. Header paid-back & target cover the exact same set of cards (business card excluded from both)');
-  const bizData = paymentNote => {
+  const bizData = (paymentNote, receipt = {}) => {
     const { data } = Live.fromObservation(agg.world([
     ['bills', 200, null, 'cash', { payee: 'TFR-TO C/C', category_name: 'Credit Card Payment' }],
     ['card', -200, null, 'credit', {}],
     ['card2', 120, null, 'purchase', { category_name: 'Groceries' }],
     ['bills', 40, null, 'cash', { payee: 'MBNA M/C', category_name: 'DEBT&PAYMENTS', ...paymentNote }],
-    ['card2', -40, null, 'credit', {}],
+    ['card2', -40, null, 'credit', receipt],
   ], {
     twoCards: true,
     edit: y => {
@@ -133,8 +130,10 @@ async function run() {
   // Travel: 200 paid, nothing bought, no minimum: 200 / 0. The household card: 40 paid of max(120, 120) = 120. Head: 200 + 40 over 0 + 120.
   const rows1 = { travelvisa: '$200 / $0', mbna: '$40 / $120' };
   printed(await open(bizData({ notes: 'card payment: MBNA' })), rows1, '$240 / $120', 'stack, dropdown and both heads print each card\'s pair, and the head adds all of them');
-  // The same payment without a note, matched to its card by the card's own receipt.
-  knownGaps.push(['a payment matched to its card by the receipt shows on the row ($40 / $120)', () => assertPrinted(page1, rows1, '$240 / $120')]);
+  // The same payment without a note, as the banks write it: "MBNA M/C" and a reference on the Bills side, "PAYMENT" on the card.
+  printed(await open(bizData({ original_name: 'MBNA M/C 7788', category_name: 'Transfer' },
+    { payee: 'PAYMENT', original_name: 'PAYMENT', category_name: 'Transfer' })), rows1, '$240 / $120',
+  'a payment matched to its card by the receipt shows on the row ($40 / $120)');
   assertNoOtherWords(page1.sandbox.StackWaterfall.html(ctx1, { creditOpen: true }));
 
   // 2. The minimum is exactly paid while the card's new charges are unavailable.
@@ -182,8 +181,6 @@ async function run() {
   assertNoOtherWords(page3.sandbox.StackWaterfall.html(page3.context(), { creditOpen: true }));
   ok(lineOf(page3, 'travelvisa').paidBack.amount === 250 && lineOf(page3, 'travelvisa').creditRow.total === 25,
     'an overpaid over-limit card: Forecast counts the 250, its total is max(0, 25) = 25, and the dropdown prints no "Left" and no "≥"');
-  knownGaps.push(['a payment matched to its over-limit card by the receipt shows on the row ($250 / $25)',
-    () => assertPrinted(page3, { travelvisa: '$250 / $25' }, '$250 / $25')]);
   // The same payment as a bank writes it: a reference on the Bills side, "PAYMENT - THANK YOU" on the card, and no note. By hand:
   //   over the limit, nothing bought: 250 / max(0, 25) = $250 / $25, and Surplus is 1000 - 150 - 250 = 600
   //   120 bought, 40 paid:            40 / max(120, 25) = $40 / $120, and Surplus is 1000 - 150 = 850
@@ -258,9 +255,6 @@ async function run() {
     '${ROW_SIDE(line.minimumPaid?.amount)} <i aria-hidden="true"> / </i> ${ROW_SIDE(line.minimum?.amount)}');
   assert.throws(() => assertPrinted(page4, rows4, '$20 / $0', mutantD), /the Credit dropdown/);
   ok(true, 'MUTANT D caught: the dropdown no longer prints the stack\'s pair');
-
-  // OD-044 counts a payment the receipt ties to exactly one card on that card, so the row should print it. Settled for after launch.
-  for (const [name, check] of knownGaps) await test(name, { todo: 'the row leaves out a payment matched only by its receipt' }, check);
 
   console.log(`\nPASS Credit dropdown matches Credit stack (${checks})`);
 }
