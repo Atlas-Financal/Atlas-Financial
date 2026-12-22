@@ -45,6 +45,7 @@ async function read(day, rows, payday = 15) {
   const period = start => {
     const view = views.find(v => v.start === start);
     return { income: view.incomeTotal, other: view.otherIncome?.amount, surplus: view.stackSummary?.surplus?.amount,
+      close: view.plannedPeriodClose, pay: [...view.income].filter(row => row.incomeClass === 'amanda'),
       row: view.income.find(row => row.id === salaryId) };
   };
   const linked = data.liveOverlay.currentPeriodActuals.representedActuals || [];
@@ -102,14 +103,15 @@ async function proveSecondEarnerPayByPayer() {
   notPay(await read(13, [pay(13, 1337.40)]), 'the right payer 5 business days after payday');
   notPay(await read(5, [atSource(0, 1337.40), ...moved(5, 1337.40)]), 'an old pay moved near payday');
 
-  // Half the plan or less, twice or more, could be part of a pay or two pays.
-  for (const amount of [650, 2600]) notPay(await read(7, [pay(6, amount)]), amount + ' is not one pay');
+  // Half the plan or less, twice or more, is not linked as that payday's pay (second-earner-every-deposit-once counts it).
+  for (const amount of [650, 2600]) assert.deepEqual((await read(7, [pay(6, amount)])).pays, [], amount + ' is not one pay');
 
-  // Two deposits from the right payer: neither is chosen and the planned pay stands once.
+  // Two deposits from the right payer: neither is chosen as the payday's pay. Changed expectation (job D follow-up, ruling 2). It
+  // was: Surplus is never raised. "Two deposits each PROVEN to be from the payer are both real money: count each once".
   for (const rows of [[pay(6, 1337.40), pay(7, 1290)], [pay(6, 1337.40), pay(7, 400)]]) {
-    const two = await read(7, rows);
-    notPay(two, 'two payer deposits');
-    assert.ok(two.period(PERIOD).income <= 3614.42 && two.period(PERIOD).surplus <= 2932.06, 'two payer deposits never raise Surplus');
+    const two = await read(7, rows), sum = rows.reduce((total, row) => total - row.cents, 0) / 100;
+    assert.deepEqual(two.pays, [], 'two payer deposits');
+    assert.equal(two.period(PERIOD).income, Math.round((2314.42 + sum) * 100) / 100, 'each payer deposit once, no plan beside them');
   }
 
   // Pending counts nothing; the posted row that replaces it counts once.
@@ -129,11 +131,12 @@ async function proveSecondEarnerPayByPayer() {
   const across = await read(14, [atSource(13, 1337.40), ...moved(14, 1337.40)], 23);
   assert.deepEqual([across.pays, across.period(NEXT).income], [['2026-10-23:1337.4'], 3651.82], 'moved on payday');
   // Moved into Bills on Oct 22, the day before that payday. Forecast never counts a transfer by itself, so the page was held.
-  // The pay counts once, with its payday, and does not raise the period it was moved in: 3,614.42 - 1,300.00 = 2,314.42.
+  // Changed expectation (job D follow-up, ruling 3). It was: counted with its payday, in the next period. "The second pay belongs
+  // to the period in which it lands in BILLS. One carried in from the source account counts in the period the transfer reaches Bills."
   const before = await read(13, [atSource(12, 1337.40), ...moved(13, 1337.40)], 23);
-  assert.deepEqual([before.asOf, before.plan, before.pays], [date(13), 'live', ['2026-10-23:1337.4']], 'the page is on today');
+  assert.deepEqual([before.asOf, before.plan, before.pays], [date(13), 'live', []], 'the page is on today');
   assert.deepEqual([before.period(PERIOD).income, before.period(PERIOD).surplus, before.period(NEXT).income],
-    [2314.42, 1632.06, 3651.82], 'once across the two periods');
+    [3651.82, 2969.46, 2314.42], 'once across the two periods');
   // The same deposit at the source on Oct 22, not moved yet: known for its payday, counted once.
   const waiting = await read(13, [atSource(13, 1337.40)], 23);
   assert.deepEqual([waiting.pays, waiting.period(PERIOD).income, waiting.period(NEXT).income], [[], 2314.42, 3651.82],

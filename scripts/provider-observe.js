@@ -6164,8 +6164,9 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
   // U6 (lead, boundary (ii)): a plain credit that could be her pay but posted before the owner's window. A credit
   // the near-amount matcher placed under any occurrence (settled, or competing To confirm) is explained by it and
   // never held here; every other candidate passed the matcher's exclusions and differs only in timing or amount.
-  const nearPaydayExplained = new Set(nearPaydaySalaryHits(input, identityRules)
-    .map(hit => String(hit.providerTransactionId)));
+  const secondPay = nearPaydaySalaryHits(input, identityRules);
+  const nearPaydayExplained = new Set(secondPay.map(hit => String(hit.providerTransactionId))
+    .concat([...secondPay.landed].filter(([, deposit]) => deposit.salaryDepositWhole).map(([tx]) => String(tx.providerTransactionId))));
   const nearPaydayEarly = nearPaydaySalaryCandidates(input, identityRules)
     .filter(candidate => !nearPaydayExplained.has(String(candidate.tx.providerTransactionId)));
   const payroll = rules.filter(rule => rule.eventId === 'payroll' && rule.transactionKind !== 'transfer');
@@ -6190,6 +6191,17 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
     .sort((left, right) => left.date.localeCompare(right.date));
   const issues = [], unassignedPayroll = new Map();
   const uncertainPaydays = [];
+  // A proven second-pay deposit that is not linked to its payday (readSecondPay) counts by itself, in the period it landed.
+  // The cash is in the balance, so a payday still to come is left out of the cash walk.
+  // Once they use up a payday's plan it is claimed, so the early check below still reads an extra deposit of half the next
+  // pay or more as possibly that pay arriving early.
+  for (const [tx, deposit] of secondPay.landed) {
+    if (!native(tx)) continue;
+    unassignedPayroll.set(tx, deposit);
+    if (deposit.salaryDepositCovered) claimedKeys.add(deposit.salaryDepositStream + '@' + deposit.salaryDepositPayday);
+    uncertainPaydays.push({ id: deposit.salaryDepositStream, date: deposit.salaryDepositPayday,
+      earliestPostingDate: tx.date, candidateCount: 1 });
+  }
   for (const group of groups) {
     const ids = new Set(group.map(rule => rule.eventId));
     const events = schedule.filter(event => (group === salary ? salaryIds : ids).has(event.id));
@@ -6216,7 +6228,7 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
             || (!identityEvidenceExcluded(tx, rule) && !ruleOriginalNamePatterns(rule).length
               && !ruleLunchMoneyCategoryIds(rule).length && !ruleLunchMoneyRecurringIds(rule).length
               && !ruleLunchMoneyItemNames(rule).length && employerAlias(tx, rule)));
-      const posted = (input.transactions || []).filter(tx => native(tx) && hasPostedReceipt(tx)
+      const posted = (input.transactions || []).filter(tx => native(tx) && hasPostedReceipt(tx) && !secondPay.landed.has(tx)
         && lunchMoneyDebitAmount(tx.amount) < 0
         && mappingFor(input.accountMap, tx.providerAccountId)?.canonical?.id === 'chequing-a'
         && (group === salary ? group.some(rule => salaryCandidate(tx, rule)) : group.some(rule => matchesIdentityFields(tx, rule))));

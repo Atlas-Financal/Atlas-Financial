@@ -78,37 +78,111 @@ function businessDaysApart(left, right) {
   return left <= right ? Forecast.businessDaysAfter(left, right) : Forecast.businessDaysAfter(right, left);
 }
 
-// Which posted deposit is a scheduled payday's pay. This one function is the whole reading rule; the callers only list
-// the deposits.
-// 1. By payer: the pay is the payer's one deposit within the rule's business days of the payday, at whatever amount it
-//    really was. The payer is proven only by salaryPayee (the bank's name for the sender, exactly one of the rule's
-//    salary names), on the deposit into Bills itself or on the deposit into the rule's salary source account that a
-//    transfer of the same amount then carried into Bills. Date and amount alone never prove a payer.
-// 2. Otherwise by amount, as before: within amountToleranceDollars of the planned pay. A payer deposit that fits by
-//    amount is read by this rule alone, so an on-plan payday reads as it always did.
-// An off-plan pay paid straight into Bills in another pay period than its payday is not read here: Forecast already counts
-// that cash once in the period it lands and drops the planned pay. A move from the source account is a transfer, which
-// Forecast never counts by itself, so it is read here and counts once, with its payday.
-// Two off-plan payer deposits in one window both qualify, so the classifier settles neither. A deposit of half the
-// planned pay or less, or of twice or more, may be part of a pay or two pays: it is left to the existing holds.
+// How the second pay is read from the ledger. This one function is the whole reading rule; its callers only pass results on.
+// Proven payer money is a deposit into Bills that carries the payer's own name (salaryPayee), or a transfer from the rule's
+// salary source account that matches, to the cent, a deposit there with that name on or before its date. Each source
+// deposit proves one transfer at most. Date and amount alone never prove a payer. A deposit belongs to its nearest payday
+// within the rule's business days.
+// 1. One proven deposit strictly between half and twice the plan (or within amountToleranceDollars of it) is that payday's
+//    pay, at whatever amount it really was.
+// 2. Any other proven deposit is still money received: each counts once, and only the rest of the plan stays planned.
+//    Set REST_STAYS_PLANNED to false to plan nothing more once any proven deposit has landed.
+// 3. With no proven deposit, a deposit within amountToleranceDollars of the plan is the pay, as before.
+// The pay counts in the pay period it lands in. Only a pay that lands in its payday's own period is linked to that payday
+// (hits); every other deposit above is returned in `landed`, with the payday it uses up. Where two rows could be the same
+// money in two different periods, neither is proven, and it is left as an unproven credit.
 const PAYER_AMOUNT_FLOOR = 0.5;
 const PAYER_AMOUNT_CEILING = 2;
-function depositIsPaydayPay(plan, candidate, event, candidates, payerDeposits) {
-  const { rule } = candidate, planned = Math.abs(Number(event.amount));
-  const near = row => row.rule === rule && businessDaysApart(row.tx.date, event.date) <= rule.postingBusinessDays;
-  const onPlan = row => Math.abs(Math.abs(row.amount) - planned) <= rule.amountToleranceDollars + IDENTITY_AMOUNT_EPSILON;
-  if (!near(candidate)) return false;
-  const paid = payerDeposits.filter(near);
-  const offPlan = !paid.some(onPlan) && paid.some(row => Math.abs(row.amount) > planned * PAYER_AMOUNT_FLOOR
-    && Math.abs(row.amount) < planned * PAYER_AMOUNT_CEILING);
-  const period = date => Forecast.spendingCycle(plan, date)?.start;
-  // The rows that brought a payer deposit into Bills: the deposit itself, or its equal transfer from the source account.
-  const carriers = !offPlan ? [] : candidates.filter(row => near(row) && paid.some(deposit =>
-    (deposit.tx === row.tx && (deposit.atSource || period(row.tx.date) === period(event.date)))
-    || (row.fromSalarySource && deposit.atSource && deposit.tx.date <= row.tx.date && amountsMatchExactly(deposit.amount, row.amount))));
-  if (!carriers.length || carriers.length < paid.length
-    || !paid.concat(carriers).every(row => wholeDeposit(row.tx, event.date))) return onPlan(candidate);
-  return carriers.includes(candidate) || (candidate.salaryEvidence && onPlan(candidate));
+const REST_STAYS_PLANNED = true;
+function readSecondPay(input, rules) {
+  const read = { hits: [], landed: new Map(), receipts: [] };
+  const inBills = nearPaydaySalaryCandidates(input, rules);
+  const atSource = nearPaydaySalaryCandidates(input, rules, true).filter(row => salaryPayee(row.tx, row.rule));
+  const rows = inBills.concat(atSource);
+  if (!rows.length) return read;
+  const idCount = new Map();
+  for (const tx of input.transactions) {
+    const id = String(tx?.providerTransactionId);
+    if (tx && hasPostedReceipt(tx)) idCount.set(id, (idCount.get(id) || 0) + 1);
+  }
+  const period = date => Forecast.spendingCycle(input.plan, date)?.start;
+  const paydays = [];
+  for (const rule of new Set(rows.map(row => row.rule))) {
+    // Each calendar day within reach of postingBusinessDays business days (a weekend adds at most
+    // two days per five), read from the income's own schedule.
+    const reach = rule.postingBusinessDays + 2 * Math.ceil((rule.postingBusinessDays + 1) / 5) + 2;
+    const dates = rows.filter(row => row.rule === rule).map(row => row.tx.date).sort();
+    for (const event of scheduledEventsOnRange(input.plan, Forecast.addDays(dates[0], -reach), Forecast.addDays(dates[dates.length - 1], reach))) {
+      if (event && event.id === rule.eventId && event.kind === 'income' && event.amount > 0
+        && scheduledOccurrence(input.plan, rule.eventId, event.date).length === 1) paydays.push({ rule, event });
+    }
+  }
+  const near = (row, payday) => row.rule === payday.rule
+    && businessDaysApart(row.tx.date, payday.event.date) <= payday.rule.postingBusinessDays;
+  const distance = (tx, payday) => Math.abs(Forecast.diffDays(tx.date, payday.event.date));
+  const nearest = new Map();
+  for (const payday of paydays) for (const row of rows) {
+    if (near(row, payday) && (!nearest.has(row.tx) || distance(row.tx, payday) < distance(row.tx, nearest.get(row.tx)))) nearest.set(row.tx, payday);
+  }
+  const provenByPayday = new Map(paydays.map(payday => {
+    const whole = row => nearest.get(row.tx) === payday && row.rule === payday.rule && wholeDeposit(row.tx, payday.event.date)
+      && idCount.get(String(row.tx.providerTransactionId)) === 1;
+    const byDate = (left, right) => left.tx.date.localeCompare(right.tx.date);
+    const open = atSource.filter(whole).sort(byDate);
+    const take = row => {
+      const index = open.findIndex(deposit => deposit.tx.date <= row.tx.date && amountsMatchExactly(deposit.amount, row.amount));
+      return index >= 0 && open.splice(index, 1).length === 1;
+    };
+    const bills = inBills.filter(whole).sort(byDate);
+    const proven = bills.filter(row => salaryPayee(row.tx, row.rule));
+    proven.forEach(take);
+    const moves = bills.filter(row => row.fromSalarySource && !proven.includes(row)
+      && open.some(deposit => deposit.tx.date <= row.tx.date && amountsMatchExactly(deposit.amount, row.amount)));
+    for (const amount of new Set(moves.map(row => row.amount))) {
+      const same = moves.filter(row => row.amount === amount), carried = same.filter(take);
+      if (carried.length === same.length || new Set(same.map(row => period(row.tx.date))).size === 1) proven.push(...carried);
+    }
+    return [payday, proven];
+  }));
+  const provenTx = new Set([...provenByPayday.values()].flat().map(row => row.tx));
+  for (const [payday, proven] of provenByPayday) {
+    const { rule, event } = payday, planned = Math.abs(Number(event.amount));
+    const onPlan = row => Math.abs(Math.abs(row.amount) - planned) <= rule.amountToleranceDollars + IDENTITY_AMOUNT_EPSILON;
+    const onePay = row => onPlan(row) || (Math.abs(row.amount) > planned * PAYER_AMOUNT_FLOOR
+      && Math.abs(row.amount) < planned * PAYER_AMOUNT_CEILING);
+    const fits = proven.length ? proven.filter(row => proven.length === 1 && onePay(row))
+      : inBills.filter(row => near(row, payday) && !provenTx.has(row.tx) && onPlan(row));
+    const pay = fits.length === 1 && idCount.get(String(fits[0].tx.providerTransactionId)) === 1 ? fits[0] : null;
+    if (pay && period(pay.tx.date) !== period(event.date)) read.landed.set(pay.tx, { event, whole: true, covered: true });
+    else for (const row of fits) read.hits.push(secondPayHit(row, event));
+    const covered = !REST_STAYS_PLANNED || proven.reduce((sum, row) => sum + Math.abs(row.amount), 0) >= planned - IDENTITY_AMOUNT_EPSILON;
+    if (!fits.length) for (const row of proven) read.landed.set(row.tx, { event, whole: false, covered });
+    // Known at the source and not in Bills yet: income only. A deposit already carried into Bills is never read again here.
+    const waiting = atSource.filter(row => near(row, payday)), exact = waiting.filter(onPlan);
+    const source = exact.length ? exact
+      : waiting.some(onePay) && waiting.every(row => wholeDeposit(row.tx, event.date)) ? waiting : [];
+    if (source.length === 1 && ![...read.landed.values()].some(row => row.event === event)
+      && (!proven.length || amountsMatchExactly(proven[0].amount, source[0].amount))) read.receipts.push(secondPayHit(source[0], event));
+  }
+  return read;
+}
+
+function secondPayHit({ tx, amount, rule, mapping }, event) {
+  return {
+    id: rule.eventId,
+    date: event.date,
+    postingDate: tx.date,
+    postingDateRelation: NEAR_PAYDAY_RELATION,
+    direction: 'credit',
+    providerTransactionId: tx.providerTransactionId,
+    providerAccountId: tx.providerAccountId,
+    payee: tx.payee,
+    identity: 'near-scheduled-amount-and-payday',
+    amountNotUsed: false,
+    observedAmount: amount,
+    atlasAccountId: mapping.canonical?.id,
+    settlesWhen: SETTLES_WHEN_NEAR_AMOUNT_AND_PAYDAY,
+  };
 }
 
 // The payer's name on a deposit: exactly one of the rule's salary names.
@@ -130,40 +204,14 @@ function wholeDeposit(tx, payday) {
 // incumbent classifier then leaves two credits for one occurrence unresolved,
 // and representedEventHitGroups leaves every occurrence a shared credit
 // qualifies for To confirm, before any occurrence is classified.
-function nearPaydaySalaryHits(input, rules, sourceOnly = false) {
-  const hits = [];
-  const candidates = nearPaydaySalaryCandidates(input, rules, sourceOnly);
-  const payerDeposits = !candidates.length ? [] : [false, true].flatMap(atSource =>
-    (atSource === sourceOnly ? candidates : nearPaydaySalaryCandidates(input, rules, atSource))
-      .filter(row => salaryPayee(row.tx, row.rule)).map(row => ({ ...row, atSource })));
-  for (const candidate of candidates) {
-    const { tx, amount, rule, mapping } = candidate;
-    // Each calendar day within reach of postingBusinessDays business days (a weekend adds at most
-    // two days per five), read from the income's own schedule.
-    const reach = rule.postingBusinessDays + 2 * Math.ceil((rule.postingBusinessDays + 1) / 5) + 2;
-    const events = scheduledEventsOnRange(input.plan, Forecast.addDays(tx.date, -reach), Forecast.addDays(tx.date, reach))
-      .filter(event => event && event.id === rule.eventId && event.kind === 'income' && event.amount > 0);
-    for (const event of events) {
-      if (!depositIsPaydayPay(input.plan, candidate, event, candidates, payerDeposits)) continue;
-      if (scheduledOccurrence(input.plan, rule.eventId, event.date).length !== 1) continue;
-      hits.push({
-        id: rule.eventId,
-        date: event.date,
-        postingDate: tx.date,
-        postingDateRelation: NEAR_PAYDAY_RELATION,
-        direction: 'credit',
-        providerTransactionId: tx.providerTransactionId,
-        providerAccountId: tx.providerAccountId,
-        payee: tx.payee,
-        identity: 'near-scheduled-amount-and-payday',
-        amountNotUsed: false,
-        observedAmount: amount,
-        atlasAccountId: mapping.canonical?.id,
-        settlesWhen: SETTLES_WHEN_NEAR_AMOUNT_AND_PAYDAY,
-      });
-    }
-  }
-  return hits;
+// The returned list also carries `landed`: the deposits readSecondPay counts by themselves, as the marks Forecast reads on the
+// transaction: which income, which payday's plan it uses up, whether it is that payday's whole pay, and whether nothing of the
+// plan is left.
+function nearPaydaySalaryHits(input, rules) {
+  const { hits, landed } = readSecondPay(input, rules);
+  return Object.assign(hits, { landed: new Map([...landed].map(([tx, { event, whole, covered }]) => [tx,
+    { salaryDepositStream: event.id, salaryDepositPayday: event.date, 
+      ...(whole ? { salaryDepositWhole: true } : {}), ...(covered ? { salaryDepositCovered: true } : {}) }])) });
 }
 
 function salaryDescriptionEligible(tx) {
@@ -245,7 +293,7 @@ function nearPaydaySalaryCandidates(input, rules, sourceOnly = false) {
 function salarySourceReceipts(input, rules) {
   const window = input.transactionWindow;
   if (!input.accountMap || !parseIsoDate(input.asOf) || window?.hasMore || window?.truncated) return {};
-  const hits = nearPaydaySalaryHits(input, rules, true);
+  const hits = readSecondPay(input, rules).receipts;
   const receipts = {};
   for (const hit of hits) {
     const id = String(hit.providerTransactionId);

@@ -109,9 +109,6 @@ for (const [date, amount, held, why] of [
   ['2026-10-23', 2205, true, 'Fri Oct 23, $5 over'],
   ['2026-10-26', 2194.99, true, 'Mon Oct 26, $5.01 under, 4 business days before'],
   ['2026-10-26', 1500, true, 'Mon Oct 26, off-amount, 4 business days before'],
-  ['2026-10-27', 1100, true, 'Tue Oct 27, exactly half'],
-  ['2026-10-27', 5000, true, 'Tue Oct 27, an oversized credit'],
-  ['2026-10-27', 1099.99, false, 'Tue Oct 27, a cent under half'],
 ]) {
   const s = serve({ asOf: '2026-10-28', txs: [oct15(), bills(date, amount)] });
   ok(held ? heldOct31(s) : s.live, `${why}: ${held ? 'held' : 'stays live'}`, JSON.stringify([s.held, s.settled]));
@@ -129,6 +126,18 @@ for (const [date, amount, held, why] of [
     H.lm({ id: ++nextId, date: '2026-10-26', amount: 2200, category: 'Transfer', account: 'tennis', providerAccountId: TENNIS, payee: 'Invented transfer' }),
     bills('2026-10-26', 2200, { category: 'Transfer', payee: 'Invented transfer' })] });
   ok(heldOct31(leg), 'a TENNIS INCOME transfer into Bills, Mon Oct 26: held', JSON.stringify([leg.held, leg.settled]));
+}
+
+// Changed expectation (job D follow-up, ruling 2). These three were: held, held, and Other income beside the whole plan. The payer
+// is proven and Tue Oct 27 is within 3 business days of Oct 31: "Each proven-payer deposit counts once at its real amount, and
+// only the rest of that payday's plan stays planned, never below zero." The period (from Oct 23) also has the first pay, 1400.
+for (const [amount, rest, why] of [[1100, 1100, 'exactly half'], [5000, null, 'an oversized credit'], [1099.99, 1100.01, 'a cent under half']]) {
+  const s = serve({ asOf: '2026-10-28', txs: [oct15(), bills('2026-10-27', amount)] });
+  const planned = s.rowOf('amandaSalaryMonthEnd', '2026-10-31');
+  ok(s.live && !s.settled.some(x => x.startsWith('MonthEnd@')) && (planned && planned.amount) === rest
+    && Math.abs(s.income - (1400 + amount + (rest || 0))) < 0.005 && !(s.otherIncome > 0)
+    && s.walk.every(event => event.date !== '2026-10-31'), `Tue Oct 27, ${why}: counted once, the rest of the plan stays`,
+    JSON.stringify([s.income, s.otherIncome, planned && planned.amount]));
 }
 
 console.log('3. With no sign of salary, a credit never holds the plan (#1334 review counterexamples, Tue Oct 27 unless stated)');

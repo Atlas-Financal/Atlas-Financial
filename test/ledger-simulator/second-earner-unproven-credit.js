@@ -35,9 +35,16 @@ async function proveSecondEarnerUnprovenCredit() {
   const control = await read(DAY, []);
   assert.equal(control.recommendation.defaultView.billsAccountPeriodBalance.observedCash, 6837.41);
   planned(await read(DAY, [atSource(5, 1337.40, 'Invented stranger'), ...moved(5, 1337.40)]), control, 1337.40, 'an unknown payer');
-  planned(await read(DAY, [atSource(4, 1337.40), ...moved(4, 1337.40), atSource(5, 1290), ...moved(5, 1290)]), control, 2627.40,
-    'two payer deposits');
-  planned(await read(DAY, [atSource(4, 650), ...moved(5, 650)]), control, 650, 'half the plan');
+  // These two are proven to be the payer's money, so they are income under ruling 2 (second-earner-every-deposit-once), and the
+  // page is not held for them either: 2,314.42 + 2,627.40 = 4,941.82; 2,314.42 + 650 received + 650 planned = 3,614.42.
+  const two = await read(DAY, [atSource(4, 1337.40), ...moved(4, 1337.40), atSource(5, 1290), ...moved(5, 1290)]);
+  const half = await read(DAY, [atSource(4, 650), ...moved(5, 650)]);
+  for (const [reading, income, surplus, why] of [[two, 4941.82, 4259.46, 'two payer deposits'], [half, 3614.42, 2932.06, 'half the plan']]) {
+    const view = reading.period(PERIOD);
+    assert.deepEqual([reading.asOf, reading.plan, reading.pays, view.income, view.other, view.surplus],
+      [date(DAY), 'live', [], income, 0, surplus], why);
+    assert.equal(reading.recommendation.defaultView.billsAccountPeriodBalance.futureIncome, 0, why + ': the payday is not added again');
+  }
   // The transfer is 7.40 short of the employer's deposit, so it is not that deposit. The deposit itself is known at the
   // source, at its real amount; the transfer adds nothing: 2,314.42 + 1,337.40 = 3,651.82 and Surplus 2,969.46.
   const fee = await read(DAY, [atSource(4, 1337.40), ...moved(5, 1330)]);
