@@ -115,6 +115,10 @@ a malicious process with the same user's filesystem access.
   A paginated-complete fetch does not prove all bank postings are final.
 - `actual-correction`: requires a closing observation and appends another
   revision with a reason for changed posting, categorization, source/config or engine evidence.
+  The automatic payday-transfer correction is judged on the proof of that
+  transfer: both sides posted and paired, in a read that was not cut short and
+  shows the period's income. Its own completeness label may still say
+  `incomplete` for an unrelated bill.
 
 Opening baselines and final closes cannot be replaced. A close that is not
 final (provisional, or dated on the period's own last day) keeps its row, and

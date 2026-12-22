@@ -800,6 +800,16 @@ function paydayCorrection(content) {
   return content.kind === 'actual-correction' && content.reason === PAYDAY_TRANSFER_CORRECTION
     && paydayTransferAmount(content) !== null;
 }
+// Is this correction's transfer itself proved by its reading? Forecast already publishes the date and amount only from
+// two posted, paired sides within complete transaction coverage. What can still undo that proof is a read that was cut
+// short, or that is visibly missing the period's rows. An unpaid bill, an open budget row or an unmatched card cannot.
+const TRANSFER_UNPROVED = Object.freeze(['evidence:observation-receipt-unavailable', 'evidence:mapped-account-missing',
+  'evidence:current-period-actuals-unavailable', 'publication:income-actual-unavailable']);
+function paydayTransferProved(content) {
+  const { reasons } = completeness({ content });
+  return paydayCorrection(content) && completeness({ content }).status !== 'unknown'
+    && !reasons.some(reason => reason.startsWith('transport:') || TRANSFER_UNPROVED.includes(reason));
+}
 function planAppend(rows, candidate) {
   const key = contentKey(candidate);
   const samePeriod = rows.filter(row => periodKey(row.content.period) === periodKey(candidate.content.period));
@@ -920,7 +930,7 @@ function replayPublication(row) {
   if (digest(actual) !== digest(c.publication)) fail('history-replay-mismatch');
   return actual;
 }
-module.exports = { PAYDAY_TRANSFER_CORRECTION, paydayTransferAmount, paydayCorrection, closeNotFinal, earlierEndedPeriods, SCHEMA, LEGACY_SCHEMA, REASONS, KINDS, capture, captureClosing, append, appendClosing,
+module.exports = { PAYDAY_TRANSFER_CORRECTION, paydayTransferAmount, paydayCorrection, paydayTransferProved, closeNotFinal, earlierEndedPeriods, SCHEMA, LEGACY_SCHEMA, REASONS, KINDS, capture, captureClosing, append, appendClosing,
   read, metadata, completeness, sourceCompletenessFor, closingStateFor, replayPublication, isCapturedEngineCommit,
   // Record-contract helpers for other storage backends; no file access.
   contract: Object.freeze({ canonical, digest, safeJson, validateCandidate, planAppend, periodKey, validBankBalances, periodBankBalancesFor, exactCents }) };

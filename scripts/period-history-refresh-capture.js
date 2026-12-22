@@ -132,13 +132,10 @@ async function captureOnce({ input, store, transferPeriods = [], now = () => new
         throw error;
       }
       if (!History.paydayCorrection(correction.content)) continue;
-      // The same guard as the close above (TL rulings D15, G2 and G3): a correction built from a
-      // reading whose own source completeness is not complete is not saved. The read side merges every
-      // correction into the saved close, so one from an incomplete reading would move a saved period's
-      // Surplus from a reading refused as a close. Save nothing and ask again later (a refusal is not
-      // terminal), so a later complete reading can still save it.
-      const proof = correction.content.sourceCompleteness;
-      if (!proof || proof.status !== 'complete') {
+      // The correction carries one fact into the saved close: this transfer. So it is judged on the
+      // proof of the transfer, not on unrelated bills. A reading that does not prove it saves nothing
+      // and is asked again later (a refusal is not terminal).
+      if (!History.paydayTransferProved(correction.content)) {
         if (result.closing === 'already-captured') result.closing = 'history-closing-incomplete';
         continue;
       }
