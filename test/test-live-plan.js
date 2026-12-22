@@ -205,6 +205,7 @@ function payloadFrom(data, extra) {
   };
   if (extraPayload.categories) payload.categories = extraPayload.categories;
   if (extraPayload.transactionWindow) payload.transactionWindow = extraPayload.transactionWindow;
+  if (extraPayload.amountHistory) payload.amountHistory = extraPayload.amountHistory;
   return payload;
 }
 
@@ -1245,6 +1246,16 @@ console.log('\n=== 16. fail-closed overlay still reports current observed chequi
   filesUnchanged('observed chequing on fail-closed overlay');
 }
 
+// OD-050: a payment tied to its bill pays it at the posted amount, also when that differs from the plan. This mortgage debit is
+// below the plan and names only its payee, so its tie is an earlier payment of the same amount. Invented: one, two weeks before.
+const mortgageHistory = () => ({
+  transactions: [{
+    id: 92014, account_id: 3001, date: '2026-08-14', amount: SYNTHETIC_MORTGAGE_OBSERVED, currency: 'cad',
+    payee: 'TD MORTGAGE', category_id: 22, is_pending: false, status: 'reviewed',
+  }],
+  transactionWindow: { startDate: '2026-02-10', endDate: PAYDAY_AS_OF, complete: true, hasMore: false, truncated: false },
+});
+
 console.log('\n=== 17. posted payday-window mortgage and Fit4less Msp are represented; unknown payee still reserves ===');
 {
   const canonical = clone(liveData);
@@ -1355,6 +1366,7 @@ console.log('\n=== 17. posted payday-window mortgage and Fit4less Msp are repres
         cashAt: '2026-08-29T17:55:00.000Z',
       },
       transactions: txs.concat([mortgageTx(mortgagePayee)]),
+      amountHistory: mortgageHistory(),
     };
   };
 
@@ -1616,6 +1628,7 @@ console.log('\n=== 18. complete live cash plus missing same-day unposted bill st
       cashAt: '2026-08-30T17:55:00.000Z',
     },
     transactions: paydayTxs,
+    amountHistory: mortgageHistory(),
   };
 
   const result = overlay(clone(canonical), extra);
