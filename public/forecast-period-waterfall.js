@@ -1282,22 +1282,23 @@
     const through = cycle.end < asOf ? cycle.end : asOf, paid = new Map(), beside = new Map();
     for (const row of coverage.payDownPaid) {
       if (!(row.date >= cycle.start && row.date <= through)) continue;
-      const card = paid.get(row.account) || { account: row.account, accountLabel: row.accountLabel || null, cents: 0, count: 0 };
-      card.cents += savingsCents(row.amount, true); card.count += 1;
+      const card = paid.get(row.account) || { account: row.account, accountLabel: row.accountLabel || null, cents: 0, ahead: 0, count: 0 };
+      card.cents += savingsCents(row.amount, true); card.ahead += savingsCents(row.ahead || 0, true); card.count += 1;
       // A minimum the issuer read after this payment is still to be paid whole beside it.
       if (row.minimumReadAfter) beside.set(row.account, (beside.get(row.account) ?? savingsCents(row.minimumReadAfter)) + savingsCents(row.amount, true));
       paid.set(row.account, card);
     }
     const rows = beyond.rows.slice();
     let total = beyond.cents;
-    for (const { cents, ...card } of paid.values()) {
+    for (const { cents, ahead, ...card } of paid.values()) {
       const at = rows.findIndex(row => row.account === card.account), had = at < 0 ? 0 : savingsCents(rows[at].amount, true);
       const taken = takenOf(card.account);
       if (!Number.isSafeInteger(taken)) continue;
       // A payment the card returned while the bank has not, or one that paid the next minimum: gone as well, beside the payments that stand.
       const gone = (coverage.payDownBeyondMinimum || []).filter(row => row.account === card.account && (row.spendingCardExcess === true || row.ahead === true)
         && row.date >= cycle.start && row.date <= through).reduce((sum, row) => sum + savingsCents(row.amount, true), 0);
-      const now = Math.max(0, cents - taken, (beside.get(card.account) || 0) - taken) + gone + Math.min(had - gone, nettedOf(card.account));
+      // What went ahead to the next minimum repaid no purchase: it is gone beside what the period takes for the card.
+      const now = Math.max(0, cents - ahead - taken, (beside.get(card.account) || 0) - ahead - taken) + ahead + gone + Math.min(had - gone, nettedOf(card.account));
       total += now - had;
       if (at >= 0) rows.splice(at, 1);
       if (now > 0) rows.push({ ...card, amount: now / 100 });
@@ -1319,7 +1320,8 @@
       if (!room.has(cycle.start)) {
         const closes = (Array.isArray(history) ? history : []).filter(record => record?.content?.kind === 'closing'
           && record.content.period?.start <= row.date && record.content.period.end >= row.date);
-        const inCycle = list => (list || []).filter(r => r.date >= cycle.start && r.date <= cycle.end).reduce((sum, r) => sum + cents(r.amount), 0);
+        // What was sent before the statement closed settles nothing of that minimum: it takes no share of what the close took off.
+        const inCycle = list => (list || []).filter(r => r.date >= cycle.start && r.date <= cycle.end && !r.settlesNothing).reduce((sum, r) => sum + cents(r.amount) - cents(r.repaid || 0), 0);
         const owed = inCycle(coverage.payDownEarlyMinimum) + inCycle((coverage.payDownBeyondMinimum || []).filter(r => r.ahead !== true));
         room.set(cycle.start, !closes.length ? Infinity : Math.min(...closes.map(({ content: { publication: pub } }) => {
           if (pub?.closeStackSurplus?.basis === 'posted-payday-transfer') return Infinity;
@@ -1329,7 +1331,7 @@
         })));
       }
       const counted = row.savings ? cents(row.amount) : Math.min(cents(row.amount), room.get(cycle.start));
-      if (!row.savings) room.set(cycle.start, room.get(cycle.start) - counted);
+      if (!row.savings && !row.settlesNothing) room.set(cycle.start, room.get(cycle.start) - counted);
       earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: cents(row.amount), counted,
         ...(row.settlesNothing ? { settlesNothing: true } : {}) }));
     }
