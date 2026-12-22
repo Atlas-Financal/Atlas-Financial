@@ -1,6 +1,9 @@
 'use strict';
 /* Standing Bell from 2026-10-15: a posted Travel Visa Bell Mobility
- * debit is that series' actual, not Other spending. September
+ * debit with its Lunch Money recurring link is that series' actual, not
+ * Other spending; by name alone, at another amount than the plan, it
+ * stays spending (OD-016). A card charge at exactly the planned amount
+ * is not tested here. September
  * bell-sep15-2026 is not this Travel Visa path — its settlement is the
  * explicit chequing-a same-account split. A Travel Visa debit does not
  * settle the September once. Amount is not identity. Forecast remains
@@ -38,6 +41,9 @@ const EARLY_RULE = 'covers-early-or-due-on-or-before-posting';
 const TRAVEL_PROVIDER_ID = 2004;
 const SEP_OBSERVED_HOUSEHOLD = roundCent(SEP_TX + OTHER_TX);
 const REC_OBSERVED_HOUSEHOLD = roundCent(REC_TX + OTHER_TX);
+// Invented recurring item id: the agreed evidence for a Travel Visa Bell debit.
+const REC_ITEM = 990001;
+const REC_LINK = { recurring_id: REC_ITEM, tags: [{ id: 990002, name: 'bill verified' }] };
 
 function liveData() {
   return load('data.json');
@@ -66,6 +72,14 @@ function identityWithoutBell(identity) {
   const next = JSON.parse(JSON.stringify(identity));
   next.rules = (next.rules || []).filter(r => r
     && r.eventId !== SEP_ID && r.eventId !== REC_ID);
+  return next;
+}
+
+// The same identities, with the standing Travel Visa rule naming the invented item.
+function linkedIdentity() {
+  const next = JSON.parse(JSON.stringify(identityDoc()));
+  next.rules.find(r => r && r.eventId === REC_ID && r.atlasAccountId === 'travelvisa')
+    .lunchMoneyRecurringIds = [String(REC_ITEM)];
   return next;
 }
 
@@ -122,12 +136,12 @@ function sepTxs() {
   ];
 }
 
-function recTxs() {
+function recTxs(bellExtra) {
   return [
-    {
+    Object.assign({
       id: 9711, account_id: TRAVEL_PROVIDER_ID, date: REC_AS_OF, amount: REC_TX,
       is_pending: false, payee: 'Bell Mobility', original_name: 'BELLMOBILITY',
-    },
+    }, bellExtra || {}),
     {
       id: 9712, account_id: 1001, date: REC_AS_OF, amount: OTHER_TX,
       is_pending: false, payee: 'Dollarama', original_name: 'Dollarama',
@@ -408,9 +422,37 @@ console.log('\n=== 8. amount / account / payee are not guessed; once is not reus
     'the late-September debit is not classified as the September bill');
 }
 
-console.log('\n=== 9. RECURRING Oct $159.03 settles standing bell, not the once, not Other spending ===');
+console.log('\n=== 9a. Oct $159.03 by name alone does not settle standing bell and stays in Other spending ===');
+// OD-016: a bill reads paid only from Lunch Money's own recurring match. At an amount below
+// or above the planned 160 the name alone is not that match; nor, at 159.03, is the name
+// with the 'bill verified' tag and no link.
+// By hand, all still spending beside Dollarama: 159.03 + 19.17 = 178.20; 165.50 + 19.17 = 184.67.
+for (const [label, extra, amount, spent] of [
+  ['by name only', {}, REC_TX, 178.20],
+  ['with the tag and no link', { tags: REC_LINK.tags }, REC_TX, 178.20],
+  ['by name only, above the planned amount', { amount: 165.50 }, 165.50, 184.67],
+]) {
+  const report = observeWith(linkedIdentity(), REC_AS_OF, recTxs(extra));
+  ok(!(report.representedEventCandidates || []).some(c => c && (c.id === REC_ID || c.id === SEP_ID))
+      && !(report.currentPeriodActuals.representedActuals || []).some(r => r && r.id === REC_ID),
+    `a Travel Visa Bell debit ${label} settles no Bell bill and is no bill's actual (OD-016)`);
+  const advice = recommendFromReport(report, REC_AS_OF);
+  const active = period(advice.defaultView, 'this-pay-period');
+  const other = otherRow(active);
+  ok(other && reconHasBell(other, amount) && near(other.spent, spent)
+      && near(budgetSpent(active) + Number(other.spent), spent),
+    `a Travel Visa Bell debit ${label} is counted once, in Other spending: ${amount} + 19.17 = ${spent}`);
+  const bill = actionBill(advice, REC_ID) || calendarBill(active, REC_ID);
+  ok(bill && bill.settlement !== 'represented' && bill.status !== 'PAID'
+      && near(bill.planned != null ? bill.planned : bill.amount, REC_PLANNED)
+      && (bill.remaining == null || near(bill.remaining, REC_PLANNED)),
+    `a Travel Visa Bell debit ${label} leaves standing bell due at the planned $160 (OD-016)`);
+}
+
+console.log('\n=== 9b. RECURRING Oct $159.03, linked, settles standing bell, not the once, not Other spending ===');
 {
-  const report = observeWith(identityDoc(), REC_AS_OF, recTxs());
+  // OD-016 and OD-050: the linked debit pays the bill in full at the posted amount.
+  const report = observeWith(linkedIdentity(), REC_AS_OF, recTxs(REC_LINK));
   const hits = report.representedEventCandidates || [];
   const hit = hits.find(c => c && c.id === REC_ID && c.date === REC_DUE);
   ok(hit && hit.amountNotUsed === true && hit.direction === 'debit'
@@ -419,18 +461,19 @@ console.log('\n=== 9. RECURRING Oct $159.03 settles standing bell, not the once,
       && near(hit.observedAmount, REC_TX)
       && hits.filter(c => c && c.id === REC_ID).length === 1
       && !hits.some(c => c && c.id === SEP_ID),
-    'unique Travel Visa Bell debit on 16 Oct settles standing bell at observed $159.03, not the September once');
+    'unique linked Travel Visa Bell debit on 16 Oct settles standing bell at observed $159.03, not the September once (OD-016)');
   const packet = report.currentPeriodActuals;
   const billRow = (packet.representedActuals || []).find(r => r.id === REC_ID);
   ok(billRow && near(billRow.actual, REC_TX) && billRow.date === REC_DUE,
     'representedActuals carries the observed $159.03 against standing bell');
   const before = recommendFromReport(
-    observeWith(identityWithoutBell(identityDoc()), REC_AS_OF, recTxs()), REC_AS_OF);
+    observeWith(identityWithoutBell(identityDoc()), REC_AS_OF, recTxs(REC_LINK)), REC_AS_OF);
   const after = recommendFromReport(report, REC_AS_OF);
   const beforeOther = otherRow(period(before.defaultView, 'this-pay-period'));
   const afterOther = otherRow(period(after.defaultView, 'this-pay-period'));
   const beforeSpent = beforeOther ? Number(beforeOther.spent) : 0;
   const afterSpent = afterOther ? Number(afterOther.spent) : 0;
+  // By hand: 178.20 without the rule, 19.17 with it; 178.20 - 19.17 = 159.03.
   ok(near(beforeSpent - afterSpent, REC_TX),
     'Other spending falls by independently $159.03 versus the unclassified twin',
     `${beforeSpent} → ${afterSpent}`);
@@ -442,8 +485,9 @@ console.log('\n=== 9. RECURRING Oct $159.03 settles standing bell, not the once,
   const bill = action || calendar;
   ok(bill && (bill.settlement === 'represented' || bill.status === 'PAID')
       && near(bill.planned != null ? bill.planned : bill.amount, REC_PLANNED)
-      && near(bill.actual != null ? bill.actual : REC_TX, REC_TX),
-    'standing bell stays planned $160; observed $159.03 is settlement evidence');
+      && near(bill.remaining, 0)
+      && near(bill.actual, REC_TX),
+    'standing bell stays planned $160; paid in full at the observed $159.03 (OD-050)');
   ok(near(REC_PLANNED, REC_TX) === false,
     'planned-reserve $160 is not the observed $159.03 spend');
   const householdResidual = roundCent(budgetSpent(active)
