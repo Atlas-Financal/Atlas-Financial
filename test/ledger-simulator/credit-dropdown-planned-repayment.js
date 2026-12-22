@@ -231,13 +231,16 @@ async function proveCreditDropdownPlannedRepayment() {
     assert.equal(earlierLine.paidBack.amount, amount === 0 ? null : amount, 'the old period retains the cash on its actual posting date (no cash rows: null)');
     assert.equal(earlierLine.minimum.amount, null, 'no second scheduled occurrence in the cash window');
     assert.equal(line.paidBack.amount, 0, 'no generic paid-back cash moves to the due period');
-    assert.equal(result.view.stackSummary.credit.totals.deduction.amount, null, 'the combined deduction is withheld without card evidence (3.1-1/3.1-2); it does not read the display proof');
+    // Amendments 3.3 item 1 (a figure, not a dash) and 3.8 (one hold per card). By hand, nothing bought on the card: the minimum of 20 less what the
+    // earlier period paid of it: 20 - 0 = 20, 20 - 12 = 8, 20 - 20 = 0. A payment that is not confirmed releases nothing (3.3 item 4): 20.
+    assert.equal(result.view.stackSummary.credit.totals.deduction.amount, 20 - paid, 'the deduction is what is left of the minimum');
     assert.equal(result.view.stackSummary.credit.totals.minimumsPaidCapped.amount, paid);
     assert.equal(line.minimumPaid.amount, paid, 'the exact early proof credits the later due minimum only');
-    // C8 / R31 (hand): this period's confirmed payments 0 (the 09-30 payment sits in the old period) over max(purchases, minimum 20);
-    // a covered minimum counts 0. Row/tile: $0 / $20, or $0 / $0 when the confirmed 34 covers the minimum (paid 20).
-    assert.match(result.rowOf('travelvisa'), paid === 20 ? /\$0 \/ \$0$/ : /\$0 \/ \$20$/);
-    assert.match(result.tile, paid === 20 ? /^− Credit \$0 \/ \$0$/ : /^− Credit \$0 \/ \$20$/);
+    // C8 / R31 (hand): this period's confirmed payments 0 (the 09-30 payment sits in the old period) over the larger of the purchases (0) and
+    // what is left of the minimum (3.8, D348): $0 / $20 with nothing paid, $0 / $8 after 12, $0 / $0 when the confirmed 34 covers it.
+    const left = '$0 / $' + (20 - paid);
+    assert.ok(result.rowOf('travelvisa').endsWith(' ' + left), 'the row reads ' + left + ': ' + result.rowOf('travelvisa'));
+    assert.equal(result.tile, '− Credit ' + left);
   }
   const earlyRows = postedPayment(12).map(([a, n, , k, extra]) => [a, n, '2026-09-30', k, extra]);
   const unrelated = await read(world, [...earlyRows, ...postedPayment(7)], { asOf: '2026-10-06', earlyPayment: 12 });

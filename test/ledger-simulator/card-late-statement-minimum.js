@@ -65,21 +65,25 @@ async function proveLateStatementMinimum() {
   assert.deepEqual([unpaid.credit.target.amount, unpaid.credit.stillToPayBack.amount, paid.credit.target.amount,
     paid.credit.paidBack.amount, paid.credit.stillToPayBack.amount],
   [80, 80, 80, minimum, 55], 'minimum is not added again to the independently qualified purchase remainder');
-  assert.deepEqual([unpaid.view.plannedPeriodClose - paid.view.plannedPeriodClose,
-    unpaid.view.stackSummary.surplus.amount - paid.view.stackSummary.surplus.amount],
-  [minimum, minimum], 'the settled minimum reduces the current cash plan once');
+  // The 25 lowers Surplus once, whether it is still owed or already paid (amendment 3.1, part 3): unpaid it is reserved, paid it has left Bills.
+  assert.equal(unpaid.view.stackSummary.surplus.amount - paid.view.stackSummary.surplus.amount, 0, 'the settled minimum lowers Surplus once, before and after it is paid');
+  assert.equal(unpaid.view.plannedPeriodClose - paid.view.plannedPeriodClose, minimum, 'the settled minimum reduces the current cash plan once');
 
 
-  for (const [rows, options, label] of [
-    [[], {}, 'no payment'],
-    [pair(20), {}, 'not paid in full'],
-    [pair(minimum, null), {}, 'unconfirmed statement purpose'],
-    [[pair()[0]], {}, 'no qualified receipt'],
-    [pair(), { confirmed: false }, 'no confirmed statement'],
-    [pair(), { reflected: true }, 'already reflected through posting'],
-    [pair(), { newer: true }, 'new issuer statement already includes the past due'],
+  // An unpaid minimum carries into this period and stays reserved until a payment for it is confirmed (amendments 3.1, part 3, and 3.3 item 4).
+  // By hand: nothing paid 25; 20 paid 25 - 20 = 5; a payment whose purpose or receipt is missing meets nothing: 25.
+  for (const [rows, options, label, carried] of [
+    [[], {}, 'no payment', [25]],
+    [pair(20), {}, 'not paid in full', [5]],
+    [pair(minimum, null), {}, 'unconfirmed statement purpose', [25]],
+    [[pair()[0]], {}, 'no qualified receipt', [25]],
+    [pair(), { confirmed: false }, 'no confirmed statement', []],
+    [pair(), { reflected: true }, 'already reflected through posting', []],
+    [pair(), { newer: true }, 'new issuer statement already includes the past due', []],
   ]) {
-    assert.equal((await read(world, rows, options)).rows.length, 0, label);
+    const { rows: carriedRows } = await read(world, rows, options);
+    assert.equal(carriedRows.length, carried.length, label);
+    assert.deepEqual(Array.from(carriedRows, row => row.remaining), carried, label + ': what is left of the minimum');
   }
   const unsettled = (observed, label) => {
     assert.equal(observed.rows.length, 0, label + ': no carried Bills row');

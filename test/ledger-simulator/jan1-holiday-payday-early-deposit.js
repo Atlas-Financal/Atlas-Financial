@@ -303,7 +303,7 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
     const beforePage = await render(beforeHold);
     assert.equal(beforePage.selectedKey(), OLD_PAYDAY, 'before midnight, early Dec 31 deposit cannot roll the calendar');
     assert.equal(chip(beforePage, OLD_PAYDAY).amount, priorOldChip.amount);
-    assert.match(beforePage.blockHtml('waterfall'), /Early deposit to confirm/);
+    assert.doesNotMatch(beforePage.blockHtml('waterfall'), /to confirm/i, 'amendment 3.3 item 3: the page carries no confirmation wording');
 
     // 3. Calendar crosses midnight into 2027-01-01 while the Dec 31 bank reading
     //    with the early Dec 31 deposit stays held (current-plan-withheld).
@@ -319,7 +319,10 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
 
     const rolledPage = await render(rolledData);
     assert.equal(rolledPage.selectedKey(), JAN1_PAYDAY, 'OD-092: calendar rolls to 2027-01-01 on payday');
-    assert.deepEqual(chip(rolledPage, JAN1_PAYDAY), { current: true, pressed: true, amount: '—' });
+    // Surplus is a planning figure: a number when income, bills and budget are known (amendment 3.3 item 1). By hand: the 2027 pay of 3,873.43,
+    // no bills, less the Budget of 450 + 160 + 120 = 730: 3,143.43. The old year's cash is in none of its terms (checked below).
+    assert.equal(roundCent(jan1.net - budgetHold), 3143.43);
+    assert.deepEqual(chip(rolledPage, JAN1_PAYDAY), { current: true, pressed: true, amount: '+$3,143.43' });
     assert.deepEqual(chip(rolledPage, OLD_PAYDAY), { current: false, pressed: false, amount: priorOldChip.amount });
     assert.equal(rolledPage.document.__root.querySelector('[data-stack-cash-info]').hidden, true);
 
@@ -333,7 +336,7 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
     for (const key of ['opening', 'currentBalance', 'liveCurrentBalance', 'available', 'balanceAfterDeductions', 'leftover']) {
       assert.equal(key in jan1View, false, key + ' must not carry old-year balances into 2027-01-01');
     }
-    assert.equal(jan1View.stackSummary.surplus.amount, null, 'surplus stays unavailable until 2027 evidence qualifies');
+    assert.equal(jan1View.stackSummary.surplus.amount, 3143.43, 'the planned Surplus of the new period: 2027 pay less the Budget');
     assert.equal(jan1View.stackSummary.bills.paid, null, 'paid bills stay unavailable without new evidence');
 
     // 2027 pay on the rolled Jan 1 view and Jan 15 view uses the 2027 CRA table.
@@ -569,9 +572,10 @@ async function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay
     assert.equal(payroll.actual, null);
     assert.equal(payroll.depositStatus, 'to-confirm');
     assert.equal(payroll.businessDaysLate, 2);
-    assert.ok(view.stackSummary.income.total.amount === null && view.stackSummary.surplus.amount === null,
-      'an overdue payroll without a receipt withholds Stack Income and Surplus in either year');
-    assert.equal(chip(page, start).amount, '—');
+    // Late pay shows the figure (D122): income counts what the bank has really received. By hand: 0 received, no bills, no Budget: Surplus 0.
+    assert.deepEqual([view.stackSummary.income.total.amount, view.stackSummary.surplus.amount], [null, 0],
+      'an overdue payroll without a receipt supplies no Stack Income, and Surplus counts nothing for it, in either year');
+    assert.equal(chip(page, start).amount, '$0');
   }
   // December control and the January rollover of the same business-day rule.
   const decemberLate = runWorld(null, { asOf: '2026-12-22', bills: OPEN_BILLS, priorPosted: false });

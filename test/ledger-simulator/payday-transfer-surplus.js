@@ -107,12 +107,12 @@ async function provePaydayTransferSurplus() {
   const total = await view(late.data);
   assert.equal(total.surplus.amount, 35.79);
   assert.match(total.html, /Transferred Oct 23/);
-  // The 67.89 card payment (Amendments 3.8 and 3.11): 4.22 of it repays 2.11 + 2.11 of purchases the Budget already counted, so
-  // only 67.89 - 4.22 = 63.67 is new money out of Bills. Income 2,314.42 - Budget 481.39 = 1,833.03 before it,
-  // and 2,314.42 - 481.39 - 63.67 = 1,769.36 after it. The fall is 63.67, never the whole 67.89.
+  // The 67.89 card payment (Amendments 3.8 and 3.11): 2.11 of it repays today's purchase of 2.11, which the Budget already counted. The 2.11 of
+  // Oct 9 is not open any more: the payment of 34.37 on Oct 18 repaid it, and the same dollars repay once. So 67.89 - 2.11 = 65.78 is new money
+  // out of Bills. Income 2,314.42 - Budget 481.39 = 1,833.03 before it, and 1,833.03 - 65.78 = 1,767.25 after it.
   assert.equal(early.current.amount, 1833.03);
-  assert.equal(total.current.amount, 1769.36);
-  assert.equal(Math.round((early.current.amount - total.current.amount) * 100), 6789 - 422);
+  assert.equal(total.current.amount, 1767.25);
+  assert.equal(Math.round((early.current.amount - total.current.amount) * 100), 6789 - 211);
   assert.notEqual(total.current.basis, 'posted-payday-transfer');
 
   // September 11 is the first September payday in this calendar. August 28 is a
@@ -149,16 +149,17 @@ async function provePaydayTransferSurplus() {
   const original = await loadHistory(store, pending.data);
   const sealed = async data => (await view(original.withHistory(data))).surplus;
   // (s24 item 2, 3.3): with the closed period's bills settled it is figured from ACTUALS. Hand: income 2314.42
-  // (one payday, Oct 9) - bills 205.20 (kiln 65.76 + bell 13.14 + minimums 34.37 + 80.90 + 11.03, all paid) - spending 26.28
-  // (groceries 22.05 + two 2.11/2.12 card stall rows 4.23) = 2082.94, basis period-formula. The old null was the unsettled-bills world.
-  assert.equal((await sealed(pending.data)).amount, 2082.94);
+  // (one payday, Oct 9) - bills 205.20 (kiln 65.76 + bell 13.14 + minimums 34.37 + 80.90 + 11.03, all paid) - spending 22.05
+  // (groceries) = 2087.17, basis period-formula. The two card stall rows, 2.11 and 2.12, are repaid by the 34.37 and the 11.03, so they are
+  // inside the minimums (one hold per card, 3.8) and take nothing more. The old null was the unsettled-bills world.
+  assert.equal((await sealed(pending.data)).amount, 2087.17);
   assert.equal((await sealed(pending.data)).basis, 'period-formula');
   const retainedFirst = Live.withLatestCompleteRefresh({ data: posted.data, checkedAt: posted.input.payload.fetchedAt },
     { source: 'provider', checkedAt: date(14) + 'T21:00:00Z', reason: 'provider-unavailable' }, true);
   const withheldFirst = { ...posted.data, liveOverlay: { ...posted.data.liveOverlay, operatingPlan: 'unavailable' } };
   for (const data of [retainedFirst, withheldFirst, tiedClose.data]) {
     const kept = await sealed(data);
-    assert.equal(kept.amount, 2082.94, 'the saved close keeps its actuals figure; none of these readings is a posted payday transfer');
+    assert.equal(kept.amount, 2087.17, 'the saved close keeps its actuals figure; none of these readings is a posted payday transfer');
     assert.notEqual(kept.basis, 'posted-payday-transfer');
   }
   assert.equal((await sealed(posted.data)).amount, 12.34);
@@ -242,8 +243,8 @@ async function provePaydayTransferSurplus() {
   assert.match(third.chip, /data-stack-chip-amount>\+\$43\.21<\/span>/);
   const day4 = await readAt(18, [transfer(11, 4321, { when: 18 })], 'T18:15:00.000Z');
   const fourth = await view(day4.data);
-  // Four days after payday is no sweep; the finished period reads from actuals (2082.94), never as a posted transfer.
-  assert.equal(fourth.surplus.amount, 2082.94);
+  // Four days after payday is no sweep; the finished period reads from actuals (2087.17), never as a posted transfer.
+  assert.equal(fourth.surplus.amount, 2087.17);
   assert.notEqual(fourth.surplus.basis, 'posted-payday-transfer');
 
   // Atlas BLOCKERS FOUND on #2192 at 0e2826b9 (record 7440002113), direction 1,

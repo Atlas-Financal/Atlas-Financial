@@ -5,9 +5,9 @@
 // each fact against hand arithmetic, not against the first renderer.
 // BAD/Stack deficit are comparable only in this world: the Credit deduction is
 // one card's, with no manual excess or other distinct terms. Two readings of it:
-// with the card's purchases counted above, OD-088 keeps the unpaid part of the
-// minimum in the deduction until the posted payment cancels it (the purchase
-// is already in the hold, and the payment is not counted twice); with the
+// with the card's purchases counted above, one card has one hold (amendment 3.8):
+// the larger of its purchases and its minimum. The purchase of 1,000.00 is in the
+// Budget and covers the minimum of 25.00, so nothing more is deducted; with the
 // purchases unconfirmed, the minimum is the whole deduction (the fallback).
 // Bills close is a different account stock; it is NEVER equated to deficit.
 const assert = require('node:assert/strict');
@@ -47,10 +47,12 @@ function expected(paid, held = 0, bounded = true) {
   // Posted payer debit and issuer receipt are one transfer, not two payments.
   const remaining = MINIMUM - paid;
   const billsNow = BILLS_OPENING - paid - held;
-  // Bounded: the purchase covers the target above the minimum, so the whole
-  // minimum is spill. A posted payment cancels that spill up to what it paid
-  // (OD-088). Fallback (no card-side evidence): the whole minimum.
-  const deduction = bounded ? Math.max(0, MINIMUM - paid) : MINIMUM;
+  // Bounded: only the part of the minimum above the purchases is held beside
+  // the Budget (amendment 3.8, which replaces the OD-088 spill): 25.00 is less
+  // than 1,000.00, so 0, whatever was paid. By hand: 1,000.00 - 1,000.00 = 0,
+  // and with 50.13 of other spending -50.13. Fallback (no card-side evidence):
+  // the whole minimum.
+  const deduction = bounded ? Math.max(0, MINIMUM - PURCHASE) : MINIMUM;
   return { paid, remaining, billsNow, held, deficit: INCOME - PURCHASE - deduction - held,
     billsClose: billsNow - remaining - PURCHASE, covered: remaining === 0 };
 }

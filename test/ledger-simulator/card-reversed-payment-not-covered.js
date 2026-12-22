@@ -78,7 +78,7 @@ const WITHDRAWN = [ 'unknown', 'unavailable', null, 'unavailable' ];
 
 // Both periods read the same way: Bills keeps its still-due verdict, Credit shows no paid claim and no proved-unpaid claim.
 // surplusCredit, which the one card's own line holds too, is worked out by hand for each case (HAND, below); every other figure equals the reading with the same card rows and no payment.
-function assertWithdrawn(label, r, base, sameCardRows, surplusCredit) {
+function assertWithdrawn(label, r, base, sameCardRows, surplusCredit, surplus = deductions(sameCardRows.view).surplus) {
   assert.deepEqual(coverage(r), WITHDRAWN, label + ': Credit shows no paid check and no minimum-paid figure (unknown, not covered, not zero)');
   assert.notEqual(creditLine(r.view).minimumCovered.value, false, label + ': and does not claim the minimum proved unpaid');
   assert.ok(creditLine(r.view).minimumCovered.reasons.length > 0 || creditLine(r.view).minimumPaid.reasons.length > 0, label + ': with a stated reason');
@@ -87,15 +87,17 @@ function assertWithdrawn(label, r, base, sameCardRows, surplusCredit) {
   assert.equal(r.row.paymentReversed, true, label + ': Bills marks only this occurrence');
   assert.equal(r.row.date, base.row.date, label + ': the planned and due row is unmoved');
   assert.equal(r.row.planned ?? r.row.amount, base.row.planned ?? base.row.amount, label + ': and its planned amount');
-  assert.deepEqual(deductions(r.view), { ...deductions(sameCardRows.view), creditDeduction: surplusCredit, surplusCredit }, label + ': the Credit term of Surplus and the card line that holds it, as worked out by hand; the Bills figures equal the reading with the same card rows and no payment');
+  assert.deepEqual(deductions(r.view), { ...deductions(sameCardRows.view), creditDeduction: surplusCredit, surplusCredit, surplus }, label + ': the Credit term of Surplus and the card line that holds it, as worked out by hand; the Bills figures equal the reading with the same card rows and no payment');
 }
 
 // The Credit term of Surplus, by hand. Money that left Bills counts once (Amendment 3.11) until the bank's own credit is seen, and the
 // minimum of 25 is still owed. No bank credit is seen in (1), (2) and (3).
 //   Current: the cash left in this period. (1) 25 gone + 25 owed = 50. (2) The 10 is gone; the 15 stands inside the 25 this occurrence takes:
 //   10 + 25 = 35. (3) 10 and 15 gone + 25 owed = 50.
-//   Upcoming: the cash left on 10-03, in the period before the one shown, so that period's 25 minimum is all it takes: 25 in all three.
-const HAND = { current: { one: 50, two: 35, three: 50 }, upcoming: { one: 25, two: 25, three: 25 } };
+//   Upcoming: the cash left on 10-03, in the period before the one shown, so that period's own minimum is all it takes. (1) and (3) nothing
+//   stands: 25. (2) The 15 stands. It was sent after the statement closed (10-01) and before the due date (10-26), so it counts toward this
+//   minimum (one hold per card, amendment 3.8, and a minimum met is not held again): 25 - 15 = 10, and Surplus 850 - 10 = 840.
+const HAND = { current: { one: 50, two: 35, three: 50 }, upcoming: { one: 25, two: 10, three: 25 } };
 
 async function proveReversedPaymentNotCovered() {
   for (const [name, S] of Object.entries(SHAPES)) {
@@ -127,7 +129,7 @@ async function proveReversedPaymentNotCovered() {
     const splitPaid = await read(S, parts);
     assert.equal(creditLine(splitPaid.view).minimumCovered.value, true, label('two parts') + ': paid and covered before any reversal (control)');
     const splitReversed = await read(S, parts.concat([reversal(10, S.later)]));
-    assertWithdrawn(label('(2) two parts, one reversal'), splitReversed, none, rowsOnly, HAND[name].two);
+    assertWithdrawn(label('(2) two parts, one reversal'), splitReversed, none, rowsOnly, HAND[name].two, name === 'upcoming' ? 840 : undefined);
     // (3) Both withdrawn.
     const bothReversed = await read(S, parts.concat([reversal(10, S.later), reversal(15, S.later)]));
     assertWithdrawn(label('(3) both reversed'), bothReversed, none, rowsOnly, HAND[name].three);

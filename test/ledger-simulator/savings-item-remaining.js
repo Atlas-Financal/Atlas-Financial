@@ -242,11 +242,11 @@ async function proveSavingsItemRemaining({ served = false } = {}) {
   assert.ok(shortened.liveOverlay.retainedSavingsSpend?.rows.some(row => row.key === ITEM));
   assert.ok(retained.liveOverlay.retainedRefresh);
   const [original, afterCharge, afterMove] = await Promise.all([before, charged, moved].map(opened));
-  // The observed balance funds the open goals due-date-first and an open goal claims its goal less its tagged Spent, with no card
-  // reserve for that same spend (Dot, #2307 7563892628). Before the card is paid the 28.99 is still in the observed pot, so loom
-  // holds 290 - 251.85 = 38.15 of its 222.86 claim; after the payment the pot is 261.01 and it holds 9.16: one subtraction.
-  assert.deepEqual([original.card, afterCharge.card, afterMove.card], [[38.15, 251.85], [38.15, 222.86], [9.16, 222.86]],
-    'the claim follows the goal less its Spent and the share follows the observed balance, once');
+  // The observed balance funds the open goals due-date-first and an open goal claims its goal less its tagged Spent. By hand: before the
+  // purchase loom holds 290 - 251.85 = 38.15 of 251.85. The 28.99 on the card is owed from that share at once, and counts once (amendment 3.1,
+  // part 3): 38.15 - 28.99 = 9.16 of 222.86. When the card is paid the pot itself is 261.01, and 261.01 - 251.85 = 9.16 again.
+  assert.deepEqual([original.card, afterCharge.card, afterMove.card], [[38.15, 251.85], [9.16, 222.86], [9.16, 222.86]],
+    'the claim follows the goal less its Spent, and the purchase leaves the share once, before and after the card is paid');
   // Cold zero can show its current allocation. Remaining is the goal less the known Spent (Dale, #821 7556473671): the
   // whole $251.85 when nothing is spent, from the same figures cold or warm.
   assert.deepEqual([...original.terms], [['Goal', '$251.85'], ['Funded', '$38.15'], ['Spent', '$0'], ['Remaining', '$251.85']]);

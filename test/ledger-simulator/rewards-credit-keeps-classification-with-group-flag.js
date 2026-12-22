@@ -6,7 +6,9 @@
 // refund nor change anything the household reads. Invented world (income 1,000.00, one 25.00 card minimum, a 150.00
 // groceries hold, a 65.00 grocery purchase, a 20.00 rewards credit); every expected figure is hand arithmetic:
 //   Spent = 65 (the credit is no spending and no refund), Paid = 0, Target = max(25, 65) = 65, Still to pay back = 65,
-//   reserve = 65, Balance After Deductions = 1,000 - 25 - 150 = 825: identical with and without the flag.
+//   reserve = 65, Balance After Deductions = 1,000 - 150 = 850: identical with and without the flag. The purchase is in the
+//   groceries hold and covers the minimum, one hold per card, the larger of the two (amendment 3.8). A purchase of 65 less
+//   20 is 45, still more than 25, so 850 holds in every row of the table below, whatever the credit is taken for.
 // Before the fix the flagged credit read as a grouped refund with no proved purchase: listed as an unmatched
 // refund and purpose-unconfirmed on the card, which withheld Spent.
 // Controls: a generic credit with the same flag is still unmatched; a credit that is a proved member of a group
@@ -72,7 +74,7 @@ function proveRewardsCreditKeepsClassificationWithGroupFlag() {
   const want = figures(plain);
   assert.equal(want.spent, PURCHASE); assert.equal(want.paid, 0); assert.equal(want.target, PURCHASE);
   assert.equal(want.back, PURCHASE); assert.equal(want.reserve, PURCHASE); assert.equal(want.covered, false);
-  assert.equal(want.after, INCOME - MINIMUM - GROCERIES);
+  assert.equal(want.after, INCOME - GROCERIES - Math.max(0, MINIMUM - PURCHASE)); // 850
   assert.deepEqual(want.kinds, ['charge', 'rewards-redemption']);
   assert.equal(want.refunds, null);
   assert.deepEqual(figures(flagged), want, 'the same reward with a bare group flag changes nothing');
@@ -132,8 +134,8 @@ function proveRewardsCreditKeepsClassificationWithGroupFlag() {
   const par3 = ['card', PURCHASE - REWARD, null, 'purchase', { id: 887000, is_group_parent: true, children: [{ id: 887001 }, { id: 887002 }, { id: 887003 }] }];
   const mem = extra => [...purchase, { id: 886001, parent_id: 886000, ...extra }];
   const held = (why, kinds, extra) => ({ spent: null, why: [why], kinds, target: MINIMUM, ...extra });
-  const OK = { spent: PURCHASE, why: [], kinds: ['charge', 'rewards-redemption'], target: PURCHASE, refunds: null, reserve: PURCHASE, after: 825, avail: 325, cls: 'rewards-redemption' };
-  const GROUP = { reserve: PURCHASE, after: 825 };
+  const OK = { spent: PURCHASE, why: [], kinds: ['charge', 'rewards-redemption'], target: PURCHASE, refunds: null, reserve: PURCHASE, after: 850, avail: 325, cls: 'rewards-redemption' };
+  const GROUP = { reserve: PURCHASE, after: 850 };
   const matrix = [
     ['standalone control', [purchase, credit()], undefined, OK],
     ['bare is_group_parent', [purchase, credit({ is_group_parent: true })], undefined, OK],
@@ -155,7 +157,7 @@ function proveRewardsCreditKeepsClassificationWithGroupFlag() {
     ['legacy has_children alone', [purchase, credit({ has_children: true })], undefined,
       { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: null, avail: 305, cls: 'refund' }],
     ['legacy has_children with an emitted child', [purchase, credit({ id: 888000, has_children: true }), generic({ id: 888001, parent_id: 888000 })], undefined,
-      { ...held('card-credit-purpose-unconfirmed', ['charge', 'credit-unconfirmed'], { reserve: 45, after: 825 }), refunds: null, avail: 325, cls: 'refund' }],
+      { ...held('card-credit-purpose-unconfirmed', ['charge', 'credit-unconfirmed'], { reserve: 45, after: 850 }), refunds: null, avail: 325, cls: 'refund' }],
     ['generic credit with a bare flag', [purchase, generic({ is_group_parent: true })], undefined,
       { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: REWARD, avail: 325, cls: '-' }],
     ['generic credit, no flag', [purchase, generic()], undefined,
@@ -163,11 +165,11 @@ function proveRewardsCreditKeepsClassificationWithGroupFlag() {
     ['category and label alone, bare flag', [purchase, credit({ is_group_parent: true, payee: 'Invented merchant', original_name: 'Invented merchant' })], undefined,
       { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: REWARD, avail: 325, cls: '-' }],
     ['pending reward, no flag', [purchase, credit({ is_pending: true, status: 'pending' })], undefined,
-      { ...held('card-credit-purpose-unconfirmed', ['charge', 'credit-unconfirmed'], { reserve: null, after: 825 }), refunds: null, avail: null, cls: 'refund' }],
+      { ...held('card-credit-purpose-unconfirmed', ['charge', 'credit-unconfirmed'], { reserve: null, after: 850 }), refunds: null, avail: null, cls: 'refund' }],
     // Main's own hold on an unproved pending group credit (#2462) withholds the reserve and Available now: more cautious,
     // and still no rewards exception, payment, refund or reserve release for a pending credit.
     ['pending reward, bare flag', [purchase, credit({ is_pending: true, status: 'pending', is_group_parent: true })], undefined,
-      { ...held('parent-coverage-unqualified', ['charge'], { reserve: null, after: 825 }), refunds: null, avail: null, cls: 'refund' }],
+      { ...held('parent-coverage-unqualified', ['charge'], { reserve: null, after: 850 }), refunds: null, avail: null, cls: 'refund' }],
   ];
   for (const [name, rows, balance, want] of matrix) {
     const r = read(world, rows, balance);

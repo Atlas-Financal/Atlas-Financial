@@ -123,7 +123,9 @@ async function proveShoppingRowLedgerCategory() {
   assert.equal(dale.hold, 150, 'the tagged Household 13 is not held again by the allowance');
   assert.equal(groceries.hold, 90);
   const holds = rows.reduce((total, r) => total + (Number(r.hold) || 0), 0);
-  assert.equal(holds, SHOPPING + 150 + 150 + 90 + 60, 'the household hold counts each purchase once: Shopping 31 + allowances + Groceries + Household');
+  // The household budget is one pot (amendment 3.7): the hold is the larger of the plan and the spending. By hand: plan 150 + 150 + 90 + 60 = 450,
+  // spent once 31 + 29 + 13 + 11 + 17 = 101, so 450. The 31 of Shopping, which has no plan of its own, comes out of that plan.
+  assert.equal(holds, Math.max(150 + 150 + 90 + 60, COUNTED_ONCE), 'the household hold is the larger of the plan and the spending, each purchase counted once');
   assert.equal(current.budgetHold, holds, 'the published household hold is the sum of the row holds');
   // What each row still holds, from the purchases it counts itself (hold less its own count): the printed Left, and
   // what the from-today allowance sums. 121, 139, 73, 47, and Shopping 31 over a plan of nothing. The tagged Household

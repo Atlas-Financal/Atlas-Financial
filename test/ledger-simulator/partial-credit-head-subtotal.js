@@ -129,10 +129,11 @@ async function provePartialCreditHeadSubtotal() {
   assert.equal(s.zero.text, '$0 / $0');
   assert.equal(s.zero.note, 'Subtotal for: Invented travelvisa');
   assert.equal(s.zero.green, false);
-  // (3) Disputed destination: an unnamed Bills debit leaves the card's repaid unavailable, so no pair is eligible: the dash and no note.
-  assert.equal(s.disputed.sub, null);
+  // (3) Unknown destination: an unnamed Bills debit of 20 counts once in the heading and on no card (amendment 3.1, part 3; 3.3 item 2), so the
+  // card keeps its own pair, 0 repaid of 40 bought, and the heading reads 0 + 20 = $20 of $40. No note names a card for it.
+  assert.deepEqual(JSON.parse(JSON.stringify(s.disputed.sub)), { ids: ['travelvisa'], spent: { amount: 40, trust: 'calculated' }, repaid: { amount: 0, trust: 'estimated' } });
   assert.equal(s.disputed.note, null);
-  assert.equal(s.disputed.text, '—');
+  assert.equal(s.disputed.text, '$20 / $40');
   // (3b) A card-local hold beside an unaffected fresh peer: the peer-only subtotal survives (never the held card), the canonical head stays withheld.
   assert.equal(JSON.stringify(s.local.heldIds), '["travelvisa"]');
   assert.deepEqual(JSON.parse(JSON.stringify(s.local.sub)), { ids: ['triangle'], spent: { amount: 8, trust: 'calculated' }, repaid: { amount: 0, trust: 'estimated' } });
