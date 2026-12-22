@@ -75,7 +75,21 @@ function observe(asOf,transactions,inputData=data) {
     categories:[{id:11,name:'Synthetic gas',is_income:false,exclude_from_totals:false}],transactions}});
 }
 const tx=(id,date,amount,extra={})=>({id,account_id:1001,date,amount,currency:'cad',is_pending:false,payee:'Fortisbc Energy Bpy',category_id:11,...extra});
-const historical=tx(9701,'2026-09-01',AMOUNT/100), report=observe(AS_OF,[historical]);
+// OD-016: a bill reads paid only from Lunch Money's own recurring match. The link is the bill's own item id.
+const LINK={recurring_id:Number(identity.rules.find(r=>r.eventId==='fortis').lunchMoneyRecurringIds[0]),
+  tags:[{id:990002,name:'bill verified'}]};
+// By name alone, or by name with the tag and no link, the 2026-09-01 debit settles nothing and stays spending.
+for(const extra of [{},{tags:LINK.tags}]) {
+  const named=observe(AS_OF,[tx(9701,'2026-09-01',AMOUNT/100,extra)]);
+  assert(!(named.representedEventCandidates||[]).some(r=>r.id==='fortis'),'a name alone settles no gas bill (OD-016)');
+  assert(!(named.currentPeriodActuals.representedActuals||[]).some(r=>r.id==='fortis'),'a name alone is no gas bill\'s actual (OD-016)');
+  const row=(named.currentPeriodActuals.transactions||[]).find(r=>r.date==='2026-09-01');
+  assert(row&&cents(row.amount)===AMOUNT);
+  assert.notEqual(F.classifyCurrentPeriodTransaction(row,plan,{currentPeriodActuals:named.currentPeriodActuals}).kind,'bill');
+}
+console.log('PASS a gas debit known by its name alone does not settle the September bill');
+// The same debit with the link pays the bill in full at the posted 139.37 (OD-016, OD-050).
+const historical=tx(9701,'2026-09-01',AMOUNT/100,LINK), report=observe(AS_OF,[historical]);
 const oldHit=(report.representedEventCandidates||[]).find(r=>r.id==='fortis'&&r.date===OLD_DUE);
 assert(oldHit&&oldHit.postingDate==='2026-09-01');
 assert.equal(cents(oldHit.observedAmount),AMOUNT);
@@ -122,9 +136,23 @@ const priorData=clone(data);delete priorData.plan.bills[0].noPaymentRequiredOn;
 const relevant=r=>(r.representedEventCandidates||[]).filter(hit=>hit.id==='fortis'&&hit.date==='2026-11-03');
 assert.deepEqual(relevant(observe('2026-11-03',foreignRows)),relevant(observe('2026-11-03',foreignRows,priorData)),
   'foreign-unit identity behavior remains incumbent, independently of the no-pay input');
-const laterPaid=observe('2026-11-03',[historical,tx(9702,'2026-11-03',81.23)]);
-const laterActual=(laterPaid.currentPeriodActuals.representedActuals||[]).find(r=>r.id==='fortis'&&r.date==='2026-11-03');
-assert(laterActual);assert.equal(cents(laterActual.actual),8123,'incumbent actual settlement still uses observed amount after identity');
+// 81.23 against the plan's 139.37. By name alone it settles nothing (OD-016): the bill keeps 139.37 to pay.
+// With the link it pays the bill in full at the posted 81.23 (OD-050): 0 left, not 139.37-81.23=58.14.
+const novemberBill=r=>{
+  const rep=(r.representedEventCandidates||[]).map(({id,date})=>({id,date})), p=clone(operating);
+  p.opening={asOf:'2026-11-03',priorAsOf:'2026-08-19',representedEvents:rep};
+  return (F.recommend(p,'2026-11-03',{currentPeriodActuals:r.currentPeriodActuals,representedEvents:rep})
+    .currentPeriodAction.bills||[]).find(b=>b.id==='fortis'&&b.date==='2026-11-03');
+};
+const laterActualOf=r=>(r.currentPeriodActuals.representedActuals||[]).find(x=>x.id==='fortis'&&x.date==='2026-11-03');
+const laterNamed=observe('2026-11-03',[historical,tx(9702,'2026-11-03',81.23)]);
+assert(!relevant(laterNamed).length&&!laterActualOf(laterNamed),'a differing amount known by its name alone settles nothing (OD-016)');
+const dueBill=novemberBill(laterNamed);
+assert(dueBill&&dueBill.settlement!=='represented');assert.equal(cents(dueBill.remaining),AMOUNT);
+const laterPaid=observe('2026-11-03',[historical,tx(9702,'2026-11-03',81.23,LINK)]), laterActual=laterActualOf(laterPaid);
+assert(laterActual);assert.equal(cents(laterActual.actual),8123,'the linked payment settles at the posted amount (OD-050)');
+const paidBill=novemberBill(laterPaid);
+assert(paidBill);assert.equal(paidBill.settlement,'represented');assert.equal(cents(paidBill.remaining),0,'paid in full, nothing left (OD-050)');
 console.log('PASS existing pending/ambiguity guards, incumbent foreign handling and later actual-payment treatment are preserved');
 
 const live=load('data.json'), gas=live.plan.bills.find(b=>b.id==='fortis');
