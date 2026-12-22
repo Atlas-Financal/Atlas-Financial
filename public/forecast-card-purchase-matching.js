@@ -1807,6 +1807,9 @@
               // cutoff reads the household debit's own date, as the other two readers do.
               if (minimum.reflectedThrough
                 && (pair.cash?.tx?.date || pair.date || pair.card.tx.date) <= minimum.reflectedThrough) continue;
+              // The first day a payment counts toward this minimum; none when its statement day is unknown.
+              if (minimum.from === undefined) minimum.from = cardMinimumPaidFrom(plan, debtRows, account, minimum.date);
+              if (minimum.from && pair.cash.tx.date >= minimum.from) minimum.counted = (minimum.counted || 0) + amount;
               if (reserveFunded) {
                 const reserveTake = Math.min(amount - reserveTaken, minimum.cents - minimum.covered);
                 if (reserveTake <= 0) continue;
@@ -1818,7 +1821,7 @@
                 (minimum.payments = minimum.payments || []).push({ creditRef: pair.card.tx.coverageRef, cents: reserveTake, confirmedNote });
                 if (!minimum.carriedFrom && !minimum.missed) {
                   const part = { account, obligationId: minimum.id, scheduledDate: minimum.scheduledDate,
-                    outsideCents: reserveTake, debitDate: pair.cash.tx.date };
+                    outsideCents: reserveTake, debitDate: pair.cash.tx.date, early: pair.cash.tx.date < minimum.from };
                   outsideParts.push(part);
                   if (!savingsLegOf(pair.cash.tx)) incomePaidMinimums.push(part);
                   const key = account + '@' + start;
@@ -1993,7 +1996,7 @@
               if (opts.closeFunding) closeDebit?.sharedPurchases.push({ ref: row.ref, cents: take });
               // Retain the allocation's purchase identity privately. Dates and amounts cannot establish it.
               const offsets = minimumPurchaseOffsets.get(payment) || [];
-              offsets.push({ id: byRef.get(row.ref)?.id, account, cents: take });
+              offsets.push({ id: byRef.get(row.ref)?.id, account, cents: take, met: minimums.every(minimum => minimum.counted >= minimum.cents) });
               overlapped.set(row, (overlapped.get(row) || 0) + take);
               minimumPurchaseOffsets.set(payment, offsets);
               // Reclassify this part of the actual debit in the Bills
