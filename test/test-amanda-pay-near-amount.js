@@ -233,10 +233,11 @@ console.log('6. Zero second cash and replay');
 console.log('7. The early-receipt hold still guards a salary transfer this rule did not settle');
 {
   // A TENNIS INCOME salary packet: the employer deposit, its TENNIS INCOME debit and the Bills credit, all one day.
-  const packet = (date, amount, payee = 'Invented Tennis PAY') => [
+  // `debit` and `credit` are the bank's own text on the two sides of the move; the bank prints one reference on both.
+  const packet = (date, amount, payee = 'Invented Tennis PAY', debit = 'Invented transfer', credit = 'Invented transfer') => [
     H.lm({ id: ++nextId, date, amount: -amount, category: 'Payroll', account: 'tennis', providerAccountId: TENNIS, payee }),
-    H.lm({ id: ++nextId, date, amount, category: 'Transfer', account: 'tennis', providerAccountId: TENNIS, payee: 'Invented transfer' }),
-    bills(date, amount, { category: 'Transfer', payee: 'Invented transfer' }),
+    H.lm({ id: ++nextId, date, amount, category: 'Transfer', account: 'tennis', providerAccountId: TENNIS, payee: debit }),
+    bills(date, amount, { category: 'Transfer', payee: credit }),
   ];
   // Fri Oct 23 is 5 business days before Sat Oct 31: outside the window, so not settled.
   const early = serve({ asOf: '2026-10-23', txs: packet('2026-10-23', 2200) });
@@ -250,16 +251,24 @@ console.log('7. The early-receipt hold still guards a salary transfer this rule 
   const near = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2200) });
   ok(near.live && JSON.stringify(near.settled) === JSON.stringify(['MonthEnd@2026-10-31:2200']),
     'the same transfer on Fri Oct 30 settles Oct 31 once and the plan is live', JSON.stringify([near.live, near.settled]));
-  // Changed expectation (job D, 2026-12-21). It was: $10 off is not settled and holds the plan. The rule now is "the deposit
-  // is recognised by who paid it and when it is due, at whatever it really was, once, in the period it lands."
-  // Hand-derived: 1400 (first earner, Oct 23, planned) + 2210 = 3610.
-  const off = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2210) });
+  // Changed expectation (job D, 2026-12-21). $10 off the plan, a move into Bills is her pay only when the bank shows one reference
+  // on both sides of it. Without one, nothing settles and the plan stands: 1400 (first earner, Oct 23, planned) + 2200 = 3600.
+  const EMPLOYER = 'Invented Tennis PAY', TO = 'AB123 TFR-TO 1234567';
+  for (const [label, debit, credit] of [['no reference', undefined, undefined], ['a reference on the debit only', TO, undefined],
+    ['a different reference on each side', TO, 'CD456 TFR-FR 7654321']]) {
+    const loose = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2210, EMPLOYER, debit, credit) });
+    ok(loose.live && loose.settled.length === 0 && loose.income === 3600, `one $10 off the scheduled amount, ${label}: not settled, the plan stands`,
+      JSON.stringify([loose.live, loose.settled, loose.income]));
+  }
+  // With the reference it settles once, at what was deposited: 1400 + 2210 = 3610.
+  const FR = 'AB123 TFR-FR 7654321';
+  const off = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2210, EMPLOYER, TO, FR) });
   ok(off.live && JSON.stringify(off.settled) === JSON.stringify(['MonthEnd@2026-10-31:2210']) && off.income === 3610,
-    'one $10 off the scheduled amount, paid by her employer, settles Oct 31 once at 2210 and the plan is live',
+    'the same move with one reference on both sides settles Oct 31 once at 2210 and the plan is live',
     JSON.stringify([off.live, off.settled, off.income]));
   // The same off-plan transfer with no proof of the payer is still not her pay.
-  const unknown = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2210, 'Invented stranger') });
-  ok(unknown.settled.length === 0, 'the same $10-off transfer from an unknown payer is not settled', JSON.stringify(unknown.settled));
+  const unknown = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2210, 'Invented stranger', TO, FR) });
+  ok(unknown.settled.length === 0, 'the same $10-off move, one reference on both sides, from an unknown payer is not settled', JSON.stringify(unknown.settled));
 }
 
 if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }
