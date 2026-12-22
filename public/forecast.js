@@ -101,6 +101,7 @@
     get closeCardHold() { return reconcileCardPurchases.closeCardHold; },
     get unresolvedDisplayDebit() { return reconcileCardPurchases.unresolvedDisplayDebit; },
     get lastUnbudgetedPrincipal() { return reconcileCardPurchases.lastUnbudgetedPrincipal; },
+    get cardMinimumPaidFrom() { return reconcileCardPurchases.cardMinimumPaidFrom; },
     get coveringSpan() { return coveringSpan; },
     get currentPeriodActualsPacket() { return currentPeriodActualsPacket; },
     get currentPeriodInflows() { return currentPeriodInflows; },
