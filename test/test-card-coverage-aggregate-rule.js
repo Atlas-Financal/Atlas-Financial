@@ -369,14 +369,18 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   const packet = Assistant.buildPacket({ data: s.observed.data, periods: null, questionsMarkdown: '' });
   assert.notEqual(packet.forecast.status, 'unavailable', 'assistant forecast available');
   assert.notEqual(packet.current.spendableHouseholdCash.value, null, 'spendable household cash publishes');
-  // The same packet with a hold withholds all three: an unpaired credit back
-  // into Bills from an unknown card (an unpaired card credit alone is now To
-  // confirm, lead dispatch 2026-11-18).
+  // An unknown credit of 80 back into Bills. Amendment 3.3, decision 2: it is ignored until identified, and no figure reads high
+  // because of it. The coverage and the forecast stay available; only the spendable figures are withheld (decision 4).
   const held = run(world([['card', 80, null, 'purchase'], ['bills', -80, null, 'cash']]));
-  assert.equal(held.coverage.status, 'unavailable', 'the credit into Bills withholds coverage');
+  assert.equal(held.coverage.status, 'ready', 'the unknown credit into Bills is ignored: coverage stays available (Amendment 3.3, decision 2)');
   const heldPacket = Assistant.buildPacket({ data: held.observed.data, periods: null, questionsMarkdown: '' });
-  assert.equal(heldPacket.forecast.status, 'unavailable');
+  assert.equal(heldPacket.forecast.status, 'ok', 'the forecast stays available (Amendment 3.3, decision 2)');
   assert.equal(heldPacket.current.spendableHouseholdCash.value, null);
+  // Surplus must be the same with and without the unknown 80. By hand it is 1,000 pay - 150 budget = 850: the 80 purchase covers the
+  // card's 25 minimum (Amendment 3.8: the larger of the two, never both) and sits inside the budget. 825 is what this branch prints,
+  // 25 low, until the change for Amendment 3.8 is in.
+  const without = Assistant.buildPacket({ data: run(world([['card', 80, null, 'purchase']])).observed.data, periods: null, questionsMarkdown: '' });
+  assert.deepEqual([heldPacket, without].map(p => p.forecast.payPeriodTotals.periods[0].stackSurplus.amount), [825, 825], 'the packet Surplus is the same with and without the unknown 80 (825 is the current reading; by hand 850)');
 }
 // 13. A static (unobserved) plan with the canonical empty-opening policy stays
 // on the incumbent path: the standing rule alone is not card evidence.
@@ -537,9 +541,15 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   assert.deepEqual(beside.coverage.purchases.map(p => [p.accountLabel, p.amount, p.remaining]).sort(),
     [['Invented card', 80, 80], ['Second invented card', 30, 30]], 'the other card keeps its own purchase unchanged');
   assert.equal(beside.coverage.reservedCash, 110, 'reserve: 80 + the 30 held');
-  // The same row beside an unscoped failure (a credit into Bills from no known card) still withholds everything.
-  withheld(run(mbna([['card', 30, null, 'purchase'], ['bills', -20, null, 'cash']])), 'coverage-payment-destination-unconfirmed',
-    'an unscoped failure still withholds the whole coverage');
+  // The same row beside an unknown credit into Bills. Amendment 3.3, decision 2: the credit is ignored until identified, so the
+  // reserve is the 30 alone and no figure reads high because of the 20; decision 4: available now is withheld.
+  {
+    const alone = run(mbna([['card', 30, null, 'purchase']])), both = run(mbna([['card', 30, null, 'purchase'], ['bills', -20, null, 'cash']]));
+    ready(both, 30, 'an unknown credit into Bills is ignored');
+    assert.deepEqual(both.coverage.unconfirmedCards, alone.coverage.unconfirmedCards, 'only the pay-down card is To confirm, as without the credit');
+    assert.equal(both.period.stackSummary.surplus.amount, alone.period.stackSummary.surplus.amount, 'Surplus is the same with and without the unknown 20');
+    assert.equal(both.period.fromTodayFunding.availableNow, null, 'no usable cash claim from an unknown credit');
+  }
   // Interest marker (Grok Bot, D1): a posted debit on a pay-down-only card is
   // expected interest only when its ORIGINAL bank description states interest
   // or a finance charge, or its category is an interest category. Invented

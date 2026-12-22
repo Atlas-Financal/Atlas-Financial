@@ -3443,6 +3443,10 @@
           const reason = 'Confirm whether the later card minimum includes the earlier amount still owing.';
           current.fromTodayFunding = { ...todayUnavailable(reason, [failure('card-minimum-overlap-unconfirmed', reason)]),
             unresolvedArrears: coverage.unresolvedArrears, availableNow: null };
+        } else if (coverage.unidentifiedReturn === true) {
+          // Amendment 3.3, decision 4: no spending permission, transfer or sweep amount from unidentified evidence.
+          const reason = 'A credit into Bills is not identified yet.';
+          current.fromTodayFunding = { ...todayUnavailable(reason, [failure('card-credit-unidentified', reason)]), availableNow: null };
         } else if (pendingBillAboveWalk(plan, asOf, current, actuals, sim)) {
           if (heldPublication) return unavailable();
           const reason = 'A pending bill payment may exceed the cash reserved for it.';
