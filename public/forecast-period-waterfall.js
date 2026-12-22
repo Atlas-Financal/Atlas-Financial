@@ -1321,7 +1321,7 @@
         const closes = (Array.isArray(history) ? history : []).filter(record => record?.content?.kind === 'closing'
           && record.content.period?.start <= row.date && record.content.period.end >= row.date);
         const inCycle = list => (list || []).filter(r => r.date >= cycle.start && r.date <= cycle.end).reduce((sum, r) => sum + cents(r.amount) - cents(r.repaid || 0), 0);
-        const owed = inCycle(coverage.payDownEarlyMinimum) + inCycle((coverage.payDownBeyondMinimum || []).filter(r => r.ahead !== true));
+        const owed = inCycle((coverage.payDownEarlyMinimum || []).map(r => (r.bought ? { ...r, amount: r.amount - r.bought } : r))) + inCycle((coverage.payDownBeyondMinimum || []).filter(r => r.ahead !== true));
         room.set(cycle.start, !closes.length ? Infinity : Math.min(...closes.map(({ content: { publication: pub } }) => {
           if (pub?.closeStackSurplus?.basis === 'posted-payday-transfer') return Infinity;
           if (pub?.originalClose) pub = { ...pub, ...pub.originalClose }; // before a later transfer correction: what the close itself took off

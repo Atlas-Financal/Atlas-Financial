@@ -1528,6 +1528,10 @@
         }
         const lastStart = periodList.length ? periodList[periodList.length - 1][0] : null;
         let previous, priorStart;
+        // A pay-down card keeps no queue: what the periods took off for its purchases and bills, less what its payments repaid since.
+        let downOpen = 0, downThrough = '';
+        const downCounted = test => ordered.reduce((sum, row) => sum + (row.accountId === account && !row.pending && byRef.has(row.ref) && periodOf(row.date) && test(periodOf(row.date))
+          && (inBudget(row) || billCharges.includes(row)) ? savingsCents(row.amount) : 0), 0);
         for (const [start, period] of periodList) {
           const purchased = period.purchases.reduce((sum, row) => sum + savingsCents(row.amount), 0);
           const priorOutstanding = state.queue.length > 0;
@@ -1685,15 +1689,16 @@
             earlyDue.set(next.key, next);
           };
           // What the next period no longer holds comes off here, where the money leaves, and repays no purchase.
-          const meetEarly = (tx, next, cents, creditRef, confirmedNote) => {
+          // `gone` of it is beyond what was already counted; the rest repaid purchases, which came off as purchases.
+          const meetEarly = (tx, next, cents, gone, creditRef, confirmedNote) => {
             // A close takes only card money, never the running period's everyday extra (spendingCardExcess).
             // A pay-down card compares its cash (payDownCash), where the payment itself says how much of it went ahead.
-            if (everyday) payDownBeyond.push({ account, accountLabel: label(account), date: tx.date, ahead: true, cents,
+            if (everyday && gone > 0) payDownBeyond.push({ account, accountLabel: label(account), date: tx.date, ahead: true, cents: gone,
               ...(start === currentPeriodStart ? { spendingCardExcess: true } : { ref: tx.coverageRef }) });
             // The issuer had already counted it when it read what is still owing: it settles nothing of that.
             if (tx.date <= next.read) return;
             earlyMet.set(next.key, (earlyMet.get(next.key) ?? next.cents) - cents);
-            payDownEarly.push({ account, date: tx.date, ref: tx.coverageRef, due: next.date, cents });
+            payDownEarly.push({ account, date: tx.date, ref: tx.coverageRef, due: next.date, cents, ...(cents > gone ? { bought: (cents - gone) / 100 } : {}) });
             sentAhead(tx, next, cents, creditRef, confirmedNote);
           };
           // The issuer read this minimum after the payment: it is owing whole beside it (3.8, 3.11).
@@ -1741,29 +1746,61 @@
           const billsPairs = sortedPayments.filter(pair => householdCashLocationId(pair.cash.tx) !== WEEKLY_ACCOUNT_ID && !savingsLegOf(pair.cash.tx));
           const estimated = period.estimated || [];
           // A payment noted for this card, sent after the next statement closed, pays that minimum: its own period's open minimum
-          // first, unless the ledger names the statement. The rest repays purchases as before.
-          const early = new Map(), next = billsPairs.length ? nextMinimum() : null;
+          // first, unless the ledger names the statement. `cents` is what counts toward that minimum, `gone` what comes off for it (below).
+          const early = new Map(), lineOnly = new Set(), next = billsPairs.length ? nextMinimum() : null;
           const closed = next?.confirmed && cardStatementDateForDue(debtRows, account, next.date);
           // A payment nobody confirmed may stand for some of it (3.2): the confirmed ones then pay the purchases first.
           let nextOpen = earlyMet.get(next?.key) ?? next?.cents, room = estimated.length
             ? Math.max(0, billsPairs.reduce((sum, pair) => sum + effective.get(pair), 0) - chargeBase) : Infinity;
           const ownOpen = new Map(minimums.map(m => [m, m.held ? 0 : m.cents - m.covered]));
-          for (const pair of closed ? billsPairs : []) {
+          // A payment that names its minimum takes its place before the others, whatever their order.
+          const byName = pair => pair.cash.tx.cardMinimumNamed === true || pair.cash.tx.minimumCategoryDebt === account;
+          for (const pair of closed ? [...billsPairs.filter(byName), ...billsPairs.filter(pair => !byName(pair))] : []) {
             const tx = pair.cash.tx, named = minimumPayments.filter(p => p.cashSentOn === tx.date && savingsCents(p.cashPaid) === pair.cash.cents
               && minimumRows.some(row => row.id === p.id && row.debtId === account));
             const free = Math.max(0, effective.get(pair) - (named.some(p => p.occurrenceKey === next.key) ? nextOpen : 0));
             let own = 0;
             for (const m of minimums) if (!tooEarly(m, tx)) { const take = Math.min(ownOpen.get(m), free - own); ownOpen.set(m, ownOpen.get(m) - take); own += take; }
-            if (tx.date < closed || tx.pending !== false || !billsCash(tx) || pair.scheduled || pairReturned(pair) || excludeMinimum(pair)
+            if (tx.pending !== false || !billsCash(tx) || pair.scheduled || pairReturned(pair) || excludeMinimum(pair)
               || returnedAfter(account, tx.date, pair).length || tx.savingsPostingEvidence !== 'posted'
               || tx.cardMinimumOlderStatement === true || !(confirmedCardPaymentNote(pair, account) || tx.minimumCategoryDebt === account)
               || named.some(p => p.minimumConfirmationSource === 'household-statement-note' && p.occurrenceKey !== next.key)) continue;
+            // Named by its statement, by the minimum's own category or by the owner's record; a match by amount and date names nothing.
+            const names = byName(pair) || named.some(p => p.occurrenceKey === next.key
+              && !['card-payment-note-and-credit', 'household-minimum-cohort'].includes(p.minimumConfirmationSource));
+            if (!names && tx.cardMinimumBeforeClose !== true) lineOnly.add(pair);
+            if (tx.date < closed) continue;
             const cents = Math.min(room, effective.get(pair) - own, tx.date <= next.read ? Infinity : nextOpen);
             room -= cents;
             if (!(tx.date <= next.read)) nextOpen -= cents;
-            if (cents > 0) early.set(pair, { cents, own });
+            if (cents > 0) early.set(pair, { cents, own, names, gone: cents });
           }
-          const billsIn = billsPairs.reduce((sum, pair) => sum + effective.get(pair) - (early.get(pair)?.cents || 0), 0) + estimated.reduce((sum, leg) => sum + leg.cents, 0);
+          // One whose note names only the card first repays what the card already had off: older purchases, then this period's (or its own
+          // minimum, where that is more). Only what goes beyond them comes off; all of it still counts toward the next minimum.
+          const ownTaken = minimums.reduce((sum, m) => sum + (m.held ? 0 : m.cents - m.covered) - ownOpen.get(m), 0), olderRepaid = new Map(), repaidBy = new Map(), repaidRest = new Map();
+          const downOlder = everyday ? 0 : downOpen + downCounted(p => p > downThrough && p < start), downNow = everyday ? 0 : downCounted(p => p === start);
+          // What a refund, another account or a payment nobody confirmed may have cleared is not left for these payments.
+          const downCleared = everyday ? 0 : period.refunds.reduce((sum, row) => sum + row.cents, 0) + estimated.reduce((sum, leg) => sum + leg.cents, 0)
+            + sortedPayments.reduce((sum, pair) => sum + (billsPairs.includes(pair) ? 0 : effective.get(pair)), 0);
+          const older = olderDue + Math.max(0, downOlder - downCleared);
+          // A finished pay-down period compares its cash without the bills on the card; the running one holds them itself.
+          let olderLeft = older + (everyday || start === currentPeriodStart ? 0 : billed(ownBills));
+          let toRepay = older + Math.max(chargeBase + Math.max(0, downNow - Math.max(0, downCleared - downOlder)), ownTaken);
+          for (const pair of billsPairs) {
+            const ahead = early.get(pair), free = effective.get(pair) - (ahead?.names ? ahead.cents : 0), repays = Math.max(0, Math.min(free, toRepay));
+            toRepay -= repays;
+            if (ahead && !ahead.names) ahead.gone = Math.min(ahead.cents, free - repays);
+            const old = Math.max(0, Math.min(repays, olderLeft));
+            olderLeft -= old;
+            if (!lineOnly.has(pair)) continue;
+            const after = pair.cash.tx.date >= closed;
+            olderRepaid.set(pair, old);
+            if (after) repaidBy.set(pair, repays);
+            repaidRest.set(pair, after ? { old: 0, now: 0 } : { old, now: repays - old });
+          }
+          downThrough = start;
+          downOpen = Math.min(downOlder + downNow, Math.max(0, toRepay));
+          const billsIn = billsPairs.reduce((sum, pair) => sum + effective.get(pair) - ((everyday ? early.get(pair)?.gone : early.get(pair)?.cents) || 0), 0) + estimated.reduce((sum, leg) => sum + leg.cents, 0);
           // Its own statement line settled this minimum before the period opened, and nothing sent since names it: the bill holds nothing.
           const settledBefore = minimum => { const own = minimumPayments.filter(p => minimum && p.occurrenceKey === minimum.id + '@' + minimum.scheduledDate);
             return start === currentPeriodStart && own.length > 0 && satisfied.has(own[0].occurrenceKey) && own.every(p => p.cashSentOn < start)
@@ -1827,9 +1864,10 @@
           const meetNextMinimum = (cents, date) => {
             const next = nextMinimum();
             if (!next) return { meet: 0, due: null };
-            const open = earlyMet.has(next.key) ? earlyMet.get(next.key) : next.cents, meet = Math.min(cents, open);
-            // What the issuer read after this payment keeps its place open for the payments after the reading.
-            if (!(date <= next.read)) earlyMet.set(next.key, open - meet);
+            const open = earlyMet.has(next.key) ? earlyMet.get(next.key) : next.cents, meet = Math.max(0, Math.min(cents, open));
+            // What the issuer read after this payment, or a statement that closed after it, keeps its place open for the payments after that.
+            const from = cardMinimumPaidFrom(plan, debtRows, account, next.date);
+            if (from ? date >= from : !(date <= next.read)) earlyMet.set(next.key, open - meet);
             return { meet, due: next.date, next };
           };
           // A payment the issuer returned in the same pay period took nothing: the card's own posted return and the money back in the
@@ -1847,10 +1885,12 @@
           const carriedLeft = () => minimums.reduce((sum, m) => sum + (m.carriedFrom && !m.held ? m.cents - m.covered : 0), 0);
           // What this period's Budget holds of a pay-down card's own purchases beyond its minimum: a payment that repaid it took nothing more off.
           let repayable = null;
-          const repaidOf = cents => {
+          const repaidOf = (cents, pair) => {
             repayable ??= period.refunds.length ? 0 : Math.max(0, ordered.reduce((sum, row) => sum + (row.accountId === account && !row.pending
               && periodOf(row.date) === start && inBudget(row) ? savingsCents(row.amount) : 0), 0) - minimums.reduce((sum, m) => sum + (m.carriedFrom ? 0 : m.cents), 0));
-            const repaid = Math.min(cents, repayable); repayable -= repaid;
+            const rest = repaidRest.get(pair), old = Math.min(cents, rest?.old || 0), now = Math.min(cents - old, rest ? (period.refunds.length ? 0 : rest.now) : repayable), repaid = old + now;
+            if (rest) { rest.old -= old; rest.now -= now; }
+            repayable = Math.max(0, repayable - now);
             return repaid ? { repaid: repaid / 100 } : {};
           };
           let unmatchedPrincipalDay = null;
@@ -1958,9 +1998,9 @@
             }
             if (ahead) {
               aheadPaid ||= laterPayments.has(pair.cash.tx);
-              toMinimum += ahead.cents;
+              toMinimum += ahead.gone;
               minimumParts.push({ obligationId: next.id, scheduledDate: next.scheduledDate, amount: ahead.cents / 100 });
-              meetEarly(pair.cash.tx, next, ahead.cents, pair.card.tx.coverageRef, confirmedNote);
+              meetEarly(pair.cash.tx, next, ahead.cents, ahead.gone, pair.card.tx.coverageRef, confirmedNote);
             }
             amount -= toMinimum;
             pair.minimumCents = toMinimum; pair.minimumParts = minimumParts;
@@ -1990,7 +2030,7 @@
               ? owed(row) - taken.filter(part => part.ref === row.ref).reduce((sum, part) => sum + part.cents, 0) : NaN);
             // Household chequing only: a Savings (reserve) funded payment's cents
             // already left the Savings pool, never Balance After Deductions' cash.
-            let beyond = left;
+            let beyond = payDownOnly.has(account) ? Math.max(0, left - (repaidBy.get(pair) || 0)) : left;
             // A carried line is not the period's own minimum: a payment beyond it still meets the card's next minimum early.
             // Two equal payments a few days apart leave only their receipts unmatched: each note still names this card (Amendment 3.11).
             // Savings paid the next minimum early: the period it is due in holds only the rest, and neither period loses anything for it.
@@ -1998,19 +2038,19 @@
               const { meet, due, next } = meetNextMinimum(effective.get(pair) - reserveTaken, pair.cash.tx.date);
               if (meet) payDownEarly.push({ account, date: pair.cash.tx.date, ref: pair.cash.tx.coverageRef, due, cents: meet, savings: true });
               if (meet) sentAhead(pair.cash.tx, next, meet, pair.card.tx.coverageRef, confirmedNote);
-            } else if ((!holdRemainder || receiptOnly(pair)) && payDownOnly.has(account) && left > 0 && !minimums.some(m => !m.carriedFrom)) {
+            } else if ((!holdRemainder || receiptOnly(pair)) && payDownOnly.has(account) && left > 0 && !ahead && !minimums.some(m => !m.carriedFrom)) {
               const { meet, due, next } = meetNextMinimum(beyond, pair.cash.tx.date);
               beyond -= meet;
               // Sent before that statement closed, it settles nothing of it: what it repaid of the purchases took nothing more off.
-              payDownEarlyPart(pair, account, meet, due, pair.cash.tx.date >= (cardMinimumPaidFrom(plan, debtRows, account, due) || '~') ? null : repaidOf);
+              payDownEarlyPart(pair, account, meet, due, pair.cash.tx.date >= (cardMinimumPaidFrom(plan, debtRows, account, due) || '~') ? null : cents => repaidOf(cents, pair));
               if (meet && payDownBills(pair, account) && confirmedNote) sentAhead(pair.cash.tx, next, meet, pair.card.tx.coverageRef, confirmedNote);
             }
             const cameBack = payDownBills(pair, account) && effective.get(pair) > 0 && payDownReturned(pair);
             if (cameBack) payDownBack.add(pair.cash.tx.coverageRef);
             // A return tied to no payment gave no cash back: the payment left Bills whole.
-            const sentCents = pair.card.cents - pair.scheduled - (identifiedCut.get(pair) || 0);
-            if (payDownBills(pair, account) && sentCents > 0 && !cameBack) payDownPaid.push({ account, accountLabel: label(account),
-              date: pair.cash.tx.date, ref: pair.cash.tx.coverageRef, cents: sentCents, ...(ahead ? { ahead: ahead.cents / 100 } : {}), ...readAfter(pair.cash.tx),
+            const sentCents = pair.card.cents - pair.scheduled - (identifiedCut.get(pair) || 0) - (olderRepaid.get(pair) || 0);
+            if (payDownBills(pair, account) && (sentCents > 0 || olderRepaid.get(pair) > 0) && !cameBack) payDownPaid.push({ account, accountLabel: label(account),
+              date: pair.cash.tx.date, ref: pair.cash.tx.coverageRef, cents: sentCents, ...(ahead?.gone ? { ahead: ahead.gone / 100 } : {}), ...readAfter(pair.cash.tx),
               // It paid the next minimum: what is still open of a carried one is to be paid beside it.
               ...(later && carriedLeft() > 0 ? { minimumReadAfter: carriedLeft() / 100 } : {}) });
             const alreadyPostedBeyond = payDownOnly.has(account) && beyond > 0 && !cameBack
@@ -2018,7 +2058,7 @@
             if (alreadyPostedBeyond) {
               // Never blank: cash that left Bills above the minimum is gone whether or not the card also holds an unexpected
               // row this period. That row holds only its own effect (cardIssue); it never hides this payment.
-              payDownBeyond.push({ account, accountLabel: label(account), date: pair.cash.tx.date, ref: pair.cash.tx.coverageRef, cents: beyond, ...repaidOf(beyond) });
+              payDownBeyond.push({ account, accountLabel: label(account), date: pair.cash.tx.date, ref: pair.cash.tx.coverageRef, cents: beyond, ...repaidOf(beyond, pair) });
             }
             // #2482. A pay-down-only card already has a separate deduction.
             // Other cards' residual principal is outside both the period
@@ -2175,7 +2215,7 @@
             // needs the extra deduction, via the existing principal term.
             // On a pay-down card the walk above placed the proved payments; only the estimated ones are left.
             let needed = everyday ? targetPaid : ownMinimums.reduce((sum, m) => sum + m.cents - m.covered, 0), older = everyday ? olderDue + billed(ownBills) + targetPaid - target(goalOpen) : 0;
-            for (const { tx, cents: paid } of [...(everyday ? billsPairs.map(pair => ({ ...pair.cash, cents: pair.cash.cents - (early.get(pair)?.cents || 0) })) : []), ...estimated]
+            for (const { tx, cents: paid } of [...(everyday ? billsPairs.map(pair => ({ ...pair.cash, cents: pair.cash.cents - (early.get(pair)?.gone || 0) })) : []), ...estimated]
               .sort((a, b) => Number(estimated.includes(a)) - Number(estimated.includes(b)) || a.tx.date.localeCompare(b.tx.date))) {
               const { date, coverageRef: ref } = tx;
               // A close compares what Bills paid with what it takes for the card itself (payDownCash), as for a pay-down card.
