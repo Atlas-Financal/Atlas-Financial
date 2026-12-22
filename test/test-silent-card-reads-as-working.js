@@ -16,7 +16,7 @@ const BACK = { payee: 'PAYMENT REVERSED', original_name: 'PAYMENT REVERSED' };
 const sentBack = more => [...paid(40, FIRST), ['bills', -40, D, 'cash', { payee: 'PAYMENT REVERSED' }], ['card2', 40, D, 'credit', more]];
 const INTEREST = { payee: 'INTEREST CHARGES', category_name: 'Interest' };
 
-// name, world, [Surplus, Balance After Deductions, what the card holds]
+// name, world, [Surplus, Balance After Deductions, what the card holds]. Cash paid beyond the purchases and minimum shows on that card (3.11).
 for (const [name, spec, want] of [
   ['nothing on the card, 380 carried', {}, [825, 825, 0]],
   ['30 bought, inside the Budget', { rows: [buy(30)] }, [825, 825, 0]],
@@ -27,9 +27,9 @@ for (const [name, spec, want] of [
   ['minimum 25, 30 bought: the larger, never both', { minimum: 25, rows: [buy(30)] }, [825, 825, 0]],
   ['minimum 25, 30 bought, 10 given back', { minimum: 25, rows: [buy(30), ['card2', -10, D, 'refund', {}]] }, [820, 820, 5]],
   ['50 over its limit', { balance: 1050, limit: 1000 }, [775, 775, 50]],
-  ['40 paid, nothing bought: the cash has left Bills', { rows: paid(40) }, [785, 785, 0]],
-  ['40 paid, seen on the paying side only', { rows: [['bills', 40, D, 'cash', NAMED]] }, [785, 785, 0]],
-  ['30 bought, 40 paid: 10 beyond the purchase', { rows: [buy(30), ...paid(40)] }, [815, 815, 0]],
+  ['40 paid, nothing bought: the cash has left Bills', { rows: paid(40) }, [785, 785, 40]],
+  ['40 paid, seen on the paying side only', { rows: [['bills', 40, D, 'cash', NAMED]] }, [785, 785, 40]],
+  ['30 bought, 40 paid: 10 beyond the purchase', { rows: [buy(30), ...paid(40)] }, [815, 815, 10]],
   ['30 bought, 20 paid', { rows: [buy(30), ...paid(20)] }, [825, 825, 0]],
   ['nobody ever read its balance, 30 bought', { balance: null, rows: [buy(30)] }, [825, 825, 0]],
   ['40 paid and sent back, in the bank\'s own words', { rows: sentBack(BACK) }, [825, 825, 0]],
