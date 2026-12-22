@@ -10,13 +10,6 @@
 //   With E the pot holds max(150, 80 + E), so Surplus falls by max(0, E - 70):
 //     E = 105: 105 - 70 = 35.    E = 115: 45.    E = 300: 230.
 //   Surplus without E here is 825 = 1,000 pay - 150 pot - 25 minimum.
-//
-// KNOWN GAP, not the settled rule: the rows marked GAP are a debit grouped with a card credit that does not prove the payment. They
-// record what the engine does today (ordinary unsorted spending). Under amendment 3.3, decision 2 ("A posted payment that left a
-// household account for a card and is not yet identified counts against Surplus in full, once.") and decision 4 ("no spending
-// permission, transfer or sweep amount, and no card minimum marked paid, from unidentified evidence."), the grouped ones should
-// become: available now withheld, and Surplus 825 - 105 = 720, or 825 - 115 = 710 for three rows. A debit with no card evidence at
-// all (alone, or split on one account) is settled as written here.
 const assert = require('node:assert/strict');
 const { world, run } = require('./fixtures/card-coverage-aggregate-world');
 
@@ -43,22 +36,18 @@ for (const extra of [{}, G]) {
   eq(read([bills(60, extra), bills(45, extra)]), spent(105, 790), `${how}, two debits on one account: 825 - (105 - 70) = 790`);
   eq(read([bills(105, extra)]), spent(105, 790), `${how}, one debit with no other side shown: 790`);
   eq(read([bills(300, extra)]), spent(300, 595), `${how}, a debit larger than the pot: 825 - (300 - 70) = 595`);
-  // GAP when grouped: should become 720.
   eq(read([bills(105, extra), card(100, extra)]), spent(105, 790), `${how}, the card received a different amount: 790`);
-  // GAP when grouped: should become 710.
   eq(read([bills(105, extra), card(105, extra), bills(10, extra)]), spent(115, 780),
     `${how}, three rows: which debit the card received is not shown, 825 - (115 - 70) = 780`);
 }
 // Two equal rows on the same account show no other side: money out is still counted once.
 eq(read([bills(105, G), bills(-105, G)]), spent(105, 790), 'grouped, an equal credit on the same account: 790');
-// A group whose other row is a purchase's refund (Groceries) is not a card payment: the 105 is spent, 790. GAP: would become 720 if a
-// purchase's refund counts as a card credit for amendment 3.3; the older rule (the category wins, read as ungrouped) keeps 790.
+// A group whose other row is a purchase's refund (Groceries) is not a card payment: the 105 is spent, 790.
 {
   const refund = { ...G, payee: 'Invented grocer', original_name: 'Invented grocer', category_name: 'Groceries' };
   eq(read([bills(105, G), card(105, refund)]), spent(105, 790), 'grouped with a Groceries refund: 790');
 }
-// A pending receipt is not yet the other side: the posted debit is not proven by it. GAP: the 105 should come off Surplus in full
-// as an unidentified card payment, 720, and not be counted in Other spending.
+// A pending receipt is not yet the other side: the posted debit is not proven by it.
 {
   const s = run(world([purchase, bills(105, G), card(105, { ...G, is_pending: true })]));
   eq(s.period.householdBudget.filter(row => row.id === 'other-spending').map(row => row.spent), [105],
