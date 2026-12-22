@@ -30,7 +30,7 @@ const ACCOUNT = { // journal name: provider number, Atlas id, role, where the ba
     limit: 6000, minimum: 'Minimum payment - Triangle Mastercard', payee: 'CAN TIRE MC', byHand: true },
   amazon: { pid: 81015, id: 'mbna', role: 'revolving-credit', collection: 'debts', label: 'Amazon Mastercard', note: 'MBNA',
     limit: 6000, minimum: 'Minimum payment - Amazon Mastercard', payee: 'MBNA M/C', byHand: true },
-  line: { pid: 81016, id: 'heloc', role: 'heloc', collection: 'debts', label: 'HELOC', note: 'HELOC', limit: 20000, payee: 'IP470 TFR-TO LOC' },
+  line: { pid: 81016, id: 'heloc', role: 'heloc', collection: 'debts', label: 'HELOC', note: 'HELOC', limit: 20000 },
 };
 // Days the household types the two hand-kept cards up to date: rows and balance arrive together, late.
 const TYPED = {
@@ -41,7 +41,8 @@ const typedOn = (account, day) => TYPED[account].filter(d => d <= day).at(-1);
 const typedNext = (account, day) => TYPED[account].find(d => d >= day) || '9999-12-31';
 // The invented number the bank prints for each of the household's own accounts. A transfer's two sides share a reference: the
 // debit names the account that receives, the credit the account that sent. A payment to a card says C/C and no number.
-const NUMBER = { bills: 7000001, spend: 7000002, second: 7000003, savings: 7000004, reserve: 7000005 };
+// A payment to the line of credit reads exactly like a transfer between own accounts; only the note on the debit tells them apart.
+const NUMBER = { bills: 7000001, spend: 7000002, second: 7000003, savings: 7000004, reserve: 7000005, line: 7000009 };
 const DAY_BEHIND = { account: 'spend', day: '2026-12-18' };
 
 // ------------------------------------------------------------------ the ledger's own lists
@@ -116,11 +117,12 @@ function rowsOf(line, day) {
     show(line.to, 'to', -cents, ref + ' TFR-FR ' + NUMBER[line.from], { category: 'Transfer' });
   } else if (line.what === 'cardpay') {
     const card = ACCOUNT[line.to];
-    const named = !line.named || line.named <= day;
-    show(line.from, 'from', cents, card.payee || ref + ' TFR-TO C/C', {
+    const named = (!line.named || line.named <= day) && (!line.noted || line.noted <= day);
+    const toLine = line.to === 'line';
+    show(line.from, 'from', cents, card.payee || ref + ' TFR-TO ' + (toLine ? NUMBER.line : 'C/C'), {
       category: line.minimum && card.minimum && line.from === 'bills' ? card.minimum : 'Transfer',
       notes: named ? 'card payment: ' + card.note : null });
-    show(line.to, 'to', -cents, 'PAYMENT - THANK YOU', { category: 'Transfer' });
+    show(line.to, 'to', -cents, toLine ? ref + ' TFR-FR ' + NUMBER[line.from] : 'PAYMENT - THANK YOU', { category: 'Transfer' });
   } else if (line.what === 'reversed') {
     show(line.from, 'from', cents, 'PAYMENT REVERSED', { category: 'Transfer' });
     show('bills', 'to', -cents, 'RETURNED PAYMENT ' + ACCOUNT[line.from].note.toUpperCase(), { category: ACCOUNT[line.from].minimum,
@@ -265,7 +267,8 @@ const IDENTITY = { schema: 'atlas-provider-transaction-identity/v1', billPayment
     postingDateRule: 'covers-due-on-or-before-posting', settlesWhen: 'amount-at-least' })),
   ...['triangle', 'amazon'].map(n => ({ eventId: n + '-minimum', payeePattern: ACCOUNT[n].payee, atlasAccountId: 'chequing-a', direction: 'debit',
     postingDateRule: 'covers-statement-cycle-or-latest-due', settlesWhen: 'amount-at-least' })),
-  { eventId: 'line-minimum', payeePattern: ACCOUNT.line.payee, atlasAccountId: 'chequing-a', direction: 'debit',
+  // As shipped, this looks for one fixed reference. The references here change each month, so it is the note that has to do.
+  { eventId: 'line-minimum', payeePattern: 'IP470', atlasAccountId: 'chequing-a', direction: 'debit',
     postingDateRule: 'covers-early-or-due-on-or-before-posting' },
 ].map(rule => JSON.parse(JSON.stringify(rule))) };
 

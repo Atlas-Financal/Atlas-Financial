@@ -159,7 +159,8 @@ function openPeriod(p, day, asOf) {
     const paid = J.LINES.filter(x => x.what === 'cardpay' && x.to === card && x.d >= e.period.start && x.d <= asOf && (!x.named || x.named <= asOf));
     const back = J.LINES.filter(x => x.what === 'reversed' && x.from === card && x.d >= e.period.start && x.d <= asOf);
     const id = back.length ? 'BILL-07' : paid.some(x => x.from === 'savings') ? 'CARD-05' : paid.length > 1 ? 'CARD-03,CARD-02' : 'CARD-02';
-    money(id, `${card} paid back`, shown?.a, sum(paid, x => x.amount) - sum(back, x => x.amount), n, { why: explain((shown?.a || 0) - sum(paid, x => x.amount) + sum(back, x => x.amount), seen.filter(x => x.what === 'cardpay')) });
+    // Until a line of credit payment has its note, the page may call it paid or not. Surplus and the balance are still checked.
+    if (!paid.some(x => x.noted > asOf)) money(id, `${card} paid back`, shown?.a, sum(paid, x => x.amount) - sum(back, x => x.amount), n, { why: explain((shown?.a || 0) - sum(paid, x => x.amount) + sum(back, x => x.amount), seen.filter(x => x.what === 'cardpay')) });
     cardSpent(byHand ? 'CARD-08' : 'CARD-01', `${card} spent`, shown, e.credit.charged[card].spent, n);
   }
 
