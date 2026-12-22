@@ -77,20 +77,28 @@ function serve({ asOf = '2026-10-22', txs = [], monthEndDay = 31, monthEndAmount
     incomeTrust: current.incomeTrust,
     otherIncome: current.otherIncome && current.otherIncome.amount,
     future: F.expandEvents(r.data.plan, asOf, '2026-12-31', {}).filter(e => /^amandaSalary/.test(e.id)).map(e => e.date + ':' + e.amount),
+    walk: F.simulate(r.data.plan, asOf, { horizonDays: 14, weeklyVariable: 0 }).events.filter(e => e.kind === 'income'),
     served: r.data,
   };
 }
 // Oct 15 already received on its day, so only the month-end run-up is in question.
 const oct15 = () => bills('2026-10-15', 2000);
-const heldOct31 = s => s.held && !s.settled.some(x => x.startsWith('MonthEnd@'));
+// Changed expectation (job D follow-up, ruling 1), throughout this file. "Held" was: the plan withheld until payday. Amendment
+// 3.3, decision 1: "Surplus is a planning figure and always shows a number when income, bills and budget are known. One
+// unsorted item does not withhold it." Unproven now means: the plan is live, the payday is not settled, it stays planned,
+// it is left out of the cash walk (the credit is already in the balance), and the credit is not income beside it.
+const unproven = (s, id, date, stream) => s.live && !s.settled.some(x => x.startsWith(stream + '@')) && issuesOf(s).length === 0
+  && (s.served.plan.opening.notReliedUponEvents || []).some(row => row.id === id && row.date === date && row.reason === 'early-inbound-ambiguous')
+  && s.walk.every(event => event.id !== id || event.date !== date)
+  && s.rowOf(id, date).status !== 'received' && !(s.otherIncome > 0);
+const heldOct31 = s => unproven(s, 'amandaSalaryMonthEnd', '2026-10-31', 'MonthEnd');
 const issuesOf = s => (((s.served.plan.opening || {}).incomeReconciliation || {}).issues || []).map(i => i.id + '@' + i.date + ':' + i.reason);
 
 console.log('1. The reproduced case: a plain 2200 Bills credit on Mon Oct 26, as of Wed Oct 28');
 {
   const s = serve({ asOf: '2026-10-28', txs: [oct15(), bills('2026-10-26', 2200)] });
   ok(heldOct31(s), 'Oct 31 is held, not projected beside the credit already in cash', JSON.stringify([s.held, s.settled]));
-  ok(JSON.stringify(issuesOf(s)) === JSON.stringify(['amandaSalaryMonthEnd@2026-10-31:posted-income-occurrence-unresolved']),
-    'the hold names Oct 31 and the early-receipt reason', JSON.stringify(issuesOf(s)));
+  ok(s.rowOf('amandaSalaryMonthEnd', '2026-10-31').amount === 2200, 'Oct 31 stays planned at 2200', JSON.stringify(issuesOf(s)));
   ok(JSON.stringify(s.settled) === JSON.stringify(['15@2026-10-15:2000']), 'Oct 15 stays received once at 2000', JSON.stringify(s.settled));
 }
 
@@ -154,13 +162,13 @@ console.log('4. A late pay for an unclaimed payday is not the next one arriving 
   ok(late.live && late.settled.length === 0, 'Oct 15 unclaimed: a Wed Oct 21 salary-payee 2000 holds nothing (Oct 15 stays To confirm)',
     JSON.stringify([late.held, late.settled]));
   const extra = serve({ asOf: '2026-10-22', txs: [oct15(), bills('2026-10-21', 2000)] });
-  ok(extra.held, 'Oct 15 already received: the same credit is an extra pay and holds Oct 31', JSON.stringify([extra.held, extra.settled]));
+  ok(heldOct31(extra), 'Oct 15 already received: the same credit is an extra pay and holds Oct 31', JSON.stringify([extra.held, extra.settled]));
 }
 
 console.log('5. The other stream: a plain 2000 credit 5 business days before the 15th holds Oct 15');
 {
   const s = serve({ asOf: '2026-10-12', txs: [bills('2026-10-08', 2000)] });
-  ok(s.held && s.settled.length === 0, 'Thu Oct 8 holds Oct 15 as of Mon Oct 12', JSON.stringify([s.held, s.settled]));
+  ok(unproven(s, 'amandaSalary15', '2026-10-15', '15') && s.settled.length === 0, 'Thu Oct 8 holds Oct 15 as of Mon Oct 12', JSON.stringify([s.held, s.settled]));
 }
 
 console.log('6. Every exclusion of the owner\'s rule still applies: none of these holds');

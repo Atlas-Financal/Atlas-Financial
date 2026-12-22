@@ -41,14 +41,14 @@ async function read(day, rows, payday = 15) {
   const { data } = await observation(SEED, day, [event]);
   const page = await loadStackPage({ data });
   assert.equal(page.status(), 'rendered');
-  const views = page.context().recommendation.payPeriodViews;
+  const recommendation = page.context().recommendation, views = recommendation.payPeriodViews;
   const period = start => {
     const view = views.find(v => v.start === start);
     return { income: view.incomeTotal, other: view.otherIncome?.amount, surplus: view.stackSummary?.surplus?.amount,
       row: view.income.find(row => row.id === salaryId) };
   };
   const linked = data.liveOverlay.currentPeriodActuals.representedActuals || [];
-  return { asOf: data.meta.asOf, plan: data.liveOverlay.operatingPlan, period, html: page.blockHtml('waterfall'),
+  return { recommendation, asOf: data.meta.asOf, plan: data.liveOverlay.operatingPlan, period, html: page.blockHtml('waterfall'),
     pays: linked.filter(row => row.id === salaryId).map(row => row.date + ':' + -row.actual),
     first: linked.filter(row => row.id === 'payroll').map(row => row.date + ':' + -row.actual) };
 }
@@ -140,4 +140,4 @@ async function proveSecondEarnerPayByPayer() {
     'at the source the day before a payday in the next period');
 }
 
-module.exports = { proveSecondEarnerPayByPayer };
+module.exports = { proveSecondEarnerPayByPayer, read, atSource, moved, pay, stranger };

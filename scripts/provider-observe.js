@@ -6403,6 +6403,12 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
     }
     if (unresolved) for (const event of events.filter(event => event.date === futureDate
         && !(otherIds.has(event.id) && ambiguousKeys.has(String(event.id) + '@' + String(event.date))))) {
+      // An unproven credit never holds the page for the second pay: the planned pay stays planned, and only the cash
+      // walk leaves that payday out, because the credit is already in the balance (amendment 3.3, decisions 1 and 4).
+      if (group === salary) {
+        uncertainPaydays.push({ id: event.id, date: event.date, earliestPostingDate: asOf, candidateCount: 1 });
+        continue;
+      }
       issues.push({ id: event.id, date: event.date, reason: 'posted-income-occurrence-unresolved' });
     }
   }
