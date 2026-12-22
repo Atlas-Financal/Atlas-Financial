@@ -73,8 +73,15 @@ for (const [name, extra] of [['no note', {}], ['unknown card', { notes: 'card pa
   const s = run(world([purchase, cashLeg(105, extra)]));
   check(s.coverage.status === 'ready' && s.coverage.trust === 'estimated', name + ', credit absent: an estimate');
   check(s.coverage.reservedCash === 80 && s.coverage.toConfirm.length === 1, name + ': the purchase stays reserved, one To-confirm row');
-  check(s.period.fromTodayFunding.availableNow === 220 && s.period.fromTodayFunding.trust === 'estimated',
-    name + ': available now 395 - 25 - 70 - 80 = 220, estimated');
+  // Amendment 3.3 (4): an unidentified payment gives no permission to spend, so available now is a dash, with its reason. It
+  // used to read 395 - 25 - 70 - 80 = 220. Amendment 3.3 (2): the 105 that left Bills comes off Surplus once. By hand: pay 1000 less
+  // groceries 150 (the 80 card purchase is inside it, and covers the 25 minimum, Amendment 3.8) less 105 = 745. The minimum stays due.
+  const now = s.period.fromTodayFunding;
+  check(now.availableNow === null && now.trust === 'unavailable' && now.reason === 'Card payments to match',
+    name + ': no permission to spend from an unidentified payment (got ' + now.availableNow + ')');
+  check(s.period.stackSummary.surplus.amount === 745 && s.period.stackSummary.surplus.unassignedPayments === 105,
+    name + ': Surplus 1000 - 150 - 105 = 745, the unnamed 105 once (got ' + s.period.stackSummary.surplus.amount + ')');
+  check(s.period.bills.find(b => b.id === 'travel').status === 'still due', name + ': the minimum is not marked paid');
 }
 // 5. A pending debit is never a payment by its note: the result is exactly
 // that of the same pending debit with no note.
@@ -137,8 +144,13 @@ for (const [name, extra] of [['no note', {}], ['unknown card', { notes: 'card pa
       why + ': only the named debit is counted, once');
     check(s.coverage.toConfirm.length === 1 && s.coverage.toConfirm[0].basis === unresolvedBasis
       && s.coverage.toConfirm[0].amount === 5, why + ': the independent To-confirm detail remains');
-    check(s.period.fromTodayFunding.availableNow === (unresolved === unknownDebit ? 320 : 325),
-      why + ': cash already reflected in the opening is not deducted twice');
+    // Amendment 3.3 (4): beside the unnamed 5 from Bills there is no permission to spend (it read 390 - 70 = 320). An unexplained
+    // credit on another card moves no Bills cash: 395 - 70 = 325, as before.
+    check(s.period.fromTodayFunding.availableNow === (unresolved === unknownDebit ? null : 325),
+      why + ': cash already reflected in the opening is not deducted twice, and an unnamed payment permits nothing');
+    // Amendment 3.3 (2): 105 + 5 left Bills, 80 of it already inside groceries. 1000 - 150 - 25 - 5 = 820; without the 5, 825.
+    check(s.period.stackSummary.surplus.amount === (unresolved === unknownDebit ? 820 : 825),
+      why + ': Surplus takes what left Bills once (got ' + s.period.stackSummary.surplus.amount + ')');
     const packet = require('../scripts/assistant-packet').buildPacket({
       data: s.observed.data, periods: { monthly: [] }, questionsMarkdown: '',
     });
@@ -277,7 +289,12 @@ for (const [name, extra] of [['no note', {}], ['unknown card', { notes: 'card pa
 // nothing by its note: TD Personal is in the name table but not this plan.
 {
   // It pays no card, so (lead dispatch 2026-11-18) it degrades as a debit with no note.
-  const s = run(world([purchase, cashLeg(105, { notes: 'card payment: TD Personal Credit Card ...7777' })]));
+  // The shared run() now gives every world all five known cards, TD Personal among them, so this case publishes without it.
+  const x = world([purchase, cashLeg(105, { notes: 'card payment: TD Personal Credit Card ...7777' })]);
+  const { data } = require('../scripts/live-plan').fromObservation(x);
+  const debts = require('./lib/invented-card-evidence').withInventedCards(x.asOf, data.debts).filter(card => card.id !== 'tdcc');
+  const s = { coverage: require('../public/forecast').recommend(data.plan, x.asOf,
+    { debts, currentPeriodActuals: data.liveOverlay.currentPeriodActuals }).cardPurchaseCoverage };
   check(s.coverage.trust === 'estimated' && s.coverage.reservedCash === 80 && s.coverage.toConfirm.length === 1,
     'a note naming an unmapped card pays no card: applied to no card, To confirm');
 }
