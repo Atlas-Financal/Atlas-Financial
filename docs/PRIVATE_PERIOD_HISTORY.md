@@ -541,7 +541,13 @@ capture at rollover below.
   archive's single session is released quickly; `remaining: true`
   in the outcome means more is left for the next visit.
 - Engine identity: when `.git` exists, the capture must resolve this checkout's
-  HEAD and verify the engine files are clean. With no `.git`, a Render runtime
+  HEAD and verify the engine files are clean. On the host (`RENDER=true` and
+  `RENDER_GIT_COMMIT` equal to HEAD) one difference is accepted: the build step's
+  own rewrite of `public/*.js`, proved by the list that step leaves in the git
+  directory (`atlas-public-build.json`: the commit, and per script the committed
+  bytes it read and the bytes it wrote). Any other change, or a missing or
+  different list, refuses. The list is not signed: it does not stop someone who
+  can write in the git directory. With no `.git`, a Render runtime
   (`RENDER=true`) can supply its 40-hex `RENDER_GIT_COMMIT`. Capture records file
   hashes for both paths and refuses unavailable identity as
   `history-engine-version-unavailable`. The PostgreSQL provider-text check

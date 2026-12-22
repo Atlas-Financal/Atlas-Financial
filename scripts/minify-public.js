@@ -17,12 +17,26 @@
  * and renamed, so a crash never leaves a half-written script. Running it twice
  * gives the same bytes. esbuild is a devDependency used only here; the running
  * server never imports it.
+ *
+ * An in-place run in a checkout also leaves atlas-public-build.json in the git
+ * directory: the commit, and per script the git blob id of the bytes it read
+ * and the SHA-256 of the bytes it wrote. The period-history engine check
+ * (scripts/private-period-history.js) reads it on the host to tell this rewrite
+ * from any other change. There it is never committed or served, and writing it
+ * takes the same access as moving HEAD. If git or the write fails, the scripts are
+ * still minified, each with one more line end so that the list of an earlier build
+ * cannot match them, and saved history refuses that build.
  */
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { execFileSync } = require('child_process');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
+const BUILD_LIST = 'atlas-public-build.json';
+const REASON = { EACCES: 'no permission', EPERM: 'no permission', EROFS: 'no permission', ENOSPC: 'no space left' };
+const hash = (kind, ...parts) => parts.reduce((h, part) => h.update(part), crypto.createHash(kind)).digest('hex');
 
 function minifyText(esbuild, text, name) {
   const out = esbuild.transformSync(text, {
@@ -60,18 +74,37 @@ function writeAtomic(file, data) {
   }
 }
 
+// False when a checkout is left without the list of this build.
+function writeBuildList(root, files) {
+  if (!fs.existsSync(path.join(root, '.git'))) return true;
+  let missing = 'no git';
+  try {
+    const [commit, gitDir] = execFileSync('git', ['rev-parse', 'HEAD^{commit}', '--absolute-git-dir'],
+      { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split(/\r?\n/);
+    missing = null;
+    writeAtomic(path.join(gitDir, BUILD_LIST), JSON.stringify({ commit, files }));
+    return true;
+  } catch (err) {
+    console.error('minify-public: no build list could be written (' + (missing || REASON[err.code] || err.code || err.message)
+      + '), so saved history will refuse this build');
+    return false;
+  }
+}
+
 // Returns { files, before, after }. Throws (writing nothing) on any refusal.
 function minifyPublic({ src = PUBLIC, out = null } = {}) {
   const esbuild = require('esbuild');
   const names = listScripts(src);
   if (!names.length) throw new Error('no *.js files in ' + src);
   // Phase 1: minify and verify everything in memory. Nothing is written yet.
-  const results = new Map();
+  const results = new Map(), list = [];
   let before = 0, after = 0;
   for (const name of names) {
-    const text = fs.readFileSync(path.join(src, name), 'utf8');
+    const source = fs.readFileSync(path.join(src, name));
+    const text = source.toString('utf8');
     const min = minifyText(esbuild, text, name);
     results.set(name, min);
+    list.push({ path: 'public/' + name, source: hash('sha1', 'blob ' + source.length + '\0', source), output: hash('sha256', min) });
     before += Buffer.byteLength(text);
     after += Buffer.byteLength(min);
   }
@@ -80,8 +113,9 @@ function minifyPublic({ src = PUBLIC, out = null } = {}) {
     fs.mkdirSync(out, { recursive: true });
     fs.cpSync(src, out, { recursive: true, force: true });
   }
+  const end = out || writeBuildList(path.join(src, '..'), list) ? '' : '\n';
   const dest = out || src;
-  for (const [name, min] of results) writeAtomic(path.join(dest, name), min);
+  for (const [name, min] of results) writeAtomic(path.join(dest, name), min + end);
   return { files: names.length, before, after };
 }
 
