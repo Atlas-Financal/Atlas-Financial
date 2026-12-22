@@ -76,18 +76,18 @@ async function provePastPeriodSurplusLastKnown() {
   assert.equal(emptyView.stackSummary.surplus.trust, 'unavailable', 'an empty archive: unavailable');
 
   // A recorded snapshot, beside a saved close for another period. The later baseline wins, dated, estimated.
-  const records = [baseline('2030-01-31T17:00:00Z', 75, 'calculated'), baseline('2030-01-31T18:00:00Z', 60, 'calculated', 'plan-amendment'), close];
+  const records = [baseline('2030-01-18T18:00:00Z', 75, 'calculated'), baseline('2030-01-25T18:00:00Z', 60, 'calculated', 'plan-amendment'), close];
   const { loaded: mixed } = await archiveResponses(data, records);
   const snap = await read(mixed, OLDER);
   const surplus = snap.view.stackSummary.surplus;
   assert.equal(surplus.amount, 60, 'the latest recorded snapshot');
   assert.equal(surplus.trust, 'estimated', 'a calculated record is shown no stronger than estimated');
   assert.equal(surplus.terms, null, 'a snapshot has no formula');
-  assert.equal(surplus.asOf, '2030-01-31');
+  assert.equal(surplus.asOf, '2030-01-25');
   assert.equal(surplus.basis, 'last-recorded-snapshot');
   assert.match(snap.chip, />\+\$60<\/span>/, 'the chip prints the snapshot');
   assert.match(snap.waterfall,
-    /data-source="stackSummary\.surplus\.amount">\+\$60<\/span><span class="wf-asof" data-source="stackSummary\.surplus\.asOf">As of Jan 31<\/span>/,
+    /data-source="stackSummary\.surplus\.amount">\+\$60<\/span><span class="wf-asof" data-source="stackSummary\.surplus\.asOf">As of Jan 25<\/span>/,
     'the waterfall prints the snapshot with the date it was recorded');
   assert.doesNotMatch(snap.chip + /data-row="surplus"[\s\S]*/.exec(snap.waterfall)[0], /\$200\b/, 'never today\'s scheduled pay as the surplus');
 
@@ -108,26 +108,24 @@ async function provePastPeriodSurplusLastKnown() {
     [-0.49, '−$0.49', 'Surplus after deductions'],
     [0, '$0', 'Surplus after deductions'],
   ]) {
-    const { loaded } = await archiveResponses(data, [baseline('2030-01-31T18:00:00Z', amount, 'estimated')]);
+    const { loaded } = await archiveResponses(data, [baseline('2030-01-25T18:00:00Z', amount, 'estimated')]);
     const shown = await read(loaded, OLDER);
     assert.equal(shown.view.stackSummary.surplus.amount, amount, 'the snapshot keeps its published amount');
     assert.ok(shown.waterfall.includes(`${label}</div><span`), 'the waterfall uses the ruled surplus heading');
     assert.ok(shown.waterfall.includes(`data-source="stackSummary.surplus.amount">${printed}</span>`),
       'the waterfall prints the exact snapshot amount');
-    assert.match(shown.waterfall, /data-source="stackSummary\.surplus\.asOf">As of Jan 31<\/span>/);
+    assert.match(shown.waterfall, /data-source="stackSummary\.surplus\.asOf">As of Jan 25<\/span>/);
     assert.ok(shown.chip.includes(`data-stack-chip-amount>${printed}</span>`), 'the timeline prints the same snapshot amount');
   }
 
-  // A baseline recorded before the period's last day is a plan (above all the opening day's), never how it ended.
-  for (const day of [OLDER, '2030-01-30']) {
-    const { loaded } = await archiveResponses(data, [baseline(day + 'T18:00:00Z', 75, 'calculated')]);
-    const shown = await read(loaded, OLDER);
-    assert.equal(shown.view.stackSummary.surplus.amount, null, 'an opening or mid-period plan is not shown: ' + day);
-    assert.match(shown.chip, /aria-label="not available">—<\/span>/);
-  }
+  // The opening day's own figure is only the plan for the period: never shown as how it went.
+  const { loaded: opening } = await archiveResponses(data, [baseline(OLDER + 'T18:00:00Z', 75, 'calculated')]);
+  const planned = await read(opening, OLDER);
+  assert.equal(planned.view.stackSummary.surplus.amount, null, 'an opening-day plan is not shown');
+  assert.match(planned.chip, /aria-label="not available">—<\/span>/);
   // A record without a usable figure is no snapshot.
-  for (const record of [baseline('2030-01-31T17:00:00Z', 75, 'unknown'), baseline('2030-01-31T17:00:00Z', 75, 'unavailable'),
-    baseline('2030-01-31T17:00:00Z', null, 'estimated')]) {
+  for (const record of [baseline('2030-01-19T18:00:00Z', 75, 'unknown'), baseline('2030-01-19T18:00:00Z', 75, 'unavailable'),
+    baseline('2030-01-19T18:00:00Z', null, 'estimated')]) {
     const { loaded } = await archiveResponses(data, [record]);
     const shown = await read(loaded, OLDER);
     assert.equal(shown.view.stackSummary.surplus.amount, null, 'not a usable snapshot: ' + JSON.stringify(record.content.publication));
@@ -135,7 +133,7 @@ async function provePastPeriodSurplusLastKnown() {
   }
   // A snapshot of another period is never borrowed.
   const { loaded: other } = await archiveResponses(data,
-    [baseline('2030-01-31T17:00:00Z', 75, 'estimated', 'original', '2030-01-04', '2030-01-17')]);
+    [baseline('2030-01-18T18:00:00Z', 75, 'estimated', 'original', '2030-01-04', '2030-01-17')]);
   assert.equal((await read(other, OLDER)).view.stackSummary.surplus.amount, null, 'a snapshot of another period is never borrowed');
 
   // Controls: the saved close, the next period and a future period keep their figures.
@@ -165,7 +163,7 @@ async function provePastPeriodSurplusLastKnown() {
   // Seal 2c prints this past period's known Credit deduction (public/stack-waterfall.js:71,104,172,488).
   assert.match(covered.waterfall, /data-source="stackSummary\.surplus\.deductions\.credit">\$0<\/span>/);
   const withSnapshot = await archiveResponses(fundingHistorical('full', 'paid'),
-    [baseline('2026-08-13T18:00:00Z', 321, 'estimated', 'original', '2026-07-31', '2026-08-13')]);
+    [baseline('2026-08-03T18:00:00Z', 321, 'estimated', 'original', '2026-07-31', '2026-08-13')]);
   const dated = await read(withSnapshot.loaded, '2026-07-31');
   assert.equal(dated.view.stackSummary.surplus.amount, 321, 'unsupported actuals show the recorded snapshot');
   assert.doesNotMatch(dated.waterfall, /stackSummary\.surplus\.deductions\.credit">\$/, 'a snapshot period prints no deduction beside it');

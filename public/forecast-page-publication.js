@@ -1911,8 +1911,8 @@
             || !['calculated', 'estimated'].includes(surplus.trust)) continue;
       }
       const day = savingsDate(record.content.asOf) ? record.content.asOf : financialDate(record.capturedAt);
-      // A figure recorded before the period's last day (above all its opening day) is a plan, not how the period ended.
-      if (!((separate ? surplus.asOf : day) >= view.end)) continue;
+      // The opening day's figure is a plan, not something known about how the period went. A later dated one stands (OD-045).
+      if (!((separate ? surplus.asOf : day) > view.start)) continue;
       // A legacy balance can still contain a missing payday. Never
       // reintroduce that assumption as a recorded Surplus.
       if (!separate && Array.isArray(pub.income) && pub.income.some(row => row?.id === 'payroll'
