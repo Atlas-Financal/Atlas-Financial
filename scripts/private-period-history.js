@@ -463,10 +463,14 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
     add('evidence:unmapped-transaction-account');
   }
   const recon = report && report.obligationReconciliationReceipt;
+  // A row dated after this period is the next one's (Operating Manual, month end: a bill stays in its own due period; Amendment 3.5: a
+  // Savings item takes nothing off Surplus), so not being paid or marked yet leaves nothing open here. One two payments could answer does.
+  const laterRows = Array.isArray(recon?.occurrences)
+    ? recon.occurrences.filter(row => row?.settlement === 'unverified' && row.date > period.end).length : 0;
   if (!recon || typeof recon !== 'object') add('evidence:reconciliation-receipt-unavailable');
   else if (recon.trusted !== true || (Array.isArray(recon.failClosedReasons) && recon.failClosedReasons.length)
       || recon.oneOccurrenceOneTransaction !== true || recon.noTransactionConsumedTwice !== true
-      || ['unverified', 'ambiguous'].some(key => !finite(recon.counts?.[key]) || recon.counts[key] > 0)) {
+      || recon.counts?.unverified !== laterRows || recon.counts.ambiguous !== 0) {
     add('evidence:reconciliation-unresolved');
   }
   if (packet && typeof packet === 'object') {

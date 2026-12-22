@@ -179,8 +179,9 @@ are not a planner input.
   - `evidence:` keeps these and never drops them: missing expected mapped
     accounts, unobserved required cash, undated balances, and transactions on
     unmapped accounts. It also keeps a missing or unresolved obligation
-    reconciliation receipt (untrusted, fail-closed reasons, ambiguous or
-    unverified occurrences, or one-to-one violations), and a missing
+    reconciliation receipt (untrusted, fail-closed reasons, ambiguous
+    occurrences, unverified ones dated up to the period's last day, or
+    one-to-one violations), and a missing
     current-period actuals packet. It keeps `cardCoverageUnconfirmed`,
     `currencyUnconfirmed`, and any non-CAD or currency-less actuals row.
   - `publication:` covers what Forecast itself marked unavailable:
