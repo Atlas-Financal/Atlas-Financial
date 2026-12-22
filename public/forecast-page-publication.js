@@ -208,12 +208,21 @@
         id: item.id, planned: item.planned, spent: item.spent,
         entries: (item.recon || []).filter(reconRowCounted).map(({ id, date, amount }) => ({ id, date, amount })),
       }));
+    // The finished period as this whole read has it, for a purchase that comes in late: what each category spent, each card's row as the
+    // page draws it with what was bought on it, and the card payments nobody named. Nothing while one category's rows and its figure disagree.
+    const spentRows = (prior?.householdBudget || []).filter(item => item && !item.informational);
+    const drawn = CardPeriodMovement.creditDisplayView(prior)?.stackSummary?.credit;
+    const bought = line => (line.transactions || []).reduce((sum, tx) => sum + (!tx.pending && ['charge', 'interest', 'refund'].includes(tx.kind) ? Math.round(tx.amount * 100) : 0), 0);
+    const whole = spentRows.length > 0 && spentRows.every(item => item.reconMatchesSpent === true && !item.withheldReason && !item.projected
+      && Number.isFinite(item.spent)) ? { unnamed: unidentifiedPaymentCents(drawn),
+        rows: spentRows.map(({ id, label, spent, recon }) => ({ id, label, spent, entries: (recon || []).filter(reconRowCounted).map(({ id, amount }) => ({ id, amount })) })),
+        credit: { paid: drawn?.totals?.rowTotals?.paid ?? null, rows: (drawn?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid, line.creditRow.total, bought(line)]) } } : null;
     const actual = prior?.stackSummary?.surplus;
     const transferred = actual?.basis === 'posted-payday-transfer' && actual.trust === 'calculated'
       ? paydayPairs(data.plan, data.liveOverlay).filter(row => row.date === actual.asOf)
         .map(row => [row.sourceTransactionId, row.destinationTransactionId, row.amount]) : [];
     return { start: period.start, end: period.end, cards, balances,
-      ...(budget?.length || transferred.length ? { previousBudget: { start: prior.start, end: prior.end, budget: budget || [],
+      ...(budget?.length || transferred.length || whole ? { previousBudget: { start: prior.start, end: prior.end, budget: budget || [], whole,
         ...(transferred.length ? { transfer: { date: actual.asOf, total: actual.amount, pairs: transferred } } : {}) } } : {}) };
   }
   // Stock and period activity have separate clocks. Use the latest dated
@@ -883,7 +892,8 @@
       // row model: each Credit line's {paid, total} and their sum. Display only; every other figure of the publication is unchanged,
       // and every other period keeps its Credit exactly as before.
       const creditShown = view.role === 'active' && !view.capturedClose && credit && Array.isArray(credit.lines)
-        && typeof CardPeriodMovement.publishCreditRows === 'function' ? CardPeriodMovement.publishCreditRows(credit, unidentifiedPaymentCents(credit, true)) : credit;
+        && typeof CardPeriodMovement.publishCreditRows === 'function' ? CardPeriodMovement.publishCreditRows(credit, unidentifiedPaymentCents(credit, true))
+        : view.capturedClose ? closedCredit(view, credit, opts) : credit;
       view.stackSummary = Object.assign(view.stackSummary || {},
         dated ? { savingsAtBalance: dated } : {},
         closedBudget ? { closedBudget } : {},
@@ -2111,7 +2121,7 @@
         && (kept == null || kept === 'calculated' || kept === 'estimated')
         && (!snapshot || String(record.capturedAt) > snapshot.capturedAt)) {
         snapshot = { amount, trust: 'estimated', capturedAt: record.capturedAt,
-          asOf: separate ? surplus.asOf : day, ...(balanceOnly ? { balanceOnly: true } : {}) };
+          budget: pub.budgetHold, asOf: separate ? surplus.asOf : day, ...(balanceOnly ? { balanceOnly: true } : {}) };
       }
     }
     if (snapshot) periodRecordedSnapshotByPeriod.set(view, snapshot);
@@ -2296,9 +2306,11 @@
     const source = opts.periodHistory.find(record => record?.capturedAt === view.capturedClose.capturedAt
       && record.content?.kind === 'closing' && record.content.period?.start === view.start
       && record.content.period?.end === view.end)?.content.publication?.householdBudget;
-    if (!Array.isArray(source) || source.length !== view.householdBudget.length) return null;
+    // The rows a late purchase added come after the record's own, and had no plan in it.
+    const added = view.householdBudget.slice(view.householdBudget.length - (view.budgetRevision?.added || 0));
+    if (!Array.isArray(source) || source.length + added.length !== view.householdBudget.length) return null;
     const seen = new Set();
-    let spent = 0, planned = 0, everyPlan = true, estimate = view.budgetHoldTrust === 'estimated';
+    let spent = added.reduce((sum, row) => sum + Math.round(row.spent * 100), 0), planned = 0, everyPlan = true, estimate = view.budgetHoldTrust === 'estimated';
     for (const [i, row] of source.entries()) {
       const actual = view.householdBudget[i];
       const unplanned = row?.planned === null && ['calculated', 'estimated', 'unavailable'].includes(row.trust);
@@ -2320,40 +2332,76 @@
   }
 
   // A completed period with no saved close and no complete actuals: its own Surplus as last read while it was open, dated and
-  // no stronger than estimated (OD-045). An older row of the archive, such as its opening day's, never stands before that reading.
+  // no stronger than estimated (OD-045). An older row of the archive, such as its opening day's, never stands before that reading, and
+  // none stands before the reading of its last day: a row made later no longer weighs what the cards were paid, and one
+  // that holds only a balance is no Surplus.
   function lastDaySurplus(view, surplus, opts) {
     // A purchase the period had shown is missing from today's ledger: a total worked out without it would be too high.
     const lacking = opts?.closedPeriods?.missing?.end === view.end && opts.closedPeriods.missing.refs?.length > 0;
     if (!(view.timelineRole === 'past' || view.lookback === true) || view.savedHistoryUnavailable
         || (view.capturedClose && !(view.capturedClose.closingState === 'provisional' && surplus?.amount === null))
-        || (!lacking && (surplus?.terms || surplus?.recordedBalance || (surplus?.basis && !(surplus.asOf <= view.end))))) return surplus;
-    const row = (opts?.closedPeriods?.readings || []).find(item => item?.start === view.start && item.end === view.end
-      && isStackFigure(item.amount) && !(item.asOf < surplus?.asOf));
+        || (!lacking && (surplus?.terms || (surplus?.basis && surplus.basis !== 'last-recorded-snapshot' && !(surplus.asOf <= view.end))))) return surplus;
+    const own = (opts?.closedPeriods?.readings || []).find(item => item?.start === view.start && item.end === view.end
+      && isStackFigure(item.amount) && (item.asOf === view.end || !(item.asOf < (surplus?.asOf ?? surplus?.recordedBalance?.asOf))));
+    // With no such reading, the archive's last row of the period, where it says what Budget it set aside.
+    const archived = own || surplus?.basis !== 'last-recorded-snapshot' ? null : periodRecordedSnapshotByPeriod.get(view);
+    const row = own || (isStackFigure(archived?.budget) ? archived : null);
     if (!row && !lacking) return surplus;
-    // Purchases that reached the ledger after that reading can exceed the Budget it set aside. The reading is then too high
-    // for what is known now, so the period shows a dash.
-    const spent = (view.householdBudget || []).reduce((sum, item) => sum + (Number.isFinite(item?.spent) ? stackCents(item.spent) : 0), 0);
-    if (!isStackFigure(row?.budget) || spent > stackCents(row.budget))
+    // Purchases that reached the ledger after that reading can exceed the Budget it set aside: what is beyond it comes off (amendment
+    // 3.12). So does a card payment nobody named that the reading did not hold yet, once.
+    const reads = finishedReads(view, opts), sum = rows => rows.reduce((total, cents) => total + cents, 0);
+    const spent = Math.max(sum((view.householdBudget || []).map(item => (Number.isFinite(item?.spent) ? stackCents(item.spent) : 0))),
+      sum([...reads.reduce(laterSpending, new Map(reads.flatMap(read => read.rows.map(([id]) => [id, 0])))).values()]));
+    const unnamed = Number.isSafeInteger(row?.unnamed) ? Math.max(0, ...reads.map(read => read.unnamed - row.unnamed)) : 0;
+    if (!isStackFigure(row?.budget))
       return { amount: null, terms: null, trust: 'unavailable', projected: surplus?.projected === true, reason: STACK_SURPLUS_UNAVAILABLE,
         ...(surplus?.deductions ? { deductions: surplus.deductions } : {}) };
     const { reason, capturedAt, recordedBalance, ...rest } = surplus;
-    return { ...rest, terms: null, amount: row.amount, trust: 'estimated', basis: 'last-recorded-snapshot', asOf: row.asOf };
+    return { ...rest, terms: null, amount: (stackCents(row.amount) - Math.max(0, spent - stackCents(row.budget)) - unnamed) / 100,
+      trust: 'estimated', basis: 'last-recorded-snapshot', asOf: row.asOf };
+  }
+  // The whole reads of a finished period kept since it ended, oldest first (scripts/closed-period-display.js).
+  function finishedReads(view, opts) {
+    const kept = (opts?.closedPeriods?.reads || []).find(item => item?.start === view.start && item.end === view.end);
+    return (Array.isArray(kept?.list) ? kept.list : []).filter(read => Array.isArray(read?.rows) && read.asOf > view.end);
+  }
+  // Spending by category after one more whole read. The run of the server that read the close itself followed every purchase since ("exact").
+  // Another run has totals only: a purchase that changed category takes its money along, and otherwise no category falls, because a
+  // purchase missing from a read, or a payment named since, gives nothing back.
+  function laterSpending(rows, read, exact) {
+    const known = read.rows.filter(([id]) => rows.has(id)), change = known.reduce((sum, [id, cents]) => sum + cents - rows.get(id), 0);
+    return new Map([...rows, ...known.filter(([id, cents]) => exact === true || change === 0 || cents > rows.get(id))]);
+  }
+  // A saved close keeps no card figure. What each card bought is the latest read's, with the Budget it belongs to. What it was paid back is
+  // as the close was saved: a payment named since changes nothing. Where no read is that old: $0 if nothing is paid today, else a dash.
+  function closedCredit(view, credit, opts) {
+    const reads = finishedReads(view, opts), sum = read => read.rows.reduce((total, row) => total + row[1], 0);
+    if (!reads.length || !Array.isArray(credit?.lines)) return credit;
+    const now = reads.reduce((kept, read) => (sum(read) < sum(kept) ? kept : read)).credit;
+    const then = reads.flatMap(read => read.paid || []).filter(row => Date.parse(row.at) <= Date.parse(view.capturedClose.capturedAt)).pop()?.back;
+    const today = new Map(now.rows.map(row => [row[0], row])), saved = new Map(then?.rows);
+    const paid = (was, is) => (then ? was ?? null : is === 0 ? 0 : null), total = now.rows.reduce((sum, row) => sum + Math.round(row[2] * 100), 0) / 100;
+    return { ...credit, totals: { ...credit.totals, rowTotals: { paid: paid(then?.paid, now.paid), total } },
+      lines: credit.lines.map(line => {
+        const row = today.get(line?.id), back = paid(saved.get(line?.id), row?.[1]), spent = row?.[2] ?? null;
+        return line ? { ...line, creditRow: { paid: back, total: spent, held: back === null || spent === null, exact: false } } : line;
+      }) };
   }
   // Apply a proved difference only to this read of the closed Budget.
   // The archive, bank balances, live period and cash walk remain unchanged.
   function revisedBudget(view, saved, opts, asOf) {
     const own = row => row?.start === view.start && row.end === view.end;
     const fresh = own(opts?.previousBudgetReview) ? opts.previousBudgetReview : null;
-    const proof = fresh || (opts?.closedPeriods?.reviews || []).find(own);
-    if (!view.capturedClose || !proof || opts.periodHistoryStatus?.status === 'unavailable'
-        || view.start !== proof.start || view.end !== proof.end || !Array.isArray(proof.rows)
-        || proof.originalReadAt !== (view.budgetCloseReadAt ?? view.paydayTransferReadAt)
-        || (fresh && !(Date.parse(opts.paydayTransferReadAt) > Date.parse(proof.originalReadAt)))
+    const proof = fresh || (opts?.closedPeriods?.reviews || []).find(own), reads = finishedReads(view, opts);
+    const closeReadAt = view.budgetCloseReadAt ?? view.paydayTransferReadAt;
+    const proved = !!proof && Array.isArray(proof.rows) && proof.originalReadAt === closeReadAt
+      && !(fresh && !(Date.parse(opts.paydayTransferReadAt) > Date.parse(proof.originalReadAt)));
+    if (!view.capturedClose || !(proved || reads.length) || opts.periodHistoryStatus?.status === 'unavailable'
         || !Array.isArray(view.householdBudget) || !Number.isFinite(view.budgetHold)
-        || !Number.isFinite(saved?.amount) || !['period-formula', 'posted-payday-transfer'].includes(saved.basis)) return null;
+        || !Number.isFinite(saved?.amount) || !['period-formula', 'posted-payday-transfer', 'last-recorded-snapshot'].includes(saved.basis)) return null;
     const rows = [], changes = new Map();
     let delta = 0, latest = '';
-    for (const item of proof.rows) {
+    for (const item of proved ? proof.rows : []) {
       if (!item || typeof item.id !== 'string' || changes.has(item.id) || !savingsDate(item.asOf)
           || item.asOf <= view.end || item.asOf > asOf || !Number.isFinite(item.spent) || item.spent < 0) return null;
       const matches = view.householdBudget.filter(row => row?.id === item.id);
@@ -2365,13 +2413,33 @@
       rows.push({ label: old.label || old.id, original: old.spent });
       if (item.asOf > latest) latest = item.asOf;
     }
+    // Amendment 3.12: the whole reads kept since the period ended, compared with the record itself. A read that lacks a category the record
+    // has spending in says nothing.
+    const counted = view.householdBudget.filter(row => row && !row.informational), late = [];
+    const one = counted.every(row => Number.isFinite(row.spent))
+      && counted.reduce((sum, row) => sum + Math.round(row.spent * 100), 0) === Math.round(view.budgetHold * 100);
+    const before = new Map(counted.filter(row => Number.isFinite(row.spent) && row.spent === row.hold && !row.projected)
+      .map(row => [row.id, Math.round((changes.get(row.id) ?? row.spent) * 100)]));
+    // Nothing was spent in a category the record has no row for.
+    const labels = new Map(one ? reads.flatMap(read => read.rows.map(([id, , label]) => [id, label || id])) : []);
+    for (const id of labels.keys()) if (!counted.some(row => row.id === id)) before.set(id, 0);
+    const whole = reads.filter(read => read.asOf <= asOf && [...before].every(([id, cents]) => !cents || read.rows.some(row => row[0] === id)));
+    for (const [id, cents] of whole.reduce((rows, read) => laterSpending(rows, read, read.base === closeReadAt), before)) {
+      if (cents === before.get(id)) continue;
+      const old = counted.find(row => row.id === id) || { id, label: labels.get(id), planned: null, trust: 'unavailable', spent: 0, hold: 0 };
+      if (!counted.includes(old)) late.push(old);
+      if (!changes.has(id)) rows.push({ label: old.label || old.id, original: old.spent });
+      changes.set(id, cents / 100);
+      delta += cents - before.get(id);
+      latest = whole.at(-1).asOf;
+    }
     const budget = Math.round(view.budgetHold * 100) + delta;
     if (!rows.length || !Number.isSafeInteger(budget) || budget < 0) return null;
-    view.budgetRevision = { originalBudget: view.budgetHold, rows, asOf: latest };
-    view.householdBudget = view.householdBudget.map(row => changes.has(row.id)
+    view.budgetRevision = { originalBudget: view.budgetHold, rows, asOf: latest, ...(late.length ? { added: late.length } : {}) };
+    view.householdBudget = view.householdBudget.concat(late).map(row => changes.has(row?.id)
       ? { ...row, spent: changes.get(row.id), hold: changes.get(row.id) } : row);
     view.budgetHold = budget / 100;
-    if (saved.basis === 'posted-payday-transfer') return saved;
+    if (saved.basis !== 'period-formula') return saved;
     return { ...saved, amount: (Math.round(saved.amount * 100) - delta) / 100, asOf: latest };
   }
 

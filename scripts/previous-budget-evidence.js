@@ -62,7 +62,7 @@ function read(data, activity, payload) {
     if (entries.size === item.entries.length) budget.set(item.id, { planned: item.planned, spent: item.spent, entries });
   }
   const balances = new Map((activity.balances || []).map(row => [row.id, row.balance]));
-  return { start: period.start, end: period.end, budget, balances, byRef, transactions,
+  return { start: period.start, end: period.end, budget, balances, byRef, transactions, whole: period.whole,
     transfer: transferEvidence(period.transfer, byId, byRef),
     asOf: packet.observationAsOf, checkedAt: payload.fetchedAt };
 }
@@ -148,6 +148,45 @@ function purchaseKey(account, date, merchant, amount) {
   return require('node:crypto').hash('sha256', JSON.stringify([account, date, merchant, amount]));
 }
 
+// The finished period purchase by purchase, as this run of the server has seen it, for the page to compare with its record. Each counts as
+// it stands today: late, changed or in another category, and a pending one from its hold on, once with its posting (OD-029, OD-089). One
+// that is only missing stays, unless its copy under a new id came in its place, or it was a hold and three days brought no posting.
+// So does one the close had counted that is no spending any more: a payment or a bill piece named since changes nothing (amendment 3.3).
+// What each card bought follows the same purchases: its posted rows, its holds, and the ones that are only missing.
+// A row without a bank record of its own stays in its category's figure and is not followed.
+const HOLD_WAIT_MS = 3 * 24 * 60 * 60 * 1000;
+function wholeRead(previous, next) {
+  const byId = indexBy(next.transactions, tx => tx.id), prior = previous?.ledger, ledger = new Map(), sums = new Map(), fresh = new Set();
+  const labels = new Map((previous?.read.rows || []).concat((next.whole?.rows || []).map(row => [row.id, 0, row.label])).map(([id, , label]) => [id, label]));
+  for (const { id, spent, entries } of next.whole?.rows || []) {
+    let rest = Math.round(spent * 100);
+    for (const { id: local, amount } of entries) {
+      const tx = byId.get(local), ref = tx?.coverageRef;
+      if (!ref || ledger.has(ref)) continue;
+      const key = purchaseKey(tx.atlasAccountId, tx.date, tx.originalMerchant, tx.amount), cents = Math.round(amount * 100);
+      rest -= cents;
+      ledger.set(ref, { id, account: tx.atlasAccountId, cents, key, hold: tx.savingsPostingEvidence === 'pending', atStart: prior ? prior.get(ref)?.atStart === true : true });
+      if (!prior?.has(ref)) fresh.add(key);
+    }
+    sums.set(id, rest);
+  }
+  if (!sums.size) return previous;
+  for (const [ref, row] of prior || []) {
+    if (ledger.has(ref) || (next.byRef.has(ref) ? !row.atStart : fresh.delete(row.key))) continue;
+    const gone = row.gone ?? next.checkedAt;
+    if (!row.hold) ledger.set(ref, row);
+    else if (Date.parse(next.checkedAt) - Date.parse(gone) < HOLD_WAIT_MS) ledger.set(ref, { ...row, gone });
+  }
+  const cards = new Map(next.whole.credit.rows.map(([id, , , bought]) => [id, bought])), own = new Map();
+  for (const [ref, row] of ledger) {
+    sums.set(row.id, (sums.get(row.id) || 0) + row.cents);
+    own.set(row.account, (own.get(row.account) || 0) + row.cents); // also one whose category the ledger does not say
+    if ((row.hold || !next.byRef.has(ref)) && cards.has(row.account)) cards.set(row.account, cards.get(row.account) + row.cents);
+  }
+  return { ledger, read: { base: previous?.read.base ?? next.checkedAt, at: next.checkedAt, asOf: next.asOf, unnamed: Math.max(previous?.read.unnamed || 0, next.whole.unnamed), rows: [...sums].map(([id, cents]) => [id, cents, labels.get(id) || id]),
+    credit: { paid: next.whole.credit.paid, rows: next.whole.credit.rows.map(([id, paid, total]) => [id, paid, Math.max(total, cards.get(id) / 100, (own.get(id) || 0) / 100)]) } } };
+}
+
 function advance(previous, display, activity, payload) {
   const { data, checkedAt, householdAccountId, context } = display;
   if (!householdAccountId || display.credentialSource !== 'env' || display.lastBudgetAccountId !== householdAccountId
@@ -159,7 +198,7 @@ function advance(previous, display, activity, payload) {
     const { start, end, budget, balances, asOf } = next;
     return { context, householdAccountId, start, end, checkedAt,
       base: { start, end, budget, balances, asOf, checkedAt, transfer: next.transfer, proof: pendingProof(budget, payload, start) },
-      seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map() };
+      seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map(), whole: wholeRead(null, next) };
   }
   if (!(Date.parse(checkedAt) > Date.parse(previous.checkedAt))) return previous;
   const { base } = previous;
@@ -235,7 +274,8 @@ function advance(previous, display, activity, payload) {
     && PURCHASE_ROLES.has(row.accountRole)).map(([ref]) => ref));
   const seen = new Set(previous.seen);
   for (const ref of next.byRef.keys()) if (!lateHolds.has(ref)) seen.add(ref);
-  return { ...previous, seen, purchases: purchaseKeys(next, previous.purchases, lateHolds), verified, review, checkedAt };
+  return { ...previous, seen, purchases: purchaseKeys(next, previous.purchases, lateHolds), verified, review, checkedAt,
+    whole: wholeRead(previous.whole, next) };
 }
 
 module.exports = { advance };
