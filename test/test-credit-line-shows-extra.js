@@ -16,7 +16,7 @@ const pay = (amount, day, card = 'travelvisa', notes = NOTE[card]) => [
 const buy = amount => ({ account: 'travelvisa', amount, date: '2026-10-12', category: 'Groceries', payee: 'Invented grocer' });
 
 // Income 1,400, Budget 400, minimums 160 and 50. feed: the last day the paid card's own feed answered (null: never).
-async function active(rows, { feed, payDown }) {
+async function active(rows, { feed, payDown, whole }) {
   const w = H.baseWorld(DAY), ids = Object.keys(CARDS), instant = DAY + 'T18:00:00Z';
   w.debts = ids.map(id => ({ id, label: 'Invented card ' + id, structure: 'Revolving', secured: false, balance: 900, pending: 0, rate: .2,
     limit: 5000, evidenceDate: DAY, statementCloseDay: 9 }));
@@ -38,6 +38,7 @@ async function active(rows, { feed, payDown }) {
   const { data } = Live.fromObservation({ payload, data: H.canonicalOf(w, H.planOf(w)), accountMap: H.accountMapOf(w), identity: H.identityOf(w), periods: [] });
   const page = await loadStackPage({ data });
   if (page.status() !== 'rendered') throw new Error('the page fell back: ' + page.status());
+  if (whole) return JSON.parse(JSON.stringify(page.context().recommendation));
   return page.context().recommendation.payPeriodViews.find(view => view.role === 'active').stackSummary;
 }
 
@@ -74,8 +75,36 @@ function byHand() {
   same('by hand: a line that reads a dash leaves them all', lines(160, null), targets, {}, term(190));
   same('by hand: a finished period keeps its card minimums', lines(160, 50), { basis: 'minimums', total: 210 }, {}, term(240));
 }
+// The shared proof (forecast-authorized-additions) takes the real publication and refuses a figure the payments do not show.
+async function forged() {
+  const { withoutStackSummary } = require('./forecast-authorized-additions');
+  const [name, rows] = WORLDS.find(world => world[0] === '160 twice, and 160 on the other'), nothing = WORLDS[0][1];
+  // Moves a card's extra by `amount` with everything that must add up to it: the line, the totals, the breakdown, the Surplus.
+  const move = (view, id, amount) => { const s = view.stackSummary, d = s.credit.lines.find(line => line.id === id).deduction;
+    d.amount += amount; d.paidBeyond = (d.paidBeyond || 0) + amount; s.credit.totals.deduction.amount += amount; s.creditBreakdown.total += amount;
+    s.surplus.terms.credit += amount; s.surplus.amount -= amount; };
+  const refused = async (label, from, change, payDown) => {
+    const result = await active(from, { payDown, whole: true });
+    change(result.payPeriodViews.find(view => view.role === 'active'));
+    let said = '';
+    try { withoutStackSummary(result); } catch (error) { said = error.message; }
+    ok(label.startsWith('real') ? said === '' : said.includes('paidBeyond'), `the shared proof, ${payDown ? 'pay-down' : 'everyday'} cards: ${label}`, said || 'taken');
+  };
+  for (const payDown of [false, true]) {
+    await refused('real, ' + name, rows, () => {}, payDown);
+    await refused('real, nothing paid', nothing, () => {}, payDown);
+    await refused('50 too little on a card nothing was paid on', nothing, view => move(view, 'travelvisa', -50), payDown);
+    await refused('50 too much on a card nothing was paid on', nothing, view => move(view, 'travelvisa', 50), payDown);
+    await refused('30 moved from one card to the other', rows, view => { move(view, 'travelvisa', 30); move(view, 'mbna', -30); }, payDown);
+    await refused('all of it moved to the other card', rows, view => { move(view, 'mbna', 160); move(view, 'travelvisa', -160);
+      delete view.stackSummary.credit.lines.find(line => line.id === 'travelvisa').deduction.paidBeyond; }, payDown);
+    await refused('a zero', nothing, view => { view.stackSummary.credit.lines[0].deduction.paidBeyond = 0; }, payDown);
+    await refused('no number', nothing, view => { view.stackSummary.credit.lines[0].deduction.paidBeyond = null; }, payDown);
+  }
+}
 (async () => {
   byHand();
+  await forged();
   for (const payDown of [false, true]) for (const [feedName, feed] of [['today', undefined], ['two days old', '2026-10-20'], ['none', null]])
     for (const [name, rows, surplus, travel, mbna, only] of WORLDS) {
       if (only && payDown) continue;

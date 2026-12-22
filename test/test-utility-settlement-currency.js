@@ -53,9 +53,10 @@ function currencyRejected(result, sample, label, keptPending = false) {
   const published = action(result, sample);
   const bill = published.bills.find(x => x.id === sample.id && x.date === sample.due);
   assert.ok(bill, label + ': live Forecast consumer retains occurrence');
-  assert.equal(bill.settlement, 'unverified');
-  assert.equal(bill.actual, null);
-  assert.equal(cents(bill.remaining), fx.PLANNED);
+  // OD-089: a Canadian pending row tied to the bill pays it once at its own amount; the foreign posted row is never converted.
+  assert.equal(bill.settlement, keptPending ? 'represented' : 'unverified');
+  assert.equal(keptPending ? cents(bill.actual) : bill.actual, keptPending ? fx.PLANNED : null);
+  assert.equal(cents(bill.remaining), keptPending ? 0 : fx.PLANNED);
   assert.equal(published.coverage.status, 'incomplete');
   assert.equal(published.remainingClaim, 'unavailable');
 }
@@ -84,8 +85,8 @@ for (const sample of fx.cases) {
   }
   assert.equal(hits(observe(sample, [fx.transaction(sample, { currency: ' CAD ' })]).report,
     sample.id).length, 1, 'normalized native units retain admission');
-  // TL ruling 2026-12-18: a pending debit more than the cent above the plan is no payment of the bill; the incumbent pending
-  // reservation is therefore read at a pending debit AT the plan (59.00); the above-plan twin is a control (no reservation).
+  // OD-089: a pending debit pays its bill on the evidence that settles it once posted,
+  // at its own amount, also above the plan. It is still no posted settlement.
   const atPlan = { amount: fx.PLANNED / 100 };
   // LANE-F (owner rules 2 and 3; AMENDMENTS-EXPORT.md:75-76): a payee-only debit settles a bill only with qualifying history (monthly
   // samples), and a once bill, which has none, only within two days of its due date. No history, or a once debit three days late: unsettled.
@@ -103,7 +104,10 @@ for (const sample of fx.cases) {
   unsettled(pending, sample, 'native pending', false);
   assert.equal(cents(actuals(pending.report, sample.id)[0].actual), fx.PLANNED,
     'incumbent native pending budget reservation survives');
-  unsettled(observe(sample, [fx.transaction(sample, { is_pending: true })]), sample, 'native pending above the plan', true);
+  const abovePlan = observe(sample, [fx.transaction(sample, { is_pending: true })]);
+  unsettled(abovePlan, sample, 'native pending above the plan', false);
+  assert.deepEqual(actuals(abovePlan.report, sample.id).map(row => [cents(row.actual), row.pending]), [[fx.OBSERVED, true]],
+    'native pending above the plan: one pending payment at its own amount (OD-089)');
   assert.equal(pending.report.currentPeriodActuals.transactions[0].pending, true);
   currencyRejected(observe(sample, [fx.transaction(sample,
     { is_pending: true, currency: 'usd', ...atPlan })]), sample, 'foreign pending');

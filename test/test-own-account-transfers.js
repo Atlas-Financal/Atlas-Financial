@@ -306,8 +306,12 @@ assert.ok(ambiguous.view.billsAccountPeriodBalance.issues.some(issue => issue.co
 const issuerDebit = { ...debit, payee: 'MBNA PAYMENT' };
 const issuerAlone = observe([issuerDebit], { manualIssuerOnly: true });
 const issuerBesideReceipt = observe([issuerDebit, credit], { manualIssuerOnly: true });
-for (const result of [issuerAlone, issuerBesideReceipt]) {
-  assert.equal(sourceRow(result).cardPaymentDestination, 'mbna');
+// The bank's own text says which card was paid. A payee typed over a bank text that names no card names none.
+const bankNamedDebit = { ...issuerDebit, originalName: 'MBNA PAYMENT' };
+const bankNamedAlone = observe([bankNamedDebit], { manualIssuerOnly: true });
+const bankNamedBesideReceipt = observe([bankNamedDebit, credit], { manualIssuerOnly: true });
+for (const [result, card] of [[issuerAlone, undefined], [issuerBesideReceipt, undefined], [bankNamedAlone, 'mbna'], [bankNamedBesideReceipt, 'mbna']]) {
+  assert.equal(sourceRow(result).cardPaymentDestination, card);
   assert.equal(result.classify(sourceRow(result)).kind, 'card-payment');
   assert.equal(result.movements.length, 0);
   assert.equal(result.view.billsAccountPeriodBalance.observedCash, 574.77);
@@ -379,7 +383,8 @@ const carriedProof = {
 for (const [row, field, options] of [
   [{ ...debit, minimumCategoryDebt: 'travelvisa', categoryLabel: 'Minimum payment - Travel Visa' }, 'minimumCategoryDebt'],
   [debit, 'provedPayerReceipt', { provedPayerReceipts: [carriedProof] }],
-  [{ ...debit, payee: 'MBNA PAYMENT' }, 'cardPaymentDestination'],
+  [issuerDebit, 'kindHint'],
+  [bankNamedDebit, 'cardPaymentDestination'],
   [{ ...debit, kind: 'card-payment', categoryLabel: 'Utilities' }, 'payingSideCardPaymentKind'],
   [{ ...debit, notes: 'card payment: Travel Visa' }, 'cardPaymentNoteDestination'],
 ]) {

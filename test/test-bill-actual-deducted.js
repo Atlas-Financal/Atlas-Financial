@@ -116,46 +116,34 @@ eq(unknown.period.periodBillLoad == null && unknown.period.balanceAfterDeduction
 eq([over.period.periodBillLoadTrust, over.period.balanceAfterDeductionsTrust],
   [unpaid.period.periodBillLoadTrust, unpaid.period.balanceAfterDeductionsTrust], 'trust tags unchanged by the observed actual');
 
-// 6b. Current period, pending debit above plan (lead repair ask on #1063):
-//     pending never counts as paid. The published row calls the 150 an
-//     unconfirmed actual, so the deduction keeps the plan of 120 and Balance
-//     After Deductions equals the unpaid reference.
+// 6b. Current period, pending debit (OD-089). The bill's history ties it as it ties the posted one, so it counts as paid at
+//     the pending amount, once, with no pending mark. Above plan it moves the figures exactly as the posted 150 does:
+//     bill load 1,400 + 150 + 60 + 85 = 1,695; Balance After Deductions and the cash close 30 below unpaid; nothing in
+//     Other spending beyond the 22.99. An untied pending debit pays nothing.
 const pend = run({ paid: 150, pending: true });
-// Partly-paid PR (Grok rule 17, rule 2): a pending linked payment reads 'Payment pending' (status 'pending'), never Paid, and its
-// amount is not shown as an actual; the row shows the plan (schedule basis).
-// RP-BILLS2 re-point, rule 3.3 (unsorted items sit in Other spending; Surplus may be low, never high) and 3.1-3 (ledger
-// evidence counts once): the pending 150 matches hydro by payee only (no ledger sort) and is above the 120 plan, so it is not
-// linked to the occurrence as its pending payment. The row is still due with no pending flag and no actual (was ['pending',
-// true, null]); the 150 is counted once, in Other spending: 22.99 + 150 = 172.99. The pot stays max(730, 444.49 + 150 =
-// 594.49) = 730 (3.7). It is still never PAID, and the deduction keeps the plan (below, unchanged).
-// (The product's own comment cites "TL ruling 2026-12-18" for this; see LOG-RP-BILLS2.md.)
-eq([pend.hydro.status, Object.hasOwn(pend.hydro, 'paymentPending'), pend.hydro.actual], ['still due', false, null],
-  'current pending 150 above plan, payee only: still due (never PAID), no pending link, no actual (3.3)');
-eq(cents(pend.otherSpent), cents(22.99 + 150), 'current pending 150: counted once in Other spending, 22.99 + 150 = 172.99 (3.3, 3.1-3)');
-// RP-BILLS2 control (keeps the old 'Payment pending' coverage): a pending debit at the 120 plan is the occurrence's one pending
-// payment (3.1-3, counted once there): Payment pending, never PAID, no actual, nothing added to Other spending (22.99).
 const pendAtPlan = run({ paid: 120, pending: true });
-eq([pendAtPlan.hydro.status, pendAtPlan.hydro.paymentPending, pendAtPlan.hydro.actual, cents(pendAtPlan.otherSpent)],
-  ['pending', true, null, cents(22.99)], 'current pending 120 at plan: Payment pending, never PAID, no actual, not in Other spending');
-eq(pend.hydro.displayAmountBasis, 'schedule', 'current pending 150: the row shows the planned amount, not the pending one');
-eq(cents(pend.period.periodBillLoad), cents(unpaid.period.periodBillLoad),
-  'current pending 150: the bill load keeps the planned 120 (pending never counts as paid)');
-eq(cents(pend.period.balanceAfterDeductions), cents(unpaid.period.balanceAfterDeductions),
-  'current pending 150: Balance After Deductions equals the unpaid reference');
-eq(cents(pend.period.plannedPeriodClose), cents(unpaid.period.plannedPeriodClose),
-  'current pending 150: the cash close equals the unpaid reference');
+const pendUntied = run({ paid: 120, pending: true, history: false });
+eq([pendUntied.hydro.status === 'PAID', pendUntied.hydro.actual ?? null], [false, null],
+  'untied pending 120 (payee only, no payment history): not paid');
+eq([pend.hydro.status, Boolean(pend.hydro.paymentPending), pend.hydro.actual], ['PAID', false, 150],
+  'current pending 150, tied by history: paid at 150, no pending mark (OD-089)');
+eq(cents(pend.otherSpent), cents(22.99), 'current pending 150: counted once, on the bill, not also in Other spending');
+eq([pendAtPlan.hydro.status, Boolean(pendAtPlan.hydro.paymentPending), pendAtPlan.hydro.actual, cents(pendAtPlan.otherSpent)],
+  ['PAID', false, 120, cents(22.99)], 'current pending 120 at plan: paid at 120, not in Other spending');
+eq(cents(pend.period.periodBillLoad), cents(1400 + 150 + 60 + 85), 'current pending 150: the bill load deducts the 150');
+eq(cents(unpaid.period.balanceAfterDeductions - pend.period.balanceAfterDeductions), cents(150 - 120),
+  'current pending 150: Balance After Deductions falls by the 30 excess, once');
+eq(cents(unpaid.period.plannedPeriodClose - pend.period.plannedPeriodClose), cents(150 - 120),
+  'current pending 150: the cash close deducts the same 30 once');
 eq(over.hydro.displayAmountBasis, 'posted-actual', 'control: the posted 150 is the evidence the row calls posted');
-// Partly-paid PR: the paid disclosure no longer counts the pending 150 (it is not a payment), so Total bills now equals the
-// deduction (the planned 120 stays owed), resolving the old known 1,695 vs 1,665 difference.
-eq(cents(pend.period.totalBillsThisPeriod), cents(1400 + 120 + 60 + 85),
-  'current pending 150: Total bills no longer prints the pending amount (equals the 1,665 deduction)');
+eq(cents(pend.period.totalBillsThisPeriod), cents(1400 + 150 + 60 + 85),
+  'current pending 150: Total bills equals the 1,695 deducted');
 
 // 7. Completed period: only qualified settlement evidence changes the deduction
 //    (Codex review on #1063). Invented closed cycle 2030-02-01..14 with one
 //    monthly bill of 30 due 02-05, the same shape test-historical-bill-
-//    settlement-evidence.js uses. A pending payment is rejected by historical
-//    qualification, so the bill stays planned and deducts its plan; a posted
-//    payment above plan is proven and deducts what left. Amounts stay within
+//    settlement-evidence.js uses. A tied payment above plan, posted or pending
+//    (OD-089), is paid and deducts what left. Amounts stay within
 //    the bill matcher's 1.5x cap (#1070): a larger debit is not this bill's
 //    payment at all, and is counted as spending instead.
 {
@@ -209,15 +197,24 @@ eq(cents(pend.period.totalBillsThisPeriod), cents(1400 + 120 + 60 + 85),
   };
   const none = closed();
   const pending = closed({ paid: 40, pending: true });
-  for (const result of [none, pending]) {
-    eq(result.row.actual, null, 'unpaid or pending: no confirmed payment');
+  // OD-089: the pending 40, tied by history, is paid as the posted 40 is. Without history nothing ties it.
+  const untied = closed({ paid: 40, pending: true, history: false });
+  for (const result of [none, untied]) {
+    eq(result.row.actual, null, 'unpaid or untied pending: no confirmed payment');
     eq(cents(result.view.periodBillLoad), cents(30), 'the closed period holds the planned bill');
     eq(result.currentRow, undefined, 'the current period has no copy');
     eq(cents(result.current.periodBillLoad), 0, 'the current period holds none of the closed bill');
   }
-  eq(cents(pending.view.balanceAfterDeductions ?? NaN) || null, cents(none.view.balanceAfterDeductions ?? NaN) || null,
-    'closed pending 40: Balance After Deductions equals the unpaid reference');
+  // This invented closed period publishes no Balance After Deductions, so the deduction is compared by its bill load.
+  eq([cents(untied.view.periodBillLoad), cents(none.view.periodBillLoad)], [cents(30), cents(30)],
+    'closed untied pending 40: the period holds the planned 30, as the unpaid reference does');
   const posted = closed({ paid: 40 });
+  eq([pending.row.status, pending.row.actual], ['PAID', 40], 'closed pending 40: paid');
+  eq(cents(pending.view.periodBillLoad), cents(40), 'closed pending 40: the deduction is what left (40)');
+  eq(pending.currentRow, undefined, 'closed pending 40: the current period has no copy');
+  eq(cents(pending.current.periodBillLoad), 0, 'closed pending 40: the current period holds none of it');
+  eq([cents(pending.view.periodBillLoad), cents(posted.view.periodBillLoad), cents(none.view.periodBillLoad)], [cents(40), cents(40), cents(30)],
+    'closed pending 40: the period deducts 40 as the posted payment does, against 30 unpaid');
   eq([posted.row.status, posted.row.actual], ['PAID', 40], 'closed posted 40: the payment is proven');
   eq(cents(posted.view.periodBillLoad), cents(40), 'closed posted 40: the deduction is what left (40)');
   eq(cents(posted.view.totalBillsThisPeriod), cents(posted.view.periodBillLoad), 'closed posted 40: Total bills equals the deduction');

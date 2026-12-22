@@ -7,9 +7,10 @@
  *   on Nov 4, posted on Nov 5.
  * By hand: all bills 24.50 + 142.00 + 64.00 + 17.00 + 88.00 = 335.50, of which paid 24.50 + 142.00 + 64.00 + 17.00 + the pending 50.00 =
  * 297.50; on Nov 4, with 16.00 and 48.00 + 38.00, all 332.50 and all of it paid. Surplus on Nov 2: 3,200.00 - 335.50 - 1,100.00 mortgage
- * - 800.00 budget - 70.00 credit = 894.50, on Nov 4 897.50.
+ * - 800.00 budget - 70.00 credit = 894.50. On Nov 3 a 55.00 card minimum, due next period, leaves Bills: 894.50 - 55.00 = 839.50, and on
+ * Nov 4 842.50 (Amendment 3.11: the money counts in the period and on the day it leaves Bills).
  * Then the same with streaming known by its shop and its history only, 18.00 pending and 19.00 posted: 336.50, paid 298.50, Surplus
- * 893.50; on Nov 4 335.50 and 894.50.
+ * 893.50 and on Nov 3 838.50; on Nov 4 335.50 and 839.50.
  * The posted rows name the pending ones, as the bank's do: without that reference the server keeps the older reading for a day (a
  * payment that vanished, Memory lostPurchases).
  * `node test/test-bill-pending-saved-reading.js` */
@@ -37,6 +38,8 @@ function shown(day, like, [pending, posted], tie, both) {
   return [...(both && day < '2026-11-05' ? first : []), row(SHOPS[0], PIECE + 1, '2026-11-04', 48, false, PIECE), row(SHOPS[1], SUB + 1, '2026-11-04', posted, false, SUB),
     ...(both === 'one' ? [] : [day < '2026-11-05' ? row(SHOPS[0], PIECE + 2, '2026-11-04', 38, true) : row(SHOPS[0], PIECE + 3, '2026-11-05', 38, false, PIECE + 2)])];
 }
+// The 55.00 card minimum that leaves Bills on Nov 3, in cents (Amendment 3.11).
+const MINIMUM = 5500;
 const HOLDS = { '2026-11-03': () => 50, '2026-11-04': posted => 40 - posted, '2026-11-06': posted => 20.99 - posted };
 const LINKED = [17, 16], BARE = [18, 19], NO_TIE = { recurring_id: null, tag_ids: [], notes: null };
 async function household(paid = LINKED, tie = {}, both = false) {
@@ -90,8 +93,9 @@ for (const [name, paid, tie, both] of [['linked and tagged', LINKED, {}], ['know
   const feed = await household(paid, tie, both), store = Atlas.archive(), server = Atlas.server(feed.base, store);
   try {
     for (const [day, wanted, phone, streaming, all, owed, surplus] of [
-      ...['2026-11-02', '2026-11-03'].map(date => [date, PENDING, [5000, 3800], cents(first), 31850 + cents(first), 3800, 91150 - cents(first)]),
-      ['2026-11-04', MIXED, [8600, null], cents(last), 31650 + cents(last), 0, 91350 - cents(last)], ['2026-11-06', DONE],
+      ['2026-11-02', PENDING, [5000, 3800], cents(first), 31850 + cents(first), 3800, 91150 - cents(first)],
+      ['2026-11-03', PENDING, [5000, 3800], cents(first), 31850 + cents(first), 3800, 91150 - cents(first) - MINIMUM],
+      ['2026-11-04', MIXED, [8600, null], cents(last), 31650 + cents(last), 0, 91350 - cents(last) - MINIMUM], ['2026-11-06', DONE],
     ]) {
       feed.day(day);
       const good = await server.read(day, { archive: day === '2026-11-06' });

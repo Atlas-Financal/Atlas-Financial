@@ -20,6 +20,8 @@
   // CORE1-r4 R41: a current-period card row -> the household budget row it is held on and its signed cents there (internal, never published).
   const householdRowOf = new WeakMap();
   const annualFeeRefunds = new WeakSet();
+  // Display only: a card credit the ledger files as a payment, and a card fee by the ledger's fee category.
+  const filedPayments = new WeakSet(), cardFees = new WeakSet();
   const postedReturns = new WeakSet();
   // Conflicting category evidence can veto gross payment claims, but
   // does not prove that a purchase can be removed from the budget.
@@ -197,6 +199,11 @@
   // internal identifier, so it is never on the published row the browser receives (ruling of 2026-12-21).
   const payerCoverage = new WeakMap();
   const payerCoverageRefOf = payment => payerCoverage.get(payment) ?? null;
+  // P3 (Amendment 3.3 item 4; TL D161): does an unassigned payment's own evidence (note, bank text, category) name one card of these lines,
+  // and no other name? A near-due bill is a guess by amount and date, so it names nothing here.
+  const ownNames = new WeakMap();
+  const namesOneCard = (payment, lines) => { const names = ownNames.get(payment);
+    return names?.length === 1 && lines.some(line => line?.id === names[0] && Number.isFinite(line.balance?.amount)); };
   const doubtsCard = (payment, id) => { const ids = unconfirmedDoubt.get(payment); return !ids || ids.includes(id); };
   // The paying account owns this figure. Card postings, allocations and balances cannot establish who sent a payment.
   // `returned` (the card ledger's, in-process): the payments an issuer return cancelled. The debit and its receipt are out of
@@ -445,6 +452,7 @@
             ...(silentDestination ? { silentDestination: true } : {}) };
           if (payerCoverageRef) payerCoverage.set(entry, payerCoverageRef);
           unconfirmedDoubt.set(entry, doubtCards(tx, primitives, plan, id => byCard.has(id)));
+          if (!reason && !tx.payeeNamesTwoCards) ownNames.set(entry, doubtCards(tx, primitives, null, () => true));
           unconfirmedPayments.push(entry);
         }
       }
@@ -878,6 +886,9 @@
           if (kind === 'movement-unconfirmed' && classification?.reason === 'posted-card-return') postedReturns.add(published);
         }
         if (matchedRefund && tx.annualFeeReversalOf) annualFeeRefunds.add(published);
+        const filed = String(tx.categoryLabel || '').trim().toLowerCase();
+        if (value < 0 && /^(payment|payment, transfer|credit card payment|cc payment)$/.test(filed)) filedPayments.add(published);
+        if (value > 0 && /bank fees$/.test(filed)) cardFees.add(published);
         const allocation = paymentAllocations?.get(tx.coverageRef);
         if (id !== 'heloc' && (allocation || kind === 'payment' || kind === 'credit-unconfirmed')) {
           // Diagnostic proof is local to these exact legs. Unknown legacy
@@ -1308,10 +1319,13 @@
       const receipts = (card.posted || []).filter(row => row && (row.kind === 'payment' || row.paymentAllocation));
       // Display only. With no purchase on the card this period a receipt has nothing to be applied to. The paid figure is what left
       // the paying account (OD-043), so that receipt, pending or posted, neither adds to it nor takes it away, in any order. A
-      // destination only inferred from amount and date stays unproved.
-      const noPurchase = [...(card.posted || []), ...(card.pending || [])].every(row => row.kind === 'payment' || row.kind === 'interest')
-        && evidence.debits.every(d => !d.inferred);
-      const idle = row => noPurchase && (row.pending || row.paymentAllocation?.reason === 'coverage-payment-or-credit-purpose-unconfirmed');
+      // destination only inferred from amount and date stays unproved. The receipt's words do not matter: the ledger files it as a
+      // payment. A credit filed as anything else (a refund, an unsorted credit) still withholds. A fee or interest is no purchase.
+      const receipt = row => row.kind === 'credit-unconfirmed' && filedPayments.has(row);
+      const noPurchase = [...(card.posted || []), ...(card.pending || [])].every(row => row.kind === 'payment' || row.kind === 'interest'
+        || cardFees.has(row) || receipt(row)) && evidence.debits.every(d => !d.inferred);
+      const idle = row => noPurchase && (row.pending || receipt(row)
+        || row.paymentAllocation?.reason === 'coverage-payment-or-credit-purpose-unconfirmed');
       const matched = receipts.every(row => {
         if (idle(row)) return true;
         const ref = evidence.allocationPayers.get(row);
@@ -1321,7 +1335,7 @@
         return true;
       });
       const paymentLike = row => row && (row.paymentAllocation || row.kind === 'payment' || row.kind === 'credit-unconfirmed');
-      if (matched && !(card.posted || []).some(row => row && row.kind !== 'payment' && paymentLike(row))
+      if (matched && !(card.posted || []).some(row => row && row.kind !== 'payment' && paymentLike(row) && !idle(row))
         && (card.pending || []).filter(paymentLike).every(idle)) {
         displayProof.paymentTotal = { amount: cents(posted.amount) / 100, trust: posted.trust, reasons: [] };
       }
@@ -2074,7 +2088,7 @@
         ? { amount: creditIgnoredCents / 100, trust: 'estimated', reasons: ['card-credit-purpose-unconfirmed'] } : null;
       const displayRepayment = displaySpent && cents(currentRepayment.amount) === null
         ? currentPurchaseRepayment(published(card.id), publication, displaySpent, repaymentHeld,
-          unconfirmedPayments.some(row => doubtsCard(row, card.id)), null, true) : null;
+          unconfirmedPayments.some(row => doubtsCard(row, card.id)), displayProof, true) : null;
       let rowPayment = returned ? repaymentProgress : paidToward;
       // A complete zero-repayment reading already checks the card feed, Bills review and unassigned payments.
       // Reuse that proof for a row whose payer walk only counted zero or found no confirmed debit.
@@ -2584,5 +2598,5 @@
     });
     return { ...view, stackSummary: { ...view.stackSummary, credit: publishCreditRows({ ...credit, lines }) } };
   }
-  return { payerCoverageRefOf, publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer };
+  return { payerCoverageRefOf, namesOneCard, publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer };
 });

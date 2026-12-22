@@ -8222,10 +8222,11 @@ function paydayGapCompleteFromEvidence(opts) {
 // The payee identity's card (MBNA, CAN TIRE MC as Triangle) for a household
 // cash or Savings (reserve) debit, or null: money onto the card counts from
 // either (owner rule). The generic TD "TFR-TO C/C" names no card. The one
-// derivation, read by the served row and by the card-minimum observer.
+// derivation, read by the served row and by the card-minimum observer. The bank's own text decides; a typed payee speaks only where there is none.
+const CARD_ISSUER_TEXTS = [/\bmbna\b/i, /\bcan(?:adian)? tire\b|\btriangle\b/i, /\btravel visa\b|\bcash ?back\b|\bemerald\b|\btd personal credit\b|\bc\/c\b/i];
 function payeeCardDestination(tx, mapping, flags) {
   if (!tx || !['household-cash', 'household-reserve'].includes(atlasAccountRole(mapping))) return null;
-  if (isMbnaCardPayment(tx)) return 'mbna';
+  if (isMbnaCardPayment(tx.originalName ? { ...tx, payee: null, displayedPayee: null } : tx)) return 'mbna';
   return flags && flags.cardPaymentIdentity === true && flags.tdCardPaymentIdentity !== true ? 'triangle' : null;
 }
 
@@ -10136,6 +10137,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // money onto the card counts from either (owner rule). The generic TD
       // "TFR-TO C/C" names no card and never sets this.
       ...(amount > 0 && payeeDestination ? { cardPaymentDestination: payeeDestination } : {}),
+      ...(CARD_ISSUER_TEXTS.filter(issuer => issuer.test(tx.originalName || tx.payee || '')).length > 1 ? { payeeNamesTwoCards: true } : {}),
       cardFinanceChargeIdentity: flags.cardFinanceChargeIdentity,
       ...(flags.helocFinanceChargeIdentity === true ? { helocFinanceChargeIdentity: true } : {}),
       internalTransferIdentity: flags.internalTransferIdentity,

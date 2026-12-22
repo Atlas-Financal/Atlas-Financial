@@ -315,6 +315,9 @@ function proveStackSurplus(view, surplus, bills) {
 function proveStackCredit(view, credit, breakdown, surplus, unconfirmedCardIds = new Set()) {
   if (credit !== null) {
     assert.ok(credit && Array.isArray(credit.lines) && credit.totals, 'authorized addition: stackSummary.credit lists lines and totals');
+    // Manual 17.1, Amendment 3.11: what the view says was paid beyond each card's purchases and minimum, in cents.
+    const beyond = id => (view.manualCardPaymentsBeyondMinimum?.rows || []).reduce((sum, row) => sum + (String(row.account) === String(id) ? cents(row.amount) : 0), 0);
+    const beyondShown = credit.lines.some(line => line.deduction?.paidBeyond !== undefined);
     for (const line of credit.lines) {
       assert.ok(line.target && line.deduction, 'authorized addition: each Credit line carries its target and deduction');
       if (line.deduction.amount !== null) assert.ok(line.deduction.amount >= 0, 'authorized addition: a deduction is never negative');
@@ -374,11 +377,19 @@ function proveStackCredit(view, credit, breakdown, surplus, unconfirmedCardIds =
         assert.equal(line.targetCovered.trust, 'unavailable', 'authorized addition: lower-bound coverage has unavailable trust');
         assert.ok(line.targetCovered.reasons.includes('new-charges-unavailable'), 'authorized addition: withheld coverage names the missing charges');
       }
+      // paidBeyond is absent, or a real amount above 0 on known lines of a period that works from targets. Once one card shows it, every
+      // card shows exactly its own payments' part, so it can hide no wrong deduction and none can move from one card to another.
+      if (line.deduction.paidBeyond !== undefined) assert.ok(Number.isFinite(line.deduction.paidBeyond) && cents(line.deduction.paidBeyond) > 0
+        && line.deduction.amount !== null && breakdown?.basis === 'targets', 'authorized addition: paidBeyond is a finite amount above 0, on a known deduction worked from targets');
+      if (beyondShown) assert.equal(cents(line.deduction.paidBeyond || 0), beyond(line.id), 'authorized addition: paidBeyond is what the view says was paid beyond on that card');
       // The deduction's two published parts close it per line, so no reader needs the totals to show them. They close on the
       // target the deduction used: the line's target, except where only an unconfirmed card credit withholds Spent (#1723),
       // where the deduction uses the known rows' upper bound, never below the line's target.
       if (line.deduction.amount !== null) {
-        const bounded = line.deduction.reasons.includes('card-credit-purpose-unconfirmed');
+        // A card with no evidence today takes the larger of its known rows and its known minimum (Amendment 3.8): its
+        // deduction target may be above the line's target, never below.
+        const bounded = line.deduction.reasons.includes('card-credit-purpose-unconfirmed')
+          || (line.deduction.reasons.includes('already-counted-unavailable') && line.target.reasons.includes('new-charges-unavailable'));
         if (bounded) assert.ok(cents(line.deduction.target) >= cents(line.target.amount), 'authorized addition: a bounded deduction target is never below the line target');
         else assert.equal(cents(line.deduction.target), cents(line.target.amount), 'authorized addition: the deduction target is the line target');
         assert.equal(cents(line.deduction.target) - cents(line.deduction.countedOffset) - cents(line.deduction.beyondNetted),
@@ -768,5 +779,5 @@ function authorizedTagKey(key, value) {
   return true;
 }
 
-module.exports = { creditTermCents, withoutAuthorizedAdditions, withoutStackSummary, authorizedTagKey, unreceivedOverdueStackPayroll,
+module.exports = { creditTermCents, proveBillHistory, withoutAuthorizedAdditions, withoutStackSummary, authorizedTagKey, unreceivedOverdueStackPayroll,
   historicalStackSurplusExpected };

@@ -21,7 +21,7 @@
 const F = require('../public/forecast.js');
 const H = require('./acceptance/harness.js');
 const Snap = require('../scripts/figures-snapshot.js');
-const { withoutAuthorizedAdditions } = require('./forecast-authorized-additions');
+const { withoutAuthorizedAdditions, proveBillHistory } = require('./forecast-authorized-additions');
 
 let checks = 0, failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -63,32 +63,40 @@ function world(bill, txs, Fx = F) {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 console.log('1. Hand-derived worlds (as of 2026-10-14)');
-// A 90 monthly hydro bill due on the 12th. September's 90 posted; October's 40 posted (a partial payment, which the
-// paid word counts as paid: payment evidence was seen); nothing seen for August. November and December are still to
-// come: every published occurrence is listed (the sheet's headline and history read one source), newest first, a
-// not-yet-due one at its schedule.
-const PAID = [pay('2026-09-12', 90), pay('2026-10-12', 40)];
+// A 90 monthly hydro bill due on the 12th. September's 90 posted; October's 40 posted, below the plan and tied, so it pays
+// the bill at 40; nothing seen for August. A shop name alone ties nothing, so both payments carry the note that names the
+// bill. November and December are still to come: every published occurrence is listed (the sheet's headline and history
+// read one source), newest first, a not-yet-due one at its schedule.
+const NOTED = { ...HYDRO, rule: { lunchMoneyItemNames: ['Invented hydro'] } };
+const paidFor = { notes: 'bill paid: Invented hydro' };
+const PAID = [pay('2026-09-12', 90, paidFor), pay('2026-10-12', 40, paidFor)];
 const HAND = [
   { date: '2026-12-12', amount: 90, amountBasis: 'schedule', trust: 'calculated', paidState: 'not-paid', occurrence: 'hydro@2026-12-12', paidConfirmed: false },
   { date: '2026-11-12', amount: 90, amountBasis: 'schedule', trust: 'calculated', paidState: 'not-paid', occurrence: 'hydro@2026-11-12', paidConfirmed: false },
-  { date: '2026-10-12', amount: 40, amountBasis: 'posted-actual', trust: 'calculated', paidState: 'paid', occurrence: 'hydro@2026-10-12', paidConfirmed: false },
+  { date: '2026-10-12', amount: 40, amountBasis: 'posted-actual', trust: 'calculated', paidState: 'paid', occurrence: 'hydro@2026-10-12', paidConfirmed: true },
   { date: '2026-09-12', amount: 90, amountBasis: 'posted-actual', trust: 'calculated', paidState: 'paid', occurrence: 'hydro@2026-09-12', paidConfirmed: true },
   { date: '2026-08-12', amount: 90, amountBasis: 'schedule', trust: 'calculated', paidState: 'not-paid', occurrence: 'hydro@2026-08-12', paidConfirmed: false },
 ];
 {
-  const { w, rec } = world(HYDRO, PAID);
+  const { w, rec } = world(NOTED, PAID);
   ok(w.asOf === '2026-10-14', 'the harness date the hand values assume', w.asOf);
   ok(same(rec.billHistory.hydro, HAND), 'two to come at the schedule, the paid 40 of 90 in October and 90 in September, then the unpaid August at its schedule',
     JSON.stringify(rec.billHistory.hydro));
   ok(Object.keys(rec.billHistory).length === 1, 'one bill, one history');
 }
 {
-  // October's payment still pending: Paid, but no linked amount yet, so the entry is October's scheduled 90 with
-  // basis 'schedule' (the schedule's own trust), never a paid amount.
+  // The same two payments named by the shop only: no link, no note, and no history that has a 40.
+  const list = world(HYDRO, [pay('2026-09-12', 90), pay('2026-10-12', 40)]).rec.billHistory.hydro;
+  ok(list.length === 5 && list.every(e => e.amountBasis === 'schedule' && e.amount === 90 && e.paidState === 'not-paid' && e.paidConfirmed === false),
+    'a shop name alone settles nothing: five entries at the schedule, none paid', JSON.stringify(list));
+}
+{
+  // October's payment still pending: Paid at the pending 90 (OD-089). Its amount may still change until it posts, so the basis is
+  // 'unconfirmed-actual', at most estimated; the list checks it as it checks a posted one.
   const { rec } = world(HYDRO, [pay('2026-09-12', 90), pay('2026-10-12', 90, { pending: true })]);
   const oct = rec.billHistory.hydro.find(e => e.date === '2026-10-12');
-  ok(same(oct, { date: '2026-10-12', amount: 90, amountBasis: 'schedule', trust: 'calculated', paidState: 'paid', occurrence: 'hydro@2026-10-12', paidConfirmed: false }),
-    'a pending payment: Paid, at the scheduled 90, labelled schedule', JSON.stringify(oct));
+  ok(same(oct, { date: '2026-10-12', amount: 90, amountBasis: 'unconfirmed-actual', trust: 'estimated', paidState: 'paid', occurrence: 'hydro@2026-10-12', paidConfirmed: true }),
+    'a pending payment: Paid, at the pending 90, labelled unconfirmed-actual', JSON.stringify(oct));
 }
 {
   // An estimated bill with no payment seen: the schedule's own trust, estimated.
@@ -147,8 +155,13 @@ console.log('1b. A statement that moves the due date, beside a saved close (Atla
     'publishing the moved date as the identity is caught (the shipped copy says triangle@2026-10-07)');
   ok(after.billHistory.triangle.some(e => e.date === '2026-11-07'), 'the November occurrence, a different one, is still listed');
   let proved = true;
-  try { withoutAuthorizedAdditions(structuredClone(after)); } catch (e) { proved = false; ok(false, 'authorized-additions proof on the statement world', e.message); }
-  ok(proved, 'the authorized-additions proof holds on the statement world');
+  try { proveBillHistory(structuredClone(after)); } catch (e) { proved = false; ok(false, 'bill history proof on the statement world', e.message); }
+  ok(proved, 'the bill history proof holds on the statement world');
+  // OD-052: a total is withheld when any of its lines is. The card with something to pay back shows a dash for Paid back.
+  const credit = after.payPeriodViews.find(v => v.timelineRole === 'current').stackSummary.credit;
+  const line = credit.lines.find(l => l.id === 'triangle');
+  ok(line.paidBack.amount === null && credit.totals.paidBack.amount === null,
+    'the total Paid back is a dash beside the card\'s dash, never 0', JSON.stringify([line.paidBack.amount, credit.totals.paidBack.amount]));
   const byDate = compile(replaceOnce(SOURCE, '        latest.set(billOccurrenceIdentity(row), row);', "        latest.set(row.id + '@' + row.date, row);", 'by date'), 'by-date');
   ok(runWith(true, [close], byDate).billHistory.triangle.filter(e => e.date < '2026-11-01').length === 2,
     'keying by the effective date (listing the saved Oct 7 and the moved Oct 10) is caught');
@@ -227,9 +240,9 @@ console.log('3. Every invented figures input');
 
 console.log('4. Mutants are caught');
 {
-  ok(!same(world(HYDRO, PAID, copies.scheduleAlways).rec.billHistory.hydro, HAND), 'the scheduled amount published for a paid occurrence is caught');
-  ok(!same(world(HYDRO, PAID, copies.oldestFirst).rec.billHistory.hydro, HAND), 'oldest first is caught');
-  ok(!same(world(HYDRO, PAID, copies.futureDropped).rec.billHistory.hydro, HAND), 'dropping the occurrences still to come is caught');
+  ok(!same(world(NOTED, PAID, copies.scheduleAlways).rec.billHistory.hydro, HAND), 'the scheduled amount published for a paid occurrence is caught');
+  ok(!same(world(NOTED, PAID, copies.oldestFirst).rec.billHistory.hydro, HAND), 'oldest first is caught');
+  ok(!same(world(NOTED, PAID, copies.futureDropped).rec.billHistory.hydro, HAND), 'dropping the occurrences still to come is caught');
   const exposeWith = (text, name) => {
     compile(replaceOnce(text, EXPOSE, '  globalThis.__p = publishBillHistory;\n' + EXPOSE, 'expose ' + name), name);
     const fn = globalThis.__p;
