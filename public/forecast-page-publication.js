@@ -1365,6 +1365,9 @@
     if (atBalance && (!coherent || !balanceDates?.length || !balanceDates.every(savingsDate)
         || balance.pourReason !== 'savings-balance-withdrawal-order-unconfirmed')) return null;
     let left = coherent ? (atBalance ? balance.cents : balance.pourCents) : null;
+    // Each tagged card charge leaves the pot before the first share. A share cut short that way is an estimate, as the charge's own is.
+    const reservesHeld = left === null ? 0 : left - savingsLinkTarget.afterReserves(left, order.map(({ item }) => item ? reserveCents(item.key) : 0));
+    if (left !== null) left -= reservesHeld;
     const margin = atBalance ? datedBadgeMargin(funding.stock.reportedStock, asOf, opts) : null;
     const backed = new Set();
     // If a tagged tally fails, its own positive, confirmed goal can
@@ -1400,6 +1403,7 @@
       if (hold > 0 && !reasons.includes('savings-card-reserve-held')) reasons.push('savings-card-reserve-held');
       if (margin !== null && left >= margin && share.saved === needed) backed.add(item.key);
       running = stackWeakerTrust(running, hold > 0 ? 'estimated' : item.trust);
+      if (reservesHeld > 0 && share.saved < needed) running = stackWeakerTrust(running, 'estimated');
       poured.set(item.key, { saved: boundedHold && share.saved !== needed ? null : share.saved, needed, trust: running });
     }
     // An item gone from the pour but still on the card sorts first, by date

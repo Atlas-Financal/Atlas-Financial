@@ -82,7 +82,7 @@ const copies = {
   without: { F: compile(replaceOnce(SOURCE, '        { income, bills, surplus, savings,', '        { income, bills, surplus,', 'pass off'), 'without') },
   farthestFirst: mutant(ORDER, '        return da < db ? 1 : da > db ? -1 : a.rank - b.rank;', 'farthest first'),
   tiesReversed: mutant(ORDER, '        return da < db ? -1 : da > db ? 1 : b.rank - a.rank;', 'ties reversed'),
-  noCap: mutant('    const saved = Math.min(unpaid, left - reserved);', '    const saved = unpaid;', 'no cap'),
+  noCap: mutant('    const saved = Math.min(unpaid, left);', '    const saved = unpaid;', 'no cap'),
   skipUnknown: mutant("      if (!known) { if (left !== null) reasons.push('pour-stopped-at-unknown-need'); left = null; poured.set(item && item.key, null); continue; }",
     '      if (!known) { poured.set(item && item.key, null); continue; }', 'skip unknown'),
   staleCalculated: mutant("    const fresh = { current: 'calculated', dated: 'estimated', carried: 'estimated' };",
