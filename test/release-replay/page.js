@@ -47,8 +47,8 @@ function readPage(page) {
   const boxes = Object.fromEntries(['bills', 'budget', 'savings', 'billsacct'].map(name => [name, box(name)]));
   out.heads = Object.fromEntries(Object.entries(boxes).map(([name, html]) => [name, head(html)]));
   for (const row of rows(boxes.bills || '', /<li class="sc-row[^>]*data-stack-sheet="bill:/g)) {
-    const id = attr(row, 'data-stack-sheet').slice(5);
-    out.bills[id] = { text: stripMarkup(row), amount: cents(stripMarkup((row.match(/<span class="sc-a"[^>]*>([\s\S]*?)<\/span>/) || [])[1])),
+    const id = attr(row, 'data-stack-sheet').slice(5), text = stripMarkup(row);
+    out.bills[id] = { text, part: { paid: cents((/\bPaid (\$[\d,.]+)/.exec(text) || [])[1]), left: cents((/\bLeft (\$[\d,.]+)/.exec(text) || [])[1]) }, amount: cents(stripMarkup((row.match(/<span class="sc-a"[^>]*>([\s\S]*?)<\/span>/) || [])[1])),
       paid: /aria-label="Paid">/.test(row) };
   }
   for (const row of rows(boxes.budget || '', /<li class="sc-row[^>]*data-stack-sheet="budget:/g)) {

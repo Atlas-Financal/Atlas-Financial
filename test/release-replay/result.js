@@ -45,11 +45,12 @@ const CAUSES = [
   ['A returned purchase stays in the card\'s own spent', f => f.what === 'travel spent' && f.period === 2],
   ['Interest typed in late is missing from the card\'s own spent', f => f.what === 'triangle spent' && f.period === 5],
   ['A minimum paid in part blanks the line of credit balance', f => f.what === 'line balance owed' && f.period === 6],
-  ['A closed period loses its figures or changes', f => /^closed period|actual surplus$/.test(f.what)],
+  ['A closed period loses its figures or changes', f => ofClosed(f)],
   ['A banned word is shown, or a detail sheet does not open', f => /"estimated"|detail sheet/.test(f.what)],
   ['Totals that only follow from the lines above', (f, day) => f.why === 'follows from the lines above'
     || (f.what === 'Budget line' && day.some(x => /^spent on/.test(x.what))) || (/^Bills (line|card, paid)/.test(f.what) && day.some(x => /^bill /.test(x.what)))],
 ];
+const ofClosed = f => /^closed p|actual surplus$/.test(f.what);
 const OTHER = 'Not matched to a known cause';
 function causes(daily) {
   const byDay = new Map();
@@ -99,7 +100,7 @@ function main([oldFile, newFile]) {
   process.exitCode = all.some(f => f.status !== 'UNCHANGED' && f.status !== 'FIXED') ? 1 : 0;
 }
 
-module.exports = { keyOf, lines, lineText, causes, causeSummary, compare };
+module.exports = { ofClosed, keyOf, lines, lineText, causes, causeSummary, compare };
 if (require.main === module) {
   if (process.argv.length !== 4) { process.stderr.write('Usage: node test/release-replay/result.js OLD.json NEW.json\n'); process.exitCode = 2; } else main(process.argv.slice(2));
 }
