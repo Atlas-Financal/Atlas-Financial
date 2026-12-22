@@ -136,9 +136,10 @@ async function proveEqualPaymentsPairOneToOne() {
     assert.equal(byName[name].coverage.status, 'unavailable', name + ': stays held');
   }
   // Both debits name this card, so both paid it whichever receipt is late or missing (Amendment 3.11): the figures of the symmetric pair.
-  // Across the boundary the 210 left in the period before: 500 - 210 = 290, less the new period's 150 and its 25 minimum = 115.
+  // Across the boundary the 210 left in the period before, after the statement closed (the 17th) and before its due date, so the 25 is met there
+  // and not asked for again (Amendments 3.8 and 3.11): 500 - 210 = 290, less the new period's 150 = 140.
   for (const [name, available] of [['two debits, one receipt', 220], ['a whole side shifted to a nearby day', 220], ['one receipt on another day', 220],
-    ['a whole side shifted across the period boundary', 115]]) {
+    ['a whole side shifted across the period boundary', 140]]) {
     assert.deepEqual([byName[name].coverage.status, byName[name].period.fromTodayFunding.availableNow], ['ready', available], name + ': counted');
   }
   held(byName['one debit, two receipts'], 'one debit, two receipts');
