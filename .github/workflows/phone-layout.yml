@@ -1,0 +1,67 @@
+# The phone-layout browser tests, in a job of their own.
+#
+# Each opens the real Stack page in headless Chromium with invented inputs only:
+#   test/browser-stack-credit-phone-head.js    the open Credit total fits a phone, nothing cut
+#   test/browser-stack-long-bill-name.js       a long bill name wraps, no sideways scroll
+#   test/browser-page-day-notice-contrast.js   the page-day notice is readable on the dark page
+#
+# Kept out of the acceptance scoreboard job, which can reach its time limit
+# before its browser step. Not a required status check; making it required is a
+# ruleset decision for the lead/owner.
+#
+# All output stays private (ci-output.js). The public log holds one outcome
+# record per test, and the step fails unless every listed test ran and passed.
+# test/test-phone-layout-workflow.js runs this step and pins the list.
+name: phone layout
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: phone-layout-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  phone-layout:
+    name: phone layout browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+
+      - name: Install runtime dependencies
+        run: bash scripts/ci-test.sh install-runtime
+
+      # Playwright is not a runtime dependency; pin it here for the job only.
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.63.0 > /dev/null
+          npx --no-install playwright install --with-deps chromium > /dev/null
+
+      # Every test runs even when an earlier one fails.
+      - name: Run the phone layout browser tests
+        run: |
+          set -uo pipefail
+          status=0
+          ran=0
+          for suite in \
+            browser-stack-credit-phone-head \
+            browser-stack-long-bill-name \
+            browser-page-day-notice-contrast
+          do
+            node scripts/ci-output.js --identity "${suite}" -- \
+              node "test/${suite}.js" || status=1
+            ran=$((ran + 1))
+          done
+          echo "phone layout tests run: ${ran} of 3"
+          [ "${ran}" -eq 3 ] || status=1
+          exit "${status}"
