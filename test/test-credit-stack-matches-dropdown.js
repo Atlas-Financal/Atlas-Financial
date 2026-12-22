@@ -260,10 +260,10 @@ console.log('5. Mutants: each must fail a check above');
   ok(rejects(row), 'MUTANT: a card row that prints its total as paid is caught', JSON.stringify([...row.tiles]));
   // Two breaks that move every surface together, so the surfaces still agree with each other: only the hand figures and the published paid back see them.
   const everywhere = (from, to) => { const sources = swap('public/forecast-card-period.js', from, to); return current(engine(sources), sources); };
-  const short = everywhere('byAmount !== null ? Math.min(byAmount, total) : orZero(paid), total, held: false', 'byAmount !== null ? Math.min(byAmount, minimumDue || total) : orZero(paid), total, held: false');
+  const short = everywhere('byAmount !== null ? Math.min(byAmount, total) : byCategory ?? orZero(paid), total, held: false', 'byAmount !== null ? Math.min(byAmount, minimumDue || total) : byCategory ?? orZero(paid), total, held: false');
   ok(short.drop.get('travelvisa').paid === 60 && short.tiles.get('travelvisa').paid === 60 && short.headPaid === short.linePaid && rejects(short, CURRENT_HAND),
     'MUTANT: a paid side that stops at the minimum (60 for 100) on every surface at once is caught', JSON.stringify([short.head, short.line]));
-  const uncapped = everywhere('byAmount !== null ? Math.min(byAmount, total) : orZero(paid), total, held: false', 'byAmount !== null ? byAmount : orZero(paid), total, held: false');
+  const uncapped = everywhere('byAmount !== null ? Math.min(byAmount, total) : byCategory ?? orZero(paid), total, held: false', 'byAmount !== null ? byAmount : byCategory ?? orZero(paid), total, held: false');
   ok(uncapped.drop.get('cashback').paid === 250 && uncapped.headPaid === uncapped.linePaid && rejects(uncapped, CURRENT_HAND),
     'MUTANT: a payment given by its amount that counts above the card\'s total on every surface at once is caught', JSON.stringify([uncapped.head, uncapped.line]));
   // The published paid-back total summed over every card would be blanked by the quiet HELOC, which section 4 rejects (it reads $20).
