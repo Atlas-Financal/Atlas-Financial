@@ -171,4 +171,4 @@ async function proveZeroFloorWithCoveredSibling() {
   }
 }
 
-module.exports = { proveCreditDropdownPaymentDetails };
+module.exports = { proveCreditDropdownPaymentDetails, read, render };

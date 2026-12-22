@@ -474,7 +474,7 @@
       || (isAmount(combPaid) && totals?.combinedRepaid?.noFeedPaid === true);
     // CORE1-r4 R29 (C8, clarification 3): the Credit line is the sum of its rows (Forecast's rowTotals), nothing else, in the current
     // period and in a finished one (TL ruling, 2026-12-22). An upcoming period keeps its planned deduction.
-    const rowTotals = view.role === 'active' && !view.capturedClose ? view.stackSummary?.credit?.totals?.rowTotals : null;
+    const rowTotals = (view.role === 'active' || view.role === 'lookback') && !view.capturedClose ? view.stackSummary?.credit?.totals?.rowTotals : null;
     const displayAmount = rowTotals ? '<span class="wf-of">' + ROW_SIDE(rowTotals.paid) + ' / ' + ROW_SIDE(rowTotals.total) + '</span>'
       : useCombined
       ? '<span class="wf-of">' + totalFigure('combinedRepaid', combPaid)
