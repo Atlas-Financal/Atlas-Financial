@@ -1738,6 +1738,8 @@
           if (offset > 0) counted = { amount: offset / 100, trust: 'estimated' };
         }
       }
+      // A no-feed card with its own unexpected row: the purchases the Budget pot already holds are not deducted again. Interest is not one.
+      if (scoped(card.id) && published(card.id)?.manualStatement === true) counted = card.chargesCounted || null;
       const countedCents = card.id === 'heloc' ? 0 : counted && counted.amount !== null ? Math.max(0, cents(counted.amount) - uncounted(card.id)) : null;
       const beyond = beyondOf(card.id);
       const reasons = countedCents === null ? ['already-counted-unavailable'] : [];
