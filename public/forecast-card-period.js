@@ -1769,8 +1769,12 @@
         // minimum, preserving the purchase bound and any over-limit floor.
         const originalMinimum = Number.isFinite(target.minimum) ? cents(target.minimum) : 0;
         const outside = repaymentEvidence.get(published(card.id))?.outsideMinimum || 0;
-        const released = publication.role === 'current' && !scoped(card.id) && !hasUnassignedReversal
-          && outside > 0 ? Math.min(originalMinimum, cents(proved?.amount) || 0, outside) : 0;
+        // So does what was settled before the period opened, as far as an earlier period took it off (Amendment 3.11; the same reading
+        // as below): this period's credit cannot undo it, whether or not the card is held To confirm.
+        const early = earlyPaidCards.get(split?.occurrencePaid)?.get(String(card.id));
+        const before = settledBefore === true ? originalMinimum - (early ? early.paid - early.counted : 0) : early?.counted || 0;
+        const released = publication.role === 'current' && !hasUnassignedReversal ? Math.min(originalMinimum, Math.max(0, before)
+          + (scoped(card.id) ? 0 : Math.min(cents(proved?.amount) || 0, outside))) : 0;
         const minCents = originalMinimum - released;
         const high = Math.max(released ? Math.max(minCents, overLimitOf(card.id, card).cents) : cents(target.amount),
           cents(bound.spentUpper));
