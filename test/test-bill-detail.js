@@ -106,17 +106,16 @@ function observationContract() {
   // - owner Rule 2 (a name alone never settles a bill): the payee-only rule needs the bill's own payment history. The complete
   //   history read (amountHistory, beside the Aug 14 live window) carries the Aug 5 occurrence's posted 100.00 payment
   //   (biweekly from the Aug 19 anchor, so Aug 5 is its own earlier occurrence); history only, never a settlement itself.
-  // - owner Rule 3 (amount tolerance is opt-in; this rule opts into none): 97.50 of the 100 bill is a part payment and no
-  //   payment of the occurrence, so the single posted debit is 102.50, a full payment that still differs from the plan
-  //   (102.50 >= 100, within the observer's 1.5x bound). The detail then links the one real 102.50 payment.
+  // - The bill's own history ties a payment within 10 percent of the plan, and a tied bill is paid at what was posted
+  //   (OD-050): the posted 97.50 of the 100 bill is its payment, as the 102.50 above the plan is (within the 1.5x bound).
   // - rule 3.1-1 (a figure comes only from its own evidence): an amount with no declared units is not CAD evidence, and the
   //   observer settles or links nothing from it in any lane (single, multiple and pending all read [] without units). Every
   //   invented row here declares its units ('cad'), as test/fixtures/native-cad-observation.js does for the legacy observation
   //   suites. This is the only change to the multiple, pending and unlinked modes.
   // - owner Rule 3 for the pending mode too: a pending 97.50 is no hit of the 100 occurrence, and a pending debit above the plan
   //   is no payment either (3.3). The pending debit is therefore exactly the plan, 100.00: the occurrence's one pending payment.
-  // `single-no-history` is the Rule 2 control; `single-part` and `pending-part` are the Rule 3 controls (the old 97.50 world):
-  // none of them links.
+  // `single-no-history` is the Rule 2 control and `pending-part` has no history either: neither links.
+  // `single-part` has the history, so it links its 97.50 and the row is paid at it.
   for (const mode of ['single', 'single-no-history', 'single-part', 'multiple', 'pending', 'pending-part', 'unlinked']) {
     const single = mode === 'single' || mode === 'single-no-history';
     const tx = { id: 8101, account_id: 8001, date: '2026-08-19', amount: single ? 102.5 : mode === 'pending' ? 100 : 97.5,
@@ -137,9 +136,10 @@ function observationContract() {
     const result = Live.fromObservation({ data: canonical, payload, accountMap: map, identity });
     assert.equal(result.data.liveOverlay.applied, true);
     const row = publishedRow(result.data), proof = Detail.evidence(row, result.data);
-    const amounts = mode === 'unlinked' || mode === 'single-no-history' || mode === 'single-part' || mode === 'pending-part' ? []
-      : mode === 'multiple' ? [97.5, 2.5] : mode === 'single' ? [102.5] : [100];
+    const amounts = mode === 'unlinked' || mode === 'single-no-history' || mode === 'pending-part' ? []
+      : mode === 'multiple' ? [97.5, 2.5] : mode === 'single' ? [102.5] : mode === 'single-part' ? [97.5] : [100];
     assert.deepEqual(proof.payments.map(p => p.amount), amounts, mode + ' real packet links');
+    if (mode === 'single-part') assert.deepEqual([row.status, row.actual, row.remaining], ['PAID', 97.5, 0], mode + ' paid at the posted amount');
     if (mode === 'pending') assert.equal(proof.payments[0].pending, true);
     assert.doesNotMatch(Detail.html(row, result.data), /Synthetic private note|8100|8101|8102|8001/);
     const publicationBefore = JSON.stringify(publication(result.data));

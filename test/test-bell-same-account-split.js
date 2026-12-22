@@ -496,12 +496,21 @@ console.log('\n=== fail closed ===');
       && !((ambiguous.representedEventCandidates || []).some(c => c && c.id === 'bell-shadow')),
     '7. two occurrences that both claim the same legs do not settle Bell');
 
+  // D148: the legs of a same-account split may post on different days when they are linked or make the plan exactly.
   const splitDates = observeWith(identity, AS_OF, [
     bellTx(87071, LEG_A, { date: '2026-09-15' }),
     bellTx(87072, LEG_B, { date: '2026-09-16' }),
   ]);
-  ok(!bellCandidate(splitDates),
-    'same-account legs on different posting dates do not settle');
+  const later = bellCandidate(splitDates);
+  ok(later && near(later.observedAmount, PLANNED_BELL)
+      && (later.providerTransactionIds || []).map(String).sort().join(',') === '87071,87072',
+    'same-account legs on different posting dates that make the plan exactly settle once, with both receipts');
+  const short = observeWith(identity, AS_OF, [
+    bellTx(87073, LEG_A, { date: '2026-09-15' }),
+    bellTx(87074, 10, { date: '2026-09-16' }),
+  ]);
+  ok(!bellCandidate(short),
+    'unlinked legs on different posting dates that do not make the plan do not settle');
 
   const pending = observeWith(identity, AS_OF, [
     bellTx(87081, LEG_A),
