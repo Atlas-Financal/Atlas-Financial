@@ -1244,15 +1244,19 @@
       overspend: ledgerFact(overspend, 'calculated'), variance: ledgerFact(variance, 'calculated'),
       share: ledgerFact(share, 'calculated'), stillToFund: ledgerFact(still, 'estimated'), closed, reasons };
   }
-  // A card earmark consumes only the tagged item's place in the pour. It is
-  // not a withdrawal from stock, a new payment, or a claim on another item.
+  // A tagged card charge is money the pot already owes the card, whichever item it is tagged to. Every known charge
+  // leaves the pot before the first share (savingsAfterReserves), so the shares plus the charges never exceed the pot.
+  // It is not a withdrawal from stock or a new payment. An unknown charge still stops the pour at its own item.
+  function savingsAfterReserves(cash, reserves) {
+    return reserves.reduce((left, cents) => ledgerInt(cents) && cents > 0 ? Math.max(0, left - cents) : left, cash);
+  }
   function savingsPoolShare(unpaid, left, cardReserve) {
     if (!ledgerInt(unpaid) || unpaid < 0 || !ledgerInt(cardReserve) || cardReserve < 0) return null;
-    const reserved = Math.min(cardReserve, left);
-    const saved = Math.min(unpaid, left - reserved);
-    return { saved, left: left - reserved - saved };
+    const saved = Math.min(unpaid, left);
+    return { saved, left: left - saved };
   }
   savingsLinkTarget.poolShare = savingsPoolShare;
+  savingsLinkTarget.afterReserves = savingsAfterReserves;
 
   // F = B - E, then need-date allocation. B is dated observed cash and is
   // never reduced by historic N; each liability ref is deducted once.
@@ -1281,15 +1285,15 @@
     const order = needs.map((need, i) => ({ need, i }));
     const dated = order.every(({ need }) => need && savingsDate(need.needDate) && typeof need.key === 'string');
     const shares = needs.map(need => ({ key: need?.key ?? null, cents: null }));
-    let left = Math.max(funds, 0), known = dated;
+    const reserveOf = need => need && Object.hasOwn(need, 'cardReserveCents') ? need.cardReserveCents : 0;
+    let left = savingsAfterReserves(Math.max(funds, 0), needs.map(reserveOf)), known = dated;
     // A caller's integer rank (its own funding order) breaks a same-date tie
     // before the key; without one the order is unchanged.
     const rankOf = need => ledgerInt(need.rank) ? need.rank : Number.MAX_SAFE_INTEGER;
     if (dated) order.sort((a, b) => a.need.needDate < b.need.needDate ? -1 : a.need.needDate > b.need.needDate ? 1
       : rankOf(a.need) - rankOf(b.need) || (a.need.key < b.need.key ? -1 : a.need.key > b.need.key ? 1 : a.i - b.i));
     for (const { need, i } of dated ? order : []) {
-      const share = savingsPoolShare(need.unpaidCents, left,
-        Object.hasOwn(need, 'cardReserveCents') ? need.cardReserveCents : 0);
+      const share = savingsPoolShare(need.unpaidCents, left, reserveOf(need));
       if (!share) { known = false; break; }
       shares[i].cents = share.saved; left = share.left;
     }
@@ -1675,10 +1679,6 @@
         card: typeof tx.cardPaymentNoteDestination === 'string' && tx.cardPaymentNoteDestination !== 'unknown' ? tx.cardPaymentNoteDestination : null });
     }
     for (const [key, row] of reserves) {
-      // Other spending already reduced this item's remaining need. Only the
-      // part of the card charge within its original plan can hold its share.
-      const otherPaid = Math.max(0, row.paid - Math.max(0, row.net));
-      const cap = Math.max(0, row.planned - otherPaid);
       const unplaced = debits.some(tx => !allocated.has(tx) && row.firstDate && tx.date >= row.firstDate
         && (datedLiabilities || tx.date <= dates.get(householdCashLocationId(tx)))
         && (typeof tx.cardPaymentNoteDestination === 'string'
@@ -1699,12 +1699,14 @@
       // same sheet withholds would break 3.1-1: show each figure supported by its own evidence). Keep the previous reading then.
       const spentKnown = (() => { const tally = savingsTaggedTalliesFor(plan, day, packet)?.tallies?.get(key); return !!tally && !tally.withheld; })();
       out.set(key, { net: row.net, evidence: row.evidence, afterCents: row.after === undefined ? (unplacedAfter ? NaN : 0) : row.after,
-        // An unpooled goal has no pool relief (paid is 0), yet its unpaid tagged charge leaves the pot once: reserve the charge (within the
-        // plan) less what a proved Savings payment already took from the reported stock, so the share is not counted again as Spent
+        // An unpooled goal has no pool relief (paid is 0), yet its unpaid tagged charge leaves the pot once: reserve the charge
+        // less what a proved Savings payment already took from the reported stock, so the share is not counted again as Spent
         // (Funded = share + Spent). Never below the old reading (a proved after-reading payment). Unknown cents or after-reading payment stay unknown.
         cents: restUnknown ? null : row.unpooled && spentKnown ? (Number.isNaN(row.after) || ![row.net, row.cents, row.planned].every(ledgerInt) ? null
-          : unplacedPaid ? row.after || 0 : Math.max(row.after || 0, Math.min(cap, row.net) - row.cents, 0)) : !unplaced && [row.net, row.cents, row.paid, row.planned].every(ledgerInt)
-          ? Math.max(0, Math.min(cap, row.paid, row.net) - row.cents) : null });
+          : unplacedPaid ? row.after || 0 : Math.max(row.after || 0, row.net - row.cents, 0)) : !unplaced && [row.net, row.cents, row.paid, row.planned].every(ledgerInt)
+          // The whole unpaid charge is owed, also the part above the item's own plan: nothing else on the page deducts that part.
+          // An unpooled goal whose Spent is withheld proves no charge beyond its pool relief: it keeps the previous reading.
+          ? Math.max(0, (row.unpooled ? Math.min(row.paid, row.net) : row.net) - row.cents) : null });
     }
     if (!datedLiabilities && restLegs.size) {
       // What each row's card already holds for its unpaid purchases (cents), usable only by a payment dated on or after the row's first purchase.
