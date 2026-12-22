@@ -1934,8 +1934,8 @@
     }
     const seedWeekly = heldWeekly == null ? null : Math.max(heldWeekly, normal);
     if (Array.isArray(result.majorPlans)) {
-      const seeded = seedWeekly == null ? null : majorPlans(plan, asOf, Object.assign({}, opts, {
-        weeklyVariable: seedWeekly, horizonDays,
+      const seeded = seedWeekly == null ? null : majorPlans(plan, asOf, Object.assign({}, withUnnamedCreditsMarked(plan, asOf, opts), {
+        unprovenCreditOut: true, weeklyVariable: seedWeekly, horizonDays,
       }));
       result.majorPlans = (seeded || result.majorPlans).map(row => ({ ...row,
         ...(seeded ? {} : { verdict: null, funded: null, margin: null, remaining: null,
@@ -3327,8 +3327,9 @@
       // every other consumer (Budget timeline, savings, bills).
       const dalePlanOptions = withDalePayrollWalkAdjustment(planOptions, dalePayroll);
       const sequence = fundingSequence(plan, asOf, dalePlanOptions);
-      const plans = majorPlans(plan, asOf, Object.assign({}, dalePlanOptions, {
-        weeklyVariable: weeklyCap, horizonDays: horizon.days,
+      // A purchase's verdict and margin leave out a credit nobody has identified, as the weekly search does.
+      const plans = majorPlans(plan, asOf, Object.assign({}, withUnnamedCreditsMarked(plan, asOf, dalePlanOptions), {
+        unprovenCreditOut: true, weeklyVariable: weeklyCap, horizonDays: horizon.days,
       }));
       const debt = plannedDebt(plan, asOf, Object.assign({}, dalePlanOptions, {
         weeklyVariable: weeklyCap, majorPlans: plans,
