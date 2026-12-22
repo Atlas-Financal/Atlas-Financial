@@ -12,7 +12,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { digest, judge, validateLedger, loadLedger, keyOf } = require('./gate');
+const { createHash } = require('node:crypto');
+const { digest, judge, validateLedger, loadLedger, loadCaseList, keyOf } = require('./gate');
+const { discoverGateCases } = require('./gate-cases');
 const { effect } = require('./signature');
 
 const GATE = path.join(__dirname, 'gate.js');
@@ -285,7 +287,7 @@ test('the pure judgement matches the command', () => {
 // Exercise the production discovery and gate together in a small isolated
 // copy. Make directory order deliberately backwards and record when each
 // module loads and when its asynchronous proof completes.
-function gateWithCases({ registrations = {}, modules = {}, sample = report([brokenA]), useReport = false, entries = [entry(brokenA)] } = {}) {
+function gateWithCases({ registrations = {}, modules = {}, sample = report([brokenA]), useReport = false, entries = [entry(brokenA)], setAside = [], caseList = JSON.stringify({ schema: 1, note: 'Invented case list for the gate tests.', entries: setAside }) } = {}) {
   const fixture = fs.mkdtempSync(path.join(dir, 'discovery-'));
   const registry = path.join(fixture, 'gate-cases');
   fs.mkdirSync(registry);
@@ -321,6 +323,7 @@ function gateWithCases({ registrations = {}, modules = {}, sample = report([brok
   const output = path.join(fixture, 'output.json');
   const verdict = path.join(fixture, 'verdict.json');
   fs.writeFileSync(path.join(fixture, 'known-failures.json'), JSON.stringify(ledger(entries)));
+  if (caseList !== null) fs.writeFileSync(path.join(fixture, 'known-case-failures.json'), caseList);
   fs.writeFileSync(sampleFile, JSON.stringify(sample));
   const args = [path.join(fixture, 'gate.js'), '--output', output, '--verdict', verdict];
   if (useReport) args.push('--report', sampleFile);
@@ -448,6 +451,129 @@ test('an empty ledger still fails closed with no simulator case registrations', 
   const r = gateWithCases({ entries: [], sample: report([fixedA]) });
   assert.equal(r.code, 2, r.text);
   assert.match(r.text, /No simulator case registrations found/);
+});
+
+// Cases set aside by name. The stand-in case goes red on its line 4, the entry below records exactly that.
+const redCase = ({ before = '', shown = '3500', wanted = '2500' } = {}) => `const assert = require('node:assert/strict');
+exports.prove = async () => {
+  ${before}
+  assert.equal(${shown}, ${wanted}, 'invented total');
+};`;
+const asideEntry = (extra = {}) => ({
+  case: 'red',
+  at: 'red.js:4',
+  shown: '3500',
+  wanted: '2500',
+  reason: 'Invented stand-in reason.',
+  clearedBy: { status: 'backlog', ref: 'Invented stand-in; nothing to clear' },
+  approval: { owner: 'invented-role', reason: 'Invented limit.', approvedOn: day(0), expiresOn: day(14) },
+  ...extra,
+});
+// Runs the listed case first and an ordinary case after it, so a run that goes on is visible in the events.
+const aside = (red, over = {}) => gateWithCases({
+  registrations: { red: 'before-sample', unlisted: 'after-report-validation' },
+  modules: { red, unlisted: caseModule('unlisted') },
+  setAside: [asideEntry()],
+  ...over,
+});
+function stopsBeforeVerdict(r, message) {
+  assert.equal(r.code, 2, r.text);
+  assert.match(r.text, message);
+  assert.doesNotMatch(r.text, /SET ASIDE/);
+  assert.deepEqual(r.events, []);
+  assert.ok(!r.wroteVerdict);
+}
+
+test('a listed case that goes red exactly as recorded is set aside, and the gate goes on', () => {
+  const r = aside(redCase());
+  assert.equal(r.code, 0, r.text);
+  assert.match(r.text, /^SET ASIDE red: Invented stand-in reason\. Invented limit\.$/m);
+  assert.deepEqual(r.events, ['sample', 'load unlisted', 'run unlisted']);
+  assert.ok(r.wroteVerdict);
+});
+
+test('a listed case stays red when another line fails first', () => {
+  stopsBeforeVerdict(aside(redCase({ before: 'assert.equal(3500, 2500);' })), /MOVED red: at is red\.js:3, recorded red\.js:4/);
+});
+
+test('a listed case stays red when the same line shows or wants another value', () => {
+  stopsBeforeVerdict(aside(redCase({ shown: '3501' })), /MOVED red: shown is 3501, recorded 3500/);
+  stopsBeforeVerdict(aside(redCase({ wanted: '2501' })), /MOVED red: wanted is 2501, recorded 2500/);
+  stopsBeforeVerdict(aside(redCase({ shown: "'3500'" })), /MOVED red: shown is '3500', recorded 3500/);
+});
+
+test('a listed case stays red when it crashes or fails without a comparison', () => {
+  stopsBeforeVerdict(aside(redCase({ before: 'null.invented;' })), /HARNESS OR COVERAGE FAILURE TypeError/);
+  stopsBeforeVerdict(aside(redCase({ before: "assert.fail('invented stop');" })), /HARNESS OR COVERAGE FAILURE.*invented stop/);
+  stopsBeforeVerdict(aside("throw new Error('invented load error');"), /HARNESS OR COVERAGE FAILURE.*invented load error/);
+});
+
+test('a listed case that turns green stops the gate until its entry is removed', () => {
+  stopsBeforeVerdict(aside(redCase({ shown: '2500' })), /STALE red is green\. Remove its entry/);
+});
+
+test('an entry that names no registered case stops the gate', () => {
+  stopsBeforeVerdict(aside(redCase(), { setAside: [asideEntry(), asideEntry({ case: 'gone' })] }), /fails closed.*case entry gone: no registered simulator case/);
+});
+
+test('a case that is not on the list still fails beside one that is', () => {
+  const r = aside(redCase(), { modules: { red: redCase(), unlisted: redCase() } });
+  assert.equal(r.code, 2, r.text);
+  assert.match(r.text, /SET ASIDE red/);
+  assert.match(r.text, /HARNESS OR COVERAGE FAILURE.*invented total/);
+  assert.ok(!r.wroteVerdict);
+});
+
+test('a red line in a helper is recorded with the line of the case that called it', () => {
+  const helped = (call) => `const { same } = require('./helper');
+exports.prove = async () => {
+  ${call === 3 ? 'same(3500, 2500);' : ''}
+  same(3500, 2500);
+};`;
+  const over = (call) => ({
+    modules: { red: helped(call), unlisted: caseModule('unlisted'), helper: "exports.same = (a, b) => require('node:assert/strict').equal(a, b);" },
+    setAside: [asideEntry({ at: 'helper.js:1 < red.js:4' })],
+  });
+  const r = aside(null, over(4));
+  assert.equal(r.code, 0, r.text);
+  assert.match(r.text, /SET ASIDE red/);
+  stopsBeforeVerdict(aside(null, over(3)), /MOVED red: at is helper\.js:1 < red\.js:3/);
+});
+
+test('a long value is recorded as its hash and still has to match', () => {
+  const page = 'invented page text '.repeat(20);
+  const hash = 'sha256:' + createHash('sha256').update("'" + page + "'").digest('hex');
+  const over = { setAside: [asideEntry({ shown: hash })] };
+  const r = aside(redCase({ shown: JSON.stringify(page) }), over);
+  assert.equal(r.code, 0, r.text);
+  stopsBeforeVerdict(aside(redCase({ shown: JSON.stringify(page + 'x') }), over), /MOVED red: shown is sha256:/);
+});
+
+test('an expired, over-long or missing approval stops the gate before any case runs', () => {
+  const approval = asideEntry().approval;
+  for (const [over, message] of [
+    [{ approval: { ...approval, approvedOn: day(-14), expiresOn: day(0) } }, /case entry red: exception expired/],
+    [{ approval: { ...approval, expiresOn: day(15) } }, /within 14 days/],
+    [{ approval: { ...approval, owner: ' ' } }, /approval owner/],
+    [{ approval: undefined }, /missing keys \[approval\]/],
+  ]) stopsBeforeVerdict(aside(redCase(), { setAside: [asideEntry(over)] }), message);
+});
+
+test('a missing or malformed case list stops the gate before any case runs', () => {
+  const list = (over) => JSON.stringify({ schema: 1, note: 'x', entries: [], ...over });
+  for (const caseList of [null, '', '{"schema":1,', '[]', list({ schema: 2 }), list({ note: '' }), list({ entries: null }), list({ entries: undefined }), list({ extra: 1 })])
+    stopsBeforeVerdict(aside(redCase(), { caseList }), /fails closed/);
+  for (const over of [{ at: 'red.js' }, { at: '../../public/forecast.js:4' }, { shown: 3500 }, { wanted: '' }, { reason: 'two\nlines' }, { clearedBy: { status: 'soon', ref: 'x' } }, { extra: 1 }])
+    stopsBeforeVerdict(aside(redCase(), { setAside: [asideEntry(over)] }), /fails closed.*case entry red/);
+  stopsBeforeVerdict(aside(redCase(), { setAside: [asideEntry(), asideEntry()] }), /duplicate case entry red/);
+});
+
+test('the checked-in list of cases set aside is valid today and names registered cases', () => {
+  const registered = Object.values(discoverGateCases()).flat().map((c) => c.name);
+  for (const e of loadCaseList(path.join(__dirname, 'known-case-failures.json'), registered)) {
+    assert.ok(e.clearedBy.ref.length > 10, e.case);
+    assert.match(e.approval.reason, /Red lines behind the first when recorded: \d+\.$/, e.case + ' states what is not checked');
+  }
 });
 
 // The checked-in ledger is well formed and names the fixed CI sample.
