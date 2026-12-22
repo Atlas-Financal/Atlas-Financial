@@ -10589,10 +10589,18 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     plan: opts.plan,
     accountMap: mapDoc,
   }, linkedLocalIds, existingLocalId);
+  // A posted debit with a bill's name and no link or verified mark is not known to pay it (Amendment 3.1). While the pay period of both
+  // runs, one near the due date is held on the bill. Once it is over, the debit is spending and the bill stays unpaid with its whole plan.
+  const nameOnly = tx => tx.pending !== true && tx.billVerifiedNote !== true && !nearDueBills.linked.has(tx.id);
+  const heldNoLonger = (tx, bill) => {
+    const plan = opts.planForIdentity || opts.plan, cycle = plan && nameOnly(tx) ? Forecast.spendingCycle(plan, tx.date) : null;
+    return !!cycle && cycle.end < asOf && bill.date >= cycle.start && bill.date <= cycle.end && bill.pendingOnlyOccurrence !== true
+      && (plan.bills || []).some(row => row?.id === bill.id);
+  };
   for (const tx of txs) {
     if (tx && linkedLocalIds.has(tx.id)) tx.representedBill = true;
     else if (tx) tx.representedBill = false;
-    if (tx && !tx.billReturnMate && tx.representedBill !== true && nearDueBills.has(tx.id)) {
+    if (tx && !tx.billReturnMate && tx.representedBill !== true && nearDueBills.has(tx.id) && !heldNoLonger(tx, nearDueBills.get(tx.id))) {
       tx.nearDueBillCandidate = { ...nearDueBills.get(tx.id) };
     }
     if (tx && tx.pending === true && pendingBillCopies.has(tx.id)) {
@@ -10603,7 +10611,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (tx && !tx.billReturnMate && tx.representedBill !== true && !tx.nearDueBillCandidate && linkedMisfits.has(tx.id)) {
       tx.linkedBillMisfit = { ...linkedMisfits.get(tx.id) };
     }
-    if (tx && !tx.billReturnMate && tx.representedBill !== true && nearDueBills.named.has(tx.id)) tx.billNames = nearDueBills.named.get(tx.id);
+    if (tx && !tx.billReturnMate && tx.representedBill !== true && nearDueBills.named.has(tx.id)) {
+      tx.billNames = nearDueBills.named.get(tx.id);
+      if (nameOnly(tx)) tx.billNameOnly = true;
+    }
     if (tx) {
       tx.pendingMatchingCardPaidBill = tx.pending === true
         && pendingCardPaidIds.has(tx.id)
