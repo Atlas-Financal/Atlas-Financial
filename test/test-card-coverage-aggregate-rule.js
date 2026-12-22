@@ -222,19 +222,18 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 }
 // 6a. Owner rule (Dale, via the lead): money onto the card counts whatever
 // household account it comes from. A Savings→card payment is a coverage
-// inflow. Conservation: Savings is down 105, card debt is down 105, Bills cash
-// is untouched, and the Bills protection for the purchases is released once.
-// #1916 (Grok Bot, rule 17): only the debit's own account shows who paid, so the
-// Savings payment never meets the Bills minimum: it covers the 80 purchase and the
-// other 25 is prior debt. Bills period end = 500 - 25 (the minimum stays due from
-// Bills) - (150 - 80 funded from Savings) = 405; 405 - 105 paid from Savings = 300.
+// inflow. Conservation: Savings is down 105, card debt is down 105 and Bills cash
+// is untouched.
+// Without a note nothing says which card the 105 was for, and only a Bills debit can
+// be inferred (OD-044; D295): it pays no minimum and repays no purchase. Bills period
+// end = 500 - 25 (the minimum) - 150 = 325; 325 - 105 paid from Savings = 220.
 // Manual 3.6 and 18.1-18.2: Savings repays only a goal-tagged purchase, so the untagged 80 stays reserved and Bills keeps
-// its whole 150. The Bills period end and payment split expectations below wait for a separate ruling.
+// its whole 150.
 {
   const s = run(world([['card', 80, null, 'purchase'], ['savings', 105, null, 'cash'], ['card', -105, null, 'credit']],
     { savingsOpening: 1000 }));
   ready(s, 80, 'a Savings payment repays no untagged purchase');
-  assert.deepEqual([s.coverage.payments[0].minimumPayment, s.coverage.payments[0].backfill, s.coverage.payments[0].cardPayment], [0, 80, 25]);
+  assert.deepEqual([s.coverage.payments[0].minimumPayment, s.coverage.payments[0].backfill, s.coverage.payments[0].cardPayment], [0, 0, 105]);
   assert.equal(s.period.liveCurrentBalance, 500, 'Bills cash is untouched');
   assert.equal(s.observed.data.debts[0].balance, 375, 'card debt is down 105');
   const savings = s.observed.data.plan.startingCash.breakdown.find(row => row.id === 'savings');
@@ -242,10 +241,10 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   const bills = s.period.billsAccountPeriodBalance;
   assert.equal(bills.status, 'ready', JSON.stringify(bills.issues));
   assert.equal(bills.household.remaining, 150, 'the untagged 80 still needs Bills cash');
-  assert.equal(bills.amount, 405);
-  assert.equal(bills.amount - 105, 300, 'the 25 minimum is still Bills cash, so it leaves once more than a Bills-funded payment');
-  // The from-today walk still deducts the uncovered minimum.
-  available(s, 500 - 25 - 70 - 0, 'one published available figure');
+  assert.equal(bills.amount, 325);
+  assert.equal(bills.amount - 105, 220, 'the 25 minimum and the untagged 80 are still Bills cash');
+  // Without a note the payment is unnamed and the card has no reading that day: money available is withheld (Amendment 3.3, decision 4).
+  available(s, null, 'Savings payment without a note: available now is withheld');
   // Short: 50 from Savings covers 50 of the 80 purchase (never the Bills minimum), so 30 stays reserved.
   ready(run(world([['card', 80, null, 'purchase'], ['savings', 50, null, 'cash'], ['card', -50, null, 'credit']],
     { savingsOpening: 1000 })), 80, 'Savings repays no untagged purchase');
@@ -639,7 +638,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   const paired = run(world([['card', 80, null, 'purchase'], ['savings', 105, null, 'cash'], ['card', -105, null, 'credit']], feed));
   assert.equal(paired.coverage.status, 'ready', JSON.stringify(paired.coverage.issues));
   assert.equal(paired.coverage.reservedCash, 80);
-  assert.equal(paired.period.billsAccountPeriodBalance.amount, 405, 'Bills protection for the purchases released once; the minimum a Savings payment never meets is still deducted (#1916)');
+  assert.equal(paired.period.billsAccountPeriodBalance.amount, 325, 'a Savings payment without a note releases neither the purchase hold nor the minimum');
 }
 // 16. The history horizon (placed in this suite by the lead, #1620
 // 7234317440). Card coverage stops qualifying 121 days after its confirmed

@@ -1286,7 +1286,9 @@
   // the money left really took off. A period with a saved close took what that close says (its card term, plus what its Surplus
   // lost to payments no card was known for), never what today's evidence would say; without one, today's view of it takes it all.
   function withEarlyPaid(terms, coverage, window, plan, history) {
-    const rows = (coverage?.payDownEarlyMinimum || []).filter(row => row.date < window.start && row.due >= window.start && row.due <= window.end);
+    // A payment from Savings cost no period anything, so all of it counts; not while its card has a row To confirm: it may be coming back.
+    const rows = (coverage?.payDownEarlyMinimum || []).filter(row => row.date < window.start && row.due >= window.start && row.due <= window.end
+      && !(row.savings && coverage.unconfirmedCards?.some(card => card.cardId === row.account)));
     if (!terms || !rows.length) return terms;
     const cents = value => savingsCents(value, true) || 0, room = new Map(), earlyPaid = new Map();
     for (const row of rows) {
@@ -1304,8 +1306,8 @@
           return Math.max(0, inCycle(coverage.payDownEarlyMinimum) - Math.max(0, owed - took));
         })));
       }
-      const counted = Math.min(cents(row.amount), room.get(cycle.start));
-      room.set(cycle.start, room.get(cycle.start) - counted);
+      const counted = row.savings ? cents(row.amount) : Math.min(cents(row.amount), room.get(cycle.start));
+      if (!row.savings) room.set(cycle.start, room.get(cycle.start) - counted);
       earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: cents(row.amount), counted }));
     }
     terms.earlyPaid = earlyPaid;

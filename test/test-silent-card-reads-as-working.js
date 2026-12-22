@@ -50,6 +50,6 @@ const unnamed = { rows: [['savings', 40, D, 'cash', TFR], ['card2', -40, D, 'cre
 eq([figures(unnamed, 'working').now], [325], 'a payment nobody named, every feed working: as before');
 for (const feed of ['missing', 'failed']) {
   const f = figures(unnamed, feed);
-  eq([f.surplus, f.balance, f.now, f.weeklyCap], [785, 785, null, null], 'a payment nobody named, feed ' + feed + ': the plan stands, available now is withheld');
+  eq([f.surplus, f.balance, f.now, f.weeklyCap], [825, 825, null, null], 'a payment nobody named, feed ' + feed + ': the plan stands, available now is withheld');
 }
 console.log(`\n${checks} checks passed`);

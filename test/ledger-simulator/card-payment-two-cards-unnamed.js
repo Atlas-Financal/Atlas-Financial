@@ -1,7 +1,7 @@
 'use strict';
 
-// A posted debit whose payee names one card while its category or note names another is a payment nobody can name. It lowers Surplus and
-// Balance After Deductions once each, in full, and pays neither card's minimum. Available now, spending permission and every transfer
+// A posted debit whose payee names one card while its category or note names another is a payment nobody can name. From Bills it lowers Surplus and
+// Balance After Deductions once each, in full; from Savings it takes nothing off either (3.11). It pays neither card's minimum. Available now, spending permission and every transfer
 // figure are withheld, and nothing else on the page goes blank. Before this change a debit whose payee and category disagreed was never
 // counted as unnamed: available now and the weekly cap still published, and Balance After Deductions did not fall.
 //
@@ -14,7 +14,7 @@
 // 2026-09-20 in the pay period that opened 2026-09-18, Bills 500 before the debit:
 //   income 1000, groceries 150, card one's minimum 25, card two's 40.
 //   No card payment:    1000 - 150 - 25 - 40 = 785.  Available now: 500 - 150 - 25 - 40 = 285.
-//   Two cards named, 30: 785 - 30 = 755 for both figures, once. Both minimums stay due in full (25 and 40). Available now is withheld.
+//   Two cards named, 30: from Bills 785 - 30 = 755 for both figures, once; from Savings both stay 785. Both minimums stay due in full (25 and 40). Available now is withheld.
 //   All three name card two, 40: its minimum is paid and stays deducted, so 785. Available now: 500 - 40 - 150 - 25 = 285.
 const assert = require('node:assert/strict');
 const { world, run } = require('../fixtures/card-coverage-aggregate-world');
@@ -61,7 +61,8 @@ async function proveTwoCardsNamedIsUnnamed() {
   for (const [name, debit] of Object.entries(conflicts)) for (const account of ['bills', 'savings']) for (const payDownOnly of [undefined, ['mbna']]) {
     const label = `${name}, from ${account}${payDownOnly ? ', card two a manual card' : ''}`;
     const r = read({ ...debit, account }, { payDownOnly });
-    assert.deepEqual(r.figures, [755, 755], label + ': Surplus and Balance After Deductions fall by 30, once each');
+    assert.deepEqual(r.figures, account === 'savings' ? [785, 785] : [755, 755], label + (account === 'savings'
+      ? ': a Savings payment takes nothing off Surplus or Balance After Deductions' : ': Surplus and Balance After Deductions fall by 30, once each'));
     assert.deepEqual(r.minimums, DUE, label + ': neither minimum is paid');
     assert.equal(r.available, null, label + ': available now is withheld');
     assert.deepEqual(r.permission, NOTHING, label + ': no spending permission, sweep or transfer figure');

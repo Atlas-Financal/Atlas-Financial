@@ -740,9 +740,9 @@
         // that figure carried (calculated, or estimated where its deduction terms are plan terms): never stronger.
         // Amendment 3.3(1), 3.3(2): when a card payment nobody named is all it waits on, that payment counts once in full (below).
         const unnamedCents = surplus.dependsOn?.length === 1 && surplus.dependsOn[0] === 'credit.unassigned' && !surplus.budgetTargetMissing
-          ? unidentifiedPaymentCents(credit) : 0;
-        const keptTrust = unnamedCents > 0 ? 'estimated' : surplus.trust;
-        const unheldSurplus = unnamedCents > 0 || Number.isFinite(surplus.amount) && ['calculated', 'estimated'].includes(keptTrust) && !surplus.dependsOn
+          && credit?.unconfirmedPayments?.some(p => p?.amount > 0) ? unidentifiedPaymentCents(credit) : null; // 0: only Savings paid, nothing comes off
+        const keptTrust = unnamedCents !== null ? 'estimated' : surplus.trust;
+        const unheldSurplus = unnamedCents !== null || Number.isFinite(surplus.amount) && ['calculated', 'estimated'].includes(keptTrust) && !surplus.dependsOn
           && !surplus.paymentHold && !surplus.planningEstimate && !surplus.basis && !Object.hasOwn(surplus, 'unassignedPayments');
         delete surplus.terms.income;
         surplus.amount = null;
@@ -760,8 +760,8 @@
           && Number.isSafeInteger(verifiedCents)) {
           t.income = verifiedCents / 100;
           surplus.amount = (verifiedCents - deductions.reduce((a, b) => a + b, 0) - extras.reduce((a, b) => a + b, 0) - unnamedCents) / 100;
-          if (unnamedCents > 0) {
-            surplus.unassignedPayments = unnamedCents / 100;
+          if (unnamedCents !== null) {
+            if (unnamedCents > 0) surplus.unassignedPayments = unnamedCents / 100;
             for (const key of ['dependsOn', 'paymentHold', 'status']) delete surplus[key];
           }
           surplus.trust = keptTrust;
@@ -882,7 +882,7 @@
       // row model: each Credit line's {paid, total} and their sum. Display only; every other figure of the publication is unchanged,
       // and every other period keeps its Credit exactly as before.
       const creditShown = view.role === 'active' && !view.capturedClose && credit && Array.isArray(credit.lines)
-        && typeof CardPeriodMovement.publishCreditRows === 'function' ? CardPeriodMovement.publishCreditRows(credit, unidentifiedPaymentCents(credit)) : credit;
+        && typeof CardPeriodMovement.publishCreditRows === 'function' ? CardPeriodMovement.publishCreditRows(credit, unidentifiedPaymentCents(credit, true)) : credit;
       view.stackSummary = Object.assign(view.stackSummary || {},
         dated ? { savingsAtBalance: dated } : {},
         closedBudget ? { closedBudget } : {},
@@ -905,9 +905,11 @@
 
   // Amendment 3.3(2): the posted card payments no evidence identifies, in cents, each once and in full. The current and the
   // closed period read this one total.
-  function unidentifiedPaymentCents(credit) {
-    return Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned)
-      : (credit?.unconfirmedPayments || []).filter(p => p?.amount > 0).reduce((sum, p) => sum + stackCents(p.amount), 0);
+  // Not one from Savings: that was never this plan's cash (Amendment 3.11). The minimum stays held until the ledger names a card.
+  // The Credit heading shows it all the same (`savingsToo`, Amendment 3.1-3).
+  function unidentifiedPaymentCents(credit, savingsToo = false) {
+    const sum = rows => rows.filter(p => p?.amount > 0).reduce((total, p) => total + stackCents(p.amount), 0), rows = credit?.unconfirmedPayments || [];
+    return (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(rows)) - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings)));
   }
   // TL D104/D107 (F2): a completed period's formula Surplus takes them off too, as the current period's does, so the close
   // saves it lower and never higher. A saved close, a posted payday transfer and a recorded snapshot are read as they stand.
@@ -1114,7 +1116,7 @@
     const unassignedCents = planOnly
       // CORE1-r2 fix 2 (3.3(2)): every posted payment-like outflow this period that no authoritative note assigns, in full, once.
       ? txs.filter(t => t.pending !== true && inPeriod(t) && t.cardPaymentIdentity === true && t.amount > 0
-        && t.accountRole !== 'revolving-credit' && t.accountRole !== 'heloc'
+        && !['revolving-credit', 'heloc', 'household-reserve'].includes(t.accountRole) && (t.atlasAccountId || t.account || t.accountId) !== DESIGNATED_RESERVE_ID
         && !(typeof t.cardPaymentNoteDestination === 'string' && t.cardPaymentNoteDestination && t.cardPaymentNoteByAmount === false))
         .reduce((sum, t) => sum + cents(t.amount), 0)
       : unidentifiedPaymentCents(credit);

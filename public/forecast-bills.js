@@ -462,7 +462,7 @@
   // (withCoveredCardMinimums), and the Bills row keeps the carried amount planned with the paid part as actual, so
   // paying it never puts that cash back into the period (ARCHITECTURE.md, Balance After Deductions). The ledger is the
   // one authority; the walk and the Bills rows both read these same lines. Only lines whose pay period overlaps
-  // [start, end]; none without a ready ledger.
+  // [start, end]. A doubt about another row never drops a line: a ledger that is not ready keeps it whole, with nothing paid on it (#2440).
   // Each line has an identity of its own (`<obligation>#carried@<from>`), so the coupled debt and cash walks key it
   // apart from a minimum of the same obligation due the same day; carriedRemainder.obligationId names its debt. The
   // cash walk caps it at what the debt walk absorbed (`cap`, opts.obligationAbsorbed), like every other obligation: an
@@ -474,7 +474,7 @@
   }
 
   function carriedCardRemainderEvents(plan, asOf, coverage, start, end, cap) {
-    if (!coverage || coverage.status !== 'ready' || !Array.isArray(coverage.minimumCoverage)) return [];
+    if (!coverage || !Array.isArray(coverage.minimumCoverage)) return [];
     const cycle = spendingCycle(plan, asOf);
     if (!cycle || !savingsDate(cycle.start) || !savingsDate(asOf)) return [];
     const date = asOf > cycle.start ? asOf : cycle.start;

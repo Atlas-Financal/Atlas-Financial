@@ -215,6 +215,7 @@
         && (returned.refs.has(tx.coverageRef) || returned.cashBack.has(tx.coverageRef)))) } : source;
     const cancelled = [...(returned?.debits.values() || [])].filter(row => row.date >= start && row.date <= through);
     const unconfirmedPayments = [];
+    const fromSavings = tx => tx.accountRole === 'household-reserve' || (tx.atlasAccountId || tx.account || tx.accountId) === primitives.savingsAccountId;
     // The HELOC is paid from Bills like a card (Dale, #821 7161929211), so it has a paying-side bucket too.
     const byCard = new Map(cardIdentities.concat([['heloc']]).map(([id]) => [id, { cents: 0, reasons: new Set(), gaps: new Set(), debits: [] }]));
     const inFlight = new Map([...byCard.keys()].map(id => [id, { cents: 0, gaps: new Set(), debits: [] }]));
@@ -269,8 +270,8 @@
         // later-statement exclusion, without matching the amount again.
         if (destination?.cardId === null && !destination.reason && tx.pending === false
             && tx.savingsPostingEvidence === 'posted' && packet.cardMinimumOwnership === 'available'
-            && tx.cardMinimumOwned === true && !tx.cardMinimumUnknown && !tx.cardMinimumDisagreement
-            && tx.accountRole === 'household-cash' && buckets.has(tx.minimumCategoryDebt)
+            && !tx.cardMinimumUnknown && !tx.cardMinimumDisagreement
+            && (fromSavings(tx) || (tx.accountRole === 'household-cash' && tx.cardMinimumOwned === true)) && buckets.has(tx.minimumCategoryDebt)
             && primitives.namedDestination?.(tx) === tx.minimumCategoryDebt) {
           destination = { cardId: tx.minimumCategoryDebt, trust: 'estimated', reason: 'household-category' };
         }
@@ -449,7 +450,7 @@
           const payerCoverageRef = coverageKey && !unconfirmedPayments.some(payment => payerCoverageRefOf(payment) === coverageKey)
             ? coverageKey : null;
           const entry = { date: tx.date, amount: value / 100, ...(reason ? { reason } : {}),
-            ...(silentDestination ? { silentDestination: true } : {}) };
+            ...(silentDestination ? { silentDestination: true } : {}), ...(fromSavings(tx) ? { fromSavings: true } : {}) };
           if (payerCoverageRef) payerCoverage.set(entry, payerCoverageRef);
           unconfirmedDoubt.set(entry, doubtCards(tx, primitives, plan, id => byCard.has(id)));
           if (!reason && !tx.payeeNamesTwoCards) ownNames.set(entry, doubtCards(tx, primitives, null, () => true));
@@ -1523,7 +1524,7 @@
       && sent.trust === 'calculated' && sent.reasons?.length === 0
       ? { amount: sent.amount, trust: sent.trust, reasons: [] } : null;
   }
-  function stackCreditLines(publication, bills, utilisation, beyondMinimumPaid, unconfirmedCardIds) {
+  function stackCreditLines(publication, bills, utilisation, beyondMinimumPaid, unconfirmedCardIds, doubtedNowIds = unconfirmedCardIds) {
     const unconfirmedCards = new Set((Array.isArray(unconfirmedCardIds) ? unconfirmedCardIds : []).map(String));
     const scoped = id => publication && publication.role === 'current' && unconfirmedCards.has(String(id));
     // Card-side posted payments remain an input to the independent over-limit authority.
@@ -1746,8 +1747,7 @@
         const originalMinimum = Number.isFinite(target.minimum) ? cents(target.minimum) : 0;
         const outside = repaymentEvidence.get(published(card.id))?.outsideMinimum || 0;
         const released = publication.role === 'current' && !scoped(card.id) && !hasUnassignedReversal
-          && proved?.trust === 'calculated' && outside > 0
-          ? Math.min(originalMinimum, cents(proved.amount) || 0, outside) : 0;
+          && outside > 0 ? Math.min(originalMinimum, cents(proved?.amount) || 0, outside) : 0;
         const minCents = originalMinimum - released;
         const high = Math.max(released ? Math.max(minCents, overLimitOf(card.id, card).cents) : cents(target.amount),
           cents(bound.spentUpper));
@@ -1847,10 +1847,11 @@
       const early = hasUnassignedReversal ? null : earlyPaidCards.get(split?.occurrencePaid)?.get(String(card.id));
       // An upcoming period has no charges yet, so there the target falls to 0 the same way.
       const newCharges = future ? 0 : target.newCharges;
+      // The Savings part (`outside`) rests on its own name: a payment nobody named, or a row of an earlier period, does not touch it.
       const released = settledBefore === true && newCharges !== null ? Math.max(0, minimumCents - (early ? early.paid - early.counted : 0))
-        : Math.min(minimumCents, (newCharges !== null ? early?.counted || 0 : 0) + (publication.role === 'current' && !scoped(card.id) && !hasUnassignedReversal
-        && proved?.trust === 'calculated' && target.newCharges !== null
-        ? Math.min(minimumCents, cents(proved.amount) || 0, outside) : 0));
+        : Math.min(minimumCents, (newCharges !== null ? early?.counted || 0 : 0) + (publication.role === 'current' && !hasUnassignedReversal
+        && !(doubtedNowIds || []).some(id => String(id) === String(card.id)) && target.newCharges !== null
+        ? Math.min(minimumCents, cents(proved?.amount) || 0, outside) : 0));
       if ((potCents > 0 || released > 0) && newCharges !== null) {
         targetCents = Math.max(minimumCents - released, Math.max(0, cents(newCharges) - potCents), overLimitOf(card.id, card).cents);
       }
@@ -2511,7 +2512,9 @@
   }
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
   // release here: a hold clears only through the existing rules (an interest marker or category, or the existing posted evidence).
-  const heldCardIds = unconfirmedCards => (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card).map(card => card.cardId);
+  // With `start` (doubtedNowIds): not a card whose rows To confirm all fall in periods before it. An undated row or an open carry counts.
+  const heldCardIds = (unconfirmedCards, start = null) => (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card
+    && !(start && card.carried === false && card.periods.every(from => from < start))).map(card => card.cardId);
   // Each credit row shows only paid / total. The header adds those rows.
   // The ONE row model the Credit stack and the Income-list dropdown both print (neither decides the form):
   //   paid  = the paid figure the row already prints (creditDisplay.paid; the HELOC and a not-a-spend line their paidBack): the
@@ -2562,6 +2565,8 @@
     // card-payment-by-amount) prints on the row's paid side when the incumbent key has nothing, at most the row's total.
     const byAmount = line.paidBack && Array.isArray(line.paidBack.reasons) && line.paidBack.reasons.length === 1
       && line.paidBack.reasons[0] === 'card-payment-by-amount' && rowAmount(line.paidBack) > 0 && !(paid > 0) ? rowAmount(line.paidBack) : null;
+    // One the card's own minimum category names prints in full, as with a note (Amendment 3.1-3).
+    const byCategory = line.paidBack?.reasons?.length === 1 && line.paidBack.reasons[0] === 'household-category' && !(paid > 0) ? rowAmount(line.paidBack) : null;
     if (held) {
       const provedZero = rowAmount(line.spent) === 0 && ROW_TRUST.includes(line.spent.trust)
         && Array.isArray(line.spent.reasons) && line.spent.reasons.length === 0;
@@ -2572,7 +2577,7 @@
         total: heldTotal, held: true, exact };
     }
     const total = Math.max(spent !== null && spent > 0 ? spent : 0, minimumDue);
-    return { paid: byAmount !== null ? Math.min(byAmount, total) : orZero(paid), total, held: false, exact };
+    return { paid: byAmount !== null ? Math.min(byAmount, total) : byCategory ?? orZero(paid), total, held: false, exact };
   }
   // Amendment 3.1-3: `unnamedCents`, the posted card payments no card is known for (Surplus takes the same figure off), are on no row and
   // count once in the heading's paid side.
