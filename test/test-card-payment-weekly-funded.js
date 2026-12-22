@@ -45,6 +45,20 @@ const figures = (s, avail, billsEnd, why, fromBills = false) => {
   check(b.remainingBills === (fromBills ? 0 : 25), why + (fromBills ? ': the covered minimum is no longer a Bills requirement' : ': the minimum is still a Bills requirement'));
   return b;
 };
+// A noted Weekly debit proves repayment from a non-Bills account. Amendment 3.1-3: each minimum stays held until a proved
+// repayment, from whichever account, covers that card in its window; only the covered part is released, once. `cardPayment` is what the
+// debit pays beyond the 80 purchase; `remaining` is the part of the 25 minimum still reserved.
+const notedFigures = (s, avail, billsEnd, cardPayment, remaining, why) => {
+  check(s.coverage.status === 'ready' && s.coverage.reservedCash === 0, why + ': ready, purchase reserve 0');
+  check(s.coverage.payments.length === 1, why + ': one payment (got ' + s.coverage.payments.length + ')');
+  const p = s.coverage.payments[0];
+  check(p.backfill === 80 && p.cardPayment === cardPayment && p.minimumPayment === 0, why + ': purchase 80, ' + cardPayment + ' beyond it (got ' + JSON.stringify(p) + ')');
+  check(s.period.fromTodayFunding.availableNow === avail, why + ': available now ' + avail + ' (got ' + s.period.fromTodayFunding.availableNow + ')');
+  const b = s.period.billsAccountPeriodBalance;
+  check(b.status === 'ready' && b.amount === billsEnd, why + ': Bills period end ' + billsEnd + ' (got ' + b.amount + ')');
+  check(b.remainingBills === remaining, why + ': ' + remaining + ' of the minimum stays reserved (got ' + b.remainingBills + ')');
+  return b;
+};
 const orders = rows => [['in order', rows], ['reversed', rows.slice().reverse()]];
 
 // 1. Weekly-funded pair, no transfer this period. Weekly pays 105: the 80
@@ -93,12 +107,22 @@ for (const [name, rows] of orders([purchase, ['weekly', 105, null, 'cash']])) {
 }
 // 6. A noted Weekly debit with no credit (#1298's note path, combined with this
 // change): a TD "TFR-TO C/C" from Weekly whose note names Travel Visa pays the
-// card once, exactly as the paired Weekly payment in case 1 does.
-// Available now 600; Bills end 325; Bills cash 500.
-for (const [name, rows] of orders([purchase, ['weekly', 105, null, 'cash', { payee: 'AB123 TFR-TO C/C',
-  original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: 'card payment: Travel Visa ...9999' }]])) {
-  const b = figures(go(rows), 600, 325, 'noted Weekly debit, ' + name);
+// card once. Unlike the unnamed pair in case 1 (3.3 item 2: pays no minimum, names no card), the note names the card, so the minimum it covers is released.
+// 105 covers the 80 purchase and the whole 25 minimum (3.1-3: repayment from any account releases the covered reserve).
+// Hand: Available now 500 + (300 - 105) - 0 minimum - 70 groceries left = 625; Bills end 500 - 0 - 150 = 350; Bills cash 500. (#1916's "only a Bills
+// debit meets the minimum" is not in any rule and 3.1-3 counts any account; the old 600 / 325 held the 25 twice.)
+const notedDebit = amount => [purchase, ['weekly', amount, null, 'cash', { payee: 'AB123 TFR-TO C/C',
+  original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: 'card payment: Travel Visa ...9999' }]];
+for (const [name, rows] of orders(notedDebit(105))) {
+  const b = notedFigures(go(rows), 625, 350, 25, 0, 'noted Weekly debit, ' + name);
   check(b.observedCash === 500, 'noted Weekly debit, ' + name + ': Bills cash 500');
+}
+// 7. A smaller noted debit. Amendment 3.8: one card holds the larger of the purchases to pay back (80) and its minimum (25), never both added, so the
+// card needs 80 and a debit of 90 clears it: nothing of the minimum stays reserved. The 10 beyond it is older debt and leaves Weekly once.
+// Hand: Available now 500 + (300 - 90) - 0 minimum - 70 groceries left = 640; Bills end 500 - 0 - 150 = 350; Bills cash 500.
+for (const [name, rows] of orders(notedDebit(90))) {
+  const b = notedFigures(go(rows), 640, 350, 10, 0, 'smaller noted Weekly debit, ' + name);
+  check(b.observedCash === 500, 'smaller noted Weekly debit, ' + name + ': Bills cash 500');
 }
 
 console.log(`  PASS  a card paid from Weekly covers the card once and no longer blanks the plan (${checks} checks)`);

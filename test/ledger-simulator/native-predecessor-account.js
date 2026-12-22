@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { account, terms, world } = require('./household');
+const { account, date, terms, world } = require('./household');
 const { observation, publish } = require('./replay');
 
 async function proveNativePredecessorAccount() {
@@ -19,7 +19,7 @@ async function proveNativePredecessorAccount() {
       cents: savingsCents, tags: [72101], figure: 'goalKiteSpent' },
   ];
 
-  async function read(surface, { native = true, missing, different = false, competingClaim = false } = {}) {
+  async function read(surface, { native = true, missing, different = false, competingClaim = false, history = true } = {}) {
     const { key, other, label, payee, cents, tags } = surface;
     const pending = {
       id: 555001, key: different ? other : key, label, payee, cents, tags,
@@ -35,6 +35,12 @@ async function proveNativePredecessorAccount() {
     // is still visible in the provider's pending census.
     const rowsToDeliver = competingClaim ? [pending, { ...pending, id: 555003, key: other }, posted] : [pending, posted];
     const events = [{ start: day - 1, entries: [{ id: posted.id, key, cents, day }], rows: rowsToDeliver }];
+    // D24: a recurring bill's first cycle settles only with an earlier own occurrence, an item
+    // note or a recurring link, never payee, amount and timing alone. The Bills bill gets one earlier posted payment as
+    // setup (Sep 12, same payee, account and amount); every expectation below is unchanged.
+    if (surface.name === 'Bills' && history) {
+      events.unshift({ start: -27, entries: [], rows: [{ id: 555000, key, label, payee, cents, when: -27, sync: -27 }] });
+    }
     const input = world(seed, day, events);
     if (missing) {
       const row = input.payload.transactions.find(tx => tx.id === (missing === 'pending' ? pending.id : posted.id));
@@ -43,7 +49,7 @@ async function proveNativePredecessorAccount() {
     const reading = await observation(seed, day, events, null, input);
     assert.equal(reading.exception, null);
     const packet = reading.data.liveOverlay.currentPeriodActuals;
-    const rows = packet.transactions.filter(tx => tx.amount === cents / 100)
+    const rows = packet.transactions.filter(tx => tx.amount === cents / 100 && tx.date !== date(-27))
       .map(tx => [tx.pending, tx.atlasAccountId, tx.pendingPostedAmbiguous]);
     return { ...publish(reading).view, rows };
   }
@@ -70,6 +76,17 @@ async function proveNativePredecessorAccount() {
       assert.equal(kiln.paid, true);
       assert.equal(kiln.remaining, 0);
       assert.equal(kiln.amount, billCents);
+      // Opposite world (D24/D37, RULED D125 Q1): the same native pair with NO earlier payment, note or link. Amount, payee and
+      // account alone never tie a payment to a bill, so the bill stays unsettled and its full amount stays reserved.
+      const none = await read(surface, { history: false });
+      const open = none.bills.find(row => row.id === 'kiln');
+      assert.equal(open.paid, false, 'no history, note or link: the payee-and-amount debit does not settle the bill');
+      assert.equal(open.remaining, billCents, 'the whole bill stays owed');
+      assert.deepEqual(none.rows, [[false, account.bills, false]], 'the native pair still replaces its authorization once');
+      // Rule 3.7 (deduction = max(budgeted, spent)): the unlinked debit counts once as Other spending INSIDE the Budget pot, which frees
+      // exactly the room the still-reserved bill takes, so the Bills end balance equals the settled world's (hand-corrected after seeing
+      // 2f: the first hand 'settled end minus the bill' forgot the pot).
+      assert.equal(none.amounts.billsEnd, same.amounts.billsEnd, 'the unsettled bill stays reserved; the debit counts once inside the pot');
     } else if (surface.name === 'Credit') {
       assert.equal(same.amounts.cardSpent, 211 + cardCents); // Opening stall purchase plus this posting.
     } else {

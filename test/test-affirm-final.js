@@ -102,18 +102,20 @@ const payload = {
     account_id: 1002,
     date: '2026-09-21',
     amount: 32.53,
+    currency: 'cad',
     is_pending: false,
     payee: 'AFFIRM CANADA _V',
     category_name: 'Personal loan payment',
   }],
 };
-const report = Observe.observe({
+const observeAffirm = body => Observe.observe({
   provider: 'lunchmoney',
-  payload,
+  payload: body,
   accountMap: load(MAP_PATH),
   data,
   identity: load(IDENTITY_PATH),
 });
+const report = observeAffirm(payload);
 const candidate = (report.representedEventCandidates || [])
   .find(row => row.id === 'affirm-final');
 ok(candidate && candidate.date === '2026-09-21'
@@ -122,6 +124,14 @@ ok(candidate && candidate.date === '2026-09-21'
     && candidate.amountNotUsed === true,
   'exact payee, account, direction and date can settle the final occurrence',
   JSON.stringify(report.representedEventCandidates || []));
+// D14/D90 (TL): a one-off bill has no earlier payment to show, so payee + exact amount + account + a date within two days settles it.
+const affirmHits = change => (observeAffirm({ ...payload, transactions: [{ ...payload.transactions[0], ...change }] })
+  .representedEventCandidates || []).filter(row => row.id === 'affirm-final').length;
+ok(affirmHits({ date: '2026-09-18' }) === 0, 'the same debit three days early does not settle it');
+ok(affirmHits({ amount: 23.11 }) === 0, 'a smaller debit from the same payee does not settle it');
+// Only native Canadian-dollar evidence settles a bill (scripts/provider-observe.js): the provider always states the currency.
+ok(affirmHits({ currency: undefined }) === 0 && affirmHits({ currency: 'usd' }) === 0,
+  'a debit with no stated currency, or a foreign one, does not settle it');
 
 const positions = read(POSITIONS_PATH);
 const facts = read(FACTS_PATH);

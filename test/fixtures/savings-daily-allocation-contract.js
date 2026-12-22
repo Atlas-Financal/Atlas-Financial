@@ -1,10 +1,13 @@
 'use strict';
 // Independently invented input ledgers; no household/provider data.
 const clone = value => JSON.parse(JSON.stringify(value));
+// Owner ruling 2026-12-18 (18.14a): a world with no card information gets invented zero-balance cards; assertions unchanged.
+const { withInventedCards } = require('../lib/invented-card-evidence');
 const AS_OF = '2026-10-05';
 function fixture() {
   return {
     asOf: AS_OF,
+    debts: withInventedCards(AS_OF),
     plan: {
       windowDays: 91, opening: { asOf: AS_OF,
         paydaySnapshot: { periodStart: '2026-10-02', asOf: '2026-10-02', opening: 20 },
@@ -53,7 +56,7 @@ function fixture() {
         pendingCoverage: 'complete', transactionCoverage: { complete: true },
         savingsMovementUnconfirmed: [],
         savingsFetchCoverage: { complete: true, startDate: '2026-10-02', endDate: AS_OF },
-        representedActuals: [{ id: 'payroll', date: '2026-10-02', actual: 200, transactionId: 'income-1' }], transactions: [
+        representedActuals: [{ id: 'payroll', date: '2026-10-02', actual: -200, transactionId: 'income-1' }], transactions: [
           { id: 'income-1', date: '2026-10-02', amount: -200, pending: false, isIncome: true,
             savingsPostingEvidence: 'posted',
             atlasAccountId: 'chequing-a', accountRole: 'household-cash', currency: 'CAD',
@@ -86,6 +89,7 @@ function transfer(input, amount, reference = 'AA101', destination = 'savings', d
 }
 function advance(input, asOf) {
   input.asOf = input.plan.opening.asOf = asOf;
+  input.debts = (input.debts || []).map(card => ({ ...card, evidenceDate: asOf }));
   input.plan.savingsPoolObservation.asOf = asOf;
   input.plan.savingsPoolObservation.accounts.forEach(row => { row.evidenceDate = asOf; });
   input.opts.currentPeriodActuals.observationAsOf = input.opts.currentPeriodActuals.coverageThrough = asOf;
@@ -101,7 +105,7 @@ function monthBoundaryFixture() {
   input.plan.opening.representedEvents = [{ id: 'payroll', date: '2026-10-30' }];
   input.opts.currentPeriodActuals.coverageStart = '2026-10-30';
   input.opts.currentPeriodActuals.savingsFetchCoverage.startDate = '2026-10-30';
-  input.opts.currentPeriodActuals.representedActuals.push({ id: 'payroll', date: '2026-10-30', actual: 200, transactionId: 'month-income' });
+  input.opts.currentPeriodActuals.representedActuals.push({ id: 'payroll', date: '2026-10-30', actual: -200, transactionId: 'month-income' });
   input.opts.currentPeriodActuals.transactions.push(
     { id: 'month-income', date: '2026-10-30', amount: -200, currency: 'CAD', pending: false,
       isIncome: true, atlasAccountId: 'chequing-a', accountRole: 'household-cash', displayedPayee: 'Invented month payroll' },

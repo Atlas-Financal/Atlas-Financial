@@ -30,11 +30,11 @@ function observe(rows, { netZero = false } = {}) {
     transactionWindow: { startDate: '2026-10-02', endDate: input.asOf, complete: true },
     pendingCoverage: { complete: true, basis: O.PENDING_COVERAGE_BASIS },
     collapsedTransactions: [income, ...parentAndChildren],
-    representedEventCandidates: [{ id: 'payroll', date: '2026-10-02', observedAmount: 200, providerTransactionId: '70100' }],
+    representedEventCandidates: [{ id: 'payroll', date: '2026-10-02', observedAmount: -200, providerTransactionId: '70100' }],
   }, { asOf: input.asOf, plan: input.plan, accountMap: { mappings } });
   assert.ok(O.currentPeriodActualsLooksSanitized(packet));
   input.opts.currentPeriodActuals = packet;
-  const read = () => F.savingsDailyFunding(input.plan, [], input.asOf, input.opts);
+  const read = () => F.savingsDailyFunding(input.plan, input.debts, input.asOf, input.opts);
   return { packet, read };
 }
 

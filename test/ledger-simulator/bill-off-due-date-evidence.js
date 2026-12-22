@@ -134,7 +134,9 @@ async function proveBillOffDueDateEvidence() {
   const late = read('bill-due-late-1', 4, { lateOnly: true });
   expectSettled(late, 4, 'same late debit with the incumbent late-only option');
   assert.equal(late.candidates[0].postingDateRelation, 'late-within-two-days');
-  expectUnsettled(read('bill-due-early-2', 1, { lateOnly: true }), 'early debit under the late-only option');
+  // D12: a payment a day or two off its due date is ordinary; it is identified by the recurring link or qualifying history
+  // (Rule 3 is +-2 days): the tied earlier receipt is the bill's history, so a debit two days early settles even under the late-only option.
+  expectSettled(read('bill-due-early-2', 1, { lateOnly: true }), 1, 'early debit under the late-only option');
   expectUnsettled(read('bill-renamed', 4, { lateOnly: true }), 'wrong payee inside an admitted window');
   expectUnsettled(read('bill-weekly', 4, { lateOnly: true }), 'wrong account inside an admitted window');
   expectUnsettled(read('bill-late', 7, { lateOnly: true, readDay: 7 }), 'debit more than two days later');
@@ -153,9 +155,12 @@ async function proveBillOffDueDateEvidence() {
   expectSettled(read('bill-renamed', 4, { history: false, configure(_input, { current }) {
     current.notes = 'bill paid: ' + ITEM_NAME;
   } }), 4, 'exact approved paid note without earlier posts');
-  expectUnsettled(read('bill-renamed', 4, { history: false, configure(_input, { current }) {
+  // Ruling Dec 19: an item note settling a bill is not a fault (the bill rule lists that item name plus
+  // account, window and amount band). The note names the bill's item, the debit is on the bill's account, one day late, at the
+  // journal amount, so it settles the Oct 12 occurrence; it used to be refused here as a generic item note.
+  expectSettled(read('bill-renamed', 4, { history: false, configure(_input, { current }) {
     current.notes = 'item: ' + ITEM_NAME;
-  } }), 'generic item note without earlier posts');
+  } }), 4, 'generic item note without earlier posts');
   expectUnsettled(read('bill-weekly', 4, { history: false, configure(_input, { current }) {
     current.notes = 'bill paid: ' + ITEM_NAME;
   } }), 'exact paid note on the wrong account');

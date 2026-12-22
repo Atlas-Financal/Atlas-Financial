@@ -1,6 +1,7 @@
 'use strict';
 // Invented values and identifiers; real evidence supplies identity/timing only.
 const source = require('./card-backfill-data');
+const { withBillHistory } = require('../lib/invented-bill-history');
 module.exports = function fixture(postedOn = '2026-09-29') {
   const x = source();
   x.asOf = '2026-09-30';
@@ -26,5 +27,9 @@ module.exports = function fixture(postedOn = '2026-09-29') {
     { id: 82005, account_id: 3005, payee: 'CHQ RETURN FEE', amount: 3 },
     { id: 82006, account_id: 3002, payee: 'Google', original_name: 'SERVICE _V', amount: 4, category_name: 'Online Purchases' }
   ].map(t => ({ date: postedOn, currency: 'cad', is_pending: false, category_name: 'Other bank fees', ...t }));
+  // Bills rule (Dec 16; TL D24, D59): a payee name alone does not pay a bill; a note naming it, its recurring link, or the same merchant with an earlier payment does.
+  // The storage bill was paid the month before, read in the 200-day history.
+  x.payload = withBillHistory(x.payload, [{ id: 82000, account_id: 3002, date: '2026-08-31', payee: 'Google', original_name: 'SERVICE _V',
+    amount: 4, currency: 'cad', is_pending: false, category_name: 'Online Purchases' }]);
   return x;
 };

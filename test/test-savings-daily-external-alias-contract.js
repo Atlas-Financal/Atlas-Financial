@@ -158,7 +158,7 @@ test('7. real provider-observe packet -> Forecast: external null-alias row withh
     ].concat(withExternal ? [{ date: '2026-10-04', amount: 12.34, pending: false, currency: 'cad',
       payee: 'Invented outside merchant', originalName: 'Invented outside merchant', categoryLabel: 'Shopping',
       providerAccountId: '9001', providerTransactionId: 'p-ext' }] : []),
-    representedEventCandidates: [{ id: 'payroll', date: '2026-10-02', observedAmount: 200, providerTransactionId: 'p-income' }],
+    representedEventCandidates: [{ id: 'payroll', date: '2026-10-02', observedAmount: -200, providerTransactionId: 'p-income' }],
   });
   const forecastFor = withExternal => {
     const input = fixture();

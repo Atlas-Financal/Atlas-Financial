@@ -35,6 +35,12 @@ for (const date of ['2026-09-29','2026-09-30']) {
   assert.equal(r.p.fromTodayFunding.availableNow,465,'posted costs already left observed cash');
   assert.deepEqual(run(fixture(date)).packet,r.packet,'replay does not duplicate evidence');
 }
+{ // A payee name alone, with no earlier payment, note or link, does not pay the storage bill (Bills rule, Dec 16; TL D24, D59).
+  const x = fixture(); x.payload.amountHistory.transactions = []; const r = run(x);
+  assert.equal(r.report.representedEventCandidates.some(c => c.id === 'google-storage-100gb'), false);
+  assert.notEqual(bill(r,'google-storage-100gb').status,'PAID');
+  assert.equal(bill(r,'google-storage-100gb').remaining,4);
+}
 for (const category of ['Other bank fees','Overdraft fees','Insufficient funds','Foreign transaction fees']) {
   const x=fixture(); x.payload.transactions.push({id:82007,account_id:3001,date:'2026-09-29',amount:5,currency:'cad',
     payee:'Invented extra fee',category_name:category,is_pending:false});
@@ -113,6 +119,9 @@ for (const asOf of ['2030-11-30','2030-12-31','2031-01-01']) {
     {id:94002,date:'2030-12-29',payee:'Bill - Google One'},
   ].filter(t=>t.date<=asOf).map(t=>({account_id:3002,amount:4,currency:'cad',is_pending:false,
     category_name:'Online Purchases',original_name:'SERVICE _V',...t}));
+  x.payload.amountHistory={transactions:[{id:94000,account_id:3002,date:'2030-10-31',payee:'Google',original_name:'SERVICE _V',amount:4,
+    currency:'cad',is_pending:false,category_name:'Online Purchases'}],
+    transactionWindow:{startDate:'2030-06-01',endDate:asOf,complete:true,hasMore:false,truncated:false}};
   const before=JSON.stringify(x), r=Live.fromObservation(x), packet=r.report.currentPeriodActuals;
   const hits=r.report.representedEventCandidates.filter(c=>c.id==='google-storage-100gb');
   const expected=asOf==='2030-11-30'?['2030-11-30']:['2030-11-30','2030-12-31'];
@@ -149,15 +158,17 @@ function assertCurrencyBlocked(x, eventId, planned, unrelatedId, unrelatedAmount
   assert.deepEqual(run(x).packet,r.packet);
   return r;
 }
-for (const currency of ['usd','eur',undefined,null,'']) {
+// Two native sizes: above each planned amount here, and below it in the last block of this file.
+function assertUnqualifiedCurrencies(storageNative, feeNatives) { for (const currency of ['usd','eur',undefined,null,'']) {
   const storage=fixture();const t=storage.payload.transactions.find(t=>t.id===82006);
-  t.currency=currency;t.amount=2.45;t.to_base=3.49;
+  t.currency=currency;t.amount=storageNative;t.to_base=3.49;
   const s=assertCurrencyBlocked(storage,'google-storage-100gb',4,'tdfees',24);
-  assert.equal(s.packet.transactions.some(t=>t.amount===2.45),false);
+  assert.equal(s.packet.transactions.some(t=>t.amount===storageNative),false);
   const fees=fixture();const a=fees.payload.transactions[0],b=fees.payload.transactions[1];
-  a.currency=currency;a.amount=7.23;a.to_base=10.11;b.amount=9.87;
+  a.currency=currency;a.amount=feeNatives[0];a.to_base=10.11;b.amount=feeNatives[1];
   assertCurrencyBlocked(fees,'tdfees',24,'google-storage-100gb',4);
-}
+} }
+assertUnqualifiedCurrencies(4.45, [12.23, 12.87]);
 const cadCase=fixture();cadCase.payload.transactions.forEach(t=>{t.currency=' CAD ';t.to_base=999;});
 assert.equal(bill(run(cadCase),'tdfees').actual,24,'CAD native amounts are not replaced by to_base');
 assert.equal(bill(run(cadCase),'google-storage-100gb').actual,4);
@@ -175,6 +186,8 @@ for (const [pendingCurrency,postedCurrency] of [
   ['cad','usd'],['usd','cad'],['cad',undefined],[undefined,'cad'],['usd','usd']
 ]) {
   for (const keepPostedIdentity of [false,true]) {
+    // A Canadian pending row replaced by a foreign row under another name is the last block of this file.
+    if (pendingCurrency==='cad' && !keepPostedIdentity) continue;
     const x=fixture();addReplacement(x,82006,pendingCurrency,postedCurrency,keepPostedIdentity);
     assertCurrencyBlocked(x,'google-storage-100gb',4,'tdfees',24);
   }
@@ -229,6 +242,12 @@ for (const keepPostedIdentity of [false,true]) {
   assert.equal(r.packet.currencyUnconfirmed.length,0,'noncandidate replacement cannot stamp a currency failure');
   assert.equal(r.packet.transactionCoverage,'complete');
   assert.equal(r.p.fromTodayFunding.status,'ready');
+}
+// D126: a payment tied to its bill counts at its actual amount, so a tied foreign amount below the plan is the same candidate.
+assertUnqualifiedCurrencies(2.45, [7.23, 9.87]);
+for (const postedCurrency of ['usd',undefined]) {
+  const x=fixture();addReplacement(x,82006,'cad',postedCurrency,false);
+  assertCurrencyBlocked(x,'google-storage-100gb',4,'tdfees',24);
 }
 assert.deepEqual(fs.readFileSync(require.resolve('../data.json')),beforeBytes);
 console.log('PASS independent month-end fee/storage identity, ledger, extras, pending, refunds and coverage');

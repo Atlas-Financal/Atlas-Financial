@@ -47,9 +47,13 @@ async function proveExternalTransferMinimum() {
 
   // A displayed payee alone cannot veto a qualifying bank descriptor.
   const ordinary = await read({ payee: 'INTERAC E-TRANSFER SENT', raw: { original_name: 'ZZ123 TFR-TO C/C' } });
-  assert.equal(ordinary.paidBack.amount, debit.cents / 100, 'an eligible card debit can still match the minimum');
-  assert.equal(ordinary.minimumCovered.value, true);
-  assert.ok(ordinary.paidBack.reasons.includes('card-payment-inferred-by-minimum'));
+  // Amendment 3.1-3: amount or date alone proves no destination; 3.3 item 4: no minimum marked paid
+  // from unidentified evidence; TL D5: L15 stands over OD-044. A card-descriptor debit that equals the minimum is therefore
+  // an unassigned card payment, not this card's payment (3.1-3, 3.3). The positive control is the
+  // noted case above.
+  assert.equal(ordinary.paidBack.amount, 0, 'a debit equal to the minimum is not matched to the card by amount');
+  assert.equal(ordinary.minimumCovered.value, false);
+  assert.ok(!ordinary.paidBack.reasons.includes('card-payment-inferred-by-minimum'));
   assert.equal(ordinary.paidBack.trust, 'estimated');
 }
 

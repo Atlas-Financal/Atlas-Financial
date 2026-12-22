@@ -14,7 +14,7 @@ const START = '2026-10-09';
 const OPENING = '2026-10-01';
 const AS_OF = '2026-11-30';
 const world = H.baseWorld(AS_OF);
-world.windowStart = OPENING;
+world.windowStart = '2026-09-01'; // D24 re-point: one earlier posted payment per bill (September) sits before the Oct 1 opening
 world.pendingCoverage.truncated = false;
 world.coverage.truncated = false;
 // Bills cash: 1000 + 7320 wages - 314.50 paid bills - (35 + 26.25)
@@ -43,11 +43,11 @@ world.identityRules = [
   })),
 ];
 world.bills = [
-  { id: 'studio', label: 'Studio fee', payee: 'Invented studio', day: 25, firstDue: '2026-10-25', amount: 89.75,
+  { id: 'studio', label: 'Studio fee', payee: 'Invented studio', day: 25, firstDue: '2026-09-25', amount: 89.75,
     rule: { postingDateRule: 'covers-early-or-due-on-or-before-posting' } },
-  { id: 'internet', label: 'Internet', payee: 'Invented internet', day: 12, firstDue: '2026-10-12', amount: 50,
+  { id: 'internet', label: 'Internet', payee: 'Invented internet', day: 12, firstDue: '2026-09-12', amount: 50,
     rule: { postingDateRule: 'due-or-up-to-two-days-after' } },
-  { id: 'water', label: 'Water', payee: 'Invented water', day: 27, firstDue: '2026-10-27', amount: 35 },
+  { id: 'water', label: 'Water', payee: 'Invented water', day: 27, firstDue: '2026-09-27', amount: 35 },
 ].map(bill => ({ ...bill, frequency: 'monthly', confidence: 'confirmed', payingAccount: 'chequing-a' }));
 world.budget = [
   { id: 'groceries', label: 'Groceries', class: 'essential', plannedPayday: 100, confidence: 'confirmed', from: ['Groceries'] },
@@ -59,6 +59,12 @@ function tx(id, date, amount, account, category, payee, more = {}) {
 }
 
 world.transactions = [
+  // D24(c) re-point: a recurring bill settles on its payee only with its own earlier posted payment.
+  // These sit before the Oct 1 opening, so they move no balance, no period figure and no answer below. Each bill's firstDue is moved
+  // to September so its September payment is the earlier own occurrence the rule needs (the October payments are unchanged).
+  tx('internet-sep', '2026-09-12', 50, 'chequing-a', 'Internet', 'Invented internet'),
+  tx('studio-sep', '2026-09-25', 89.75, 'chequing-a', 'Utilities', 'Invented studio'),
+  tx('water-sep', '2026-09-27', 35, 'chequing-a', 'Utilities', 'Invented water'),
   tx('ari-oct-first', '2026-10-09', -1200, 'chequing-a', 'Payroll', 'Invented Ari employer'),
   tx('internet-oct', '2026-10-12', 50, 'chequing-a', 'Internet', 'Invented internet'),
   tx('food-card', '2026-10-12', 42.5, 'travelvisa', 'Groceries', 'Invented market',

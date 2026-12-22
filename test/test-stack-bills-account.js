@@ -139,11 +139,29 @@ ok(advice.payPeriodViews.filter(v => v.role !== 'active').every(v => !v.stackSum
 
 // The close itself (billsAccountPeriodBalance) is byte-equal to main across worlds.
 const OLD = engine(show, CORE_ENGINE_PATHS_BEFORE_MATCHER);
-for (const mode of [undefined, 'unpaired', 'no-observation', 'window-incomplete', 'unknown-bill']) {
+// Amendment 3.7: the Budget deduction is one pot, max(total budgeted, total spent). Here total budgeted is
+// 300.22 + 220.15 = 520.37 and total spent is 31.27 + 88.43 + 40.11 + the pending 58.90 Utilities row = 218.71, so the household
+// target is 520.37 (main added the 58.90 on top: 579.27), the remaining target is 520.37 - 359.86 = 160.51 (main 219.41) and the
+// close is 1373.29 + 643.17 - 93.41 - 27.19 - 160.51 = 1735.35 (main 1676.45; the fixture header works this by hand). Every other
+// field stays byte-equal to main; the pending row is cut off by date in the window-incomplete world, so that one is wholly unchanged.
+const POT_37 = { target: 520.37, remaining: 160.51, amount: 1735.35 };
+for (const [mode, pending] of [[undefined, true], ['unpaired', true], ['no-observation', true], ['window-incomplete', false], ['unknown-bill', true]]) {
   const curClose = activeOf(advise(F, world(mode))).billsAccountPeriodBalance;
   const oldClose = activeOf(advise(OLD, world(mode))).billsAccountPeriodBalance;
-  ok(JSON.stringify(curClose) === JSON.stringify(oldClose),
-    (mode || 'base') + ': billsAccountPeriodBalance is byte-equal to main');
+  const expected = JSON.parse(JSON.stringify(oldClose));
+  if (pending) {
+    expected.household.target = POT_37.target;
+    if (typeof oldClose.household.remaining === 'number') expected.household.remaining = POT_37.remaining;
+    if (typeof oldClose.amount === 'number') expected.amount = POT_37.amount;
+  }
+  ok(JSON.stringify(curClose) === JSON.stringify(expected),
+    (mode || 'base') + ': billsAccountPeriodBalance is byte-equal to main, except the one-pot Budget figures (3.7)',
+    JSON.stringify([curClose.household && curClose.household.target, curClose.household && curClose.household.remaining, curClose.amount]));
+}
+{
+  const c = activeOf(advise(F, world())).billsAccountPeriodBalance;
+  ok(c.household.target === POT_37.target && c.household.remaining === POT_37.remaining && c.amount === POT_37.amount,
+    'base: target 520.37, remaining 160.51 and close 1735.35, worked by hand from the fixture (3.7)', JSON.stringify([c.household.target, c.household.remaining, c.amount]));
 }
 ok(JSON.stringify(advice.defaultView.billsAccountPeriodBalance) === JSON.stringify(close),
   'the default view publishes the same close');

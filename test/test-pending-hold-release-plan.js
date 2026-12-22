@@ -83,11 +83,15 @@ const finalOnly = run(world([...base, finalPosted]));
 {
   // #1711, the hidden distinct authorization: a 40 hold beside a posted 38 of the same description was taken as the
   // same purchase (within the larger of 20% and $25). It is not provably the same purchase: both count, as the
-  // unconsumed hold does in section 4 (38 + 40 = 78 reserved, 80 + 38 + 40 = 158 spent).
+  // unconsumed hold does in section 4 (80 + 38 + 40 = 158 spent).
+  // Amendment 3.8 (one card, one hold): the 105 payment pays back posted purchases and the
+  // card's minimum is the same money, not a second claim on it. Posted 80 + 38 = 118 less 105 = 13 still to pay back, plus
+  // the pending 40 (a payment never covers a pending purchase) = 53 reserved, and 53 >= the 25 minimum so nothing more
+  // is held. Before 3.8 the payment was read as 25 minimum + 80 purchase, leaving 38 + 40 = 78. Hand-figured.
   const distinct = run(world([...base, ['card', 40, '2026-09-19', 'purchase', { ...pend, ...described }], finalPosted]));
   ok(F.pendingHoldReleases(distinct.packet).superseded.length === 0, '#1711: a 40 hold is not superseded by a posted 38');
-  ok(distinct.coverage.reservedCash === 78 && distinct.period.householdBudget[0].spent === 158,
-    '#1711: both count: 38 + 40 = 78 reserved, 80 + 38 + 40 = 158 spent',
+  ok(distinct.coverage.reservedCash === 53 && distinct.period.householdBudget[0].spent === 158,
+    '#1711: both count: 118 posted + 40 pending - 105 paid = 53 reserved, 80 + 38 + 40 = 158 spent',
     JSON.stringify({ reserve: distinct.coverage.reservedCash, spent: distinct.period.householdBudget[0].spent }));
 }
 ok(superseded.coverage.status === 'ready' && !issues(superseded).some(c => /purpose-unconfirmed/.test(c)), 'coverage is ready',

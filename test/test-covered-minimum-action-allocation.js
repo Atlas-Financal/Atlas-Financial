@@ -19,6 +19,7 @@ const F = require('../public/forecast');
 const A = require('../scripts/assistant-packet');
 const Live = require('../scripts/live-plan');
 const { world, run } = require('./fixtures/card-coverage-aggregate-world');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 
 // The previous engine (main before this change) is the regression reference for the
 // uncovered case only, never the source of an expected value.
@@ -74,9 +75,15 @@ console.log('3. Not covered: unchanged from the previous engine');
 {
   const x = world([purchase]);
   const observed = Live.fromObservation(x);
-  const opts = { debts: observed.data.debts, currentPeriodActuals: observed.data.liveOverlay.currentPeriodActuals };
+  // Owner ruling 2026-12-18: the four roster cards this world does not declare get invented known-zero evidence (as run() does).
+  const opts = { debts: withInventedCards(x.asOf, observed.data.debts), currentPeriodActuals: observed.data.liveOverlay.currentPeriodActuals };
   const now = F.recommend(observed.data.plan, x.asOf, opts), was = OLD.recommend(observed.data.plan, x.asOf, opts);
-  ok(JSON.stringify(now.paydayAllocation) === JSON.stringify(was.paydayAllocation), 'paydayAllocation equals the previous engine');
+  // Amendment 3.8 (one card one hold, never both added together): the card owes 400 + 80 = 480 and its 25
+  // minimum is already held in the bill load, so extra-debt room is 480 - 25 = 455. The previous engine offered 480 (minimum counted twice).
+  ok(was.paydayAllocation.extraDebt.absorbable === 480 && now.paydayAllocation.extraDebt.absorbable === 455,
+    'extra-debt room is 480 - the held 25 minimum = 455 (the previous engine counted the minimum twice: 480)');
+  const wasRest = JSON.parse(JSON.stringify(was.paydayAllocation)); wasRest.extraDebt.absorbable = 455;
+  ok(JSON.stringify(now.paydayAllocation) === JSON.stringify(wasRest), 'paydayAllocation otherwise equals the previous engine');
   ok(JSON.stringify(now.currentPeriodAction) === JSON.stringify(was.currentPeriodAction), 'currentPeriodAction equals the previous engine');
   const s = run(world([purchase]));
   ok(travelWanted(s) === 2500 && payToday(s).length === 1 && cents(payToday(s)[0].amount) === 2500,

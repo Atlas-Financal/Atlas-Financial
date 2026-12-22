@@ -28,6 +28,8 @@ const unnamed = { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', 
 const receipt = { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' };
 const payment = [['bills', 20, '2026-10-04', 'cash', named], ['card', -20, '2026-10-04', 'credit', receipt]];
 const gapDebit = ['bills', 12, '2026-10-05', 'cash', { ...unnamed, status: 'cleared' }];
+// A debit whose own note names the second card but is still pending: an in-flight named payment, the one gap that really withholds that card's repayment.
+const flightDebit = ['bills', 12, '2026-10-05', 'cash', { ...named, notes: 'card payment: MBNA', is_pending: true, status: 'pending' }];
 
 function loadWorld() {
   const modules = [registry, backfill, worldPath];
@@ -68,6 +70,7 @@ async function shapes() {
   return {
     alone: await take([purchase, ...payment, peerPurchase]),
     beside: await take([purchase, ...payment, peerPurchase, gapDebit]),
+    inFlight: await take([purchase, ...payment, peerPurchase, flightDebit]),
     sharedDebit: await take([purchase, gapDebit]),
     sharedWindow: await take([purchase, ...payment], { windowStart: '2026-10-05' }),
   };
@@ -84,15 +87,26 @@ async function proveCreditPeerBesideGap() {
   // repayment is withheld (never the quiet zero, never the 12, never 12 added to the proved 20); and because a fed card now lacks its
   // pair, the combined head is withheld whole on both sides, never a subset of the pairs that remain.
   assert.deepEqual(s.beside.first, s.alone.first, 'the independently proved peer is unchanged beside the gap');
-  assert.deepEqual(s.beside.second, [15, 'calculated', null, 'unavailable', ['current-purchase-allocation-unavailable']],
-    'an unresolved destination creates neither a repayment nor a zero');
-  assert.deepEqual(s.beside.head, [null, null, 'unavailable'], 'the paired head stays withheld when a fed pair is missing');
+  // 3.1-3 an unidentified payment counts once overall and on no card and 3.3 item 2 (counted once
+  // against Surplus): the unnamed 12 debit is on neither card, so the other card reads its known zero (estimated) and no pair is missing: the head is
+  // exactly what it was alone. (The 2026-12-10 rule that withheld the pair for an unresolved destination is superseded.)
+  assert.deepEqual(s.beside.second, [15, 'calculated', 0, 'estimated', []],
+    'an unresolved destination creates no repayment on any card: the other card keeps its known zero');
+  assert.deepEqual(s.beside.head, [55, 20, 'estimated'], 'the paired head is unchanged by a payment that names no card');
+  // (2b) The gap that really withholds a card: a pending debit whose note names the second card. The proved peer reads exactly what it read alone;
+  // the second card's repayment is withheld (never the quiet zero, never the 12, never 12 added to the proved 20); and because a fed card now lacks
+  // its pair, the combined head is withheld whole on both sides, never a subset of the pairs that remain.
+  assert.deepEqual(s.inFlight.first, s.alone.first, 'the independently proved peer is unchanged beside an in-flight named payment');
+  assert.deepEqual(s.inFlight.second, [15, 'calculated', null, 'unavailable', ['current-purchase-allocation-unavailable']],
+    'an in-flight named payment creates neither a repayment nor a zero');
+  assert.deepEqual(s.inFlight.head, [null, null, 'unavailable'], 'the paired head stays withheld when a fed pair is missing');
+  assert.notDeepEqual(s.inFlight.head, [40, 20, 'estimated'], 'the head is not recomputed over the readable subset');
   assert.notDeepEqual(s.beside.head, [40, 20, 'estimated'], 'the head is not recomputed over the readable subset');
-  // (3) A truly shared gap stays shared: with the unresolved debit and no proved payment, neither card publishes a repayment; with an
+  // (3) The unresolved debit names no card (3.1-3), so with no proved payment each card reads its known zero (estimated), never a repayment; with an
   // incomplete read window, neither card publishes its spending or its repayment. Each is a withheld figure, never a zero.
   assert.deepEqual([s.sharedDebit.first.slice(2), s.sharedDebit.second.slice(2)],
-    [[null, 'unavailable', ['current-purchase-allocation-unavailable']], [null, 'unavailable', ['current-purchase-allocation-unavailable']]]);
-  assert.deepEqual(s.sharedDebit.head, [null, null, 'unavailable']);
+    [[0, 'estimated', []], [0, 'estimated', []]]);
+  assert.deepEqual(s.sharedDebit.head, [40, 0, 'estimated']);
   for (const line of [s.sharedWindow.first, s.sharedWindow.second])
     assert.deepEqual(line, [null, 'unavailable', null, 'unavailable', ['current-purchase-allocation-unavailable']]);
   assert.deepEqual(s.sharedWindow.head, [null, null, 'unavailable']);
@@ -101,10 +115,11 @@ async function proveCreditPeerBesideGap() {
   const mutants = {
     'a missing pair counts as a zero in the head': [": provedZeroSpend(line) ? { amount: 0, trust: weakest(line.spent.trust, 'estimated') } : null;",
       ": provedZeroSpend(line) ? { amount: 0, trust: weakest(line.spent.trust, 'estimated') } : { amount: 0, trust: 'estimated' };"],
-    // The three guards (an unconfirmed payment anywhere, an ignored payment-like row, an unreviewed Bills debit) each withhold this debit on
-    // their own, so removing one alone changes nothing here; removing all three is the mutant that must be caught.
-    'an unresolved payment no longer withholds the peer\'s zero': ["if (anyUnconfirmedPayment || card.payerIgnoredPaymentLike || card.payerUnreviewedBillsDebit || card.pendingCoverage",
-      "if (card.pendingCoverage"],
+    // The old mutant here removed the three guards for an unnamed unresolved debit (an unconfirmed payment anywhere, an ignored payment-like row, an
+    // unreviewed Bills debit). Under CORE1-r3 ruling (i) and 3.1-3 that debit doubts no card (doubtCards: only cards its own evidence singles out), so those
+    // guards no longer change any figure in these shapes; I probed four other guards of that branch and none changes the in-flight shape either. The mutant
+    // kept in its place caps nothing: the known zero is no longer held at estimated, which every figure above (0, 'estimated') would show.
+    'the known zero is no longer capped at estimated': ["const zeroTrust = weakest(spent.trust, card.payerPaid.trust);", "const zeroTrust = 'calculated';"],
     'an incomplete read window no longer withholds the pair': ["&& packet.coverageStart <= start && packet.coverageThrough >= through;",
       "&& true && packet.coverageThrough >= through;"],
   };

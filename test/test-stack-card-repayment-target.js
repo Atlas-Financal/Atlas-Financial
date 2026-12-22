@@ -197,7 +197,9 @@ console.log('9. Every card, minimum due or not: $0 only with no minimum, no new 
   assert.equal(overLimit.target.amount, 114.20);
   assert.equal(overLimit.paidBack.amount, 250);
   assert.equal(overLimit.minimumCovered.value, true);
-  assert.deepEqual(overLimit.stillToPayBack, { amount: 0, trust: 'estimated', reasons: [] });
+  // 3.1-1: zero only when verified. The payment could have hidden an overage, so the 114.20 target is a lower bound and
+  // a 0.00 still to pay back is not proved: it is unavailable (a dash), never an estimated 0.
+  assert.deepEqual(overLimit.stillToPayBack, { amount: null, trust: 'unavailable', reasons: ['over-limit-payments-unproven'] });
   assert.deepEqual(overLimit.targetCovered, { value: 'unknown', trust: 'unavailable', reasons: ['over-limit-payments-unproven'] });
   const underLimit = lineOf(fx.fixture(), 'cashback', due);
   assert.deepEqual([underLimit.stillToPayBack.amount, underLimit.targetCovered.value], [0, true]);

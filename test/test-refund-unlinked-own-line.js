@@ -49,18 +49,39 @@ const linkedPair = (purchase, credit, category = 'Restaurants') => {
   ];
 };
 
-test('A standalone refund never nets; it is listed on its own', async () => {
+test('A standalone refund nets into its category and raises Surplus', async () => {
+  // RE-POINT: ruling Dec 19 (not a fault: under the Dec 17 ruling a refund raises Surplus);
+  // M1: it raises Surplus by its amount. This pinned 60 (no netting) before. Hand: 60 - 25 = 35.
   const s = await run([buy(60), refund(25)]);
-  ok(s.category('restaurants') && near(s.category('restaurants').spent, 60), 'Restaurants spent stays 60 (no netting)',
+  ok(s.category('restaurants') && near(s.category('restaurants').spent, 35), 'Restaurants spent nets to 60 - 25 = 35',
     String(s.category('restaurants') && s.category('restaurants').spent));
   assertRefundCategory(s, 'restaurants', {
-    spent: 60, headline: '$60', transactions: [['Invented diner', '$60']],
+    spent: 35, headline: '$35', transactions: [['', '−$25'], ['Invented diner', '$60']],
   });
   const other = (s.period.householdBudget || []).find(b => b && b.otherSpending);
   ok(!other || !(other.recon || []).some(t => t.amount === -25), 'the refund is not in Other spending');
-  const u = s.period.unlinkedRefunds;
-  ok(u && near(u.total, 25) && u.trust === 'calculated' && u.recon.length === 1 && u.recon[0].amount === -25
-    && u.recon[0].includeReason === 'refund-unlinked', 'Forecast lists it once as refund-unlinked, total 25', JSON.stringify(u && { t: u.total, n: u.recon.length }));
+  ok(!s.period.unlinkedRefunds, 'nothing is listed as a separate unlinked refund any more');
+  // The category's own list of lines (hand): the 60 purchase and the -25 refund, nothing else, and the other category is untouched.
+  assert.deepEqual(Array.from(s.category('restaurants').recon || [], t => t.amount).sort((a, b) => a - b), [-25, 60], 'the Restaurants list holds exactly the refund and the purchase');
+  ok(s.category('groceries') && s.category('groceries').spent === 0, 'Groceries is untouched');
+});
+
+test('A standalone refund larger than the category spending never pushes Spent below zero or raises Surplus', async () => {
+  // Floor: public/forecast-ledger-reading.js:1316. Hand: Restaurants 20 spent, a standalone refund of 50 can return only the 20 that was
+  // spent, so Spent = max(0, 20 - 50) = 0 (never -30). Surplus must equal the world where the refund is exactly 20, and must not be
+  // above the world with no purchase and no refund at all: a refund raises Surplus by what it undoes, never more.
+  const big = await run([buy(20), refund(50)]);
+  const exact = await run([buy(20), refund(20)]);
+  const none = await run([]);
+  ok(big.category('restaurants') && big.category('restaurants').spent === 0, 'Restaurants spent is 0, not below zero',
+    String(big.category('restaurants') && big.category('restaurants').spent));
+  ok(exact.category('restaurants') && exact.category('restaurants').spent === 0, 'control: a refund of exactly the 20 also leaves 0');
+  const surplus = x => x.period.stackSummary.surplus.amount;
+  ok(typeof surplus(none) === 'number', 'control: the no-spending world publishes a Surplus number');
+  ok(surplus(big) === surplus(exact) && surplus(big) <= surplus(none), 'Surplus is the same as the exact-refund world and not above the no-spending world',
+    JSON.stringify([surplus(big), surplus(exact), surplus(none)]));
+  // The sheet lists the 20 purchase and only the 20 of the refund that undoes it (the lines sum to the printed 0).
+  assertRefundCategory(big, 'restaurants', { spent: 0, headline: '$0', transactions: [['', '−$20'], ['Invented diner', '$20']] });
 });
 
 test('A ledger-linked refund with a proved original nets as before', async () => {
@@ -107,12 +128,11 @@ test('A hidden unbudgeted category, pending and unidentified refunds are not lis
   ok(!none.period.unlinkedRefunds, 'an uncategorised credit is not a category refund, as on main');
 });
 
-test('Two unlinked refunds add up; the figures move only by the un-netted refunds', async () => {
+test('Two standalone refunds each net into their own category; the same figures as two linked pairs', async () => {
+  // RE-POINT (same ruling as above). Hand: Restaurants 60 - 25 = 35, Groceries 40 - 7 = 33; no separate unlinked total.
   const s = await run([buy(60), buy(40, 'Groceries'), refund(25), refund(7, 'Groceries')]);
-  ok(near(s.period.unlinkedRefunds && s.period.unlinkedRefunds.total, 32), 'total 25 + 7 = 32');
-  ok(near(s.category('restaurants').spent, 60) && near(s.category('groceries').spent, 40), 'each category keeps its full purchase');
-  assert.deepEqual(Array.from(s.period.unlinkedRefunds.recon, row => row.amount).sort((a, b) => a - b),
-    [-25, -7], 'the separate total contains both refunds once');
+  ok(!s.period.unlinkedRefunds, 'no separate unlinked total: both refunds are netted');
+  ok(near(s.category('restaurants').spent, 35) && near(s.category('groceries').spent, 33), 'each category nets its own refund: 35 and 33');
   const linked = await run([...linkedPair(60, 25), ...linkedPair(40, 7, 'Groceries')]);
   assertRefundCategory(linked, 'restaurants', {
     spent: 35, headline: '$35', transactions: [['', '−$25'], ['Invented diner', '$60']],
@@ -121,6 +141,6 @@ test('Two unlinked refunds add up; the figures move only by the un-netted refund
     spent: 33, headline: '$33', transactions: [['', '−$7'], ['Invented diner', '$40']],
   });
   const hold = p => (p.householdBudget || []).reduce((sum, b) => sum + (Number(b && b.hold) || 0), 0);
-  ok(hold(s.period) >= hold(linked.period), 'un-netting never lowers the household hold',
+  ok(hold(s.period) === hold(linked.period), 'netted standalone and linked refunds give the same household hold',
     `${hold(s.period)} vs ${hold(linked.period)}`);
 });

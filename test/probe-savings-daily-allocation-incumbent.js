@@ -3,10 +3,11 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const F = require('../public/forecast');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence'); // owner ruling 2026-12-18 (18.14a)
 const { fixture, transfer, clone, monthBoundaryFixture } = require('./fixtures/savings-daily-allocation-contract');
 test('native Budget selectors publish 200 income once, 40 bills, 80 budget and 80 surplus', () => {
   const input = fixture(), before = JSON.stringify(input);
-  const p = F.recommend(input.plan, input.asOf, input.opts).payPeriodViews.find(p => p.timelineRole === 'current');
+  const p = recommendWithInventedCards(F, input.plan, input.asOf, { ...input.opts, debts: input.debts }).payPeriodViews.find(p => p.timelineRole === 'current');
   assert.equal(p.incomeTotal, 200); assert.equal(p.totalBillsThisPeriod, 40);
   assert.equal(p.budgetHold, 80); assert.equal(p.balanceAfterDeductions, 80);
   assert.equal(p.opening, 20); assert.equal(p.liveCurrentBalance, 200);
@@ -61,17 +62,19 @@ test('additional backing lowers the legacy proposal without new income: residual
 });
 test('native month-crossing cycle retains uncategorized spending outside the category allowance', () => {
   const input = monthBoundaryFixture(), before = JSON.stringify(input);
-  const p = F.recommend(input.plan, input.asOf, input.opts).payPeriodViews.find(p => p.timelineRole === 'current');
+  const p = recommendWithInventedCards(F, input.plan, input.asOf, { ...input.opts, debts: input.debts }).payPeriodViews.find(p => p.timelineRole === 'current');
   assert.equal(p.start, '2026-10-30'); assert.equal(p.end, '2026-11-12');
   assert.equal(p.incomeTotal, 200); assert.equal(p.periodBillLoad, 40);
   const grocery = p.householdBudget.find(row => row.id === 'groceries');
   const other = p.householdBudget.find(row => row.otherSpending);
-  assert.equal(grocery.hold, 80); assert.equal(grocery.spent, 0);
+  assert.equal(grocery.hold, 70); assert.equal(grocery.spent, 0);
   assert.equal(other.hold, 10); assert.equal(other.spent, 10);
   assert.equal(other.recon[0].includeReason, 'grocery-merchant-missing');
+  // 3.7 ONE POT: deduction = max(total budgeted 80, total spent 10) = 80, so the 10 spent sits inside the 80 (grocery room left 70 + Other 10),
+  // not on top of it: 200 - 40 - 80 = 80 (was 70 = 80 + 10).
   // Independent physical ledger: received 200, bill 40, grocery allowance 80,
   // unassigned incurred cost 10. The 20 carry is never period income.
-  assert.equal(p.balanceAfterDeductions, 70);
-  assert.equal(210 - 40 - 80 - 20, 70, 'current cash/remaining-cost method agrees');
+  assert.equal(p.balanceAfterDeductions, 80);
+  assert.equal(210 - 40 - 70 - 20, 80, 'current cash/remaining-cost method agrees');
   assert.equal(JSON.stringify(input), before);
 });

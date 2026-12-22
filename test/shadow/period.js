@@ -12,7 +12,9 @@ function householdHold(plan, actuals, start, end) {
   // The generator supplies ledger-labelled purchases with distinct identities.
   // Both a pending purchase and a posted purchase use the category the ledger
   // supplied. Recognising transfers or matching a replacement is ledger work.
-  return sumKnown(plan.budget.categories.map(category => {
+  // Amendment 3.7: the Budget deduction is ONE pot, max(total budgeted, total spent); it is no longer the
+  // sum of each row's own larger-of-planned-or-spent.
+  const rows = plan.budget.categories.map(category => {
     const spent = sumKnown(actuals.transactions
       .filter(row => row.date >= start && row.date <= end && row.categoryLabel === category.label)
       .map(row => cents(row.amount)));
@@ -21,8 +23,10 @@ function householdHold(plan, actuals, start, end) {
     const target = category.plannedPayday;
     if (target != null && (!Number.isFinite(target) || target < 0)) return null;
     const planned = cents(target ?? 0);
-    return spent === null ? null : Math.max(spent, planned);
-  }));
+    return { spent, planned };
+  });
+  if (rows.some(row => row === null || row.spent === null)) return null;
+  return Math.max(rows.reduce((sum, row) => sum + row.spent, 0), rows.reduce((sum, row) => sum + row.planned, 0));
 }
 
 function orderOccurrences(a, b) {

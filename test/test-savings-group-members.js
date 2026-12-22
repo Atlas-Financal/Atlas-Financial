@@ -10,7 +10,7 @@ function nativeWorld() {
   const input = chronoFx.policy(contractFx.advance(contractFx.fixture(), NAT_AS_OF));
   input.plan.commitments.push({ id: 'third', label: 'Invented third club cost', group: 'club',
     date: '2026-11-04', amount: 90, confidence: 'confirmed', adjustable: false, sinkingFund: true });
-  const advice = F.recommend(input.plan, input.asOf, { ...input.opts, weeklyVariable: 40, debts: [] });
+  const advice = F.recommend(input.plan, input.asOf, { ...input.opts, weeklyVariable: 40, debts: input.debts });
   return { input, advice };
 }
 {

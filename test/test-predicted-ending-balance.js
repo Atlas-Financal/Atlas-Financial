@@ -39,8 +39,8 @@ const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
 const PAYDAY = '2026-09-11';
 const AS_OF = '2026-09-18';
 const OPENING = 800;
-const DALE = 2000;
-const AMANDA = 1500;
+const PERSON_ONE = 2000;
+const PERSON_TWO = 1500;
 const CHILD = 219.45;
 const BILL = 400;
 const GROCERY_PLAN = 900;
@@ -118,11 +118,11 @@ function fixturePlan(extra) {
     income: extra.income || [
       {
         id: 'payroll', label: 'Dale income', frequency: 'biweekly',
-        anchor: '2026-08-14', amount: DALE, confidence: 'confirmed',
+        anchor: '2026-08-14', amount: PERSON_ONE, confidence: 'confirmed',
       },
       {
         id: 'amandaPayday', label: 'Amanda income', frequency: 'once',
-        date: PAYDAY, amount: AMANDA, confidence: 'confirmed',
+        date: PAYDAY, amount: PERSON_TWO, confidence: 'confirmed',
       },
       {
         id: 'childBenefit', label: 'Canada Child Benefit', frequency: 'once',
@@ -169,7 +169,7 @@ console.log('=== A. Day-1 leftover is the income-led remainder ===');
   const plan = fixturePlan();
   const advice = recommend(plan, []);
   const row = activeOf(advice);
-  const income = DALE + AMANDA + CHILD;
+  const income = PERSON_ONE + PERSON_TWO + CHILD;
   const hold = GROCERY_PLAN;
   const expected = independentBad(income, BILL, hold);
   ok(row && row.openingKnown === true && near(row.opening, OPENING),
@@ -206,16 +206,23 @@ console.log('\n=== C. Spending above plan reduces leftover by the overage ===');
     'BAD falls exactly $150 for the grocery overage');
 }
 
-console.log('\n=== D. Other Spending reduces leftover dollar-for-dollar ===');
+// Owner amendment 3.7 (rule R28, one pot): the period's deduction is max(total budgeted, total spent), so Other
+// Spending uses the $900 grocery plan's unused room first and lowers BAD dollar-for-dollar only once that room is gone.
+console.log('\n=== D. Other Spending reduces leftover dollar-for-dollar once the planned room is used ===');
 {
   const base = activeOf(recommend(fixturePlan(), [groceryTx(100)]));
   const withOther = activeOf(recommend(fixturePlan(), [
     groceryTx(100),
     otherTx(75),
   ]));
-  ok(near(withOther.budgetHold - base.budgetHold, 75)
-      && near(base.afterHouseholdBudget - withOther.afterHouseholdBudget, 75),
-    'Other Spending $75 reduces BAD by $75 and does not touch the grocery reserve');
+  ok(near(base.budgetHold, 900) && near(withOther.budgetHold, 900)
+      && near(base.afterHouseholdBudget, withOther.afterHouseholdBudget),
+    'Other Spending $75 fits the $800 unused grocery room: max(900, 100 + 75) = 900 and BAD does not move');
+  const full = activeOf(recommend(fixturePlan(), [groceryTx(900)]));
+  const fullWithOther = activeOf(recommend(fixturePlan(), [groceryTx(900), otherTx(75)]));
+  ok(near(fullWithOther.budgetHold - full.budgetHold, 75)
+      && near(full.afterHouseholdBudget - fullWithOther.afterHouseholdBudget, 75),
+    'with the plan fully spent, Other Spending $75 reduces BAD by $75: max(900, 900 + 75) = 975');
 }
 
 console.log('\n=== E/F. Cross-account card spend counts once; later payment does not ===');
@@ -316,7 +323,7 @@ console.log('\n=== I. Positive and negative payday-boundary positions do not cha
 {
   const pos = activeOf(recommend(fixturePlan({ openingAmount: 250 }), []));
   const neg = activeOf(recommend(fixturePlan({ openingAmount: -180 }), []));
-  const income = DALE + AMANDA + CHILD;
+  const income = PERSON_ONE + PERSON_TWO + CHILD;
   const expected = independentBad(income, BILL, GROCERY_PLAN);
   ok(near(pos.opening, 250) && near(neg.opening, -180),
     'payday-boundary opening still publishes, including a negative Weekly/operating position');
@@ -370,10 +377,10 @@ console.log('\n=== K. Budget/Plan reprints the Forecast leftover ===');
       && advice.defaultView.predictedEndingBalanceIdentity === 'balance-after-deductions',
     'recommend.defaultView leftover identity is balance-after-deductions');
   // BAD is its own income-led answer (independent arithmetic: income − bills
-  // − plan hold − $40 Other). On this fixture the current-cash allocation
+  // − plan hold; one pot: the $40 Other fits the unused grocery room). On this fixture the current-cash allocation
   // chain is a different number, so a copy of it cannot pass.
   const runningLeftover = advice.paydayAllocation.runningLeftover.afterHouseholdBudget;
-  ok(near(row.afterHouseholdBudget, roundCent(independentBad(DALE + AMANDA + CHILD, BILL, GROCERY_PLAN) - 40))
+  ok(near(row.afterHouseholdBudget, independentBad(PERSON_ONE + PERSON_TWO + CHILD, BILL, GROCERY_PLAN))
       && Number.isFinite(runningLeftover) && !near(row.afterHouseholdBudget, runningLeftover),
     'BAD does not copy paydayAllocation.runningLeftover as a third engine',
     `${row.afterHouseholdBudget} vs runningLeftover ${runningLeftover}`);
@@ -510,14 +517,17 @@ console.log('\n=== Sep 11–24 acceptance: BAD is income-led and stays fluid ===
   const day1 = activeOf(recommend(plan, []));
   const later = activeOf(recommend(plan, [groceryTx(100), otherTx(80)]));
   const expectedDay1 = independentBad(
-    DALE + AMANDA + CHILD, BILL, GROCERY_PLAN);
+    PERSON_ONE + PERSON_TWO + CHILD, BILL, GROCERY_PLAN);
   ok(day1.start === PAYDAY && day1.end === '2026-09-24',
     'fixture is the Sep 11–24 Seaspan window');
   ok(near(day1.afterHouseholdBudget, expectedDay1)
       && !near(day1.afterHouseholdBudget, roundCent(expectedDay1 + OPENING)),
     'Sep 11–24 BAD does not include the payday-boundary opening');
-  ok(near(day1.afterHouseholdBudget - later.afterHouseholdBudget, 80),
-    'later Other Spending updates the living prediction dollar-for-dollar');
+  ok(near(day1.afterHouseholdBudget, later.afterHouseholdBudget),
+    'later Other Spending inside the planned room leaves the living prediction where it was (one pot)');
+  const spentOut = activeOf(recommend(plan, [groceryTx(900), otherTx(80)]));
+  ok(near(day1.afterHouseholdBudget - spentOut.afterHouseholdBudget, 80),
+    'past the planned room, later Other Spending updates the living prediction dollar-for-dollar');
 }
 
 console.log('\n=== Live reconstruction: leftover follows named income facts, never hardcoded Q07 ===');
@@ -785,7 +795,7 @@ console.log('\n=== Q. Negative Weekly carry is opening, not a manufactured expen
     },
   });
   const row = activeOf(recommend(plan, []));
-  const incomeAdded = DALE + AMANDA + CHILD;
+  const incomeAdded = PERSON_ONE + PERSON_TWO + CHILD;
   const expected = independentBad(incomeAdded, BILL, GROCERY_PLAN);
   ok(near(row.opening, pooled) && weekly < 0,
     'opening is Bills + negative Weekly, not Bills alone');
@@ -842,7 +852,7 @@ console.log('\n=== S. Transfer-net gap packet is not a payday-morning stock ==='
     income: [
       {
         id: 'payroll', label: 'Dale income', frequency: 'biweekly',
-        anchor: '2026-08-14', amount: DALE, confidence: 'confirmed',
+        anchor: '2026-08-14', amount: PERSON_ONE, confidence: 'confirmed',
       },
     ],
     bills: [],

@@ -112,7 +112,20 @@ async function evidenceDay() {
     const view = page.context().recommendation.payPeriodViews.find(p => p.start === PAYDAY);
     assert.equal(view.householdBudget.find(row => row.id === 'groceries').spent, 212.40,
       'the independent dated Grocery debit survives the actual client handoff');
-    assert.equal(view.stackSummary.surplus.amount, null, 'dependent figures are still withheld');
+    // Amendment 3.3 item 1 (Surplus always shows a number when income, bills and budget are known), item 2 (an unidentified
+    // posted card payment counts against Surplus once, in full) and 3.7/3.1-3 (card minimum kept reserved). Independent hand
+    // arithmetic from the invented fixture: income 2600 + 1450 = 4050; bills 1400 + 120 + 85 = 1605; card minimum 60;
+    // budget pots max(450 + 160 + 120, spent 444.49) = 730; the unidentified Aug 17 card payment 71, once:
+    // 4050 - 1605 - 60 - 730 - 71 = 1584 (low, never high).
+    assert.equal(view.stackSummary.surplus.amount, 4050 - 1605 - 60 - 730 - 71);
+    assert.equal(view.stackSummary.surplus.amount, 1584, 'Surplus shows the exact number, counting the unidentified payment once');
+    assert.equal(view.stackSummary.surplus.unassignedPayments, 71);
+    // Amendment 3.3 item 4: Surplus appearing grants no spending permission. Available now, the payday sweep and the
+    // weekly cap / spend permission stay withheld.
+    assert.equal(view.fromTodayFunding.availableNow, null, 'available now stays withheld');
+    assert.equal(view.paydaySweep, null, 'the payday sweep stays withheld');
+    assert.equal(page.context().recommendation.currentPeriodAction.weeklyCap, null, 'the weekly cap stays withheld');
+    assert.equal(page.context().recommendation.currentPeriodAction.spendPermission, null, 'no spending permission');
 
     // A signed-in household browser gets only its own in-flight result.
     // An ordinary open is not an observation replay or last-complete read.

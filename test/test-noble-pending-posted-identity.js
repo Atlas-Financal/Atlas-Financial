@@ -24,6 +24,7 @@ const NOBLE = 'noble-garbage';
 const DUE = '2026-09-18';
 const POSTED_ON = '2026-09-19';
 const NEXT_DUE = '2026-12-18';
+const PAID_BEFORE = '2026-06-18';
 const PLANNED = 95.85;
 const PENDING_AMT = 90.11;
 const POSTED_AMT = 95.85;
@@ -93,6 +94,9 @@ function withoutNobleGate(data) {
   opening.representedEvents = (opening.representedEvents || [])
     .filter(row => !(row && row.id === NOBLE && row.date === DUE));
   next.plan.opening = opening;
+  // Owner rule 2 (scripts/provider-observe.js): a payee name settles a bill only after an earlier posted payment of the same bill. This
+  // copy of the quarterly series starts in June, and payload() carries that invented June payment in the complete history read.
+  (next.plan.bills || []).find(row => row && row.id === NOBLE).firstDue = PAID_BEFORE;
   return next;
 }
 
@@ -118,6 +122,10 @@ function payload(txs, extra) {
       { id: 19, name: 'Uncategorised', is_income: false, exclude_from_totals: false },
     ],
     transactions: txs || [],
+    amountHistory: {
+      transactionWindow: { startDate: '2026-03-10', endDate: AS_OF, complete: true, hasMore: false, truncated: false },
+      transactions: [tx(50001, { date: PAID_BEFORE })],
+    },
   }, extra || {});
 }
 
@@ -354,17 +362,25 @@ function postedReplacement(linkKind) {
       && near(roundCent(controlBudget.spent - budget.spent), POSTED_AMT),
     `${linkKind}: the same posted row without a provider link is Other Spending, $95.85 more`,
     `control=${controlBudget.spent} linked=${budget.spent}`);
-  const unlinked = liveFrom(withoutNobleGate(canonical), [
-    tx(53003, {
-      date: POSTED_ON, amount: POSTED_AMT, payee: 'POS DEBIT',
-      original_name: 'NOBLE DISPOSAL',
-    }),
-  ]);
-  const unlinkedBill = actionBill(unlinked);
-  ok(nobleCandidates(unlinked.report).length === 0
-      && unlinkedBill && unlinkedBill.settlement !== 'represented',
-    `${linkKind}: an unlinked next-day NOBLE DISPOSAL descriptor does not settle the 18 Sep occurrence`,
-    unlinkedBill && unlinkedBill.settlement);
+  // Owner rules 2 and 3: the same descriptor with no provider link settles only beside qualifying payment history and only inside
+  // two calendar days of the due date.
+  const unlinkedOn = (date, extraPayload) => {
+    const unlinked = liveFrom(withoutNobleGate(canonical), [
+      tx(53003, { date, amount: POSTED_AMT, payee: 'POS DEBIT', original_name: 'NOBLE DISPOSAL' }),
+    ], extraPayload);
+    const settled = nobleCandidates(unlinked.report);
+    const unlinkedBill = actionBill(unlinked);
+    return { settled, settlement: unlinkedBill && unlinkedBill.settlement };
+  };
+  for (const [when, row] of [['next-day', unlinkedOn(POSTED_ON, { amountHistory: undefined })], ['three-days-late', unlinkedOn('2026-09-21')]]) {
+    ok(row.settled.length === 0 && row.settlement && row.settlement !== 'represented',
+      `${linkKind}: an unlinked ${when} NOBLE DISPOSAL descriptor ${when === 'next-day' ? 'without payment history ' : ''}does not settle the 18 Sep occurrence`,
+      row.settlement);
+  }
+  const nextDay = unlinkedOn(POSTED_ON);
+  ok(nextDay.settled.length === 1 && nextDay.settled[0].date === DUE && nextDay.settlement === 'represented',
+    `${linkKind}: an unlinked next-day NOBLE DISPOSAL descriptor beside the June payment settles the 18 Sep occurrence once`,
+    nextDay.settlement);
 }
 
 postedReplacement('plaid');
@@ -457,9 +473,11 @@ console.log('\n=== C. fail closed: no merchant/amount collapse, wrong account, w
       truncated: false,
     },
   });
-  ok(nobleCandidates(splitOccurrence.report).length === 0
-      && nobleActuals(packetOf(splitOccurrence)).length === 0,
-    'one provider transaction that would cover two Noble occurrences settles neither');
+  // The $90.11 authorization is below the plan amount, so it claims no September occurrence for the posted row to inherit.
+  const splitHits = nobleCandidates(splitOccurrence.report), splitActuals = nobleActuals(packetOf(splitOccurrence));
+  ok(splitHits.length === 1 && splitHits[0].date === NEXT_DUE && splitHits[0].postingDateRelation === 'same-day'
+      && splitActuals.length === 1 && splitActuals[0].date === NEXT_DUE,
+    'one provider transaction linked across two Noble occurrences settles its own December date and never September as well');
 
   const lookalike = liveFrom(withoutNobleGate(canonical), [
     tx(58001, {

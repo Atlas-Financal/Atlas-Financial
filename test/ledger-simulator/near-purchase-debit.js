@@ -38,8 +38,10 @@ async function proveNearPurchaseDebit() {
   for (const [label, cents, counted] of [['equal to the purchase', 4000, true], ['$2 more', 4200, true], ['exactly $5 more', 4500, true],
     ['$5.01 more', 4501, false], ['less than the purchase', 3999, false]]) {
     const r = await read([purchase('card', 4000), debit(cents)]);
-    assert.deepEqual([r.card[0], r.second && r.second[0]], [counted ? cents / 100 : 0, 0], label + (counted ? ': counts toward the one card' : ': counts toward nothing'));
-    if (counted) assert.equal(r.card[1], 'estimated', label + ': never stronger than estimated');
+    // Amendment 3.1-3 and 3.2: an unidentified payment appears on no card; Atlas infers no destination from an
+    // amount or a date (D5: L15 beats the old OD-044 pairing). Even a fitting debit counts toward nothing here.
+    assert.deepEqual([r.card[0], r.second && r.second[0]], [0, 0], label + (counted ? ' (old #1967 near fit)' : '') + ': counts toward nothing');
+    assert.equal(r.card[1], 'estimated', label + ': the zero is never stronger than estimated');
   }
   // Same day only.
   const nextDay = await read([purchase('card', 4000, { when: 3, sync: 3 }), debit(4200)]);
@@ -60,7 +62,8 @@ async function proveNearPurchaseDebit() {
   const tie = await read([purchase('second', 1800), debit(2000)]);
   assert.deepEqual([tie.card[0], tie.second[0]], [0, 0], 'a minimum fit and a near purchase on different cards tie: nothing');
   const agree = await read([purchase('card', 1800), debit(2000)]);
-  assert.deepEqual([agree.card[0], agree.second[0]], [20, 0], 'control: the minimum and the near purchase agree on one card');
+  // 3.1-3 / D5: amount agreement with the minimum and a near purchase still names no card, so it counts toward nothing.
+  assert.deepEqual([agree.card[0], agree.second[0]], [0, 0], 'the minimum and the near purchase agreeing on one card still count toward nothing (no inference from amounts)');
   // A debit that fits two cards' minimums, beside a near purchase on the first: the minimums make it two candidates, so it
   // counts toward nothing rather than being settled on the purchase's card.
   const twoMinimums = await read([purchase('card', 1800), debit(2000)], true);
@@ -68,7 +71,8 @@ async function proveNearPurchaseDebit() {
   // Grok Bot's guards (#2230): the purchase must be a live pending purchase.
   // 1. A released authorization hold (the pending credit of equal and opposite amount) is no purchase; control: the hold alone counts.
   const held = await read([purchase('card', 4000), debit(4200)]);
-  assert.equal(held.card[0], 42, 'control: the unreleased pending purchase attracts the debit');
+  // 3.1-3 / D5: even an unreleased pending purchase no longer attracts the debit; the positive control is the noted case above.
+  assert.equal(held.card[0], 0, 'the unreleased pending purchase no longer attracts the debit (no inference from amounts)');
   const released = await read([purchase('card', 4000), purchase('card', -4000, { payee: 'INVENTED SHOP RELEASE' }), debit(4200)]);
   assert.equal(released.card[0], 0, 'a released hold is not a purchase: the debit counts toward nothing');
   // 2. A fuel pre-authorization is never a candidate (#1711).

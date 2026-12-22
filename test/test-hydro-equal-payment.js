@@ -114,7 +114,13 @@ function fixtureMap() {
   return load('docs/connectivity/fixtures/provider-account-map.json');
 }
 
-function observeAt(asOf, txs) {
+// Owner rules 2 and 3 and decision D1 (scripts/provider-observe.js): a payee name settles a recurring bill only after an earlier posted
+// payment of the same bill and within two days of its due date, and a once bill only within those two days. For the October cases this
+// copy of the series starts on 30 September and the history read carries that invented netted payment.
+const PAID_BEFORE = '2026-09-30';
+function observeAt(asOf, txs, { history = false } = {}) {
+  const data = liveData();
+  if (history) data.plan.bills.find(b => b.id === EQUAL_ID).firstDue = PAID_BEFORE;
   return O.observe({
     provider: 'lunchmoney',
     payload: {
@@ -148,9 +154,14 @@ function observeAt(asOf, txs) {
       ],
       // Legacy invented native CAD rows declare units; explicit overrides survive.
       transactions: txs.map(tx => ({ currency: 'cad', ...tx })),
+      ...(history ? { amountHistory: {
+        transactionWindow: { startDate: '2026-04-15', endDate: asOf, complete: true, hasMore: false, truncated: false },
+        transactions: [{ id: 9400, account_id: 1001, currency: 'cad', date: PAID_BEFORE, amount: FIRST_CASH,
+          is_pending: false, payee: 'BC Hydro', original_name: 'BC Hydro' }],
+      } } : {}),
     },
     accountMap: fixtureMap(),
-    data: liveData(),
+    data,
     identity: identityDoc(),
   });
 }
@@ -366,14 +377,16 @@ console.log('\n=== 6. settlement identity: Sep. 4 still once; Oct. 1 settles the
       && !equalRule.settlesWhen,
     'hydro-equal-payment identity is payee + BILLS + covers-due; amount is not identity');
 
-  const sep4 = observeAt('2026-09-04', [{
-    id: 9401, account_id: 1001, date: '2026-09-04', amount: 232,
+  const sepHitsAt = (date, amount) => observeAt('2026-09-04', [{
+    id: 9401, account_id: 1001, date, amount,
     is_pending: false, payee: 'BC Hydro', original_name: 'BC Hydro',
-  }]);
-  const sepHits = sep4.representedEventCandidates || [];
+  }]).representedEventCandidates || [];
+  const sepHits = sepHitsAt('2026-09-03', SEP_AMT);
   ok(sepHits.some(c => c && c.id === SEP_ID && c.date === SEP_DUE)
       && !sepHits.some(c => c && c.id === EQUAL_ID),
-    'Sep. 4 Chequing A BC Hydro still settles hydro-due-sep1 only');
+    'Sep. 3 Chequing A BC Hydro still settles hydro-due-sep1 only');
+  ok(![...sepHitsAt('2026-09-04', SEP_AMT), ...sepHitsAt('2026-09-03', 232)].some(c => c && (c.id === SEP_ID || c.id === EQUAL_ID)),
+    'three days late, or below the $237.45 due, the same payee settles neither bill');
 
   const sep15 = observeAt('2026-09-15', [{
     id: 9415, account_id: 1001, date: '2026-09-15', amount: 199,
@@ -386,7 +399,7 @@ console.log('\n=== 6. settlement identity: Sep. 4 still once; Oct. 1 settles the
   const oct1 = observeAt('2026-10-30', [{
     id: 9501, account_id: 1001, date: '2026-10-30', amount: FIRST_CASH,
     is_pending: false, payee: 'BC Hydro', original_name: 'BC Hydro',
-  }]);
+  }], { history: true });
   const oct1Hits = oct1.representedEventCandidates || [];
   const oct1Hit = oct1Hits.find(c => c && c.id === EQUAL_ID && c.date === FIRST_DUE);
   ok(oct1Hit && near(oct1Hit.observedAmount, FIRST_CASH) && oct1Hit.amountNotUsed === true
@@ -396,7 +409,7 @@ console.log('\n=== 6. settlement identity: Sep. 4 still once; Oct. 1 settles the
   const oct1Full = observeAt('2026-10-30', [{
     id: 9502, account_id: 1001, date: '2026-10-30', amount: EQUAL_AMT,
     is_pending: false, payee: 'BC Hydro', original_name: 'BC Hydro',
-  }]);
+  }], { history: true });
   const oct1FullHits = oct1Full.representedEventCandidates || [];
   ok(oct1FullHits.some(c => c && c.id === EQUAL_ID && c.date === FIRST_DUE && c.amountNotUsed === true)
       && !oct1FullHits.some(c => c && c.id === SEP_ID),
@@ -414,15 +427,15 @@ console.log('\n=== 6. settlement identity: Sep. 4 still once; Oct. 1 settles the
       && cls.householdSpending === false,
     'Forecast classifies the Oct. 1 debit as the represented equal-payment bill');
 
-  const oct9 = observeAt('2026-11-03', [{
-    id: 9601, account_id: 1001, date: '2026-11-03', amount: 199,
+  const oct9 = observeAt('2026-11-01', [{
+    id: 9601, account_id: 1001, date: '2026-11-01', amount: 199,
     is_pending: false, payee: 'BCHYDRO', original_name: 'BCHYDRO',
-  }]);
+  }], { history: true });
   const octHits = oct9.representedEventCandidates || [];
   const octHit = octHits.find(c => c && c.id === EQUAL_ID && c.date === FIRST_DUE);
   ok(octHit && near(octHit.observedAmount, EQUAL_AMT) && octHit.amountNotUsed === true
       && !octHits.some(c => c && c.id === SEP_ID),
-    'Oct. 9 Chequing A BCHYDRO still covers the estimated October occurrence');
+    'a Chequing A BCHYDRO debit two days late still covers the estimated October occurrence');
 }
 
 console.log('\n=== 7. prepaid settlement: represented Oct. 1 debit cannot double-count ===');

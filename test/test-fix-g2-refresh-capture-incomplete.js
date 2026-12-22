@@ -51,6 +51,13 @@ for (const op of ['openSync', 'statSync', 'lstatSync']) {
     return old.call(fs, file, ...args);
   };
 }
+// This world is a deployed server (RENDER and RENDER_GIT_COMMIT above, no child process), and a deployed server has no
+// .git folder. Hide this checkout's .git from scripts/private-period-history.js engineCommit; otherwise the product asks
+// Git, the stub below refuses, and every capture reads history-engine-version-unavailable wherever .git exists.
+const gitMarker = Path.join(ROOT, '.git'), realLstat = fs.lstatSync;
+fs.lstatSync = function (file, ...args) {
+  return Path.resolve(String(file)) === gitMarker ? undefined : realLstat.call(fs, file, ...args);
+};
 const origLoad = Module._load;
 const observerPath = require.resolve(Path.join(ROOT, 'scripts', 'provider-observe.js'));
 let providerStub = null;

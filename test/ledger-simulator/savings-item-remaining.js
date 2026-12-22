@@ -11,6 +11,7 @@ const { walk } = require('../lib/served-visibility');
 const { build } = require('./habits');
 const { date } = require('./household');
 const { update, cardPurchase, SEED, CHARGE, ITEM } = require('./savings-item-remaining-fixture');
+const { opened } = require('../lib/savings-item-page');
 
 // The two legs prove an unlabelled Savings → Bills transfer. Neither names
 // an item. The tagged Bills purchase can land before or after that transfer.
@@ -29,26 +30,6 @@ function billsPurchase(purchaseDay) {
   event.purchases = [{ ...purchase, versions: purchase.versions.map(row => ({ ...resize(row), day: purchaseDay, when: purchaseDay })) }];
   assert.equal(move.at, 4);
   return event;
-}
-
-function amounts(html) {
-  return new Map([...html.matchAll(/<dt[^>]*>([^<]+)<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/g)]
-    .map(([, label, cell]) => [label, walk(cell).text]));
-}
-
-async function opened(data) {
-  const page = await loadStackPage({ data });
-  assert.equal(page.status(), 'rendered');
-  assert.ok(page.blockHtml('cards').includes('data-stack-sheet="savings:' + ITEM + '"'));
-  const view = page.context().recommendation.payPeriodViews.find(period => period.timelineRole === 'current');
-  const savings = view.stackSummary.savings;
-  const item = savings.items.find(row => row.id === ITEM);
-  const html = page.sandbox.StackSheet.html(page.context(), 'savings:' + ITEM);
-  const detail = savings.details.find(row => row.key === ITEM);
-  const { itemFunding: funding, fundingBasis, commitmentCost } = detail;
-  // The Stack row as the household reads it: the one list item that opens this sheet.
-  const rowHtml = (page.blockHtml('cards').match(new RegExp('<li[^>]*data-stack-sheet="savings:' + ITEM + '"[\\s\\S]*?</li>')) || [''])[0];
-  return { card: [item.saved, item.needed], terms: amounts(html), funding, fundingBasis, spend: commitmentCost.taggedSpend, retainedAsOf: page.sandbox.StackSheet.savingsRowFacts(page.context(), detail)?.retainedAsOf, text: walk(html).text, rowText: walk(rowHtml).text, rowHtml };
 }
 
 const expectWithheld = result => assert.equal(result.terms.get('Remaining'), '—',

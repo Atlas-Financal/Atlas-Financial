@@ -2,6 +2,9 @@
 
 const assert = require('node:assert/strict');
 const Forecast = require('../../public/forecast.js');
+// Owner ruling 2026-12-18 (18.14a): the generated households declare at most the mortgage, one card and a line; the roster
+// cards they do not declare get invented known-zero data so the Credit deduction is known. It moves no figure the oracle states.
+const { recommendWithInventedCards } = require('../lib/invented-card-evidence');
 
 // Observation only. Keep null distinct from zero, and reject missing, invalid,
 // or fractional-cent published figures instead of rounding a discrepancy away.
@@ -17,7 +20,11 @@ function publishedCents(dollars) {
 
 function observedPeriod({ plan, asOf, opts }) {
   const calendar = Forecast.spendingCycle(plan, asOf);
-  const advice = Forecast.recommend(plan, asOf, opts);
+  // The generated actuals already declare transactionCoverage 'complete' from coverageStart; the ledger window names the same range.
+  const actuals = opts.currentPeriodActuals;
+  const windowed = { ...opts, currentPeriodActuals: { ...actuals, transactionWindow: { startDate: actuals.coverageStart,
+    endDate: actuals.coverageThrough, complete: true, hasMore: false, truncated: false } } };
+  const advice = recommendWithInventedCards(Forecast, plan, asOf, windowed);
   const current = advice.payPeriodViews.find(period => period.timelineRole === 'current');
   if (!current) {
     assert.equal(calendar, null, 'missing current view for a published cycle');
