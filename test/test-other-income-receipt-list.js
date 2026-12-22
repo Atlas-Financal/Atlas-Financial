@@ -72,8 +72,16 @@ const rowsOf = html => [...html.matchAll(/<li class="wf-card wf-receipt" data-ro
   assert.ok(/data-wf-toggle="other"/.test(html) && /aria-expanded="false"/.test(html));
   const rows = rowsOf(html);
   assert.equal(rows.length, 2);
-  assert.ok(rows[0].includes('Birthday &lt;b&gt;gift&lt;/b&gt;') && !/<b>/.test(html.replace(/<(?:\/)?b class="sc[^>]*>/g, '')), 'note is escaped text');
-  assert.ok(/to confirm/.test(rows[1]) && /not available/.test(html.match(/data-row="other-item">[\s\S]*?to confirm[\s\S]*?<\/li>/)[0]), 'held receipt: To confirm and a dash');
+  // Escaping, of each of the two texts where it is the one a row shows.
+  const noteOnly = W.html(ctx(view([{ date: '2026-10-12', note: 'Birthday <b>gift</b>', counted: 300 }])), {});
+  assert.ok(rowsOf(noteOnly)[0].includes('Birthday &lt;b&gt;gift&lt;/b&gt;') && !/<b>/.test(noteOnly), 'note is escaped text');
+  const nameOnly = W.html(ctx(view([{ date: '2026-10-12', name: 'Invented <b>payer</b>', counted: 300 }])), {});
+  assert.ok(rowsOf(nameOnly)[0].includes('Invented &lt;b&gt;payer&lt;/b&gt;') && !/<b>/.test(nameOnly), 'name is escaped text');
+  assert.ok(rows[0].includes('Invented payer') && /\$300\b/.test(rows[0]) && !/<b>/.test(html), 'counted receipt: its name and amount');
+  // Held receipt: the row and one dash, with no words about it (docs/OWNER_DECISIONS.md, Display: "no label and no discriptor").
+  const heldRow = html.match(/<li class="wf-card wf-receipt" data-row="other-item">/g).length === 2 && html.split('data-row="other-item">')[2].split('</li>')[0];
+  assert.equal((heldRow.match(/aria-label="not available">\u2014</g) || []).length, 1, 'held receipt: one dash');
+  assert.ok(!/confirm|held|\$/i.test(heldRow), 'held receipt: no notice and no amount');
   assert.ok(!/\$0(?!\d)|\$0\.00/.test(rows[1]), 'held receipt never prints a zero');
   assert.ok(!/Invented payer.*Invented payer/.test(rows.join()), 'name printed once');
   const noName = W.html(ctx(view([{ date: '2026-10-12', counted: 300 }])), {});
@@ -124,11 +132,19 @@ const rowsOf = html => [...html.matchAll(/<li class="wf-card wf-receipt" data-ro
   assert.ok(second.note && Array.from(second.note).length <= 60 && !/[\u0000-\u001f]/.test(second.note), 'the displayed field is bounded and clean');
   // and the DOM prints only name and the item line, whatever else an item carries
   const html = W.html(ctx(view([{ date: '2026-10-12', name: 'Invented payer', note: 'Invented item', counted: 300, notes: 'RAW SECRET NOTE', bankDescription: 'RAW BANK TEXT', rawNote: 'RAW' }])), {});
-  assert.ok(!/RAW/.test(html) && /Invented item/.test(html), 'the page prints the item line and nothing else from a row');
+  assert.ok(!/RAW/.test(html) && /Invented payer/.test(html), 'the page prints the name and nothing raw from a row');
+  const itemOnly = W.html(ctx(view([{ date: '2026-10-12', note: 'Invented item', counted: 300, notes: 'RAW SECRET NOTE', bankDescription: 'RAW BANK TEXT', rawNote: 'RAW' }])), {});
+  assert.ok(!/RAW/.test(itemOnly) && /Invented item/.test(itemOnly), 'the page prints the item line and nothing else from a row');
 }
 // 4 a detail that does not sum is withheld by Forecast, the line stays (mutant: remove the parity check)
 {
   const src = fs.readFileSync(require.resolve('../public/forecast-page-publication.js'), 'utf8');
   assert.ok(/if \(sum === Math\.round\(out\.other\.amount \* 100\)\) out\.other\.items = items;/.test(src), 'parity check present');
+}
+// 5 OPEN, left red and asked last (tech lead, 2026-12-22): a receipt with both a payer name and an item line prints only the name; this
+// test has always expected both, and no recorded rule chooses.
+{
+  const both = rowsOf(W.html(ctx(view([{ date: '2026-10-12', name: 'Invented payer', note: 'Birthday gift', counted: 300 }])), {}))[0];
+  assert.ok(both.includes('Invented payer') && both.includes('Birthday gift'), 'a named receipt also shows its item line');
 }
 process.stdout.write('PASS Other income receipt list\n');
