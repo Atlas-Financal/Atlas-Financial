@@ -77,12 +77,16 @@ const creditToConfirm = (s, why, amount, available) => {
   check(s.period.fromTodayFunding.availableNow === available, why + ': available now ' + available + ' (got '
     + s.period.fromTodayFunding.availableNow + ')');
 };
-// RE-POINT (rule: "The Budget is one pot: deduct the larger of total budgeted and total spent."). A group of another shape
-// proves no card payment, so its debits are spent: the pot is max(150, 80 + 105) = 185, all of it spent, 0 left (was 70 left).
-// Bills 500 - 105 = 395; 395 - 80 - 0 - 25 = 290 (was 220).
+// KNOWN GAP, not the settled rule. These two expectations (290 and 280) record what the engine does today: a debit grouped with a
+// card credit of another amount is read as ordinary unsorted spending. Under amendment 3.3 it is an unidentified card payment.
+// Decision 2: "A posted payment that left a household account for a card and is not yet identified counts against Surplus in full,
+// once." Decision 4: "no spending permission, transfer or sweep amount, and no card minimum marked paid, from unidentified evidence."
+// They should become: available now withheld (null), and the full amount off Surplus once, 825 - 105 = 720 here and
+// 825 - 105 - 10 = 710 for the three rows below.
+// Today's arithmetic: the pot is max(150, 80 + 105) = 185, all of it spent, 0 left; Bills 500 - 105 = 395; 395 - 80 - 0 - 25 = 290.
 creditToConfirm(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...group }], ['card', -100, null, 'credit', { ...generic, ...group }]])),
   'grouped, unequal amounts', 100, 290);
-// Bills 500 - 105 - 10 = 385; the pot is max(150, 80 + 115) = 195, 0 left; 385 - 80 - 0 - 25 = 280 (was 210).
+// KNOWN GAP, as above. Bills 500 - 105 - 10 = 385; the pot is max(150, 80 + 115) = 195, 0 left; 385 - 80 - 0 - 25 = 280.
 creditToConfirm(run(world([...grouped, ['bills', 10, null, 'cash', { ...generic, ...group }]])), 'grouped, three members', 105, 280);
 withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...group }],
   ['card', -105, null, 'credit', { ...generic, ...group, is_pending: true }]])), 'grouped, pending credit');
@@ -250,7 +254,10 @@ withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...grou
     if (c === groc && d === generic) {
       check(g.coverage.status === 'ready' && g.coverage.payments.length === 0 && g.coverage.reservedCash === 80,
         name + ': no payment; the 80 purchase stays reserved');
-      // RE-POINT, the same one-pot rule: the 105 is spent, the pot max(150, 80 + 105) = 185 has 0 left (was 70 left, 220).
+      // KNOWN GAP, not the settled rule: today the 105 is read as spent, so the pot max(150, 80 + 105) = 185 has 0 left. Amendment
+      // 3.3, decisions 2 and 4 (quoted in section 4), read for any debit grouped with a card credit, would withhold available now
+      // (null) and take the full 105 off Surplus once, 825 - 105 = 720. That would also end "reads exactly as ungrouped" above for
+      // this row, so whether a purchase's refund counts as such a card credit still has to be settled.
       check(g.period.fromTodayFunding.availableNow === 290, name + ': available now 395 - 25 - 0 - 80 = 290 (got '
         + g.period.fromTodayFunding.availableNow + ')');
     }
