@@ -4821,6 +4821,28 @@ function ownerWindowCardBillCharge(tx, mapping, amount, rule, plan) {
     && tx.parentId == null && !tx.splitIdentity && !tx.pendingPostedAmbiguous && !tx.pendingReplacementHit
     && !provedPayerReceiptClaims.has(tx) && !transactionIsTransfer(tx) && !/^refund$/i.test(String(tx.kind || ''));
 }
+// A debit that names its bill (a "bill paid:" note or the bill's own recurring link) and posts more than two days early is
+// that bill's payment too: otherwise the same dollars are Other spending now and the bill is still held at its due date.
+// Only the very next occurrence, at most EARLY_NAMED_BILL_DAYS ahead, and only when the occurrence before it is itself
+// shown paid by another posted debit: a debit that could still be that late payment is left as it is. A payee name alone,
+// or a payee's history, keeps the owner's two days.
+const EARLY_NAMED_BILL_DAYS = 14;
+function earlyNamedBillDate(input, rule, tx, amount, eventHits) {
+  const own = scheduledEventsOnRange(input.plan, Forecast.addDays(tx.date, -45), Forecast.addDays(tx.date, 45))
+    .filter(row => row.id === rule.eventId && row.kind === 'bill').sort((a, b) => (a.date < b.date ? -1 : 1));
+  const next = own.find(row => row.date > tx.date), previous = own.filter(row => row.date <= tx.date).pop();
+  if (!next || !previous || Forecast.diffDays(tx.date, next.date) > EARLY_NAMED_BILL_DAYS
+    || eventHits.has(rule.eventId + '@' + next.date)) return null;
+  const paidBy = eventHits.get(rule.eventId + '@' + previous.date) || [];
+  if (paidBy.length === 1 && String(paidBy[0].providerTransactionId) !== String(tx.providerTransactionId)) return next.date;
+  const prior = (input.transactions || []).concat(input.billHistoryTransactions || []).some(row => row && hasPostedReceipt(row)
+    && String(row.providerTransactionId) !== String(tx.providerTransactionId)
+    && String(row.providerAccountId) === String(tx.providerAccountId) && parseIsoDate(row.date)
+    && row.date >= Forecast.addDays(previous.date, -EARLY_NAMED_BILL_DAYS) && row.date <= Forecast.addDays(previous.date, OFF_DUE_BILL_DAYS)
+    && !identityEvidenceExcluded(row, rule) && transactionIdentityEvidence(row, rule)
+    && Math.abs(lunchMoneyDebitAmount(row.amount) - amount) <= Math.abs(amount) / 2);
+  return prior ? next.date : null;
+}
 function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits) {
   const { plan, transactions, accountMap, transactionWindow: window } = input;
   if (!postedWindowIsComplete(window) || !parseIsoDate(window.startDate) || !parseIsoDate(window.endDate)) return;
@@ -4854,10 +4876,11 @@ function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits)
       const dates = scheduledEventsOnRange(plan,
         Forecast.addDays(tx.date, -OFF_DUE_BILL_DAYS), Forecast.addDays(tx.date, OFF_DUE_BILL_DAYS))
         .filter(occurrence => occurrence.id === rule.eventId && occurrence.date !== tx.date);
-      if (dates.length !== 1) continue;
-      const date = dates[0].date;
-      const key = rule.eventId + '@' + date;
       const specificLink = billSpecificLinkForRule(tx, rule);
+      const early = dates.length || !specificLink ? null : earlyNamedBillDate(input, rule, tx, amount, eventHits);
+      if (dates.length !== 1 && !early) continue;
+      const date = early || dates[0].date;
+      const key = rule.eventId + '@' + date;
       // Owner rule 1 (BP3): an occurrence already claimed only by merchant-only
       // debits still admits one specifically linked debit within +/-2d; the
       // linked-wins classification then settles it and the merchant debit

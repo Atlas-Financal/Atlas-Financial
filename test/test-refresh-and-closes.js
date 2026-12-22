@@ -31,6 +31,22 @@ const tests = {
     assert.deepEqual(fresh.map(x => x.kept || x.blank), [null, null, null]);
     assert.deepEqual([fresh[0].surplus, fresh[0].bills.phone], [-115, 'paid']);
   },
+  async 'a bill paid before its period starts is counted once'() {
+    const r = await play(driver, cases.paidEarly);
+    assert.deepEqual(r.map(x => x.kept || x.blank), [null, null, null, null]);
+    // Sep 18: 3100 - 250 bills - 820 groceries - 82 minimums = 1948; the 70 is the October bill, not September spending.
+    assert.deepEqual([r[0].surplus, r[0].spent], [1948, 820]);
+    // Oct 2: 2400 - 155 (the 70 included) - 1300 - 790 - 60 = 95, and the bill reads paid.
+    for (const x of r.slice(1, 3)) {
+      assert.deepEqual([x.surplus, x.spent, x.bills.phone], [95, 0, 'paid']);
+      assert.deepEqual(row(x.period('2026-09-18'), 'surplus', 'spent'), [1948, 820]);
+    }
+    assert.deepEqual(row(r[3].period('2026-10-02'), 'surplus', 'spent'), [885, 0]);
+  },
+  async 'a named payment that could be last month\'s late one never clears the next bill'() {
+    const [r] = await play(driver, cases.paidEarlyOrLate);
+    assert.deepEqual([r.surplus, r.bills.phone, r.period('2026-09-18').spent], [95, 'due', 890]);
+  },
 };
 (async () => {
   await driver.ready;
