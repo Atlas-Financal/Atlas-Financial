@@ -55,7 +55,7 @@ function readPage(page) {
       out.creditPair = pair(stripMarkup((row.match(/<span class="wf-of">([\s\S]*?)<\/button>/) || [])[1] || ''));
       for (const card of rows(row, /<li class="wf-card"/g)) {
         const text = stripMarkup(card).split(' = ')[0];
-        if (/unidentified/i.test(text)) out.unnamed.push({ text, amount: cents(text) });
+        if (/^Card payment\b|unidentified/i.test(text)) out.unnamed.push({ text, amount: cents(text) });
       }
     } else out.lines[name] = cents(stripMarkup((row.match(/<span class="n"[^>]*>([\s\S]*?)<\/span>/) || [])[1]));
   }
