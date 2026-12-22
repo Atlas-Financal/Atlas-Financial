@@ -1200,13 +1200,18 @@
       const links = minimumPurchaseOffsets(payment);
       const occurrence = payment.minimumOccurrences?.length === 1 && payment.minimumOccurrences[0];
       if (!links?.length || !occurrence || payment.reversed || payment.status !== 'reconciled') continue;
-      const matched = bills.filter(row => row.id === occurrence.obligationId && row.scheduledDate === occurrence.scheduledDate);
+      const matched = bills.filter(row => row.id === occurrence.obligationId && (row.scheduledDate || row.date) === occurrence.scheduledDate);
       const bill = matched[0];
-      if (matched.length !== 1 || bill.status !== 'PAID' || bill.cashPaymentStatus !== 'sent'
-          || bill.issuerMinimumStatus !== 'satisfied' || bill.cashInclusionStatus !== 'included'
-          || !bill.cashSentDates?.length || !bill.cashSentDates.every(date => date >= window.start && date <= window.end)) continue;
+      if (matched.length !== 1 || bill.status !== 'PAID') continue;
+      // Proven by the household's own record of the payment or, where only the bank shows it, by the card ledger: posted
+      // payments cover the whole minimum. Anything less gives nothing back.
+      const recorded = bill.cashPaymentStatus === 'sent' && bill.issuerMinimumStatus === 'satisfied' && bill.cashInclusionStatus === 'included'
+        && bill.cashSentDates?.length > 0 && bill.cashSentDates.every(date => date >= window.start && date <= window.end);
+      const covered = bill.cashPaymentStatus == null && bill.remaining === 0 && bill.minimumCoverage?.status === 'covered-by-payment';
+      const cash = recorded ? bill.cashPaid : covered ? bill.minimumCoverage.covered : 0;
       const minimum = parts.cardMinimums.find(row => row.debtId === links[0].account);
-      if (!minimum || minimum.amount !== bill.cashPaid || bill.amount !== bill.cashPaid) continue;
+      // A payment above the minimum meets it as well; never more than the minimum is given back.
+      if (!minimum || !(cash >= minimum.amount) || bill.amount !== minimum.amount) continue;
       for (const link of links) {
         const matches = budget.items.flatMap(item => (item.recon || []).filter(row => row.id === link.id)
           .map(row => ({ item, row })));
@@ -1217,7 +1222,7 @@
             || item.withheldReason || item.recon.some(t => t.amount < 0)) continue;
         const applied = savingsCents(row.amount) - savingsCents(row.cardPurchaseCoverage.remaining, true);
         if (!Number.isSafeInteger(applied) || applied < link.cents) continue;
-        for (const [key, amount] of [[row, applied / 100], [item, item.spent], [bill, bill.cashPaid], [minimum, minimum.amount]]) {
+        for (const [key, amount] of [[row, applied / 100], [item, item.spent], [bill, bill.amount], [minimum, minimum.amount]]) {
           const allocated = (used.get(key) || 0) + link.cents;
           if (!Number.isSafeInteger(allocated) || allocated > savingsCents(amount)) return 0;
           used.set(key, allocated);

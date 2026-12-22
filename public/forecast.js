@@ -15304,16 +15304,16 @@
       for (const view of views) if (view && (view.timelineRole === 'past' || view.lookback === true)) markUnavailable(view);
       return;
     }
-    const BASELINE_KINDS = ['original', 'first-observed', 'reconstructed', 'plan-amendment'];
+    const BASELINE_KINDS = ['original', 'first-observed', 'reconstructed', 'plan-amendment'], byCapture = (a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt));
     for (const view of views) {
       if (!view || !(view.timelineRole === 'past' || view.lookback === true)) continue;
       const same = records.filter(record => record.content.period.start === view.start && record.content.period.end === view.end);
       // A close first saved after the next period had ended too waits until nothing can rebuild this one: a finished period keeps what it showed.
-      const closing = same.filter(({ content }) => content.kind === 'closing' && !(Array.isArray(view.bills) && views.some(next => next?.start > view.end && next.end < content.asOf))).sort((a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt)))[0];
+      const closing = same.filter(({ content }) => content.kind === 'closing' && !(Array.isArray(view.bills) && views.some(next => next?.start > view.end && next.end < content.asOf))).sort(byCapture)[0];
       if (!closing) { markUnavailable(view); if (!unavailable) recordPeriodSnapshot(view, same, [...BASELINE_KINDS, 'closing']); continue; }
       const earlier = same.filter(record => BASELINE_KINDS.includes(record.content.kind)
         && String(record.capturedAt) <= String(closing.capturedAt))
-        .sort((a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt))).pop() || null;
+        .sort(byCapture).pop() || null;
       const fingerprint = record => record?.content?.provenance?.policyFingerprint;
       const pub = closing.content.publication;
       for (const [key, value] of Object.entries(pub)) {
