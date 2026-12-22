@@ -32,6 +32,13 @@ function reportedExpected(input) {
   const first = Math.min(6000, total), second = Math.min(2400, total - first);
   return [first / 100, second / 100, Math.min(17000, total - first - second) / 100];
 }
+// Money proved spent out of Savings after the bank's figure stops funding a goal (OD-105, 2026-12-09, which replaces "as reported" for
+// this case only). By hand: a 1.25 fee on Oct 7 after a 100.00 figure dated Oct 6 leaves 98.75 = 60 + 24 + 14.75; a 100.00 debit leaves
+// 0. On the bank figure's own day nobody knows whether the figure already holds it, so each share stays blank, never 0 and never the
+// full figure (Amendment 3.6). A withdrawal into Bills is not listed: moved is not proved spent, so it keeps the reported figure here.
+const SPENT = { 'boundary-fee-before': [60, 24, 14.75], 'boundary-debit-before': [0, 0, 0],
+  'boundary-fee-same': null, 'boundary-debit-same': null, 'boundary-fee-same-current': null, 'boundary-debit-same-current': null };
+const savedExpected = (name, input) => (Object.hasOwn(SPENT, name) ? SPENT[name] : reportedExpected(input));
 function fundingHeld(advice) {
   const packet = advice.savingsFunding;
   assert.equal(packet.stock.amount, null, 'same-day observed stock gate survives');
@@ -61,8 +68,11 @@ test('paired reserve transfer across opposite cutoffs cannot allocate the same 1
 });
 for (const row of transferCutoffs.boundaryCases) test(row.name + ' retains reported earmarks and separately qualifies payment backing', () => {
   const input = transferCutoffs(row.name), advice = publish(input), packet = advice.savingsFunding;
-  assert.equal(packet.goalAllocation.status, 'ready');
-  assert.deepEqual(packet.backing.items.map(item => item.saved), reportedExpected(input));
+  const expected = savedExpected(row.name, input);
+  assert.equal(packet.goalAllocation.status, expected ? 'ready' : 'unavailable');
+  assert.deepEqual(packet.backing.items.map(item => item.saved), expected || [null, null, null]);
+  assert.equal(advice.savingsInventory.reportedStock.amount,
+    Math.round(input.plan.savingsPoolObservation.accounts.reduce((sum, item) => sum + item.value * 100, 0)) / 100, 'the bank figure stays visible');
   assert.deepEqual(packet.rows.map(item => item.needed), [230, 24]);
   assert.deepEqual(packet.goalAllocation.balanceDates, input.plan.savingsPoolObservation.accounts
     .map(item => ({ accountId: item.accountId, date: item.evidenceDate })));
@@ -247,21 +257,21 @@ for (const failure of ['global-cash', 'card-coverage', 'pending-cash', 'pending-
     fundingHeld(advice);
   });
 
-test('reported earmarks publish through independent movement holds; genuine duplicate stock remains unknown', () => {
+{
   for (const mode of ['double-count', 'inverse', 'duplicate', 'unmatched', 'hint-only', 'hint-internal',
     'hint-one-leg', 'invalid-reference', 'missing-reference', 'missing-direction', 'identity-flag',
-    ...transferCutoffs.boundaryCases.filter(row => !row.saved).map(row => row.name)]) {
+    ...transferCutoffs.boundaryCases.filter(row => !row.saved).map(row => row.name)]) test('reported earmarks publish through independent movement holds; genuine duplicate stock remains unknown: ' + mode, () => {
     const input = transferCutoffs(mode), advice = publish(input);
     const packet = F.savingsFundingPublication(advice.savingsFunding, { asOf: input.asOf, advice });
     assert.ok(packet, 'the shared Forecast publication remains accepted');
-    const expected = mode === 'double-count' ? null : reportedExpected(input);
+    const expected = mode === 'double-count' ? null : savedExpected(mode, input);
     // What the previous page printed (its Saved stamps, the Needed amounts and the inventory facts) is Forecast's published
     // goal allocation and requirement; the page was removed with the previous page (C1 S7).
     assert.deepEqual(packet.backing.items.map(item => item.saved), expected || [null, null, null]);
     assert.deepEqual(packet.rows.map(row => row.needed), [230, 24]);
     assert.equal(packet.period.proposal, null, 'printing an earmark never publishes a new contribution');
-  }
-});
+  });
+}
 test('prior-check-day Savings evidence publishes the prior check day, not today', () => {
   const { data } = provider.served('prior-household-day', O);
   data.meta.asOf = data.plan.opening.asOf = '2026-10-07';
