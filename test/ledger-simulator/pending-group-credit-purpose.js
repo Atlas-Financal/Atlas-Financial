@@ -22,6 +22,15 @@ const provedGroup = (pending = false) => [
   ['card', 80, null, 'purchase', { id: 991001, group_parent_id: 991000, ...(pending ? { is_pending: true } : {}) }],
   ['card', -30, null, 'refund', { id: 991002, group_parent_id: 991000, ...(pending ? { is_pending: true } : {}) }],
 ];
+// 30 bought last period and paid (the 30 also covers the minimum of 25), 80 bought now, then 30 back: filed to Groceries, or proved in a group
+// with the old purchase it belongs to.
+const oldBought = ['card', 30, '2026-09-19', 'purchase'];
+const oldPaid = [['bills', 30, '2026-09-20', 'cash', { payee: 'TFR-TO C/C', notes: 'card payment: Travel Visa ...9999' }], ['card', -30, '2026-09-20', 'credit']];
+const oldGrouped = [
+  ['card', 0, null, 'purchase', { id: 991000, is_group_parent: true }],
+  ['card', 30, '2026-09-19', 'purchase', { id: 991001, group_parent_id: 991000 }],
+  ['card', -30, null, 'refund', { id: 991002, group_parent_id: 991000 }],
+];
 
 const view = s => ({
   status: s.coverage.status,
@@ -45,16 +54,31 @@ async function proveGroupCreditPurpose() {
   const groupPending = view(read([purchase, credit('card', { pending: true, group: true })]));
   assert.deepEqual(groupPending, standalonePending, 'flipping only the group flag changes nothing');
 
-  // 2. Posted credits are unchanged: To confirm, not withheld, and the same with or without the flag; nothing is refunded (80 stays reserved).
+  // 2. Posted credits: To confirm, not withheld, and nothing is released (80 stays reserved), with or without the flag. Filed to Groceries, the
+  //    plain credit gives that row its 30 back at once: 500 - 80 - 100 - 25 = 295. While nothing proves which purchase it belongs to, that is the
+  //    cautious figure (Amendment 3.3: low, never high). The bare flag applies no refund, so Groceries still counts 80: 500 - 80 - 70 - 25 = 325.
   const standalonePosted = view(read([purchase, credit('card')]));
   const groupPosted = view(read([purchase, credit('card', { group: true })]));
-  assert.deepEqual(groupPosted, standalonePosted);
+  assert.deepEqual({ ...groupPosted, availableNow: null }, { ...standalonePosted, availableNow: null });
+  assert.equal(standalonePosted.availableNow, 295);
   assert.deepEqual([groupPosted.status, groupPosted.reservedCash, groupPosted.availableNow, groupPosted.toConfirm], ['ready', 80, 325, 1]);
 
   // 3. A group that proves its refund keeps today's treatment (the proved refund applies), whether or not anything else is pending.
   const proved = view(read(provedGroup()));
   assert.equal(proved.status, 'ready');
   assert.deepEqual(proved.codes, [], 'a proved group refund is not an unresolved purpose');
+  assert.deepEqual([proved.reservedCash, proved.availableNow], [50, 325], 'grouped with this purchase: 500 - 50 - 100 - 25 = 325');
+  //    The same credit can belong to an old purchase that is paid already. Then this period's 80 stays owed: 500 - 30 paid - 80 - 100 = 290,
+  //    before and after the grouping. A figure that released the 30 early would say 320 and come too late here.
+  const later = { asOf: '2026-10-04' };
+  for (const [name, rows, left] of [
+    ['before the credit: 500 - 30 - 80 - 70', [oldBought, ...oldPaid, purchase], 320],
+    ['filed, not proved', [oldBought, ...oldPaid, purchase, credit('card')], 290],
+    ['grouped with the old purchase', [...oldPaid, purchase, ...oldGrouped], 290],
+  ]) {
+    const seen = view(read(rows, later));
+    assert.deepEqual([seen.status, seen.reservedCash, seen.availableNow], ['ready', 80, left], name);
+  }
   const beside = view(read([...provedGroup(), credit('card', { pending: true, group: true })]));
   assert.equal(beside.status, 'unavailable', 'an unproved pending group credit beside a proved refund still withholds');
   assert.ok(beside.codes.includes(CODE));
@@ -73,22 +97,36 @@ async function proveGroupCreditPurpose() {
   assert.equal(groupTwo.reservedCash, null, 'no reserve is released');
   // A posted group credit on the second card leaves both cards' purchases reserved (80 + 40), exactly as the standalone credit does.
   const postedTwo = view(read([purchase, secondPurchase, credit('card2', { group: true })], two));
-  assert.deepEqual(postedTwo, view(read([purchase, secondPurchase, credit('card2')], two)));
-  assert.equal(postedTwo.reservedCash, 120);
+  // Left: 500 - 120 - 30 - 25 = 325 with the bare flag, 500 - 120 - 60 - 25 = 295 with the 30 back in Groceries.
+  const standalonePostedTwo = view(read([purchase, secondPurchase, credit('card2')], two));
+  assert.deepEqual({ ...postedTwo, availableNow: null }, { ...standalonePostedTwo, availableNow: null });
+  assert.deepEqual([postedTwo.reservedCash, postedTwo.availableNow, standalonePostedTwo.availableNow], [120, 325, 295]);
 
   // 5. Served: the real Budget page reads the same withheld Available now for the group credit as for the standalone one.
-  async function served(rows) {
-    const observed = Live.fromObservation(world(rows));
+  async function served(rows, opts) {
+    const observed = Live.fromObservation(world(rows, opts));
     const page = await loadStackPage({ data: observed.data });
     assert.equal(page.status(), 'rendered');
     const advice = page.context().recommendation;
     const period = advice.payPeriodViews.find(p => p.role === 'active') || advice.payPeriodViews[0];
-    return { coverage: advice.cardPurchaseCoverage && advice.cardPurchaseCoverage.status, availableNow: period.fromTodayFunding.availableNow };
+    return { coverage: advice.cardPurchaseCoverage && advice.cardPurchaseCoverage.status, availableNow: period.fromTodayFunding.availableNow,
+      mark: page.blockHtml('cards').includes('Payday shortfall reported') };
   }
   const servedStandalone = await served([purchase, credit('card', { pending: true })]);
   const servedGroup = await served([purchase, credit('card', { pending: true, group: true })]);
   assert.deepEqual(servedGroup, servedStandalone, 'served: identical with only the group flag flipped');
   assert.equal(servedGroup.availableNow, null, 'served: Available now is withheld');
+
+  // 6. Served: the mark "Payday shortfall reported". With 190 on Bills the filed credit asks for 80 + 100 + 25 = 205, 15 short: the mark is
+  //    early while nothing is proved. Grouped with its purchase it asks for 50 + 100 + 25 = 175, and the mark goes. Beside an old purchase that
+  //    is paid already, 170 are left on Bills for 80 + 100: 10 short, and the mark is right before and after the grouping.
+  const onBills = (cash, opts = {}) => ({ ...opts, edit: x => { x.payload.accounts[0].balance = cash; } });
+  for (const [name, rows, opts, mark] of [
+    ['filed, not proved', [purchase, credit('card')], onBills(190), true],
+    ['grouped with this purchase', provedGroup(), onBills(190), false],
+    ['old purchase, filed', [oldBought, ...oldPaid, purchase, credit('card')], onBills(170, later), true],
+    ['old purchase, grouped', [...oldPaid, purchase, ...oldGrouped], onBills(170, later), true],
+  ]) assert.equal((await served(rows, opts)).mark, mark, 'served: the shortfall mark, ' + name);
 }
 
 module.exports = { proveGroupCreditPurpose };

@@ -117,7 +117,9 @@ async function assertAssistantMatchesSavingsSheet(data, expectedFundedFlag) {
     assert.equal(page.terms.get('Spent'), '—');
   }
   assert.equal(item.fundingBasis?.funded ?? null, expectedFundedFlag);
-  assert.equal(item.fundingBasis?.plannedCost ?? null, page.fundingBasis?.plannedCost ?? null);
+  // The packet names the Goal the sheet prints, also where the page publishes no funding basis. By hand: this goal costs 251.85 in every world here.
+  assert.equal(item.fundingBasis?.plannedCost, 251.85);
+  assert.equal(displayMoney(item.fundingBasis.plannedCost), page.terms.get('Goal'));
   assert.deepEqual(Object.keys(item.spent).sort(),
     item.spent.retainedAsOf ? ['amount', 'retainedAsOf', 'status'] : ['amount', 'status'],
     'no transaction evidence or provider identifiers enter the item projection');

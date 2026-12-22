@@ -44,6 +44,8 @@ async function proveCardSheetCurrentPurchaseRemainder() {
   assert.equal(prior.line.currentPurchaseRepayment.amount, 0, 'a payment proved to be prior debt repaid none of this period');
   assert.equal(prior.line.currentPurchaseRemainder.amount, 80, 'the published remainder is spent minus current-purchase paid back');
   assert.equal(prior.line.currentPurchaseRemainder.trust, 'calculated', 'at the weaker input trust');
+  // "Paid back" is the money sent to the card, not which purchase it retired. The sheet's 0 is Spent less Paid back; it does not say that
+  // the older balance is settled.
   assert.match(prior.sheet, /Spent \$80 Paid back \$80 Still owing \$0\b/, 'the sheet: 80 - 80 = 0: ' + prior.sheet);
   assert.notEqual(prior.line.stillToPayBack.amount, 80, 'control: the broader stillToPayBack is a different figure here (it counts every payment)');
 

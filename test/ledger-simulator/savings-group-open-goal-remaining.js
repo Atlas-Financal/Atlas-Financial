@@ -60,9 +60,9 @@ async function proveSavingsGroupOpenGoalRemaining() {
   assert.deepEqual([finished.terms.get('Goal'), finished.terms.get('Spent'), finished.terms.get('Remaining')], ['$251.85', '$1', '$250.85'],
     'a finished sibling is not in the displayed Goal or Remaining');
   assert.doesNotMatch(finished.row, /spent of/, 'the row never pairs the whole-group Spent with the narrower open Goal');
-  // Dot #2307 7594598005 and the ruling on Haiku 1's blocker: the SHARED funding basis alone (read by the assistant packet) is byte-identical to
-  // main (whole-group planned cost); the existing packet Remaining field carries the same corrected per-open-member figure as the sheet.
-  assert.deepEqual(finished.packet.fundingBasis, { plannedCost: 503.7, funded: true }, 'the shared funding basis is unchanged (whole-group planned cost)');
+  // The assistant packet names the Goal the sheet prints: the open member's alone. By hand: 251.85 + 251.85 = 503.70 for the group, less the
+  // finished 251.85, is 251.85. Its Remaining carries the same per-open-member figure as the sheet.
+  assert.deepEqual(finished.packet.fundingBasis, { plannedCost: 251.85, funded: true }, 'the packet names the open goal, as the sheet does');
   assert.equal(finished.packet.remaining.amount, 250.85, 'the existing packet Remaining reads the corrected open-member figure');
 
   // Case 2: both open, one member spent past its own goal. Remaining floors per member (0 + 251.85), not 503.70 less 300.
@@ -72,7 +72,7 @@ async function proveSavingsGroupOpenGoalRemaining() {
     // By hand per member (SR2): kite share 0, Funded min(251.85, 0 + 300) = 251.85, left 0; loom 251.85 and nothing spent. Together 503.70 and 251.85.
     ['$503.70', '$503.70', '$300', '$251.85'], 'an overspent member does not offset the other member\'s Remaining');
   assert.deepEqual([over.packet.fundingBasis, over.packet.remaining.amount], [{ plannedCost: 503.7, funded: true }, 251.85],
-    'the shared funding basis is untouched and the packet Remaining is in parity');
+    'both members open: 251.85 + 251.85 = 503.70, and the packet Remaining is in parity');
   assert.match(over.row, /\$300 spent of \$503\.70/, 'a same-roster caption (both members open) is unchanged');
 
   // Control: both open, spend below the member's own goal. Remaining is what is still in the pot for them (SR2). By hand: kite needs
@@ -86,7 +86,8 @@ async function proveSavingsGroupOpenGoalRemaining() {
     ['$251.85', '$50', '$251.85'], 'a finished member\'s Spent stays; Goal and Remaining are the open member\'s');
   assert.doesNotMatch(finishedSpent.row, /\$50 spent of/, 'the Funded caption omits the mixed-roster pair (whole-group Spent with the open Goal)');
   assert.match(finishedSpent.row, /Funded/, 'the Funded badge decision itself is unchanged');
-  assert.deepEqual(finishedSpent.packet.fundingBasis, { plannedCost: 503.7, funded: true }, 'the shared funding basis is unchanged');
+  // The finished member's 50 spent changes nothing here: 503.70 - 251.85 = 251.85.
+  assert.deepEqual(finishedSpent.packet.fundingBasis, { plannedCost: 251.85, funded: true }, 'the packet names the open goal, as the sheet does');
 
   // Control: every member finished: no open Goal and no Remaining; the card claim is withheld as before.
   const all = await show({ day: 70, cents: 5000, tag: 72101, read: 69 });
@@ -124,7 +125,8 @@ async function proveSavingsGroupOpenGoalRemaining() {
   // By hand: the pot of 100 is loom's share, and 1 is spent: Funded 101 (SR2).
   assert.equal(short.row, 'Invented project | $101 | of $251.85', 'a not-funded mixed-roster row reads of the open-member Goal');
   assert.equal(short.terms.get('Goal'), '$251.85', 'and the sheet Goal is the open-member Goal');
-  assert.deepEqual(short.packet.fundingBasis, { plannedCost: 503.7, funded: false }, 'the shared funding basis stays the whole-group planned cost');
+  // 503.70 - 251.85 = 251.85; the pot of 100 does not fund it.
+  assert.deepEqual(short.packet.fundingBasis, { plannedCost: 251.85, funded: false }, 'the packet names the open goal, as the sheet does');
 
   // Control (Haiku 1 blocker 1, M4): one purchase carrying BOTH members' tags makes every member's tagged Spent unknown. No partial sum: the
   // group's Goal and Remaining are dashes on the sheet, the packet's Remaining is withheld with no amount, and the card claim stays withheld.
