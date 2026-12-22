@@ -107,6 +107,10 @@ const estSources = html => [...html.matchAll(/<span class="n( stack-est)?" data-
   .filter(m => m[1]).map(m => m[2]).sort().join(',');
 const allSources = html => [...html.matchAll(/<span class="n( stack-est)?" data-source="([^"]+)">/g)].map(m => m[2]).sort().join(',');
 
+// A card sheet's figure rows as drawn: any markup around a figure shows, so a soft figure cannot pass as a plain one.
+const sheetRows = html => [...html.matchAll(/<dt>([^<]*)<\/dt><dd class="stack-n">([\s\S]*?)<\/dd>/g)]
+  .map(m => m[1] + '|' + m[2].replace(/^<span class="">([^<]*)<\/span>$/, '$1')).join(' ');
+
 console.log('1. the one rule');
 {
   const { win } = load();
@@ -150,9 +154,9 @@ console.log('4. credit card and its sheet (the design\'s "X / minimum"): estimat
     'estimated totals: the paid figure and the bar draw in normal type');
   const ctx = context(view('actual'));
   const green = win.StackSheet.html(ctx, 'card:cashback');
-  ok(/stack-credit-x[^"]*"[^>]*>\+\$100</.test(green) && /<dt>Spent this pay period<\/dt><dd class="stack-n"><span class="">\$260<\/span>/.test(green)
-    && /<dt>Paid back<\/dt><dd class="stack-n"><span class="">\$100<\/span>/.test(green) && /<dt>To the minimum<\/dt><dd class="stack-n"><span class="">\$10<\/span><\/dd>/.test(green),
-  'Green Card sheet: the estimated figures draw exactly as the calculated "Paid back"');
+  // By hand: 260 spent, 100 paid back, so 160 still owing. The three rows are the whole list (the shorter layout, TL ruling 2026-12-22).
+  ok(sheetRows(green) === 'Spent|$260 Paid back|$100 Still owing|$160',
+    'Green Card sheet: the estimated figures draw exactly as the calculated "Paid back"', sheetRows(green));
   ok(!/stack-est/.test(win.StackSheet.html(ctx, 'card:travelvisa')), 'Blue Visa sheet: no estimate class');
   const projected = context(view('projected'));
   const pEl = container();
@@ -161,10 +165,10 @@ console.log('4. credit card and its sheet (the design\'s "X / minimum"): estimat
     'a projected period: every line still prints its figure or a dash, in normal type');
 }
 
-console.log('4b. the covered ✓ always shows when covered, drawn plain whatever its evidence (Atlas on #1444)');
+console.log('4b. the paid figure and the sheet draw plain whatever their evidence, and no tick is printed (Atlas on #1444)');
 {
-  // The same covered line, its paid and spent published calculated, then with paid estimated (an unconfirmed payment
-  // allocation), then in a projected period.
+  // The same settled line, its paid and spent published calculated, then with paid estimated (an unconfirmed payment
+  // allocation), then in a projected period, then with spent estimated. 400 spent, 400 paid back, so nothing is owing.
   const { fns, win } = load();
   const line = (paidTrust, spentTrust) => [{ id: 'travelvisa', label: 'Blue Visa', paid: fig(400, paidTrust), spent: fig(400, spentTrust),
     minimum: fig(25, 'calculated'), toGo: fig(0, 'calculated'), status: 'paid-back', minimumCovered: { value: true, trust: 'calculated' }, transactions: [] }];
@@ -175,37 +179,34 @@ console.log('4b. the covered ✓ always shows when covered, drawn plain whatever
     return { row: el.innerHTML.split('<li>')[1], sheet: win.StackSheet.html(ctx, 'card:travelvisa') };
   };
   const firm = render(view('actual'), line('calculated', 'calculated'));
-  ok(!/stack-credit-tick|Minimum covered/.test(firm.row) && /<dd class="stack-n"><span class="">\$25<\/span> <span class="">✓<\/span><\/dd>/.test(firm.sheet),
-    'calculated paid and spent: the row prints no tick and the sheet\'s Minimum row has its ✓, plain');
+  ok(sheetRows(firm.sheet) === 'Spent|$400 Paid back|$400 Still owing|$0' && /stack-credit-x is-good"[^>]*>\$400</.test(firm.row),
+    'calculated paid and spent: $400, settled, on the row and in the sheet', sheetRows(firm.sheet));
   for (const [label, r] of [['estimated paid', render(view('actual'), line('estimated', 'calculated'))],
-    ['a projected period', render(view('projected'), line('calculated', 'calculated'))]]) {
-    ok(!/stack-credit-tick|Minimum covered/.test(r.row)
-      && /<span class="">✓<\/span>/.test(r.sheet) && /stack-credit-x is-good"[^>]*>\+\$400</.test(r.row),
-      `${label}: the row prints no tick, the sheet's ✓ still shows (covered), plain`);
+    ['a projected period', render(view('projected'), line('calculated', 'calculated'))],
+    ['estimated spent', render(view('actual'), line('calculated', 'estimated'))]]) {
+    ok(r.row === firm.row && r.sheet === firm.sheet, `${label}: the row and the sheet are the calculated ones, character for character`);
+    ok(!/stack-credit-tick|Minimum covered|\u2713/.test(r.row + r.sheet), `${label}: no tick`);
     ok(!/estimated/i.test(r.row.replace(/<[^>]*>/g, ' ') + r.sheet.replace(/<[^>]*>/g, ' ')), `${label}: no word "estimated" is added`);
   }
-  // An estimated spent: the figure X and the ✓ both draw plain.
-  const spentSoft = render(view('actual'), line('calculated', 'estimated'));
-  ok(!/stack-credit-tick|Minimum covered/.test(spentSoft.row) && /stack-credit-x is-good"[^>]*>\+\$400</.test(spentSoft.row)
-    && /<span class="">✓<\/span>/.test(spentSoft.sheet), 'estimated spent: the figure and the sheet\'s ✓ draw plain');
 }
 
-console.log('4c. the sheet\'s minimum amount and its ✓ draw plain whatever their trust (Codex on #1475)');
+console.log('4c. the sheet\'s Minimum amount draws plain whatever its trust (Codex on #1475)');
 {
+  // No spending: the sheet's first row is the minimum (30), 30 paid back, nothing owing.
   const { win } = load();
   const sheet = (v, minTrust, covTrust) => {
     const ctx = context(v);
-    const line = [{ id: 'travelvisa', label: 'Blue Visa', paid: fig(100, 'calculated'), spent: fig(100, 'calculated'), minimum: fig(30, minTrust), minimumPaid: fig(30, minTrust),
+    const line = [{ id: 'travelvisa', label: 'Blue Visa', paid: fig(30, 'calculated'), spent: fig(0, 'calculated'), minimum: fig(30, minTrust), minimumPaid: fig(30, minTrust), minimumRemainder: fig(0, minTrust),
       toGo: fig(0, 'calculated'), status: 'paid-back', minimumCovered: { value: true, trust: covTrust }, transactions: [] }];
-    ctx.Forecast = { ...ctx.Forecast, stackCreditLines: () => ({ lines: withTargets(line), totals: { paid: 100, spent: 100, trust: 'calculated', completeness: 'complete', excluded: [], reasons: [] } }) };
+    ctx.Forecast = { ...ctx.Forecast, stackCreditLines: () => ({ lines: withTargets(line), totals: { paid: 30, spent: 0, trust: 'calculated', completeness: 'complete', excluded: [], reasons: [] } }) };
     return win.StackSheet.html(ctx, 'card:travelvisa');
   };
-  const minRow = h => (/<dt>To the minimum<\/dt><dd class="stack-n">([\s\S]*?)<\/dd>/.exec(h) || [])[1];
-  const PLAIN = '<span class="">$30</span> <span class="">✓</span>';
-  ok(minRow(sheet(view('actual'), 'estimated', 'calculated')) === PLAIN, 'an estimated minimum amount: the amount and the ✓ draw plain');
-  ok(minRow(sheet(view('actual'), 'calculated', 'estimated')) === PLAIN, 'estimated coverage alone: both draw plain');
-  ok(minRow(sheet(view('projected'), 'calculated', 'calculated')) === PLAIN, 'a projected period: both draw plain');
-  ok(minRow(sheet(view('actual'), 'calculated', 'calculated')) === PLAIN, 'calculated minimum and coverage: the same plain markup');
+  const PLAIN = 'Minimum|$30 Paid back|$30 Still owing|$0';
+  for (const [label, args] of [['an estimated minimum amount', [view('actual'), 'estimated', 'calculated']], ['estimated coverage alone', [view('actual'), 'calculated', 'estimated']],
+    ['a projected period', [view('projected'), 'calculated', 'calculated']], ['calculated minimum and coverage', [view('actual'), 'calculated', 'calculated']]]) {
+    const html = sheet(...args);
+    ok(sheetRows(html) === PLAIN && !/stack-est/.test(html), `${label}: the three rows draw plain`, sheetRows(html));
+  }
 }
 
 console.log('5. bill and budget sheets');
@@ -542,9 +543,9 @@ console.log('8. no explanatory text anywhere on the page (owner, 2026-11-20)');
     let t = text(html).replace(/&amp;/g, '&').replace(/&#39;|&rsquo;/g, '’');
     for (const n of names) t = t.split(n).join(' ');
     // the two head subtitles, exactly (no other wording); the Credit one names its two figures (OD-052)
-    t = t.split('repaid current purchases / current purchases').join(' ').split('spent / budget').join(' ');
+    t = t.split('paid back / spent this pay period').join(' ').split('spent / budget').join(' ');
     // the design's Credit wording (Dale, 2026-11-20, the Credit Minimum mock-up), exactly: the row lines and the sheet rows
-    for (const phrase of ['New charges', 'Spent this pay period', 'Paid this pay period', 'To the minimum', 'Still to pay back', 'Over the limit by', 'Target', 'Paid back', 'Not due this period']) t = t.split(phrase).join(' ');
+    for (const phrase of ['New charges', 'Still owing', 'Earlier purchases to repay', 'Over the limit by', 'Paid back']) t = t.split(phrase).join(' ');
     t = t.replace(/[−+-]?\$[\d,]+(\.\d\d)?/g, ' ').replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}( \u2013 ((Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) )?\d{1,2})?\b/g, ' ')
       .replace(/[✓=−+\/—·]/g, ' ');
     return t.split(/\s+/).filter(w => w && !PAGE.has(w));
@@ -554,8 +555,8 @@ console.log('8. no explanatory text anywhere on the page (owner, 2026-11-20)');
     String(texts.filter(t => text(t) === '').length));
   ok(texts.length === 156 && words.length === 0, 'the rendered Stack blocks and sheets hold only names, numbers and ✓', words.join(' | '));
   const control = leftover('<p>Paid back $5 to go Upcoming excludes Red Card Covered ✓ Not yet unavailable Due Mar 5 Comes out of Chequing Paid in full Minimum met Not due this period Paid onto it</p>');
-  ok(['Upcoming', 'excludes', 'unavailable', 'Due', 'Comes', 'out', 'full', 'met', 'onto', 'to', 'go', 'Covered', 'yet'].every(w => control.includes(w))
-    && !control.includes('back') && !control.includes('Not due') && !control.includes('period'),
+  ok(['Upcoming', 'excludes', 'unavailable', 'Due', 'Comes', 'out', 'full', 'met', 'onto', 'to', 'go', 'Covered', 'yet', 'due', 'period'].every(w => control.includes(w))
+    && !control.includes('back'),
     'control: other status, reason and label words (including the old "Paid onto it", "to go", "Covered" and "Not yet") are caught as leftovers; only the design\'s exact Credit phrases ("Paid back", OD-033) pass', control.join(' '));
 }
 

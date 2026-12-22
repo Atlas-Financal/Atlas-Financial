@@ -79,7 +79,11 @@ async function proveUnpaidCardPurchaseCarry() {
   const settled = await read(world, NEXT, [purchase, ...paid(100)]);
   assert.deepEqual([settled.line.target.amount, settled.line.stillToPayBack.amount], [0, 0]);
   assert.doesNotMatch(settled.sheet, /Earlier purchases to repay/);
-  assert.equal(settled.coverage.earlierPeriods.remaining, 25, 'cash reserve is not card repayment principal');
+  // The first 25 of what was paid met the minimum, so the Bills account still holds 100 - 75 = 25 for the purchase; the card itself carries
+  // nothing, 100 - 100.
+  assert.equal(settled.view.billsAccountPeriodBalance.additionalCardCash, 25, 'cash reserve is not card repayment principal');
+  const carried = reading => Array.from(reading.coverage.periods, row => [row.start, row.uncoveredCarried]);
+  assert.deepEqual(carried(settled), [[BASE, 0]], 'a settled period carries nothing');
 
   const stale = await read(world, NEXT, history, { stale: true });
   assert.notEqual(stale.line.balance.asOf, NEXT);
@@ -95,23 +99,35 @@ async function proveUnpaidCardPurchaseCarry() {
   const next = await read(world, NEXT, history);
   assert.equal(next.line.spent.amount, 0);
   assert.equal(next.line.paidBack.amount, 0);
-  assert.equal(next.coverage.earlierPeriods.remaining, 80);
-  assert.deepEqual([next.line.deduction.amount, next.view.stackSummary.surplus.amount, next.view.plannedPeriodClose],
-    [0, 850, 1225], 'no second cash deduction for a prior purchase');
+  assert.deepEqual(carried(next), [[BASE, 55]], '100 spent less 45 paid carries 55 once');
+  // Bills: 100 - (45 - 25) = 80 held for the purchase, once. 500 - 45 = 455 in the account, less 150 budget, less 80 = 225.
+  const bills = next.view.billsAccountPeriodBalance;
+  assert.deepEqual([bills.additionalCardCash, bills.observedCash, bills.amount], [80, 455, 225], 'the prior purchase is held once');
+  assert.deepEqual([next.line.deduction.amount, next.view.stackSummary.surplus.amount],
+    [0, 850], 'no second cash deduction for a prior purchase');
   assert.deepEqual([next.line.target.amount, next.line.stillToPayBack.amount, / \/ \$55<\/i>/.test(next.row)],
     [55, 55, false], 'one prior unpaid purchase remainder reaches Forecast (the row prints spent, 0 here, so not the carry: #2281 b); the sheet line below carries it');
-  assert.match(next.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*><span[^>]*>\$55<\/span>/);
+  assert.match(next.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*>\$55<\/dd>/);
 
   const latePair = paid(20, NEXT_LATE);
   const late = await read(world, NEXT_LATE, [...history, ...latePair], { secondMinimum: 30, statement: true });
   assert.deepEqual([late.line.minimum.amount, late.line.target.amount, late.line.paidBack.amount,
     late.line.stillToPayBack.amount, late.line.deduction.amount],
     [30, 85, 20, 65, 30], 'the confirmed minimum payment reduces the combined target exactly once');
-  assert.match(late.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*><span[^>]*>\$35<\/span>/);
+  assert.match(late.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*>\$35<\/dd>/);
 
   const cleared = await read(world, NEXT_LATE, [...history, ...paid(55, NEXT_LATE)], { secondMinimum: 60 });
   assert.ok(cleared.line.stillToPayBack.amount > 0, 'other minimum remains after clearing the earlier purchases');
   assert.doesNotMatch(cleared.sheet, /Earlier purchases to repay/, 'cleared carry is no longer claimed');
+
+  // A total that included earlier purchases (55 + this period's 60) is what Still owing is read from, also once a payment has reached them:
+  // 115 - 55 = 60 and 115 - 60 = 55. A sheet that compared only the minimum with the payment would say $5, then $0.
+  const owes = reading => /<dt>Still owing<\/dt><dd[^>]*>([^<]*)</.exec(reading.sheet)[1];
+  assert.equal(owes(cleared), '$60', 'the sheet owes the rest of the whole total');
+  const minimumMet = await read(world, NEXT_LATE, [...history, ...paid(60, NEXT_LATE)], { secondMinimum: 60 });
+  assert.equal(owes(late), '$65', 'and while some of the earlier purchases remain: 85 less 20');
+  assert.equal(minimumMet.line.stillToPayBack.amount, 55, 'Forecast: 115 less 60');
+  assert.equal(owes(minimumMet), '$55', 'never $0 owing on a card that still owes');
 
   const backfill = await read(world, NEXT_LATE, [...history, ...latePair]);
   assert.deepEqual([backfill.line.target.amount, backfill.line.paidBack.amount,

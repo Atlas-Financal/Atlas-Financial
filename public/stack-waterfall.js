@@ -378,7 +378,7 @@
     const recorded = surplus?.recordedBalance;
     let priorBalance = '';
     if (amount === null && selected.lookback && !selected.capturedClose && isAmount(recorded?.amount)
-        && recorded.trust === 'estimated' && /^\d{4}-\d{2}-\d{2}$/.test(recorded.asOf)) {
+        && globalThis.StackBlocks.isEstimated(recorded.trust) && /^\d{4}-\d{2}-\d{2}$/.test(recorded.asOf)) {
       const date = dueFormat.format(new Date(recorded.asOf + 'T12:00:00Z'));
       priorBalance = `<div class="wf-slab" data-row="recorded-balance"><div class="sl">Balance after deductions</div>
   <span class="n" data-source="stackSummary.surplus.recordedBalance.amount">${escape(exactMoney(recorded.amount))}</span>

@@ -60,13 +60,16 @@ async function proveFractionalMinimumDoesNotHidePeer() {
     assert.deepEqual(record(mixed.peer[key]), record(valid.peer[key]), 'retain exact peer ' + key);
   }
   assert.equal(row(mixed, peer), row(valid, peer), 'served peer row and trust match valid control');
-  assert.match(mixed.sheet(peer), /✓/, 'the peer remains checked');
+  const words = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  assert.match(words(mixed.sheet(peer)), / Minimum \$24 Paid back \$24 Still owing \$0 /, 'the peer still reads settled');
+  assert.equal(mixed.sheet(peer), valid.sheet(peer), 'and its whole sheet matches the valid control');
   assert.equal(mixed.bad.minimum.amount, null, 'fractional cents are not rounded into a known amount');
   assert.equal(mixed.bad.minimum.trust, 'unavailable');
   assert.ok(!mixed.bad.minimum.reasons.includes('no-minimum-due-in-period'), 'unknown is not no minimum due');
   assert.equal(mixed.bad.minimumPaid.amount, null);
   assert.equal(mixed.bad.minimumCovered.value, 'unknown');
-  assert.match(row(mixed, bad), /data-unpublished="true"/, 'the affected due row has dashes');
+  assert.match(words(row(mixed, bad)), / \$0 \/ \$0$/, 'the affected row reads $0 / $0, never the refused amount (owner: $0 when nothing is known)');
+  assert.match(words(row(valid, bad)), / \$0 \/ \$19$/, 'where the same amount is readable, the row shows it');
   assert.doesNotMatch(mixed.sheet(bad), /✓/, 'the refused amount cannot get a paid cue');
   assert.equal(mixed.stack.credit.totals.minimumsDue.amount, null);
   assert.equal(mixed.stack.credit.totals.minimumsPaidCapped.amount, null);
@@ -78,7 +81,7 @@ async function proveFractionalMinimumDoesNotHidePeer() {
   assert.equal(mixed.peer.target.amount, null, 'display disclosure is not a new repayment target');
   const future = await read({ notDue: true });
   assert.ok(future.bad.minimum.reasons.includes('no-minimum-due-in-period'));
-  assert.equal(row(future, bad), '');
+  assert.match(words(row(future, bad)), / \$0 \/ \$0$/, 'a card with no minimum due this period keeps its row, at $0 / $0');
   const unsafe = await read({ amount: 19.123, due: 'invalid' });
   assert.equal(unsafe.peer.minimum.amount, null, 'the dated-amount exception never accepts an unknown date');
   return { status: 'passed' };

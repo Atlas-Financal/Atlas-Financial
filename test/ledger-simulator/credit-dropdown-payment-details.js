@@ -71,16 +71,10 @@ async function proveCreditDropdownPaymentDetails() {
 
   const near = await render(await read(5, 39.76, 400, 40, false, -0.36), date(0));
   assert.match(near.row, /\$39\.76 \/ \$40$/, 'dropdown still uses the exact published repayment');
-  // #2281 (b): the Credit row and sheet print the proved repayment of current spending over spent, and this period has no purchase for the 39.76 to
-  // be proved against, so they read "$0" and "Paid back $0" (spent 0 prints no slash). The payment is still published (the dropdown above) and is
-  // listed on the sheet; it does not print as Paid back, and is never rounded up to the 40 target. The page's fractional-figure rule for a proved
-  // repayment (39.76 of 40 prints in cents) is pinned in test/test-stack-credit.js.
-  // Owner, 2026-12-10: this card's spending is proved zero, so its row has no pair: the card's balance sits under its name and its right
-  // side is the published minimum ("Minimum $40"). The short payment is still not printed as paid back and never rounded to the target.
-  assert.match(near.card, /Invented card \$\d[\d,]* Minimum \$40$/, 'Credit prints no short payment as paid back when none is proved against current spending: the row is the balance and the minimum');
-  assert.doesNotMatch(near.card, /\$39|Paid back/, 'Credit never prints or rounds a short payment as paid back');
-  assert.match(near.sheet, /Paid back \$0(?![\d.])/, 'Credit details use the same proved repayment');
-  assert.doesNotMatch(near.sheet, /Paid back \$39/, 'the sheet\'s Paid back is not the paying-side payment');
+  // The card row and the sheet print the same payment, to the cent: 39.76 of 40 is never rounded up to the minimum, and the sheet owes
+  // the difference, 40.00 - 39.76 = 0.24.
+  assert.match(near.card, /Invented card \$360 \$39\.76 \/ \$40$/, 'the Credit card row reads as the dropdown row');
+  assert.match(near.sheet, / Minimum \$40\.00 Paid back \$39\.76 Still owing \$0\.24 /, 'the sheet, to the cent');
   assert.match(near.billsAccount, /\u2212\$0\.36 now/, 'small overdraft is not zero');
   // The closed period deducted its scheduled minimum. The journal paid part of that minimum.
   const complete = await render(await read(14, 20), date(0));
@@ -97,13 +91,13 @@ async function proveCreditDropdownPaymentDetails() {
 
   // #1837: one posted 80 debit and its receipt, zero charges, no linked
   // balance endpoint. The 40 minimum is covered in both observations.
-  // Since D3c the row caps the paid figure at the planned repayment: $40 / $40, never $80 / $40.
+  // The row prints the confirmed payment, uncapped, over the card's total (row ruling 1): $80 / $40.
   const over = await render(await read(5, 80, 1105, 40), date(0)); // 1025 on a 1000 limit
-  assert.match(over.row, /Invented card \$40 \/ \$40$/);
+  assert.match(over.row, /Invented card \$80 \/ \$40$/);
   nameAndFigures(over.row);
   assert.deepEqual([over.paidGreen, over.coverage], [false, 'unknown']);
   const under = await render(await read(5, 80, 980, 40), date(0)); // 900 on the same limit
-  assert.match(under.row, /Invented card \$40 \/ \$40$/);
+  assert.match(under.row, /Invented card \$80 \/ \$40$/);
   nameAndFigures(under.row);
   // #2281 (b): the published coverage is still true (control); the row is green only when proved repayment reaches a spent above zero, and nothing was spent.
   assert.deepEqual([under.paidGreen, under.coverage], [false, true]);
@@ -132,6 +126,8 @@ async function proveCreditDropdownPaymentDetails() {
 
 async function proveZeroFloorWithCoveredSibling() {
   const data = await read(5, 80, 980, 40);
+  // The household already has a card with this id: replace it, so the card is listed once.
+  data.debts = data.debts.filter(debt => debt.id !== 'cashback');
   data.debts.push({ id: 'cashback', label: 'Invented second card', structure: 'Revolving',
     balance: 1000, limit: 1000, pending: 0, rate: 0 });
   // No issuer activity is available for the second card. Compare a quiet payer
@@ -152,22 +148,25 @@ async function proveZeroFloorWithCoveredSibling() {
       [80, 40, true, true]);
     assert.equal(second.target.amount, 0);
     assert.ok(second.target.reasons.includes('over-limit-payments-unproven'));
-    assert.equal(second.paidBack.amount, quiet ? 0 : null);
+    // The card has no feed, so neither ledger proves that nothing was repaid: withheld, each for its own reason, never a proved 0.
+    assert.equal(second.paidBack.amount, null);
+    assert.ok(second.paidBack.reasons.includes(quiet ? 'repayment-zero-unproved' : 'paying-side-evidence-unconfirmed'));
     assert.equal(totals.paidBack.amount, quiet ? 80 : null);
     assert.equal(totals.targetCovered.value, quiet ? true : 'unknown');
-    // #2281 (b): the published coverage above is the control. The stack head prints the current-spending totals, withheld here (the second card has no
-    // spent figure), so it reads one dash and is green in neither case (it was green for the quiet case when it read the published coverage).
+    // The head is the sum of the rows: 80 paid over the first card's 40 minimum, plus $0 / $0 for the card nothing is known about.
+    const plain = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
     const credit = page.blockHtml('credit');
-    // Partial result: Forecast's display-only subtotal (Dot's FINISH #2307 7636657465) prints with its note when a card has a complete pair; else the dash.
-    assert.equal([totals.currentSpent.amount, totals.currentRepaid.amount].join(), ',');
-    if (totals.currentSubtotal) assert.match(credit, /data-stack-credit-total data-stack-credit-partial>[\s\S]*?data-stack-credit-subtotal>Subtotal for: /);
-    else assert.match(credit, /data-stack-credit-total data-unpublished>—</);
+    assert.match(plain(credit.split('<div class="stack-credit-exp"')[0]), / \$80 \/ \$40$/);
     assert.equal(credit.split('stack-credit-exp')[0].includes('stack-credit-x is-good'), false);
-    const secondRow = view.stackSummary.creditBreakdown.rows.find(row => row.debtId === 'cashback');
-    // Its target is a zero only because new charges are unknown (a dash in the stack): the card keeps a dash row either way.
+    assert.match(plain(credit), /Cash Back \$1,000 \$0 \/ \$0 /);
+    // The dropdown keeps the card's row, the same $0 / $0, and no published remainder claims an amount for it.
     assert.ok(second.target.reasons.includes('new-charges-unavailable'));
+    const dropdown = page.sandbox.StackWaterfall.html(page.context(), { creditOpen: true });
+    const secondRow = /<li[^>]*data-debt-id="cashback"[^>]*>([\s\S]*?)<\/li>/.exec(dropdown);
     assert.ok(secondRow, 'the card keeps its dropdown row');
-    assert.equal(secondRow.amount, null);
+    assert.match(plain(secondRow[1]), / \$0 \/ \$0$/);
+    const remainder = (view.stackSummary.creditBreakdown?.rows || []).find(row => row.debtId === 'cashback');
+    assert.equal(remainder?.amount ?? null, null);
   }
 }
 

@@ -486,7 +486,11 @@
       || (line.target?.reasons || []).includes('previous-card-purchases-to-confirm'));
     const owing = own => {
       const left = amountOf(own);
-      if (!earlier && !over) return unsettled && left === 0 ? { amount: null } : own;
+      if (!earlier && !over) {
+        // The total included earlier purchases a payment has since reached: what is left of it is still owed.
+        const rest = line.target?.priorPurchaseRepayment > 0 && left != null && wholeTotal > left;
+        return rest ? line.stillToPayBack : unsettled && left === 0 ? { amount: null } : own;
+      }
       if (wholeTotal != null) return left != null && left >= wholeTotal ? own : line.stillToPayBack;
       return earlier || left === 0 ? { amount: null } : own;
     };
