@@ -80,17 +80,16 @@ function proveCardCoverageWorlds() {
   const twoPairs = read([purchase(10), purchase(10, pending), purchase(5), purchase(5, pending)]);
   check('two unlinked pairs 10 and 5', twoPairs.surplus.amount, 840, postedTwo.surplus.amount);
 
-  // A card credit of unknown purpose (3.3(2): ignored until identified; it releases no minimum) beside the twin. The Credit
-  // deduction is the larger of its two readings (CORE1-r4 R36, the rule stated beside the deduction): read as a receipt,
-  // 25 - 10 = 15; read as a refund that netted the household row, only 10 - 5 = 5 is sure to be held, so 25 - 5 = 20.
-  // Hand: 1000 - 150 - 20 = 830. The look-alike twin must not move it.
+  // A card credit the ledger files as a card payment, beside the twin. It proves no payment and releases no minimum, but it is no refund either
+  // (ruling of Dec 22): it lowered no household row, so the purchase of 10 still covers its part of the 25: 25 - 10 = 15 (3.8, one card, one hold).
+  // Hand: 1000 - 150 - 15 = 835. The look-alike twin must not move it: only the common 10 covers, 25 - 10 = 15, never 25 - 20 = 5.
   const creditPosted = read([purchase(10), ['card', -5, null, 'credit']]);
-  check('posted 10 + unknown card credit -5', creditPosted.surplus.amount, 830);
+  check('posted 10 + card credit -5 filed as a payment', creditPosted.surplus.amount, 835);
   const creditTwin = read([purchase(10), purchase(10, pending), ['card', -5, null, 'credit']]);
-  check('unlinked twin 10 + unknown card credit -5', creditTwin.surplus.amount, 830, creditPosted.surplus.amount);
+  check('unlinked twin 10 + card credit -5 filed as a payment', creditTwin.surplus.amount, 835, creditPosted.surplus.amount);
   assert.ok(creditTwin.travel.deduction.reasons.includes('card-credit-purpose-unconfirmed'), 'this world reads the credit-bound path');
   const bd = creditTwin.travel.deduction;
-  check('unknown credit + twin: target - countedOffset - beyondNetted = deduction',
+  check('filed credit + twin: target - countedOffset - beyondNetted = deduction',
     Math.round((bd.target - bd.countedOffset - bd.beyondNetted) * 100) / 100, bd.amount);
 
   // Minimum covered by the posted purchase alone: the twin changes nothing (Budget under plan).

@@ -1090,7 +1090,8 @@
       const posted = (Array.isArray(card.posted) ? card.posted : []).map(row => ({ ...row, pending: false }));
       const rows = posted.concat(allPending.filter(row => row.replacedByPosted !== true));
       posted.forEach((row, i) => { if (postedReturns.has(card.posted[i])) postedReturns.add(row);
-        if (cancelledReceipts.has(card.posted[i])) cancelledReceipts.add(row); });
+        if (cancelledReceipts.has(card.posted[i])) cancelledReceipts.add(row);
+        if (filedPayments.has(card.posted[i])) filedPayments.add(row); });
       allPending.forEach((row, i) => { if (lookalikeTwins.has(card.pending[i])) lookalikeTwins.add(row); });
       const transactionOf = row => ({ date: row.date, name: row.displayName || row.payee,
         amount: row.amount, kind: postedReturns.has(row) ? 'payment-return' : cancelledReceipts.has(row) ? 'payment' : row.kind,
@@ -1154,7 +1155,9 @@
           // pending card payment) releases nothing on the paid side, but it must not blank
           // independently proved posted spend. Only a posted unconfirmed credit withholds Spent.
           if (!row.pending) { spentReasons.push('card-credit-purpose-unconfirmed'); postedPaidReasons.push('card-credit-purpose-unconfirmed');
-            unconfirmedCreditCents += Math.max(0, -value); }
+            // Ruling of Dec 22: a credit the ledger files as a card payment proves no payment, but it is no refund either: it lowers no
+            // household row, so it does not hold the card's minimum a second time (stackCreditLines, the refund reading).
+            if (!filedPayments.has(row)) unconfirmedCreditCents += Math.max(0, -value); }
         } else if (!knownOnly) spentReasons.push('card-movement-unconfirmed');
         else spentCents += Math.max(0, value);
       }
@@ -1538,7 +1541,7 @@
     }
     return result;
   }
-  const CARD_ACTIVITY_UNEXPECTED = 'card-activity-unexpected';
+  const CARD_ACTIVITY_UNEXPECTED = 'card-activity-unexpected', heldForPurchase = new WeakMap(); // held ids -> those held only for a purchase on a pay-down card
   function postedPaymentFigure(publication, sent) {
     return publication.role === 'current' && cents(sent?.amount) > 0
       && sent.trust === 'calculated' && sent.reasons?.length === 0
@@ -1772,8 +1775,10 @@
         const high = Math.max(released ? Math.max(minCents, overLimitOf(card.id, card).cents) : cents(target.amount),
           cents(bound.spentUpper));
         // A card held To confirm counts none of its charges as already counted above (the cautious side), here as on the
-        // unbounded path below: the credit's upper bound never lets the counted charges lower a held card's deduction.
-        const heldCard = scoped(card.id) && !card.knownOnly;
+        // unbounded path below: the credit's upper bound never lets the counted charges lower a held card's deduction. As there, a no-feed
+        // card held for nothing but its own purchase does not deduct again what the Budget pot holds, once every credit is filed as a payment.
+        const heldCard = scoped(card.id) && !card.knownOnly && !(published(card.id)?.manualStatement === true
+          && heldForPurchase.get(unconfirmedCardIds)?.has(String(card.id)) && cents(bound.unconfirmedCredit) === 0);
         const countedKnown = heldCard ? 0 : Math.max(0, cents(bound.counted) - uncounted(card.id));
         const beyondPaid = beyondOf(card.id);
         const dueBound = Math.max(0, high - countedKnown);
@@ -1789,7 +1794,7 @@
         const floorCents = released ? Math.max(minCents, overLimitOf(card.id, card).cents) : cents(target.amount);
         // LANE-A2 (3.3(2), 3.8): an unlinked look-alike pending twin stays counted, but the floor is offset only by the amount
         // common to every resolution of the pair (the posted purchase once). This reading is never below the receipt reading
-        // (the unconfirmed credit is positive here), so the deduction never falls below the posted-only reading.
+        // (the unconfirmed credit is never negative), so the deduction never falls below the posted-only reading.
         const commonKnown = Math.max(0, countedKnown - (heldCard ? 0 : card.lookalikeCents || 0));
         const refundDue = Math.max(0, floorCents - Math.max(0, commonKnown - creditCents));
         const refundLeft = refundDue - Math.min(beyondPaid, Math.max(0, refundDue - minCents));
@@ -2539,8 +2544,12 @@
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
   // release here: a hold clears only through the existing rules (an interest marker or category, or the existing posted evidence).
   // With `start` (doubtedNowIds): not a card whose rows To confirm all fall in periods before it. An undated row or an open carry counts.
-  const heldCardIds = (unconfirmedCards, start = null) => (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card
-    && !(start && card.carried === false && card.periods.every(from => from < start))).map(card => card.cardId);
+  const heldCardIds = (unconfirmedCards, start = null) => {
+    const held = (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card
+      && !(start && card.carried === false && card.periods.every(from => from < start))), ids = held.map(card => card.cardId);
+    heldForPurchase.set(ids, new Set(held.filter(card => String(card.codes) === 'coverage-pay-down-card-activity-unexpected').map(card => String(card.cardId))));
+    return ids;
+  };
   // Each credit row shows only paid / total. The header adds those rows.
   // The ONE row model the Credit stack and the Income-list dropdown both print (neither decides the form):
   //   paid  = the paid figure the row already prints (creditDisplay.paid; the HELOC and a not-a-spend line their paidBack): the

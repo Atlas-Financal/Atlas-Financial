@@ -199,8 +199,18 @@
         : exact ? '<span class="sc-check" role="img" aria-label="Paid">\u2713</span>' : '') + '</span>' + (target ? RCV : '') + '</li>';
   }
 
-  // Bills only appear in the pay period that owns the occurrence.
-
+  // Bills only appear in the pay period that owns the occurrence. A yearly bill that is not on the Savings list (Forecast.upcomingAnnualBills) is
+  // named below them until its own pay period, as a plain row: label, date, amount. It is in no total, and a finished period does not name it.
+  function annualRows(view) {
+    var list = get(buildCtx, ['recommendation', 'upcomingAnnualBills', 'items']);
+    if (!Array.isArray(list) || view.role === 'lookback' || view.timelineRole === 'past') return '';
+    var rows = list.filter(function (r) { return r && r.id != null && !(r.date && r.date >= view.start && r.date <= view.end); }).map(function (r) {
+      var on = LONG_DAY && day(r.date) ? LONG_DAY.format(new Date(r.date + 'T12:00:00Z')) : 'Date unavailable', a = money(r.amount);
+      return '<li class="sc-row sc-annual" data-stack-annual-bill="' + esc(r.id) + '"><span><span class="sc-n">' + esc(billName(r.label) || 'Bill') +
+        '</span><small class="sc-when">' + esc(on) + '</small></span><span class="sc-a">' + (a == null ? DASH : esc(a)) + '</span></li>';
+    }).join('');
+    return rows && '<li class="sc-row sc-when">Upcoming annual bills</li>' + rows;
+  }
   function billsCard(view) {
     var split = get(view, ['stackSummary', 'bills']) || {};
     // A captured close may preserve the bill rows without the later split.
@@ -225,15 +235,16 @@
     var display = split.minimumGapDisplay && split.minimumGapDisplay.other;
     var paid = money(split.paid === 0 && split.paidTrust === 'unavailable' ? null : split.paid);
     var total = money(display ? display.amount : split.other);
+    var annual = annualRows(view);
     var body = '<ul class="sc-list">' + rows.map(function (r) {
       return stateRow(billName(r.label || r.name) || 'Bill', r, billTarget('bill', r), view);
-    }).join('') + '</ul>';
+    }).join('') + annual + '</ul>';
     // No greyed bill amounts on the rows (owner decision, Dale, 2026-11-22): an estimated bill amount keeps its published
     // trust and is drawn soft in its tap-in sheet (stack-sheet.js). The head (paid / total) and its bar have no sheet, so
     // they stay soft when estimated: the only place that total's trust can show (lead ruling, ATLAS LEAD 12, on
     // pre-review 7074755817; every figure stays tagged).
     var countedPending = rows.some(function (r) { return r.stackBillPaid === true && billPaymentMark(r) === 'pending'; });
-    return strip('bills', 'Bills', /* CORE1-r4 R30 (M1): no "Includes pending" */ '', paid, total, paid == null ? 0 : fill(split.paid, split.other), rows.length ? body : '', ' / ', null,
+    return strip('bills', 'Bills', /* CORE1-r4 R30 (M1): no "Includes pending" */ '', paid, total, paid == null ? 0 : fill(split.paid, split.other), rows.length || annual ? body : '', ' / ', null,
       isEst(split.paidTrust, display ? display.trust : split.trust), true);
   }
 
@@ -512,6 +523,7 @@
   // payee, date and amount (money in reads as in, pending rows read as pending). Everything is Forecast's, printed as
   // given. An unreadable list shows a dash, never a sentence.
   var DAY = typeof Intl !== 'undefined' ? new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : null;
+  var LONG_DAY = DAY && new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
   function day(iso) {
     return DAY && typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso) ? DAY.format(new Date(iso + 'T12:00:00Z')) : '';
   }
