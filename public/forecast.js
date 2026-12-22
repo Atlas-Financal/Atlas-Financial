@@ -101,7 +101,6 @@
     get closeCardHold() { return reconcileCardPurchases.closeCardHold; },
     get unresolvedDisplayDebit() { return reconcileCardPurchases.unresolvedDisplayDebit; },
     get lastUnbudgetedPrincipal() { return reconcileCardPurchases.lastUnbudgetedPrincipal; },
-    get cardMinimumPaidFrom() { return reconcileCardPurchases.cardMinimumPaidFrom; },
     get coveringSpan() { return coveringSpan; },
     get currentPeriodActualsPacket() { return currentPeriodActualsPacket; },
     get currentPeriodInflows() { return currentPeriodInflows; },
@@ -14114,10 +14113,10 @@
     return matching.length === 1 ? { ...matching[0].spend, retainedAsOf: matching[0].asOf } : current;
   };
 
-
   // Give the card purchase matcher the incumbent Forecast helpers and policy constants.
   const reconcileCardPurchases = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-card-purchase-matching') : root.ForecastCardPurchaseMatching);
+  registry.provide({ cardMinimumPaidFrom: reconcileCardPurchases.cardMinimumPaidFrom });
   classifyCurrentPeriodTransaction.payDownCardInterest = reconcileCardPurchases.payDownCardInterest;
 
   // The planned close's reason for each basis.
