@@ -11,7 +11,8 @@
  * on the as-of, one 80 card purchase, and a 105 TD "TFR-TO C/C" debit with no
  * card credit yet. Hand arithmetic:
  *   note names Travel Visa: the 105 pays the card (25 minimum, then the 80
- *     purchase): available now 500 - 105 - 70 (groceries left) = 325;
+ *     purchase): available now 500 - 105 - 70 (groceries left) = 325. Surplus: the 105 is 25 more than the larger of
+ *     the 80 bought and the 25 minimum, and that 25 comes off once (amendment 3.11): 1000 - 150 - 25 = 825;
  *   no confirmed destination: the 105 pays nothing. Available now is withheld
  *     while a card payment is unnamed (amendment 3.3 item 4; ruling D161, which
  *     replaces the old 395 - 25 - 70 - 80 = 220). Surplus still shows a number
@@ -97,7 +98,7 @@ console.log('\n2. The page path: the suffixed note confirms the destination');
     'a comment naming a different card: unknown, nothing paid, available now is withheld', JSON.stringify([other.stamp, other.available, other.reason]));
   later.push(async () => {
     for (const [label, rows, hand] of [['no payment', none.rows.slice(0, 1), 850], ['no note', none.rows, 745],
-      ['a comment naming a different card', other.rows, 745], ['the plain note (an everyday card: nothing extra comes off, 3.11)', plain.rows, 850]]) {
+      ['a comment naming a different card', other.rows, 745], ['the plain note: the 25 above the 80 bought comes off once (3.11)', plain.rows, 825]]) {
       const surplus = await pageSurplus(world(rows));
       ok(surplus === hand, 'Surplus ' + hand + ': ' + label, String(surplus));
     }

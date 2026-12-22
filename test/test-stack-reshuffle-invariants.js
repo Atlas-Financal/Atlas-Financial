@@ -512,7 +512,10 @@ function breakdownIdentity(s, scopedPending, ids) {
   }
   breakdownRuns++;
 }
-function surfaces(r, ids = ['travelvisa'], scopedPending = false) {
+// held: what the deduction works on where the card's spend is withheld and its line shows the minimum only.
+// A number is every card debit read, in cents. 'duplicate' is a bank row read twice.
+const debitsRead = rows => rows.filter(t => t.account_id === 3004 && t.amount > 0).reduce((n, t) => n + cents(t.amount), 0);
+function surfaces(r, ids = ['travelvisa'], scopedPending = false, held = null) {
   const box = { innerHTML: '', addEventListener() {} };
   renderers.credit(box, r.ctx);
   const html = renderer.StackWaterfall.html(r.ctx, { creditOpen: true });
@@ -620,12 +623,19 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false) {
     // The remainder stays published for the Credit line; the dropdown row no longer prints it.
     assert.equal(drop.includes('creditBreakdown.rows'), false, id + ' dropdown prints no remainder');
     const d = line.deduction;
+    if (held !== null) assert.equal(cents(line.target.amount), 2500, id + ' line target is the minimum');
+    if (held === 'duplicate') {
+      // Known limit, left until after the switch: the Surplus is withheld and nothing comes off.
+      assert.equal(d.amount, 0, id + ' nothing comes off a doubled row');
+      assert.equal(r.s.surplus.amount, null, id + ' Surplus withheld on a doubled row');
+    }
     if (d.amount !== null) {
       // The deduction's parts add up on the target it used. That is the line's target, except where only an unconfirmed
       // card credit withholds Spent (#1723): the deduction then uses the known rows' upper bound, never a lower one.
       const bounded = d.reasons.includes('card-credit-purpose-unconfirmed');
       if (bounded) assert.ok(cents(d.target) >= cents(line.target.amount), id + ' bounded target is never below the line target');
-      else assert.equal(cents(d.target), cents(line.target.amount), id + ' deduction target is the line target');
+      else if (typeof held === 'number') assert.equal(cents(d.target), held, id + ' deduction works on every card debit read (3.8)');
+      else if (held === null) assert.equal(cents(d.target), cents(line.target.amount), id + ' deduction target is the line target');
       assert.equal(cents(d.amount), cents(d.target) - cents(d.countedOffset) - cents(d.beyondNetted));
     }
   }
@@ -729,8 +739,9 @@ function generated(p) {
       const trust = name === 'pending' ? 'estimated' : 'calculated';
       assert.deepEqual(
         [l.spent.trust, l.target.trust, l.deduction.trust, r.s.surplus.trust],
-        [trust, trust, trust, 'estimated'],
-        name + ' trust (surplus deduction fallback is estimated: other cards unread)'
+        // Surplus 'calculated': cards outside the household count 0 without doubt (#1573 option (c)).
+        [trust, trust, trust, trust],
+        name + ' trust'
       );
     }
     surfaces(r);
@@ -787,8 +798,10 @@ function generated(p) {
     surfaces(r);
   }
   // HAND VALUES (p0): the extra 37 is lost as spend (known defect 6 stays registered): spent null, target the 25 minimum (lower bound), hold 200,
-  // Bills paid 0 / other 16 (rule 2). asTransfer / asPayment / manual: deduction = the whole minimum 25 (payments not applied, low side), Surplus 689 − 25 = 664
-  // (p1 655.85, p2 629.83, p3 641.56). refund (R36 bound: deduction = max(0, 25 − max(0, 80 − 37)) = 0): Surplus 689 (p1 12.22 -> 668.63, p3 8.94 -> 657.62).
+  // Bills paid 0 / other 16 (rule 2). asTransfer / asPayment: the second purchase is still a card debit outside the Budget pot and
+  // comes off once (#1664), Surplus 689 − 37 = 652 (p1 649.33, p2 625.06, p3 648.61, as for the business / external
+  // purchase). manual: both purchases are in the pot and above the minimum, so nothing comes off (3.8), Surplus 689
+  // (p1 680.85, p2 654.83, p3 666.56). refund (R36 bound: deduction = max(0, 25 − max(0, 80 − 37)) = 0): Surplus 689 (p1 12.22 -> 668.63, p3 8.94 -> 657.62).
   // Still-to-pay = the unpaid minimum when short (p1 3.99, p3 0.81, estimated), withheld (null / unavailable) when the minimum is paid (p0, p2).
   // The old #1980 'held, no surplus' reading is replaced by R3/R43: the doubt stays on the card line, the Surplus is the estimated reference figure.
   for (const name of ['asTransfer', 'asPayment', 'refund', 'manual']) {
@@ -814,10 +827,10 @@ function generated(p) {
     assert.equal(cents(r.view.budgetHold), hold);
     // #1723: a reshuffle that leaves only an unconfirmed card credit (the refund) keeps the known charge row.
     // OD-088: that charge spills onto the minimum, and the posted payment cancels only what it paid.
-    // A reshuffle that loses the counted charges themselves (manual) still deducts the whole minimum:
-    // nothing spilled, so the payment does not release it.
-    assert.equal(cents(r.s.surplus.amount), surplus - (name === 'refund' ? Math.max(0, 2500 - Math.max(0, purchases[0] - purchases[1])) : 2500), name + ' surplus (refund: R36 bound reading)');
-    surfaces(r);
+    // Where the debits are still read (asTransfer, asPayment, manual) the minimum inside them does not come off
+    // a second time (Amendment 3.8).
+    assert.equal(cents(r.s.surplus.amount), surplus - (name === 'manual' ? 0 : name === 'refund' ? Math.max(0, 2500 - Math.max(0, purchases[0] - purchases[1])) : purchases[1]), name + ' surplus (refund: R36 bound reading)');
+    surfaces(r, ['travelvisa'], false, name === 'refund' ? null : debitsRead(active.rows));
   }
   // HAND VALUE known defect 2: the 25 payment is lost when the payer is re-categorised; the head withholds paidBack (null, repayment-zero-unproved: the low side;
   // the old pinned 0 was a promoted zero), still = the 117 charges, minimum not covered. Defect 2 stays registered.
@@ -850,7 +863,7 @@ function generated(p) {
       [r.s.bills.paid, r.l.spent.amount, r.l.paidBack.amount, r.s.surplus.amount],
       [null, null, null, null]
     );
-    surfaces(r);
+    surfaces(r, ['travelvisa'], false, 'duplicate');
   }
   const two = observe(p, 'twoCards');
   assert.equal(two.s.credit.totals.minimumsDue.amount, 34);
@@ -901,7 +914,7 @@ async function compact(p) {
   const stale = observe(p, 'stale');
   unreadFeed(stale.l);
   assert.equal(stale.l.targetCovered.value, 'unknown');
-  surfaces(stale);
+  surfaces(stale, ['travelvisa'], false, debitsRead(active.rows));
   for (const date of ['2026-09-20', '2026-08-01']) {
     const r = observe(p, 'oldSync', (x) => {
       x.payload.accounts[3].last_fetch = date + 'T17:00:00Z';
@@ -1015,7 +1028,7 @@ function retention(p) {
         assert.equal(clear.checkedAt, input.asOf + 'T18:00:00Z', 'the full picture retains its own time');
         assert.deepEqual([retained.l.spent.amount, retained.l.spent.trust], [117, 'calculated'], 'the dated full picture retains its original amount and trust');
       } else defect(4, 'warm store admits ' + name, retained.l.spent.amount, null);
-      surfaces(retained);
+      surfaces(retained, ['travelvisa'], false, name === 'manual' ? debitsRead(input.payload.transactions) : null);
     }
   }
 }

@@ -18,10 +18,11 @@
  *     the 105 unnamed                                                                                  = withheld
  *     the 105 named: Bills 395; it pays the 70 minimum, then 35 of the 80, so 45 is held: 395 - 45     = 350
  *   Balance After Deductions and Surplus (the plan, not cash)
- *     no payment: 1,000 - 70 - 80                                                                      = 850
- *       (this world has no card feed to show the 80 is the same money as the minimum, so the cautious reading deducts both)
- *     the 105 unnamed: 850 - 105                                   = 745  (twice would read 640, never would read 850)
- *     the 105 named: it pays amounts already counted                                                   = 850
+ *     no payment: 1,000 - 80                                                                           = 920
+ *       (amendment 3.8, ruling D165: the card holds the larger of the 80 bought and the 70 minimum, never both, also with no
+ *        reading today; the 80 is the Groceries row)
+ *     the 105 unnamed: 920 - 105                                   = 815  (twice would read 710, never would read 920)
+ *     the 105 named: the 25 above the 80 comes off once (amendment 3.11)                               = 895
  *   "Payday shortfall reported": today's needs are 70 + 80 = 150
  *     Bills 200, no payment: 50 over, not short     Bills 95, no payment: 55 short     Bills 500 less an unnamed 105 = 395: not short
  *
@@ -101,12 +102,12 @@ async function main() {
   console.log('2. Balance After Deductions and Surplus fall once, in full, and are never blank');
   const plan = s => [s.period.balanceAfterDeductions, s.period.predictedEndingBalance, s.period.stackSummary.surplus.amount];
   const all = amount => Array(3).fill(amount);
-  check('no payment: 1,000 - 70 - 80, on the period and Surplus', plan(control), all(850));
-  check('the 105 unnamed: 850 - 105', plan(unnamed), all(745));
-  check('the 105 named: 850 again', plan(named), all(850));
-  check('two cards, no payment: 1,000 - 60 - 10 - 80', plan(twoPlain), all(850));
-  check('two cards, the 105 unnamed: 850 - 105', plan(twoUnnamed), all(745));
-  check('two unnamed payments: 850 - 60 - 45', plan(split), all(745));
+  check('no payment: 1,000 - 80, on the period and Surplus', plan(control), all(920));
+  check('the 105 unnamed: 920 - 105', plan(unnamed), all(815));
+  check('the 105 named: 920 less the 25 above the 80', plan(named), all(895));
+  check('two cards, no payment: 1,000 - 60 - 80', plan(twoPlain), all(860));
+  check('two cards, the 105 unnamed: 860 - 105', plan(twoUnnamed), all(755));
+  check('two unnamed payments: 920 - 60 - 45', plan(split), all(815));
   check('the period calls the lowered figure an estimate', unnamed.period.balanceAfterDeductionsTrust, 'estimated');
   check('the default view\'s cash after the Budget stays withheld', unnamed.advice.defaultView.afterHouseholdBudget, null);
   const budget = s => s.period.householdBudget.map(row => [row.id, row.planned, row.spent]);
@@ -142,9 +143,9 @@ async function main() {
   const page = await open(unnamed);
   check('the page renders with available now withheld', [page.active?.fromTodayFunding.status, page.active?.fromTodayFunding.availableNow],
     ['unavailable', null]);
-  check('the page holds Balance After Deductions and Surplus at 745',
-    [page.active?.balanceAfterDeductions, page.active?.stackSummary.surplus.amount], [745, 745]);
-  check('the page prints the 745 Surplus', page.waterfall.includes('+$745'), true);
+  check('the page holds Balance After Deductions and Surplus at 815',
+    [page.active?.balanceAfterDeductions, page.active?.stackSummary.surplus.amount], [815, 815]);
+  check('the page prints the 815 Surplus', page.waterfall.includes('+$815'), true);
   check('the page holds nothing to spend or move', permissions(page.served), []);
   const inputs = F.recommend(page.data.plan, F.budgetAsOf(page.data), F.budgetRecommendInputs(page.data));
   check('the page input adapter withholds it too', inputs.payPeriodViews.find(view => view.role === 'active').fromTodayFunding.availableNow, null);
