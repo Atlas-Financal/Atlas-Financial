@@ -1876,19 +1876,35 @@ function ruleEarlyPayLookaheadDays(rule) {
   return Math.min(n, COVER_DUE_LOOKBACK_DAYS);
 }
 
-function rulePayeePatterns(rule) {
+// The word lists of a rule, worked out once per reading (observeCore): the rules do not change while it runs. Never written to.
+let ruleLists = null;
+function ruleListOnce(kind, read) {
+  return rule => {
+    if (!ruleLists || !rule || typeof rule !== 'object') return read(rule);
+    let lists = ruleLists.get(rule);
+    if (!lists) ruleLists.set(rule, lists = {});
+    return lists[kind] || (lists[kind] = read(rule));
+  };
+}
+const rulePayeePatterns = ruleListOnce('payee', readRulePayeePatterns);
+const rulePayeeExcludePatterns = ruleListOnce('exclude', readRulePayeeExcludePatterns);
+const ruleOriginalNamePatterns = ruleListOnce('original', readRuleOriginalNamePatterns);
+const ruleLunchMoneyRecurringIds = ruleListOnce('recurring', readRuleLunchMoneyRecurringIds);
+const ruleLunchMoneyItemNames = ruleListOnce('items', readRuleLunchMoneyItemNames);
+const ruleLunchMoneyCategoryIds = ruleListOnce('categories', readRuleLunchMoneyCategoryIds);
+function readRulePayeePatterns(rule) {
   const values = [].concat((rule && rule.payeePatterns) || [],
     rule && rule.payeePattern ? [rule.payeePattern] : []);
   return Array.from(new Set(values.map(value => String(value).trim()).filter(Boolean)));
 }
 
-function rulePayeeExcludePatterns(rule) {
+function readRulePayeeExcludePatterns(rule) {
   const values = [].concat((rule && rule.payeeExcludePatterns) || [],
     rule && rule.payeeExcludePattern ? [rule.payeeExcludePattern] : []);
   return Array.from(new Set(values.map(value => String(value).trim()).filter(Boolean)));
 }
 
-function ruleOriginalNamePatterns(rule) {
+function readRuleOriginalNamePatterns(rule) {
   const values = [].concat((rule && rule.originalNamePatterns) || [],
     rule && rule.originalNamePattern ? [rule.originalNamePattern] : []);
   return Array.from(new Set(values.map(value => String(value).trim()).filter(Boolean)));
@@ -2049,7 +2065,7 @@ function countTransferCounterparts(tx, rule, input, amount, diagnostic) {
 // later, separately proven step). A rule with recurring ids and no payee
 // patterns (rehearsal-space) reads the recurring link alone, as before. A row
 // two rules claim stays on the incumbent transaction-consumed-twice path.
-function ruleLunchMoneyRecurringIds(rule) {
+function readRuleLunchMoneyRecurringIds(rule) {
   const values = Array.isArray(rule && rule.lunchMoneyRecurringIds) ? rule.lunchMoneyRecurringIds : [];
   return Array.from(new Set(values.filter(value => value != null)
     .map(value => String(value).trim()).filter(Boolean)));
@@ -2067,7 +2083,7 @@ function normalizeItemName(value) {
   return String(value == null ? '' : value).replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ').trim().toLowerCase();
 }
-function ruleLunchMoneyItemNames(rule) {
+function readRuleLunchMoneyItemNames(rule) {
   const values = Array.isArray(rule && rule.lunchMoneyItemNames) ? rule.lunchMoneyItemNames : [];
   return Array.from(new Set(values.map(normalizeItemName).filter(Boolean)));
 }
@@ -2250,7 +2266,7 @@ function categoryEntryId(value) {
   const id = value && typeof value === 'object' ? value.id : value;
   return id == null ? '' : String(id).trim();
 }
-function ruleLunchMoneyCategoryIds(rule) {
+function readRuleLunchMoneyCategoryIds(rule) {
   const values = Array.isArray(rule && rule.lunchMoneyCategoryIds) ? rule.lunchMoneyCategoryIds : [];
   return Array.from(new Set(values.map(categoryEntryId).filter(Boolean)));
 }
@@ -2303,11 +2319,15 @@ const RULE_SET_RECURRING_OWNERS = Symbol('atlas.ruleSetRecurringOwners');
 const RULE_SET_ITEM_CLAIMS = Symbol('atlas.ruleSetItemClaims');
 const RULE_SET_CATEGORY_CLAIMS = Symbol('atlas.ruleSetCategoryClaims');
 const CATEGORY_CLAIMS = Symbol('atlas.categoryClaims');
+// The rules the last call marked. Asking again for the same list, with nothing marked in between, would write the same marks back.
+let lastStamped = null;
 function stampRuleSetClaims(rules) {
   // A missing rule set reads as empty, as before; any other non-array is
   // returned untouched so malformed input keeps its incumbent failure.
   if (rules == null) return [];
   if (!Array.isArray(rules)) return rules;
+  if (ruleLists && lastStamped?.rules === rules && lastStamped.members.length === rules.length
+    && lastStamped.members.every((rule, i) => rule === rules[i])) return rules;
   const claimed = new Set();
   const owners = new Map();
   const claimedItems = new Set();
@@ -2336,6 +2356,7 @@ function stampRuleSetClaims(rules) {
     set(rule, CATEGORY_CLAIMS, ruleLunchMoneyCategoryIds(rule)
       .filter(id => !duplicated.has(id) && (!prior || prior.has(id))));
   }
+  lastStamped = ruleLists && { rules, members: rules.slice() };
   return rules;
 }
 function ruleCategoryClaims(rule) {
@@ -2461,6 +2482,13 @@ function claimProvedPayerReceipts(transactions, proofs, accountMap, plan) {
 // Pending-bill disclosure and replacement inheritance can find an identity
 // here. Only a posted receipt can settle it.
 function transactionIdentityEvidence(tx, rule, previouslyProvedPayee = false, readRetainedRecurring = false) {
+  if (previouslyProvedPayee || readRetainedRecurring || !billPass?.rules.has(rule)) {
+    return readTransactionIdentityEvidence(tx, rule, previouslyProvedPayee, readRetainedRecurring);
+  }
+  for (const rows of [billPass.window, billPass.history]) if (rows.has(tx)) return passIdentities(rows, rule).get(tx) || null;
+  return readTransactionIdentityEvidence(tx, rule);
+}
+function readTransactionIdentityEvidence(tx, rule, previouslyProvedPayee = false, readRetainedRecurring = false) {
   if (conflictingBillLinks.has(tx)) return null;
   if (!tx || !rule) return null;
   // Settlement respects the payer claim. The cash overlap probe can read an explicit recurring link.
@@ -2858,16 +2886,32 @@ function schedulePlan(plan) {
   };
 }
 
+// The same dates are asked for once per payment and bill, so a matching pass works each range out once, and the later passes of the
+// same reading (observeCore) use it too while the schedule's own six parts are the same objects. Dropped with the reading.
+let schedules = null;
+function scheduleOnce(plan, key, expand) {
+  const parts = schedulePlan(plan);
+  if (!billPass || !schedules || billPass.input.plan !== plan) return expand(parts);
+  if (billPass.schedule === undefined) {
+    billPass.schedule = schedules.find(known => SCHEDULE_PARTS.every(name => known.parts[name] === plan[name]));
+    if (!billPass.schedule) schedules.push(billPass.schedule = { parts: Object.fromEntries(SCHEDULE_PARTS.map(name => [name, plan[name]])), ranges: new Map() });
+  }
+  const { ranges } = billPass.schedule;
+  let events = ranges.get(key);
+  if (!events) ranges.set(key, events = expand(parts));
+  return events.slice();
+}
+const SCHEDULE_PARTS = ['income', 'obligations', 'bills', 'commitments', 'startingCash', 'debts'];
 function scheduledEventsOn(plan, date) {
   if (!plan || !date) return [];
-  return Forecast.expandEvents(schedulePlan(plan), date, date, {})
-    .filter(e => e && e.kind !== 'noncash');
+  return scheduleOnce(plan, date, parts => Forecast.expandEvents(parts, date, date, {})
+    .filter(e => e && e.kind !== 'noncash'));
 }
 
 function scheduledEventsOnRange(plan, from, to) {
   if (!plan || !from || !to || to < from) return [];
-  return Forecast.expandEvents(schedulePlan(plan), from, to, {})
-    .filter(e => e && e.kind !== 'noncash' && e.date >= from && e.date <= to);
+  return scheduleOnce(plan, from + '|' + to, parts => Forecast.expandEvents(parts, from, to, {})
+    .filter(e => e && e.kind !== 'noncash' && e.date >= from && e.date <= to));
 }
 
 // expandEvents hides a commitment once settledOn is on or before the
@@ -3778,18 +3822,61 @@ function billLinkShared(rule, tx, plan) {
 // Payee history alone (no link, tag or note) ties only a payment inside the range of the bill's own earlier payments, or within
 // this share of the plan.
 const BILL_HISTORY_ALONE_SHARE = 0.1;
+// What one matching pass (representedEventHitGroups) has already worked out about its own rows: which rows identify to a rule, and
+// what the plan schedules between two dates. The rows, rules and plan do not change while the pass runs. It is dropped when the
+// pass ends, so nothing is kept between passes or refreshes. Any other caller reads every row, as before.
+let billPass = null;
+function withBillPass(input, rules, run) {
+  const outer = billPass;
+  billPass = { input, rules: new Set(rules), schedule: undefined,
+    window: new Set(input.transactions || []), history: new Set(input.billHistoryTransactions || []), identities: new Map(), nearest: new Map() };
+  try { return run(); } finally { billPass = outer; }
+}
+// Row to its identity evidence for this rule, in row order, only the rows that have any.
+function passIdentities(rows, rule) {
+  let byRows = billPass.identities.get(rule);
+  if (!byRows) billPass.identities.set(rule, byRows = new Map());
+  let found = byRows.get(rows);
+  if (!found) {
+    byRows.set(rows, found = new Map());
+    for (const row of rows) {
+      const tier = readTransactionIdentityEvidence(row, rule);
+      if (tier) found.set(row, tier);
+    }
+  }
+  return found;
+}
+// The posted rows (the window, then the 200-day history, in that order) that identify to this rule.
+function billRulePayments(input, rule) {
+  if (billPass?.input === input && billPass.rules.has(rule)) {
+    return [billPass.window, billPass.history].flatMap(rows => [...passIdentities(rows, rule).keys()].filter(hasPostedReceipt));
+  }
+  return (input.transactions || []).concat(input.billHistoryTransactions || [])
+    .filter(row => hasPostedReceipt(row) && !!transactionIdentityEvidence(row, rule));
+}
+// The bill's occurrence nearest to a date (the earlier of two as near), or null. Worked out once per bill and date in a matching pass.
+function nearestOccurrence(input, rule, date) {
+  const known = billPass?.input === input ? billPass.nearest : null, key = JSON.stringify([rule.eventId, date]);
+  if (known?.has(key)) return known.get(key);
+  let best = null;
+  for (const event of scheduledEventsOnRange(input.plan, Forecast.addDays(date, -45), Forecast.addDays(date, 45))) {
+    if (event.id === rule.eventId && (!best
+      || Math.abs(Forecast.diffDays(date, event.date)) < Math.abs(Forecast.diffDays(date, best.date)))) best = event;
+  }
+  known?.set(key, best);
+  return best;
+}
 // D136: the payments to this bill's payee, each on the occurrence nearest to it. Returns the pieces on the occurrence of `tx`; how
 // many pieces the last earlier occurrence paid in pieces took (0: none was); and `only`: every payment to this payee in view, in
 // any month and from any account, is or could be the bill's own, one (or one set of pieces) each time it was due, and this one is
 // of the bill's usual size (BILL_HISTORY_ALONE_SHARE).
 function billPieces(input, rule, tx) {
   const due = (a, b) => scheduledEventsOnRange(input.plan, a, b).filter(event => event.id === rule.eventId);
-  const nearest = date => due(Forecast.addDays(date, -45), Forecast.addDays(date, 45)).reduce((best, event) => (!best
-    || Math.abs(Forecast.diffDays(date, event.date)) < Math.abs(Forecast.diffDays(date, best.date)) ? event : best), null);
+  const nearest = date => nearestOccurrence(input, rule, date);
   const groups = new Map(), seen = new Set();
-  for (const row of (input.transactions || []).concat(input.billHistoryTransactions || [])) {
-    const amount = lunchMoneyDebitAmount(row && row.amount), id = String(row && row.providerTransactionId);
-    if (!(amount > 0) || seen.has(id) || !hasPostedReceipt(row) || !transactionIdentityEvidence(row, rule)) continue;
+  for (const row of billRulePayments(input, rule)) {
+    const amount = lunchMoneyDebitAmount(row.amount), id = String(row.providerTransactionId);
+    if (!(amount > 0) || seen.has(id)) continue;
     seen.add(id);
     const event = nearest(row.date);
     if (!event) continue;
@@ -3833,8 +3920,9 @@ function billPieces(input, rule, tx) {
 function openingSettledReceipt(rule, tx, { id, date }, plan, transactions) {
   const near = row => hasPostedReceipt(row) && lunchMoneyDebitAmount(row.amount) > 0
     && Math.abs(Forecast.diffDays(row.date, date)) <= LINKED_BILL_DAYS && transactionIdentityEvidence(row, rule);
-  return hasPostedReceipt(tx) && (billPieceLinked(rule, tx) || (!billTieWithdrawn(tx) && near(tx) && transactions.filter(near).length === 1))
-    && (plan.opening?.representedEvents || []).some(row => row?.id === id && row.date === date && tx.date <= (row.effectiveAsOf || plan.opening.asOf));
+  return hasPostedReceipt(tx)
+    && (plan.opening?.representedEvents || []).some(row => row?.id === id && row.date === date && tx.date <= (row.effectiveAsOf || plan.opening.asOf))
+    && (billPieceLinked(rule, tx) || (!billTieWithdrawn(tx) && near(tx) && transactions.filter(near).length === 1));
 }
 // D126: a payment below the plan is its bill's, at what was paid, when a note, a recurring link or the bill's own payee history
 // ties it: null, or the plan, the pieces to expect and whether this is one of the pieces. The amount alone never ties, and
@@ -4077,28 +4165,16 @@ function billSiblingConflictsFor(input, other, tx, amount, cand, recentFor) {
 function billRecentPaidAmount(input, rules, rule, tx, scheduledAmount, scheduledDate) {
   if (!input || !rule || !tx) return null;
   let best = null;
-  const priors = (input.transactions || []).concat(input.billHistoryTransactions || []);
-  for (const prior of priors) {
-    if (!prior || prior === tx) continue;
+  for (const prior of billRulePayments(input, rule)) {
+    if (prior === tx) continue;
     if (String(prior.providerTransactionId) === String(tx.providerTransactionId)) continue;
-    if (!hasPostedReceipt(prior)) continue;
     if (String(prior.providerAccountId) !== String(tx.providerAccountId)) continue;
     if (!(parseIsoDate(prior.date) && prior.date < tx.date)) continue;
     if (best && prior.date <= best.date) continue;
-    if (identityEvidenceExcluded(prior, rule)) continue;
-    if (!transactionIdentityEvidence(prior, rule)) continue;
     const priorAmount = lunchMoneyDebitAmount(prior.amount);
     if (!(Number.isFinite(priorAmount) && priorAmount > 0)) continue;
     if (!billDebitPlausibleForRule(rule, priorAmount, scheduledAmount)) continue;
-    const ownEvents = scheduledEventsOnRange(input.plan,
-      Forecast.addDays(prior.date, -45), Forecast.addDays(prior.date, 45))
-      .filter(event => event.id === rule.eventId);
-    let nearestOwn = null;
-    for (const event of ownEvents) {
-      if (!nearestOwn
-        || Math.abs(Forecast.diffDays(prior.date, event.date))
-          < Math.abs(Forecast.diffDays(prior.date, nearestOwn.date))) nearestOwn = event;
-    }
+    const nearestOwn = nearestOccurrence(input, rule, prior.date);
     let viaPredecessor = null;
     if (!nearestOwn || (parseIsoDate(scheduledDate) && nearestOwn.date >= scheduledDate)) {
       // CORE1-r4 R15 (P3): a prior that paid an occurrence of a named ended predecessor (on or before its lastDue, before
@@ -5027,14 +5103,13 @@ function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits)
   const keysByDebit = new Map();
   for (const rule of eligibleRules) {
     for (const [id, tx] of byId) {
-      if (claimed.has(id)) continue;
+      const tier = transactionIdentityEvidence(tx, rule);
+      if (!tier || claimed.has(id)) continue;
       if (tx.pendingReplacementHit || tx.pendingPostedAmbiguous) continue;
       const mapping = mappingFor(accountMap, tx.providerAccountId);
       if (!mapping?.canonical || !ruleAccountAccepts(rule, mapping.canonical.id, tx, plan) || !(rule.atlasAccountId || billPieceLinked(rule, tx))) continue;
       if (!ruleCurrencyQualified(tx, rule) || identityEvidenceExcluded(tx, rule)) continue;
       if (aboveRangeIdentityConflict(rule, tx) || billLinkShared(rule, tx, plan)) continue;
-      const tier = transactionIdentityEvidence(tx, rule);
-      if (!tier) continue;
       const amount = lunchMoneyDebitAmount(tx.amount);
       if (!offDueBillDebit(tx, mapping, amount, plan) && !ownerWindowCardBillCharge(tx, mapping, amount, rule, plan)) continue;
       const dates = scheduledEventsOnRange(plan,
@@ -5148,6 +5223,9 @@ function addCardPaidLateBillHits(input, rules, billIds, postedIdCount, eventHits
     const recurringIds = ruleLunchMoneyRecurringIds(rule);
     for (const tx of transactions || []) {
       if (!tx || !hasPostedReceipt(tx) || tx.pending === true || tx.providerTransactionId == null) continue;
+      const link = tx.recurringId == null ? '' : String(tx.recurringId).trim();
+      if (!link || !recurringIds.includes(link) || rule[RULE_SET_RECURRING_OWNERS]?.get(link)?.size !== 1
+        || LM_FOUND_AMBIGUOUS.has(tx) || (LM_FOUND_ITEM.has(tx) && LM_FOUND_ITEM.get(tx) !== link)) continue;
       const id = String(tx.providerTransactionId);
       if (postedIdCount.get(id) !== 1 || claimed.has(id) || !realIsoDay(tx.date)
         || tx.date < window.startDate || tx.date > window.endDate) continue;
@@ -5159,9 +5237,6 @@ function addCardPaidLateBillHits(input, rules, billIds, postedIdCount, eventHits
         || tx.currencySettlementUnconfirmed || tx.isIncome || tx.isGroup || tx.isLedgerGroup || tx.parentId != null
         || tx.splitIdentity || tx.pendingPostedAmbiguous || tx.pendingReplacementHit || transactionIsTransfer(tx)
         || /^refund$/i.test(String(tx.kind || ''))) continue;
-      const link = tx.recurringId == null ? '' : String(tx.recurringId).trim();
-      if (!link || !recurringIds.includes(link) || rule[RULE_SET_RECURRING_OWNERS]?.get(link)?.size !== 1
-        || LM_FOUND_AMBIGUOUS.has(tx) || (LM_FOUND_ITEM.has(tx) && LM_FOUND_ITEM.get(tx) !== link)) continue;
       if (!ruleCurrencyQualified(tx, rule) || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)
         || !payeeMatches(tx, rule)) continue;
       const earlier = scheduledEventsOnRange(plan, Forecast.addDays(tx.date, -CARD_PAID_LATE_BILL_DAYS), Forecast.addDays(tx.date, -1))
@@ -5392,6 +5467,24 @@ function addPostedBillChargeHits(input, rules, billIds, postedIdCount, eventHits
     rowLinks(row).flatMap(itemNames), [row.notes || row.note]).filter(value => typeof value === 'string' && value.trim());
   const verifiedMatch = (row, rule) => rulePayeePatterns(rule).some(pattern =>
     anyIdentityFieldMatches(verifiedFields(row), pattern, rulePayeeMatchMode(rule)));
+  // The posting and account conditions, which are the same for every rule.
+  let charges = null;
+  const cardCharges = () => charges || (charges = (transactions || []).flatMap(tx => {
+    if (!tx || !hasPostedReceipt(tx) || tx.pending === true || tx.providerTransactionId == null) return [];
+    const id = String(tx.providerTransactionId);
+    if (postedIdCount.get(id) !== 1 || claimed.has(id) || !realIsoDay(tx.date)
+      || tx.date < window.startDate || tx.date > window.endDate) return [];
+    const mapping = mappingFor(accountMap, tx.providerAccountId);
+    const role = mapping?.canonical ? atlasAccountRole(mapping) : null;
+    if (!CREDIT_ROLES.has(role)) return [];
+    const amount = lunchMoneyDebitAmount(tx.amount);
+    if (!(Number.isFinite(amount) && amount > 0) || tx.currency !== 'cad' || tx.coverageCurrencyConflict
+      || tx.currencySettlementUnconfirmed || tx.isIncome || tx.isGroup || tx.isLedgerGroup || tx.parentId != null
+      || tx.splitIdentity || tx.pendingPostedAmbiguous || tx.pendingReplacementHit || transactionIsTransfer(tx)
+      || /^refund$/i.test(String(tx.kind || ''))) return [];
+    const marker = lastBillVerification(tx.notes || tx.note);
+    return marker === false ? [] : [{ tx, id, mapping, amount, marker, links: rowLinks(tx) }];
+  }));
   const found = new Map();
   const keysByDebit = new Map();
   for (const rule of rules) {
@@ -5399,23 +5492,7 @@ function addPostedBillChargeHits(input, rules, billIds, postedIdCount, eventHits
     const bills = (plan.bills || []).filter(row => row && row.id === rule.eventId);
     if (bills.length !== 1 || !Number.isFinite(bills[0].amount) || !(bills[0].amount > 0)) continue;
     const ids = ruleLunchMoneyRecurringIds(rule);
-    for (const tx of transactions || []) {
-      if (!tx || !hasPostedReceipt(tx) || tx.pending === true || tx.providerTransactionId == null) continue;
-      const id = String(tx.providerTransactionId);
-      if (postedIdCount.get(id) !== 1 || claimed.has(id) || !realIsoDay(tx.date)
-        || tx.date < window.startDate || tx.date > window.endDate) continue;
-      const mapping = mappingFor(accountMap, tx.providerAccountId);
-      const role = mapping?.canonical ? atlasAccountRole(mapping) : null;
-      const card = CREDIT_ROLES.has(role);
-      if (!card) continue;
-      const amount = lunchMoneyDebitAmount(tx.amount);
-      if (!(Number.isFinite(amount) && amount > 0) || tx.currency !== 'cad' || tx.coverageCurrencyConflict
-        || tx.currencySettlementUnconfirmed || tx.isIncome || tx.isGroup || tx.isLedgerGroup || tx.parentId != null
-        || tx.splitIdentity || tx.pendingPostedAmbiguous || tx.pendingReplacementHit || transactionIsTransfer(tx)
-        || /^refund$/i.test(String(tx.kind || ''))) continue;
-      const marker = lastBillVerification(tx.notes || tx.note);
-      if (marker === false) continue;
-      const links = rowLinks(tx);
+    for (const { tx, id, mapping, amount, marker, links } of cardCharges()) {
       // A link to an item that a rule of ANOTHER bill names: this row may be that bill's, never claimed here.
       if (links.some(link => [...(namedByRules.get(link) || [])].some(other => other.eventId !== rule.eventId))) continue;
       const own = tx.recurringId != null ? String(tx.recurringId).trim() : '';
@@ -5802,6 +5879,9 @@ function representedEventHitGroups(input) {
   const payeeOnlyRules = new Set(rules.filter(rule => payeeOnlyBillRule(rule, billIds)));
   const priorReceipts = new Map((input.priorPostedBillReceipts || []).map(row => [row.receipt, row]));
   claimProvedPayerReceipts(input.transactions, input.provedPayerReceipts, mapDoc, input.plan);
+  // Every claim that can change a row's identity is made by now.
+  return withBillPass(input, rules, matchBillsAndIncome);
+  function matchBillsAndIncome() {
   const receiptByHit = new WeakMap();
   const eventHits = new Map();
   const nameOnlyByTx = new Map();
@@ -6324,6 +6404,7 @@ function representedEventHitGroups(input) {
   }),
   postedBillReceipts: surviving.map(hit => receiptByHit.get(hit)).filter(Boolean), retainedBillOverlaps, nameOnlyBillPayments,
   ...(billReturns.size ? { billReturns } : {}) };
+  }
 }
 
 function sanitizedSameDayInboundAmbiguity(groups) {
@@ -7545,6 +7626,11 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
 // null capture the execution — and every output — is exactly the shipped
 // behaviour.
 function observeCore(input, capture) {
+  const outer = [ruleLists, schedules];
+  ruleLists = new WeakMap(); schedules = []; lastStamped = null;
+  try { return observeOnce(input, capture); } finally { [ruleLists, schedules] = outer; lastStamped = null; }
+}
+function observeOnce(input, capture) {
   provedPayerReceiptClaims = new WeakSet();
   const provider = input.provider;
   if (provider !== 'lunchmoney') fail(`Unsupported provider: ${provider || '(missing)'}.`);
