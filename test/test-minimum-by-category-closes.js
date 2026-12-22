@@ -9,20 +9,23 @@
  * `node test/test-minimum-by-category-closes.js [part of a name]` */
 const assert = require('node:assert/strict'), path = require('node:path');
 const { H, at, rowsFor, identity, reading } = require('./lib/refresh-household/scenario');
-const PAYEE = { triangle: 'CAN TIRE MC', mbna: 'MBNA MASTERCARD' }, SORTED = { triangle: 'Minimum payment - Triangle Mastercard', mbna: 'Minimum payment - Amazon Mastercard' };
+const PAYEE = { triangle: 'CAN TIRE MC', mbna: 'MBNA MASTERCARD', tdcc: 'EU10' }, SORTED = { triangle: 'Minimum payment - Triangle Mastercard', mbna: 'Minimum payment - Amazon Mastercard', tdcc: 'Minimum payment - TD Emerald Flex' };
 for (const [card, payeePattern] of Object.entries(PAYEE)) identity.rules.push({ eventId: card + '-min', payeePattern, atlasAccountId: 'chequing-a',
   direction: 'debit', postingDateRule: 'covers-statement-cycle-or-latest-due', settlesWhen: 'amount-at-least' });
+// In this one process a module first loaded during a reading would make the server drop that reading; its own worker thread has none of that.
+require('../scripts/scoped-card-admission');
 const driver = require('./lib/refresh-household/driver')(path.join(__dirname, '..'), { identity });
 driver.setMap(H.accountMap);
 Object.values(SORTED).forEach((name, i) => {
   H.CATS[name] = 520 + i;
   H.snapshot([], 0).categories.push({ id: 520 + i, name, is_income: false, exclude_from_totals: true, exclude_from_budget: true });
 });
-// Triangle's minimum is due on the 1st (the last day, Oct 1), or on another day of the month where a case says so.
-const household = (due = 1) => {
+// Triangle's minimum is due on the 1st (the last day, Oct 1), or on another day of the month where a case says so. So is Emerald's, on the 12th.
+const household = (due = 1, emeraldDue = 12) => {
   const data = H.canonical();
   data.plan.cardPurchaseCoverage.payDownOnly = ['tdcc', 'triangle', 'mbna'];
   data.plan.obligations.find(row => row.id === 'triangle-min').day = due;
+  data.plan.obligations.find(row => row.id === 'tdcc-min').day = emeraldDue;
   return data;
 };
 
@@ -34,20 +37,21 @@ const back = (date, cents) => [{ acct: 'chequing-a', date, cents: -cents, cat: '
   { acct: 'triangle', date, cents, cat: 'Transfer', payee: 'PAYMENT REVERSED', from: at(date, 8) }];
 
 // The household lives the last evening, then `days` of the next period. What each save answers, and the close it wrote.
-async function live(rows, { days = ['2026-10-02', '2026-10-05'], own = ['triangle'], period = PERIOD, evening = LAST, due } = {}) {
+async function live(rows, { days = ['2026-10-02', '2026-10-05'], own = ['triangle'], period = PERIOD, evening = LAST, due, emeraldDue, opening = 6000 } = {}) {
+  H.OPEN['chequing-a'] = opening;
   const world = rowsFor({ drop: e => e.kind === 'cardpay' && own.includes(e.econ.card),
     rows: () => [{ acct: 'chequing-b', date: '2026-09-25', cents: 82000, from: at('2026-09-25', 8) }, ...rows] });
   const [pressed, timed] = [driver.session(), driver.session()], answers = [[], []], pages = [], next = [];
   timed.saving = false;
   const step = (day, hour) => [H.iso(at(day, hour)), H.snapshot(world, at(day, hour) - 600000)];
-  for (const session of [pressed, timed]) await session.refresh(household(due), ...step(evening, 21));
+  for (const session of [pressed, timed]) await session.refresh(household(due, emeraldDue), ...step(evening, 21));
   for (const day of days) {
-    const r = await pressed.refresh(household(due), ...step(day, 12));
+    const r = await pressed.refresh(household(due, emeraldDue), ...step(day, 12));
     answers[0].push(r.cap.map(c => c.closing).join());
     const page = reading(r.data, driver.advise(r.data));
     pages.push(page.period(period.start).surplus);
     next.push(page.surplus);
-    answers[1].push(await timed.timed(household(due), ...step(day, 8), period));
+    answers[1].push(await timed.timed(household(due, emeraldDue), ...step(day, 8), period));
   }
   const closes = [pressed, timed].map(session => session.rows.map(row => JSON.parse(row.record).content)
     .filter(c => c.kind === 'closing' && c.period.start === period.start).map(c => c.publication.closeStackSurplus?.amount));
@@ -74,6 +78,22 @@ const never = async (rows, hand, options) => {
 const october = day => [sent('2026-09-18', 1200), got('2026-09-18', 1200), ...amazon, sent(day, 1200), got(day, 1200), ...amazon.map(row => ({ ...row, date: '2026-10-23', from: at('2026-10-23', 8) })),
   { acct: 'chequing-b', date: '2026-10-20', cents: 82000, from: at('2026-10-20', 8) }];
 const OCTOBER = { due: 20, own: ['triangle', 'mbna'], evening: '2026-10-29', days: ['2026-10-30'], period: { start: '2026-10-16', end: '2026-10-29' } };
+
+// Emerald, a TD card: its payment carries a note and shows on the card. Its 15, due Oct 24, left on Oct 15 and came off in that period, once. By hand
+// Oct 16 to 29 is 2,153 as above, and Oct 30 to Nov 12, with no minimum of Emerald's in it, 45 + 15 = 60.
+const NOTE = 'card payment: TD Personal Credit Card';
+const emeraldSent = (date, cents, n) => sent(date, cents, { cat: 'Transfer', payee: `EM10${n} TFR-TO C/C`, notes: NOTE }), emeraldGot = (date, cents) => got(date, cents, { acct: 'tdcc' });
+// The same payment sorted by hand and without a note: the bank's words don't say which card it went to, so only the card can show that.
+const emeraldSorted = (cents, n) => sent('2026-10-15', cents, { cat: SORTED.tdcc, payee: `EU10${n} TFR-TO C/C` });
+const dayBefore = (...rows) => [...october('2026-10-16'), emeraldSent('2026-09-18', 1500, 1), emeraldGot('2026-09-18', 1500), ...rows];
+const EMERALD = { ...OCTOBER, own: ['triangle', 'mbna', 'tdcc'], due: 24, emeraldDue: 24 };
+// The trouble of other cards, on Oct 30, the day the period is read: Cash Back and Travel Visa have bought for 10,000, more than Bills holds (500 when
+// Atlas began), and Cash Back shows a payment nobody knows the source of. So Atlas can't say that Bills covers the cards;
+// it says nothing about Emerald's 15. Oct 30 to Nov 12: 2,400 - 205 - 1,300 - 10,000 = -9,105, their minimums inside what they bought.
+const morning = at('2026-10-30', 7);
+const trouble = [...['cashback', 'travelvisa'].map(acct => ({ acct, date: '2026-10-30', cents: 500000, cat: 'Groceries', payee: 'Invented Grocer', from: morning })),
+  { acct: 'cashback', date: '2026-10-30', cents: -9000, cat: 'Transfer', payee: 'PAYMENT - THANK YOU', from: morning }];
+const TROUBLE = { ...EMERALD, opening: 500 };
 
 const tests = {
   async 'one payment of the whole minimum, sorted by category, on a day of the period'() {
@@ -120,6 +140,19 @@ const tests = {
   },
   async 'the whole minimum sent the day before the period opens, due inside it'() {
     await saved(october('2026-10-15'), 2165, OCTOBER, 45);
+  },
+  async 'sent whole the day before the period opens, with a note: only its own paired payment counts, not the trouble of another card'() {
+    const paid = [emeraldSent('2026-10-15', 1500, 2), emeraldGot('2026-10-15', 1500)];
+    await saved(dayBefore(...paid), 2153, EMERALD, 60);
+    await saved(dayBefore(...paid, ...trouble), 2153, TROUBLE, -9105);
+  },
+  async 'the same trouble, and no payment paired on the card, or only one of two: the period stays open'() {
+    const alone = await never(dayBefore(emeraldSorted(1500, 2), ...trouble), 2153, TROUBLE);
+    const oneOfTwo = await never(dayBefore(emeraldSorted(800, 2), emeraldGot('2026-10-15', 800), emeraldSorted(700, 3), ...trouble), 2153, TROUBLE);
+    assert.deepEqual([alone.closes, oneOfTwo.closes], [[[], []], [[], []]]);
+  },
+  async 'the same trouble, and only 8 of the 15 paid: the 7 still owed comes off'() {
+    await never(dayBefore(emeraldSent('2026-10-15', 800, 2), emeraldGot('2026-10-15', 800), ...trouble), 2146, TROUBLE);
   },
 };
 (async () => {

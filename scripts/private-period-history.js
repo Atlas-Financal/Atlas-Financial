@@ -424,7 +424,7 @@ function isDate(value) {
 function finite(value) { return typeof value === 'number' && Number.isFinite(value); }
 // Declared evidence coverage at capture, never final household truth. Reads
 // only already-published observer/Forecast fields; computes no figure.
-function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCoverage, report, publication }) {
+function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCoverage, report, publication, kind }) {
   const reasons = new Set();
   const add = code => { if (!REASONS.includes(code)) fail('history-reason-invalid'); reasons.add(code); };
   const w = transactionWindow || {};
@@ -512,6 +512,9 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
       || pub.householdBudget.some(row => row && !row.informational && !finite(row.spent))) {
     add('publication:household-category-actual-unavailable');
   }
+  // A close is final, so one whose Surplus the page can't show yet waits: a later reading still saves it with its figure. The word is an
+  // old one on purpose: a build that meets a word it doesn't know refuses every saved record.
+  if (!reasons.size && kind === 'closing' && !finite(pub.closeStackSurplus?.amount)) add('publication:budget-progress-unavailable');
   const ordered = REASONS.filter(code => reasons.has(code));
   return { status: ordered.length ? 'incomplete' : 'complete', reasons: ordered };
 }
@@ -619,7 +622,7 @@ function capture(input, { now = () => new Date() } = {}) {
   const stablePayload = { ...payload }; delete stablePayload.fetchedAt;
   const sourceCompleteness = sourceCompletenessFor({ period, fetchedAt,
     transactionWindow: normalized.transactionWindow, pendingCoverage: normalized.pendingCoverage,
-    report: refreshed.report, publication });
+    report: refreshed.report, publication, kind });
   const files = engineFiles();
   const commit = engineCommit(files);
   const content = safeJson({

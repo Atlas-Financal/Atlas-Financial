@@ -2483,6 +2483,7 @@
           const records = observedMinimums.payments.filter(item => item.id === row.id
             && item.scheduledDate === scheduledDate && item.date === row.date);
           // Only the minimum settles here. What was sent beyond it is deducted on its own (Amendment 3.11).
+          // Its own paired payments decide, one at least and all reconciled. What another card leaves open stays with that card (Amendment 3.1-1).
           // The receiving side has its own date. A debit at the end of
           // the period cannot borrow issuer satisfaction from tomorrow.
           receiptCoverage ||= cardCoverageState(plan, asOf, opts);
@@ -2493,7 +2494,7 @@
           const closed = cardMinimumPaidFrom(plan, opts?.debts || plan?.debts, obligation.debtId, scheduledDate);
           const from = closed && closed < period.start ? closed : period.start;
           const within = day => savingsDate(day) && day >= from && day <= through;
-          if (observedMinimums.status === 'ready' && records.length && receiptCoverage.status === 'ready'
+          if (observedMinimums.status === 'ready' && records.length && paired.length
               && paired.every(payment => payment.status === 'reconciled' && payment.minimumOccurrences.length === 1 && within(payment.date))
               && roundCent(paired.reduce((sum, payment) => sum + payment.minimumOccurrences[0].amount, 0)) === row.planned
               && records.every(paid => paid.minimumConfirmationSource === row.minimumConfirmationSource
