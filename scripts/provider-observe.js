@@ -3935,7 +3935,7 @@ function shortBillTie(rule, tx, amount, occurrence, recentPaid, input) {
     && openingSettledReceipt(rule, tx, occurrence, input.plan, input.transactions || [])) return { need, usual: 0, piece: true, settled: true };
   if (occurrence.kind !== 'bill' || (billAmountRuleExempt(rule) && !legs)
     || !(amount > 0 && amount + BILL_SETTLE_ROUNDING + IDENTITY_AMOUNT_EPSILON < need)) return null;
-  const linked = billPieceLinked(rule, tx), stored = storedBillPiece(input, rule, tx);
+  const linked = billPieceLinked(rule, tx), stored = storedBillPiece(input, rule, tx, occurrence.date);
   if (stored && stored.usual !== null && stored.date === occurrence.date) return { need, usual: stored.usual, piece: true };
   if (!input) return linked ? { need, usual: 0, piece: true } : null;
   const { rows, total, usual, only } = billPieces(input, rule, tx);
@@ -3964,12 +3964,18 @@ function storedBillPieces(payload, transactions) {
   if (payload?.amountHistory !== undefined || payload?.billPieces === undefined) return null;
   const answers = ObservationMemory.billPieces(payload.billPieces);
   if (answers.some(answer => billPiecesSeal(answer, transactions) !== answer.seal)) throw new Error('observation-input-invalid');
-  return new Map(answers.flatMap(answer => answer.ids.map(id => [id, answer])));
+  return new Map(answers.flatMap(answer => answer.ids.map(id => [openAnswerKind(answer) ? openAnswerKey(id, answer.billId, answer.date) : id, answer])));
 }
-function storedBillPiece(input, rule, tx) {
-  const answer = input?.billPieces?.get(String(tx.providerTransactionId));
-  return answer && answer.billId === rule.eventId ? answer : null;
+function storedBillPiece(input, rule, tx, date) {
+  const id = String(tx.providerTransactionId), answer = input?.billPieces?.get(id);
+  return answer && answer.billId === rule.eventId ? answer : input?.billPieces?.get(openAnswerKey(id, UNDECIDED + rule.eventId, date)) || null;
 }
+// What the 200-day history said of a payment that settled no bill: a claim on a bill, dropped because another bill or payment claimed as well,
+// or that it is held on the bill it is near. Without it the copy, which has no history, would settle or spend what the reading left open.
+// Kept under a name no bill has and a key of its own, so nothing else reads it.
+const UNDECIDED = 'undecided:', NEAR = 'near:';
+const openAnswerKind = ({ billId }) => [UNDECIDED, NEAR].find(kind => billId.startsWith(kind));
+const openAnswerKey = (id, billId, date) => JSON.stringify([id, billId, date]);
 // Whether a payment short of the plan, or a third day off, is this bill's at all: linked, or at a shop with nothing else.
 function billPaymentIsItsOwn(rule, tx, input) {
   return billPieceLinked(rule, tx) || billPieces(input, rule, tx).only;
@@ -4221,7 +4227,7 @@ function billRecentPaidAmount(input, rules, rule, tx, scheduledAmount, scheduled
     if (conflict) continue;
     best = { date: prior.date, amount: priorAmount };
   }
-  const stored = storedBillPiece(input, rule, tx);
+  const stored = storedBillPiece(input, rule, tx, scheduledDate);
   return best ? best.amount : stored?.date === scheduledDate ? stored.paid : null;
 }
 function qualifyingBillPaymentHistory(input, rules, rule, tx, scheduledAmount, scheduledDate) {
@@ -6417,6 +6423,18 @@ function representedEventHitGroups(input) {
   for (const [id, mate] of returnsIn(uniqueOnce)) billReturns.set(id, mate);
   const surviving = billReturns.size
     ? uniqueOnce.filter(hit => !billReturns.has(hit.providerTransactionId)) : uniqueOnce;
+  // The claims that settled nothing (neither their payment nor their due date is settled by another one), where the window alone would not make them.
+  const keysOf = hit => [hit.id + '@' + hit.date, ...candidateTransactionIds(hit).map(String)], settledBy = new Set(surviving.flatMap(keysOf));
+  const openAnswers = [...eventHits.values()].flat().flatMap(hit => {
+    if (!hit || keysOf(hit).some(key => settledBy.has(key)) || !(hit.tiedShort || billMerchantEvidenceTier(hit.identityEvidence))) return [];
+    const rule = rules.find(row => row.eventId === hit.id), [event] = scheduledOccurrence(input.plan, hit.id, hit.date);
+    const tx = (input.transactions || []).find(row => row.providerTransactionId === hit.providerTransactionId);
+    if (event?.kind !== 'bill') return [];
+    const recentPaid = from => billRecentPaidAmount(from, rules, rule, tx, event.amount, hit.date), paid = recentPaid(input);
+    const bare = { ...input, billHistoryTransactions: [], billPieces: null }, known = recentPaid(bare);
+    return paid === known && (!hit.tiedShort || shortBillTie(rule, tx, hit.observedAmount, event, known, bare)) ? []
+      : billPiecesAnswer({ ...hit, id: UNDECIDED + hit.id }, input.transactions, paid);
+  });
   return { unique: surviving.map(hit => {
     const original = Forecast.statementOccurrenceIdentity(input.plan, hit.id, hit.date);
     return original === hit.date ? hit : { ...hit, scheduledDate: original };
@@ -6425,7 +6443,7 @@ function representedEventHitGroups(input) {
     const tx = (input.transactions || []).find(row => row.providerTransactionId === hit.providerTransactionId);
     return billPiecesAnswer(hit, input.transactions,
       event?.kind === 'bill' ? billRecentPaidAmount(input, rules, rule, tx, event.amount, hit.date) : null);
-  }),
+  }).concat(openAnswers),
   postedBillReceipts: surviving.map(hit => receiptByHit.get(hit)).filter(Boolean), retainedBillOverlaps, nameOnlyBillPayments,
   ...(billReturns.size ? { billReturns } : {}) };
   }
@@ -6467,6 +6485,8 @@ function pendingBillPayments(input, posted, absentPendingIds) {
   stampRecurringFoundTransactions([...standIns.values()], input.recurringItems, input.identityRules, plan);
   const idsOf = hit => candidateTransactionIds(hit).map(String);
   const found = representedEventHitGroups({ ...input, transactions: transactions.map(tx => standIns.get(tx) || tx), salaryDiagnostic: null });
+  input.answers?.push(...found.billPieces.filter(row => openAnswerKind(row) && row.ids.some(id => pendingAmounts.has(id)))
+    .map(row => ({ ...row, seal: billPiecesSeal(row, transactions) })));
   return found.unique.flatMap(hit => {
     const bill = plan?.bills?.find(row => row?.id === hit.id), ids = idsOf(hit).filter(id => pendingAmounts.has(id));
     if (!bill || !ids.length) return [];
@@ -7864,6 +7884,7 @@ function observeOnce(input, capture) {
     captureRetainedBillOverlaps: true,
   };
   const hitGroups = representedEventHitGroups(matcherInput);
+  matcherInput.answers = hitGroups.billPieces ||= [];
   const represented = hitGroups.unique.map(c => classifyRepresentedCandidate(c, openingAsOf));
   const explicitlyPostedCounts = new Map();
   for (const raw of input.payload?.transactions || []) if (raw.is_pending === false && raw.id != null) {
@@ -7979,6 +8000,7 @@ function observeOnce(input, capture) {
     billPaymentPayees,
     ambiguousBillGroups: hitGroups.ambiguous,
     billHistoryTransactions,
+    openAnswers: { stored: billPieces, found: hitGroups.billPieces },
     asOf: dateOnly(normalized.fetchedAt),
     // N2: account sync fields reach the coverage stamp without joining the public report.
     accounts: normalized.accounts,
@@ -10568,6 +10590,21 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (!localId || linkedLocalIds.has(localId) || nearDueBills.has(localId)) continue;
     nearDueBills.set(localId, { id: row.id, date: row.date, offsetDays: Forecast.diffDays(row.date, row.postingDate || row.date),
       nameOnlyPayment: true });
+  }
+  // Held on the bill it is near, only because the history knows its payee: the copy keeps that answer and holds the payment too.
+  const { stored, found } = opts.openAnswers || {}, near = [...nearDueBills].filter(([, held]) => Object.keys(held).length === 3);
+  if (found && near.length && (opts.billHistoryTransactions || []).length) {
+    const bare = nearDueBillCandidateIds(collapsed, { transactionWindow: window, identityRules: opts.identityRules, planForIdentity: opts.planForIdentity,
+      plan: opts.plan, accountMap: mapDoc, asOf, ambiguousGroups: opts.ambiguousBillGroups }, linkedLocalIds, existingLocalId, representedActuals);
+    for (const [localId, held] of near) if (!bare.has(localId)) {
+      const tx = collapsed.find(row => existingLocalId(row.providerTransactionId) === localId);
+      const answer = { billId: NEAR + held.id, date: held.date, usual: null, paid: null, ids: [String(tx.providerTransactionId)] }, seal = billPiecesSeal(answer, collapsed);
+      if (seal) found.push({ ...answer, seal });
+    }
+  }
+  for (const answer of stored?.values() || []) if (openAnswerKind(answer) === NEAR) {
+    const tx = collapsed.find(row => String(row.providerTransactionId) === answer.ids[0]);
+    nearDueBills.set(existingLocalId(answer.ids[0]), { id: answer.billId.slice(NEAR.length), date: answer.date, offsetDays: Forecast.diffDays(answer.date, tx.date) });
   }
   const pendingBillCopies = pendingBillCopyIds(collapsed, {
     transactionWindow: window,
