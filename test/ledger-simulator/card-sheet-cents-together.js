@@ -6,13 +6,14 @@
 // $60). The display only chooses a format: no published amount is changed or combined, and a whole-dollar sheet and a withheld
 // row keep today's format. Invented data only; every expected figure is hand arithmetic on the invented rows.
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
 const text = html => html.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 
 // purchase: the invented purchase amount; paid: the invented payment amount applied to that purchase (null = leave unallocated).
 async function served({ purchase, paid }) {
-  const fixture = require('../fixtures/card-purchase-coverage-data');
+  const fixture = loadWithInventedIdentity('card-purchase-coverage-data');
   const Live = require('../../scripts/live-plan');
   const x = fixture('backfill');
   x.payload.transactions.slice(1).forEach(tx => { tx.category_name = 'Payment, Transfer'; tx.notes = null; });

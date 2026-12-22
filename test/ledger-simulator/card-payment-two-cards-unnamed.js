@@ -17,7 +17,8 @@
 //   Two cards named, 30: from Bills 785 - 30 = 755 for both figures, once; from Savings both stay 785. Both minimums stay due in full (25 and 40). Available now is withheld.
 //   All three name card two, 40: its minimum is paid and stays deducted, so 785. Available now: 500 - 40 - 150 - 25 = 285.
 const assert = require('node:assert/strict');
-const { world, run } = require('../fixtures/card-coverage-aggregate-world');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
+const { world, run } = loadWithInventedIdentity('card-coverage-aggregate-world');
 
 const AS_OF = '2026-09-20', SENT = '2026-09-19';
 const CATEGORIES = { one: { category_id: 9001, category_name: 'Minimum payment - TD Travel Visa' },

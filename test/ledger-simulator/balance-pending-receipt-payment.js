@@ -3,11 +3,12 @@
 // still pending, Balance After Deductions had not taken it off and stood above the Surplus by the payment. Hand values are
 // differences to the same invented household without the payment: both figures are lower by exactly the payment, once.
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const Forecast = require('../../public/forecast');
 const { world } = require('./household');
 const { observation, publish } = require('./replay');
 const Live = require('../../scripts/live-plan');
-const fixture = require('../fixtures/card-coverage-aggregate-world');
+const fixture = loadWithInventedIdentity('card-coverage-aggregate-world');
 const { withSimulatorCardEvidence } = require('../lib/invented-card-evidence');
 
 const SEED = 73, START = 3, AMOUNT = 105, MINIMUM = 25;

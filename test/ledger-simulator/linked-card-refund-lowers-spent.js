@@ -6,9 +6,10 @@
 // on its existing To confirm path. Invented observer -> Forecast -> served Credit line; the only difference between worlds is the one refund row.
 // Hand arithmetic: purchase 100 less refund 20 is Spent 80; Paid 50 (a Bills debit and the card's receipt); Net 50 - 80 = -30; Still to pay back 80 - 50 = 30.
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const F = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
-const { world: aggregateWorld, RULE } = require('../fixtures/card-coverage-aggregate-world');
+const { world: aggregateWorld, RULE } = loadWithInventedIdentity('card-coverage-aggregate-world');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
 const BASIS = 'card-credit-purpose-unconfirmed';

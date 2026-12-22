@@ -3,6 +3,7 @@
 // OD-076 / #2005: through an invented provider and the refresh worker, not a
 // hand-built publication. The two active card feeds are independent.
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isMainThread } = require('node:worker_threads');
@@ -23,7 +24,7 @@ function inventedReads() {
 if (!isMainThread) inventedReads();
 
 async function proveSortedPendingCardRefresh() {
-  const { world } = require('../fixtures/card-coverage-aggregate-world');
+  const { world } = loadWithInventedIdentity('card-coverage-aggregate-world');
   const Helpers = require('../test-server-observation-memory');
   const Forecast = require('../../public/forecast');
   const { loadStackPage } = require('../lib/budget-page-harness');

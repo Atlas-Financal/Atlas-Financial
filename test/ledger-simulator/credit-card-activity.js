@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const Forecast = require('../../public/forecast');
 const { fixture } = require('../fixtures/card-posted-period-movement-data');
 const { loadStackPage } = require('../lib/budget-page-harness');
@@ -66,7 +67,7 @@ function part(html, kind) {
 // Same posted payer/card legs; the existing qualified split alone says
 // whether the money went to current purchases or to the previous balance.
 async function proveCurrentPurchaseRepayment() {
-  const fixture = require('../fixtures/card-purchase-coverage-data');
+  const fixture = loadWithInventedIdentity('card-purchase-coverage-data');
   const Live = require('../../scripts/live-plan');
   const read = async (purpose, edit) => {
     const x = fixture('backfill');

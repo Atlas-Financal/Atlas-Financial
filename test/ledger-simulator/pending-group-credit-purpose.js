@@ -5,8 +5,9 @@
 // applies no refund and releases no reserve. A bare group flag is not proof. Posted credits, proved group refunds and cards the credit is not
 // on are unchanged. Invented observer-to-served; the only difference between each pair of worlds is the group flag on the one credit row.
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const Live = require('../../scripts/live-plan');
-const { world, run } = require('../fixtures/card-coverage-aggregate-world');
+const { world, run } = loadWithInventedIdentity('card-coverage-aggregate-world');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
 const CODE = 'coverage-payment-or-credit-purpose-unconfirmed';
