@@ -1727,6 +1727,31 @@
       list.push({ tx, loc, parsed, amt, date, admissible, posted, explicitlyPosted, observedPending, unsettledCashReceipt });
       groups.set(key, list);
     }
+    // The bank can date the two sides of one transfer a day apart. Join them under the sending side's date only when they
+    // are the only legs of that bank reference within a day of each other, both posted in the bank's own wording, in two of
+    // the household's own cash accounts, for exactly opposite amounts. Anything less leaves both groups as they were.
+    if (!pendingEncumbranceOnly) {
+      const byReference = new Map();
+      groups.forEach((legs, key) => legs.forEach(leg => {
+        const list = byReference.get(leg.parsed.tfrReference) || [];
+        list.push({ leg, key });
+        byReference.set(leg.parsed.tfrReference, list);
+      }));
+      const near = (a, b) => Math.abs(Date.parse(a.leg.date) - Date.parse(b.leg.date)) <= 86400000;
+      byReference.forEach(entries => entries.forEach(source => {
+        const others = entries.filter(entry => entry !== source && near(entry, source));
+        const receipt = others[0];
+        if (source.leg.parsed.tfrDirection !== 'TO' || others.length !== 1 || receipt.leg.parsed.tfrDirection !== 'FR'
+            || receipt.key === source.key || entries.some(entry => entry !== source && entry !== receipt && near(entry, receipt))
+            || pendingNonCashReceipts.has(source.key) || pendingNonCashReceipts.has(receipt.key)
+            || ![source.leg, receipt.leg].every(leg => leg.loc && leg.admissible && leg.explicitlyPosted
+              && leg.tx.currency?.toLowerCase() === 'cad')
+            || receipt.leg.tx.bankTfrReceipt !== true || source.leg.tx.outgoingETransferIdentity
+            || savingsCents(source.leg.amt, true) !== -savingsCents(receipt.leg.amt, true)) return;
+        groups.set(source.key, [source.leg, receipt.leg]);
+        groups.delete(receipt.key);
+      }));
+    }
     const movements = [];
     const byTxId = new Map();
     const contradictedSources = new Set();
