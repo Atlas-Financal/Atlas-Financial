@@ -6,9 +6,13 @@
 // from the invented world, never read back from the code under test:
 // Bills 500, a 25 card minimum due today, a 150 grocery allowance, period
 // income 1000, card posted balance 400 before this period.
-// The unpaid 25 minimum counts against Surplus until a posted payment cancels it (OD-088). A purchase
-// inside the 150 allowance does not cancel it: Surplus is 1,000 − 25 − 150 = 825. Ruling E cancelled
-// that minimum once the purchase was in the Budget and published 850.
+// Rule 3.8, one card, one hold (public/forecast-card-period.js): "A 10 purchase under a 25 minimum deducts 15 (25 in
+// all); a purchase at or above the minimum deducts 0."
+// A card purchase of 60 is above the 25 minimum and already inside the 150 allowance: Surplus is 1,000 − 150 = 850.
+//
+// Rule: "a linked pending/posted pair counts once; an unlinked look-alike pair counts as two purchases." The observer flags
+// no clean unlinked card pair, and that pair is checked first below. The rest of this file is about a pair that IS flagged as
+// one unresolved replacement: `scenario` sets that flag as invented input, because the observer no longer sets it here.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -39,8 +43,22 @@ try {
   const purchase = (amount, extra) => ['card', amount, null, 'purchase', extra];
   const twin = (amount = 60) => [purchase(amount), purchase(amount, PENDING)];
 
+  // Flag every card purchase that has exactly one pending and one posted copy of the same amount. The observer drops a copy
+  // in another currency from the packet; the copy that is left keeps the flag. Two copies linked by one id are never flagged.
+  function flagPairs(data, rows) {
+    const packet = data.liveOverlay.currentPeriodActuals.transactions;
+    const purchases = rows.map((row, i) => ({ row, tx: packet[i] }))
+      .filter(({ row }) => row[0] === 'card' && row[3] === 'purchase' && row[1] > 0);
+    for (const pending of purchases.filter(({ row }) => row[4]?.is_pending === true)) {
+      const same = purchases.filter(({ row }) => row[1] === pending.row[1]);
+      const posted = same.filter(({ row }) => row[4]?.is_pending !== true);
+      const linked = pending.row[4].id !== undefined && pending.row[4].id === posted[0]?.row[4]?.id;
+      if (same.length === 2 && posted.length === 1 && !linked) for (const { tx } of same) if (tx) tx.pendingPostedDuplicate = true;
+    }
+  }
+
   function scenario(rows, { bills = 500, twoCards = false, reserveSavings = false, editInput = () => {},
-    editData = () => {} } = {}) {
+    editData = () => {}, flagged = true } = {}) {
     const input = world(rows, { twoCards, reserveSavings, edit(candidate) {
       candidate.identity = { rules: [], billPaymentPayees: [] };
       candidate.payload.accounts[0].balance = bills;
@@ -52,6 +70,7 @@ try {
     } });
     const { data, report } = Live.fromObservation(input);
     data.debts = withInventedCards(input.asOf, data.debts);
+    if (flagged) flagPairs(data, rows);
     editData(data);
     const advice = Forecast.recommend(data.plan, input.asOf, Forecast.budgetRecommendInputs(data));
     const active = advice.payPeriodViews.find(view => view.role === 'active');
@@ -110,13 +129,35 @@ try {
   assert.equal(card(one).balance, 460);
   assert.equal(card(one).pending, 0);
 
-  // ── The witness: one posted and one pending 60, flagged by the observer. ──
+  // ── An unlinked look-alike pair is two purchases: 60 posted and 60 pending. ──
+  {
+    const pair = scenario(twin(60), { flagged: false });
+    const { coverage, active } = pair;
+    assert.equal(pair.data.liveOverlay.currentPeriodActuals.transactions.filter(tx => tx.pendingPostedDuplicate === true).length, 0,
+      'the observer flags neither copy of an unlinked card pair');
+    assert.equal(coverage.status, 'ready');
+    assert.equal(coverage.estimateBasis, undefined, 'two purchases, not one unresolved replacement');
+    assert.equal(coverage.reservedCash, 120, 'both purchases are held: 60 + 60');
+    assert.equal(groceries(pair).spent, 120, 'the Budget counts both');
+    assert.equal(active.stackSummary.credit.lines.find(row => row.id === 'travelvisa').spent.amount, 120, 'the card counts both');
+    assert.deepEqual([card(pair).balance, card(pair).pending], [460, 60], 'posted 400 + 60, and 60 pending');
+    // Bills 500 − 25 minimum − 30 groceries left (150 − 120) − 120 held = 325.
+    assert.equal(active.fromTodayFunding.availableNow, 325);
+    // 120 of purchases is above the 25 minimum and inside the 150 allowance: 1,000 − 150 = 850.
+    assert.equal(active.stackSummary.surplus.amount, 850);
+    // 100 + 100 is above the 150 allowance. Bills 500 − 25 − 0 − 200 = 275; Surplus 1,000 − 200 = 800.
+    const over = scenario(twin(100), { flagged: false });
+    assert.equal(over.active.fromTodayFunding.availableNow, 275, 'both purchases leave available now');
+    assert.equal(over.active.stackSummary.surplus.amount, 800, 'both purchases leave Surplus: the larger of 150 budgeted and 200 spent');
+  }
+
+  // ── The witness: one posted and one pending 60, flagged as one unresolved replacement. ──
   const witness = scenario(twin(60));
   {
     const { coverage, active, advice } = witness;
     const flagged = witness.data.liveOverlay.currentPeriodActuals.transactions
       .filter(tx => tx.pendingPostedDuplicate === true);
-    assert.equal(flagged.length, 2, 'the observer flags exactly the posted and the pending copy');
+    assert.equal(flagged.length, 2, 'exactly the posted and the pending copy carry the flag');
     assert.equal(coverage.status, 'ready', 'one bounded twin no longer withholds card coverage');
     assert.equal(coverage.trust, 'estimated');
     assert.equal(coverage.estimateBasis, TWIN);
@@ -126,10 +167,9 @@ try {
     // Upper bound: both possible unpaid charges, never posted balance plus pending.
     assert.equal(coverage.reservedCash, 60 + 60);
     assert.equal(coverage.purchases.filter(row => row.replacementUnresolved === true).length, 2);
-    // #1676 stands: the card keeps its posted balance and pending stays unknown.
+    // The card keeps its posted balance. The observer read the unlinked pending copy as its own 60 pending purchase.
     assert.equal(card(witness).balance, 460, 'posted card balance stays posted');
-    assert.equal(card(witness).pendingUnknown, true, 'pending stays unknown');
-    assert.notEqual(card(witness).pending, 60, 'the pending copy is never re-added as known pending');
+    assert.equal(card(witness).pending, 60, 'the pending copy is one pending purchase, once');
     // Budget counts the posted copy once; neither copy is shown as a purchase still to cover.
     assert.equal(groceries(witness).spent, 60);
     for (const row of groceries(witness).recon) {
@@ -141,8 +181,8 @@ try {
     assert(advice.currentPeriodAction.bills.some(bill => bill.id === 'travel' && bill.remaining === 25),
       'the scheduled minimum is still an independent fact');
     assert.equal(active.stackSummary.surplus.terms.income, 1000);
-    // Groceries stay inside the 150 allowance. The unpaid 25 minimum still counts: 1,000 − 25 − 150 = 825.
-    assert.equal(active.stackSummary.surplus.amount, 1000 - 25 - 150, 'either reading leaves groceries inside 150');
+    // Groceries stay inside the 150 allowance and are above the 25 minimum (rule 3.8): 1,000 − 150 = 850.
+    assert.equal(active.stackSummary.surplus.amount, 1000 - 150, 'either reading leaves groceries inside 150');
     assert.notEqual(active.stackSummary.surplus.trust, 'calculated');
     assert.equal(active.stackSummary.credit.lines.find(row => row.id === 'travelvisa').spent.amount, 60);
     // From today, when its own gates allow it, is never above the cautious bound.
@@ -250,9 +290,8 @@ try {
     const crossing = scenario(twin(100));
     assert.equal(crossing.coverage.estimateBasis, TWIN);
     assert.equal(crossing.coverage.reservedCash, 200);
-    // Balance After Deductions depends on the reading here: 825 for one charge
-    // (1,000 − 25 − 150; the charge is inside the allowance and the minimum stays),
-    // 775 for two (1,000 − 25 − 200). Neither is published from the twin, and nothing funds from it.
+    // Balance After Deductions depends on the reading here: 850 for one charge (1,000 − 150; the charge is inside the
+    // allowance), 800 for two (1,000 − 200). Neither is published from the flagged twin, and nothing funds from it.
     const packet = packetOf(crossing);
     assert.equal(packet.forecast.predictedEndingBalance.status, 'unavailable');
     assert.equal(packet.forecast.payPeriodTotals.status, 'unavailable');

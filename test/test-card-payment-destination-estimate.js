@@ -95,7 +95,8 @@ const degradedShape = (s, why, { amount = 105, from = 'chequing-a', count = 1, c
   const f = s.period.fromTodayFunding;
   check(f.availableNow === null && f.status === 'unavailable' && f.reason === 'Card payments to match',
     why + ': available now is withheld while a payment is unnamed');
-  check(s.period.plannedPeriodClose != null && s.period.plannedPeriodCloseTrust === 'estimated', why + ': the close is estimated');
+  // The planned close is withheld with it, as test/test-fix-s1-plan-figures-unmatched-payment.js requires (its WITHHELD list).
+  check(s.period.plannedPeriodClose === null, why + ': the planned close is withheld');
   const pa = s.advice.paydayAllocation;
   check(pa.paydayShellTrust.available === 'estimated' && pa.paydayShellTrust.household === 'estimated',
     why + ': payday available and household allowance are estimated');
@@ -278,8 +279,19 @@ console.log('8. The assistant packet: forward walks withheld, the rest estimated
   check(p.forecast.horizon.minBalance === null && p.forecast.horizon.minDate === null, 'the projected low point is withheld');
   check(p.forecast.facilityCrossings.status === 'unavailable' && est(p.forecast.facilityCrossings), 'facility crossings are withheld');
   check(p.forecast.trust === 'estimated' && est(p.forecast), 'the forecast block is estimated, basis and To-confirm count named');
-  check(p.forecast.currentPeriodAction.trust === 'estimated' && p.forecast.currentPeriodAction.weeklyCap === 165,
-    'currentPeriodAction.weeklyCap (165, below the true 230) is tagged estimated');
+  // The weekly cap is a spending permission: withheld (amendment 3.3, decision 4, quoted at the top).
+  // Read with the invented card evidence: without it the cap is null for every payment, and this check could not fail.
+  // Named: 230, the true cap this check has always been compared with (not re-derived here). Unnamed: withheld.
+  const actionOf = rows => {
+    const input = world(rows);
+    const { data } = Live.fromObservation(input);
+    data.debts = require('./lib/invented-card-evidence').withInventedCards(input.asOf, data.debts);
+    return Assistant.buildPacket({ data, periods: null, questionsMarkdown: '' }).forecast.currentPeriodAction;
+  };
+  check(p.forecast.currentPeriodAction.trust === 'estimated', 'the currentPeriodAction block stays estimated');
+  check(actionOf([purchase, cashLeg(105, { notes: TRAVEL })]).weeklyCap === 230, 'named: the weekly cap is published');
+  check(actionOf([purchase, cashLeg(105)]).weeklyCap === null,
+    'currentPeriodAction.weeklyCap is withheld while the payment is unnamed');
   check(p.current.spendableHouseholdCash.trust === 'unknown' && est(p.current.spendableHouseholdCash),
     'a section already tagged unknown stays unknown (never more certain), with the disclosure');
   const credit = p.current.creditRepayments;

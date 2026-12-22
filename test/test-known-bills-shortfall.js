@@ -89,12 +89,17 @@ try {
   const ambiguous = scenario(5, 10, { extraRows: [['bills', 20, null, 'cash']] });
   // #2250 (Dale, 2026-12-07): an unconfirmed payment alone no longer withholds the page. Coverage publishes as an
   // estimate, the payment counts toward no card, the whole reserve stays set aside, and no cash is created.
+  // Amendment 3.3, decision 4: "Unchanged and strict: no spending permission, transfer or sweep amount, and no card
+  // minimum marked paid, from unidentified evidence. Money that can be moved follows the real account balance. Saved
+  // history is immutable."
+  // Available now is treated as a figure of that kind: it is withheld while a card payment is unnamed.
   assert.equal(ambiguous.coverage.status, 'ready', 'an unconfirmed payment alone keeps coverage live');
   assert.equal(ambiguous.coverage.trust, 'estimated', 'it is an estimate, never calculated or verified');
   assert.equal(ambiguous.coverage.estimateBasis, 'card-payment-destination-unconfirmed');
   assert.deepEqual(ambiguous.coverage.issues, []);
   assert.equal(ambiguous.coverage.reservedCash, 10, 'the full reserve stays set aside');
-  assert.equal(ambiguous.active.fromTodayFunding.availableNow, 0, 'the unconfirmed payment creates no optimistic cash');
+  assert.equal(ambiguous.active.fromTodayFunding.availableNow, null, 'available now is withheld: the unnamed payment creates no cash');
+  assert.equal(ambiguous.active.fromTodayFunding.status, 'unavailable');
 
   const legacy = scenario(5, 10, { editInput(input) { delete input.data.plan.cardPurchaseCoverage.rule; } });
   assert.equal(legacy.coverage.status, 'unavailable', 'explicit-record coverage keeps its gate');
@@ -148,15 +153,15 @@ try {
 
     // The card purchase, Budget and Credit offset reconcile without using the
     // Bills shortfall or available cash. The waterfall keeps the same terms.
-    // The purchase, when there is one, sits inside the 150 groceries hold. It does not cancel the unpaid
-    // 25 minimum (OD-088). Surplus is 1,000 − 25 − 150 = 825 either way. Ruling E reduced the minimum by
-    // the purchase and published 835 when that purchase was 10.
+    // The purchase, when there is one, sits inside the 150 groceries hold.
+    // Rule 3.8, one card, one hold (public/forecast-card-period.js): "A 10 purchase under a 25 minimum deducts 15 (25 in
+    // all); a purchase at or above the minimum deducts 0."
+    // No purchase: 1,000 − 150 − 25 = 825. A purchase of 10: 1,000 − 150 − 15 = 835.
     const stack = active.stackSummary;
     const cardSpent = view => view.stackSummary.credit.lines.find(row => row.id === 'travelvisa').spent.amount;
     assert.equal(cardSpent(active), reserve > 0 ? reserve : cardSpent(noCharges.active));
     assert.equal(active.householdBudget.find(row => row.id === 'groceries').spent, reserve);
-    // 1,000 − 25 − 150 = 825. The purchase does not reduce the unpaid minimum.
-    assert.equal(stack.surplus.amount, 1000 - 25 - 150);
+    assert.equal(stack.surplus.amount, reserve === 10 ? 835 : 825);
     const page = { URLSearchParams,
       document: { addEventListener() {}, getElementById() { return null; } } };
     page.window = page;
