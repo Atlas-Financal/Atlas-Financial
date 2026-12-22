@@ -67,6 +67,7 @@ module.exports = function proof({ J, World, ID, ROW, rowOf, usd, facts, say, fou
     openBreak('a line of credit payment becomes neutral', '2026-12-02', 'Surplus after deductions', p => { p.lines.credit -= 7000; p.lines.surplus += 7000; p.chips[p.key] += 7000; }),
     openBreak('an early minimum is held again when due', '2026-11-06', 'Credit held back', p => { p.lines.credit += 5500; }),
     openBreak('the bare 71.20 is taken for the gas bill', '2026-11-10', 'bill gas due 11-10', p => { Object.assign(p.bills['gas@2026-11-10'], { paid: true, amount: 7120 }); }),
+    openBreak('a payment that repays earlier purchases comes off again', '2026-11-30', 'Surplus after deductions', p => { p.lines.credit += 870; p.lines.surplus -= 870; p.chips[p.key] -= 870; }),
     openBreak('a part-paid bill has its two amounts swapped', '2026-12-03', 'bill phone due 12-03', p => setPart(p.bills['phone@2026-12-03'], 3800, 5000)),
     openBreak('last period\'s bill is held again', '2026-12-05', 'no bill listed that is not due in this period', p => { p.bills['phone@2026-12-03'] = { text: 'phone', amount: 3800, paid: false, part: {} }; }),
     openBreak('a movement has the wrong amount', '2026-11-20', 'Bills account list: every movement once, in or out', p => { p.account.rows[0].amount += 100; }),

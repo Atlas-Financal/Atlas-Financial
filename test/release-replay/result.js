@@ -44,11 +44,13 @@ const CAUSES = [
   ['An account a day behind goes blank', f => f.day === '2026-12-18' && f.what === 'cash in spend'],
   ['A returned purchase stays in the card\'s own spent', f => f.what === 'travel spent' && f.period === 2],
   ['Interest typed in late is missing from the card\'s own spent', f => f.what === 'triangle spent' && f.period === 5],
+  ['Card money nobody has named is missing from the Credit heading', f => /^Credit heading/.test(f.what)],
+  ['Goal purchases not yet repaid are shown as free savings', f => f.what === 'Savings unallocated' && f.period === 3],
   ['A minimum paid in part blanks the line of credit balance', f => f.what === 'line balance owed' && f.period === 6],
   ['A closed period loses its figures or changes', f => ofClosed(f)],
   ['A banned word is shown, or a detail sheet does not open', f => /"estimated"|detail sheet/.test(f.what)],
   ['Totals that only follow from the lines above', (f, day) => f.why === 'follows from the lines above'
-    || (f.what === 'Budget line' && day.some(x => /^spent on/.test(x.what))) || (/^Bills (line|card, paid)/.test(f.what) && day.some(x => /^bill /.test(x.what)))],
+    || (/^Budget (line|heading, spent)$/.test(f.what) && day.some(x => /^spent on/.test(x.what))) || (/^Bills (line|card, paid)/.test(f.what) && day.some(x => /^bill /.test(x.what)))],
 ];
 const ofClosed = f => /^closed p|actual surplus$/.test(f.what);
 const OTHER = 'Not matched to a known cause';

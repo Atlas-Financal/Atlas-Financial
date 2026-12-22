@@ -53,7 +53,6 @@ const ROW = { Groceries: 'groceries', Restaurants: 'restaurants', Fuel: 'fuel', 
 const rowOf = cat => ROW[cat] || 'other-spending';
 
 // ------------------------------------------------------------------ failures
-const apart = []; // a rule the owner has not settled: shown with both answers, scored neither way
 const found = []; // one per day: { day, period, id, what, expected, shown, why, gap }
 let today = null, checks = 0;
 const covered = new Set(), checked = new Set();
@@ -123,13 +122,10 @@ function openPeriod(p, day, asOf) {
     ['BILL-02', 'Bills line', l.bills, e.bills.total, -1], ['PAY-01,BILL-01', 'Mortgage line', l.mortgage, e.mortgage, -1], ['BUD-04', 'Budget line', l.budget, e.budget.line, -1],
     ['CARD-06,CARD-07', 'Credit held back', l.credit, e.credit.total, -1], ['CARD-04', 'unnamed card payments', sum(p.unnamed, u => u.amount), e.credit.unnamed, -1]];
   let moved = 0;
-  const question = J.RULE_QUESTION[asOf];
   for (const [id, what, shown, want, sign] of lines) {
-    if (question && what === 'Credit held back') { apart.push({ day, what, answers: question.credit, shown }); continue; }
     if (!money(id, what, shown, want, n, { exact: true, why: what === 'Budget line' && shown !== null ? explain(shown - want, seen) : '' }) && shown !== null) moved += sign * (shown - want);
   }
-  if (question) apart.push({ day, what: 'Surplus after deductions', answers: question.surplus, shown: l.surplus });
-  else money('SUR-01' + (day === World.DAY_BEHIND.day ? ',REL-02' : ''), 'Surplus after deductions', l.surplus, e.surplus, n,
+  money('SUR-01' + (day === World.DAY_BEHIND.day ? ',REL-02' : ''), 'Surplus after deductions', l.surplus, e.surplus, n,
     { exact: true, why: l.surplus !== null && l.surplus - e.surplus === moved ? 'follows from the lines above' : '' });
 
   // The page adds up on its own terms, and each line equals its own card.
@@ -411,11 +407,11 @@ async function replay() {
   await feed.close();
 
   if (last === stop) check('SUR-01', 'every address Atlas asked for exists in the invented feed', !feed.unknown.length, 'none missing', feed.unknown.join(', '), 6);
-  return { days, checks, found, apart, covered: [...covered], checked: [...checked] };
+  return { days, checks, found, covered: [...covered], checked: [...checked] };
 }
 
 const git = (...args) => { try { return execFileSync('git', ['-C', World.ROOT, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return 'unknown'; } };
-function report({ days, checks, found, apart, covered, checked }, seconds) {
+function report({ days, checks, found, covered, checked }, seconds) {
   const daily = Result.causes(found), all = Result.lines(daily), causes = Result.causeSummary(daily);
   for (const period of J.PERIODS.filter(p => p.start <= stop)) {
     const own = all.filter(f => f.period === period.n);
@@ -423,14 +419,12 @@ function report({ days, checks, found, apart, covered, checked }, seconds) {
     for (const f of own) Atlas.say('  ' + Result.lineText(f));
   }
   const ofClosed = all.filter(f => Result.ofClosed(f)).length;
-  if (apart.length) Atlas.say('\nA RULE QUESTION WITH THE OWNER, scored neither way: a payment on an everyday card beyond what it bought this period');
-  for (const a of apart) Atlas.say(`  ${a.day} | ${a.what} | ${usd(a.answers[0])} if the extra stays out, ${usd(a.answers[1])} if it comes off | shown ${usd(a.shown)}${a.answers.includes(a.shown) ? '' : ', which is neither'}`);
   Atlas.say('\nBY CAUSE');
   for (const c of causes) Atlas.say(`  ${String(c.failures).padStart(3)} failures on ${String(c.days).padStart(2)} days | ${c.cause} | ${c.scenarios.join(' ')}`);
   const changes = git('status', '--porcelain');
   const result = { schema: 'atlas-release-replay/v1', root: World.ROOT, commit: git('rev-parse', 'HEAD') + (changes && changes !== 'unknown' ? ' with local changes' : ''),
     journal: createHash('sha256').update(fs.readFileSync(path.join(__dirname, 'journal.js'), 'utf8').replaceAll('\r\n', '\n')).digest('hex'), first: J.PERIODS[0].start, last: stop,
-    extraPaymentLowersSurplus: J.EXTRA_PAYMENT_LOWERS_SURPLUS, days, checks, seconds, scenarios: [...new Set(covered)].sort(), causes, apart, closedPeriodFailures: ofClosed, failures: all, daily, checked };
+    extraPaymentLowersSurplus: J.EXTRA_PAYMENT_LOWERS_SURPLUS, days, checks, seconds, scenarios: [...new Set(covered)].sort(), causes, closedPeriodFailures: ofClosed, failures: all, daily, checked };
   const file = path.resolve(option.out || path.join(os.tmpdir(), 'release-replay-result.json'));
   fs.writeFileSync(file, JSON.stringify(result, null, 1) + '\n');
   Atlas.say(`\n${all.length ? 'FAIL' : 'PASS'}: ${days} days, ${checks} checks, ${all.length} failures (${ofClosed} on closed periods, ${all.length - ofClosed} on the open one), ${causes.length} causes, ${seconds} s`);
@@ -452,12 +446,12 @@ async function parts() {
   const done = [], waiting = PARTS.map((_, i) => i);
   const lane = async () => { while (waiting.length) { const i = waiting.shift(); done[i] = await one(i + 1); } };
   await Promise.all(Array.from({ length: Math.min(Number(option['at-once']) || PARTS.length, PARTS.length) }, lane));
-  return done.reduce((a, b) => ({ days: a.days + b.days, checks: a.checks + b.checks, found: [...a.found, ...b.found], apart: [...a.apart, ...b.apart], covered: [...a.covered, ...b.covered], checked: [...a.checked, ...b.checked] }));
+  return done.reduce((a, b) => ({ days: a.days + b.days, checks: a.checks + b.checks, found: [...a.found, ...b.found], covered: [...a.covered, ...b.covered], checked: [...a.checked, ...b.checked] }));
 }
 async function main() {
   const began = process.hrtime.bigint();
   if (option.proof) {
-    const again = () => { found.length = apart.length = 0; checked.clear(); frozen.clear(); evening = null; };
+    const again = () => { found.length = 0; checked.clear(); frozen.clear(); evening = null; };
     process.exitCode = require('./proof')({ J, World, ID, ROW, rowOf, usd, facts, say: Atlas.say, found, again, openPeriod, closedPeriod, noBetter, on: day => { today = day; }, setEvening: x => { evening = x; } }) ? 0 : 1;
     return;
   }

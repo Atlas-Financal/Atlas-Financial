@@ -486,13 +486,21 @@ const CLOSED = {
 };
 const LATE = { period: 4, from: '2026-12-20', budget: 106475, was: 102365 };
 
-// A RULE QUESTION WITH THE OWNER, scored neither way. A payment on an everyday card is larger than what that card bought this
-// period: does the extra come off Surplus? Both answers, typed by hand.
-//   Nov 30 and Dec 1: Travel bought 91.30 and was paid 100.00, so 8.70 more.   929.91, or 929.91 - 8.70 = 921.21
-//   Dec 28 and 29: Cash Back bought 47.75 + 95.10 = 142.85 and was paid 150.00, so 7.15 more.   923.50, or 916.35
-const RULE_QUESTION = {
-  '2026-11-30': { credit: [7000, 7870], surplus: [92991, 92121] }, '2026-12-01': { credit: [7000, 7870], surplus: [92991, 92121] },
-  '2026-12-28': { credit: [1240, 1955], surplus: [92350, 91635] }, '2026-12-29': { credit: [1240, 1955], surplus: [92350, 91635] },
+// A payment on an everyday card larger than what that card bought this period. Settled: a payment from Bills that repays
+// purchases an earlier period already counted takes nothing off again. That holds only while the card still owes such
+// purchases, so the self-check works out what each card carried into the period. Typed by hand:
+//   Nov 30 and Dec 1: Travel bought 91.30 and was paid 100.00, so 8.70 more; it carried in 83.10 + 359.64 - 100.00 = 342.74.
+//     Credit is the line of credit's 70.00.   Surplus 929.91
+//   Dec 28 and 29: Cash Back bought 47.75 + 95.10 = 142.85 and was paid 150.00, so 7.15 more; it carried in
+//     25.65 + 342.90 - 150.00 + 192.40 - 100.00 + 443.10 - 150.00 = 604.05.   Credit 12.40, Surplus 923.50
+const REPAYS_EARLIER = {
+  '2026-11-30': { card: 'travel', extra: 870, carried: 34274, credit: 7000, surplus: 92991 }, '2026-12-01': { card: 'travel', extra: 870, carried: 34274, credit: 7000, surplus: 92991 },
+  '2026-12-28': { card: 'cashback', extra: 715, carried: 60405, credit: 1240, surplus: 92350 }, '2026-12-29': { card: 'cashback', extra: 715, carried: 60405, credit: 1240, surplus: 92350 },
+};
+// What an everyday card has bought and not repaid, goal purchases aside, over the days from..to.
+const unrepaid = (card, day, from, to) => {
+  const seen = LINES.filter(l => !l.goal && l.d >= from && l.d <= to && counts(l, day));
+  return sum(seen.filter(l => l.what === 'buy' && l.from === card)) - sum(seen.filter(l => l.what === 'cardpay' && l.to === card));
 };
 
 function selfCheck() {
@@ -506,7 +514,14 @@ function selfCheck() {
       savings(period.end).stock, closedSurplus(period, day)]);
   }
   for (const day of ['2026-11-22', '2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27']) same('unallocated on ' + day, 114000, savings(day).unallocated);
-  for (const [day, both] of Object.entries(RULE_QUESTION)) { const e = expected(day); same('rule question on ' + day, [both.credit[0], both.surplus[0]], [e.credit.total, e.surplus]); }
+  for (const [day, typed] of Object.entries(REPAYS_EARLIER)) {
+    const e = expected(day), { start } = periodOf(day);
+    same('payment beyond this period on ' + day, [typed.extra, typed.carried, typed.credit, typed.surplus],
+      [-unrepaid(typed.card, day, start, day), unrepaid(typed.card, day, '0000', addDays(start, -1)), e.credit.total, e.surplus]);
+  }
+  // The same on every other day: no everyday card is ever paid more than it owes for purchases.
+  for (let day = PERIODS[0].start; day <= LAST_DAY; day = addDays(day, 1)) for (const card of ['travel', 'cashback'])
+    if (unrepaid(card, day, '0000', day) < 0) problems.push(`${card} is paid more than it ever bought on ${day}`);
   for (const [day, [credit, surplus, owes]] of Object.entries(LINE_DAYS)) {
     const e = expected(day), got = [e.credit.total, e.surplus, balance('line', day)];
     if (e.credit.unnamed || String(got) !== String([credit, surplus, owes])) problems.push(`line of credit on ${day}: typed ${[credit, surplus, owes]}, worked out ${got}, unnamed ${e.credit.unnamed}`);
@@ -527,7 +542,7 @@ function selfCheck() {
 }
 
 module.exports = { EXTRA_PAYMENT_LOWERS_SURPLUS, OPENING, PERIODS, LAST_DAY, BEFORE, OPEN, OWED, TARGETS, TARGET_CHANGE, targetsOn, GOALS, PAY, SECOND_DUE, BILLS, MINIMUMS,
-  LINES, HAND, LATE, RULE_QUESTION, addDays, periodOf, balance, expected, closed, closedSurplus, savings, selfCheck, seenFrom, seenTo };
+  LINES, HAND, LATE, addDays, periodOf, balance, expected, closed, closedSurplus, savings, selfCheck, seenFrom, seenTo };
 
 if (require.main === module) {
   const problems = selfCheck();
