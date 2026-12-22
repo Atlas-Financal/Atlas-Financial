@@ -500,7 +500,7 @@ const REPAYS_EARLIER = {
 // What an everyday card has bought and not repaid, goal purchases aside, over the days from..to.
 const unrepaid = (card, day, from, to) => {
   const seen = LINES.filter(l => !l.goal && l.d >= from && l.d <= to && counts(l, day));
-  return sum(seen.filter(l => l.what === 'buy' && l.from === card)) - sum(seen.filter(l => l.what === 'cardpay' && l.to === card));
+  return sum(seen.filter(l => l.what === 'buy' && l.from === card)) - sum(seen.filter(l => l.what === 'cardpay' && l.to === card && !(l.named > day)));
 };
 
 function selfCheck() {
@@ -519,7 +519,8 @@ function selfCheck() {
     same('payment beyond this period on ' + day, [typed.extra, typed.carried, typed.credit, typed.surplus],
       [-unrepaid(typed.card, day, start, day), unrepaid(typed.card, day, '0000', addDays(start, -1)), e.credit.total, e.surplus]);
   }
-  // The same on every other day: no everyday card is ever paid more than it owes for purchases.
+  // The same on every other day: no everyday card is paid more than it owes for purchases. A payment counts once it is named; until
+  // then it lowers Surplus in full. (Nov 10: 150.00 against 90.45 owed. Named on Nov 12, when 118.60 more makes 209.05 owed.)
   for (let day = PERIODS[0].start; day <= LAST_DAY; day = addDays(day, 1)) for (const card of ['travel', 'cashback'])
     if (unrepaid(card, day, '0000', day) < 0) problems.push(`${card} is paid more than it ever bought on ${day}`);
   for (const [day, [credit, surplus, owes]] of Object.entries(LINE_DAYS)) {
