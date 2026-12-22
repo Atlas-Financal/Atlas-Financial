@@ -401,6 +401,27 @@ function readingPeriod(data) {
   return period ? { start: period.start, end: period.end } : null;
 }
 
+// CROSS-1-P (Amendments 3.1-1, 3.1-3; TL D165): a card whose feed has not answered since the last picture (no sync evidence today, or a
+// sync day before today and no later than the one that picture had) keeps the rows that picture showed and this reading lacks, so its
+// silence never raises Surplus. Only a row's own reference says that it is still there: equal or larger new rows never stand for it. Once
+// the feed has answered, lostPurchases below judges a missing row (F1); a card that never had a feed is never kept.
+function withKnownCardRows(held, data) {
+  const packet = data?.liveOverlay?.currentPeriodActuals, before = held?.data?.liveOverlay?.currentPeriodActuals;
+  if (![packet, before].every(p => Array.isArray(p?.transactions) && Array.isArray(p.syncEvidence)) || data.liveOverlay.retainedRefresh) return data;
+  const period = readingPeriod(data), prior = readingPeriod(held.data);
+  if (!period || period.start !== prior?.start || period.end !== prior.end) return data;
+  const answered = p => p.syncEvidence.filter(row => row.role === 'revolving-credit' && row.syncEvidence === 'proven')
+    .map(row => [row.id, Forecast.addDays(p.observationAsOf, -(row.cardLagDays || 0))]);
+  const today = new Map(answered(packet)), silent = [...new Map([...(before.answeredCards || []), ...answered(before)])]
+    .filter(([id, day]) => !today.has(id) || (today.get(id) < packet.observationAsOf && today.get(id) <= day));
+  if (!silent.length) return data;
+  const now = new Set(packet.transactions.map(row => row.coverageRef));
+  const kept = silent.flatMap(([id]) => before.transactions.filter(row => row.atlasAccountId === id && row.date >= period.start
+    && row.date <= period.end && row.coverageRef && !now.has(row.coverageRef)));
+  return { ...data, liveOverlay: { ...data.liveOverlay, currentPeriodActuals: { ...packet, answeredCards: silent,
+    transactions: [...packet.transactions, ...structuredClone(kept).map(row => ({ ...row, id: 'kept-' + row.coverageRef }))] } } };
+}
+
 function lastKnownCardActivity(previous, display, current) {
   if (!display.householdAccountId || !current) return null;
   const { context, householdAccountId, data, checkedAt } = display;
@@ -546,6 +567,8 @@ function create() {
     && (accountId == null || entry.householdAccountId === accountId);
   const eligible = (entry, context, accountId) => !!entry && !unconfirmed(entry) && entry.credentialSource === 'env'
     && same(entry, context, accountId);
+  const withKnownRows = (context, accountId, data) =>
+    withKnownCardRows([slot?.display, slot?.clearDisplay].find(entry => eligible(entry, context, accountId)), data);
   // What a new reading is judged against: the compatible pictures this process can serve in its place, plus
   // that delivery. With no such picture nothing is judged, so a refusal can never leave the page blank.
   // LANE-B3: `served` marks the picture a refusal serves on the page (server-live-refresh retainedDisplay, page
@@ -605,6 +628,7 @@ function create() {
     // The purchases already observed in this pay period that the new reading lost without a linked explanation:
     // those of the held pictures, the session-only delivery, and the ones a lower install lost (LANE-B3 carried).
     lostPurchases(context, accountId, data, checkedAt, cashEvidenceAt) {
+      data = withKnownRows(context, accountId, data);
       const current = periodPurchases(data), held = heldEvidence(context, accountId);
       if (!current || !held.length) return [];
       const refs = new Set([...held.flatMap(entry => entry.purchases?.start === current.start
@@ -761,6 +785,7 @@ function create() {
         ...(openings ? { savingsItemOpenings: structuredClone(openings) } : {}) } };
     },
     withLastKnownCardActivity(context, householdAccountId, checkedAt, data) {
+      data = withKnownRows(context, householdAccountId, data);
       const budget = slot?.previousBudget;
       if (budget?.review && budget.householdAccountId === householdAccountId && isDeepStrictEqual(budget.context, context)
           && data?.liveOverlay?.applied && !data.liveOverlay.retainedRefresh && checkedAt === data.liveOverlay.fetchedAt
@@ -790,6 +815,7 @@ function create() {
         && completeTransactionCohort(display.data)
         && display.checkedAt === evidence.payload?.fetchedAt
         ? structuredClone(display) : null;
+      if (retained) retained.data = withKnownRows(retained.context, retained.householdAccountId, retained.data);
       const nextDisplay = retained || (display === undefined || incompleteCandidate ? slot?.display || null : null);
       // The clear slot follows the display slot, except that a withheld
       // publication keeps the earlier clear picture. When the display slot

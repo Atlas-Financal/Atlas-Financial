@@ -24,6 +24,10 @@
   // Conflicting category evidence can veto gross payment claims, but
   // does not prove that a purchase can be removed from the budget.
   const possibleReturns = new WeakSet();
+  // The card's own receipt of a payment an issuer return cancelled: listed as a movement, never paid back and never spending.
+  const cancelledReceipts = new WeakSet();
+  // Per earlyMinimumPayments result, by card: what Bills still shows due on the one occurrence whose payment was reversed.
+  const reopenedRemainders = new WeakMap();
   // LANE-A2 (3.3(2), 3.8): a pending card row whose posted look-alike twin no link ties to it (primitives.lookalikeTwin).
   // Both count as spending; only the amount common to every resolution of the pair offsets the card minimum. Internal.
   const lookalikeTwins = new WeakSet();
@@ -195,7 +199,14 @@
   const payerCoverageRefOf = payment => payerCoverage.get(payment) ?? null;
   const doubtsCard = (payment, id) => { const ids = unconfirmedDoubt.get(payment); return !ids || ids.includes(id); };
   // The paying account owns this figure. Card postings, allocations and balances cannot establish who sent a payment.
-  function periodPayerPayments(packet, start, through, observed, primitives, end, unpairedLater, plan) {
+  // `returned` (the card ledger's, in-process): the payments an issuer return cancelled. The debit and its receipt are out of
+  // every figure here, once; the debit stays in the card's list of payments sent. Cash an issuer return explains is that
+  // card's own and puts no other card in doubt.
+  function periodPayerPayments(source, start, through, observed, primitives, end, unpairedLater, plan, returned) {
+    const packet = returned && Array.isArray(source?.transactions)
+      ? { ...source, transactions: source.transactions.filter(tx => !(tx
+        && (returned.refs.has(tx.coverageRef) || returned.cashBack.has(tx.coverageRef)))) } : source;
+    const cancelled = [...(returned?.debits.values() || [])].filter(row => row.date >= start && row.date <= through);
     const unconfirmedPayments = [];
     // The HELOC is paid from Bills like a card (Dale, #821 7161929211), so it has a paying-side bucket too.
     const byCard = new Map(cardIdentities.concat([['heloc']]).map(([id]) => [id, { cents: 0, reasons: new Set(), gaps: new Set(), debits: [] }]));
@@ -358,7 +369,7 @@
         && (row.fields?.last_fetch === true || row.fields?.plaid_last_successful_update === true)
         && syncRows.filter(other => other?.id === row.id).length === 1);
       const { assigned, unassigned, debitSeen } = walk(byCard, globalGaps);
-      payerObserved ||= debitSeen;
+      payerObserved ||= debitSeen || cancelled.length > 0;
       const protectMinimum = (tx, cardId, value) => {
         const owner = unpairedLater?.get(tx);
         // A premature marker rules out this debit even without an issuer
@@ -479,7 +490,7 @@
       const figures = { payerPaid: postedFigure, ...(ignoredHere ? { payerIgnoredPaymentLike: true } : {}),
         ...(pending.cents || pending.gaps.size ? { payerPaidIncludingPending: pendingFigure } : {}),
         ...(id === 'heloc' ? {} : { payerActivity: {
-          posted: activity(byCard.get(id).debits, postedFigure),
+          posted: activity(byCard.get(id).debits.concat(cancelled.filter(row => row.account === id)), postedFigure),
           pending: pendingObserved ? activity(pending.debits, pendingFigure) : null,
         } }) };
       if (issuerMinimums === undefined) return figures;
@@ -503,8 +514,8 @@
   }
   // #2440. Only the posted, allocation-aware figure can prevent a
   // previously settled minimum from reappearing after payday.
-  function closedPayer(packet, start, end, primitives, exclusions) {
-    const payer = periodPayerPayments(packet, start, end, true, primitives, end, exclusions);
+  function closedPayer(packet, start, end, primitives, exclusions, returned) {
+    const payer = periodPayerPayments(packet, start, end, true, primitives, end, exclusions, null, returned);
     return id => {
       if (!cardIdentities.some(([card]) => card === id)) return null;
       const paid = minimumPayerFigure(payer.figures(id).payerPaid);
@@ -589,7 +600,7 @@
     const fullCoverage = packetCurrent && ledgerValid && covered(packet.transactionCoverage)
       && date(packet.coverageStart) && date(packet.coverageThrough)
       && packet.coverageStart <= start && packet.coverageThrough >= through;
-    const payer = periodPayerPayments(packet, start, through, windowKnown && through && (fullCoverage || !!peers), primitives, end, paymentAllocations?.unpairedLater, plan);
+    const payer = periodPayerPayments(packet, start, through, windowKnown && through && (fullCoverage || !!peers), primitives, end, paymentAllocations?.unpairedLater, plan, paymentAllocations?.returned);
     // The quiet-card zero (currentPurchaseRepayment) needs every outgoing Bills debit in the period accounted for: it is
     // either assigned by an explicit authoritative card note to another card (the note's own destination, not by amount), or Lunch Money marks
     // the row reviewed. The observer's literal bit savingsSpendReviewUncertain === false is the only reviewed evidence; a
@@ -815,7 +826,11 @@
           && tx.savingsPostingEvidence === 'posted' && tx.pendingPostedAmbiguous !== true && tx.pendingPostedDuplicate !== true
           && tx.contradictoryEvidence !== true ? acceptedRefunds?.get(tx.coverageRef) : null;
         const matchedRefund = !!accepted && accepted.cents === -value && accepted.originalDate >= start && accepted.originalDate <= end;
-        const kind = classification?.reason === 'card-return-conflict' ? 'payment-return-conflict'
+        // The card ledger tied this row to one cancelled payment: it is that payment's receipt, or the return itself.
+        const cancelledReceipt = id !== 'heloc' && value < 0 && paymentAllocations?.returned?.refs.has(tx.coverageRef) === true;
+        const tiedReturn = id !== 'heloc' && value > 0 && paymentAllocations?.returned?.returns.has(tx.coverageRef) === true;
+        const kind = cancelledReceipt || tiedReturn ? 'movement-unconfirmed'
+          : classification?.reason === 'card-return-conflict' ? 'payment-return-conflict'
           : ['payment', 'card-payment', 'bill-payment'].includes(hint) || tx.cardPaymentIdentity === true || issuerReceipt ? 'payment'
           : rewardsRedemption ? 'rewards-redemption'
           : matchedRefund ? 'refund'
@@ -824,7 +839,7 @@
           : value != null && value < 0 ? 'credit-unconfirmed'
           : ['spend', 'bill', 'savings-item'].includes(classification?.kind) ? 'charge' : 'movement-unconfirmed';
         // Stack can recognize a charge to repay without assigning it to a household budget row.
-        const chargeCategoryUnconfirmed = id !== 'heloc' && kind === 'movement-unconfirmed' && value > 0
+        const chargeCategoryUnconfirmed = id !== 'heloc' && !tiedReturn && kind === 'movement-unconfirmed' && value > 0
           && !positiveNonCharge && ['unclassified', 'unmapped', 'business', 'external'].includes(classification?.kind);
         const published = { id: tx.id == null ? null : String(tx.id), date: tx.date,
           // The ledger's payee, else its merchant (never the generic fallback where the ledger has a name).
@@ -853,7 +868,10 @@
         // household purchases available to overlap its minimum.
         // A posted issuer return is a movement, never another purchase.
         // Its flag proves purpose, not which original payment was returned.
-        if (tx.cardPaymentReversal === true && value > 0 && tx.pending === false && tx.savingsPostingEvidence === 'posted'
+        // A return the card ledger tied to its one payment has cancelled it already and puts no other payment in doubt.
+        if (cancelledReceipt) cancelledReceipts.add(published);
+        else if (tiedReturn) postedReturns.add(published);
+        else if (tx.cardPaymentReversal === true && value > 0 && tx.pending === false && tx.savingsPostingEvidence === 'posted'
           && !replaced && (kind === 'payment-return-conflict'
             || (!tx.contradictoryEvidence && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate))) {
           possibleReturns.add(published);
@@ -1026,7 +1044,7 @@
   // is unchanged.
   function stackCards(publication) {
     const cards = stackCardFigures(publication);
-    return cards && cards.map(({ paidPosted, chargesCounted, creditBound, potFunded, lookalikeCents, ...card }) => card);
+    return cards && cards.map(({ paidPosted, chargesCounted, creditBound, potFunded, lookalikeCents, knownRows, ...card }) => card);
   }
   function stackCardFigures(publication) {
     const pub = publication && publication.source === 'Forecast.cardPeriodMovements'
@@ -1035,7 +1053,9 @@
     const figure = (amount, trust, reasons) => amount == null
       ? { amount: null, trust: 'unavailable', reasons: [...new Set(reasons)] }
       : { amount, trust, reasons: [...new Set(reasons)] };
-    return pub.cards.filter(card => card && card.id !== 'heloc').map(card => {
+    // knownOnly (CROSS-1-P; internal): the same card read as if its known rows were all of them. A movement nobody can name counts
+    // as a charge when it adds to the card, and an unnamed credit never lowers it.
+    const figures = (card, knownOnly) => {
       // Pending rows count (Dale, 2026-11-22: "we know the actual charge is coming ... it can count towards the spend"), each
       // exactly as the same row would if posted, except one Forecast's pairing calls replaced by its posted twin: that is the
       // same charge, so it is not counted and the posted twin counts once ("I don't want to have that doubled up"). Like the
@@ -1043,15 +1063,17 @@
       const allPending = (Array.isArray(card.pending) ? card.pending : []).map(row => ({ ...row, pending: true }));
       const posted = (Array.isArray(card.posted) ? card.posted : []).map(row => ({ ...row, pending: false }));
       const rows = posted.concat(allPending.filter(row => row.replacedByPosted !== true));
-      posted.forEach((row, i) => { if (postedReturns.has(card.posted[i])) postedReturns.add(row); });
+      posted.forEach((row, i) => { if (postedReturns.has(card.posted[i])) postedReturns.add(row);
+        if (cancelledReceipts.has(card.posted[i])) cancelledReceipts.add(row); });
       allPending.forEach((row, i) => { if (lookalikeTwins.has(card.pending[i])) lookalikeTwins.add(row); });
       const transactionOf = row => ({ date: row.date, name: row.displayName || row.payee,
-        amount: row.amount, kind: postedReturns.has(row) ? 'payment-return' : row.kind, payment: row.kind === 'payment', pending: row.pending });
+        amount: row.amount, kind: postedReturns.has(row) ? 'payment-return' : cancelledReceipts.has(row) ? 'payment' : row.kind,
+        payment: row.kind === 'payment' || cancelledReceipts.has(row), pending: row.pending });
       const byDate = (a, b) => a.date.localeCompare(b.date) || (a.pending === b.pending ? 0 : a.pending ? 1 : -1);
       const transactions = posted.concat(allPending).map(transactionOf).sort(byDate);
       const movement = card.postedMovement;
       // A card whose only withheld evidence is a pending/posted pair Forecast matched reads the Stack's own gate (publish).
-      const gaps = Array.isArray(card.stackPendingGaps) ? card.stackPendingGaps
+      const gaps = knownOnly ? [] : Array.isArray(card.stackPendingGaps) ? card.stackPendingGaps
         : movement && movement.trust === 'calculated' && movement.completeness === 'complete'
         ? [] : (movement && Array.isArray(movement.reasons) && movement.reasons.length ? movement.reasons : ['posted-movement-unavailable']);
       let paidCents = 0, spentCents = 0, postedPaidCents = 0, chargeCents = 0, potFundedCents = 0, unconfirmedCreditCents = 0, lookalikeCents = 0;
@@ -1099,7 +1121,7 @@
         }
         // A posted rewards redemption (#1839) is neither paid back nor spending: it is in the balance movement only.
         else if (row.kind === 'rewards-redemption') continue;
-        else if (postedReturns.has(row)) continue;
+        else if (postedReturns.has(row) || cancelledReceipts.has(row)) continue;
         else if (row.kind === 'credit-unconfirmed') {
           paidReasons.push('card-credit-purpose-unconfirmed');
           // CR1 (owner direction): a PENDING unconfirmed credit (e.g. the pending receipt of a
@@ -1107,7 +1129,8 @@
           // independently proved posted spend. Only a posted unconfirmed credit withholds Spent.
           if (!row.pending) { spentReasons.push('card-credit-purpose-unconfirmed'); postedPaidReasons.push('card-credit-purpose-unconfirmed');
             unconfirmedCreditCents += Math.max(0, -value); }
-        } else spentReasons.push('card-movement-unconfirmed');
+        } else if (!knownOnly) spentReasons.push('card-movement-unconfirmed');
+        else spentCents += Math.max(0, value);
       }
       const blocked = reasons => gaps.length || reasons.some(r =>
         !['card-payment-unconfirmed', 'includes-pending', 'charge-category-unconfirmed'].includes(r));
@@ -1164,8 +1187,10 @@
         cardSide: rows.filter(row => !outgoing(row)).map(transactionOf).sort(byDate),
       };
       return { id: card.id, label: card.label, paid, paidPosted, chargesCounted, creditBound, potFunded, lookalikeCents, spent, net, state,
+        ...(!knownOnly && chargesCounted.amount === null && !creditBound ? { knownRows: { ...figures(card, true), knownOnly: true } } : {}),
         ...(state == null ? { stateReasons: net.reasons } : {}), transactions, ...(activity ? { activity } : {}) };
-    });
+    };
+    return pub.cards.filter(card => card && card.id !== 'heloc').map(card => figures(card, false));
   }
   // Stack Wallet A6b (lead dispatch, 2026-11-19): the Credit lines, per card
   // and pay period, from the card's paid / spent (stackCards) and the card's
@@ -1405,19 +1430,32 @@
   function rememberMinimumBillRows(minimums, rows) {
     if (minimums.length) minimumBillRows.set(minimums, rows.filter(part => part?.part === 'cardMinimum'));
   }
-  function earlyMinimumPayments(minimums, start, cycleOf, expectedMinimums, unresolvedArrears, statementDateOf) {
+  // Amendment 3.11: per earlyMinimumPayments result, what earlier periods already took off for a pay-down card's minimum.
+  const earlyPaidCards = new WeakMap();
+  function earlyMinimumPayments(minimums, start, cycleOf, expectedMinimums, unresolvedArrears, statementDateOf, earlyPaid) {
     const result = new Map();
+    // A payment made before the statement closed cannot pay that statement's minimum (statementDateOf, as below; unknown: never).
+    earlyPaidCards.set(result, new Map(Array.from(earlyPaid || [], ([id, parts]) => {
+      const own = parts.filter(part => { const opens = typeof statementDateOf === 'function' ? statementDateOf(id, part.due) : null;
+        return typeof opens === 'string' && part.date >= opens; });
+      return [id, { paid: own.reduce((sum, part) => sum + part.cents, 0), counted: own.reduce((sum, part) => sum + part.counted, 0) }];
+    })));
     const billRows = minimumBillRows.get(minimums) || [];
     const ownMinimums = new Map();
     currentMinimumCards.set(result, ownMinimums);
     const settled = new Set();
     settledBeforeCards.set(result, settled);
+    reopenedRemainders.set(result, new Map());
     for (const { debtId } of minimums) {
       const rows = billRows.filter(part => part.debtId === debtId);
       // A proof withdrawn for one occurrence of this card (Bills' paymentReversed) makes the card's combined minimum verdict unknown,
       // never zero and never the gross paying-side cash. A row already paid in full by independent proof is not reversed.
-      if (rows.some(part => part.row?.paymentReversed === true && part.row.householdPaymentStatus !== 'paid')) {
+      // Nor is one the card ledger settles in full with the payments the reversal did not cancel (a replacement).
+      const settledAgain = row => row.minimumCoverage?.status === 'covered-by-payment'
+        && row.minimumCoverage.source !== 'Forecast.periodPayerPayments';
+      if (rows.some(part => part.row?.paymentReversed === true && part.row.householdPaymentStatus !== 'paid' && !settledAgain(part.row))) {
         result.set(String(debtId), { amount: null, trust: 'unavailable', reasons: ['card-payment-reversed'], reversed: true });
+        if (rows.length === 1) reopenedRemainders.get(result).set(String(debtId), cents(rows[0].row.remaining));
         continue;
       }
       // Keep the prior obligation protected, whether shown separately
@@ -1668,7 +1706,7 @@
       const v = beyondMinimumPaid instanceof Map ? beyondMinimumPaid.get(id) : null;
       return Number.isSafeInteger(v) && v > 0 ? v : 0;
     };
-    const deductionOf = (card, target, occurrenceMinimumPaid, minimumCovered, proved) => {
+    const deductionOf = (card, target, occurrenceMinimumPaid, minimumCovered, proved, settledBefore) => {
       if (target.amount === null) return { amount: null, trust: 'unavailable', reasons: ['target-unavailable'].concat(target.reasons),
         target: null, alreadyCounted: null, beyondMinimumPaid: null };
       // #1723 (desk ruling (E) stands; LEAD 15, corrected ruling): a posted payment whose card-side receipt is an
@@ -1694,7 +1732,7 @@
           cents(bound.spentUpper));
         // A card held To confirm counts none of its charges as already counted above (the cautious side), here as on the
         // unbounded path below: the credit's upper bound never lets the counted charges lower a held card's deduction.
-        const heldCard = scoped(card.id);
+        const heldCard = scoped(card.id) && !card.knownOnly;
         const countedKnown = heldCard ? 0 : Math.max(0, cents(bound.counted) - uncounted(card.id));
         const beyondPaid = beyondOf(card.id);
         const dueBound = Math.max(0, high - countedKnown);
@@ -1722,7 +1760,8 @@
           target: high / 100, alreadyCounted: heldCard ? null : countedKnown / 100, beyondMinimumPaid: beyondPaid / 100,
           countedOffset: (Math.min(high, countedKnown) - refundReading) / 100, beyondNetted: nettedBound / 100 };
       }
-      let counted = scoped(card.id) ? null : card.chargesCounted || null;
+      // A card with no evidence today: its known purchases are inside the Budget pot, held To confirm or not, and count there once.
+      let counted = scoped(card.id) && !card.knownOnly ? null : card.chargesCounted || null;
       // A disputed return hides gross Spent. A separately settled current
       // minimum can still overlap independently budgeted posted purchases.
       if (counted?.amount === null && counted.reasons?.length === 1
@@ -1778,13 +1817,19 @@
       const source = published(card.id);
       const outside = repaymentEvidence.get(source)?.outsideMinimum || 0;
       // A pot-funded charge (potCents) is not payment and never releases the minimum: only outside evidence does (FL-C).
-      // TL D125 (F5): a minimum settled before the period opened stays deducted here, once. The closed period that paid it deducts
-      // its own bills and spending, never this one, so releasing it (CORE1-r4 R31) left it deducted in no period.
-      const released = publication.role === 'current' && !scoped(card.id) && !hasUnassignedReversal
+      // CORE1-r4 R31 (CC1): a minimum settled before the period opened is released in full: it is not deducted again. The target
+      // falls to the period's own charges and over-limit amount; unknown new charges keep the minimum (the cautious side).
+      // Amendment 3.11 (pay-down cards): an early payment from Bills came off the period it left in, so only
+      // the part that period really took off is released here; its saved close is never read as holding more than it does.
+      const early = hasUnassignedReversal ? null : earlyPaidCards.get(split?.occurrencePaid)?.get(String(card.id));
+      // An upcoming period has no charges yet, so there the target falls to 0 the same way.
+      const newCharges = future ? 0 : target.newCharges;
+      const released = settledBefore === true && newCharges !== null ? Math.max(0, minimumCents - (early ? early.paid - early.counted : 0))
+        : Math.min(minimumCents, (newCharges !== null ? early?.counted || 0 : 0) + (publication.role === 'current' && !scoped(card.id) && !hasUnassignedReversal
         && proved?.trust === 'calculated' && target.newCharges !== null
-        ? Math.min(minimumCents, cents(proved.amount) || 0, outside) : 0;
-      if ((potCents > 0 || released > 0) && target.newCharges !== null) {
-        targetCents = Math.max(minimumCents - released, Math.max(0, cents(target.newCharges) - potCents), overLimitOf(card.id, card).cents);
+        ? Math.min(minimumCents, cents(proved.amount) || 0, outside) : 0));
+      if ((potCents > 0 || released > 0) && newCharges !== null) {
+        targetCents = Math.max(minimumCents - released, Math.max(0, cents(newCharges) - potCents), overLimitOf(card.id, card).cents);
       }
       const potOffset = Math.max(0, cents(target.amount) - targetCents);
       // A debit already reflected by the issuer can't cover its remaining
@@ -1803,7 +1848,7 @@
       // hold), but the minimum is offset only by the amount common to every resolution of the pair (the posted purchase once),
       // so the hold never falls below the posted-only reading. The charges term is unchanged.
       const lookalike = countedCents !== null && counted === card.chargesCounted ? card.lookalikeCents || 0 : 0;
-      const minimumFloor = (potCents > 0 || released > 0) && target.newCharges !== null ? minimumCents - released : minimumCents;
+      const minimumFloor = (potCents > 0 || released > 0) && newCharges !== null ? minimumCents - released : minimumCents;
       const due = Math.max(0, targetCents - (countedCents || 0),
         Math.min(targetCents, minimumFloor) - Math.max(0, (countedCents || 0) - lookalike));
       // Spending-card excess is measured after interest. Only a larger
@@ -1871,7 +1916,13 @@
       // retires the carry. An allocation to new purchases cannot retire more than the new part of the target.
       const newTargetCents = !carry || target.amount === null || carry.cents === null ? 0
         : Math.max(0, cents(target.amount) - carry.cents);
-      const returned = paymentAtRisk(published(card.id)) || split?.occurrencePaid?.get(card.id)?.reversed === true;
+      // A reversed occurrence keeps its repayment unknown, except when the surviving payments leave exactly what Bills still
+      // shows due on it: the reversal then cancelled one known payment, and what was paid back is known.
+      const reopened = split?.occurrencePaid?.get(card.id);
+      const agreed = cents(minimum.amount) !== null && cents(progress.amount) !== null
+        && Math.max(0, cents(minimum.amount) - cents(progress.amount))
+          === reopenedRemainders.get(split?.occurrencePaid)?.get(String(card.id));
+      const returned = paymentAtRisk(published(card.id)) || (reopened?.reversed === true && !agreed);
       const repaymentProgress = returned ? withheldPaid(['card-movement-unconfirmed'])
         : carry && !hasUnassignedReversal
         ? (carry.settledCents === null ? withheldPaid(['previous-card-purchases-to-confirm'])
@@ -1965,18 +2016,25 @@
       // capped by its issuer remainder. CORE1-r4 R36 (3.8): the spill it
       // cancelled is gone; deductionOf no longer reads this argument.
       // CORE1-r4 R31 (CC1): this card's minimum was settled before the period opened (earlyMinimumPayments' guarded set), the
-      // coverage reads that same occurrence proof, and nothing holds the card. Current period, cards only (not the HELOC). It sets
-      // only the card row's display (0 / 0, D46), never the deduction.
-      const settledBefore = publication.role === 'current' && !future && card.id !== 'heloc' && covered === true
-        && coveragePaid !== postedMinimum && !!occurrencePaid && occurrencePaid.reversed !== true && !upcomingProof
+      // coverage reads that same occurrence proof, and nothing holds the card. Cards only (not the HELOC). The upcoming period where the
+      // minimum is due reads the same: money counts in the period it leaves, not in the later one.
+      const settledBefore = (upcomingProof || (publication.role === 'current' && !future)) && card.id !== 'heloc' && covered === true
+        && coveragePaid !== postedMinimum && !!occurrencePaid && occurrencePaid.reversed !== true
         && !scoped(card.id) && !hasUnassignedReversal
         && settledBeforeCards.get(split?.occurrencePaid)?.has(String(card.id)) === true;
-      const baseDeduction = deductionOf(card, baseTarget, coveragePaid !== postedMinimum && occurrencePaid?.reversed !== true ? minimumPaid : null, covered === true, minimumPaid);
+      // CROSS-1-P (3.1-1, 3.8; D165): a card with no evidence today takes what its known rows and its known minimum take on a working
+      // day: the larger of the two, less the charges already counted above, estimated. Never its carried balance, and never a blank
+      // for the other cards.
+      const knownRows = publication.role === 'current' ? card.knownRows : null;
+      const proven = deductionOf(knownRows || card, knownRows ? targetOf(knownRows, split?.displayOnly ? noMinimumSplit() : minimum) : baseTarget,
+        coveragePaid !== postedMinimum && occurrencePaid?.reversed !== true ? minimumPaid : null, covered === true, minimumPaid, settledBefore);
+      const baseDeduction = !knownRows ? proven : { ...proven, trust: weakest(proven.trust, 'estimated'),
+        reasons: [...new Set(['already-counted-unavailable'].concat(baseTarget.reasons, proven.reasons))] };
       // Carried purchases were already reserved in their earlier period.
       const deduction = carry && target.priorPurchaseRepayment != null
         ? { ...baseDeduction, target: target.amount, priorPurchaseOffset: (cents(target.amount) - cents(baseTarget.amount)) / 100 }
         : baseDeduction;
-      const { paidPosted, chargesCounted, creditBound, potFunded, lookalikeCents, ...shown } = card;
+      const { paidPosted, chargesCounted, creditBound, potFunded, lookalikeCents, knownRows: internalRows, ...shown } = card;
       // A hand-entered-statement card has no transaction feed of its own (the publication's own flag, passed through unchanged):
       // its spending is never observed, so the Credit head leaves it out and its row shows the minimum, never a spent figure.
       // Keep the full posted payment even when progress stops at this

@@ -563,7 +563,7 @@
       // The amount built from them is withheld below; only an independent proof may keep one.
       const heldPlanTerms = !actual && !planTerms && view.role === 'active' && !view.capturedClose
         ? planTermsUnderHold.get(view) || null : null;
-      const saved = actual || closedLessUnidentified(view, stackSurplus(view, bills, planTerms || heldPlanTerms), credit);
+      const saved = actual || closedLessUnidentified(view, stackSurplus(view, bills, planTerms || heldPlanTerms, payDownExtraCents(view, credit, result?.cardPurchaseCoverage)), credit);
       const surplus = revisedBudget(view, saved, opts, asOf) || saved;
       // #1980: a card purchase Forecast cannot match holds the whole operating
       // answer. The page reaches this view only when no earlier reliable picture
@@ -598,7 +598,10 @@
         && Array.isArray(result.cardPurchaseCoverage?.holdAffectedCards) && result.cardPurchaseCoverage.holdAffectedCards.length === 0
         && !result.sharedCardRefresh && Number.isFinite(surplus.amount) && surplus.terms?.credit != null;
       // The kept plan terms are the view's own; their trust is the one they carried before cash was withheld.
-      if (cashOnlyHold && heldPlanTerms && !planTerms && ['calculated', 'estimated'].includes(heldPlanTerms.sourceTrust)) surplus.trust = heldPlanTerms.sourceTrust;
+      if (cashOnlyHold && heldPlanTerms && !planTerms && ['calculated', 'estimated'].includes(heldPlanTerms.sourceTrust)) {
+        // CROSS-1: while a cash account lags, the unscoped calculation says 'estimated'. Two labels for one figure would keep yesterday's page.
+        surplus.trust = result.openingCash?.lagOnly === true ? 'estimated' : heldPlanTerms.sourceTrust;
+      }
       // CORE1-r4 R43 (TL item 3): cold start. The display is held (no earlier picture) by a card hold that names no card and an UNSCOPED
       // credit (an unconfirmed payment row that is a credit, purpose unknown: amendment 3.3): the current Surplus withheld here stays
       // withheld, so the waterfall prints no Surplus amount. Any other hold (a scoped hold, C1T; a hold with no unscoped credit) is unchanged.
@@ -705,8 +708,11 @@
         // CORE1-r4 R8: option (b) applies only to a Surplus that reached this point as a figure with no other hold (a card
         // hold, an unassigned payment, a payment hold or a planning estimate keeps it withheld, option (a)). It keeps the trust
         // that figure carried (calculated, or estimated where its deduction terms are plan terms): never stronger.
-        const keptTrust = surplus.trust;
-        const unheldSurplus = Number.isFinite(surplus.amount) && ['calculated', 'estimated'].includes(keptTrust) && !surplus.dependsOn
+        // Amendment 3.3(1), 3.3(2): when a card payment nobody named is all it waits on, that payment counts once in full (below).
+        const unnamedCents = surplus.dependsOn?.length === 1 && surplus.dependsOn[0] === 'credit.unassigned' && !surplus.budgetTargetMissing
+          ? unidentifiedPaymentCents(credit) : 0;
+        const keptTrust = unnamedCents > 0 ? 'estimated' : surplus.trust;
+        const unheldSurplus = unnamedCents > 0 || Number.isFinite(surplus.amount) && ['calculated', 'estimated'].includes(keptTrust) && !surplus.dependsOn
           && !surplus.paymentHold && !surplus.planningEstimate && !surplus.basis && !Object.hasOwn(surplus, 'unassignedPayments');
         delete surplus.terms.income;
         surplus.amount = null;
@@ -723,7 +729,11 @@
         if (unheldSurplus && deductions.every(Number.isSafeInteger) && extras.every(Number.isSafeInteger)
           && Number.isSafeInteger(verifiedCents)) {
           t.income = verifiedCents / 100;
-          surplus.amount = (verifiedCents - deductions.reduce((a, b) => a + b, 0) - extras.reduce((a, b) => a + b, 0)) / 100;
+          surplus.amount = (verifiedCents - deductions.reduce((a, b) => a + b, 0) - extras.reduce((a, b) => a + b, 0) - unnamedCents) / 100;
+          if (unnamedCents > 0) {
+            surplus.unassignedPayments = unnamedCents / 100;
+            for (const key of ['dependsOn', 'paymentHold', 'status']) delete surplus[key];
+          }
           surplus.trust = keptTrust;
           surplus.incomeBasis = 'verified-only';
           surplus.reason = 'Income counts verified deposits only; the overdue payroll counts as $0 until it is received.';
@@ -804,8 +814,9 @@
           if (!surplus.dependsOn.length) delete surplus.dependsOn;
         }
       }
-      if (!actual && !independent && view.role === 'active' && !view.capturedClose && !view.paydayTransferDate
-          && coverageNow?.unassignedPaymentPeriod !== view.start) balanceLessUnidentified(view, credit, coverageNow);
+      // The closing period's saved Balance takes an unnamed payment off as its Surplus does (closedLessUnidentified).
+      if (!actual && !independent && (view.role === 'active' || view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose
+          && !view.paydayTransferDate && coverageNow?.unassignedPaymentPeriod !== view.start) balanceLessUnidentified(view, credit, coverageNow);
       const closedBudget = savedBudgetFigures(view, opts);
       const budgetRows = budgetListRows(view);
       const categoryOverage = currentBudgetOverage(view, surplus, budgetRows);
@@ -874,12 +885,22 @@
       && Number.isFinite(figure.amount) ? unidentifiedPaymentCents(credit) : 0;
     return cents > 0 ? { ...figure, amount: (stackCents(figure.amount) - cents) / 100, trust: 'estimated', unassignedPayments: cents / 100 } : figure;
   }
+  // Amendment 3.11: what a pay-down card's payments take off this period beyond its purchases and minimum (forecast-period-waterfall
+  // payDownCash), less the part of it the unidentified payments (`refs`) already take off in full. Never the same payment twice.
+  function payDownExtraCents(view, credit, coverage, refs = null) {
+    const extra = periodCardCreditByPeriod.get(view)?.payDownCents || 0;
+    return extra > 0 ? extra - payDownUnidentifiedCents(extra, credit, coverage, view, refs) : 0;
+  }
+  function payDownUnidentifiedCents(extra, credit, coverage, view, refs = null) {
+    const known = refs || new Set((credit?.unconfirmedPayments || []).map(p => CardPeriodMovement.payerCoverageRefOf(p)));
+    return Math.min(extra, (coverage?.payDownPaid || []).filter(row => row.ref && known.has(row.ref) && row.date >= view.start && row.date <= view.end)
+      .reduce((sum, row) => sum + stackCents(row.amount), 0));
+  }
   // TL D125 (H1): while the card receipt is still pending no payment hold is open, so Balance After Deductions (and its two
   // aliases) had not taken the payment off as the Surplus does. With the hold open forecast-recommend already took it off once.
   // The part of the same payment the terms already carry as beyond the minimum is not taken off again.
   function balanceLessUnidentified(view, credit, coverage) {
-    const beyond = (coverage?.payDownBeyondMinimum || []).filter(row => row.ref && credit?.unconfirmedPayments?.some(p => CardPeriodMovement.payerCoverageRefOf(p) === row.ref));
-    const carried = Math.min(stackCents(view.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum || 0), beyond.reduce((sum, row) => sum + stackCents(row.amount), 0));
+    const carried = payDownUnidentifiedCents(stackCents(view.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum || 0), credit, coverage, view);
     const cents = Number.isFinite(view.balanceAfterDeductions) && view.balanceAfterDeductionsTrust !== 'unavailable'
       ? unidentifiedPaymentCents(credit) - carried : 0;
     if (!(cents > 0)) return;
@@ -887,8 +908,9 @@
     for (const key of ['balanceAfterDeductions', 'afterHouseholdBudget', 'predictedEndingBalance']) if (Number.isFinite(view[key])) view[key] = less(view[key]);
     view.balanceAfterDeductionsTrust = 'estimated';
     const terms = view.predictedEndingBalanceTerms;
+    const term = view.role === 'active' ? 'heldOutflowSpending' : 'manualCardPaymentBeyondMinimum'; // a close keeps it as card money, which withEarlyPaid reads
     if (Number.isFinite(terms?.balanceAfterDeductions)) view.predictedEndingBalanceTerms = { ...terms,
-      heldOutflowSpending: (stackCents(terms.heldOutflowSpending || 0) + cents) / 100, balanceAfterDeductions: less(terms.balanceAfterDeductions) };
+      [term]: (stackCents(terms[term] || 0) + cents) / 100, balanceAfterDeductions: less(terms.balanceAfterDeductions) };
   }
   // CORE1: the reference calculator (public/forecast-core-figures.js), pure and stateless.
   const CoreCalculator = typeof module !== 'undefined' && module.exports && typeof require === 'function'
@@ -1004,7 +1026,7 @@
     const d2 = !isStackFigure(bills?.other) ? coreD2BillPartsByPeriod?.get(view) || null : null;
     const minimumParts = Array.isArray(bills?.cardMinimums) ? bills.cardMinimums : d2 ? d2.cardMinimums : null;
     const sourceLines = own ? own.lines : currentLines;
-    let creditCents = own ? cents(own.totals?.deduction?.amount) : cents(credit?.totals?.deduction?.amount);
+    let payDownShared = 0, creditCents = own ? cents(own.totals?.deduction?.amount) : cents(credit?.totals?.deduction?.amount);
     if (creditCents === null && Array.isArray(sourceLines)) {
       const deds = sourceLines.map(line => cents(line?.deduction?.amount));
       if (deds.every(Number.isSafeInteger)) creditCents = deds.reduce((a, b) => a + b, 0);
@@ -1037,6 +1059,9 @@
           // D2: the planned minimum this period's Bills split carries for the card (none listed: none due this period).
           plannedMinimum: minimumParts ? plannedOf(line) : null }));
         if (fallback.every(Number.isSafeInteger)) creditCents = fallback.reduce((a, b) => a + b, 0);
+        // Amendment 3.11: a pay-down card with no deduction of its own takes the larger of its payments and this fallback, not both.
+        payDownShared = sourceLines.reduce((sum, line, i) => sum + (Number.isSafeInteger(deds[i]) ? 0 : Math.min(fallback[i] || 0,
+          cents((periodCardCreditByPeriod.get(view)?.payDownRows || []).find(row => row.account === line?.id)?.amount ?? 0) || 0)), 0);
       }
     }
     const unassignedCents = planOnly
@@ -1051,10 +1076,15 @@
     const base = surplus.terms || keptTerms || null;
     const savingsItem = base ? cents(Number.isFinite(base.savingsItemSpending) ? base.savingsItemSpending : 0) : entry.itemSpendCents;
     // CORE1-r4 R3 (C1T): a withheld income term stays withheld (no Surplus amount), whatever the view's plan income says.
+    // Amendment 3.11: a plan-only reading takes every payment no note names in full above, so those are not taken here again.
+    const extraCents = Math.max(0, payDownExtraCents(view, credit, result?.cardPurchaseCoverage, planOnly ? new Set(txs.filter(t => t.cardPaymentIdentity === true
+      && !(typeof t.cardPaymentNoteDestination === 'string' && t.cardPaymentNoteDestination && t.cardPaymentNoteByAmount === false)).map(t => t.coverageRef)) : null) - payDownShared)
+      // An everyday card's proven excess (above its minimum, purchases and interest) is the same cash; Balance already takes it.
+      + (planOnly ? 0 : periodCardCreditByPeriod.get(view)?.spendingExcessCents || 0);
     const terms = { income: incomeWithheld ? null : cents(base ? base.income : view.incomeTotal),
       bills: cents(base ? base.bills : isStackFigure(bills?.other) ? bills.other : d2 ? d2.other : null),
       mortgage: cents(base ? base.mortgage : isStackFigure(bills?.other) ? bills?.mortgage : d2 ? d2.mortgage : null), household: budget.reserve + unexplainedCents,
-      credit: creditCents, savingsItem, unassigned: unassignedCents };
+      credit: creditCents === null ? null : creditCents + extraCents, savingsItem, unassigned: unassignedCents };
     // A missing Bills or income term, or a Budget target never set, leaves the dash (not core figures).
     const amount = view.budgetTargetMissing || surplus.budgetTargetMissing ? null : CoreCalculator.surplus(terms);
     if (planOnly) {
@@ -1067,7 +1097,7 @@
       surplus.amount = surplusHeld ? null : amount / 100;
       surplus.trust = surplusHeld ? 'unavailable' : 'estimated';
       surplus.terms = { income: terms.income / 100, bills: terms.bills / 100, household: terms.household / 100,
-        mortgage: terms.mortgage / 100, credit: creditCents / 100, ...(savingsItem > 0 ? { savingsItemSpending: savingsItem / 100 } : {}) };
+        mortgage: terms.mortgage / 100, credit: terms.credit / 100, ...(savingsItem > 0 ? { savingsItemSpending: savingsItem / 100 } : {}) };
       if (unassignedCents > 0) surplus.unassignedPayments = unassignedCents / 100;
       for (const key of surplusHeld ? ['budgetReserve', 'planningEstimate', 'deductions']
         : ['reason', 'dependsOn', 'paymentHold', 'status', 'budgetReserve', 'planningEstimate', 'deductions']) delete surplus[key];
@@ -1149,7 +1179,7 @@
       surplus.amount = surplusHeld ? null : amount / 100;
       surplus.trust = surplusHeld ? 'unavailable' : 'estimated';
       surplus.terms = { income: terms.income / 100, bills: terms.bills / 100, household: terms.household / 100,
-        mortgage: terms.mortgage / 100, credit: creditCents / 100,
+        mortgage: terms.mortgage / 100, credit: terms.credit / 100,
         ...(savingsItem > 0 ? { savingsItemSpending: savingsItem / 100 } : {}) };
       // Unidentified posted card payments, counted once in full (3.3): amount = income - every term - this figure.
       if (unassignedCents > 0) surplus.unassignedPayments = unassignedCents / 100;
@@ -2217,7 +2247,7 @@
       ? lookup.heldOwnerUnreadableResidualByPeriod?.get(view) : undefined;
     return Number.isSafeInteger(cents) && cents >= 0 ? cents / 100 : null;
   }
-  function stackSurplus(view, bills, planTerms) {
+  function stackSurplus(view, bills, planTerms, payDownCents = 0) {
     const projected = view.evidenceState === 'projected';
     // OD-099: a saved close reads the exact surplus it saved, never a rebuild and never Balance After Deductions. A close
     // with none (every legacy close) leaves it unavailable. Its saved tag is read as saved, never stronger.
@@ -2298,7 +2328,7 @@
     // Credit uses the same deduction as Balance After Deductions when the
     // period uses card targets (desk ruling (E)). Other periods use minimums.
     const own = periodCardCreditByPeriod.get(view);
-    const creditCents = own && own.adjusts && Number.isSafeInteger(own.creditCents) ? own.creditCents
+    const creditCents = own && own.adjusts && Number.isSafeInteger(own.creditCents) ? own.creditCents + payDownCents
       : cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0);
     const billCents = stackCents(other) + stackCents(mortgage) + creditCents;
     if (historical && !historicalStackSurplusKnown(view, billCents)) {
@@ -2309,7 +2339,7 @@
         ...(item > 0 ? { savingsItemSpending: roundCent(item), savingsItemSpendingTrust: view.balanceAfterDeductionsTrust || 'calculated' } : {}),
       } });
     }
-    const offset = historical ? own?.closedMinimumOffset || 0 : 0;
+    const offset = historical ? (own?.closedMinimumOffset || 0) - payDownCents : 0;
     const cents = stackCents(view.incomeTotal) - billCents + offset - stackCents(view.budgetHold) - stackCents(item);
     return {
       amount: (cents - stackCents(unexplained)) / 100,

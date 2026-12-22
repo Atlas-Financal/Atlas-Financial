@@ -1164,7 +1164,7 @@
 
   // The closed Budget includes actual purchases. Remove only the part also
   // paid by an included, settled minimum in this same period.
-  function closedMinimumOffset(coverage, window, budget, bills, parts, byCard = new Map()) {
+  function closedMinimumOffset(coverage, window, budget, bills, parts, byCard = new Map(), allByCard = new Map()) {
     if (coverage.status !== 'ready' || !parts?.cardMinimums?.length || !Number.isFinite(budget.hold)) return 0;
     const used = new Map();
     let total = 0, outside = 0;
@@ -1193,6 +1193,7 @@
           used.set(key, allocated);
         }
         outside += part.outsideCents;
+        allByCard.set(part.account, (allByCard.get(part.account) || 0) + part.outsideCents);
         if (part.purchases) byCard.set(part.account, (byCard.get(part.account) || 0) + part.outsideCents);
       }
       if (!payment.minimumOverlap) continue;
@@ -1223,26 +1224,92 @@
         }
         total += link.cents;
         byCard.set(link.account, (byCard.get(link.account) || 0) + link.cents);
+        allByCard.set(link.account, (allByCard.get(link.account) || 0) + link.cents);
       }
     }
     return Number.isSafeInteger(total + outside) && total <= savingsCents(budget.hold) ? total + outside : 0;
   }
 
+  // A completed period's purchases on one card, each once, as its Budget counts them.
+  function cardPurchaseCents(budget, id) {
+    const counted = new Map((budget.items || []).flatMap(item => item.recon || []).filter(row => row.account === id).map(row => [row.id ?? row, row]));
+    return Math.max(0, [...counted.values()].reduce((sum, row) => sum + savingsCents(row.amount, true), 0));
+  }
+
   // TL D125 (F6; 3.8): the interest a completed period's cards were charged. No Budget row holds it. Per card the period owes the
   // larger of purchases plus interest and the minimum; the Budget and the Bills already took the purchases and the minimum, less the
   // overlap above (byCard), so only the interest neither covers is still to deduct. Never more than the interest itself.
-  function closedCardInterest(lines, budget, parts, byCard) {
+  function closedCardInterest(lines, budget, parts, byCard, takenByCard = new Map()) {
     let total = 0;
     for (const line of lines || []) {
       const interest = line.id === 'heloc' ? 0 : (line.transactions || []).filter(row => row.kind === 'interest' && row.pending !== true)
         .reduce((sum, row) => sum + savingsCents(row.amount, true), 0);
       if (!(interest > 0)) continue;
-      const counted = new Map(budget.items.flatMap(item => item.recon || []).filter(row => row.account === line.id).map(row => [row.id ?? row, row]));
-      const purchases = Math.max(0, [...counted.values()].reduce((sum, row) => sum + savingsCents(row.amount, true), 0));
+      const purchases = cardPurchaseCents(budget, line.id);
       const minimum = parts.cardMinimums.filter(row => row.debtId === line.id).reduce((sum, row) => sum + savingsCents(row.amount, true), 0);
-      total += Math.min(interest, Math.max(0, Math.max(purchases + interest, minimum) - purchases - minimum + (byCard.get(line.id) || 0)));
+      const own = Math.min(interest, Math.max(0, Math.max(purchases + interest, minimum) - purchases - minimum + (byCard.get(line.id) || 0)));
+      total += own;
+      takenByCard.set(line.id, own);
     }
     return Number.isSafeInteger(total) ? total : 0;
+  }
+
+  // Amendment 3.11: a posted Bills payment to a pay-down card counts in the period the money left, once, for the part that period
+  // does not already take off. Everything taken for the card is the larger of its payments and what `takenOf` says it already takes
+  // (its Budget purchases, its minimum, its other Credit deduction). Only the pay-down rows change; `nettedOf` stays where it is.
+  function payDownCash(beyond, coverage, cycle, asOf, takenOf, nettedOf = () => 0) {
+    if (!beyond || !cycle || !coverage?.payDownPaid) return beyond;
+    const through = cycle.end < asOf ? cycle.end : asOf, paid = new Map();
+    for (const row of coverage.payDownPaid) {
+      if (!(row.date >= cycle.start && row.date <= through)) continue;
+      const card = paid.get(row.account) || { account: row.account, accountLabel: row.accountLabel || null, cents: 0, count: 0 };
+      card.cents += savingsCents(row.amount, true); card.count += 1;
+      paid.set(row.account, card);
+    }
+    const rows = beyond.rows.slice();
+    let total = beyond.cents;
+    for (const { cents, ...card } of paid.values()) {
+      const at = rows.findIndex(row => row.account === card.account), had = at < 0 ? 0 : savingsCents(rows[at].amount, true);
+      const taken = takenOf(card.account);
+      if (!Number.isSafeInteger(taken)) continue;
+      // A payment the card returned while the bank has not: that cash is gone as well, beside the payments that stand.
+      const gone = (coverage.payDownBeyondMinimum || []).filter(row => row.account === card.account && row.spendingCardExcess === true
+        && row.date >= cycle.start && row.date <= through).reduce((sum, row) => sum + savingsCents(row.amount, true), 0);
+      const now = Math.max(0, cents - taken) + gone + Math.min(had - gone, nettedOf(card.account));
+      total += now - had;
+      if (at >= 0) rows.splice(at, 1);
+      if (now > 0) rows.push({ ...card, amount: now / 100 });
+    }
+    return { ...beyond, cents: total, rows: rows.sort((a, b) => a.account.localeCompare(b.account)) };
+  }
+  // The minimums due in this window that a pay-down card's earlier Bills payments met: `cents`, and `counted`, the part the period
+  // the money left really took off. A period with a saved close took what that close says (its card term, plus what its Surplus
+  // lost to payments no card was known for), never what today's evidence would say; without one, today's view of it takes it all.
+  function withEarlyPaid(terms, coverage, window, plan, history) {
+    const rows = (coverage?.payDownEarlyMinimum || []).filter(row => row.date < window.start && row.due >= window.start && row.due <= window.end);
+    if (!terms || !rows.length) return terms;
+    const cents = value => savingsCents(value, true) || 0, room = new Map(), earlyPaid = new Map();
+    for (const row of rows) {
+      const cycle = spendingCycle(plan, row.date);
+      if (!cycle) return terms;
+      if (!room.has(cycle.start)) {
+        const closes = (Array.isArray(history) ? history : []).filter(record => record?.content?.kind === 'closing'
+          && record.content.period?.start <= row.date && record.content.period.end >= row.date);
+        const inCycle = list => (list || []).filter(r => r.date >= cycle.start && r.date <= cycle.end).reduce((sum, r) => sum + cents(r.amount), 0);
+        const owed = inCycle(coverage.payDownEarlyMinimum) + inCycle(coverage.payDownBeyondMinimum);
+        room.set(cycle.start, !closes.length ? Infinity : Math.min(...closes.map(({ content: { publication: pub } }) => {
+          if (pub?.closeStackSurplus?.basis === 'posted-payday-transfer') return Infinity;
+          if (!Number.isFinite(pub?.closeStackSurplus?.amount) || !Number.isFinite(pub.balanceAfterDeductions)) return 0;
+          const took = cents(pub.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum) + Math.round((pub.balanceAfterDeductions - pub.closeStackSurplus.amount) * 100);
+          return Math.max(0, inCycle(coverage.payDownEarlyMinimum) - Math.max(0, owed - took));
+        })));
+      }
+      const counted = Math.min(cents(row.amount), room.get(cycle.start));
+      room.set(cycle.start, room.get(cycle.start) - counted);
+      earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: cents(row.amount), counted }));
+    }
+    terms.earlyPaid = earlyPaid;
+    return terms;
   }
 
   function calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts, opts) {
@@ -2124,7 +2191,7 @@
         ? budget.heldSpend : { cents: 0, count: 0 };
       // Grok Bot (Plan #6, 1795043398.586159): manual-card payments beyond
       // the minimum, deducted once as their own term (never To confirm).
-      const beyondMinimum = (role === 'active' || lookback) && !planUnavailable
+      let beyondMinimum = (role === 'active' || lookback) && !planUnavailable
         ? manualCardBeyondMinimumCycle(cardCoverage, budget.spendingCycle, asOf) : { cents: 0, rows: [] };
       // Desk ruling (E) (#1573, Plan #6): one card-target publication per view, and the Credit deduction it carries
       // (each card's repayment target, less the charges already deducted above and the cash already paid beyond its
@@ -2134,13 +2201,25 @@
       // A completed period still publishes its lines (the Credit tile reads them), without the adjustment.
       const cardCredit = !planUnavailable
         ? periodCardCredit(plan, debts, asOf, window, budgetOpts, billLoadParts && billLoadParts.cardMinimums, periodBillLoadTrust,
-          cardTargetBeyondMinimum(cardCoverage, window, asOf), budget.otherCardCharges,
+          withEarlyPaid(cardTargetBeyondMinimum(cardCoverage, window, asOf), cardCoverage, window, plan, opts.periodHistory), budget.otherCardCharges,
           cardCoverage.unconfirmedCards || [], displayMinimums) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
-      const overlapByCard = new Map();
-      const paidOverlap = lookback && cardCredit ? closedMinimumOffset(cardCoverage, window, budget, bills, billLoadParts, overlapByCard) : 0;
+      const overlapByCard = new Map(), offsetByCard = new Map(), interestByCard = new Map();
+      const paidOverlap = lookback && cardCredit ? closedMinimumOffset(cardCoverage, window, budget, bills, billLoadParts, overlapByCard, offsetByCard) : 0;
       const overlap = paidOverlap - (lookback && cardCredit && billLoadParts?.cardMinimums
-        ? closedCardInterest(cardCredit.credit?.lines, budget, billLoadParts, paidOverlap ? overlapByCard : new Map()) : 0);
+        ? closedCardInterest(cardCredit.credit?.lines, budget, billLoadParts, paidOverlap ? overlapByCard : new Map(), interestByCard) : 0);
+      if (cardAdjusts) {
+        // A held card's line does not say which purchases Budget holds: its Budget rows do. A withheld deduction takes nothing here.
+        const held = coreUnheldBudget || budget;
+        const own = (id, key) => savingsCents(cardCredit.credit.lines.find(line => line.id === id)?.deduction?.[key] ?? 0, true);
+        beyondMinimum = payDownCash(beyondMinimum, cardCoverage, budget.spendingCycle, asOf, id => own(id, 'amount') + own(id, 'beyondNetted')
+          + Math.max(own(id, 'alreadyCounted'), cardPurchaseCents({ items: (held.items || []).filter(row => !row.withheldReason && !row.pendingAllocation) }, id)),
+        id => own(id, 'beyondNetted'));
+      } else if (lookback && billLoadParts?.cardMinimums && Number.isFinite(budget.hold)) {
+        beyondMinimum = payDownCash(beyondMinimum, cardCoverage, budget.spendingCycle, asOf, id => cardPurchaseCents(budget, id)
+          + billLoadParts.cardMinimums.filter(row => row.debtId === id).reduce((sum, row) => sum + savingsCents(row.amount, true), 0)
+          - (paidOverlap ? offsetByCard.get(id) || 0 : 0) + (interestByCard.get(id) || 0));
+      }
       // SEAM1 (Amendment 3.1-1): under a scoped refresh whose affected cards are named, the Credit
       // deduction stays supported unless a held card's own deduction is unknown. Cash claims built on it
       // are still withheld by recommend; only the plan term survives.
@@ -2829,20 +2908,21 @@
       // #2496. The income-led close already deducted excess cash above
       // the spending card target. Include it once in the Stack Credit term,
       // leaving category spending and the amount still owed unchanged.
-      if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts, ...(overlap ? { closedMinimumOffset: overlap } : {}),
+      if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
+        ...(beyondMinimum?.cents > (beyondMinimum?.spendingCardExcess || 0) ? { payDownCents: beyondMinimum.cents - (beyondMinimum.spendingCardExcess || 0), payDownRows: beyondMinimum.rows } : {}), ...(overlap ? { closedMinimumOffset: overlap } : {}),
         ...(independentTerms ? { independentTerms } : {}),
         ...(displayBudgetReserve !== null ? { displayBudgetReserve } : {}),
         ...(displayPlan ? { displayPlan } : {}),
         ...(independentPurchaseCards ? { independentPurchaseCards } : {}),
         ...(role === 'active' && cardAdjusts && beyondMinimum?.spendingCardExcess && Number.isSafeInteger(cardCredit.creditCents)
-          ? { creditCents: cardCredit.creditCents + beyondMinimum.spendingCardExcess } : {}),
+          ? { creditCents: cardCredit.creditCents + beyondMinimum.spendingCardExcess, spendingExcessCents: beyondMinimum.spendingCardExcess } : {}),
         ...(displayMinimums ? { minimumDisclosure: true } : {}) });
       // CORE1: with the unheld reading, the card targets are read against the charges THAT reading's reserve already holds
       // (calculator overlap), so a purchase is never counted in both the Budget reserve and the Credit deduction.
       if (coreUnheldBudget) coreUnheldBudgetByPeriod.set(periods[periods.length - 1], { budget: coreUnheldBudget,
         cardCredit: coreUnheldBudget === budget || !cardCredit ? null
           : periodCardCredit(plan, debts, asOf, window, budgetOpts, billLoadParts && billLoadParts.cardMinimums, periodBillLoadTrust,
-            cardTargetBeyondMinimum(cardCoverage, window, asOf), coreUnheldBudget.otherCardCharges,
+            withEarlyPaid(cardTargetBeyondMinimum(cardCoverage, window, asOf), cardCoverage, window, plan, opts.periodHistory), coreUnheldBudget.otherCardCharges,
             cardCoverage.unconfirmedCards || [], displayMinimums),
         itemSpendCents: Number.isSafeInteger(itemSpend?.cents) ? itemSpend.cents : null });
       if (balanceAfterDeductionsTrust !== balanceAfterDeductionsTrustExceptCard) periodBadTrustCardPart.set(periods[periods.length - 1],
