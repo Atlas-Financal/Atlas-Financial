@@ -281,15 +281,20 @@ console.log('8. The assistant packet: forward walks withheld, the rest estimated
   check(p.forecast.trust === 'estimated' && est(p.forecast), 'the forecast block is estimated, basis and To-confirm count named');
   // The weekly cap is a spending permission: withheld (amendment 3.3, decision 4, quoted at the top).
   // Read with the invented card evidence: without it the cap is null for every payment, and this check could not fail.
-  // Named: 230, the true cap this check has always been compared with (not re-derived here). Unnamed: withheld.
-  const actionOf = rows => {
-    const input = world(rows);
+  // Named, by hand: Bills 500 - 105 = 395. The 105 pays the 25 minimum and the 80 purchase exactly, so the card holds 0 and
+  // the floor is 0. The next 1,000 pay lands on 2 October, so 395 covers 20 September to 1 October, 12 days:
+  // 395 x 7 / 12 = 230.42 a week, 230 in steps of 5 (235 would need 402.86). Later pay periods bring 1,000 against 460.
+  // The same method with 300 in Bills: 300 x 7 / 12 = 175. Unnamed: withheld.
+  const actionOf = (rows, opts) => {
+    const input = world(rows, opts);
     const { data } = Live.fromObservation(input);
     data.debts = require('./lib/invented-card-evidence').withInventedCards(input.asOf, data.debts);
     return Assistant.buildPacket({ data, periods: null, questionsMarkdown: '' }).forecast.currentPeriodAction;
   };
   check(p.forecast.currentPeriodAction.trust === 'estimated', 'the currentPeriodAction block stays estimated');
-  check(actionOf([purchase, cashLeg(105, { notes: TRAVEL })]).weeklyCap === 230, 'named: the weekly cap is published');
+  check(actionOf([purchase, cashLeg(105, { notes: TRAVEL })]).weeklyCap === 230, 'named: the weekly cap is the hand-derived 230');
+  check(actionOf([purchase, cashLeg(105, { notes: TRAVEL })], { edit(x) { x.payload.accounts[0].balance = 300; } }).weeklyCap === 175,
+    'named, 300 left in Bills: the weekly cap is the hand-derived 175');
   check(actionOf([purchase, cashLeg(105)]).weeklyCap === null,
     'currentPeriodAction.weeklyCap is withheld while the payment is unnamed');
   check(p.current.spendableHouseholdCash.trust === 'unknown' && est(p.current.spendableHouseholdCash),
