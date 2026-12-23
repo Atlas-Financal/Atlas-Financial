@@ -5,8 +5,8 @@ const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refun
 // Forecast classification, the combined Savings backing, the funding and
 // closing paths, with one cash-deduction owner per liability reference.
 // Every account, amount, date and identity is invented; expectations are
-// hand-derived from the adopted rules (acceptance #787 6622324225 checks 2
-// and 3; blueprint 6620986508 sections 2, 3 and 5) and written as literals.
+// hand-derived from the adopted rules (the acceptance list, checks 2 and
+// 3; the blueprint, sections 2, 3 and 5) and written as literals.
 // Nothing here computes an expected value with the code under test.
 //
 // The path is production's: an invented raw Lunch Money payload goes
@@ -177,9 +177,9 @@ const cls = (p, payee) => {
 {
   // Prepaid 100 from chequing (blueprint section 3): needs 500 then 700,
   // pool 1,000. Trip P 100, U 400 -> shares 400 / 600, gift gap 100.
-  // Savings cash stays 1,000. Only the exact goal tag says Savings paid (Amendment 3.5, Dale, 2026-12-17: "By default a
-  // tagged purchase is paid by Savings: it shows in that goal's list, is not in Other spending, and does not reduce
-  // Surplus."; forecast-ledger-reading.js R13): a purchase linked by its category alone stays ordinary spending, and the
+  // Savings cash stays 1,000. Only the exact goal tag says Savings paid (the recorded rule, Amendment 3.5: by default Savings
+  // pays for a purchase that carries a goal's tag, so it stands in that goal's list, outside Other spending, and Surplus stays as it
+  // is; forecast-ledger-reading.js R13): a purchase linked by its category alone stays ordinary spending, and the
   // trip still counts it as bought.
   const w = world({ trip: 500, gift: 700 });
   w.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }));

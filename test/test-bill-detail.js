@@ -104,7 +104,7 @@ function observationContract() {
   // RP-BILLS2 re-point of the observation contract (the failing assertions are replaced-rule settlement figures; every privacy
   // and immutability assertion is kept and now also covers the history row):
   // - owner Rule 2 (a name alone never settles a bill): the payee-only rule needs the bill's own payment history. The complete
-  //   history read (amountHistory, beside the Aug 14 live window) carries the Aug 5 occurrence's posted 100.00 payment
+  //   history read (amountHistory, beside the invented Aug 14 window) carries the Aug 5 occurrence's invented posted 100.00 payment
   //   (biweekly from the Aug 19 anchor, so Aug 5 is its own earlier occurrence); history only, never a settlement itself.
   // - The bill's own history ties a payment within 10 percent of the plan, and a tied bill is paid at what was posted
   //   (OD-050): the posted 97.50 of the 100 bill is its payment, as the 102.50 above the plan is (within the 1.5x bound).

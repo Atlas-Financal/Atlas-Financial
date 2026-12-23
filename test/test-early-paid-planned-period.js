@@ -1,8 +1,8 @@
 'use strict';
 /* An occurrence paid early counts in the pay period it is planned in.
  *
- * Owner decision (owner name N1, #821 6961042821): "count it towards the pay period
- * it's planned in". A bill due in the NEXT pay period but paid in this one
+ * The recorded rule: a bill paid early belongs to the pay period it was planned
+ * for. A bill due in the NEXT pay period but paid in this one
  * reads Paid in its planned period, adds nothing to that period's remaining
  * bills, is never spend in the posting period, and its cash leaves once,
  * on the posting date. The cash walk already settles the occurrence

@@ -1,5 +1,5 @@
 'use strict';
-// Manual 17.1, Amendments 3.8 and 3.11, and the owner's rule of Dec 10. Two gaps in "one payment, one job":
+// Manual 17.1, Amendments 3.8 and 3.11, and the recorded rule that one payment does one job. Two gaps in it:
 // 1. A minimum its own statement line settled in the period before is no longer due, so what Bills sends now is beyond it and comes off.
 // 2. On a pay-down card, too, a payment sent after the statement closed whose note names it pays that minimum first and purchases with the rest.
 // One whose note names only the card repays the purchases first, which came off already; it still counts toward the minimum.

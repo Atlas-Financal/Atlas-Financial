@@ -105,7 +105,7 @@ async function served(book, day, more) { // what the household's page is given, 
     eq(book.closes().map(row => row.content.period.start).sort(), [A, B, C, '2026-11-20'], 'every ended period is saved, once');
   }
 
-  // The server's owner of these runs: "more is left" keeps the day open, "nothing left" closes it.
+  // The part of the server that starts these runs: while more is left the day stays open, with nothing left it closes.
   {
     const { EventEmitter } = require('node:events');
     const answers = [{ closing: 'appended', opening: 'appended', remaining: true }, { closing: 'already-captured', opening: 'already-captured' }];

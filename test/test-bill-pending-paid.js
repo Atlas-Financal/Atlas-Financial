@@ -1,5 +1,5 @@
 'use strict';
-/* OD-089 (owner, Dec 4): "I would be fine just to count the pending transaction in lunch money. Just count that as paid." A pending payment
+/* The recorded rule, OD-089: a pending transaction counts as paid. A pending payment
  * that is tied to a bill of the household (note, recurring link, tag or the bill's own payee history, with the limits a posted one has)
  * pays the bill at the pending amount, without a pending mark. When it posts, the posted row takes its place, also at another amount;
  * when it disappears, the bill is due again. A pending payment that is not tied pays nothing. A bill marked fixed, and a bill that comes

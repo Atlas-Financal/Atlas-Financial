@@ -1,7 +1,7 @@
 'use strict';
 const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
 
-// #1804 (owner name N1, #821 7263504039: "Yeah, it should be paid from the pot."): a
+// The recorded rule (#1804): a
 // purchase carrying an exact savings-item tag is paid from that item's pot.
 // It shows on the item (its tally and list), and it lowers neither this
 // pay period's Balance After Deductions nor the Stack surplus. Before this,
@@ -116,7 +116,7 @@ function household(transactions) {
     // ADDED (keeps the control discriminating now that the waterfall cannot): the untagged $80 is Other spending; the tagged
     // one is not (3.5: paid by Savings), and nothing is in Other spending with no purchase.
     eq([none.other, tagged.other, untagged.other], ['$0', '$0', '$80'], 'the untagged purchase, and only it, is Other spending');
-    // #1877 lane S3 (owner name N1: the item counts only what money tags to it): this purchase carries no Savings tag, so it neither
+    // #1877 (the recorded rule: an item counts only the money tagged to it): this purchase carries no Savings tag, so it neither
     // counts toward the item nor withholds it, uncategorised or not. This replaces the #2249 fail-closed ruling for an
     // untagged row; both period figures above still fall by $80, as before.
     eq(untagged.tally, ['known', 0], 'and an untagged row neither counts toward the item nor blanks it');

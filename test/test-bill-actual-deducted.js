@@ -1,5 +1,5 @@
 'use strict';
-// Finding 6 (#821 finish-line audit 6788704527): once a paid bill's observed
+// Once a paid bill's observed
 // actual is known, the payday plan deducts what actually left, once, and the
 // published bill totals agree. An actual below the plan keeps the plan (a
 // cheaper bill and a partial payment look the same, #962 6.4/6.17). Unknown
@@ -25,7 +25,7 @@ const PLANNED = { mortgage: 1400, hydro: 120, 'card-minimum': 60, internet: 85 }
 // RP-BILLS2 re-point (rules named per line below; hand figures from the invented fixture only):
 // - Owner Rule 2 (a name alone never settles a bill): the hydro and mortgage identity rules are payee-only, so a debit settles
 //   only with the bill's own payment history. The world gets that history in the complete history read (amountHistory, the
-//   observer's payment-history source beside the Aug 13-20 live window): July's posted hydro 120 (Jul 18) and mortgage 1,400
+//   observer's payment-history source beside the invented Aug 13-20 window): July's invented posted hydro 120 (Jul 18) and mortgage 1,400
 //   (Jul 15), both from the bills account. History only, never a settlement itself. `history: false` is the Rule 2 control.
 // - Rule 3.1-1 (uncertainty stays local; zero only when verified) + owner ruling 2026-12-18: with no card evidence Balance After
 //   Deductions is a dash, so the world gets the invented known-zero roster cards (test/lib/invented-card-evidence.js) and its

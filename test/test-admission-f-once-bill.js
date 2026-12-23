@@ -1,13 +1,13 @@
 'use strict';
-// LANE-F (TL ruling 2026-12-19 22:00 PT, category (a)): a one-off (once) bill must not settle on the payee name alone.
+// The recorded rule: a one-off (once) bill must not settle on the payee name alone.
 // Invented data only. Raw production observer and the production identity rules; no adapter.
 //
 // HAND VALUES come from the rule text, never from the function under test:
 //  - provider-observe.js:3837-3841: "a merchant (payee/original-name) match identifies
 //    an ordinary recurring bill only with supporting payment history, a reasonable amount and timing, and no conflicting evidence.
 //    A specific link (recurring link, item note ...) needs no history. Timing alone never proves payment."
-//  - owner rule 2: "a name alone never settles a bill"; owner rule 3: two days early or late (OFF_DUE_BILL_DAYS = 2 in the matcher).
-//  - AMENDMENTS-EXPORT.md:76 (3.3 item 3) "Unsorted everyday items sit in Other spending."; :75 (3.3 item 2) "...the figure can be low, never high."
+//  - the recorded rules 2 and 3: the payee name on its own settles no bill; a payment may be two days early or late (OFF_DUE_BILL_DAYS = 2 in the matcher).
+//  - Amendment 3.3, items 3 and 2: everyday items nobody has sorted count in Other spending; a figure may read low, never high.
 //  - Rule 17 / provider-observe.js:4006-4010: the ledger note or link is the identity; a note wins.
 // A once bill has no earlier occurrence, so it can never have "supporting payment history". It therefore settles only on
 //   payee AND amount (at the plan, up to 1.5x) AND account AND a posting date within the two-day window around the due date,
