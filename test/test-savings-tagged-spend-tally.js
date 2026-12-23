@@ -250,7 +250,6 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
   const qualified = F.savingsLinkTarget.taggedEvidence(x.plan, x.asOf, single).evidence.find(row => row.date === x.asOf);
   assert.deepEqual([qualified.state, qualified.occurrenceKey], ['posted', 'far@2026-11-10']);
 }
-let lateRefundQuestion;
 { // OD-061/062 explicitly close this one native occurrence on Jan 10.
   const seasonal = (id, through = '2027-01-10') => {
     const x = tagged([
@@ -279,9 +278,9 @@ let lateRefundQuestion;
   const ordinary = seasonal('near');
   assert.equal(ordinary.evidence.links[0].effectiveThrough, '2027-01-08');
   assert.equal(ordinary.row.commitmentCost.confirmedLinkedPaid.amount, 15);
-  // OPEN QUESTION, still red on purpose, asked last so the checks below it run: a refund dated after the item's two weeks (Jan 10, cutoff
-  // Jan 8) of a purchase inside them. OD-062 does not say whether it still lowers the tally: 20 (as here) or 20 - 5 = 15 (the page).
-  lateRefundQuestion = () => assert.equal(ordinary.row.commitmentCost.taggedSpend.amount, 20, 'a refund after the cutoff is outside the tally');
+  // A refund that comes back after the item's two weeks (Jan 10, cutoff Jan 8) still lowers what the purchase inside them cost:
+  // 20 - 5 = 15, the same as the paid figure (tech lead's ruling, 2026-12-22).
+  assert.equal(ordinary.row.commitmentCost.taggedSpend.amount, 15, 'a refund after the cutoff still lowers its own purchase');
   const shorter = seasonal('christmas-2026', '2027-01-06');
   assert.equal(shorter.evidence.links[0].effectiveThrough, '2027-01-06');
   for (const configuredEnd of ['2027-01-11', '2027-01-31']) {
@@ -331,11 +330,9 @@ async function provePreviousDayAbsenceProof() {
 // npm test runner has none; the simulator gate covers the same scenarios there).
 const hasPlaywright = (() => { try { require.resolve('playwright'); return true; } catch { return false; } })();
 if (!hasPlaywright) {
-  lateRefundQuestion();
   console.log('Savings tagged-spend tally passed (previous-day authorization evidence: skipped, Playwright not installed).');
 } else {
   provePreviousDayAbsenceProof().then(() => {
-    lateRefundQuestion();
     console.log('Savings tagged-spend tally and previous-day authorization evidence passed.');
   }).catch(error => { console.error(error); process.exitCode = 1; });
 }
