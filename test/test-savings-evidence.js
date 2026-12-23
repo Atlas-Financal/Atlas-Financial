@@ -61,6 +61,7 @@ function issuer(s, change = {}) {
   s.packet.transactions.push({ ...s.packet.transactions[0], id: 'synthetic-issuer',
     categoryLabel: 'Interest charge', displayedPayee: 'INTEREST CHARGE -PURCHASE', amount: 20, ...change });
 }
+// U6 (tech lead ruling 2026-12-22): the figure is withheld either way and no amount moves, so these name the general cause.
 const cases = [
   ['missing packet', s => { s.packet = null; }, 'actuals-missing'],
   ['missing transaction list', s => { delete s.packet.transactions; }, 'actuals-transactions-missing'],
@@ -77,19 +78,19 @@ const cases = [
   ['future observation mismatch', s => { s.packet.observationAsOf = '2026-08-21'; }, 'actuals-observation-mismatch'],
   ['missing observation date', s => { delete s.packet.observationAsOf; }, 'actuals-observation-mismatch'],
   ['missing pending identity', s => { delete s.packet.transactions[0].id; }, 'pending-identity-unresolved'],
-  ['repeated pending identity', s => { s.packet.transactions.push({ ...s.packet.transactions[0] }); }, 'pending-identity-unresolved'],
+  ['repeated pending identity', s => { s.packet.transactions.push({ ...s.packet.transactions[0] }); }, 'actuals-identity-not-unique'], // U6
   ['accountId only', s => { const t = s.packet.transactions[0]; t.accountId = t.account; delete t.account; }, 'pending-account-unresolved'],
   ['conflicting account aliases', s => { s.packet.transactions[0].accountId = 'chequing-a'; }, 'pending-account-unresolved'],
   ['missing account', s => { delete s.packet.transactions[0].account; }, 'pending-account-unresolved'],
-  ['ambiguous settlement link', s => { s.packet.transactions[0].pendingPostedAmbiguous = true; }, 'pending-settlement-ambiguous'],
-  ['provider possible replacement flag', s => { s.packet.transactions[0].pendingPostedDuplicate = true; }, 'pending-possible-replacement'],
+  ['ambiguous settlement link', s => { s.packet.transactions[0].pendingPostedAmbiguous = true; }, 'card-purchase-coverage-unconfirmed'], // U6
+  ['provider possible replacement flag', s => { s.packet.transactions[0].pendingPostedDuplicate = true; }, 'card-purchase-coverage-unconfirmed'], // U6
   ['missing matching facility', s => { s.data.debts = []; }, 'pending-card-exposure-unavailable'],
   ['unknown pending balance', s => { s.data.debts[0].pending = null; }, 'pending-card-exposure-unavailable'],
   ['negative pending balance', s => { s.data.debts[0].pending = -1; }, 'pending-card-exposure-unavailable'],
   ['insufficient matching exposure', s => { s.data.debts[0].pending = 49.99; }, 'pending-card-exposure-insufficient'],
   ['excluded issuer debit also needs backing', s => issuer(s), 'pending-card-exposure-insufficient'],
-  ['excluded debit amount unavailable', s => issuer(s, { amount: null }), 'pending-card-amount-unavailable'],
-  ['excluded debit identity unavailable', s => issuer(s, { pendingPostedAmbiguous: true }), 'pending-card-identity-unresolved'],
+  ['excluded debit amount unavailable', s => issuer(s, { amount: null }), 'actuals-transaction-invalid'], // U6
+  ['excluded debit identity unavailable', s => issuer(s, { pendingPostedAmbiguous: true }), 'card-purchase-coverage-unconfirmed'], // U6
   ['duplicate posted identity', s => { s.packet.transactions.push({ ...s.packet.transactions[1] }); }, 'actuals-identity-not-unique'],
   ['invalid posted amount', s => { s.packet.transactions[1].amount = null; }, 'actuals-transaction-invalid'],
   ['stale cash opening', s => { s.data.plan.opening.asOf = '2026-08-19'; }, 'cash-opening-date'],
@@ -147,14 +148,12 @@ function main() {
     assert.deepEqual([got.status, got.contribution, got.availableNow, got.evidenceFailures],
       ['ready', 600 - (1000 - 200 - 150 - 300), 1000 - (200 + 150 + 25) - (300 - 100) - 100 - 50, undefined], 'and blocks nothing');
   }
-  const unnamed = []; // every case runs; a missing cause name still ends the test red (last check of main)
   for (const [name, change, code] of cases) {
     const s = state(); change(s);
     const got = check(s);
     assert.equal(got?.status, 'unavailable', name);
     assert.equal(got.contribution, null, name);
-    assert.ok(got.evidenceFailures?.length, name + ' names a cause');
-    if (!got.evidenceFailures.some(r => r.code === code)) unnamed.push(name + ': ' + code + ' not in ' + got.evidenceFailures.map(r => r.code));
+    assert.ok(got.evidenceFailures?.some(r => r.code === code), name + ': ' + JSON.stringify(got.evidenceFailures));
     for (const issue of got.evidenceFailures) {
       assert.ok(issue.message, name + ' needs an explanation');
       // Explanatory advice was trimmed from the Budget sheet; the field stays a string and
@@ -238,7 +237,6 @@ function main() {
       assert.deepEqual(withoutDiagnostics(rows), withoutDiagnostics(prior), name); compared++;
     }
   }
-  assert.equal(unnamed.length, 0, 'cases that do not name their own cause:\n  ' + unnamed.join('\n  '));
   console.log('PASS savings evidence: ' + cases.length + ' isolated blockers, complete controls, simultaneous/reordered blockers, payday/date advance, independent arithmetic' +
     (base ? '; ' + compared + ' whole-publication comparisons to ' + baseSha : ''));
 }

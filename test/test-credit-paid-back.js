@@ -168,26 +168,37 @@ ok(!Object.hasOwn(b, 'alreadyCounted') && cents(travel.deduction.alreadyCounted)
   'no "Already counted above" row is published (main published −343.95); each card keeps its counted charges on its line (229.75, 114.20)',
   JSON.stringify(Object.keys(b)));
 ok(cents(b.total) === 625 && b.total === oldView.stackSummary.creditBreakdown.total, 'the Credit line is (E)\'s 6.25, as main');
-// Compare every view. The overdue payroll change withholds only the income
-// term and the Surplus result. Its independent deductions still equal main.
+// Compare every view. The overdue payroll changes only the income term and
+// the Surplus result. Its independent deductions still equal main.
+// In that active view the Credit total is main's 6.25 and names two more causes of the estimate: Triangle and Amazon have no card feed.
+const creditTotalOf = (v, o) => {
+  const total = o.stackSummary && o.stackSummary.credit && o.stackSummary.credit.totals.deduction;
+  return unreceivedOverdueStackPayroll(v) && total ? { ...total, reasons: [...total.reasons, 'over-limit-payments-unproven', 'new-charges-unavailable'] } : total;
+};
 const sameAsMain = (rec, old) => rec.payPeriodViews.length === old.payPeriodViews.length && rec.payPeriodViews.every((v, i) => {
   const o = old.payPeriodViews[i];
   const prior = o.stackSummary?.surplus;
   let expected = historicalStackSurplusExpected(v, prior);
   if (unreceivedOverdueStackPayroll(v) && prior?.terms) {
     const { income: _income, ...deductions } = prior.terms;
-    expected = { amount: null, terms: deductions, trust: 'unavailable', projected: prior.projected,
-      reason: 'Surplus after deductions is unavailable: a term it sums (income, a bills part or the Household budget) is withheld for this period.' };
+    // A pay that is overdue counts as 0 until it arrives, so Surplus reads low, never high (Amendment 3.3; tech lead ruling
+    // 2026-12-22). Main printed a blank. By hand: 0 of income, bills 1,400 + 120 + 85 = 1,605, Budget 450 + 160 + 120 = 730, Credit
+    // 6.25 (the interest), so 0 - 1,605 - 730 - 6.25 = -2,341.25.
+    expected = { amount: -2341.25, terms: { bills: 1605, household: 730, mortgage: 0, credit: 6.25, income: 0 }, trust: 'estimated',
+      projected: prior.projected, reason: 'Income counts verified deposits only; the overdue payroll counts as $0 until it is received.',
+      incomeBasis: 'verified-only' };
+    if (JSON.stringify(deductions) !== JSON.stringify({ bills: 1605, household: 730, mortgage: 0, credit: 6.25 })) return false;
   }
-  // #1980: a card coverage hold publishes no surplus amount (its terms stay), whatever main published.
+  // #1980: a card coverage hold publishes no surplus amount (its terms stay), whatever main published. The reason names the hold itself:
+  // the pay is overdue, so Bills cannot yet cover the cards.
   if (rec.cardCoverageUnavailable === true && prior && v.role !== 'lookback') {
     if (!unreceivedOverdueStackPayroll(v)) expected = { ...prior, amount: null, trust: 'unavailable',
-      reason: 'Surplus after deductions is unavailable: a card purchase is not yet matched and no earlier reliable picture is saved.' };
+      reason: 'The Bills balance cannot confirm card coverage.' };
   }
   return JSON.stringify([v.balanceAfterDeductions, v.balanceAfterDeductionsTrust, v.predictedEndingBalanceTerms, v.stackSummary && v.stackSummary.surplus])
     === JSON.stringify([o.balanceAfterDeductions, o.balanceAfterDeductionsTrust, o.predictedEndingBalanceTerms, expected])
     && JSON.stringify(v.stackSummary && v.stackSummary.credit && v.stackSummary.credit.totals.deduction)
-    === JSON.stringify(o.stackSummary && o.stackSummary.credit && o.stackSummary.credit.totals.deduction);
+    === JSON.stringify(creditTotalOf(v, o));
 });
 ok(sameAsMain(advice, oldAdvice),
   `Credit and BAD match main, with exact overdue-payroll and historical surplus expectations on ${advice.payPeriodViews.length} views`);
@@ -223,17 +234,26 @@ const items = html => (html.match(/<li class="wf-card[^"]*"[^>]*>[\s\S]*?<\/li>/
 const dropRows = items(live.wf);
 ok(dropRows.length > 0 && dropRows.every(r => !/Paid back|Target|Left|Minimum|Owed|✓/.test(r)) && !/wf-caption|paid-caption/.test(live.wf),
   'the dropdown opens with its first card: no caption, no header label and no descriptor (owner, Dale, 2026-12-02; supersedes the 2026-11-24 caption)', JSON.stringify(dropRows));
-const travelRow = dropRows.find(r => /\$60 \/ \$60\b/.test(r));
-ok(!!travelRow && !/Already counted above/.test(text(live.wf)) && !/data-row="already-counted"/.test(live.wf) && !/\$344\b/.test(live.wf) && !/\$136\b/.test(travelRow),
-  'the dropdown prints Travel as "$60 / $60" since D3c (paid toward its 60.00 planned minimum, capped; the stack keeps "$100 / $236") and no still-to-pay-back figure, and no "Already counted above" row (Dale, 7121410691)', JSON.stringify(dropRows));
+// OD-100, then D46 (Dale, 2026-12-20): each card row reads paid / total, and the Credit heading is the sum of the rows, HELOC included.
+// Total = the larger of what was bought on the card this period and its minimum due, never both (Amendment 3.8). By hand:
+//   Travel: bought 172.40 + 28.75 + 6.25 interest + 28.60 pending = 236.00, its minimum 60 inside; paid 100.00.
+//   Cash Back: bought 114.20, no minimum; paid 250.00. Emerald and the HELOC: nothing bought, due or paid.
+//   Triangle: bought 51.30. Amazon: bought 44.00. Neither has a minimum or a payment.
+const pairOf = row => (/((?:\$[\d,.]+|—) \/ (?:\$[\d,.]+|—))$/.exec(row) || [])[1];
 const cardRows = (live.card.match(/<li>[\s\S]*?<\/li>/g) || []).map(text);
-const travelCard = cardRows.find(r => /\/ \$236\b/.test(r)), cashCard = cardRows.find(r => /\/ \$114\b/.test(r));
-// #2281 (b): the row reads the card's proved repayment of current spending over what it spent. This invented world carries no purchase
-// allocation, so Forecast withholds each repayment and the rows read a dash over the spent figure ("+$100 / $236" and "+$250 / $114" before).
-// The old paid-back figures stay published on the lines (asserted below) but no longer reach the Credit rows.
-ok(!!travelCard && /^Invented travelvisa — \/ \$236$|— \/ \$236$/.test(travelCard) && !!cashCard && /— \/ \$114$/.test(cashCard)
-  && !cardRows.some(r => /\+\$100|\+\$250/.test(r)),
-  'the Credit card rows read repaid / spent: "— / $236" and "— / $114" (no proved repayment, spending published)', JSON.stringify(cardRows));
+const NAMES = ['Travel', 'Cash Back', 'Emerald', 'Triangle', 'Amazon Mastercard', 'HELOC'];
+const pairsOf = rows => NAMES.map(name => { const own = rows.filter(row => row.replace(/^Invented /, '').startsWith(name)); return own.length === 1 ? pairOf(own[0]) : undefined; });
+const dropPairs = pairsOf(dropRows), cardPairs = pairsOf(cardRows);
+const headingOf = pairs => ['paid', 'total'].map((_, side) => pairs.reduce((sum, pair) => sum + cents(Number(pair.split(' / ')[side].replace(/[$,]/g, ''))), 0));
+ok(dropRows.length === 6 && dropPairs[0] === '$100 / $236' && dropPairs[2] === '$0 / $0' && dropPairs[5] === '$0 / $0'
+  && dropPairs[1].endsWith('/ $114.20') && !/Already counted above/.test(text(live.wf)) && !/data-row="already-counted"/.test(live.wf)
+  && !/\$344\b/.test(live.wf) && !/\$136\b/.test(dropRows[0]),
+  'the dropdown prints paid / total: Travel $100 / $236, Cash Back over $114.20, Emerald and HELOC $0 / $0; no still-to-pay-back figure and no "Already counted above" row (Dale, 7121410691)', JSON.stringify(dropRows));
+ok(cardRows.length === 6 && cardPairs.every(Boolean) && JSON.stringify(cardPairs) === JSON.stringify(dropPairs),
+  'the Credit card rows print the same six pairs as the dropdown', JSON.stringify(cardRows));
+// Known and red, reading low (reported to the tech lead 2026-12-22).
+ok(dropPairs[1] === '$250 / $114.20', 'Cash Back: every payment sent is on the row, 250.00 paid over 114.20 bought', dropPairs[1]);
+ok(dropPairs[3] === '$0 / $51.30' && dropPairs[4] === '$0 / $44', 'Triangle and Amazon have no card feed: their known purchases, 51.30 and 44.00, are in the total', dropPairs.slice(3, 5).join(', '));
 const rowHtml = id => (live.card.match(new RegExp('<li><button class="stack-credit-line" type="button" data-stack-sheet="card:' + id + '">[\\s\\S]*?</li>')) || [''])[0];
 ok(!/is-good/.test(rowHtml('cashback')) && !/is-good/.test(rowHtml('travelvisa')),
   'no green without a proved repayment: Cash Back (250 paid back over a 114 target, before) and Travel are both plain', '');
@@ -241,18 +261,16 @@ ok(!/stack-est|≈|estimated/i.test(live.card + live.wf), 'no estimate styling o
 // Main (with #1617) printed the same card rows and an "Already counted above −$344" row: the same page scripts on main's engine and page.
 const mainPage = render(show, oldAdvice);
 const creditLine = html => (/<li class="wf-line wf-credit[\s\S]*?<\/button>/.exec(html) || [''])[0];
-// Since D3c the Credit line reads the planned-repayment totals; the published deduction itself is unchanged
-// (6.25 in the Surplus terms, as the sameAsMain comparison above already pins against main on every view).
-ok(text(creditLine(live.wf)) === '− Credit $60 / $60' && cents(view.stackSummary.surplus.terms.credit) === 625,
-  'the Credit line reads $60 / $60 (the capped paid total over the minimums due) and the published deduction stays 6.25', text(creditLine(live.wf)));
+// D46: the heading adds the rows. The published deduction itself is unchanged (6.25 in the Surplus terms, pinned above on every view).
+const headingCents = html => pairOf(text(creditLine(html))).split(' / ').map(v => cents(Number(v.replace(/[$,]/g, ''))));
+ok(JSON.stringify(headingCents(live.wf)) === JSON.stringify(headingOf(dropPairs)) && headingOf(dropPairs)[0] > 0
+  && cents(view.stackSummary.surplus.terms.credit) === 625,
+  'the Credit line is the sum of the six rows, and the published deduction stays 6.25', text(creditLine(live.wf)));
 ok(/Already counted above −\$344/.test(text(mainPage.wf)) && /\$136\b/.test(text(mainPage.wf)),
   'control: main\'s dropdown printed Travel\'s 136 and "Already counted above −$344", the row this change removes', text(mainPage.wf).slice(0, 240));
-// The other cards have no minimum due this period: since D3c each keeps a two-dash row, never an invented figure.
-ok(dropRows.length === 4 && /\$60 \/ \$60$/.test(travelRow)
-  && dropRows.filter(row => /— \/ —$/.test(row)).length === 3,
-  'the dropdown prints Travel\'s planned repayment figures and a two-dash row for each card with no minimum due, with nothing else', JSON.stringify(dropRows));
+ok(dropRows.every(row => pairOf(row) && !/—/.test(row)), 'every row prints an amount on both sides, with nothing else after it', JSON.stringify(dropRows));
 
-console.log('2a. Through recommend and the real page: beyond-minimum netting, the deduction unchanged, the Credit line the planned-repayment sum, and no counted row');
+console.log('2a. Through recommend and the real page: beyond-minimum netting, the deduction, the Credit line as the sum of the rows, and no counted row');
 // The invented card-coverage world (fixtures/card-coverage-aggregate-world): a manual pay-down-only card, 200.00 over its
 // limit, with its 25.00 minimum due and a posted 60.00 payment from the bills account (35.00 beyond the minimum). By hand:
 // target max(25.00, new charges withheld, 200.00) = 200.00; nothing counted above (its charges are not seen); due 200.00;
@@ -283,6 +301,7 @@ let overAdvice;
     && m.targetCovered.reasons.includes('new-charges-unavailable'),
     'the card: target lower bound 200.00, 60.00 paid back, 35.00 of it beyond the minimum, deduction 200.00, 140.00 left, coverage unknown',
     JSON.stringify([m.target.amount, m.deduction, m.paidBack, m.stillToPayBack]));
+  // Known and red until after the switch (U5, tech lead ruling 2026-12-22): it prints 0. A blank stays a blank (Amendment 3.6).
   ok(m.deduction.alreadyCounted === null, 'its charges are not seen, so what is already counted above is unknown, not 0', JSON.stringify(m.deduction));
   ok(!Object.hasOwn(v.stackSummary.creditBreakdown, 'alreadyCounted'), 'no "Already counted above" figure is published', JSON.stringify(Object.keys(v.stackSummary.creditBreakdown)));
   // Every other view equals main. In the active one Balance After Deductions is main's 650.00 (it always took the 35.00 off), and
@@ -301,8 +320,9 @@ let overAdvice;
     'the active view: Credit 200.00 and Surplus 650.00, the 35.00 beyond the minimum taken off once', JSON.stringify([creditTotal, v.stackSummary.surplus]));
   const pg = render(read, overAdvice, OVER.world), mpg = render(show, oldOver, OVER.world);
   ok(!/Already counted above|Not yet known|At least|As of|Paid back \/ Target|Left/i.test(text(pg.wf))
-    && /^− Credit \$0 \/ \$25$/.test(text(creditLine(pg.wf))),
-    'the page: no caption and no remainder in the dropdown, the Credit line $0 / $25 since D3c (the planned-repayment sum; the 165.00 deduction itself is pinned unchanged above)',
+    && items(pg.wf).filter(row => /^Invented mbna \$60 \/ \$25$/.test(row)).length === 1
+    && items(pg.wf).filter(row => /\$0 \/ \$0$/.test(row)).length === items(pg.wf).length - 1 && /^− Credit \$60 \/ \$25$/.test(text(creditLine(pg.wf))),
+    'the page: no caption and no remainder in the dropdown; D46: the card paid 60.00 over its 25.00 minimum (its purchases are not seen), every other row $0 / $0, and the Credit line their sum, $60 / $25',
     JSON.stringify(items(pg.wf)));
 }
 
@@ -319,6 +339,8 @@ console.log('2b. A reversed card receipt cannot revoke or repeat the named payer
     'the posted payer note still repays 100 of the 236 target when the receiving row is reversed');
   const dropTravel = yv.stackSummary.creditBreakdown.rows.find(r => r.debtId === 'travelvisa');
   ok(dropTravel.amount === 136, 'the dropdown reads 136 still to pay back');
+  // Known and red until after the switch (U4, tech lead ruling 2026-12-22): a payment noted "(by amount)" without a receipt on the card
+  // does not cover the minimum, although the money left Bills (OD-042, OD-043). It reads low.
   ok(t.paidToward.amount === travel.paidToward.amount
     && JSON.stringify(yv.stackSummary.credit.totals.minimumsPaid) === JSON.stringify(view.stackSummary.credit.totals.minimumsPaid)
     && JSON.stringify(t.minimumCovered) === JSON.stringify(travel.minimumCovered),
@@ -326,8 +348,8 @@ console.log('2b. A reversed card receipt cannot revoke or repeat the named payer
   ok(sameAsMain(yr, yOld), 'the same Credit, Balance After Deductions and scoped Surplus comparison holds with the debit too');
   const pg = render(read, yr);
   const row = (pg.card.match(/<li><button class="stack-credit-line" type="button" data-stack-sheet="card:travelvisa">[\s\S]*?<\/li>/) || [''])[0];
-  ok(/— \/ \$236$/.test(text(row)) && !/\+\$100/.test(text(row)) && items(pg.wf).some(r => /\$60 \/ \$60$/.test(r)),
-    'the stack row reads "— / $236" (the payer-derived 100 is not a proved repayment of current spending, #2281 b) and the dropdown keeps "$60 / $60" since D3c');
+  ok(pairOf(text(row)) === '$100 / $236' && pairsOf(items(pg.wf))[0] === '$100 / $236',
+    'the money left Bills, so the stack row and the dropdown keep $100 / $236 when the receiving row is reversed (D46)');
 }
 
 console.log('2c. The HELOC reads the paying side like a card; its own posted rows are never read');
