@@ -510,8 +510,12 @@
     const loan = line.id === 'heloc';
     const onlyMinimum = loan || (minimumOnlyRow(line) && amountOf(line.minimum) > 0);
     const extra = (earlier ? item('Earlier purchases to repay', earlier) : '') + (over ? item('Over the limit by', over) : '');
+    // A payment that names this card and is still pending counts here as on the row: paid back, and off what is still owing.
+    const waiting = !loan && line.creditDisplay?.paid === 'paidBack' && line.paidBack?.reasons?.includes('includes-pending') ? line.paidBack : null;
+    const due = amountOf(line.minimum), rest = amountOf(line.minimumRemainder), sent = waiting && amountOf(repaidFigure(waiting));
+    const minimumLeft = [due, rest, sent].every(num) ? { ...line.minimumRemainder, amount: Math.min(rest, Math.max(0, Math.round((due - sent) * 100) / 100)) } : line.minimumRemainder;
     const rows = onlyMinimum
-      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]))) || line.minimumPaid)) + extra + item('Still owing', loan ? helocStillOwing(line) : owing(line.minimumRemainder))
+      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (waiting || line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]))) || line.minimumPaid)) + extra + item('Still owing', loan ? helocStillOwing(line) : owing(minimumLeft))
       : (!line.observedCharges ? item('Spent', spentShown(line)) + item('Paid back', payment)
         : item('Charges', line.observedCharges) + item('Paid back', payment))
         + extra + item('Still owing', sheetLeft);

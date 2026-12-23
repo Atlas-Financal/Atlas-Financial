@@ -2409,6 +2409,11 @@
         && back.amount >= 0 && ['calculated', 'estimated'].includes(back.trust) && Array.isArray(back.reasons)
         && back.reasons.every(reason => NO_CARD_DOUBT.includes(reason))) paid = 'paidBack';
     }
+    // A payment that names this card counts from the day the bank shows it, pending too (OD-056, OD-089). Print only: the minimum stays
+    // unpaid until it posts (OD-088), and nothing that decides money reads this.
+    const own = Array.isArray(line.paidBack?.reasons) ? line.paidBack.reasons.filter(reason => !NO_CARD_DOUBT.includes(reason)) : [];
+    if (own.length === 1 && own[0] === 'includes-pending' && ['calculated', 'estimated'].includes(line.paidBack.trust)
+      && displayAmount(line.paidBack) > (displayAmount(line[paid]) ?? 0)) paid = 'paidBack';
     return { paid, spent };
   }
   function stampCreditDisplay(line) {

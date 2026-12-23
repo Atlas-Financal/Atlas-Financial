@@ -12,15 +12,15 @@
  *
  * Invented world (test/fixtures/card-coverage-aggregate-world.js, payDownOnly [mbna], an MBNA 25 minimum due on the
  * as-of 2026-09-20, active pay period 2026-09-18..10-01): Bills 500, groceries 150. By hand:
- *   - no-identity 60 from Bills: available now = (500 - 60) - 25 minimum held - 150 = 265; Balance After Deductions
- *     = 1000 - 25 - 150 - 60 held = 765; the minimum stays to-confirm (covered 0).
- *   - an identified MBNA 40 beside it: the 40 covers the 25 minimum (15 beyond); available = (500 - 100) - 150 = 250;
- *     Balance After Deductions = 1000 - 25 - 150 - 60 held - 15 beyond = 750.
- *   - no-identity 60 from Savings: Bills untouched, available = 500 - 25 - 150 = 325; not held (Savings).
- *   - no-identity 60 in the earlier pay period (as of 2026-10-05, active period 10-02..10-15): available 265; it is
- *     not in this period's held list.
- * Every figure, the trust and the estimate basis above are the values main b2c634ea publishes for the same worlds;
- * only the active pay period's card-drawer listing changes, derived from that period's own held rows (lead, #1401).
+ * While a card payment of this period has no known card, Surplus is still a number and the payment comes off it once
+ * (Amendment 3.3, 1 and 2); it gives no spending permission, so available now and the predicted close are blank
+ * (Amendment 3.3, 4). It is its own amount beside the cards, not a second time an Other line in Budget.
+ *   - no-identity 60 from Bills: Surplus = 1000 - 25 - 150 - 60 = 765; the minimum stays to-confirm (covered 0).
+ *   - an identified card payment of 40 beside it: the 40 covers the 25 minimum (15 beyond); Surplus
+ *     = 1000 - 150 - 25 - 15 - 60 = 750.
+ *   - no-identity 60 from Savings: nothing left Bills, so Surplus = 1000 - 25 - 150 = 825; not held (Savings).
+ *   - no-identity 60 in the earlier pay period (as of 2026-10-05, active period 10-02..10-15): it is not this period's,
+ *     so available = (500 - 60) - 25 - 150 = 265; it is not in this period's held list.
  *
  * `node test/test-card-payment-no-identity-listed-once.js`
  */
@@ -43,6 +43,7 @@ function serve(rows, extra = {}) {
   const held = period.heldOutflowsToConfirm;
   const coverage = period.cardPurchaseCoverage;
   return { s, coverage, ledger: s.coverage, available: s.period.fromTodayFunding.availableNow,
+    surplus: period.stackSummary.surplus.amount, unnamed: period.stackSummary.credit.unassignedConfirmed.amount,
     afterDeductions: s.advice.defaultView.predictedEndingBalance,
     moved: (period.householdBudget.find(r => r.id === 'other-spending')?.recon || [])
       .filter(r => r.reclassifiedCashDebit === true).map(r => [r.date, r.amount]),
@@ -65,28 +66,31 @@ const nothingLost = (x, why) => {
 const once = (x, date, amount) => x.heldRows.filter(r => r[0] === date && r[1] === amount).length
   + x.asked.filter(r => r[0] === date && r[1] === amount).length;
 
-console.log('1. A posted no-identity Bills debit counts once in Budget, and is still a card question');
+console.log('1. A posted no-identity Bills debit comes off Surplus once, and is still a card question');
 {
   const x = serve([plain('bills', 60, null)]);
   ok(once(x, '2026-09-20', 60) === 1 && x.heldRows.length === 0 && x.asked.length === 1 && x.listed === 0
-    && JSON.stringify(x.moved) === '[["2026-09-20",60]]',
-    'one posted Other line and one unresolved card question; no second deduction', JSON.stringify([x.heldRows, x.asked, x.listed]));
+    && x.unnamed === 60 && x.moved.length === 0,
+    'one amount with no known card and one unresolved card question; not also a Budget line',
+    JSON.stringify([x.heldRows, x.asked, x.listed, x.unnamed, x.moved]));
   nothingLost(x, 'Bills no-identity');
   ok(x.coverage.trust === 'estimated' && x.coverage.estimateBasis === 'card-payment-destination-unconfirmed',
     'the card ledger keeps its estimate basis and trust (no tag moves)');
-  ok(x.available === 265 && x.afterDeductions === 765 && JSON.stringify(x.minimum) === '[[0,"to-confirm"]]',
-    'figures unchanged: available 265, Balance After Deductions 765, the minimum held and not settled',
-    JSON.stringify([x.available, x.afterDeductions, x.minimum]));
+  ok(x.surplus === 765 && JSON.stringify(x.minimum) === '[[0,"to-confirm"]]',
+    'Surplus 1000 - 25 - 150 - 60 = 765: off once, the minimum held and not settled', JSON.stringify([x.surplus, x.minimum]));
+  ok(x.available === null && x.afterDeductions === null, 'no permission from it: available now and the close are blank',
+    JSON.stringify([x.available, x.afterDeductions]));
   ok(/which card did this pay\?/.test(x.drawer), 'the card drawer keeps the unresolved question', x.drawer.slice(0, 300));
 }
 
 console.log('2. Beside an identified MBNA payment');
 {
   const x = serve([plain('bills', 60, null), identified(40)]);
-  ok(once(x, '2026-09-20', 60) === 1 && x.asked.length === 1 && x.listed === 0 && x.moved.length === 1, 'unidentified debit is counted once in Other and remains a card question');
-  ok(JSON.stringify(x.minimum) === '[[25,"covered-by-payment"]]' && x.available === 250 && x.afterDeductions === 750,
-    'the identified 40 still covers the 25 minimum; available 250, Balance After Deductions 750',
-    JSON.stringify([x.minimum, x.available, x.afterDeductions]));
+  ok(once(x, '2026-09-20', 60) === 1 && x.asked.length === 1 && x.listed === 0 && x.unnamed === 60 && x.moved.length === 0,
+    'the unidentified 60 is counted once, on its own, and remains a card question', JSON.stringify([x.unnamed, x.moved, x.asked]));
+  ok(JSON.stringify(x.minimum) === '[[25,"covered-by-payment"]]' && x.surplus === 750 && x.available === null && x.afterDeductions === null,
+    'the identified 40 still covers the 25 minimum; Surplus 1000 - 150 - 40 - 60 = 750; no permission',
+    JSON.stringify([x.minimum, x.surplus, x.available, x.afterDeductions]));
   ok(!x.heldRows.some(r => r[1] === 40), 'the identified payment is never held');
   nothingLost(x, 'beside an identified payment');
 }
@@ -96,7 +100,8 @@ console.log('3. A row the held reader does not hold keeps its card question');
   const savings = serve([plain('savings', 60, null)], { savingsOpening: 500 });
   ok(savings.heldRows.length === 0 && JSON.stringify(savings.asked) === '[["2026-09-20",60]]' && savings.listed === 0,
     'from Savings: not held, so the drawer still asks which card it paid', JSON.stringify([savings.heldRows, savings.asked]));
-  ok(savings.available === 325 && /which card did this pay\?/.test(savings.drawer), 'available 325; the question prints');
+  ok(savings.surplus === 825 && savings.available === null && /which card did this pay\?/.test(savings.drawer),
+    'nothing left Bills: Surplus 1000 - 25 - 150 = 825; no permission; the question prints', JSON.stringify([savings.surplus, savings.available]));
   nothingLost(savings, 'Savings');
   const earlier = serve([plain('bills', 60, '2026-09-25')], { asOf: '2026-10-05' });
   ok(earlier.heldRows.length === 0 && JSON.stringify(earlier.asked) === '[["2026-09-25",60]]' && earlier.listed === 0,

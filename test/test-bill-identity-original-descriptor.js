@@ -112,10 +112,13 @@ function shawInput(payee, originalName, rules = [CABLE]) {
   const x = fixture('04', payee);
   if (originalName === undefined) delete x.payload.transactions[0].original_name;
   else x.payload.transactions[0].original_name = originalName;
+  const guarded = rules.find(rule => rule.originalNamePatterns);
   // LANE-F F7: a recurring bill settles on its payee or descriptor only with qualifying payment history: March's posted payment.
   x.payload.amountHistory = { transactionWindow: { startDate: '2031-03-01', endDate: '2031-04-03', complete: true, truncated: false, hasMore: false },
     transactions: [{ ...x.payload.transactions[0], id: 'invented-shaw-history', date: '2031-03-14',
-      payee: 'INVENTED CABLE CO', original_name: 'INVENTED CABLE CO 0042' }] };
+      // The earlier payment is the same bill's own: a rule that names both the payee and the bank text gets exactly those.
+      payee: guarded ? guarded.payeePatterns[0] : 'INVENTED CABLE CO',
+      original_name: guarded ? guarded.originalNamePatterns[0] : 'INVENTED CABLE CO 0042' }] };
   return { ...x, identity: { schema: configured.schema, rules: JSON.parse(JSON.stringify(rules)) } };
 }
 function shawRun(x) {
@@ -166,10 +169,16 @@ test('equal timestamp: a renamed and an unrenamed payment with one descriptor on
   assert.equal(r.hits.length, 0, 'two identity hits for one occurrence settle neither, as for unrenamed twins');
   assert.notEqual(r.bill.status, 'PAID');
 });
+// Owner rule 2 of 2026-12-16 (a name alone never settles an ordinary recurring bill: it needs an earlier payment): each
+// month brings the payment of the month before, under the bank's name.
+const earlierPayment = (x, before, startDate, endDate) => ({ transactionWindow: { startDate, endDate, complete: true, truncated: false, hasMore: false },
+  transactions: [{ ...x.payload.transactions[0], id: 'invented-earlier-payment', date: before,
+    payee: 'INVENTED CABLE CO', original_name: 'INVENTED CABLE CO 0042' }] });
 test('consecutive: each month\'s renamed payment settles only its own occurrence', () => {
-  for (const month of ['04', '05']) {
+  for (const [month, before, from, to] of [['04', '2031-03-14', '2031-03-01', '2031-04-03'], ['05', '2031-04-14', '2031-04-01', '2031-05-01']]) {
     const x = fixture(month, 'Home internet');
     x.payload.transactions[0].original_name = 'INVENTED CABLE CO 0042';
+    x.payload.amountHistory = earlierPayment(x, before, from, to);
     const r = shawRun({ ...x, identity: { schema: configured.schema, rules: [CABLE] } });
     assert.equal(r.hits.length, 1, month); assert.equal(r.hits[0].date, `2031-${month}-14`);
     assert.equal(r.bill.status, 'PAID'); assert.equal(r.bill.actual, 17.23);
@@ -177,6 +186,7 @@ test('consecutive: each month\'s renamed payment settles only its own occurrence
   const x = fixture('05', 'Home internet');
   x.payload.transactions[0].original_name = 'INVENTED CABLE CO 0042';
   x.payload.transactions[0].date = '2031-04-14';
+  x.payload.amountHistory = earlierPayment(x, '2031-03-14', '2031-03-01', '2031-04-13');
   const r = shawRun({ ...x, identity: { schema: configured.schema, rules: [CABLE] } });
   assert.equal(r.hits.filter(h => h.date === '2031-05-14').length, 0, 'last month\'s renamed payment does not settle this month');
   assert.notEqual(r.bill.status, 'PAID');

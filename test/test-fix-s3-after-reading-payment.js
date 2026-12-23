@@ -25,8 +25,8 @@
 // J (the payment already in the reported balance: 200.00), D (one payment for both purchases to the cent: 159.01), L (no card note and a non-card payee: not a card payment).
 const assert = require('node:assert/strict');
 const Memory = require('../scripts/server-observation-memory');
-const { update } = require('./ledger-simulator/savings-item-remaining');
-const { cardPurchase } = require('./ledger-simulator/savings-item-remaining-fixture');
+// From the fixture file: the scenario file loads the browser runner, and this standalone test must not reach it.
+const { update, cardPurchase } = require('./ledger-simulator/savings-item-remaining-fixture');
 const { providerId, date } = require('./ledger-simulator/household');
 const { loadStackPage } = require('./lib/budget-page-harness');
 

@@ -121,8 +121,10 @@ console.log('3. A reversal pair counts as the ledger has it');
 {
   const charge = row('r-charge', 118.30, { pending: true, payee: 'Example warehouse' });
   const refund = travel(world([charge, row('r-credit', -118.30, { pending: true, payee: 'Card transaction', kindHint: 'refund' })]));
-  ok(refund.spent.amount === null && refund.spent.trust === 'unavailable' && refund.spent.reasons.includes('card-credit-purpose-unconfirmed'),
-    'a pending refund hint gives no purchase link: Spent is withheld', JSON.stringify(refund.spent));
+  // A card credit of unknown purpose is ignored until it is identified, so Spent may read high, never low (Amendment 3.3, 2;
+  // a pending credit nets nothing). By hand: 207.40 + 118.30 = 325.70, not 207.40 and not a dash.
+  ok(cents(refund.spent.amount) === cents(BASE_SPENT + 118.30) && refund.spent.trust === 'estimated' && refund.spent.reasons.includes('includes-pending'),
+    'a pending refund hint gives no purchase link: the credit is ignored, Spent 325.70, estimated', JSON.stringify(refund.spent));
   // Owner decision, Dale, 2026-11-23 (#821 7089360610, 7089379689; lead ruling (b)): a pending charge and a pending
   // credit of exactly opposite amount carrying the charge's own category are one hold and its release
   // (Forecast.pendingHoldReleases), so both are dropped and Spent is not withheld. Proved in test-pending-hold-release.js.
@@ -130,11 +132,11 @@ console.log('3. A reversal pair counts as the ledger has it');
   ok(cents(released.spent.amount) === cents(BASE_SPENT) && released.spent.trust === 'calculated',
     'a pending charge and its same-category, same-amount pending release are one hold: both dropped, Spent stays 207.40', JSON.stringify(released.spent));
   const otherCategory = travel(world([charge, row('r-credit', -118.30, { pending: true, payee: 'Card transaction', categoryLabel: 'Restaurants' })]));
-  ok(otherCategory.spent.amount === null && otherCategory.spent.reasons.includes('card-credit-purpose-unconfirmed'),
-    'an unlabelled pending credit in another category is not a release: it still withholds Spent (never guessed)', JSON.stringify(otherCategory.spent));
+  ok(cents(otherCategory.spent.amount) === cents(BASE_SPENT + 118.30) && otherCategory.spent.trust === 'estimated' && otherCategory.spent.reasons.includes('includes-pending'),
+    'an unlabelled pending credit in another category is not a release: ignored, Spent 325.70, estimated', JSON.stringify(otherCategory.spent));
   const postedUnlabelled = travel(world([row('r-charge', 118.30, { payee: 'Example warehouse' }), row('r-credit', -118.30, { payee: 'Card transaction' })]));
   ok(postedUnlabelled.spent.amount === null && postedUnlabelled.spent.reasons.includes('card-credit-purpose-unconfirmed'),
-    'control: the same pair posted is withheld the same way');
+    'control: the same pair posted is withheld');
 }
 
 console.log('4. A posted amount that differs from its pending: both count until the hold drops (#1711)');
@@ -273,7 +275,7 @@ console.log('10. A pending payment counts in Paid, never toward the minimum (lea
   const fs = require('node:fs'), Module = require('module'), pathMod = require('node:path');
   const file = require.resolve('../public/forecast-card-period.js');
   const src = fs.readFileSync(file, 'utf8');
-  const target = 'const postedMinimum = postedCoverage(paidForMinimum, published(card.id)?.payerPaid);';
+  const target = 'const postedMinimum = minimumPayerFigure(postedCoverage(paidForMinimum, published(card.id)?.payerPaid));';
   ok(src.split(target).length === 2, 'the mutant targets the posted-only minimum rule');
   const m = new Module(file, null); m.filename = file; m.paths = Module._nodeModulePaths(pathMod.dirname(file));
   m._compile(src.replace(target, 'const postedMinimum = paid;'), file);
@@ -297,8 +299,10 @@ console.log('10b. A pending row never withholds the posted-only paid behind the 
     ok(cents(line.paidToward.amount) === 10000 && cents(result.totals.minimumsPaid.amount) === 10000 && line.minimumCovered.value === true,
       label + ': paid toward the minimum and minimumsPaid stay 100.00 and the minimum stays covered (as on main)',
       JSON.stringify([line.paidToward, result.totals.minimumsPaid, line.minimumCovered]));
-    ok(line.paid.amount === null && line.spent.amount === null,
-      label + ': the pending-inclusive Paid and Spent are withheld, as the same row would withhold them posted', JSON.stringify([line.paid, line.spent]));
+    ok(line.paid.amount === null, label + ': the pending-inclusive Paid is withheld, as the same row would withhold it posted', JSON.stringify(line.paid));
+    // The credit is ignored until identified (Amendment 3.3, 2): Spent stays 207.40. A row with no usable amount withholds it.
+    ok(pendingRow.amount < 0 ? cents(line.spent.amount) === cents(BASE_SPENT) : line.spent.amount === null,
+      label + (pendingRow.amount < 0 ? ': Spent stays 207.40, never 192.40' : ': Spent is withheld'), JSON.stringify(line.spent));
   }
 }
 

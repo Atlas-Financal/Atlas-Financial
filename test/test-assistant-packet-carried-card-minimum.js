@@ -16,9 +16,12 @@
  *        (billsTotal 2, carried minimum once) while stackBills keeps only the
  *        non-card-minimum bill ($40).
  *     5. Negative controls (no spurious carry in packet bills): paid in full
- *        ($25), unpaid ($0), unnamed transfer ($20 without card-payment note),
- *        two periods later (2026-10-20), and a confirmed statement this period
- *        ($30 due 10-10).
+ *        ($25), unnamed transfer ($20 without card-payment note), and a
+ *        confirmed statement this period ($30 due 10-10).
+ *        What nothing paid stays owed (OD-055; #2440, lead's ruling of
+ *        2026-12-19: a quiet payday does not forgive a confirmed minimum):
+ *        not paid at all, 25 - 0 = 25.00 carried whole; two periods later
+ *        (2026-10-20), 25 - 20 = 5.00, still one row and no larger.
  *     6. Mutants:
  *        - Pre-#2009 Forecast bug (carriedCardRemainderEvents removed from
  *          public/forecast.js:currentPeriodBills): page keeps the carry while
@@ -250,14 +253,21 @@ async function main() {
     assert.equal(withBill.packet.forecast.currentPeriodAction.stackBills[0].amount, 40);
   });
 
-  await check('5. negative controls: no spurious carried row when paid, unpaid, unnamed, later, or superseded by a statement', async () => {
+  await check('5. no spurious carried row when paid, unnamed or superseded by a statement; one row for what is still owed', async () => {
     const paidInFull = await observeAndLoad(pay(25, '2026-09-26'));
     assert.equal(paidInFull.packet.forecast.currentPeriodAction.billsTotal, 0);
     assert.deepEqual(paidInFull.packet.forecast.currentPeriodAction.bills, []);
 
+    // Corrected (OD-055, #2440): this expected no row, which dropped 25.00 that is confirmed and still owed.
     const unpaid = await observeAndLoad([]);
-    assert.equal(unpaid.packet.forecast.currentPeriodAction.billsTotal, 0);
-    assert.deepEqual(unpaid.packet.forecast.currentPeriodAction.bills, []);
+    assertCarriedPacketCase(unpaid.packet, unpaid.view, {
+      billsTotal: 1,
+      planned: 25,
+      actual: 0,
+      remaining: 25,
+      settlement: 'upcoming',
+      stackBillIds: [],
+    });
 
     const unnamed = await observeAndLoad(payUnnamed(20, '2026-09-26'));
     assert.equal(unnamed.packet.forecast.currentPeriodAction.billsTotal, 0);
@@ -268,10 +278,12 @@ async function main() {
     assert.equal(planned.packet.forecast.currentPeriodAction.bills.filter(b => b.id.includes('#carried@')).length, 0);
 
     const twoPeriodsLater = await observeAndLoad(pay(20, '2026-09-26'), { ...OPTS, asOf: '2026-10-20' });
-    assert.equal(
-      twoPeriodsLater.packet.forecast.currentPeriodAction.bills.filter(b => b.id.includes('#carried@')).length,
-      0,
-      'two pay periods later, nothing rolls again',
+    // Corrected (the same rule): this expected nothing. Nothing paid the 5.00 in between, so it is owed once, not twice.
+    assert.deepEqual(
+      twoPeriodsLater.packet.forecast.currentPeriodAction.bills.filter(b => b.id.includes('#carried@'))
+        .map(b => [b.id, b.planned, b.actual, b.remaining, b.settlement, b.confidence]),
+      [[CARRIED_ID, 5, 0, 5, 'upcoming', 'estimated']],
+      'two pay periods later, the unpaid 5.00 is one row, from its original date and no larger',
     );
 
     const withStatement = await observeAndLoad(pay(20, '2026-09-26'), {

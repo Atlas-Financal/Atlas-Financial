@@ -2,8 +2,8 @@
 // Equal payments to one card on nearby days, every one noted to that card, with the card's own receipts. Each receipt is near every
 // debit, so none could be told apart and the whole page was held. Which receipt answers which debit changes no figure: each takes a
 // debit of its own day, and a debit whose receipt has not arrived yet is counted by its note, also when it
-// arrives late (Amendment 3.11). A debit with no note counts once as unidentified (Amendment 3.3, decision 2). Payments from two
-// accounts over two days stay held.
+// arrives late (Amendment 3.11). A debit with no note counts once as unidentified (Amendment 3.3, decision 2). Savings and Bills over two
+// days: Savings meets only what Bills left open, whoever paid first (Amendment 3.7), so the order changes no figure either.
 // Invented data, hand figures, in the world of card-reversed-payment-replaced: groceries 150, card one minimum 160, card two 50.
 // Nothing paid: Surplus 0 - 150 - 160 - 50 = -360, left after deductions 1000 - 360 = 640. Cash beyond a minimum lowers each once.
 const assert = require('node:assert/strict');
@@ -85,9 +85,27 @@ async function proveEqualPaymentsOwnDay() {
     ['one receipt for two debits of its day', [sent(160, D1), sent(160, D1), sent(160, D2), receipt(160, D1)], -680, 320],
   ]) for (const order of [rows, [...rows].reverse()]) assert.deepEqual((await read(order)).page, ready(surplus, left), name);
 
-  // Still held, as before.
+  // The same two over two days, each noted to card one. Either receipt with either debit: Savings 100 of the 160, Bills the other 60 and
+  // 40 beyond, 100 in all. Surplus -150 - 50 - 100 = -300, left 700, as on one day. Both count: 200 paid back.
   for (const [name, rows] of Object.entries({
-    'two household accounts over two days': [sent(100, D1, 'savings'), sent(100, D2), receipt(100, D1), receipt(100, D2)],
+    'Savings first': [sent(100, D1, 'savings'), sent(100, D2), receipt(100, D1), receipt(100, D2)],
+    'Bills first': [sent(100, D1), sent(100, D2, 'savings'), receipt(100, D1), receipt(100, D2)],
+    'both receipts on the second day': [sent(100, D1, 'savings'), sent(100, D2), receipt(100, D2), receipt(100, D2)],
+    'one receipt has not arrived': [sent(100, D1, 'savings'), sent(100, D2), receipt(100, D2)],
+  })) for (const order of [rows, [...rows].reverse()]) {
+    const { page, one, bills, held } = await read(order);
+    assert.deepEqual([page, one, bills.one, held], [ready(-300, 700), { paidBack: 200, still: 0, covered: true, deducted: 100 }, ['PAID', 0], []],
+      'two household accounts over two days, ' + name);
+  }
+
+  // Still held: a note that only matched the amount proves no card (Amendment 3.1-1), and any group with Weekly in it, whose cash beyond
+  // the minimum comes off nowhere yet: by hand Bills and Weekly 100 each give -400, counting Bills alone would print -360 (3.3).
+  const byAmount = row => { row[4] = { ...row[4], notes: row[4].notes + ' (by amount)' }; return row; };
+  for (const [name, rows] of Object.entries({
+    'two household accounts over two days, Savings noted by amount only':
+      [byAmount(sent(100, D1, 'savings')), sent(100, D2), receipt(100, D1), receipt(100, D2)],
+    'Bills and Weekly over two days': [sent(100, D1), sent(100, D2, 'weekly'), receipt(100, D1), receipt(100, D2)],
+    'Weekly and Savings over two days': [sent(100, D1, 'weekly'), sent(100, D2, 'savings'), receipt(100, D1), receipt(100, D2)],
   })) {
     const { page } = await read(rows);
     assert.equal(page.coverage, 'unavailable', name + ': stays held');

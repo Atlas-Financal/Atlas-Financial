@@ -16,8 +16,21 @@ const original = 'Invented utility';
 const renamed = { payee: 'Invented new display name', notes: 'Invented memo' };
 const identity = { rules: [{ eventId: 'lamp', payeePattern: original,
   atlasAccountId: 'chequing-a', direction: 'debit' }], billPaymentPayees: [] };
+// [bill paid, bill planned, Budget deduction, Surplus]. Amendment 3.7 (one Budget pot): the deduction is the larger of all
+// budgeted (150 + 50 = 200) and all spent. The household has bought groceries for the whole 200 (80 on the card, 120 from
+// the weekly account), so a debit that pays no bill comes off in full: 1105 - 16 - 216 - 95 - 105 = 673. With only the 80
+// bought it stays inside the pot: 80 + 16 = 96 is under 200 and Surplus stays 689 (untouched below).
 const settled = [16, 16, 200, 689];
 const unlinked = [0, 16, 216, 673];
+const untouched = [0, 16, 200, 689];
+// OD-089: a pending payment counts as paid, once. A pending 16 under the bill's own name pays the bill; a posted 16 with
+// another name and nothing that ties the two together is a second debit, and comes off as spending.
+const pendingPaid = [16, 16, 216, 673];
+// Owner rule 2 of 2026-12-16: a name alone never settles an ordinary recurring bill, it needs an earlier payment. This is
+// the bill's payment of the month before, under its own name.
+const earlier = (account = 3001) => ({ transactions: [{ id: 95, account_id: account, date: '2026-08-20', amount: 16, payee: original,
+  original_name: null, category_name: 'Utilities', is_pending: false, status: 'reviewed', currency: 'cad', notes: null }],
+transactionWindow: { startDate: '2026-03-01', endDate: date, complete: true, hasMore: false, truncated: false } });
 
 // The live worker and capture path both consult the monthly publication.
 // Install the fixture before either can read it, including during worker replay.
@@ -30,12 +43,13 @@ fs.readFileSync = (file, ...args) => {
   return read(file, ...args);
 };
 
-function input(attrs = {}, pendingCopy, twoCards = false) {
+function input(attrs = {}, pendingCopy, twoCards = false, potUsed = true) {
   const bill = (changes) => ['bills', 16, date, 'purchase', {
     id: 105, payee: original, original_name: null, category_name: 'Utilities', ...changes,
   }];
   return world([
     ['card', 80, '2026-09-19', 'purchase', { id: 101, original_name: 'Invented grocer' }],
+    ...(potUsed ? [['weekly', 120, '2026-09-19', 'purchase', { id: 102, original_name: 'Invented market' }]] : []),
     ['bills', 25, date, 'cash', { id: 104, notes: 'card payment: Travel Visa', original_name: 'TFR-TO C/C' }],
     bill(attrs),
     ...(pendingCopy ? [bill({ is_pending: true, ...pendingCopy })] : []),
@@ -45,8 +59,9 @@ function input(attrs = {}, pendingCopy, twoCards = false) {
     x.payload.tags = [];
     x.payload.categories = [];
     x.payload.pendingCoverage.truncated = false;
+    x.payload.amountHistory = earlier();
     x.payload.accounts.forEach(a => { a.last_fetch = date + 'T17:00:00Z'; });
-    for (const [account, opening] of [[3001, 500], [3002, 0]]) {
+    for (const [account, opening] of [[3001, 500], [3002, potUsed ? 120 : 0]]) {
       const debits = x.payload.transactions.filter(t => t.account_id === account && t.is_pending === false);
       x.payload.accounts.find(a => a.id === account).balance = opening - debits.reduce((sum, t) => sum + t.amount, 0);
     }
@@ -94,9 +109,10 @@ async function paymentIdentityCases() {
 
 async function conflictingClassificationCases() {
   const cancelledPayee = 'Invented former service';
-  for (const [account, providerId, payee, reason, budget, credit, category = 'Utilities', postedHold = 0] of [
+  // charged: what the card rows of the Credit line add up to, 80 bought and with the card's own interest 96.
+  for (const [account, providerId, payee, reason, budget, credit, category = 'Utilities', postedHold = 0, charged = 80] of [
     ['chequing-a', 3001, cancelledPayee, 'cancelled-service-charge', 216, 0],
-    ['travelvisa', 3004, 'INTEREST CHARGE', 'revolving-finance-charge', 200, 16],
+    ['travelvisa', 3004, 'INTEREST CHARGE', 'revolving-finance-charge', 200, 16, 'Utilities', 0, 96],
     ['heloc', 3006, 'INTEREST CHARGE', 'heloc-capitalised-interest', 200, 0],
     // Forecast can hold a cancelled-service debit with this category.
     ['chequing-a', 3001, cancelledPayee, 'mortgage-labelled-debit', 200, 0, 'Mortgage', 16],
@@ -105,6 +121,7 @@ async function conflictingClassificationCases() {
       const x = input({ payee: name, account_id: providerId, category_name: category });
       x.identity = { ...identity, rules: [{ ...identity.rules[0], atlasAccountId: account }] };
       x.data.plan.bills[0].payingAccount = account;
+      x.payload.amountHistory = earlier(providerId);
       if (account === 'chequing-a') {
         x.data.plan.cancelledServices = [{ id: 'old-service', label: cancelledPayee,
           confirmedCancelledAsOf: '2026-09-19', merchantKeys: [cancelledPayee] }];
@@ -132,10 +149,12 @@ async function conflictingClassificationCases() {
     const budgetWithDebit = budget + postedHold;
     const surplus = 1000 - 16 - budgetWithDebit - 95 - credit;
     const page = await rendered(after.data, [0, 16, budgetWithDebit, surplus]);
-    // The Credit deduction (${credit} here) is pinned by the surplus remainder rendered() asserts above;
-    // since D3c the waterfall's Credit line prints the planned-repayment totals (this world's $25 minimum, paid).
-    assert.match(page.blockHtml('waterfall'),
-      /data-source="stackSummary\.credit\.totals\.minimumsDue\.amount">\$25</);
+    // The Credit deduction (${credit} here) is pinned by the surplus remainder rendered() asserts above and named on the
+    // line. The line itself prints the sum of its rows, paid back / charged (ruling of 2026-12-21): the 25 paid to the card
+    // and what was charged on it. It no longer prints the planned minimum.
+    const creditLine = page.blockHtml('waterfall').match(/<button[^>]*data-wf-toggle="credit"[\s\S]*?<\/button>/)?.[0] || '';
+    assert.ok(creditLine.includes(`title="Credit deduction: $${credit}"`), `${reason}: the line names the ${credit} deduction`);
+    assert.ok(creditLine.includes(`<span class="n">$25</span> / <span class="n">$${charged}</span>`), `${reason}: 25 paid back of ${charged} charged`);
     console.log(`  PASS  ${reason} leaves the bill unpaid in Stack`);
   }
 }
@@ -179,6 +198,7 @@ async function observationCases() {
   await rendered(first.data, settled);
   const fresh = Live.fromObservation(input(renamed));
   await rendered(fresh.data, unlinked);
+  await rendered(Live.fromObservation(input(renamed, undefined, false, false)).data, untouched);
   const refresh = (x, previous = first) => Live.fromObservation({ ...x,
     priorPostedBillReceipts: previous.report.postedBillReceipts });
   const refreshed = refresh(input(renamed));
@@ -199,7 +219,7 @@ async function observationCases() {
   }
   const pending = Live.fromObservation(input({ is_pending: true }));
   assert.equal(pending.report.postedBillReceipts, undefined);
-  await rendered(refresh(input({ ...renamed, id: 106 }, {}), pending).data, unlinked);
+  await rendered(refresh(input({ ...renamed, id: 106 }, {}), pending).data, pendingPaid);
   for (const id of [105, 106]) {
     const prior = { plaid_metadata: { transaction_id: 'invented-pending' } };
     const linked = { id, plaid_metadata: { transaction_id: 'invented-posted', pending_transaction_id: 'invented-pending' } };
@@ -235,13 +255,16 @@ async function refreshCases() {
     const url = new URL(req.url, 'http://127.0.0.1');
     reads++;
     const pending = url.searchParams.get('is_pending') === 'true';
+    // Like the real ledger, each read gets the rows of the days it asks for: the long read also brings the earlier payment.
+    const from = url.searchParams.get('start_date') || '', to = url.searchParams.get('end_date') || '9999';
+    const rows = [...payload.amountHistory.transactions, ...payload.transactions].filter(tx => tx.date >= from && tx.date <= to);
     const body = {
       '/v2/me': { id: 1, account_id: householdAccountId },
       '/v2/plaid_accounts': { plaid_accounts: payload.accounts },
       '/v2/manual_accounts': { manual_accounts: [] },
       '/v2/categories': { categories: [] },
       '/v2/tags': { tags: [] },
-      '/v2/transactions': { transactions: payload.transactions.filter(tx => !pending || tx.is_pending), has_more: false },
+      '/v2/transactions': { transactions: rows.filter(tx => !pending || tx.is_pending), has_more: false },
     }[url.pathname];
     res.writeHead(body ? 200 : 404, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body || {}));

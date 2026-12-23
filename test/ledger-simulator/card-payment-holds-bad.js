@@ -24,6 +24,12 @@
 //   high, so the cautious reading stands): 1,000 − 300 − max(0, 25 − max(0, 300 − c)) = 700 for c = 20, 25, 100 and
 //   1,000 − 300 − 25 = 675 for c = 300. The close moves with that figure: 0, 0, 0, −25.
 //   A further 50 purchase is spending: 1,000 − 350 − max(0, 25 − 350) = 650 (was 625).
+//
+// RE-POINTED (owner ruling, 2026-12-22): a card credit the ledger files as a card payment holds the card's minimum no second time. It still
+// proves no payment: Spent stays withheld, nothing is matched, the page says estimated. The receipt here is filed "Credit Card Payment":
+//   it refunds none of the 300, so 1,000 − 300 − max(0, 25 − 300) = 700 for every amount (300 was 675); the close does not move.
+//   A credit c with no category, or filed as a transfer, may still be a refund: 1,000 − 300 − max(0, 25 − max(0, 300 − c)),
+//   700 for 20, 25 and 100 and 675 for 300, as before.
 const { withSimulatorCardEvidence } = require('../lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const Forecast = require('../../public/forecast');
@@ -88,15 +94,21 @@ function proveCardPaymentHoldsBad() {
 
   // PURCHASES returns the card to exactly its stored balance (ChatGPT Stand-in, #1845 blocker 1; proven since #1849).
   for (const amount of [MINIMUM - 5, MINIMUM, 100, PURCHASES]) {
-    const expected = released(amount);
-    // The card-side receipt as the ledger reads it when its purpose is not confirmed.
+    // The card-side receipt, filed "Credit Card Payment" by the ledger, its purpose not confirmed: no refund, so the offset stands.
     const paid = read([...purchases(), ...payment(amount)]);
     assert.deepEqual([paid.spent.amount, paid.spent.reasons.includes('card-credit-purpose-unconfirmed')], [null, true],
       `the ${amount} receipt stays an unconfirmed credit, and Spent stays withheld (nothing is matched)`);
-    assert.deepEqual([paid.bad, paid.surplus], [expected, expected],
-      `a posted ${amount} with an unconfirmed receipt: only the purchases that receipt cannot have refunded offset the minimum (3.8, 3.3)`);
+    assert.deepEqual([paid.bad, paid.surplus], [RESERVED, RESERVED],
+      `a posted ${amount} with a receipt filed as a card payment: the minimum is held no second time (3.8)`);
     assert.deepEqual([paid.deduction.trust, paid.trust], ['estimated', 'estimated'], 'and both say they rest on an estimate');
-    assert.equal(paid.close - none.close, expected - RESERVED, `the close moves with the released minimum (${amount})`);
+    assert.equal(paid.close, none.close, `and the close does not move (${amount})`);
+
+    // The same credit filed as anything else may be a refund: only the purchases it cannot have refunded offset the minimum (3.8, 3.3).
+    for (const category of [null, 'Transfer']) {
+      const unsorted = read([...purchases(), payment(amount, { category_name: category })[1]]);
+      assert.deepEqual([unsorted.bad, unsorted.surplus, unsorted.spent.amount], [released(amount), released(amount), null],
+        `a credit of ${amount} filed as ${category || 'nothing'} still holds the minimum it may have uncovered`);
+    }
 
     // The same payment with its card-side receipt confirmed as a payment by the ledger.
     const confirmed = read([...purchases(), ...payment(amount, { kind: 'card-payment' })]);

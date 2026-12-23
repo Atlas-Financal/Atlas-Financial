@@ -12,7 +12,8 @@
 //   larger of the two (amendment 3.8). The redemption is not a payment and changes nothing, so the card term is 0.
 //   Balance After Deductions = 1,000 − 150 = 850, the same as with no redemption.
 //
-// A pending redemption, or a credit without the bank's redemption description, still withholds Spent.
+// A pending redemption is ignored until it posts (Amendment 3.3, 2): Spent stays 65. A posted credit without the bank's
+// redemption description still withholds Spent.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -81,13 +82,19 @@ function proveRewardsRedemptionCardTarget() {
   const posted = read(world, [purchase, redemption()]).line;
   assert.deepEqual(posted.transactions.map(row => row.kind), ['charge', 'rewards-redemption'],
     'the redemption is listed as itself, not as an unconfirmed credit');
-  for (const [name, row] of [
-    ['a pending redemption', redemption({ is_pending: true, status: 'pending' })],
-    ['a credit without the redemption description', redemption({ payee: 'Invented credit', original_name: 'Invented credit' })],
-  ]) {
-    const { line } = read(world, [purchase, row]);
+  {
+    const name = 'a credit without the redemption description';
+    const { line } = read(world, [purchase, redemption({ payee: 'Invented credit', original_name: 'Invented credit' })]);
     assert.equal(line.spent.amount, null, name + ': Spent stays withheld');
     assert.ok(line.spent.reasons.includes('card-credit-purpose-unconfirmed'), name + ': withheld as purpose-unconfirmed');
+  }
+  {
+    // Ignored, never netted: 65 and not 65 - 20 = 45; still 65 to pay back; 1,000 - 150 = 850.
+    const name = 'a pending redemption';
+    const { view, line } = read(world, [purchase, redemption({ is_pending: true, status: 'pending' })]);
+    assert.equal(line.spent.amount, PURCHASE, name + ': Spent is the purchase only');
+    assert.equal(line.stillToPayBack.amount, PURCHASE, name + ': it pays nothing back');
+    assert.equal(view.stackSummary.surplus.amount, bad, name + ': Surplus (hand arithmetic)');
   }
 
   // The later Rule 17 ruling leaves a recognized standalone credit in its ledger category.
@@ -105,9 +112,15 @@ function proveRewardsRedemptionCardTarget() {
   assert.equal(standalone.view.householdBudget.find(row => row.id === 'other-spending').recon.some(row => row.amount === REDEMPTION && row.reclassifiedCashDebit === true), true,
     'the unrelated posted Bills debit enters Other without paying the card');
 
+  // A posted refund filed in a Budget category lowers that category at once (lead ruling, D145): 65 - 20 = 45. It is one row of
+  // that category and not listed a second time beside it. Groceries still holds its 150, so Surplus stays 1,000 - 150 = 850.
   const ordinary = ['card', -REDEMPTION, null, 'refund'];
-  assert.equal(read(world, [purchase, ordinary]).view.unlinkedRefunds.total, REDEMPTION,
-    'an ordinary standalone refund remains listed once');
+  const refunded = read(world, [purchase, ordinary]).view;
+  const groceries = refunded.householdBudget.find(row => row.id === 'groceries');
+  assert.equal(groceries.spent, PURCHASE - REDEMPTION, 'an ordinary refund filed as groceries lowers groceries to 45');
+  assert.equal(groceries.recon.filter(row => row.amount === -REDEMPTION).length, 1, 'it is one row there');
+  assert.equal(refunded.unlinkedRefunds, undefined, 'and is not listed again as an unlinked refund');
+  assert.equal(refunded.stackSummary.surplus.amount, bad, 'Surplus keeps the whole groceries hold');
 
   const parent = ['card', PURCHASE - REDEMPTION, null, 'purchase', { id: 881000, is_group_parent: true }];
   const child = [...purchase, { id: 881001, parent_id: 881000 }];

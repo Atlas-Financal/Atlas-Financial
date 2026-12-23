@@ -159,15 +159,15 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.match(two.tile, /^− Credit \$20 \/ \$135$/, 'C8: uncapped payment over the larger of purchases and minimum');
   assert.equal(two.view.stackSummary.surplus.amount, 815, 'case 2: Surplus 1,000 − 150 − 35 = 815');
 
-  // Case 3: a pending payment of the full 20 does not flip the line (paid back still shows it, marked
-  // pending, as before; the planned-repayment figure counts posted evidence only).
+  // Case 3: a pending payment of the full 20 with a note shows as paid on the row and the line from the day the bank shows it
+  // (OD-056, OD-089): 20 of 20. The minimum itself stays unpaid until it posts (OD-088), and Surplus does not move.
   const pending = await read(world, [pendingPayment(20)]);
   assert.equal(pending.line('travelvisa').paidBack.amount, 20, 'case 3: control — paid back includes the pending debit');
   assert.ok(pending.line('travelvisa').paidBack.reasons.includes('includes-pending'));
   assert.equal(pending.line('travelvisa').minimumPaid.amount, 0, 'case 3: a pending payment pays nothing toward the minimum');
   assert.equal(pending.line('travelvisa').minimumCovered.value, false);
-  assert.match(pending.rowOf('travelvisa'), /Invented travelvisa \$0 \/ \$20$/, 'case 3: the row stays $0 / $20');
-  assert.match(pending.tile, /^− Credit \$0 \/ \$20$/, 'case 3: the tile line stays $0 / $20');
+  assert.match(pending.rowOf('travelvisa'), /Invented travelvisa \$20 \/ \$20$/, 'case 3: the row reads $20 / $20');
+  assert.match(pending.tile, /^− Credit \$20 \/ \$20$/, 'case 3: the tile line reads $20 / $20');
   assert.equal(pending.view.stackSummary.surplus.amount, 830, 'case 3: no Surplus rise from a pending payment');
 
   // Case 4: a 50 payment lands on the card with no paying-side debit paired to it: it cancels nothing.

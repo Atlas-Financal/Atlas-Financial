@@ -1959,6 +1959,7 @@
   // loses read back: a credit line's cash minimum (the row's id is that obligation) and a carried card minimum (its id is
   // '<obligation>#carried@<date>'). A short payment that was the whole bill (tied or verified) counted at what posted, and
   // the close keeps the load but not the mark: take the one reading of the short rows that adds back to the saved load.
+  // A bill paid above its plan counted at what posted; its plan is the other reading tried.
   // A dash unless today's plan still knows every saved obligation and exactly one reading adds up.
   function savedHouseholdBills(saved, plan) {
     const context = stackBillPartContext(plan);
@@ -1969,12 +1970,13 @@
       if (!row) continue;
       const id = String(row.id).split('#carried@')[0];
       if (row.kind === 'obligation' && !known.has(id)) sortable = false;
-      const cents = stackCents(billAssignedAmount(row));
-      every += cents;
+      const planned = stackCents(billAssignedAmount(row));
       const posted = row.status === 'PAID' && row.settlement === 'represented' && isStackFigure(row.actual)
         ? stackCents(row.actual) : null;
+      const cents = Math.max(planned, posted ?? 0);
+      every += cents;
       const part = stackBillPartOf({ ...row, id, cashMinimum: context.cashMinimumOf.has(id) }, context)?.part, household = part === 'other';
-      if (posted !== null && posted < cents) short.push({ gave: cents - posted, posted, part });
+      if (posted !== null && posted !== planned) short.push({ gave: Math.abs(planned - posted), posted: posted < planned ? posted : planned - posted, part });
       if (part === 'mortgage') mortgage += cents;
       if (!household) continue;
       listed.push(row.id + '@' + row.date);
