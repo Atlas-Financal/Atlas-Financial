@@ -457,20 +457,21 @@ test('S1 seed, estimated remaining receipt: the seeded close is never published 
 
 // Null carry with a fallback opening. This pins the pre-review over-carry
 // example: a mid-period cutover opening (no payday snapshot) leaves the
-// active close unknown and its carry null; the next opening comes from the
-// cutover-walk fallback. No stale active provenance attaches. The fallback
-// has no established trust of its own, so the close discloses that.
-test('null carry, cutover-walk fallback: no stale provenance; the fallback discloses its own unestablished trust', () => {
+// active close unknown and its carry null. The next opening is then blank
+// (tech lead's ruling, 2026-12-22): 500 of cash and no snapshot support
+// no figure, the fallback walk's 5.00 included. No stale active provenance.
+test('null carry with no payday snapshot: the next opening is blank, with no fallback figure and no stale provenance', () => {
   const p = { ...plan(), opening: { asOf: ASOF }, startingCash: { amount: 500 } };
   const [active, next, after] = periods(F.recommend(p, ASOF, { weeklyVariable: 0, debts: [] }));
   assert.equal(active.plannedPeriodClose, null);
   assert.match(active.plannedPeriodCloseReason, /opening or a deduction is not known/);
-  assert.equal(next.openingSource, 'cutover-walk');
-  assert.equal(c(next.opening), 500, 'fixture: the incumbent cutover walk publishes its 5.00 start-of-day opening, unchanged');
+  assert.equal(next.opening, null, 'blank, never the 5.00 of the fallback walk');
+  assert.equal(next.openingSource, null);
   assert.equal(next.plannedPeriodClose, null);
-  assert.match(next.plannedPeriodCloseReason, /fallback cash walk whose trust is not established/);
+  assert.equal(next.plannedPeriodCloseTrust, 'unknown');
+  assert.match(next.plannedPeriodCloseReason, /not known/);
   assert.doesNotMatch(next.plannedPeriodCloseReason, /carries from/, 'no stale carry provenance');
-  assert.equal(after.plannedPeriodClose, null, 'a carry from an unqualified fallback stays unknown');
+  assert.equal(after.plannedPeriodClose, null, 'a carry from a blank opening stays unknown');
   assert.equal(after.plannedPeriodCloseTrust, 'unknown');
 });
 
