@@ -1678,8 +1678,10 @@ console.log('\n=== 18. unavailable current period: the next period is an estimat
       && liveP2 && liveP2.role === 'future' && liveP2.operatingPlanUnavailable !== true
       && liveP2.openingKnown === true && liveP2.available != null,
     'trusted control on the same dated opening still publishes a normal future later half');
-  // By hand: nothing is dated Aug 10-13, so the 8,000 opening falls only by four days of the weekly figure.
-  ok(trusted.weekly > 0 && near(liveP2.opening, roundCent(8000 - trusted.weekly * 4 / 7)),
+  // The weekly figure is pinned as a number, so one that reads too high cannot pull the expected opening along with it. 1,920 is also
+  // what the separate older engine (38dc949bb) gives this household. Nothing is dated Aug 10-13, so the 8,000 opening falls only by
+  // four days of it: 8,000 − 1,920 × 4/7 = 6,902.86.
+  ok(near(trusted.weekly, 1920) && near(liveP2.opening, 6902.86),
     'trusted next opening is the dated 8,000 less four days of the weekly figure', String(liveP2.opening));
   ok((liveP2.income || []).some(r => r.id === 'payroll' && r.date === '2026-08-14')
       && (liveP2.income || []).some(r => r.id === 'amanda15' && r.date === '2026-08-15')
