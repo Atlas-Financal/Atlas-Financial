@@ -23,7 +23,7 @@
  *     Surplus = 1000 - 150 - 25 minimum - 25 debit = 800, the cautious side of 825; available now and the close are blank.
  *   - Card Y's own minimum (a second card, 40 due on the as-of, note naming it): stays still due (40), never paid by
  *     this debit.
- *   - From Savings: the category names the card's minimum, so Savings meets it at no cost to Bills (amendment 3.7):
+ *   - From Savings: the category names the card's minimum, so Savings meets it at no cost to Bills (amendment 3.1-3):
  *     Surplus = 1000 - 150 = 850, available = 500 - 150 = 350. With a note naming another card nothing says which card
  *     was paid: the minimum stays due, Surplus = 1000 - 150 - 25 = 825 (Savings' money takes nothing off, amendment
  *     3.11), available now is blank, and the drawer asks once, naming the conflict.
@@ -202,7 +202,7 @@ console.log('from Savings');
   const savingsConflict = serve({ account: 'savings', notes: 'card payment: TD Cash Back Visa' });
   ok(savingsControl.payments === 0 && savingsConflict.payments === 0
     && same(savingsControl.travel, [['PAID', 0]]) && same(savingsConflict.travel, [['still due', 25]]),
-  'Savings meets the minimum its category names (amendment 3.7), as no payment from Bills; with a note naming another card it stays due',
+  'Savings meets the minimum its category names (amendment 3.1-3), as no payment from Bills; with a note naming another card it stays due',
   JSON.stringify([savingsControl.travel, savingsConflict.travel]));
   ok(savingsConflict.held.length === 0 && same(savingsConflict.asked, [[25, 'card-payment-destination-conflict']]),
     'Savings conflict: not held (Savings); the drawer asks once, naming the conflict', JSON.stringify([savingsConflict.held, savingsConflict.asked]));

@@ -1465,10 +1465,14 @@
         || !SAVINGS_ORDER_UNKNOWN.includes(balance.pourReason))) return null;
     let left = coherent ? (atBalance ? balance.cents : balance.pourCents) : null;
     // Each tagged card charge leaves the pot before the first share. A share cut short that way is an estimate, as the charge's own is.
-    const reservesHeld = left === null ? 0 : left - savingsLinkTarget.afterReserves(left, order.map(({ item }) => item ? reserveCents(item.key) : 0));
+    const reserves = order.map(({ item }) => item ? reserveCents(item.key) : 0);
+    const reservesHeld = left === null ? 0 : left - savingsLinkTarget.afterReserves(left, reserves);
     if (left !== null) left -= reservesHeld;
     const margin = atBalance ? datedBadgeMargin(funding.stock.reportedStock, asOf, opts) : null;
     const backed = new Set();
+    // The bank may or may not have taken that day's debits out yet. Pour a second time with all of them still to leave: a
+    // share is shown only when both pours give it, a zero included. What a goal needs is the same either way.
+    let low = margin === null ? null : savingsLinkTarget.afterReserves(Math.max(0, balance.cents - margin), reserves);
     // If a tagged tally fails, its own positive, confirmed goal can
     // still cap what that item needs. Reserve the whole cap and publish
     // only later shares fully covered even then. The total and spare
@@ -1499,12 +1503,14 @@
       const share = savingsLinkTarget.poolShare(needed, left, hold);
       if (!share) { reasons.push('pour-stopped-at-unknown-need'); left = null; poured.set(item.key, null); continue; }
       left = share.left;
+      const lowShare = low === null ? null : Math.min(needed, low);
+      if (low !== null) low -= lowShare;
+      const sameEitherWay = !atBalance || needed === 0 || lowShare === share.saved;
       if (hold > 0 && !reasons.includes('savings-card-reserve-held')) reasons.push('savings-card-reserve-held');
       if (margin !== null && left >= margin && share.saved === needed) backed.add(item.key);
-      else if (atBalance && needed > 0) { poured.set(item.key, null); continue; }
       running = stackWeakerTrust(running, hold > 0 ? 'estimated' : item.trust);
       if (reservesHeld > 0 && share.saved < needed) running = stackWeakerTrust(running, 'estimated');
-      poured.set(item.key, { saved: boundedHold && share.saved !== needed ? null : share.saved, needed, trust: running });
+      poured.set(item.key, { saved: !sameEitherWay || boundedHold && share.saved !== needed ? null : share.saved, needed, trust: running });
     }
     // An item gone from the pour but still on the card sorts first, by date
     // (each is dated before every item still in the pour).
@@ -1626,6 +1632,10 @@
       const goalDisplay = fundingBasis && memberKeys.length > 1 ? {
         plannedCost: groupDisplay?.goalCents > 0 ? groupDisplay.goalCents / 100 : null,
         sameRoster: !!groupDisplay && !groupDisplay.none && openMembers.length === taggedMembers.length } : null;
+      // A goal whose share depends on that day's order keeps its Goal on the card. No funded verdict goes with it.
+      const openGoalCents = memberKeys.length > 1 ? groupDisplay?.goalCents : costCents;
+      const goalOnly = atBalance && !fundingBasis && publishedItem?.saved === null && publishedItem.needed !== null && openGoalCents > 0
+        ? { goalDisplay: { plannedCost: openGoalCents / 100, sameRoster: true } } : {};
       // Both periods publish the same Funded figure for the chosen roster.
       // If the open-member gross is unknown, a whole-group total cannot replace it.
       const unknownFunded = { amount: null, trust: 'unknown' };
@@ -1636,7 +1646,7 @@
       // A separately published unpooled share can still be shown when there is no current tally.
       const displayFunded = groupDisplay || retainedMember || isSavingsFigure(grossDisplay?.amount)
         ? grossDisplay : itemFunding?.fundedNet;
-      if (role === 'next') return [{ key: row.key, members: memberKeys, itemFunding: { funded: displayFunded },
+      if (role === 'next') return [{ key: row.key, members: memberKeys, itemFunding: { funded: displayFunded }, ...goalOnly,
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: displaySpend.status, amount: displaySpend.amount,
           ...(displaySpend.retainedAsOf ? { retainedAsOf: displaySpend.retainedAsOf } : {}) } } }];
@@ -1674,6 +1684,7 @@
         ...(ownerPaid ? { completed: completedFigure } : {}),
         ...(shownFunding ? { itemFunding: shownFunding } : {}),
         ...(fundingBasis ? { fundingBasis } : {}),
+        ...goalOnly,
         ...(role === 'current' && goalDisplay ? { goalDisplay } : {}),
         // A linked payment can shrink the current need without a tagged
         // tally. Keep the original single goal for display only.
@@ -1765,7 +1776,7 @@
         balance: coherent && balance.cents !== null ? balance.cents / 100 : null,
         ...(allDue || ownerClosedRoster ? { balanceHeadTrust: balance.trust } : {}),
         saved: complete ? pourOut.reduce((s, item) => s + savingsFigureCents(item.saved), 0) / 100 : null,
-        needed: complete ? pourOut.reduce((s, item) => s + savingsFigureCents(item.needed), 0) / 100 : null,
+        needed: complete || atBalance && pourOut.length > 0 && pourOut.every(item => item.needed !== null) ? pourOut.reduce((s, item) => s + savingsFigureCents(item.needed), 0) / 100 : null,
         fundedGross: headingTotals.fundedGross,
         goal: headingTotals.goal,
         spent: headingTotals.spent,

@@ -335,7 +335,7 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
 const cents = v => Math.round(v * 100);
 function audit(F) {
   const r = { periods: 0, known: 0, withheld: 0, identity: 0, identityFail: 0, nullRule: 0, trustFail: 0, projectedFail: 0, heldOrBeyond: 0,
-    besideBlank: 0, besideBlankFail: 0, overduePay: 0, cardHold: 0, split: 0, splitFail: 0, splitNullRule: 0, withMortgage: 0, withMinimums: 0, termsFail: 0 };
+    besideBlank: 0, besideBlankFail: 0, overduePay: [], cardHold: [], split: 0, splitFail: 0, splitNullRule: 0, withMortgage: 0, withMinimums: 0, termsFail: 0 };
   for (const args of corpus) {
     const rec = F.recommend(...args(F));
     for (const v of rec.payPeriodViews || []) {
@@ -350,7 +350,7 @@ function audit(F) {
         if (sum !== cents(v.periodBillLoad) || b.trust !== (v.periodBillLoadTrust || 'calculated')
           || b.cardMinimums.some(c => !(c.amount > 0) || typeof c.debtId !== 'string')) r.splitFail++;
       }
-      // #1980: an unmatched card purchase holds every non-lookback view, so no surplus is published beside it.
+      // An unmatched card purchase holds every non-lookback view (#1980); a Surplus published there is asked by its own figure below.
       const termsKnown = !unreceivedOverdueStackPayroll(v) && (rec.cardCoverageUnavailable !== true || v.role === 'lookback')
         && finite(v.incomeTotal) && finite(v.periodBillLoad) && finite(v.budgetHold) && finite(v.balanceAfterDeductions);
       const progress = v.budgetProgress;
@@ -375,9 +375,9 @@ function audit(F) {
         r.known++;
         continue;
       }
-      // The two open shapes are counted by name and asked apart below; everything else keeps the full rule.
-      if (s && s.amount !== null && unreceivedOverdueStackPayroll(v)) { r.known++; r.overduePay++; continue; }
-      if (s && s.amount !== null && rec.cardCoverageUnavailable === true && v.role !== 'lookback') { r.known++; r.cardHold++; continue; }
+      // These two shapes are listed with their Surplus and held to exact hand figures below; everything else keeps the full rule.
+      if (s && s.amount !== null && unreceivedOverdueStackPayroll(v)) { r.known++; r.overduePay.push([v.start, s.amount]); continue; }
+      if (s && s.amount !== null && rec.cardCoverageUnavailable === true && v.role !== 'lookback') { r.known++; r.cardHold.push([v.start, s.amount]); continue; }
       if (!s || (s.amount === null) === publishable) r.nullRule++;
       if (s && s.projected !== (v.evidenceState === 'projected')) r.projectedFail++;
       if (!s || s.amount === null) { r.withheld++; continue; }
@@ -408,10 +408,17 @@ ok(shippedAudit.periods > 100 && shippedAudit.known > 100 && shippedAudit.identi
   `surplus = BAD + other held outflows + beyond on all ${shippedAudit.known} published periods`, JSON.stringify(shippedAudit));
 ok(shippedAudit.besideBlank > 0 && shippedAudit.besideBlankFail === 0,
   `an estimated surplus beside a blank Balance After Deductions equals its own parts (${shippedAudit.besideBlank})`, String(shippedAudit.besideBlankFail));
-// RED, OPEN: the rule here has always been a blank in both; the ruling above speaks only of a blank Balance After Deductions, which
-// these periods do not have.
-ok(shippedAudit.overduePay === 0, 'pay two days late and not received: the surplus is blank', String(shippedAudit.overduePay));
-ok(shippedAudit.cardHold === 0, 'an unmatched card purchase holds the surplus', String(shippedAudit.cardHold));
+// Both were a blank before. Surplus always shows a number when income, bills and budget are known (Amendment 3.3, item 1).
+// Main pay two business days late and not received counts as 0 until it arrives (lead ruling; income basis "verified-only").
+// scheduled-bill-price.json, pay 2,000 due Jan 8 and Jan 22, 2027, no Budget amounts, nothing spent:
+//   read Jan 15: 0 - 5 (the stream's January price, the 10th) = -5; read Jan 31: 0, no household bill from Jan 22 to Feb 4.
+ok(JSON.stringify(shippedAudit.overduePay) === '[["2027-01-08",-5],["2027-01-22",0]]',
+  'main pay two days late and not received counts as 0: surplus -5 and 0', JSON.stringify(shippedAudit.overduePay));
+// One unsorted item does not withhold Surplus (Amendment 3.3, item 1); the purchase counts once, inside the one pot (Amendment 3.7).
+// card-paid-hard-hold.json and card-paid-held.json, Oct 2 to 15, 2026, no Budget amounts, so the pot is the 42.50 bought:
+//   1,000 - 15 (service, the 12th) - 42.50 = 942.50; with OBLIGATIONS added, less card A's 25 minimum (the 15th) = 917.50.
+ok(JSON.stringify(shippedAudit.cardHold) === '[["2026-10-02",942.5],["2026-10-02",917.5],["2026-10-02",942.5],["2026-10-02",917.5]]',
+  'an unmatched card purchase comes off once: surplus 942.50 and 917.50 in both worlds', JSON.stringify(shippedAudit.cardHold));
 ok(shippedAudit.termsFail === 0, 'the surplus\'s bills, mortgage and credit terms are the published split', String(shippedAudit.termsFail));
 ok(shippedAudit.nullRule === 0, 'surplus requires its Stack terms and, for an uncaptured past period, matching complete actuals',
   String(shippedAudit.nullRule));

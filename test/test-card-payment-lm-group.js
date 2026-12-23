@@ -89,7 +89,8 @@ withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...grou
 // 4b. A grouped Savings debit (lead ruling, ATLAS LEAD 11, 2026-11-19; owner rule: money onto the card counts from
 // Savings) pays the card once, but never the Bills minimum (#1916, Grok Bot, rule 17: only the debit's own account shows
 // who paid): the 80 purchase first, then 25 of prior debt. Bills is untouched (500) and still owes its 25 minimum, so
-// available now = 500 - 25 - 70 (groceries left) - 0 = 405.
+// available now = 500 - 25 - 70 (groceries left) - 0 = 405. That is the older reading: by amendment 3.1-3 a confirmed
+// repayment from any account also covers the card's minimum, which would give 500 - 70 = 430.
 {
   const savings = x => ['savings', 105, null, 'cash', { ...generic, ...x }];
   // paidOnce above is written for a Bills payment (available 325); a Savings payment leaves Bills at 500.
@@ -112,8 +113,8 @@ withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...grou
   check(ungrouped.coverage.payments.length === 0 && ungrouped.coverage.reservedCash === 80
     && ungrouped.period.fromTodayFunding.availableNow === 325, 'ungrouped Savings pair: as today (no payment, 80 reserved, 325)');
   // No double count with the ungrouped Savings pairing: an extra equal, payment-like Savings debit outside the group
-  // pays nothing; it is listed To confirm (which card?), and the group still pays once. A card payment nobody has named gives no
-  // permission, whichever account paid it (amendment 3.3, 4; ruling D161): available now is blank (it was 405). Savings' money takes
+  // pays nothing; it is listed To confirm (which card?). Whether the group itself pays is its own check. A card payment nobody has named
+  // gives no permission, whichever account paid it (amendment 3.3, 4; ruling D161): available now is blank (it was 405). Savings' money takes
   // nothing off Surplus (amendment 3.11), so Surplus is the same with it and without it.
   const extra = run(world([purchase, savings(group), credit(group),
     ['savings', 105, null, 'cash', { payee: 'Invented card payment', original_name: 'Invented card payment', category_name: 'Credit Card Payment' }]],
@@ -130,10 +131,10 @@ withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...grou
   'grouped Savings debit whose payee and note disagree', 'coverage-payment-group-unconfirmed');
 }
 // 5. A Weekly household-cash debit in a group is a Weekly-funded payment (#1304):
-// it covers the card once, but (#1916, Grok Bot, rule 17: only a debit from Bills meets
-// the Bills minimum) never the Bills minimum: the 80 purchase first, then 25 prior debt.
-// Weekly is -105 in this world, so pooled cash is 500 - 105 = 395; the 25 minimum is still
-// due from Bills, so available now = 395 - 25 - 70 (groceries left) = 300.
+// it covers the card once: the 80 purchase first, then 25 prior debt. Weekly is -105 in this
+// world, so pooled cash is 500 - 105 = 395. By amendment 3.1-3 a confirmed repayment from any
+// account also covers the card's minimum: 395 - 70 (groceries left) = 325. These checks pin the
+// lower figure the plan gives today (#1916): the 25 stays held for Bills, so 395 - 25 - 70 = 300.
 {
   const s = run(world([purchase, ['weekly', 105, null, 'cash', { ...generic, ...group }], ['card', -105, null, 'credit', { ...generic, ...group }]]));
   check(s.coverage.status === 'ready' && s.coverage.reservedCash === 0 && s.coverage.payments.length === 1, 'grouped Weekly debit: ready, reserve 0, one payment');

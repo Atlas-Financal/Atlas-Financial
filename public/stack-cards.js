@@ -427,7 +427,8 @@
       // that is not published is a dash, with no badge, label or descriptor (#2005); Spent and what remains are in the opened item.
       var facts = detail && detail.itemFunding ? itemFacts(detail) : null;
       var funded = detail && detail.itemFunding ? (facts ? facts.fundingText : null) : money(i.saved);
-      var goal = detail && detail.itemFunding ? (facts ? facts.plannedText : null)
+      var goal = facts && facts.plannedText != null ? facts.plannedText
+        : detail && detail.itemFunding && !(dated && detail.goalDisplay) ? null
         : detail && detail.goalDisplay ? money(detail.goalDisplay.plannedCost) : n;
       if (detail && detail.completed) {
         finishedGoals.push(fundedRow(i.label, detail.completed.trust, completedCaption(detail), target, 'Completed'));

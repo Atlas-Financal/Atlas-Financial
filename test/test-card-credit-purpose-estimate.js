@@ -119,6 +119,7 @@ const degradedShape = (s, why, { amount = 30, count = 1, basis = BASIS, permissi
   } else {
     check(f.availableNow === null && f.reason === 'Card payments to match', why + ': available now is blank and says why');
     check(s.period.plannedPeriodClose === null, why + ': the close is blank');
+    check(s.period.stackSummary.surplus.trust === 'estimated', why + ': the Surplus shown beside the blank is an estimate');
   }
   const pa = s.advice.paydayAllocation;
   check(pa.paydayShellTrust.available === 'estimated' && pa.paydayShellTrust.household === 'estimated',
