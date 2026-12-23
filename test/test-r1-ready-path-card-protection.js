@@ -649,22 +649,34 @@ test('aggregate rule: a card purchase linked by category is deducted once by the
   assertBudget(paid, 42.5, 'aggregate linked paid'); assertItemSavings(paid, 42.5, 42.5, 'aggregate linked paid');
 });
 
-test('aggregate rule: a Savings-funded card payment is a coverage inflow (owner, via the lead)', () => {
-  // Card ledger only: the 20 purchase is covered by the 20 Savings→card pair,
-  // so no Bills protection remains. Downstream qualification of a Savings→card
-  // movement in the Savings walk is the separate Savings-funding extension
-  // (#843 finding 11); it is not asserted here.
+test('aggregate rule: a Savings payment for a purchase without the item tag leaves the purchase reserved', () => {
+  // Tech lead ruling, 2026-12-22: only the item's own tag (OD-062) proves that
+  // Savings paid for the purchase, so without it the 20 stays reserved and the
+  // 20 from Savings pays older card debt. It reads low, never high. This
+  // replaces "released once": 0 reserved, 20 to the purchase. By hand the
+  // purchase is ordinary spending, so the Budget chain is ledger(20): close
+  // 80 - 20 = 60. The pool already paid 20: 119 - 20 = 99.
   // The second run links the purchase to an item by category only, the case
   // the #843 test below used before it took the item's own tag.
-  // RED on 2026-12-22, open question for both: the page keeps the 20 reserved
-  // and counts the payment as older debt. No recorded rule decides what a
-  // Savings payment does for a purchase without the item's tag.
-  const seen = [undefined, true].map(link => {
-    const a = run({ purchase: 20, savingsPay: 20, link, aggregate: true });
+  const [plain, linked] = [undefined, true].map(link => {
+    const a = run({ purchase: 20, savingsPay: 20, link, aggregate: true }), label = link ? 'linked by category' : 'no link';
     assert.equal(a.cardPurchaseCoverage.status, 'ready', JSON.stringify(a.cardPurchaseCoverage.issues));
-    return [cents(a.cardPurchaseCoverage.reservedCash), cents(a.cardPurchaseCoverage.payments[0].backfill)];
+    assert.equal(cents(a.cardPurchaseCoverage.reservedCash), 2000, label + ': the purchase stays reserved');
+    assert.deepEqual(a.cardPurchaseCoverage.payments.map(p => [cents(p.amount), cents(p.backfill), cents(p.cardPayment), p.otherPurpose]),
+      [[2000, 0, 2000, 'prior-debt']], label + ': one payment, all of it to older debt');
+    assertBudget(a, 20, label);
+    const terms = view(a, STARTS[0]).plannedPeriodCloseTerms;
+    assert.equal(cents(terms.budgetHold), 2000, label + ': the household hold deducts it once');
+    assert.equal(terms.savingsItemSpending, undefined, label + ': no item term');
+    assert.equal(cents(a.savingsFunding.stock.amount), 9900, label + ': the pool paid the 20 once');
+    return a;
   });
-  assert.deepEqual(seen, [[0, 2000], [0, 2000]], 'reserve released once, the 20 pays the purchase (plain, linked by category)');
+  // Savings by hand, no link: 99; 99 + 1,060 = 1,159; 2,159; 2,159; 2,159 - 1,500 = 659 (goal a).
+  closes(plain).forEach((c, i) => assert.equal(c.status, 'ready', 'no link: Savings close ' + i));
+  assert.deepEqual(closes(plain).map(c => cents(c.stock)), [9900, 115900, 215900, 215900, 65900], 'no link: every later Savings close');
+  // Linked by category: the card still holds a purchase linked to goal a, so every Savings close is withheld with its reason.
+  for (const c of closes(linked)) { assert.equal(c.status, 'unavailable', 'linked by category: Savings close withheld'); assert.equal(c.stock, null); }
+  assert.match(linked.savingsFunding.backing.reason || '', /unpaid card charge attributed to a Savings item/, 'linked by category: named reason');
 });
 
 test('#843 finding 11: a Savings-paid item card charge leaves the Savings pool once and is never a Bills deduction', () => {
