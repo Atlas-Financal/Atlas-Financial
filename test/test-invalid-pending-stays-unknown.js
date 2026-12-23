@@ -439,7 +439,9 @@ for (const [label, rows] of [
 // earlier refresh is nonzero: it must not be added to any published balance.
 // Posted alone is the true floor. ──
 async function proveStaleAndLimitCases() {
-  // Checks the product does not meet yet. They run last so every other check runs first, and any that fails still fails the file.
+  // Checks the product does not meet yet: a known fault, to be cured after the switch (tech lead, 2026-12-22). A card with an unresolved
+  // pending row loses its Spent, and its total falls back to the minimum or $0. They run last so every other check runs first, and any that
+  // fails still fails the file.
   const last = [];
   const aggregate = require('./fixtures/card-coverage-aggregate-world');
   const { loadStackPage } = require('./lib/budget-page-harness');
@@ -474,10 +476,13 @@ async function proveStaleAndLimitCases() {
     return { card: data.debts.find(d => d.id === 'travelvisa'), line: view.stackSummary.credit.lines.find(l => l.id === 'travelvisa'),
       breakdown: view.stackSummary.creditBreakdown.rows.find(row => row.debtId === 'travelvisa'), waterfall };
   }
-  // The row and the head's remainder say one thing, and the dropdown shows a withheld remainder as not available.
+  const printed = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  // The row and the head's remainder say one thing. A card row reads "paid / total" and nothing else, so the dropdown prints no remainder:
+  // with purchases the ledger cannot place, its total is the known purchases as an estimate, never the minimum alone and never $0 (tech
+  // lead ruling, 2026-12-22; a blank only when none is known). By hand 43 + 37 + 37 = 117 is known, so 130 paid reads $130 / $117.
   const coherent = (r, why) => {
     eq(r.breakdown.amount, r.line.stillToPayBack.amount, why + ': the breakdown row carries the line remainder');
-    if (r.line.stillToPayBack.amount === null) last.push(() => yes(/data-unpublished="true"/.test(r.waterfall) && /aria-label="not available"/.test(r.waterfall) && !/\$0\b/.test(r.waterfall), why + ': the dropdown shows the remainder as not available, never zero'));
+    if (r.line.stillToPayBack.amount === null) last.push(() => eq(printed(r.waterfall), `Invented travelvisa $${r.line.paidBack.amount} / $117`, why + ': the dropdown row shows the known purchases, 117'));
   };
   const unknownLowerBound = (r, why) => {
     eq([r.card.pendingUnknown, r.card.balance], [true, 517], why + ': pending unknown, posted balance observed');
