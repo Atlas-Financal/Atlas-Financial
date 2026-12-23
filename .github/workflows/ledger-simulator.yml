@@ -19,7 +19,8 @@ jobs:
   sample:
     name: Ledger simulator gate
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 278 cases, each to its end. A cancelled required check is a failure, so the limit leaves room for a slow runner.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
