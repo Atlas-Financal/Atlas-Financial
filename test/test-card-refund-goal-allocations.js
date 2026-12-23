@@ -80,9 +80,21 @@ world('control, the card purchase carries the goal tag', () => {
   assert.deepEqual(shown.map(row => [row.saved, row.trust]), [[370, 'calculated'], [300, 'calculated'], [100, 'calculated']],
     'the Savings rows show the same shares, calculated');
 });
-// Open question: is a purchase tied to a goal by its category alone, with no tag, still paid by Savings?
-world('control, tied to the goal by category only', () => prove(build(false), 'category-only control', [370, 300, 100]));
+// Tech lead ruling, 2026-12-22: without the goal's own tag (OD-062) nothing proves that Savings paid for this purchase, so the 80 stays held
+// for the card and the pool withholds its shares, with the reason. It reads low, never high. The Savings rows still show 370, 300 and 100.
+world('control, tied to the goal by category only', () => {
+  const advice = build(false), backing = advice.savingsFunding.backing;
+  const codes = (advice.cardPurchaseCoverage.issues || []).map(i => i.code);
+  assert(!codes.includes('coverage-payment-or-credit-purpose-unconfirmed'), 'no unknown-purpose card credit: ' + codes);
+  assert.equal(advice.cardPurchaseCoverage.reservedCash, 80, 'the 80 purchase stays held for the card');
+  assert.equal(backing.status, 'unavailable', 'the pool does not publish its shares');
+  assert.match(backing.reason || '', /unpaid card charge attributed to a Savings item/, 'and says why');
+  assert.deepEqual((backing.items || []).map(r => r.saved ?? null).filter(saved => saved !== null), [], 'no share is published beside the reason');
+  const shown = advice.payPeriodViews.find(row => row.role === 'active').stackSummary.savings.items;
+  assert.deepEqual(shown.map(row => row.saved), [370, 300, 100], 'the Savings rows keep their shares');
+});
 // By hand: 600 - 150 - 80 + 20 = 390, 300, and 790 - 390 - 300 = 100. Savings paid the 60 that was left on the card.
+// RED, a known fault to be cured after the switch (tech lead, 2026-12-22): the 60 is compared with the full 80, not with what the refund left.
 world('refund', () => prove(build(true), 'refund', [390, 300, 100]));
 
 assert.deepEqual(failures, [], 'these worlds are wrong: ' + failures.join('; '));
