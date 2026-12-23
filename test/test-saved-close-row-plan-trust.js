@@ -7,7 +7,8 @@
 //      'estimated' and its plannedTrust;
 //   R2 a record saved before this change (no row trust) still reads;
 //   R3 nothing else in the stored record changes: with the two row fields
-//      removed, the projection equals main's, captured as a fixture;
+//      and the later block closeDetails removed, the projection equals
+//      main's, captured as a fixture;
 //   R4 the saved-close reprint is unchanged: no trust word reaches a
 //      reprinted category row;
 //   R5 a withheld or plan-unknown row is never stored calculated: a category
@@ -76,9 +77,9 @@ function closeCandidate(edit) {
   }
 
   // R3 nothing else changes: main's projection of the same close.
-  const strip = content => { const copy = JSON.parse(JSON.stringify(content)); delete copy.engine;
+  const strip = content => { const copy = JSON.parse(JSON.stringify(content)); delete copy.engine; delete copy.closeDetails;
     for (const budget of copy.publication.householdBudget) { delete budget.trust; delete budget.plannedTrust; } return copy; };
-  assert.deepEqual(strip(record.content), MAIN.content, 'R3 the stored record equals main\'s apart from the row trust');
+  assert.deepEqual(strip(record.content), MAIN.content, 'R3 the stored record equals main\'s apart from the row trust and closeDetails');
   checks++;
 
   // R4 the reprint carries no trust word onto the saved period.

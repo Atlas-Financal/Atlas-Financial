@@ -15,7 +15,8 @@
 //   H6 a short payment that counted at what posted ("bill verified") reads so in
 //      the saved head too; where two readings add up, a dash
 //   H7 the stack prints the saved lines, also beside a payday sweep: income 200, bills 167.50, budget 12.34,
-//      mortgage 1,100; the sweep says it is the amount that moved
+//      mortgage 1,100; the sweep says it is the amount that moved. Nothing was paid to a card, which the close knew: 0.
+//      An older record without closeDetails does not say so: a dash
 //   H8 rows today's plan cannot sort print the one saved load, as before
 //   H9 a card figure the record does not hold is a dash, never a 0
 //   H10 an unfinished record that holds no Surplus keeps the period's last known one, dated (OD-045); a posted sweep and a
@@ -172,9 +173,12 @@ const lines = view => {
   return Object.fromEntries(['total', 'bills', 'budget', 'mortgage', 'credit', 'surplus'].map(key => [key, of(key)]));
 };
 const figures = { total: '= Total income $200', bills: '\u2212 Bills $167.50', budget: '\u2212 Budget $12.34',
-  mortgage: '\u2212 Mortgage $1,100', credit: '\u2212 Credit \u2014' };
+  mortgage: '\u2212 Mortgage $1,100', credit: '\u2212 Credit $0 / \u2014' };
 const { surplus: plain, ...saved } = lines(after);
 same(saved, figures, 'H7 the saved lines');
+const older = JSON.parse(stored);
+delete older.content.closeDetails;
+same(lines(replay(older)), { ...figures, credit: '\u2212 Credit \u2014', surplus: plain }, 'H7 an older record');
 ok(plain.startsWith('= Surplus') && !plain.includes('Transferred'), 'H7 a Surplus by the formula reads as before: ' + plain);
 const swept = replay(edited(record, publication => {
   publication.closeStackSurplus = { amount: 480, basis: 'posted-payday-transfer', asOf: NEXT, trust: 'calculated' }; }));

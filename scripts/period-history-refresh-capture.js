@@ -197,17 +197,23 @@ function inputFor(canonical, payload, env, options = {}) {
   return { data: canonical, payload, accountMap: Observer.loadLiveAccountMap(env, canonical), identity, periods };
 }
 
+// What the picture the servers share kept of periods while they were open (private-period-history-details.js openReading).
+const sharedLastOpen = shared => shared?.data?.liveOverlay?.closedPeriods?.lastOpen || [];
+
 // The worker's whole job, as a function so it can be exercised in-process.
 // Resolves to the one message the worker posts: fixed codes, plus the
 // connection owner's sanitized diagnostic when the store refused. Never throws.
-async function runWorker({ canonical, payload, priorPostedBillReceipts, transferPeriods, closeWaits, env, open, readShared, buildInput = inputFor, now } = {}) {
+async function runWorker({ canonical, payload, priorPostedBillReceipts, transferPeriods, closeWaits, lastOpen = [], env, open, readShared, buildInput = inputFor, now } = {}) {
   let store = null;
   try {
     // Before the archive is opened: the role allows one session.
-    if (closeWaits?.known) closeWaits = require('./server-observation-memory').closeGap(closeWaits.known, closeWaits.current,
-      await (readShared || require('./retained-picture-store').readShared)(env));
+    if (closeWaits?.known) {
+      const shared = await (readShared || require('./retained-picture-store').readShared)(env);
+      closeWaits = require('./server-observation-memory').closeGap(closeWaits.known, closeWaits.current, shared);
+      lastOpen = lastOpen.concat(sharedLastOpen(shared));
+    }
     let input;
-    try { input = { ...buildInput(canonical, payload, env), priorPostedBillReceipts }; }
+    try { input = { ...buildInput(canonical, payload, env), priorPostedBillReceipts, lastOpen }; }
     catch (_) { return { closing: 'history-capture-input-invalid', opening: 'history-capture-input-invalid' }; }
     const openStore = open || (() => require('./private-period-history-postgres').openPeriodHistoryPostgres({ env }));
     try { store = await openStore(); }
@@ -226,7 +232,7 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
 if (!isMainThread && workerData && workerData.periodHistoryCapture === true) {
   runWorker({ canonical: workerData.canonical, payload: workerData.payload,
     priorPostedBillReceipts: workerData.priorPostedBillReceipts, transferPeriods: workerData.transferPeriods,
-    closeWaits: workerData.closeWaits, env: process.env })
+    closeWaits: workerData.closeWaits, lastOpen: workerData.lastOpen, env: process.env })
     .then(message => parentPort.postMessage(message));
 }
 
@@ -256,7 +262,7 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
     return held && request.transferPeriods?.length ? later(request, held) : 'busy';
   }
   function offer(request = {}) {
-    const { canonical, evidence, env, day, transferPeriods = [], closeWaits = false } = request;
+    const { canonical, evidence, env, day, transferPeriods = [], closeWaits = false, lastOpen = [] } = request;
     let release = null;
     try {
       if (!env || env[FLAG] !== 'on') return 'disabled';
@@ -301,6 +307,7 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
         if (ended) return finish(ended);
         try {
           worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload, transferPeriods, ...(closeWaits ? { closeWaits } : {}),
+            ...(lastOpen.length ? { lastOpen } : {}),
             priorPostedBillReceipts: evidence.postedBillReceipts }, env);
           timer = setTimeout(() => end('history-capture-timeout'), WORKER_TIMEOUT_MS);
           if (timer.unref) timer.unref();
@@ -320,4 +327,4 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
   return Object.freeze({ offer });
 }
 
-module.exports = { FLAG, RETRY_MS, YIELDED, code, known, mustWait, captureOnce, runWorker, cleanDiagnostic, inputFor, create };
+module.exports = { FLAG, RETRY_MS, YIELDED, code, known, mustWait, sharedLastOpen, captureOnce, runWorker, cleanDiagnostic, inputFor, create };

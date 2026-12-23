@@ -6,7 +6,9 @@
 //   reads     what the whole bank reads showed of it since then, one reading per period, so that a purchase that came in late (amendment
 //             3.12) stays counted after a restart and when it drops out of the bank read. With what the cards had been paid back while a
 //             close can still be waiting (server-observation-memory.js), for the close to show as it was then; and, for the period that
-//             ended last, with its purchases (previous-budget-evidence.js), so that a restart goes on where the last run stopped.
+//             ended last, with its purchases (previous-budget-evidence.js), so that a restart goes on where the last run stopped;
+//   lastOpen  what only an open period prints (Savings balance, Budget target, Credit), as last read, for the close to save
+//             (private-period-history-details.js openReading). The page does not read it.
 // Display only: nothing here writes, replaces or outranks a saved close. Once the archive holds the correction
 // itself, its figures no longer match a review's original and the page ignores the review.
 const { isDeepStrictEqual } = require('node:util');
@@ -31,11 +33,13 @@ function lastReading(data, start) {
 }
 
 // `prior`: the clear picture being replaced (same household). `budget`: the memory's previous-period proof after this read.
-function carry(prior, data, budget) {
+// `open`: this read's own openReading. A figure it lacks keeps the one read before it.
+function carry(prior, data, budget, open) {
   const period = shownPeriod(data);
   if (!period) return null;
   const kept = prior?.data.liveOverlay?.closedPeriods;
-  const readings = starting(kept?.readings), reviews = starting(kept?.reviews), reads = starting(kept?.reads);
+  const readings = starting(kept?.readings), reviews = starting(kept?.reviews), reads = starting(kept?.reads), lastOpen = starting(kept?.lastOpen);
+  if (open) lastOpen.set(open.start, { ...lastOpen.get(open.start), ...open });
   const reading = prior && lastReading(prior.data, period.start);
   if (reading) readings.set(reading.start, reading);
   const held = budget && reviews.get(budget.start);
@@ -52,7 +56,8 @@ function carry(prior, data, budget) {
   }
   // A server that began without its kept picture knows nothing of the periods before that one: its first whole read stands for them.
   for (const { start, end, read } of budget?.older || []) if (!reads.has(start)) reads.set(start, { start, end, list: [read] });
-  return readings.size || reviews.size || reads.size ? { readings: newest(readings), reviews: newest(reviews), reads: newest(reads) } : null;
+  return readings.size || reviews.size || reads.size || lastOpen.size ? { readings: newest(readings), reviews: newest(reviews), reads: newest(reads),
+    ...(lastOpen.size ? { lastOpen: newest(lastOpen) } : {}) } : null;
 }
 
 // A server that began without the saved picture (`earlier`: same household, same source) must not write less over it: what that one knows
@@ -64,7 +69,7 @@ function keepKnown(picture, earlier, followed) {
   const { closedPeriods: kept, ...overlay } = picture.data.liveOverlay, theirs = earlier.data?.liveOverlay?.closedPeriods;
   const period = theirs && shownPeriod(picture.data), added = {};
   if (!period) return;
-  for (const kind of ['readings', 'reviews', 'reads']) {
+  for (const kind of ['readings', 'reviews', 'reads', 'lastOpen']) {
     const rows = starting(kept?.[kind]);
     for (const row of theirs[kind] || []) {
       const own = rows.get(row.start), mine = own?.list?.at(-1), saved = row.list?.at(-1), here = kind === 'reads' && followed?.start === row.start;

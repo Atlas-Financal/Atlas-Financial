@@ -646,7 +646,8 @@ function capture(input, { now = () => new Date() } = {}) {
     closingState: closingStateFor(period, fetchedAt, capturedAt, sourceCompleteness),
     cutoff: cutoffFor(period),
     ...(kind === 'closing' ? { periodBankBalances: periodBankBalancesFor({ period, observations: refreshed.report.observations,
-      accounts: normalized.accounts, rawAccounts: rawAccountsOf(payload) }) } : {}),
+      accounts: normalized.accounts, rawAccounts: rawAccountsOf(payload) }),
+      closeDetails: Details.detailsFor({ period, data: refreshed.data, advice, payload, readings: clean.lastOpen }) } : {}),
     publication,
     evidence: { input: evidenceInput, refreshedData: refreshed.data, forecastOptions },
   });

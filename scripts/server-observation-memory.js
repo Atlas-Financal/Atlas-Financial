@@ -736,6 +736,11 @@ function create() {
       return shownBefore(shownHere(accepted && same(accepted, context, null) ? accepted : null, end),
         [slot?.display, slot?.clearDisplay].filter(entry => entry && entry.credentialSource === 'env' && same(entry, context, null)));
     },
+    // What the pictures here kept of periods while they were open, for the save of a close (private-period-history-details.js).
+    lastOpen(context, accountId = null) {
+      return structuredClone([slot?.display, slot?.clearDisplay].filter(entry => entry && entry.credentialSource === 'env' && same(entry, context, accountId))
+        .flatMap(entry => entry.data.liveOverlay?.closedPeriods?.lastOpen || []));
+    },
     noteDelivery(context, accountId, data, checkedAt, cashEvidenceAt) {
       if (typeof accountId !== 'string') return;
       const stamp = evidenceStamp(data, checkedAt, cashEvidenceAt);
@@ -911,7 +916,7 @@ function create() {
     noteAttempt(context, attempt) {
       if (slot?.display && isDeepStrictEqual(slot.display.context, context)) slot.display.attempt = structuredClone(attempt);
     },
-    publish(context, evidence, display, billContext, activity, savingsDisplay) {
+    publish(context, evidence, display, billContext, activity, savingsDisplay, openReading) {
       if (evidence?.schema !== SCHEMA) throw new Error('observation-input-invalid');
       const incompleteCandidate = display && !completeTransactionCohort(display.data);
       const retained = display && display.context != null
@@ -962,7 +967,7 @@ function create() {
           previousBudget = PreviousBudget.advance(previousBudget, retained, activity, evidence.payload,
             kept?.householdAccountId === retained.householdAccountId ? kept : null);
         } catch (_) { previousBudget = null; } // A historical gap cannot block the live display.
-        try { ended = ClosedPeriods.carry(kept?.householdAccountId === retained.householdAccountId ? kept : null, retained.data, previousBudget); }
+        try { ended = ClosedPeriods.carry(kept?.householdAccountId === retained.householdAccountId ? kept : null, retained.data, previousBudget, openReading); }
         catch (_) { /* As above. */ }
       }
       // LANE-B3: a new picture keeps every purchase this pay period's earlier pictures (and the session-only

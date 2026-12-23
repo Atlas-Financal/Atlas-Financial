@@ -122,7 +122,7 @@ if (!isMainThread) {
         onObservation: value => { check = value; },
         onCoverageDiagnostic: counts => CoverageDiagnostics.merge(check.coverageDiagnostics ||= {}, counts),
         onHouseholdIdentity: value => parentPort.postMessage({ type: 'household-identity', accountId: value }) });
-      let cardActivity = null, savingsDisplay = null, transferPeriods = [], displayHoldDetail = null;
+      let cardActivity = null, savingsDisplay = null, transferPeriods = [], displayHoldDetail = null, openReading = null;
       let peerDisplayOnly = false;
       if (check.qualified) {
         const Memory = require('./server-observation-memory');
@@ -176,6 +176,7 @@ if (!isMainThread) {
                 transferPeriods = advice.payPeriodViews.filter(view => !view.capturedClose
                   && view.stackSummary?.surplus?.basis === 'posted-payday-transfer')
                   .map(view => ({ start: view.start, amount: view.stackSummary.surplus.amount }));
+                openReading = require('./private-period-history-details').openReading(data, advice);
                 if (data.liveOverlay.currentPeriodActuals?.savingsLinks) savingsDisplay = forecast.savingsLinkTarget.taggedDisplay(data, advice);
               }
             } catch (_) { /* A display projection cannot refuse current source evidence. */ }
@@ -190,7 +191,7 @@ if (!isMainThread) {
           } catch (_) { /* A display projection cannot refuse current source evidence. */ }
         }
       }
-      return { data, cardActivity, savingsDisplay, transferPeriods, displayHoldDetail, peerDisplayOnly };
+      return { data, cardActivity, savingsDisplay, transferPeriods, displayHoldDetail, peerDisplayOnly, openReading };
     },
     stages => parentPort.postMessage({ type: StageTiming.MESSAGE, stages }))
       .then(result => {
@@ -347,10 +348,13 @@ if (!isMainThread) {
     // Without blank fields: a saved picture's identity went through JSON, which drops them, and must still compare equal.
     return JSON.parse(JSON.stringify({ accountMap: map, categoryMapping: categories }));
   }
-  // What this server has shown of the period that ended on `end`, for the timed save's own reading (closeGap). If that
-  // cannot be answered, nobody can say.
+  // What this server has shown of the period that ended on `end`, for the timed save's own reading (closeGap), and what it
+  // last read of it while it was open. If that cannot be answered, nobody can say.
   function closeKnown(canonical, env, end) {
-    try { return observations.closeKnown(displayKey(canonical, env), end); } catch (_) { return { end, refs: [], unseen: true }; }
+    try {
+      const key = displayKey(canonical, env), lastOpen = observations.lastOpen(key).filter(row => row.end === end);
+      return { ...observations.closeKnown(key, end), ...(lastOpen.length ? { lastOpen } : {}) };
+    } catch (_) { return { end, refs: [], unseen: true }; }
   }
   function unresolvedIncomeHold(data) {
     return ObservationMemory.planWithheld(data)
@@ -927,7 +931,7 @@ if (!isMainThread) {
                 ...(typeof result.check.cashEvidenceAt === 'string' ? { cashEvidenceAt: result.check.cashEvidenceAt } : {}),
               } : undefined, completeDisplay && accountId ? {
                 context: metadata.billContext, householdAccountId: accountId,
-              } : undefined, result.cardActivity, result.savingsDisplay);
+              } : undefined, result.cardActivity, result.savingsDisplay, result.openReading);
               published = true;
             } catch (_) { /* Live path only. */ }
           }
@@ -947,6 +951,7 @@ if (!isMainThread) {
                 && observations.admitCapture(job.context, job.day, job.householdAccountId,
                   checked.checkedAt, checked.evidence.payload?.fetchedAt)) {
               periodCapture.offer({ canonical, evidence: checked.evidence, env, day: job.day, transferPeriods: result.transferPeriods,
+                lastOpen: observations.lastOpen(displayKey(canonical, env), checked.householdAccountId || null),
                 ...(closeWaits ? { closeWaits } : {}) });
             }
             // Save the last good picture when this publication made a newer one. Nothing served waits on it.

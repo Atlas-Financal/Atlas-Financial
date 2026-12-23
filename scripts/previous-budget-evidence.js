@@ -303,4 +303,11 @@ function advance(previous, display, activity, payload, kept) {
     whole: wholeRead(previous.whole, next), latest: previous.latest ? wholeInputs(next) : null };
 }
 
-module.exports = { advance, follow };
+// Each finished period as this one whole read has it, for the record of a close (private-period-history-details.js). Empty when it is not one.
+function finished(data, activity, payload) {
+  const next = read(data, activity, payload);
+  return (next ? [{ start: next.start, end: next.end, whole: next.whole }, ...next.older] : [])
+    .map(({ start, end, whole }) => ({ start, end, read: wholeRead(null, { ...next, whole })?.read })).filter(row => row.read);
+}
+
+module.exports = { advance, follow, finished };

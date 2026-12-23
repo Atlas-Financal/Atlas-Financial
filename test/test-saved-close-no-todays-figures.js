@@ -137,25 +137,32 @@ ok(past.bankCheck && past.bankCheck.status === 'unavailable' && past.bankCheck.g
   'a saved close carries no bank-check figure (Unavailable, not saved at close)');
 ok(past.paydayCarryoverKnown === true && past.paydayCarryover === 777, 'the kept payday carryover observation is as recorded');
 {
-  // Stack Wallet A1 (Atlas blocker on 87864228): the archive keeps each income row's amount and trust, not its class, so
-  // a saved close withholds the per-person lines and keeps only its saved total. Re-classing today's stream for the same
-  // id must not move the saved money between lines.
-  const split = past.stackSummary && past.stackSummary.income;
+  // Stack Wallet A1 (Atlas blocker on 87864228): the archive keeps each income row's amount and trust, not its class. A record
+  // from before the details of a finished period (scripts/private-period-history-details.js) withholds the per-person lines and
+  // keeps only its saved total; a newer one shows the lines its close kept. Re-classing today's stream for the same id must not
+  // move the saved money between lines in either.
+  const replay = (plan, history) => F.recommend(JSON.parse(JSON.stringify(plan)), '2030-02-20',
+    { debts, periods: [], ...(history ? { periodHistory: history } : {}) }).payPeriodViews.find(r => r.start === START && r.end === END);
+  const older = JSON.parse(JSON.stringify(record)), kept = record.content.closeDetails.income;
+  delete older.content.closeDetails;
+  const split = replay(todayPlan(), [older]).stackSummary.income, own = past.stackSummary.income;
   const withheld = s => ['dale', 'amanda', 'other'].every(k => s[k].amount === null && s[k].trust === 'unavailable'
     && /keeps its income total, not whose income it was/.test(s[k].reason || ''));
   ok(split && withheld(split) && split.total.amount === saved.incomeTotal && split.total.trust === past.incomeTrust,
-    'a saved close keeps its income total and withholds the per-person lines', JSON.stringify(split));
+    'an older saved close keeps its income total and withholds the per-person lines', JSON.stringify(split));
+  ok([['dale', 'main'], ['amanda', 'second'], ['other', 'other']].every(([line, name]) => own[line].amount === kept[name].amount
+      && own[line].trust === (kept[name].amount === null ? 'unavailable' : kept[name].trust)) && own.total.amount === saved.incomeTotal,
+    'a saved close with details shows the lines its close kept, and the same total', JSON.stringify(own));
   ok(plain.stackSummary.income.dale.amount === plain.incomeTotal && plain.stackSummary.income.dale.trust !== 'unavailable',
     'control: an uncaptured period publishes its split', JSON.stringify(plain.stackSummary.income));
   ok(!Object.hasOwn(saved, 'stackSummary'), 'the saved record carries no stackSummary (it is derived, never saved)');
   const reclassed = todayPlan();
   for (const row of reclassed.income || []) row.incomeClass = 'other';
-  const at = history => F.recommend(JSON.parse(JSON.stringify(reclassed)), '2030-02-20',
-    { debts, periods: [], ...(history ? { periodHistory: history } : {}) }).payPeriodViews.find(r => r.start === START && r.end === END);
-  const again = at([record]), againPlain = at(null);
+  const again = replay(reclassed, [record]), againPlain = replay(reclassed, null);
   ok(againPlain.stackSummary.income.other.amount === againPlain.incomeTotal && againPlain.stackSummary.income.dale.amount === 0,
     'control: re-classing today\'s stream as Other really moves an uncaptured period\'s split', JSON.stringify(againPlain.stackSummary.income));
-  ok(again.capturedClose && JSON.stringify(again.stackSummary.income) === JSON.stringify(split),
+  ok(again.capturedClose && JSON.stringify(again.stackSummary.income) === JSON.stringify(own)
+      && JSON.stringify(replay(reclassed, [older]).stackSummary.income) === JSON.stringify(split),
     'but the saved close\'s split is unchanged by today\'s re-classing', JSON.stringify(again.stackSummary.income));
   // A saved close keeps its bill total, not the Stack Wallet bills split, so
   // the split and the surplus it feeds are withheld with a reason, never
