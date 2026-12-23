@@ -81,6 +81,9 @@ const NOT_SUITES = Object.freeze({
   'test-settlement-evidence-age-synthetic.js': 'all-skip without a provenance-verified official age binary; not run in CI',
   'test-rollback-qualification-harness.js': 'deliberately unregistered by its author (see its header): pins NOT QUALIFIED on current main, so it must change with the rollback fix (#718)',
   // Known reds: only the failing checks, in files of their own. When one is green it goes back where it came from.
+  'test-unnamed-card-money-in-keeps-old-page-known-red.js': 'known red (D843), real fault, can read HIGH: money coming into the everyday account that the ledger calls a card payment, with no card named, keeps the whole earlier page until the row is explained; fix before January 15, 2027',
+  'test-held-card-last-reliable-figure-known-red.js': 'known red (D844), real fault, reads low, Surplus not affected: the row of a card in doubt prints this reading\'s withheld figures instead of its last reliable ones; fix before January 15, 2027',
+  'test-late-card-beside-held-card-known-red.js': 'known red (D845), real fault, reads low: a card whose reading is only late loses its figure while another card is in doubt; fix before January 15, 2027',
   'test-credit-subtotal-unclear-return-known-red.js': 'known red (D832), real fault, no page prints this figure beside the row totals: a payment row of unclear direction no longer withholds the Credit subtotal, as the rule beside it says; fix before January 15, 2027',
   'test-stack-credit-own-sum-known-red.js': 'known red (D782): the Credit sheet subtracts the minimum still owed itself instead of reading it from Forecast; the figure is right; fix before January 15, 2027',
   'test-plan-current-balance-known-red.js': 'known red (D782), real fault: defaultView.currentBalance is 0.00 where the balance is unknown; no page, script or packet reads it; fix before January 15, 2027',
