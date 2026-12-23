@@ -1,6 +1,7 @@
 'use strict';
 /* Bills holds less than the money kept for the cards, and an unknown credit on a card leaves that unproven. That is about today's cash only
- * (Amendment 3.1-2): a finished pay period is still judged by its own payments, and saved with its own figure. Never higher than right.
+ * (Amendment 3.1-2): the pay period that just ended is still judged by its own payments, and saved with its own figure. Never higher than right.
+ * An older one that the archive holds blank stays blank: nobody can prove there what else was paid beyond a minimum.
  * Through the real refresh path, by both saves: the timed one at midnight and the one after a refresh, each into its own archive.
  * Invented household, by hand. Dec 18 to 31: pay 1,000, groceries 200, 120 more on a fourth card = 680. Minimums due in it:
  *   11 on card A, met by 300 sent from Savings: nothing leaves Bills. 63 on card B, sent Dec 14: taken off the period before.
@@ -73,6 +74,28 @@ async function live(rows, { period = DECEMBER, minimums = MINIMUMS, closing, lef
     today: advice.cardPurchaseCoverage.status + ' ' + advice.cardPurchaseCoverage.issues.map(issue => issue.code).join(),
     ahead: advice.sim?.weeks?.[0]?.obligations };
 }
+// An older period, Nov 20 to Dec 3, through one archive that has seen it open: what the archive holds for it (null: blank) and for December, after
+// refreshes from Dec 28 on and the December save, by the timer or by a refresh. And what a refresh saves for it on Dec 4, when it has just ended.
+const NOVEMBER = { start: '2026-11-20', end: '2026-12-03' };
+async function older(paid) {
+  const rows = [...EVERY, UNKNOWN, ...paid, ...FOUR], blank = s => s.rows.map(r => JSON.parse(r.record).content)
+    .filter(c => c.kind === 'closing' && c.period.start === NOVEMBER.start).map(c => c.publication.closeStackSurplus?.amount ?? null);
+  const run = async (last, readings) => {
+    const open = { 'chequing-a': Math.round((50 + moved(rows.filter(r => r.date <= last), 'chequing-a')) * 100) / 100, 'chequing-b': 3000, savings: 3000 };
+    const s = driver.session();
+    for (const [day, hour, timer] of [['2026-11-25', 12], ...readings])
+      await s[timer ? 'timed' : 'refresh'](household(open, MINIMUMS), at(day, hour).toISOString(), snapshot(rows, open, day, hour), timer);
+    return { older: blank(s), december: closes(s, DECEMBER) };
+  };
+  const late = ['2026-12-28', 12], next = ['2026-12-29', 12], day = ['2027-01-02', 12];
+  // First, because the first reading of a process may be dropped (see above) and only this one can spare it.
+  const ownEnd = (await run('2026-12-04', [['2026-12-04', 12]])).older;
+  return { ownEnd, timer: await run('2027-01-02', [late, next, ['2027-01-01', 0, DECEMBER], day]), refresh: await run('2027-01-02', [late, next, ['2027-01-01', 1], day]) };
+}
+const staysBlank = async (paid, hand) => {
+  const held = { older: [null], december: [603] };
+  assert.deepEqual(await older(paid), { timer: held, refresh: held, ownEnd: [hand] });
+};
 const WITHHELD = 'unavailable ' + SHORT;
 // Saved twice at the figure worked out by hand and shown on the page, while today's cash stays withheld for Bills.
 const saved = async (rows, hand, options) => {
@@ -163,6 +186,15 @@ const tests = {
     const period = { period: EARLIER, minimums: EARLY }, old = row('mbna', '2026-11-28', -15, 'Invented credit');
     await saved([bought('cashback', '2026-12-06', 300), ...sent('cashback', '2026-12-13', 25), old], 380, period);
     await saved([bought('cashback', '2026-12-06', 10), ...sent('cashback', '2026-12-13', 25), old, bought('mbna', '2026-12-20', 1400)], 655, period);
+  },
+  async 'an older period held blank, the line paid above its minimum and a card too: stays blank, and is right when saved at its own end'() {
+    // 1,000 - 200 - 11 - 63 - 58 - 48 = 620. Filled late it read 636: the 16 beyond the card's 42 were missing.
+    await staysBlank([...sent('cashback', '2026-11-26', 11), ...sent('travelvisa', '2026-11-27', 63), ...sent('tdcc', '2026-11-30', 58), ...sent('heloc', '2026-11-30', 48)], 620);
+  },
+  async 'an older period held blank for the Bills balance alone stays blank too'() {
+    // Card A met by 300 from Savings: 1,000 - 200 - 63 - 42 - 35 = 660.
+    await staysBlank([bought('cashback', '2026-11-14', 400), ...sent('cashback', '2026-11-26', 300, { from: 'savings' }), ...sent('travelvisa', '2026-11-27', 63),
+      ...sent('tdcc', '2026-11-30', 42), ...sent('heloc', '2026-11-30', 35)], 660);
   },
   async 'Bills holds enough: the same figures, and nothing withheld'() {
     for (const [rows, hand] of [[[...FOUR, BOUGHT], 495], [[...FOUR, BOUGHT, bought('tdcc', '2026-12-28', -120)], 603]]) {

@@ -398,9 +398,8 @@
           due: due / 100, status: covered === due ? 'covered-by-payment' : 'partial', paymentIds: [], trust: heloc.trust,
           ...(heloc.reasons.length ? { reasons: heloc.reasons } : {}) } };
     }
-    // A finished period's minimum is judged by its own payments, never by today's Bills balance (Amendment 3.1-2).
-    const read = known || probeCardCoverage(plan, asOf, opts), own = spendingCycle(plan, event.date)?.start;
-    const coverage = own && own < spendingCycle(plan, asOf)?.start ? coverageRowCard.finishedCoverage(read, own) : read;
+    // The minimum of the period that just ended is judged by its own payments, never by today's Bills balance (Amendment 3.1-2).
+    const coverage = coverageRowCard.finishedCoverage(known || probeCardCoverage(plan, asOf, opts), spendingCycle(plan, event.date)?.start);
     const ledger = ledgerCardMinimum(plan, event, asOf, opts, coverage);
     if (ledger && ledger.full) return ledger;
     // The ledger gives no full release: follow Credit's posted paying-side reading when it covers more (#1982).

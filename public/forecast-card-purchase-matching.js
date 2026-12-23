@@ -77,7 +77,7 @@
   const pendingDisplayDebits = new WeakMap();
   const minimumPurchaseOffsets = new WeakMap();
   const heldClosePeriods = new WeakMap();
-  // What a finished period reads while today's Bills balance is the only thing withholding the coverage (finishedCoverage).
+  // What the period that just ended reads while today's Bills balance is the only thing withholding the coverage (finishedCoverage).
   const finishedCoverages = new WeakMap();
   function withCoverageCard(row, card) {
     if (card) coverageRowCards.set(row, card);
@@ -3167,11 +3167,11 @@
     if (backingOnly) {
       const { toConfirm } = publication;
       delete publication.toConfirm;
+      const ended = activeCycle && spendingCycle(plan, addDays(activeCycle.start, -1));
       // A payment whose note names an older statement leaves its period as it was: waiting.
-      if (activeCycle) finishedCoverages.set(publication, {
-        olderStatement: new Set((packet.transactions || []).filter(tx => tx?.cardMinimumOlderStatement === true).map(tx => spendingCycle(plan, tx.date)?.start)),
-        read: { status: 'ready', issues: [], ...(toConfirm ? { toConfirm } : {}),
-          annotations: new Map(ledger.filter(row => row.date < activeCycle.start).map(row => annotate(row, false))) } });
+      if (ended && !(packet.transactions || []).some(tx => tx?.cardMinimumOlderStatement === true && tx.date >= ended.start && tx.date <= ended.end))
+        finishedCoverages.set(publication, { start: ended.start, read: { status: 'ready', issues: [], ...(toConfirm ? { toConfirm } : {}),
+          annotations: new Map(ledger.filter(row => row.date >= ended.start && row.date <= ended.end).map(row => annotate(row, false))) } });
     }
     // A payment that a reversal cut (wholly or partly) is not a receipt (Codex P1, #1316).
     const noteReceipts = notedCreditPairs.filter(pair => !reversedPairs.has(pair)
@@ -3450,11 +3450,11 @@
   }
 
   reconcileCardPurchases.coverageRowCard = row => coverageRowCards.get(row);
-  // For the FINISHED period that began on `start` only: the coverage as it reads once today's Bills balance is left out. Any other issue
-  // still withholds it.
+  // For the period that JUST ENDED, begun on `start`: the coverage as it reads once today's Bills balance is left out. Any other issue still
+  // withholds it, and an older period reads the coverage as it is: extra card payments are proven for the one that just ended only.
   reconcileCardPurchases.coverageRowCard.finishedCoverage = (coverage, start) => {
     const kept = finishedCoverages.get(coverage);
-    return kept && !kept.olderStatement.has(start) ? { ...coverage, ...kept.read } : coverage;
+    return kept && kept.start === start ? { ...coverage, ...kept.read } : coverage;
   };
   reconcileCardPurchases.minimumPurchaseOffsets = row => minimumPurchaseOffsets.get(row);
   reconcileCardPurchases.independentCardPlan = coverage => independentCardPlans.get(coverage);

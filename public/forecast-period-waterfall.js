@@ -257,7 +257,7 @@
     // or cycle. Older/ambiguous liabilities still govern the trust of each row.
     const cardCoverage = useActuals && packet
       ? reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay }) : null;
-    // A finished period reads its purchases as the ledger left them, whatever Bills holds today (Amendment 3.1-2).
+    // The period that just ended reads its purchases as the ledger left them, whatever Bills holds today (Amendment 3.1-2).
     const finished = lookback && cardCoverage ? coverageRowCard.finishedCoverage(cardCoverage.publication, windowStart) : null;
     const reconById = new Map();
     const groupsToConfirmByRow = new Map();
@@ -1166,7 +1166,7 @@
 
   // The closed Budget includes actual purchases. Remove only the part also
   // paid by an included, settled minimum in this same period.
-  function closedMinimumOffset(coverage, window, budget, bills, parts, byCard = new Map(), allByCard = new Map()) {
+  function closedMinimumOffset(coverage, window, budget, bills, parts, byCard = new Map(), allByCard = new Map(), justEnded = false) {
     if (coverage.status !== 'ready' || !parts?.cardMinimums?.length || !Number.isFinite(budget.hold)) return 0;
     const used = new Map();
     let total = 0, outside = 0;
@@ -1224,14 +1224,14 @@
         const { item, row } = matches[0];
         if (!link.id || row.account !== link.account || row.pending !== false || row.date < window.start || row.date > window.end
             || !['resolved', 'awaiting-coverage'].includes(row.cardPurchaseCoverage?.status) || row.cardPurchaseCoverage.savingsFunded !== 0
-            || item.withheldReason) continue;
+            || item.withheldReason || !justEnded && item.recon.some(t => t.amount < 0)) continue;
         const applied = savingsCents(row.amount) - savingsCents(row.cardPurchaseCoverage.remaining, true);
         if (!Number.isSafeInteger(applied) || applied < link.cents) continue;
         // A refund on this card takes its part out of the Budget row already: only what the row still counts for the card is given back.
         const onCard = item.id + ' ' + link.account, counted = item.recon.reduce((sum, t) => sum
           + (t.account === link.account && (t.amount < 0 || t.pending === false) ? savingsCents(t.amount, true) : 0), 0);
-        const cents = Math.min(link.cents, counted - (used.get(onCard) || 0));
-        if (!(cents > 0)) continue;
+        const cents = justEnded ? Math.min(link.cents, counted - (used.get(onCard) || 0)) : link.cents;
+        if (justEnded && !(cents > 0)) continue;
         used.set(onCard, (used.get(onCard) || 0) + cents);
         for (const [key, amount] of [[row, applied / 100], [item, item.spent], [bill, bill.amount], [minimum, minimum.amount]]) {
           const allocated = (used.get(key) || 0) + cents;
@@ -2242,7 +2242,9 @@
           cardCoverage.unconfirmedCards || [], displayMinimums) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
       const overlapByCard = new Map(), offsetByCard = new Map(), interestByCard = new Map();
-      const paidOverlap = lookback && cardCredit ? closedMinimumOffset(coverageRowCard.finishedCoverage(cardCoverage, window.start), window, budget, bills, billLoadParts, overlapByCard, offsetByCard) : 0;
+      // Older periods read everything as before.
+      const current = lookback && spendingCycle(plan, asOf), justEnded = !!current && spendingCycle(plan, addDays(current.start, -1))?.start === window.start;
+      const paidOverlap = lookback && cardCredit ? closedMinimumOffset(coverageRowCard.finishedCoverage(cardCoverage, window.start), window, budget, bills, billLoadParts, overlapByCard, offsetByCard, justEnded) : 0;
       // What an earlier period already took off for a minimum due here is given back in the finished period too (3.11): off once.
       const earlyByCard = lookback && cardCredit ? earlierMinimumCents(beyondTerms?.earlyPaid, billLoadParts?.cardMinimums, paidOverlap ? offsetByCard : new Map()) : new Map();
       const overlap = paidOverlap + [...earlyByCard.values()].reduce((sum, cents) => sum + cents, 0) - (lookback && cardCredit && billLoadParts?.cardMinimums
@@ -2955,7 +2957,7 @@
       // leaving category spending and the amount still owed unchanged.
       if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
         ...(cardAdjusts && beyondMinimum?.rows.length ? { extraRows: beyondMinimum.rows } : {}),
-        ...(beyondMinimum?.cents > (beyondMinimum?.spendingCardExcess || 0) ? { payDownCents: beyondMinimum.cents - (beyondMinimum.spendingCardExcess || 0), payDownRows: beyondMinimum.rows } : {}), ...(overlap ? { closedMinimumOffset: overlap } : {}),
+        ...(beyondMinimum?.cents > (beyondMinimum?.spendingCardExcess || 0) ? { payDownCents: beyondMinimum.cents - (beyondMinimum.spendingCardExcess || 0), payDownRows: beyondMinimum.rows } : {}), ...(overlap ? { closedMinimumOffset: overlap } : {}), ...(justEnded ? { justEnded } : {}),
         ...(independentTerms ? { independentTerms } : {}),
         ...(displayBudgetReserve !== null ? { displayBudgetReserve } : {}),
         ...(displayPlan ? { displayPlan } : {}),
