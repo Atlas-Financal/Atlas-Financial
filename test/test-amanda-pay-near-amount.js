@@ -250,13 +250,7 @@ console.log('7. The early-receipt hold still guards a salary transfer this rule 
   const near = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2200) });
   ok(near.live && JSON.stringify(near.settled) === JSON.stringify(['MonthEnd@2026-10-31:2200']),
     'the same transfer on Fri Oct 30 settles Oct 31 once and the plan is live', JSON.stringify([near.live, near.settled]));
-  // Changed expectation (job D, 2026-12-21). It was: $10 off is not settled and holds the plan. The rule now is "the deposit
-  // is recognised by who paid it and when it is due, at whatever it really was, once, in the period it lands."
-  // Hand-derived: 1400 (first earner, Oct 23, planned) + 2210 = 3610.
-  const off = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2210) });
-  ok(off.live && JSON.stringify(off.settled) === JSON.stringify(['MonthEnd@2026-10-31:2210']) && off.income === 3610,
-    'one $10 off the scheduled amount, paid by her employer, settles Oct 31 once at 2210 and the plan is live',
-    JSON.stringify([off.live, off.settled, off.income]));
+  // The same transfer $10 off the plan, from her employer, is a known red check: test/test-second-pay-ten-dollars-off.js.
   // The same off-plan transfer with no proof of the payer is still not her pay.
   const unknown = serve({ asOf: '2026-10-30', txs: packet('2026-10-30', 2210, 'Invented stranger') });
   ok(unknown.settled.length === 0, 'the same $10-off transfer from an unknown payer is not settled', JSON.stringify(unknown.settled));
