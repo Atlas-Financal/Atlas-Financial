@@ -817,11 +817,13 @@ function projectSavingsItems(data, advice) {
     const amount = published?.ownerPaid ? null : fundedFigure?.amount;
     const trust = fundedFigure?.trust;
     // The Goal those surfaces print beside it (stack-sheet.js savingsHtml, same order): a group's open members only (goalDisplay), else the
-    // published basis, original cost, completed plan, the goal's own plan amount or the row's need. A paid item prints its planned cost.
+    // published basis, original cost, the goal's own plan amount or the row's need. A finished (tally-only), owner-closed or
+    // paid goal gives no planned amount here, though its sheet prints one (owner decision, issue 821, Dec 10).
     const planned = detail?.commitmentCost?.originalCost?.status === 'known' ? detail.commitmentCost.originalCost.amount : null;
-    const goal = sheetOnly ? null : detail?.ownerPaid || detail?.linkedPaid ? planned
+    const over = detail?.ownerPaid || detail?.linkedPaid || detail?.tallyOnly;
+    const goal = sheetOnly || over ? null
       : detail?.goalDisplay ? detail.goalDisplay.plannedCost
-      : [detail?.fundingBasis?.plannedCost, planned, detail?.completed?.plannedCost, detail && data.plan?.commitments?.find(entry =>
+      : [detail?.fundingBasis?.plannedCost, planned, detail && data.plan?.commitments?.find(entry =>
         Number.isFinite(entry?.amount) && [detail.key, detail.key.replace(/^commitment:/, '')].includes(entry.id))?.amount,
       (view.stackSummary.savingsAtBalance || savings).items.find(entry => entry.id === id)?.needed].find(Number.isFinite);
     const spend = detail && Forecast.savingsLinkTarget.displaySpend(detail, Forecast.budgetAsOf(data), data.liveOverlay);

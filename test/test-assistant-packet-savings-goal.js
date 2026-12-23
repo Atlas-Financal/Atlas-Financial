@@ -1,8 +1,9 @@
 'use strict';
-/* The assistant packet states the Goal each Savings row prints, also where Forecast publishes no funding basis, and dates a held card
+/* The assistant packet states the Goal each open Savings row prints, also where Forecast publishes no funding basis, and dates a held card
  * only where the page prints "As of".
  * `node test/test-assistant-packet-savings-goal.js`
- * A completed, closed, untagged or withheld goal has no fundingBasis, so the packet left its Goal out while the opened sheet printed it.
+ * An untagged or withheld goal has no fundingBasis, so the packet left its Goal out while the opened sheet printed it.
+ * A completed or paid goal gets no planned amount in the packet, though its sheet prints one (owner decision, issue 821, Dec 10).
  * Each world renders the real page and builds the real packet from the same publication; expected amounts are worked by hand.
  * Invented data only.
  */
@@ -61,8 +62,24 @@ const grouped = input => {
   const day = (n, event = cardPurchase(), edit) => update(Memory.create(), event, n, 29000, 120, edit);
   const bought = await day(1);
   check('open goals', await world(bought), { [LOOM]: goal(251.85, false) });
-  check('kite finished', await world(await day(13)), { [KITE]: goal(251.85, null) });
-  check('kite closed by the owner', await world(await day(8, debit(1, 10000), close)), { [KITE]: goal(251.85, null) });
+  // Completed or paid: no planned amount (owner decision, issue 821, Dec 10). The sheet keeps its $251.85, and
+  // what the packet had stays: the Completed fact and Spent. Loom, open beside it, keeps its Goal.
+  const noPlan = (name, w, completed, spent, sheet = '$251.85') => {
+    check(name, w, { [KITE]: null }, [KITE]);
+    const row = rowsOf(w.packet).find(entry => entry.id === KITE);
+    same([printedGoal(w.page, KITE), row.completed, row.spent.amount], [sheet, completed, spent], name + ': the sheet Goal, the Completed fact and Spent stay');
+    same(rowsOf(w.packet).find(entry => entry.id === LOOM)?.fundingBasis?.plannedCost, 251.85, name + ': the open goal beside it keeps its Goal');
+  };
+  noPlan('kite finished', await world(await day(13)), { trust: 'calculated' }, 0);
+  noPlan('kite closed by the owner', await world(await day(8, debit(1, 10000), close)), { trust: 'calculated' }, 100);
+  // Finished in an earlier pay period and still listed for its 100 spent: no Completed fact, and no planned amount either.
+  noPlan('kite finished earlier', await world(await day(29, debit(1, 10000))), null, 100);
+  noPlan('kite paid by a linked payment', await world(bought, summary => {
+    const detail = detailOf(summary, KITE);
+    delete detail.fundingBasis;
+    detail.linkedPaid = true;
+    detail.commitmentCost = { ...detail.commitmentCost, originalCost: { status: 'known', amount: 251.85 }, paid: { status: 'known', amount: 251.85 } };
+  }), null, 0);
   // No basis and no known cost: the sheet falls back to the goal's own amount in the plan.
   check('tally withheld', await world(bought, summary => {
     const detail = detailOf(summary, LOOM);
@@ -124,6 +141,6 @@ const grouped = input => {
   same([...new Set(rowsOf((await world(bought)).packet).flatMap(row => [...Object.keys(row), ...Object.keys(row.fundingBasis || {})]))].sort(),
     ['completed', 'funded', 'fundedAmount', 'fundedTrust', 'fundingBasis', 'id', 'label', 'plannedCost', 'remaining', 'spent'], 'no new field');
   console.log(checks + ' checks, ' + failed + ' failed');
-  if (!failed) console.log('PASS the packet states the Goal each Savings row prints');
+  if (!failed) console.log('PASS the packet states the Goal each open Savings row prints, and none for a completed or paid one');
   process.exit(failed ? 1 : 0);
 })().catch(error => { console.error(error); process.exit(1); });
