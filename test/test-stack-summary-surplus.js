@@ -333,9 +333,16 @@ for (const spec of [{ bills: true, held: 400 }, { held: 400 }, { held: 400, item
 }
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 const cents = v => Math.round(v * 100);
+// An estimate that is exactly its own published parts, each part the figure published for it.
+function equalsOwnParts(s, v, b) {
+  const t = s.terms || {}, parts = ['income', 'bills', 'household', 'mortgage', 'credit'];
+  const known = parts.every(key => finite(t[key])) && Object.keys(t).every(key => parts.includes(key));
+  return known && s.trust === 'estimated' && !!b && t.bills === b.other && t.mortgage === b.mortgage && t.household === v.budgetHold
+    && cents(s.amount) === cents(t.income) - cents(t.bills) - cents(t.household) - cents(t.mortgage) - cents(t.credit);
+}
 function audit(F) {
   const r = { periods: 0, known: 0, withheld: 0, identity: 0, identityFail: 0, nullRule: 0, trustFail: 0, projectedFail: 0, heldOrBeyond: 0,
-    besideBlank: 0, besideBlankFail: 0, overduePay: 0, cardHold: 0, split: 0, splitFail: 0, splitNullRule: 0, withMortgage: 0, withMinimums: 0, termsFail: 0 };
+    besideBlank: 0, besideBlankFail: 0, overduePay: 0, overduePayFail: 0, cardHold: 0, cardHoldFail: 0, split: 0, splitFail: 0, splitNullRule: 0, withMortgage: 0, withMinimums: 0, termsFail: 0 };
   for (const args of corpus) {
     const rec = F.recommend(...args(F));
     for (const v of rec.payPeriodViews || []) {
@@ -367,17 +374,27 @@ function audit(F) {
       // Beside a blank Balance After Deductions the current period may show an estimated surplus, if it is exactly its own published
       // parts (tech lead's rulings, 2026-12-22). Any other figure there is a failure.
       if (s && s.amount !== null && v.role === 'active' && v.timelineRole === 'current' && v.balanceAfterDeductions === null) {
-        const t = s.terms || {}, parts = ['income', 'bills', 'household', 'mortgage', 'credit'];
-        const known = parts.every(key => finite(t[key])) && Object.keys(t).every(key => parts.includes(key));
-        if (known && s.trust === 'estimated' && b && t.bills === b.other && t.mortgage === b.mortgage && t.household === v.budgetHold
-          && cents(s.amount) === cents(t.income) - cents(t.bills) - cents(t.household) - cents(t.mortgage) - cents(t.credit)) r.besideBlank++;
+        if (equalsOwnParts(s, v, b)) r.besideBlank++;
         else r.besideBlankFail++;
         r.known++;
         continue;
       }
-      // The two open shapes are counted by name and asked apart below; everything else keeps the full rule.
-      if (s && s.amount !== null && unreceivedOverdueStackPayroll(v)) { r.known++; r.overduePay++; continue; }
-      if (s && s.amount !== null && rec.cardCoverageUnavailable === true && v.role !== 'lookback') { r.known++; r.cardHold++; continue; }
+      // Pay two or more days late counts as 0 until it is received, so the surplus may read lower than Balance After Deductions,
+      // never higher. A card purchase that cannot be matched: the estimate stands, equal to Balance After Deductions. Both must be
+      // exactly their own parts (tech lead's rulings, 2026-12-22).
+      if (s && s.amount !== null && unreceivedOverdueStackPayroll(v)) {
+        const late = (v.income || []).filter(row => row && row.incomeClass === 'dale' && row.depositStatus === 'to-confirm' && row.actual == null)
+          .reduce((sum, row) => sum + cents(row.amount), 0);
+        r.known++;
+        if (equalsOwnParts(s, v, b) && late > 0 && cents(s.terms.income) === cents(v.incomeTotal) - late
+          && s.amount <= v.balanceAfterDeductions) r.overduePay++; else r.overduePayFail++;
+        continue;
+      }
+      if (s && s.amount !== null && rec.cardCoverageUnavailable === true && v.role !== 'lookback') {
+        r.known++;
+        if (equalsOwnParts(s, v, b) && cents(s.amount) === cents(v.balanceAfterDeductions)) r.cardHold++; else r.cardHoldFail++;
+        continue;
+      }
       if (!s || (s.amount === null) === publishable) r.nullRule++;
       if (s && s.projected !== (v.evidenceState === 'projected')) r.projectedFail++;
       if (!s || s.amount === null) { r.withheld++; continue; }
@@ -408,10 +425,10 @@ ok(shippedAudit.periods > 100 && shippedAudit.known > 100 && shippedAudit.identi
   `surplus = BAD + other held outflows + beyond on all ${shippedAudit.known} published periods`, JSON.stringify(shippedAudit));
 ok(shippedAudit.besideBlank > 0 && shippedAudit.besideBlankFail === 0,
   `an estimated surplus beside a blank Balance After Deductions equals its own parts (${shippedAudit.besideBlank})`, String(shippedAudit.besideBlankFail));
-// RED, OPEN: the rule here has always been a blank in both; the ruling above speaks only of a blank Balance After Deductions, which
-// these periods do not have.
-ok(shippedAudit.overduePay === 0, 'pay two days late and not received: the surplus is blank', String(shippedAudit.overduePay));
-ok(shippedAudit.cardHold === 0, 'an unmatched card purchase holds the surplus', String(shippedAudit.cardHold));
+ok(shippedAudit.overduePay > 0 && shippedAudit.overduePayFail === 0,
+  `pay two days late and not received: the surplus leaves that pay out, equals its own parts and never reads high (${shippedAudit.overduePay})`, String(shippedAudit.overduePayFail));
+ok(shippedAudit.cardHold > 0 && shippedAudit.cardHoldFail === 0,
+  `an unmatched card purchase: the estimated surplus equals its own parts and Balance After Deductions (${shippedAudit.cardHold})`, String(shippedAudit.cardHoldFail));
 ok(shippedAudit.termsFail === 0, 'the surplus\'s bills, mortgage and credit terms are the published split', String(shippedAudit.termsFail));
 ok(shippedAudit.nullRule === 0, 'surplus requires its Stack terms and, for an uncaptured past period, matching complete actuals',
   String(shippedAudit.nullRule));
