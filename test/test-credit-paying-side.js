@@ -577,7 +577,10 @@ test('the head retains the unidentified debit reason even when no card has a min
   assert.equal(page.credit.unconfirmedPayments.length, 1);
 });
 
-const PENDING_20 = { ...UNPAID, paidBack: 20, minimumsPaid: 20, trust: 'estimated', reason: 'includes-pending', repaid: [null, 'unavailable'] };
+// Pending, the 20 has left Bills and counts on the row and the sheet from the first day (OD-056, OD-089): 20 / max(0, 20), and 20 - 20 = 0 is owing.
+// The minimum itself stays not yet paid until it posts (OD-088).
+const PENDING_20 = { ...UNPAID, paidBack: 20, minimumsPaid: 20, trust: 'estimated', reason: 'includes-pending', repaid: [null, 'unavailable'],
+  sheet: 'Minimum $20 Paid back $20 Still owing $0', rows: { travelvisa: [20, 20] }, head: [20, 20] };
 // 20 paid of max(0, 20) = 20, and 20 - 20 = 0 is owing.
 const POSTED_20 = { ...NAMED_43, paidBack: 20, sheet: 'Minimum $20 Paid back $20 Still owing $0', rows: { travelvisa: [20, 20] }, head: [20, 20] };
 test('OD-056 counts a named pending Bills payment once until posted or withdrawn (#1872)', async () => {
@@ -585,7 +588,6 @@ test('OD-056 counts a named pending Bills payment once until posted or withdrawn
   const posted = payment(EXACT, { amount: 20, id: 'posted' });
   const first = await render(FIRST, [pending]);
   // OD-088: Paid back includes the pending 20, and the minimum stays not yet paid.
-  // The row counts posted payments only, so it reads 0 / 20 until the 20 posts.
   checkPayment(first, PENDING_20);
   assert.equal(first.credit.lines.find(line => line.id === 'travelvisa').minimumCovered.trust, 'estimated');
   checkPayment(await render(THIRD, [posted]), POSTED_20);

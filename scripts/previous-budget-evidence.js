@@ -63,6 +63,7 @@ function read(data, activity, payload) {
   }
   const balances = new Map((activity.balances || []).map(row => [row.id, row.balance]));
   return { start: period.start, end: period.end, budget, balances, byRef, transactions, whole: period.whole,
+    older: (period.older || []).filter(row => window.startDate <= row.start),
     transfer: transferEvidence(period.transfer, byId, byRef),
     asOf: packet.observationAsOf, checkedAt: payload.fetchedAt };
 }
@@ -186,13 +187,28 @@ function wholeRead(previous, next) {
     if ((row.hold || !next.byRef.has(ref)) && cards.has(row.account)) cards.set(row.account, cards.get(row.account) + row.cents);
   }
   return { ledger, read: { base: previous?.read.base ?? next.checkedAt, at: next.checkedAt, asOf: next.asOf, unnamed: Math.max(previous?.read.unnamed || 0, next.whole.unnamed), rows: [...sums].map(([id, cents]) => [id, cents, labels.get(id) || id]),
-    credit: { paid: next.whole.credit.paid, rows: next.whole.credit.rows.map(([id, paid, total]) => [id, paid, Math.max(total, cards.get(id) / 100, (own.get(id) || 0) / 100)]) } } };
+    credit: { paid: next.whole.credit.paid, rows: next.whole.credit.rows.map(([id, paid, total, , early]) => [id, paid, Math.max(total, cards.get(id) / 100, (own.get(id) || 0) / 100), early]) } } };
 }
 
 // The purchases of the same period in the clear picture before this read (`kept`): after a restart their list goes on.
 function followed(kept, { start, end }) {
   const read = kept?.data.liveOverlay?.closedPeriods?.reads?.find(row => row.start === start && row.end === end)?.list.at(-1);
   return Array.isArray(read?.ledger) ? { ledger: new Map(read.ledger), read } : null;
+}
+
+// What wholeRead takes from a bank read, and no more. A server that began without the saved picture holds it until it meets that one.
+function wholeInputs({ whole, transactions, byRef, checkedAt, asOf }) {
+  const used = new Set((whole?.rows || []).flatMap(row => row.entries.map(entry => entry.id)));
+  return { whole, checkedAt, asOf, byRef: new Set(byRef.keys()), transactions: transactions.filter(tx => used.has(tx.id))
+    .map(({ id, coverageRef, atlasAccountId, date, originalMerchant, amount, savingsPostingEvidence }) =>
+      ({ id, coverageRef, atlasAccountId, date, originalMerchant, amount, savingsPostingEvidence })) };
+}
+
+// The same last read, had the saved picture (`saved`) been there at the start: its purchases go on. Null when there is nothing to follow.
+function follow(budget, saved) {
+  if (!budget.latest || saved?.householdAccountId !== budget.householdAccountId || !isDeepStrictEqual(saved.context, budget.context)) return null;
+  const theirs = followed(saved, budget);
+  return theirs && theirs.read.base !== budget.whole?.read.base ? wholeRead(theirs, budget.latest) : null;
 }
 
 function advance(previous, display, activity, payload, kept) {
@@ -203,10 +219,11 @@ function advance(previous, display, activity, payload, kept) {
   const next = read(data, activity, payload);
   if (!next) return same ? previous : null;
   if (!same || previous.start !== next.start || previous.end !== next.end) {
-    const { start, end, budget, balances, asOf } = next;
+    const { start, end, budget, balances, asOf } = next, known = followed(kept, next);
     return { context, householdAccountId, start, end, checkedAt,
       base: { start, end, budget, balances, asOf, checkedAt, transfer: next.transfer, proof: pendingProof(budget, payload, start) },
-      seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map(), whole: wholeRead(followed(kept, next), next) };
+      seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map(), whole: wholeRead(known, next), latest: known ? null : wholeInputs(next),
+      older: next.older.map(row => ({ start: row.start, end: row.end, read: wholeRead(null, { ...next, whole: row.whole }).read })) };
   }
   if (!(Date.parse(checkedAt) > Date.parse(previous.checkedAt))) return previous;
   const { base } = previous;
@@ -283,7 +300,7 @@ function advance(previous, display, activity, payload, kept) {
   const seen = new Set(previous.seen);
   for (const ref of next.byRef.keys()) if (!lateHolds.has(ref)) seen.add(ref);
   return { ...previous, seen, purchases: purchaseKeys(next, previous.purchases, lateHolds), verified, review, checkedAt,
-    whole: wholeRead(previous.whole, next) };
+    whole: wholeRead(previous.whole, next), latest: previous.latest ? wholeInputs(next) : null };
 }
 
-module.exports = { advance };
+module.exports = { advance, follow };

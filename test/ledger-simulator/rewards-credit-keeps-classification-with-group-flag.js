@@ -161,11 +161,14 @@ function proveRewardsCreditKeepsClassificationWithGroupFlag() {
     ['generic credit with a bare flag', [purchase, generic({ is_group_parent: true })], undefined,
       { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: REWARD, avail: 325, cls: '-' }],
     ['generic credit, no flag', [purchase, generic()], undefined,
-      { ...held('card-credit-purpose-unconfirmed', ['charge', 'credit-unconfirmed'], GROUP), refunds: REWARD, avail: 325, cls: '-' }],
+      // A posted credit filed under one Budget category, linked to nothing and not grouped, nets against that category and is not
+      // listed again (owner rule R23; ruling of Dec 19): Groceries 45, so 20 more stays held for groceries and Available is 305.
+      { ...held('card-credit-purpose-unconfirmed', ['charge', 'credit-unconfirmed'], GROUP), refunds: null, avail: 305, cls: '-' }],
     ['category and label alone, bare flag', [purchase, credit({ is_group_parent: true, payee: 'Invented merchant', original_name: 'Invented merchant' })], undefined,
       { ...held('parent-coverage-unqualified', ['charge'], GROUP), refunds: REWARD, avail: 325, cls: '-' }],
+    // A pending credit lowers nothing yet, so Spent stays the 65 purchase (OD-029); no reserve is released and Available is withheld.
     ['pending reward, no flag', [purchase, credit({ is_pending: true, status: 'pending' })], undefined,
-      { ...held('card-credit-purpose-unconfirmed', ['charge', 'credit-unconfirmed'], { reserve: null, after: 850 }), refunds: null, avail: null, cls: 'refund' }],
+      { spent: PURCHASE, why: [], kinds: ['charge', 'credit-unconfirmed'], target: PURCHASE, refunds: null, reserve: null, after: 850, avail: null, cls: 'refund' }],
     // Main's own hold on an unproved pending group credit (#2462) withholds the reserve and Available now: more cautious,
     // and still no rewards exception, payment, refund or reserve release for a pending credit.
     ['pending reward, bare flag', [purchase, credit({ is_pending: true, status: 'pending', is_group_parent: true })], undefined,
@@ -185,6 +188,9 @@ function proveRewardsCreditKeepsClassificationWithGroupFlag() {
     for (const row of r.packet.transactions) if (row.groupDeclaresMembers !== undefined) assert.equal(row.groupDeclaresMembers, true, name + ': a boolean, never a count');
     assert.equal(JSON.stringify(r.packet.transactions).match(/88[5-8]00\d/), null, name + ': no member identifier reaches the packet');
   }
+
+  const netted = read(world, [purchase, generic()]);
+  assert.equal(netted.view.householdBudget.find(row => row.id === 'groceries').spent, PURCHASE - REWARD, 'the unflagged credit counts once, in Groceries');
 
   // Proved members still follow the existing cap.
   const parent = ['card', PURCHASE - REWARD, null, 'purchase', { id: 882000, is_group_parent: true }];

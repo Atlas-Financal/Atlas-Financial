@@ -198,7 +198,10 @@ async function provePastPeriodNotRedrawn() {
   // As of Oct 23 the Oct 9 period is over. No close was saved for it (the simulator has no capture to give). Today's plan would
   // redraw it as 1400 - 90 - 400 = 910. What the ledger shows happened is 1400 pay, 90 power, nothing in Groceries or Eating out, so
   // the closed period's figure is 1400 - 90 - 0 = 1310 if the page shows one at all, otherwise the dash. Never 910.
-  const w = world({ asOf: '2026-10-23', bills: [bill('power', 90, 12)], txs: [debit('power', 90, '2026-10-12'),
+  // The 90 debit carries its "bill paid:" note: a tick needs an item name, a note or a ledger link (D37, D70). On category and payee
+  // alone the closed period keeps the bill unpaid and wholly off and counts the debit as spending too: it reads 1,220, 90 low (Amendments
+  // 3.3, 3.7: Surplus may read low, never high).
+  const w = world({ asOf: '2026-10-23', bills: [bill('power', 90, 12)], txs: [debit('power', 90, '2026-10-12', { notes: 'bill paid: Invented power' }),
     H.lm({ date: '2026-10-23', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })] });
   const { page } = await serve(w);
   const r = rowsOf(page, '2026-10-09');

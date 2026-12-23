@@ -1296,6 +1296,24 @@
         const period = named ? bucket(named, leg.tx.date) : null;
         if (period) (period.estimated ||= []).push(leg);
       }
+      // One still pending whose note names its card has left Bills too (OD-089): what goes beyond the purchases comes off from the first day,
+      // as when it posts. It pays no minimum before that (OD-088). Only while its period is still running: a finished one is read and saved
+      // from what has posted. An equal posted payment that names no other card (its note may come later), that day or up to HOLD_CHARGE_WINDOW_DAYS (3) later, may be its copy:
+      // each holds one pending payment back, so one payment never counts twice (3.3: low is allowed, high is not).
+      const byDay = [...rows].sort((a, b) => a.date.localeCompare(b.date)), copies = new Set();
+      const goesTo = (tx, card) => { const payer = payingSidePayment(tx); return [payer?.cardId, payer?.byAmountCard].includes(card); };
+      const mayPay = (row, card) => { const payer = payingSidePayment(row); return ![payer?.cardId, payer?.byAmountCard].some(id => id && id !== card); };
+      for (const tx of byDay) {
+        if (!aggregate || tx.pending !== true || tx.savingsPostingEvidence !== 'pending' || !billsCash(tx) || !(money(tx) > 0) || !unit(tx) || tx.contradictoryEvidence === true
+          || tx.pendingPostedDuplicate === true || tx.pendingPostedAmbiguous === true || tx.supersededByPostedId != null) continue;
+        const card = cardPaymentNoteEvidence(tx)?.destination;
+        if (!card || periodOf(tx.date) !== pendingPurchaseCycleStart || !goesTo(tx, card) || !debtRows.some(row => row.id === card) || !isRevolvingCardAccount({ account: card })) continue;
+        const copy = byDay.find(row => !copies.has(row) && row.pending === false && row.savingsPostingEvidence === 'posted' && billsCash(row)
+          && money(row) === money(tx) && row.date >= tx.date && diffDays(tx.date, row.date) <= 3 && mayPay(row, card));
+        const period = copy ? null : bucket(card, tx.date);
+        if (copy) copies.add(copy);
+        if (period) (period.estimated ||= []).push({ tx, account: BILLS_ACCOUNT_ID, cents: money(tx) });
+      }
       // RF5 (NF1; owner rule: preserve known payment and cash facts). A posted payment reversal identifies the payment it
       // returns when that card, source account and cents paid it in the same pay period, on or before the reversal.
       // Same-source equal payments are the same cash, so the latest is cut (the existing order). Only an identified

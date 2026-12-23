@@ -15,6 +15,8 @@ const Forecast = require('../public/forecast');
 const KEPT_PERIODS = 12;
 const starting = rows => new Map((Array.isArray(rows) ? rows : []).map(row => [row.start, row]));
 const newest = map => [...map.values()].sort((a, b) => (a.start < b.start ? -1 : 1)).slice(-KEPT_PERIODS);
+// On payday the page already shows the new period while the bank's evidence may still be dated the day before.
+const shownPeriod = data => Forecast.spendingCycle(data.plan, data.liveOverlay.paydayViewAsOf || Forecast.budgetAsOf(data));
 
 function lastReading(data, start) {
   try {
@@ -30,8 +32,7 @@ function lastReading(data, start) {
 
 // `prior`: the clear picture being replaced (same household). `budget`: the memory's previous-period proof after this read.
 function carry(prior, data, budget) {
-  // On payday the page already shows the new period while the bank's evidence may still be dated the day before.
-  const period = Forecast.spendingCycle(data.plan, data.liveOverlay.paydayViewAsOf || Forecast.budgetAsOf(data));
+  const period = shownPeriod(data);
   if (!period) return null;
   const kept = prior?.data.liveOverlay?.closedPeriods;
   const readings = starting(kept?.readings), reviews = starting(kept?.reviews), reads = starting(kept?.reads);
@@ -49,7 +50,31 @@ function carry(prior, data, budget) {
     for (const [day, row] of reads) reads.set(day, { ...row, list: row.list.map(({ ledger: purchases, ...item }) => item) });
     reads.set(start, { start, end, list: [{ ...read, paid, ledger: [...ledger] }] });
   }
+  // A server that began without its kept picture knows nothing of the periods before that one: its first whole read stands for them.
+  for (const { start, end, read } of budget?.older || []) if (!reads.has(start)) reads.set(start, { start, end, list: [read] });
   return readings.size || reviews.size || reads.size ? { readings: newest(readings), reviews: newest(reviews), reads: newest(reads) } : null;
 }
 
-module.exports = { carry };
+// A server that began without the saved picture (`earlier`: same household, same source) must not write less over it: what that one knows
+// of finished periods goes on in `picture`, and one reading stays per period. For the period that ended last that is `followed`: this
+// server's own read, following the saved one's purchases (previous-budget-evidence.js). Of an older period it is the saved one's.
+function keepKnown(picture, earlier, followed) {
+  if (!picture?.householdAccountId || picture.householdAccountId !== earlier?.householdAccountId
+      || !isDeepStrictEqual(picture.context, earlier.context)) return;
+  const { closedPeriods: kept, ...overlay } = picture.data.liveOverlay, theirs = earlier.data?.liveOverlay?.closedPeriods;
+  const period = theirs && shownPeriod(picture.data), added = {};
+  if (!period) return;
+  for (const kind of ['readings', 'reviews', 'reads']) {
+    const rows = starting(kept?.[kind]);
+    for (const row of theirs[kind] || []) {
+      const own = rows.get(row.start), mine = own?.list?.at(-1), saved = row.list?.at(-1), here = kind === 'reads' && followed?.start === row.start;
+      if (row.end >= period.start || own && (kind !== 'reads' || mine.base === saved?.base || mine.ledger && !here)) continue;
+      rows.set(row.start, here ? { ...row, list: [{ ...followed.read, paid: saved.paid, ledger: [...followed.ledger] }] } : row);
+      added[kind] = rows;
+    }
+  }
+  if (Object.keys(added).length) picture.data.liveOverlay = { ...overlay,
+    closedPeriods: { ...kept, ...Object.fromEntries(Object.entries(added).map(([kind, rows]) => [kind, newest(rows)])) } };
+}
+
+module.exports = { carry, keepKnown };

@@ -19,6 +19,10 @@
 //   The Bills close moves with that figure (0, 0, 0, −25). A further 50 purchase: 1,000 − 350 − 0 = 650 (was 625).
 //   Section 3: the 80 charge counted above, less the 40 credit it could refund, still holds 40 ≥ 25, so the bounded deduction
 //   is max(25, 80) − 80 = 0 (was 25), at the same trust (estimated / unavailable): never surer than its inputs.
+// RE-POINTED (owner ruling, 2026-12-22): a card credit the ledger files as a card payment holds the card's minimum no second time. It still
+// proves no payment: Spent stays withheld and nothing is matched. The receipt here is filed "Credit Card Payment", so it refunds none of the
+// 300: 1,000 − 300 − max(0, 25 − 300) = 700 for every amount (300 was 675), and the Bills close does not move (was −25 for 300).
+// The same credit with no category, or filed as a transfer, may still be a refund: the figures above, 700 for 20, 25 and 100, 675 for 300.
 // Card evidence (owner ruling 2026-12-18, test/lib/invented-card-evidence.js; MIG1 stage 0a card-evidence codemod): without
 // card evidence Balance After Deductions is a dash by design (3.1-1), so the served world gets the same invented zero-balance
 // roster cards the gate case uses; every identity assertion is left as it was.
@@ -53,6 +57,7 @@ const RESERVED = 1000 - 300 - Math.max(0, MINIMUM - 300);
 const released = amount => 1000 - 300 - Math.max(0, MINIMUM - Math.max(0, 300 - amount));
 const PURCHASES = [['card', 300, null, 'purchase']];
 const payment = amount => [['bills', amount, null, 'cash'], ['card', -amount, null, 'credit']];
+const creditFiled = (amount, category) => [['card', -amount, null, 'credit', { category_name: category }]];
 
 async function serve(rows) {
   const identity = { rules: [], billPaymentPayees: [] };
@@ -80,13 +85,21 @@ async function serve(rows) {
 
   // 300 returns the card to exactly its stored balance (ChatGPT Stand-in, #1845 blocker 1): the dated exact MATCH is proven since #1849.
   for (const amount of [20, 25, 100, 300]) {
-    const expected = released(amount);
     console.log(`2. A ${amount} card payment posts, nothing else changed`);
     const paid = await serve([...PURCHASES, ...payment(amount)]);
     eq(paid.spent, null, 'the unconfirmed card-side credit still withholds Spent (nothing matched)');
-    eq([paid.bad, paid.surplus], [expected, expected], 'only the purchases the unconfirmed receipt cannot have refunded offset the minimum (3.8, 3.3)');
-    eq(paid.surplusLine, 'Surplus after deductions +$' + expected, 'the waterfall surplus is that figure');
-    eq(paid.close - none.close, expected - RESERVED, 'the Bills close moves with the released minimum');
+    eq([paid.bad, paid.surplus], [RESERVED, RESERVED], 'a receipt filed as a card payment refunds no purchase: the minimum is held no second time, 700 (3.8)');
+    eq(paid.surplusLine, 'Surplus after deductions +$700', 'the waterfall surplus is that figure');
+    eq(paid.close, none.close, 'the Bills close does not move');
+
+    const expected = released(amount);
+    for (const category of [null, 'Transfer']) {
+      const unsorted = await serve([...PURCHASES, ...creditFiled(amount, category)]), as = `the same credit filed as ${category || 'nothing'}: `;
+      eq(unsorted.spent, null, as + 'Spent is withheld');
+      eq([unsorted.bad, unsorted.surplus], [expected, expected], as + `only the purchases it cannot have refunded offset the minimum, ${expected} (3.8, 3.3)`);
+      eq(unsorted.surplusLine, 'Surplus after deductions +$' + expected, as + 'the waterfall surplus is that figure');
+      eq(unsorted.close - none.close, expected - RESERVED, as + 'the Bills close moves with the minimum it may have uncovered');
+    }
   }
 
   console.log('3. The bounded deduction is never surer than its inputs (ChatGPT Stand-in, #1845 blocker 2)');

@@ -82,9 +82,9 @@ async function renderCard(pending) {
   console.log('3. Mutant: a pending flag on the row prints the pending mark');
   const targetFile = path.resolve(__dirname, '..', 'public', 'stack-credit.js');
   const source = fs.readFileSync(targetFile, 'utf8');
-  const anchor = 'paidPending: false, exactPayment: row.exact === true,';
+  const anchor = 'paidPending: false, exactPayment: true,';
   if (source.split(anchor).length !== 2) throw new Error('mutant anchor not found exactly once');
-  const mutated = source.replace(anchor, () => "paidPending: Array.isArray(line.paidBack?.reasons) && line.paidBack.reasons.includes('includes-pending'), exactPayment: row.exact === true,");
+  const mutated = source.replace(anchor, () => "paidPending: Array.isArray(line.paidBack?.reasons) && line.paidBack.reasons.includes('includes-pending'), exactPayment: true,");
   const realRead = fs.readFileSync;
   fs.readFileSync = function (file, ...rest) {
     return path.resolve(String(file)) === targetFile ? mutated : realRead.call(this, file, ...rest);

@@ -818,6 +818,15 @@ function create() {
       pending = { display: slot.display, clear: slot.clearDisplay, accountId: saved.householdAccountId };
       return true;
     },
+    // What the saved picture knows of finished periods and this process, begun without it, does not (closed-period-display.js). Returns
+    // the period that ended last as this process read it, following the saved picture's purchases, or null.
+    keepKnown(saved) {
+      const budget = slot?.previousBudget, whole = budget ? PreviousBudget.follow(budget, saved) : null;
+      const followed = whole && { start: budget.start, ...whole };
+      if (budget) slot.previousBudget = { ...budget, latest: null, ...(whole ? { whole } : {}) };
+      for (const entry of new Set([slot?.display, slot?.clearDisplay])) if (entry) ClosedPeriods.keepKnown(entry, saved, followed);
+      return followed;
+    },
     // The same household confirmation, offered the moment the refresh's own /me read returns (#2242 option B, Dale
     // 2026-12-06), so a picture restored at boot is shown while the rest of the refresh is still running. It acts only on a
     // picture still waiting to be confirmed: with nothing pending it changes nothing (the usual confirmation at the end of a

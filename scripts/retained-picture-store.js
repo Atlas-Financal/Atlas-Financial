@@ -19,6 +19,7 @@ const { join } = require('node:path');
 const VALIDATION_WORKER = join(__dirname, 'retained-picture-validation-worker.js');
 const SessionGate = require('./period-history-session-gate');
 const ObservationMemory = require('./server-observation-memory');
+const ClosedPeriods = require('./closed-period-display');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
 const URL_ENV = 'ATLAS_PERIOD_HISTORY_DATABASE_URL';
@@ -182,12 +183,16 @@ async function readShared(env, open = () => require('./private-period-history-po
   finally { if (store) { try { await store.retire(); } catch (_) { /* The owner retires. */ } } }
 }
 // The record about to replace the saved one, with what the saved one says was shown (joinClosedPeriods): it can be another
-// server's. A saved text that cannot be read is replaced as it is.
-function joined(record, before) {
+// server's, or one this process began without: what it knows of finished periods goes on, here and in memory (`observations`). A saved
+// text that cannot be read is replaced as it is.
+function joined(record, before, observations) {
   try {
-    const next = JSON.parse(record), earlier = JSON.parse(before)?.picture;
+    const next = JSON.parse(record), saved = JSON.parse(before), earlier = saved?.picture;
     if (!earlier) return record;
     ObservationMemory.joinClosedPeriods(next.picture, [earlier]);
+    if (saved.schema === SCHEMA) {
+      ClosedPeriods.keepKnown(next.picture, earlier, observations.keepKnown?.(earlier));
+    }
     const text = JSON.stringify(next);
     return Buffer.byteLength(text, 'utf8') <= MAX_BYTES ? text : record;
   } catch (_) { return record; }
@@ -521,7 +526,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
           !isDeepStrictEqual(current.context, picture.context)) return false;
     }
     const result = await withStore(async store => store.writePicture({ checkedAt: picture.checkedAt,
-      record: joined(record, await store.readPicture()) }), wait);
+      record: joined(record, await store.readPicture(), observations) }), wait);
     if (result.status === 'ok') { savedAt = picture.checkedAt; note(result.value, { validationMs }, workerTiming); }
     else note(result.status === 'busy' ? 'busy' : result.code);
     return result.status === 'busy';

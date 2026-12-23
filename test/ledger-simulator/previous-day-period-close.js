@@ -18,7 +18,7 @@ const now = () => new Date('2026-08-28T07:06:00.000Z');
 
 // SETUP (D15/G2: a close whose own source is incomplete is refused, not saved; D24/D37: a bill is ticked only by an item
 // note, a ledger link or an earlier payment of its own, never by payee or amount alone). The bare Fixture world leaves the partner pay (Aug 25)
-// without a receipt and hydro, internet, the card minimum and the mortgage without any evidence, so the period's income and bills are partial
+// without a receipt and hydro, internet, the card minimum and the mortgage without any evidence. The period's income is then partial
 // and the close is refused. `settled` gives the same household a fully read period: the partner pay is posted, and each scheduled item has
 // one earlier posted payment of its own in July (its history) and its payment inside Aug 14-27.
 // The card minimum is left out of this household: the test is about when a close may be saved, not about cards.
@@ -102,6 +102,16 @@ function memoryArchive() {
   };
 }
 
+// The real PostgreSQL store over an in-process table: what it keeps has been through its own append and project().
+function hostedArchive() {
+  return require('../fixtures/saved-history-household').archive();
+}
+const hydroAndSurplus = row => {
+  const { bills, closeStackSurplus } = row.content.publication;
+  const hydro = bills.find(bill => bill.id === 'hydro');
+  return [[hydro.date, hydro.planned, hydro.actual, hydro.remaining], closeStackSurplus.amount];
+};
+
 async function scheduled(input, store, at = now) {
   return Auto.runOnce({ canonical: input.data, period, windowStart: rollover, now: at,
     openStore: async () => store, buildInput: (data, payload) => ({ ...input, data, payload }),
@@ -158,22 +168,30 @@ async function provePreviousDayPeriodClose() {
     assert.equal(empty.rows.length, 0);
   }
 
-  // D15/G2: a close whose own source is incomplete is refused, not saved. The same household and the same good reading, with only
-  // the August hydro payment under a name that proves nothing: nothing is saved, automatically or online.
+  // An ordinary bill that no payment proves does not hold the close: the period is saved with the bill unpaid and wholly off, and money
+  // that went out under another name is spending too, so Surplus reads low, never high (Amendment 3.3). Here only the August hydro
+  // payment is under a name that proves nothing. 2,600 + 1,450 income, less 1,400 + 120 + 85 bills, less 444.49 spending is 2,000.51,
+  // paid or simply missing; under the other name the 120 is spending as well: 1,880.51. Saved by the store's own append.
   const unread = inventedReading('2026-08-28T07:04:00.000Z');
   unread.payload.transactions.find(row => row.id === 92102).payee = 'Synthetic cheque';
-  const unsaved = memoryArchive();
-  assert.deepEqual(await scheduled(unread, unsaved), { closing: 'history-closing-incomplete', provider: true });
-  assert.equal((await Capture.captureOnce({ input: unread, store: unsaved, now })).closing, 'history-closing-incomplete');
-  assert.deepEqual(unsaved.rows.filter(row => row.content.kind === 'closing'), [], 'an incomplete close is never saved');
+  const timed = hostedArchive(), refreshed = hostedArchive();
+  assert.deepEqual(await scheduled(unread, timed.store), { closing: 'appended', provider: true });
+  assert.equal((await Capture.captureOnce({ input: unread, store: refreshed.store, now })).closing, 'appended');
+  for (const book of [timed, refreshed]) assert.deepEqual(book.closes().map(hydroAndSurplus), [[['2026-08-18', 120, null, 120], 1880.51]]);
+  // The close is still refused, not saved, while a payment under the bill's own name is pending for part of it: 60 of the 120.
+  const partWay = inventedReading('2026-08-28T07:04:00.000Z');
+  Object.assign(partWay.payload.transactions.find(row => row.id === 92102), { amount: 60, is_pending: true, status: 'pending' });
+  const unsaved = hostedArchive();
+  assert.deepEqual(await scheduled(partWay, unsaved.store), { closing: 'history-closing-incomplete', provider: true });
+  assert.equal((await Capture.captureOnce({ input: partWay, store: unsaved.store, now })).closing, 'history-closing-incomplete');
+  assert.deepEqual(unsaved.closes(), [], 'an incomplete close is never saved');
   // Operating Manual, month end: with no such payment at all the bill is unpaid, not unread. The close is saved and keeps it as due.
   const unpaid = inventedReading('2026-08-28T07:04:00.000Z');
   unpaid.payload.transactions = unpaid.payload.transactions.filter(row => row.id !== 92102);
   assert.equal(unpaid.payload.transactions.length, next.payload.transactions.length - 1, 'exactly one payment is missing');
-  const kept = memoryArchive();
-  assert.deepEqual(await scheduled(unpaid, kept), { closing: 'appended', provider: true });
-  const hydro = kept.rows.find(row => row.content.kind === 'closing').content.publication.bills.find(row => row.id === 'hydro');
-  assert.deepEqual([hydro.date, hydro.planned, hydro.actual, hydro.remaining], ['2026-08-18', 120, null, 120]);
+  const kept = hostedArchive();
+  assert.deepEqual(await scheduled(unpaid, kept.store), { closing: 'appended', provider: true });
+  assert.deepEqual(kept.closes().map(hydroAndSurplus), [[['2026-08-18', 120, null, 120], 2000.51]]);
 
   const nextRequest = '2026-08-29T07:05:00.000Z';
   const pastEdge = inventedReading('2026-08-29T06:20:00.000Z', nextRequest);
