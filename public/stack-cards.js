@@ -254,6 +254,9 @@
     var noHistory = (view.lookback || view.timelineRole === 'past') && !view.capturedClose
       && hh.actual?.trust === 'unavailable' && !isNum(planned);
     if (noHistory && spent === 0) spent = null;
+    // The target a finished period's close kept.
+    var target = view.stackSummary?.atClose?.budgetTarget;
+    if (isNum(target?.amount)) { planned = target.amount; hh = Object.assign({}, hh, { planned: target }); }
     // CORE1-r4 R14 (B2b): the unsorted posted debits Forecast shows in Other spending are part of what is spent.
     var unsorted = view.capturedClose ? null : get(view, ['stackSummary', 'budgetUnsorted', 'amount']);
     if (isNum(spent) && isNum(unsorted)) spent = Math.round((spent + unsorted) * 100) / 100;
@@ -352,6 +355,9 @@
     return detail && buildCtx && sheet && typeof sheet.savingsRowFacts === 'function' ? sheet.savingsRowFacts(buildCtx, detail) : null;
   }
   function savingsCard(view) {
+    // A finished period: the balance its close kept, or a dash where that was not known.
+    var kept = view.stackSummary?.atClose?.savings;
+    if (kept) return strip('savings', 'Savings', 'Balance', money(kept.amount), null, 0, '', null, null, isEst(kept.trust), true);
     var dated = view.stackSummary?.savingsAtBalance;
     var sv = dated || get(view, ['stackSummary', 'savings']);
     if (!sv || typeof sv !== 'object') return '';

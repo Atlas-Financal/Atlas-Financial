@@ -453,7 +453,7 @@
     const detailLabel = isAmount(deduction) ? 'Credit deduction: ' + escape(exactMoney(deduction)) : 'Credit deduction unavailable';
     // CORE1-r4 R27 (L5): the combined-only parent pair also carries the published deduction label.
     const description = currentPair || pair || activeCredit?.postedSent || isAmount(totals?.combinedRepaid?.amount)
-      || isAmount(totals?.combinedSpent?.amount) ? ` title="${detailLabel}" aria-description="${detailLabel}"` : '';
+      || isAmount(totals?.combinedSpent?.amount) || (view.stackSummary?.surplus?.deductions?.creditTrust && isAmount(deduction)) ? ` title="${detailLabel}" aria-description="${detailLabel}"` : '';
     // CR1: this parent shows the same paid-back / spent pair as the Credit head. The
     // combined pair (per-side supported sums; qualified unassigned counted once in
     // combined paid) is used whenever an unassigned amount exists or the

@@ -594,7 +594,10 @@
         && row.depositStatus === 'to-confirm' && row.actual == null
         && !(row.toConfirm && row.notReliedUponReason === 'unassigned-posted-payroll-receipt'));
       const stackIncomeView = overduePayroll ? { ...view, incomeTotal: null } : view;
-      const actual = paydayTransferSurplus(view, plan, asOf, opts);
+      const actual = paydayTransferSurplus(view, plan, asOf, opts), kept = closeDetails(view, opts);
+      // What was taken off for credit, as the close kept it or as the formula has it that a posted transfer takes the place of.
+      const formula = actual && !kept && stackSurplus(view, bills, null, payDownExtraCents(view, credit, result?.cardPurchaseCoverage));
+      const creditOff = kept ? kept.credit : { amount: formula?.terms?.credit, trust: formula?.trust };
       if (actual) {
         // A close is saved from these same published fields. Its projected formula
         // cannot explain a posted transfer, even when the amounts happen to agree.
@@ -613,6 +616,7 @@
         ? planTermsUnderHold.get(view) || null : null;
       const saved = actual || closedLessUnidentified(view, lastDaySurplus(view, stackSurplus(view, bills, planTerms || heldPlanTerms, payDownExtraCents(view, credit, result?.cardPurchaseCoverage)), opts), credit);
       const surplus = revisedBudget(view, saved, opts, asOf) || saved;
+      if (isStackFigure(creditOff.amount)) surplus.deductions = { ...surplus.deductions, credit: creditOff.amount, creditTrust: creditOff.trust };
       // #1980: a card purchase Forecast cannot match holds the whole operating
       // answer. The page reaches this view only when no earlier reliable picture
       // replaced it, so the surplus is withheld, never a figure that a pay-down
@@ -788,7 +792,7 @@
           surplus.reason = 'Income counts verified deposits only; the overdue payroll counts as $0 until it is received.';
         }
       }
-      const income = stackIncome(stackIncomeView, opts);
+      const income = keptPay(stackIncome(stackIncomeView, opts), kept?.income);
       const estimate = cardCredit?.displayPlan;
       if (estimate && surplus.paymentHold && surplus.amount === null && !actual && !overduePayroll
           && view.role === 'active' && !view.capturedClose && !view.operatingPlanUnavailable
@@ -902,6 +906,7 @@
       const creditShown = view.role === 'active' && !view.capturedClose && credit && Array.isArray(credit.lines)
         && typeof CardPeriodMovement.publishCreditRows === 'function' ? CardPeriodMovement.publishCreditRows(credit, unidentifiedPaymentCents(credit, true))
         : view.capturedClose ? closedCredit(view, credit, opts, plan) : credit;
+      const creditKept = kept && Array.isArray(creditShown?.lines) ? keptSpent(creditShown, view, opts, kept) : creditShown;
       view.stackSummary = Object.assign(view.stackSummary || {},
         dated ? { savingsAtBalance: dated } : {},
         closedBudget ? { closedBudget } : {},
@@ -910,7 +915,7 @@
         categoryOverage ? { categoryOverage } : {},
         cashAssessmentByPeriod.has(view) ? { cashAssessment: cashAssessmentByPeriod.get(view) } : {},
         { income, bills, surplus, savings,
-          billsAccount: stackBillsAccount(view), credit: creditShown, creditBreakdown });
+          billsAccount: stackBillsAccount(view), credit: creditKept, creditBreakdown, ...(kept ? { atClose: { savings: kept.savings, budgetTarget: kept.budgetTarget } } : {}) });
       // TICKFAM4 item 6: a pending household-cash debit dated after the as-of that matches no bill is spending of this view's cycle (forecast-recommend
       // deductLinkedPendingBillAhead stamped it): the Surplus is lower by it, shown as its own term. Only ever lowers.
       if (Number(view.pendingSpendHeldAhead) > 0 && view.stackSummary.surplus && Number.isFinite(view.stackSummary.surplus.amount)) {
@@ -2383,21 +2388,52 @@
     const now = new Map(read.rows), change = [...rows].reduce((sum, [id, cents]) => sum + (now.get(id) || 0) - cents, 0);
     return new Map([...rows].map(([id, cents]) => [id, exact === true || change === 0 || now.get(id) > cents ? now.get(id) || 0 : cents]));
   }
-  // A saved close keeps no card figure. What each card bought is the latest read's, with the Budget it belongs to. What it was paid back is
-  // as the close was saved: a payment named since changes nothing. Where no read is that old: $0 if nothing is paid today, else a dash.
+  // What the close of a finished period kept beside its figures (scripts/private-period-history-details.js), also while a close saved late
+  // still waits and the period is rebuilt. Null for an older record, and then nothing below changes.
+  function closeDetails(view, opts) {
+    if (!(view.capturedClose || view.timelineRole === 'past' || view.lookback === true) || opts?.periodHistoryStatus?.status === 'unavailable'
+        || !Array.isArray(opts?.periodHistory)) return null;
+    return opts.periodHistory.find(record => record?.content?.kind === 'closing' && record.content.period?.start === view.start
+      && record.content.period.end === view.end && (!view.capturedClose || record.capturedAt === view.capturedClose.capturedAt))?.content.closeDetails || null;
+  }
+  // Who earned what, as the close kept it. The receipts of a line stay only with the amount they add up to.
+  function keptPay(income, pay) {
+    const line = (own, kept) => (isStackFigure(kept.amount) ? { ...(own.amount === kept.amount ? own : {}), ...kept } : { trust: 'unavailable', ...kept });
+    return pay ? { ...income, dale: line(income.dale, pay.main), amanda: line(income.amanda, pay.second), other: line(income.other, pay.other) } : income;
+  }
+  // The cards of the latest whole read of a finished period, with a purchase that came late. A read that began with the close itself
+  // followed every purchase since. In any other, what the close kept a card for never falls: a purchase can only be missing from it.
+  function latestCards(view, opts, kept) {
+    const sum = read => read.rows.reduce((total, row) => total + row[1], 0), reads = finishedReads(view, opts);
+    if (!reads.length) return null;
+    const last = reads.reduce((was, read) => (sum(read) < sum(was) ? was : read)), then = new Map((kept?.cards.rows || []).map(row => [row.card, row.spent.amount ?? 0]));
+    return last.base === (view.budgetCloseReadAt ?? view.paydayTransferReadAt) ? last.credit
+      : { ...last.credit, rows: last.credit.rows.map(([id, paid, bought, ...rest]) => [id, paid, Math.max(bought, then.get(id) ?? 0), ...rest]) };
+  }
+  // What each card bought: as the close kept it, with what came late. Not known at the close stays not known.
+  function keptSpent(credit, view, opts, kept) {
+    const now = new Map((latestCards(view, opts, kept)?.rows || []).map(row => [row[0], row[2]]));
+    const spent = new Map(kept.cards.rows.filter(row => isStackFigure(row.spent.amount)).map(row => [row.card, now.get(row.card) ?? row.spent.amount]));
+    return { ...credit, lines: credit.lines.map(line => (spent.has(line?.id)
+      ? { ...line, spent: { amount: spent.get(line.id), trust: 'estimated', reasons: [] } } : line)) };
+  }
+  // What each card bought is the latest read's, with the Budget it belongs to. What it was paid back is as the close was saved: a payment
+  // named since changes nothing. An older record keeps no card figure: then what a read of that time has, and where no read is that old $0
+  // if nothing is paid today, else a dash.
   // Its minimums are what its own bill rows asked for, never today's plan, and a dash where they do not say.
   function closedCredit(view, live, opts, plan) {
     const own = new Map(), known = !!savedHouseholdBills(view, plan, own).listed && view.bills?.length > 0;
     const credit = !Array.isArray(live?.lines) ? live : { ...live,
       lines: live.lines.map(line => line && closedMinimum(line, known ? own.get(line.id) || 0 : null, view.periodBillLoadTrust)) };
-    const reads = finishedReads(view, opts), sum = read => read.rows.reduce((total, row) => total + row[1], 0);
-    if (!reads.length || !Array.isArray(credit?.lines)) return credit;
-    const now = reads.reduce((kept, read) => (sum(read) < sum(kept) ? kept : read)).credit;
-    const then = reads.flatMap(read => read.paid || []).filter(row => Date.parse(row.at) <= Date.parse(view.capturedClose.capturedAt)).pop()?.back;
+    const reads = finishedReads(view, opts), kept = closeDetails(view, opts);
+    if (!(reads.length || kept) || !Array.isArray(credit?.lines)) return credit;
+    const now = latestCards(view, opts, kept) || { rows: [] };
+    const then = kept ? { paid: kept.cards.paidBack.amount, rows: kept.cards.rows.map(row => [row.card, row.paidBack.amount]) }
+      : reads.flatMap(read => read.paid || []).filter(row => Date.parse(row.at) <= Date.parse(view.capturedClose.capturedAt)).pop()?.back;
     const today = new Map(now.rows.map(row => [row[0], row])), saved = new Map(then?.rows);
     // `early`: what an earlier period had already paid of the minimum. A read from before that was kept has the minimum in its total.
     const asked = ([id, , bought, early]) => Math.max(stackCents(bought), early === undefined ? 0 : (own.get(id) || 0) - stackCents(early));
-    const paid = (was, is) => (then ? was ?? null : is === 0 ? 0 : null), total = known ? now.rows.reduce((sum, row) => sum + asked(row), 0) / 100 : null;
+    const paid = (was, is) => (then ? was ?? null : is === 0 ? 0 : null), total = known && reads.length ? now.rows.reduce((sum, row) => sum + asked(row), 0) / 100 : null;
     return { ...credit, totals: { ...credit.totals, rowTotals: { paid: paid(then?.paid, now.paid), total } },
       lines: credit.lines.map(line => {
         const row = today.get(line?.id), back = paid(saved.get(line?.id), row?.[1]), spent = row && known ? asked(row) / 100 : null;

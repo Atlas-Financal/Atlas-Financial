@@ -246,6 +246,46 @@ hosted table is unchanged: the block lives in the closed JSON record text, so
 this is not a schema change. It is not served to the browser (the read side
 serves only the fields Forecast reprints) and nothing displays it yet.
 
+**Details of a finished period (closing records; requested by Dale, 2026-12-23,
+live after the launch).** A closing also keeps one block, `closeDetails`
+(`scripts/private-period-history-details.js`), so that the page of a finished
+period no longer has a dash for them: pay by line (`income`: main, second,
+other), the amount taken off Surplus for credit (`credit`), what each card was
+used for and paid back with the paid total (`cards`, each card by the owner's
+own plan id), the Savings balance (`savings`) and the Budget target
+(`budgetTarget`). Forecast published every figure; the capture works out none.
+
+- Each figure is `{ amount, trust }` or `{ amount: null, reason }`. The reasons
+  are this closed list: `not-published`; `pay-not-seen` (a planned pay the bank
+  had not shown by the close: the plan's amount is not what was earned);
+  `no-open-reading`; `reading-not-proved`; `not-a-spend-card` (the line of
+  credit). An unknown figure is a dash on the page, never 0 and never today's,
+  and it never stops a close from being saved.
+- Pay, the Credit line and the cards come from the closing reading's own
+  Forecast result. Where a posted payday transfer takes the place of the Surplus
+  formula, the Credit line is the formula's own term, now published beside it as
+  `stackSummary.surplus.deductions`.
+- The Savings balance and the Budget target are published only while a period is
+  open. Every reading of an open period keeps them in the last good picture
+  (`liveOverlay.closedPeriods.lastOpen`; the page does not read it), and the
+  close saves the last one. The balance is saved only when the closing reading's
+  posted rows prove that no Savings row was added since; the target only when the
+  Budget plan is the same or the reading is of the period's last day. Otherwise
+  the figure is `reading-not-proved`. A period nobody opened has no such reading.
+- It is outside `contentKey`, like the balances above, and the hosted table is
+  unchanged. Earlier v2 records without it, and v1 records, still open and keep
+  their dashes; v1 records may not carry it. A saved record is never given one.
+- `scripts/period-history-read.js` serves the block, for a provisional close with
+  no trust above `estimated`. A purchase that arrives late still adds to the
+  Budget and to its card's spent, as before; the record stays as it was.
+
+**Order of release.** Code from before this block refuses the whole archive
+(`history-projection-invalid`) once one row carries it: every finished period is
+then shown as unavailable and nothing is saved, until newer code runs again. No
+row is changed or lost. So the code that reads the block goes live first, and the
+code that saves it second. Going back from the second to the first is safe;
+going back further is not, once a close with the block is saved.
+
 The provenance `reconciliationReceipt` field now retains the observer's
 `report.obligationReconciliationReceipt`. Before H1 it read a non-existent
 `report.reconciliationReceipt` and was always `null`. Legacy records keep their
@@ -289,7 +329,9 @@ allowlisted set of the native Forecast period's own figures: opening, income,
 bills, budget hold, planned close and its terms, predicted ending, trust labels,
 and plan-defined income, bill and budget-category rows. A closing record also
 holds `periodBankBalances` (the two chequing balances with their evidence date,
-and the period edge, balances and dates only; see "Saved bank balances" below). Every level has a closed key list. A
+and the period edge, balances and dates only; see "Saved bank balances" above) and
+`closeDetails` (pay by line, Credit line, card totals, Savings balance and Budget
+target; see "Details of a finished period" above). Every level has a closed key list. A
 key outside it, or a value of the wrong type, is refused on write and on read.
 Because the list is closed, a field or balance term that Forecast adds later is
 **dropped on purpose** until someone adds it to the allowlist deliberately. A
@@ -681,8 +723,8 @@ older than ten minutes. A failed or slow read serves the page exactly as it
 would be without history.
 
 Only the fields Forecast reprints leave the archive: the period, kind, capture
-time, as-of, closing state, plan basis, the policy fingerprint, and the
-allowlisted publication. Source fingerprints and engine identity stay in the
+time, as-of, closing state, plan basis, the policy fingerprint, a closing's
+`closeDetails`, and the allowlisted publication. Source fingerprints and engine identity stay in the
 archive.
 
 Forecast (`applyCapturedPeriodHistory`, via `recommend`'s `periodHistory`

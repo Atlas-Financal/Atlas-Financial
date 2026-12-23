@@ -104,7 +104,7 @@ const PROVENANCE = Object.freeze({ provider: STR, fetchedAt: TIME, sourceFingerp
   accountMapFingerprint: HASH, identityFingerprint: HASH });
 const CONTENT = Object.freeze({ period: 'object', kind: STR, asOf: DAY, declaredAt: TIME, effectiveFrom: DAY,
   reason: STR, planBasis: STR, engine: 'object', provenance: 'object', sourceCompleteness: 'object',
-  closingState: STR, cutoff: 'object', periodBankBalances: 'object', publication: 'object' });
+  closingState: STR, cutoff: 'object', periodBankBalances: 'object', closeDetails: 'object', publication: 'object' });
 const RECORD = Object.freeze(['schema', 'sourceSchema', 'captureId', 'capturedAt', 'contentKey', 'content',
   'sequence', 'previousRevision', 'baselineRevision', 'revisionId']);
 
@@ -173,6 +173,8 @@ function contentShape(c, legacy) {
   // Saved bank balances (closing records only): an exact, closed shape. A value outside it, any other key, or a balance
   // without the one shared evidence date, fails closed; legacy v1 records never carry it.
   if (Object.hasOwn(c, 'periodBankBalances') && (legacy || !History.contract.validBankBalances(c))) fail('history-projection-invalid');
+  // What the close keeps beside its figures (private-period-history-details.js): the same rule.
+  if (Object.hasOwn(c, 'closeDetails') && (legacy || !History.contract.details.valid(c))) fail('history-projection-invalid');
   publicationShape(c.publication);
   if (c.publication.start !== c.period.start || c.publication.end !== c.period.end) fail('history-projection-invalid');
 }
@@ -236,7 +238,7 @@ const FIXED_VOCABULARY = (() => {
       'first-observed-original-unavailable', 'see-baseline-revision']),
     reasons: words(History.REASONS),
     reason: words([History.PAYDAY_TRANSFER_CORRECTION, 'balance-missing', 'balance-undated', 'balance-ambiguous', 'balance-dates-differ',
-      'currency-unconfirmed']),
+      'currency-unconfirmed', ...History.contract.details.REASONS]),
     settlement: words(['estimated', 'not-relied-upon', 'opening', 'received-at-source', 'relied-upon', 'represented', 'unverified', 'upcoming']),
     settlementBasis: words(['schedule-trust-on-due']),
     status: words(['arriving', 'complete', 'estimated', 'in opening', 'incomplete', 'PAID', 'pending', 'planned', 'received', 'relied-upon', 'saved',
@@ -329,7 +331,9 @@ function providerTextLeaks(candidate, content) {
   // the capture that produced the candidate vouches for its commit.
   const { commit, ...engine } = content.engine;
   const scanned = History.isCapturedEngineCommit(candidate, commit) ? { ...content, engine } : content;
-  const values = projectedValues(scanned).filter(({ key, budgetRow, text, written }) => !HEX64.test(text) && !DATE.test(text)
+  // A card in closeDetails is named by the owner's own id for it, never by the provider's.
+  const cards = new Set((candidate.content.evidence?.input?.data?.debts || []).map(debt => debt?.id));
+  const values = projectedValues(scanned).filter(({ key, budgetRow, text, written }) => !(key === 'card' && cards.has(written)) && !HEX64.test(text) && !DATE.test(text)
     && !/^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d{3})?z$/.test(text) && !plan.has(text.trim())
     && !fixedVocabulary({ key, budgetRow, text, written })); // CORE1-r4 R49b: the closed fixed vocabulary above
   // Provider text identical to an owner plan string is owner vocabulary.
@@ -376,6 +380,7 @@ function project(candidate) {
       reason: c.periodBankBalances.reason, edge: { rule: c.periodBankBalances.edge.rule, end: c.periodBankBalances.edge.end,
         tz: c.periodBankBalances.edge.tz },
       accounts: c.periodBankBalances.accounts.map(row => ({ id: row.id, balance: row.balance, evidenceDate: row.evidenceDate })) } } : {}),
+    ...(Object.hasOwn(c, 'closeDetails') ? { closeDetails: History.contract.details.copy(c.closeDetails) } : {}),
     publication,
   };
   contentShape(content, legacy);

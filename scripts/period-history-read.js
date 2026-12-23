@@ -14,6 +14,7 @@
 const SessionGate = require('./period-history-session-gate');
 const Forecast = require('../public/forecast');
 const { paydayCorrection, paydayTransferAmount } = require('./private-period-history');
+const Details = require('./private-period-history-details');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
 const URL_ENV = 'ATLAS_PERIOD_HISTORY_DATABASE_URL';
@@ -60,6 +61,8 @@ function served(record) {
       // Forecast.periodBankCheck as the next period's opening. Figures, dates, counts and fixed codes only, copied field by
       // field; nothing renders it until the page PR. Absent on every record that does not carry it.
       ...(c.kind === 'closing' && c.periodBankBalances ? { periodBankBalances: bankBlock(c.periodBankBalances) } : {}),
+      // What the close kept beside its figures: pay by whom, Credit, cards, Savings, Budget target. Absent on every older record.
+      ...(c.kind === 'closing' && c.closeDetails ? { closeDetails: Details.copy(c.closeDetails, c.closingState === 'provisional') } : {}),
       publication: c.publication },
   };
 }

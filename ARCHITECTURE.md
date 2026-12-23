@@ -1702,7 +1702,14 @@ a fixed reason and no value. No transaction row, count or total is stored in
 it (a count and total of the postings on or after the evidence day was built
 and cut from this change on the lead's decision; it returns only as its own
 reviewed change, with integer cents stored, if the bank check needs it). The bank check's
-own figures are not stored yet. Nothing wider is recorded as approved here.
+own figures are not stored yet. On 2026-12-23 the owner asked for the details a
+finished period still showed a dash for. **Stored since then (closing records
+only), as `closeDetails`:** main pay, second pay and other income; the amount
+taken off Surplus for credit; each card's spent and paid back, by the owner's own
+plan id; the Savings balance and the Budget target at the close; each with its
+trust tag, or marked unknown with a fixed reason and no value
+(`docs/PRIVATE_PERIOD_HISTORY.md`, "Details of a finished period").
+Nothing wider is recorded as approved here.
 Each further block is added by the PR that builds it, which states exactly what
 it stores against these words. The projection still holds no transaction rows,
 provider identifiers, payee, merchant, note or tag text.

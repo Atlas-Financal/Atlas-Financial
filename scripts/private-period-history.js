@@ -11,6 +11,7 @@ const Live = require('./live-plan');
 const Observer = require('./provider-observe');
 const Operating = require('./operating-answer');
 const ObservationMemory = require('./server-observation-memory');
+const Details = require('./private-period-history-details');
 
 // New captures write v2. Legacy v1 records stay readable byte-for-byte; they
 // carry no completeness metadata, so their completeness reads as 'unknown'.
@@ -812,6 +813,8 @@ function contentKey(candidate) {
   // The saved bank balances follow the capture time (the provider's dated balance at the moment of this read), like the
   // derived labels above: excluded so a retry stays idempotent and every earlier contentKey is unchanged.
   delete copy.periodBankBalances;
+  // The same for what a close keeps beside its figures: part of it comes from the last open reading a server still had.
+  delete copy.closeDetails;
   delete copy.evidence;
   return digest(copy);
 }
@@ -826,6 +829,7 @@ function validateCandidate(candidate) {
       || !/^[a-f0-9]{40}$/.test(c.engine?.commit || '')) fail('history-schema-invalid');
   if (candidate.schema === LEGACY_SCHEMA ? H1_KEYS.some(key => Object.hasOwn(c, key)) : !validH1(c)) fail('history-schema-invalid');
   if (Object.hasOwn(c, 'periodBankBalances') && (candidate.schema === LEGACY_SCHEMA || !validBankBalances(c))) fail('history-schema-invalid');
+  if (Object.hasOwn(c, 'closeDetails') && (candidate.schema === LEGACY_SCHEMA || !Details.valid(c))) fail('history-schema-invalid');
   safeJson(candidate);
   if (digest({ schema: candidate.schema, capturedAt: candidate.capturedAt, content: c }) !== candidate.captureId) fail('history-capture-integrity-failed');
 }
@@ -1025,4 +1029,5 @@ function replayPublication(row) {
 module.exports = { PAYDAY_TRANSFER_CORRECTION, paydayTransferAmount, paydayCorrection, paydayTransferProved, closeNotFinal, earlierEndedPeriods, SCHEMA, LEGACY_SCHEMA, REASONS, KINDS, capture, captureClosing, append, appendClosing,
   read, metadata, completeness, sourceCompletenessFor, closingStateFor, replayPublication, isCapturedEngineCommit,
   // Record-contract helpers for other storage backends; no file access.
-  contract: Object.freeze({ canonical, digest, safeJson, validateCandidate, planAppend, periodKey, validBankBalances, periodBankBalancesFor, exactCents }) };
+  contract: Object.freeze({ canonical, digest, safeJson, validateCandidate, planAppend, periodKey, validBankBalances, periodBankBalancesFor, exactCents,
+    details: Details }) };
