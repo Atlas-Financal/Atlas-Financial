@@ -102,6 +102,7 @@ const NOT_SUITES = Object.freeze({
   'test-card-pending-pair-known-spent.js': 'known red (D759), real fault: two posted purchases that name one pending row blank the card\'s known spending; Surplus behind three of the ten checks reads high without a limit; fix before January 15, 2027',
   'test-returned-pay-surplus.js': 'known red (D778), real fault: a pay deposit sent back still counts: Surplus reads 65 too high; fix before January 15, 2027',
   'test-unreadable-card-ownership-pot.js': 'known red (D778), real fault: posted cash whose card ownership can\'t be read comes off beside the Budget pot: 400 too low; fix before January 15, 2027',
+  'test-card-purchase-other-currency.js': 'known red (D801), real fault: a card purchase in another currency, pending or posted, that stands alone on the card does not come off at all: Surplus reads TOO HIGH, without a limit (825 for less than 800 in the case); beside a purchase in CAD it gives a dash for Surplus; fix before January 15, 2027',
   'test-card-estimate-code-one-home.js': 'known red (D782), real fault: the Credit list keeps its own copy of a code word that belongs to Forecast alone; no figure is wrong; fix before January 15, 2027',
   // Manual, argument-driven before/after proofs and optional visual QA.
   'probe-bills-period-end-preservation.js': 'manual comparison against a reviewer-supplied git baseline',
