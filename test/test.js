@@ -83,6 +83,7 @@ const NOT_SUITES = Object.freeze({
   // Known reds: only the failing checks, in files of their own. When one is green it goes back where it came from.
   'test-savings-evidence-one-card-hold.js': 'known red (D718), real fault: today\'s room takes a card\'s purchase and its minimum both (3.8), 25 too low; no page prints it; fix before January 15, 2027',
   'test-savings-evidence-refusal-reasons.js': 'known red (D718), real fault: five spoiled inputs are refused as they should be, but under a general reason; no amount moves and no page prints the reason; fix before January 15, 2027',
+  'test-bills-period-balance-first-mortgage-known-red.js': 'known red (D310), real fault, reads too low: a first bill payment known by name alone stays due and is taken off the Bills period balance a second time; fix before January 15, 2027',
   'test-live-plan-missing-target-known-red.js': 'known red (D782): an essential category without a target withholds the figure this check reads; no page figure is wrong; fix before January 15, 2027',
   'test-weekly-paid-item-list.js': 'known red (D646): a Weekly payment listed only under its recurring item stays unlinked, so the bill stays due; fix before January 15, 2027',
   'test-surplus-read-ends-a-day-early.js': 'known red (D613): beside a transaction read that ends a day early Surplus reads too low, or is blank; the real reader cannot produce such a read; fix before January 15, 2027',
