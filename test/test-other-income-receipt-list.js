@@ -141,10 +141,10 @@ const rowsOf = html => [...html.matchAll(/<li class="wf-card wf-receipt" data-ro
   const src = fs.readFileSync(require.resolve('../public/forecast-page-publication.js'), 'utf8');
   assert.ok(/if \(sum === Math\.round\(out\.other\.amount \* 100\)\) out\.other\.items = items;/.test(src), 'parity check present');
 }
-// 5 OPEN, left red and asked last (tech lead, 2026-12-22): a receipt with both a payer name and an item line prints only the name; this
-// test has always expected both, and no recorded rule chooses.
+// 5 a receipt with both a payer name and an item line prints the payer, once, and not the item line (tech lead's ruling, 2026-12-22)
 {
   const both = rowsOf(W.html(ctx(view([{ date: '2026-10-12', name: 'Invented payer', note: 'Birthday gift', counted: 300 }])), {}))[0];
-  assert.ok(both.includes('Invented payer') && both.includes('Birthday gift'), 'a named receipt also shows its item line');
+  assert.equal(both.split('Invented payer').length, 2, 'the payer, once');
+  assert.ok(!both.includes('Birthday gift') && /\$300\b/.test(both), 'its amount and no item line');
 }
 process.stdout.write('PASS Other income receipt list\n');
