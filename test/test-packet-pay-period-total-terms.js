@@ -181,8 +181,8 @@ check('a manual card payment beyond the minimum is its own term', () => {
   // 1,000 - 25 (the minimum) - 150 (groceries) - 35 (paid beyond it) = 790.
   assert.equal(bad.amount, 790);
   assert.deepEqual(bad.terms, { periodIncome: 1000, assignedBills: 25, householdBudgetHold: 150, manualCardPaymentBeyondMinimum: 35 });
-  // Surplus may read low, never high (Amendment 3.3), and what Bills pays a card beyond what it owes comes off
-  // once (3.11): the whole 60 left, 1,000 - 150 - 60 = 790. The old 825 left the extra 35 in.
+  // This card has no purchase in the period, only its 400 opening debt, so none of the 60 pays anything the Budget
+  // already counted (tech lead's ruling, 2026-12-22): 1,000 - 150 - 60 = 790. The old 825 left the extra 35 in.
   assert.equal(s.periods[0].stackSurplus.amount, 790);
   assert.deepEqual(s.periods[0].stackSurplus.terms, { income: 1000, bills: 0, household: 150, mortgage: 0, credit: 60 });
   assert.equal(p.forecast.predictedEndingBalance.amount, 790);
@@ -205,7 +205,7 @@ check('an unconfirmed card payment withholds the Bills ending balance, with the 
   assert.ok(!('amount' in ending) && !('terms' in ending), 'no amount and no terms');
   // The other totals stay published, estimated, and still rebuild. The unnamed payment comes off once, in full
   // (Amendment 3.3); the 80 purchase is in the 150 pot and covers the 25 minimum (3.8): 1,000 - 150 - 105 = 745.
-  // RED ON PURPOSE (REAL, blank): Forecast and the page say 745 for the current period, the packet withholds both,
+  // RED, KNOWN (blank, cured after the switch): Forecast and the page say 745 for the current period, the packet withholds both,
   // because the 105 is published beside the terms (unassignedPayments) and scripts/assistant-packet.js copies terms only.
   const wanted = [745, 850, 850];
   for (const [i, period] of [...s.periods.entries()].reverse()) {
