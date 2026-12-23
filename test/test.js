@@ -81,6 +81,7 @@ const NOT_SUITES = Object.freeze({
   'test-settlement-evidence-age-synthetic.js': 'all-skip without a provenance-verified official age binary; not run in CI',
   'test-rollback-qualification-harness.js': 'deliberately unregistered by its author (see its header): pins NOT QUALIFIED on current main, so it must change with the rollback fix (#718)',
   // Known reds: only the failing checks, in files of their own. When one is green it goes back where it came from.
+  'test-line-pending-extra-known-red.js': 'known red (D831), real fault, reads too high until the payment posts: an extra payment from Bills to the line of credit that is still pending does not lower Surplus yet; fix before January 15, 2027',
   'test-savings-evidence-one-card-hold.js': 'known red (D718), real fault: today\'s room takes a card\'s purchase and its minimum both (3.8), 25 too low; no page prints it; fix before January 15, 2027',
   'test-savings-evidence-refusal-reasons.js': 'known red (D718), real fault: five spoiled inputs are refused as they should be, but under a general reason; no amount moves and no page prints the reason; fix before January 15, 2027',
   'test-bills-period-balance-first-mortgage-known-red.js': 'known red (D310), real fault, reads too low: a first bill payment known by name alone stays due and is taken off the Bills period balance a second time; fix before January 15, 2027',

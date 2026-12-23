@@ -29,11 +29,12 @@ async function proveCardSheetOneList() {
   assert.match(listed[at('Payment sent')], /\+\$43/, 'a payment keeps its plus sign');
   assert.ok(/is-pending/.test((sheet.match(/<li[^>]*is-pending[^>]*>[\s\S]*?Invented cafe/) || [''])[0]), 'the pending row keeps its mark');
 
-  // A pending payment is not in the posted total and is not printed as paid back.
+  // A pending payment that names the card is not in the POSTED total (postedPaymentSent stays unpublished), but it counts at once as paid back (OD-089,
+  // 641a0317c). By hand: Spent 41; the pending 43 payment counts as paid; still owing max(0, 41 - 43) = 0, never a dash and never settled-with-a-tick.
   const pendingPay = await render([{ ...R.named, pending: true }, R.purchase]);
   const pendingSheet = pendingPay.sheet('travelvisa');
   assert.equal(pendingPay.line('travelvisa').postedPaymentSent, undefined, 'a pending payment publishes no posted total');
-  assert.match(text(pendingSheet), / Spent \$41 Paid back — Still owing — Transactions /, 'Paid back is the dash, never $0 or the pending amount, and nothing is called settled');
+  assert.match(text(pendingSheet), / Spent \$41 Paid back \$43 Still owing \$0 Transactions /, 'the pending 43 payment counts as paid back at once (OD-089) and 41 - 43 leaves $0 owing');
   assert.doesNotMatch(text(pendingSheet), /✓/, 'a pending payment earns no tick');
 
   // No Target row, also where the card's minimum (20) is more than its spending (7): the 43 payment settles both. Interest only is

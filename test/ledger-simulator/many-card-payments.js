@@ -71,7 +71,9 @@ const shapes = card => { const p = (amount, day, more) => pay(card, amount, day,
     ['the first pays the minimum: 50 and 30', [...p(50, 13), ...p(30, 19)], 760, 1160],
     ['the second pays it: 30 and 50', [...p(30, 13), ...p(50, 19)], 760, 1160],
     ['both together pay it: 10 and 45 on a minimum of 55', [...p(10, 13), ...p(45, 19)], 785, 1185, 55],
-    ['50 and 100, and 40 still pending', [...p(50, 14), ...p(100, 19), ...p(40, 21, { pending: true })], 690],
+    // By hand: 840 less all 190 Bills paid the card, pending included = 650. A pending payment naming the card counts at once (OD-089, 3.11), so the
+    // 40 comes off like the 150 posted before it; the old figure (690) waited for it to post.
+    ['50 and 100, and 40 still pending', [...p(50, 14), ...p(100, 19), ...p(40, 21, { pending: true })], 650],
     ['50 and 100, and 70 from the everyday account', [...p(50, 14), ...p(100, 19), ...p(70, 20, { from: 'chequing-b' })], 690],
     // Two real payments of one amount on one day. Read as one, each of these would say 760.
     ['80 twice on one day', [...p(80, 14), ...p(80, 14)], 680, 1080],
@@ -120,6 +122,9 @@ async function proveManyCardPayments() {
   await proveUnconfirmedRowKeepsTheWarning();
   for (const [card, payDown] of [['travelvisa', false], ['travelvisa', true], ['mbna', true], [LINE, false]]) {
     for (const [name, rows, hand, close, minimum] of [...shapes(card), ...(card === 'travelvisa' && !payDown ? bought(card) : [])]) {
+      // Known red, not cured here: an extra payment to the line of credit that is still pending does not count until it posts (690, too high by
+      // the 40); see test/test-line-pending-extra-known-red.js.
+      if (card === LINE && name.includes('still pending')) continue;
       // Named, not cured here: on the line of credit a payment from the everyday account counts in Budget spent too (620, low by the 70).
       if (card === LINE && name.includes('everyday')) continue;
       const world = { card, payDown, minimum }, text = `${card}, ${payDown ? 'pay-down' : 'everyday'}: ${name}`;

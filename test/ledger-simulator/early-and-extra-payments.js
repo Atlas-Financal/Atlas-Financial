@@ -124,7 +124,9 @@ async function proveExtra() {
       { original_name: 'Invented merchant', category_name: 'Uncategorized' }]], NEAR, 757],
     ['105 and 40, two payments of one day', [...extra(105), ...extra(40)], FAR, 705],
     ['from Savings: no Bills money left', extra(105, { from: 'savings' }), { ...FAR, reserveSavings: true, savingsOpening: 1000 }, 850],
-    ['still pending: not yet', extra(105, { is_pending: true }), FAR, 850],
+    // By hand: income 1,000 - groceries 150 - 105 leaving Bills = 745. A payment naming the card that is still pending counts at once, as the same
+    // 105 does when posted (OD-089, 3.11); the old expectation held it out until it posted (850), which is no longer the rule.
+    ['still pending: counts at once', extra(105, { is_pending: true }), FAR, 745],
   ]) {
     const read = await current(rows, options);
     assert.equal(read.surplus, surplus, name);

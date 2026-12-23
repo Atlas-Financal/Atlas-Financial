@@ -59,8 +59,10 @@ function expected(paid, { held = 0, purchase = PURCHASE, unproved = false } = {}
   return { paid, remaining, billsNow, held, purchase, budget, deduction, unproved,
     deficit: INCOME - budget - deduction - held,
     billsClose: billsNow - remaining - budget, covered: remaining === 0,
-    // The row prints paid / the larger of the known purchases and the minimum; purchases no evidence confirms count 0 there.
-    rowTotal: unproved ? MINIMUM : cardHolds };
+    // The row prints paid / the larger of the known purchases and the minimum (3.8). By hand: the card's posted purchase is a known
+    // 1,000.00 even when a movement beside it cannot be placed (78b1f4aba, 641a0317c), so max(1,000.00, 25.00) = 1,000.00 whether or
+    // not the payment is proved; the old expectation counted that purchase as 0 and printed only the 25.00 minimum.
+    rowTotal: cardHolds };
 }
 
 function dollarsToCents(value, label) {
@@ -294,7 +296,9 @@ function agree(record, e) {
   assert.equal(minimum.coverageMark, false, 'minimum.coverageMark');
   assert.equal(minimum.rowPaid, e.paid, 'minimum.rowPaid');
   assert.equal(minimum.rowTotal, e.rowTotal, 'minimum.rowTotal');
-  assert.equal(minimum.sheetSpent, e.unproved ? 'dash' : e.purchase, 'minimum.sheetSpent');
+  // By hand: the posted purchase is 1,000.00 and stays printed as Spent beside a movement nobody can place (78b1f4aba, 3.8); only Still owing is
+  // unknown there (below), because more may be owed than the known purchases.
+  assert.equal(minimum.sheetSpent, e.purchase, 'minimum.sheetSpent');
   // Not compared for a purchase below a part-paid minimum: the sheet prints Spent less Paid back there (0), not what is left of
   // the minimum (25 - 15 = 10), and which of the two it should print is not settled.
   if (e.covered || e.purchase >= MINIMUM) {
@@ -335,7 +339,7 @@ async function proveCrossSurfaceConsistency() {
   agree(await observe(world, 2500, { held: 5013 }), expected(2500, { held: 5013 }));
   // The card's movement is unconfirmed and nothing is paid. The Budget still
   // holds the purchase, so the minimum is not held on top of it (3.8). The sheet
-  // prints dashes, and the row prints $0 / $25: only the minimum is known there.
+  // prints Spent as the known purchase with Still owing a dash, and the row prints $0 / $1,000: the larger of the known purchase and the minimum.
   agree(await observe(world, 0), expected(0, { unproved: true }));
   // A purchase below the minimum: the minimum decides, so there is a deduction
   // to agree on, and paying part or all of it neither cancels nor repeats it.

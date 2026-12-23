@@ -35,10 +35,13 @@ async function proveCreditRowBalanceAndMinimum() {
     assert.ok(line.spent.amount > 0, id + ' has observed spending');
     assert.equal(balanceOf(id)[2], money(line.balance.amount), id + ': the balance beneath the name is the published balance');
     assert.ok(row.indexOf('<b>') < row.indexOf('stack-credit-bal') && row.indexOf('stack-credit-bal') < row.indexOf('stack-credit-fig'), id + ': name, then balance, then the right side');
-    // Derivation (D70 3c, 3.8): 211c/212c purchases are below the 3,437c/1,103c minimums, so the visible pairs round to $0 / $34 and $0 / $11.
-    assert.match(c.plain(row), new RegExp(`\\$0 / ${money(Math.max(line.spent.amount, line.minimum.amount ?? 0)).replace('$', '\\$')}$`), id + ': the pair is paid / total');
+    // Derivation (D70 3c, 3.8): 211c/212c purchases are below the 3,437c/1,103c minimums, so the larger of the two is the minimum. By hand the
+    // pairs are $0 / $34.37 and $0 / $11.03: since 641a0317c a row figure with cents prints them (3.8: "as the head and the dropdown do"), where the
+    // old expectation rounded to $34 and $11. The first figure of a card with no payment is a whole $0.
+    const total = Math.max(line.spent.amount, line.minimum.amount ?? 0), shown = Number.isInteger(total) ? money(total) : '$' + total.toFixed(2);
+    assert.match(c.plain(row), new RegExp(`\\$0 / ${shown.replace('$', '\\$').replace('.', '\\.')}$`), id + ': the pair is paid / total');
     // Derivation (D70 3c, B5): the spoken Total names the same larger-of figure as the visible second side.
-    assert.ok(row.includes('aria-label="Total ' + money(Math.max(line.spent.amount, line.minimum.amount ?? 0)) + '"'), id + ': the total side has a spoken name');
+    assert.ok(row.includes('aria-label="Total ' + shown + '"'), id + ': the total side has a spoken name');
     assert.doesNotMatch(row, /Minimum/, id + ': a card with spending prints no minimum');
   }
 
@@ -73,7 +76,8 @@ async function proveCreditRowBalanceAndMinimum() {
   const heloc = c.row('heloc');
   // Derivation (AMENDMENTS-EXPORT.md:9 and 286, D70 3c): the fixture reports a supported line balance of $2,148.69, separate from the $80.90 minimum.
   assert.equal(balanceOf('heloc')[2], money(c.line('heloc').balance.amount));
-  assert.match(c.plain(heloc), /\$0 \/ \$81$/);
+  // By hand: no payment known, the $80.90 minimum is the total; the row prints its cents (3.8, 641a0317c), so $0 / $80.90, not the old rounded $81.
+  assert.match(c.plain(heloc), /\$0 \/ \$80\.90$/);
 
   // (5) A balance can change neither total: nothing on the head reads a balance, and the head stays what Forecast published.
   assert.doesNotMatch(c.html.split('stack-credit-list')[0], /4,105|2,295|1,901/);
