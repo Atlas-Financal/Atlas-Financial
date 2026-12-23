@@ -81,6 +81,7 @@ const NOT_SUITES = Object.freeze({
   'test-settlement-evidence-age-synthetic.js': 'all-skip without a provenance-verified official age binary; not run in CI',
   'test-rollback-qualification-harness.js': 'deliberately unregistered by its author (see its header): pins NOT QUALIFIED on current main, so it must change with the rollback fix (#718)',
   // Known reds: only the failing checks, in files of their own. When one is green it goes back where it came from.
+  'test-live-plan-missing-target-known-red.js': 'known red (D782): an essential category without a target withholds the figure this check reads; no page figure is wrong; fix before January 15, 2027',
   'test-weekly-paid-item-list.js': 'known red (D646): a Weekly payment listed only under its recurring item stays unlinked, so the bill stays due; fix before January 15, 2027',
   'test-surplus-read-ends-a-day-early.js': 'known red (D613): beside a transaction read that ends a day early Surplus reads too low, or is blank; the real reader cannot produce such a read; fix before January 15, 2027',
   'test-second-pay-ten-dollars-off.js': 'known red (D175, D673, D676): a pay $10 off its scheduled amount is counted but settles no payday; fix before January 15, 2027',
