@@ -93,7 +93,7 @@ ready(run(world([purchase, cashLeg(105), cardCredit(105, null, { original_name: 
 // 395 - 70 groceries left = 325. Surplus 1,000 - 150 - 25 = 825: the purchase
 // is in the Budget, only the 25 beyond it comes off. Matched by amount and
 // not by a note, it stays an estimate (owner, 2026-12-01, #1982).
-// RED on 2026-12-22, a real fault of the page: Surplus is right, but the card
+// RED, a known fault to be cured after the switch (tech lead, 2026-12-22): Surplus is right, but the card
 // ledger still holds both rows and available now is blank.
 const paysTheOneCard = (s, why) => {
   check(s.coverage.status === 'ready' && s.coverage.trust === 'estimated', why + ': an estimate');
@@ -112,8 +112,7 @@ for (const original of ['PAYMENT THANK YOU', 'PAYMENT -  THANK YOU', 'Invented c
     'original "' + original + '" is not the ruled description, the equal amount decides');
 }
 // The bank text says refund. OD-044 speaks of "a payment or credit of the same
-// amount", so the same figures follow; whether a refund text should be an
-// exception is not decided anywhere.
+// amount", so the same figures follow (tech lead, 2026-12-22: as written).
 paysTheOneCard(run(world([purchase, cashLeg(105), cardCredit(105, null, { original_name: 'PAYMENT - THANK YOU REFUND' })])),
   'original "PAYMENT - THANK YOU REFUND" is not the ruled description, the equal amount decides');
 // 3. The displayed payee alone is not the bank description.
@@ -187,9 +186,21 @@ withheld(run(world([purchase, cashLeg(105), cardCredit(105), cashLeg(105, null, 
     check(onTdcc.coverage.payments.length === 1, 'tdcc: exactly one payment');
     ready(run(world([purchase, cashLeg(105, null, { notes: '  CARD PAYMENT: td personal credit card ' }), cardCredit(105)],
       { card: 'tdcc' })), 'the personal card name is case-insensitive');
-    for (const near of ['TD Personal Card', 'Personal Credit Card', 'TD Personal Credit Card Visa']) {
-      withheld(run(world([purchase, cashLeg(105, null, { notes: 'card payment: ' + near }), cardCredit(105)], { card: 'tdcc' })),
-        'coverage-payment-destination-unconfirmed', '"' + near + '" is not the confirmed spelling');
+    const nearNote = (near, options) => run(world([purchase, cashLeg(105, null, { notes: 'card payment: ' + near }), cardCredit(105)], options));
+    withheld(nearNote('TD Personal Card', { card: 'tdcc' }), 'coverage-payment-destination-unconfirmed', '"TD Personal Card" is not the confirmed spelling');
+    // Tech lead ruling, 2026-12-22: these two pair with the one equal credit on that card. By hand, as in section 1: the 105 pays the 25
+    // minimum and the 80 purchase, available now 500 - 105 - 70 = 325 and Surplus 1,000 - 150 - 25 = 825. On Travel Visa they pair with nothing.
+    for (const near of ['Personal Credit Card', 'TD Personal Credit Card Visa']) {
+      const why = '"' + near + '" with one equal credit on tdcc';
+      const paired = nearNote(near, { card: 'tdcc' });
+      ready(paired, why);
+      const [payment, ...more] = paired.coverage.payments;
+      check(more.length === 0 && payment?.accountLabel === 'Invented card' && payment.amount === 105 && payment.minimumPayment === 25
+        && payment.backfill === 80 && payment.cardPayment === 0, why + ': one payment, 25 to the minimum and 80 to the purchase');
+      check(paired.coverage.reservedCash === 0, why + ': nothing left to reserve');
+      check(paired.period.fromTodayFunding.availableNow === 325, why + ': available now 325 (got ' + paired.period.fromTodayFunding.availableNow + ')');
+      surplusIs(paired, 825, why);
+      withheld(nearNote(near), 'coverage-payment-destination-unconfirmed', '"' + near + '" never pairs with a Travel Visa credit');
     }
   }
   // The name table is an own-key lookup: built-in object keys are not card names.
