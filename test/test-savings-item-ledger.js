@@ -419,6 +419,7 @@ function followLaterRules(want, got, packet) {
   // Amendment 3.7, one Budget pot: max(total budgeted, total spent). The frozen engine held each row's own larger figure, so every figure
   // built on the hold moves by exactly that difference, worked out here from the frozen rows.
   const c = n => Math.round((n || 0) * 100), rows = active.householdBudget;
+  for (const r of rows) assert.ok(typeof r.spent === 'number' && (typeof r.planned === 'number' || r.planned === null), 'a Budget row needs its spent figure; only a row without a budget has no planned one: ' + r.id);
   const d = rows.reduce((t, r) => t + Math.max(c(r.planned), c(r.spent)), 0)
     - Math.max(rows.reduce((t, r) => t + c(r.planned), 0), rows.reduce((t, r) => t + c(r.spent), 0));
   if (d > 0) {
@@ -455,6 +456,15 @@ function followLaterRules(want, got, packet) {
       move(lenders[0], 'hold', -1); move(lenders[0], 'remaining', -1); lenders[0].pooledRoomLent = d / 100;
     }
     later.onePot++;
+    // The same shared Budget by hand, on the current engine's own figures: 80 for groceries, nothing spent there; 12.34 spent with no
+    // budget of its own. Budget is max(80, 12.34) = 80. Groceries lends 12.34, so 80 - 12.34 = 67.66 of it is still held.
+    // The Bills account: 200 now, less 40 of bills, less that 67.66 = 92.34.
+    const now = got.payPeriodViews.find(v => v.role === 'active');
+    assert.equal(d, 1234); assert.equal(now.budgetHold, 80);
+    assert.deepEqual(now.householdBudget.map(r => [r.id, r.planned, r.spent, r.hold, r.remaining, r.pooledRoomLent ?? null]),
+      [['groceries', 80, 0, 67.66, 67.66, 12.34], ['other-spending', null, 12.34, 12.34, null, null]]);
+    assert.equal(got.defaultView.balanceAfterDeductions, 80);
+    assert.equal(got.defaultView.billsAccountPeriodBalance.amount, 92.34);
   }
   return want;
 }

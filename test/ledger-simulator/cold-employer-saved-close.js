@@ -53,31 +53,39 @@ async function serveInvented(history) {
   const Capture = require('../../scripts/period-history-refresh-capture');
   const Archive = require('../../scripts/private-period-history-postgres');
   const createCapture = Capture.create;
-  let offered = false, released = false, opens = 0;
+  // Long enough that a read and a save without the gate do meet.
+  const SESSION_MS = 400;
+  let offered = false, released = false, reading = false, opens = 0, overlaps = 0;
   // Model an incumbent capture's session without starting a writer or using
-  // credentials. The real gate must give the first browser request its
-  // read after that offer settles.
+  // credentials. The archive role allows one session, so a read and a save
+  // may never overlap. Either may come first: a save now waits until the
+  // refresh has ended (period-history-session-gate.js afterRefresh), so the
+  // page can read the saved close before it. Both directions are counted
+  // here, because the app catches what a session throws.
   Capture.create = () => createCapture({ spawn() {
+    if (reading) overlaps++;
     offered = true;
     const worker = new EventEmitter();
-    setImmediate(() => {
+    setTimeout(() => {
       released = true;
       worker.emit('message', { closing: 'already-captured', opening: 'history-forecast-capture-failed' });
-    });
+    }, SESSION_MS);
     return worker;
   } });
   const records = history === 'saved' ? [savedClose()]
     : history === 'provisional' ? [savedClose('provisional')] : [];
   Archive.openPeriodHistoryPostgres = async () => {
     opens++;
-    assert.ok(!offered || released, 'the browser read never overlaps a capture session');
+    if (offered && !released) overlaps++;
+    reading = true;
     return {
       async read(opts) {
+        if (!opts) await new Promise(resolve => setTimeout(resolve, SESSION_MS));
         return opts ? records.find(row => row.revisionId === opts.revisionId) : records.map(row => ({
           revisionId: row.revisionId, kind: row.content.kind,
         }));
       },
-      async retire() {},
+      async retire() { reading = false; },
     };
   };
   const { createApplication } = require('../../server');
@@ -86,7 +94,11 @@ async function serveInvented(history) {
   process.send({ port: server.address().port });
   process.on('message', message => {
     if (message?.now) { process.env.ATLAS_LIVE_OVERLAY_NOW = message.now; process.send({ now: message.now }); }
-    if (message === 'archive-status') process.send({ offered, released, opens });
+    // The save may still be running: answer once it has ended (withRestart stops a server that never gets there).
+    if (message === 'archive-status') {
+      const answer = () => (released ? process.send({ offered, released, opens, overlaps }) : setTimeout(answer, 50));
+      answer();
+    }
   });
 }
 
@@ -141,7 +153,7 @@ async function withRestart(mock, canonical, history, run) {
     await run(pageData, tick);
     const report = once(child, 'message');
     child.send('archive-status');
-    assert.deepEqual((await report)[0], { offered: true, released: true, opens: 1 });
+    assert.deepEqual((await report)[0], { offered: true, released: true, opens: 1, overlaps: 0 }, 'one read and one save, never at the same time');
   } finally {
     clearTimeout(timeout);
     if (child.exitCode === null && child.signalCode === null) {
