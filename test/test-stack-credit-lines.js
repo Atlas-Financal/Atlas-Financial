@@ -521,6 +521,8 @@ console.log('13. paidToward: one published paid figure per line, read by the row
     const r = F.stackCreditLines(publish(w), bills);
     const dueRows = r.lines.filter(l => l.minimum.amount !== null && l.minimum.amount > 0);
     const sum = dueRows.every(l => l.paidToward.amount !== null) ? dueRows.reduce((a, l) => a + Math.round(l.paidToward.amount * 100), 0) / 100 : null;
+    // Two worlds are RED, a known fault to be cured after the switch (tech lead, 2026-12-22): one due row is blank, so by Amendment 3.6 the
+    // sum is blank too, but Forecast counts that row as 0. No page shows this total.
     ok(r.totals.minimumsPaid.amount === sum, label + ': the head\'s minimumsPaid is the sum of the due rows\' paidToward (' + sum + '), the HELOC\'s included', JSON.stringify(r.totals.minimumsPaid));
   }
   const helocPaidWorld = F.stackCreditLines(publish(helocWorld([], 'proven', { amount: 150, byAmount: false })), bills);
