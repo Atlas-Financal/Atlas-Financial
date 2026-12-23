@@ -168,13 +168,15 @@ test('pending on the payday, posted after it at another amount: the old period p
 // it, pending or posted (2,500 after the bills), a payment from Bills does (2,350), and a bill still due keeps its 120 (2,380).
 // UNPAID (Operating Manual, month end): the finished period was read whole and nothing in it can have paid the bill, so the period is saved with the
 // bill unpaid and its whole 120 off. By hand 1,000 - 200 - 120 = 680; a charge on a card that is not the bill's is a purchase of 150: 530.
+// So is a charge of 150 at another shop on the bill's own card, 530: a pending payment that is not tied pays nothing (OD-089), and a bill held
+// open only by a look-alike amount is saved unpaid, the period is not refused for it (lead rulings D457 and D606, December 22).
 const UNPAID = 'unpaid';
 const FREE_RULE = { ...bill().rule, atlasAccountId: undefined }, OTHER = { ...CARD, providerAccountId: 9102 };
 for (const mark of [{}, { jointCash: false }]) for (const [name, rows, printed, surplus, afterBills, saved = surplus, more = {}] of [
   ['150', [pending(150, '14', TAG, CARD)], PAID(150), 650, 2500], ['150, posted', [paid(150, '14', TAG, CARD)], POSTED(150, 14), 650, 2500],
   ['it posts at 140', [paid(140, '14', TAG, CARD)], POSTED(140, 14), 660, 2500], ['it disappears', [], DUE, 680, 2380, UNPAID],
   ['120, as planned', [pending(120, '14', TAG, CARD)], PAID(120), 680, 2500], ['112, by payee history alone', [pending(112, '14', {}, CARD)], PAID(112), 688, 2500],
-  ['150 at another shop', [pending(150, '14', {}, { ...CARD, ...SHOP })], DUE, 530, 2380, OPEN], ['150 on another card', [pending(150, '14', TAG, OTHER)], DUE, 530, 2380, UNPAID],
+  ['150 at another shop', [pending(150, '14', {}, { ...CARD, ...SHOP })], DUE, 530, 2380, UNPAID], ['150 on another card', [pending(150, '14', TAG, OTHER)], DUE, 530, 2380, UNPAID],
   ['50 and 38 of a bill in pieces', [pending(50, '14', LINK, CARD), pending(38, '15', LINK, CARD)], PAID(88), 712, 2500, 712, PHONE],
   ['50 of 88, the rest is still due', [pending(50, '14', LINK, CARD)], 'hydro Paid $50 · Left $38 $88', 712, 2462, null, PHONE],
   ['paid from Bills after all', [pending(150, '14')], PAID(150), 650, 2350],
@@ -184,8 +186,7 @@ for (const mark of [{}, { jointCash: false }]) for (const [name, rows, printed, 
   assert.deepEqual(await read(rows, world), [printed, surplus]);
   const { data } = Live.fromObservation(input(rows, world, '2026-10-15', '2026-10-15T18:00:00Z')), figures = Forecast.recommend(data.plan, '2026-10-15', Forecast.budgetRecommendInputs(data));
   assert.equal(figures.defaultView.afterBills, afterBills);
-  if (saved === OPEN) assert.equal(typeof close(rows, world), 'string');
-  else if (saved === UNPAID) {
+  if (saved === UNPAID) {
     // The saved Surplus is the open page's, on the last days of the period and after it, and never above the hand figure with the bill off.
     const hand = 1000 - 200 - 120 - rows.reduce((sum, row) => sum + row.amount, 0);
     const { sourceCompleteness, publication } = await refreshed(t, rows, world), { bills } = publication.budgetProgress;

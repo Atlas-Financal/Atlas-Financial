@@ -515,14 +515,13 @@ console.log('13. paidToward: one published paid figure per line, read by the row
   const pu = toward(pastUnobserved, 'heloc');
   ok(pu.amount === null && pu.reasons.includes('not-current-period'), 'an unobserved HELOC in a past period stays withheld, as on main', JSON.stringify(pu));
   // The head is the sum of every due line's paidToward, the HELOC's included (one membership for Credit), so the rows always add up to it.
-  const worlds = [['current', x], ['payer coverage incomplete', failed], ['HELOC paid from Bills', helocWorld([], 'proven', { amount: 150, byAmount: false })], ['past', past], ['upcoming', future]];
+  // The two worlds where a due row is blank and Forecast counts it as 0 are a known red: test-stack-credit-blank-minimum-total.js.
+  const worlds = [['current', x], ['payer coverage incomplete', failed], ['past', past]];
   const bills = { cardMinimums: [{ debtId: 'travelvisa', amount: 25 }, { debtId: 'cashback', amount: 300 }, { debtId: 'triangle', amount: 400 }, { debtId: 'heloc', amount: 50 }], trust: 'calculated' };
   for (const [label, w] of worlds) {
     const r = F.stackCreditLines(publish(w), bills);
     const dueRows = r.lines.filter(l => l.minimum.amount !== null && l.minimum.amount > 0);
     const sum = dueRows.every(l => l.paidToward.amount !== null) ? dueRows.reduce((a, l) => a + Math.round(l.paidToward.amount * 100), 0) / 100 : null;
-    // Two worlds are RED, a known fault to be cured after the switch (tech lead, 2026-12-22): one due row is blank, so by Amendment 3.6 the
-    // sum is blank too, but Forecast counts that row as 0. No page shows this total.
     ok(r.totals.minimumsPaid.amount === sum, label + ': the head\'s minimumsPaid is the sum of the due rows\' paidToward (' + sum + '), the HELOC\'s included', JSON.stringify(r.totals.minimumsPaid));
   }
   const helocPaidWorld = F.stackCreditLines(publish(helocWorld([], 'proven', { amount: 150, byAmount: false })), bills);

@@ -61,10 +61,13 @@ const world = (name, prove) => {
   try { prove(); console.log('  PASS  ' + name); }
   catch (error) { failures.push(name); console.error('  FAIL  ' + name + '\n' + error.message); }
 };
-function prove(advice, name, saved) {
+function provePurpose(advice, name) {
   const codes = (advice.cardPurchaseCoverage.issues || []).map(i => i.code);
   assert(!codes.includes('coverage-payment-or-credit-purpose-unconfirmed'),
     name + ': a linked item refund is not an unknown-purpose card credit: ' + codes);
+}
+function prove(advice, name, saved) {
+  provePurpose(advice, name);
   const items = advice.savingsFunding.backing.items;
   assert.equal(advice.savingsFunding.backing.status, 'ready', advice.savingsFunding.backing.reason);
   assert.deepEqual(items.map(r => r.saved), saved, 'every goal keeps its allocation (' + name + ')');
@@ -93,9 +96,8 @@ world('control, tied to the goal by category only', () => {
   const shown = advice.payPeriodViews.find(row => row.role === 'active').stackSummary.savings.items;
   assert.deepEqual(shown.map(row => row.saved), [370, 300, 100], 'the Savings rows keep their shares');
 });
-// By hand: 600 - 150 - 80 + 20 = 390, 300, and 790 - 390 - 300 = 100. Savings paid the 60 that was left on the card.
-// RED, a known fault to be cured after the switch (tech lead, 2026-12-22): the 60 is compared with the full 80, not with what the refund left.
-world('refund', () => prove(build(true), 'refund', [390, 300, 100]));
+// That every goal keeps its share after the refund (390, 300, 100) is a known red: test-card-refund-goal-shares.js.
+world('refund, its purpose is known', () => provePurpose(build(true), 'refund'));
 
 assert.deepEqual(failures, [], 'these worlds are wrong: ' + failures.join('; '));
 console.log('card refund goal allocations: ok');

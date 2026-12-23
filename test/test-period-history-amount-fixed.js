@@ -110,9 +110,16 @@ for (const [label, day, kind, start, status] of [['current period (first-observe
   ok(bill.status === status && bill.actual === null && bill.remaining === 90,
     'the 40 is not the 90 bill\'s payment: no actual, 90 remaining (Rule 3)', JSON.stringify(bill));
 
+  // The one field a close saves differently on purpose (bdcd0bf7a, 2026-12-22): "Bills left in the saved record is the
+  // sum of what its own rows leave." The live finished period keeps remainingBills 0 (nothing is due any more) and says
+  // the unpaid 90 in unconfirmedBills, which the archive does not keep. By hand: 90 planned, none paid, 90 left.
+  const saved = kind === 'closing' ? { ...live.row, remainingBills: 90 } : live.row;
+  if (kind === 'closing') ok(live.row.remainingBills === 0 && live.row.unconfirmedBills === 90 && live.row.paidBills === 0
+    && live.row.totalBillsThisPeriod === 90, 'live: 90 of bills, none paid, 90 not confirmed paid, nothing due any more');
+
   // 1. Raw history in the caller's payload: capture derives the record and keeps only it.
   const fromRaw = capture(kind, input);
-  ok(same(fromRaw.content.publication, live.row), 'raw history: the captured publication equals the live one');
+  ok(same(fromRaw.content.publication, saved), 'raw history: the captured publication equals the live one');
   const stored = fromRaw.content.evidence.input.payload;
   ok(!deepKeys(fromRaw).has('amountHistory') && same(stored.amountFixedDerivation, Memory.amountFixedDerivation(record)),
     'raw history: the stored payload keeps the clean record and no amountHistory', JSON.stringify(stored.amountFixedDerivation));
@@ -126,13 +133,13 @@ for (const [label, day, kind, start, status] of [['current period (first-observe
   // 2. The memory record (what both live writers pass): the same publication, the same stored record.
   const memoryInput = { ...input, payload: { ...withoutHistory(input.payload), amountFixedDerivation: record } };
   const fromMemory = capture(kind, memoryInput);
-  ok(same(fromMemory.content.publication, live.row), 'memory record: the captured publication equals the live one');
+  ok(same(fromMemory.content.publication, saved), 'memory record: the captured publication equals the live one');
   ok(same(fromMemory.content.evidence.input.payload.amountFixedDerivation, stored.amountFixedDerivation),
     'memory record: it stores the same clean record as the raw-history capture');
 
   // 3. Neither: no bill is fixed, so the capture equals live (the same as live now, under Rule 17).
   const bare = capture(kind, { ...input, payload: withoutHistory(input.payload) });
-  ok(same(bare.content.publication, live.row) && !Object.hasOwn(bare.content.evidence.input.payload, 'amountFixedDerivation'),
+  ok(same(bare.content.publication, saved) && !Object.hasOwn(bare.content.evidence.input.payload, 'amountFixedDerivation'),
     'no history and no record: no bill is fixed and the capture equals live', JSON.stringify(hydro(bare.content.publication)));
   if (kind === 'first-observed') {
     ok(hydro(bare.content.publication).status === 'still due' && hydro(live.row).status === 'still due',
@@ -153,7 +160,7 @@ for (const [label, day, kind, start, status] of [['current period (first-observe
   }
   const extra = capture(kind, { ...input, payload: { ...withoutHistory(input.payload),
     amountFixedDerivation: { ...record, billIds: ['not-a-plan-bill', 'hydro'] } } });
-  ok(same(extra.content.publication, live.row) && !(extra.content.publication.bills || []).some(b => b.id === 'not-a-plan-bill'),
+  ok(same(extra.content.publication, saved) && !(extra.content.publication.bills || []).some(b => b.id === 'not-a-plan-bill'),
     'a record naming an extra bill id fixes only the plan\'s own bill and adds none');
 }
 

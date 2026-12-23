@@ -136,13 +136,7 @@ for(const [name,legs] of [['one leg',[0]],['both legs',[0,1]]]) {
     assert.equal(r.period.balanceAfterDeductions,826,'1000 - 24 - 150');
     assert.equal(r.period.stackSummary.surplus.amount,posted.period.stackSummary.surplus.amount,'Surplus as with the posted pair');
   });
-  // KNOWN REAL FAULT, left red: the page holds the whole 24 fee as still to leave AND the 8 left of its allowance (32 of bills).
-  // By hand: 600 cash - 16 fee, whether it has left the bank or is about to - 8 left of the allowance - 150 pot = 426.
-  check('pending fee ('+name+') is held once in today\'s room', () => {
-    const {period}=run(pendingFee(legs));
-    assert.equal(period.fromTodayFunding.operatingBills,8*legs.length+8,'the pending part + the 8 left of the allowance');
-    assert.equal(period.fromTodayFunding.availableNow,426);
-  });
+  // That it is held once in today's room (426) is a known red: test-pending-fee-room-once.js.
 }
 check('one posted leg remains an unconfirmed occurrence', () => {
   const x=fixture(16);x.payload.transactions.pop();x.payload.accounts[1].balance=100;

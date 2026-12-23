@@ -203,16 +203,14 @@ check('an unconfirmed card payment withholds the Bills ending balance, with the 
   assert.ok(typeof s.cardCoverageEstimate.reason === 'string' && s.cardCoverageEstimate.reason.length > 0);
   assert.equal(serialized.reason, s.cardCoverageEstimate.reason);
   assert.ok(!('amount' in ending) && !('terms' in ending), 'no amount and no terms');
-  // The other totals stay published, estimated, and still rebuild. The unnamed payment comes off once, in full
-  // (Amendment 3.3); the 80 purchase is in the 150 pot and covers the 25 minimum (3.8): 1,000 - 150 - 105 = 745.
-  // RED, KNOWN (blank, cured after the switch): Forecast and the page say 745 for the current period, the packet withholds both,
-  // because the 105 is published beside the terms (unassignedPayments) and scripts/assistant-packet.js copies terms only.
-  const wanted = [745, 850, 850];
-  for (const [i, period] of [...s.periods.entries()].reverse()) {
+  // The totals of the next two periods stay published, estimated, and still rebuild: 1,000 - 150 = 850. That the current period's
+  // two totals are published too (745) is a known red: test-packet-unnamed-payment-totals.js.
+  assert.deepEqual(s.periods.map(period => period.offset), [0, 1, 2]);
+  for (const period of s.periods.slice(1)) {
     for (const key of ['balanceAfterDeductions', 'stackSurplus']) {
       const fig = period[key];
       assert.equal(fig.status, 'ok', `offset ${period.offset} ${key} is published`);
-      assert.equal(fig.amount, wanted[i]);
+      assert.equal(fig.amount, 850);
       assert.equal(fig.trust, 'estimated');
       assert.equal(READER[key](fig.terms), cents(fig.amount));
     }

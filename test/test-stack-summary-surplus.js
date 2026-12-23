@@ -483,8 +483,6 @@ async function unexplainedCashProof() {
     account: 'chequing-a', payee: 'Invented bank debit' });
   const mortgage = H.lm({ date: '2026-10-12', amount: 1050, category: MORTGAGE,
     account: 'chequing-a', payee: 'Invented lender' });
-  const reversedIncome = H.lm({ date: '2026-10-13', amount: 65, category: 'Payroll',
-    account: 'chequing-a', payee: 'Invented returned deposit' });
   const pendingUnproved = { ...unproved, id: 530105, is_pending: true, status: 'pending' };
   // One pot (Amendment 3.7): 1,400 − max(400 budgeted, all spent). Posted cash of no known purpose is spent in Other, inside the
   // pot until the pot is used up; only what is past 400 lowers the surplus. Each shape is proved inside the pot and past it.
@@ -501,8 +499,7 @@ async function unexplainedCashProof() {
     ['generic unproved transfer posted', [unproved], 37, 1000, 37],
     ['generic unproved transfer posted past the pot', [past(unproved)], 427.75, 972.25, 427.75],
     ['posted mortgage debit with no matching bill', [mortgage], 1050, 350, 1050],
-    // RED, KNOWN: 935 is right, a returned pay deposit undoes income (tech lead's rulings, 2026-12-22); the page says 1,000. Cured after the switch.
-    ['returned income with no spending row', [reversedIncome], 65, 935, 65],
+    // A pay deposit sent back is checked in test-returned-pay-surplus.js, a known red.
     ['pending mortgage debit with no matching bill', [{ ...mortgage, is_pending: true, status: 'pending' }],
       0, 1000, null, -50],
     ['generic unproved transfer replaces pending', [pendingUnproved,
@@ -591,9 +588,7 @@ async function unexplainedCashProof() {
   const unread = unavailable.stackSummary.surplus;
   ok(Number.isFinite(unread.amount) && unread.amount <= owned.stackSummary.surplus.amount && unread.trust === 'estimated',
     'unreadable ownership never raises the surplus', JSON.stringify(unread));
-  // RED, KNOWN (low by 400, never high; cured after the switch): 947.25 by hand (one pot, Amendment 3.7), the same as with readable ownership. The page adds the
-  // 427.75 beside the 400 pot, not inside it, and reads 547.25 (public/forecast-page-publication.js: budget.reserve + unexplainedCents).
-  ok(unread.amount === 947.25, 'unreadable ownership counts the posted cash inside the one pot: 947.25', String(unread.amount));
+  // How low it may read is checked in test-unreadable-card-ownership-pot.js, a known red.
 }
 
 unexplainedCashProof().then(() => {

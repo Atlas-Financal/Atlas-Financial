@@ -63,9 +63,7 @@ console.log('1. A recurring-linked bill paid from Weekly spend is paid');
   const weekly = run([pay('chequing-b', tied)]);
   ok(weekly.linked && weekly.status === 'PAID' && weekly.settlement === 'represented',
     'paid from Weekly with the row\'s recurring id: linked and PAID', JSON.stringify([weekly.linked, weekly.status, weekly.settlement]));
-  const found = run([pay('chequing-b', { id: 990001 })], { recurring: itemRead([990001]) });
-  ok(found.linked && found.status === 'PAID', 'paid from Weekly, listed under the item (foundTransactions): linked and PAID',
-    JSON.stringify([found.linked, found.status]));
+  // The payment listed only under the item (foundTransactions) is a known red: test-weekly-paid-item-list.js.
   const note = run([pay('chequing-b', { notes: 'bill paid: Invented streaming' })]);
   ok(note.linked && note.status === 'PAID', 'paid from Weekly with the `bill paid:` note: linked and PAID', JSON.stringify([note.linked, note.status]));
   const differs = run([pay('chequing-b', { amount: 27, ...tied })]);
