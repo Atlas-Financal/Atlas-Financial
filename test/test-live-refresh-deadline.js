@@ -120,7 +120,9 @@ async function stalled(mode,fn){
    const unauthorized=await fetch(base+'/data.json',{redirect:'manual'});check(unauthorized.status,401,'session guard unchanged');check(state.calls,0,'unauthorized request starts no provider work');
    const auth=await login(base);check(auth.status,302,'synthetic login unchanged');
    const start=performance.now();
-   const data=await fetch(base+'/data.json',{headers:{cookie:auth.cookie,connection:'close'},signal:AbortSignal.timeout(1000)});
+   // The page may not wait for the refresh: it answers within two thirds of the refresh's own 4500 ms (fixtures/live-refresh-short-budget.js).
+   // The answer alone takes 700 ms, and more than 1000 beside other suites on a shared runner.
+   const data=await fetch(base+'/data.json',{headers:{cookie:auth.cookie,connection:'close'},signal:AbortSignal.timeout(3000)});
    check(data.status,200,'cold page answers before the provider deadline');
    check(data.headers.get('X-Atlas-Refresh-State'),'running','a refresh still owns its separate deadline');
    const shell=await data.json();check(shell.liveOverlay.applied,false,'no unqualified live data');
