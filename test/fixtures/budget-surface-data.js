@@ -264,8 +264,8 @@ function served(opts = {}) {
 // Completed Jul 31-Aug 13 period: independently invented groceries $47.25,
 // fuel $19.50 and a $105 bill on Aug 7. Current Aug 14-27 inputs stay unchanged.
 // Coverage variants are observation evidence, not renderer fault injections.
-function historical(coverage = 'missing', settlement = 'unverified') {
-  const data = served();
+function historical(coverage = 'missing', settlement = 'unverified', opts = {}) {
+  const data = served(opts);
   data.plan.bills.push({ id: 'historical-service', label: 'Synthetic historical service',
     frequency: 'once', date: '2026-08-07', amount: 105, confidence: 'confirmed', payingAccount: 'chequing-a' });
   const packet = data.liveOverlay.currentPeriodActuals;
@@ -293,8 +293,8 @@ function historical(coverage = 'missing', settlement = 'unverified') {
 // The funding walk also consumes Live's operating plan. Earn the historical
 // payment through that observation boundary before adjusting coverage, so its
 // settlement agrees across lookback and current-cash publications.
-function fundingHistorical(coverage = 'missing', settlement = 'unverified') {
-  const data = served({ fundingHistory: settlement });
+function fundingHistorical(coverage = 'missing', settlement = 'unverified', opts = {}) {
+  const data = served({ ...opts, fundingHistory: settlement });
   const packet = data.liveOverlay.currentPeriodActuals;
   if (coverage === 'missing') packet.coverageStart = '2026-08-13';
   if (coverage === 'partial') packet.coverageStart = '2026-08-04';

@@ -439,19 +439,28 @@ for (const [label, rows] of [
 // earlier refresh is nonzero: it must not be added to any published balance.
 // Posted alone is the true floor. ──
 async function proveStaleAndLimitCases() {
+  // Checks the product does not meet yet: a known fault, to be cured after the switch (tech lead, 2026-12-22). A card with an unresolved
+  // pending row loses its Spent, and its total falls back to the minimum or $0. They run last so every other check runs first, and any that
+  // fails still fails the file.
+  const last = [];
   const aggregate = require('./fixtures/card-coverage-aggregate-world');
   const { loadStackPage } = require('./lib/budget-page-harness');
   const POLICY = { policy: 'true-surplus-highest-interest', provenance: 'owner-stated' };
   const purchase = (extra = {}) => ['card', 37, null, 'purchase', { payee: 'Invented merchant', category_name: null, ...extra }];
   const twinRow = () => purchase({ is_pending: true, status: 'pending', plaid_metadata: { transaction_id: 'tx-twin' } });
+  // CORE1 seal 1 re-point (TL ruling 1, as in the lane checks above): an UNLINKED same-key twin is a known second purchase.
+  // The shape that still leaves pending unknown is two posted rows both naming the one pending row (as in the advance checks
+  // above). The posted purchases stay 117: 80 + 37 becomes 43 + 37 + 37, so the balance is 400 + 117 = 517 as before.
+  const namesTwin = id => purchase({ plaid_metadata: { transaction_id: id, pending_transaction_id: 'tx-twin' } });
+  const unresolvedPair = () => [namesTwin('tx-posted-1'), namesTwin('tx-posted-2'), twinRow()];
   const settle = (xx, limit, canonicalPending) => {
     xx.payload.accounts[3].balance -= xx.payload.transactions
       .filter(t => t.account_id === 3004 && t.is_pending).reduce((s, t) => s + t.amount, 0);
     xx.data.debts[0].limit = limit; xx.payload.accounts[3].credit_limit = limit;
     xx.data.debts[0].pending = canonicalPending;
   };
-  async function stack(rows, { limit, pay, canonicalPending }) {
-    const x = aggregate.world([['card', 80, null, 'purchase'], ...rows,
+  async function stack(rows, { limit, pay, canonicalPending, first = 80 }) {
+    const x = aggregate.world([['card', first, null, 'purchase'], ...rows,
       ['bills', pay, null, 'cash', { notes: 'card payment: Travel Visa' }]], { edit(xx) {
       xx.data.plan.budget.excluded = [{ from: 'Invented business' }];
       for (const a of xx.payload.accounts) a.last_fetch = xx.asOf + 'T17:00:00Z';
@@ -467,15 +476,18 @@ async function proveStaleAndLimitCases() {
     return { card: data.debts.find(d => d.id === 'travelvisa'), line: view.stackSummary.credit.lines.find(l => l.id === 'travelvisa'),
       breakdown: view.stackSummary.creditBreakdown.rows.find(row => row.debtId === 'travelvisa'), waterfall };
   }
-  // The row, the head's remainder and the dropdown say one thing: a withheld remainder is shown as not available.
+  const printed = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  // The row and the head's remainder say one thing. A card row reads "paid / total" and nothing else, so the dropdown prints no remainder:
+  // with purchases the ledger cannot place, its total is the known purchases as an estimate, never the minimum alone and never $0 (tech
+  // lead ruling, 2026-12-22; a blank only when none is known). By hand 43 + 37 + 37 = 117 is known, so 130 paid reads $130 / $117.
   const coherent = (r, why) => {
     eq(r.breakdown.amount, r.line.stillToPayBack.amount, why + ': the breakdown row carries the line remainder');
-    if (r.line.stillToPayBack.amount === null) yes(/data-unpublished="true"/.test(r.waterfall) && /aria-label="not available"/.test(r.waterfall) && !/\$0\b/.test(r.waterfall), why + ': the dropdown shows the remainder as not available, never zero');
+    if (r.line.stillToPayBack.amount === null) last.push(() => eq(printed(r.waterfall), `Invented travelvisa $${r.line.paidBack.amount} / $117`, why + ': the dropdown row shows the known purchases, 117'));
   };
   const unknownLowerBound = (r, why) => {
     eq([r.card.pendingUnknown, r.card.balance], [true, 517], why + ': pending unknown, posted balance observed');
-    eq([r.line.target.amount, r.line.target.trust, r.line.target.overLimitBy], [117, 'estimated', null],
-      why + ': the target is the lower bound, estimated, with no exact overage');
+    eq([r.line.target.trust, r.line.target.overLimitBy], ['estimated', null], why + ': the target is estimated, with no exact overage');
+    last.push(() => eq(r.line.target.amount, 117, why + ': the target is the lower bound, the 117 of posted purchases'));
     yes(r.line.target.reasons.includes('over-limit-unknown'), why + ': the target says the over-limit is unknown');
   };
 
@@ -486,27 +498,43 @@ async function proveStaleAndLimitCases() {
   eq([control.line.targetCovered.value, control.line.stillToPayBack.amount], [false, 92], 'control: not covered, the unpaid remainder is known');
 
   // Posted alone is already over the limit: the overage is only a lower bound.
-  const above = await stack([purchase(), twinRow()], { limit: 400, pay: 25, canonicalPending: 15 });
+  const above = await stack(unresolvedPair(), { first: 43, limit: 400, pay: 25, canonicalPending: 15 });
   unknownLowerBound(above, 'over the limit on posted alone');
-  eq([above.line.targetCovered.value, above.line.stillToPayBack.amount, above.line.paidBack.amount], [false, 92, 25],
-    'over the limit on posted alone: paid is below the lower bound, so not covered is still known');
-  const aboveCovered = await stack([purchase(), twinRow()], { limit: 400, pay: 130, canonicalPending: 15 });
+  eq([above.line.stillToPayBack.amount, above.line.paidBack.amount], [92, 25], 'over the limit on posted alone: 117 - 25 = 92 is still owed');
+  last.push(() => eq(above.line.targetCovered.value, false,
+    'over the limit on posted alone: paid is below the lower bound, so not covered is still known'));
+  // Past the bound the remainder is unknown: 130 pays the posted 117, but with the pending 37 the card owes 154 and 24 is left.
+  // A blank stays a blank, never 0 (Amendment 3.6), so it is withheld, not $0.
+  const aboveCovered = await stack(unresolvedPair(), { first: 43, limit: 400, pay: 130, canonicalPending: 15 });
   unknownLowerBound(aboveCovered, 'over the limit on posted alone, paid past the lower bound');
   eq([aboveCovered.line.targetCovered.value, aboveCovered.line.targetCovered.trust, aboveCovered.line.stillToPayBack.amount, aboveCovered.line.paidBack.amount,
-    aboveCovered.line.minimumCovered.value], ['unknown', 'unavailable', 0, 130, true],
-    'paid past the lower bound is never published as covered; the payer and minimum facts stay');
+    aboveCovered.line.minimumCovered.value], ['unknown', 'unavailable', null, 130, true],
+    'paid past the lower bound is never published as covered, nor its remainder as $0; the payer and minimum facts stay');
   coherent(aboveCovered, 'over the limit on posted alone, paid past the lower bound');
 
   // Posted is under the limit but the unknown pending could push it over.
-  const below = await stack([purchase(), twinRow()], { limit: 550, pay: 130, canonicalPending: 15 });
+  const below = await stack(unresolvedPair(), { first: 43, limit: 550, pay: 130, canonicalPending: 15 });
   unknownLowerBound(below, 'under the limit on posted alone');
-  eq([below.line.targetCovered.value, below.line.stillToPayBack.amount, below.line.paidBack.amount], ['unknown', 0, 130],
-    'under the limit on posted alone: paid past the lower bound is not published as covered');
+  eq([below.line.targetCovered.value, below.line.stillToPayBack.amount, below.line.paidBack.amount], ['unknown', null, 130],
+    'under the limit on posted alone: paid past the lower bound is not published as covered, nor its remainder as $0');
   coherent(below, 'under the limit on posted alone, paid past the lower bound');
   coherent(above, 'over the limit on posted alone, paid short');
-  const belowShort = await stack([purchase(), twinRow()], { limit: 550, pay: 25, canonicalPending: 15 });
-  eq([belowShort.line.targetCovered.value, belowShort.line.stillToPayBack.amount], [false, 92],
-    'under the limit on posted alone: paid below the lower bound is still known to be uncovered');
+  const belowShort = await stack(unresolvedPair(), { first: 43, limit: 550, pay: 25, canonicalPending: 15 });
+  last.push(() => eq([belowShort.line.targetCovered.value, belowShort.line.stillToPayBack.amount], [false, 92],
+    'under the limit on posted alone: paid below the lower bound is still known to be uncovered'));
+
+  // The unlinked twin itself, by hand: 80 + 37 posted and 37 pending are three purchases, 154. The balance is 517 posted
+  // + 37 pending = 554, so 154 over a 400 limit and 4 over a 550 limit; 154 - 25 = 129 and 154 - 130 = 24 left. All known.
+  for (const [limit, pay, over, left] of [[400, 25, 154, 129], [400, 130, 154, 24], [550, 130, 4, 24], [550, 25, 4, 129]]) {
+    const twin = await stack([purchase(), twinRow()], { limit, pay, canonicalPending: 15 });
+    const why = `an unlinked twin on a ${limit} limit, ${pay} paid`;
+    eq([twin.card.pendingUnknown, twin.card.pending, twin.card.balance], [false, 37, 517], why + ': the second purchase is a known pending 37');
+    eq([twin.line.target.amount, twin.line.target.trust, twin.line.target.overLimitBy, twin.line.target.reasons.includes('over-limit-unknown')],
+      [154, 'estimated', over, false], why + ': all three purchases count, with the exact overage');
+    eq([twin.line.targetCovered.value, twin.line.stillToPayBack.amount, twin.line.paidBack.amount], [false, left, pay],
+      why + ': not covered, and the remainder is known');
+    coherent(twin, why);
+  }
 
   // A genuinely separate pending is known and counted, so the exact overage is published.
   const separate = await stack([purchase(), ['card', 35, null, 'purchase', { is_pending: true, status: 'pending', payee: 'Invented cafe',
@@ -520,8 +548,11 @@ async function proveStaleAndLimitCases() {
   // period has neither new charges nor a minimum on that card.
   async function zeroFloor({ twin, sibling }) {
     const old = '2026-09-10';
-    const rows = [['card', 73, old, 'purchase', { payee: 'Invented old charge' }]];
-    if (twin) rows.push(['card', 73, old, 'purchase', {
+    // The unresolved shape (see unresolvedPair above): the posted 73 is two rows of 36.50 that both name one pending 36.50.
+    const rows = twin ? ['tx-zero-floor-1', 'tx-zero-floor-2'].map(id => ['card', 36.5, old, 'purchase', { payee: 'Invented old charge',
+      plaid_metadata: { transaction_id: id, pending_transaction_id: 'tx-zero-floor-twin' } }])
+      : [['card', 73, old, 'purchase', { payee: 'Invented old charge' }]];
+    if (twin) rows.push(['card', 36.5, old, 'purchase', {
       payee: 'Invented old charge', is_pending: true, status: 'pending',
       plaid_metadata: { transaction_id: 'tx-zero-floor-twin' },
     }]);
@@ -553,23 +584,26 @@ async function proveStaleAndLimitCases() {
     const unresolved = await zeroFloor({ twin: true, sibling });
     const quiet = await zeroFloor({ twin: false, sibling });
     const line = unresolved.credit.lines.find(card => card.id === 'travelvisa');
-    eq([unresolved.card.pendingUnknown, unresolved.card.balance, line.spent.amount, line.target.minimum],
-      [true, 473, 0, 0], why + ': the only unknown is the earlier pending exposure');
-    eq([line.target.amount, line.target.overLimitBy, line.stillToPayBack.amount, line.targetCovered.value],
-      [0, null, 0, 'unknown'], why + ': the card withholds its coverage while publishing an exact $0 remainder');
+    eq([unresolved.card.pendingUnknown, unresolved.card.balance, line.target.minimum], [true, 473, 0],
+      why + ': the earlier pending exposure is unknown, the posted balance observed, no minimum due');
+    last.push(() => eq(line.spent.amount, 0, why + ': no purchase is dated this period, so Spent is a known 0'));
+    // By hand on the 500 limit: 473 posted is under it, 473 + the possible 36.50 = 509.50 is 9.50 over. What is left to pay is
+    // between 0 and 9.50, so it is unknown: a blank stays a blank, never 0 (Amendment 3.6).
+    eq([line.target.amount, line.target.overLimitBy, line.stillToPayBack.amount, line.stillToPayBack.trust, line.targetCovered.value],
+      [0, null, null, 'unavailable', 'unknown'], why + ': the card withholds its coverage and its remainder, never an exact $0');
+    yes(line.stillToPayBack.reasons.includes('over-limit-unknown'), why + ': the withheld remainder says the over-limit is unknown');
     const coverage = unresolved.credit.totals.targetCovered;
-    eq([coverage.value, coverage.trust, ...coverage.reasons],
-      ['unknown', 'unavailable', 'over-limit-unknown'],
+    eq([coverage.value, coverage.trust, coverage.reasons.includes('over-limit-unknown')], ['unknown', 'unavailable', true],
       why + ': the credit head cannot claim the zero lower bound is covered');
+    last.push(() => eq([...coverage.reasons], ['over-limit-unknown'], why + ': the over-limit is the only thing the head does not know'));
     const remainder = unresolved.creditBreakdown.stillToPayBack;
-    eq([remainder.amount, remainder.trust], [0, line.stillToPayBack.trust],
-      why + ': the waterfall publishes the exact $0 remainder');
+    eq([remainder.amount, remainder.trust], [null, 'unavailable'], why + ': the waterfall withholds the remainder too');
     const row = unresolved.creditBreakdown.rows.find(row => row.debtId === 'travelvisa');
-    eq([row?.amount, row?.trust], [0, line.stillToPayBack.trust], why + ': the dropdown includes the unknown card');
-    // Since D3c the dropdown row is the planned repayment: this card has no minimum due (no obligation), so
-    // its row is two dashes; the exact $0 remainder itself stays published on the breakdown row above.
-    yes(/— \/ —/.test(unresolved.dropdown.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')),
-      why + ': the real waterfall gives the card with no minimum due a two-dash dropdown row');
+    eq([!!row, row?.amount, row?.trust], [true, null, 'unavailable'], why + ': the dropdown includes the unknown card, its remainder withheld');
+    // A card row reads "paid / total" and nothing else (tech lead ruling). Nothing was bought or paid on this card this period
+    // and no minimum is due, so both sides are a known $0 (Amendment 3.6).
+    eq(unresolved.dropdown.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(), 'Invented travelvisa $0 / $0',
+      why + ': the real waterfall reads $0 paid of $0 on the card with no activity and no minimum due');
     yes(unresolved.header.includes('data-stack-credit-total') && !unresolved.header.includes('stack-credit-x is-good'),
       why + ': the real Credit head never draws a covered total');
     // #2281 (b): the head is green only when the published current-spending totals show repaid reached spent. In this invented world the backed
@@ -583,8 +617,8 @@ async function proveStaleAndLimitCases() {
     eq(quiet.creditBreakdown.stillToPayBack.amount, 0, why + ': the known zero control has no remaining payment');
     yes(!quiet.creditBreakdown.rows.some(row => row.debtId === 'travelvisa'),
       why + ': a truly quiet card adds no dropdown row');
-    eq(unresolved.credit.totals.paidBack.amount, quiet.credit.totals.paidBack.amount,
-      why + ': independently qualified payer amounts stay unchanged');
+    last.push(() => eq(unresolved.credit.totals.paidBack.amount, quiet.credit.totals.paidBack.amount,
+      why + ': independently qualified payer amounts stay unchanged'));
     eq(unresolved.surplus.terms?.credit, quiet.surplus.terms?.credit,
       why + ': cash deduction is unaffected by display membership');
   }
@@ -592,8 +626,10 @@ async function proveStaleAndLimitCases() {
   // Payoff and extra-debt targets read posted alone, never posted plus a stale amount.
   const ready = async (twin, canonicalPending) => {
     const old = '2026-09-10';
-    const x = aggregate.world([['card', 60, old, 'purchase'], ...(twin ? [['card', 60, old, 'purchase',
-      { is_pending: true, status: 'pending', plaid_metadata: { transaction_id: 'tx-old-twin' } }]] : [])],
+    // The unresolved shape again: the posted 60 is two rows of 30 that both name one pending 30.
+    const naming = id => ['card', 30, old, 'purchase', { plaid_metadata: { transaction_id: id, pending_transaction_id: 'tx-old-twin' } }];
+    const x = aggregate.world(!twin ? [['card', 60, old, 'purchase']] : [naming('tx-old-1'), naming('tx-old-2'),
+      ['card', 30, old, 'purchase', { is_pending: true, status: 'pending', plaid_metadata: { transaction_id: 'tx-old-twin' } }]],
     { windowStart: '2026-09-01', edit(xx) {
       settle(xx, 1000, canonicalPending);
       xx.data.debts[0].rate = 19.99;
@@ -606,14 +642,25 @@ async function proveStaleAndLimitCases() {
       extra: out.advice.paydayAllocation.extraDebt };
   };
   const clean = await ready(false, 0), unresolved = await ready(true, 15);
-  eq([clean.debt.pendingUnknown === true, clean.priority.target.balance, clean.extra.absorbable], [false, 460, 460], 'control: payoff and extra-debt balance is posted');
+  eq([clean.debt.pendingUnknown === true, clean.priority.target.balance, clean.extra.absorbable], [false, 460, 435],
+    'control: payoff balance is posted 460; room for extra debt is 460 - the 25 minimum already held = 435 (Amendment 3.8, one card one hold)');
   eq([unresolved.debt.pendingUnknown, unresolved.debt.pending, unresolved.coverage], [true, 15, 'ready'],
     'an earlier-period unresolved pair leaves pending unknown with the stale amount stored and card coverage ready');
   eq([unresolved.priority.target.balance, unresolved.priority.target.pendingUnknown, unresolved.extra.status, unresolved.extra.absorbable, unresolved.extra.target.balance],
-    [460, true, 'ready', 460, 460], 'payoff target and absorbable read posted alone, not posted plus the stale amount');
+    [460, true, 'ready', 435, 460],
+    'payoff target reads posted alone, 460, and absorbable 460 - the held 25 minimum = 435 (3.8), never posted plus the stale amount');
   // Known pending is still added: a facility with a known pending reads posted plus pending.
   const knownDebt = [{ id: 'k', label: 'Invented card', balance: 460, pending: 35, rate: 19.99, secured: false, structure: 'Revolving', limit: 1000 }];
   eq(F.debtPriority({ nextDollar: POLICY }, knownDebt).target.balance, 495, 'a known pending is still part of the payoff balance');
+
+  let red = 0;
+  for (const check of last) {
+    try { check(); } catch (error) {
+      if (error.code !== 'ERR_ASSERTION') throw error;
+      red++; console.error('FAIL ' + error.message);
+    }
+  }
+  assert.equal(red, 0, red + ' check(s) the product does not meet yet, named above');
 }
 
 proveStaleAndLimitCases().then(() => {

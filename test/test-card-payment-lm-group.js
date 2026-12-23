@@ -50,7 +50,9 @@ for (const [name, rows] of orders(grouped)) paidOnce(run(world(rows)), 'grouped 
   check(s.coverage.status === 'ready' && s.coverage.estimateBasis === 'card-credit-purpose-unconfirmed', why + ': the credit To confirm');
   check(s.coverage.reservedCash === 80 && s.coverage.toConfirm.length === 1 && s.coverage.toConfirm[0].amount === 105
     && s.coverage.payments.length === 0, why + ': purchase reserved, one row, no payment');
-  check(s.period.fromTodayFunding.availableNow === 220, why + ': available now 395 - 80 - 70 - 25 = 220 (got '
+  // One pot (amendment 3.7): the generic 105 from Bills is spending in Other beside the 80 bought, so nothing of the 150 is left to hold:
+  // 500 - 25 minimum - max(150, 80 + 105) = 290. It was 395 - 80 - 70 - 25 = 220, which held 70 for groceries on top.
+  check(s.period.fromTodayFunding.availableNow === 290, why + ': available now 500 - 25 - max(150, 80 + 105) = 290 (got '
     + s.period.fromTodayFunding.availableNow + ')');
 }
 // 3. A grouped TD pair pays once, and an extra ungrouped TD debit of the same amount
@@ -110,14 +112,18 @@ withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...grou
   check(ungrouped.coverage.payments.length === 0 && ungrouped.coverage.reservedCash === 80
     && ungrouped.period.fromTodayFunding.availableNow === 325, 'ungrouped Savings pair: as today (no payment, 80 reserved, 325)');
   // No double count with the ungrouped Savings pairing: an extra equal, payment-like Savings debit outside the group
-  // pays nothing; it is listed To confirm (which card?), and the group still pays once (available 405).
+  // pays nothing; it is listed To confirm (which card?), and the group still pays once. A card payment nobody has named gives no
+  // permission, whichever account paid it (amendment 3.3, 4; ruling D161): available now is blank (it was 405). Savings' money takes
+  // nothing off Surplus (amendment 3.11), so Surplus is the same with it and without it.
   const extra = run(world([purchase, savings(group), credit(group),
     ['savings', 105, null, 'cash', { payee: 'Invented card payment', original_name: 'Invented card payment', category_name: 'Credit Card Payment' }]],
   { savingsOpening: 1000 }));
   paidOnceFromSavings(extra, 'grouped Savings debit plus an outside equal Savings payment');
-  check(extra.period.fromTodayFunding.availableNow === 405
+  check(extra.period.fromTodayFunding.availableNow === null && extra.period.fromTodayFunding.reason === 'Card payments to match'
     && JSON.stringify(extra.coverage.toConfirm.map(r => [r.basis, r.amount])) === '[["card-payment-destination-unconfirmed",105]]',
-  'the outside Savings payment pays nothing and is listed To confirm once');
+  'the outside Savings payment pays nothing, is listed To confirm once and gives no permission');
+  check(Number.isFinite(extra.period.stackSummary.surplus.amount)
+    && extra.period.stackSummary.surplus.amount === grouped.period.stackSummary.surplus.amount, 'the outside Savings payment takes nothing off Surplus');
   // The #1407 conflict still applies: a grouped Savings debit whose payee and note name different cards pays no card.
   withheld(run(world([purchase, ['savings', 105, null, 'cash', { payee: 'MBNA PAYMENT', category_name: 'Credit Card Payment',
     notes: 'card payment: Travel Visa', ...group }], credit(group)], { savingsOpening: 1000, twoCards: true, payDownOnly: ['mbna'] })),

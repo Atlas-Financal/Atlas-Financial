@@ -774,6 +774,16 @@ function authorizedTagKey(key, value) {
     assert.ok(BILL_HISTORY_TRUST_WORDS.has(value), `authorized addition tag ${key} is a trust word`);
     return true;
   }
+  // The period's cash status (Amendment 3.1-2), proved in proveCashAssessment: a known one is an estimate, never surer.
+  if (/\.stackSummary\.cashAssessment\.trust$/.test(key)) {
+    assert.ok(['estimated', 'unknown'].includes(value), `authorized addition tag ${key} is an estimate or unknown`);
+    return true;
+  }
+  // The card payments whose note names no card (OD-040): none is a calculated 0, any is an estimate.
+  if (/\.stackSummary\.credit\.unassignedConfirmed\.trust$/.test(key)) {
+    assert.ok(['calculated', 'estimated'].includes(value), `authorized addition tag ${key} is a trust word`);
+    return true;
+  }
   if (!key.startsWith('.categorySpendingTrends.')) return false;
   assert.equal(value, 'unavailable', `authorized addition tag ${key} reads unavailable`);
   return true;

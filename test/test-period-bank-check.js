@@ -33,7 +33,7 @@ const record = (block, extra = {}) => ({ schema: 'atlas-private-period-history-p
     publication: { start: '2026-07-31', end: '2026-08-13' } }, ...extra });
 
 // Raw legs on the two chequing accounts (1001 Bills, 1002 Weekly spending); a posted leg moves its account's closing balance.
-function world({ legs = [], block = SAVED(), history, cards = null, observed } = {}) {
+function world({ legs = [], block = SAVED(), history, cards = null, observed, mortgageHistory = true } = {}) {
   const data = fx.canonical();
   const payload = fx.payload();
   payload.categories.push({ id: 17, name: 'Transfer', is_income: false, exclude_from_totals: true });
@@ -46,6 +46,12 @@ function world({ legs = [], block = SAVED(), history, cards = null, observed } =
     if (leg.pending !== true) payload.accounts.find(a => a.id === (leg.account || 1001)).balance -= leg.amount;
     data.plan.startingCash.breakdown.find(row => row.id === ACCOUNT[leg.account || 1001]).value -= leg.pending ? 0 : leg.amount;
   }
+  // July's mortgage payment is in the payment history, so August's settles by its payee. With no earlier payment, note or link the
+  // bill would stay due (lead ruling, D147) and the 1,400 would stand here as money the count does not know; see case 1b.
+  if (mortgageHistory) payload.amountHistory = {
+    transactionWindow: { startDate: '2026-02-01', endDate: '2026-08-20', complete: true, hasMore: false, truncated: false },
+    transactions: [{ id: 92100, account_id: 1001, date: '2026-07-15', amount: 1400, currency: 'cad', payee: 'Synthetic mortgage',
+      category_id: 16, is_pending: false, status: 'cleared' }] };
   if (cards) cards(payload, data);
   const served = Live.fromObservation({ data, payload, accountMap: fx.map, identity: fx.identity }).data;
   const periodHistory = history === undefined ? (block ? [record(block)] : []) : history;
@@ -73,6 +79,12 @@ const noNumbers = bc => !/\d\.\d\d|"gap":-?\d/.test(JSON.stringify({ ...bc, acco
   eq([bc.countedIn, bc.countedOut, bc.expected], [0, 1844.49, 1375], '1: counted in/out and what Atlas expects');
   eq([bc.lists.atTheBankNotCounted.length, bc.lists.countedNoBankTransaction.length, bc.lists.countedMoreThanOnce.length, bc.lists.notInAnyTransaction], [0, 0, 0, 0], '1: every list is empty');
   law(bc, '1');
+  // 1b: the same household with no earlier mortgage payment. The 1,400 is at the bank and settles no bill, so counted out is the
+  // 444.49 of spending and the gap says so: 1,375 - (3,219.49 - 444.49) = -1,400, one row in list A.
+  const alone = world({ mortgageHistory: false }).bc;
+  eq([alone.gap, alone.countedOut, alone.lists.atTheBankNotCounted.map(row => row.amount)], [-1400, 444.49, [1400]],
+    '1b: a payment that settles no bill is named as at the bank and not counted, never hidden');
+  law(alone, '1b');
   ok(cur.start === '2026-08-14' && cur.timelineRole === 'current', '1: published on the current period row');
 }
 
@@ -341,11 +353,13 @@ const noNumbers = bc => !/\d\.\d\d|"gap":-?\d/.test(JSON.stringify({ ...bc, acco
   const orphan = aggBank(aggRows.slice(0, 1).concat([['card', 25, null, 'credit'], ['bills', -25, null, 'cash']]));
   ok(orphan.coverage.status === 'unavailable' && orphan.coverage.issues.some(issue => issue.code === 'coverage-payment-reversal-unresolved'), '20.4: the world: a reversal with no payment to reverse is unresolved in the card ledger');
   unlinked(orphan, '20.4: an unresolved aggregate reversal is withheld too');
-  // Atlas's reproduction (6899208614): a payment and a partial reversal beside an unresolved pending duplicate of the purchase. The card ledger rejects
-  // the payment, so counting the reversal while the payment stays at the bank would be asymmetric: the check is withheld.
+  // A payment and a partial reversal beside a pending look-alike of the purchase. Unlinked look-alikes stay separate (Amendment 3.3):
+  // two purchases of 80, nothing unresolved between them. The aggregate reversal still withholds the check.
   const repro = aggBank([['card', 80, null, 'purchase'], ['card', 80, null, 'purchase', { is_pending: true }], ['bills', 25, null, 'cash'], ['card', -25, null, 'credit'], ['card', 10, null, 'credit'], ['bills', -10, null, 'cash']]);
-  ok(repro.coverage.issues.some(issue => issue.code === 'coverage-replacement-ambiguous'), '20.4: the world: the card ledger reports the pending duplicate purchase as an unresolved replacement (the payment behind the reversal is not finally accepted)');
-  unlinked(repro, '20.4: Atlas reproduction (payment, partial reversal, unresolved pending duplicate purchase): Unavailable, never a gap that counts the return and not the payment');
+  ok(repro.coverage.status === 'ready' && repro.coverage.issues.length === 0
+    && JSON.stringify(repro.coverage.purchases.map(row => row.amount)) === '[80,80]',
+    '20.4: the world: the pending look-alike is a second purchase of 80, not an unresolved replacement', JSON.stringify([repro.coverage.issues, repro.coverage.purchases]));
+  unlinked(repro, '20.4: payment, partial reversal and a pending look-alike purchase: Unavailable, never a gap that counts the return and not the payment');
   eq(aggBank(aggRows).bc.countedOut, 25, '20.4: the unreversed aggregate payment is unchanged');
 }
 

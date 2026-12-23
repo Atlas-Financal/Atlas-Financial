@@ -26,7 +26,9 @@ const EXPECT = {
   bills: 1400 + 120 + 60 + 85,
   paid: 1400,
   remaining: 120 + 60 + 85,
-  household: 450 + 160 + 120 + 22.99,
+  // Budget is one pot (Amendment 3.7): the larger of the 730 planned and the 444.49 spent, so the unplanned 22.99 is inside it.
+  household: Math.max(450 + 160 + 120, 212.40 + 96.15 + 74.20 + 38.75 + 22.99),
+  spent: 444.49,
   available: 1215 + 160,
   billsAccount: 1215,
   floor: 300,
@@ -37,11 +39,14 @@ const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 1e-9;
 
 // What the Stack page does with a served packet (public/stack-shell.js): default knobs, no settlement evidence.
 const publish = served => F.recommend(served.plan, served.meta.asOf, F.budgetRecommendInputs(served, {}));
+// July's mortgage payment is in the payment history, so August's settles by its payee. A bill with no earlier payment, note or link
+// stays due (lead ruling, D147); the section "a bill with no payment history" below is this household without it.
+const served = (opts = {}) => fx.served({ mortgagePaidBefore: true, ...opts });
 const periodAt = (advice, start) => advice.payPeriodViews.find(row => row.start === start);
 const periodOf = (advice, role) => advice.payPeriodViews.find(row => row.timelineRole === role);
 const CURRENT = '2026-08-14';
 const HISTORY = '2026-07-31';
-const published = (opts) => { const advice = publish(fx.served(opts)); return { advice, cur: periodAt(advice, CURRENT) }; };
+const published = (opts) => { const advice = publish(served(opts)); return { advice, cur: periodAt(advice, CURRENT) }; };
 const evidenceOf = (period, id) => ((period.budgetProgress.household.actual.evidence || []).find(row => row.id === id) || {});
 const reconOf = (period, id) => (evidenceOf(period, id).recon || []).map(row => [row.displayedPayee, row.amount]);
 const rowOf = (period, id) => period.householdBudget.find(row => row.id === id) || {};
@@ -76,7 +81,7 @@ ok(cur.remainingBills === EXPECT.remaining, `remaining bills to pay are ${EXPECT
 ok(cur.afterBills === EXPECT.afterBills, `Balance after bills is ${EXPECT.afterBills}`);
 ok(near(cur.budgetProgress.household.actual.amount, 444.49) && cur.budgetProgress.household.planned.amount === 730,
   'Household actual / original plan is 444.49 / 730');
-ok(cur.budgetHold === EXPECT.household, 'native financial reserve is the independently reconciled 752.99');
+ok(cur.budgetHold === EXPECT.household, 'native financial reserve is the one pot: the larger of 730 planned and 444.49 spent');
 ok(cur.balanceAfterDeductions === EXPECT.final && cur.afterHouseholdBudget === EXPECT.final
   && cur.predictedEndingBalance === EXPECT.final,
   `Balance After Deductions is ${EXPECT.final}, published once under each of its names`);
@@ -104,12 +109,15 @@ ok(next.projected === true && next.stackSummary.surplus.projected === true
 
 console.log('\n=== published category rows and grouped bills ===');
 const groceries = rowOf(cur, 'groceries');
-ok(near(groceries.spent, 212.40 + 96.15) && groceries.planned === 450 && near(groceries.remaining, 450 - (212.40 + 96.15)),
-  'groceries: independently observed 212.40 + 96.15 = 308.55 spent, plan 450, remaining 141.45');
+// The unplanned 22.99 comes out of the one pot (Amendment 3.7). No rule says which row bears it: each row keeps its own plan less
+// its own spending, less at most that 22.99, and the rows add up to the pot's 285.51 below.
+const left = (row, own) => row.remaining <= own + 1e-9 && row.remaining >= own - 22.99 - 1e-9;
+ok(near(groceries.spent, 212.40 + 96.15) && groceries.planned === 450 && left(groceries, 141.45),
+  'groceries: independently observed 212.40 + 96.15 = 308.55 spent, plan 450, own room 141.45');
 ok(JSON.stringify(reconOf(cur, 'groceries')) === JSON.stringify([['Synthetic grocer', 212.4], ['Synthetic market', 96.15]]),
   'Groceries opens to its two transactions by payee');
-ok(near(rowOf(cur, 'fuel').spent, 74.20) && near(rowOf(cur, 'fuel').remaining, 85.80)
-  && near(rowOf(cur, 'restaurants').spent, 38.75) && near(rowOf(cur, 'restaurants').remaining, 81.25),
+ok(near(rowOf(cur, 'fuel').spent, 74.20) && left(rowOf(cur, 'fuel'), 85.80)
+  && near(rowOf(cur, 'restaurants').spent, 38.75) && left(rowOf(cur, 'restaurants'), 81.25),
   'fuel 74.20 of 160 and dining 38.75 of 120');
 const other = rowOf(cur, 'other-spending');
 ok(near(other.spent, 22.99) && other.planned === null && other.remaining === null
@@ -118,9 +126,9 @@ ok(near(other.spent, 22.99) && other.planned === null && other.remaining === nul
 ok(near(cur.householdBudget.reduce((sum, row) => sum + row.spent, 0), 444.49)
   && near(cur.budgetProgress.household.actual.amount, 444.49),
   'spent 444.49 includes Other spending once; plan 730 is the three category targets');
-ok(near(cur.fromTodayFunding.remainingHousehold, 308.5)
-  && near(cur.householdBudget.filter(row => row.remaining !== null).reduce((sum, row) => sum + row.remaining, 0), 308.5),
-  'dated remaining (450 - 308.55) + (160 - 74.20) + (120 - 38.75) = 308.50 stays separate from the 444.49 spent');
+ok(near(cur.fromTodayFunding.remainingHousehold, 285.51)
+  && near(cur.householdBudget.filter(row => row.remaining !== null).reduce((sum, row) => sum + row.remaining, 0), 285.51),
+  'dated remaining of the one pot, 730 - 444.49 = 285.51, stays separate from the 444.49 spent');
 ok(cur.householdBudget.filter(row => row.planned !== null && row.spent !== null).length === 3
   && cur.householdBudget.every(row => !(row.overspend > 0)),
   'all three known categories are within plan');
@@ -139,13 +147,25 @@ ok(JSON.stringify(progress.bills.actual.evidence.map(row => [row.id, row.actual,
 ok(cur.remainingBills === 265 && cur.fromTodayFunding.operatingBills === 265,
   'remaining bills 120 + 60 + 85 = 265 is the figure the bills list and the cash plan both use');
 
+console.log('\n=== a bill with no payment history ===');
+{
+  // The same household without July's payment. The name, account and day of August's 1,400 do not settle the mortgage on their own
+  // (lead ruling, D147): it stays due and wholly reserved, 1,400 + 120 + 60 + 85 = 1,665. No bill deduction moves.
+  const view = periodAt(publish(fx.served()), CURRENT);
+  const mortgage = view.bills.find(row => row.id === 'mortgage') || {};
+  ok(mortgage.status === 'still due' && mortgage.actual === null && mortgage.remaining === 1400,
+    'the mortgage stays due and carries no paid amount', JSON.stringify([mortgage.status, mortgage.actual, mortgage.remaining]));
+  ok(view.paidBills === 0 && view.remainingBills === EXPECT.bills && view.periodBillLoad === EXPECT.bills,
+    'nothing is paid; all 1,665 stays reserved', JSON.stringify([view.paidBills, view.remainingBills, view.periodBillLoad]));
+}
+
 console.log('\n=== historical spending and bill summaries ===');
 const hist = periodAt(advice, HISTORY);
 ok(hist.lookback === true && hist.timelineRole === 'past'
   && ['groceries', 'fuel', 'restaurants'].every(id => rowOf(hist, id).spent === null)
   && hist.budgetProgress.household.actual.amount === null && hist.budgetProgress.household.actual.trust === 'unavailable',
   'Jul 31-Aug 13 omitted observations stay unavailable (null, unavailable), not counted $0 observed history');
-const hydroAdvice = publish(fx.served({ historicalHydroDay: 5 }));
+const hydroAdvice = publish(served({ historicalHydroDay: 5 }));
 const hydroPeriod = periodAt(hydroAdvice, HISTORY);
 ok(hydroPeriod && hydroPeriod.remainingBills === 0 && hydroPeriod.totalBillsThisPeriod === 120
   && hydroPeriod.bills.some(row => row.id === 'hydro' && row.date === '2026-08-05'
@@ -162,31 +182,31 @@ ok(next.projected === true && next.lookback === false && next.budgetProgress.hou
 console.log('\n=== signed deficits, overflow and known zero income on the financial path ===');
 {
   const { cur: deficit } = published({ periodInternet: 1800 });
-  // 4,050 income - (1,400 + 120 + 60 + 1,800) bills = 670; 670 - 752.99 household = -82.99.
+  // 4,050 income - (1,400 + 120 + 60 + 1,800) bills = 670; 670 - 730 household = -60.
   ok(deficit.totalBillsThisPeriod === 3380 && deficit.afterBills === 670,
     'synthetic observations produce the independent 3,380 bill load and 670 after bills');
-  ok(deficit.balanceAfterDeductions === -82.99 && deficit.balanceAfterDeductionsTrust === 'estimated'
-    && deficit.stackSummary.surplus.amount === -82.99,
-    'the -82.99 final balance keeps its sign');
+  ok(deficit.balanceAfterDeductions === -60 && deficit.balanceAfterDeductionsTrust === 'estimated'
+    && deficit.stackSummary.surplus.amount === -60,
+    'the -60 final balance keeps its sign');
   ok(deficit.budgetProgress.income.actual.amount === 2600 && deficit.budgetProgress.income.planned.amount === 4050,
     'received/original-plan income progress remains independent of a deficit balance');
   ok(near(deficit.budgetProgress.household.actual.amount, 444.49) && deficit.budgetProgress.household.planned.amount === 730,
     'incurred/original-plan household progress stays independent of the reserve deduction and balance sign');
   const overflow = published({ periodInternet: 10000 }).cur;
-  ok(overflow.balanceAfterDeductions === -8282.99 && overflow.afterBills === 4050 - (1400 + 120 + 60 + 10000),
-    'a known -8,282.99 beyond the -4,050 axis stays a known signed amount, not an unavailable one');
+  ok(overflow.balanceAfterDeductions === -8260 && overflow.afterBills === 4050 - (1400 + 120 + 60 + 10000),
+    'a known 4,050 - 11,580 - 730 = -8,260 beyond the -4,050 axis stays a known signed amount, not an unavailable one');
   const zero = published({ zeroIncome: true }).cur;
   ok(zero.available === 0 && zero.incomeTrust === 'calculated' && zero.budgetProgress.income.planned.amount === 0
     && zero.budgetProgress.income.actual.amount === 0,
     'no invented salary receipt: zero income remains a published known zero');
-  ok(zero.afterBills === -1665 && zero.balanceAfterDeductions === -2417.99,
-    'zero-income deficit independently reconciles 0 - 1,665 - 752.99 = -2,417.99');
+  ok(zero.afterBills === -1665 && zero.balanceAfterDeductions === -2395,
+    'zero-income deficit independently reconciles 0 - 1,665 - 730 = -2,395');
 }
 
 console.log('\n=== real historical Forecast publications never become an actionable all-clear ===');
 for (const coverage of ['missing', 'partial', 'truncated', 'full', 'posted-only']) {
   for (const settlement of ['unverified', 'paid']) {
-    const historyAdvice = publish(fx.historical(coverage, settlement));
+    const historyAdvice = publish(fx.historical(coverage, settlement, { mortgagePaidBefore: true }));
     const period = periodAt(historyAdvice, HISTORY);
     const label = `${coverage}/${settlement}`;
     ok(period && period.lookback === true && period.timelineRole === 'past',
@@ -248,20 +268,20 @@ ok(publication.amount !== EXPECT.available, 'the Current balance does not aggreg
 const protectedPath = advice.paydayAllocation.protectedPath;
 ok(protectedPath.status === 'calculated' && protectedPath.allocated > EXPECT.floor && protectedPath.allocated === protectedPath.wanted,
   'Keep is the published protected-path allocation, including future needs beyond the cash floor, never the floor itself');
-ok(today.requiredOperatingCash === 873.5 && today.availableNow === 501.5 && today.operatingShortfall === 0,
-  'Today funding includes dining: keep 265 + 308.50 + 300 = 873.50; capacity 1375 - 873.50 = 501.50');
+ok(near(today.requiredOperatingCash, 850.51) && near(today.availableNow, 524.49) && today.operatingShortfall === 0,
+  'Today funding keeps the rest of the one pot: 265 + 285.51 + 300 = 850.51; capacity 1375 - 850.51 = 524.49');
 ok(today.requiredOperatingCash === today.operatingBills + today.remainingHousehold + advice.buffer
   && near(today.currentCash - today.requiredOperatingCash, today.availableNow),
   'the published cash plan reconciles to its own parts');
 {
-  const negative = publish(fx.served({ spendingCash: -50, savingsCash: 8000 }));
+  const negative = publish(served({ spendingCash: -50, savingsCash: 8000 }));
   const negativePublication = negative.paydayAllocation.currentBalancePublication;
   ok(negativePublication.amount === 1215 && negative.defaultView.currentBalancePublication.amount === 1215
     && negativePublication.accountId === 'chequing-a',
     'Current balance remains Bills-only when the daily-spending account is negative and savings are large');
   const negativeCurrent = periodOf(negative, 'current');
   ok(JSON.stringify(reconOf(negativeCurrent, 'groceries')) === JSON.stringify([['Synthetic grocer', 212.4], ['Synthetic market', 96.15]])
-    && negativeCurrent.fromTodayFunding.remainingHousehold === 308.5,
+    && near(negativeCurrent.fromTodayFunding.remainingHousehold, 285.51),
     'daily-spending transactions remain household actuals and future obligations despite its negative balance');
 }
 
@@ -283,7 +303,7 @@ console.log('\n=== C5: an estimated Bills balance is never shown as provider-con
 // balance, 1,215.00) and the rule itself.
 console.log('\n=== C5 follow-up: a bank-observed Bills balance is not shown as an estimate ===');
 {
-  const obsData = fx.served({ observedEstimatedBills: true });
+  const obsData = served({ observedEstimatedBills: true });
   const obsRow = obsData.plan.startingCash.breakdown.find(row => row.id === 'chequing-a');
   const obsPub = publish(obsData).paydayAllocation.currentBalancePublication;
   ok(obsData.liveOverlay && obsData.liveOverlay.applied === true && obsRow.confidence !== 'estimated',
@@ -294,28 +314,32 @@ console.log('\n=== C5 follow-up: a bank-observed Bills balance is not shown as a
 
 {
   const over = published({ groceriesExtra: 200 }).cur;
-  // 212.40 + 96.15 + 200 = 508.55 groceries, above the 450 target.
-  // Hold = 508.55 + 160 + 120 + 22.99 = 811.54; final = 4050 - 1665 - 811.54.
-  ok(over.budgetHold === 811.54 && over.balanceAfterDeductions === 1573.46
+  // 212.40 + 96.15 + 200 = 508.55 groceries, above its 450 target, but the pot has spent 644.49 of 730: still inside it.
+  ok(over.budgetHold === 730 && over.balanceAfterDeductions === EXPECT.final
     && near(over.budgetProgress.household.actual.amount, 644.49) && over.budgetProgress.household.planned.amount === 730,
-    'observed grocery overrun raises the published household reserve and reduces the final balance by 58.55');
-  ok(over.fromTodayFunding.remainingHousehold === 167.05 && rowOf(over, 'groceries').overspend > 0
+    'a grocery overrun inside the pot takes nothing more off: 730 held, 644.49 spent');
+  ok(near(over.fromTodayFunding.remainingHousehold, 85.51) && rowOf(over, 'groceries').overspend > 0
     && JSON.stringify(reconOf(over, 'groceries').map(row => row[1])) === JSON.stringify([212.4, 96.15, 200]),
-    'the observed overrun stays in transaction evidence; remaining household is 0 groceries + 85.80 fuel + 81.25 dining');
+    'the observed overrun stays in transaction evidence; the pot has 730 - 644.49 = 85.51 left');
+  // 200 more: 844.49 spent, 114.49 beyond the pot. Final = 4,050 - 1,665 - 844.49 = 1,540.51.
+  const beyond = published({ groceriesExtra: 400 }).cur;
+  ok(near(beyond.budgetHold, 844.49) && near(beyond.balanceAfterDeductions, 1540.51) && near(beyond.stackSummary.surplus.amount, 1540.51)
+    && near(beyond.fromTodayFunding.remainingHousehold, 0),
+    'an overrun beyond the pot comes off once: 844.49 held, final 1,540.51, nothing left to spend');
 }
 
 console.log('\n=== funding: today, payday and the capacity walk ===');
 for (const coverage of ['missing', 'partial', 'truncated', 'full', 'posted-only']) {
   for (const settlement of ['unverified', 'paid']) {
-    const fundingAdvice = publish(fx.fundingHistorical(coverage, settlement));
+    const fundingAdvice = publish(fx.fundingHistorical(coverage, settlement, { mortgagePaidBefore: true }));
     const current = periodOf(fundingAdvice, 'current');
     const label = `${coverage}/${settlement}`;
     const ready = !['truncated', 'posted-only'].includes(coverage);
     ok(current.remainingBills === 265, `${label}: actual observation settlement publishes 265 remaining bills`);
     ok(ready ? current.fromTodayFunding.status === 'ready' && current.fromTodayFunding.operatingBills === 265
-      && current.fromTodayFunding.availableNow === 501.50
+      && near(current.fromTodayFunding.availableNow, 524.49)
       : current.fromTodayFunding.status === 'unavailable' && current.fromTodayFunding.availableNow == null,
-      `${label}: independent capacity 1375 - 265 - 308.50 - 300 = 501.50; incomplete current observations withhold it`);
+      `${label}: independent capacity 1375 - 265 - 285.51 - 300 = 524.49; incomplete current observations withhold it`);
     ok(current.plannedCostFunding.status === 'unavailable' && current.plannedCostFunding.contribution === null
       && current.plannedCostFunding.trust === 'unavailable',
       `${label}: policy before confirmation withholds the daily offer (no contribution is published)`);
@@ -324,7 +348,7 @@ for (const coverage of ['missing', 'partial', 'truncated', 'full', 'posted-only'
   }
 }
 {
-  const undated = publish(fx.served({ withUndatedCost: true }));
+  const undated = publish(served({ withUndatedCost: true }));
   const undatedCurrent = periodOf(undated, 'current');
   const schedule = undatedCurrent.paydaySchedule;
   const unscheduled = schedule.unscheduled.find(row => row.id === 'fixture-undated') || {};
@@ -351,7 +375,7 @@ console.log('\n=== compact savings contribution evidence ===');
 
 console.log('\n=== independent payday undated roster ===');
 for (const coverage of ['full', 'truncated', 'posted-only']) {
-  const data = fx.served({ withUndatedCost: true });
+  const data = served({ withUndatedCost: true });
   if (coverage === 'truncated') data.liveOverlay.currentPeriodActuals.transactionCoverage = 'truncated';
   if (coverage === 'posted-only') data.liveOverlay.currentPeriodActuals.pendingCoverage = 'unknown';
   const current = periodOf(publish(data), 'current');
@@ -366,7 +390,7 @@ for (const coverage of ['full', 'truncated', 'posted-only']) {
 
 console.log('\n=== withheld savings proposals ===');
 {
-  const withheldAdvice = publish(fx.served({ withheldSavings: true }));
+  const withheldAdvice = publish(served({ withheldSavings: true }));
   const inventory = withheldAdvice.savingsInventory;
   const poolA = inventory.pools.find(row => row.id === 'reserve-a') || {};
   const poolB = inventory.pools.find(row => row.id === 'reserve-b') || {};
@@ -408,7 +432,7 @@ console.log('\n=== current plan unavailable ===');
   ok(['available', 'afterBills', 'budgetHold', 'balanceAfterDeductions', 'totalBillsThisPeriod'].every(key => active[key] === null)
     && active.balanceAfterDeductionsTrust === 'unavailable' && active.stackSummary.surplus.amount === null,
     'no pay-period figures are published when the plan is unavailable');
-  ok(!JSON.stringify(active).includes('1632.01'), 'the active period carries no stale final balance');
+  ok(!JSON.stringify(active).includes(':' + EXPECT.final), 'the active period carries no stale final balance under any name');
 }
 
 console.log('\n=== known deficit is not unknown ===');
@@ -417,7 +441,7 @@ console.log('\n=== known deficit is not unknown ===');
   const DEFICIT = {
     income: 2600 + 1450,
     bills: 1400 + 120 + 60 + 85 + 5000,
-    household: 450 + 160 + 120 + 22.99,
+    household: 450 + 160 + 120, // the one pot: 730 planned, 444.49 spent
   };
   DEFICIT.afterBills = DEFICIT.income - DEFICIT.bills;
   DEFICIT.final = Math.round((DEFICIT.afterBills - DEFICIT.household) * 100) / 100;
@@ -473,14 +497,14 @@ console.log('\n=== outgoing e-transfer review: Forecast still publishes the revi
 {
   // Owner screenshots: the "Outgoing e-transfers" section no longer prints on the Budget page. Forecast still
   // publishes the review list (the bell's transaction review reads it).
-  const etAdvice = publish(fx.served({ etransfer: true }));
+  const etAdvice = publish(served({ etransfer: true }));
   const review = etAdvice.currentPeriodAction.outgoingETransfers;
   ok(review.count === 1 && review.items.length === 1 && review.items[0].amount === 75,
     'Forecast publishes exactly the one flagged row for the fixture packet (publication untouched)');
   const published3 = JSON.stringify(etAdvice);
   ok(!published3.includes('SEND E-TFR') && !published3.includes('Synthetic recipient'),
     'no raw descriptor or payee text reaches the published advice');
-  ok(publish(fx.served()).currentPeriodAction.outgoingETransfers.count === 0, 'a packet with no e-transfer publishes none');
+  ok(publish(served()).currentPeriodAction.outgoingETransfers.count === 0, 'a packet with no e-transfer publishes none');
 }
 
 console.log('\n=== published figure trust ===');
@@ -501,7 +525,7 @@ async function stackPage() {
     const m = new RegExp(`<span class="n" data-source="${source.replace(/\./g, '\\.')}"( data-unpublished="true")?>([^<]*)</span>`).exec(html);
     return m ? { unpublished: !!m[1], text: m[2] } : null;
   };
-  const page = await loadStackPage({ data: fx.served() });
+  const page = await loadStackPage({ data: served() });
   ok(page.status() === 'rendered' && page.selectedKey() === CURRENT, 'the Stack page renders the current Aug 14 window');
   const shown = page.context().recommendation.payPeriodViews.find(row => row.start === CURRENT);
   ok(shown.balanceAfterDeductions === EXPECT.final && shown.budgetHold === EXPECT.household

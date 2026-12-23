@@ -254,7 +254,7 @@ console.log('5. Mutants: each must fail a check above');
   ok(rejects(head), 'MUTANT: a head that is not the sum of the rows is caught', head.head);
   const line = completed(real, swap('public/stack-waterfall.js', 'ROW_SIDE(rowTotals.paid)', 'ROW_SIDE(rowTotals.total)'));
   ok(rejects(line), 'MUTANT: a Credit line that prints its total twice is caught', line.line);
-  const past = completed(real, swap('public/stack-waterfall.js', "(view.role === 'active' || view.role === 'lookback')", "(view.role === 'active')"));
+  const past = completed(real, swap('public/stack-waterfall.js', "view.role === 'active' || view.role === 'lookback' ? view.stackSummary", "view.role === 'active' ? view.stackSummary"));
   ok(rejects(past), 'MUTANT: a finished period without the pair on its Credit line is caught', past.line);
   const row = completed(real, swap('public/stack-credit.js', 'x: row.paid, target: row.total', 'x: row.total, target: row.total'));
   ok(rejects(row), 'MUTANT: a card row that prints its total as paid is caught', JSON.stringify([...row.tiles]));

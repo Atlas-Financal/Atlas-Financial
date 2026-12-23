@@ -39,6 +39,8 @@ function cashWorld(transactions, { links = [link()], pool = true, window, asOf, 
     plan.opening.representedEvents = [{ id: 'payroll', date: '2026-10-09' }];
     if (editPlan) editPlan(plan);
   };
+  // Each world is its own household: the harness must not hand it the previous world's saved close.
+  H.resetCaptures();
   const result = H.dataOf(w);
   if (result.error) throw result.error;
   return result.data;
@@ -56,8 +58,8 @@ function read(data, qualifiedAmounts) {
   const advice = F.recommend(plan, asOf, opts);
   const period = advice.payPeriodViews.find(row => row.role === 'active');
   const pub = F.savingsFundingPublication(advice.savingsFunding, { asOf, advice });
-  return { advice, period, pub, classOf(amount) {
-    const tx = packet.transactions.find(row => row.amount === amount);
+  return { advice, period, pub, classOf(amount, date) {
+    const tx = packet.transactions.find(row => row.amount === amount && (date === undefined || row.date === date));
     return F.classifyCurrentPeriodTransaction(tx, plan, { packet });
   }, packet };
 }
@@ -68,7 +70,11 @@ const cost = result => result.pub.rows.find(row => row.key === 'commitment:trip'
 
 {
   const bill = H.lm({ date: '2026-10-12', amount: 40, account: 'chequing-a', payee: 'Invented utility', ...tag });
+  // An earlier payment of the same bill, so its payee settles this one (OD-050; without history, note or link the bill stays due:
+  // lead ruling, D147, checked below).
+  const earlier = H.lm({ date: '2026-09-28', amount: 40, account: 'chequing-a', payee: 'Invented utility' });
   const txs = [
+    earlier,
     purchase({ ...tag, pending: true, raw: { plaid_metadata: { transaction_id: 'invented-authorization' } } }),
     purchase({ ...tag, raw: { plaid_metadata: { transaction_id: 'invented-posting', pending_transaction_id: 'invented-authorization' } } }),
     purchase({ ...tag, amount: -30, date: '2026-10-12', payee: 'Invented refund' }),
@@ -84,17 +90,23 @@ const cost = result => result.pub.rows.find(row => row.key === 'commitment:trip'
   assert.equal(attributed.packet.transactions.filter(tx => tx.amount === 100).length, 1,
     'provider-confirmed pending replacement leaves one posting');
   for (const amount of [100, -30, 55]) assert.equal(attributed.classOf(amount).kind, 'savings-item');
-  assert.equal(attributed.classOf(40).kind, 'bill', 'a tagged bill retains its existing settlement identity');
+  assert.equal(attributed.classOf(40, '2026-10-12').kind, 'bill', 'a tagged bill retains its existing settlement identity');
   assert.deepEqual([budgetRow(attributed, 'groceries').spent, budgetRow(attributed, 'other-spending').spent], [15, 20]);
   assert.deepEqual([budgetRow(unlinked, 'groceries').spent, budgetRow(unlinked, 'other-spending').spent], [70, 120]);
   assert.deepEqual(householdAmounts(attributed).sort((a, b) => a - b), [15, 20], 'the similar untagged purchases still appear');
-  // Independent cash proof: 100 - 30 + 55 = 125 on the item; budget holds 300 + 100 + 20.
-  // #1804 (Dale): the tagged spending is paid from the item's pot, so the
-  // current-period close is 2,000 + 1,400 - 40 - 420 = 2,940, with no item term.
+  // Independent cash proof: 100 - 30 + 55 = 125 on the item. Budget is one pot (Amendment 3.7): 300 + 100 = 400 planned,
+  // 15 + 20 = 35 spent, so 400 is held and the unplanned 20 is inside it.
+  // #1804: the tagged spending is paid from the item's pot, so the
+  // current-period close is 2,000 + 1,400 - 40 - 400 = 2,960, with no item term.
   const terms = attributed.period.plannedPeriodCloseTerms;
   assert.deepEqual([terms.periodBillLoad, terms.budgetHold, terms.savingsItemSpending, attributed.period.plannedPeriodClose],
-    [40, 420, undefined, 2940]);
-  assert.equal(attributed.period.balanceAfterDeductions, 940);
+    [40, 400, undefined, 2960]);
+  assert.equal(attributed.period.balanceAfterDeductions, 960);
+  const billOf = result => result.period.bills.find(row => row.id === 'ordinary-bill' && row.date === '2026-10-12');
+  assert.deepEqual([billOf(attributed).status, billOf(attributed).remaining], ['PAID', 0]);
+  const noHistory = read(cashWorld(txs.slice(1)), [100, -30, 55]);
+  assert.deepEqual([billOf(noHistory).status, billOf(noHistory).remaining, noHistory.period.plannedPeriodCloseTerms.periodBillLoad],
+    ['still due', 40, 40], 'its name alone settles nothing: the bill stays due and wholly reserved');
   assert.equal(attributed.advice.savingsFunding.stock.reportedStock.amount, 1000);
   assert.equal(cost(attributed).confirmedLinkedPaid.amount, null, 'tag evidence supplies no proof of Paid');
   assert.equal(cost(attributed).taggedSpend.amount, 125);
@@ -178,9 +190,12 @@ function taggedCardWorld(rows) {
   assert.deepEqual([cost(closed).taggedSpend.amount, cost(closed).confirmedLinkedPaid.amount,
     budgetRow(closed, 'other-spending').spent, closed.period.plannedPeriodCloseTerms.savingsItemSpending],
   [0, 100, 100, undefined], 'the expired tag supplies no Budget membership');
+  // One tag per savings item (OD-062): a category link alone makes no goal purchase, so with the tag expired the 100 is Budget
+  // spending, exactly as without the category link.
   assert.deepEqual([cost(independent).taggedSpend.amount, cost(independent).confirmedLinkedPaid.amount,
-    independent.classOf(100).kind, independent.period.plannedPeriodCloseTerms.savingsItemSpending],
-  [0, 100, 'savings-item', 100], 'an independently qualified category still owns the spending');
+    budgetRow(independent, 'other-spending').spent, independent.period.plannedPeriodCloseTerms.savingsItemSpending],
+  [0, 100, 100, undefined], 'a category link alone does not own the spending');
+  assert.notEqual(independent.classOf(100).kind, 'savings-item');
   assert.equal(independent.period.plannedPeriodClose, closed.period.plannedPeriodClose, 'either ownership deducts the charge once');
 }
 

@@ -10,7 +10,8 @@
 // did this card payment come from?" row, and every figure built on card
 // coverage carries an estimated tag (the #1358 machinery). A near cash leg
 // that cannot pair (contradicting evidence), or any other card issue, still
-// withholds; a pending credit withholds exactly as before. Invented numbers
+// withholds; one whose ledger note names another card pays that card (OD-044)
+// and withholds nothing here. A pending credit withholds exactly as before. Invented numbers
 // only; every expected figure is hand-derived.
 //
 // World (test/fixtures/card-coverage-aggregate-world.js): payday anchor
@@ -106,7 +107,8 @@ function tags(advice) {
   return out;
 }
 const RANK = { estimated: 1, calculated: 2, confirmed: 3, verified: 4 };
-const degradedShape = (s, why, { amount = 105, count = 1, basis = BASIS } = {}) => {
+// permission: false is the same shape beside a card payment nobody has named: no spending permission (amendment 3.3, 4; ruling D161).
+const degradedShape = (s, why, { amount = 105, count = 1, basis = BASIS, permission = true } = {}) => {
   check(s.observed.data.liveOverlay.operatingPlan === 'live', why + ': the plan stays live');
   check(s.coverage.status === 'ready' && codes(s).length === 0, why + ': coverage published, no withholding issue');
   check(s.coverage.trust === 'estimated' && s.coverage.estimateBasis === basis, why + ': coverage is an estimate, basis ' + basis);
@@ -116,9 +118,14 @@ const degradedShape = (s, why, { amount = 105, count = 1, basis = BASIS } = {}) 
   if (count === 1) check(rows[0].amount === amount, why + ': the row names the amount');
   check(!s.coverage.payments.some(p => p.status === 'reconciled' && p.amount === amount), why + ': the credit pays no card');
   const f = s.period.fromTodayFunding;
-  check(f.availableNow != null && f.trust === 'estimated' && f.estimateCause === 'card-coverage',
-    why + ': available now is published and estimated, card coverage its only cause');
-  check(s.period.plannedPeriodClose != null && s.period.plannedPeriodCloseTrust === 'estimated', why + ': the close is estimated');
+  if (permission) {
+    check(f.availableNow != null && f.trust === 'estimated' && f.estimateCause === 'card-coverage',
+      why + ': available now is published and estimated, card coverage its only cause');
+    check(s.period.plannedPeriodClose != null && s.period.plannedPeriodCloseTrust === 'estimated', why + ': the close is estimated');
+  } else {
+    check(f.availableNow === null && f.reason === 'Card payments to match', why + ': available now is blank and says why');
+    check(s.period.plannedPeriodClose === null, why + ': the close is blank');
+  }
   const pa = s.advice.paydayAllocation;
   check(pa.paydayShellTrust.available === 'estimated' && pa.extraDebt.status === 'unavailable' && pa.movable == null
     && pa.protectedPath.status === 'unavailable', why + ': payday available estimated; money-moving proposals wait');
@@ -189,11 +196,12 @@ console.log('3. Same class, other shapes');
   check(two.coverage.reservedCash === 120, 'both purchases stay reserved (80 + 40)');
   atMostTruth(two, run(world([purchase, ['card2', 40, null, 'purchase']], { twoCards: true })), 'second card vs no credit');
   // A debit and a credit a cent apart never pair: both To confirm (#1358).
-  // Bills 500 - 105 = 395; 395 - 80 - 70 - 25 = 220.
+  // The 105 nobody has named comes off Surplus once and gives no permission (amendment 3.3, 1, 2 and 4): 1000 - 150 - 105 = 745,
+  // the 25 minimum inside the 80 bought (amendment 3.8). Available now was 395 - 80 - 70 - 25 = 220.
   const apart = run(world([purchase, cashLeg(105), credit(104.99)]));
-  degradedShape(apart, 'a cent apart from a debit', { amount: 104.99, basis: 'card-coverage-rows-unconfirmed' });
-  check(apart.coverage.toConfirm.length === 2 && apart.period.fromTodayFunding.availableNow === 220,
-    'a cent apart: two rows, available now 220 (got ' + apart.period.fromTodayFunding.availableNow + ')');
+  degradedShape(apart, 'a cent apart from a debit', { amount: 104.99, basis: 'card-coverage-rows-unconfirmed', permission: false });
+  check(apart.coverage.toConfirm.length === 2 && apart.period.stackSummary.surplus.amount === 745,
+    'a cent apart: two rows, Surplus 745 (got ' + apart.period.stackSummary.surplus.amount + ')');
   atMostTruth(apart, run(world([purchase, cashLeg(105), credit(105)])), 'a cent apart vs paired');
   // Beside an unconfirmed-purpose credit (#1367): the combined basis.
   const mixed = run(world([purchase, credit(), ['card', -30, null, 'credit',
@@ -213,8 +221,15 @@ console.log('4. Still withheld, or unchanged, exactly as before');
   check(nonTd.coverage.status === 'unavailable' && codes(nonTd).includes('coverage-payment-source-unconfirmed')
     && nonTd.coverage.trust === undefined, 'a near non-TD debit that cannot pair: withheld');
   const otherCard = run(world([purchase, cashLeg(105, { notes: 'card payment: TD Cash Back Visa ...9999' }), credit()]));
-  check(otherCard.coverage.status === 'unavailable' && codes(otherCard).includes('coverage-payment-source-unconfirmed'),
-    'a near debit whose note names another card: withheld');
+  // The ledger note wins (OD-044): the 105 paid the other card, where nothing was bought, so it comes off once (amendment 3.11), and the
+  // credit here only still needs its own source. This card keeps its 80 and its 25: available now 395 - 80 - 70 - 25 = 220, Surplus
+  // 1000 - 150 - 105 = 745 (the 25 inside the 80, amendment 3.8). It withheld everything before.
+  check(otherCard.coverage.status === 'ready' && codes(otherCard).length === 0 && otherCard.coverage.reservedCash === 80
+    && JSON.stringify(otherCard.coverage.toConfirm.map(r => [r.basis, r.amount])) === JSON.stringify([[BASIS, 105]]),
+  'a near debit whose note names another card: only the credit is asked about, the 80 stays reserved');
+  check(otherCard.period.fromTodayFunding.availableNow === 220 && otherCard.period.stackSummary.surplus.amount === 745,
+    'a near debit whose note names another card: available now 220, Surplus 745 (got ' + otherCard.period.fromTodayFunding.availableNow
+    + ', ' + otherCard.period.stackSummary.surplus.amount + ')');
   const other = run(world([purchase, credit(), ['card', 30, null, 'purchase', { is_pending: null }]]));
   check(other.coverage.status === 'unavailable' && codes(other).includes('coverage-payment-source-unconfirmed')
     && codes(other).length > 1 && other.coverage.toConfirm === undefined, 'beside another card issue: withheld, both listed');
