@@ -21,7 +21,7 @@
   REFUND_LABELS, actualsCoverageState, addDays, cardMinimumPaidFrom, applyCapturedPeriodHistory, assetRows, atLeast, below,
   billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billOccurrenceCashAmount, billPaymentVerified, billScheduleDisplayTrust,
   billsAccountRowEstimated, budgetAllowanceDays, budgetBreakdown, budgetSavingsCashSeed, calendarBillSections, calendarIncomeSections,
-  canAutoCoverOpeningGap, capturedHistoryRecords, cardCoverageNoAdvice, cardCoverageState, cardCoverageTrust,
+  canAutoCoverOpeningGap, capturedHistoryRecords, cardCoverageNoAdvice, cardCoverageState, cardCoverageTrust, coverageRowCard,
   cardEstimateCause, cardMatchPeriodRemaining, cardMinimumState, cardStrictEstimateBasis, cashWalkDate,
   categoryCommittedActual, categoryRemainingClaimFrom, categorySpendingTrends, classifyCurrentPeriodTransaction, commitmentCashDate,
   commitmentFlexibility, commitmentSettledBy, composePayPeriodTimeline, confidenceOrEstimated,
@@ -2568,7 +2568,7 @@
           if (left > 0 && couldBePaid(row, left)) missing++;
           evidence.push({ id: row.id || null, date: row.date, actual,
             settlement: row.settlement, status: row.status, ...(left > 0 ? { unpaid: row.remaining } : {}) });
-        } else if (past && complete && scheduledDate && finite(row.planned) && (receiptCoverage ||= cardCoverageState(plan, asOf, opts)).status === 'ready'
+        } else if (past && complete && scheduledDate && finite(row.planned) && coverageRowCard.finishedCoverage(receiptCoverage ||= cardCoverageState(plan, asOf, opts), period.start).status === 'ready'
             && receiptCoverage.minimumCoverage?.some(paid => paid.sentWhole && !paid.carriedFrom && paid.obligationId === row.id && paid.scheduledDate === scheduledDate)) {
           // Money for the whole minimum left in this period, part of it before the statement closed. That part settles nothing: it stays
           // owing on the bill and is carried once (OD-055). The period itself is known.

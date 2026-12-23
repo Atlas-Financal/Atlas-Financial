@@ -18,7 +18,7 @@
   billOccurrenceRequirementUnknown, billOffPaydayWaterfall, billPricedPerOccurrence, billRowsAmountUnknown,
   billsAccountPeriodBalance, incomeDepositAccountId, budgetAllowanceDays, budgetTargetNeverSet, budgetRowRemaining, budgetSavingsCashSeed, calendarBillSections,
   calendarIncomeContribution, calendarIncomeSections, calendarOccurrenceRepresented, calendarPeriodPurchases,
-  independentCardPlan, minimumPurchaseOffsets, unresolvedDisplayDebit, cardCoverageAnnotation, cardCoverageHolderFor, cardCoverageState, cardCoverageTrust, cardEstimateCause,
+  independentCardPlan, minimumPurchaseOffsets, unresolvedDisplayDebit, cardCoverageAnnotation, cardCoverageHolderFor, cardCoverageState, cardCoverageTrust, cardEstimateCause, coverageRowCard,
   cardMatchEstimateEligible, cardMatchPeriodRemaining, cardMatchQualification, cardMinimumState,
   cardMinimumUnreadableNames, cardReserveShortfallDisclosure, cardStrictEstimateBasis, cardTargetBeyondMinimum,
   cashWalkDate, classifyCurrentPeriodTransaction, commitmentCashDate, commitmentFlexibility,
@@ -257,6 +257,8 @@
     // or cycle. Older/ambiguous liabilities still govern the trust of each row.
     const cardCoverage = useActuals && packet
       ? reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay }) : null;
+    // A finished period reads its purchases as the ledger left them, whatever Bills holds today (Amendment 3.1-2).
+    const finished = lookback && cardCoverage ? coverageRowCard.finishedCoverage(cardCoverage.publication, windowStart) : null;
     const reconById = new Map();
     const groupsToConfirmByRow = new Map();
     const pendingGroupCardsByRow = new Map();
@@ -346,7 +348,7 @@
         const row = reconTxFrom(capped, cls, { pendingPostedDuplicate: isDuplicate,
           pendingAmountEstimated,
           cardPurchaseCoverage: amt > 0 && isRevolvingCardAccount(tx)
-            ? cardCoverageAnnotation(tx, cardCoverage) : null });
+            ? cardCoverageAnnotation(tx, finished?.annotations ? finished : cardCoverage) : null });
         // Both facts count (Dale, 2026-11-30; #1760): the category decides the row, and an owner tag also counts the
         // purchase toward that person's allowance. The household counts it once (in the row that carries the plan,
         // else the allowance); the other row shows it in its Spent, listed apart and published as spentCountedElsewhere.
@@ -1222,17 +1224,23 @@
         const { item, row } = matches[0];
         if (!link.id || row.account !== link.account || row.pending !== false || row.date < window.start || row.date > window.end
             || !['resolved', 'awaiting-coverage'].includes(row.cardPurchaseCoverage?.status) || row.cardPurchaseCoverage.savingsFunded !== 0
-            || item.withheldReason || item.recon.some(t => t.amount < 0)) continue;
+            || item.withheldReason) continue;
         const applied = savingsCents(row.amount) - savingsCents(row.cardPurchaseCoverage.remaining, true);
         if (!Number.isSafeInteger(applied) || applied < link.cents) continue;
+        // A refund on this card takes its part out of the Budget row already: only what the row still counts for the card is given back.
+        const onCard = item.id + ' ' + link.account, counted = item.recon.reduce((sum, t) => sum
+          + (t.account === link.account && (t.amount < 0 || t.pending === false) ? savingsCents(t.amount, true) : 0), 0);
+        const cents = Math.min(link.cents, counted - (used.get(onCard) || 0));
+        if (!(cents > 0)) continue;
+        used.set(onCard, (used.get(onCard) || 0) + cents);
         for (const [key, amount] of [[row, applied / 100], [item, item.spent], [bill, bill.amount], [minimum, minimum.amount]]) {
-          const allocated = (used.get(key) || 0) + link.cents;
+          const allocated = (used.get(key) || 0) + cents;
           if (!Number.isSafeInteger(allocated) || allocated > savingsCents(amount)) return 0;
           used.set(key, allocated);
         }
-        total += link.cents;
-        byCard.set(link.account, (byCard.get(link.account) || 0) + link.cents);
-        allByCard.set(link.account, (allByCard.get(link.account) || 0) + link.cents);
+        total += cents;
+        byCard.set(link.account, (byCard.get(link.account) || 0) + cents);
+        allByCard.set(link.account, (allByCard.get(link.account) || 0) + cents);
       }
     }
     return Number.isSafeInteger(total + outside) && total <= savingsCents(budget.hold) ? total + outside : 0;
@@ -2234,7 +2242,7 @@
           cardCoverage.unconfirmedCards || [], displayMinimums) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
       const overlapByCard = new Map(), offsetByCard = new Map(), interestByCard = new Map();
-      const paidOverlap = lookback && cardCredit ? closedMinimumOffset(cardCoverage, window, budget, bills, billLoadParts, overlapByCard, offsetByCard) : 0;
+      const paidOverlap = lookback && cardCredit ? closedMinimumOffset(coverageRowCard.finishedCoverage(cardCoverage, window.start), window, budget, bills, billLoadParts, overlapByCard, offsetByCard) : 0;
       // What an earlier period already took off for a minimum due here is given back in the finished period too (3.11): off once.
       const earlyByCard = lookback && cardCredit ? earlierMinimumCents(beyondTerms?.earlyPaid, billLoadParts?.cardMinimums, paidOverlap ? offsetByCard : new Map()) : new Map();
       const overlap = paidOverlap + [...earlyByCard.values()].reduce((sum, cents) => sum + cents, 0) - (lookback && cardCredit && billLoadParts?.cardMinimums

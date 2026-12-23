@@ -77,6 +77,8 @@
   const pendingDisplayDebits = new WeakMap();
   const minimumPurchaseOffsets = new WeakMap();
   const heldClosePeriods = new WeakMap();
+  // What a finished period reads while today's Bills balance is the only thing withholding the coverage (finishedCoverage).
+  const finishedCoverages = new WeakMap();
   function withCoverageCard(row, card) {
     if (card) coverageRowCards.set(row, card);
     return row;
@@ -2944,6 +2946,8 @@
     // A different unconfirmed movement can add To-confirm detail, never
     // authorize proposals the note-only evidence could not support alone.
     const noteEstimate = billsNoteOnlyPeriods.size > 0 && !issues.length && !verifiedShortfall && !boundedTwin;
+    // Amendment 3.1-2: today's Bills balance is cash status only. It changes nothing a finished period paid or bought.
+    const backingOnly = issues.length > 0 && issues.every(row => row.code === 'coverage-bills-backing-unconfirmed');
     const estimateBasis = !destinationEstimate ? null
       : estimateKinds.length === 1 ? estimateKinds[0] : CARD_ROWS_ESTIMATE_BASIS;
     // Opening carry can fall inside a cycle. Only a corresponding visible
@@ -3120,7 +3124,7 @@
         ? { trust: 'estimated', estimateBasis, estimateReason: CARD_ESTIMATE_REASONS[estimateBasis] } : {}),
       // #2250 / #2005: on the unconfirmed-only path the page says nothing extra: the estimate tag stays internal,
       // so no To-confirm rows (and so no heading or notice) are published.
-      ...(destinationEstimate && !unconfirmedShortfall ? { toConfirm: [...destinationUnconfirmed.map(leg => coverageRowFor({ basis: CARD_DESTINATION_ESTIMATE_BASIS,
+      ...(destinationEstimate && !unconfirmedShortfall || backingOnly && estimateKinds.length ? { toConfirm: [...destinationUnconfirmed.map(leg => coverageRowFor({ basis: CARD_DESTINATION_ESTIMATE_BASIS,
           question: cardPaymentDestinationConflict(leg.tx)
             ? 'To confirm: which card did this pay? Its payee, category and note don\'t agree on one card.'
             : 'To confirm: which card did this pay?',
@@ -3151,14 +3155,24 @@
         : 'uncovered-purchases-carry-until-confirmed-coverage-or-refund' };
     // Each twin copy keeps its withheld marker: neither is shown as a purchase still to cover.
     const twinCopy = row => boundedTwin && twinRefs.includes(row.ref);
-    const annotations = new Map(ledger.map(row => [row.ref, {
-      status: issues.length || twinCopy(row) || cardIssues.has(row.accountId) ? 'unconfirmed' : row.remaining > 0 ? 'awaiting-coverage' : 'resolved',
+    const annotate = (row, held) => [row.ref, {
+      status: held || twinCopy(row) || cardIssues.has(row.accountId) ? 'unconfirmed' : row.remaining > 0 ? 'awaiting-coverage' : 'resolved',
       // A row on a card with its own unconfirmed activity is listed To confirm but is still held in full as owed (the cautious side),
       // so the Bills close that reads it keeps publishing.
-      remaining: issues.length || twinCopy(row) ? null : row.remaining,
+      remaining: held || twinCopy(row) ? null : row.remaining,
       accountLabel: row.accountLabel,
-      ...(aggregate ? { savingsFunded: issues.length || twinCopy(row) || cardIssues.has(row.accountId) ? null : (savingsFundedByRef.get(row.ref) || 0) / 100 } : {}),
-    }]));
+      ...(aggregate ? { savingsFunded: held || twinCopy(row) || cardIssues.has(row.accountId) ? null : (savingsFundedByRef.get(row.ref) || 0) / 100 } : {}),
+    }];
+    const annotations = new Map(ledger.map(row => annotate(row, issues.length > 0)));
+    if (backingOnly) {
+      const { toConfirm } = publication;
+      delete publication.toConfirm;
+      // A payment whose note names an older statement leaves its period as it was: waiting.
+      if (activeCycle) finishedCoverages.set(publication, {
+        olderStatement: new Set((packet.transactions || []).filter(tx => tx?.cardMinimumOlderStatement === true).map(tx => spendingCycle(plan, tx.date)?.start)),
+        read: { status: 'ready', issues: [], ...(toConfirm ? { toConfirm } : {}),
+          annotations: new Map(ledger.filter(row => row.date < activeCycle.start).map(row => annotate(row, false))) } });
+    }
     // A payment that a reversal cut (wholly or partly) is not a receipt (Codex P1, #1316).
     const noteReceipts = notedCreditPairs.filter(pair => !reversedPairs.has(pair)
       && !returnedAfter(pair.card.account, pair.cash.tx.date).length)
@@ -3436,6 +3450,12 @@
   }
 
   reconcileCardPurchases.coverageRowCard = row => coverageRowCards.get(row);
+  // For the FINISHED period that began on `start` only: the coverage as it reads once today's Bills balance is left out. Any other issue
+  // still withholds it.
+  reconcileCardPurchases.coverageRowCard.finishedCoverage = (coverage, start) => {
+    const kept = finishedCoverages.get(coverage);
+    return kept && !kept.olderStatement.has(start) ? { ...coverage, ...kept.read } : coverage;
+  };
   reconcileCardPurchases.minimumPurchaseOffsets = row => minimumPurchaseOffsets.get(row);
   reconcileCardPurchases.independentCardPlan = coverage => independentCardPlans.get(coverage);
   reconcileCardPurchases.closeCardHold = (coverage, start) => heldClosePeriods.get(coverage)?.has(start) === true;
@@ -3445,6 +3465,7 @@
   reconcileCardPurchases.clonePublication = (source, coverageRowTransactions) => {
     const copy = structuredClone(source);
     if (heldClosePeriods.has(source)) heldClosePeriods.set(copy, heldClosePeriods.get(source));
+    if (finishedCoverages.has(source)) finishedCoverages.set(copy, finishedCoverages.get(source));
     if (pendingDisplayDebits.has(source)) pendingDisplayDebits.set(copy, pendingDisplayDebits.get(source));
     if (independentCardPlans.has(source)) independentCardPlans.set(copy, independentCardPlans.get(source));
     if (lastUnbudgetedPrincipal.has(source)) lastUnbudgetedPrincipal.set(copy, lastUnbudgetedPrincipal.get(source));

@@ -398,7 +398,10 @@
           due: due / 100, status: covered === due ? 'covered-by-payment' : 'partial', paymentIds: [], trust: heloc.trust,
           ...(heloc.reasons.length ? { reasons: heloc.reasons } : {}) } };
     }
-    const ledger = ledgerCardMinimum(plan, event, asOf, opts, known);
+    // A finished period's minimum is judged by its own payments, never by today's Bills balance (Amendment 3.1-2).
+    const read = known || probeCardCoverage(plan, asOf, opts), own = spendingCycle(plan, event.date)?.start;
+    const coverage = own && own < spendingCycle(plan, asOf)?.start ? coverageRowCard.finishedCoverage(read, own) : read;
+    const ledger = ledgerCardMinimum(plan, event, asOf, opts, coverage);
     if (ledger && ledger.full) return ledger;
     // The ledger gives no full release: follow Credit's posted paying-side reading when it covers more (#1982).
     const payer = event.carriedRemainder ? null : cardPayingSideCoverage(plan, event, asOf, opts, holder);
@@ -407,7 +410,6 @@
     // A payment the reconciler allocated, and found not to satisfy the minimum (purchase backfill, a household purpose,
     // or one funded from Weekly or the reserve rather than Bills), is not counted here: only a payment the ledger leaves
     // unallocated can release the minimum. The ledger, not an account name here, is the one authority on that.
-    const coverage = known || probeCardCoverage(plan, asOf, opts);
     // Credit's reading is followed only while the ledger is ready (or withholds only over a destination or pair Credit
     // resolves): a ledger withholding over an unconfirmed payment purpose keeps the minimum reserved, as before.
     // The only withholding it looks past is a destination or pair the ledger cannot name, which Credit resolves (OD-044).
