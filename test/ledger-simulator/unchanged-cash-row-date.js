@@ -64,7 +64,13 @@ async function proveUnchangedCashRowDate() {
   assert.equal(row.evidenceDate, day, '#1769: the unchanged Bills row is dated by the reading that confirmed it');
 
   const page = served(still);
-  assert.equal(page.advice.savingsFunding.status, 'ready', '#1769: the savings proposal is published');
+  // By hand: the invented pay is due on the opening day (anchor Oct 9, every 14 days) and the reading is five days later with no pay
+  // posted (the Bills balance equals the opening), so the pay is overdue and held To confirm. No Savings transfer amount may come from
+  // pay nobody has confirmed (amendment 3.3, decision 4), so the proposal is withheld, and the stated reason is the overdue pay: not
+  // that the chequing balance is not current, which is the #1769 fault this proof guards (the not-current note is checked below).
+  assert.equal(page.advice.savingsFunding.status, 'unavailable', '#1769: the savings proposal waits for the overdue pay, not for the cash row');
+  assert.equal(page.advice.savingsFunding.reason, 'Confirm the overdue payroll deposit before planning a Savings transfer.',
+    '#1769: the proposal is withheld for the overdue pay alone');
   assert.ok(page.advice.payPeriodViews.some(v => v.fromTodayFunding?.status === 'ready'),
     '#1769: cash needed / available now is published');
   assert.ok(!page.shown.includes(NOT_CURRENT), '#1769: no false "not current" note');

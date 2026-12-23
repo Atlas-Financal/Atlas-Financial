@@ -389,16 +389,17 @@ async function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay
   const BILLS_AFTER_PRIOR = roundCent(OPEN_BILLS + priorPay);
   const BILLS_AFTER_BOTH = roundCent(OPEN_BILLS + priorPay + jan1.net);
 
-  // Hand-derived cash chain (no bills/spending in this isolated world):
-  //   Jan 1 close  = Bills cash after both paycheques (counted once)
-  //   Jan 15 open  = Bills before Jan 1 pay (after sweeping Jan 1 surplus = jan1.net)
-  //   Jan 15 sweep = Jan 15 open + Jan 15 pay
-  //   Jan 15 savings closing: stock = OPEN_SAVINGS + jan1.net, operatingCash = Jan 15 sweep
-  //   Jan 29 savings closing: stock = OPEN_SAVINGS + jan1.net + Jan 15 sweep, operatingCash = jan29.net
-  //   Total household cash at Jan 29 close = OPEN_SAVINGS + OPEN_BILLS + priorPay + jan1 + jan15 + jan29.
-  const expectedJan15Opening = BILLS_AFTER_PRIOR;
+  // Hand-derived cash chain (no bills, budget, annual savings or cash floor in this isolated world, so nothing is held back):
+  //   Jan 1 close  = Bills cash after both paycheques (counted once) = BILLS_AFTER_BOTH
+  //   Jan 15 morning: the payday sweep moves everything left in Bills to Savings (the whole Jan 1 close, not only the Jan 1 pay;
+  //     the older leftover was never swept, so it goes too), so the Jan 15 opening is 0
+  //   Jan 15 sweep (moved on Jan 29) = Jan 15 open 0 + Jan 15 pay
+  //   Jan 15 savings closing: stock = OPEN_SAVINGS + BILLS_AFTER_BOTH, operatingCash = Jan 15 sweep
+  //   Jan 29 savings closing: stock = that stock + Jan 15 sweep, operatingCash = jan29.net
+  //   Total household cash at Jan 29 close = OPEN_SAVINGS + OPEN_BILLS + priorPay + jan1 + jan15 + jan29 (unchanged: cash only moves between accounts).
+  const expectedJan15Opening = 0;
   const expectedJan15Sweep = roundCent(expectedJan15Opening + jan15.net);
-  const expectedC15Stock = roundCent(OPEN_SAVINGS + jan1.net);
+  const expectedC15Stock = roundCent(OPEN_SAVINGS + BILLS_AFTER_BOTH);
   const expectedC15Op = expectedJan15Sweep;
   const expectedC29Stock = roundCent(expectedC15Stock + expectedJan15Sweep);
   const expectedC29Total = roundCent(OPEN_SAVINGS + BILLS_AFTER_BOTH + jan15.net + jan29.net);

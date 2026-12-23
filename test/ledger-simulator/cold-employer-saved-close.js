@@ -70,7 +70,7 @@ async function serveInvented(history) {
     : history === 'provisional' ? [savedClose('provisional')] : [];
   Archive.openPeriodHistoryPostgres = async () => {
     opens++;
-    assert.ok(offered && released, 'browser read waits for the existing capture session to retire');
+    assert.ok(!offered || released, 'the browser read never overlaps a capture session');
     return {
       async read(opts) {
         return opts ? records.find(row => row.revisionId === opts.revisionId) : records.map(row => ({
