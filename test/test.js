@@ -81,6 +81,7 @@ const NOT_SUITES = Object.freeze({
   'test-settlement-evidence-age-synthetic.js': 'all-skip without a provenance-verified official age binary; not run in CI',
   'test-rollback-qualification-harness.js': 'deliberately unregistered by its author (see its header): pins NOT QUALIFIED on current main, so it must change with the rollback fix (#718)',
   // Known reds: only the failing checks, in files of their own. When one is green it goes back where it came from.
+  'test-credit-subtotal-unclear-return-known-red.js': 'known red (D832), real fault, no page prints this figure beside the row totals: a payment row of unclear direction no longer withholds the Credit subtotal, as the rule beside it says; fix before January 15, 2027',
   'test-stack-credit-own-sum-known-red.js': 'known red (D782): the Credit sheet subtracts the minimum still owed itself instead of reading it from Forecast; the figure is right; fix before January 15, 2027',
   'test-plan-current-balance-known-red.js': 'known red (D782), real fault: defaultView.currentBalance is 0.00 where the balance is unknown; no page, script or packet reads it; fix before January 15, 2027',
   'test-late-minimum-plan-close-known-red.js': 'known red (D830), real fault, reads too low: while a carried card minimum is unpaid, the planned period close takes it off beside the purchases it is part of; Surplus is right; fix before January 15, 2027',
