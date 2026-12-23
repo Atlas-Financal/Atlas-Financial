@@ -70,17 +70,27 @@ const unlinked = () => H.lm({ date: '2026-10-12', amount: 200, category: 'Restau
 console.log('1. A linked charge: counted once when ready, withheld (never omitted) when coverage is lost');
 {
   const control = run([], 'ready'), r = run([linked()], 'ready');
-  ok(r.kind === 'savings-item', 'the linked purchase classifies as a savings item', r.kind);
-  ok(control.active.plannedPeriodClose === 3500 && r.active.plannedPeriodClose === 3300 && r.item === 200 && r.hold === 400,
-    'ready: hold 400, item term 200, close 3,500 - 200 = 3,300', JSON.stringify({ close: r.active.plannedPeriodClose, item: r.item, hold: r.hold }));
+  // CORE1-r4 R13 (amendment 3.5; public/forecast-ledger-reading.js): "only the exact goal tag proves Savings paid. A link-only member
+  // with no goal tag is ordinary spending in its own category (or Other)". This purchase is linked by category and carries no tag.
+  // Amendment 3.7 R28 ONE POT (public/forecast-period-waterfall.js): 62.40 + 200 = 262.40 is inside the 400 budget, so the hold stays
+  // 400, there is no item term, and the close stays 2,500 + 1,400 - 400 = 3,500.
+  ok(r.kind !== 'savings-item', 'the link-only purchase is not a savings item', r.kind);
+  ok(control.active.plannedPeriodClose === 3500 && r.active.plannedPeriodClose === 3500 && r.item === 0 && r.hold === 400,
+    'ready: link-only purchase is inside the one pot: hold 400, no item term, close 3,500', JSON.stringify({ close: r.active.plannedPeriodClose, item: r.item, hold: r.hold }));
   for (const mode of ['coverage lost', 'one category withheld']) {
     const l = run([linked()], mode), u = run([unlinked()], mode);
-    ok(l.item === 0 && l.hold === 400, `${mode}: the linked charge is in neither the hold nor the item term`, JSON.stringify({ item: l.item, hold: l.hold }));
+    // R13: ordinary spending, so lost coverage counts it over the plan like any other: 400 + 200 = 600, never an item term.
+    // One category withheld: that category's spending is unknown, so the total hold is "unknown (null), never the other categories'
+    // sum read as the whole" (public/forecast-period-waterfall.js, the total hold).
+    const want = mode === 'coverage lost' ? 600 : null;
+    ok(l.item === 0 && l.hold === want, `${mode}: the link-only charge is in the hold, not the item term`, JSON.stringify({ item: l.item, hold: l.hold }));
     ok(l.active.plannedPeriodClose == null && l.active.balanceAfterDeductions == null,
       `${mode}: the close and Balance After Deductions are withheld, not published without the charge`,
       JSON.stringify({ close: l.active.plannedPeriodClose, bad: l.active.balanceAfterDeductions }));
     ok(l.next != null && l.next.opening == null, `${mode}: the next period exists and its opening is withheld`, String(l.next && l.next.opening));
-    ok(u.hold === 500, `${mode}: an unlinked 200 purchase IS counted by the hold (max(100, 200) + 300 = 500)`, String(u.hold));
+    // Unlinked, coverage lost: max(plan, known posted) = groceries 300 + restaurants max(100, 200) = 500. Withheld: unknown.
+    const wantUnlinked = mode === 'coverage lost' ? 500 : null;
+    ok(u.hold === wantUnlinked, `${mode}: an unlinked 200 purchase: the hold is ${wantUnlinked}`, String(u.hold));
   }
 }
 
@@ -91,10 +101,16 @@ console.log('1. A linked charge: counted once when ready, withheld (never omitte
 console.log('\n1b. No Savings pool: the charge is ordinary spending, counted in every mode');
 for (const mode of ['ready', 'coverage lost', 'one category withheld']) {
   const n = run([linked()], mode, false), c = run([], mode, false);
-  ok(n.kind !== 'savings-item' && n.item === 0 && n.hold === 600,
-    `${mode}: not a savings item; the hold counts it (400 + 200 = 600)`, JSON.stringify({ kind: n.kind, item: n.item, hold: n.hold }));
-  ok(n.next != null && c.next != null && c.next.opening === 3000 && n.next.opening === 2800,
-    `${mode}: the next opening drops by the 200 (3,000 to 2,800)`, JSON.stringify({ control: c.next && c.next.opening, charge: n.next && n.next.opening }));
+  // Ready actuals hold ONE POT (R28): 262.40 is inside 400, so the hold stays 400 and the next opening stays 3,000. Lost coverage has
+  // no one pot: 400 + 200 = 600 and 3,000 - 200 = 2,800. One category withheld: the hold is unknown, and ARCHITECTURE.md (Owner
+  // simplification, 2026-10-15) records "Unknown sweep means unknown dependent Budget openings": blank, never a number.
+  const hold = { ready: 400, 'coverage lost': 600, 'one category withheld': null }[mode];
+  const opening = { ready: 3000, 'coverage lost': 2800, 'one category withheld': null }[mode];
+  const controlOpening = mode === 'one category withheld' ? null : 3000;
+  ok(n.kind !== 'savings-item' && n.item === 0 && n.hold === hold,
+    `${mode}: not a savings item; the hold is ${hold}`, JSON.stringify({ kind: n.kind, item: n.item, hold: n.hold }));
+  ok(n.next != null && c.next != null && c.next.opening === controlOpening && n.next.opening === opening,
+    `${mode}: the next opening is ${opening} (control ${controlOpening})`, JSON.stringify({ control: c.next && c.next.opening, charge: n.next && n.next.opening }));
 }
 
 // 2. The S1 seed: the incumbent future-closing fixture carries a known next

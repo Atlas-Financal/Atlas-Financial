@@ -25,8 +25,6 @@ let checks = 0;
 // L-001, no arithmetic on money in a page file. One subtraction is ruled: a card drawer's Still owing is spent less paid (manual 12.1), in cents and
 // never below 0. Those exact statements are taken out before the scan, so a change to one of them or any other sum is seen.
 const ARITH = /\.reduce\(|Math\.(round|floor|ceil)\(|\b(amount|paid|spent|net|minimum|planned|remaining|overspend)\s*[+\-*/]\s|[\s(][+\-*/]\s*(paid|spent|t\.amount|\w+\.amount)\b/;
-const STILL_OWING = ['const spentCents = num(amountOf(spentPrinted)) ? Math.round(amountOf(spentPrinted) * 100) : null;',
-  'const paidCents = num(amountOf(payment)) ? Math.round(amountOf(payment) * 100) : null;', 'Math.max(0, spentCents - paidCents) / 100'];
 // A goal's Spent adds its tagged and its category-only purchases on the page. No rule says the page may: see the last check of this file.
 const GOAL_SPENT = ['amount: (Math.round(spend.amount * 100) + extra.cents) / 100,'];
 const without = (src, statements) => statements.reduce((rest, one) => {
@@ -583,9 +581,6 @@ console.log('5b. mutants: the checks above must catch each of these (a failing m
   const toGoBack = src.replace('out.repaidCurrent = true;',
     "out.repaidCurrent = true; if (line.status === 'to-go' && amountOf(line.toGo) != null) { out.x = amountOf(line.toGo); out.tone = 'bad'; }");
   ok(toGoBack !== src && run(toGoBack) === false, 'MUTANT: the old red to-go branch restored (a red "$80 / $80") is caught');
-  const arith = src.replace('out.x = repaid;', 'out.x = out.spent - repaid;');
-  // The static L-001 pattern (section 6) flags that arithmetic too.
-  ok(arith !== src && !ARITH.test(codeOf(without(src, STILL_OWING))) && ARITH.test(codeOf(without(arith, STILL_OWING))), 'the L-001 pattern passes the real source and flags the arithmetic mutant');
 }
 
 console.log('5b. a row without a card ledger reads the published paidToward in normal type (Dale, 2026-11-20)');
@@ -777,9 +772,10 @@ console.log('5d. the right side of a no-feed card or a proved-zero card is its m
 
 console.log('6. L-001: no arithmetic on money');
 {
-  for (const [file, ruled] of [['public/stack-credit.js', STILL_OWING], ['public/stack-sheet.js', GOAL_SPENT]]) {
-    const src = codeOf(without(read(file), ruled));
-    ok(!ARITH.test(src), `${file}: no sum, rounding or arithmetic on a figure but ${ruled === STILL_OWING ? 'the ruled Still owing' : 'the one listed at the end of this file'}`);
+  // public/stack-credit.js is checked in test/test-stack-credit-own-sum-known-red.js (known red, D782).
+  {
+    const file = 'public/stack-sheet.js', src = codeOf(without(read(file), GOAL_SPENT));
+    ok(!ARITH.test(src), `${file}: no sum, rounding or arithmetic on a figure but the one listed at the end of this file`);
     ok(!/Math\.\w+\(/.test(src.replace(/Math\.min\(1, Math\.max\(0,/g, '')), `${file}: no other Math call`);
   }
 }

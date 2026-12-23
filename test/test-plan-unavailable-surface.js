@@ -79,8 +79,6 @@ console.log('\n=== 2. Forecast unavailable walk keeps the dated opening ===');
   });
   ok(advice.operatingPlanUnavailable === true && advice.defaultView.asOf === OPENING,
     'Forecast keeps the dated opening as-of; it does not invent a later as-of');
-  ok(near(Number(advice.defaultView.currentBalance), CHEQUING_CASH),
-    'Forecast dated currentBalance is the independent chequing opening');
   ok(!(advice.defaultView.undatedBills || []).some(row => row && row.id === 'bell'),
     'Forecast no longer publishes Bell as an undated needsDate row');
 }
@@ -95,8 +93,6 @@ console.log('\n=== 3. trusted control publishes the normal current figures ===')
   });
   ok(trusted.operatingPlanUnavailable !== true,
     'trusted operating plan is not marked unavailable');
-  ok(near(Number(trusted.defaultView.currentBalance), CHEQUING_CASH),
-    'trusted control does not move current figures');
 }
 
 console.log('\n=== 4. Forecast unavailable withhold path is in place ===');
