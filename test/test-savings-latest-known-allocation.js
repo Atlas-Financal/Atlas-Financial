@@ -35,10 +35,12 @@ function reportedExpected(input) {
 // Money proved spent out of Savings after the bank's figure stops funding a goal (OD-105, 2026-12-09, which replaces "as reported" for
 // this case only). By hand: a 1.25 fee on Oct 7 after a 100.00 figure dated Oct 6 leaves 98.75 = 60 + 24 + 14.75; a 100.00 debit leaves
 // 0. On the bank figure's own day nobody knows whether the figure already holds it, so each share stays blank, never 0 and never the
-// full figure (Amendment 3.6). A withdrawal into Bills is not listed: moved is not proved spent, so it keeps the reported figure here.
-const SPENT = { 'boundary-fee-before': [60, 24, 14.75], 'boundary-debit-before': [0, 0, 0],
+// full figure (Amendment 3.6). Money moved from Savings to Bills after the bank's date reads the same way (tech lead's ruling, 2026-12-22):
+// the 100.00 has left Savings, so it funds nothing: 0 the day after the figure, blank on its own day.
+const GONE = { 'boundary-withdraw-before': [0, 0, 0], 'boundary-withdraw-same': null, 'boundary-withdraw-same-current': null,
+  'boundary-fee-before': [60, 24, 14.75], 'boundary-debit-before': [0, 0, 0],
   'boundary-fee-same': null, 'boundary-debit-same': null, 'boundary-fee-same-current': null, 'boundary-debit-same-current': null };
-const savedExpected = (name, input) => (Object.hasOwn(SPENT, name) ? SPENT[name] : reportedExpected(input));
+const savedExpected = (name, input) => (Object.hasOwn(GONE, name) ? GONE[name] : reportedExpected(input));
 function fundingHeld(advice) {
   const packet = advice.savingsFunding;
   assert.equal(packet.stock.amount, null, 'same-day observed stock gate survives');
