@@ -382,7 +382,7 @@ const onePotMoves=(cur,base,spentTotal)=>{
   }
   return out;
 };
-// The later openings beside an unknown pending list: compared at the end of this file. No card evidence can settle that case, because the
+// The later openings beside an unknown pending list: checked at the end of this file. No card evidence can settle that case, because the
 // card history itself is then incomplete, so it runs on the household without cards.
 const laterOpenings=[];
 const collectLaterOpenings=(cur,base)=>{
@@ -395,7 +395,7 @@ const collectLaterOpenings=(cur,base)=>{
       laterOpenings.push([view.leftover.currentBalance,old[i].leftover.currentBalance]);view.leftover.currentBalance=old[i].leftover.currentBalance;
     });
 };
-// Weekly cap and spending permission beside a pending purchase or an unknown pending list: compared at the end of this file.
+// Weekly cap and spending permission beside a pending purchase or an unknown pending list: checked at the end of this file.
 const spendPermissions=[];
 const collectSpendPermissions=(cur,base)=>{
   for(const [now,old] of [[cur,base],[cur.paydayAllocation,base.paydayAllocation],[cur.paydayAllocation.essentials,base.paydayAllocation.essentials],
@@ -535,8 +535,21 @@ assert.equal(earlyPeriod.paidBills,1400+85,'shared native paid authority agrees'
 assert.equal(JSON.stringify(realEarly), realEarlyBefore);
 assert.equal(laterOpenings.length,1+(6+1)*9,'the sweep and every later opening were read');
 assert.equal(spendPermissions.length,6*10,'every weekly cap and permission was read');
-assert.deepEqual(spendPermissions.map(row=>row[0]),spendPermissions.map(row=>row[1]),
-  'the weekly cap and the spending permission agree with the frozen engine');
-assert.deepEqual(laterOpenings.map(row=>row[0]),laterOpenings.map(row=>row[1]),
-  'with an unknown pending list the later openings agree with the frozen engine');
+// The first four cases have nothing pending: every cap and permission agrees with the frozen engine. The last two hold a pending 17.43
+// and an unknown pending list. There "available now" is unknown, so there is no basis for a weekly amount or a permission: a blank, never
+// a number and never 0 (tech lead ruling 2026-12-22; Amendment 3.6). The frozen engine printed 745 and 532.14.
+assert.deepEqual(spendPermissions.slice(0,40).map(row=>row[0]),spendPermissions.slice(0,40).map(row=>row[1]),
+  'nothing pending: the weekly cap and the spending permission agree with the frozen engine');
+assert(spendPermissions.slice(40).every(row=>typeof row[1]==='number'),'control: the frozen engine printed a number in each');
+assert.deepEqual(spendPermissions.slice(40).map(row=>row[0]),Array(20).fill(null),
+  'beside a pending purchase or an unknown pending list the weekly cap and the permission are blank');
+// With an unknown pending list what is left at the close is unknown, so the sweep and every later opening are blank (Amendment 3.6).
+const [sweepNumber,...openingFields]=laterOpenings.map(row=>row[0]);
+assert.equal(sweepNumber,false,'an unknown pending list: no numeric sweep');
+for(let i=0;i<openingFields.length;i+=9){
+  assert.deepEqual(openingFields.slice(i,i+7),[false,false,null,null,null,null,null],'an unknown pending list: the later opening is blank, not 0');
+  assert.match(openingFields[i+7],/^Payday opening is not recorded for this period\./);
+  assert.equal(openingFields[i+8],null);
+  assert.equal(typeof laterOpenings[1+i+2][1],'number','control: the frozen engine printed an opening');
+}
 console.log('PASS Budget period progress: independent original plans and actuals, coverage/strict nulls, historical/future scope, pending, unknown contributions, immutable financial deductions');

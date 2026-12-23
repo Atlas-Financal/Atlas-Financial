@@ -41,13 +41,13 @@ try {
     { date: '2026-10-18', start: '2026-10-16', spent: 31, posted: 600 },
   ];
 
-  // Every [next period's opening, expected opening] below, compared together at the end so that the other checks run first.
+  // Every [next period's opening, this planned close] below, checked together at the end.
   const nextOpenings = [];
   const ordinaryBillId = 'invented-lamp';
   const recurringId = 84;
 
   function observeHeloc(amounts, notes, { receipt = false, minimum = true, secondMinimum = false,
-    grouped = false, bill = null } = {}) {
+    grouped = false, bill = null, deposit = false } = {}) {
     const day = '2026-09-20';
     const payments = Array.isArray(amounts) ? amounts : [amounts];
     const firstDate = payments.length > 1 ? '2026-09-19' : day;
@@ -58,7 +58,11 @@ try {
         ...(bill === 'linked' && index === 0 ? { recurring_id: recurringId } : {}) }]);
     if (bill === 'separate') debits.push(['bills', payments[0], day, 'purchase', { id: 81175,
       payee: 'Invented lamp service', category_name: 'Utilities', recurring_id: recurringId }]);
+    if (deposit) debits.push(['bills', -1000, '2026-09-18', 'cash', { id: 81900, payee: 'Invented payroll',
+      original_name: 'INVENTED PAYROLL', category_name: 'Income' }]);
     return observe(day, debits, input => {
+      if (deposit) input.identity.rules.push({ eventId: 'payroll', atlasAccountId: 'chequing-a', direction: 'credit',
+        payeePattern: 'Invented payroll' });
       if (bill) {
         input.data.plan.bills.push({ id: ordinaryBillId, label: 'Invented lamp service', payee: 'Invented lamp service',
           frequency: 'monthly', day: Number(firstDate.slice(-2)), amount: payments[0], confidence: 'confirmed',
@@ -488,7 +492,15 @@ try {
   assert.equal(shortfall.period.fromTodayFunding.availableNow, 0);
 
   assert.equal(nextOpenings.length, 21, 'every next opening above was read');
-  assert.deepEqual(nextOpenings.map(row => row[0]), nextOpenings.map(row => row[1]), 'the next period opens from this planned close');
+  // ARCHITECTURE.md, "Owner simplification (2026-10-15)": "Unknown sweep means unknown dependent Budget openings". In every household
+  // above the $1,000 pay of Sep 18 has not reached Bills by Sep 20, so what moves on the next payday is unknown and the next opening
+  // is a blank: never this planned close, never 0.
+  for (const [opening, close] of nextOpenings) assert.equal(opening, null, 'no pay yet: the next opening is blank, not ' + close);
+  // The same household with the pay in Bills and no HELOC payment yet. By hand: $500 + $1,000 - $25 - $70 - $150 = $1,255 is left. The
+  // whole remainder, opening cash included, moves on the next payday ("S1 amendment", 2026-10-14), so the next period opens at $0.
+  const paid = observeHeloc([], null, { deposit: true });
+  assert.deepEqual([paid.period.liveCurrentBalance, paid.period.plannedPeriodClose, paid.period.paydaySweep,
+    paid.advice.payPeriodViews.find(row => row.timelineOffset === 1).opening], [1500, 1255, 1255, 0], 'pay received: the sweep and the next opening are known');
 
   console.log('Habits household: four dates, warm and cold issuer-sync recovery, and known Bills shortfall passed.');
 } finally {
