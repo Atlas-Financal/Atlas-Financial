@@ -218,6 +218,25 @@ try {
       return kept ? { ...identity, stackSummary: { surplus: kept } } : identity;
     }) });
   }
+  // The server holds no picture at all: what Forecast has then is the plan alone, run on from its old opening date. No period shows a
+  // figure from it. A finished period with a saved close shows that close, as Forecast itself reads it on an ordinary page: asked again for today,
+  // without an overlay. Every other period has a dash: a row saved while it ran is older than its last reading.
+  function withholdPlanOnly(data, recommendation, periods) {
+    const live = data?.liveOverlay;
+    if (live?.applied !== false || live.operatingPlan !== 'unavailable' || !Array.isArray(recommendation?.payPeriodViews)) return recommendation;
+    const day = Forecast.financialDate(new Date().toISOString()), bare = { ...data, meta: { ...data.meta, asOf: day } };
+    delete bare.liveOverlay;
+    const saved = Array.isArray(data.periodHistory) && data.periodHistory.length && day >= data.meta?.asOf ? withholdUnavailableHistory(Forecast.recommend(data.plan, day,
+      Forecast.budgetRecommendInputs(bare, { periods, settlementEvidence: null })))?.payPeriodViews || [] : [];
+    return { ...recommendation, payPeriodViews: recommendation.payPeriodViews.map(view => {
+      if (view.capturedClose || provedSurplus(view)) return view;
+      const row = saved.find(other => other?.start === view.start && other.end === view.end);
+      if (row?.capturedClose) return view.role === 'active' ? { ...row, role: view.role, timelineRole: view.timelineRole } : row;
+      if (surplusOf(view) === null) return view;
+      return { ...Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.hasOwn(view, key)).map(key => [key, view[key]])),
+        stackSummary: { surplus: { amount: null, terms: null, trust: 'unavailable', projected: false } } };
+    }) };
+  }
   const surplusOf = view => {
     const s = view && view.stackSummary && view.stackSummary.surplus;
     return s && typeof s.amount === 'number' && Number.isFinite(s.amount) ? s.amount : null;
@@ -948,7 +967,7 @@ try {
       && typeof Forecast.budgetSettlementIndependentFacts === 'function'
       ? Forecast.budgetSettlementIndependentFacts(d, settlement, periods) : null;
     if (computeTimer) AtlasClientTiming.computeEnd(computeTimer);
-    state.recommendation = withholdUnavailableHistory(state.recommendation);
+    state.recommendation = withholdPlanOnly(d, withholdUnavailableHistory(state.recommendation), periods);
     state.savedBudgetClose = settlement.kind === 'unavailable' ? null
       : Forecast.savedBudgetCloseDisplay(d, state.recommendation);
     const list = views();

@@ -407,10 +407,11 @@ function loadCanonicalData() {
 // marks it carried; the logic lives there, not here.
 let lastGoodServed = null;
 const CARRIED_REFRESH_FAILURES = new Set(['live-refresh-unavailable', 'live-refresh-timeout']);
-function withRetainedSavingsEvidence(served) {
+function withRetainedSavingsEvidence(served, datedView = false) {
   // Only complete Savings evidence becomes the last good one; an applied
   // overlay with missing Savings accounts never replaces it.
-  if (LivePlan.retainableSavingsEvidence(served)) lastGoodServed = served;
+  // Nor does the page's kept dated view on a later opening: that adds nothing to what the assistant can get.
+  if (!datedView && LivePlan.retainableSavingsEvidence(served)) lastGoodServed = served;
   return LivePlan.withCarriedSavingsEvidence(served, lastGoodServed);
 }
 async function servedAtlasData(req, res, options = {}) {
@@ -425,13 +426,13 @@ async function servedAtlasData(req, res, options = {}) {
   const dataTiming = RequestTiming.dataStart(req);
   const onServedPath = served => RequestTiming.noteServed(req, served);
   try {
-    let served;
+    let served, datedView = false;
     if (baseSource) { served = await baseSource(); onServedPath('canonical'); }
     else {
       const canonical = loadCanonicalData();
       try {
         const serve = options.browserPage ? ServerLiveRefresh.servePage : ServerLiveRefresh.serve;
-        served = await serve(canonical, environment, { ...options, onServedPath, signal: controller.signal });
+        served = await serve(canonical, environment, { ...options, onServedPath, onDatedView() { datedView = true; }, signal: controller.signal });
       } catch (err) {
         // A failed refresh the controller rejects (Manual Refresh, timeout)
         // still keeps the dated Savings evidence when it is retained; with
@@ -444,7 +445,7 @@ async function servedAtlasData(req, res, options = {}) {
       }
     }
     RequestTiming.attachStart(req);
-    return await settlementEvidenceServing.attach(withRetainedSavingsEvidence(served));
+    return await settlementEvidenceServing.attach(withRetainedSavingsEvidence(served, datedView));
   } finally {
     RequestTiming.dataEnd(req, dataTiming);
     req?.removeListener('aborted', cancel);

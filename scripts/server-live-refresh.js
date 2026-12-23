@@ -244,6 +244,9 @@ if (!isMainThread) {
   // success and the next eligible load asks the provider.
   let replayHeld = false;
   let pageRefresh = null, pageRetry = null, pageDisplay = null, pageAdmission = null;
+  // The newest dated view (evidenceDayDisplay). It stands on the signed-in page, dated, until another full picture is held. Only servePage reads
+  // it: what saves, exports, compares or answers the assistant reads the observation memory, which never holds it.
+  let datedView = null;
   const pageDisplayReceipt = Symbol('page-display-receipt');
   const pageAdmissionReceipt = Symbol('page-admission-receipt');
   const PAGE_DISPLAY_WINDOW_MS = 20000; // only the just-completed browser status poll
@@ -429,7 +432,7 @@ if (!isMainThread) {
   }
   // OD-2 (#821): the worker's evidence-day view of the provider's own last
   // sync needs no process memory, so a restart cannot blank it. The view is
-  // never qualified, never published and never retained.
+  // never qualified and never published. The signed-in page keeps it (datedView, above); the observation memory never does.
   //
   // Precedence against a cohort this process retained (lead design ruling on
   // #1040, 6788227366): a later as-of day wins outright. On the same household
@@ -458,6 +461,23 @@ if (!isMainThread) {
       && ObservationMemory.heldRowCohort(result.data)
       && !ObservationMemory.planWithheld(result.data);
   }
+  function keepDatedView(canonical, env, result, accountId, data) {
+    datedView = null; // superseded by this one, whether or not this one can be kept
+    if (!accountId || result.check.credentialSource !== 'env') return;
+    try {
+      datedView = { context: displayKey(canonical, env), householdAccountId: accountId, data: structuredClone(data) };
+    } catch (_) { /* No compatible context: only its own caller sees it. */ }
+  }
+  function heldDatedView(canonical, env, accountId = null) {
+    try {
+      return datedView && Credentials.envToken(env || process.env) && (!accountId || accountId === datedView.householdAccountId)
+        && isDeepStrictEqual(datedView.context, displayKey(canonical, env)) ? datedView : null;
+    } catch (_) { return null; }
+  }
+  // Another household drops it for good.
+  function datedViewHousehold(accountId) {
+    if (datedView && accountId !== datedView.householdAccountId) datedView = null;
+  }
   function evidenceDayDisplay(canonical, env, result, accountId) {
     const data = result?.data;
     if (result?.check?.evidenceDayView !== true || result.check.qualified === true
@@ -467,6 +487,9 @@ if (!isMainThread) {
     // than it never wins and never drops it (rulings 6788227366 / 6788734379).
     const held = retainedDisplay(canonical, env, accountId, null, false, false);
     if (held && !evidenceDayNewer(data, held)) return null;
+    // Nor does one with older balances replace the dated view the page keeps.
+    const kept = heldDatedView(canonical, env, accountId);
+    if (kept && Date.parse(data.liveOverlay.retainedRefresh.observedAt) < Date.parse(kept.data.liveOverlay.retainedRefresh.observedAt)) return null;
     // Any supersession, same day or later, drops the superseded cohort from
     // memory (lead ruling 6788734379): a process never shows figures older
     // than ones it has already superseded. An outage after a supersession is
@@ -811,6 +834,7 @@ if (!isMainThread) {
         if (result?.type === 'household-identity') {
           if (typeof result.accountId === 'string' && /^\d+$/.test(result.accountId)) {
             job.householdAccountId = result.accountId;
+            datedViewHousehold(result.accountId);
             // Reuse only this refresh's existing /me proof, even if the
             // archive validation finishes after it. No new provider read.
             const current = () => {
@@ -908,7 +932,10 @@ if (!isMainThread) {
           }
           return finishJob(job, null, result.data);
         }
-        if (result.check?.householdAccountId) observations.observeBudget(result.check.householdAccountId);
+        if (result.check?.householdAccountId) {
+          observations.observeBudget(result.check.householdAccountId);
+          datedViewHousehold(result.check.householdAccountId);
+        }
         // Only a qualified publish releases a replay hold; a failed
         // completion, forced or not, can never cleanse it.
         if (olderThanHeld) {
@@ -948,6 +975,12 @@ if (!isMainThread) {
                   checked.checkedAt, checked.evidence.payload?.fetchedAt)) {
               periodCapture.offer({ canonical, evidence: checked.evidence, env, day: job.day, transferPeriods: result.transferPeriods,
                 ...(closeWaits ? { closeWaits } : {}) });
+            }
+            // The dated view stands until another full picture is held that is not older; a withheld one does not end it. As an earlier
+            // full picture there, it goes when the memory could not keep this complete reading (server-observation-memory publish).
+            if (datedView && completeDisplay && result.check.householdAccountId) {
+              const full = observations.readClearDisplay(datedView.context);
+              if (full ? !evidenceDayNewer(datedView.data, full) : !observations.readDisplay(datedView.context)) datedView = null;
             }
             // Save the last good picture when this publication made a newer one. Nothing served waits on it.
             retainedPictures.offer(env);
@@ -989,6 +1022,7 @@ if (!isMainThread) {
             // A superseding view drops the older retained cohort, so a later
             // read cannot fall back to figures the page already superseded.
             if (dated.supersedes) observations.clear();
+            keepDatedView(canonical, env, result, result.check?.householdAccountId || job.householdAccountId, dated.data);
             job.displayCheck = dated.check;
             job.ownDisplayOnly = true;
             return finishJob(job, null, dated.data);
@@ -1264,8 +1298,13 @@ if (!isMainThread) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return serve(canonical, env, options);
     if (activeWrites && options.forceRefresh) return Promise.reject(unavailable('live-refresh-invalidated'));
-    const picture = retainedDisplay(canonical, env, null, null, false, true,
+    const dated = heldDatedView(canonical, env);
+    let picture = retainedDisplay(canonical, env, null, null, false, true,
       options.forceRefresh || pageRefresh ? 'pending' : true);
+    // The dated view stands before a saved picture whose load ended after it was made, with older figures, and, as an earlier full picture
+    // does, before a newer one that is withheld (not a scoped one: retainedDisplay serves that before a full picture too).
+    if (dated && picture && (evidenceDayNewer(dated.data, picture)
+      || ObservationMemory.displayWithheld(picture.data) && picture.data.liveOverlay.scopedCardRefresh !== true)) picture = null;
     // Same authenticated session only. This delivery is never used on
     // ordinary open, in source replay, or as the last complete publication.
     if (options.refreshStatusOnly && !pageRefresh && options.onPageAdmission) {
@@ -1296,7 +1335,7 @@ if (!isMainThread) {
     if (!options.refreshStatusOnly && !pageRefresh && !activeWrites && (options.forceRefresh
       || (!picture?.current && !recentFailedProviderCheck(picture?.check) && (!retry || Date.now() >= retry.until)))) {
       const started = { canonical, env, generation, day: financialDay() };
-      const request = { actor: options.browserActor };
+      const request = { actor: options.browserActor, at: Date.now() };
       let receipt = null;
       pageDisplay = null;
       pageAdmission = null;
@@ -1317,7 +1356,7 @@ if (!isMainThread) {
           'invalid-atlas-account-id', 'duplicate-provider-account-id', 'unsupported-atlas-role',
           'provider-request-timeout',
         ].includes(reason);
-        pageRetry = { ...started, reason: allowed ? reason : null, until: Date.now() + FAILED_CHECK_RETRY_GAP_MS };
+        pageRetry = { ...started, at: request.at, reason: allowed ? reason : null, until: Date.now() + FAILED_CHECK_RETRY_GAP_MS };
       };
       void new Promise(resolve => setImmediate(resolve))
         .then(() => saves.finishingSave()) // the page keeps its dated picture and the refresh stays pending
@@ -1345,6 +1384,17 @@ if (!isMainThread) {
       logPageSlot(picture.pageSlot.slot, picture.pageSlot.reason,
         picture.current ? null : picture.check?.reason, env);
       return picture.data;
+    }
+    if (dated) {
+      options.onDatedView?.();
+      // The time of the last try places it in the calendar: after a payday it is the ended period's, never the new one's.
+      const { observedAt, attempt: made } = dated.data.liveOverlay.retainedRefresh;
+      const tried = Math.max(Date.parse(made.attemptedAt), pageRefresh?.at || 0, retry?.at || 0);
+      const attempt = { ...made, attemptedAt: new Date(tried).toISOString() };
+      options.onCheck?.({ ...attempt, retained: true });
+      options.onServedPath?.('retained');
+      logPageSlot('newest', 'dated-view', attempt.reason, env);
+      return Live.withLatestCompleteRefresh({ data: dated.data, checkedAt: observedAt }, attempt);
     }
     // A pending persisted picture cannot be served before the provider has
     // confirmed its household, even on cold boot. Render an unavailable shell.
