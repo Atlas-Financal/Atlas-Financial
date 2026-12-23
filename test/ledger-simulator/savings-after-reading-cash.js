@@ -87,7 +87,11 @@ async function proveSavingsAfterReadingCash() {
     const got = await read(event, day, ...edits);
     assert.equal(got.card.get('loom'), loom, `${label}: Stack card loom share`);
     assert.equal(got.native.get('loom'), loom, `${label}: native loom share`);
-    assert.equal(got.unallocated, 0, `${label}: no unallocated cash`);
+    // Ruling 2026-12-19 (forecast-savings.js R40): no Unallocated figure while a Savings movement is pending, since it would ignore the
+    // pending debit. In the pending case the goal share (118.15) is still before that 80 debit, which is why Unallocated is withheld (null).
+    // By hand: 290 poured into kite 171.85 + loom 118.15 = 290, but the 80 may still leave the pot, so no zero is claimed. Every other case: 0.
+    const expectedUnallocated = label === 'pending tagged debit is not promoted' ? null : 0;
+    assert.equal(got.unallocated, expectedUnallocated, `${label}: ${expectedUnallocated === null ? 'Unallocated withheld while the debit is pending' : 'no unallocated cash'}`);
   }
   // A valid reading dated the SAME day as the Savings payment: order against the reading is unknown, so BOTH readers hold the
   // unpooled goal (card and native withhold its share); neither publishes a deducted amount.
@@ -100,22 +104,26 @@ async function proveSavingsAfterReadingCash() {
   const noRule = await read(cardPurchase(), 5, reportedAt(2, 290), unpool, omitCoverageRule);
   assert.equal(noRule.native.get('loom') ?? null, null, 'rule omitted with a possible reserve debit: native holds');
   assert.equal(noRule.card.get('loom') ?? null, null, 'rule omitted with a possible reserve debit: card holds too (unavailable, not zero)');
+  // By hand: a goal purchase is paid by Savings by default (amendment 3.5), so loom's 28.99 card purchase takes its share off even while no
+  // payment is seen yet: 38.15 - 28.99 = 9.16. Neither reader holds (the share is published, not withheld).
   const noRuleNoDebit = await read(unpaidPurchase(), 5, reportedAt(2, 290), unpool, omitCoverageRule);
-  assert.equal(noRuleNoDebit.native.get('loom'), 38.15, 'rule omitted, no debit: native does not hold');
-  assert.equal(noRuleNoDebit.card.get('loom'), 38.15, 'rule omitted, no debit: card does not hold');
+  assert.equal(noRuleNoDebit.native.get('loom'), 9.16, 'rule omitted, no debit: native does not hold (38.15 - 28.99)');
+  assert.equal(noRuleNoDebit.card.get('loom'), 9.16, 'rule omitted, no debit: card does not hold (38.15 - 28.99)');
   const emptyAllocations = await read(unpaidPurchase(), 5, reportedAt(2, 290), unpool);
-  assert.equal(emptyAllocations.native.get('loom'), 38.15, 'rule present, empty allocations: native does not hold');
-  assert.equal(emptyAllocations.card.get('loom'), 38.15, 'rule present, empty allocations: card does not hold');
+  assert.equal(emptyAllocations.native.get('loom'), 9.16, 'rule present, empty allocations: native does not hold (38.15 - 28.99, amendment 3.5)');
+  assert.equal(emptyAllocations.card.get('loom'), 9.16, 'rule present, empty allocations: card does not hold (38.15 - 28.99, amendment 3.5)');
   // No proved Savings payment: an unpaid card charge and a card charge paid from another account leave the old qualified result on
   // BOTH readers (no new native withhold, no deduction). Equal to main.
   const paidElsewhere = cardPurchase();
   for (const row of paidElsewhere.rows) if (row.key === 'pool') row.key = 'weekly';
   paidElsewhere.entries = paidElsewhere.entries.map(entry => entry.key === 'pool' ? { ...entry, key: 'weekly' } : entry);
   for (const move of paidElsewhere.transfers) if (move.from === 'pool') move.from = 'weekly';
-  for (const [label, event] of [['unpaid card charge', unpaidPurchase()], ['card charge paid from another account', paidElsewhere]]) {
+  // By hand: unpaid, the goal purchase is still paid by Savings by default (amendment 3.5): 38.15 - 28.99 = 9.16. Paid from another
+  // account, Savings pays nothing: 38.15.
+  for (const [label, event, share] of [['unpaid card charge', unpaidPurchase(), 9.16], ['card charge paid from another account', paidElsewhere, 38.15]]) {
     const got = await read(event, 5, reportedAt(2, 290), unpool);
-    assert.equal(got.card.get('loom'), 38.15, `${label}: card share unchanged`);
-    assert.equal(got.native.get('loom'), 38.15, `${label}: native share unchanged (no new withhold)`);
+    assert.equal(got.card.get('loom'), share, `${label}: card share`);
+    assert.equal(got.native.get('loom'), share, `${label}: native share (no new withhold)`);
     assert.equal(got.unallocated, 0, `${label}: no unallocated cash`);
   }
   // A goal with a tagged refund keeps its earlier behaviour: its charge is not newly deducted without the refund offsetting it.
