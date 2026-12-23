@@ -228,8 +228,11 @@ console.log('1. Hand-derived invented worlds');
   // income 1,000, the 25 card minimum (the only bill), groceries 150. The
   // minimum is credit, at its full 25, whether unpaid, pending, or paid by a
   // 60 payment (35 beyond it). BAD 1,000 − 25 − 150 − 35 = 790, and the
-  // surplus takes the whole 60 too, once: 1,000 − 0 − 150 − 0 − 60 = 790. It
-  // may read low, never high (Amendment 3.3); the old 825 left the 35 in.
+  // surplus takes the whole 60 too, once: 1,000 − 0 − 150 − 0 − 60 = 790. The
+  // card has no purchase this period, only its 400 opening debt, so none of
+  // the 60 pays anything the Budget already counted; the old 825 left the 35
+  // in. With purchases, a payment that names only the card pays those first
+  // and only the rest comes off (tech lead's rulings, 2026-12-22).
   {
     const Card = require('./fixtures/card-coverage-aggregate-world');
     const pay = extra => ['bills', 60, null, 'cash', Object.assign({ payee: 'MBNA M/C', category_name: 'DEBT&PAYMENTS' }, extra)];
@@ -242,6 +245,12 @@ console.log('1. Hand-derived invented worlds');
     ok(s && s.amount === 790 && s.amount === paid.balanceAfterDeductions
       && JSON.stringify(s.terms) === JSON.stringify({ income: 1000, bills: 0, household: 150, mortgage: 0, credit: 60 }),
       'its surplus is 790 (1,000 − 0 − 150 − 0 − 60) = BAD: the 35 beyond the minimum comes off once', JSON.stringify(s));
+    // [purchases on the card, Budget max(150, purchases), what of the 60 goes beyond them, surplus]
+    for (const [bought, household, beyond, left] of [[40, 150, 20, 830], [60, 150, 0, 850], [100, 150, 0, 850], [200, 200, 0, 800]]) {
+      const shop = run([['card', bought, '2026-09-19', 'purchase'], pay()]), after = surplusOf(shop);
+      ok(after && after.amount === left && JSON.stringify(after.terms) === JSON.stringify({ income: 1000, bills: 0, household, mortgage: 0, credit: beyond }),
+        `a 60 payment pays the ${bought} bought on the card first: 1,000 − ${household} − ${beyond} = ${left}`, JSON.stringify(after));
+    }
     // A paid card minimum is Credit, never Bills paid: Bills paid stays 0 whether the minimum is paid, pending or unpaid.
     const minimum = JSON.stringify({ mortgage: 0, cardMinimums: [{ debtId: 'mbna', amount: 25 }], other: 0, trust: 'calculated', paid: 0, paidTrust: 'calculated' });
     const pending = run([['bills', 25, null, 'cash', { payee: 'MBNA M/C', category_name: 'DEBT&PAYMENTS', is_pending: true, status: 'pending' }]]);
@@ -326,7 +335,7 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
 const cents = v => Math.round(v * 100);
 function audit(F) {
   const r = { periods: 0, known: 0, withheld: 0, identity: 0, identityFail: 0, nullRule: 0, trustFail: 0, projectedFail: 0, heldOrBeyond: 0,
-    split: 0, splitFail: 0, splitNullRule: 0, withMortgage: 0, withMinimums: 0, termsFail: 0 };
+    besideBlank: 0, besideBlankFail: 0, overduePay: 0, cardHold: 0, split: 0, splitFail: 0, splitNullRule: 0, withMortgage: 0, withMinimums: 0, termsFail: 0 };
   for (const args of corpus) {
     const rec = F.recommend(...args(F));
     for (const v of rec.payPeriodViews || []) {
@@ -355,6 +364,20 @@ function audit(F) {
         ].every(([actual, total]) => actual.completeness === 'complete' && finite(actual.amount)
           && ['calculated', 'estimated'].includes(actual.trust) && cents(actual.amount) === cents(total));
       const publishable = termsKnown && (!needsCloseEvidence || coveredClose);
+      // Beside a blank Balance After Deductions the current period may show an estimated surplus, if it is exactly its own published
+      // parts (tech lead's rulings, 2026-12-22). Any other figure there is a failure.
+      if (s && s.amount !== null && v.role === 'active' && v.timelineRole === 'current' && v.balanceAfterDeductions === null) {
+        const t = s.terms || {}, parts = ['income', 'bills', 'household', 'mortgage', 'credit'];
+        const known = parts.every(key => finite(t[key])) && Object.keys(t).every(key => parts.includes(key));
+        if (known && s.trust === 'estimated' && b && t.bills === b.other && t.mortgage === b.mortgage && t.household === v.budgetHold
+          && cents(s.amount) === cents(t.income) - cents(t.bills) - cents(t.household) - cents(t.mortgage) - cents(t.credit)) r.besideBlank++;
+        else r.besideBlankFail++;
+        r.known++;
+        continue;
+      }
+      // The two open shapes are counted by name and asked apart below; everything else keeps the full rule.
+      if (s && s.amount !== null && unreceivedOverdueStackPayroll(v)) { r.known++; r.overduePay++; continue; }
+      if (s && s.amount !== null && rec.cardCoverageUnavailable === true && v.role !== 'lookback') { r.known++; r.cardHold++; continue; }
       if (!s || (s.amount === null) === publishable) r.nullRule++;
       if (s && s.projected !== (v.evidenceState === 'projected')) r.projectedFail++;
       if (!s || s.amount === null) { r.withheld++; continue; }
@@ -376,9 +399,6 @@ function audit(F) {
   return r;
 }
 console.log('3. Every period of the corpus');
-// RED, UNSURE: 23 current periods publish an estimated surplus while Balance After Deductions is withheld (an old reading, a card
-// or savings hold), and 8 more under a card hold or with a 0. The incumbent rule below wants a blank there; the engine cites
-// Amendment 3.1-2. No ruling given to this correction decides it, so the three checks are left exactly as they were.
 const shippedAudit = audit(copies.shipped);
 ok(shippedAudit.split > 100 && shippedAudit.withMortgage > 20 && shippedAudit.withMinimums > 20 && shippedAudit.splitFail === 0,
   `the split sums to the load to the cent with its trust on all ${shippedAudit.split} split periods (${shippedAudit.withMortgage} with a mortgage, ${shippedAudit.withMinimums} with minimums)`,
@@ -386,6 +406,12 @@ ok(shippedAudit.split > 100 && shippedAudit.withMortgage > 20 && shippedAudit.wi
 ok(shippedAudit.splitNullRule === 0, 'the split is null exactly when the load is', String(shippedAudit.splitNullRule));
 ok(shippedAudit.periods > 100 && shippedAudit.known > 100 && shippedAudit.identityFail === 0 && shippedAudit.heldOrBeyond > 0,
   `surplus = BAD + other held outflows + beyond on all ${shippedAudit.known} published periods`, JSON.stringify(shippedAudit));
+ok(shippedAudit.besideBlank > 0 && shippedAudit.besideBlankFail === 0,
+  `an estimated surplus beside a blank Balance After Deductions equals its own parts (${shippedAudit.besideBlank})`, String(shippedAudit.besideBlankFail));
+// RED, OPEN: the rule here has always been a blank in both; the ruling above speaks only of a blank Balance After Deductions, which
+// these periods do not have.
+ok(shippedAudit.overduePay === 0, 'pay two days late and not received: the surplus is blank', String(shippedAudit.overduePay));
+ok(shippedAudit.cardHold === 0, 'an unmatched card purchase holds the surplus', String(shippedAudit.cardHold));
 ok(shippedAudit.termsFail === 0, 'the surplus\'s bills, mortgage and credit terms are the published split', String(shippedAudit.termsFail));
 ok(shippedAudit.nullRule === 0, 'surplus requires its Stack terms and, for an uncaptured past period, matching complete actuals',
   String(shippedAudit.nullRule));
@@ -468,7 +494,7 @@ async function unexplainedCashProof() {
     ['generic unproved transfer posted', [unproved], 37, 1000, 37],
     ['generic unproved transfer posted past the pot', [past(unproved)], 427.75, 972.25, 427.75],
     ['posted mortgage debit with no matching bill', [mortgage], 1050, 350, 1050],
-    // RED, UNSURE: 935 if a returned deposit undoes income, 1,000 if it is spending inside the pot. Left as it was.
+    // RED, KNOWN: 935 is right, a returned pay deposit undoes income (tech lead's rulings, 2026-12-22); the page says 1,000. Cured after the switch.
     ['returned income with no spending row', [reversedIncome], 65, 935, 65],
     ['pending mortgage debit with no matching bill', [{ ...mortgage, is_pending: true, status: 'pending' }],
       0, 1000, null, -50],
@@ -558,7 +584,7 @@ async function unexplainedCashProof() {
   const unread = unavailable.stackSummary.surplus;
   ok(Number.isFinite(unread.amount) && unread.amount <= owned.stackSummary.surplus.amount && unread.trust === 'estimated',
     'unreadable ownership never raises the surplus', JSON.stringify(unread));
-  // RED ON PURPOSE (REAL, low): 947.25 by hand (one pot, Amendment 3.7), the same as with readable ownership. The page adds the
+  // RED, KNOWN (low by 400, never high; cured after the switch): 947.25 by hand (one pot, Amendment 3.7), the same as with readable ownership. The page adds the
   // 427.75 beside the 400 pot, not inside it, and reads 547.25 (public/forecast-page-publication.js: budget.reserve + unexplainedCents).
   ok(unread.amount === 947.25, 'unreadable ownership counts the posted cash inside the one pot: 947.25', String(unread.amount));
 }
