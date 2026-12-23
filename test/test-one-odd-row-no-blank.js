@@ -29,7 +29,6 @@ const offers = [];
 Capture.create = () => Object.freeze({ offer(input) { offers.push(input); return 'counted'; } });
 
 let checks = 0;
-const openWords = [];
 const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expected, label); checks++; console.log('  PASS  ' + label); };
 const quiet = async fn => { const e = console.error, l = console.log; console.error = console.log = () => {};
   try { return await fn(); } finally { console.error = e; console.log = l; } };
@@ -123,7 +122,8 @@ const line = (cards, label, next) => {
       eq(coldPage.paydayMarkers, [], name + ': no report, amount or notice on any card');
       const extra = coldPage.cards.replace(/\$[\d,]+|—|\//g, '').split(/\s+/).filter(word => !cleanPage.cards.includes(word));
       eq(extra.filter(word => !['Subtotal', 'known'].includes(word)), [], name + ': no word about the held-out row or a check');
-      openWords.push([extra, name]);
+      // "Subtotal known spending" stays beside a partial sum, so nobody reads it as the whole (tech lead's ruling, 2026-12-22).
+      eq(extra, ['Subtotal', 'known'], name + ': and those two mark the partial sum');
 
       console.log('3. ' + name + ', then a clean ledger on the next ordinary load, same process');
       const Cold = freshProcess();
@@ -152,9 +152,6 @@ const line = (cards, label, next) => {
       eq(again.data.liveOverlay.currentPeriodActuals.transactionCoverage, 'complete', name + ': the retained full picture still stands');
       eq(offers.length, 1, name + ': and is still not offered to period capture');
     }
-    // OPEN, left red and asked last (tech lead, 2026-12-22): beside the known spending the Budget card adds "Subtotal known spending".
-    // No recorded rule says whether those words may stay on a partial sum.
-    for (const [extra, name] of openWords) eq(extra, [], name + ': no other word the clean page does not already use');
   } finally {
     Date.now = realNow;
     await mock.close();
