@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
 const { sourceText } = require('./test-source-text');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -1667,7 +1668,9 @@ console.log('\n=== 18. unavailable current period: the next period is an estimat
     'later half lists no Aug 28/31 income and carries no calculated or verified tag');
 
   // The classic page's printed unavailable surface retired (C1 S4 B2). Replacement: test-stack-waterfall.js section 11 (a real unavailable-plan recommendation prints no amount for the current period, never $0, and every period prints only published values; a mutant printing $0 is caught). The Forecast withholdings above stay.
-  const trusted = F.recommend(plan, openingAsOf, { targetBuffer: 500, debts });
+  // Owner ruling 2026-12-18 (test/lib/invented-card-evidence.js): a world without card evidence gets invented known-zero cards.
+  // Without them the card part of this period's close is unknown, and the next opening stays blank.
+  const trusted = recommendWithInventedCards(F, plan, openingAsOf, { targetBuffer: 500, debts });
   const liveP1 = period(trusted.defaultView, 'this-pay-period');
   const liveP2 = period(trusted.defaultView, 'next-pay-period');
   ok(trusted.operatingPlanUnavailable !== true
@@ -1675,6 +1678,9 @@ console.log('\n=== 18. unavailable current period: the next period is an estimat
       && liveP2 && liveP2.role === 'future' && liveP2.operatingPlanUnavailable !== true
       && liveP2.openingKnown === true && liveP2.available != null,
     'trusted control on the same dated opening still publishes a normal future later half');
+  // By hand: nothing is dated Aug 10-13, so the 8,000 opening falls only by four days of the weekly figure.
+  ok(trusted.weekly > 0 && near(liveP2.opening, roundCent(8000 - trusted.weekly * 4 / 7)),
+    'trusted next opening is the dated 8,000 less four days of the weekly figure', String(liveP2.opening));
   ok((liveP2.income || []).some(r => r.id === 'payroll' && r.date === '2026-08-14')
       && (liveP2.income || []).some(r => r.id === 'amanda15' && r.date === '2026-08-15')
       && !(liveP2.income || []).some(r => r.date === '2026-08-28' || r.date === '2026-08-31')

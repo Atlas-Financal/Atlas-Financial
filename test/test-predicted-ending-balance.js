@@ -21,6 +21,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { inventedCardOpts } = require('./lib/invented-card-evidence');
 const F = require('../public/forecast.js');
 const Assistant = require('../scripts/assistant-packet.js');
 
@@ -229,6 +230,8 @@ console.log('\n=== E/F. Cross-account card spend counts once; later payment does
 {
   const cardSpend = groceryTx(200, {
     id: 'tx-visa-groc',
+    coverageRef: 'invented-visa-groc',
+    currency: 'cad',
     accountRole: 'revolving-credit',
     atlasAccountId: 'travelvisa',
     categoryLabel: 'Groceries',
@@ -247,12 +250,18 @@ console.log('\n=== E/F. Cross-account card spend counts once; later payment does
     originalMerchant: 'TRAVEL VISA PAYMENT',
   };
   const none = activeOf(recommend(fixturePlan(), []));
-  const cardOnly = activeOf(recommend(fixturePlan(), [cardSpend], {
-    debts: [{
-      id: 'travelvisa', label: 'Travel Visa', structure: 'Revolving',
-      rate: 19.99, balance: 200, pending: 0, limit: 5000,
-    }],
-  }));
+  // The control carries the full card record the engine asks for before it prints Balance After Deductions: a confirmed
+  // card-coverage opening at payday, the card's balance dated on the as-of, and the period's two endpoint balances (0 at
+  // payday, 200 after the one invented 200 purchase). The shape is test/lib/invented-card-evidence.js.
+  const covered = Object.assign(fixturePlan(), { cardPurchaseCoverage: { rule: 'aggregate-per-card-per-pay-period',
+    opening: { asOf: PAYDAY, confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } } });
+  const record = inventedCardOpts(AS_OF, PAYDAY, {
+    debts: [{ id: 'travelvisa', label: 'Travel Visa', structure: 'Revolving',
+      rate: 19.99, balance: 200, pending: 0, limit: 5000, evidenceDate: AS_OF }],
+    currentPeriodActuals: actuals([cardSpend]),
+  });
+  record.cardPeriodBalanceEvidence.cards.find(card => card.id === 'travelvisa').opening.amount = 0;
+  const cardOnly = activeOf(F.recommend(covered, AS_OF, Object.assign({ targetBuffer: 0 }, record)));
   const afterPay = activeOf(recommend(fixturePlan(), [cardSpend, cardPay], {
     debts: [{
       id: 'travelvisa', label: 'Travel Visa', structure: 'Revolving',

@@ -41,11 +41,13 @@ try {
     { date: '2026-10-18', start: '2026-10-16', spent: 31, posted: 600 },
   ];
 
+  // Every [next period's opening, this planned close] below, checked together at the end.
+  const nextOpenings = [];
   const ordinaryBillId = 'invented-lamp';
   const recurringId = 84;
 
   function observeHeloc(amounts, notes, { receipt = false, minimum = true, secondMinimum = false,
-    grouped = false, bill = null } = {}) {
+    grouped = false, bill = null, deposit = false } = {}) {
     const day = '2026-09-20';
     const payments = Array.isArray(amounts) ? amounts : [amounts];
     const firstDate = payments.length > 1 ? '2026-09-19' : day;
@@ -56,7 +58,11 @@ try {
         ...(bill === 'linked' && index === 0 ? { recurring_id: recurringId } : {}) }]);
     if (bill === 'separate') debits.push(['bills', payments[0], day, 'purchase', { id: 81175,
       payee: 'Invented lamp service', category_name: 'Utilities', recurring_id: recurringId }]);
+    if (deposit) debits.push(['bills', -1000, '2026-09-18', 'cash', { id: 81900, payee: 'Invented payroll',
+      original_name: 'INVENTED PAYROLL', category_name: 'Income' }]);
     return observe(day, debits, input => {
+      if (deposit) input.identity.rules.push({ eventId: 'payroll', atlasAccountId: 'chequing-a', direction: 'credit',
+        payeePattern: 'Invented payroll' });
       if (bill) {
         input.data.plan.bills.push({ id: ordinaryBillId, label: 'Invented lamp service', payee: 'Invented lamp service',
           frequency: 'monthly', day: Number(firstDate.slice(-2)), amount: payments[0], confidence: 'confirmed',
@@ -217,7 +223,7 @@ try {
     assert.deepEqual([minimum.actual, minimum.remaining, minimum.minimumCoverage.covered], [paid, 0, 70]);
     assert.equal(active.predictedEndingBalance, remainder, 'every dollar of the HELOC debit is deducted once');
     assert.equal(active.plannedPeriodClose, close);
-    assert.equal(advice.payPeriodViews.find(view => view.timelineOffset === 1).opening, close);
+    nextOpenings.push([advice.payPeriodViews.find(view => view.timelineOffset === 1).opening, close]);
     assert.equal(active.predictedEndingBalanceTerms.heldOutflowSpending, excess);
     assert.equal(active.plannedPeriodCloseTerms.heldOutflowSpending, excess);
     assert.equal(active.heldOutflowsToConfirm.total, excess);
@@ -236,7 +242,16 @@ try {
   assert.equal(ambiguousMinimum.period.bills.filter(row => row.stackBillDebtId === 'heloc').length, 2);
   assert.equal(ambiguousMinimum.period.predictedEndingBalanceTerms.heldOutflowSpending, 70);
   const inferred = observeHeloc(70, null, { receipt: true });
-  assert.equal(inferred.period.predictedEndingBalanceTerms.heldOutflowSpending, 70);
+  // OD-044: a debit with no note, matched by one equal receipt on the HELOC, counts toward it, no stronger than estimated.
+  // It pays the $70 minimum, so nothing is held: $500 + $1,000 - $70 - $25 - $150 = $1,255, as with the note.
+  assert.equal(inferred.period.predictedEndingBalanceTerms.heldOutflowSpending, undefined);
+  assert.equal(inferred.period.heldOutflowsToConfirm, undefined);
+  assert.equal(inferred.period.liveCurrentBalance, 430);
+  assert.equal(inferred.period.plannedPeriodClose, 1255);
+  const inferredBill = inferred.advice.currentPeriodAction.bills.find(row => row.id === 'heloc-minimum');
+  assert.deepEqual([inferredBill.actual, inferredBill.remaining, inferredBill.minimumCoverage.trust], [70, 0, 'estimated']);
+  const inferredPaid = inferred.period.stackSummary.credit.lines.find(line => line.id === 'heloc').paidBack;
+  assert.deepEqual([inferredPaid.amount, inferredPaid.trust], [70, 'estimated']);
 
   const paybackNote = 'card payment: HELOC';
   const first = observeHeloc(164, paybackNote);
@@ -270,7 +285,7 @@ try {
     assert.deepEqual(view.heldOutflowsToConfirm?.recon.map(row => row.amount) ?? [], held ? [held] : []);
     assert.equal(view.predictedEndingBalance, close - 500);
     assert.equal(view.plannedPeriodClose, close);
-    assert.equal(advice.payPeriodViews.find(row => row.timelineOffset === 1).opening, nextOpening);
+    nextOpenings.push([advice.payPeriodViews.find(row => row.timelineOffset === 1).opening, nextOpening]);
   }
 
   // Bank cash after the debit, plus payroll $1,000, less Travel Visa $25
@@ -475,6 +490,17 @@ try {
   assert.equal(shortfall.coverage.estimateBasis, 'card-bills-backing-shortfall');
   assert.equal(shortfall.coverage.reservedCash, 0);
   assert.equal(shortfall.period.fromTodayFunding.availableNow, 0);
+
+  assert.equal(nextOpenings.length, 21, 'every next opening above was read');
+  // ARCHITECTURE.md, "Owner simplification (2026-10-15)": "Unknown sweep means unknown dependent Budget openings". In every household
+  // above the $1,000 pay of Sep 18 has not reached Bills by Sep 20, so what moves on the next payday is unknown and the next opening
+  // is a blank: never this planned close, never 0.
+  for (const [opening, close] of nextOpenings) assert.equal(opening, null, 'no pay yet: the next opening is blank, not ' + close);
+  // The same household with the pay in Bills and no HELOC payment yet. By hand: $500 + $1,000 - $25 - $70 - $150 = $1,255 is left. The
+  // whole remainder, opening cash included, moves on the next payday ("S1 amendment", 2026-10-14), so the next period opens at $0.
+  const paid = observeHeloc([], null, { deposit: true });
+  assert.deepEqual([paid.period.liveCurrentBalance, paid.period.plannedPeriodClose, paid.period.paydaySweep,
+    paid.advice.payPeriodViews.find(row => row.timelineOffset === 1).opening], [1500, 1255, 1255, 0], 'pay received: the sweep and the next opening are known');
 
   console.log('Habits household: four dates, warm and cold issuer-sync recovery, and known Bills shortfall passed.');
 } finally {

@@ -5,7 +5,7 @@ const restoreLegacyBadFamily = require('./bad-full-load-legacy');
 // Frozen engines predate this authorized addition. These probes have no
 // actuals packet, so validate its concrete unavailable publication paths
 // before comparing every incumbent field. Do not move a frozen baseline.
-module.exports = function incumbentAdvice(value, asOf) {
+module.exports = function incumbentAdvice(value, asOf, { cardsUnknown = false } = {}) {
   // Bills audit of 57cb421: prove the full-load BAD family, then restore it.
   value = restoreLegacyBadFamily(value);
   let publications = 0;
@@ -128,7 +128,71 @@ module.exports = function incumbentAdvice(value, asOf) {
   // every card-clean control still publishes at least one.
   if (value.cardPurchaseCoverage && value.cardPurchaseCoverage.status === 'unavailable') {
     assert.equal(s1NumericSweeps, 0, 'a card-held control publishes no numeric S1 sweep');
+  } else if (cardsUnknown) {
+    // A world without any card record: what its cards took is unknown, so its later openings and sweeps stay blank (3.6).
+    // The caller proves the same world with known cards (knownCardFigures below), where the sweeps must be numbers.
+    assert.equal(value.cardPurchaseCoverage, undefined, 'a world without a card record publishes no card coverage');
+    assert.equal(s1NumericSweeps, 0, 'a world without a card record publishes no numeric S1 sweep');
   } else assert(s1NumericSweeps > 0, 'at least one future period publishes a numeric S1 sweep in these controls');
   assert(pa4Validated > 0, 'PA-4 planned closes were concretely validated before exclusion');
   return copy;
 };
+
+// Later openings and today's spending permission in a world without a card record. The frozen engine printed numbers there.
+// Owner ruling 2026-12-18 (test/lib/invented-card-evidence.js): without card evidence the figure is a blank, and the test's own
+// figures are proved on the same world with invented known cards. So both halves are checked: blank here, the frozen figures there.
+const BLANK_OPENING = { openingKnown: false, paydayBoundaryOpening: false, opening: null, openingAsOf: null, openingSource: null,
+  currentBalance: null, incomeAdded: null,
+  cashNote: "Payday opening is not recorded for this period. Live Current Balance is not this payday's opening." };
+const openingLists = advice => [advice.payPeriodViews, advice.defaultView.calendarPeriods].map(list => list.filter(view => view.projected === true));
+const permissionOwners = advice => [[advice, ['weekly']], [advice.paydayAllocation, ['weeklyCap', 'spendPermission', 'supportedAllowance']],
+  [advice.paydayAllocation.essentials, ['weeklyCap', 'spendPermission']], [advice.currentPeriodAction, ['weeklyCap', 'spendPermission']],
+  ...advice.paydayAllocation.lines.map(line => [line, ['weeklyCap', 'spendPermission']])];
+
+// Checks that every such figure is blank in `copy`, then puts the frozen one there so the rest can be compared whole.
+module.exports.setBlankCardFiguresAside = function setBlankCardFiguresAside(copy, frozen) {
+  let openings = 0, permissions = 0;
+  const old = openingLists(frozen);
+  openingLists(copy).forEach((list, at) => {
+    assert.equal(list.length, old[at].length);
+    list.forEach((view, i) => {
+      for (const [key, blank] of Object.entries(BLANK_OPENING)) { assert.equal(view[key], blank, view.start + ': ' + key + ' is blank'); view[key] = old[at][i][key]; }
+      assert.equal(view.leftover.currentBalance, null); view.leftover.currentBalance = old[at][i].leftover.currentBalance;
+      openings++;
+    });
+  });
+  const oldOwners = permissionOwners(frozen);
+  permissionOwners(copy).forEach(([owner, keys], at) => {
+    for (const key of keys) if (typeof oldOwners[at][0][key] === 'number') {
+      assert.equal(owner[key], null, key + ' is blank, never a number'); owner[key] = oldOwners[at][0][key]; permissions++;
+    }
+  });
+  assert(openings > 0 && permissions > 0, 'the blanks were concretely read');
+};
+
+// The same figures with known cards, each equal to the frozen engine's. A later opening is the frozen one less the sweeps before it.
+module.exports.assertKnownCardFigures = function assertKnownCardFigures(known, frozen, { permissions = true } = {}) {
+  assert.equal(known.cardPurchaseCoverage.status, 'ready', 'control: the invented cards are known');
+  const cents = v => Math.round(v * 100), old = openingLists(frozen);
+  openingLists(known).forEach((list, at) => {
+    let swept = 0;
+    assert(list.length > 0 && list.length === old[at].length);
+    list.forEach((view, i) => {
+      const was = old[at][i];
+      for (const key of ['openingKnown', 'paydayBoundaryOpening', 'openingAsOf', 'openingSource', 'incomeAdded', 'cashNote']) assert.deepEqual(view[key], was[key], view.start + ': ' + key);
+      for (const [now, then] of [[view.opening, was.opening], [view.currentBalance, was.currentBalance], [view.leftover.currentBalance, was.leftover.currentBalance]]) {
+        assert.equal(typeof now, 'number'); assert.equal(cents(now) + swept, cents(then), view.start + ': opening plus the earlier sweeps');
+      }
+      assert(Number.isFinite(view.paydaySweep) && view.paydaySweep >= 0, view.start + ': a numeric sweep');
+      swept += cents(view.paydaySweep);
+    });
+    assert(swept > 0, 'money was swept');
+  });
+  if (!permissions) return;
+  const oldOwners = permissionOwners(frozen);
+  permissionOwners(known).forEach(([owner, keys], at) => { for (const key of keys) assert.equal(owner[key], oldOwners[at][0][key], 'known cards: ' + key); });
+};
+
+// Amendment 3.8 (OWNER_DECISIONS OD-088 and its note): a card minimum comes off once. The bill load already holds it, so extra repayment
+// can only take what the card owes beyond it. The frozen engine offered the whole balance and counted the minimum twice.
+module.exports.extraRoomBeyondMinimum = (owed, held) => (Math.round(owed * 100) - Math.round(held * 100)) / 100;

@@ -461,16 +461,17 @@ console.log('\n=== Plaid directed pending→posted uses Plaid ids, not Lunch Mon
   });
   const report = observeWith(extra);
   const pending = report.observations.find(o => o.observationId === 'lm-3006-pending');
-  const independentPending = PENDING;
+  // "A linked pending/posted pair counts once at the larger amount" (Amendment 3.3): the posted 97.50 is in the posted balance, so
+  // only the 2.50 the authorization holds above it is still pending: 250 + (100 - 97.50) = 252.50, never 250 + 100.
+  const independentPending = Math.round((PENDING + (100 - 97.50)) * 100) / 100;
   const independentPostedSpend = Math.round((97.50 + 42.00) * 100) / 100;
-  ok(near(independentPending, 250) && near(independentPostedSpend, 139.50),
-    'independent arithmetic: remaining pending is Bell $250; posted pair is $139.50');
+  ok(near(independentPending, 252.50) && near(independentPostedSpend, 139.50),
+    'independent arithmetic: pending is the other $250 plus $2.50 above the posted amount; the posted rows are $139.50');
   ok(pending && near(pending.evidenceValue, independentPending),
-    'linked $100 pending does not remain in Travel Visa pending exposure after Plaid settlement',
+    'the linked pending 100 counts once with its posted 97.50, at the larger amount: 2.50 stays pending',
     pending && String(pending.evidenceValue));
-  ok(pending && !pending.components.some(c => c.providerTransactionId === 'lm-pending-101'
-        && c.contributesToCurrentPending),
-    'settled Plaid pending authorization is not a current pending component');
+  ok(pending && pending.components.filter(c => c.providerTransactionId === 'lm-pending-101').map(c => c.amount).join() === '2.5',
+    'the settled authorization is a pending component of 2.50 only, never of 100');
   const actuals = report.currentPeriodActuals && report.currentPeriodActuals.transactions || [];
   const actualBlob = JSON.stringify(report.currentPeriodActuals || {});
   const posted975 = actuals.filter(tx => near(tx.amount, 97.50) && tx.pending !== true);

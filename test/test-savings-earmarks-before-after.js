@@ -13,6 +13,7 @@ const Module = require('node:module');
 const { execFileSync } = require('node:child_process');
 const F = require('../public/forecast');
 const incumbentAdvice = require('./bills-period-end-legacy-comparison');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const { AS_OF, fixture, observedPlan, clone } = require('./fixtures/savings-earmarks');
 const BASE = '210fb231bff9422fa9eca568b4e0acb68cece854';
 const ROOT = path.join(__dirname, '..');
@@ -82,6 +83,14 @@ let cardTrustAdmitted = 0;
 const sameAsLegacy = (actual, expected, message) => {
   const held = heldByPublication.get(actual) || new Set();
   const a = clone(actual), cardEstimated = cardTrustByPublication.get(actual) || new Set();
+  // No card record in this probe: the later openings and today's permission are blank, and proved with known cards below.
+  incumbentAdvice.setBlankCardFiguresAside(a, expected);
+  // The list of events still to pay (OD-089, read by scripts/assistant-packet.js) is newer than the frozen engine: the walk's own events.
+  assert.ok(a.sim.events.length > 0); assert.deepEqual(a.eventsToPay, a.sim.events); delete a.eventsToPay;
+  // Amendment 3.8: the invented card owes 450 and the bills already hold its 25 minimum, so extra repayment has room for 425.
+  assert.deepEqual([expected.paydayAllocation.extraDebt.absorbable, a.paydayAllocation.extraDebt.absorbable],
+    [450, incumbentAdvice.extraRoomBeyondMinimum(450, 25)], 'extra room is what the card owes beyond its minimum');
+  a.paydayAllocation.extraDebt.absorbable = 450;
   const expectedAt = new Map(periodsOf(expected));
   for (const [where, row] of periodsOf(a)) {
     const old = expectedAt.get(where);
@@ -93,7 +102,7 @@ const sameAsLegacy = (actual, expected, message) => {
   return assert.deepEqual(blankActions(omitTrustOnPeriods(a, held)), blankActions(omitTrustOnPeriods(clone(expected), held)), message);
 };
 function incumbentPublication(value) {
-  const copy = stripPaydaySchedule(stripUnconfirmedBills(clone(incumbentAdvice(value, AS_OF))).advice).advice;
+  const copy = stripPaydaySchedule(stripUnconfirmedBills(clone(incumbentAdvice(value, AS_OF, { cardsUnknown: true }))).advice).advice;
   cardTrustByPublication.set(copy, new Set(periodsOf(value).filter(([, row]) => row && row.stackSummary
     && row.stackSummary.creditBreakdown && row.stackSummary.creditBreakdown.trust === 'estimated').map(([where]) => where)));
   heldByPublication.set(copy, stripMissingDeposit(copy).held);
@@ -199,6 +208,14 @@ for (const placement of ['root', 'defaultView']) {
 }
 assert.equal(rejectedCostMutations, 18, 'every bounded cost rejection control executed');
 sameAsLegacy(incumbentPublication(legacyAfter), legacyBefore, 'every incumbent recommend field is unchanged with absent configuration');
+// The same household with known cards keeps the frozen openings. Today's permission also needs cash dated today, so that part runs in
+// both engines on an opening dated the as-of day.
+incumbentAdvice.assertKnownCardFigures(recommendWithInventedCards(F, empty, AS_OF, opts), legacyBefore, { permissions: false });
+{
+  const dated = { ...empty, opening: { ...empty.opening, asOf: AS_OF } }, frozen = before.recommend(dated, AS_OF, opts);
+  assert.ok(frozen.weekly > 0 && frozen.paydayAllocation.spendPermission > 0, 'control: the frozen engine publishes a permission');
+  incumbentAdvice.assertKnownCardFigures(recommendWithInventedCards(F, dated, AS_OF, opts), frozen);
+}
 assert.ok(cardTrustAdmitted > 0, 'the card-target trust allowance was exercised');
 // A remainder estimated without an estimated card publication is still a change.
 {
