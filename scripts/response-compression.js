@@ -12,11 +12,14 @@
 // Everything else is untouched: login, logout, sessions, the auth gate's
 // 401/redirect (it answers before this runs), /assistant/*, OAuth metadata,
 // /settlement/*, /healthz, redirects and every error status. A response is
-// compressed only when its status is 200, it carries no Content-Encoding of
+// compressed only when its status is 200 - or 202, the answer
+// GET /data.json?refresh=force gives while a refresh runs (server.js), whose
+// body is the very body its 200 form sends - it carries no Content-Encoding of
 // its own, it sets no cookie, and its body is at least MIN_BYTES.
 //
 // Built-in zlib only: Brotli (quality 4, a fast level; quality 11 for static
-// page files from a content-addressed cache filled at start and on first use)
+// page files from a content-addressed cache filled at start and on first use,
+// with what the build step already packed)
 // when the client accepts it, else gzip, else identity. Every allowlisted 200, whether
 // compressed or not, carries Vary: Accept-Encoding so a shared cache never
 // serves one encoding to a client that asked for another. No other header
@@ -62,14 +65,59 @@ function brotliAt(body, quality, done) {
   }, done);
 }
 
-// Fill the cache for one decoded body in the background (an async zlib job, off the event loop). Any failure, a full
+// The page files are the same after every start of one build, so the build step (scripts/minify-public.js) packs them once
+// and leaves them in the git directory, beside its list of rewritten scripts: outside public/, never committed, untouched
+// by npm prune. One file per encoding, named by the key above.
+const STORE = path.join(__dirname, '..', '.git', 'atlas-public-packed');
+const storeFile = key => path.join(STORE, key + '.br');
+
+// The build's encoding of this body, or null. The name is not trusted: the file counts only if it unpacks, whole and with
+// nothing behind it, to these very bytes.
+async function readPacked(key, body) {
+  try {
+    const stat = await fs.promises.stat(storeFile(key));
+    if (!stat.isFile() || stat.size >= body.length) return null;
+    const encoded = await fs.promises.readFile(storeFile(key));
+    return await new Promise(resolve => zlib.brotliDecompress(encoded, { maxOutputLength: body.length, rejectGarbageAfterEnd: true },
+      (err, plain) => resolve(!err && plain.equals(body) ? encoded : null)));
+  } catch (_) { return null; }
+}
+
+// One body at the best level: from the build where that fits, else (no store, a damaged, half-written or foreign one)
+// packed here, as without a build.
+function bestLevel(key, body, done) {
+  readPacked(key, body).then(encoded => (encoded ? done(null, encoded) : brotliAt(body, STATIC_QUALITY, done))).catch(done);
+}
+
+// The build's half: pack every static page file of `dir` as it now stands on disk, and leave nothing else in the store.
+// Returns how many were left. Fails when the store cannot be written; what is there by then is good, the server packs the rest.
+async function writePacked(dir, writeFile) {
+  fs.rmSync(STORE, { recursive: true, force: true });
+  fs.mkdirSync(STORE);
+  let left = 0;
+  await Promise.all((await staticFiles(dir)).map(async name => {
+    const body = await fs.promises.readFile(path.join(dir, name));
+    if (body.length < MIN_BYTES) return;
+    const encoded = await new Promise((resolve, reject) => brotliAt(body, STATIC_QUALITY, (err, out) => (err ? reject(err) : resolve(out))));
+    if (encoded.length >= body.length) return;
+    writeFile(storeFile(bodyKey(body)), encoded);
+    left += 1;
+  }));
+  return left;
+}
+
+async function staticFiles(dir) {
+  return (await fs.promises.readdir(dir, { withFileTypes: true })).filter(e => e.isFile() && STATIC_CACHEABLE.test(e.name)).map(e => e.name).sort();
+}
+
+// Fill the cache for one decoded body in the background (async file and zlib jobs, off the event loop). Any failure, a full
 // cache or a duplicate request leaves the fast path as the only path.
 function fillStatic(key, body) {
   if (staticBrotli.has(key) || staticPending.has(key) || staticNoGain.has(key)) return;
   if (staticBytes + body.length > MAX_CACHE_BYTES) return;
   staticPending.add(key);
   try {
-    brotliAt(body, STATIC_QUALITY, (err, encoded) => {
+    bestLevel(key, body, (err, encoded) => {
       staticPending.delete(key);
       if (err || !encoded) return;
       if (encoded.length >= body.length) { staticNoGain.add(key); return; }
@@ -84,7 +132,7 @@ function fillStatic(key, body) {
 // background, never awaited by anything that serves. A file that cannot be read is skipped.
 async function warmStatic(dir) {
   let names = [];
-  try { names = (await fs.promises.readdir(dir, { withFileTypes: true })).filter(e => e.isFile() && STATIC_CACHEABLE.test(e.name)).map(e => e.name).sort(); } catch (_) { return 0; }
+  try { names = await staticFiles(dir); } catch (_) { return 0; }
   let warmed = 0;
   for (const name of names) {
     try {
@@ -92,7 +140,7 @@ async function warmStatic(dir) {
       if (body.length < MIN_BYTES) continue;
       const key = bodyKey(body);
       if (staticBrotli.has(key) || staticNoGain.has(key)) continue;
-      const encoded = await new Promise(resolve => brotliAt(body, STATIC_QUALITY, (err, out) => resolve(err ? null : out)));
+      const encoded = await new Promise(resolve => bestLevel(key, body, (err, out) => resolve(err ? null : out)));
       if (!encoded) continue;
       if (encoded.length >= body.length) { staticNoGain.add(key); continue; }
       if (staticBrotli.has(key) || staticBytes + encoded.length > MAX_CACHE_BYTES) continue;
@@ -158,7 +206,9 @@ function compressBody(coding, body, done) {
 }
 
 function shouldCompress(res, body) {
-  if (res.statusCode !== 200 || res.headersSent) return false;
+  // 202 is the Refresh answer only: allowlisted middleware never buffers
+  // another route's 202, and /data.json sets it only while running.
+  if ((res.statusCode !== 200 && res.statusCode !== 202) || res.headersSent) return false;
   if (body.length < MIN_BYTES) return false;
   if (res.getHeader('Content-Encoding')) return false;
   if (res.getHeader('Set-Cookie')) return false;
@@ -207,8 +257,9 @@ function compressAllowlisted(req, res, next) {
     const body = Buffer.concat(chunks);
     const finishIdentity = () => res.end(body, callback);
     // Only a 200 can be compressed, so only a 200 varies by encoding; a
-    // redirect, a 404 or an error keeps exactly the headers it had.
-    if (res.statusCode === 200 && !res.headersSent) res.vary('Accept-Encoding');
+    // A 202 compresses too (the Refresh answer, above), so it varies as
+    // well; a redirect, a 404 or an error keeps exactly the headers it had.
+    if ((res.statusCode === 200 || res.statusCode === 202) && !res.headersSent) res.vary('Accept-Encoding');
     if (!coding || !shouldCompress(res, body)) return finishIdentity();
     // A client that accepts Brotli gets the pre-computed best-level encoding of this exact static body when it is
     // ready; otherwise today's fast path runs and the best level is computed in the background for the next request.
@@ -245,5 +296,5 @@ function compressAllowlisted(req, res, next) {
   return next();
 }
 
-module.exports = { compressAllowlisted, negotiate, allowlisted, MIN_BYTES, warmStatic,
+module.exports = { compressAllowlisted, negotiate, allowlisted, MIN_BYTES, warmStatic, writePacked,
   staticCacheStatus: () => ({ entries: staticBrotli.size, bytes: staticBytes, pending: staticPending.size }) };

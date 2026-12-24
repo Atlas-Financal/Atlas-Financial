@@ -1,6 +1,6 @@
 'use strict';
 /* Static page files are served at Brotli quality 11 (a content-addressed cache filled at server start and on first use,
- * node:zlib only, no build step), everything else exactly as before.
+ * node:zlib only; what the build step already packed is test-page-files-packed-at-build.js), everything else exactly as before.
  *
  * Failure this detects: a static body served from the cache that is not the encoding of the exact bytes being sent (a
  * stale or wrong script), the best level used for dynamic JSON, for a gzip or identity client, or for a path outside

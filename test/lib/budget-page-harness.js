@@ -129,7 +129,7 @@ async function loadStackPage({ data, periods = null, history = null, globals = {
     // returns the qualified live document and app.js publishes it in place. Resolves when the swap has been published.
     // With `{ running, inspect }` the first status poll answers "still running" and carries `running` as its body (the
     // server's confirmed saved picture); `inspect()` is called while the refresh is still running, before the live answer.
-    async refreshInPlace(live, { running = null, inspect = null, runningStatus = 200, runningJsonError = false } = {}) {
+    async refreshInPlace(live, { running = null, inspect = null, runningStatus = 200, runningJsonError = false, unchangedFrom } = {}) {
       const btn = document.created.find(e => e.attributes && 'data-manual-refresh' in e.attributes);
       if (!btn) throw new Error('the page has no Manual Refresh button');
       const headers = map => ({ get: key => map[key] ?? null });
@@ -142,7 +142,8 @@ async function loadStackPage({ data, periods = null, history = null, globals = {
         if (url.includes('refresh=status')) {
           polls += 1;
           if (running && polls === 1) return reply(runningStatus, { 'X-Atlas-Refresh-State': 'running', 'X-Atlas-Observation-Qualified': 'false' }, running, runningJsonError);
-          return reply(200, { 'X-Atlas-Observation-Qualified': 'true' }, live);
+          return reply(200, { 'X-Atlas-Observation-Qualified': 'true', ...(unchangedFrom ? {
+            'X-Atlas-Refresh-Admission': 'eligible-for-display', 'X-Atlas-Unchanged-From': unchangedFrom } : {}) }, live);
         }
         return reply(200, {}, live);
       };

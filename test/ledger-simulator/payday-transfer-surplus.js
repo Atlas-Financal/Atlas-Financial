@@ -126,7 +126,7 @@ async function provePaydayTransferSurplus() {
   const rows = [], candidates = [];
   const store = {
     async read(query) {
-      return query ? rows.find(row => row.revisionId === query.revisionId) : rows.map(History.metadata);
+      return query?.revisionId ? rows.find(row => row.revisionId === query.revisionId) : rows.map(History.metadata);
     },
     async append({ candidate }) {
       const projected = Pg.project(candidate);
@@ -253,7 +253,7 @@ async function provePaydayTransferSurplus() {
   const rows2 = [], candidates2 = [];
   const store2 = {
     async read(query) {
-      return query ? rows2.find(row => row.revisionId === query.revisionId) : rows2.map(History.metadata);
+      return query?.revisionId ? rows2.find(row => row.revisionId === query.revisionId) : rows2.map(History.metadata);
     },
     async append({ candidate }) {
       const projected = Pg.project(candidate);

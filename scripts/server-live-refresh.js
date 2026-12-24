@@ -16,9 +16,9 @@ const MAX_ACTIVE_LIVE_REFRESHES = 2;
 // gap from ordinary page loads.
 const FAILED_CHECK_RETRY_GAP_MS = 5 * 60 * 1000;
 
-// Replay reuse (#822 c) disk witness. A replay's result can depend on files
+// Refresh reuse disk witness. The result can depend on files
 // it reads from disk (for example public/periods.json), not only on its
-// inputs. A replay worker records every path it touches, with the file's
+// inputs. A serve worker records every path it touches, with the file's
 // revision taken BEFORE the touch; the main thread remembers the result only
 // while every one of those revisions is still current, and re-checks them all
 // on reuse. A change after the stat, an unreadable revision or a call it
@@ -56,6 +56,8 @@ function recordDiskReads(root) {
       }
     } catch (_) { complete = false; }
   };
+  note(path.join(root, 'package.json'));
+  note(path.join(root, '.atlas-build.json'));
   const recorded = original => function (target, ...rest) { note(target); return original.call(this, target, ...rest); };
   const wrap = (owner, names) => {
     for (const name of names) {
@@ -96,15 +98,82 @@ function recordDiskReads(root) {
   };
 }
 
+function unavailable(code) {
+  const error = new Error(code);
+  error.code = code;
+  return error;
+}
+function contextValue(value, seen = new Map()) {
+  // Private identity encoding, never a financial packet or stored schema.
+  // V8's wire bytes can differ for equal one-/two-byte-backed JS strings.
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return ['number', Object.is(value, -0) ? '-0' : String(value)];
+  if (typeof value === 'bigint') return ['bigint', String(value)];
+  if (value === undefined) return ['undefined'];
+  if (typeof value !== 'object') throw unavailable('live-refresh-unavailable');
+  if (seen.has(value)) return ['reference', seen.get(value)];
+  const id = seen.size;
+  seen.set(value, id);
+  const entries = Object.entries(value).map(([name, child]) => [name, contextValue(child, seen)]);
+  if (Array.isArray(value)) return ['array', id, value.length, entries];
+  if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
+    throw unavailable('live-refresh-unavailable');
+  }
+  return ['object', id, entries];
+}
+
+// Hash the entire acquisition, not the smaller replay projection. The job
+// context binds the canonical plan, version, environment, day and write
+// generation. No raw provider history, token or digest goes to disk or logs.
+function liveInputKey(context, { payload, ...other }) {
+  const { fetchedAt, ...source } = payload;
+  const at = Date.parse(fetchedAt);
+  const complete = window => window?.complete === true && window.hasMore === false && window.truncated === false;
+  if (!context || other.credentialSource !== 'env' || !other.householdAccountId || !Number.isFinite(at)
+      || !complete(source.transactionWindow) || !complete(source.pendingCoverage)
+      || !complete(source.amountHistory?.transactionWindow)
+      || source.recurringItems?.status !== 'read' || source.recurringItems.read?.complete !== true
+      || source.recurringItems.read.unexpectedPaginationEvidence !== false || source.lunchMoneyBudgets?.status !== 'read'
+      || !source.accounts.length || source.accounts.some(account => {
+        // Even an unmapped account can report a failure. Future bank
+        // instants can become admissible later on the very same day.
+        if (account.status != null && account.status !== 'active') return true;
+        return ['updated_at', 'balance_as_of', 'balance_last_update', 'date_last_fetched', 'last_fetch',
+          'plaid_last_successful_update'].some(field => Date.parse(account[field]) > at);
+      })
+      // A pending absence is proof tied to this exact acquisition instant.
+      || source.transactions.some(row => Object.hasOwn(row, 'atlasPendingAbsentAt'))) return null;
+  return require('node:crypto').createHmac('sha256', context)
+    .update(JSON.stringify(contextValue([source, other]))).digest('hex');
+}
+
+// The trust packet of a refresh has already asked Forecast about the document the worker is about to serve. That one answer also
+// serves the worker's displays (held cards, posted payday transfers, tagged Savings, card activity) unless their own question,
+// the page's budgetRecommendInputs, differs in anything that could move them. What may differ: the extra debt payment and its
+// target, which Forecast reads from the plan itself when they are not passed; the statement history, which only sets category
+// targets; the read time, which only reopens a saved close, and here there is none; the receipt names, which only label a list.
+// Any other difference, also in an input added later, asks Forecast as before.
+const DISPLAYS_DO_NOT_READ = new Set(['extraDebtMonthly', 'extraDebtTarget', 'periods', 'paydayTransferReadAt', 'otherIncomeReceipts']);
+function refreshAnswer(data, Forecast) {
+  const Operating = require('./operating-answer'), { isDeepStrictEqual } = require('node:util');
+  const advice = Operating.answerFor(data);
+  if (!advice || Operating.asOfFrom(data) !== Forecast.budgetAsOf(data)) return null;
+  const answered = { scenario: 'expected', ...Operating.recommendOpts(data) }, asked = Forecast.budgetRecommendInputs(data);
+  asked.scenario ||= 'expected'; // Forecast's own reading of none
+  const nothing = value => !value || (typeof value === 'object' && Object.keys(value).length === 0);
+  return Object.keys({ ...answered, ...asked }).every(key => DISPLAYS_DO_NOT_READ.has(key)
+    || (nothing(answered[key]) && nothing(asked[key])) || isDeepStrictEqual(answered[key], asked[key])) ? advice : null;
+}
+
 if (!isMainThread) {
   // Record from before the planner modules load, so a file read at module
-  // load is witnessed too. Only memory-replay serve jobs can be reused.
-  const replayReads = workerData.evidence && !workerData.acquire
+  // load is witnessed too. Settlement acquisitions are never reused.
+  const recordReads = !workerData.acquire
     ? recordDiskReads(require('node:path').resolve(__dirname, '..') + require('node:path').sep) : null;
   const Live = require('./live-plan');
   const controller = new AbortController();
   let check = { qualified: false, checkedAt: null, evidence: null };
-  parentPort.on('message', () => controller.abort());
+  parentPort.on('message', message => { if (message?.abort) controller.abort(); });
   if (workerData.acquire) {
     // Private acquisition job: the result is an acquisition for the
     // private waiter only. It is never a served response.
@@ -114,8 +183,26 @@ if (!isMainThread) {
       .then(acquisition => parentPort.postMessage({ acquisition, check }))
       .catch(() => parentPort.postMessage({ error: 'live-refresh-unavailable' }));
   } else {
+    let liveKey = null;
+    // Check Forecast's issues directly. The diagnostic log projects a closed
+    // vocabulary and could hide a second, unrecognised reason.
+    function billsBackingOnly(coverage) {
+      if (coverage?.status !== 'unavailable' || !Array.isArray(coverage.issues) || !coverage.issues.length) return false;
+      for (const issue of coverage.issues) if (issue?.code !== 'coverage-bills-backing-unconfirmed') return false;
+      return true;
+    }
     StageTiming.run(async () => {
       let data = await Live.applyForServer(workerData.canonical, process.env, { signal: controller.signal,
+        async beforeLiveEvaluation(inputs) {
+          try { liveKey = liveInputKey(workerData.liveContext, inputs); } catch (_) { liveKey = null; }
+          if (!liveKey || liveKey !== workerData.previousKey) return;
+          // The parent checks the disk witness at publication. On a miss
+          // continue with this very fetch. A hit ends the job and its worker.
+          await new Promise(resolve => {
+            parentPort.once('message', message => { if (message?.compute) resolve(); });
+            parentPort.postMessage({ type: 'unchanged', liveKey, fetchedAt: inputs.payload.fetchedAt });
+          });
+        },
         priorPostedBillReceipts: workerData.priorPostedBillReceipts,
         evidence: workerData.evidence,
         ...(workerData.provedPayerReceipts ? { provedPayerReceipts: workerData.provedPayerReceipts } : {}),
@@ -123,7 +210,7 @@ if (!isMainThread) {
         onCoverageDiagnostic: counts => CoverageDiagnostics.merge(check.coverageDiagnostics ||= {}, counts),
         onHouseholdIdentity: value => parentPort.postMessage({ type: 'household-identity', accountId: value }) });
       let cardActivity = null, savingsDisplay = null, transferPeriods = [], displayHoldDetail = null;
-      let peerDisplayOnly = false;
+      let peerDisplayOnly = false, admittedBillsHold = false;
       if (check.qualified) {
         const Memory = require('./server-observation-memory');
         const packet = data?.liveOverlay?.currentPeriodActuals;
@@ -156,7 +243,7 @@ if (!isMainThread) {
             forecast.budgetAsOf(input), forecast.budgetRecommendInputs(input)));
           if (savingsOrHistory || cardHold) {
             try {
-              advice = recommend(data);
+              advice = refreshAnswer(data, forecast) || recommend(data);
               if (cardHold) {
                 try { displayHoldDetail = CoverageDiagnostics.displayHoldDetail(advice.cardPurchaseCoverage); }
                 catch (_) { /* Diagnostics only. */ }
@@ -168,6 +255,7 @@ if (!isMainThread) {
                 // the protections (no cash or transfer permission, held cards held,
                 // Surplus withheld unless exact) in scoped-card-admission.js.
                 if (require('./scoped-card-admission').scopedCardAdmission(scoped, advice).admit) {
+                  admittedBillsHold = billsBackingOnly(advice.cardPurchaseCoverage) && billsBackingOnly(scoped.cardPurchaseCoverage);
                   data = candidate;
                   advice = scoped;
                 }
@@ -178,7 +266,7 @@ if (!isMainThread) {
                   .map(view => ({ start: view.start, amount: view.stackSummary.surplus.amount }));
                 if (data.liveOverlay.currentPeriodActuals?.savingsLinks) savingsDisplay = forecast.savingsLinkTarget.taggedDisplay(data, advice);
               }
-            } catch (_) { /* A display projection cannot refuse current source evidence. */ }
+            } catch (_) { liveKey = null; /* Do not reuse a failed projection. */ }
           }
           try {
             if (check.evidence && check.credentialSource === 'env' && check.householdAccountId) {
@@ -187,16 +275,16 @@ if (!isMainThread) {
                 cardActivity.cards = cardActivity.cards.filter(line => line.cardActivityHold !== true);
               }
             }
-          } catch (_) { /* A display projection cannot refuse current source evidence. */ }
+          } catch (_) { liveKey = null; /* Do not reuse a failed projection. */ }
         }
       }
-      return { data, cardActivity, savingsDisplay, transferPeriods, displayHoldDetail, peerDisplayOnly };
+      return { data, cardActivity, savingsDisplay, transferPeriods, displayHoldDetail, peerDisplayOnly, admittedBillsHold };
     },
     stages => parentPort.postMessage({ type: StageTiming.MESSAGE, stages }))
       .then(result => {
         let reads = null;
-        try { reads = replayReads ? replayReads() : null; } catch (_) { reads = null; }
-        parentPort.postMessage({ ...result, check, ...(replayReads ? { reads } : {}) });
+        try { reads = recordReads(); } catch (_) { reads = null; }
+        parentPort.postMessage({ ...result, check, ...(workerData.evidence ? { reads } : { liveKey, liveReads: reads }) });
       })
       .catch(() => parentPort.postMessage({ error: 'live-refresh-unavailable' }));
   }
@@ -245,6 +333,8 @@ if (!isMainThread) {
   // qualified publish, so the failure is not hidden behind the earlier
   // success and the next eligible load asks the provider.
   let replayHeld = false;
+  // One private worker result. Never seed from a restored or decorated page.
+  let lastLive = null;
   let pageRefresh = null, pageRetry = null, pageDisplay = null, pageAdmission = null;
   // The newest dated view (evidenceDayDisplay). It stands on the signed-in page, dated, until another full picture is held. Only servePage reads
   // it: what saves, exports, compares or answers the assistant reads the observation memory, which never holds it.
@@ -296,11 +386,7 @@ if (!isMainThread) {
     return crypto.createHmac('sha256', keySalt).update(JSON.stringify(contextValue(['replay-reuse/v1',
       context, String(generation), String(observationEpoch), financialDay(), evidence]))).digest('hex');
   }
-  function unavailable(code) {
-    const error = new Error(code);
-    error.code = code;
-    return error;
-  }
+
   function fileRevision(file, metadata) {
     if (!file) return null;
     try {
@@ -312,24 +398,7 @@ if (!isMainThread) {
       return [file, error.code === 'ENOENT' ? null : crypto.randomBytes(32).toString('hex')];
     }
   }
-  function contextValue(value, seen = new Map()) {
-    // Private identity encoding, never a financial packet or stored schema.
-    // V8's wire bytes can differ for equal one-/two-byte-backed JS strings.
-    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
-    if (typeof value === 'number') return ['number', Object.is(value, -0) ? '-0' : String(value)];
-    if (typeof value === 'bigint') return ['bigint', String(value)];
-    if (value === undefined) return ['undefined'];
-    if (typeof value !== 'object') throw unavailable('live-refresh-unavailable');
-    if (seen.has(value)) return ['reference', seen.get(value)];
-    const id = seen.size;
-    seen.set(value, id);
-    const entries = Object.entries(value).map(([name, child]) => [name, contextValue(child, seen)]);
-    if (Array.isArray(value)) return ['array', id, value.length, entries];
-    if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
-      throw unavailable('live-refresh-unavailable');
-    }
-    return ['object', id, entries];
-  }
+
   function financialDay() { return Forecast.financialDate(new Date(Date.now()).toISOString()); }
   function jobKey(canonical, env, metadata = { readable: true }) {
     const runtime = Object.keys(require.cache).filter(file => file.startsWith(root))
@@ -703,7 +772,7 @@ if (!isMainThread) {
       ? 'rejected-before-display' : null);
     if (admission && job.cacheable && !job.evidence && job.generation === generation
       && job.day === financialDay() && !activeWrites && waiter.pageAdmissionReceipt) {
-      waiter.pageAdmissionReceipt({ admission, context: job.context,
+      waiter.pageAdmissionReceipt({ admission, context: job.context, unchangedFrom: job.unchangedFrom,
         generation, epoch: observationEpoch, day: job.day });
     }
     // Timing only: true where a retained display (not this job's own
@@ -783,6 +852,7 @@ if (!isMainThread) {
     else terminate();
   }
   function invalidate() {
+    lastLive = null;
     generation++;
     observationEpoch++;
     observations.clearCurrent();
@@ -836,6 +906,7 @@ if (!isMainThread) {
     const ended = saves.refreshStarted(); // a running save gives way, once, until this worker has exited
     try {
       const worker = job.worker = new Worker(__filename, { workerData: { canonical, evidence: job.evidence,
+        liveContext: job.liveContext, previousKey: job.previous?.liveKey,
         priorPostedBillReceipts: job.priorPostedBillReceipts,
         ...(job.provedPayerReceipts ? { provedPayerReceipts: job.provedPayerReceipts } : {}),
         acquire: job.acquire === true }, env });
@@ -865,6 +936,26 @@ if (!isMainThread) {
         if (result?.type === StageTiming.MESSAGE) {
           const stages = StageTiming.accept(result.stages);
           if (stages) job.stages = stages;
+          return;
+        }
+        if (result?.type === 'unchanged') {
+          const previous = job.previous;
+          job.previous = null;
+          const at = result.fetchedAt;
+          if (previous && previous.liveKey === result.liveKey && job.householdAccountId === previous.check.householdAccountId
+              && job.observationEpoch === observationEpoch && !activeWrites && !replayHeld
+              && Forecast.financialDate(at) === job.day && Date.parse(at) >= Date.parse(previous.check.checkedAt)
+              && readsCurrent(previous.liveReads)) {
+            // This job owns the copy. Keep actual balance, sync and
+            // transaction times intact. Re-enter every live publication
+            // check, including lost purchases and period capture.
+            job.unchangedFrom = previous.check.checkedAt;
+            if (job.stages) job.stages.workerComplete = true;
+            previous.check.checkedAt = previous.check.evidence.payload.fetchedAt = at;
+            previous.data.liveOverlay.fetchedAt = previous.data.liveOverlay.observedAt = at;
+            return publishResult(job, canonical, env, previous);
+          }
+          worker.postMessage({ compute: true });
           return;
         }
         publishResult(job, canonical, env, result);
@@ -917,6 +1008,9 @@ if (!isMainThread) {
           && olderThanRetainedEvidence(canonical, env, result, result.check?.householdAccountId || job.householdAccountId);
         const completeDisplay = result?.check?.qualified === true && !olderThanHeld
           && ObservationMemory.completeTransactionCohort(result?.data);
+        const displayHolds = completeDisplay && result?.data ? ObservationMemory.displayHoldCodes(result.data) : [];
+        const scopedCardRefresh = displayHolds.length === 1 && displayHolds[0] === 'card-purchase-coverage-unconfirmed'
+          && result.data.liveOverlay.scopedCardRefresh === true;
         // #1715: a held-row cohort is shown only in place of the blank. It is
         // never replay evidence or a period-capture offer, so the next ordinary
         // load asks the provider again and a clean ledger is picked up.
@@ -978,6 +1072,16 @@ if (!isMainThread) {
             // Fire-and-forget period-history capture of this same qualified
             // evidence; nothing served waits on it or depends on its result.
             const checked = result.check;
+            if (completeDisplay && result.liveKey && checked.householdAccountId === job.householdAccountId
+                && checked.credentialSource === 'env' && checked.cashEvidenceAt
+                && checked.checkedAt === checked.evidence.payload.fetchedAt
+                && result.data.meta?.asOf === job.day && !result.data.liveOverlay.retainedRefresh
+                && result.data.liveOverlay.fetchedAt === checked.checkedAt && result.data.liveOverlay.observedAt === checked.checkedAt
+                && result.data.liveOverlay.currentPeriodActuals.pendingCoverage === 'complete'
+                && (!displayHolds.length || (scopedCardRefresh && result.admittedBillsHold === true))
+                && readsCurrent(result.liveReads)) {
+              try { lastLive = structuredClone(result); } catch (_) { lastLive = null; }
+            }
             // A qualified source can omit the optional /me household ID.
             // Keep that source-only path separate from attested households.
             // TL s22 ruling 6: what was not good enough to display is not good enough to save. Only a complete
@@ -1071,9 +1175,6 @@ if (!isMainThread) {
         // its shell) as before. A replay of that withheld observation (an
         // ordinary page load) takes the same fallback, but is not a new
         // provider check.
-        const displayHolds = completeDisplay && result?.data ? ObservationMemory.displayHoldCodes(result.data) : [];
-        const scopedCardRefresh = displayHolds.length === 1 && displayHolds[0] === 'card-purchase-coverage-unconfirmed'
-          && result.data.liveOverlay.scopedCardRefresh === true;
         if (!job.evidence && displayHolds.length) {
           // Only completed provider work that cleared the publication fences.
           // Replays, joins and callers falling back do not log new attempts.
@@ -1174,7 +1275,7 @@ if (!isMainThread) {
     const requested = options.timeoutMs;
     const budget = Number.isFinite(requested) && requested > 0
       ? Math.min(requested, LIVE_REFRESH_TIMEOUT_MS) : LIVE_REFRESH_TIMEOUT_MS;
-    let key, context, evidence = null, priorProofs = null, input, workerEnv;
+    let key, context, liveContext, evidence = null, priorProofs = null, input, workerEnv;
     const metadata = { readable: true };
     try {
       input = structuredClone(canonical);
@@ -1190,6 +1291,10 @@ if (!isMainThread) {
       // observation's proved receipts still have to reach that fetch. peek does
       // not clear the slot when the context misses.
       if (!evidence && metadata.readable) {
+        // The loopback provider can pin the acquisition clock. Exclude
+        // only that clock from comparison, never from job coalescing.
+        const { ATLAS_LIVE_OVERLAY_NOW, ...stableEnv } = workerEnv;
+        liveContext = ATLAS_LIVE_OVERLAY_NOW ? jobKey(input, stableEnv) : context;
         const held = observations.peek(context);
         const list = held && held.payload && held.payload.provedPayerReceipts;
         if (Array.isArray(list) && list.length) priorProofs = list;
@@ -1212,11 +1317,13 @@ if (!isMainThread) {
       // new qualified publish, a dated unqualified answer, or a hard
       // invalidator.
       if (!evidence) { observationEpoch++; pageDisplay = null; pageAdmission = null; }
-      job = { key, context, evidence, provedPayerReceipts: priorProofs, contextInput: input, contextEnv: workerEnv, reuseKey, reused,
+      job = { key, context, evidence, liveContext, previous: liveContext && !replayHeld ? lastLive : null,
+        provedPayerReceipts: priorProofs, contextInput: input, contextEnv: workerEnv, reuseKey, reused,
         priorPostedBillReceipts: !evidence && metadata.readable ? observations.readPostedBills(metadata.billContext) : null,
         cacheable: metadata.readable, day: financialDay(), generation, observationEpoch,
         started: performance.now(), waiters: new Set(), waiterCount: 0,
         peakWaiters: 0, cancelledWaiters: 0, timedOutWaiters: 0, settled: false, hadForcedWaiter: false };
+      if (!evidence) lastLive = null;
       jobs.set(key, job);
     }
     return new Promise((resolve, reject) => {
@@ -1324,7 +1431,7 @@ if (!isMainThread) {
     if (options.refreshStatusOnly && !pageRefresh && options.onPageAdmission) {
       const status = readPageAdmission(canonical, env, options.browserActor);
       if (status) options.onPageAdmission(status.admission,
-        () => readPageAdmission(canonical, env, options.browserActor) === status);
+        () => readPageAdmission(canonical, env, options.browserActor) === status, status.unchangedFrom);
     }
     if (options.refreshStatusOnly) {
       const delivery = readBrowserDisplay(canonical, env, options.browserActor);

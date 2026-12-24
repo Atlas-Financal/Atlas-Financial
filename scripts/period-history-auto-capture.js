@@ -130,7 +130,7 @@ async function runOnce({ canonical, env, period, windowStart, known, readShared,
     const shared = known && await (readShared || require('./retained-picture-store').readShared)(env);
     try {
       store = await openStore();
-      rows = await store.read();
+      rows = await store.read({ withRecords: true });
       if (rows.some(row => sameKey(row, period))) return { closing: 'already-captured', provider: false };
       earlierCloses = await require('./period-history-read').earlierCloses(store, rows);
     } catch (error) { return { closing: code(error, 'history-store-unavailable'), provider: false }; }

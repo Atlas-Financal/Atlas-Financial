@@ -455,12 +455,13 @@ function createPeriodHistoryPostgresStore({ client, schema = DEFAULT_SCHEMA, cla
       fail(inserted ? 'history-commit-uncertain' : 'history-io-failed');
     }
   }
-  async function read({ revisionId, expectedHead } = {}) {
+  // `withRecords`: each listed row also carries its `record`, from this same one checked reading of the whole archive.
+  async function read({ revisionId, expectedHead, withRecords = false } = {}) {
     let rows;
     try { rows = verify(await q(SELECT_ALL)); }
     catch (error) { if (owns(error)) throw error; fail('history-io-failed'); }
     if (expectedHead !== undefined && (!HEX64.test(expectedHead || '') || rows.at(-1)?.revisionId !== expectedHead)) fail('history-head-mismatch');
-    if (revisionId === undefined) return rows.map(History.metadata);
+    if (revisionId === undefined) return rows.map(row => withRecords === true ? { ...History.metadata(row), record: row } : History.metadata(row));
     if (!HEX64.test(revisionId || '')) fail('history-revision-invalid');
     const row = rows.find(item => item.revisionId === revisionId);
     if (!row) fail('history-revision-unavailable');

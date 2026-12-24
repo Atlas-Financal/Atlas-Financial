@@ -17,7 +17,10 @@
  *   5. forecast.js still loads as a browser script (window.Forecast, no
  *      module), with the memo working there;
  *   6. each memo stays within its 8,192-entry bound, clears when full, and
- *      answers correctly across the clears.
+ *      answers correctly across the clears;
+ *   7. the pay period of a day (spendingCycle) is worked out once per payroll
+ *      anchor and day (#2530), stays right for every day and when the anchor
+ *      changes, and every caller gets its own object.
  *
  * `node test/test-forecast-date-memo.js`
  */
@@ -162,6 +165,39 @@ console.log('6. Each memo stays within its 8,192-entry bound and clears');
   ok(maxSize === 8192, 'a memo reaches, and never exceeds, 8,192 entries', String(maxSize));
   ok(cleared >= 1, 'a full memo clears and refills', String(cleared));
   ok(wrong === 0, 'every answer across the clears matches the reference', String(wrong));
+}
+
+console.log('7. The pay period of a day is worked out once');
+{
+  const maps = [];
+  let lookups = 0;
+  class CountingMap extends Map { constructor(...args) { super(...args); maps.push(this); } get(key) { lookups++; return super.get(key); } }
+  const context = { module: { exports: {} }, Map: CountingMap };
+  runForecastSource(readForecastSource(), context, { filename: 'forecast-cycle-once.js' });
+  const P = context.module.exports;
+  const planOf = anchor => ({ income: [{ id: 'payroll', frequency: 'biweekly', anchor, amount: 1 }] });
+  // Independent reference: whole fortnights counted from the anchor.
+  const refStart = (anchor, day) => refAddDays(anchor, Math.floor(Math.round((Date.parse(day) - Date.parse(anchor)) / 86400000) / 14) * 14);
+  let wrong = 0, firstWrong = '';
+  for (let pass = 0; pass < 2; pass++) for (const anchor of ['2026-01-09', '2026-01-16', '2030-06-07']) {
+    for (let day = '2025-01-01'; day <= '2027-12-31'; day = refAddDays(day, 1)) {
+      const got = P.spendingCycle(planOf(anchor), day), start = refStart(anchor, day);
+      if (got?.start !== start || got.end !== refAddDays(start, 13) || got.nextPayday !== refAddDays(start, 14) || got.days !== 14) {
+        wrong++; if (!firstWrong) firstWrong = `${anchor} ${day}: ${JSON.stringify(got)}`;
+      }
+    }
+  }
+  ok(wrong === 0, 'every day of three years, three anchors, asked twice, matches the reference', firstWrong);
+  const plan = planOf('2026-01-09'), first = P.spendingCycle(plan, '2026-03-10'), text = JSON.stringify(first);
+  first.start = 'changed by a caller';
+  ok(JSON.stringify(P.spendingCycle(plan, '2026-03-10')) === text, 'a caller that changes its answer changes nobody else\'s');
+  ok(P.spendingCycle(plan, 'garbage') === null && P.spendingCycle({ income: [] }, '2026-03-10') === null
+    && P.spendingCycle(planOf('garbage'), '2026-03-10') === null, 'no day, no payroll or no anchor still answers null');
+  lookups = 0;
+  for (let i = 0; i < 1000; i++) P.spendingCycle(plan, '2026-03-10');
+  // Three kept answers per question: the anchor and the day are real dates, and the period itself. Working the period out again takes 17.
+  ok(lookups <= 3000, 'asking the same day 1,000 times walks no calendar again', String(lookups));
+  ok(maps.every(map => map.size <= 8192), 'within the same bound');
 }
 
 console.log(failures ? `\n${failures} of ${checks} FAILED` : `\nAll ${checks} date-memo checks passed`);

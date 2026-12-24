@@ -20,6 +20,26 @@
    "kind": "lines",
    "count": 514,
    "reason": "Calculator-core switch (owner direction 2026-12-18): the single-owner calculation repair landed in this file; to be moved into modules as the first cleanup after the live walk."
+  },
+  {
+   "kind": "functions",
+   "count": 5,
+   "reason": "Faster refresh (#2282, owner direction 2026-12-24): answers that depend on a text or a date alone are kept beside the functions they belong to; to be moved into modules with the calculator core."
+  },
+  {
+   "kind": "arrows",
+   "count": 8,
+   "reason": "Faster refresh (#2282, owner direction 2026-12-24): answers that depend on a text or a date alone are kept beside the functions they belong to; to be moved into modules with the calculator core."
+  },
+  {
+   "kind": "lines",
+   "count": 32,
+   "reason": "Faster refresh (#2282, owner direction 2026-12-24): answers that depend on a text or a date alone are kept beside the functions they belong to; to be moved into modules with the calculator core."
+  },
+  {
+   "kind": "lines",
+   "count": 2,
+   "reason": "First small update (#2598, #2580): two lines in the refund and person-transfer rules beside the functions they belong to; to be moved into modules with the calculator core."
   }
  ]
 }

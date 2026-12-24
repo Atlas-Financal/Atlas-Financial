@@ -252,7 +252,7 @@ for (const [label, reason, change] of UNAVAILABLE) {
   const served = await new Promise(resolve => {
     let now = 0;
     const reader = Read.create({ env: { [Read.FLAG]: 'on' }, clock: () => now, log: () => {},
-      openStore: async () => ({ async read(opts) { return opts ? record : [{ revisionId: record.revisionId, kind: 'closing', period: record.content.period }]; }, async retire() {} }) });
+      openStore: async () => ({ async read(opts) { return opts?.revisionId ? record : [{ revisionId: record.revisionId, kind: 'closing', period: record.content.period }]; }, async retire() {} }) });
     const doc = { meta: { asOf: DAY } };
     reader.withHistory(doc);
     setTimeout(() => resolve(reader.withHistory({ meta: { asOf: DAY } })), 20);

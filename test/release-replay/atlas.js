@@ -25,7 +25,7 @@ const { loadStackPage } = require(path.join(ROOT, 'test', 'lib', 'budget-page-ha
 function archive() {
   const rows = [];
   return { rows,
-    async read(query) { return query ? rows.find(row => row.revisionId === query.revisionId) : rows.map(History.metadata); },
+    async read(query) { return query?.revisionId ? rows.find(row => row.revisionId === query.revisionId) : rows.map(History.metadata); },
     async append({ candidate }) {
       const decision = History.contract.planAppend(rows, candidate);
       if (decision.status === 'duplicate') return { status: 'duplicate' };
