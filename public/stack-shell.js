@@ -287,7 +287,6 @@ try {
     const bills = over && Array.isArray(ran.bills) ? ran.bills.map(row => over.bills?.find(other => same(row, other)) || row) : ran.bills;
     const stacks = only(ran.stackSummary, key => !RUNNING_STACKS.includes(key));
     if (stacks.budgetRows) stacks.budgetRows = spent(stacks.budgetRows);
-    stacks.surplus = only(stacks.surplus, key => key !== 'planningEstimate');
     return { ...only(ran, key => !RUNNING_KEYS.includes(key)), openingKnown: false, role: 'past', timelineRole: 'past', householdBudget: spent(ran.householdBudget),
       ...only(over, key => ENDED_KEYS.includes(key)), bills, stackSummary: stacks };
   }

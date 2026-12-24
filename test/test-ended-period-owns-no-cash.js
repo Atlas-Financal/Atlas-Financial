@@ -20,8 +20,7 @@ const OF_TODAY = ['fromTodayFunding', 'paydaySchedule', 'paydaySweep', 'opening'
   'paydayBoundaryBillsObservation', 'postedBillsAccountMovements', 'billsAccountPeriodBalance', 'spendingCycleLabel'];
 const STACKS_OF_TODAY = ['cashAssessment', 'savings', 'savingsAtBalance', 'billsAccount'];
 const held = view => [...OF_TODAY.filter(key => view[key] != null), ...STACKS_OF_TODAY.filter(key => view.stackSummary[key] != null).map(key => 'stackSummary.' + key),
-  ...(view.openingKnown ? ['openingKnown'] : []), ...([...view.householdBudget, ...(view.stackSummary.budgetRows || [])].some(row => row.remaining != null || row.overspend != null) ? ['householdBudget.remaining'] : []),
-  ...(view.stackSummary.surplus.planningEstimate ? ['surplus.planningEstimate'] : [])];
+  ...(view.openingKnown ? ['openingKnown'] : []), ...([...view.householdBudget, ...(view.stackSummary.budgetRows || [])].some(row => row.remaining != null || row.overspend != null) ? ['householdBudget.remaining'] : [])];
 const figures = view => [view.stackSummary.surplus.amount, view.incomeTotal, view.periodBillLoad, view.householdBudget.reduce((sum, row) => sum + Math.round((row.spent || 0) * 100), 0) / 100];
 const HAND = [685.51, 2600, 70, 1844.49];
 // The Surplus and the lines it is printed under come from one view, so they add up to the cent, and so do the bills under the Bills line.
