@@ -14,8 +14,8 @@
       },
       "approval": {
         "owner": "tech lead, under the owner's decision",
-        "approvedOn": "2026-12-22",
-        "expiresOn": "2027-01-05",
+        "approvedOn": "2026-12-24",
+        "expiresOn": "2027-01-07",
         "reason": "The case stops at its first red line, so later lines are not checked while it is set aside. Red lines behind the first when recorded: 0."
       }
     },
@@ -31,8 +31,8 @@
       },
       "approval": {
         "owner": "tech lead, under the owner's decision",
-        "approvedOn": "2026-12-22",
-        "expiresOn": "2027-01-05",
+        "approvedOn": "2026-12-24",
+        "expiresOn": "2027-01-07",
         "reason": "The case stops at its first red line, so later lines are not checked while it is set aside. Red lines behind the first when recorded: 3."
       }
     }
