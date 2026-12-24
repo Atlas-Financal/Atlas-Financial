@@ -1,9 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { world, run } = require('../fixtures/card-coverage-aggregate-world');
+const { world, run } = loadWithInventedIdentity('card-coverage-aggregate-world');
 
 // Equal same-day payments pair one to one (owner priority 2026-12-10; Dot's FINISH #2307 7575019352). Two posted debits of the SAME
 // amount from the same account, both noted to the same card, and two posted receipts of that amount on the card the same day:
@@ -74,6 +75,10 @@ function scenarios() {
     const receipts = packet.transactions.filter(tx => tx.account === 'travelvisa' && tx.amount < 0);
     receipts[0].savingsPostingEvidence = 'unconfirmed';
   })]);
+  // Both receipts unconfirmed and a day after their debits: only posted rows pair across days.
+  out.push(['a whole side shifted, not posted', run(world(heldCases['a whole side shifted to a nearby day']), packet => {
+    for (const tx of packet.transactions) if (tx.account === 'travelvisa' && tx.amount < 0) tx.savingsPostingEvidence = 'unconfirmed';
+  })]);
   return out;
 }
 
@@ -94,7 +99,8 @@ function mutantResults(from, to) {
   // A mutant that makes the page code throw is caught as surely as one that changes a result.
   return res.status === 0 ? JSON.parse(res.stdout) : 'CRASH: ' + res.stderr.split('\n').find(line => /Error/.test(line));
 }
-const statuses = () => scenarios().map(([name, s]) => [name, s.coverage.status]);
+// A mutant shows in the hold or in a figure: a debit nobody noted is not held, so the status alone would miss its guard.
+const statuses = () => scenarios().map(([name, s]) => [name, s.coverage.status, s.period.stackSummary.surplus.amount, s.period.fromTodayFunding.availableNow]);
 
 async function proveEqualPaymentsPairOneToOne() {
   const all = scenarios();
@@ -125,15 +131,31 @@ async function proveEqualPaymentsPairOneToOne() {
   // Controls: the single pair is unchanged, and every asymmetric shape stays held with the same ambiguity.
   assert.equal(run(world([purchase, cashLeg(105, { notes: TRAVEL }), cardCredit(105)])).coverage.status, 'ready');
   const byName = Object.fromEntries(all);
-  for (const name of ['two debits, one receipt', 'one debit, two receipts', 'two debits, three receipts', 'a third candidate debit',
-    'one debit is a represented scheduled amount', 'unequal posting evidence']) {
+  for (const name of ['one debit, two receipts', 'two debits, three receipts', 'a third candidate debit',
+    'one debit is a represented scheduled amount', 'unequal posting evidence', 'a whole side shifted, not posted']) {
     assert.equal(byName[name].coverage.status, 'unavailable', name + ': stays held');
   }
-  held(byName['two debits, one receipt'], 'two debits, one receipt');
+  // Both debits name this card, so both paid it whichever receipt is late or missing (Amendment 3.11): the figures of the symmetric pair.
+  // Across the boundary the 210 left in the period before, after the statement closed (the 17th) and before its due date, so the 25 is met there
+  // and not asked for again (Amendments 3.8 and 3.11): 500 - 210 = 290, less the new period's 150 = 140.
+  for (const [name, available] of [['two debits, one receipt', 220], ['a whole side shifted to a nearby day', 220], ['one receipt on another day', 220],
+    ['a whole side shifted across the period boundary', 140]]) {
+    assert.deepEqual([byName[name].coverage.status, byName[name].period.fromTodayFunding.availableNow], ['ready', available], name + ': counted');
+  }
   held(byName['one debit, two receipts'], 'one debit, two receipts');
   held(byName['two debits, three receipts'], 'two debits, three receipts');
   assert.equal(byName['different amounts pair normally'].coverage.status, 'ready', 'unequal amounts are two unique pairs, not a cohort');
-  for (const name of ['a whole side shifted across the period boundary', 'a whole side shifted to a nearby day', 'both debits have no note', 'one debit has no note', 'one debit noted to another card', 'first debit noted to another card, second to this one', 'one receipt on another day', 'one receipt pending']) assert.equal(byName[name].coverage.status, 'unavailable', name + ': stays held');
+  for (const name of ['one debit noted to another card', 'first debit noted to another card, second to this one', 'one receipt pending']) assert.equal(byName[name].coverage.status, 'unavailable', name + ': stays held');
+
+  // A debit nobody noted, among equal receipts on one card with no reading, counts once as unidentified (Amendment 3.3, decision 2; the
+  // doubt stays on that card, 3.1-1): not held, money available withheld (3.3, decision 4). Surplus by hand: both unnoted 850 - 105 - 105
+  // = 640, the 80 still reserved. One noted: the 25 above the 80 comes off (3.11), 825 - 105 = 720, nothing reserved.
+  for (const [name, surplus, unnamed, reserved] of [['both debits have no note', 640, 210, 80], ['one debit has no note', 720, 105, 0]]) {
+    const s = byName[name];
+    assert.deepEqual([s.coverage.status, (s.coverage.issues || []).length, s.period.stackSummary.surplus.amount,
+      s.period.stackSummary.surplus.unassignedPayments, s.coverage.reservedCash, s.period.fromTodayFunding.availableNow,
+      s.period.householdBudget[0].spent], ['ready', 0, surplus, unnamed, reserved, null, 80], name);
+  }
 
   // MUTANTS: each guard, removed, must flip an expectation above.
   const baseline = JSON.stringify(statuses());

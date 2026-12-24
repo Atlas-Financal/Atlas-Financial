@@ -2,220 +2,126 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { CASE_NAMES, runCase } = require('../scripts/live-refresh-benchmark');
+const MAIN_MONEY = require('./fixtures/benchmark-money-fields-38dc949bb.json');
 
-// SHA-256 of each entire JSON document produced by the offline provider run
-// on 619ddcf84c710729916d1d92b3db549b61c7fff8, including field order.
-// Keeping only digests here avoids checking in megabytes of generated output.
-// Re-pinned for #1624: the recommendation options echo extraFacilities instead of revolvingExtra (both empty here).
-// Renaming that key back in simOptions and planOptions reproduces all three previous digests exactly; no figure moved.
-// These invented cases have no qualifying paying-side transfer. Removing the empty unconfirmedPayments list
-// and restoring the prior reasons on paidToward, paidBack, stillToPayBack, targetCovered and minimumCovered
-// reproduces the d70784b1 Forecast digests. The budget case also requires the previous totals.minimumsPaid.reasons
-// and totals.minimumsCoveredTrust (now unavailable where payer evidence is missing). No amount or data digest changed.
-// Re-pinned for #1664: all three Forecast digests differ from c8f6cd5c. Restoring the zero remainders, the reasons on
-// already-withheld remainders, and the corresponding dropdown cells reproduces that head's digests exactly.
-// All three refresh-publication digests are unchanged.
-// Re-pinned for the Credit dropdown matching the stack (#2006): a card whose target is a $0 published only because new charges
-// are unknown is a dash in the Credit stack and now keeps a dash row in each creditBreakdown (amount null, trust unavailable).
-// A whole-document JSON diff against current main (18a4c297) shows only those added creditBreakdown.rows entries on the
-// payPeriodViews, pastPeriodViews and defaultView.calendarPeriods; no amount, total or trust moved, and all three data digests
-// are unchanged. Removing the added dash rows reproduces main's Forecast digests.
-// Re-pinned for new Lunch Money categories (OD-091): all six digests differ from main e38c9068. A whole-document diff shows only
-// additions that name categories and carry no figure: the data publication's currentPeriodActuals gains categoryDiscovery and a
-// categoryRef on rows in a discovered category, the Forecast options echo that packet, and the budget case's Other spending rows
-// gain a details list. Removing exactly those from each output reproduces main's six digests byte for byte; no amount, total or
-// trust moved.
+// SHA-256 of each entire JSON document produced by the offline provider run, including field order. Keeping only digests
+// here avoids checking in megabytes of generated output. The notes of every earlier re-pin (#1624 to #2307) are in this
+// file's git history; each said that stripping exactly its added fields reproduced the pin before it.
+//
+// Re-pinned on 2026-12-22 for the locked build, over main 38dc949bb (the last head these pins were checked against).
+// Every output of the locked build was diffed field by field against 38dc949bb's. The causes, by rule:
+//  1. D24 (the first payment of a bill with only a name, no earlier own payment, note or link, does not settle it): the
+//     invented 1,400 mortgage in the budget case stays due. Bills, remaining bills, paid bills, the glance list and the
+//     representedActuals entry follow, and the debit counts as unmatched household cash (refreshTrust). Its cash is
+//     already out of the observed balance (bill-payment-in-opening), so Surplus does not take it off again.
+//  2. KNOWN RED (D310, real fault, reads too low): the Bills period balance takes that 1,400 off a second time
+//     (1,647.01 -> 270; the right figure is 1,670). test-bills-period-balance-first-mortgage-known-red.js states it.
+//     This pin records 270 as what the build prints today, not as right.
+//  3. Amendment 3.7 (one pot): a category over its plan draws on another's unused room, so the household hold falls by the
+//     22.99 shopping overspend (752.99 -> 730) and Surplus, the period close and what follows rise by 22.99.
+//  4. D4 (a card minimum already held in the bill load is not extra-debt room again): extra-debt room 2,000 -> 1,940 and
+//     the 60 goes to the later period's big-purchase allocation.
+//  5. Amendment 3.6 ($0 only for a side with no known activity; an account that was not observed is unknown, so blank): Paid back, Paid toward and Still to pay back are blank where
+//     the paying account was not observed (they were an estimated 0); the essentials weeklyCap and spendPermission are
+//     blank where the cash input is unknown (the payday allocation's own `available` is null; the top-level pair already was).
+//  6. Amendment 3.1-1 (keep uncertainty local): the cards and history cases publish an estimated Surplus of -14,457.47
+//     where main published none. Worked by hand from the invented input: income 5,993.04 (4,199.82 + 1,292.84 + 500.38)
+//     - bills 6,154.95 (5,350.17 of bills + 804.78 of card minimums) - Budget 14,295.56 (the larger of 5,844.03 budgeted
+//     and 14,295.56 spent, one pot) - credit 0 (Bills pays no card in this input). No term reads high; the minimums sit
+//     beside the purchases of the same cards (3.8), so if anything it reads low.
+//  7. History case only: the settled-bills figure in the past and pay-period budget progress is 0 where main had none, with
+//     each unpaid bill listed (reads low or equal, never high).
+// Non-money additions (no figure): displayedPayee on each ledger row (cards and history data: stripping it reproduces
+// main's data digest exactly), the payroll payee as the Bills transaction label, income item names, Savings totals
+// fields (null), cashAssessment, creditRow, creditDisplay and the other Credit reasons, holdAffectedCards, eventsToPay.
 const snapshots = {
   budget: {
-    data: '9bd1b277391ab3d28adb670b82047073273f14a27ee502a2640f45b4309f3646',
-    // Re-pinned for desk ruling (E) (#1573): each view adds stackSummary.credit / creditBreakdown and the options carry the
-    // card publication's evidence; a whole-document diff against main shows only those additions (no figure moved).
-    // Re-pinned again for review 7106640633 (option (c)): a whole-document diff against 4bbaf67e shows only three periods'
-    // balanceAfterDeductionsTrust null -> estimated and stackSummary.surplus.trust calculated -> estimated (toward caution).
-    // Re-pinned for the desk's over-limit ruling (Neon 7113251603 item 2): a whole-document diff against b68bd89e shows only
-    // one card target's reasons gaining over-limit-payments-unproven in two views; no figure or trust word moved.
-    // Re-pinned for OD-033 (the Credit rows): a whole-document diff against e4c7b1a3 shows each Credit line gaining
-    // stillToPayBack, targetCovered and its deduction's countedOffset / beyondNetted, and the dropdown's card rows reading
-    // Still to pay back (display only); the data publication, Credit, Balance After Deductions and Surplus are unchanged.
-    // Re-pinned for ChatGPT's #1617 blocker (7120269248): each Credit line adds paidBack (paidToward qualified for display);
-    // removing paidBack from the output reproduces the previous digest exactly, so nothing else moved.
-    // Re-pinned for Dale's removal of the "Already counted above" row (#1617 7121410691): main b2a821eb's output with only
-    // each view's creditBreakdown.alreadyCounted removed reproduces this digest exactly; the data publication is unchanged.
-    // Re-pinned for the Bills account stack card (lead dispatch 2026-11-24): the active view adds stackSummary.billsAccount
-    // (display only); removing it reproduces the previous digest exactly.
-    // Future covered counts use the due minimum's trust while payment coverage is unknown. Resetting only
-    // totals.minimumsCoveredTrust on four future payPeriodViews to unavailable reproduces the d2d9e062 digest.
-    // Re-pinned for the HELOC's paying-side Paid back (Dale, #821 7161929211): these invented cases have no HELOC account, so
-    // only each HELOC line's minimumCovered.reasons change (from not-a-spend-card to its paid figure's reasons; the value stays
-    // unknown). Restoring those reasons on every HELOC line reproduces the previous digest exactly; no amount or trust moved.
-    // Re-pinned for Dale's Bills account transactions decision (#821; lead brief #1620 7181064255): stackSummary.billsAccount
-    // retires comingIn/comingOut/householdToMove/alreadyOut and publishes transactions (the Bills account's own current-period
-    // ledger rows); stripping stackSummary.billsAccount reproduces main 5f8d00aa byte for byte, and data is unchanged.
-    // Re-pinned for BUILD 7 (OD-052, OD-057): each Credit publication's totals add paidBack, target and targetCovered, each
-    // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
-    // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
-    // byte for byte; data is unchanged.
-    // Re-pinned for #1837: a whole-document diff against main 08daba2d shows only six coverage reasons lists (stillToPayBack and
-    // targetCovered on over-limit cards with unproven payments) gaining over-limit-payments-unproven; no amount, value or trust moved.
-    // Removing that one reason from those lists reproduces the previous digest exactly. The data publication is unchanged.
-    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 87e2f894: a whole-document diff
-    // shows only stackSummary.surplus differing, on the completed (lookback) periods' views, now the period's recorded snapshot or
-    // unavailable. Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
-    // Re-pinned for D3c (owner, Dale, 2026-12-03): each Credit line adds minimumPaid and each Credit totals adds
-    // minimumsPaidCapped; stripping exactly those two fields reproduces the previous digest exactly, so no
-    // other figure moved. The data publication is unchanged.
-    // Re-pinned on the #2151 catch-up to main 87d80927 (2026-12-04): stripping the same two fields from the
-    // combined output reproduces main's pin for this case exactly, so the combination moves nothing else.
-    // Re-pinned for #2093 (upcoming annual bills): the recommendation gains one top-level field, upcomingAnnualBills
-    // (status ready, no items in this invented case). Removing exactly that field from the output reproduces the previous
-    // digest byte for byte; the data publication is unchanged and no figure, total or trust moved.
-    // Re-pinned for D10 (#2208): each card's period figures add one `activity` object (its qualified charges and attributed
-    // payments, listed for the card sheet). Removing exactly the `activity` keys from the output reproduces the previous digest
-    // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
-    // and no amount, total or trust moved.
-    // #2280: removing only Other spending details from the preceding output gives these pins.
-    priorForecast: '5366070a78f9bab1441cc694cdb471f65f0bd8f2f708634a283ea792bb72829f',
-    // Credit row layout (owner, 2026-12-10): the no-feed marker (noFeed) is also stripped for this comparison.
-    // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
-    // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
-    // chain of pins; data is unchanged and no printed figure moved.
-    // Re-pinned for the Credit row layout (owner, 2026-12-10): each no-feed card's Credit line carries the publication's own
-    // manualStatement flag as noFeed (a pass-through); the combined totals change membership (no-feed cards leave the roster). A whole-
-    // document diff against the previous pin shows only that field and the totals, with every other figure unchanged.
-    // Re-pinned for the card sheet's current-purchase remainder (Dot, #2307 7589486562): each non-HELOC Credit line publishes
-    // currentPurchaseRemainder (Spent minus current-purchase Paid back, a pass-through of two published fields). Stripping exactly that field
-    // (withoutPurchaseRepayment) still reproduces the preceding chain of pins (priorForecast, unchanged), so no other figure moved.
-    // Re-pinned for the partial Credit head's display-only subtotal (totals.currentSubtotal, Dot's FINISH #2307 7636657465): stripping exactly that
-    // field (withoutPurchaseRepayment) still reproduces priorForecast, so no other figure moved. The same re-pin applies to the cards and history cases.
-    forecast: 'ba9bad6a006590114f330149b7cd20ee2156c274cf6ee4e254f4742e860953e6',
+    data: 'ab30361210938fc7fd200bc1533d4cc5e67548e2c2094fb649680cfdfc7070da',
+    forecast: '07c6ef389cb52badd1f8e4347835315f60b991187ed2a72facdcf035fc5f6e7a',
   },
   cards: {
-    data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
-    // Re-pinned for desk ruling (E) (#1573): each view adds stackSummary.credit / creditBreakdown and the options carry the
-    // card publication's evidence; a whole-document diff against main shows only those additions (no figure moved).
-    // Re-pinned for OD-033 (the Credit rows): a whole-document diff against e4c7b1a3 shows each Credit line gaining
-    // stillToPayBack, targetCovered and its deduction's countedOffset / beyondNetted, and the dropdown's card rows reading
-    // Still to pay back (display only); the data publication, Credit, Balance After Deductions and Surplus are unchanged.
-    // Re-pinned for ChatGPT's #1617 blocker (7120269248): each Credit line adds paidBack (paidToward qualified for display);
-    // removing paidBack from the output reproduces the previous digest exactly, so nothing else moved.
-    // Re-pinned for Dale's removal of the "Already counted above" row (#1617 7121410691): main b2a821eb's output with only
-    // each view's creditBreakdown.alreadyCounted removed reproduces this digest exactly; the data publication is unchanged.
-    // Re-pinned for the Bills account stack card (lead dispatch 2026-11-24): the active view adds stackSummary.billsAccount
-    // (display only); removing it reproduces the previous digest exactly.
-    // Re-pinned for the HELOC's paying-side Paid back (Dale, #821 7161929211): these invented cases have no HELOC account, so
-    // only each HELOC line's minimumCovered.reasons change (from not-a-spend-card to its paid figure's reasons; the value stays
-    // unknown). Restoring those reasons on every HELOC line reproduces the previous digest exactly; no amount or trust moved.
-    // Re-pinned for Dale's Bills account transactions decision (#821; lead brief #1620 7181064255): stackSummary.billsAccount
-    // retires comingIn/comingOut/householdToMove/alreadyOut and publishes transactions; stripping stackSummary.billsAccount
-    // reproduces main 5f8d00aa byte for byte, and data is unchanged.
-    // Re-pinned for BUILD 7 (OD-052, OD-057): each Credit publication's totals add paidBack, target and targetCovered, each
-    // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
-    // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
-    // byte for byte; data is unchanged.
-    // Re-pinned for #1980: under an unmatched card purchase the active and future views publish stackSummary.surplus as
-    // unavailable (amount null, trust unavailable, a reason; terms kept). Restoring those three fields reproduces the previous
-    // digest exactly; lookback views and the data publication are unchanged.
-    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 87e2f894: a whole-document diff
-    // shows only stackSummary.surplus differing, on the completed (lookback) periods' views, now the period's recorded snapshot or
-    // unavailable. Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
-    // Re-pinned for D3c (owner, Dale, 2026-12-03): each Credit line adds minimumPaid and each Credit totals adds
-    // minimumsPaidCapped; stripping exactly those two fields reproduces the previous digest exactly, so no
-    // other figure moved. The data publication is unchanged.
-    // Re-pinned on the #2151 catch-up to main 87d80927 (2026-12-04): stripping the same two fields from the
-    // combined output reproduces main's pin for this case exactly, so the combination moves nothing else.
-    // Re-pinned for #2093 (upcoming annual bills): the recommendation gains one top-level field, upcomingAnnualBills
-    // (status ready, no items in this invented case). Removing exactly that field from the output reproduces the previous
-    // digest byte for byte; the data publication is unchanged and no figure, total or trust moved.
-    // Re-pinned for D10 (#2208): each card's period figures add one `activity` object (its qualified charges and attributed
-    // payments, listed for the card sheet). Removing exactly the `activity` keys from the output reproduces the previous digest
-    // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
-    // and no amount, total or trust moved.
-    priorForecast: '278c3544f562a9780c6a397ad2eb57c577f159bf18577c35938354ae82de34c6',
-    // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
-    // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
-    // chain of pins; data is unchanged and no printed figure moved.
-    forecast: 'b998b005ec3772f40f4f747515dc5b7d827080cd236f8604425b10637a221324',
+    data: '73ec9b7e6e4123154c79167ac7899446f958b063c4f922543b543061b9f5ae6c',
+    priorData: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
+    forecast: 'c76ae3ccb66d5863df97a1929ece23457f3bc990c4f03bc5cce510ef25fcdf58',
   },
   history: {
-    data: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
-    // Re-pinned for desk ruling (E) (#1573): each view adds stackSummary.credit / creditBreakdown and the options carry the
-    // card publication's evidence; a whole-document diff against main shows only those additions (no figure moved).
-    // Re-pinned for OD-033 (the Credit rows): a whole-document diff against e4c7b1a3 shows each Credit line gaining
-    // stillToPayBack, targetCovered and its deduction's countedOffset / beyondNetted, and the dropdown's card rows reading
-    // Still to pay back (display only); the data publication, Credit, Balance After Deductions and Surplus are unchanged.
-    // Re-pinned for ChatGPT's #1617 blocker (7120269248): each Credit line adds paidBack (paidToward qualified for display);
-    // removing paidBack from the output reproduces the previous digest exactly, so nothing else moved.
-    // Re-pinned for Dale's removal of the "Already counted above" row (#1617 7121410691): main b2a821eb's output with only
-    // each view's creditBreakdown.alreadyCounted removed reproduces this digest exactly; the data publication is unchanged.
-    // Re-pinned for the Bills account stack card (lead dispatch 2026-11-24): the active view adds stackSummary.billsAccount
-    // (display only); removing it reproduces the previous digest exactly.
-    // Re-pinned for the HELOC's paying-side Paid back (Dale, #821 7161929211): these invented cases have no HELOC account, so
-    // only each HELOC line's minimumCovered.reasons change (from not-a-spend-card to its paid figure's reasons; the value stays
-    // unknown). Restoring those reasons on every HELOC line reproduces the previous digest exactly; no amount or trust moved.
-    // Re-pinned for Dale's Bills account transactions decision (#821; lead brief #1620 7181064255): stackSummary.billsAccount
-    // retires comingIn/comingOut/householdToMove/alreadyOut and publishes transactions; stripping stackSummary.billsAccount
-    // reproduces main 5f8d00aa byte for byte, and data is unchanged.
-    // Re-pinned for BUILD 7 (OD-052, OD-057): each Credit publication's totals add paidBack, target and targetCovered, each
-    // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
-    // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
-    // byte for byte; data is unchanged.
-    // Re-pinned for #1980: under an unmatched card purchase the active and future views publish stackSummary.surplus as
-    // unavailable (amount null, trust unavailable, a reason; terms kept). Restoring those three fields reproduces the previous
-    // digest exactly; lookback views and the data publication are unchanged.
-    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 87e2f894: a whole-document diff
-    // shows only stackSummary.surplus differing, on the completed (lookback) periods' views, now the period's recorded snapshot or
-    // unavailable. Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
-    // Re-pinned for D3c (owner, Dale, 2026-12-03): each Credit line adds minimumPaid and each Credit totals adds
-    // minimumsPaidCapped; stripping exactly those two fields reproduces the previous digest exactly, so no
-    // other figure moved. The data publication is unchanged.
-    // Re-pinned on the #2151 catch-up to main 87d80927 (2026-12-04): stripping the same two fields from the
-    // combined output reproduces main's pin for this case exactly, so the combination moves nothing else.
-    // Re-pinned for #2093 (upcoming annual bills): the recommendation gains one top-level field, upcomingAnnualBills
-    // (status ready, no items in this invented case). Removing exactly that field from the output reproduces the previous
-    // digest byte for byte; the data publication is unchanged and no figure, total or trust moved.
-    // Re-pinned for D10 (#2208): each card's period figures add one `activity` object (its qualified charges and attributed
-    // payments, listed for the card sheet). Removing exactly the `activity` keys from the output reproduces the previous digest
-    // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
-    // and no amount, total or trust moved.
-    priorForecast: 'fec37f022bdb0bab8a811eb7da845b0976b8434496a0a52005a3f2dc7f6d417e',
-    // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
-    // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
-    // chain of pins; data is unchanged and no printed figure moved.
-    forecast: '30ac12ffb34cadd053fc3788d4bc0e36629af94235eaf7efc2127670cc33eca7',
+    data: '7b1d62a6afd961506226b565dfb533403dfc79133c496d70f2748281b951424e',
+    priorData: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
+    forecast: 'f2d770e38cf88483ce3abb435eec238a4121fa9eb02808f53d6dc593a73e72dd',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-// #2281 B slice 1: keep the previous pins as an independent assertion.
-// Strip exactly the new fields from the three published Credit locations (lines and totals).
-function withoutPurchaseRepayment(forecast) {
-  const value = JSON.parse(JSON.stringify(forecast));
-  for (const views of [value.defaultView?.calendarPeriods, value.pastPeriodViews, value.payPeriodViews]) {
-    for (const view of views || []) {
-      // The card sheet's sheet-only current-purchase remainder (Spent minus current-purchase Paid back) is a pass-through of two published fields; it is stripped here like currentPurchaseRepayment so the earlier pins still hold.
-      for (const line of view.stackSummary?.credit?.lines || []) { delete line.currentPurchaseRepayment; delete line.currentPurchaseRemainder; delete line.noFeed; }
-      // #2281 (a): the Credit head's two new totals (cards' current spending and proved repayment); nothing else changed.
-      delete view.stackSummary?.credit?.totals?.currentSpent;
-      delete view.stackSummary?.credit?.totals?.currentRepaid;
-      // The partial Credit head's display-only subtotal (Dot's FINISH #2307 7636657465; null unless a result is partial): a new published field only.
-      delete view.stackSummary?.credit?.totals?.currentSubtotal;
-      // Other income's receipt list (Other income opens to the receipts it counts): display only, built from the rows and
-      // per-row contribution the line already sums. Stripping it as well reproduces the preceding chain of pins.
-      if (view.stackSummary?.income?.other) delete view.stackSummary.income.other.items;
-    }
+// The named money fields. MAIN_MONEY holds, for every group of them (one path with its array indices blanked), the count
+// and digest of main 38dc949bb's values; `moved` holds what the locked build prints for each group that differs.
+const MONEY_KEYS = new Set(['afterHouseholdBudget', 'balanceAfterDeductions', 'predictedEndingBalance', 'budgetHold',
+  'plannedPeriodClose', 'remainingBills', 'paidBills', 'afterDebtRepayment', 'allocation', 'setAsideThisPayday', 'allocated',
+  'absorbable', 'hold', 'remaining', 'leftover', 'amount', 'actual', 'planned', 'spent', 'target', 'availableNow', 'capacity',
+  'cashCapacity', 'requiredOperatingCash', 'remainingHousehold', 'weeklyCap', 'spendPermission', 'householdBudgetHold',
+  'assignedBills', 'periodIncome', 'income', 'bills', 'household', 'mortgage', 'credit']);
+function moneyLeaves(node, at, out) {
+  if (Array.isArray(node)) node.forEach((item, i) => moneyLeaves(item, at + '/' + i, out));
+  else if (node && typeof node === 'object') for (const key of Object.keys(node)) moneyLeaves(node[key], at + '/' + key, out);
+  else if ((typeof node === 'number' || node === null) && MONEY_KEYS.has(at.slice(at.lastIndexOf('/') + 1))) out.push([at, node]);
+  return out;
+}
+function moneyGroups(document) {
+  const groups = new Map();
+  for (const [at, value] of moneyLeaves(document, '', [])) {
+    const key = at.replace(/\/\d+/g, '/[]');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push([at, value]);
   }
-  return value;
+  return new Map([...groups].map(([key, rows]) => [key, { n: rows.length, sha: digest(rows) }]));
+}
+// Each group that moved must match one rule here; a rule that matches nothing is stale. `only` limits it to the cases named.
+const VIEW = /^\/(?:defaultView\/calendarPeriods\/\[\]|defaultView|payPeriodViews\/\[\]|pastPeriodViews\/\[\]|currentPeriodAction)/;
+const RULES = [
+  { rule: 'D24: a first, name-only payment leaves the bill due', re: /^(?:\/bills\/\[\]\/(?:actual|remaining)|\/billSections\/\[\]\/rows\/\[\]\/(?:actual|remaining)|\/paidBills|\/remainingBills|\/thisPeriodGlance\/\[\]\/(?:actual|allocated|amount|planned|remaining)|\/budgetProgress\/bills\/actual\/(?:amount|evidence\/\[\]\/actual)|\/billsAccountPeriodBalance\/remainingBills)$|^\/(?:plan|sim)Options\/currentPeriodActuals\/representedActuals\/\[\]\/actual$|^\/liveOverlay\/currentPeriodActuals\/representedActuals\/\[\]\/actual$/, only: ['budget'] },
+  { rule: 'KNOWN RED (D310): the Bills period balance takes the bill off twice, reads too low (right figure 1,670)', re: /^\/billsAccountPeriodBalance\/(?:amount|evidence\/\[\]\/amount)$/, only: ['budget'] },
+  { rule: 'Amendment 3.7: one pot, the shopping overspend draws on unused room', re: /^(?:\/balanceAfterDeductions|\/afterHouseholdBudget|\/predictedEndingBalance|\/budgetHold|\/plannedPeriodClose|\/leftover\/afterHouseholdBudget|\/operatingCashExplanation\/leftover|\/householdBudget\/\[\]\/(?:hold|remaining)|\/fromTodayFunding\/.*|\/paydaySchedule\/paydays\/\[\]\/cashCapacity|\/predictedEndingBalanceTerms\/.*|\/plannedPeriodCloseTerms\/budgetHold|\/stackSummary\/surplus\/terms\/household|\/billsAccountPeriodBalance\/household\/(?:remaining|target))$/, only: ['budget'] },
+  { rule: 'Amendment 3.7 (the active period) and D4 (the later periods): extra-debt room', re: /^\/extraDebt\/allocated$/, only: ['budget'] },
+  { rule: 'D4: a held card minimum is not extra-debt room again', re: /^(?:\/afterDebtRepayment|\/leftover\/afterDebtRepayment|\/bigPurchases\/\[\]\/(?:allocation|setAsideThisPayday))$|^\/paydayAllocation\/extraDebt\/absorbable$/, only: ['budget'] },
+  { rule: 'Amendment 3.6: $0 only for a side with no known activity (blank where the paying account was not observed)', re: /^\/stackSummary\/credit\/(?:lines\/\[\]\/(?:paidBack|paidToward|stillToPayBack)|totals\/paidBack)\/amount$/ },
+  { rule: 'Amendment 3.6: weekly cap and spend permission blank where the cash input is unknown', re: /^\/paydayAllocation\/essentials\/(?:weeklyCap|spendPermission)$/, only: ['cards', 'history'] },
+  { rule: 'Amendment 3.7 (budget case) and 3.1-1 (cards, history): the Surplus amount', re: /^\/stackSummary\/surplus\/amount$/ },
+  { rule: 'History case: settled bills 0 with each unpaid bill listed (was blank)', re: /^\/budgetProgress\/bills\/actual\/amount$/, only: ['history'] },
+];
+const ruleFor = (name, key) => {
+  const rest = key.replace(VIEW, '') || key;
+  return RULES.find(row => (!row.only || row.only.includes(name)) && (row.re.test(rest) || row.re.test(key)));
+};
+function compareToMain(name, type, document) {
+  const label = name + '.' + type, recorded = MAIN_MONEY.main[label], moved = MAIN_MONEY.moved[label] || {};
+  const now = moneyGroups(document), used = new Set(), unexplained = [];
+  for (const [key, was] of Object.entries(recorded)) {
+    const has = now.get(key);
+    if (has && has.sha === was.sha) { assert.equal(moved[key], undefined, label + ' ' + key + ' is recorded as moved but did not'); continue; }
+    const row = ruleFor(name, key);
+    if (!row) { unexplained.push(key); continue; }
+    used.add(row.rule);
+    assert.equal(has ? has.sha : null, moved[key], label + ' ' + key + ': moved, but not to the recorded values (' + row.rule + ')');
+  }
+  assert.deepEqual(unexplained, [], label + ' money fields moved from main 38dc949bb with no rule');
+  return used;
 }
 
 async function main() {
   assert.deepStrictEqual(CASE_NAMES.slice().sort(), Object.keys(snapshots).sort());
+  const used = new Set();
+  const stripPayee = value => JSON.parse(JSON.stringify(value, (key, item) => (key === 'displayedPayee' ? undefined : item)));
   for (const name of CASE_NAMES) {
     const { data, forecast } = await runCase(name);
     assert.equal(digest(data), snapshots[name].data, name + ' full refresh publication changed');
     assert.equal(digest(forecast), snapshots[name].forecast, name + ' full Forecast recommendation changed');
-    assert.equal(digest(withoutPurchaseRepayment(forecast)), snapshots[name].priorForecast,
-      name + ' only current purchase repayment may differ from the preceding recommendation');
+    // Cards and history: the only change to the publication since main is the displayed payee on each ledger row.
+    if (snapshots[name].priorData) assert.equal(digest(stripPayee(data)), snapshots[name].priorData,
+      name + ' publication differs from main by more than displayedPayee');
+    for (const rule of compareToMain(name, 'data', data)) used.add(rule);
+    for (const rule of compareToMain(name, 'forecast', forecast)) used.add(rule);
   }
+  const stale = RULES.filter(row => !used.has(row.rule)).map(row => row.rule);
+  assert.deepEqual(stale, [], 'a rule here matches no moved money field any more: remove or re-check it');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

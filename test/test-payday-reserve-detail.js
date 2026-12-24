@@ -196,10 +196,21 @@ console.log('\n=== E. essential breakdown reconciles; dated bills are not duplic
       categories: [
         { id: 'groceries', label: 'Groceries', class: 'essential', plannedMonthly: 700, from: ['Groceries'] },
         { id: 'fuel', label: 'Fuel & transport', class: 'essential', plannedMonthly: 400, from: ['Fuel'] },
-        { id: 'insurance', label: 'Insurance', class: 'essential', plannedMonthly: null, from: ['Insurance'] },
+        { id: 'insurance', label: 'Insurance', class: 'essential', plannedMonthly: 0, from: ['Insurance'] },
       ],
     },
   });
+  // Amendment 3.3, decision 4: unidentified evidence gives no spending permission, transfer or sweep amount. A target of
+  // $0 is a known $0; a target that was never set is unknown, so the essential total and every amount built on it are withheld.
+  {
+    const neverSet = JSON.parse(JSON.stringify(plan));
+    neverSet.budget.categories[2].plannedMonthly = null;
+    const held = F.paydayAllocation(neverSet, AS_OF, o({ periods: miniPeriods() }));
+    ok(held.essentials.wanted === null && held.available === null && held.weeklyCap === null,
+      'a never-set essential target withholds the essential total and the available amount, never a $0');
+    ok((held.essentials.items || []).some(i => i.id === 'groceries' && i.required > 0),
+      'and the categories with a known target keep their own requirement');
+  }
   const periods = miniPeriods([
     { label: 'Groceries', total: 0 },
     { label: 'Fuel', total: 0 },
@@ -210,6 +221,7 @@ console.log('\n=== E. essential breakdown reconciles; dated bills are not duplic
   const bd = F.budgetBreakdown(plan, periods, opts);
   const independentWanted = bd.essentialMonthly * alloc.periodDays / MONTH;
   const requiredSum = (alloc.essentials.items || []).reduce((s, i) => s + i.required, 0);
+  ok(near(bd.essentialMonthly, 700 + 400 + 0), 'the monthly essential total is 700 + 400 + 0 = 1,100 by hand');
   ok(near(alloc.essentials.wanted, independentWanted),
     'essentials.wanted matches budgetBreakdown essentialMonthly scaled to the period',
     `${alloc.essentials.wanted} vs ${independentWanted.toFixed(2)}`);
@@ -437,14 +449,18 @@ console.log('\n=== live opening observation (not a specification) ===');
   }
   ok(alloc.cashBasis && alloc.cashBasis.datedOpening === true,
     'canonical payload without a live overlay is a dated opening');
-  ok(alloc.essentials.wanted >= alloc.essentials.allocated - 0.02,
-    'live essential wanted is at least the funded hold');
-  console.log('    available', alloc.available.toFixed(2),
-    'bills', alloc.obligations.allocated.toFixed(2),
-    'essentials wanted/allocated/shortfall',
-    alloc.essentials.wanted.toFixed(2),
-    alloc.essentials.allocated.toFixed(2),
-    alloc.essentials.shortfall.toFixed(2));
+  // Amendment 3.3, decision 4: unidentified evidence gives no spending permission, transfer or sweep amount. The committed
+  // plan has essential categories whose target was never set and no current reading: the opening cash and the scheduled
+  // obligations stay stated, and no amount built on the unknown essential need is published.
+  const neverSet = live.plan.budget.categories.filter(c => c.class === 'essential'
+    && c.plannedMonthly == null && c.plannedWeekly == null && c.plannedPayday == null);
+  ok(neverSet.length > 0 && alloc.status === 'unavailable' && /target is unavailable/.test(alloc.reason || ''),
+    'the committed plan still names a never-set essential target as the reason');
+  ok(alloc.essentials.wanted === null && alloc.essentials.allocated === null && alloc.essentials.shortfall === null
+      && alloc.available === null && alloc.obligations.allocated === null,
+    'live essential need, funded hold, shortfall and available cash are withheld together, never a $0');
+  ok(Number.isFinite(alloc.opening) && Number.isFinite(alloc.obligations.wanted),
+    'the opening cash and the scheduled obligations stay published');
 }
 
 if (failures) {

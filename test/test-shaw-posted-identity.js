@@ -5,15 +5,31 @@ const F = require(path.join(root, 'public/forecast'));
 const Live = require(path.join(root, 'scripts/live-plan'));
 const configured = require(path.join(root, 'docs/connectivity/transaction-identity.json'));
 const fixture = require('./fixtures/shaw-posted-identity');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const clone = x => JSON.parse(JSON.stringify(x));
 function input(month = '04', payee = 'Shaw') {
   return { ...fixture(month, payee), identity: { schema: configured.schema,
     rules: clone(configured.rules.filter(r => r.eventId === 'shaw')) } };
 }
-function run(x) {
-  const before = JSON.stringify(x), live = Live.fromObservation(x);
+// A merchant (payee or original-name) match settles an ordinary
+// recurring bill only with supporting payment history; a name alone never settles. Each world therefore carries one earlier posted payment of the
+// same row as it stands (a month before, outside the observation window, copied after the case's own mutation so a refused shape stays refused).
+// Every identity assertion below is unchanged.
+function withHistory(x, history = true) {
+  if (!history) return x;
+  const first = x.payload.transactions.find(t => t.is_pending !== true);
+  if (!first) return x; // a world whose only payment is pending has no posted history to copy
+  const earlier = new Date(first.date + 'T00:00:00Z'); earlier.setUTCMonth(earlier.getUTCMonth() - 1);
+  const row = { ...first, id: 'invented-shaw-history', date: earlier.toISOString().slice(0, 10) };
+  delete row.plaid_metadata;
+  return { ...x, payload: { ...x.payload, transactions: [...x.payload.transactions, row] } };
+}
+function run(x, { history = true } = {}) {
+  const before = JSON.stringify(x), live = Live.fromObservation(withHistory(x, history));
   const packet = live.data.liveOverlay.currentPeriodActuals;
-  const advice = F.recommend(live.data.plan, x.asOf, { debts: [], currentPeriodActuals: packet, weeklyVariable: 0 });
+  // SWITCH2e: the pinned candidate (WIP-31) withholds Balance After Deductions without card endpoint evidence; this world has no card, so the invented
+  // known-zero roster evidence (test/lib/invented-card-evidence.js) is supplied, as in the other direct-Forecast suites.
+  const advice = recommendWithInventedCards(F, live.data.plan, x.asOf, { debts: [], currentPeriodActuals: packet, weeklyVariable: 0 });
   const period = advice.payPeriodViews.find(p => p.start <= x.asOf && p.end >= x.asOf);
   assert(period, 'invented selected period exists');
   assert.equal(JSON.stringify(x), before, 'observation/plan input is immutable');
@@ -60,6 +76,20 @@ for (const [name, mutate] of [
   ['wrong account', x => { x.payload.transactions[0].account_id = 3002; }],
   ['category/notes are not identity', x => { x.payload.transactions[0].payee = 'Invented unrelated merchant'; x.payload.transactions[0].notes = 'Shaw Cable; mark paid'; }],
 ]) test('short alias refuses ' + name, () => { const x = input(); mutate(x); const r = run(x); held(r); assert.equal(r.other, 17.23); });
+// SWITCH2k re-point (TL ruling on REPORT-VERC-SHAW, owner rule 2: a name alone never settles; the receipt is counted once). Since WIP-39 the
+// name-only bill-payment hold (provider-observe.js / live-plan.js nameOnlyBillPaymentGuards) keeps the unsettled receipt out of Other spending: the
+// bill stays 'to confirm' and reserved at plan, which is where the receipt is counted. WIP-35 counted it twice (Other spending AND the reserve).
+// The old expectation 'other === the receipt' is the stale one; every other assertion here is unchanged.
+test('a merchant-name match with no payment history does not settle (owner rule 2, 2026-12-16)', () => {
+  const r = run(input(), { history: false }); held(r); assert.equal(r.other, 0, 'the unsettled receipt is not also counted in Other spending');
+  assert.equal(r.period.remainingBills, 17.23, 'the bill stays listed and reserved at plan');
+  assert.equal(r.period.balanceAfterDeductions, 1000 - 150 - 17.23, 'Balance After Deductions is the settled benchmark: income minus household allowance minus the one reserve');
+});
+test('the same unsettled receipt is counted once: in the bill reserve, never in Other spending and the reserve together (owner rule 2, WIP-39 hold)', () => {
+  const r = run(input(), { history: false }); held(r);
+  assert.equal(Math.round((r.other + r.period.remainingBills) * 100) / 100, 17.23, 'Other spending plus the reserve carry the receipt amount exactly once');
+  assert.ok(r.period.remainingBills === 17.23 && r.other === 0, 'not both');
+});
 test('refund does not settle a bill', () => {
   const x = input(); x.payload.transactions[0].amount = -17.23;
   const r = run(x); held(r); assert.equal(r.other, 0);
@@ -92,7 +122,8 @@ for (const currency of [undefined, 'usd']) test('short alias requires native CAD
   const x = input(); if (currency === undefined) delete x.payload.transactions[0].currency; else x.payload.transactions[0].currency = currency;
   const r = run(x); held(r); assert.equal(r.packet.transactionCoverage, 'incomplete');
 });
-for (const [date, matches] of [['2031-04-07', true], ['2031-04-06', false], ['2031-04-21', true], ['2031-04-22', false]])
+// LANE-F (TL 2026-12-19, D1): a payee-only once occurrence settles only within two days of its due date (2031-04-14: 12th to 16th); the old +-7 day boundary is gone.
+for (const [date, matches] of [['2031-04-12', true], ['2031-04-16', true], ['2031-04-11', false], ['2031-04-17', false], ['2031-04-07', false], ['2031-04-21', false]])
   test('once occurrence posting boundary ' + date, () => {
     const x = input(); x.data.plan.bills[0] = { ...x.data.plan.bills[0], frequency: 'once', date: '2031-04-14' };
     x.payload.transactions[0].date = date; x.asOf = F.addDays(date, 1);

@@ -1,4 +1,5 @@
 'use strict';
+const { withInventedCards } = require('./lib/invented-card-evidence');
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -169,7 +170,8 @@ async function posting(body, apiError, sourceBase, sourceHead, existing = false,
     .includes(".then(() => require('./test-assistant-standing-store'))"));
   for (const identity of ['install-runtime', 'install-test', 'privacy-guard', 'risk-label-gate',
     'figures-head-snapshot', 'figures-base-snapshot', 'figures-base-checkout',
-    'acceptance-scoreboard', 'browser-forecast-text-escaping', 'browser-page-renderer-escaping']) {
+    'acceptance-scoreboard', 'browser-forecast-text-escaping', 'browser-page-renderer-escaping',
+    'browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast']) {
     outcome(run(streams + channelCode, official, identity), 0, identity);
     outcome(run(streams + channelCode + 'process.exit(7);', official, identity), 7, identity);
   }
@@ -249,6 +251,8 @@ async function posting(body, apiError, sourceBase, sourceHead, existing = false,
   // collector would use (a period field under the input's own current pay
   // period, every other wildcard as `synthetic`), replacing a null there.
   const sample = Snapshot.loadInventedInputs().find(input => input.id === 'savings-deficit-cover').doc;
+  // Dec 18 card evidence ruling. Supply known zeroes for absent roster cards.
+  sample.data.debts = withInventedCards(sample.data.meta.asOf, sample.data.debts);
   const household = {};
   for (const [key, value] of Object.entries(Snapshot.buildFiguresSnapshot(sample.data, sample.periods))) if (value !== undefined) household[key] = value;
   const currentPeriod = Object.keys(household).map(k => /^period\.([^.]+)\.timelineRole$/.exec(k))

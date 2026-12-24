@@ -355,16 +355,20 @@ console.log('\n=== 8. snapshots are not an input to Forecast current-state decis
   checkEngineSources(ok, prohibitions.historyWriter,
     'Forecast does not load the snapshot writer');
   const before = F.startingCashAmount(live.plan);
-  const rec = F.recommend(live.plan, live.plan.opening.asOf, {
+  const recOpts = {
     scenario: 'expected',
     targetBuffer: live.plan.defaults.targetBuffer,
     debts: live.debts,
     extraFacilities: live.revolvingExtra,
     extraDebtTarget: live.plan.nextDollar && live.plan.nextDollar.target,
-  });
+  };
+  const rec = F.recommend(live.plan, live.plan.opening.asOf, recOpts);
   ok(near(F.startingCashAmount(live.plan), before),
     'running recommend does not change starting cash');
-  ok(rec && rec.weekly != null, 'Forecast still recommends from the live plan');
+  // fix 6a: with no live funding evidence no spend permission or weekly cap is published; the solver beside it still answers.
+  ok(Number.isFinite(F.recommendWeekly(live.plan, live.plan.opening.asOf, recOpts)), 'Forecast still recommends from the live plan');
+  ok(rec && rec.weekly === null && rec.payPeriodViews.find(v => v.role === 'active').fromTodayFunding.status === 'unavailable',
+    'the plan alone, with no live funding evidence, publishes no weekly cap');
 }
 
 console.log('\n=== 9. credit remains debt/capacity, never cash ===');

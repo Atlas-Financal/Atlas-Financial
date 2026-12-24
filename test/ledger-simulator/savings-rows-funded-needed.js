@@ -75,7 +75,10 @@ async function proveSavingsRowsFundedNeeded() {
   // This single observation proves the tally only. A past opening allocation requires an earlier qualified reading.
   assert.ok(typeof withTag.sheet === 'string', 'loom opens');
   const terms = [...withTag.sheet.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g)].map(m => [m[1], m[2]]);
-  assert.deepEqual(terms, [['Goal', '$251.85'], ['Funded', '$250.34'], ['Spent', cents(spend.amount)], ['Remaining', cents(251.85 - spend.amount)]],
+  // RP-SAVINGS re-point (SR2 / TL ruling 2, Dec 19, R40 Savings by name: claim = goal - Spent; net = min(claim, left after earlier goal - tagged card reserve); Funded = min(goal, net + Spent); Remaining = max(Funded - Spent, 0); funded badge only when the net share reaches the claim; Spent over the goal reads "Over goal", never a Funded badge).
+  // Hand: share 250.34 is the whole claim 251.85 - 1.51; Funded = min(251.85, 250.34 + 1.51) = 251.85; Remaining = 251.85 - 1.51 = 250.34.
+  assert.equal(item.saved, 250.34, 'the net share is the whole claim');
+  assert.deepEqual(terms, [['Goal', '$251.85'], ['Funded', cents(Math.min(251.85, item.saved + spend.amount))], ['Spent', cents(spend.amount)], ['Remaining', cents(251.85 - spend.amount)]],
     'the opened item shows the known tally, the current share, the Goal and Remaining (the goal less Spent)');
   assert.ok(!/Saved/.test(walk(withTag.sheet).text), 'no Saved label');
   assert.ok(withTag.sheet.indexOf('>Goal<') < withTag.sheet.indexOf('>Funded<') && withTag.sheet.indexOf('>Funded<') < withTag.sheet.indexOf('>Spent<')

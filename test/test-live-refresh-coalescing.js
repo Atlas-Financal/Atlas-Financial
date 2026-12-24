@@ -439,7 +439,7 @@ if (!threads.isMainThread && process.env.ATLAS_COALESCING_TEST_WORKER_MODE) {
         check(mock.calls.length, brokenCalls, 'worker failure touches no real or synthetic provider');
       }
 
-      // Later attachment cannot reset the shared 150s production ceiling.
+      // Later attachment cannot reset the shared 240s production ceiling.
       mock.hold(); const nativeTimeout = global.setTimeout, globalBefore = workers.length;
       let hardStop;
       global.setTimeout = (fn, ms, ...args) => nativeTimeout(fn, ms === Refresh.LIVE_REFRESH_TIMEOUT_MS ? 350 : ms, ...args);

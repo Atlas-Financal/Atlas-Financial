@@ -6,6 +6,12 @@
  *   income $2,000 − assigned bill $400 − Groceries plannedPayday $450 = $1,150
  *   the same plan plus one $40 Uncategorised debit = $1,110
  *
+ * Amendment 3.7 (one Budget pot): the deduction is the larger of all budgeted
+ * and all spent. So the $40 lowers the remainder only once the $450 is used
+ * up; before that it takes the pot's unused room. The remainder checks below
+ * run with $450 of Groceries bought; the untouched and the nearly used pot
+ * have checks of their own.
+ *
  * The second method sums the Other Spending recon the page prints and
  * rebuilds income − bills − Groceries hold − that sum.
  *
@@ -108,6 +114,14 @@ function debit(extra) {
   }, extra || {});
 }
 
+// Groceries bought for the whole planned $450, so the pot has no room left.
+function groceriesBought(amount = GROCERY_PLAN) {
+  return debit({
+    id: 'tx-groceries', categoryLabel: 'Groceries', amount,
+    atlasAccountId: 'chequing-b', displayedPayee: 'Invented Grocer', originalMerchant: 'Invented Grocer',
+  });
+}
+
 function recommend(txs) {
   return F.recommend(syntheticPlan(), AS_OF, {
     targetBuffer: 0,
@@ -144,6 +158,10 @@ function active(txs) {
   return period(recommend(txs).defaultView, 'this-pay-period');
 }
 
+function usedUp(txs) {
+  return active([groceriesBought(), ...txs]);
+}
+
 function assertIncomeAndBill(p, label) {
   ok(p && near(p.incomeTotal, INCOME) && near(p.periodBillLoad, BILL)
       && near(p.afterBills, roundCent(INCOME - BILL)),
@@ -169,8 +187,8 @@ console.log('\n=== 1. the $40 debit stays spend / uncategorised ===');
 
 console.log('\n=== 2. Uncategorised enters Other Spending once and lowers the remainder $40 ===');
 {
-  const control = active([]);
-  const treated = active([debit()]);
+  const control = usedUp([]);
+  const treated = usedUp([debit()]);
   const groceries = budgetRow(treated, 'groceries');
   const other = otherRow(treated);
   const ids = reconIds(treated);
@@ -185,8 +203,8 @@ console.log('\n=== 2. Uncategorised enters Other Spending once and lowers the re
       && near(control.balanceAfterDeductions, CONTROL_REMAINDER),
     'control remainder is $1,150 with no Other Spending row');
   ok(groceries && near(groceries.planned, GROCERY_PLAN) && near(groceries.hold, GROCERY_PLAN)
-      && near(groceries.spent, 0),
-    'Groceries hold remains the $450 planned reserve');
+      && near(groceries.spent, GROCERY_PLAN),
+    'Groceries hold remains the $450, all of it bought');
   ok(other && other.id === 'other-spending' && other.planned == null
       && near(other.spent, UNCAT) && near(other.hold, UNCAT) && near(summed, UNCAT),
     'Other Spending actual is the recon sum $40, with no planned reserve');
@@ -209,6 +227,20 @@ console.log('\n=== 2. Uncategorised enters Other Spending once and lowers the re
   ok(!near(treated.afterHouseholdBudget, CONTROL_REMAINDER)
       && !near(treated.afterHouseholdBudget, roundCent(UNCAT_REMAINDER - UNCAT)),
     'the debit is not omitted and is not deducted twice');
+  // Untouched pot: spent 40 of 450, so the deduction stays 450 and the remainder 2,000 - 400 - 450 = 1,150.
+  const untouched = active([debit()]);
+  const inside = otherRow(untouched);
+  assertIncomeAndBill(untouched, 'the untouched pot keeps the same income and bill load');
+  ok(inside && near(inside.spent, UNCAT) && reconIds(untouched).filter(id => id === 'tx-uncat').length === 1
+      && near(untouched.budgetHold, GROCERY_PLAN)
+      && near(untouched.afterHouseholdBudget, CONTROL_REMAINDER)
+      && near(untouched.balanceAfterDeductions, CONTROL_REMAINDER),
+    'with the pot untouched the $40 is counted once inside the $450 and the remainder stays $1,150');
+  // Nearly used pot: spent 430 + 40 = 470, over the 450 by 20, so the remainder is 2,000 - 400 - 470 = 1,130.
+  const nearly = active([groceriesBought(430), debit()]);
+  ok(near(nearly.budgetHold, 470) && near(nearly.afterHouseholdBudget, 1130)
+      && near(nearly.balanceAfterDeductions, 1130),
+    'with $430 of Groceries bought only the $20 over the pot lowers the remainder, to $1,130');
 }
 
 console.log('\n=== 3. a blank category still enters Other Spending once ===');
@@ -220,8 +252,8 @@ console.log('\n=== 3. a blank category still enters Other Spending once ===');
   ok(cls.needsConfirmation === true && cls.kind === 'unclassified'
       && cls.kind !== 'spend',
     'a blank category stays the incumbent needsConfirmation residual');
-  const treated = active([tx]);
-  const control = active([]);
+  const treated = usedUp([tx]);
+  const control = usedUp([]);
   const other = otherRow(treated);
   const ids = reconIds(treated);
   assertIncomeAndBill(treated);
@@ -240,7 +272,7 @@ console.log('\n=== 4. blank and Uncategorised add once each ===');
 {
   const blank = debit({ id: 'tx-blank', amount: BLANK_WITH_UNCAT });
   delete blank.categoryLabel;
-  const treated = active([debit(), blank]);
+  const treated = usedUp([debit(), blank]);
   const other = otherRow(treated);
   const ids = reconIds(treated);
   const summed = reconSum(other);
@@ -278,8 +310,8 @@ console.log('\n=== 5. non-calendar and $0-target spend lands in Other once ===')
   // Owner (Dale, 2026-11-11; ARCHITECTURE.md Household Budget amendment):
   // what fits no budget category lands in Other spending and counts as spend.
   // Health is a named category with no calendar Budget row, so its $40 lands
-  // in Other once: $1,150 - $40 = $1,110.
-  const healthOnly = active([health]);
+  // in Other once: $1,150 - $40 = $1,110 (Groceries used up, Amendment 3.7).
+  const healthOnly = usedUp([health]);
   const healthOther = otherRow(healthOnly);
   ok(!budgetRow(healthOnly, 'health') && healthOther && near(healthOther.spent, 40)
       && near(healthOther.hold, 40)
@@ -292,7 +324,7 @@ console.log('\n=== 5. non-calendar and $0-target spend lands in Other once ===')
   // Household is a calendar category whose explicit $0 monthly baseline gives
   // it no row this period; its $40 also lands in Other. Together with Health:
   // Other = 80, once each, and the remainder is $1,150 - $80 = $1,070.
-  const treated = active([health, household]);
+  const treated = usedUp([health, household]);
   const other = otherRow(treated);
   const ids = reconIds(treated);
   ok(!budgetRow(treated, 'household') && other && near(other.spent, 80) && near(other.hold, 80)

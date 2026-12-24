@@ -53,8 +53,12 @@ async function proveNotedPaymentOtherReceipt() {
   assert.deepEqual(await read({ destination: 'card', receipt: 6200 }), note, 'a real pair counts once');
   for (const receipt of [6200, 6300]) {
     const other = await read({ receipt });
+    // RP-BUDGET re-point, rule 3.1-1 (a figure comes only from its own evidence; zero only when verified). The second card shows
+    // a receipt the household's payer cannot be tied to, so its paid-back figure is unsupported: withheld (null), not a verified 0.
+    // Was otherPaid 0. Every other field, the Bills closing balance agreement and the flag on the second card are unchanged.
     assert.deepEqual(other, {
       ...note,
+      otherPaid: null,
       estimateBasis: 'card-payment-source-unconfirmed',
       toConfirm: [{ basis: 'card-payment-source-unconfirmed', onCard: 'Invented second', amount: receipt / 100 }],
     }, 'page and assistant agree on the Bills closing balance and the unrelated receipt stays flagged on its own card only');
@@ -63,12 +67,14 @@ async function proveNotedPaymentOtherReceipt() {
   }
   const pending = await read({ payer: 'pending', receipt: 6200 });
   assert.deepEqual([pending.remaining, pending.paid, pending.covered, pending.otherPaid, pending.pageClose, pending.packetClose],
-    [20, 62, false, 0, null, null], 'Credit includes the in-flight debit while Bills awaits posting, and the minimum stays not yet paid');
+    // RP-BUDGET re-point, rule 3.1-1: the second card's receipt has no proved payer, so its paid-back is withheld (null), not 0.
+    [20, 62, false, null, null, null], 'Credit includes the in-flight debit while Bills awaits posting, and the minimum stays not yet paid');
   const receiptOnly = await read({ payer: 'absent', receipt: 6200 });
   assert.ok(Number.isFinite(receiptOnly.pageClose));
   assert.deepEqual([receiptOnly.remaining, receiptOnly.paid, receiptOnly.otherPaid, receiptOnly.packetClose,
     receiptOnly.packetStatus, receiptOnly.packetTrust, receiptOnly.estimateBasis],
-  [20, 0, 0, receiptOnly.pageClose, 'ok', 'estimated', 'card-payment-source-unconfirmed'],
+  // RP-BUDGET re-point, rule 3.1-1: the second card's receipt alone proves no payer, so its paid-back is withheld (null), not 0.
+  [20, 0, null, receiptOnly.pageClose, 'ok', 'estimated', 'card-payment-source-unconfirmed'],
   'a receipt alone establishes no payer while page and assistant still agree on the Bills closing balance');
   assert.deepEqual(receiptOnly.toConfirm,
     [{ basis: 'card-payment-source-unconfirmed', onCard: 'Invented second', amount: 62 }],

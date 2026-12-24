@@ -1,0 +1,1 @@
+["a save of a pay period may run 480 seconds and a refresh 240, a refresh that starts stops the save and is never held up, the save starts again after the last refresh, never two at once and never a half record; a refresh over its limit leaves the last good picture standing"]

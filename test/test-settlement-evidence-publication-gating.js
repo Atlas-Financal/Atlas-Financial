@@ -72,6 +72,17 @@ function fixtureInput(commitmentAmount) {
   return x;
 }
 
+// The household above has no savings policy and no transactions of this pay period, so what is free to spend from today is
+// unknown and no weekly figure is published, with or without evidence (Amendment 3.3, decision 4: no spending permission
+// from evidence nobody identified; OD-022: today's cash stays withheld when it cannot be confirmed). This one has both.
+function completeInput() {
+  const x = fixtureInput();
+  x.plan.savingsEarmarks.allocationPolicy = { order: 'due-date-first-combined-pool', effectiveFrom: '2026-10-01',
+    source: 'Invented owner policy' };
+  x.complete = true;
+  return x;
+}
+
 // The served-data object the surfaces already consume, with the
 // settlement outcome fields attached the way the composition point
 // will attach them (status alongside, never inside, the evidence).
@@ -81,7 +92,7 @@ function servedData(x, settlement) {
     debts: [],
     revolvingExtra: undefined,
     meta: { asOf: x.asOf },
-    liveOverlay: null,
+    liveOverlay: x.complete ? { applied: true, asOf: x.asOf, currentPeriodActuals: x.opts.currentPeriodActuals } : null,
     coverage: [],
   };
   if (settlement) {
@@ -132,7 +143,7 @@ function directRecommend(x, eff) {
     debts: [],
     revolvingExtra: undefined,
     periods: periods(),
-    currentPeriodActuals: null,
+    currentPeriodActuals: x.complete ? x.opts.currentPeriodActuals : null,
     operatingPlan: null,
     operatingPlanNote: null,
     ...(eff ? { settlementEvidence: eff } : {}),
@@ -167,12 +178,16 @@ test('packet: absent status and explicit unconfigured are identical', () => {
 });
 
 test('packet: qualified threads the verified evidence into recommend', () => {
-  const x = fixtureInput();
+  // By hand. Savings 95 + 24 = 119 go to the goals by due date: near 60 (Oct 21), home 24 (Oct 25), and 35 of far's 170
+  // (Oct 28), so far still takes 135 from cash. Cash until the pay of Oct 30: 200 + 200 pay - 40 - 40 bill - 135 - 20
+  // buffer = 165 over the 25 days Oct 5-29 is 46.20 a week, in whole fives 45. With 25 of near already paid, near needs
+  // 35, far gets 60 and takes 110 from cash: 190 over 25 days is 53.20 a week, so 50.
+  const x = completeInput();
   const packet = buildFor(x, QUALIFIED());
-  const expected = directRecommend(fixtureInput(), linkEvidence());
-  const baseline = directRecommend(fixtureInput(), null);
-  assert.notEqual(expected.weekly, baseline.weekly,
-    'fixture sanity: evidence moves the recommendation on this plan');
+  const expected = directRecommend(completeInput(), linkEvidence());
+  const baseline = directRecommend(completeInput(), null);
+  assert.equal(baseline.weekly, 45, 'without evidence 45 a week is free to spend');
+  assert.equal(expected.weekly, 50, 'evidence moves the recommendation on this plan to 50');
   assert.equal(packet.forecast.recommendation.weekly, expected.weekly,
     'packet weekly is the with-evidence Forecast recommendation');
   assert.deepEqual(packet.metadata.settlementEvidence, { status: 'qualified', reason: null });
@@ -180,6 +195,16 @@ test('packet: qualified threads the verified evidence into recommend', () => {
     .find(item => item.id === 'near' || /first club/.test(item.label || ''));
   assert.ok(major, 'major plan funding includes the linked commitment');
   assert.equal(major.need, 35, 'funding need is the relieved remaining, not the original cost');
+});
+
+test('packet: a household whose free money is unknown gets no weekly figure, with or without evidence', () => {
+  for (const [settlement, evidence, need] of [[null, null, 60], [QUALIFIED(), linkEvidence(), 35]]) {
+    const packet = buildFor(fixtureInput(), settlement);
+    assert.equal(packet.forecast.recommendation.weekly, null, 'no weekly figure from unknown money');
+    assert.equal(directRecommend(fixtureInput(), evidence).weekly, null, 'Forecast publishes none either');
+    const near = packet.forecast.majorPlanFunding.items.find(item => item.id === 'near');
+    assert.equal(near.need, need, 'the remaining need still follows the evidence: 60, less the 25 already paid');
+  }
 });
 
 test('packet: configured-unavailable withholds the forecast block with the reason named', () => {

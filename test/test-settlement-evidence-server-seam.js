@@ -232,13 +232,23 @@ function fixtureDependency(fxStore, over = {}) {
 // servedAtlasData return carries), built over a daily-allocation
 // fixture plan; tests point its 'near' goalRef at the linked
 // commitment, as the #661 fixture does.
+// The invented household has no savings policy and no transactions of this pay period, so what is free to spend from today
+// is unknown and no weekly figure is published (Amendment 3.3, decision 4: no spending permission from evidence nobody
+// identified; OD-022: today's cash stays withheld when it cannot be confirmed). This gives it both.
+function complete(x) {
+  x.plan.savingsEarmarks.allocationPolicy = { order: 'due-date-first-combined-pool', effectiveFrom: '2026-10-01',
+    source: 'Invented owner policy' };
+  x.complete = true;
+  return x;
+}
+const actualsOf = x => (x.complete ? x.opts.currentPeriodActuals : null);
 function servedOf(x) {
   return {
     plan: x.plan,
     debts: [],
     revolvingExtra: undefined,
     meta: { asOf: x.asOf },
-    liveOverlay: null,
+    liveOverlay: x.complete ? { applied: true, asOf: x.asOf, currentPeriodActuals: actualsOf(x) } : null,
     coverage: [],
   };
 }
@@ -260,7 +270,7 @@ function directRecommend(x, eff) {
     debts: [],
     revolvingExtra: undefined,
     periods: Assistant.loadPeriods(),
-    currentPeriodActuals: null,
+    currentPeriodActuals: actualsOf(x),
     operatingPlan: null,
     operatingPlanNote: null,
     ...(eff ? { settlementEvidence: eff } : {}),
@@ -432,7 +442,7 @@ test('packet: bridge-qualified output drives Forecast relief exactly like the lo
   const fixture = await makeStoreFixture([linkCmd({})]); // 2500 of 6000: partial relief
   const dep = fixtureDependency(fixture);
   const serving = createSettlementEvidenceServing(dep);
-  const x = fx.fixture();
+  const x = complete(fx.fixture());
   x.plan.savingsEarmarks.pools[0].goalRefs = [{ kind: 'commitment', id: 'near' }];
   const bridged = await serving.attach(servedOf(x));
   const packet = packetFor(bridged);
@@ -441,7 +451,8 @@ test('packet: bridge-qualified output drives Forecast relief exactly like the lo
   });
   const expected = directRecommend(x, direct.evidence);
   const baseline = directRecommend(x, null);
-  assert.notEqual(expected.weekly, baseline.weekly, 'fixture sanity: evidence moves the recommendation');
+  // By hand at EXPECT below: 45 a week without the evidence, 50 with 25 of the 60 paid.
+  assert.deepEqual([baseline.weekly, expected.weekly], [45, 50], 'evidence moves the recommendation');
   assert.equal(packet.forecast.recommendation.weekly, expected.weekly,
     'packet weekly is the with-evidence Forecast recommendation');
   assert.deepEqual(packet.metadata.settlementEvidence, { status: 'qualified', reason: null });
@@ -461,7 +472,7 @@ test('packet: full relief through the bridge matches the direct oracle', async (
   const fixture = await makeStoreFixture([linkCmd({ assignedCents: 6000 })]); // full 6000 of 6000
   const dep = fixtureDependency(fixture);
   const serving = createSettlementEvidenceServing(dep);
-  const x = fx.fixture();
+  const x = complete(fx.fixture());
   x.plan.savingsEarmarks.pools[0].goalRefs = [{ kind: 'commitment', id: 'near' }];
   const packet = packetFor(await serving.attach(servedOf(x)));
   const direct = await L.loadSettlementEvidence({
@@ -469,6 +480,7 @@ test('packet: full relief through the bridge matches the direct oracle', async (
   });
   assert.equal(direct.status, 'qualified');
   const expected = directRecommend(x, direct.evidence);
+  assert.equal(expected.weekly, 60, 'by hand at EXPECT below: 60 a week with the whole 60 paid');
   assert.equal(packet.forecast.recommendation.weekly, expected.weekly);
   const major = (packet.forecast.majorPlanFunding.items || [])
     .find(item => item.id === 'near' || /first club/.test(item.label || ''));
@@ -488,6 +500,8 @@ test('retries: repeated attaches keep receipt identity with no duplicate deducti
   const majorOf = p => (p.forecast.majorPlanFunding.items || [])
     .find(item => item.id === 'near' || /first club/.test(item.label || ''));
   assert.equal(majorOf(second).need, 35, 'relief is applied once, never twice');
+  assert.equal(first.forecast.recommendation.weekly, null,
+    'this household has no policy and no transactions: its free money is unknown, so the evidence brings no weekly figure');
 });
 
 /* ------------------------------ 4. unavailable distinct + recovery */
@@ -1096,19 +1110,27 @@ test('attach snapshot: the projection is computed from the served object as it s
 // resolver are synthetic trusted fixtures; the resolver invokes the
 // controller-owned classify closure exactly once, so the verdict comes
 // from the real Forecast classifier. Expected published values are
-// literal constants pinned independently (over the daily-allocation
-// fixture with the 'near' goalRef on the linked commitment), never a
-// cross-path agreement: baseline weekly 10 / need 60 / margin 255.71,
-// partial (2500 of 6000) weekly 15 / need 35 / margin 268.57, full
-// (6000 of 6000) weekly 25 / need 0 / margin 279.29. Coverage only:
-// these pins describe current behaviour; no runtime change.
+// literal constants worked out by hand (over the daily-allocation
+// fixture, completed, with the 'near' goalRef on the linked
+// commitment), never a cross-path agreement. The savings 95 + 24 = 119
+// go to the goals by due date: near 60 (Oct 21), home 24 (Oct 25),
+// then far 170 (Oct 28); what is missing comes from cash. Cash until
+// the pay of Oct 30: 200 + 200 pay - 40 - 40 bill - far's rest - 20
+// buffer, spread over the 25 days Oct 5-29, in whole fives a week:
+//   none paid: far gets 35, rest 135: 165 / (25/7) = 46.20 -> 45
+//   25 paid:   far gets 60, rest 110: 190 / (25/7) = 53.20 -> 50
+//   60 paid:   far gets 95, rest  75: 225 / (25/7) = 63.00 -> 60
+// near's margin is the cash above the buffer on Oct 21, near itself
+// paid from Savings: 200 + 200 - 40 - 20 = 340 less 17 days (Oct 5-21)
+// of the weekly figure: 340 - 109.29 = 230.71, 340 - 121.43 = 218.57,
+// 340 - 145.71 = 194.29.
 const confirmationModule = () => require(path.join(ROOT, 'scripts/settlement-evidence-confirmation.js'));
 const ctlContext = { ticket: 'synthetic-seam-session' };
 const ctlSelection = { transaction: 'selection-' + '1'.repeat(32), commitment: 'choice-' + '2'.repeat(32) };
 const EXPECT = Object.freeze({
-  baseline: { weekly: 10, need: 60, margin: 255.71 },
-  partial: { weekly: 15, need: 35, margin: 268.57 },
-  full: { weekly: 25, need: 0, margin: 279.29 },
+  baseline: { weekly: 45, need: 60, margin: 230.71 },
+  partial: { weekly: 50, need: 35, margin: 218.57 },
+  full: { weekly: 60, need: 0, margin: 194.29 },
 });
 
 async function makeControllerFixture() {
@@ -1163,7 +1185,7 @@ async function makeControllerFixture() {
     documentFile: adapters.fileAdapter.paths.documentFile };
 }
 function linkedServed() {
-  const x = fx.fixture();
+  const x = complete(fx.fixture());
   x.plan.savingsEarmarks.pools[0].goalRefs = [{ kind: 'commitment', id: 'near' }];
   return servedOf(x);
 }

@@ -19,6 +19,10 @@
 //     failure fails closed (exit 2). An explicit empty entries list is valid
 //     and passes only while the sample reproduces no failure.
 //
+// An independent case may be set aside by name in known-case-failures.json.
+// It must then go red at exactly the recorded line with the recorded values;
+// anything else, or a missing, malformed or expired list, exits 2.
+//
 // Usage, from the repository root:
 //   node test/ledger-simulator/gate.js [--ledger FILE] [--report FILE]
 //        [--output FILE] [--verdict FILE]
@@ -34,6 +38,7 @@ const { signature } = require('./signature');
 const { discoverGateCases, runGateCases } = require('./gate-cases');
 
 const DEFAULT_LEDGER = path.join(__dirname, 'known-failures.json');
+const CASE_LIST = path.join(__dirname, 'known-case-failures.json');
 const STATUSES = ['open-pr', 'backlog', 'parked', 'unplaced'];
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -59,9 +64,28 @@ const exactKeys = (obj, keys, where) => {
 
 const keyOf = (e) => [e.invariant, e.cause, e.figure, e.habit, e.effect].join('|');
 
-function validateLedger(ledger, { now = new Date() } = {}) {
+function clockDay(now) {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime())) fail('ledger clock must be a valid date');
-  const today = utcDay(now.toISOString().slice(0, 10), 'ledger clock');
+  return utcDay(now.toISOString().slice(0, 10), 'ledger clock');
+}
+
+// What every exception of either list needs: the item that clears it, and a dated approval of at most 14 days.
+function checkException(e, where, today) {
+  exactKeys(e.clearedBy, ['status', 'ref'], where + ' clearedBy');
+  if (!STATUSES.includes(e.clearedBy.status)) fail(where + ': clearedBy status must be one of ' + STATUSES.join(', '));
+  if (!text(e.clearedBy.ref)) fail(where + ': clearedBy ref must name the issue, PR or backlog item');
+  exactKeys(e.approval, ['owner', 'approvedOn', 'expiresOn', 'reason'], where + ' approval');
+  if (!text(e.approval.owner)) fail(where + ': approval owner must name the accountable role');
+  if (!text(e.approval.reason) || /[\r\n]/.test(e.approval.reason)) fail(where + ': approval reason must be one non-empty line');
+  const approved = utcDay(e.approval.approvedOn, where + ' approval date');
+  const expires = utcDay(e.approval.expiresOn, where + ' expiry date');
+  if (approved > today) fail(where + ': approval date is in the future');
+  if (expires <= approved || expires - approved > 14 * DAY_MS) fail(where + ': expiry must be after approval and within 14 days');
+  if (today >= expires) fail(where + ': exception expired on ' + e.approval.expiresOn + ' UTC');
+}
+
+function validateLedger(ledger, { now = new Date() } = {}) {
+  const today = clockDay(now);
   exactKeys(ledger, ['schema', 'note', 'run', 'entries'], 'ledger');
   if (ledger.schema !== 1) fail('ledger schema must be 1');
   if (!text(ledger.note)) fail('ledger note must be a non-empty string');
@@ -95,17 +119,7 @@ function validateLedger(ledger, { now = new Date() } = {}) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(e.witness.day)) fail(where + ': witness day must be YYYY-MM-DD');
     if (!text(e.witness.panel)) fail(where + ': witness panel must be a string');
     if (e.witness.fault !== null && !text(e.witness.fault)) fail(where + ': witness fault must be a string or null');
-    exactKeys(e.clearedBy, ['status', 'ref'], where + ' clearedBy');
-    if (!STATUSES.includes(e.clearedBy.status)) fail(where + ': clearedBy status must be one of ' + STATUSES.join(', '));
-    if (!text(e.clearedBy.ref)) fail(where + ': clearedBy ref must name the issue, PR or backlog item');
-    exactKeys(e.approval, ['owner', 'approvedOn', 'expiresOn', 'reason'], where + ' approval');
-    if (!text(e.approval.owner)) fail(where + ': approval owner must name the accountable role');
-    if (!text(e.approval.reason) || /[\r\n]/.test(e.approval.reason)) fail(where + ': approval reason must be one non-empty line');
-    const approved = utcDay(e.approval.approvedOn, where + ' approval date');
-    const expires = utcDay(e.approval.expiresOn, where + ' expiry date');
-    if (approved > today) fail(where + ': approval date is in the future');
-    if (expires <= approved || expires - approved > 14 * DAY_MS) fail(where + ': expiry must be after approval and within 14 days');
-    if (today >= expires) fail(where + ': exception expired on ' + e.approval.expiresOn + ' UTC');
+    checkException(e, where, today);
     if (ids.has(e.id)) fail('duplicate entry id ' + e.id);
     if (keys.has(keyOf(e))) fail('duplicate entry for ' + keyOf(e));
     ids.add(e.id);
@@ -114,7 +128,32 @@ function validateLedger(ledger, { now = new Date() } = {}) {
   return ledger;
 }
 
-function loadLedger(file) {
+// The cases set aside by name. Names are checked against the registered cases, so an entry cannot outlive its case.
+function validateCaseList(list, registered, { now = new Date() } = {}) {
+  const today = clockDay(now);
+  exactKeys(list, ['schema', 'note', 'entries'], 'case ledger');
+  if (list.schema !== 1) fail('case ledger schema must be 1');
+  if (!text(list.note)) fail('case ledger note must be a non-empty string');
+  if (!Array.isArray(list.entries)) fail('case ledger entries must be a list; a ledger without one fails closed');
+  const names = new Set();
+  list.entries.forEach((e, i) => {
+    const where = 'case entry ' + (e && typeof e.case === 'string' ? e.case : '#' + i);
+    exactKeys(e, ['case', 'at', 'shown', 'wanted', 'reason', 'clearedBy', 'approval'], where);
+    if (!registered.includes(e.case)) fail(where + ': no registered simulator case has this name');
+    if (names.has(e.case)) fail('duplicate ' + where);
+    names.add(e.case);
+    // The red line lies in the tests: an assertion inside a product file is a crash, not a failed comparison.
+    if (typeof e.at !== 'string' || !/^(?:\.\.\/)?\w[\w./-]*\.js:\d+(?: < [\w-]+\.js:\d+)?$/.test(e.at))
+      fail(where + ': at must be the red line of a test file as file:line');
+    for (const k of ['shown', 'wanted'])
+      if (typeof e[k] !== 'string' || !e[k].trim()) fail(where + ': ' + k + ' must be a non-empty string');
+    if (!text(e.reason) || /[\r\n]/.test(e.reason)) fail(where + ': reason must be one non-empty line');
+    checkException(e, where, today);
+  });
+  return list.entries;
+}
+
+function readLedger(file) {
   let raw;
   try {
     raw = fs.readFileSync(file, 'utf8');
@@ -128,8 +167,10 @@ function loadLedger(file) {
   } catch {
     fail('ledger is not valid JSON');
   }
-  return validateLedger(parsed);
+  return parsed;
 }
+const loadLedger = (file) => validateLedger(readLedger(file));
+const loadCaseList = (file, registered) => validateCaseList(readLedger(file), registered);
 
 function validateReport(report, ledger, { checkIdentity }) {
   if (!report || typeof report !== 'object') fail('report must be an object');
@@ -270,11 +311,12 @@ async function main(argv) {
     const sim = require('./run');
     assert.equal(ledger.run.mode, 'advisory', 'the in-process gate runs the fixed advisory sample');
     const cases = discoverGateCases();
-    await runGateCases(cases['before-sample']);
+    const setAside = loadCaseList(CASE_LIST, Object.values(cases).flat().map((c) => c.name));
+    await runGateCases(cases['before-sample'], setAside);
     report = await sim.run({ ...sim.options(['--advisory']), tolerateMissingConsensus: true });
     if (opts.output) fs.writeFileSync(opts.output, JSON.stringify(report, null, 2) + '\n');
     validateReport(report, ledger, { checkIdentity: true });
-    await runGateCases(cases['after-report-validation']);
+    await runGateCases(cases['after-report-validation'], setAside);
   }
   const verdict = judge(report, ledger);
   if (opts.verdict) fs.writeFileSync(opts.verdict, JSON.stringify(verdict, null, 2) + '\n');
@@ -294,4 +336,4 @@ if (require.main === module)
     }
   );
 
-module.exports = { judge, validateLedger, loadLedger, validateReport, keyOf, LedgerError, digest };
+module.exports = { judge, validateLedger, loadLedger, validateCaseList, loadCaseList, validateReport, keyOf, LedgerError, digest };

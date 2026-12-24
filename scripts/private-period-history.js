@@ -95,6 +95,12 @@ function capturePayload(source) {
   if (Object.hasOwn(source, 'amountFixedDerivation')) {
     payload.amountFixedDerivation = ObservationMemory.amountFixedDerivation(source.amountFixedDerivation);
   }
+  // CORE1-r4 R48 (A): the reviewed recurring items, the payroll recurring item id, the Lunch Money budgets and the proved
+  // payer receipts are page inputs too. A close recomputed without them saved another period than the page showed (a
+  // reviewed bill moved into Budget, a dated budget target, a proved card payment, the payroll link). They are kept as
+  // observation memory keeps them (the same cleaners), so the saved record is recomputed from the inputs the page used.
+  // A source without them captures exactly as before.
+  Object.assign(payload, ObservationMemory.capturedPageInputs(source));
   return payload;
 }
 const ENTRY = /^\d{8}-[a-f0-9]{64}\.json$/;
@@ -102,6 +108,26 @@ const STAGE = /^\.stage-[a-f0-9]{32}$/;
 const capturedEngineCommits = new WeakMap();
 
 function fail(code) { const e = new Error(code); e.code = code; throw e; }
+// Why a capture could not be computed, in one log line of fixed words: the stage (which of a save's readings), the
+// statement, the kind of error and the cause. Never the error's own text, a name, a day or an amount.
+// A reading that is refused is an answer about the bank's evidence, not a crash, and has its own returned code.
+const REFUSED_READINGS = [['stale-live-cash-evidence'], ['missing-live-cash-evidence'], ['unknown-live-cash-evidence'],
+  ['conflicting-live-cash-evidence'], ['pending-freshness-unproven'], ['same-day-event-representation-unknown'],
+  ['The overlay would leave the opening cash incomplete', 'opening-cash-incomplete']];
+const KNOWN_FAULTS = [['observation-input-invalid'], ['forecast-build-mismatch'], ['history-date-invalid'],
+  ['Live overlay must not rewrite plan', 'plan-rewritten'], ['The household cash-walk allowance', 'daily-allowance-unavailable'],
+  ['Invalid fixed interest minimum', 'fixed-interest-minimum-invalid'],
+  ['Invalid bill fundingAccount contract', 'bill-funding-account-invalid']];
+function captureFailed(stage, statement, error) {
+  const text = typeof error?.message === 'string' ? error.message : '';
+  const listed = rows => rows.find(([start]) => text.startsWith(start));
+  const refused = statement === 'reading' && listed(REFUSED_READINGS), known = refused || listed(KNOWN_FAULTS);
+  const kind = refused ? 'refusal' : ['TypeError', 'RangeError', 'SyntaxError', 'Error'].includes(error?.name) ? error.name : 'other';
+  try {
+    console.error(JSON.stringify({ type: 'period-history-capture-cause', stage, statement, kind, cause: known ? known.at(-1) : 'unlisted' }));
+  } catch (_) { /* log only */ }
+  fail(refused ? 'history-reading-refused' : 'history-forecast-capture-failed');
+}
 function safeJson(value) {
   try {
     const visit = item => {
@@ -160,7 +186,9 @@ function runGit(args) {
   return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 }
 // A local .git directory or worktree marker must resolve to this checkout.
-// Render's runtime metadata is used only in a deployment without that marker.
+// Without that marker, only Render's runtime metadata names the commit.
+// With it, every engine file must equal HEAD, except for the host's own build
+// step (onlyBuildRewrote).
 function engineCommit(files) {
   let marker;
   try {
@@ -172,18 +200,64 @@ function engineCommit(files) {
     fail('history-engine-version-unavailable');
   }
   try {
-    const [top, commit] = runGit(['rev-parse', '--show-toplevel', 'HEAD^{commit}']).trim().split(/\r?\n/);
+    const [top, commit, gitDir] = runGit(['rev-parse', '--show-toplevel', 'HEAD^{commit}', '--absolute-git-dir']).trim().split(/\r?\n/);
     if (fs.realpathSync(top) !== fs.realpathSync(ROOT) || !/^[a-f0-9]{40}$/.test(commit)) fail('history-engine-version-unavailable');
-    runGit(['diff', '--quiet', commit, '--', ...files.map(file => file.path)]);
+    try { runGit(['diff', '--quiet', commit, '--', ...files.map(file => file.path)]); }
+    catch (error) { if (!onlyBuildRewrote(commit, gitDir, files)) throw error; }
     return commit;
   } catch (_) { fail('history-engine-version-unavailable'); }
+}
+// On the host the build step (scripts/minify-public.js) has rewritten
+// public/*.js, so those never equal the commit. It left a list: the commit, and
+// per script the committed bytes it read and the bytes it wrote. That list must
+// be, to the letter, the one this commit and the bytes now on disk give: every
+// committed script, no other, for an engine file with the very fingerprint this
+// capture records. Everything else, and all of scripts/ (the build step itself
+// is there), must equal the commit. The list is not signed: whoever can write in
+// the git directory can forge it together with a script, as they can already
+// move HEAD.
+function onlyBuildRewrote(commit, gitDir, files) {
+  if (process.env.RENDER !== 'true' || process.env.RENDER_GIT_COMMIT !== commit) return false;
+  const committed = new Map(runGit(['ls-tree', '-r', '-z', commit, '--', 'public', 'scripts']).split('\0').filter(Boolean)
+    .map(row => [row.slice(row.indexOf('\t') + 1), row.split(/[ \t]/)[2]]));
+  if (!files.every(file => committed.has(file.path))) return false;
+  const built = [...committed.keys()].filter(file => /^public\/[^/]+\.js$/.test(file));
+  const onDisk = new Map(fingerprintFiles(built).map(file => [file.path, file.sha256]));
+  // Read a second time: a file that changed since this capture recorded it refuses.
+  if (files.some(file => onDisk.has(file.path) && onDisk.get(file.path) !== file.sha256)) return false;
+  const expected = JSON.stringify({ commit, files: built.map(file => ({ path: file, source: committed.get(file), output: onDisk.get(file) })) });
+  if (fs.readFileSync(path.join(gitDir, 'atlas-public-build.json'), 'utf8') !== expected) return false;
+  runGit(['diff', '--quiet', commit, '--', 'scripts', ...files.map(file => file.path).filter(file => !built.includes(file))]);
+  return true;
 }
 
 function isCapturedEngineCommit(candidate, commit) {
   const receipt = capturedEngineCommits.get(candidate);
   return !!receipt && receipt.commit === commit && receipt.captureId === candidate.captureId;
 }
-function selectedPublication(advice, period, kind, asOf) {
+// A bill paid in pieces: a close records what was paid by the period's last day. A piece that posted later was still due then and
+// changes nothing in the record. The bill keeps its whole cost, so its total and the Surplus stay the same. Bills left is what the rows
+// leave, also where only the first piece has been seen (as published, while the rest of one bill is unknown).
+function billsPaidByPeriodEnd(publication, period, packet) {
+  const sum = rows => rows.reduce((total, tx) => total + Math.round(tx?.amount * 100), 0);
+  for (const row of Array.isArray(publication.bills) ? publication.bills : []) {
+    if (row?.status !== 'PAID' || row.minimumCoverage) continue;
+    // A pending piece counts as its posted one does (OD-089); its entry stands beside that of the posted pieces.
+    const pieces = (packet?.representedActuals || []).filter(entry => entry?.id === row.id && [row.date, row.scheduledDate].includes(entry.date))
+      .flatMap(entry => entry.transactionIds || [entry.transactionId]).map(id => (packet.transactions || []).find(tx => tx?.id === id));
+    const whole = sum(pieces), before = sum(pieces.filter(tx => tx?.date <= period.end));
+    if (whole !== Math.round(row.actual * 100) || !(before > 0 && before < whole)) continue;
+    const left = (whole - before) / 100;
+    for (const [key, change] of [['paidBills', -left], ['unconfirmedBills', left]])
+      if (Number.isFinite(publication[key])) publication[key] = Math.round((publication[key] + change) * 100) / 100;
+    for (const key of ['excess', 'excessTrust', 'excessSource', 'excessReview']) delete row[key];
+    Object.assign(row, { actual: before / 100, movement: -before / 100, remaining: left, status: 'still due', glanceKind: 'still-due', partlyPaidRemainder: true,
+      paymentState: 'partly-paid', shortfall: left, shortfallTrust: 'calculated', shortfallSource: 'Forecast.billPaymentState' });
+  }
+  if (Number.isFinite(publication.remainingBills) && Number.isFinite(publication.unconfirmedBills)) publication.remainingBills = publication.unconfirmedBills;
+}
+
+function selectedPublication(advice, period, kind, asOf, packet) {
   const row = (advice.payPeriodViews || []).find(p => p.start === period.start && p.end === period.end);
   if (!row) fail('history-forecast-period-unavailable');
   const publication = safeJson(row);
@@ -198,17 +272,42 @@ function selectedPublication(advice, period, kind, asOf) {
       basis: typeof surplus.basis === 'string' ? surplus.basis : 'period-formula',
       asOf: /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf) ? surplus.asOf : asOf, trust: surplus.trust };
   }
+  // CORE1-r4 R49 (E, TL ruling): a baseline (original, first-observed) whose Balance After Deductions was withheld (not a
+  // finite number: the view was estimated or unknown when it was written) keeps the Stack surplus the page published for
+  // the period, dated and tagged estimated, never calculated. Baselines are append-only and a missed close is never
+  // backfilled, so without it a later page prints a dash where the household saw a dated estimate. The page already reads
+  // a baseline's separate surplus as a dated estimate (recordPeriodSnapshot) and a saved close always wins over it. Kept
+  // only when the surplus is a figure on a formula or posted-transfer basis (a current period's surplus names none: it is
+  // the period formula, dated the capture day, as for a close above), never a recorded snapshot of another capture. (The
+  // reader's missing-payday rule guards legacy balances only; this surplus already counts an overdue payday as $0.) A
+  // baseline that saved a finite balance, a close, a correction, and a period with no surplus figure are saved exactly as
+  // before. Baseline kinds are the page's own (forecast.js applyCapturedPeriodHistory BASELINE_KINDS).
+  if (['original', 'first-observed', 'reconstructed', 'plan-amendment'].includes(kind) && !(typeof publication.balanceAfterDeductions === 'number' && Number.isFinite(publication.balanceAfterDeductions))
+      && surplus && typeof surplus.amount === 'number' && Number.isFinite(surplus.amount)
+      && (surplus.trust === 'calculated' || surplus.trust === 'estimated')
+      && (surplus.basis == null || surplus.basis === 'period-formula' || surplus.basis === 'posted-payday-transfer')) {
+    publication.closeStackSurplus = { amount: surplus.amount, basis: surplus.basis || 'period-formula',
+      asOf: /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf) ? surplus.asOf : asOf, trust: 'estimated' };
+  }
   // Stack Wallet's stackSummary is derived from this same period's published
   // figures (Forecast publishStackSummary), so it is not saved: the record
   // keeps exactly the fields it saved before, every earlier contentKey is
   // unchanged, and a replayed close re-derives it from its saved figures.
   delete publication.stackSummary;
+  if (kind === 'closing') billsPaidByPeriodEnd(publication, period, packet);
   // Stack Wallet A3's per-bill paidState is derived from each row's own saved
   // fields (Forecast billPaidState), so it is not saved: the record keeps
   // exactly the fields it saved before, every earlier contentKey is
   // unchanged, and a replayed close re-derives it from its saved rows.
   for (const bill of Array.isArray(publication.bills) ? publication.bills : []) {
     if (bill && typeof bill === 'object') delete bill.paidState;
+  }
+  // CORE1-r4 R48 (A): a reviewed Lunch Money item's own bill (live-plan.js R9 B5a, id lm-recurring-<12 hex>) is named
+  // from provider text, which saved history never keeps (the hosted projection refuses the whole record). Its saved row
+  // keeps the bill and its money (id, date, amounts, settlement) without that name; a reprint names it "Bill". Only that
+  // id shape: every plan bill keeps its owner's label, and a record without such a bill is unchanged.
+  for (const bill of Array.isArray(publication.bills) ? publication.bills : []) {
+    if (bill && typeof bill === 'object' && /^lm-recurring-[0-9a-f]{12}$/.test(bill.id)) delete bill.label;
   }
   // Each bill row's Stack Wallet split mark (Forecast publishStackBillParts:
   // stackBillPart, stackBillAmount, stackBillDebtId, stackBillPaymentEvidence,
@@ -279,6 +378,13 @@ function periodBankBalancesFor({ period, observations, accounts: providerAccount
   }
   return { status: 'saved', reason: null, edge, accounts };
 }
+// The dates of the two chequing balances in this reading. The live page may use a reading whose one account is a day
+// behind (#1714); a close may not be saved from it while that day is still inside the period.
+function chequingEvidenceDays(observations) {
+  return (Array.isArray(observations) ? observations : []).filter(o => o && o.canonical && o.canonical.collection === 'cash'
+    && BANK_ACCOUNTS.includes(String(o.canonical.id)) && o.evidenceValue != null)
+    .map(o => o.evidenceDate || o.observedAsOf).filter(isDate);
+}
 function validBankBalances(c) {
   const b = c.periodBankBalances;
   const keys = value => value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value).sort().join(',') : null;
@@ -318,7 +424,7 @@ function isDate(value) {
 function finite(value) { return typeof value === 'number' && Number.isFinite(value); }
 // Declared evidence coverage at capture, never final household truth. Reads
 // only already-published observer/Forecast fields; computes no figure.
-function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCoverage, report, publication }) {
+function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCoverage, report, publication, kind }) {
   const reasons = new Set();
   const add = code => { if (!REASONS.includes(code)) fail('history-reason-invalid'); reasons.add(code); };
   const w = transactionWindow || {};
@@ -357,10 +463,18 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
     add('evidence:unmapped-transaction-account');
   }
   const recon = report && report.obligationReconciliationReceipt;
+  // A row dated after this period is the next one's (Operating Manual, month end: a bill stays in its own due period; Amendment 3.5: a
+  // Savings item takes nothing off Surplus), so not being paid or marked yet leaves nothing open here. One two payments could answer does.
+  const laterRows = Array.isArray(recon?.occurrences)
+    ? recon.occurrences.filter(row => row?.settlement === 'unverified' && row.date > period.end).length : 0;
+  // A payment two bills could claim keeps open only the periods it touches, by its own day or a due date it could pay. No such day told: refused.
+  const undecidedElsewhere = Array.isArray(recon?.undecidedPayments) && recon.undecidedPayments.length > 0
+    && recon.undecidedPayments.every(row => Array.isArray(row?.dates) && row.dates.length > 0
+      && row.dates.every(day => isDate(day) && (day < period.start || day > period.end)));
   if (!recon || typeof recon !== 'object') add('evidence:reconciliation-receipt-unavailable');
   else if (recon.trusted !== true || (Array.isArray(recon.failClosedReasons) && recon.failClosedReasons.length)
-      || recon.oneOccurrenceOneTransaction !== true || recon.noTransactionConsumedTwice !== true
-      || ['unverified', 'ambiguous'].some(key => !finite(recon.counts?.[key]) || recon.counts[key] > 0)) {
+      || recon.oneOccurrenceOneTransaction !== true || (recon.noTransactionConsumedTwice !== true && !undecidedElsewhere)
+      || recon.counts?.unverified !== laterRows || recon.counts.ambiguous !== 0) {
     add('evidence:reconciliation-unresolved');
   }
   if (packet && typeof packet === 'object') {
@@ -398,6 +512,9 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
       || pub.householdBudget.some(row => row && !row.informational && !finite(row.spent))) {
     add('publication:household-category-actual-unavailable');
   }
+  // A close is final, so one whose Surplus the page can't show yet waits: a later reading still saves it with its figure. The word is an
+  // old one on purpose: a build that meets a word it doesn't know refuses every saved record.
+  if (!reasons.size && kind === 'closing' && !finite(pub.closeStackSurplus?.amount)) add('publication:budget-progress-unavailable');
   const ordered = REASONS.filter(code => reasons.has(code));
   return { status: ordered.length ? 'incomplete' : 'complete', reasons: ordered };
 }
@@ -443,33 +560,45 @@ function capture(input, { now = () => new Date() } = {}) {
     ? Forecast.spendingCycle(clean.data.plan, date(clean.periodStart)) : null;
   const evidenceInput = { data: clean.data, payload, accountMap: clean.accountMap, identity: clean.identity, periods: clean.periods,
     ...(closingCycle && closingCycle.end ? { closingDay: closingCycle.end } : {}) };
-  let refreshed, normalized, asOf, forecastOptions, advice;
+  let refreshed, normalized, asOf, forecastOptions, advice, step = 'account-map';
   try {
     Observer.assertLiveMap(clean.accountMap, { data: clean.data });
+    step = 'payload';
     normalized = Observer.normalizeLunchMoneyPayload(payload);
     // A caller holding the raw 200-day history (the operator CLI) derives the
     // record exactly as live does; only the record is kept, never the rows.
     const derives = Object.hasOwn(clean.payload, 'amountHistory') && !Object.hasOwn(clean.payload, 'amountFixedDerivation');
     // Rebuild the served receipt linkage for this capture. The archive retains
     // the resulting sanitized evidence; the process-local receipt keys stay out.
+    // A refresh replayed from retained evidence hands the observer the proved payer receipts that evidence carries
+    // (live-plan.js: priorProofs = payload.provedPayerReceipts); the capture does the same (R48 A).
+    step = 'reading';
     refreshed = Live.fromObservation({ ...evidenceInput, priorPostedBillReceipts: clean.priorPostedBillReceipts,
+      ...(Object.hasOwn(payload, 'provedPayerReceipts') ? { provedPayerReceipts: payload.provedPayerReceipts } : {}),
       ...(derives ? { payload: { ...payload, amountHistory: clean.payload.amountHistory } } : {}) },
     { previousDayClosing: kind === 'closing', periodCapture: true });
+    step = 'evidence';
     if (derives) payload.amountFixedDerivation = ObservationMemory.amountFixedDerivation(refreshed.report.derivedAmountFixed);
+    if (derives && refreshed.report.billPieces) payload.billPieces = refreshed.report.billPieces;
     // The bill sheet's payment series is a page view, never period history:
     // a captured close keeps no per-bill payment rows (Dale, 2026-11-18).
     if (refreshed.data && refreshed.data.liveOverlay) delete refreshed.data.liveOverlay.billPaymentHistory;
+    step = 'financial-date';
     asOf = date(Operating.asOfFrom(refreshed.data, {}));
+    step = 'forecast-options';
     forecastOptions = Operating.recommendOpts(refreshed.data, {});
     // Retain the caller's existing monthly source; never borrow today's file on replay.
     forecastOptions.periods = clean.periods;
+    // Only for what an earlier period already took off; a capture never reprints a saved figure (so not periodHistory).
+    if (clean.earlierCloses) forecastOptions.earlierCloses = clean.earlierCloses;
+    step = 'forecast';
     advice = Forecast.recommend(refreshed.data.plan, asOf, forecastOptions);
-  } catch (_) { fail('history-forecast-capture-failed'); }
+  } catch (error) { captureFailed(kind, step, error); }
   if (asOf > Forecast.financialDate(capturedAt)) fail('history-financial-date-in-future');
   const cycle = Forecast.spendingCycle(refreshed.data.plan, clean.periodStart ? date(clean.periodStart) : asOf);
   if (!cycle || (clean.periodStart && cycle.start !== clean.periodStart)) fail('history-period-invalid');
   const period = { start: date(cycle.start), end: date(cycle.end), timezone: Forecast.HOUSEHOLD_TIMEZONE };
-  const publication = selectedPublication(advice, period, kind, asOf);
+  const publication = selectedPublication(advice, period, kind, asOf, refreshed.data.liveOverlay?.currentPeriodActuals);
   if (kind === 'original' && (asOf !== period.start
       || Forecast.financialDate(capturedAt) !== period.start
       || Forecast.financialDate(fetchedAt) !== period.start
@@ -477,8 +606,13 @@ function capture(input, { now = () => new Date() } = {}) {
     fail('history-original-opening-unproven');
   }
   if (kind === 'reconstructed' && period.end >= Forecast.financialDate(capturedAt)) fail('history-reconstruction-period-invalid');
+  // A saved close is final, so its bank evidence must be dated AFTER the period's last day. A reading still dated on
+  // that day (payday morning, before the bank feed updates) can miss what posts late to it: refuse, and try again.
   if (['closing', 'actual-correction'].includes(kind)
       && (period.end >= Forecast.financialDate(capturedAt) || asOf < period.end)) fail('history-closing-date-invalid');
+  if (kind === 'closing' && [asOf, ...chequingEvidenceDays(refreshed.report.observations)].some(day => day <= period.end)) {
+    fail('history-closing-date-invalid');
+  }
   const declaredAt = clean.declaredAt == null ? null : instant(clean.declaredAt);
   const effectiveFrom = clean.effectiveFrom == null ? null : date(clean.effectiveFrom);
   if (declaredAt && declaredAt > capturedAt) fail('history-declaration-date-invalid');
@@ -488,7 +622,7 @@ function capture(input, { now = () => new Date() } = {}) {
   const stablePayload = { ...payload }; delete stablePayload.fetchedAt;
   const sourceCompleteness = sourceCompletenessFor({ period, fetchedAt,
     transactionWindow: normalized.transactionWindow, pendingCoverage: normalized.pendingCoverage,
-    report: refreshed.report, publication });
+    report: refreshed.report, publication, kind });
   const files = engineFiles();
   const commit = engineCommit(files);
   const content = safeJson({
@@ -532,28 +666,32 @@ function addDays(day, count) {
 function latestClosedPeriod(clean) {
   // Read-only pipeline head, mirroring capture(): derive the observation
   // as-of, take the Forecast cycle containing it, and walk back one cycle.
-  // The named period is the most recent one that has fully ended; earlier
-  // missed periods are not backfilled by this seam and stay not-captured.
+  // The named period is the most recent one that has fully ended;
+  // earlierEndedPeriods names the ones before it.
   const payload = capturePayload(clean.payload);
-  let refreshed, asOf, priorCycle;
+  let refreshed, asOf, priorCycle, step = 'account-map';
   try {
     Observer.assertLiveMap(clean.accountMap, { data: clean.data });
+    step = 'pay-cycle';
     // The candidate close (the cycle ending before the fetch day's cycle) is
     // judged fresh against its own closing day, as capture() does; capture()
     // then re-checks against the exact selected period.
     const fetchDay = Forecast.financialDate(payload.fetchedAt);
     const fetchCycle = fetchDay ? Forecast.spendingCycle(clean.data.plan, fetchDay) : null;
     priorCycle = fetchCycle && fetchCycle.start ? Forecast.spendingCycle(clean.data.plan, dayBefore(fetchCycle.start)) : null;
+    step = 'reading';
     refreshed = Live.fromObservation({ data: clean.data, payload, accountMap: clean.accountMap,
       identity: clean.identity, periods: clean.periods,
       priorPostedBillReceipts: clean.priorPostedBillReceipts,
       ...(priorCycle && priorCycle.end ? { closingDay: date(priorCycle.end) } : {}) },
     { previousDayClosing: true, periodCapture: true });
+    step = 'financial-date';
     asOf = date(Operating.asOfFrom(refreshed.data, {}));
-  } catch (_) { fail('history-forecast-capture-failed'); }
-  // At the first post-rollover read, a qualified closing-day balance is
-  // already in the period being closed. Walking back from it skips a cycle.
-  if (priorCycle && asOf === priorCycle.end) return { start: date(priorCycle.start), end: date(priorCycle.end) };
+  } catch (error) { captureFailed('closing-period', step, error); }
+  // At the first post-rollover read the bank can still be dated inside the
+  // period being closed. That is not evidence of how it ended: refuse, and let
+  // a later reading of the same day, or the next day, save it.
+  if (priorCycle && asOf <= priorCycle.end) fail('history-closing-date-invalid');
   const current = Forecast.spendingCycle(refreshed.data.plan, asOf);
   if (!current || !current.start) fail('history-closing-period-unavailable');
   const previous = Forecast.spendingCycle(refreshed.data.plan, dayBefore(current.start));
@@ -562,6 +700,24 @@ function latestClosedPeriod(clean) {
     fail('history-closing-period-unavailable');
   }
   return { start: date(previous.start), end: date(previous.end) };
+}
+// The ended periods before `latest`, newest first, back to the earliest period the archive already knows: one from
+// before the archive began is not invented. Forecast publishes six completed periods, so five can be earlier.
+function earlierEndedPeriods(plan, latest, rows) {
+  const known = rows.map(row => row.period.start).sort()[0];
+  const periods = [];
+  for (let start = latest.start; known && periods.length < 5;) {
+    const cycle = Forecast.spendingCycle(plan, dayBefore(start));
+    if (!cycle || !isDate(cycle.start) || !isDate(cycle.end) || cycle.end >= start || cycle.start < known) break;
+    periods.push({ start: cycle.start, end: cycle.end });
+    start = cycle.start;
+  }
+  return periods;
+}
+// A saved close that is not final: provisional, or dated on the period's own last day (saved before closes waited for
+// later evidence). It keeps its row; one complete close may be appended after it. Takes a record's content or metadata.
+function closeNotFinal(close) {
+  return close.closingState === 'provisional' || (isDate(close.asOf) && close.asOf <= close.period.end);
 }
 function captureClosing(input, { now = () => new Date() } = {}) {
   // Rollover seam (issue #818 slice 1): given an already-read private
@@ -586,9 +742,11 @@ function appendClosing({ destination, enabled = false, input, now } = {}) {
   // and bound by the same private-destination rules as append().
   if (enabled !== true) fail('history-capture-disabled');
   const candidate = captureClosing(input, { now });
+  // The exception is a close that is not final, which a complete one completes.
   const existing = read({ destination }).find(row => row.kind === 'closing'
     && row.period.start === candidate.content.period.start
-    && row.period.end === candidate.content.period.end);
+    && row.period.end === candidate.content.period.end
+    && !(closeNotFinal(row) && candidate.content.closingState === 'complete-at-capture'));
   if (existing) return { status: 'already-captured', ...existing };
   return append({ destination, enabled: true, candidate });
 }
@@ -734,6 +892,16 @@ function paydayCorrection(content) {
   return content.kind === 'actual-correction' && content.reason === PAYDAY_TRANSFER_CORRECTION
     && paydayTransferAmount(content) !== null;
 }
+// Is this correction's transfer itself proved by its reading? Forecast already publishes the date and amount only from
+// two posted, paired sides within complete transaction coverage. What can still undo that proof is a read that was cut
+// short, or that is visibly missing the period's rows. An unpaid bill, an open budget row or an unmatched card cannot.
+const TRANSFER_UNPROVED = Object.freeze(['evidence:observation-receipt-unavailable', 'evidence:mapped-account-missing',
+  'evidence:current-period-actuals-unavailable', 'publication:income-actual-unavailable']);
+function paydayTransferProved(content) {
+  const { reasons } = completeness({ content });
+  return paydayCorrection(content) && completeness({ content }).status !== 'unknown'
+    && !reasons.some(reason => reason.startsWith('transport:') || TRANSFER_UNPROVED.includes(reason));
+}
 function planAppend(rows, candidate) {
   const key = contentKey(candidate);
   const samePeriod = rows.filter(row => periodKey(row.content.period) === periodKey(candidate.content.period));
@@ -767,12 +935,20 @@ function planAppend(rows, candidate) {
   const identicalCapture = samePeriod.find(row => row.captureId === candidate.captureId);
   if (identicalCapture) return { status: 'duplicate', row: identicalCapture };
   const kind = candidate.content.kind;
+  // One complete close may follow a period's only close when that one is not final. The earlier row is never touched.
+  // A payday transfer the period already proves must still be in it, dated no later.
+  const closings = samePeriod.filter(row => row.content.kind === 'closing');
+  const proved = samePeriod.filter(row => paydayTransferAmount(row.content) !== null).at(-1);
+  const completes = kind === 'closing' && closings.length === 1 && closeNotFinal(closings[0].content)
+    && candidate.content.closingState === 'complete-at-capture' && !closeNotFinal(candidate.content)
+    && (!proved || (paydayTransferAmount(candidate.content) !== null
+      && candidate.content.publication.paydayTransferDate <= proved.content.publication.paydayTransferDate));
   // A regenerated capture has a new wall-clock ID. Match any retained
   // semantic revision before allowing old evidence to become the newest head.
-  const semanticMatch = samePeriod.find(row => row.content.kind === kind && row.contentKey === key);
+  const semanticMatch = !completes && samePeriod.find(row => row.content.kind === kind && row.contentKey === key);
   if (semanticMatch) return { status: 'duplicate', row: semanticMatch };
   const baseline = samePeriod.find(row => BASELINES.includes(row.content.kind));
-  const singleton = BASELINES.includes(kind) ? baseline : kind === 'closing' ? samePeriod.find(row => row.content.kind === 'closing') : null;
+  const singleton = BASELINES.includes(kind) ? baseline : kind === 'closing' && !completes ? closings[0] : null;
   if (singleton) fail('history-original-or-closing-conflict');
   if (kind === 'plan-amendment' && !baseline) fail('history-baseline-required');
   if (kind === 'actual-correction' && !samePeriod.some(row => row.content.kind === 'closing')) fail('history-closing-required');
@@ -846,7 +1022,7 @@ function replayPublication(row) {
   if (digest(actual) !== digest(c.publication)) fail('history-replay-mismatch');
   return actual;
 }
-module.exports = { PAYDAY_TRANSFER_CORRECTION, paydayTransferAmount, paydayCorrection, SCHEMA, LEGACY_SCHEMA, REASONS, KINDS, capture, captureClosing, append, appendClosing,
+module.exports = { PAYDAY_TRANSFER_CORRECTION, paydayTransferAmount, paydayCorrection, paydayTransferProved, closeNotFinal, earlierEndedPeriods, SCHEMA, LEGACY_SCHEMA, REASONS, KINDS, capture, captureClosing, append, appendClosing,
   read, metadata, completeness, sourceCompletenessFor, closingStateFor, replayPublication, isCapturedEngineCommit,
   // Record-contract helpers for other storage backends; no file access.
   contract: Object.freeze({ canonical, digest, safeJson, validateCandidate, planAppend, periodKey, validBankBalances, periodBankBalancesFor, exactCents }) };

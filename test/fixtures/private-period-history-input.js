@@ -8,7 +8,9 @@ const History = require('../../scripts/private-period-history');
 
 const START = '2030-02-01', END = '2030-02-14', NEXT = '2030-02-15';
 function input({ day = START, kind = 'original', periodStart = START, cash = [1000, 500, 100], sentinel = 'Invented',
-  capturedAt = day + 'T18:01:00Z', bills = [] } = {}) {
+  capturedAt = day + 'T18:01:00Z', bills = [], income = false } = {}) {
+  // `income: true` adds one observed payroll deposit on the period's first day, so the closed period has an income
+  // actual and its saved close is source-complete (a close with no income actual is incomplete and is not saved).
   const ids = ['chequing-a', 'chequing-b', 'savings'];
   const rows = ids.map((id, i) => ({ id, label: 'Invented cash ' + i, value: cash[i], evidenceDate: day, confidence: 'confirmed' }));
   return {
@@ -25,12 +27,14 @@ function input({ day = START, kind = 'original', periodStart = START, cash = [10
     } },
     accountMap: { provider: 'lunchmoney', schema: 'atlas-provider-account-map/v1', scope: 'owner-observed', mappings: ids.map((id, i) =>
       ({ providerAccountId: sentinel + '-account-' + i, atlasRole: 'household-cash', canonical: { id, collection: 'cash' } })) },
-    identity: { rules: [], billPaymentPayees: [] },
+    identity: { rules: income ? [{ eventId: 'payroll', payeePattern: 'Invented payroll', atlasAccountId: 'chequing-a', direction: 'credit' }] : [], billPaymentPayees: [] },
     payload: { provider: 'lunchmoney', fetchedAt: day + 'T18:00:00Z',
       accounts: rows.map((row, i) => ({ id: sentinel + '-account-' + i, name: sentinel + ' provider cash ' + i,
         currency: 'cad', balance: row.value, balance_as_of: day + 'T17:59:00Z', updated_at: day + 'T17:59:00Z', balance_last_update: day + 'T17:59:00Z' })),
-      categories: [{ id: 'invented-category', name: 'Groceries' }], tags: [{ id: sentinel + '-tag', name: sentinel + ' household note' }],
-      transactions: [{ id: sentinel + '-transaction', account_id: sentinel + '-account-1', date: START, amount: '12.34', currency: 'cad',
+      categories: [{ id: 'invented-category', name: 'Groceries' }, ...(income ? [{ id: 'invented-income', name: 'Payroll', is_income: true }] : [])], tags: [{ id: sentinel + '-tag', name: sentinel + ' household note' }],
+      transactions: [...(income ? [{ id: sentinel + '-pay', account_id: sentinel + '-account-0', date: START, amount: '-200.00', currency: 'cad',
+        category_id: 'invented-income', payee: 'Invented payroll', original_name: 'INVENTED PAYROLL', is_pending: false, updated_at: day + 'T17:58:00Z', balance_last_update: day + 'T17:58:00Z' }] : []),
+        { id: sentinel + '-transaction', account_id: sentinel + '-account-1', date: START, amount: '12.34', currency: 'cad',
         category_id: 'invented-category', payee: sentinel + ' Market', original_name: sentinel.toUpperCase() + ' MARKET SOURCE',
         notes: sentinel + ' evidence', tags: [sentinel + '-tag'], is_pending: false, updated_at: day + 'T17:58:00Z', balance_last_update: day + 'T17:58:00Z' }],
       transactionWindow: { startDate: periodStart, endDate: day, complete: true, hasMore: false, truncated: false },

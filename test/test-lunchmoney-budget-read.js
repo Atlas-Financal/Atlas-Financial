@@ -108,8 +108,18 @@ const EXPECTED = {
   groceries: [[OCT, 500, 'group'], [NOV, 350.75, 'children'], [DEC, null, null]],
   restaurants: [[OCT, 40, 'children'], [NOV, 40, 'children'], [DEC, 45, 'children']],
 };
-const expectedFor = id => ({ status: 'read',
-  periods: EXPECTED[id].map(([[start, end], budgeted, level]) => ({ start, end, budgeted, level })) });
+// The read window is 2025-09-09 .. 2027-05-02, so the 19 monthly periods fully inside it (Oct 2025 .. Apr 2027) are
+// published; a month no occurrence row names (every one but Oct-Dec 2026 here) is an explicit unknown (null / null), never 0.
+const WINDOW = ['2025-10-01|2025-10-31', '2025-11-01|2025-11-30', '2025-12-01|2025-12-31', '2026-01-01|2026-01-31', '2026-02-01|2026-02-28',
+  '2026-03-01|2026-03-31', '2026-04-01|2026-04-30', '2026-05-01|2026-05-31', '2026-06-01|2026-06-30', '2026-07-01|2026-07-31',
+  '2026-08-01|2026-08-31', '2026-09-01|2026-09-30', '2026-10-01|2026-10-31', '2026-11-01|2026-11-30', '2026-12-01|2026-12-31',
+  '2027-01-01|2027-01-31', '2027-02-01|2027-02-28', '2027-03-01|2027-03-31', '2027-04-01|2027-04-30'].map(w => w.split('|'));
+const expectedFor = id => ({ status: 'read', periods: WINDOW.map(([start, end]) => {
+  const hit = EXPECTED[id].find(([[s]]) => s === start);
+  return hit ? { start, end, budgeted: hit[1], level: hit[2] } : { start, end, budgeted: null, level: null };
+}) });
+// A period by its start date: the window now has leading null periods, so a position no longer names a month.
+const periodStarting = (periods, start) => periods.find(p => p.start === start);
 const EXPECTED_ROWS = ['extra', 'fixture', 'groceries', 'leaf', 'restaurants', 'retired', 'text'];
 
 const baseRoutes = (extra = {}) => ({
@@ -214,7 +224,7 @@ function serve(budgets, ids = IDS, categories = CATEGORIES) {
     // Child 202 archived: November's children sum is 250 (201) only, not 350.75.
     const archivedChild = CATEGORIES.map(c => c.id === 9100
       ? { ...c, children: [{ id: 201, name: 'Invented a' }, { id: 202, name: 'Invented b', archived: true }] } : c);
-    const ac = by([{ id: 'groceries', lunchMoneyCategoryGroupId: 9100 }], archivedChild).groceries.periods[1];
+    const ac = by([{ id: 'groceries', lunchMoneyCategoryGroupId: 9100 }], archivedChild).groceries.periods.find(p => p.start === '2026-11-01');
     ok(ac && ac.budgeted === 250 && ac.level === 'children', 'an archived category leaves its group\'s children sum (Nov 250)',
       JSON.stringify(ac));
     // The same through a child's own group_id.
@@ -222,7 +232,7 @@ function serve(budgets, ids = IDS, categories = CATEGORIES) {
     const summary204 = { ...raw, summary: { ...raw.summary, categories: raw.summary.categories.map(r => r.category_id === 204
       ? { ...r, occurrences: r.occurrences.map((o, i) => i === 0 ? { ...o, budgeted: 60 } : o) } : r) } };
     const al = O.sanitizedBudgetEvidence(summary204, archivedLoose, plan([{ id: 'restaurants', lunchMoneyCategoryGroupId: 9200 }]))
-      .byRow.restaurants.periods[0];
+      .byRow.restaurants.periods.find(p => p.start === '2026-10-01');
     ok(al && al.budgeted === 40, 'an archived category named by its own group_id leaves the sum too (Oct 40, not 100)', JSON.stringify(al));
     const sane = O.sanitizedBudgetEvidence(raw, CATEGORIES, plan([{ id: 'groceries', lunchMoneyCategoryGroupId: 9100 },
       { id: 'restaurants', lunchMoneyCategoryGroupId: 9100 }, { id: 'travel', lunchMoneyCategoryGroupId: 'x' }]));
@@ -256,7 +266,7 @@ function serve(budgets, ids = IDS, categories = CATEGORIES) {
   console.log('4. The structural sanitizer rejects anything else');
   const withBlock = b => ({ ...s.packet, lunchMoneyBudgets: b });
   const period = patch => withBlock({ ...block, byRow: { ...block.byRow,
-    groceries: { status: 'read', periods: [{ ...block.byRow.groceries.periods[0], ...patch }] } } });
+    groceries: { status: 'read', periods: [{ ...periodStarting(block.byRow.groceries.periods, '2026-10-01'), ...patch }] } } });
   const row = entry => withBlock({ ...block, byRow: { ...block.byRow, groceries: entry } });
   ok(!O.currentPeriodActualsLooksSanitized(period({ activity: 5 })), 'an extra period key');
   ok(!O.currentPeriodActualsLooksSanitized(period({ budgeted: '500' })), 'a budget as text');
@@ -322,7 +332,7 @@ function serve(budgets, ids = IDS, categories = CATEGORIES) {
       ok(replayed && !error, 'positive control: the live observation is a valid replay input', error && error.message);
       const a = serve(liveRead.lunchMoneyBudgets, undefined, liveRead.categories).packet.lunchMoneyBudgets;
       const b = replayed && serve(replayed.lunchMoneyBudgets, undefined, replayed.categories).packet.lunchMoneyBudgets;
-      const oct = x => x && x.byRow.restaurants.periods[0];
+      const oct = x => x && periodStarting(x.byRow.restaurants.periods, '2026-10-01');
       ok(oct(a) && oct(a).budgeted === 100 && oct(a).level === 'children',
         'live: restaurants (group 9200) in October is 40 + 60 = 100 from its children', JSON.stringify(oct(a)));
       ok(b && JSON.stringify(b) === JSON.stringify(a), 'replayed: the same block, byte for byte', JSON.stringify(oct(b)));

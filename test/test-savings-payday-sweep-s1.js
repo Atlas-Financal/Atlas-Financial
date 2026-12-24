@@ -1,6 +1,9 @@
 'use strict';
-// S1 acceptance (owner direction 2026-10-14 via Atlas, superseding PR #616
-// where they conflict): on each Dale payday the sweep is the prior period's
+// RP-SAVINGS: card-evidence setup (owner ruling 2026-12-18, test/lib/invented-card-evidence.js): the Credit deduction is exact-or-dash, so a
+// world with no roster cards publishes no native Budget basis; invented zero-balance roster cards make it a known 0 and keep every hand figure.
+const { withInventedCards } = require('./lib/invented-card-evidence');
+// S1 acceptance (owner direction an invented date via Atlas, superseding PR #616
+// where they conflict): on each owner name N1 payday the sweep is the prior period's
 // FULL positive available Bills remainder — inherited positive cash
 // included, the new paycheck and other chequing accounts excluded — and
 // the Future Budget opening consumes exactly the same published sweep the
@@ -20,7 +23,7 @@ const ownerModel = require('./fixtures/savings-owner-closing-data');
 const allocFx = require('./fixtures/savings-daily-allocation-contract');
 const copy = x => JSON.parse(JSON.stringify(x));
 function advice(x) {
-  const before = JSON.stringify(x), result = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const before = JSON.stringify(x), result = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: withInventedCards(x.asOf, []) });
   assert.equal(JSON.stringify(x), before, 'no input, settlement or source mutation');
   return result;
 }

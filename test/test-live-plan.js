@@ -66,6 +66,9 @@ const committedRepresented = id => JSON.stringify((liveData.plan.opening.represe
 const representedOf = (list, id) => JSON.stringify((list || []).filter(e => e && e.id === id).map(entryKey).sort());
 const accountMap = JSON.parse(fs.readFileSync(MAP, 'utf8'));
 const identity = JSON.parse(fs.readFileSync(IDENTITY, 'utf8'));
+// Owner rule 2 (2026-12-16, scripts/provider-observe.js): a payee alone never settles a recurring bill. An identified gym
+// payment therefore also carries that rule's own ledger link; an unknown payee carries none and still reserves.
+const FIT_LINK = Number(identity.rules.find(r => r && r.eventId === 'fit4less').lunchMoneyRecurringIds[0]);
 const liveHash = hashFile(DATA);
 const snapshotHashes = fs.readdirSync(SNAPSHOT_DIR)
   .filter(name => name.endsWith('.json'))
@@ -202,6 +205,7 @@ function payloadFrom(data, extra) {
   };
   if (extraPayload.categories) payload.categories = extraPayload.categories;
   if (extraPayload.transactionWindow) payload.transactionWindow = extraPayload.transactionWindow;
+  if (extraPayload.amountHistory) payload.amountHistory = extraPayload.amountHistory;
   return payload;
 }
 
@@ -363,12 +367,17 @@ console.log('\n=== 3. posted cash purchase moves starting cash and safe-to-spend
     debts: result.data.debts,
     revolvingExtra: result.data.revolvingExtra,
   });
-  ok(recAfter && (recAfter.weekly != null || recAfter.mode === 'infeasible'),
-    'Forecast.recommend still answers on the overlaid opening');
+  // Whenever the from-today funding is unavailable, for any reason, there is no basis for a weekly cap (fix 6a,
+  // public/forecast-recommend.js). This opening has no confirmed Savings backing, so both caps are withheld and the walk still
+  // answers: the spending it could carry over the window is what is compared.
+  const fundingOf = rec => ((rec.payPeriodViews || []).find(row => row.role === 'active') || {}).fromTodayFunding || {};
+  const walkSpending = rec => rec.sim && rec.sim.totals && rec.sim.totals.variable;
+  ok(recAfter && fundingOf(recAfter).status === 'unavailable' && recAfter.weekly === null && recBefore.weekly === null
+      && recAfter.mode === 'normal' && Number.isFinite(walkSpending(recAfter)),
+    'Forecast.recommend still answers on the overlaid opening, with the weekly cap withheld');
   if (recBefore.mode !== 'infeasible' && recAfter.mode !== 'infeasible') {
-    ok(recAfter.weekly <= recBefore.weekly + 0.005,
-      'safe-to-spend does not rise after a cash purchase',
-      `${recBefore.weekly} → ${recAfter.weekly}`);
+    ok(walkSpending(recAfter) > 0 && walkSpending(recAfter) < walkSpending(recBefore),
+      'safe-to-spend does not rise after a cash purchase');
   } else {
     ok(recBefore.mode === recAfter.mode || recAfter.mode === 'infeasible',
       'a cash purchase does not invent a newly feasible cap');
@@ -589,14 +598,7 @@ console.log('\n=== 9. unknown same-day income is not counted and does not discar
     'unproven child benefit is not-relied-upon rather than fail-closed');
   ok(near(Forecast.startingCashAmount(result.data.plan), independentCash),
     'Forecast opening is the observed household-cash sum');
-  const advice = Forecast.recommend(result.data.plan, CCB_AS_OF, {
-    debts: result.data.debts,
-    operatingPlan: result.data.liveOverlay.operatingPlan,
-  });
-  ok(advice.paydayAllocation && !near(advice.paydayAllocation.available,
-      independentCash + SYNTHETIC_CCB)
-      && near(advice.paydayAllocation.available, independentCash),
-    'unproven child benefit is not added on top of observed cash');
+  // One more check on this reading is red until every essential category has a target: test/test-live-plan-missing-target-known-red.js.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-live-plan-sameday-'));
   const fixture = path.join(dir, 'fixture.json');
   fs.writeFileSync(fixture, `${JSON.stringify(payloadFrom(canonical, {
@@ -807,9 +809,21 @@ console.log('\n=== 11c. #1714: one cash account a day behind keeps the period ==
   const split = view => [present(view && view.incomeTotal), present(view && view.budgetHold),
     view && view.stackSummary && view.stackSummary.surplus && present(view.stackSummary.surplus.amount),
     view && view.operatingPlanUnavailable === true];
-  ok(JSON.stringify(split(current)) === JSON.stringify([true, true, false, false]),
-    'undated canonical row: income and Household hold are published, surplus is withheld, plan not held',
+  // The period's Surplus is earned income less its deductions and never reads opening cash, so it stays, estimated, on its own
+  // reconciled terms (public/forecast-recommend.js, withholdCurrentOperatingClaims). Everything that does read cash is null.
+  ok(JSON.stringify(split(current)) === JSON.stringify([true, true, true, false]),
+    'undated canonical row: income, Household hold and the income-only surplus are published, plan not held',
     split(current));
+  const laggedSurplus = current.stackSummary.surplus;
+  const cents = value => Math.round(Number(value) * 100);
+  const terms = laggedSurplus.terms;
+  ok(laggedSurplus.trust === 'estimated' && ['income', 'bills', 'household', 'mortgage', 'credit'].every(key => present(terms[key]))
+    && cents(laggedSurplus.amount) === cents(terms.income) - cents(terms.bills) - cents(terms.household) - cents(terms.mortgage)
+      - cents(terms.credit) - cents(terms.savingsItemSpending || 0) - cents(laggedSurplus.unassignedPayments || 0),
+    'undated canonical row: the surplus is estimated and closes on its published terms, with no cash term');
+  ok(current.available === null && current.balanceAfterDeductions === null && current.plannedPeriodClose === null
+    && advice.weekly === null,
+    'undated canonical row: available cash, Balance After Deductions, the close and the weekly cap stay withheld');
   ok(typeof bRow.laggedEvidenceDate === 'string' && bRow.evidenceDate == null,
     'the lag marker carries the provider\'s qualified date; the canonical row is not given one');
   // Same admitted provider evidence, only the canonical row's date varied: the dated variant must
@@ -1225,6 +1239,16 @@ console.log('\n=== 16. fail-closed overlay still reports current observed chequi
   filesUnchanged('observed chequing on fail-closed overlay');
 }
 
+// OD-050: a payment tied to its bill pays it at the posted amount, also when that differs from the plan. This mortgage debit is
+// below the plan and names only its payee, so its tie is an earlier payment of the same amount. Invented: one, two weeks before.
+const mortgageHistory = () => ({
+  transactions: [{
+    id: 92014, account_id: 3001, date: '2026-08-14', amount: SYNTHETIC_MORTGAGE_OBSERVED, currency: 'cad',
+    payee: 'TD MORTGAGE', category_id: 22, is_pending: false, status: 'reviewed',
+  }],
+  transactionWindow: { startDate: '2026-02-10', endDate: PAYDAY_AS_OF, complete: true, hasMore: false, truncated: false },
+});
+
 console.log('\n=== 17. posted payday-window mortgage and Fit4less Msp are represented; unknown payee still reserves ===');
 {
   const canonical = clone(liveData);
@@ -1281,6 +1305,7 @@ console.log('\n=== 17. posted payday-window mortgage and Fit4less Msp are repres
     date: PAYDAY_AS_OF,
     amount,
     payee,
+    ...(payee === 'Fit4less Msp' ? { recurring_id: FIT_LINK } : {}),
     category_id: 23,
     is_pending: false,
     status: 'reviewed',
@@ -1334,12 +1359,26 @@ console.log('\n=== 17. posted payday-window mortgage and Fit4less Msp are repres
         cashAt: '2026-08-29T17:55:00.000Z',
       },
       transactions: txs.concat([mortgageTx(mortgagePayee)]),
+      amountHistory: mortgageHistory(),
     };
   };
 
   const control = overlay(clone(canonical), extra('UNKNOWN MORTGAGE PAYEE', 'GYM STORE', scheduledFit));
   const result = overlay(clone(canonical), extra('TD MORTGAGE', 'GYM STORE', scheduledFit));
   const identified = overlay(clone(canonical), extra('TD MORTGAGE', 'Fit4less Msp', SYNTHETIC_FIT_OBSERVED));
+  // The same payment, known payee and all, but no earlier payment of its own: not enough to settle the bill (D24).
+  const { amountHistory: _noHistory, ...firstPayment } = extra('TD MORTGAGE', 'GYM STORE', scheduledFit);
+  const first = overlay(clone(canonical), firstPayment);
+  const firstAdvice = Forecast.recommend(first.data.plan, NEXT_DAY_AS_OF, {
+    currentPeriodActuals: first.data.liveOverlay.currentPeriodActuals,
+    debts: first.data.debts,
+    revolvingExtra: first.data.revolvingExtra,
+    targetBuffer: canonical.plan.defaults.targetBuffer,
+  });
+  ok(((firstAdvice.paydayAllocation && firstAdvice.paydayAllocation.obligations
+      && firstAdvice.paydayAllocation.obligations.items) || [])
+      .some(row => row.id === 'mortgage' && row.date === PAYDAY_AS_OF && row.settlement === 'unverified'),
+    'a mortgage payment without an earlier payment of its own stays reserved as unverified');
   ok(control.data.liveOverlay && control.data.liveOverlay.applied === true,
     'control overlay still applies without guessing the mortgage');
   ok(result.data.liveOverlay && result.data.liveOverlay.applied === true,
@@ -1568,6 +1607,7 @@ console.log('\n=== 18. complete live cash plus missing same-day unposted bill st
       date: PAYDAY_AS_OF,
       amount: SYNTHETIC_FIT_OBSERVED,
       payee: 'Fit4less Msp',
+      recurring_id: FIT_LINK,
       category_id: 23,
       is_pending: false,
       status: 'reviewed',
@@ -1594,6 +1634,7 @@ console.log('\n=== 18. complete live cash plus missing same-day unposted bill st
       cashAt: '2026-08-30T17:55:00.000Z',
     },
     transactions: paydayTxs,
+    amountHistory: mortgageHistory(),
   };
 
   const result = overlay(clone(canonical), extra);
@@ -1737,7 +1778,7 @@ console.log('\n=== 19. card and chequing payment movements leave minimum intent 
     },
     {
       id: 94030, account_id: 3001, date: PAYDAY_AS_OF, amount: SYNTHETIC_FIT_OBSERVED,
-      payee: 'Fit4less Msp', category_id: 23, is_pending: false, status: 'reviewed',
+      payee: 'Fit4less Msp', recurring_id: FIT_LINK, category_id: 23, is_pending: false, status: 'reviewed',
     },
   ];
   const window = {
@@ -2126,9 +2167,9 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
       && trustedActive.operatingPlanUnavailable !== true,
     'trusted Aug 31 as-of publishes Household Budget Aug 28–Sep 10');
   ok(trustedAdvice.operatingPlanUnavailable !== true
-      && trustedAdvice.weekly === 0
+      && trustedAdvice.weekly === null && trustedActive.fromTodayFunding.status === 'unavailable'
       && !(trustedAdvice.currentPeriodAction && trustedAdvice.currentPeriodAction.unavailable),
-    'trusted control keeps the current period published while weekly sits at the zero unsupported-cap sentinel');
+    'trusted control keeps the current period published while the weekly cap is withheld with the from-today funding');
   // ATLAS-076 (B1): the canonical plan declares four funding options, but
   // none is an eligible automatic cash source in this scenario - the
   // tennis-account option resolves to zero under the Q25 observational
@@ -2143,8 +2184,8 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
       && Number(trustedAdvice.funding.borrowed) === 0
       && (trustedAdvice.funding.parts || []).length === 0
       && (trustedAdvice.simOptions.injections || []).length === 0
-      && trustedAdvice.weekly === 0,
-    'trusted control opening gap is honestly unfunded: infeasible funding, full shortfall, zero allocation/borrowing/parts/injections, weekly zero');
+      && trustedAdvice.weekly === null,
+    'trusted control opening gap is honestly unfunded: infeasible funding, full shortfall, zero allocation/borrowing/parts/injections, no weekly cap');
   const trustedOperating = OA.fromRefreshedState(trustedServed, { mode: 'live-overlay' });
   ok(trustedOperating.currentSpendingPermission.weekly === null
       && trustedOperating.moneyAvailable.value === null

@@ -44,9 +44,18 @@ run('paired Weekly return reduces funding', x => {
     fx.tx('return-credit', 'chequing-a', fx.AS_OF, -43.29, 'Payment, Transfer', { displayedPayee: 'CD234 TFR-FR invented' }));
   x.plan.startingCash.breakdown[0].value += 43.29;
 }, 1735.35);
-run('unfunded category overspending', x => { x.opts.currentPeriodActuals.transactions.push(fx.tx('extra-dining', 'chequing-b', fx.AS_OF, 223.33, 'Restaurants')); }, 1692.06);
-run('overspend already funded directly from Bills', x => {
+// rule R28 (one pot, forecast-period-waterfall.js): the target is max(total budgeted 520.37, total spent), so one category
+// over its own plan draws on the other's unused room. Spent is 119.70 groceries + 263.44 dining = 383.14: the target stays 520.37.
+run('category overspending inside the pot', x => { x.opts.currentPeriodActuals.transactions.push(fx.tx('extra-dining', 'chequing-b', fx.AS_OF, 223.33, 'Restaurants')); }, 1735.35);
+run('category overspending inside the pot, funded directly from Bills', x => {
   x.opts.currentPeriodActuals.transactions.find(t => t.id === 'weekly-dining').amount = 220.15;
+  x.opts.currentPeriodActuals.transactions.push(fx.tx('extra-dining', 'chequing-a', fx.AS_OF, 43.29, 'Restaurants'));
+  x.plan.startingCash.breakdown[0].value -= 43.29;
+}, 1735.35);
+// Spent past the whole pot by 43.29 (119.70 + 443.96 = 563.66): the target is 563.66 and the close is 43.29 lower.
+run('unfunded category overspending', x => { x.opts.currentPeriodActuals.transactions.push(fx.tx('extra-dining', 'chequing-b', fx.AS_OF, 403.85, 'Restaurants')); }, 1692.06);
+run('overspend already funded directly from Bills', x => {
+  x.opts.currentPeriodActuals.transactions.find(t => t.id === 'weekly-dining').amount = 400.67;
   x.opts.currentPeriodActuals.transactions.push(fx.tx('extra-dining', 'chequing-a', fx.AS_OF, 43.29, 'Restaurants'));
   x.plan.startingCash.breakdown[0].value -= 43.29;
 }, 1692.06);

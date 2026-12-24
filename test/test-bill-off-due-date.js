@@ -31,11 +31,15 @@ const cents = v => Math.round(v * 100);
 
 (async () => {
   const bill = terms(SEED).bill; // the invented kiln amount in cents (the journal's, not the observer's)
-  console.log('1. Control: paid on the due date, right account and name: paid');
+  // RP-BILLS owner Rule 2 (2026-12-16: a name alone never settles a bill): the journal carries no payment history,
+  // native link or approved note for the kiln, so even the due-day debit is a name only. It is held as the occurrence's
+  // name-only payment (counted once) but never Paid: the row stays planned with the full bill due.
+  console.log('1. Due date, right account and name, no history: a name only, not paid (Rule 2)');
   {
     const r = await read('bill-bills', 3);
-    ok(r.checked && r.paidLabel && r.bill.stackBillPaid === true && cents(r.bill.remaining) === 0,
-      'due-day payment: the row reads "Paid" with the check, nothing remaining', r.row);
+    ok(!r.checked && !r.paidLabel && /aria-label="Planned \$/.test(r.row)
+      && r.bill.stackBillPaid === false && r.bill.status === 'still due' && cents(r.bill.remaining) === bill,
+      'due-day payee-only payment: the row stays planned with the full bill due (Rule 2)', r.row);
   }
 
   console.log('2. One or two days off the due date, right account, name and amount');
@@ -43,7 +47,7 @@ const cents = v => Math.round(v * 100);
   for (const [habit, start] of cases) {
     const r = await read(habit, start);
     ok(!r.checked && !r.paidLabel && /aria-label="Planned \$/.test(r.row)
-      && r.bill.stackBillPaid !== true && r.bill.status !== 'PAID' && cents(r.bill.remaining) === bill,
+      && r.bill.stackBillPaid === false && r.bill.status === 'still due' && cents(r.bill.remaining) === bill,
       habit + ' on ' + date(start) + ': the row stays planned with the full bill due', r.row);
   }
 
@@ -51,7 +55,7 @@ const cents = v => Math.round(v * 100);
   for (const [habit, start, label] of [['bill-renamed', 4, 'another payee name, one day late'],
     ['bill-weekly', 4, 'paid from the Weekly account, one day late']]) {
     const r = await read(habit, start);
-    ok(!r.checked && r.bill.stackBillPaid !== true && cents(r.bill.remaining) === bill, habit + ': ' + label + ' stays unpaid', r.row);
+    ok(!r.checked && r.bill.stackBillPaid === false && cents(r.bill.remaining) === bill, habit + ': ' + label + ' stays unpaid', r.row);
   }
   console.log('PASS bill paid off its due date (#1705): ' + checks + ' checks');
 })().catch(error => { console.error(error); process.exitCode = 1; });

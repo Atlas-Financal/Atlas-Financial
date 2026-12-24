@@ -11,13 +11,15 @@
 // explicit 'unknown' already does. The advice is Forecast's own, called
 // directly through Forecast.budgetRecommendInputs (the classic page only
 // reprinted it; its hero and bills-list markup assertions are dropped).
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const F = require('../public/forecast.js');
 const fx = require('./fixtures/budget-surface-data.js');
 
 // The Forecast advice for a served fixture world, with no page involved.
 function render(data) {
-  return { advice: F.recommend(data.plan, data.meta.asOf, F.budgetRecommendInputs(data)) };
+  // Dec 18 card evidence ruling. Supply known zeroes for absent roster cards.
+  return { advice: recommendWithInventedCards(F, data.plan, data.meta.asOf, F.budgetRecommendInputs(data)) };
 }
 
 function run(word, target = 'bill') {

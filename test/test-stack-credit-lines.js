@@ -24,8 +24,12 @@ const assert = require('node:assert/strict');
 const F = require('../public/forecast');
 const fx = require('./fixtures/stack-card-week');
 
-let checks = 0;
-const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
+let checks = 0, failures = 0;
+// A red check is printed and fails the file at the end, so it does not hide the checks after it.
+const ok = (cond, label, detail = '') => {
+  checks++;
+  try { assert.ok(cond, label + (detail ? ' — ' + detail : '')); console.log('  PASS  ' + label); } catch (error) { failures++; console.log('  FAIL  ' + error.message); }
+};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const publish = x => F.cardPeriodMovements(x.plan, x.debts, x.asOf, x.window,
   { currentPeriodActuals: x.packet, cardPeriodBalanceEvidence: x.balanceEvidence, liveOverlay: x.overlay });
@@ -336,9 +340,15 @@ console.log('12. minimums paid: the paid side of the Credit head, over exactly t
   const due = cm => ({ cardMinimums: cm, trust: 'calculated' });
   // By hand, on the invented card week: Travel paid 100 and Cash Back paid 250 (both payer notes are by amount, so estimated), the Emerald
   // card (id tdcc) has no named payer debit. Triangle and Amazon lack a receiving ledger.
-  const both = mp(split);
-  ok(both.amount === 350 && both.trust === 'estimated' && same(both.reasons, ['card-payment-by-amount', 'paid-unavailable-counted-as-zero', 'heloc-not-observed']),
-    'Travel (25 due), Cash Back (300 due) and the HELOC (50 due): 100 + 250 + an unseen HELOC counted 0 = 350, estimated', JSON.stringify(both));
+  const both = mp(due(split.cardMinimums.filter(row => row.debtId !== 'heloc')));
+  ok(both.amount === 350 && both.trust === 'estimated' && same(both.reasons, ['card-payment-by-amount']),
+    'Travel (25 due) and Cash Back (300 due): 100 + 250 = 350, estimated', JSON.stringify(both));
+  // A blank stays a blank, never 0; $0 only where the row is known to be empty (Amendment 3.6). Nobody has seen the HELOC, so with its 50 due
+  // the paid side is unknown: 100 + 250 + unknown is no 350.
+  const UNSEEN = ['paid-unavailable', 'heloc-not-observed'];
+  const withHeloc = mp(split);
+  ok(withHeloc.amount === null && withHeloc.trust === 'unavailable' && same(withHeloc.reasons, UNSEEN),
+    'the unseen HELOC (50 due) beside them: the paid side is blank, with its reason, never 350', JSON.stringify(withHeloc));
   ok(mp(due([{ debtId: 'travelvisa', amount: 25 }])).amount === 100,
     'an overpaid card counts its full paid, uncapped: Travel paid 100 against a 25 minimum reads 100, like its own row');
   const nothing = mp(due([{ debtId: 'tdcc', amount: 40 }]));
@@ -387,9 +397,9 @@ console.log('12. minimums paid: the paid side of the Credit head, over exactly t
     && pastMp.reasons[0] === 'paid-unavailable' && pastMp.reasons.includes('paying-side-coverage-incomplete'),
   'a past period with no payer coverage: withheld with paying-side-coverage-incomplete, never $0 (a $0 there could hide a real payment)', JSON.stringify(pastMp));
   const helocOnly = mp(due([{ debtId: 'heloc', amount: 50 }]));
-  ok(helocOnly.amount === 0 && helocOnly.trust === 'estimated' && same(helocOnly.reasons, ['paid-unavailable-counted-as-zero', 'heloc-not-observed'])
+  ok(helocOnly.amount === null && helocOnly.trust === 'unavailable' && same(helocOnly.reasons, UNSEEN)
     && totals(x, due([{ debtId: 'heloc', amount: 50 }])).minimumsDue.amount === 50,
-    'only the HELOC due (no HELOC publication card): its 50 is due, and its paid side is an estimated $0 with its reason, never more certain', JSON.stringify(helocOnly));
+    'only the HELOC due (no HELOC publication card): its 50 is due, and its paid side is blank with its reason, never $0 (Amendment 3.6)', JSON.stringify(helocOnly));
   const zeroMin = mp(due([{ debtId: 'tdcc', amount: 40 }, { debtId: 'triangle', amount: 0 }]));
   ok(zeroMin.amount === 0 && same(zeroMin, nothing), 'adding a card with a zero minimum leaves the due card’s paid amount and trust intact', JSON.stringify(zeroMin));
   const off = mp(null);
@@ -430,7 +440,9 @@ console.log('12. minimums paid: the paid side of the Credit head, over exactly t
   const hiddenReversal = directionIgnored.stackCreditLines(publish(reversal), manualBills).totals.minimumsPaid;
   ok(hiddenReversal.amount === 0 && hiddenReversal.trust === 'estimated' && hiddenReversal.reasons.includes('paid-unavailable-counted-as-zero'),
     'MUTANT: ignoring the reversal converts a manual card’s unresolved paid amount into estimated zero');
-  const lies = load(src.replace("trust: dueLines.length ? weakest(...dueLines.map(line => line.paidToward.trust)) : splitTrust,", "trust: 'calculated',"));
+  const headTrust = 'trust: payments.length ? weakest(...payments.map(figure => figure.trust)) : splitTrust,';
+  ok(src.split(headTrust).length === 2, 'the trust mutant targets the paid total');
+  const lies = load(src.replace(headTrust, "trust: 'calculated',"));
   ok(lies.stackCreditLines(publish(failed), manualBills).totals.minimumsPaid.trust === 'calculated',
     'MUTANT: a trust word of calculated on an unseen card reads calculated, which the honest-trust checks above reject');
 
@@ -456,8 +468,10 @@ console.log('13. paidToward: one published paid figure per line, read by the row
   ok(same([toward(x, 'travelvisa').amount, toward(x, 'travelvisa').trust], [100, 'estimated']) && same([toward(x, 'tdcc').amount, toward(x, 'tdcc').trust], [0, 'estimated']),
     'the by-amount Travel payer note and the quiet Emerald payer ledger both carry estimated trust');
   const tri = toward(x, 'triangle'), mb = toward(x, 'mbna');
-  ok(tri.amount === 0 && tri.trust === 'estimated' && same(tri.reasons, ['no-confirmed-paying-side-payments']) && same([mb.amount, mb.trust], [0, 'estimated']),
-    'the complete payer ledger has no payment to either manual card', JSON.stringify([tri, mb]));
+  // Amendment 3.6: $0 only where the row is known to be empty. Neither manual card has a feed that could show a payment, so its row is blank.
+  const UNPROVED = [null, 'unavailable', ['paid-unavailable', 'repayment-zero-unproved', 'no-confirmed-paying-side-payments']];
+  ok([tri, mb].every(paid => same([paid.amount, paid.trust, paid.reasons], UNPROVED)),
+    'no payment to either manual card in the payer ledger, and no feed of the card to prove it: blank with its reasons, never $0', JSON.stringify([tri, mb]));
   const failed = fx.fixture(); failed.packet.transactionWindow.complete = false;
   const ft = toward(failed, 'travelvisa');
   ok(ft.amount === null && ft.trust === 'unavailable' && ft.reasons.includes('paying-side-coverage-incomplete'),
@@ -492,7 +506,8 @@ console.log('13. paidToward: one published paid figure per line, read by the row
   const fh = toward(failed2, 'heloc');
   ok(fh.amount === null && fh.reasons.includes('paying-side-coverage-incomplete'), 'incomplete payer history withholds the HELOC as it does a card', JSON.stringify(fh));
   const unobserved = toward(x, 'heloc');
-  ok(unobserved.amount === 0 && unobserved.trust === 'estimated' && unobserved.reasons.includes('heloc-not-observed'), 'no HELOC publication card (its account is not observed): $0, estimated, with its reason', JSON.stringify(unobserved));
+  ok(unobserved.amount === null && unobserved.trust === 'unavailable' && same(unobserved.reasons, ['paid-unavailable', 'heloc-not-observed']),
+    'no HELOC publication card (its account is not observed): blank with its reason, never $0 (Amendment 3.6)', JSON.stringify(unobserved));
   const future = helocWorld([]); future.window = F.spendingCycle(future.plan, '2026-08-28');
   const past = helocWorld([]); past.window = F.spendingCycle(past.plan, '2026-07-20');
   ok(toward(future, 'heloc').amount === 0, 'HELOC: an upcoming period reads $0');
@@ -500,7 +515,8 @@ console.log('13. paidToward: one published paid figure per line, read by the row
   const pu = toward(pastUnobserved, 'heloc');
   ok(pu.amount === null && pu.reasons.includes('not-current-period'), 'an unobserved HELOC in a past period stays withheld, as on main', JSON.stringify(pu));
   // The head is the sum of every due line's paidToward, the HELOC's included (one membership for Credit), so the rows always add up to it.
-  const worlds = [['current', x], ['payer coverage incomplete', failed], ['HELOC paid from Bills', helocWorld([], 'proven', { amount: 150, byAmount: false })], ['past', past], ['upcoming', future]];
+  // The two worlds where a due row is blank and Forecast counts it as 0 are a known red: test-stack-credit-blank-minimum-total.js.
+  const worlds = [['current', x], ['payer coverage incomplete', failed], ['past', past]];
   const bills = { cardMinimums: [{ debtId: 'travelvisa', amount: 25 }, { debtId: 'cashback', amount: 300 }, { debtId: 'triangle', amount: 400 }, { debtId: 'heloc', amount: 50 }], trust: 'calculated' };
   for (const [label, w] of worlds) {
     const r = F.stackCreditLines(publish(w), bills);
@@ -516,16 +532,16 @@ console.log('13. paidToward: one published paid figure per line, read by the row
   const file = require.resolve('../public/forecast-card-period.js');
   const src = fs.readFileSync(file, 'utf8');
   const load = text => { const m = new Module(file, null); m.filename = file; m.paths = Module._nodeModulePaths(pathMod.dirname(file)); m._compile(text, file); return m.exports; };
-  const obsGuard = "      if (card.id === 'heloc' && !pubCard) return future ? countedZero(['future-not-observed'])\n";
-  const obsCurrent = ": countedZero(['heloc-not-observed']);";
-  ok(src.includes(obsGuard) && src.split(obsCurrent).length === 2, 'the HELOC mutants target the paying-side read');
-  const noObs = load(src.replace(obsCurrent, ": withheldPaid(['heloc-not-observed']);"));
-  ok(noObs.stackCreditLines(publish(x), bills).lines.find(l => l.id === 'heloc').paidToward.amount === null,
-    'MUTANT: withholding for an unobserved HELOC reads a dash, which the not-observed check above rejects');
+  const obsGuard = "      if (card.id === 'heloc' && !pubCard) return withheldPaid([future ? 'future-not-observed'\n";
+  ok(src.split(obsGuard).length === 2, 'the HELOC mutants target the paying-side read');
+  const zeroObs = load(src.replace(obsGuard, obsGuard.replace('withheldPaid', 'countedZero')));
+  ok(zeroObs.stackCreditLines(publish(x), bills).lines.find(l => l.id === 'heloc').paidToward.amount === 0,
+    'MUTANT: counting an unobserved HELOC as zero reads $0, which the not-observed check above rejects');
   const helocSide = load(src.replace(obsGuard, "      if (card.id === 'heloc') { let c = 0; for (const r of (pubCard && pubCard.posted) || []) if (r.kind === 'payment') c -= Math.round(r.amount * 100);\n"
     + "        return { amount: c / 100, trust: 'estimated', reasons: [] }; }\n" + obsGuard));
   ok(helocSide.stackCreditLines(publish(helocWorld([['heloc-pay', '2026-08-18', -150, 'payment']])), bills).lines.find(l => l.id === 'heloc').paidToward.amount === 150,
     'MUTANT: restoring the HELOC-side rule counts the HELOC\'s own payment row, which the never-read check above rejects');
 }
 
+if (failures) { console.log(`\n${failures} of ${checks} checks FAILED`); process.exit(1); }
 console.log(`\nAll stack credit line checks passed (${checks}).`);

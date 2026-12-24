@@ -95,8 +95,8 @@ function deepKeys(value, out = new Set()) {
   return out;
 }
 
-for (const [label, day, kind, start] of [['current period (first-observed)', 12, 'first-observed', '2026-10-09'],
-  ['closed period (closing)', 2, 'closing', '2026-09-25']]) {
+for (const [label, day, kind, start, status] of [['current period (first-observed)', 12, 'first-observed', '2026-10-09', 'still due'],
+  ['closed period (closing)', 2, 'closing', '2026-09-25', 'planned']]) {
   console.log(label);
   const input = worldInput(day);
   const live = livePeriod(input, start);
@@ -104,16 +104,26 @@ for (const [label, day, kind, start] of [['current period (first-observed)', 12,
   ok(record && record.status === 'complete' && same(record.billIds, []), 'live: the history derives no bill fixed',
     JSON.stringify(record));
   const bill = hydro(live.row);
-  ok(bill.status === 'PAID' && bill.actual === 40 && bill.remaining === 0,
-    'the period keeps the 40 received and nothing remaining', JSON.stringify(bill));
+  // RP-BILLS owner Rule 3 (amount tolerance opt-in): the bill names no tolerance, so a part payment is not this
+  // occurrence's payment; the row equals unpaid: still due, no actual, the full plan remaining. The debit is unsorted
+  // household spending (rule 3.3). Capture-equals-live is unchanged.
+  ok(bill.status === status && bill.actual === null && bill.remaining === 90,
+    'the 40 is not the 90 bill\'s payment: no actual, 90 remaining (Rule 3)', JSON.stringify(bill));
+
+  // The one field a close saves differently on purpose (bdcd0bf7a, 2026-12-22): "Bills left in the saved record is the
+  // sum of what its own rows leave." The live finished period keeps remainingBills 0 (nothing is due any more) and says
+  // the unpaid 90 in unconfirmedBills, which the archive does not keep. By hand: 90 planned, none paid, 90 left.
+  const saved = kind === 'closing' ? { ...live.row, remainingBills: 90 } : live.row;
+  if (kind === 'closing') ok(live.row.remainingBills === 0 && live.row.unconfirmedBills === 90 && live.row.paidBills === 0
+    && live.row.totalBillsThisPeriod === 90, 'live: 90 of bills, none paid, 90 not confirmed paid, nothing due any more');
 
   // 1. Raw history in the caller's payload: capture derives the record and keeps only it.
   const fromRaw = capture(kind, input);
-  ok(same(fromRaw.content.publication, live.row), 'raw history: the captured publication equals the live one');
+  ok(same(fromRaw.content.publication, saved), 'raw history: the captured publication equals the live one');
   const stored = fromRaw.content.evidence.input.payload;
   ok(!deepKeys(fromRaw).has('amountHistory') && same(stored.amountFixedDerivation, Memory.amountFixedDerivation(record)),
     'raw history: the stored payload keeps the clean record and no amountHistory', JSON.stringify(stored.amountFixedDerivation));
-  // The bill sheet's payment series (Dale, 2026-11-18) is a page view, never period history.
+  // The bill sheet's payment series (owner name N1, 2026-11-18) is a page view, never period history.
   ok(!deepKeys(fromRaw).has('billPaymentHistory'), 'raw history: the captured close keeps no bill payment series');
   ok(!JSON.stringify(fromRaw).includes(HISTORY_DAYS[day][0]) && !JSON.stringify(fromRaw).includes(HISTORY_DAYS[day][1]),
     'raw history: no history row (its July or August payment date) is stored anywhere in the record');
@@ -123,16 +133,17 @@ for (const [label, day, kind, start] of [['current period (first-observed)', 12,
   // 2. The memory record (what both live writers pass): the same publication, the same stored record.
   const memoryInput = { ...input, payload: { ...withoutHistory(input.payload), amountFixedDerivation: record } };
   const fromMemory = capture(kind, memoryInput);
-  ok(same(fromMemory.content.publication, live.row), 'memory record: the captured publication equals the live one');
+  ok(same(fromMemory.content.publication, saved), 'memory record: the captured publication equals the live one');
   ok(same(fromMemory.content.evidence.input.payload.amountFixedDerivation, stored.amountFixedDerivation),
     'memory record: it stores the same clean record as the raw-history capture');
 
   // 3. Neither: no bill is fixed, so the capture equals live (the same as live now, under Rule 17).
   const bare = capture(kind, { ...input, payload: withoutHistory(input.payload) });
-  ok(same(bare.content.publication, live.row) && !Object.hasOwn(bare.content.evidence.input.payload, 'amountFixedDerivation'),
+  ok(same(bare.content.publication, saved) && !Object.hasOwn(bare.content.evidence.input.payload, 'amountFixedDerivation'),
     'no history and no record: no bill is fixed and the capture equals live', JSON.stringify(hydro(bare.content.publication)));
   if (kind === 'first-observed') {
-    ok(hydro(bare.content.publication).status === 'PAID', 'no record: the part-paid bill reads PAID, as live does');
+    ok(hydro(bare.content.publication).status === 'still due' && hydro(live.row).status === 'still due',
+      'no record: the part-paid bill is not Paid, as live (Rule 3)');
   }
 
   // 4. Only a clean record is trusted.
@@ -149,7 +160,7 @@ for (const [label, day, kind, start] of [['current period (first-observed)', 12,
   }
   const extra = capture(kind, { ...input, payload: { ...withoutHistory(input.payload),
     amountFixedDerivation: { ...record, billIds: ['not-a-plan-bill', 'hydro'] } } });
-  ok(same(extra.content.publication, live.row) && !(extra.content.publication.bills || []).some(b => b.id === 'not-a-plan-bill'),
+  ok(same(extra.content.publication, saved) && !(extra.content.publication.bills || []).some(b => b.id === 'not-a-plan-bill'),
     'a record naming an extra bill id fixes only the plan\'s own bill and adds none');
 }
 
@@ -178,8 +189,11 @@ console.log('obligation (mortgage) record round-trips');
   const mortgage = row => (row && row.bills || []).find(b => b.id === 'mortgage') || {};
   ok(record && same(record.obligationIds, []) && same(record.billIds, []), 'live: the history derives no obligation fixed',
     JSON.stringify(record));
-  ok(mortgage(live.row).status === 'PAID' && mortgage(live.row).remaining === 0 && mortgage(live.row).actual === 300,
-    'live: the part-paid mortgage reads PAID at 300 with nothing remaining', JSON.stringify(mortgage(live.row)));
+  // RP-BILLS owner Rule 3 (amount tolerance opt-in): the bill names no tolerance, so a part payment is not this
+  // occurrence's payment; the row equals unpaid: still due, no actual, the full plan remaining. The debit is unsorted
+  // household spending (rule 3.3). Capture-equals-live is unchanged.
+  ok(mortgage(live.row).status === 'still due' && mortgage(live.row).remaining === 800 && mortgage(live.row).actual === null,
+    'live: the 300 is not the 800 mortgage\'s payment: no actual, 800 remaining (Rule 3)', JSON.stringify(mortgage(live.row)));
   const fromRaw = capture('first-observed', input);
   const stored = fromRaw.content.evidence.input.payload.amountFixedDerivation;
   ok(same(fromRaw.content.publication, live.row) && same(stored.obligationIds, []) && !deepKeys(fromRaw).has('amountHistory'),
@@ -189,7 +203,8 @@ console.log('obligation (mortgage) record round-trips');
   ok(same(fromMemory.content.publication, live.row), 'memory record: the captured publication equals live');
   const legacy = capture('first-observed', { ...input, payload: { ...withoutHistory(input.payload),
     amountFixedDerivation: { source: record.source, status: record.status, window: record.window, billIds: [] } } });
-  ok(mortgage(legacy.content.publication).status === 'PAID', 'a record without obligationIds (a #1370-era record) fixes no obligation: PAID');
+  ok(mortgage(legacy.content.publication).status === 'still due' && mortgage(legacy.content.publication).remaining === 800,
+    'a record without obligationIds (a #1370-era record) fixes no obligation: 800 still due, as live (Rule 3)');
 }
 
 if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }

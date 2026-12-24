@@ -28,6 +28,7 @@
  * `node test/test-bad-full-period-bill-load.js`
  */
 const F = require('../public/forecast.js');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 const Assistant = require('../scripts/assistant-packet');
 
 let failures = 0;
@@ -71,7 +72,7 @@ function plan(opening, overrides) {
       plannedWeekly: WEEKLY_HOUSEHOLD }] },
   }, overrides || {});
 }
-const advise = (p, asOf, extra) => F.recommend(p, asOf, Object.assign({ targetBuffer: 0, debts: [] }, extra || {}));
+const advise = (p, asOf, extra) => F.recommend(p, asOf, Object.assign({ targetBuffer: 0, debts: withInventedCards(asOf) }, extra || {}));
 const active = advice => (advice.defaultView.calendarPeriods || []).find(p => p.id === 'this-pay-period');
 const row = (period, id) => (period.bills || []).find(r => r.id === id);
 
@@ -211,11 +212,36 @@ console.log('\n=== 5. An opening settlement is not PAID ===');
     'no evidence: $0 confirmed paid; all $380 still to pay or confirm');
 }
 
+// SWITCH2 ruling 2026-12-18 (card evidence in setups): a figure reads calculated only when every card's period is evidenced. The
+// invented roster alone leaves the Credit deduction at estimated ("already-counted-unavailable"), so the packet and Forecast views
+// below carry the full invented card evidence (dated balances, a complete ledger window, endpoint points, dated household cash,
+// no card activity). The figures are unchanged: 5,000 - 380 - 400 = 4,220.
+const { inventedCardLedger } = require('./lib/invented-card-evidence');
+function evidenced(p, asOf) {
+  const start = PAYDAY;
+  const debts = withInventedCards(asOf);
+  const ev = inventedCardLedger({ asOf, start, debts });
+  const planned = Object.assign({}, p, {
+    startingCash: { amount: 3000, breakdown: [{ id: 'chequing-a', label: 'Invented Bills', value: 3000, evidenceDate: asOf },
+      { id: 'chequing-b', label: 'Invented Weekly', value: 0, evidenceDate: asOf }] },
+    cardPurchaseCoverage: { rule: 'aggregate-per-card-per-pay-period',
+      opening: { asOf: start, confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } } });
+  const actuals = { schema: 'atlas-current-period-actuals/v1', observationAsOf: asOf, coverageStart: start, coverageThrough: asOf,
+    pendingCoverage: 'complete', transactionCoverage: 'complete', transactions: [], representedActuals: [], ...ev.packetFields };
+  const observedCash = { complete: true, asOf, accounts: [{ id: 'chequing-a', value: 3000, evidenceDate: asOf },
+    { id: 'chequing-b', value: 0, evidenceDate: asOf }] };
+  const data = { plan: planned, debts, liveOverlay: { applied: true, overlays: ev.cardLiveOverlay.overlays,
+    cardPeriodBalanceEvidence: ev.cardPeriodBalanceEvidence, currentPeriodActuals: actuals, observedCash } };
+  const view = active(F.recommend(planned, asOf, { targetBuffer: 0, debts, observedCash, currentPeriodActuals: actuals,
+    cardLiveOverlay: ev.cardLiveOverlay, cardPeriodBalanceEvidence: ev.cardPeriodBalanceEvidence }));
+  const packet = Assistant.buildPacket({ data, periods: Assistant.loadPeriods(), now: '2026-09-06T18:00:00.000Z', env: {}, questionsMarkdown: '' });
+  return { view, packet };
+}
+
 console.log('\n=== 6. The assistant packet carries the corrected figure ===');
 {
   const p = plan(SHAPES[0][1]);
-  const packet = Assistant.buildPacket({ data: { plan: p, debts: [] }, periods: Assistant.loadPeriods(),
-    now: '2026-09-06T18:00:00.000Z', env: {}, questionsMarkdown: '' });
+  const { packet } = evidenced(p, '2026-09-06');
   const peb = packet.forecast && packet.forecast.predictedEndingBalance;
   ok(peb && peb.status === 'ok' && near(Number(peb.amount), BAD) && peb.trust === 'calculated',
     `assistant packet balance-after-deductions is $${BAD}, calculated`, peb ? JSON.stringify(peb) : '');
@@ -230,9 +256,7 @@ console.log('\n=== 7. The packet never qualifies BAD more strongly than Forecast
   const packetFor = confidence => {
     const p = plan(SHAPES[0][1]);
     p.bills.find(b => b.id === 'internet').confidence = confidence;
-    const view = active(advise(p, '2026-09-06'));
-    const packet = Assistant.buildPacket({ data: { plan: p, debts: [] }, periods: Assistant.loadPeriods(),
-      now: '2026-09-06T18:00:00.000Z', env: {}, questionsMarkdown: '' });
+    const { view, packet } = evidenced(p, '2026-09-06');
     return { view, peb: packet.forecast.predictedEndingBalance };
   };
   const confirmed = packetFor('confirmed');

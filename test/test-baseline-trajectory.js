@@ -368,13 +368,18 @@ console.log('\n=== 3. weeklyVariable is planned, not historical ===');
     'weeklyVariable is not the historical travel average');
   ok(!near(traj.weeklyVariable.amount, groceries.historical / WEEKS_PER_MONTH, 1),
     'weeklyVariable is not the historical grocery average');
-  const advice = F.recommend(plan, START, {
+  const adviceOpts = {
     debts,
     extraDebtMonthly: 0,
     targetBuffer: 200,
-  });
-  ok(advice && typeof advice.weekly === 'number',
-    'recommend still answers a feasible weekly cap beside the trajectory');
+  };
+  const advice = F.recommend(plan, START, adviceOpts);
+  // fix 6a: with no live funding evidence no spend permission or weekly cap is published; the solver beside it still answers.
+  ok(Number.isFinite(F.recommendWeekly(plan, START, adviceOpts)),
+    'recommendWeekly still answers a feasible weekly cap beside the trajectory');
+  ok(advice && advice.weekly === null
+    && advice.payPeriodViews.find(v => v.role === 'active').fromTodayFunding.status === 'unavailable',
+    'recommend publishes no weekly cap without live funding evidence');
   ok(traj.provenance.recommendWeeklyCap === 'not-used',
     'trajectory provenance says the recommend weekly cap was not used');
   ok(traj.months.every(m => m.spend && m.spend.source === 'budgetBreakdown.planned'),

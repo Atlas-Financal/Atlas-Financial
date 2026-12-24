@@ -1,0 +1,21 @@
+{
+  "note": "ACC1 extension fixture W14 (invented data only). Same base defaults as fixtures/acc1-fixtures.json (asOf 2026-10-25, pay period 2026-10-23..2026-11-05, five fed cards, Budget 400, payroll 1400, savings pool 1700).",
+  "fixtures": [
+    {
+      "id": "W14",
+      "title": "Merchant price-adjustment credit on card B with the related purchase on card A (no link)",
+      "source": "Built here from an ordinary household case described in the ACC1 extension brief; constructed like recorded W13c (unique unknown credit on card B) plus a purchase on card A with a clean named payment.",
+      "worlds": {
+        "W14_PRICE_ADJUSTMENT_B_ON_A_PURCHASE": {
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "chequing-b", "amount": 30, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" },
+            { "account": "triangle", "amount": -15, "date": "2026-10-24", "payee": "Invented merchant price adjustment", "category": null, "originalName": "PRICE ADJUSTMENT" }
+          ]
+        }
+      }
+    }
+  ]
+}

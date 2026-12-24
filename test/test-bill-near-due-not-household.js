@@ -1,5 +1,11 @@
 'use strict';
-/* #962 D3: a bill payment a day or two off its due date is not household
+/* RP-BILLS re-point (2026-12-19): owner Rule 2 (a name alone never settles a bill) and Rule 3.3 (unsorted items sit
+ * in Other spending; Surplus may be low, never high) supersede the D3 off-date hold below. A payee-only debit is held
+ * To confirm only as the occurrence's name-only payment: one clean debit ON the due date, no rival within two days,
+ * at most the plan. Off the due date it is household spending in Other. Under rule 3.7 (one Budget pot,
+ * max(budgeted, spent)) Other spending inside the 400 pot does not lower Balance After Deductions.
+ *
+ * #962 D3 (superseded where marked): a bill payment a day or two off its due date is not household
  * spending.
  *
  * A debit carrying a bill's full identity except its date is a probable
@@ -76,17 +82,23 @@ console.log('#962 D3 repro: hydro paid 2 days early, internet paid 2 days late (
 {
   const res = run([{ ...HYDRO }, { ...NET }], [debit('2026-10-10', 90, 'Invented hydro', 'Utilities'),
     debit('2026-10-13', 60, 'Invented net co', 'Internet')]);
-  ok(JSON.stringify(candidateOf(res, 'Invented hydro')) === JSON.stringify({ id: 'hydro', date: '2026-10-12', offsetDays: -2 }),
-    'hydro Oct 10 is held as a candidate for its Oct 12 occurrence', JSON.stringify(candidateOf(res, 'Invented hydro')));
-  ok(JSON.stringify(candidateOf(res, 'Invented net co')) === JSON.stringify({ id: 'net', date: '2026-10-11', offsetDays: 2 }),
-    'internet Oct 13 is held as a candidate for its Oct 11 occurrence', JSON.stringify(candidateOf(res, 'Invented net co')));
+  // RP-BILLS owner Rule 2 (a name alone never settles a bill) + Rule 3.3 (unsorted items sit in Other spending;
+  // Surplus may be low, never high): a payee-only debit off its due date is not held on the bill; it is Other spending.
+  ok(candidateOf(res, 'Invented hydro') === null,
+    'hydro Oct 10 (-2 days, payee only) is not held on its Oct 12 occurrence', JSON.stringify(candidateOf(res, 'Invented hydro')));
+  ok(candidateOf(res, 'Invented net co') === null,
+    'internet Oct 13 (+2 days, payee only) is not held on its Oct 11 occurrence', JSON.stringify(candidateOf(res, 'Invented net co')));
   const cls = res.classify(res.txOf('Invented hydro'));
-  ok(cls.householdSpending === false && cls.reason === 'near-due-bill-unconfirmed',
-    'the held debit is not household spending', JSON.stringify({ hs: cls.householdSpending, reason: cls.reason }));
-  ok(otherSpent(res) === 0, 'Other spending holds neither payment (was 150)', String(otherSpent(res)));
+  ok(cls.householdSpending === true && cls.kind === 'unclassified' && cls.reason === 'unmapped-label',
+    'the off-date payee-only debit is household spending', JSON.stringify({ hs: cls.householdSpending, reason: cls.reason }));
+  // Hand: Other = 90 + 60 = 150. Rule 3.7: pot = max(400, 150) = 400, so BAD = 1,400 - 400 - 90 - 60 = 850
+  // (both bills stay reserved; Surplus low, never high).
+  ok(otherSpent(res) === 150, 'Other spending holds both payments (90 + 60 = 150)', String(otherSpent(res)));
+  const bad = res.period && res.period.balanceAfterDeductions;
+  ok(bad === 850, 'Balance After Deductions 1,400 - 400 pot - 90 - 60 = 850 (rule 3.7)', String(bad));
   for (const id of ['hydro', 'net']) {
     const b = res.bill(id);
-    ok(b && b.status !== 'PAID' && b.settlement === 'unverified' && b.remaining === (id === 'hydro' ? 90 : 60),
+    ok(b && b.status === 'still due' && b.settlement === 'unverified' && b.remaining === (id === 'hydro' ? 90 : 60),
       `${id} stays To confirm and fully reserved (nothing settles)`, b && `${b.status}/${b.settlement}/${b.remaining}`);
   }
   ok(!(res.packet.representedActuals || []).some(a => a.id === 'hydro' || a.id === 'net'),
@@ -94,10 +106,12 @@ console.log('#962 D3 repro: hydro paid 2 days early, internet paid 2 days late (
 }
 
 console.log('Window bounds (monthly bill due Oct 12)');
+// RP-BILLS Rule 2 + 3.3: only the due date itself holds a lone payee-only debit (name-only payment); any offset is Other.
 for (const [date, held, label] of [
-  ['2026-10-11', true, '1 day early is held'],
-  ['2026-10-13', true, '1 day late is held'],
-  ['2026-10-15', true, '3 days late is held'],
+  ['2026-10-12', true, 'the due date holds the lone payee-only debit as a name-only payment'],
+  ['2026-10-11', false, '1 day early is not held (Rule 2)'],
+  ['2026-10-13', false, '1 day late is not held (Rule 2)'],
+  ['2026-10-15', false, '3 days late is not held (Rule 2)'],
   ['2026-10-08', false, '4 days early is not held'],
   ['2026-10-16', false, '4 days late stays Other'],
 ]) {
@@ -144,8 +158,13 @@ console.log('Same-day matching is unchanged');
 {
   const res = run([{ ...HYDRO }], [debit('2026-10-12', 90, 'Invented hydro')]);
   const b = res.bill('hydro');
-  ok(b && b.status === 'PAID' && candidateOf(res, 'Invented hydro') === null,
-    'a same-day payment still settles Paid and is not a candidate', b && b.status);
+  // RP-BILLS Rule 2: the same-day payee-only debit does not settle; it is the occurrence's name-only payment (held To
+  // confirm, counted once: Other 0, bill reserved 90).
+  ok(b && b.status === 'still due' && b.remaining === 90
+    && JSON.stringify(candidateOf(res, 'Invented hydro')) === JSON.stringify({ id: 'hydro', date: '2026-10-12', offsetDays: 0, nameOnlyPayment: true })
+    && otherSpent(res) === 0,
+    'a same-day payee-only payment does not settle Paid; it is held as the name-only payment (Rule 2)',
+    b && `${b.status}/${b.remaining}/${JSON.stringify(candidateOf(res, 'Invented hydro'))}/${otherSpent(res)}`);
 }
 
 console.log('Second-charge edge');
@@ -154,9 +173,11 @@ console.log('Second-charge edge');
   // charge from the payee two days later is ordinary spending, not hidden.
   const res = run([{ ...HYDRO }], [debit('2026-10-12', 90, 'Invented hydro'),
     H.lm({ date: '2026-10-14', amount: 25, category: 'Utilities', account: 'chequing-a', payee: 'Invented hydro' })]);
+  // RP-BILLS Rule 2: the same-day 90 has a rival (the 25) within two days, so it is not even held; both are Other.
+  // Hand: Other = 90 + 25 = 115; the bill stays still due with 90 reserved.
   const b = res.bill('hydro');
-  ok(b && b.status === 'PAID', 'positive control: the bill is Paid by its same-day payment', b && b.status);
-  ok(otherSpent(res) === 25, 'a second charge near a settled occurrence stays visible in Other', String(otherSpent(res)));
+  ok(b && b.status === 'still due' && b.remaining === 90, 'the bill is not Paid by a payee-only payment (Rule 2)', b && `${b.status}/${b.remaining}`);
+  ok(otherSpent(res) === 115, 'the second charge stays visible in Other (90 + 25 = 115)', String(otherSpent(res)));
 }
 {
   // Two charges near an unsettled occurrence. The held charges stand in for
@@ -167,10 +188,12 @@ console.log('Second-charge edge');
     H.lm({ date: '2026-10-13', amount: 25, category: 'Utilities', account: 'chequing-a', payee: 'Invented hydro' })]);
   const held = (res.packet.transactions || []).filter(t => t.nearDueBillCandidate
     && t.nearDueBillCandidate.id === 'hydro').map(t => t.amount).sort((a, b) => a - b);
-  ok(JSON.stringify(held) === JSON.stringify([90]), 'only the charge within the bill reserve is held', JSON.stringify(held));
-  ok(otherSpent(res) === 25, 'the 25 beyond the reserve stays in Other', String(otherSpent(res)));
+  // RP-BILLS owner Rule 2 (a name alone never settles a bill) + Rule 3.3 (unsorted items sit in Other spending;
+  // Surplus may be low, never high): a payee-only debit off its due date is not held on the bill; it is Other spending.
+  ok(JSON.stringify(held) === JSON.stringify([]), 'neither off-date charge is held (Rule 2)', JSON.stringify(held));
+  ok(otherSpent(res) === 115, 'both charges stay in Other (90 + 25 = 115)', String(otherSpent(res)));
   const b = res.bill('hydro');
-  ok(b && b.status !== 'PAID' && b.remaining === 90, 'the bill stays To confirm with 90 reserved', b && `${b.status}/${b.remaining}`);
+  ok(b && b.status === 'still due' && b.remaining === 90, 'the bill stays To confirm with 90 reserved', b && `${b.status}/${b.remaining}`);
 }
 
 {
@@ -205,11 +228,13 @@ console.log('Short-cycle cap: a bill never claims its neighbour');
   const bi = { id: 'gym', label: 'Invented gym', amount: 20, frequency: 'biweekly', anchor: '2026-10-09',
     confidence: 'confirmed', payee: 'Invented gym' };
   const a = run([bi], [debit('2026-10-12', 20, 'Invented gym', 'Fitness')]);
-  ok(JSON.stringify(candidateOf(a, 'Invented gym')) === JSON.stringify({ id: 'gym', date: '2026-10-09', offsetDays: 3 }),
-    'Oct 12 is held for the Oct 9 occurrence', JSON.stringify(candidateOf(a, 'Invented gym')));
+  // RP-BILLS owner Rule 2 (a name alone never settles a bill) + Rule 3.3 (unsorted items sit in Other spending;
+  // Surplus may be low, never high): a payee-only debit off its due date is not held on the bill; it is Other spending.
+  ok(candidateOf(a, 'Invented gym') === null && otherSpent(a) === 20,
+    'Oct 12 (+3) is not held for the Oct 9 occurrence; it is 20 Other (Rule 2)', `${JSON.stringify(candidateOf(a, 'Invented gym'))} ${otherSpent(a)}`);
   const b = run([bi], [debit('2026-10-20', 20, 'Invented gym', 'Fitness')], '2026-10-21');
-  ok(JSON.stringify(candidateOf(b, 'Invented gym')) === JSON.stringify({ id: 'gym', date: '2026-10-23', offsetDays: -3 }),
-    'Oct 20 is held for the Oct 23 occurrence, not Oct 9', JSON.stringify(candidateOf(b, 'Invented gym')));
+  ok(candidateOf(b, 'Invented gym') === null && otherSpent(b) === 20,
+    'Oct 20 (-3) is held for neither occurrence; it is 20 Other (Rule 2)', `${JSON.stringify(candidateOf(b, 'Invented gym'))} ${otherSpent(b)}`);
   const c = run([bi], [debit('2026-10-16', 20, 'Invented gym', 'Fitness')], '2026-10-17');
   ok(candidateOf(c, 'Invented gym') === null, 'Oct 16, a week from both, is claimed by neither',
     JSON.stringify(candidateOf(c, 'Invented gym')));
@@ -221,8 +246,9 @@ console.log('Short-cycle cap: a bill never claims its neighbour');
   const short2 = { ...short, id: 'bin', date: '2026-10-16' };
   // Two once rows sharing one id model a 4-day cadence for the cap check.
   const at1 = run([short, short2], [debit('2026-10-13', 5, 'Invented bin co', 'Fees')]);
-  ok(candidateOf(at1, 'Invented bin co') && candidateOf(at1, 'Invented bin co').date === '2026-10-12',
-    'interval 4: 1 day off is held', JSON.stringify(candidateOf(at1, 'Invented bin co')));
+  // RP-BILLS Rule 2: 1 day off is not held (Other 5).
+  ok(candidateOf(at1, 'Invented bin co') === null && otherSpent(at1) === 5,
+    'interval 4: 1 day off is not held; it is 5 Other (Rule 2)', `${JSON.stringify(candidateOf(at1, 'Invented bin co'))} ${otherSpent(at1)}`);
   const at2 = run([short, short2], [debit('2026-10-14', 5, 'Invented bin co', 'Fees')]);
   ok(candidateOf(at2, 'Invented bin co') === null, 'interval 4: 2 days off (the midpoint) is never claimed',
     JSON.stringify(candidateOf(at2, 'Invented bin co')));
@@ -234,8 +260,8 @@ console.log('The bill detail names the held debit as a to-confirm candidate');
   ctx.window = ctx; ctx.self = ctx;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'bill-detail.js'), 'utf8'), ctx);
-  // In-period: debit Oct 10, occurrence Oct 12, both in the Oct 9-22 period.
-  const res = run([{ ...HYDRO }], [debit('2026-10-10', 90, 'Invented hydro', 'Utilities')]);
+  // RP-BILLS Rule 2: only a due-date debit is held now, so the held debit is the lone Oct 12 payment (name-only).
+  const res = run([{ ...HYDRO }], [debit('2026-10-12', 90, 'Invented hydro', 'Utilities')]);
   const asOf = res.packet.observationAsOf;
   const data = { meta: { asOf }, plan: res.plan, liveOverlay: { applied: true, effectiveAsOf: asOf,
     observedAsOf: asOf, currentPeriodActuals: res.packet } };
@@ -243,7 +269,7 @@ console.log('The bill detail names the held debit as a to-confirm candidate');
   const bill = { id: 'hydro', label: 'Invented hydro', status: 'still due', settlement: 'unverified',
     date: '2026-10-12', planned: 90, remaining: 90 };
   const html = ctx.BillDetail.html(bill, data, {});
-  ok(/data-bill-payment-candidate>Possible payment — to confirm/.test(html) && /2026-10-10/.test(html),
+  ok(/data-bill-payment-candidate>Possible payment — to confirm/.test(html) && /2026-10-12/.test(html),
     'the detail shows "Possible payment — to confirm" with the debit date');
   ok(!/data-bill-other-spending/.test(html) && !/Review in Lunch Money/.test(html),
     'a held debit carries no Other spending pointer');
@@ -274,27 +300,29 @@ console.log('Across a payday the debit stays household spending in its own perio
   const early = { ...HYDRO, day: 23 };
   const held = run([early], [debit('2026-10-20', 90, 'Invented hydro')], '2026-10-21');
   const control = run([early], [debit('2026-10-20', 90, 'Invented other payee')], '2026-10-21');
-  ok(JSON.stringify(candidateOf(held, 'Invented hydro')) === JSON.stringify({ id: 'hydro', date: '2026-10-23', offsetDays: -3 }),
-    'positive control: the observer still names the Oct 23 occurrence', JSON.stringify(candidateOf(held, 'Invented hydro')));
+  // RP-BILLS owner Rule 2 (a name alone never settles a bill) + Rule 3.3 (unsorted items sit in Other spending;
+  // Surplus may be low, never high): a payee-only debit off its due date is not held on the bill; it is Other spending.
+  ok(candidateOf(held, 'Invented hydro') === null,
+    'the observer names no occurrence for the Oct 20 payee-only debit (Rule 2)', JSON.stringify(candidateOf(held, 'Invented hydro')));
   const cls = held.classify(held.txOf('Invented hydro'));
-  ok(cls.householdSpending === true && cls.reason !== 'near-due-bill-unconfirmed',
+  ok(cls.householdSpending === true && cls.kind === 'unclassified' && cls.reason === 'unmapped-label',
     'the Oct 20 debit is household spending (occurrence is in the next period)', JSON.stringify({ hs: cls.householdSpending, reason: cls.reason }));
   ok(otherSpent(held) === 90, 'Oct 9-22 Other spending deducts the 90', String(otherSpent(held)));
   ok(otherSpent(control) === 90, 'control: the same debit from a non-bill payee is 90 Other spending', String(otherSpent(control)));
   ok(typeof bad(held) === 'number' && bad(held) === bad(control),
     'Oct 9-22 Balance After Deductions equals the non-bill control (not overstated by 90)', `${bad(held)} vs ${bad(control)}`);
   const next = otherPeriodBill(held, 'hydro', '2026-10-23');
-  ok(next && next.status !== 'PAID' && next.remaining === 90, 'the Oct 23 occurrence stays unpaid and reserved',
+  ok(next && next.status === 'still due' && next.remaining === 90, 'the Oct 23 occurrence stays unpaid and reserved',
     next && `${next.status}/${next.remaining}`);
 
   // Mirror: occurrence due Oct 21 (earlier period), debit Oct 23 (this period).
   const late = { ...HYDRO, day: 21 };
   const heldLate = run([late], [debit('2026-10-23', 90, 'Invented hydro')], '2026-10-24');
   const controlLate = run([late], [debit('2026-10-23', 90, 'Invented other payee')], '2026-10-24');
-  ok(JSON.stringify(candidateOf(heldLate, 'Invented hydro')) === JSON.stringify({ id: 'hydro', date: '2026-10-21', offsetDays: 2 }),
-    'positive control: the observer still names the Oct 21 occurrence', JSON.stringify(candidateOf(heldLate, 'Invented hydro')));
+  ok(candidateOf(heldLate, 'Invented hydro') === null,
+    'the observer names no occurrence for the Oct 23 payee-only debit (Rule 2)', JSON.stringify(candidateOf(heldLate, 'Invented hydro')));
   const clsLate = heldLate.classify(heldLate.txOf('Invented hydro'));
-  ok(clsLate.householdSpending === true && clsLate.reason !== 'near-due-bill-unconfirmed',
+  ok(clsLate.householdSpending === true && clsLate.kind === 'unclassified' && clsLate.reason === 'unmapped-label',
     'the Oct 23 debit is household spending (occurrence is in the earlier period)', JSON.stringify({ hs: clsLate.householdSpending, reason: clsLate.reason }));
   ok(otherSpent(heldLate) === 90 && otherSpent(controlLate) === 90, 'Oct 23-Nov 5 Other spending deducts the 90, as the control',
     `${otherSpent(heldLate)} / ${otherSpent(controlLate)}`);
@@ -304,13 +332,15 @@ console.log('Across a payday the debit stays household spending in its own perio
   ok(!prior || prior.status !== 'PAID', 'the Oct 21 occurrence is not marked Paid by the cross-period debit',
     prior && prior.status);
 
-  // In-period hold unchanged: debit Oct 20, occurrence Oct 22, both in Oct 9-22.
+  // In-period: debit Oct 20, occurrence Oct 22, both in Oct 9-22.
+  // RP-BILLS owner Rule 2 (a name alone never settles a bill) + Rule 3.3 (unsorted items sit in Other spending;
+  // Surplus may be low, never high): a payee-only debit off its due date is not held on the bill; it is Other spending.
   const inPeriod = run([{ ...HYDRO, day: 22 }], [debit('2026-10-20', 90, 'Invented hydro')], '2026-10-21');
   const clsIn = inPeriod.classify(inPeriod.txOf('Invented hydro'));
-  ok(clsIn.householdSpending === false && clsIn.reason === 'near-due-bill-unconfirmed' && otherSpent(inPeriod) === 0,
-    'in-period: the debit is still held out of Other spending', JSON.stringify({ hs: clsIn.householdSpending, other: otherSpent(inPeriod) }));
+  ok(clsIn.householdSpending === true && clsIn.kind === 'unclassified' && clsIn.reason === 'unmapped-label' && otherSpent(inPeriod) === 90,
+    'in-period: the -2 day payee-only debit is 90 Other spending (Rule 2)', JSON.stringify({ hs: clsIn.householdSpending, other: otherSpent(inPeriod) }));
   const inBill = inPeriod.bill('hydro');
-  ok(inBill && inBill.status !== 'PAID' && inBill.remaining === 90, 'in-period: the occurrence stays reserved, not Paid',
+  ok(inBill && inBill.status === 'still due' && inBill.remaining === 90, 'in-period: the occurrence stays reserved, not Paid',
     inBill && `${inBill.status}/${inBill.remaining}`);
 }
 
@@ -339,18 +369,40 @@ console.log('The bill detail never claims a counted debit is kept out of househo
   'cross-period: the counted debit is not called a possible payment',
   JSON.stringify({ hs: crossCls.householdSpending, block: /data-bill-payment-candidate/.test(crossHtml) }));
   const otherBlock = (crossHtml.match(/<ul class="bill-detail-payments" data-bill-other-spending>[\s\S]*?<\/ul>/) || [''])[0];
-  ok(/2026-10-20/.test(otherBlock) && /\$90\.00/.test(otherBlock)
-    && /<dt>Category<\/dt><dd>Utilities<\/dd>/.test(otherBlock) && /Review in Lunch Money/.test(otherBlock),
-  'cross-period: it lists date, amount, the ledger category and "Review in Lunch Money"', otherBlock);
-  ok((crossHtml.match(/2026-10-20/g) || []).length === 1, 'cross-period: the debit is listed once');
+  // RP-BILLS Rule 2: the payee-only debit is not tied to this bill at all (no candidate), so the bill detail lists it
+  // nowhere; it is counted once, in Other spending.
+  ok(otherBlock === '', 'cross-period: the bill detail lists no Other spending block for an untied debit (Rule 2)', otherBlock);
+  ok((crossHtml.match(/2026-10-20/g) || []).length === 0, 'cross-period: the untied debit is not listed on the bill (Rule 2)');
   const uncat = run([{ ...HYDRO, day: 23 }], [debit('2026-10-20', 90, 'Invented hydro', '')], '2026-10-21');
   const uncatHtml = detail(uncat, { id: 'hydro', label: 'Invented hydro', date: '2026-10-23' });
-  ok(!!candidateOf(uncat, 'Invented hydro') && /<dt>Category<\/dt><dd>Uncategorised<\/dd>/.test(uncatHtml),
-    'cross-period, no ledger category: it reads Uncategorised', String(!!candidateOf(uncat, 'Invented hydro')));
+  // RP-BILLS Rule 2: uncategorised or not, the untied debit is not named on the bill (it is Other spending).
+  ok(!candidateOf(uncat, 'Invented hydro') && !/data-bill-other-spending/.test(uncatHtml) && otherSpent(uncat) === 90,
+    'cross-period, no ledger category: not named on the bill; 90 Other (Rule 2)', String(!!candidateOf(uncat, 'Invented hydro')));
+  // A named cross-period candidate can still reach the detail renderer without qualifying as a hold.
+  const namedDetail = (res, categoryLabel, offsetDays) => {
+    const packet = { ...res.packet, transactions: res.packet.transactions.map(tx =>
+      tx.id === res.txOf('Invented hydro').id ? { ...tx, categoryLabel,
+        nearDueBillCandidate: { id: 'hydro', date: '2026-10-23', offsetDays } } : tx) };
+    return detail({ ...res, packet }, { id: 'hydro', label: 'Invented hydro', date: '2026-10-23' });
+  };
+  // D139: a named candidate is a tied payment, and up to three days off it is held on the bill, also across a payday.
+  const near = namedDetail(cross, 'Utilities', -3);
+  ok(near.includes('data-bill-payment-candidate') && !near.includes('data-bill-other-spending') && near.includes('2026-10-20'),
+    'a named debit three days before the due date is held on the bill across the payday, not listed as Other spending', near);
+  // Four days off is not held: it is Other spending, listed with its category.
+  const cross4 = run([{ ...HYDRO, day: 23 }], [debit('2026-10-19', 90, 'Invented hydro')], '2026-10-21');
+  const uncat4 = run([{ ...HYDRO, day: 23 }], [debit('2026-10-19', 90, 'Invented hydro', '')], '2026-10-21');
+  for (const [res, category, label] of [[cross4, 'Utilities', 'Utilities'], [uncat4, '', 'Uncategorised']]) {
+    const html = namedDetail(res, category, -4);
+    ok(html.includes('data-bill-other-spending') && !html.includes('data-bill-payment-candidate')
+      && html.includes('<dt>Category</dt><dd>' + label + '</dd>'),
+    'a named cross-period debit prints its exact Other spending category: ' + label, html);
+  }
   // Merchant identity (D3 follow-up): the in-period hold is kept by H1's
   // label rule, so the debit is held on the bill, not counted twice. The
   // block still makes no kept-out claim; its wording holds in every case.
-  const h1 = run([{ ...HYDRO, day: 22 }], [debit('2026-10-20', 90, 'Invented hydro')], '2026-10-21');
+  // RP-BILLS Rule 2: only a due-date lone debit is held now, so the merchant case pays on Oct 22 itself.
+  const h1 = run([{ ...HYDRO, day: 22 }], [debit('2026-10-22', 90, 'Invented hydro')], '2026-10-22');
   const h1Tx = { ...h1.txOf('Invented hydro'), confirmedGrocery: true };
   const h1Cls = h1.classify(h1Tx);
   const h1Packet = { ...h1.packet, transactions: h1.packet.transactions.map(t => t === h1.txOf('Invented hydro') ? h1Tx : t) };

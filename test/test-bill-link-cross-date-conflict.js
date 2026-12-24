@@ -92,16 +92,46 @@ console.log('\n=== controls ===');
   const both = O.observe({ provider: 'lunchmoney', payload: payload([row({ recurring_id: Number(WATER_LINK), notes: 'item: Water' })]),
     accountMap, data: clone(data), identity: agreeing });
   ok(settled(both, WATER).length === 1 && settled(both, POWER).length === 0, 'both links naming Water agree: Water settles once');
-  // The outstanding-before-upcoming preference itself is untouched when the deliberate links do not
-  // disagree: both bills naming the same recurring id is one link source, and the outstanding Power wins.
+  // D125: a recurring item named by two bills that are both due around the payment names neither. With the other bill
+  // due far off, only one is due around it, and the shared id pays that one.
   const sharedIdent = clone(baseIdentity);
   sharedIdent.rules = sharedIdent.rules.concat([rule(POWER, ['ACME POWER'], { lunchMoneyRecurringIds: [WATER_LINK] }),
     rule(WATER, ['ACME WATER'], { lunchMoneyRecurringIds: [WATER_LINK] })]);
   const shared = O.observe({ provider: 'lunchmoney', payload: payload([row({ recurring_id: Number(WATER_LINK) })]),
     accountMap, data: clone(data), identity: sharedIdent });
-  ok(settled(shared, POWER).length === 1 && settled(shared, WATER).length === 0,
-    'links that do not disagree: the incumbent outstanding-before-upcoming preference still applies (Power)',
+  const sharedTx = (shared.currentPeriodActuals.transactions || []).find(t => t.date === POWER_DUE && t.amount === 80);
+  ok(settled(shared, POWER).length === 0 && settled(shared, WATER).length === 0 && sharedTx && sharedTx.representedBill === false,
+    'one recurring id named by two bills both due around the payment: neither settles',
     JSON.stringify([settled(shared, POWER).map(c => c.date), settled(shared, WATER).map(c => c.date)]));
+  const farData = clone(data);
+  farData.plan.bills = farData.plan.bills.map(b => b.id === WATER ? bill(WATER, 20, '2026-11-20') : b);
+  const far = O.observe({ provider: 'lunchmoney', payload: payload([row({ recurring_id: Number(WATER_LINK) })]),
+    accountMap, data: farData, identity: sharedIdent });
+  ok(settled(far, POWER).length === 1 && settled(far, WATER).length === 0,
+    'the same shared id with the other bill due on Nov 20: the one bill due around the payment settles (Power)',
+    JSON.stringify([settled(far, POWER).map(c => c.date), settled(far, WATER).map(c => c.date)]));
+}
+
+console.log('\n=== two bills, two different ties: the one already due wins over the one not yet due ===');
+{
+  // A harness world: a name tie needs the bill's own earlier payment. Power is due Oct 12, Water Oct 13, both 80; one
+  // posted 80 on Oct 12. The note "item: Power" ties it to Power, its shop name (September's payment) to Water.
+  const H = require('./acceptance/harness.js');
+  const two = (id, label, day, payee, rules) => ({ id, label, amount: 80, frequency: 'monthly', day, confidence: 'confirmed', payee, rule: rules });
+  const debit = (date, extra = {}) => H.lm({ date, amount: 80, category: 'Utilities', account: 'chequing-a', payee: 'Invented water', ...extra });
+  const paidBy = extra => {
+    const w = H.baseWorld();
+    w.bills = [two('power', 'Invented power', 12, 'Invented power co', { lunchMoneyItemNames: ['Power'] }),
+      two('water', 'Invented water', 13, 'Invented water', {})];
+    w.transactions = [debit('2026-09-13'), debit('2026-10-12', extra)];
+    const r = H.observe(w);
+    if (r.error) throw r.error;
+    return JSON.stringify(['power', 'water'].map(id => (r.packet.representedActuals || []).filter(c => c.id === id).map(c => c.date)));
+  };
+  const byName = paidBy({});
+  ok(byName === '[[],["2026-10-13"]]', 'control: without the note the shop name pays Water', byName);
+  const both = paidBy({ notes: 'item: Power' });
+  ok(both === '[["2026-10-12"],[]]', 'with both ties, Power, already due, is paid once and Water is not', both);
 }
 
 console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);

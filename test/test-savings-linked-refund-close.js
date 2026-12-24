@@ -15,6 +15,7 @@ const path = require('node:path');
 const ROOT = process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..');
 const F = require(path.join(ROOT, 'public/forecast'));
 const H = require('./acceptance/harness.js');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 const AS_OF = '2026-10-14';
 const link = (id, categoryId, date) => ({ categoryId, goalRef: { kind: 'commitment', id }, occurrenceDate: date,
   effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' });
@@ -45,13 +46,18 @@ function world(txs) {
   return w;
 }
 function read(txs) {
-  const { data } = H.dataOf(world(txs)), o = data.liveOverlay;
+  // RP-SAVINGS: card-evidence setup (owner ruling 2026-12-18, test/lib/invented-card-evidence.js): the Credit deduction is exact-or-dash;
+  // invented zero-balance roster cards make it a known 0 so every hand figure below keeps its value.
+  const w = world(txs);
+  w.debts = withInventedCards(w.asOf, w.debts || []);
+  const { data } = H.dataOf(w), o = data.liveOverlay;
   const advice = F.recommend(data.plan, AS_OF, { debts: data.debts, currentPeriodActuals: o.currentPeriodActuals,
     operatingPlan: o.operatingPlan, observedCash: o.observedCash });
   const v = advice.payPeriodViews.find(view => view.start <= AS_OF && view.end >= AS_OF);
   const ledger = F.savingsItemLedger(data.plan, AS_OF, { currentPeriodActuals: o.currentPeriodActuals });
   const paid = ledger.items.find(item => item.occurrenceKey === 'trip@2026-11-20')?.paid.cents;
-  return { close: v.plannedPeriodClose, bad: v.balanceAfterDeductions, term: v.plannedPeriodCloseTerms?.savingsItemSpending ?? 0, paid };
+  const other = (v.householdBudget || []).find(row => row.id === 'other-spending')?.spent ?? null;
+  return { close: v.plannedPeriodClose, bad: v.balanceAfterDeductions, term: v.plannedPeriodCloseTerms?.savingsItemSpending ?? 0, paid, other };
 }
 const charge = { date: '2026-10-10', amount: 100, category: 'Trip' };
 const refund = amount => ({ date: '2026-10-12', amount: -amount, category: 'Trip' });
@@ -61,10 +67,12 @@ const refund = amount => ({ date: '2026-10-12', amount: -amount, category: 'Trip
 const none = read([]);
 assert.deepEqual([none.close, none.bad, none.term], [3000, 1000, 0]);
 {
-  // 100 charge: term 100, close 100 below the control (unchanged behaviour).
+  // RP-SAVINGS re-point (3.5: a category-only link is not a plain goal tag and carries no from-pay tag; 3.3: an item not sorted to a Budget row sits in Other spending; 3.7: ONE Budget pot, deduction max(budgeted 400, spent)).
+  // Hand: the 100 Bills-account charge is Other spending 100, inside the 400 pot: deduction max(400, 100) = 400, so BAD 1,400 - 0 - 400 = 1,000
+  // and close 2,000 + 1,400 - 400 = 3,000; no separate item term. (Was: term 100, BAD 900, close 2,900.)
   const r = read([charge]);
-  assert.deepEqual([r.term, r.bad], [100, 900]);
-  assert.equal(r.close, 2900, 'close 3,000 - 100');
+  assert.deepEqual([r.term, r.bad, r.other], [0, 1000, 100]);
+  assert.equal(r.close, 3000, 'close: the charge is inside the one Budget pot');
 }
 {
   // The linked refund nets only the tagged item, not the Bills close.
@@ -91,14 +99,16 @@ assert.deepEqual([none.close, none.bad, none.term], [3000, 1000, 0]);
 {
   // A pending refund has not settled: no credit until it posts (term 100,
   // close 2,900), while a pending charge is still deducted.
+  // RP-SAVINGS re-point (3.5: a category-only link is not a plain goal tag and carries no from-pay tag; 3.3: an item not sorted to a Budget row sits in Other spending; 3.7: ONE Budget pot, deduction max(budgeted 400, spent)): the pending refund is not credited, so Other spending stays 100; the close is 3,000 (inside the pot).
   const r = read([charge, { ...refund(30), pending: true }]);
-  assert.deepEqual([r.term, r.close], [100, 2900], 'a pending refund is never credited');
+  assert.deepEqual([r.term, r.close, r.other], [0, 3000, 100], 'a pending refund is never credited');
   const p = read([{ ...charge, pending: true }]);
-  assert.equal(p.term, 100, 'a pending charge is still deducted');
+  assert.deepEqual([p.term, p.other], [0, 100], 'a pending charge is still counted (Other spending 100)');
 }
 {
   // A refund to the Savings account is in observed Savings, never the close.
+  // RP-SAVINGS re-point (3.5: a category-only link is not a plain goal tag and carries no from-pay tag; 3.3: an item not sorted to a Budget row sits in Other spending; 3.7: ONE Budget pot, deduction max(budgeted 400, spent)): the refund lands in Savings, so household Other spending stays 100.
   const r = read([charge, { ...refund(30), account: 'savings' }]);
-  assert.equal(r.term, 100, 'a Savings-account refund does not credit the Bills close');
+  assert.deepEqual([r.term, r.other], [0, 100], 'a Savings-account refund does not credit the Bills close');
 }
 console.log('Linked refund: the close nets linked refunds per item, floored at zero.');

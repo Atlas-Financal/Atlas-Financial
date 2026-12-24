@@ -1,5 +1,6 @@
 'use strict';
 // Independent invented bank arithmetic; no canonical or provider payload reads.
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const test = require('node:test'), assert = require('node:assert/strict');
 const path = require('node:path');
 const appRoot = process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..');
@@ -9,7 +10,7 @@ const independent = 70 + (34 - 4 - 7) + 20 - 7; // 106, not original113 or blank
 function run(i = fixture()) {
   const before = JSON.stringify(i);
   const live = Live.fromObservation({data:i.data, payload:i.payload, accountMap:i.accountMap});
-  const advice = F.recommend(live.data.plan, i.asOf,
+  const advice = recommendWithInventedCards(F, live.data.plan, i.asOf,
     {...i.x.opts, weeklyVariable:0, debts:[], ...live.data.liveOverlay});
   assert.equal(JSON.stringify(i), before, 'original inputs and source rows stay byte-equivalent');
   return {live, advice, snapshot:live.data.plan.opening.paydaySnapshot};

@@ -1,4 +1,7 @@
 'use strict';
+// RP-SAVINGS: card-evidence setup (owner ruling 2026-12-18, test/lib/invented-card-evidence.js): the Credit deduction is exact-or-dash, so a
+// world with no roster cards publishes no native Budget basis; invented zero-balance roster cards make it a known 0 and keep every hand figure.
+const { withInventedCards } = require('./lib/invented-card-evidence');
 // Independent bank-recipient contract, invented inputs through the real producer.
 const test = require('node:test'), assert = require('node:assert/strict'), path = require('node:path');
 const { source, root } = require('./fixtures/savings-card-recipient-data');
@@ -80,10 +83,10 @@ for (const [name, mutate] of Object.entries({
 });
 test('qualified historical card debit is already inside reports, never deducted or allocated twice', () => {
   const x = future(), before = JSON.stringify(x);
-  const baseline = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const baseline = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: withInventedCards(x.asOf, []) });
   const row = clone(source().report.currentPeriodActuals.transactions[0]);
   x.opts.currentPeriodActuals.transactions.push(row);
-  const ready = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const ready = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: withInventedCards(x.asOf, []) });
   assert.equal(ready.savingsFunding.backing.status, 'ready');
   const views = a => a.savingsFunding.periodViews.map(v => F.savingsFundingPublication(a.savingsFunding,
     { asOf: x.asOf, advice: a, periodId: v.id }).forecastClosing);
@@ -110,7 +113,7 @@ test('recognized recipient does not establish independently required card covera
   const x = future();
   x.opts.currentPeriodActuals.transactions.push(clone(source().report.currentPeriodActuals.transactions[0]));
   x.opts.currentPeriodActuals.cardCoverageRequired = true;
-  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: withInventedCards(x.asOf, []) });
   assert.equal(a.savingsFunding.backing.status, 'ready');
   const v = a.savingsFunding.periodViews.find(v => v.start === '2026-10-16');
   const close = F.savingsFundingPublication(a.savingsFunding, { asOf: x.asOf, advice: a, periodId: v.id }).forecastClosing;
@@ -137,7 +140,7 @@ for (const mode of ['typed-card-debit', 'untyped-transfer-debit', 'genuine-benef
     const packet = { schema: 'atlas-current-period-actuals/v1', observationAsOf: '2026-09-18', coverageStart: '2026-09-11',
       coverageThrough: '2026-09-18', pendingCoverage: 'complete', transactions: [tx], representedActuals: [] };
     const before = JSON.stringify({ plan, packet });
-    const a = F.recommend(plan, '2026-09-18', { targetBuffer: 0, debts: [], currentPeriodActuals: packet });
+    const a = F.recommend(plan, '2026-09-18', { targetBuffer: 0, debts: withInventedCards('2026-09-18', []), currentPeriodActuals: packet });
     const active = a.defaultView.calendarPeriods.find(p => p.id === 'this-pay-period');
     const child = active.income.find(r => r.id === 'childBenefit');
     if (mode === 'genuine-benefit-credit') {

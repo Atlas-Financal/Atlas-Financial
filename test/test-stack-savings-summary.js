@@ -72,39 +72,40 @@ function copy(text, name) {
 }
 const mutant = (from, to, label) => copy(replaceOnce(SOURCE, from, to, label), label.replace(/\W+/g, '-'));
 const ORDER = '        return da < db ? -1 : da > db ? 1 : a.rank - b.rank;';
-const OFF_CARD = '    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)\n'
+// WIP-27 switch: the candidate adds `!finishedWithTaggedSpend(item)` to the clause; every mutant below keeps it, so each still changes only its own rule.
+const OFF_CARD = '    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && !finishedWithTaggedSpend(item)\n'
   + '      && savingsOccurrenceCutoff(item.key, item.finishDate || item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));';
 const CUTOFF = "    return isCommitment && occurrenceKey === 'christmas-2026@2026-12-25' ? '2027-01-10' : addDays(date, 14);";
 const shipped = copy(SOURCE, 'shipped');
 const copies = {
   shipped,
-  without: { F: compile(replaceOnce(SOURCE, ' savings: stackSavings(view, result, asOf, plan, opts),', '', 'pass off'), 'without') },
+  without: { F: compile(replaceOnce(SOURCE, '        { income, bills, surplus, savings,', '        { income, bills, surplus,', 'pass off'), 'without') },
   farthestFirst: mutant(ORDER, '        return da < db ? 1 : da > db ? -1 : a.rank - b.rank;', 'farthest first'),
   tiesReversed: mutant(ORDER, '        return da < db ? -1 : da > db ? 1 : b.rank - a.rank;', 'ties reversed'),
-  noCap: mutant('    const saved = Math.min(unpaid, left - reserved);', '    const saved = unpaid;', 'no cap'),
+  noCap: mutant('    const saved = Math.min(unpaid, left);', '    const saved = unpaid;', 'no cap'),
   skipUnknown: mutant("      if (!known) { if (left !== null) reasons.push('pour-stopped-at-unknown-need'); left = null; poured.set(item && item.key, null); continue; }",
     '      if (!known) { poured.set(item && item.key, null); continue; }', 'skip unknown'),
   staleCalculated: mutant("    const fresh = { current: 'calculated', dated: 'estimated', carried: 'estimated' };",
     "    const fresh = { current: 'calculated', dated: 'calculated', carried: 'calculated' };", 'stale calculated'),
-  noUnallocated: mutant('        unallocated: complete && left !== null ? left / 100 : null,', '        unallocated: null,', 'no unallocated'),
+  noUnallocated: mutant('        unallocated: !atBalance && complete && left !== null ? left / 100 : null,', '        unallocated: null,', 'no unallocated'),
   oneAccount: mutant('    const stock = funding && funding.stock && funding.stock.reportedStock;',
     "    const first = funding && funding.stock && funding.stock.reportedStock;\n"
     + "    const stock = first && { ...first, amount: first.amount - 24 };", 'one account'),
   currentOnly: mutant("    if (role !== 'current' && role !== 'next') return null;", "    if (role !== 'current') return null;", 'current only'),
-  ownTrustOnly: mutant('      running = stackWeakerTrust(running, item.trust);', '      running = stackWeakerTrust(balance.trust, item.trust);', 'own trust only'),
+  ownTrustOnly: mutant("      running = stackWeakerTrust(running, hold > 0 ? 'estimated' : item.trust);", "      running = stackWeakerTrust(balance.trust, hold > 0 ? 'estimated' : item.trust);", 'own trust only'),
   paidKept: mutant("      .filter(row => row && typeof row.key === 'string' && row.paymentStatus !== 'paid')",
     "      .filter(row => row && typeof row.key === 'string')", 'paid kept'),
   noUnresolved: mutant("      ...(funding && Array.isArray(funding.unresolved) ? funding.unresolved : [])];", '];', 'no unresolved'),
   neverLeaves: mutant(OFF_CARD, "    const offCard = new Set();", 'never leaves'),
   // The defect #1802 repairs: leaving from the pay period that contains the date.
   leavesInItsPeriod: mutant(OFF_CARD,
-    "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && item.date <= periodEnd).map(item => item.key));", 'leaves in its period'),
+    "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && !finishedWithTaggedSpend(item) && item.date <= periodEnd).map(item => item.key));", 'leaves in its period'),
   leavesOnDate: mutant(OFF_CARD,
-    "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && item.date < shownOn).map(item => item.key));", 'leaves on date'),
+    "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && !finishedWithTaggedSpend(item) && item.date < shownOn).map(item => item.key));", 'leaves on date'),
   leavesLate: mutant(CUTOFF, "    return isCommitment && occurrenceKey === 'christmas-2026@2026-12-25' ? '2027-01-10' : addDays(date, 15);", 'leaves late'),
   // The card keeping a cutoff of its own instead of the tally's (lead ruling on #1805: one cutoff for both).
   ownCutoff: mutant(OFF_CARD,
-    "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && savingsOccurrenceCutoff(null, item.date, false) < shownOn).map(item => item.key));", 'own cutoff'),
+    "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && !finishedWithTaggedSpend(item) && savingsOccurrenceCutoff(null, item.date, false) < shownOn).map(item => item.key));", 'own cutoff'),
   // The next card reads its own start, not today.
   nextReadsToday: mutant("    const shownOn = role === 'current' ? financialDate(asOf) : typeof view.start === 'string' ? view.start : null;",
     "    const shownOn = financialDate(asOf);", 'next reads today'),
@@ -479,16 +480,20 @@ console.log('7. The card pours the reported total as is (owner ruling, Dale 2026
     && JSON.stringify(goals(unpaid.s)) === JSON.stringify([['commitment:trip', 100, 100], ['commitment:gift', 600, 600]])
     && unpaid.s.totals.balance === 1000 && unpaid.s.totals.unallocated === 300,
     '(a) an unpaid card charge for a goal: the allocator withholds, the card pours the reported total as is', JSON.stringify(pick(unpaid.s)));
-  // (b) One transfer between the two savings accounts held in both reported balances (the repository's fixture): the
-  // allocator withholds; the card pours the reported total, 200, as is: near 60, home 24, far 116 of 170 -> club
-  // 176 / 230, home 24 / 24, nothing left.
+  // (b) One transfer between the two savings accounts held in both reported balances (the repository's fixture:
+  // pool A 100 dated 10-06, pool B 100 dated 10-08, a posted 100 transfer between them on 10-07). Hand value: the
+  // honest grand total is 100 or 200 and the ledger cannot prove which, so there is no balance to pour. TL ruling
+  // 2026-12-19 09:35 PT (R40/SAVB): the same transfer in both Savings balances withholds the whole Stack card:
+  // balance, every goal's saved and needed, and Unallocated are null (never 200 poured twice, never 0); the goal
+  // names stay on the card and every figure is unavailable.
   {
     const x = require('./fixtures/savings-transfer-cutoffs')('double-count');
     const advice = shipped.F.recommend(x.plan, x.asOf, { ...x.opts, debts: x.debts || [] });
     const s = sav(byRole(advice, 'current')[0]);
-    ok(advice.savingsFunding.goalAllocation.status === 'unavailable' && s.totals.balance === 200
-      && JSON.stringify(goals(s)) === JSON.stringify([['group:club', 176, 230], ['yearly-bill:home-cost', 24, 24]]) && s.totals.unallocated === 0,
-    '(b) one transfer in both balances: the allocator withholds, the card pours the reported 200 as is', JSON.stringify(pick(s)));
+    ok(advice.savingsFunding.goalAllocation.status === 'unavailable' && s.totals.balance === null
+      && JSON.stringify(goals(s)) === JSON.stringify([['group:club', null, null], ['yearly-bill:home-cost', null, null]]) && s.totals.unallocated === null
+      && s.items.every(x => x.trust === 'unavailable'),
+    '(b) one transfer in both balances: the same transfer in both Savings balances withholds the whole card (balance, goals, Unallocated null; names kept)', JSON.stringify(pick(s)));
   }
   // Control: no purchase, the same 1,000 as is: trip 600, gift 400, nothing left.
   const none = engine(shipped, linked(1000, '2026-10-10', []));

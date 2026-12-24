@@ -9,7 +9,7 @@
  *   (c) the payroll rule is not the plain shape (a posting-date rule or a
  *       settlement mode), which the matcher's late cover does not read.
  * Removing the hold-off blanks the plan in each (checked by mutation), so it is
- * narrowed and named here, not deleted. Naming Dale's pay item (BACKLOG) is the
+ * narrowed and named here, not deleted. Naming owner name N1's pay item (BACKLOG) is the
  * closure step, when Lunch Money's own pairing decides these.
  *
  * Path: invented raw Lunch Money payload -> scripts/live-plan.js (acceptance
@@ -57,6 +57,7 @@ function serve(dates, { amounts = {}, rule = {}, extraIncome = [], extraRules = 
   const view = adv.payPeriodViews.find(v => v.start === '2026-10-23');
   out.pay = (view.income.find(i => i.id === 'payroll') || {}).status;
   out.incomeTrust = current.incomeTrust;
+  out.incomeTotal = current.incomeTotal; // RP-PLAN: read by the 3.1-3 count-once check in section 3
   return out;
 }
 const heldOff = s => s.live && same(s.settled, ['2026-10-09@2026-10-09']) && s.pay === 'relied-upon'
@@ -95,8 +96,18 @@ console.log('3. Outside the hold-off: still holds, as on main');
 {
   ok(!serve(['2026-10-22', '2026-10-24'], { amounts: { '2026-10-24': 300 } }).live,
     'a late credit that is not the exact pay, beside an early one, still holds the plan');
-  ok(!serve(['2026-10-27'], { rule: { settlesWhen: 'exact-scheduled-amount' } }).live,
-    'two business days late under a non-plain rule still holds the plan');
+  // RP-PLAN re-point (was: '... still holds the plan', i.e. operatingPlan 'unavailable', a whole-display hold). Replaced by:
+  // owner decision (Atlas must not go blank) + Amendment 3.1-1 (uncertainty stays local) + 3.1-3 (evidence counts once; no
+  // destination from amount/date alone). Hand derivation from the invented world (1400 every second Friday: Oct 9, Oct 23;
+  // plan date Tue Oct 27): the Oct 27 credit is 2 business days after the Oct 23 payday, so nothing settles Oct 23 from it
+  // (settled stays ['2026-10-09@2026-10-09']), the Oct 23 payroll row is not received, the plan stays live, and the period's
+  // income is 1400 once (never 1400 + 1400 = 2800), estimated, never calculated.
+  const twoLate = serve(['2026-10-27'], { rule: { settlesWhen: 'exact-scheduled-amount' } });
+  ok(twoLate.live && same(twoLate.settled, ['2026-10-09@2026-10-09']) && twoLate.pay !== 'received'
+    && twoLate.incomeTrust === 'estimated',
+    'two business days late under a non-plain rule: the plan stays live (never blank), nothing settles Oct 23, income estimated',
+    JSON.stringify(twoLate));
+  ok(twoLate.incomeTotal === 1400, 'two business days late: the credit is counted once (1400, never 2800; 3.1-3)', String(twoLate.incomeTotal));
 }
 
 if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }

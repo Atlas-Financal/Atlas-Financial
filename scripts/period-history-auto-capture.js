@@ -50,14 +50,11 @@ const SLOT_WINDOW_MS = TICK_MS;
 const MAX_PROVIDER_ATTEMPTS_PER_DAY = SLOT_HOURS.length;
 const HOUSEHOLD_TIME_ZONE = 'America/Vancouver';
 const OBSERVATION_TIMEOUT_MS = 150000;
-const WORKER_TIMEOUT_MS = 240000;
+const WORKER_TIMEOUT_MS = SessionGate.SAVE_LIMIT_MS;
 const SAVED = new Set(['appended', 'duplicate', 'already-captured']);
 
 function enabled(env) { return !!env && env[FLAG] === 'on' && env[Capture.FLAG] === 'on'; }
-function code(error, fallback) {
-  const value = error && (error.code || error.message);
-  return typeof value === 'string' && /^history-[a-z-]+$/.test(value) ? value : fallback;
-}
+const { code, known, YIELDED } = Capture;
 function dayBefore(day) { return new Date(Date.parse(day + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10); }
 const isDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 
@@ -105,11 +102,11 @@ async function observeLive(canonical, env, signal) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), OBSERVATION_TIMEOUT_MS);
   if (signal) { if (signal.aborted) controller.abort(); else signal.addEventListener('abort', () => controller.abort(), { once: true }); }
-  let check = null;
+  let check = null, data = null;
   try {
-    await Live.applyForServer(canonical, env, { signal: controller.signal, onObservation: value => { check = value; } });
+    data = await Live.applyForServer(canonical, env, { signal: controller.signal, onObservation: value => { check = value; } });
   } finally { clearTimeout(timer); }
-  return check;
+  return check && { ...check, data };
 }
 async function openArchive(env) {
   return require('./private-period-history-postgres').openPeriodHistoryPostgres({ env });
@@ -122,16 +119,20 @@ async function openArchive(env) {
 // connect while it is held, is refused before any provider request, and once
 // the session ends finds the closing already saved. Exported for tests;
 // production reaches it only through the worker below. Never throws.
-async function runOnce({ canonical, env, period, windowStart, openStore = () => openArchive(env), observe = observeLive,
+// `known`: what the server had shown of the period (server-live-refresh closeKnown); its rule is the refresh's (closeGap).
+async function runOnce({ canonical, env, period, windowStart, known, readShared, openStore = () => openArchive(env), observe = observeLive,
   buildInput = Capture.inputFor, now } = {}) {
   const History = require('./private-period-history');
-  let store = null;
+  let store = null, rows = [], earlierCloses;
   try {
     if (!period || !isDay(period.start) || !isDay(period.end)
       || typeof windowStart !== 'string' || Number.isNaN(Date.parse(windowStart))) return { closing: 'not-due', provider: false };
+    const shared = known && await (readShared || require('./retained-picture-store').readShared)(env);
     try {
       store = await openStore();
-      if ((await store.read()).some(row => sameKey(row, period))) return { closing: 'already-captured', provider: false };
+      rows = await store.read();
+      if (rows.some(row => sameKey(row, period))) return { closing: 'already-captured', provider: false };
+      earlierCloses = await require('./period-history-read').earlierCloses(store, rows);
     } catch (error) { return { closing: code(error, 'history-store-unavailable'), provider: false }; }
     // The archive session is the cross-instance lock, so the observation lives
     // only while this instance holds it. The connection owner calls onLoss
@@ -162,13 +163,26 @@ async function runOnce({ canonical, env, period, windowStart, openStore = () => 
     let candidate;
     try {
       const input = buildInput(canonical, check.evidence.payload, env);
-      candidate = History.captureClosing(input, now ? { now } : {});
+      candidate = History.captureClosing({ ...input, earlierCloses }, now ? { now } : {});
     } catch (error) {
       const c = code(error, 'history-capture-failed');
       return { closing: ['history-closing-date-invalid', 'history-closing-period-unavailable'].includes(c) ? 'not-due' : c, provider: true };
     }
     const named = candidate.content && candidate.content.period;
     if (!named || named.start !== period.start || named.end !== period.end) return { closing: 'not-due', provider: true };
+    // What was not good enough to display is not good enough to save (TL
+    // ruling D15): a close whose own source completeness is not complete is a
+    // provisional incomplete close, and that does not count as saved history.
+    // Save nothing; the period stays without a close, so the next window (or a
+    // later clean refresh offer) can still save a complete one.
+    const completeness = candidate.content.sourceCompleteness;
+    if (!completeness || completeness.status !== 'complete') return { closing: 'history-closing-incomplete', provider: true };
+    if (known) {
+      const Memory = require('./server-observation-memory');
+      if (Capture.mustWait(check.data ? Memory.closeGap(known, Memory.periodPurchases(check.data), shared) : 'unseen', rows)) {
+        return { closing: 'history-closing-incomplete', provider: true };
+      }
+    }
     try {
       const appended = await store.append({ enabled: true, candidate });
       return { closing: appended && typeof appended.status === 'string' ? appended.status : 'history-capture-failed', provider: true };
@@ -181,37 +195,41 @@ async function runOnce({ canonical, env, period, windowStart, openStore = () => 
 }
 
 if (!isMainThread && workerData && workerData.periodHistoryAutoCapture === true) {
-  runOnce({ canonical: workerData.canonical, env: process.env, period: workerData.period, windowStart: workerData.windowStart })
+  runOnce({ canonical: workerData.canonical, env: process.env, period: workerData.period, windowStart: workerData.windowStart,
+    known: workerData.known })
     .then(message => parentPort.postMessage(message));
 }
 
 // Main-thread owner: one attempt at a time, the session gate shared with the
 // archive read and the capture-on-refresh writer, and the per-day bound.
-function create({ env = process.env, loadCanonical, clock = () => Date.now(), log = line => console.log(line),
+function create({ env = process.env, loadCanonical, closeKnown, clock = () => Date.now(), log = line => console.log(line),
   run, spawn, workerTimeoutMs = WORKER_TIMEOUT_MS, gate = SessionGate.shared } = {}) {
   const Forecast = require('../public/forecast');
   const bootedAt = clock();
   let running = false, savedKey = null, triedSlot = null;
   const makeWorker = spawn || (data => new Worker(__filename, { workerData: { periodHistoryAutoCapture: true, ...data }, env }));
   // Resolves only once the worker has exited, so the caller holds the session
-  // gate for as long as the worker can touch the archive. A timed-out worker
-  // is terminated and waited for, never left running.
+  // gate for as long as the worker can touch the archive. A worker that timed
+  // out, or that a starting refresh stops, is terminated and waited for, never
+  // left running; if stopping it fails, only its own exit ends the wait.
+  let stop = null;
   const launch = run || (data => new Promise(resolve => {
     let worker, timer, message = null, settled = false;
     const finish = () => { if (settled) return; settled = true; clearTimeout(timer); resolve(message); };
+    stop = closing => {
+      message ||= { closing, provider: true }; // a result that is there stays, but its worker must end too
+      Promise.resolve().then(() => worker.terminate()).then(finish, () => {});
+    };
     try {
       worker = makeWorker(data);
-      timer = setTimeout(() => {
-        message = { closing: 'history-capture-timeout', provider: true };
-        Promise.resolve().then(() => worker.terminate()).catch(() => {}).then(finish);
-      }, workerTimeoutMs);
+      timer = setTimeout(() => stop('history-capture-timeout'), workerTimeoutMs);
       worker.once('message', value => { if (!message) message = value; });
       worker.once('error', () => {});
       worker.once('exit', finish);
     } catch (_) { finish(); }
   }));
   async function tick() {
-    let release = null, mine = false;
+    let release = null, mine = false, yielded = false;
     try {
       if (!enabled(env)) return 'disabled';
       if (running) return 'busy';
@@ -227,19 +245,22 @@ function create({ env = process.env, loadCanonical, clock = () => Date.now(), lo
       if (!slot) return 'outside-window';
       if (bootedAt > slot.opened) return 'started-mid-window';
       if (slot.key === triedSlot) return 'window-used';
-      release = gate.tryAcquire();
+      if (gate.afterRefresh?.()) return 'busy';
+      release = gate.tryAcquire(() => stop && stop(YIELDED));
       if (!release) return 'busy';
       running = mine = true;
       triedSlot = slot.key;
       let outcome = null;
-      try { outcome = await launch({ canonical, period, windowStart: new Date(slot.opened).toISOString() }); } catch (_) { outcome = null; }
+      try { outcome = await launch({ canonical, period, windowStart: new Date(slot.opened).toISOString(),
+        ...(closeKnown ? { known: closeKnown(canonical, env, period.end) } : {}) }); } catch (_) { outcome = null; }
       const provider = !outcome || outcome.provider !== false;
-      const closing = outcome && typeof outcome.closing === 'string' ? outcome.closing : 'history-capture-failed';
+      const closing = known(outcome?.closing);
+      yielded = closing === YIELDED;
       if (SAVED.has(closing)) savedKey = key;
       log(JSON.stringify({ type: 'period-history-auto-capture', closing, provider }));
       return closing;
     } catch (_) { return 'failed'; }
-    finally { if (mine) running = false; if (release) release(); }
+    finally { if (mine) running = false; if (release) release(yielded); }
   }
   return Object.freeze({ tick });
 }

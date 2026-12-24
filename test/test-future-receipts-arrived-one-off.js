@@ -2,6 +2,7 @@
 // "Future receipts in this period" must not list a planned one-off that has
 // already arrived (an early, exact-amount credit settled it; its cash is in
 // the opening). Invented ledger only. Source: PR #927 additional finding.
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
 const fx = require('./fixtures/savings-daily-allocation-contract');
@@ -18,7 +19,7 @@ function fromToday(arrived) {
       atlasAccountId: 'chequing-a', accountRole: 'household-cash', categoryLabel: 'Reimbursement',
       displayedPayee: 'Invented sender', originalMerchant: 'Invented sender' });
   }
-  const advice = F.recommend(input.plan, input.asOf, { ...input.opts, debts: [] });
+  const advice = recommendWithInventedCards(F, input.plan, input.asOf, { ...input.opts, debts: [] });
   const current = advice.payPeriodViews.find(row => row.timelineRole === 'current');
   return { current, packet: current.fromTodayFunding,
     row: (current.otherIncome?.items || []).find(r => r.id === 'one-off') };

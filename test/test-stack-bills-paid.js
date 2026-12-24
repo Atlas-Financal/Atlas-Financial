@@ -12,6 +12,10 @@
  * (ATLAS REVIEWER 2, 7053664784). A later period can still read 0. The card prints paid / owed and fills its bar
  * through the shell's shared barWidth.
  *
+ * A payment below the plan pays a bill only when the ledger ties it (the recurring link, the bill's note, or its own payment
+ * history): the bill is then paid at what left the account (OD-050), a pending one too (OD-089). An untied payment pays
+ * nothing. A bill marked fixed keeps its remainder and is not checked; the piece that has posted counts in Bills paid.
+ *
  * Proof, independent of the publisher: invented acceptance-harness households with two Bills rows, hydro 90 and
  * internet 60, both in the Oct 9-22 period, their answers worked by hand; the Budget-surface household with a paid
  * mortgage (Bills paid stays 0); every invented figures input, through the real card; the trust rules on hand-built
@@ -74,52 +78,86 @@ const checkedCents = (view, h) => {
 
 // ---- 1. Invented households, answers by hand ----
 console.log('1. Two Bills rows, hydro 90 (Oct 12) and internet 60 (Oct 13), in the Oct 9-22 period');
-const HYDRO = { id: 'hydro', label: 'Invented hydro', amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed', payee: 'Invented hydro' };
-const NET = { id: 'internet', label: 'Invented internet', amount: 60, frequency: 'monthly', day: 13, confidence: 'confirmed', payee: 'Invented internet' };
+// Rule 2 (TL ruling, MIG-C4 item 7): a name alone never settles a bill. Each bill names its Lunch Money item, and a payment that
+// settles it carries the ledger's deliberate item link ("item: <name>" note, Grok rule 4); `pay` alone is a payee-name-only row.
+const HYDRO = { id: 'hydro', label: 'Invented hydro', amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed', payee: 'Invented hydro',
+  rule: { lunchMoneyItemNames: ['Invented hydro'], lunchMoneyRecurringIds: ['7001'] } };
+const NET = { id: 'internet', label: 'Invented internet', amount: 60, frequency: 'monthly', day: 13, confidence: 'confirmed', payee: 'Invented internet',
+  rule: { lunchMoneyItemNames: ['Invented internet'] } };
 const pay = (payee, date, amount, extra = {}) => H.lm({ date, amount, category: 'Utilities', account: 'chequing-a', payee, ...extra });
-function world(Forecast, payments, packetOf = p => p, start = '2026-10-09', extraPayments = []) {
+const paidTo = (payee, date, amount, extra = {}) => pay(payee, date, amount, { ...extra, notes: 'item: ' + payee + (extra.notes ? ';\n' + extra.notes : '') });
+// The ledger's other deliberate tie, the "bill paid: <item>" note line: it links a payment of another amount than the plan too
+// (the item note's amount gate does not apply), so a differing posted payment is the bill's, posted-differs until Grok Bot verifies it.
+const billPaid = (payee, date, amount, extra = {}) => pay(payee, date, amount, { ...extra, notes: 'bill paid: ' + payee + (extra.notes ? '\n' + extra.notes : '') });
+function world(Forecast, payments, packetOf = p => p, start = '2026-10-09', extraPayments = [], { fixed = false } = {}) {
   const w = H.baseWorld(); w.bills = [HYDRO, NET];
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }), ...payments, ...extraPayments];
   const o = H.observe(w); if (o.error) throw o.error;
+  // No history derives the fixed flag, so a fixed bill carries it on the served plan.
+  if (fixed) o.plan.bills.find(b => b.id === 'hydro').amountFixed = true;
   const packet = packetOf(o.packet);
   const rec = Forecast.recommend(o.plan, w.asOf, packet ? { currentPeriodActuals: packet } : {});
   return rec.payPeriodViews.find(v => v.start === start);
 }
 const CASES = [
-  // [label, payments, paid, trust, checked rows]
-  ['all paid: both posted at their planned amount', [pay('Invented hydro', '2026-10-12', 90), pay('Invented internet', '2026-10-13', 60)], 150, 'calculated', ['hydro', 'internet']],
+  // [label, payments, paid, trust (null: no rule states it), checked rows, Bills owed (150 unless stated), earlier payments]
+  ['all paid: both posted at their planned amount', [paidTo('Invented hydro', '2026-10-12', 90), paidTo('Invented internet', '2026-10-13', 60)], 150, 'calculated', ['hydro', 'internet']],
   ['none paid: no payment seen (a known 0, calculated)', [], 0, 'calculated', []],
-  ['some paid with one pending: hydro posted 90, internet pending 60', [pay('Invented hydro', '2026-10-12', 90), pay('Invented internet', '2026-10-13', 60, { pending: true })], 90, 'calculated', ['hydro']],
-  ['a posted payment of another amount is not paid: hydro posted 40, internet posted 60', [pay('Invented hydro', '2026-10-12', 40), pay('Invented internet', '2026-10-13', 60)], 60, 'calculated', ['internet']],];
+  ['some paid with one pending: hydro posted 90, internet pending 60', [paidTo('Invented hydro', '2026-10-12', 90), pay('Invented internet', '2026-10-13', 60, { pending: true })], 90, 'calculated', ['hydro']],
+  ['a posted 40 tied by its note is paid at 40: hydro 40, internet posted 60', [billPaid('Invented hydro', '2026-10-12', 40), paidTo('Invented internet', '2026-10-13', 60)], 100, 'calculated', ['hydro', 'internet'], 100],
+  // Rule 2 (hand value): the same two payments at their planned amounts, tied by payee name only, settle nothing: paid 0 of 150.
+  ['rule 2: both posted at plan with the payee name only, no item link', [pay('Invented hydro', '2026-10-12', 90), pay('Invented internet', '2026-10-13', 60)], 0, 'calculated', []],
+  ['a posted 40 tied by the recurring link is paid at 40', [pay('Invented hydro', '2026-10-12', 40, { raw: { recurring_id: 7001 } }), paidTo('Invented internet', '2026-10-13', 60)], 100, 'calculated', ['hydro', 'internet'], 100],
+  ['a posted 40 that nothing ties pays nothing', [pay('Invented hydro', '2026-10-12', 40), paidTo('Invented internet', '2026-10-13', 60)], 60, 'calculated', ['internet']],
+  ['a posted 40 against three earlier payments of 90 is not tied by history', [pay('Invented hydro', '2026-10-12', 40), paidTo('Invented internet', '2026-10-13', 60)], 60, 'calculated', ['internet'], 150,
+    ['2026-07-12', '2026-08-12', '2026-09-12'].map(date => paidTo('Invented hydro', date, 90))],
+  // A pending amount can still change until it posts, so its trust is 'estimated'; the money and the paid mark are as posted.
+  ['a pending 40 tied by its note is paid at 40', [billPaid('Invented hydro', '2026-10-12', 40, { pending: true }), paidTo('Invented internet', '2026-10-13', 60)], 100, 'estimated', ['hydro', 'internet'], 100],
+  ['a pending 40 that nothing ties pays nothing', [pay('Invented hydro', '2026-10-12', 40, { pending: true }), paidTo('Invented internet', '2026-10-13', 60)], 60, 'calculated', ['internet']],
+];
 // #1497: Grok Bot's "bill verified" note confirms a differing posted payment, counted at what was paid (hydro 40): it is
 // checked and paid, and owed follows the counted amount (40 + 60 = 100).
 {
-  const v = world(F, [pay('Invented hydro', '2026-10-12', 40, { notes: 'bill verified' }), pay('Invented internet', '2026-10-13', 60)]);
+  const v = world(F, [billPaid('Invented hydro', '2026-10-12', 40, { notes: 'bill verified' }), paidTo('Invented internet', '2026-10-13', 60)]);
   const b = v.stackSummary.bills, h = billsCard(v);
   ok(b.other === 100 && b.paid === 100 && b.paidTrust === 'calculated', 'a "bill verified" hydro posted 40 is paid at 40: paid 100 of 100', JSON.stringify(b));
   ok(checkedCents(v, h) === 10000 && headOf(h) === 'Bills $100 / $100', 'the card checks both rows and prints "Bills $100 / $100"', headOf(h));
+  // Rule 2 (hand value): Grok Bot's note carries no bill name, so on payee-name-only rows it links nothing: Bills stays 90 + 60 = 150, paid 0.
+  const n = world(F, [pay('Invented hydro', '2026-10-12', 40, { notes: 'bill verified' }), pay('Invented internet', '2026-10-13', 60)]);
+  const nb = n.stackSummary.bills, nh = billsCard(n);
+  ok(nb.other === 150 && nb.paid === 0 && nb.paidTrust === 'calculated' && checkedCents(n, nh) === 0 && headOf(nh) === 'Bills $0 / $150',
+    'rule 2: a "bill verified" note on payee-name-only rows settles nothing: paid 0 of 150', JSON.stringify(nb));
 }
-function caseResult(Forecast, payments, cards = CARDS) {
-  const v = world(Forecast, payments);
+function caseResult(Forecast, payments, cards = CARDS, extraPayments = [], opts = {}) {
+  const v = world(Forecast, payments, p => p, '2026-10-09', extraPayments, opts);
   const b = v && v.stackSummary && v.stackSummary.bills;
   const h = billsCard(v, cards);
   return { v, b, h, head: headOf(h), bar: barOf(h), checked: (v.bills || []).filter(r => r.stackBillPart === 'other' && r.stackBillPaid).map(r => r.id),
     checkedOnCard: checkedCents(v, h) };
 }
-for (const [label, payments, paid, trust, checked] of CASES) {
-  const r = caseResult(F, payments);
-  ok(r.b && r.b.other === 150 && r.b.paid === paid && r.b.paidTrust === trust && !('paidReason' in r.b),
-    `${label}: paid ${paid} of 150, ${trust}`, JSON.stringify(r.b));
+for (const [label, payments, paid, trust, checked, owed = 150, earlier = []] of CASES) {
+  const r = caseResult(F, payments, CARDS, earlier);
+  ok(r.b && r.b.other === owed && r.b.paid === paid && r.b.paidTrust === trust && !('paidReason' in r.b),
+    `${label}: paid ${paid} of ${owed}, ${trust}`, JSON.stringify(r.b));
   ok(JSON.stringify(r.checked) === JSON.stringify(checked), `${label}: the checked rows are ${checked.join(', ') || 'none'}`, JSON.stringify(r.checked));
   ok(r.checkedOnCard === cents(paid), `${label}: paid is exactly the sum of the rows the card checks`, `${r.checkedOnCard / 100} / ${paid}`);
-  const want = `Bills $${paid} / $150`;
+  const want = `Bills $${paid} / $${owed}`;
   ok(r.head === want, `${label}: the head prints "${want}"`, r.head);
-  ok(Number(r.bar) === paid / 150 * 100, `${label}: the bar fills ${paid}/150`, r.bar);
+  ok(Number(r.bar) === paid / owed * 100, `${label}: the bar fills ${paid}/${owed}`, r.bar);
+}
+// A fixed bill keeps its remainder: the noted 40 on the fixed 90 does not check it, and the whole 90 stays in Bills owed.
+const FIXED = [billPaid('Invented hydro', '2026-10-12', 40), paidTo('Invented internet', '2026-10-13', 60)];
+{
+  const r = caseResult(F, FIXED, CARDS, [], { fixed: true });
+  const hydro = r.v.bills.find(row => row.id === 'hydro');
+  ok(r.b.other === 150 && r.b.paid === 100 && r.b.paidTrust === 'calculated' && JSON.stringify(r.checked) === '["internet"]'
+    && r.checkedOnCard === 6000 && r.head === 'Bills $100 / $150' && hydro.remaining === 50,
+  'a noted 40 on a fixed 90 bill: 50 still held, not checked, the posted 40 counts: paid 100 of 150', JSON.stringify([r.b.paid, r.b.other, r.checked, hydro.remaining, r.head]));
 }
 
 // ---- 1b. Partial period coverage and the unread-ledger guard ----
 console.log('1b. Incomplete period coverage: checked payments stand; an unread zero is withheld');
-const BOTH = [pay('Invented hydro', '2026-10-12', 90), pay('Invented internet', '2026-10-13', 60)];
+const BOTH = [paidTo('Invented hydro', '2026-10-12', 90), paidTo('Invented internet', '2026-10-13', 60)];
 const shortenedWindow = p => ({ ...p, coverageStart: '2026-10-11' });
 const partialRead = Forecast => world(Forecast, BOTH, shortenedWindow);
 const hasEstimatedPaid = bills => bills.other === 150 && bills.paid === 150
@@ -152,7 +190,7 @@ for (const [label, packetOf, start] of UNREAD) {
 }
 {
   // A past period inside the window, its hydro posted at plan on Sep 12: paid shows it.
-  const v = world(F, BOTH, p => p, '2026-09-11', [pay('Invented hydro', '2026-09-12', 90)]), b = v.stackSummary.bills;
+  const v = world(F, BOTH, p => p, '2026-09-11', [paidTo('Invented hydro', '2026-09-12', 90)]), b = v.stackSummary.bills;
   ok(b.other === 150 && b.paid === 90 && b.paidTrust === 'calculated', 'a past period inside the window shows its posted payment (90 of 150)', JSON.stringify(b));
   // A later period (Nov 6-19) owes both bills and cannot have paid them yet: 0 with the split's own trust.
   const later = world(F, BOTH, p => p, '2026-11-06').stackSummary.bills;
@@ -253,36 +291,20 @@ const runPaid = (Forecast, rows, bills = { other: rows.filter(r => r.stackBillPa
 // ---- 5. Mutants ----
 console.log('5. Mutants');
 {
-  const PAID_FILTER = "    const paid = rows.filter(row => row.stackBillPaid);";
-  const allRows = compile(replaceOnce(SOURCE, PAID_FILTER, '    const paid = rows;', 'all rows'));
+  // The filter and its sum: a part-paid row adds its posted piece, a paid row its amount.
+  const PAID_FILTER = "    const paid = rows.filter(row => row.stackBillPaid || piece(row));\n"
+    + "    const cents = paid.reduce((sum, row) => sum + stackCents(row.stackBillPaid ? row.stackBillAmount : row.actual), 0);";
+  const allRows = compile(replaceOnce(SOURCE, PAID_FILTER,
+    '    const paid = rows;\n    const cents = paid.reduce((sum, row) => sum + stackCents(row.stackBillAmount), 0);', 'all rows'));
   ok(caseResult(allRows, CASES[1][1]).b.paid === 150, 'counting every Bills row as paid is caught (none paid reads 150)');
-  // A short sorted pending payment (note-tied, under the plan) publishes evidence 'pending' and stays out of Bills paid.
-  // An unsorted full pending publishes 'none', the same word as no payment, so it cannot show this mutant.
-  const shortPending = [
-    pay('Invented hydro', '2026-10-12', 90),
-    pay('Invented internet', '2026-10-13', 40, { pending: true, notes: 'bill paid: Invented internet' }),
-  ];
-  function sortedPartialView(Forecast) {
-    const w = H.baseWorld();
-    w.bills = [HYDRO, { ...NET, rule: { lunchMoneyItemNames: ['Invented internet'] } }];
-    w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }), ...shortPending];
-    const o = H.observe(w); if (o.error) throw o.error;
-    const rec = Forecast.recommend(o.plan, w.asOf, { currentPeriodActuals: o.packet });
-    return rec.payPeriodViews.find(v => v.start === '2026-10-09');
-  }
-  function sortedPartialResult(Forecast, cards = CARDS) {
-    const v = sortedPartialView(Forecast);
-    const b = v && v.stackSummary && v.stackSummary.bills;
-    const h = billsCard(v, cards);
-    return { v, b, h, checkedOnCard: checkedCents(v, h) };
-  }
-  const shortLive = sortedPartialResult(F);
-  ok(shortLive.b && shortLive.b.paid === 90 && shortLive.v.bills.some(r => r.id === 'internet' && r.stackBillPaymentEvidence === 'pending' && r.stackBillPaid === false),
-    'a short sorted pending payment stays out of Bills paid', JSON.stringify(shortLive.b && { paid: shortLive.b.paid, internet: (shortLive.v.bills || []).filter(r => r.id === 'internet').map(r => [r.stackBillPaymentEvidence, r.stackBillPaid, r.stackBillAmount]) }));
-  const pending = compile(replaceOnce(SOURCE, "    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied' || evidence === 'sorted-pending';\n", "    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied' || evidence === 'sorted-pending' || evidence === 'pending';\n", 'pending'));
-  ok(sortedPartialResult(pending).b.paid === 150, 'counting a pending payment as paid is caught (some paid reads 150)');
-  const differs = compile(replaceOnce(SOURCE, "    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied' || evidence === 'sorted-pending';\n", "    return evidence !== 'none';\n", 'differs'));
-  ok(caseResult(differs, CASES[3][1]).b.paid === 150, 'counting a differing payment as paid is caught (it reads 150)');
+  // An untied pending payment (CASES[2]: internet 60, payee name only) publishes evidence 'pending' and stays out of Bills paid.
+  const untiedPending = caseResult(F, CASES[2][1]);
+  ok(untiedPending.b.paid === 90 && untiedPending.v.bills.some(r => r.id === 'internet' && r.stackBillPaymentEvidence === 'pending' && r.stackBillPaid === false),
+    'an untied pending payment stays out of Bills paid', JSON.stringify([untiedPending.b.paid, untiedPending.v.bills.filter(r => r.id === 'internet').map(r => [r.stackBillPaymentEvidence, r.stackBillPaid])]));
+  const pending = compile(replaceOnce(SOURCE, "    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied' || evidence === 'sorted-pending' || evidence === 'pending-category';\n", "    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied' || evidence === 'sorted-pending' || evidence === 'pending-category' || evidence === 'pending';\n", 'pending'));
+  ok(caseResult(pending, CASES[2][1]).b.paid === 150, 'counting an untied pending payment as paid is caught (it reads 150)');
+  const differs = compile(replaceOnce(SOURCE, "    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied' || evidence === 'sorted-pending' || evidence === 'pending-category';\n", "    return evidence !== 'none';\n", 'differs'));
+  ok(caseResult(differs, FIXED, CARDS, [], { fixed: true }).b.paid === 150, 'counting a fixed bill\'s short payment as the whole bill is caught (it reads 150)');
   const PART = "    const rows = (Array.isArray(view.bills) ? view.bills : []).filter(row => row && row.stackBillPart === 'other');";
   const anyPart = compile(replaceOnce(SOURCE, PART, "    const rows = (Array.isArray(view.bills) ? view.bills : []).filter(row => row && row.stackBillPart);", 'any part'));
   const d = fx.served({ mortgageObligation: true });
@@ -309,7 +331,7 @@ console.log('5. Mutants');
   ok(world(gateFuture, BOTH, p => p, '2026-11-06').stackSummary.bills.paid === null, 'gating a later period too is caught (it reads withheld, not 0)');
   // The card checks from its own rule (every matched payment) instead of Forecast's flag.
   const ownRule = loadCards(replaceOnce(fs.readFileSync(CARDS_FILE, 'utf8'), "var exact = r.stackBillPaid === true;", "var exact = r.stackBillPaymentEvidence !== 'none';", 'card rule'));
-  const r = sortedPartialResult(F, ownRule);
+  const r = caseResult(F, FIXED, ownRule, [], { fixed: true });
   ok(r.checkedOnCard !== cents(r.b.paid), 'a card check that is not Forecast\'s rule is caught (the checked rows no longer sum to paid)', `${r.checkedOnCard / 100} / ${r.b.paid}`);
 }
 

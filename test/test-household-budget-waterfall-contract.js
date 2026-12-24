@@ -257,14 +257,18 @@ console.log('=== 3. overspend deducts the full actual ===');
     'Forecast does not subtract plan + actual ($1,900)');
 }
 
+// Owner amendment 3.7 (rule R28, one pot): the period's deduction is max(total budgeted, total spent), not the
+// sum of per-row max(planned, spent): what one row overspends, or Other Spending uses, draws on another row's unused room first.
 console.log('=== 4. Other Spending actual is added once ===');
-{
-  const grocerySpent = 600;
+for (const { grocerySpent, hold, groceryHold } of [
+  { grocerySpent: 600, hold: 900, groceryHold: 650 }, // max(900, 600 + 250): Other fits the unused $300
+  { grocerySpent: 900, hold: 1150, groceryHold: 900 }, // max(900, 900 + 250): no room left, so all of Other is added
+]) {
   const otherSpent = 250;
-  const expectedHold = roundCent(Math.max(GROCERY_PLAN, grocerySpent) + otherSpent);
+  const expectedHold = roundCent(Math.max(GROCERY_PLAN, grocerySpent + otherSpent));
   const expectedAfter = roundCent(AFTER_BILLS - expectedHold);
-  ok(near(expectedHold, 1150) && near(expectedAfter, -1150),
-    'independent: $900 + $250 Other = $1,150; leftover −$1,150');
+  ok(near(expectedHold, hold) && near(expectedAfter, -hold),
+    `independent: max($900, $${grocerySpent} + $250 Other) = $${hold}; leftover −$${hold}`);
   const advice = recommend(isolatedPlan(), [
     groceryTx('tx-groc', grocerySpent),
     otherTx('tx-other', otherSpent),
@@ -273,12 +277,12 @@ console.log('=== 4. Other Spending actual is added once ===');
   const groc = budgetRow(active, 'groceries');
   const other = otherRow(active);
   assertAfterBills(active);
-  ok(groc && near(groc.hold, 900) && other && near(other.spent, otherSpent)
+  ok(groc && near(groc.hold, groceryHold) && other && near(other.spent, otherSpent)
       && near(other.hold, otherSpent) && other.planned == null,
-    'Other Spending has no planned reserve; hold equals actual $250');
+    `Other Spending has no planned reserve; hold equals actual $250 and groceries hold $${groceryHold}`);
   ok(near(active.budgetHold, expectedHold)
       && near(active.afterHouseholdBudget, expectedAfter),
-    'Balance After Deductions is −$1,150');
+    `Balance After Deductions is −$${hold}`);
 }
 
 console.log('=== 5. overspend plus Other Spending ===');
@@ -306,15 +310,13 @@ console.log('=== 6. multiple planned categories plus Other Spending ===');
   const fuelSpent = 200;
   const eatingSpent = 250;
   const otherSpent = 100;
-  const expectedHold = roundCent(
-    Math.max(GROCERY_PLAN, grocerySpent)
-    + Math.max(FUEL_PLAN, fuelSpent)
-    + Math.max(EATING_PLAN, eatingSpent)
-    + otherSpent
-  );
+  const expectedHold = roundCent(Math.max(
+    GROCERY_PLAN + FUEL_PLAN + EATING_PLAN,
+    grocerySpent + fuelSpent + eatingSpent + otherSpent
+  ));
   const expectedAfter = roundCent(AFTER_BILLS - expectedHold);
-  ok(near(expectedHold, 1675) && near(expectedAfter, -1675),
-    'independent: 1000+325+250+100 = $1,675; leftover −$1,675');
+  ok(near(expectedHold, 1550) && near(expectedAfter, -1550),
+    'independent: max(900+325+200, 1000+200+250+100) = $1,550; leftover −$1,550');
   const plan = isolatedPlan([
     { id: 'fuel', label: 'Fuel', class: 'essential', from: ['Fuel'], plannedPayday: 325, ownerLine: 'Fuel' },
     {
@@ -335,23 +337,23 @@ console.log('=== 6. multiple planned categories plus Other Spending ===');
   const eating = budgetRow(active, 'restaurants');
   const other = otherRow(active);
   assertAfterBills(active);
-  ok(groc && near(groc.hold, 1000) && fuel && near(fuel.hold, 325)
+  ok(groc && near(groc.hold, 1000) && fuel && near(fuel.hold, 200)
       && eating && near(eating.hold, 250)
       && other && near(other.hold, 100),
-    'each category uses max(planned, actual); Other uses actual');
+    'the overspent rows and Other hold their actual; Fuel lends its unused $125 and holds the $200 it spent');
   ok(near(active.budgetHold, expectedHold)
       && near(active.afterHouseholdBudget, expectedAfter),
-    'Forecast effective Household Budget deduction is independently $1,675');
+    'Forecast effective Household Budget deduction is independently $1,550');
 }
 
 console.log('=== 7. reclassification does not double-count ===');
 {
   const groceryBase = 850;
   const moving = 100;
-  const stateAHold = roundCent(Math.max(GROCERY_PLAN, groceryBase) + moving);
+  const stateAHold = roundCent(Math.max(GROCERY_PLAN, groceryBase + moving));
   const stateBHold = roundCent(Math.max(GROCERY_PLAN, groceryBase + moving));
-  ok(near(stateAHold, 1000) && near(stateBHold, 950),
-    'independent: unassigned $1,000; classified grocery $950');
+  ok(near(stateAHold, 950) && near(stateBHold, 950),
+    'independent: $950 whether the $100 is unassigned or classified as grocery');
   const stateA = recommend(isolatedPlan(), [
     groceryTx('tx-groc', groceryBase),
     otherTx('tx-move', moving),
@@ -359,9 +361,9 @@ console.log('=== 7. reclassification does not double-count ===');
   const a = period(stateA.defaultView, 'this-pay-period');
   const aGroc = budgetRow(a, 'groceries');
   const aOther = otherRow(a);
-  ok(aGroc && near(aGroc.hold, 900) && aOther && near(aOther.hold, 100)
+  ok(aGroc && near(aGroc.hold, 850) && aOther && near(aOther.hold, 100)
       && near(a.budgetHold, stateAHold),
-    'STATE A: unused grocery reserve $900 plus unassigned $100 = $1,000');
+    'STATE A: groceries $850 plus unassigned $100 = $950; the unused $50 was lent');
   const stateB = recommend(isolatedPlan(), [
     groceryTx('tx-groc', groceryBase),
     groceryTx('tx-move', moving),
@@ -555,15 +557,13 @@ console.log('=== 13. Protective spending reserve is Forecast budgetHold, not a p
   const fuelSpent = 200;
   const eatingSpent = 250;
   const otherSpent = 100;
-  const expectedHold = roundCent(
-    Math.max(GROCERY_PLAN, grocerySpent)
-    + Math.max(FUEL_PLAN, fuelSpent)
-    + Math.max(EATING_PLAN, eatingSpent)
-    + otherSpent
-  );
+  const expectedHold = roundCent(Math.max(
+    GROCERY_PLAN + FUEL_PLAN + EATING_PLAN,
+    grocerySpent + fuelSpent + eatingSpent + otherSpent
+  ));
   const expectedAfter = roundCent(AFTER_BILLS - expectedHold);
-  ok(near(expectedHold, 1675) && near(expectedAfter, -1675),
-    'independent: 1000+325+250+100 = $1,675; leftover −$1,675');
+  ok(near(expectedHold, 1550) && near(expectedAfter, -1550),
+    'independent: max(900+325+200, 1000+200+250+100) = $1,550; leftover −$1,550');
   const plan = isolatedPlan([
     { id: 'fuel', label: 'Fuel', class: 'essential', from: ['Fuel'], plannedPayday: 325, ownerLine: 'Fuel' },
     {

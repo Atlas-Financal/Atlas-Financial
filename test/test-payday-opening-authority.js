@@ -32,6 +32,7 @@
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const Live = require('../scripts/live-plan.js');
 const O = require('../scripts/provider-observe.js');
 const { sourceText } = require('./test-source-text');
@@ -134,7 +135,7 @@ function incomeRow(p, id) {
 }
 
 function recommend(plan, asOf, extra) {
-  return F.recommend(plan, asOf, Object.assign({
+  return recommendWithInventedCards(F, plan, asOf, Object.assign({
     targetBuffer: plan.defaults && plan.defaults.targetBuffer,
     debts: [],
   }, extra || {}));
@@ -481,7 +482,7 @@ function overlayReport(opts) {
 }
 
 function overlayAdvice(data) {
-  return F.recommend(data.plan, MID, {
+  return recommendWithInventedCards(F, data.plan, MID, {
     targetBuffer: data.plan.defaults && data.plan.defaults.targetBuffer,
     debts: data.debts || [],
     operatingPlan: data.liveOverlay && data.liveOverlay.operatingPlan,
@@ -948,7 +949,7 @@ console.log('\n=== 10. Designated savings in the gap does not change spendable p
   const options={...i.x.opts,weeklyVariable:0,debts:[],
     currentPeriodActuals:result.data.liveOverlay.currentPeriodActuals,
     observedCash:result.data.liveOverlay.observedCash,operatingPlan:result.data.liveOverlay.operatingPlan};
-  const a=F.recommend(result.data.plan,i.asOf,options);
+  const a=recommendWithInventedCards(F, result.data.plan,i.asOf,options);
   const close=(advice,start)=>{
     const view=advice.savingsFunding.periodViews.find(v=>v.start===start);
     return F.savingsFundingPublication(advice.savingsFunding,{asOf:i.asOf,advice,periodId:view.id}).forecastClosing;
@@ -970,13 +971,13 @@ console.log('\n=== 10. Designated savings in the gap does not change spendable p
       'earned snapshot restores conserved hypothetical future Savings at '+start);
   }
   const absent=fixture.clone(result.data.plan); delete absent.opening.paydaySnapshot;
-  const absentAdvice=F.recommend(absent,i.asOf,options), absentClose=close(absentAdvice,'2026-10-16');
+  const absentAdvice=recommendWithInventedCards(F, absent,i.asOf,options), absentClose=close(absentAdvice,'2026-10-16');
   ok(absentClose.status==='unavailable' && absentClose.stock===null
       && absentClose.reason==='No original payday cash observation supports the cycle bridge.',
     'missing original evidence still withholds future Savings; no from-today bypass');
   const conflict=fixture.clone(result.data.plan);
   conflict.opening.paydaySnapshot={periodStart:'2026-10-02',asOf:'2026-10-02',opening:independent+1};
-  const conflictClose=close(F.recommend(conflict,i.asOf,options),'2026-10-16');
+  const conflictClose=close(recommendWithInventedCards(F, conflict,i.asOf,options),'2026-10-16');
   ok(conflictClose.status==='unavailable' && conflictClose.stock===null
       && conflictClose.reason==='The original payday opening and posted operating legs do not reconcile to current cash.',
     'contradictory original cash still withholds future Savings');
@@ -991,7 +992,7 @@ console.log('\n=== 10. Designated savings in the gap does not change spendable p
       payload:fixture.payload(duplicate),accountMap:duplicate.accountMap});
     const duplicateOptions={...options,currentPeriodActuals:duplicateResult.data.liveOverlay.currentPeriodActuals,
       observedCash:duplicateResult.data.liveOverlay.observedCash,operatingPlan:duplicateResult.data.liveOverlay.operatingPlan};
-    const duplicateAdvice=F.recommend(duplicateResult.data.plan,duplicate.asOf,duplicateOptions);
+    const duplicateAdvice=recommendWithInventedCards(F, duplicateResult.data.plan,duplicate.asOf,duplicateOptions);
     ok(!duplicateResult.data.plan.opening.paydaySnapshot
         && duplicateAdvice.savingsFunding.period.status==='unavailable'
         && JSON.stringify(duplicate)===duplicateOriginal,
@@ -1151,7 +1152,7 @@ console.log('\n=== 11. dated cash opening keeps its first gap day after the 120-
       transactions: cutLedger.filter(tx => tx.date >= url.startDate && tx.date <= url.endDate),
     };
     const served = Live.fromObservation({ data: cutCanonical(), payload, accountMap: observeMap() });
-    const advice = F.recommend(served.data.plan, day, {
+    const advice = recommendWithInventedCards(F, served.data.plan, day, {
       targetBuffer: 0,
       debts: [],
       operatingPlan: served.data.liveOverlay && served.data.liveOverlay.operatingPlan,

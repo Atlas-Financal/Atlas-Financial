@@ -1,4 +1,5 @@
 'use strict';
+// RP-BUDGET re-point (amendment 3.1-1): see withoutSubtotal / the Fuel check below.
 // C1 (acceptance 7.6): a dropped household row withholds the one budget
 // category it belongs to, and every total that sums it, never a precise
 // figure missing the row. Any doubt about the row's category keeps main's
@@ -43,6 +44,32 @@ function totalsUnknown(r, why) {
   assert.ok(later.length > 0 && later.every(v => v.balanceAfterDeductionsTrust !== 'calculated'),
     why + ': the forward walk never reads the withheld hold as calculated');
 }
+// RP-BUDGET re-point, amendment rule 3.1-1 (uncertainty stays local: a partly known total is labelled Subtotal,
+// unsupported amounts show a dash). A localised drop now also publishes household.knownSubtotal (the known rows only)
+// and carries the known rows as evidence; the complete actual stays Unknown. The household block is therefore compared
+// with the global withhold on every figure except that Subtotal, its evidence (and includesPending) and its reason wording.
+const withoutSubtotal = h => {
+  const copy = JSON.parse(JSON.stringify(h));
+  delete copy.knownSubtotal;
+  // includesPending describes the known-row evidence list, which only the localised block carries.
+  if (copy.actual) { delete copy.actual.evidence; delete copy.actual.reason; delete copy.actual.includesPending; }
+  return copy;
+};
+function assertEvidence(local, global, amount, rows) {
+  assert.deepEqual(local.knownSubtotal, { amount, trust: 'estimated', completeness: 'partial',
+    reason: 'Known category rows only; a category observation is unavailable, so the complete actual is unknown.' });
+  assert.equal(local.actual.reason, 'A category observation or its trust is unavailable.');
+  assert.equal(local.actual.includesPending, false);
+  assert.deepEqual(local.actual.evidence.map(({ id, spent, otherSpending, recon }) =>
+    [id, spent, otherSpending, recon.map(tx => [tx.date, tx.amount, tx.pending])]), rows);
+  assert.equal(Object.hasOwn(global, 'knownSubtotal'), false);
+  assert.equal(global.actual.reason, 'Posted transaction evidence is incomplete. Current remaining amounts unavailable.');
+  assert.equal(Object.hasOwn(global.actual, 'includesPending'), false);
+  assert.equal(Object.hasOwn(global.actual, 'evidence'), false);
+}
+const dining = ['restaurants', 25.5, false, [['2026-10-12', 25.5, false]]];
+const groceries = ['groceries', 40, false, [['2026-10-10', 40, false]]];
+const other = ['other-spending', 0, true, []];
 let passed = 0;
 const check = (name, fn) => { fn(); passed++; console.log('  PASS  ' + name); };
 
@@ -80,7 +107,8 @@ const global = run([{ ...DROP, date: 'not-a-date' }]);
 check('totals equal the global withhold exactly', () => {
   for (const key of ['balanceAfterDeductions', 'balanceAfterDeductionsTrust', 'afterHouseholdBudget'])
     assert.deepEqual(local.period[key], global.period[key], key);
-  assert.deepEqual(local.period.budgetProgress.household, global.period.budgetProgress.household);
+  assert.deepEqual(withoutSubtotal(local.period.budgetProgress.household), withoutSubtotal(global.period.budgetProgress.household));
+  assertEvidence(local.period.budgetProgress.household, global.period.budgetProgress.household, 25.5, [dining, other]);
   assert.deepEqual([local.period.fromTodayFunding.status, local.period.fromTodayFunding.availableNow],
     [global.period.fromTodayFunding.status, global.period.fromTodayFunding.availableNow]);
   assert.equal(local.action.remainingClaim, global.action.remainingClaim);
@@ -165,9 +193,6 @@ for (const [name, budget, drop] of [
   ['named non-calendar category (Gifts budget row)',
     [{ id: 'gifts', label: 'Gifts', class: 'discretionary', plannedPayday: 50, confidence: 'confirmed', from: ['Gifts'] }],
     { ...DROP, category: 'Gifts', payee: 'Invented shop', originalName: 'INVENTED SHOP' }],
-  ['calendar category with no payday target (Fuel)',
-    [{ id: 'fuel', label: 'Fuel', class: 'essential', confidence: 'confirmed', from: ['Fuel'] }],
-    { ...DROP, category: 'Fuel', payee: 'Invented gas', originalName: 'INVENTED GAS' }],
 ]) {
   check(name + ': not localised by the printer; every total equals the global withhold', () => {
     const patch = w => w.budget.push(...budget);
@@ -183,6 +208,31 @@ for (const [name, budget, drop] of [
       [g.period.fromTodayFunding.status, g.period.fromTodayFunding.availableNow]);
   });
 }
+// RP-BUDGET re-point, rule 3.1-1: the Fuel category (calendar, no payday target) now prints its own withheld row (a
+// dash), so its drop stays local: Groceries 40 and Eating out 25.50 stay precise, the household Subtotal is the known
+// 40 + 25.50 + 0 = 65.50 (partial), and every total that sums Fuel is still Unknown, equal to the global withhold.
+// (Was: "not localised by the printer", Eating out withheld as on main.)
+check('calendar category with no payday target (Fuel): its own withheld row keeps the drop local (3.1-1); every total equals the global withhold', () => {
+  const patch = w => w.budget.push({ id: 'fuel', label: 'Fuel', class: 'essential', confidence: 'confirmed', from: ['Fuel'] });
+  const drop = { ...DROP, category: 'Fuel', payee: 'Invented gas', originalName: 'INVENTED GAS' };
+  const r = run([drop], patch);
+  const g = run([{ ...drop, date: 'not-a-date' }], patch);
+  assert.deepEqual(r.packet.droppedCategoryRows, [{ date: '2026-10-11', categoryId: 'fuel', reason: 'amount-unreadable' }]);
+  assert.equal(r.row('fuel').spent, null, 'Fuel is withheld (dash)');
+  assert.equal(r.row('fuel').remaining, null);
+  assert.ok(r.row('fuel').withheldReason, 'Fuel names why it is withheld');
+  assert.equal(r.row('restaurants').spent, 25.5, 'Eating out stays precise (3.1-1)');
+  assert.equal(r.row('restaurants').remaining, 74.5);
+  assert.equal(r.row('groceries').spent, 40, 'Groceries stays precise (3.1-1)');
+  assert.equal(g.row('restaurants').spent, null, 'the undated drop keeps the global withhold');
+  assertEvidence(r.period.budgetProgress.household, g.period.budgetProgress.household, 40 + 25.5, [groceries, dining, other]);
+  totalsUnknown(r, 'Fuel drop');
+  for (const key of ['balanceAfterDeductions', 'balanceAfterDeductionsTrust', 'afterHouseholdBudget'])
+    assert.deepEqual(r.period[key], g.period[key], key);
+  assert.deepEqual(withoutSubtotal(r.period.budgetProgress.household), withoutSubtotal(g.period.budgetProgress.household));
+  assert.deepEqual([r.period.fromTodayFunding.status, r.period.fromTodayFunding.availableNow],
+    [g.period.fromTodayFunding.status, g.period.fromTodayFunding.availableNow]);
+});
 check('another coverage gap alongside a certain drop: global withhold', () => {
   const r = run([DROP, { date: '2026-10-13', amount: 5, category: 'Groceries', payee: 'Invented mystery', account: 'not-mapped', providerAccountId: 9999 }]);
   assert.equal(r.packet.droppedCategoryRows, undefined);

@@ -5,7 +5,7 @@ name: invented ledger simulator
 # test/ledger-simulator/known-failures.json, when a recorded failure stops
 # reproducing (remove its entry), or when the harness or the ledger is broken.
 # Requiring this job on main involved
-# a settings decision (the lead's and Dale's) plus the required-check list in
+# a settings decision (the lead’s and owner’s approval) plus the required-check list in
 # docs/RISK_LABELS.md and test/test-merge-queue.js.
 on:
   pull_request:
@@ -19,7 +19,8 @@ jobs:
   sample:
     name: Ledger simulator gate
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 278 cases, each to its end. A cancelled required check is a failure, so the limit leaves room for a slow runner.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

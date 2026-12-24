@@ -62,12 +62,12 @@ async function openBudget(browser, input, width) {
     await page.goto('http://budget.test/');
     const stack = page.locator('#stack-root');
     await stack.waitFor({ state: 'visible' });
-    const trigger = stack.getByRole('button', { name: 'Current balance and funding details', exact: true });
+    const trigger = stack.getByRole('button', { name: 'Cash forecast, current balance and bills', exact: true });
     await trigger.waitFor({ state: 'visible', timeout: 4000 });
     const targetBox = await trigger.boundingBox();
     assert.ok(targetBox && targetBox.width >= 44 && targetBox.height >= 44 && targetBox.x >= 0
       && targetBox.x + targetBox.width <= width, 'the visible info control has a usable target within the viewport');
-    const evidence = stack.getByRole('region', { name: 'Current balance and funding evidence', includeHidden: true });
+    const evidence = stack.getByRole('region', { name: 'Cash forecast, balance and bills', includeHidden: true, exact: true });
     assert.equal(await evidence.isVisible(), false);
     const target = await trigger.getAttribute('aria-controls');
     assert.equal(target, await evidence.getAttribute('id'));

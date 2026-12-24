@@ -5,5 +5,21 @@
  "baselineLines": 18508,
  "wiringAllowanceLines": 40,
  "staleSlack": 200,
- "exceptions": []
+ "exceptions": [
+  {
+   "kind": "functions",
+   "count": 10,
+   "reason": "Calculator-core switch (owner direction 2026-12-18): the single-owner calculation repair landed in this file; to be moved into modules as the first cleanup after the live walk."
+  },
+  {
+   "kind": "arrows",
+   "count": 56,
+   "reason": "Calculator-core switch (owner direction 2026-12-18): the single-owner calculation repair landed in this file; to be moved into modules as the first cleanup after the live walk."
+  },
+  {
+   "kind": "lines",
+   "count": 514,
+   "reason": "Calculator-core switch (owner direction 2026-12-18): the single-owner calculation repair landed in this file; to be moved into modules as the first cleanup after the live walk."
+  }
+ ]
 }

@@ -2,11 +2,10 @@
 // Rank 18, Transfer / Payment (Grok Bot's rule 17 answer on transfers and its #1149 conditions;
 // lead, 2026-11-18). A POSTED chequing debit filed as Transfer or Payment, with no other side proven
 // by the ledger (a transfer group, link or mark; never a name or amount match), left household cash.
-// It is held To confirm, out of every category and Other, and deducted ONCE by the existing held
-// term (heldOutflowSpending). Before this, the same $400 filed as Transfer left the remainder at
-// 1,632.01 while filed as Shopping it gave 1,232.01. Everything another owner proves stays with it.
-// Invented data only: the Budget surface household plus extra legs; every expected figure is the
-// fixture's own literal (remainder before the leg 1,632.01 = 4,050 - 1,665 - 752.99).
+// It is spending like any other and counts ONCE, in the Budget, which is one pot (Amendment 3.7). A payment that says it
+// pays a card but not which one counts once beside the pot, held To confirm (Amendment 3.3 (2)). What another owner proves stays with it.
+// Invented data only: the Budget surface household plus extra legs. By hand, before the leg: 4,050 - 1,665 - 730 = 1,655.00
+// (730 = 450 + 160 + 120, 444.49 of it spent). 400 in the pot: 844.49 spent, 1,540.51. 400 beside it: 1,255.00.
 const F = require('../public/forecast');
 const { world } = require('./fixtures/money-out-worlds');
 
@@ -24,8 +23,8 @@ function viewOf(served) {
     other: (cur.householdBudget || []).find(row => row.id === 'other-spending'), advice };
 }
 const run = (legs, options) => viewOf(world(legs, options));
-const BEFORE = 1632.01; // 4,050 income - 1,665 bills - 752.99 household hold, from the fixture header
-const DEBIT = 400;
+const BEFORE = 1655; // 4,050 income - 1,665 bills - the 730 Budget
+const DEBIT = 400, IN_POT = 1540.51, BESIDE = 1255; // 4,050 - 1,665 - 844.49; 1,655 - 400
 const transfer = { category: 'transfer', amount: DEBIT };
 const heldAmount = view => view.terms && view.terms.heldOutflowSpending;
 const movedRows = view => (view.other?.recon || []).filter(row => row.reclassifiedCashDebit === true);
@@ -35,26 +34,27 @@ console.log('\n=== the same $400 moves the remainder by the same amount however 
 const control = run([]);
 const shopping = run([{ category: 'shopping', amount: DEBIT }]);
 const unproven = run([transfer]);
-ok(cents(control.cur.balanceAfterDeductions) === cents(BEFORE), 'control: the remainder is 1,632.01', String(control.cur.balanceAfterDeductions));
-ok(cents(shopping.cur.balanceAfterDeductions) === cents(BEFORE - DEBIT), 'filed as Shopping: the remainder falls by 400.00');
-ok(cents(unproven.cur.balanceAfterDeductions) === cents(BEFORE - DEBIT),
-  'filed as Transfer with no proven other side: the remainder falls by the same 400.00', String(unproven.cur.balanceAfterDeductions));
+ok(cents(control.cur.balanceAfterDeductions) === cents(BEFORE), 'control: the remainder is 1,655.00', String(control.cur.balanceAfterDeductions));
+ok(cents(shopping.cur.balanceAfterDeductions) === cents(IN_POT), 'filed as Shopping: 285.51 of the 400 fits in the Budget, the remainder is 1,540.51', String(shopping.cur.balanceAfterDeductions));
+ok(cents(unproven.cur.balanceAfterDeductions) === cents(IN_POT),
+  'filed as Transfer with no proven other side: the same 1,540.51', String(unproven.cur.balanceAfterDeductions));
 ok(movedAmount(unproven) === DEBIT && !heldAmount(unproven) && unproven.terms.closes === true,
   'the 400 joins the Budget term once and the terms still close', JSON.stringify(unproven.terms));
 ok(!unproven.held && movedRows(unproven).map(row => row.includeReason).join() === 'transfer-debit-unproven',
   'Other Spending lists the debit once without claiming a transfer match');
 ok(unproven.other && control.other && unproven.other.spent === control.other.spent + DEBIT, 'Other Spending includes the debit');
-ok(cents(unproven.cur.plannedPeriodClose) === cents(control.cur.plannedPeriodClose)
-  && unproven.cur.plannedPeriodCloseTerms && unproven.cur.plannedPeriodCloseTerms.budgetHold === control.cur.plannedPeriodCloseTerms.budgetHold + DEBIT,
-  'the planned close takes it through Budget; its amount is unchanged (the 400 already left the opening)');
+// The world's opening is 400 higher with the leg (the bank balance seen is the same); the pot takes 844.49 - 730 = 114.49 more of it.
+ok(cents(unproven.cur.plannedPeriodClose) === cents(control.cur.plannedPeriodClose + DEBIT - 114.49)
+  && unproven.cur.plannedPeriodCloseTerms && cents(unproven.cur.plannedPeriodCloseTerms.budgetHold) === cents(control.cur.plannedPeriodCloseTerms.budgetHold + 114.49),
+  'the planned close takes it through the Budget, once', JSON.stringify([unproven.cur.plannedPeriodClose, unproven.cur.plannedPeriodCloseTerms]));
 ok(!heldAmount(shopping) && !heldAmount(control) && !shopping.held, 'a Shopping debit or no debit adds no held term');
 const paymentLabel = run([{ category: 'payment', amount: DEBIT }]);
-ok(cents(paymentLabel.cur.balanceAfterDeductions) === cents(BEFORE - DEBIT) && movedAmount(paymentLabel) === DEBIT && !heldAmount(paymentLabel),
+ok(cents(paymentLabel.cur.balanceAfterDeductions) === cents(IN_POT) && movedAmount(paymentLabel) === DEBIT && !heldAmount(paymentLabel),
   'filed as Payment, Transfer: the same, once');
 for (const kind of ['payment', 'bill-payment', 'transfer']) {
   const hinted = run([{ category: 'transfer', amount: DEBIT, kind }]);
-  ok(cents(hinted.cur.balanceAfterDeductions) === cents(BEFORE - DEBIT) && movedAmount(hinted) === DEBIT && !heldAmount(hinted),
-    'a Transfer with the generic kind "' + kind + '" and no card pair: held once', String(hinted.cur.balanceAfterDeductions));
+  ok(cents(hinted.cur.balanceAfterDeductions) === cents(IN_POT) && movedAmount(hinted) === DEBIT && !heldAmount(hinted),
+    'a Transfer with the generic kind "' + kind + '" and no card pair: counted once', String(hinted.cur.balanceAfterDeductions));
 }
 const onA = run([{ ...transfer, account: 1001 }]);
 ok(movedAmount(onA) === DEBIT && !heldAmount(onA), 'the other household chequing account: the same');
@@ -63,7 +63,7 @@ console.log('\n=== a pending one is unchanged (not added in) ===');
 {
   const pending = run([{ ...transfer, pending: true }]);
   ok(cents(pending.cur.balanceAfterDeductions) === cents(BEFORE) && !heldAmount(pending) && !pending.held,
-    'the remainder stays 1,632.01 and nothing is held', String(pending.cur.balanceAfterDeductions));
+    'the remainder stays 1,655.00 and nothing is held', String(pending.cur.balanceAfterDeductions));
 }
 
 console.log('\n=== a debit another owner already counts is counted once, there ===');
@@ -87,8 +87,8 @@ console.log('\n=== a debit another owner already counts is counted once, there =
   const grouped = run([{ ...transfer, groupParent: 99001 }]);
   ok(!heldAmount(grouped) && !grouped.held, 'a Transfer debit in a Lunch Money group is not held', JSON.stringify(grouped.held));
   const tdCard = run([{ category: 'transfer', amount: DEBIT, original: 'AB124 TFR-TO C/C', payee: 'Card payment' }]);
-  ok(cents(tdCard.cur.balanceAfterDeductions) === cents(BEFORE) && !heldAmount(tdCard),
-    'a card payment by its recipient identity is not held', String(tdCard.cur.balanceAfterDeductions));
+  ok(cents(tdCard.cur.balanceAfterDeductions) === cents(BESIDE) && heldAmount(tdCard) === DEBIT && movedAmount(tdCard) === 0 && tdCard.cur.stackSummary.surplus.amount === BESIDE,
+    'a card payment by its recipient identity, which card unknown: counted once, beside the Budget', JSON.stringify([tdCard.cur.balanceAfterDeductions, heldAmount(tdCard)]));
 }
 
 console.log('\n=== only a card payment the card ledger ACCEPTED is proven ===');
@@ -97,8 +97,10 @@ console.log('\n=== only a card payment the card ledger ACCEPTED is proven ===');
   const pay = r => ({ id: 'pay-1', confirmed: true, debitRef: r.debit, creditRef: r.credit, allocations: [{ purchaseRef: r.purchase, amount: CARD }], otherAmount: 0 });
   const leg = [{ category: 'transfer', amount: CARD, account: 1001 }];
   const purchaseOnly = run([], { card: { amount: CARD } });
-  ok(cents(purchaseOnly.cur.balanceAfterDeductions) === cents(BEFORE - CARD) && !heldAmount(purchaseOnly),
-    'control: the card purchase alone lowers the remainder once (1,232.01)', String(purchaseOnly.cur.balanceAfterDeductions));
+  // The 400 is Shopping: 844.49 of the Budget spent, and the Bills drop the card's minimum of 60, because one card has one hold and its purchase is larger
+  // (Amendment 3.8): 4,050 - 1,605 - 844.49 = 1,600.51.
+  ok(cents(purchaseOnly.cur.balanceAfterDeductions) === cents(1600.51) && !heldAmount(purchaseOnly),
+    'control: the card purchase alone lowers the remainder once (1,600.51)', String(purchaseOnly.cur.balanceAfterDeductions));
   const paired = run(leg, { card: { amount: CARD, declare: pay } });
   ok(cents(paired.cur.balanceAfterDeductions) === cents(purchaseOnly.cur.balanceAfterDeductions) && !heldAmount(paired),
     'an accepted card pair: nothing held; the purchase is counted once', JSON.stringify([paired.cur.balanceAfterDeductions, heldAmount(paired)]));
@@ -118,20 +120,22 @@ console.log('\n=== a card-payment or debt-payment category alone is not proof (l
 {
   const CARD = 400;
   const pay = r => ({ id: 'pay-1', confirmed: true, debitRef: r.debit, creditRef: r.credit, allocations: [{ purchaseRef: r.purchase, amount: CARD }], otherAmount: 0 });
-  for (const [label, leg] of [
-    ['a "Credit Card Payment" category', { categoryName: 'Credit Card Payment', amount: CARD, account: 1001 }],
-    ['a "CC Payment" category', { categoryName: 'CC Payment', amount: CARD, account: 1001 }],
-    ['a "Personal Loan Payment" category with a transfer hint', { categoryName: 'Personal Loan Payment', kind: 'transfer', amount: CARD, account: 1001 }],
+  // The first two say "a card" and not which: beside the pot, in a group too when its other side is not in the ledger. A loan payment nobody knows is in the pot.
+  for (const [label, leg, card] of [
+    ['a "Credit Card Payment" category', { categoryName: 'Credit Card Payment', amount: CARD, account: 1001 }, true],
+    ['a "CC Payment" category', { categoryName: 'CC Payment', amount: CARD, account: 1001 }, true],
+    ['a "Personal Loan Payment" category with a transfer hint', { categoryName: 'Personal Loan Payment', kind: 'transfer', amount: CARD, account: 1001 }, false],
   ]) {
-    const unpaired = run([leg]);
-    ok(cents(unpaired.cur.balanceAfterDeductions) === cents(BEFORE - CARD) && movedAmount(unpaired) === CARD && !heldAmount(unpaired),
-      label + ', no pair, group or identity: held once', JSON.stringify([unpaired.cur.balanceAfterDeductions, heldAmount(unpaired)]));
+    const unpaired = run([leg]), beside = view => cents(view.cur.balanceAfterDeductions) === cents(BESIDE) && heldAmount(view) === CARD && movedAmount(view) === 0 && view.cur.stackSummary.surplus.amount === BESIDE;
+    ok(card ? beside(unpaired) : cents(unpaired.cur.balanceAfterDeductions) === cents(IN_POT) && movedAmount(unpaired) === CARD && !heldAmount(unpaired),
+      label + ', no pair, group or identity: counted once', JSON.stringify([unpaired.cur.balanceAfterDeductions, heldAmount(unpaired)]));
     const purchaseOnly = run([], { card: { amount: CARD } });
     const paired = run([leg], { card: { amount: CARD, declare: pay } });
     ok(cents(paired.cur.balanceAfterDeductions) === cents(purchaseOnly.cur.balanceAfterDeductions) && !heldAmount(paired),
       label + ' the card ledger pairs: not held; the purchase counts once', JSON.stringify([paired.cur.balanceAfterDeductions, heldAmount(paired)]));
     const grouped = run([{ ...leg, groupParent: 99002 }]);
-    ok(!heldAmount(grouped), label + ' in a Lunch Money group: not held');
+    ok(card ? beside(grouped) : cents(grouped.cur.balanceAfterDeductions) === cents(BEFORE) && !heldAmount(grouped),
+      label + ' in a Lunch Money group: ' + (card ? 'counted once, its other side is not known' : 'linked there, not held'), JSON.stringify([grouped.cur.balanceAfterDeductions, heldAmount(grouped)]));
   }
 }
 
@@ -143,8 +147,9 @@ console.log('\n=== Grok Bot condition 1: only an exact single-card minimum categ
   ok(names.length > 0 && names.every(name => typeof Category.CATEGORIES[name] === 'string' && Category.CATEGORIES[name])
     && Object.isFrozen(Category.CATEGORIES), 'every minimum category names exactly one card, and the mapping is frozen');
   const leg = (categoryName, extra) => [{ account: 1001, amount: MIN, kind: 'payment', payee: 'Synthetic card issuer', date: '2026-08-18', categoryName, ...(extra || {}) }];
-  const counts = (view, label) => ok(cents(view.cur.balanceAfterDeductions) === cents(BEFORE - MIN) && movedAmount(view) === MIN && !heldAmount(view),
-    label + ': the 60 is held once', JSON.stringify([view.cur.balanceAfterDeductions, heldAmount(view)]));
+  // 60 fits in the 285.51 the Budget has left: listed once, the remainder stays.
+  const counts = (view, label) => ok(cents(view.cur.balanceAfterDeductions) === cents(BEFORE) && movedAmount(view) === MIN && !heldAmount(view) && cents(view.other.spent) === cents(control.other.spent + MIN),
+    label + ': the 60 counts once, in the Budget', JSON.stringify([view.cur.balanceAfterDeductions, heldAmount(view)]));
   const stays = (view, label) => ok(cents(view.cur.balanceAfterDeductions) === cents(BEFORE) && !heldAmount(view),
     label + ': nothing held, the remainder is unchanged', JSON.stringify([view.cur.balanceAfterDeductions, heldAmount(view)]));
   counts(run(leg('Minimum payment - Invented unconnected destination')), 'a "Minimum payment - ..." label naming no known card');
@@ -174,14 +179,16 @@ console.log('\n=== a contract-card note is the payment\'s own identity: counted 
   once(td, run([], { minimumOwner: true }), 'a Travel Visa note with no card credit');
   ok(!tdServed.liveOverlay.currentPeriodActuals.transactions.some(tx => tx.cardMinimumOwned === true),
     'Codex P1: no row stays marked owned after qualification drops the unpaired note');
-  // What proves nothing: a renamed payee with no note, and a note naming no contract card.
-  for (const [label, row] of [
-    ['a payee renamed away from the card (no card name anywhere), with no note', leg(null, { payee: 'Invented card bill', original: 'INVENTED BILL PAYMENT 0042' })],
-    ['a note naming no contract card', leg('card payment: Invented store card')],
+  // What proves nothing: a renamed payee with no note (spending, it fits in the Budget), and a note naming no contract card
+  // (a card payment, which card unknown: beside the Budget, 1,575 - 60 = 1,515).
+  for (const [label, row, card] of [
+    ['a payee renamed away from the card (no card name anywhere), with no note', leg(null, { payee: 'Invented card bill', original: 'INVENTED BILL PAYMENT 0042' }), false],
+    ['a note naming no contract card', leg('card payment: Invented store card'), true],
   ]) {
     const view = run(row, { manualCards: true });
-    ok(cents(view.cur.balanceAfterDeductions) === cents(manual.cur.balanceAfterDeductions - MIN) && movedAmount(view) === MIN && !heldAmount(view),
-      label + ': still held once', JSON.stringify([view.cur.balanceAfterDeductions, heldAmount(view)]));
+    ok(card ? cents(view.cur.balanceAfterDeductions) === 151500 && heldAmount(view) === MIN && movedAmount(view) === 0
+      : cents(view.cur.balanceAfterDeductions) === 157500 && movedAmount(view) === MIN && !heldAmount(view),
+      label + ': still counted once', JSON.stringify([view.cur.balanceAfterDeductions, heldAmount(view)]));
   }
 }
 
@@ -197,7 +204,7 @@ console.log('\n=== the card-minimum owner export decides (Forecast.cardMinimumOw
   // withdrawn. The debit is no longer owned, so it comes back, held once (never dropped, never doubled).
   const sameWorld = (withRecord) => run(plain, withRecord ? { durableMinimum: true } : {});
   const first = sameWorld(true), refreshed = sameWorld(false);
-  ok(!heldAmount(first) && movedAmount(refreshed) === MIN && !heldAmount(refreshed) && cents(refreshed.cur.balanceAfterDeductions) === cents(BEFORE - MIN),
+  ok(!heldAmount(first) && movedAmount(refreshed) === MIN && !heldAmount(refreshed) && cents(refreshed.other.spent) === cents(first.other.spent + MIN) && cents(refreshed.cur.balanceAfterDeductions) === cents(BEFORE),
     'condition (3): a withdrawn owner record returns the debit on the next refresh, held once',
     JSON.stringify([heldAmount(first), heldAmount(refreshed), refreshed.cur.balanceAfterDeductions]));
   const other = 'f'.repeat(64);
@@ -220,13 +227,16 @@ console.log('\n=== Grok Bot condition 2: a disagreement is held To confirm and n
   // The owner record says the Sep 22 occurrence; the ledger's category links it to Aug 22.
   const options = { minimumOwner: true, durableMinimum: { scheduledDate: '2026-09-22' } };
   const disagree = run(leg, options);
-  const row = disagree.held && disagree.held.recon.find(item => item.amount === MIN);
-  ok(cents(disagree.cur.balanceAfterDeductions) === cents(BEFORE - MIN) && heldAmount(disagree) === MIN
-    && row && row.cardMinimumDisagreement === true && disagree.held.total === MIN,
-    'the 60 is held once, named as a disagreement, and the term is a number', JSON.stringify([disagree.cur.balanceAfterDeductions, disagree.held]));
+  // The page lists it under Credit, as a card payment to match (Amendment 3.3).
+  const { unassignedConfirmed: toMatch, unconfirmedPayments: listed } = disagree.cur.stackSummary.credit;
+  ok(cents(disagree.cur.balanceAfterDeductions) === cents(BEFORE - MIN) && heldAmount(disagree) === MIN && movedAmount(disagree) === 0
+    && toMatch && toMatch.amount === MIN && JSON.stringify(listed) === JSON.stringify([{ date: '2026-08-18', amount: MIN }]) && !disagree.held,
+    'the 60 is held once, listed once as a card payment to match, and the term is a number', JSON.stringify([disagree.cur.balanceAfterDeductions, heldAmount(disagree), disagree.held, toMatch, listed]));
+  ok(world(leg, options).liveOverlay.currentPeriodActuals.transactions.some(tx => tx.amount === MIN && tx.cardMinimumDisagreement === true), 'its own row says that the records disagree');
   const surplus = disagree.cur.stackSummary.surplus;
-  ok(surplus.amount === BEFORE && surplus.terms.unexplainedPostedCash == null,
-    'the disputed minimum keeps its existing Stack treatment', JSON.stringify(surplus));
+  // Neither minimum is marked sent, and the 60 has left the bank: 4,050 - 1,665 - 730 - 60 = 1,595 until the records agree.
+  ok(surplus.amount === 1595 && surplus.unassignedPayments === MIN && surplus.terms.unexplainedPostedCash == null,
+    'Surplus counts the disputed 60 once until the records agree', JSON.stringify(surplus));
   ok(F.cardMinimumState(world(leg, options).plan, '2026-08-20').payments.length === 0, 'neither minimum is marked sent');
   const agree = run(leg, { minimumOwner: true, durableMinimum: true });
   ok(cents(agree.cur.balanceAfterDeductions) === cents(BEFORE) && !heldAmount(agree), 'same debit and occurrence: the owner record wins, nothing held');
@@ -248,8 +258,8 @@ console.log('\n=== Grok Bot condition 3: an unreadable owner record makes the te
 console.log('\n=== condition 4: counted once ===');
 {
   const both = run([transfer, { category: 'transfer', amount: 25, date: '2026-08-18' }]);
-  ok(movedAmount(both) === DEBIT + 25 && movedRows(both).length === 2 && !both.held && cents(both.cur.balanceAfterDeductions) === cents(BEFORE - DEBIT - 25),
-    'two unproven debits: each held once, summed once', JSON.stringify([heldAmount(both), both.cur.balanceAfterDeductions]));
+  ok(movedAmount(both) === DEBIT + 25 && movedRows(both).length === 2 && !both.held && cents(both.cur.balanceAfterDeductions) === cents(IN_POT - 25),
+    'two unproven debits: each counted once, 869.49 spent, 1,515.51', JSON.stringify([heldAmount(both), both.cur.balanceAfterDeductions]));
   ok(both.other && control.other && both.other.spent === control.other.spent + DEBIT + 25, 'both join Other Spending once');
 }
 

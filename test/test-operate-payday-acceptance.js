@@ -87,14 +87,18 @@ console.log('\n=== cash, allocation identity and debt priority ===');
   const requiredItems = (alloc.requiredDebtPayments && alloc.requiredDebtPayments.items) || [];
   ok(action && action.mode === 'between-paydays',
     'the dated opening is between paydays');
-  ok(near(independentCash, alloc.available),
-    'available cash independently equals spendable opening plus same-day income');
-  ok(creditHeadroom > 0 && alloc.available + 0.005 < independentCash + creditHeadroom,
+  // Amendment 3.3, decision 4: unidentified evidence gives no spending permission, transfer or sweep amount.
+  // The committed opening has no current reading: the opening cash is stated, and nothing built
+  // on it is named as available, allocated or permitted.
+  ok(near(independentCash, Number(alloc.opening) + Number(alloc.todayIncome)),
+    'opening cash plus same-day income independently equals the spendable opening');
+  ok(creditHeadroom > 0 && Number(alloc.opening) + 0.005 < independentCash + creditHeadroom,
     'available credit is not treated as household cash');
-  ok(near(lineSum, alloc.allocatedTotal)
-    && near(lineSum + Number(alloc.remainder), alloc.available),
-  'independent allocation-line sum plus remainder equals available resources');
-  ok(near(action.weeklyCap, advice.weekly), 'the weekly permission equals the Forecast cap');
+  ok(alloc.available === null && alloc.allocatedTotal === null && alloc.remainder === null && lineSum === 0,
+    'no available, allocated or remaining amount is published without a current reading');
+  ok(advice.weekly === null && action.weeklyCap === null && action.spendPermission === null
+    && alloc.weeklyCap === null && alloc.spendPermission === null,
+  'the weekly permission is withheld everywhere it is published');
   ok(requiredItems.length >= 1,
     'Forecast still exposes requiredDebtPayments separately from extra principal');
   const extraAllocated = Number(alloc.extraDebt.allocated);

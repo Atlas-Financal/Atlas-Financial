@@ -98,7 +98,9 @@ function remapAutoTx(tx) {
   const accountId = tx.account_id === 1001 ? 3001
     : tx.account_id === 1002 ? 3002
       : tx.account_id;
-  return Object.assign({}, tx, { account_id: accountId });
+  // A debit settles a bill only as native plan-currency evidence (scripts/provider-observe.js, currency rule). Lunch Money
+  // always sends the unit; these invented rows predate that rule, so they are declared CAD here.
+  return Object.assign({ currency: 'cad' }, tx, { account_id: accountId });
 }
 
 function readyTrustedPayload(opts) {

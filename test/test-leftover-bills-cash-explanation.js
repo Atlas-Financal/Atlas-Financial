@@ -14,6 +14,7 @@
  * `node test/test-leftover-bills-cash-explanation.js`
  */
 const F = require('../public/forecast.js');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const { sourceText } = require('./test-source-text');
 
 let failures = 0;
@@ -226,7 +227,7 @@ function independentBillsEffect(sourceAccountId, destinationAccountId) {
 }
 
 function recommend(plan, txs, extra) {
-  return F.recommend(plan, PAYDAY, Object.assign({
+  return recommendWithInventedCards(F, plan, PAYDAY, Object.assign({
     targetBuffer: 0,
     debts: [{
       id: 'heloc', label: 'HELOC', secured: true, structure: 'Revolving',

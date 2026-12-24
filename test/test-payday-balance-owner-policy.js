@@ -18,6 +18,7 @@
  * behaviour oracle.
  */
 const F = require('../public/forecast.js');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const { assertStackIncome } = require('./lib/assert-stack-income');
 
 let failures = 0;
@@ -110,7 +111,7 @@ function actuals(other) {
 
 function recommend(other) {
   const p = plan();
-  return F.recommend(p, PAYDAY, {
+  return recommendWithInventedCards(F, p, PAYDAY, {
     targetBuffer: 0,
     debts,
     currentPeriodActuals: actuals(other),

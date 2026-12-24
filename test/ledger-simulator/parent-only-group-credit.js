@@ -33,7 +33,9 @@ async function proveParentOnlyGroupCredit() {
     const html = assertRefundCategory(s, 'restaurants', {
       spent: 60, headline: '$60', transactions: [['Invented diner', '$60']],
     });
-    assert.match(html, /To confirm/);
+    // Amendment 3.3 item 3: the page carries no confirmation wording (nothing to confirm, unconfirmed, waiting or
+    // unassigned explanations). The money and the row that carried the wording are asserted above (spent 60, $60 headline, the diner row).
+    assert.doesNotMatch(html, /to confirm|unconfirmed|waiting for confirmation|unassigned/i, 'no confirmation wording on the page');
     assert.equal(s.category('restaurants').groupsToConfirm.length, 1);
     const unlinked = s.period.unlinkedRefunds;
     assert.equal(unlinked?.total, 25);
@@ -55,9 +57,12 @@ async function proveParentOnlyGroupCredit() {
   ]);
   assert.equal(members.category('restaurants').spent, 35);
   assert.ok(!members.period.unlinkedRefunds);
+  // Standalone refund, no group: ruling Dec 19 (standalone-refund names are not a fault; a refund
+  // raises Surplus): the 25 credit nets against its category, 60 - 25 = 35, and is no longer carried as a separate
+  // unlinked-refund line (counted once; conditional +25 on Surplus only in an over-budget period).
   const standalone = await read([purchase(60), credit(25)]);
-  assert.equal(standalone.category('restaurants').spent, 60);
-  assert.equal(standalone.period.unlinkedRefunds.total, 25);
+  assert.equal(standalone.category('restaurants').spent, 35);
+  assert.ok(!standalone.period.unlinkedRefunds);
   assert.ok(!(standalone.category('restaurants').groupsToConfirm || []).length);
   const split = await read([purchase(60), credit(25, { has_children: true })]);
   assert.equal(split.category('restaurants').spent, 35, 'legacy split behavior is unchanged');

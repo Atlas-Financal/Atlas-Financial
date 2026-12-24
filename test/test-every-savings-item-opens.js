@@ -2,7 +2,7 @@
 // #1767 part 1: every item on the Stack Savings card opens when tapped, the same
 // way the tagged ones always have. Before this, Forecast published an item's
 // open sheet only when the item had a live tag pair (a tagged tally), so an
-// untagged item had no open control and nothing to show (Dale, #821
+// untagged item had no open control and nothing to show (owner name N1, #821
 // 7230308076: tapping an item shows its transactions).
 //
 // Now a visible item opens whether or not it is tagged. A tagged item with rows
@@ -103,7 +103,12 @@ const oldRule = {
     }
 
     console.log('2. What each sheet shows');
-    eq(sheetText(sheet('tagged')), 'Invented tagged goal Goal $100 Funded $65 Spent $35 Remaining $65 Oct 12 Invented merchant $35',
+    // RE-POINT (RP-SAVINGS; TL ruling 2 Dec 19, R40 Savings by name, owner decision SR2 2026-12-16, amendment 3.5 plain goal tag =
+    // paid by Savings; the rule W2f-A applied in savings-row-matches-sheet). Was Funded $65 (net share only). Hand: pool = Savings 1,000;
+    //   pour order tagged (Nov 12) -> quiet (Nov 13) -> untagged (Nov 14); the $35 tagged debit is on chequing-b, not a card, so the
+    //   tagged-card reserve is 0. tagged: claim = 100 - 35 = 65; net = min(65, 1,000 - 0) = 65; Funded = min(100, 65 + 35) = 100;
+    //   Remaining = max(100 - 35, 0) = 65. quiet: claim 60, left 1,000 - 65 = 935, Funded 60. untagged: claim 80, left 875, Funded 80.
+    eq(sheetText(sheet('tagged')), 'Invented tagged goal Goal $100 Funded $100 Spent $35 Remaining $65 Oct 12 Invented merchant $35',
       'a tagged item lists its tagged rows');
     eq(sheetText(sheet('tagged-empty')), 'Invented quiet goal Goal $60 Funded $60 Spent $0 Remaining $60',
       'a tagged item with no rows shows the existing empty state');

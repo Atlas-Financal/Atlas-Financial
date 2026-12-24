@@ -22,6 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -31,7 +32,12 @@ const ok = (cond, label, detail = '') => {
 const AS_OF = '2026-10-14';
 const plan = mut => {
   const p = {
-    defaults: { targetBuffer: 500 }, startingCash: { amount: 5000 },
+    defaults: { targetBuffer: 500 },
+    // fix 6a (forecast-recommend.js): a weekly figure is published only when this period's from-today funding is
+    // known, so the world carries dated chequing balances (the same 5,000), a complete empty reading and known $0 cards.
+    startingCash: { amount: 5000, breakdown: [
+      { id: 'chequing-a', label: 'Invented Bills', value: 5000, evidenceDate: AS_OF },
+      { id: 'chequing-b', label: 'Invented Weekly', value: 0, evidenceDate: AS_OF }] },
     opening: { asOf: AS_OF, priorAsOf: '2026-10-09', representedEvents: [] },
     income: [{ id: 'payroll', label: 'Invented pay', frequency: 'biweekly', anchor: '2026-10-09', amount: 1400, confidence: 'confirmed' }],
     bills: [{ id: 'hydro', label: 'Invented hydro', frequency: 'monthly', day: 20, amount: 90, confidence: 'confirmed' }],
@@ -43,7 +49,7 @@ const plan = mut => {
   return p;
 };
 const read = p => {
-  const r = F.recommend(p, AS_OF, {});
+  const r = recommendWithInventedCards(F, p, AS_OF, {});
   const v = r.defaultView;
   const by = id => v.calendarPeriods.find(x => x.id === id);
   return { r, cur: by('this-pay-period'), next: by('next-pay-period'),

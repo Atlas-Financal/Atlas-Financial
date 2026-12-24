@@ -518,7 +518,9 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
       // #2196: with one account a day behind its balance is withheld, so every figure built on the
       // combined opening cash must be withheld too (never walked from a mixed-day sum); every
       // other figure (income, Household hold, card and goal figures) must equal the clean read.
-      if (fault === 'account-behind' && ['bad', 'surplus'].includes(field)) {
+      // Surplus is income less its deductions and holds no opening cash (public/forecast-recommend.js,
+      // an earlier round), so it must equal the clean read as well.
+      if (fault === 'account-behind' && field === 'bad') {
         if (v.amounts[field] !== null)
           finding('isolation/account-behind', field + ' withheld with the opening cash', null, v.amounts[field], fault, 'fault-isolation');
         continue;

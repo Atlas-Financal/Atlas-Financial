@@ -93,12 +93,16 @@ async function proveGroupedRefundPostedOriginal() {
   for (const order of permutations([P, [7003, -50]])) {
     assert.deepEqual(read(order, { separate: 18, noRow: true }).listed.slice().sort((a, b) => a - b), [-40, 18, 40], 'Other spending lists the matched part only');
   }
-  // The excess reaches the served category sheet through its existing "To confirm" notice (no new copy); a refund within its original shows none.
-  for (const [kids, shown] of [[[P, [7003, -50]], true], [[P, V], false]]) {
+  // RP-BUDGET re-point, rule 3.3 (no confirmation wording on the page). Was: the excess reached the served category sheet through a
+  // "To confirm" notice. Now neither sheet carries confirmation wording; the excess stays out of the category (the engine figures
+  // above still pin spent 18 / applied 40 / unmatched 10 / one group held for review), so the sheet reads the hand value
+  // Groceries $18 / $300 in the excess case (18 + 40 - 40) and $33 / $300 in the within-original case (18 + 40 - 25).
+  for (const [kids, printed] of [[[P, [7003, -50]], 'Groceries $18 / $300'], [[P, V], 'Groceries $33 / $300']]) {
     const page = await loadStackPage({ data: read(kids, { separate: 18 }).data });
     assert.equal(page.status(), 'rendered');
     const sheet = page.sandbox.StackSheet.html(page.context(), 'budget:groceries').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-    assert.equal(/Transaction group · Oct 11 To confirm/.test(sheet), shown, JSON.stringify({ shown, sheet: sheet.slice(0, 160) }));
+    assert.equal(/[Tt]o confirm/.test(sheet), false, 'no confirmation wording on the sheet (3.3) ' + JSON.stringify(sheet.slice(0, 160)));
+    assert.ok(sheet.includes(printed), 'the sheet prints ' + printed + ' ' + JSON.stringify(sheet.slice(0, 160)));
   }
 }
 

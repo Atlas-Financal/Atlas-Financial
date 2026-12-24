@@ -6,7 +6,8 @@
 // one background worker thread re-runs the existing capture seam
 // (scripts/private-period-history.js) and appends to the hosted PostgreSQL
 // archive (scripts/private-period-history-postgres.js):
-//   - the latest fully-ended period as one `closing` record; and
+//   - the latest fully-ended period as one `closing` record, and any earlier
+//     ended period the archive knows whose close is missing or not final; and
 //   - the current period's baseline, `original` when the observation falls
 //     on the opening household day, otherwise `first-observed`.
 // A period that already has a closing (or a baseline) is a no-op, so every
@@ -24,13 +25,23 @@ const SessionGate = require('./period-history-session-gate');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
 const RETRY_MS = 10 * 60 * 1000;
-const WORKER_TIMEOUT_MS = 120000;
+const WORKER_TIMEOUT_MS = SessionGate.SAVE_LIMIT_MS;
+const YIELDED = 'history-capture-yielded';
+const DAY_MS = 86400000;
 const TERMINAL = new Set(['appended', 'duplicate', 'already-captured', 'not-due']);
 
-function code(error, fallback) {
-  const value = error && (error.code || error.message);
-  return typeof value === 'string' && /^history-[a-z-]+$/.test(value) ? value : fallback;
-}
+// The outcomes a log line may name: these fixed words and nothing else, whatever an error or a worker says.
+const OUTCOMES = new Set([...TERMINAL, YIELDED, ...['amendment-provenance-required', 'anchor-mismatch', 'baseline-required', 'capture-busy',
+  'capture-clock-owned', 'capture-disabled', 'capture-failed', 'capture-input-invalid', 'capture-integrity-failed', 'capture-order-invalid', 'capture-timeout',
+  'claim-invalid', 'claims-unavailable', 'cleanup-failed', 'closing-date-invalid', 'closing-incomplete', 'closing-period-unavailable', 'closing-required',
+  'closing-selection-invalid', 'commit-uncertain', 'date-invalid', 'declaration-date-invalid', 'domain-mismatch', 'engine-version-unavailable', 'entry-invalid',
+  'financial-date-in-future', 'forecast-capture-failed', 'forecast-period-unavailable', 'head-mismatch', 'integrity-failed', 'invalid', 'io-failed', 'kind-invalid',
+  'missing', 'observation-unavailable', 'original-opening-unproven', 'original-or-closing-conflict', 'period-invalid', 'private-input-invalid', 'projection-invalid',
+  'projection-provider-text', 'reading-refused', 'reason-invalid', 'reconstruction-period-invalid', 'record-invalid', 'replay-mismatch', 'revision-invalid',
+  'revision-reason-required', 'revision-unavailable', 'schema-invalid', 'session-lost', 'session-unguarded', 'source-time-invalid', 'store-config-invalid',
+  'store-tls-required', 'store-unavailable', 'store-unconfigured', 'time-invalid', 'window-claimed'].map(word => 'history-' + word)]);
+const known = (value, fallback = 'history-capture-failed') => OUTCOMES.has(value) ? value : fallback;
+function code(error, fallback) { return known(error && (error.code || error.message), fallback); }
 // The connection owner's sanitized stage / category / SQLSTATE (never driver
 // text). Re-validated here against fixed shapes so a log line can only ever
 // carry three short fixed fields: a lowercase stage, a lowercase category and
@@ -50,13 +61,21 @@ function cleanDiagnostic(value) {
 function diagnosticOf(error) { try { return cleanDiagnostic(error && error.diagnostic); } catch (_) { return null; } }
 function samePeriod(row, period) { return row.period.start === period.start && row.period.end === period.end; }
 
+// Must a close wait (server-observation-memory closeGap)? 'lost': the reading lacks a purchase the ended period had shown.
+// 'unseen': nobody can say what it had shown; only an archive that never held a row has nothing to lose by going on.
+function mustWait(closeWaits, rows) { return !!closeWaits && (closeWaits !== 'unseen' || rows.length > 0); }
+
 // Decides and appends against an already-open store. Exported for tests;
 // production reaches it only through the worker below. Never throws.
-async function captureOnce({ input, store, transferPeriods = [], now = () => new Date() }) {
+async function captureOnce({ input, store, transferPeriods = [], closeWaits = false, now = () => new Date() }) {
   const History = require('./private-period-history');
   const result = { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   let rows, diagnostic = null;
-  try { rows = await store.read(); } catch (error) {
+  try {
+    rows = await store.read();
+    // What an earlier period really took off is what its saved close says, as on the page.
+    input = { ...input, earlierCloses: await require('./period-history-read').earlierCloses(store, rows) };
+  } catch (error) {
     const c = code(error, 'history-store-unavailable'); const d = diagnosticOf(error);
     return d ? { closing: c, opening: c, diagnostic: d } : { closing: c, opening: c };
   }
@@ -72,10 +91,47 @@ async function captureOnce({ input, store, transferPeriods = [], now = () => new
         ? 'already-captured' : code(error, 'history-store-unavailable');
     }
   }
+  const closed = rows.filter(row => row.kind === 'closing');
+  const complete = content => content.sourceCompleteness?.status === 'complete';
+  const saves = content => !closed.some(row => samePeriod(row, content.period) && !(complete(content) && History.closeNotFinal(row)));
+  // Earlier ended periods still without a final close. Their next payday has passed, so one with none at all is now saved
+  // as it stands, marked provisional, unless the read itself was cut short. Runs last, and at most one missing and one
+  // provisional period a run, in turn: this run holds the archive's only session, which the page and the saved picture
+  // also need. While a missing one remains the day is not done, so the next visit goes on.
+  async function catchUp(after) {
+    const due = History.earlierEndedPeriods(input.data.plan, after, rows)
+      .filter(period => !closed.some(row => samePeriod(row, period) && !History.closeNotFinal(row)));
+    const missing = due.filter(period => !closed.some(row => samePeriod(row, period)));
+    const inTurn = (list, every) => list.length ? [list[Math.floor(now().getTime() / every) % list.length]] : [];
+    let left = missing.length;
+    for (const period of [...inTurn(missing, RETRY_MS), ...inTurn(due.filter(row => !missing.includes(row)), DAY_MS)]) {
+      let outcome;
+      try {
+        const earlier = History.capture({ ...input, kind: 'closing', periodStart: period.start }, { now });
+        if (!saves(earlier.content) || (!complete(earlier.content)
+          && earlier.content.sourceCompleteness.reasons.some(reason => reason.startsWith('transport:')))) continue;
+        outcome = await append(earlier, () => false);
+      } catch (error) { outcome = code(error, 'history-capture-failed'); }
+      // Forecast no longer publishes a period this old: nothing can ever be saved for it.
+      const over = outcome === 'history-forecast-period-unavailable';
+      if (missing.includes(period) && (over || TERMINAL.has(outcome))) left--;
+      if (over) continue;
+      if (outcome === 'appended' ? result.closing === 'already-captured' : !TERMINAL.has(outcome)) result.closing = outcome;
+    }
+    if (left) result.remaining = true;
+  }
+  let latest = null;
   try {
     const candidate = History.captureClosing(input, { now });
-    const closed = rows.filter(row => row.kind === 'closing');
-    result.closing = await append(candidate, period => closed.some(row => samePeriod(row, period)));
+    latest = candidate.content.period;
+    // What was not good enough to display is not good enough to save (TL rulings
+    // D15 and G2, the same guard as period-history-auto-capture.js runOnce): a
+    // close whose own source completeness is not complete is a provisional
+    // incomplete close, which does not count as saved history. Save nothing, so
+    // a later complete reading can still save the close. An existing close wins.
+    // One that is not final (provisional) can still be completed, once.
+    result.closing = saves(candidate.content) && (mustWait(closeWaits, rows) || !complete(candidate.content))
+      ? 'history-closing-incomplete' : await append(candidate, period => !saves(candidate.content));
     // The ordinary qualified refresh already holds the payload. Reproduce each
     // observed surplus through capture; a wake-up hint alone never enters history.
     const starts = new Set(transferPeriods.map(period => period.start));
@@ -93,12 +149,20 @@ async function captureOnce({ input, store, transferPeriods = [], now = () => new
         throw error;
       }
       if (!History.paydayCorrection(correction.content)) continue;
+      // The correction carries one fact into the saved close: this transfer. So it is judged on the
+      // proof of the transfer, not on unrelated bills. A reading that does not prove it saves nothing
+      // and is asked again later (a refusal is not terminal).
+      if (!History.paydayTransferProved(correction.content)) {
+        if (result.closing === 'already-captured') result.closing = 'history-closing-incomplete';
+        continue;
+      }
       const write = await store.append({ enabled: true, candidate: correction });
       if (write.status === 'appended') result.closing = 'appended';
     }
   } catch (error) {
     const c = code(error, 'history-capture-failed');
-    result.closing = ['history-closing-date-invalid', 'history-closing-period-unavailable'].includes(c) ? 'not-due' : c;
+    // Evidence still dated inside the period (payday morning) is not terminal: the same day is tried again.
+    result.closing = c === 'history-closing-period-unavailable' ? 'not-due' : c;
   }
   try {
     let candidate;
@@ -110,6 +174,7 @@ async function captureOnce({ input, store, transferPeriods = [], now = () => new
     const BASELINES = ['original', 'first-observed', 'reconstructed'];
     result.opening = await append(candidate, period => rows.some(row => BASELINES.includes(row.kind) && samePeriod(row, period)));
   } catch (error) { result.opening = code(error, 'history-capture-failed'); }
+  try { if (latest) await catchUp(latest); } catch (error) { result.closing = code(error, 'history-capture-failed'); }
   if (diagnostic) result.diagnostic = diagnostic;
   return result;
 }
@@ -135,9 +200,12 @@ function inputFor(canonical, payload, env, options = {}) {
 // The worker's whole job, as a function so it can be exercised in-process.
 // Resolves to the one message the worker posts: fixed codes, plus the
 // connection owner's sanitized diagnostic when the store refused. Never throws.
-async function runWorker({ canonical, payload, priorPostedBillReceipts, transferPeriods, env, open, buildInput = inputFor, now } = {}) {
+async function runWorker({ canonical, payload, priorPostedBillReceipts, transferPeriods, closeWaits, env, open, readShared, buildInput = inputFor, now } = {}) {
   let store = null;
   try {
+    // Before the archive is opened: the role allows one session.
+    if (closeWaits?.known) closeWaits = require('./server-observation-memory').closeGap(closeWaits.known, closeWaits.current,
+      await (readShared || require('./retained-picture-store').readShared)(env));
     let input;
     try { input = { ...buildInput(canonical, payload, env), priorPostedBillReceipts }; }
     catch (_) { return { closing: 'history-capture-input-invalid', opening: 'history-capture-input-invalid' }; }
@@ -147,7 +215,7 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
       const c = code(error, 'history-store-unavailable'); const d = diagnosticOf(error);
       return d ? { closing: c, opening: c, diagnostic: d } : { closing: c, opening: c };
     }
-    return await captureOnce({ input, store, transferPeriods, now });
+    return await captureOnce({ input, store, transferPeriods, closeWaits, now });
   } catch (_) {
     return { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   } finally {
@@ -157,76 +225,88 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
 
 if (!isMainThread && workerData && workerData.periodHistoryCapture === true) {
   runWorker({ canonical: workerData.canonical, payload: workerData.payload,
-    priorPostedBillReceipts: workerData.priorPostedBillReceipts, transferPeriods: workerData.transferPeriods, env: process.env })
+    priorPostedBillReceipts: workerData.priorPostedBillReceipts, transferPeriods: workerData.transferPeriods,
+    closeWaits: workerData.closeWaits, env: process.env })
     .then(message => parentPort.postMessage(message));
 }
 
 // Main-thread owner. One capture worker at a time; a day whose closing and
 // opening both reached a terminal state is not re-attempted; a failed day is
-// retried no sooner than RETRY_MS. Results are logged as fixed codes only.
+// retried no sooner than RETRY_MS. A refresh that starts stops the capture,
+// once; it is offered again after that refresh, unless a newer reading was, and
+// then runs to its end. Results are logged as fixed codes only.
 function create({ log = line => console.log(line), clock = () => Date.now(), spawn, gate = SessionGate.shared } = {}) {
   let running = false, doneDay = null, doneTransfers = null, lastAttempt = -Infinity, lastTransfers = null;
   let deferred = null;
   const start = spawn || ((data, env) => new Worker(__filename, { workerData: data, env }));
-  // A qualified transfer can arrive during the first close or an archive read.
-  // Keep the newest such offer for the session release; it already has its payload.
-  function busy(request) {
-    const held = gate.currentRelease?.();
-    if (held && request.transferPeriods?.length) {
-      if (!deferred) held.then(() => {
-        const next = deferred;
-        deferred = null;
-        if (next) offer(next);
-      });
-      deferred = request;
-    }
+  // Keep the newest offer until `free` resolves; it already has its payload.
+  // Whoever took the session first by then is waited for as well.
+  function later(request, free) {
+    if (!deferred) free.then(() => {
+      const next = deferred, held = gate.currentRelease?.();
+      deferred = null;
+      if (held) later(next, held); else offer(next);
+    });
+    deferred = request;
     return 'busy';
   }
+  // A qualified transfer can arrive during the first close or an archive read.
+  function busy(request) {
+    const held = gate.currentRelease?.();
+    return held && request.transferPeriods?.length ? later(request, held) : 'busy';
+  }
   function offer(request = {}) {
-    const { canonical, evidence, env, day, transferPeriods = [] } = request;
+    const { canonical, evidence, env, day, transferPeriods = [], closeWaits = false } = request;
     let release = null;
     try {
       if (!env || env[FLAG] !== 'on') return 'disabled';
+      const refreshing = gate.afterRefresh?.();
+      if (refreshing) return later(request, refreshing);
       if (running) return busy(request);
       const transfers = JSON.stringify(transferPeriods);
       if (day && day === doneDay && transfers === doneTransfers) return 'done';
       if (clock() - lastAttempt < RETRY_MS && (!transferPeriods.length || transfers === lastTransfers)) return 'throttled';
       if (!evidence || !evidence.payload || !canonical) return 'no-evidence';
+      let worker, finish, ended = null;
+      const end = reason => {
+        ended ||= { closing: reason, opening: reason };
+        // The stopped worker may still own the only archive session.
+        // Wait for termination or exit; rejection itself proves neither.
+        if (worker) Promise.resolve().then(() => worker.terminate()).then(() => finish(ended), () => {});
+      };
       // The archive role allows one session: a read in flight owns it. Skip
       // this offer without spending the retry window; the next refresh offers
       // again.
-      release = gate.tryAcquire();
+      release = gate.tryAcquire(() => end(YIELDED));
       if (!release) return busy(request);
       running = true; lastAttempt = clock(); lastTransfers = transfers;
       // Deferred: no capture work, clone or worker start runs inside the
       // caller's publication turn.
       setImmediate(() => {
-        let worker, timer, settled = false, timedOut = false;
-        const timeout = { closing: 'history-capture-timeout', opening: 'history-capture-timeout' };
-        const finish = outcome => {
+        let timer, settled = false;
+        finish = outcome => {
           if (settled) return;
-          settled = true; running = false; clearTimeout(timer); release();
-          const ok = outcome && TERMINAL.has(outcome.closing) && TERMINAL.has(outcome.opening);
+          settled = true; running = false; clearTimeout(timer); release(outcome?.closing === YIELDED);
+          const ok = outcome && TERMINAL.has(outcome.closing) && TERMINAL.has(outcome.opening) && outcome.remaining !== true;
           if (ok && day) { doneDay = day; doneTransfers = transfers; }
           const diagnostic = outcome ? cleanDiagnostic(outcome.diagnostic) : null;
           log(JSON.stringify({ type: 'period-history-capture',
-            closing: outcome && typeof outcome.closing === 'string' ? outcome.closing : 'history-capture-failed',
-            opening: outcome && typeof outcome.opening === 'string' ? outcome.opening : 'history-capture-failed',
+            closing: known(outcome?.closing), opening: known(outcome?.opening),
+            ...(outcome?.remaining === true ? { remaining: true } : {}),
             ...(diagnostic ? { diagnostic } : {}) }));
+          if (outcome?.closing !== YIELDED) return;
+          lastAttempt = -Infinity;
+          if (!deferred) later(request, gate.afterRefresh() || Promise.resolve());
         };
+        if (ended) return finish(ended);
         try {
-          worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload, transferPeriods,
+          worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload, transferPeriods, ...(closeWaits ? { closeWaits } : {}),
             priorPostedBillReceipts: evidence.postedBillReceipts }, env);
-          timer = setTimeout(() => {
-            timedOut = true;
-            // The timed-out worker may still own the only archive session.
-            // Wait for termination or exit; rejection itself proves neither.
-            Promise.resolve().then(() => worker.terminate()).then(() => finish(timeout), () => {});
-          }, WORKER_TIMEOUT_MS);
+          timer = setTimeout(() => end('history-capture-timeout'), WORKER_TIMEOUT_MS);
           if (timer.unref) timer.unref();
-          worker.once('message', value => { if (!timedOut) finish(value); });
-          worker.once('error', () => { if (!timedOut) finish(null); });
-          worker.once('exit', () => finish(timedOut ? timeout : null));
+          worker.once('message', value => { if (!ended) finish(value); });
+          worker.once('error', () => { if (!ended) finish(null); });
+          worker.once('exit', () => finish(ended));
           // An in-flight capture never holds process shutdown. Its store
           // write is one BEGIN..COMMIT, so an exit mid-capture keeps nothing
           // partial, and the next refresh after restart offers the day again.
@@ -240,4 +320,4 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
   return Object.freeze({ offer });
 }
 
-module.exports = { FLAG, RETRY_MS, captureOnce, runWorker, cleanDiagnostic, inputFor, create };
+module.exports = { FLAG, RETRY_MS, YIELDED, code, known, mustWait, captureOnce, runWorker, cleanDiagnostic, inputFor, create };

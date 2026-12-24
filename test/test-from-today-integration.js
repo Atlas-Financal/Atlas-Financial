@@ -155,6 +155,8 @@ function reviewFixture() {
   canonical.debts = structuredClone(data.debts);
   const source = structuredClone(payload);
   source.accounts[0].balance = 1000;
+  // The fixture bill is still due in this world, so its payment is not in the reading.
+  source.transactions = source.transactions.filter(t => t.id !== 91005);
   return { canonical, source };
 }
 const control = reviewFixture();
@@ -165,6 +167,12 @@ assert.equal(complete.proposal.availableNow, 275);
 assert.equal(complete.proposal.contribution, 250);
 assert.equal(complete.proposal.periods[1].contribution, 350);
 assert.deepEqual((await budgetRefresh(control.canonical, control.source)).proposal, complete.proposal);
+// One pot (owner amendment 3.7): a 200 debit no rule can name is Other spending and draws on the unused Groceries room.
+// 300 - (50 + 200) = 50 left; 1000 - 375 - 50 - 50 buffer - 50 uncovered card = 475. The bill it may have paid stays held.
+const unnamed = reviewFixture();
+unnamed.source.transactions.push(structuredClone(payload.transactions.find(t => t.id === 91005)));
+const pooled = (await budgetRefresh(unnamed.canonical, unnamed.source)).proposal;
+assert.equal(pooled.remainingHousehold, 50); assert.equal(pooled.operatingBills, 375); assert.equal(pooled.availableNow, 475);
 
 // P1: supplied-dollar $750 - $375 - $250 - $50 buffer - $50 uncovered card = $25 through recommend
 // and the real rendered instruction, with both modelled credit paths.

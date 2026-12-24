@@ -87,8 +87,14 @@ console.log('5. L-001: no arithmetic on money in the shell');
 {
   const src = read('public/stack-shell.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   const lines = src.split('\n').filter(line => /\.amount\b/.test(line));
-  ok(lines.length === 1 && /s && typeof s\.amount === 'number' && Number\.isFinite\(s\.amount\) \? s\.amount : null/.test(lines[0]),
-    'the only figure read is stackSummary.surplus.amount, passed through as published');
+  // Tech lead ruling, 2026-12-22: the chip may also read Forecast's own estimated Surplus while the main one is blank. Exactly these three
+  // lines read a figure: the published Surplus, whether the estimate stands in for it, and which of the two the chip prints.
+  ok(lines.length === 3 && /s && typeof s\.amount === 'number' && Number\.isFinite\(s\.amount\) \? s\.amount : null/.test(lines[0])
+    && lines[1].trim() === '&& published?.amount === null && Number.isFinite(published.planningEstimate?.amount);'
+    && lines[2].trim() === 'const amount = estimate ? surplus.amount : surplusOf(view), neg = amount != null && amount < 0;'
+    && src.includes('const surplus = estimate ? published.planningEstimate : published;')
+    && src.includes('published = view.stackSummary?.surplus;') && (src.match(/planningEstimate/g) || []).length === 2,
+  'the only figures read are stackSummary.surplus.amount and, when that is blank, its planningEstimate.amount, passed through as published', String(lines.length));
   // An operator applied to a figure: a +, -, * or / with whitespace or a bracket before it (so an attribute name such as
   // data-stack-chip-amount is not one), next to amount, view.<field> or v.<field>.
   ok(!/\.reduce\(|Math\.(round|abs|floor|ceil)\(|[\s)][+\-*/]\s*(amount\b|view\.|v\.)|\b(amount|view\.\w+|v\.\w+)\s*[+\-*/]\s/.test(src),
@@ -177,10 +183,12 @@ console.log('7. The one money format: whole dollars, printed by StackBlocks.mone
   const optIns = BLOCKS.flatMap(n => (read(`public/stack-${n}.js`).match(/fixedCents: true/g) || []).map(() => n));
   ok(JSON.stringify(optIns) === JSON.stringify(['credit']), 'fixedCents: true is used once, by the credit sheet group, and nowhere else', optIns.join(', '));
   const cuts = BLOCKS.flatMap(n => (read(`public/stack-${n}.js`).match(/cents: true/g) || []).map(() => n));
-  ok(JSON.stringify(cuts) === JSON.stringify(['waterfall', 'cards', 'cards', 'cards', 'sheet']),
-    'the five named formatting points include the Bills account narrow cents exception', cuts.join(', '));
-  // Cards request cents only for Bills-account transactions, the Budget reserve
-  // and a nonzero Bills balance that would otherwise print as zero.
+  ok(JSON.stringify(cuts) === JSON.stringify(['waterfall', 'cards', 'cards', 'cards', 'cards', 'cards', 'sheet']),
+    'the seven named formatting points include the Bills account narrow cents exception', cuts.join(', '));
+  // Cards request cents only for Bills-account transactions, the Budget reserve,
+  // a nonzero Bills balance that would otherwise print as zero and, by the tech
+  // lead's ruling of 2026-12-22, the two lines that explain a Budget over its
+  // category limits and the caption of a finished goal.
   const cardsSrc = read('public/stack-cards.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   const txMoneyFn = /function txMoney\([^)]*\)\s*\{[^}]*\}/.exec(cardsSrc);
   const accountRowFn = /function accountRow\([^)]*\)\s*\{[^}]*\}/.exec(cardsSrc);
@@ -190,8 +198,12 @@ console.log('7. The one money format: whole dollars, printed by StackBlocks.mone
   const centsUses = (cardsSrc.match(/cents: true/g) || []).length;
   const reserveCents = cardsSrc.includes('money(reserveFigure, { cents: true })');
   const bankCents = /var now = isNum\(amount\) && amount !== 0 && amount > -0\.5 && amount < 0\.5\s*\? root\.StackBlocks\.money\(amount, \{ cents: true \}\) : money\(amount\)/.test(cardsSrc);
-  ok(centsUses === 3 && reserveCents && bankCents,
-    'only transaction, reserve and narrow nonzero Bills balance use cents: true', String(centsUses));
+  const overLimitCents = /function explanation\(label, amount\) \{[^}]*esc\(root\.StackBlocks\.money\(amount, \{ cents: true \}\)\)/.test(cardsSrc)
+    && cardsSrc.includes("var breakdown = adjusted ? explanation('Original plan', planned) + explanation('Over category limits', extra) : '';")
+    && (cardsSrc.match(/explanation\(/g) || []).length === 3;
+  const finishedCents = cardsSrc.includes('var fundedText = isNum(funded) || byPlan ? root.StackBlocks.money(byPlan ? plan : funded, { cents: true }) : DASH;');
+  ok(centsUses === 5 && reserveCents && bankCents && overLimitCents && finishedCents,
+    'only transaction, reserve, narrow nonzero Bills balance, over-limit lines and finished-goal caption use cents: true', String(centsUses));
 }
 
 console.log('8. a sheet holds the page still (the browser proof is test/browser-stack-sheet-scroll.js, local; iOS Safari bug, owner phone, 2026-11-20)');
@@ -224,4 +236,33 @@ console.log('9. The top, decluttered, and dark always (owner, Dale, 2026-11-20)'
     'the refresh icon presses the page\'s one refresh control; the shell fetches nothing itself');
 }
 
-console.log(`\nPASS Stack shell static checks (${checks})`);
+// Tech lead ruling, 2026-12-22 (section 5): the chip and the large figure print one Surplus, whichever of the two Forecast published.
+async function chipReadsTheLargeFigure() {
+  console.log('10. the period chip prints the same Surplus as the large figure');
+  const Forecast = require('../public/forecast');
+  const { loadStackPage } = require('./lib/budget-page-harness');
+  const data = require('../scripts/live-plan').fromObservation(require('./fixtures/card-coverage-aggregate-world').world([])).data;
+  // Invented figures, handed to the page as Forecast's own publication.
+  for (const [label, surplus, want] of [
+    ['a published Surplus', { amount: 845.25 }, '+$845.25'],
+    ['a blank Surplus with an estimate', { amount: null, planningEstimate: { amount: 612.4, credit: 0, savings: 0 } }, '+$612.40'],
+    ['a blank Surplus with an estimate below zero', { amount: null, planningEstimate: { amount: -34, credit: 0, savings: 0 } }, '\u2212$34'],
+    ['a blank Surplus with no estimate', { amount: null }, '\u2014'],
+  ]) {
+    const page = await loadStackPage({ data, Forecast: { ...Forecast, recommend(...args) {
+      const result = Forecast.recommend(...args), view = result.payPeriodViews.find(row => row.role === 'active');
+      view.stackSummary = { ...view.stackSummary, surplus: { ...view.stackSummary.surplus, ...surplus } };
+      return result;
+    } } });
+    const current = page.context()?.recommendation.payPeriodViews.find(row => row.role === 'active');
+    const timeline = page.document.__root.querySelector('[data-stack-block="timeline"]').innerHTML;
+    const chip = timeline.split('<button').find(part => part.includes(`data-stack-period="${current?.start}"`)) || '';
+    const printed = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    const chipText = printed((/<span[^>]*data-stack-chip-amount[^>]*>[^<]*<\/span>/.exec(chip) || [''])[0]);
+    const large = printed((/data-row="surplus"><div class="sl">[\s\S]*?<\/div>([\s\S]*?)<\/div>/.exec(page.blockHtml('waterfall')) || [])[1] || '');
+    ok(page.status() === 'rendered' && chipText === want && large === want, `${label}: both print ${want}`, JSON.stringify([page.status(), chipText, large]));
+  }
+}
+
+chipReadsTheLargeFigure().then(() => console.log(`\nPASS Stack shell static checks (${checks})`))
+  .catch(error => { console.error(error); process.exitCode = 1; });

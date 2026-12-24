@@ -12,8 +12,9 @@
 // The oracle is the journal: one debit of 2 x plan leaves cash once. On the
 // clean reading the kiln bill deducts its plan; with the noted debit the
 // Surplus after deductions falls by the excess (debit - plan) only, the debit
-// is in no Budget row, and the bill row counts the posted amount with no
-// paid check (the row has no `bill verified` line). Counted twice (the old
+// is in no Budget row, and the bill row counts the posted amount and, since
+// PATCH-TICK (WIP-35), carries the paid check (it had none without the
+// `bill verified` line before). Counted twice (the old
 // behaviour) would take the whole debit off as well as the plan.
 //
 // #2097 uses the same journal debit with a different source of proof: the
@@ -76,7 +77,10 @@ async function proveBillAboveNamedNote() {
   assert.equal(noted.kiln.status, 'PAID', 'the noted debit links to the kiln occurrence');
   assert.equal(Math.round(noted.kiln.stackBillAmount * 100), debit.cents,
     'the occurrence counts the posted amount, so the excess above the plan stays counted');
-  assert.equal(noted.kiln.stackBillPaid, false, 'no paid check without the exact bill verified line');
+  // SWITCH2i re-point (candidate WIP-35; owner decision PATCH-TICK, TL ruling 2026-12-18): a posted payment of another amount than the plan is paid too
+  // when the Bills figures already count the posted amount (this row counts it, asserted just above), so the check stands beside what was paid
+  // even without the exact bill verified line. Was: no paid check without that line. Every amount, status and Surplus assertion is unchanged.
+  assert.equal(noted.kiln.stackBillPaid, true, 'a posted payment of another amount, counted at the posted amount, earns the paid check (PATCH-TICK)');
   assert.equal(noted.surplus, clean.surplus - (debit.cents - clean.planCents),
     'Surplus falls by the excess only: the debit and the bill count once (old behaviour: by the whole debit as well)');
   const proven = await read([build(SEED, 'bill-above', DAY)]);

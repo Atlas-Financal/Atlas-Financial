@@ -126,6 +126,10 @@ console.log('\n=== 7. an explicit label never drops a merchant-rule row from the
   // Bills (no matching bill) must stay deducted: Other spending has no
   // planned reserve, so the hold rises by 180.75 to 281.15 and the close
   // falls to 959.62 − 180.75 = 778.87.
+  // RP-BUDGET re-point, amendment 3.7 (one Budget pot: the deduction is max(budgeted, spent) over the pot, replacing
+  // the per-category max of owner rule 2026-09-04): budgeted 100.40, spent 180.75, so the hold is
+  // max(100.40, 180.75) = 180.75 and the close is 959.62 + 100.40 − 180.75 = 879.27. The row is still deducted: the
+  // close falls by 180.75 − 100.40 = 80.35, the part of the purchase the pot's room cannot absorb.
   const fx = require('./fixtures/bills-period-end-balance-data');
   const health = { id: 'health', label: 'Health', class: 'essential', from: ['Health'], plannedMonthly: 0, confidence: 'confirmed' };
   const closeWith = (label, extraCategory) => {
@@ -151,8 +155,8 @@ console.log('\n=== 7. an explicit label never drops a merchant-rule row from the
     ok(cls.needsConfirmation === true && cls.householdSpending === true && cls.kind !== 'bill'
         && ['lunchmoney-label-unbudgeted-merchant-row', 'unmapped-label', 'bills-only-unmatched'].includes(cls.reason),
       `${label}: the row is held for confirmation, not dropped`, shape(cls));
-    ok(near(r.household.target, 281.15) && near(r.amount, 778.87) && r.issues.length === 0,
-      `${label}: hold 281.15 and Bills close 778.87 keep the 180.75 deduction`, JSON.stringify([r.amount, r.household.target]));
+    ok(near(r.household.target, Math.max(100.40, 180.75)) && near(r.amount, 959.62 + 100.40 - 180.75) && r.issues.length === 0,
+      `${label}: hold max(100.40, 180.75) = 180.75 and Bills close 879.27 keep the 180.75 deduction (3.7)`, JSON.stringify([r.amount, r.household.target]));
   }
   // Controls: an explicit label onto a printed Budget row still wins, and a
   // row with no merchant rule keeps its incumbent treatment.
@@ -179,6 +183,8 @@ console.log('\n=== 8. lead ruling: Spent is conserved, no row is dropped, the ho
   //   Restaurants / Fast Food: 71.13 + 10.05 + 180.75   = 261.93
   //   Groceries: 180.75 + 10.05 + 29.27                 = 220.07
   //   Health / Bills / Gifts (Other, no planned reserve): 110.45 + 180.75 = 291.20
+  // RP-BUDGET re-point, amendment 3.7 (one Budget pot replaces the per-category max): whatever the label, the hold is
+  // max(Σplanned 110.45, Σspent 180.75) = 180.75. Spent conservation and the row the 180.75 sits in are unchanged.
   const fx = require('./fixtures/bills-period-end-balance-data');
   const fuelCat = { id: 'fuel', label: 'Fuel', class: 'essential', from: ['Fuel'], plannedPayday: 10.05, confidence: 'confirmed' };
   const healthCat = { id: 'health', label: 'Health', class: 'essential', from: ['Health'], plannedMonthly: 0, confidence: 'confirmed' };
@@ -199,17 +205,17 @@ console.log('\n=== 8. lead ruling: Spent is conserved, no row is dropped, the ho
   const none = budgetFor(undefined);
   ok(near(none.spentTotal, 0) && near(none.hold, 110.45), 'no purchase: Spent 0, hold = planned 110.45', JSON.stringify([none.spentTotal, none.hold]));
   const cases = [
-    [null, 'fuel', 281.15], ['Fuel', 'fuel', 281.15],
-    ['Restaurants', 'restaurants', 261.93], ['Fast Food', 'restaurants', 261.93],
-    ['Groceries', 'groceries', 220.07],
-    ['Health', 'other-spending', 291.20], ['Bills', 'other-spending', 291.20], ['Gifts', 'other-spending', 291.20],
-  ];
+    [null, 'fuel'], ['Fuel', 'fuel'],
+    ['Restaurants', 'restaurants'], ['Fast Food', 'restaurants'],
+    ['Groceries', 'groceries'],
+    ['Health', 'other-spending'], ['Bills', 'other-spending'], ['Gifts', 'other-spending'],
+  ].map(([label, rowId]) => [label, rowId, Math.max(110.45, 180.75)]);
   for (const [label, rowId, hold] of cases) {
     const b = budgetFor(label);
     const row = b.row(rowId);
     ok(near(b.spentTotal, 180.75), `${JSON.stringify(label)}: Spent is conserved at 180.75 (no row dropped)`, String(b.spentTotal));
     ok(row && near(Number(row.spent), 180.75), `${JSON.stringify(label)}: the 180.75 sits in ${rowId}`, JSON.stringify(row && row.spent));
-    ok(near(b.hold, hold), `${JSON.stringify(label)}: hold is the per-category ${hold.toFixed(2)}`, String(b.hold));
+    ok(near(b.hold, hold), `${JSON.stringify(label)}: hold is the one-pot max(110.45, 180.75) = ${hold.toFixed(2)} (3.7)`, String(b.hold));
   }
 }
 
@@ -223,6 +229,9 @@ console.log('\n=== 9. no visible Budget row: an explicit label still keeps the m
   // Groceries 71.13, Eating out 29.27, Fuel 10.05 (payday holds). The
   // 180.75 debit must appear in Other spending, needs confirmation; with no
   // planned reserve there, the hold rises and the close falls by 180.75.
+  // RP-BUDGET re-point, amendment 3.7 (one Budget pot): the hold is max(Σplanned P, Σspent 180.75), so it rises by
+  // 180.75 − P and the close falls by the same. P by hand: Restaurants off (zero, removed, not yet effective):
+  // Groceries 71.13 + Fuel 10.05 = 81.18, rise 99.57; Fuel at $0: Groceries 71.13 + Eating out 29.27 = 100.40, rise 80.35.
   const fx = require('./fixtures/bills-period-end-balance-data');
   const fuelCat = { id: 'fuel', label: 'Fuel', class: 'essential', from: ['Fuel'], plannedPayday: 10.05, confidence: 'confirmed' };
   const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 0.005;
@@ -257,6 +266,9 @@ console.log('\n=== 9. no visible Budget row: an explicit label still keeps the m
   for (const [route, label, mutate] of routes) {
     const base = run(mutate, undefined);
     const rowId = label === 'Fuel' ? 'fuel' : 'restaurants';
+    const P = label === 'Fuel' ? 71.13 + 29.27 : 71.13 + 10.05;
+    const rise = Math.round((Math.max(P, 180.75) - P) * 100) / 100;
+    ok(near(base.hold, P), `${route}: with no purchase the pot is the planned ${P.toFixed(2)}`, String(base.hold));
     ok(!base.items.some(i => i.id === rowId), `${route}: the window prints no ${rowId} row`, base.items.map(i => i.id).join(','));
     for (const [family, flags, account] of families) {
       const r = run(mutate, label, flags, account);
@@ -264,8 +276,8 @@ console.log('\n=== 9. no visible Budget row: an explicit label still keeps the m
       ok(other && near(Number(other.spent), 180.75), `${route}, ${family} merchant: the 180.75 is visible in Other spending`,
         JSON.stringify(other && other.spent));
       ok(near(r.spent - base.spent, 180.75), `${route}, ${family} merchant: Spent rises by 180.75`, String(r.spent - base.spent));
-      ok(near(r.hold - base.hold, 180.75), `${route}, ${family} merchant: hold rises by 180.75`, `${base.hold} → ${r.hold}`);
-      ok(near(base.close - r.close, 180.75), `${route}, ${family} merchant: Bills close falls by 180.75`, `${base.close} → ${r.close}`);
+      ok(near(r.hold, Math.max(P, 180.75)) && near(r.hold - base.hold, rise), `${route}, ${family} merchant: hold rises by 180.75 − ${P.toFixed(2)} = ${rise.toFixed(2)} to max(${P.toFixed(2)}, 180.75) (3.7)`, `${base.hold} → ${r.hold}`);
+      ok(near(base.close - r.close, rise), `${route}, ${family} merchant: Bills close falls by ${rise.toFixed(2)} (3.7)`, `${base.close} → ${r.close}`);
     }
   }
   // Controls. The uncategorised merchant rule and a plain labelled row with
@@ -273,11 +285,12 @@ console.log('\n=== 9. no visible Budget row: an explicit label still keeps the m
   const zeroRest = zero('restaurants');
   const base = run(zeroRest, undefined);
   const plain = run(zeroRest, 'Restaurants', {}, 'chequing-b');
-  // Owner (Dale, 2026-11-11): what fits no budget category lands in Other
+  // Owner (owner name N1, an invented date): what fits no budget category lands in Other
   // spending and counts as spend, so the plain labelled row is counted once.
   const plainOther = plain.items.find(i => i.id === 'other-spending');
+  // RP-BUDGET re-point (3.7): the close falls by 180.75 − 81.18 = 99.57 (the pot absorbs the first 81.18).
   ok(plainOther && near(Number(plainOther.spent), 180.75) && near(plain.spent - base.spent, 180.75)
-      && near(base.close - plain.close, 180.75),
+      && near(base.close - plain.close, Math.round((180.75 - (71.13 + 10.05)) * 100) / 100),
     'control: a Restaurants row with no merchant rule at a $0 target is counted once, in Other spending', JSON.stringify([plain.spent, plain.close]));
   const printed = run(c => c, 'Restaurants', { confirmedFuel: true }, 'chequing-b');
   const eatingOut = printed.items.find(i => i.id === 'restaurants');

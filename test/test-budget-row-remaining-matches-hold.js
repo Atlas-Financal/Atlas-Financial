@@ -19,7 +19,11 @@
 //     is its net -40. It holds nothing (held remainder 0) and carries no plan, so the page prints no Remaining for
 //     it: it is never printed as $0.00. Fuel prints its 150. Available now 500 - 80 - 150 - 25 = 245.
 //   4 Other spending with no target, positive spend. Purchase 80 only: Other spent 80, hold 80, nothing printed
-//     for Remaining; Fuel 150; available 500 - 80 - 150 - 25 = 245. With a refund of 30: Other 50, available 275.
+//     for Remaining. RP-BUDGET re-point, rule 3.7 (one Budget pot, deduction max(budgeted, spent)): Other is over its
+//     0 plan by 80 and borrows 80 of Fuel's room, so Fuel holds and prints 150 - 80 = 70 (was 150); pot = max(150, 80)
+//     = 150; available = 500 - reserve 80 - Fuel remainder 70 - 25 = 325 = 500 - pot - 25 (was 245, which counted
+//     the 80 twice: once as card reserve and once inside Fuel's untouched 150). With a refund of 30: Other 50, Fuel
+//     100, reserve 50, available 500 - 50 - 100 - 25 = 325 (was 275).
 //   5 Other spending WITH a dated target of 100: a net refund into Other (spent -40) holds the 100 target: hold =
 //     max(100, -40) = 100, held remainder 100, prints 100 (it printed 100 + 40 = 140); spent 50 prints 50; spent 80
 //     prints 20; spent 130 is over plan and prints the signed 100 - 130 = -30.
@@ -117,11 +121,17 @@ for (const [rows, spent, remaining, over] of [[[purchase], 80, 70, 0], [currentR
 }
 
 console.log('4. Other spending with no target prints no Remaining');
-for (const [rows, otherSpent, available] of [[[purchase], 80, 245], [currentRefund(30), 50, 275]]) {
+// RP-BUDGET re-point (3.7): Fuel lends Other its overage; available = 500 - max(150, Other spent) - 25 = 325.
+for (const [rows, otherSpent, available] of [[[purchase], 80, 325], [currentRefund(30), 50, 325]]) {
   const { s } = cardWorld(rows, { edit: probeEdit });
+  const fuelHold = 150 - otherSpent;
   eq(s.period.householdBudget.map(r => [r.id, r.hold, r.spent, r.remaining]),
-    [['fuel', 150, 0, 150], ['other-spending', otherSpent, otherSpent, null]], 'published rows');
-  eq(s.period.fromTodayFunding.availableNow, available, 'available now ' + available);
+    [['fuel', fuelHold, 0, fuelHold], ['other-spending', otherSpent, otherSpent, null]], 'published rows (Fuel lent ' + otherSpent + ')');
+  eq(rowOf(s, 'fuel').pooledRoomLent, otherSpent, 'Fuel lent exactly Other\'s overage (3.7)');
+  eq(s.period.budgetHold, Math.max(150, otherSpent), 'pot = max(Σplanned 150, Σspent ' + otherSpent + ') (3.7)');
+  eq(s.period.fromTodayFunding.availableNow, 500 - s.coverage.reservedCash - hold(rowOf(s, 'fuel').hold, 0) - hold(otherSpent, otherSpent) - 25,
+    'available now 500 - reserve - (Fuel remainder + Other remainder 0) - 25');
+  eq([s.coverage.reservedCash, s.period.fromTodayFunding.availableNow], [otherSpent, available], 'available now ' + available + ' = 500 - pot 150 - 25');
 }
 
 console.log('5. Other spending with a dated target of 100');

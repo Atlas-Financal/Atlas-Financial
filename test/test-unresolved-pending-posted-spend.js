@@ -1,9 +1,9 @@
 'use strict';
 /* Unresolved possible pending→posted replacement: household-spend treatment.
  *
- * Directed Plaid identity still collapses (PR #250). A 1:1 pending+posted
- * surface twin without that identity is not collapsed and is not two
- * confirmed household spends. Independent arithmetic (L-002 / L-006).
+ * Directed Plaid identity still collapses (PR #250). Dec 17: a 1:1 pending+posted
+ * surface twin on a card without that identity is not collapsed and counts as two
+ * card debits. Independent arithmetic (L-002 / L-006).
  *
  * `node test/test-unresolved-pending-posted-spend.js`
  */
@@ -160,6 +160,8 @@ function sanitizedFrom(collapsed, extra) {
     pendingCoverage: {
       complete: true, basis: O.PENDING_COVERAGE_BASIS, hasMore: false, truncated: false,
     },
+    // The observer hands over its normalized rows beside the collapsed ones; posting evidence is read from them.
+    transactions: collapsed,
     collapsedTransactions: collapsed,
     representedEventCandidates: [],
   }, Object.assign({ asOf: AS_OF, plan: syntheticPlan(), accountMap: map }, extra || {}));
@@ -174,14 +176,20 @@ ok(near(AICHAT_DOUBLE, 89.98) && near(CALENDLY_DOUBLE, 38.34)
 
 console.log('\n=== 1. proven directed Plaid pending→posted still counts once ===');
 {
+  // Dec 17: a linked card authorization stays while both legs are present, and only its
+  // uncovered excess is pending: 97.50 posted + (100 - 97.50 = 2.50) + 42.00 unrelated = 142.00.
+  // savingsPostingEvidence is what the observer stamps from the provider's is_pending field.
+  const PLAID_EXCESS = 2.50, PLAID_NETTED = 142.00;
   const packet = sanitizedFrom([
     {
+      savingsPostingEvidence: 'pending',
       date: '2026-08-31', amount: PLAID_PENDING_AMT, pending: true, categoryLabel: 'Shopping',
       payee: 'AMZN Mktp CA', originalName: 'AMZN Mktp CA',
       providerAccountId: '3006', providerTransactionId: 'lm-pending-101',
       plaidMetadata: { transaction_id: 'plaid-pending-abc' },
     },
     {
+      savingsPostingEvidence: 'posted',
       date: '2026-08-31', amount: PLAID_POSTED_AMT, pending: false, categoryLabel: 'Shopping',
       payee: 'AMZN Mktp CA', originalName: 'AMZN Mktp CA',
       providerAccountId: '3006', providerTransactionId: 'lm-posted-202',
@@ -198,17 +206,22 @@ console.log('\n=== 1. proven directed Plaid pending→posted still counts once =
   ]);
   const txs = packet.transactions || [];
   const pendingLeft = txs.some(tx => tx.pending === true && near(tx.amount, PLAID_PENDING_AMT));
+  const excess = txs.filter(tx => tx.pending === true);
   const posted = txs.filter(tx => tx.pending === false);
   const advice = recommend(actualsPacket(txs));
   const p = period(advice.defaultView, 'this-pay-period');
-  ok(!pendingLeft && posted.length === 2 && near(householdSpent(p), PLAID_SETTLED)
+  ok(!pendingLeft && posted.length === 2
+      && excess.length === 1 && excess[0].cardPendingExcess === true && excess[0].amount === PLAID_EXCESS
+      && near(householdSpent(p), PLAID_NETTED) && near(PLAID_NETTED, roundCent(PLAID_SETTLED + PLAID_EXCESS))
       && !near(householdSpent(p), PLAID_DOUBLE),
-    'directed Plaid pair collapses; household spent is $97.50+$42.00=$139.50, not $239.50',
+    'directed Plaid pair counts once plus its excess; household spent is $97.50+$2.50+$42.00=$142.00, not $239.50',
     String(householdSpent(p)));
 }
 
-console.log('\n=== 2–4. AICHATAPP / Calendly unresolved pairs: not $89.98 / $38.34 confirmed ===');
+console.log('\n=== 2–4. AICHATAPP / Calendly unlinked pairs: $89.98 + $38.34 counted ===');
 {
+  // Dec 17: unlinked card debits count separately. No provider link proves the pending row
+  // is the posted one, so each pair is two debits: 2 x 44.99 + 2 x 19.17 = 128.32.
   const txs = [
     twin('tx-ai-post', 'AICHATAPP', AICHAT_AMT, false),
     twin('tx-ai-pend', 'AICHATAPP', AICHAT_AMT, true),
@@ -222,35 +235,35 @@ console.log('\n=== 2–4. AICHATAPP / Calendly unresolved pairs: not $89.98 / $3
   const ai = recon.filter(r => r && (r.id === 'tx-ai-post' || r.id === 'tx-ai-pend'));
   const cal = recon.filter(r => r && (r.id === 'tx-cal-post' || r.id === 'tx-cal-pend'));
   ok(other && ai.length === 2 && cal.length === 2
-      && ai.every(r => r.pendingPostedDuplicate === true)
-      && cal.every(r => r.pendingPostedDuplicate === true)
+      && ai.every(r => r.pendingPostedDuplicate !== true)
+      && cal.every(r => r.pendingPostedDuplicate !== true)
       && ai.some(r => r.pending === true) && cal.some(r => r.pending === true),
-    'both unresolved pairs stay visible and flagged possible replacement');
-  ok(near(other.spent, LIVE_CONFIRMED)
-      && near(confirmedFromRecon(other), LIVE_CONFIRMED)
-      && !near(other.spent, LIVE_DOUBLE_TOTAL)
+    'both unlinked card pairs stay visible and are not flagged as replacements');
+  ok(near(other.spent, LIVE_DOUBLE_TOTAL)
+      && near(confirmedFromRecon(other), LIVE_DOUBLE_TOTAL)
+      && !near(other.spent, LIVE_CONFIRMED)
       && !near(other.spent, AICHAT_DOUBLE)
       && !near(other.spent, CALENDLY_DOUBLE),
-    'Other Spending confirmed spent is $44.99+$19.17=$64.16, not $89.98 / $38.34 / $128.32',
+    'Other Spending spent is $89.98+$38.34=$128.32, not $64.16 / $89.98 / $38.34',
     String(other.spent));
-  ok(near(householdSpent(p), LIVE_CONFIRMED),
-    'Household Budget Spent matches the independent posted-only total');
+  ok(near(householdSpent(p), LIVE_DOUBLE_TOTAL),
+    'Household Budget Spent matches the independent posted plus pending total');
 
   const action = F.currentPeriodAction(syntheticPlan(), AS_OF, {
     paydayFloor: 1000,
     currentPeriodActuals: actualsPacket(txs),
   });
   ok(near(action.unclassified.posted, LIVE_CONFIRMED)
-      && near(action.unclassified.pending, 0)
-      && action.unclassified.count === 2,
-    'currentPeriodAction counts posted unclassified once and does not add the replacement pending',
+      && near(action.unclassified.pending, OVERSTATEMENT)
+      && action.unclassified.count === 4,
+    'currentPeriodAction counts the two posted rows as posted and the two unlinked pending rows as pending',
     JSON.stringify(action.unclassified));
 
   const digest = F.recommend(syntheticPlan(), AS_OF, {
     targetBuffer: 500, debts, currentPeriodActuals: actualsPacket(txs),
   });
   const digestOther = otherRow(period(digest.defaultView, 'this-pay-period'));
-  ok(digestOther && near(digestOther.spent, LIVE_CONFIRMED),
+  ok(digestOther && near(digestOther.spent, LIVE_DOUBLE_TOTAL),
     'calendar Household Budget Other stays consistent with current-period actuals');
 }
 
@@ -284,32 +297,32 @@ console.log('\n=== 4b. unresolved pending exposure is not discarded ===');
   });
   const pending = (report.observations || []).find(o => o.observationId === 'lm-3006-pending');
   const aiPend = pending && (pending.components || []).find(c => c.providerTransactionId === '91002');
-  // The unresolved twin has no provider link to the posted row, so the card's
-  // pending exposure is unknown (never the exact sum above, which may count
-  // the one purchase twice). The row is still kept: not collapsed, not zeroed.
-  ok(pending && pending.unknown === true && pending.evidenceValue === null
-      && pending.unknownReason === 'pending-replacement-unresolved'
+  // Dec 17: the unlinked look-alike has no provider link to the posted row, so it is
+  // its own card debit and the card's pending exposure is the exact sum above.
+  // The row is kept: not collapsed, not zeroed, not flagged.
+  ok(pending && pending.unknown !== true && near(pending.evidenceValue, independentPending)
+      && pending.unknownReason == null
       && aiPend && aiPend.contributesToCurrentPending === true
       && aiPend.settlementTreatment === 'unresolved'
-      && aiPend.possibleReplacement === true
+      && aiPend.possibleReplacement !== true
       && (pending.components || []).some(c => c !== aiPend && near(c.amount, 250)
         && c.possibleReplacement !== true && c.contributesToCurrentPending === true),
-    'observer pending exposure is unknown, not an exact sum; the unresolved row is kept and flagged, the other pending row stays listed',
+    'observer pending exposure is the exact $294.99; the unlinked row is kept and counted, the other pending row stays listed',
     pending && String(pending.evidenceValue));
   const actuals = report.currentPeriodActuals || {};
   const twins = (actuals.transactions || []).filter(tx => near(tx.amount, AICHAT_AMT));
   ok(twins.length === 2
-      && twins.every(tx => tx.pendingPostedDuplicate === true)
+      && twins.every(tx => tx.pendingPostedDuplicate !== true)
       && twins.some(tx => tx.pending === true)
       && twins.some(tx => tx.pending === false),
-    'sanitized actuals keep both AICHATAPP rows and flag possible replacement');
+    'sanitized actuals keep both AICHATAPP rows, neither flagged as a replacement');
 }
 
-console.log('\n=== 4c. asymmetric classification keeps $0 Other recon visible ===');
+console.log('\n=== 4c. asymmetric classification counts the unlinked pending on Other ===');
 {
   // Posted mate classifies into a named household row; pending twin stays
-  // unclassified. Confirmed spend is the posted amount once; the pending
-  // remains reconcilable on Other spending at $0 confirmed.
+  // unclassified. Dec 17: unlinked card debits count separately, so the posted
+  // $27.41 is on Eating out and the pending $27.41 is on Other spending.
   const ASYM_AMT = 27.41;
   const ASYM_DOUBLE = roundCent(ASYM_AMT + ASYM_AMT);
   ok(near(ASYM_DOUBLE, 54.82),
@@ -346,23 +359,23 @@ console.log('\n=== 4c. asymmetric classification keeps $0 Other recon visible ==
     'posted $27.41 is counted once on Eating out, not $54.82',
     String(eating && eating.spent));
   ok(other && other.otherSpending === true && other.needsConfirmation === true
-      && near(other.spent, 0)
-      && near(confirmedFromRecon(other), 0)
+      && near(other.spent, ASYM_AMT)
+      && near(confirmedFromRecon(other), ASYM_AMT)
       && otherRecon.length === 1
       && pendingRecon.length === 1
       && pendingRecon[0].id === 'tx-asym-pend'
       && pendingRecon[0].pending === true
-      && pendingRecon[0].pendingPostedDuplicate === true
+      && pendingRecon[0].pendingPostedDuplicate !== true
       && near(pendingRecon[0].amount, ASYM_AMT)
       && Array.isArray(other.pendingRecon)
       && other.pendingRecon.some(r => r && r.id === 'tx-asym-pend'),
-    'Other spending stays visible at $0 confirmed with the unresolved pending recon row',
+    'Other spending counts the unlinked pending $27.41 once, with its pending recon row',
     JSON.stringify({
       spent: other && other.spent,
       recon: otherRecon.map(r => ({ id: r.id, pending: r.pending, dup: r.pendingPostedDuplicate })),
     }));
-  ok(near(householdSpent(p), ASYM_AMT) && !near(householdSpent(p), ASYM_DOUBLE),
-    'Household Budget Spent is the posted $27.41 only',
+  ok(near(householdSpent(p), ASYM_DOUBLE) && !near(householdSpent(p), ASYM_AMT),
+    'Household Budget Spent is the posted $27.41 plus the unlinked pending $27.41',
     String(householdSpent(p)));
 }
 
@@ -466,11 +479,11 @@ console.log('\n=== 8. currentPeriodActuals / Household Budget stay consistent ==
     paydayFloor: 1000,
     currentPeriodActuals: packet,
   });
-  ok(other && near(other.spent, AICHAT_AMT)
+  ok(other && near(other.spent, AICHAT_DOUBLE)
       && near(action.unclassified.posted, AICHAT_AMT)
-      && near(action.unclassified.pending, 0)
-      && near(householdSpent(p), AICHAT_AMT),
-    'Household Budget Spent and currentPeriodAction unclassified agree on posted-only $44.99');
+      && near(action.unclassified.pending, AICHAT_AMT)
+      && near(householdSpent(p), AICHAT_DOUBLE),
+    'Household Budget Spent and currentPeriodAction unclassified agree on $44.99 posted + $44.99 pending = $89.98');
 }
 
 console.log('\n=== 9. no merchant-name special case in generic reconciliation ===');

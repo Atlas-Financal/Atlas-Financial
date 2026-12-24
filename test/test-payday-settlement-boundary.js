@@ -5,6 +5,7 @@
  * Run: node test/test-payday-settlement-boundary.js
  */
 const F = require('../public/forecast');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 
 let failures = 0;
 let checks = 0;
@@ -53,7 +54,7 @@ function fixture(asOf = LIVE, represented = []) {
   };
 }
 function active(plan) {
-  const advice = F.recommend(plan, plan.opening.asOf, { debts: [], targetBuffer: 0 });
+  const advice = recommendWithInventedCards(F, plan, plan.opening.asOf, { debts: [], targetBuffer: 0 }) /* owner ruling 2026-12-18: invented card evidence */;
   return advice.defaultView.calendarPeriods.find(p => p.role === 'active');
 }
 const income = (period, id) => period.income.find(row => row.id === id);

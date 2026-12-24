@@ -134,7 +134,9 @@ async function proveBillOffDueDateEvidence() {
   const late = read('bill-due-late-1', 4, { lateOnly: true });
   expectSettled(late, 4, 'same late debit with the incumbent late-only option');
   assert.equal(late.candidates[0].postingDateRelation, 'late-within-two-days');
-  expectUnsettled(read('bill-due-early-2', 1, { lateOnly: true }), 'early debit under the late-only option');
+  // D12: a payment a day or two off its due date is ordinary; it is identified by the recurring link or qualifying history
+  // (Rule 3 is +-2 days): the tied earlier receipt is the bill's history, so a debit two days early settles even under the late-only option.
+  expectSettled(read('bill-due-early-2', 1, { lateOnly: true }), 1, 'early debit under the late-only option');
   expectUnsettled(read('bill-renamed', 4, { lateOnly: true }), 'wrong payee inside an admitted window');
   expectUnsettled(read('bill-weekly', 4, { lateOnly: true }), 'wrong account inside an admitted window');
   expectUnsettled(read('bill-late', 7, { lateOnly: true, readDay: 7 }), 'debit more than two days later');
@@ -153,16 +155,30 @@ async function proveBillOffDueDateEvidence() {
   expectSettled(read('bill-renamed', 4, { history: false, configure(_input, { current }) {
     current.notes = 'bill paid: ' + ITEM_NAME;
   } }), 4, 'exact approved paid note without earlier posts');
-  expectUnsettled(read('bill-renamed', 4, { history: false, configure(_input, { current }) {
+  // Ruling Dec 19: an item note settling a bill is not a fault (the bill rule lists that item name plus
+  // account, window and amount band). The note names the bill's item, the debit is on the bill's account, one day late, at the
+  // journal amount, so it settles the Oct 12 occurrence; it used to be refused here as a generic item note.
+  expectSettled(read('bill-renamed', 4, { history: false, configure(_input, { current }) {
     current.notes = 'item: ' + ITEM_NAME;
-  } }), 'generic item note without earlier posts');
-  expectUnsettled(read('bill-weekly', 4, { history: false, configure(_input, { current }) {
+  } }), 4, 'generic item note without earlier posts');
+  // OD-043 names Bills and Weekly spend as the accounts that pay a bill, and OD-050 calls it paid at what was posted: with the note
+  // a debit from Weekly settles it. From any other account the bill stays due, note or not.
+  expectSettled(read('bill-weekly', 4, { history: false, configure(_input, { current }) {
     current.notes = 'bill paid: ' + ITEM_NAME;
-  } }), 'exact paid note on the wrong account');
+  } }), 4, 'exact paid note from the Weekly spend account');
+  expectUnsettled(read('bill-weekly', 4, { history: false, configure(_input, { current }) {
+    Object.assign(current, { notes: 'bill paid: ' + ITEM_NAME, plaid_account_id: providerId('pool') });
+  } }), 'exact paid note from the Savings account');
 
   const pending = read('bill-due-late-1', 4, { pending: true, readDay: 4 });
   assert.equal(pending.rawCurrent.is_pending, true);
-  expectUnsettled(pending, 'visible pending debit');
+  // OD-089 (owner): a pending payment counts as paid. This debit is tied by the evidence that settles it once it has posted, so it pays
+  // the bill now; it is still no posted settlement candidate.
+  assert.deepEqual(pending.candidates, [], 'visible pending debit produces no posted settlement candidate');
+  assert.deepEqual(pending.settlements.map((row) => [row.postedOn, Math.round(row.actual * 100), row.pending]), [[date(4), CENTS, true]],
+    'visible pending debit produces one pending link for the journal amount');
+  assert.equal(pending.bill.stackBillPaid, true, 'visible pending debit marks the bill paid');
+  assert.equal(Math.round(pending.bill.remaining * 100), 0, 'visible pending debit leaves no amount due');
   const disappeared = read('bill-due-late-1', 4, { pending: true });
   assert.equal(disappeared.rawCurrent, undefined);
   expectUnsettled(disappeared, 'disappearing pending debit');

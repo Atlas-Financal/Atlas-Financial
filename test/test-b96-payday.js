@@ -73,11 +73,17 @@ function questionStatus(md, id) {
   return m ? m[1].trim() : null;
 }
 
+// The weekly amount a published cash walk actually spends.
+const walkedWeekly = advice => Math.round(advice.sim.totals.variable * 7 / advice.sim.daily.length * 100) / 100;
+
 function publishedAdvice(plan, extra) {
   const asOf = plan === live.plan ? live.meta.asOf : AS_OF;
   const opts = recOpts(extra);
   const advice = F.recommend(plan, asOf, opts);
   const weekly = opts.weeklyVariable != null ? opts.weeklyVariable : advice.weekly;
+  // Amendment 3.3, decision 4: unidentified evidence gives no spending permission. With no current reading the published
+  // weekly permission is withheld; the cap the plan itself supports is still solved, and is what these proofs are about.
+  const cap = F.recommendWeekly(plan, asOf, opts);
   const sim = weekly === advice.weekly ? advice.sim
     : F.simulate(plan, asOf, Object.assign({}, advice.simOptions, { weeklyVariable: weekly }));
   const budget = F.budgetBreakdown(plan, periods, {
@@ -86,7 +92,7 @@ function publishedAdvice(plan, extra) {
   });
   const revolving = F.utilisation(opts.debts || live.debts,
     opts.extraFacilities || live.revolvingExtra, plan).totalAvailable;
-  return { advice, sim, budget, revolving, weekly };
+  return { advice, sim, budget, revolving, weekly, cap };
 }
 
 console.log('=== A. current opening cash identity, independently ===');
@@ -112,8 +118,11 @@ console.log('\n=== B. same master decision across short and longer views ===');
   const a = F.recommend(live.plan, liveAsOf, recOpts({ viewDays: 14 }));
   const b = F.recommend(live.plan, liveAsOf, recOpts({ viewDays: 91 }));
   const c = F.recommend(live.plan, liveAsOf, recOpts({ viewDays: 365 }));
-  ok(a.weekly === b.weekly && b.weekly === c.weekly,
-    '14 / 91 / 365-day views share today\'s weekly cap', `$${a.weekly}`);
+  const caps = [a, b, c].map(walkedWeekly);
+  ok(caps[0] > 0 && caps[0] === caps[1] && caps[1] === caps[2],
+    '14 / 91 / 365-day views share today\'s weekly cap', `$${caps.join(' / $')}`);
+  ok([a, b, c].every(advice => advice.weekly === null),
+    'and none of them publishes it as a permission without a current reading');
   ok(a.knowledge.days === b.knowledge.days && b.knowledge.days === c.knowledge.days
     && a.knowledge.days >= 365,
     'those views share the same ≥12-month knowledge horizon', String(a.knowledge.days));
@@ -130,20 +139,22 @@ console.log('\n=== C. future financial gravity affects today; the payday window 
   const naiveOut = jointCashThrough(live.plan, liveAsOf, NEXT_PAY);
   const naiveRemain = independentSpendable(live.plan) - naiveOut;
   const naiveWeekly = Math.floor((naiveRemain / 14) * 7 / 5) * 5;
-  ok(naiveOut > 0 && !near(base.advice.weekly, naiveWeekly),
+  ok(naiveOut > 0 && base.cap > 0 && !near(base.cap, naiveWeekly),
     'the payday answer is not cash minus bills-until-payday',
-    `cap $${base.advice.weekly} vs naive $${naiveWeekly} (out through ${NEXT_PAY} = $${naiveOut.toFixed(2)})`);
+    `cap $${base.cap} vs naive $${naiveWeekly} (out through ${NEXT_PAY} = $${naiveOut.toFixed(2)})`);
 
   const withLater = clone(live);
   withLater.plan.commitments = (withLater.plan.commitments || []).concat([{
     id: 'b96-jan-gravity', label: 'January 2027 dated cost',
     date: JAN, amount: 250000, confidence: 'confirmed',
   }]);
-  const pulled = F.recommend(withLater.plan, liveAsOf, recOpts());
-  const pulledShort = F.recommend(withLater.plan, liveAsOf, recOpts({ viewDays: 14 }));
-  ok(pulled.weekly < base.advice.weekly,
+  const pulled = F.recommendWeekly(withLater.plan, liveAsOf, recOpts());
+  const pulledShort = walkedWeekly(F.recommend(withLater.plan, liveAsOf, recOpts({ viewDays: 14 })));
+  ok(Number.isFinite(pulled) && pulled < base.cap,
     'a dated January 2027 commitment on this same master plan reduces today\'s cap',
-    `$${pulled.weekly} < $${base.advice.weekly}`);
+    `$${pulled} < $${base.cap}`);
+  ok(F.recommend(withLater.plan, liveAsOf, recOpts()).weekly === null && base.advice.weekly === null,
+    'neither cap is published as a permission without a current reading');
   const xmas = clone(live);
   const xmasRow = (xmas.plan.commitments || []).find(c => c.id === 'christmas-2026');
   ok(xmasRow && xmasRow.date === '2026-12-25' && near(xmasRow.amount, 4300),
@@ -162,12 +173,13 @@ console.log('\n=== C. future financial gravity affects today; the payday window 
   ok(near(xmasAfter.knowledge.encumbered, base.advice.knowledge.encumbered),
     'a future dated Christmas cash event was not encumbered principal',
     `${base.advice.knowledge.encumbered.toFixed(2)} → ${xmasAfter.knowledge.encumbered.toFixed(2)}`);
-  ok(xmasAfter.weekly === base.advice.weekly,
+  const xmasCap = F.recommendWeekly(xmas.plan, liveAsOf, recOpts());
+  ok(xmasCap > 0 && xmasCap === base.cap,
     'settling that dated Christmas event does not automatically become a higher weekly cap',
-    `$${xmasAfter.weekly}`);
-  ok(pulledShort.weekly === pulled.weekly,
+    `$${xmasCap}`);
+  ok(near(pulledShort, pulled),
     'narrowing the visible window to 14 days does not restore the higher cap',
-    `$${pulledShort.weekly}`);
+    `$${pulledShort}`);
 }
 
 console.log('\n=== D. protected commitments are not double-counted; settled stays settled ===');
@@ -268,9 +280,11 @@ console.log('\n=== G. credit is not cash or safe-to-spend ===');
   ok(!near(cash, cash + liveRun.revolving),
     'adding credit headroom would disagree with spendable cash');
   const alloc = liveRun.advice.paydayAllocation;
-  ok(alloc && near(alloc.available, cash),
-    'Forecast.paydayAllocation available cash is still independent spendable');
-  ok(!near(liveRun.advice.weekly, liveRun.advice.weekly + liveRun.revolving / 13),
+  ok(alloc && near(alloc.opening, cash),
+    'Forecast.paydayAllocation opens on independent spendable cash');
+  ok(alloc && alloc.available === null && alloc.weeklyCap === null && alloc.spendPermission === null,
+    'and names none of it as available or permitted while there is no current reading');
+  ok(liveRun.cap > 0 && !near(liveRun.cap, liveRun.cap + liveRun.revolving / 13),
     'safe-to-spend is not inflated by dividing credit across the view');
 }
 
@@ -303,7 +317,7 @@ console.log('\n=== I. published weekly cap and funding sequence ===');
 {
   const liveRun = publishedAdvice(live.plan);
   const advice = liveRun.advice;
-  ok(advice.weekly !== 600, '$600/week is not the payday output');
+  ok(liveRun.cap > 0 && liveRun.cap !== 600 && advice.weekly !== 600, '$600/week is not the payday output');
   ok(!/function paydayEngine|Forecast\.paydayPlan/.test(sourceText(readForecastSource()) + require('./lib/page-scripts').pageScripts().map(row => row.source).join('\n')),
     'no second payday planner exists');
   const action = advice.currentPeriodAction;

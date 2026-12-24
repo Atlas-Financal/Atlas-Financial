@@ -7,6 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const H = require('./acceptance/harness.js');
+const { withInventedCards, inventedCardOpts, recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const Live = require('../scripts/live-plan');
 const F = require('../public/forecast.js');
 
@@ -30,6 +31,7 @@ const bills = (date, amount, extra = {}) => H.lm({ id: ++nextId, date, amount: -
 
 function serve({ asOf = '2026-10-22', txs = [], monthEndDay = 31, monthEndAmount = 2200, categories = [], tags = [], shippedPatterns = false, monthEndFirstDue = null, snapshot = null }) {
   const w = H.baseWorld(asOf);
+  w.debts = withInventedCards(w.asOf, w.debts || []);
   w.categories = w.categories.concat(categories);
   w.tags = tags;
   w.windowStart = '2026-08-02';
@@ -144,8 +146,11 @@ console.log('4. Unchanged: an on-time pay, a credit under half, and two incomes 
   ok(onTime.live && onTime.settled.includes('MonthEnd@2026-10-31:2200') && onTime.income === 3600,
     'a salary-payee 2200 on Fri Oct 30 settles Oct 31 once (received), income 3600', JSON.stringify([onTime.settled, onTime.income]));
   const small = serve({ asOf: '2026-10-28', txs: [oct15(), bills('2026-10-27', 1050)] });
-  ok(small.live && small.income === 3600 + 1050 && !heldRow(small, 1050),
-    'a single 1050 (under half of 2200) is ordinary Other income, counted; Dale\'s Nov 6 (1050 is over half of 1400) does not take it',
+  // Changed expectation (job D follow-up, ruling 2). It was: 1050 is Other income beside the whole planned 2200. The payer is
+  // proven: "Each proven-payer deposit counts once at its real amount, and only the rest of that payday's plan stays planned,
+  // never below zero." 1400 + 1050 received + 1150 planned = 3600.
+  ok(small.live && small.income === 1400 + 1050 + 1150 && !(small.otherIncome > 0) && !heldRow(small, 1050),
+    'a single 1050 (under half of 2200) from the salary payee counts once and 1150 stays planned; the first pay does not take it',
     JSON.stringify([small.income, small.otherIncome]));
 }
 
@@ -223,7 +228,7 @@ const World = require('./fixtures/held-other-income-search-world');
     }
     const options = World.recommendOptions(d);
     if (gap) options.paydayGapCash = gap;
-    const p = F.recommend(d.plan, asOf, options).defaultView.calendarPeriods.find(x => x.start <= asOf && x.end >= asOf);
+    const p = recommendWithInventedCards(F, d.plan, asOf, options).defaultView.calendarPeriods.find(x => x.start <= asOf && x.end >= asOf);
     return { source: p.openingSource, close: p.plannedPeriodClose, reason: p.plannedPeriodCloseReason || '' };
   };
   const same = (got, ctl, why) => ok(got.source === ctl.source && Number.isFinite(ctl.close) && got.close === ctl.close,
@@ -281,12 +286,26 @@ const carried = (name, { tx = null, inSnapshot = false, observed = false, sideDa
     }
     if (inSnapshot) d.plan.opening.paydaySnapshot.opening = roundTo(d.plan.opening.paydaySnapshot.opening + amount);
   }
-  const advice = F.recommend(d.plan, d.meta.asOf, Snap.pageOptions(d, doc.periods == null ? null : structuredClone(doc.periods)));
+  const advice = recommendNoWindow(d.plan, d.meta.asOf, Snap.pageOptions(d, doc.periods == null ? null : structuredClone(doc.periods)));
   const ps = (views ? advice.payPeriodViews : advice.defaultView.calendarPeriods).filter(p => p.end >= d.meta.asOf);
   return { current: ps[0].plannedPeriodClose, next: ps[1].plannedPeriodClose, nextSource: ps[1].openingSource,
     nextReason: ps[1].plannedPeriodCloseReason || '', nextSweep: ps[1].paydaySweep,
     third: ps[2] ? ps[2].plannedPeriodClose : undefined, thirdReason: ps[2] ? ps[2].plannedPeriodCloseReason || '' : '' };
 };
+// Direct-Forecast worlds that carry no card at all get the invented card evidence (owner ruling 2026-12-18). The ledger
+// helper also declares a ledger transactionWindow, which makes the Budget a live-payday world (Bills-stock seed required);
+// these carry cases are the noncombined/ledger-free Budget, so the window is left off: the card evidence stays, the carry
+// reads from the declared opening as before.
+function recommendNoWindow(plan, asOf, opts) {
+  const first = F.recommend(plan, asOf, opts);
+  const start = ((first && first.payPeriodViews) || []).find(v => v.timelineRole === 'current' || v.role === 'active')?.start || asOf;
+  const withCoverage = plan.cardPurchaseCoverage ? plan : Object.assign({}, plan, { cardPurchaseCoverage: {
+    rule: 'aggregate-per-card-per-pay-period',
+    opening: { asOf: start, confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } } });
+  const o = inventedCardOpts(asOf, start, opts, { packet: true });
+  delete o.currentPeriodActuals.transactionWindow;
+  return F.recommend(withCoverage, asOf, o);
+}
 function roundTo(v) { return Math.round(v * 100) / 100; }
 {
   // Noncombined carry (card-paid-clear: the next opening carries the active close).
@@ -431,7 +450,7 @@ console.log('11. Bank-anchor production path: a pending leg alone, or a Savings 
     plan.income.push({ id: 'side', label: 'Invented side income', frequency: 'monthly', day: 12, amount: 400, confidence: 'confirmed' });
     const overlay = structuredClone(live.data.liveOverlay);
     if (tx) overlay.currentPeriodActuals.transactions.push(tx);
-    const views = F.recommend(plan, base.asOf, { ...base.x.opts, weeklyVariable: 0, debts: [], ...overlay }).payPeriodViews
+    const views = F.recommend(plan, base.asOf, { ...base.x.opts, weeklyVariable: 0, debts: withInventedCards(base.asOf), ...overlay }).payPeriodViews
       .filter(p => p.end >= base.asOf);
     return { source: views[0].openingSource, close: views[0].plannedPeriodClose,
       membership: views.some(p => UNPROVEN.test(p.plannedPeriodCloseReason || '')) };

@@ -15,10 +15,16 @@ async function check(data) {
     await page.locator('[data-stack-sheet-close]').click();
     await page.locator('[data-stack-credit-toggle]').click();
     await page.locator('[data-stack-sheet="card:travelvisa"]:visible').click();
-    const evidence = page.locator('.stack-sheet [data-credit-card-side-evidence] > summary');
-    if (await evidence.count()) await evidence.click();
-    receipt = await page.locator('.stack-sheet .is-pay:visible').filter({ hasText: '+$100' }).innerText();
-    assert.equal(receipt, 'Aug 18\nPayment - thank you\nCard-side receipt\n+$100');
+    // The payment is listed once, from the account that paid it. The card's own copy has no place on the sheet
+    // (decision of 2026-12-10). $172.40 + $63.75 + $6.25 + $28.60 = $271 spent; $271 - $100 = $171 still owing.
+    receipt = await page.locator('.stack-sheet li:visible').filter({ hasText: '$100' }).allInnerTexts();
+    assert.deepEqual(receipt, ['Aug 18\nPayment sent\n+$100']);
+    // One list, newest day first; on one day the purchase before the payment.
+    assert.deepEqual((await page.locator('.stack-sheet-tx li:visible').allInnerTexts()).map(row => row.split('\n').filter((_, i, a) => i === 0 || i === a.length - 1).join(' ')),
+      ['Aug 20 $28.60', 'Aug 19 $6.25', 'Aug 18 $63.75', 'Aug 18 +$100', 'Aug 16 $172.40']);
+    assert.equal(await page.locator('.stack-sheet').getByText('Card-side').count(), 0, 'no card-side copy of the payment');
+    assert.deepEqual(await page.locator('.stack-sheet dl > *').allInnerTexts(),
+      ['Spent\n$271', 'Paid back\n$100', 'Still owing\n$171']);
     assert.deepEqual(errors, []);
     return rows.filter(row => row.endsWith('$212.40') || row.endsWith('$96.15')).sort();
   } finally {
@@ -31,9 +37,13 @@ async function checkShoppingDetail() {
   const { page, errors, close } = await openBudget(shoppingData(), { view: 'stack' });
   try {
     await page.locator('[data-stack-card="budget"] > summary').click();
-    await page.locator('[data-stack-sheet="budget:shopping"]:visible').click();
+    // Shopping has no budget of its own, so its purchases are read in Other spending, one row, never both.
+    // Only the $31 nobody claimed is counted there; the $29 and $11 are counted for the people they name.
+    assert.equal(await page.locator('[data-stack-sheet="budget:shopping"]').count(), 0);
+    assert.equal(await page.locator('[data-stack-sheet="budget:other-spending"]:visible').innerText(), 'Other spending\n$31');
+    await page.locator('[data-stack-sheet="budget:other-spending"]:visible').click();
     const sheet = page.locator('.stack-sheet');
-    assert.deepEqual(await sheet.locator('dl + ul li:visible').allInnerTexts(), ['Oct 12\nInvented shop one\n$31']);
+    assert.deepEqual(await sheet.locator('.stack-sheet-tx').first().locator('li:visible').allInnerTexts(), ['Oct 12\nInvented shop one\n$31']);
     const headings = sheet.getByRole('heading', { name: /^Also counted in / });
     const linked = headings.locator('xpath=following-sibling::*[1]').locator('li:visible');
     assert.equal(await headings.count(), 2);
@@ -62,11 +72,13 @@ async function checkRefundDetail() {
     await page.locator('[data-stack-card="budget"] > summary').click();
     await page.locator('[data-stack-sheet="budget:restaurants"]:visible').click();
     const sheet = page.locator('.stack-sheet');
-    assert.equal(await sheet.locator('.stack-sheet-big > span').innerText(), '$30');
+    // 60 - 25 - 5 = 30 for the group; a posted refund in the same category also counts against it (rule R23): 30 - 8 = 22.
+    assert.equal(await sheet.locator('.stack-sheet-big > span').innerText(), '$22');
     const rows = sheet.locator('.stack-sheet-tx li:visible');
     assert.deepEqual(await rows.evaluateAll(items => items.map(item =>
       Array.from(item.children, cell => cell.textContent))), [
-      ['Oct 12', '', '−$5'], ['Oct 11', '', '−$25'], ['Oct 10', 'Paper Kite Diner', '$60'],
+      // The reading publishes no payee for a credit, so the row prints none.
+      ['Oct 13', '', '−$8'], ['Oct 12', '', '−$5'], ['Oct 11', '', '−$25'], ['Oct 10', 'Paper Kite Diner', '$60'],
     ]);
     assert.deepEqual(errors, []);
   } finally {
@@ -84,6 +96,9 @@ async function main() {
   const noPayee = rows.find(t => t.id === 'tx-6');
   delete noPayee.displayedPayee;
   Object.assign(noPayee, { originalMerchant: '  CLOUD BASKET POS  ', displayedNote: 'Green ribbon' });
+  // The Bills-account debit of the invented $100 payment names its card, as the ledger note does.
+  Object.assign(rows.find(t => t.id === 'cash-leg-a'), { cardPaymentIdentity: true, cardPaymentNoteDestination: 'travelvisa',
+    cardPaymentNoteByAmount: false, savingsPostingEvidence: 'posted' });
   const expected = ['Aug 16\nPaper Kite Market\n$212.40', 'Aug 19\nCLOUD BASKET POS\n$96.15'];
   assert.deepEqual(await check(data), expected);
   await checkShoppingDetail();

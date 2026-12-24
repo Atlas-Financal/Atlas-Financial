@@ -18,6 +18,7 @@
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
 const Live = require('../scripts/live-plan');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 let checks = 0;
 function ok(condition, label, detail) {
   assert.ok(condition, label + (detail ? ' — ' + detail : ''));
@@ -88,7 +89,9 @@ function run(pay2Date, { bills = 2500, pending = false, account = 3001, amount =
       transactions: [pay1, ...(pay2 ? [pay2] : [])],
     },
   });
-  const a = F.recommend(obs.data.plan, '2026-10-06', { debts: [], currentPeriodActuals: obs.data.liveOverlay.currentPeriodActuals, weeklyVariable: 0 });
+  // SWITCH2 ruling 2026-12-18: no card is declared here, so the invented known-zero roster cards are added (without them the
+  // Credit deduction is unknown and the whole chain is withheld).
+  const a = F.recommend(obs.data.plan, '2026-10-06', { debts: withInventedCards('2026-10-06', []), currentPeriodActuals: obs.data.liveOverlay.currentPeriodActuals, weeklyVariable: 0 });
   const p2 = a.payPeriodViews.find(v => v.start === '2026-10-02');
   const p3 = a.payPeriodViews.find(v => v.start === '2026-10-16');
   const closing = s => F.savingsFundingPublication(a.savingsFunding, { asOf: '2026-10-06', advice: a, periodId: a.savingsFunding.periodViews.find(v => v.start === s).id }).forecastClosing;
@@ -108,9 +111,22 @@ ok(JSON.stringify(pick(early)) === JSON.stringify(pick(onTime)),
 ok(JSON.stringify(pick(late)) === JSON.stringify(pick(onTime)), 'control: a late Monday paycheque is unchanged', show(late));
 
 console.log('2. The To confirm hold (H2-1a) is unchanged');
-ok(early.p2DepositStatus === 'to-confirm' && early.p2Surplus.trust === 'unavailable' && early.p2Surplus.amount === null,
-  'the early credit is still held To confirm and overdue unreceived income cannot support Stack Surplus', JSON.stringify([early.p2DepositStatus, early.p2Surplus]));
-ok(onTime.p2DepositStatus === 'ok' && onTime.p2Surplus.trust === 'calculated', 'control: on time stays confirmed and calculated');
+// Hand value (P2, asOf 10-06): verified deposits 0 (the early 10-01 leg is held To confirm, the 10-02 occurrence
+// is overdue with no deposit), deductions 0, so the honest Surplus floor is 0; overdue income contributes $0.
+// Rule CORE1-r4 R8 option (b): an otherwise unheld Surplus whose only hold is overdue payroll publishes verified
+// income less deductions at its kept trust, incomeBasis 'verified-only'. Trust is 'estimated', not 'calculated':
+// 3.1 (without full card evidence the invented roster's Credit term is never calculated). On time: 1,000.
+// TL ruling 12:45 PT Dec 19 (product ratified, reads low, never high): the old expectation for this overdue-payroll case was a
+// withheld Surplus (null / unavailable). The product publishes the floor 0, trust 'estimated', and says why: 'Income counts
+// verified deposits only; the overdue payroll counts as $0 until it is received.' Re-pointed to that, adding the reason text
+// to the asserted figure; nothing removed. The on-time twin has no overdue income, so it carries no such reason.
+ok(early.p2DepositStatus === 'to-confirm' && early.p2Surplus.trust === 'estimated' && early.p2Surplus.amount === 0
+  && early.p2Surplus.incomeBasis === 'verified-only' && early.p2Surplus.terms && early.p2Surplus.terms.income === 0,
+  'the early credit is still held To confirm and overdue unreceived income adds $0 to Stack Surplus (verified-only floor 0)', JSON.stringify([early.p2DepositStatus, early.p2Surplus]));
+ok(/^Income counts verified deposits only; the overdue payroll counts as \$0 until it is received\.$/.test(early.p2Surplus.reason || '') && onTime.p2Surplus.reason === undefined,
+  'the Surplus says why it is 0: "Income counts verified deposits only" (overdue payroll counts as $0); the on-time twin carries no such reason', JSON.stringify([early.p2Surplus.reason, onTime.p2Surplus.reason]));
+ok(onTime.p2DepositStatus === 'ok' && onTime.p2Surplus.trust === 'estimated' && onTime.p2Surplus.amount === 1000,
+  'control: on time stays confirmed and counts the received 1,000 (estimated under the roster evidence cap)', JSON.stringify([onTime.p2DepositStatus, onTime.p2Surplus]));
 
 console.log('3. Controls: cash the leg does not prove is still counted as unreceived');
 {

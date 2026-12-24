@@ -112,7 +112,8 @@ async function proveShoppingRowLedgerCategory() {
   // The row's own list and hold: what it counts itself. The hold feeds Balance After Deductions, so it counts once too.
   const ids = list => (list || []).map(r => Number(r.amount)).sort((a, b) => a - b);
   assert.deepEqual(ids(shopping.recon), [SHOPPING], 'Shopping lists, as its own, the purchase no one else counts');
-  assert.equal(shopping.hold, SHOPPING, 'Shopping holds only what it counts itself');
+  // One pot (amendment 3.7): Shopping has no plan of its own, so it holds nothing itself; its 31 is held on Other spending, out of the plan.
+  assert.deepEqual([shopping.hold, other && other.hold], [0, SHOPPING], 'the 31 no allowance claims is held once, on Other spending');
   assert.equal(shopping.reconMatchesSpent, true, 'the list plus the also-counted list reconcile to Spent');
   assert.deepEqual(ids(shopping.alsoCounted), [AMANDA_NOTED, DALE_TAGGED].sort((a, b) => a - b));
   assert.deepEqual((shopping.alsoCounted || []).map(r => [Number(r.amount), r.countedInLabel]).sort((a, b) => a[0] - b[0]),
@@ -121,16 +122,21 @@ async function proveShoppingRowLedgerCategory() {
   assert.deepEqual((dale.alsoCounted || []).map(r => [Number(r.amount), r.countedInLabel]), [[HOUSEHOLD_TAGGED, 'Household']]);
   assert.equal(dale.reconMatchesSpent, true);
   assert.equal(dale.hold, 150, 'the tagged Household 13 is not held again by the allowance');
-  assert.equal(groceries.hold, 90);
   const holds = rows.reduce((total, r) => total + (Number(r.hold) || 0), 0);
-  assert.equal(holds, SHOPPING + 150 + 150 + 90 + 60, 'the household hold counts each purchase once: Shopping 31 + allowances + Groceries + Household');
+  // The household budget is one pot (amendment 3.7): the hold is the larger of the plan and the spending. By hand: plan 150 + 150 + 90 + 60 = 450,
+  // spent once 31 + 29 + 13 + 11 + 17 = 101, so 450. The 31 of Shopping, which has no plan of its own, comes out of that plan.
+  assert.equal(holds, Math.max(150 + 150 + 90 + 60, COUNTED_ONCE), 'the household hold is the larger of the plan and the spending, each purchase counted once');
   assert.equal(current.budgetHold, holds, 'the published household hold is the sum of the row holds');
-  // What each row still holds, from the purchases it counts itself (hold less its own count): the printed Left, and
-  // what the from-today allowance sums. 121, 139, 73, 47, and Shopping 31 over a plan of nothing. The tagged Household
-  // purchase reduces Household's Left, and Dale's row lists it without changing Dale's Left (Dale, #821, 2026-12-01).
-  assert.deepEqual(['dale-guilt-free', 'amanda-guilt-free', 'groceries', 'household', 'shopping'].map(id => row(id).remaining),
-    [150 - DALE_TAGGED, 150 - AMANDA_NOTED, 90 - GROCERY_TAGGED, 60 - HOUSEHOLD_TAGGED, -SHOPPING],
-    'what each row has left counts each purchase once');
+  // What each row still holds, from the purchases it counts itself (hold less its own count): the printed Left, and what the from-today
+  // allowance sums. By hand the four planned rows have 450 planned less 101 spent, 349 in all. Amendment 3.7 gives no order between the rows for
+  // taking out the unplanned 31, so no row's share of it is pinned: none has more left than its own plan less its own purchases, none less
+  // than 0, and Shopping, with no plan, is its own 31 over. The tagged Household purchase reduces Household's Left, and Dale's row lists it
+  // without changing Dale's Left (Dale, #821, 2026-12-01).
+  const left = ['dale-guilt-free', 'amanda-guilt-free', 'groceries', 'household'].map(id => row(id).remaining);
+  const own = [150 - DALE_TAGGED, 150 - AMANDA_NOTED, 90 - GROCERY_TAGGED, 60 - HOUSEHOLD_TAGGED];
+  assert.equal(left.reduce((total, value) => total + value, 0), 150 + 150 + 90 + 60 - COUNTED_ONCE, 'the four planned rows have 349 left in all');
+  assert.ok(left.every((value, i) => value >= 0 && value <= own[i]), 'no planned row has more left than its own plan less its purchases: ' + left);
+  assert.equal(shopping.remaining, -SHOPPING, 'what each row has left counts each purchase once');
 
   // The page a household reads: the Budget card lists the Shopping row, and its sheet lists the purchases.
   const page = await loadStackPage({ data });
@@ -139,9 +145,12 @@ async function proveShoppingRowLedgerCategory() {
   if (page.selectedKey() !== '2026-10-09') page.selectPeriod('2026-10-09');
   const ctx = page.context();
   const cards = page.blockHtml('cards');
-  assert.ok(cards.includes('data-stack-sheet="budget:shopping"'), 'the Budget card has a Shopping row to open');
-  const sheet = page.sandbox.StackSheet.html(ctx, 'budget:shopping');
-  assert.ok(sheet, 'the Shopping row opens');
+  // Shopping has no budget of its own (amendment 3.7), so the card folds its purchases into Other spending: one row, never both.
+  // That is what the page shows and what test/browser-budget-detail-payee.js expects.
+  assert.ok(!cards.includes('data-stack-sheet="budget:shopping"'), 'no second row for the same spending');
+  assert.ok(cards.includes('data-stack-sheet="budget:other-spending"'), 'the Budget card has an Other spending row to open');
+  const sheet = page.sandbox.StackSheet.html(ctx, 'budget:other-spending');
+  assert.ok(sheet, 'the Other spending row opens');
   assert.ok(sheet.includes('Invented shop one'), 'the sheet lists the untagged Shopping purchase');
   const alsoAt = sheet.indexOf('Also counted in Dale guilt-free spending');
   assert.ok(alsoAt > sheet.indexOf('Invented shop one'), 'the sheet names the Dale allowance under the counted list');

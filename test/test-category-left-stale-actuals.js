@@ -7,13 +7,15 @@
  *   Finding 2: pending coverage is unknown or partial (claim 'posted-only'), so posted spent is a lower bound; main
  *   published `remaining = planned − posted` with no trust, and the sheets read "Left $313" (Other) and "Left $110".
  * Now every row's remaining and overspend are null, with remainingTrust 'unavailable' and Forecast's own reason.
+ * Since then the sheet carries no Left line at all (manual 10.2), so the quoted sheet words are history: the sheet checks below
+ * give today's sheet main's wrong figure too, and it must still print no Left. The figure itself is checked on the rows.
  *
  *   1. Finding 1's invented repro (test/fixtures/other-period-target.js, coverageThrough one day before the as-of):
- *      on main every named category publishes its whole plan as remaining and the Groceries sheet reads "Left $220";
+ *      on main every named category publishes its whole plan as remaining, which today's sheet does not print;
  *      on this head every named category publishes remaining and overspend null, as the Other row does, and the sheet
  *      prints no Left, as the Other sheet does.
- *   1b. Finding 2's invented repros (pendingCoverage 'unknown' and 'partial'): main printed "Left $313" (Other) and
- *      "Left $110" (Groceries); this head withholds every row's Left with the coverage reason. Spent stays published.
+ *   1b. Finding 2's invented repros (pendingCoverage 'unknown' and 'partial'): main published 312.74 (Other) and
+ *      109.63 (Groceries) as left; this head withholds every row's Left with the coverage reason. Spent stays published.
  *   2. Unchanged: the hold (each category still reserves its plan), the household total (published as partial for
  *      finding 2, withheld for finding 1), a complete feed (Left = plan − spent, byte-equal to main), and a later period
  *      with no actuals in play (Left = its plan).
@@ -76,7 +78,10 @@ console.log('1. The feed does not cover through today');
   const before = rows(active(advise(OLD, x)));
   ok(NAMED.every(id => before.get(id).spent === null && before.get(id).remaining === before.get(id).planned && before.get(id).overspend === 0),
     'main: every named category publishes its whole plan as Left and 0 Over while its spent is unknown (the defect)');
-  ok(/Groceries \/ \$220 Left \$220/.test(sheet(advise(OLD, x), x, 'budget:groceries')), 'main: the Groceries sheet reads "Left $220"');
+  // 3.1-1 (dash when unsupported): spent is unknown here, so the sheet prints a dash for it. Manual 10.2: never a Left line, not even
+  // when the advice it is given carries main's wrong 220.
+  const g0 = sheet(advise(OLD, x), x, 'budget:groceries');
+  ok(/Groceries — \/ \$220$/.test(g0) && !/Left/.test(g0), 'given main\'s 220 left, the Groceries sheet still prints no Left (spent shown as a dash)', g0);
   const rec = advise(F, x), now = rows(active(rec));
   ok(NAMED.every(id => now.get(id).spent === null && now.get(id).remaining === null && now.get(id).overspend === null),
     'this head: every named category publishes Left and Over unknown (null)', JSON.stringify(NAMED.map(id => [id, now.get(id).remaining])));
@@ -86,7 +91,7 @@ console.log('1. The feed does not cover through today');
   const other = now.get('other-spending');
   ok(other && other.remaining === null && other.overspend === null, 'the same as the Other row');
   const g = sheet(rec, x, 'budget:groceries'), o = sheet(rec, x, 'budget:other-spending');
-  ok(/Groceries \/ \$220$/.test(g) && !/Left|Over/.test(g) && !/Left|Over/.test(o),
+  ok(/Groceries — \/ \$220$/.test(g) && !/Left|Over/.test(g) && !/Left|Over/.test(o),
     'the Groceries sheet prints no Left, as the Other sheet does', g);
   const hh = active(rec).budgetProgress.household;
   ok(hh.actual.amount === null && hh.delta.amount === null && hh.delta.trust === 'unavailable', 'the household total stays withheld');
@@ -102,8 +107,10 @@ for (const pendingCoverage of ['unknown', 'partial']) {
   const before = rows(active(recOld)), now = rows(active(rec));
   ok(before.get('other-spending').remaining === 312.74 && before.get('groceries').remaining === 109.63,
     pendingCoverage + ', main: Other publishes 450.00 − 137.26 = 312.74 left and Groceries 220.00 − 110.37 = 109.63, as fact (the defect)');
-  ok(/Left \$313/.test(sheet(recOld, x, 'budget:other-spending')) && /Left \$110/.test(sheet(recOld, x, 'budget:groceries')),
-    pendingCoverage + ', main: the sheets read "Left $313" and "Left $110"');
+  // Spent is a posted lower bound here, so it prints: 137.26 (Other) and 110.37 of 220 (Groceries), in whole dollars. No Left (manual 10.2).
+  const o0 = sheet(recOld, x, 'budget:other-spending'), g0 = sheet(recOld, x, 'budget:groceries');
+  ok(/\$137/.test(o0) && /\$110 \/ \$220/.test(g0) && !/Left/.test(o0 + g0),
+    pendingCoverage + ', given main\'s 312.74 and 109.63 left: the sheets print spent and still no Left', o0 + ' | ' + g0);
   const reason = 'Pending coverage is not complete. Observed pending still constrains remaining; additional unknown pending may exist.';
   ok([...now.values()].every(r => r.remaining === null && r.overspend === null && r.remainingTrust === 'unavailable' && r.remainingReason === reason),
     pendingCoverage + ', this head: every row\'s Left and Over are withheld, with the coverage reason', JSON.stringify([...now.values()].map(r => [r.id, r.remaining, r.remainingReason])));

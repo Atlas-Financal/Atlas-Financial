@@ -22,7 +22,33 @@ function run(input) {
   return { ...out, report, sim };
 }
 const retained = [];
-for (const kind of ['amanda', 'payroll']) {
+// Changed expectation (job D follow-up, ruling 1): an unproven credit no longer holds the second pay's page. Amendment 3.3,
+// decision 1: "Surplus is a planning figure and always shows a number when income, bills and budget are known. One unsorted
+// item does not withhold it." The first earner's hold is unchanged, so payroll keeps every withheld assertion below. The
+// second pay proves instead that the money is counted once: the balance holds the one receipt and the payday adds nothing.
+const unresolvedPay = report => Object.hasOwn(report, 'incomeReconciliation') || (report.uncertainPaydays || []).length > 0;
+const secondPayUnproven = (out, name) => {
+  eq(Object.hasOwn(out.report, 'incomeReconciliation'), false, name + ': the page is not held');
+  eq([...new Set((out.report.uncertainPaydays || []).map(row => row.id + '@' + row.date))], ['amandaSalaryMonthEnd@2026-10-31'],
+    name + ': the payday stays unproven');
+  eq(out.data.liveOverlay.operatingPlan, 'live', name + ': plan live');
+  eq(out.data.plan.opening.representedEvents, [], name + ': settles nothing');
+  eq(out.sim.events.filter(row => row.kind === 'income'), [], name + ': the payday is not added to a balance that may hold it');
+};
+{
+  const input = fixture('amanda'), out = run(input);
+  secondPayUnproven(out, 'second pay');
+  eq(F.startingCashAmount(out.data.plan), 2800.25, 'second pay: opening 1000 + one real receipt');
+  eq(out.sim.ending, 2800.25, 'second pay: closing cash counts the receipt once, never 4600.50');
+  // Decision 4: no spending permission from unidentified evidence. 2800.25 - 3000 = -199.75, never 1600.50 ON TRACK.
+  const costly = fixture('amanda');
+  costly.data.plan.commitments = [{ id: 'invented-future-price', label: 'Invented future price',
+    date: F.addDays(costly.scheduled, 1), amount: 3000, flexibility: 'fixed', confidence: 'confirmed' }];
+  const plan = run(costly).data.plan;
+  const price = F.majorPlans(plan, costly.asOf, { weeklyVariable: 0, paydayFloor: 0 }).find(row => row.id === 'invented-future-price');
+  eq([price.verdict, price.margin], ['FUNDING GAP', -199.75], 'second pay: no duplicate-dependent margin');
+}
+for (const kind of ['payroll']) {
   const input = fixture(kind), out = run(input);
   retained.push([input, out]);
   const cash = kind === 'payroll' ? 3500 : 2800.25; // opening 1000 + one real receipt
@@ -41,7 +67,7 @@ for (const kind of ['amanda', 'payroll']) {
 // Hand arithmetic reproduces the original affirmative bypass before applying
 // the gate: Amanda 2800.25 + 1800.25 - 3000 = 1600.50; payroll 3500 + 2500
 // - 3000 = 3000. Neither margin is justified by a second observed receipt.
-for (const kind of ['amanda', 'payroll']) {
+for (const kind of ['payroll']) {
   // The day after the payday (payroll: the plan date + 2, as before; Amanda: after her Oct 31 payday).
   const input = fixture(kind), date = F.addDays(input.scheduled, 1);
   input.data.plan.commitments = [{ id: 'invented-future-price', label: 'Invented future price',
@@ -134,7 +160,7 @@ for (const [kind, control] of [['amanda', 'bracketed'], ['amanda', 'same-day'], 
 function negative(name, mutate, kind = 'amanda') {
   const input = fixture(kind); mutate(input);
   const out = run(input);
-  eq(Object.hasOwn(out.report, 'incomeReconciliation'), false, name + ': no qualified overlap manufactured');
+  eq(unresolvedPay(out.report), false, name + ': no qualified overlap manufactured');
 }
 const row = (x, id) => x.payload.transactions.find(tx => tx.id === id);
 // The early-receipt hold on its own (#1334 pre-review): a business note on the Bills credit is one of the near-amount
@@ -145,8 +171,7 @@ const sourceHoldOnly = x => { row(x, 'invented-transfer-credit').notes = 'Invent
 {
   const input = fixture('amanda'); sourceHoldOnly(input);
   const out = run(input);
-  eq(out.report.incomeReconciliation && out.report.incomeReconciliation.status, 'unavailable',
-    'early-receipt hold alone: the full TENNIS packet holds with the U6 hold excluded');
+  secondPayUnproven(out, 'early-receipt check alone: the full TENNIS packet with the U6 check excluded');
 }
 const sourceNegative = (name, mutate) => negative(name + ' (early-receipt hold alone)', x => { sourceHoldOnly(x); mutate(x); });
 sourceNegative('no employer receipt', x => x.payload.transactions.shift());
@@ -162,9 +187,7 @@ sourceNegative('invented-employer-receipt contradictory', x => row(x, 'invented-
 function heldByBillsCredit(name, mutate) {
   const input = fixture('amanda'); mutate(input);
   const out = run(input);
-  eq(out.report.incomeReconciliation && out.report.incomeReconciliation.status, 'unavailable',
-    name + ': the early Bills credit alone holds the plan');
-  eq(out.data.plan.opening.representedEvents, [], name + ': the early Bills credit settles nothing');
+  secondPayUnproven(out, name + ': the early Bills credit alone');
 }
 negative('no incoming Bills credit', x => x.payload.transactions.pop());
 negative('untransferred external salary', x => x.payload.transactions.splice(1));
@@ -195,28 +218,27 @@ negative('stale receipt from previous native interval', x => {
 for (const key of ['complete', 'hasMore', 'truncated']) {
   const input = fixture(); input.payload.transactionWindow[key] = key !== 'complete';
   const report = O.observe({ provider: 'lunchmoney', ...input });
-  eq(Object.hasOwn(report, 'incomeReconciliation'), false, key + ': incomplete packet does not qualify an income match');
+  eq(unresolvedPay(report), false, key + ': incomplete packet does not qualify an income match');
 }
 for (const id of ['invented-employer-receipt', 'invented-transfer-debit', 'invented-transfer-credit']) {
   const input = fixture(); input.payload.transactions.push({ ...row(input, id), id: id + '-competing' });
   const out = run(input);
-  eq(out.report.incomeReconciliation.status, 'unavailable', id + ': competing qualified packet cannot assure extra income');
-  eq(out.data.plan.opening.representedEvents, [], id + ': competing packet cannot settle occurrence');
+  secondPayUnproven(out, id + ': a competing packet');
 }
 // Strong employer evidence may differ from the planned amount: this gate does
 // not turn a plan amount into identity or require a new net-pay estimate.
 {
   const input = fixture(); input.payload.transactions.forEach(tx => { tx.amount = tx.amount > 0 ? 1733.18 : -1733.18; });
-  eq(run(input).report.incomeReconciliation.status, 'unavailable', 'different actual net salary still unresolved');
+  secondPayUnproven(run(input), 'different actual net salary');
 }
 // A refresh rebuilds the transient gate and resolves it only through the
 // incumbent supported matcher, never from its previous outcome.
 {
-  const [input, early] = retained[0], next = fixture('amanda', 'same-day');
+  const [input, early] = retained[0], next = fixture('payroll', 'same-day');
   next.data = clone(early.data);
   const resolved = run(next);
   eq(Object.hasOwn(resolved.report, 'incomeReconciliation'), false, 'fresh supported occurrence resolves gate');
-  eq(resolved.sim.ending, 2800.25, 'resolved opening is counted once');
+  eq(resolved.sim.ending, 3500, 'resolved opening is counted once');
   const again = clone(input); again.data = clone(early.data);
   eq(run(again).report.incomeReconciliation.status, 'unavailable', 'same-date refresh retains unresolved overlap');
   again.payload.transactions = [];
@@ -251,9 +273,7 @@ for (const [input, out] of retained) {
   const out = run(input);
   eq(out.report.identityEvidence.some(e => e.transition === 'posted-duplicate-conflict'), true,
     'A3: disagreeing receipt copies recorded as a conflict');
-  eq(out.report.incomeReconciliation && out.report.incomeReconciliation.status, 'unavailable',
-    'A3: conflicting receipt copies keep income reconciliation unavailable');
-  eq(out.sim.ending, null, 'A3: projected closing cash still withheld, not double-counted');
-  eq(F.recommendWeekly(out.data.plan, input.asOf), null, 'A3: spend permission still held');
+  secondPayUnproven(out, 'A3: conflicting receipt copies');
+  eq(out.sim.ending, 2800.25, 'A3: projected closing cash not double-counted');
 }
 console.log('PASS early income uncertainty: ' + checks + ' assertions; observed cash preserved, no early settlement, native interval and API projector unavailable contract');

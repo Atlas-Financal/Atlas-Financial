@@ -108,14 +108,18 @@ const BANK_PENDING = /(<li class="sc-row sc-acct sc-pending"><span><b class="sc-
 const RULES = {
   cards: [BANK_PENDING],
   'waterfall hold': [
-    /(<li class="wf-line " data-row="budget">(?:(?!<\/li>)[\s\S])*?<span class="wf-status">)to confirm(<\/span>)/,
-    /(<div class="wf-slab" data-row="surplus"><div class="sl">[^<]*(?:<[^>]+>[^<]*)*?<\/div><span class="n"[^>]+><\/span><span class="wf-status">)to confirm(<\/span>)/,
+    // Wording: a withheld Budget line and Surplus print the withheld dash, not the words "to confirm".
+    /(<li class="wf-line " data-row="budget">(?:(?!<\/li>)[\s\S])*?<span class="wf-dash" role="img" aria-label="not available">)—(<\/span>)/,
+    /(<div class="wf-slab" data-row="surplus"><div class="sl">[^<]*(?:<[^>]+>[^<]*)*?<\/div><span class="n"[^>]+><\/span><span class="wf-dash" role="img" aria-label="not available">)—(<\/span>)/,
   ],
   'cards hold': [
-    /(<details class="sc-card sc-budget"[^>]*><summary[^>]*>(?:(?!<\/summary>)[\s\S])*?<span class="sc-f[^"]*">[^<]*<i> \/ )to confirm(<\/i><\/span>)/,
+    // Wording: the held Budget head prints the withheld dash, not "to confirm".
+    /(<details class="sc-card sc-budget"[^>]*><summary[^>]*>(?:(?!<\/summary>)[\s\S])*?<span class="sc-f">)—(<\/span>)/,
     BANK_PENDING,
   ],
-  'card sheet hold': [/(<\/button><\/div><p>Purchases )to confirm( · As of Oct 5<\/p>)/],
+  // Wording: the held card sheet no longer prints "Purchases to confirm"; it reads its date and Spent / Paid back / Still owing
+  // (hand: 53 - 19 = 34) and the withheld transactions dash.
+  'card sheet hold': [/(<\/button><\/div><p>)As of Oct 5(<\/p><dl><div><dt>Spent<\/dt><dd class="stack-n">\$53<\/dd><\/div><div><dt>Paid back<\/dt><dd class="stack-n">\$19<\/dd><\/div><div><dt>Still owing<\/dt><dd class="stack-n">\$34<\/dd><\/div><\/dl><h4 class="stack-sheet-txh" aria-label="Card transactions">Transactions<\/h4><p><span class="stack-credit-dash" role="img" aria-label="not available">—<\/span><\/p>)/],
 };
 
 function guard(where, html) {
@@ -158,7 +162,7 @@ async function scan(state = {}, mutation) {
   const creditDrop = waterfall.match(/<ul class="wf-cards"[^>]*>([\s\S]*?)<\/ul>/)?.[1];
   const creditStack = credit.match(/<ul class="stack-credit-list"[^>]*>([\s\S]*?)<\/ul>/)?.[1];
   assert.equal(printed(creditDrop ?? '', true), 'Invented Card $19 / $53', 'waterfall Credit descriptors');
-  assert.equal(printed(creditStack ?? '', true), 'Invented Card +$19 / $53', 'Stack Credit descriptors');
+  assert.equal(printed(creditStack ?? '', true), 'Invented Card $19 / $53', 'Stack Credit descriptors');
   // Open every tap target from the actual output through the real sheet
   // dispatcher. Presence checks make an empty/broken renderer fail, not pass.
   const targets = [...new Set([...(`${waterfall}${cards}${credit}`).matchAll(/data-stack-sheet="([^"]+)"/g)].map(m => m[1]))];
@@ -179,11 +183,11 @@ test('Stack prints only approved wording across the published and scoped-hold vi
 test('Visible wording and Credit descriptor mutations fail at the affected surface', async () => {
   const mutants = [
     ['stack-waterfall.js', "'Other income', cell('other')", "'Other income estimated', cell('other')", /waterfall: only approved visible wording/],
-    ['stack-cards.js', "strip('savings', 'Savings', '',", "strip('savings', 'Savings calculated', '',", /cards: only approved visible wording/],
+    ['stack-cards.js', "return strip('savings', 'Savings', balanceLabel, known ? saved : null, known ? needed : null,", "return strip('savings', 'Savings calculated', balanceLabel, known ? saved : null, known ? needed : null,", /cards: only approved visible wording/],
     ['stack-sheet.js', "return head('Budget', item.label || '')", "return head('Budget', item.label + ' pending')", /budget sheet: only approved visible wording/],
     ['stack-sheet.js', "return head('Savings', item.label)", "return head('Savings', item.label) + '<span>to</span><span>confirm</span>'", /savings sheet: only approved visible wording/],
-    ['stack-cards.js', "strip('savings', 'Savings', '',", "strip('savings', 'Savings Pending', '',", /cards: only approved visible wording/],
-    ['stack-waterfall.js', '${figure}</span></li>`;', 'Minimum ${figure}</span></li>`;', /waterfall Credit descriptors/],
+    ['stack-cards.js', "return strip('savings', 'Savings', balanceLabel, known ? saved : null, known ? needed : null,", "return strip('savings', 'Savings Pending', balanceLabel, known ? saved : null, known ? needed : null,", /cards: only approved visible wording/],
+    ['stack-waterfall.js', '${due}</span></span></li>`;', 'Minimum ${due}</span></span></li>`;', /waterfall Credit descriptors/],
     ['stack-credit.js', '<b>${esc(line.label)}</b>', '<b>${esc(line.label)} Target</b>', /Stack Credit descriptors/],
   ];
   for (const [file, anchor, replacement, failure] of mutants) {

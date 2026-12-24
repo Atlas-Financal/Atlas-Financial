@@ -25,7 +25,7 @@ const { START, END, NEXT, input } = require('./fixtures/private-period-history-i
 const NEXT_END = '2030-02-28';
 const LATER = '2030-02-20';
 function evidence(day, cash) {
-  const raw = input({ day, cash, periodStart: START });
+  const raw = input({ day, cash, periodStart: START, income: true });
   delete raw.kind; delete raw.periodStart;
   const at = raw.capturedAt; delete raw.capturedAt;
   return { raw, now: () => new Date(at) };
@@ -148,7 +148,7 @@ test('timed-out capture keeps the archive session until its worker stops', async
   const request = { canonical: {}, evidence: { payload: {} }, env: { [Capture.FLAG]: 'on' }, day: 'invented-day' };
   assert.equal(owner.offer(request), 'started');
   await new Promise(resolve => setImmediate(resolve));
-  t.mock.timers.tick(120000);
+  t.mock.timers.tick(require('../scripts/period-history-session-gate').SAVE_LIMIT_MS);
   await Promise.resolve();
   assert.equal(terminations, 1);
   assert.equal(gate.tryAcquire(), null, 'the competing reader cannot acquire a session while termination is pending');
@@ -277,14 +277,15 @@ test('C7 a qualified refresh is served while capture is still running', async ()
     await until(() => captures.length === 1, 'capture worker started after the refresh was served');
     assert.equal(lines.length, 0, 'the refresh was served before the capture finished');
     assert.ok(onMs < offMs + 2000, `served in ${Math.round(onMs)}ms vs ${Math.round(offMs)}ms with capture off`);
-    // A second refresh while capture is still hung is also served at once.
+    // A second refresh while capture is still hung is also served at once:
+    // the capture is stopped, and starts again after that refresh.
     const t2 = performance.now();
     assert.deepEqual(await Refresh.serve(Fixture.canonical(), { ...base, [Capture.FLAG]: 'on' }), off);
     assert.ok(performance.now() - t2 < offMs + 2000, 'a refresh during a hung capture is not delayed');
-    assert.equal(captures.length, 1, 'single-flight: no second capture worker while one runs');
-    captures[0].postMessage({ closing: 'history-store-unavailable', opening: 'history-store-unavailable' });
-    await until(() => lines.length === 1, 'released capture outcome');
-    assert.deepEqual(lines, [{ type: 'period-history-capture', closing: 'history-store-unavailable', opening: 'history-store-unavailable' }]);
+    await until(() => captures.length === 2, 'the stopped capture started again');
+    captures[1].postMessage({ closing: 'history-store-unavailable', opening: 'history-store-unavailable' });
+    await until(() => lines.length === 2, 'released capture outcome');
+    assert.deepEqual(lines, ['history-capture-yielded', 'history-store-unavailable'].map(code => ({ type: 'period-history-capture', closing: code, opening: code })));
     for (const worker of captures) worker.terminate();
     await Promise.all(workers);
   } finally {

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const F = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 const source = require('./card-backfill-data');
+const { withInventedCards } = require('../lib/invented-card-evidence');
 
 const RULE = 'aggregate-per-card-per-pay-period';
 // Invented world: payday anchor 2026-09-18 (periods 09-18..10-01, 10-02..10-15),
@@ -70,7 +71,7 @@ function run(x, editPacket) {
   assert.equal(JSON.stringify(x), before, 'inputs are immutable');
   const packet = observed.data.liveOverlay.currentPeriodActuals;
   if (editPacket) editPacket(packet);
-  const advice = F.recommend(observed.data.plan, x.asOf, { debts: observed.data.debts, currentPeriodActuals: packet });
+  const advice = F.recommend(observed.data.plan, x.asOf, { debts: withInventedCards(x.asOf, observed.data.debts), currentPeriodActuals: packet });
   const period = advice.payPeriodViews.find(p => p.role === 'active');
   return { observed, packet, advice, period, coverage: advice.cardPurchaseCoverage };
 }

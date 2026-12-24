@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const H = require('../acceptance/harness');
+const { withInventedCards } = require('../lib/invented-card-evidence');
 const F = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 const Observer = require('../../scripts/provider-observe');
@@ -73,6 +74,9 @@ const scenarios = [
 
 function world(dated) {
   const w = H.baseWorld();
+  // RP-SAVINGS: card-evidence setup (owner ruling 2026-12-18, test/lib/invented-card-evidence.js): the Credit deduction is exact-or-dash, so a
+  // world with no roster cards publishes no close; invented zero-balance roster cards make it a known 0 and every figure below keeps its hand value.
+  w.debts = withInventedCards(w.asOf, w.debts || []);
   w.savingsPool = {};
   w.commitments = [{ id: goalId, label: 'Invented trip', date: occurrenceDate, amount: 500, confidence: 'confirmed', sinkingFund: true }];
   w.bills = [{ id: 'invented-bill', label: 'Invented bill', payee: 'Invented utility', amount: 40,
@@ -190,7 +194,10 @@ function assertFigures(result, scenario) {
   assert.equal(period.plannedPeriodCloseTerms.savingsItemSpending, undefined, scenario.name + ': no Savings deduction');
   // Independent totals: $1,400 income - $40 bill - $300 groceries - $100 restaurants,
   // then any Other spending. The close adds $2,000 opening cash.
-  const deductions = scenario.other || 0;
+  // RP-SAVINGS re-point (owner amendment 3.7: ONE Budget pot; the household deduction is max(budgeted, spent)): the untagged 15.00 Groceries
+  // and 20.00 Other spending sit inside the 400.00 pot, so they lower nothing: deduction max(400, 15 + 20) = 400, already in 960.
+  const householdSpent = scenario.other ? 15 + scenario.other : 0;
+  const deductions = Math.max(400, householdSpent) - 400;
   assert.equal(period.balanceAfterDeductions, 960 - deductions, scenario.name + ': Balance After Deductions');
   assert.equal(period.plannedPeriodClose, 2960 - deductions, scenario.name + ': planned close');
   if (scenario.other) {

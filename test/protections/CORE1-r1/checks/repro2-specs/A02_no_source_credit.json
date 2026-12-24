@@ -1,0 +1,786 @@
+{
+  "meta": {
+    "note": "All accounts, payees, amounts, dates and IDs are invented. Path S = recommend({...data, liveOverlay:{...data.liveOverlay, scopedCardRefresh:true}}); path U = recommend(data).",
+    "variant": "A02_no_source_credit",
+    "target": "TARGET-FLAGS-I75.json"
+  },
+  "spec": {
+    "txs": [
+      {
+        "account": "chequing-a",
+        "amount": 30,
+        "date": "2026-10-24",
+        "payee": "Invented card payment",
+        "category": 111,
+        "originalName": "AA123 TFR-TO C/C",
+        "notes": "Card payment: TD Personal Credit Card"
+      },
+      {
+        "account": "tdcc",
+        "amount": -30,
+        "date": "2026-10-24",
+        "payee": "Payment thank you",
+        "category": 111,
+        "originalName": "PAYMENT - THANK YOU"
+      },
+      {
+        "account": "tdcc",
+        "amount": -0.47,
+        "date": "2026-10-24",
+        "payee": "Invented grocer refund",
+        "category": "Groceries"
+      },
+      {
+        "account": "tdcc",
+        "amount": -0.52,
+        "date": "2026-10-24",
+        "payee": "Invented market refund",
+        "category": "Restaurants"
+      },
+      {
+        "account": "tdcc",
+        "amount": 17,
+        "date": "2026-10-24",
+        "payee": "Invented shop",
+        "category": "Restaurants",
+        "pending": true
+      },
+      {
+        "account": "tdcc",
+        "amount": 17,
+        "date": "2026-10-24",
+        "payee": "Invented shop",
+        "category": "Restaurants"
+      },
+      {
+        "account": "tdcc",
+        "amount": 50,
+        "date": "2026-10-24",
+        "payee": "Invented cafe",
+        "category": "Restaurants"
+      },
+      {
+        "account": "tdcc",
+        "amount": 12,
+        "date": "2026-10-24",
+        "payee": "Invented fuel",
+        "category": "Fuel"
+      },
+      {
+        "account": "chequing-a",
+        "amount": 25,
+        "date": "2026-10-25",
+        "payee": "Invented min pay",
+        "category": 115,
+        "pending": true
+      },
+      {
+        "account": "travelvisa",
+        "amount": 18,
+        "date": "2026-10-25",
+        "payee": "Invented shop",
+        "category": null,
+        "pending": true
+      },
+      {
+        "account": "chequing-b",
+        "amount": 43,
+        "date": "2026-10-23",
+        "payee": "Invented grocer",
+        "category": "Groceries"
+      },
+      {
+        "account": "travelvisa",
+        "amount": 60,
+        "date": "2026-10-23",
+        "payee": "Invented grocer",
+        "category": "Groceries"
+      },
+      {
+        "account": "travelvisa",
+        "amount": 22,
+        "date": "2026-10-24",
+        "payee": "Invented cafe",
+        "category": "Restaurants"
+      },
+      {
+        "account": "cashback",
+        "amount": 20.3,
+        "date": "2026-10-24",
+        "payee": "Invented market",
+        "category": "Groceries"
+      },
+      {
+        "account": "triangle",
+        "amount": 10,
+        "date": "2026-10-24",
+        "payee": "Invented bookshop",
+        "category": "Groceries"
+      },
+      {
+        "account": "mbna",
+        "amount": 5,
+        "date": "2026-10-24",
+        "payee": "Invented bakery",
+        "category": "Restaurants"
+      }
+    ],
+    "obligations": [
+      {
+        "id": "min-cashback",
+        "label": "Invented minimum",
+        "debtId": "cashback",
+        "effect": "payment",
+        "amount": 25,
+        "frequency": "once",
+        "date": "2026-10-24",
+        "confidence": "confirmed",
+        "payingAccount": "chequing-a"
+      }
+    ],
+    "identityRulesExtra": [
+      {
+        "eventId": "min-cashback",
+        "payeePattern": "Invented min pay",
+        "atlasAccountId": "chequing-a",
+        "direction": "debit"
+      }
+    ],
+    "extraCategories": [
+      {
+        "id": 115,
+        "name": "Minimum payment - TD Cash Back Visa",
+        "exclude_from_totals": true,
+        "exclude_from_budget": true
+      }
+    ],
+    "commitments": [
+      {
+        "id": "g1",
+        "label": "Invented goal",
+        "amount": 500,
+        "group": "gg",
+        "date": "2026-12-01",
+        "confidence": "confirmed",
+        "sinkingFund": true
+      }
+    ],
+    "groups": [
+      {
+        "id": "gg",
+        "label": "Invented group"
+      },
+      {
+        "id": "gg",
+        "label": "Invented group two"
+      }
+    ],
+    "periodHistory": [
+      {
+        "schema": "atlas-private-period-history-projection/v1",
+        "capturedAt": "2026-10-22T23:00:00.000Z",
+        "content": {
+          "kind": "closing",
+          "asOf": "2026-10-22",
+          "closingState": "closed",
+          "period": {
+            "start": "2026-10-09",
+            "end": "2026-10-22"
+          },
+          "publication": {
+            "budgetHold": 400,
+            "householdBudget": [
+              {
+                "id": "groceries",
+                "label": "Groceries",
+                "planned": 300,
+                "spent": 0,
+                "hold": 300
+              },
+              {
+                "id": "restaurants",
+                "label": "Eating out",
+                "planned": 100,
+                "spent": 0,
+                "hold": 100
+              }
+            ],
+            "bills": [],
+            "income": []
+          }
+        }
+      }
+    ],
+    "accountValues": {
+      "chequing-a": 50
+    }
+  },
+  "builtWorld": {
+    "asOf": "2026-10-25",
+    "accounts": [
+      {
+        "id": "chequing-a",
+        "providerId": 9001,
+        "role": "household-cash",
+        "collection": "cash",
+        "label": "Invented bills",
+        "value": 50,
+        "raw": {
+          "plaid_last_successful_update": "2026-10-25T12:00:00.000Z",
+          "status": "active"
+        }
+      },
+      {
+        "id": "chequing-b",
+        "providerId": 9002,
+        "role": "household-cash",
+        "collection": "cash",
+        "label": "Invented spending",
+        "value": 500,
+        "raw": {
+          "plaid_last_successful_update": "2026-10-25T12:00:00.000Z",
+          "status": "active"
+        }
+      },
+      {
+        "id": "savings",
+        "providerId": 9003,
+        "role": "household-reserve",
+        "collection": "cash",
+        "label": "Invented savings",
+        "value": 1000,
+        "reserve": true,
+        "raw": {
+          "plaid_last_successful_update": "2026-10-25T12:00:00.000Z",
+          "status": "active"
+        }
+      },
+      {
+        "id": "savings-dont-touch",
+        "providerId": 9005,
+        "role": "household-reserve",
+        "collection": "cash",
+        "label": "Invented reserve",
+        "value": 0,
+        "reserve": true,
+        "held": true,
+        "raw": {
+          "plaid_last_successful_update": "2026-10-25T12:00:00.000Z",
+          "status": "active"
+        }
+      },
+      {
+        "id": "travelvisa",
+        "providerId": 9011,
+        "role": "revolving-credit",
+        "collection": "debts",
+        "label": "Travel",
+        "value": 0,
+        "balanceDate": "2026-10-25",
+        "raw": {
+          "plaid_last_successful_update": "2026-10-25T12:00:00.000Z",
+          "status": "active"
+        }
+      },
+      {
+        "id": "tdcc",
+        "providerId": 9012,
+        "role": "revolving-credit",
+        "collection": "debts",
+        "label": "Emerald",
+        "value": 0,
+        "balanceDate": "2026-10-25",
+        "raw": {
+          "plaid_last_successful_update": "2026-10-25T12:00:00.000Z",
+          "status": "active"
+        }
+      },
+      {
+        "id": "cashback",
+        "providerId": 9013,
+        "role": "revolving-credit",
+        "collection": "debts",
+        "label": "Cash Back",
+        "value": 0,
+        "balanceDate": "2026-10-25",
+        "raw": {
+          "plaid_last_successful_update": "2026-10-25T12:00:00.000Z",
+          "status": "active"
+        }
+      },
+      {
+        "id": "triangle",
+        "providerId": 9014,
+        "role": "revolving-credit",
+        "collection": "debts",
+        "label": "Triangle",
+        "value": 0,
+        "balanceDate": "2026-10-25",
+        "raw": {
+          "plaid_last_successful_update": "2026-10-25T12:00:00.000Z",
+          "status": "active"
+        }
+      },
+      {
+        "id": "mbna",
+        "providerId": 9015,
+        "role": "revolving-credit",
+        "collection": "debts",
+        "label": "MBNA",
+        "value": 0,
+        "balanceDate": "2026-10-25",
+        "raw": {
+          "plaid_last_successful_update": "2026-10-25T12:00:00.000Z",
+          "status": "active"
+        }
+      }
+    ],
+    "categories": [
+      {
+        "id": 101,
+        "name": "Groceries"
+      },
+      {
+        "id": 102,
+        "name": "Restaurants"
+      },
+      {
+        "id": 103,
+        "name": "Fuel"
+      },
+      {
+        "id": 104,
+        "name": "Utilities"
+      },
+      {
+        "id": 105,
+        "name": "Internet"
+      },
+      {
+        "id": 106,
+        "name": "Trip"
+      },
+      {
+        "id": 107,
+        "name": "Gifts"
+      },
+      {
+        "id": 108,
+        "name": "Payroll",
+        "is_income": true
+      },
+      {
+        "id": 109,
+        "name": "Uncategorised"
+      },
+      {
+        "id": 110,
+        "name": "Transfer",
+        "exclude_from_totals": true
+      },
+      {
+        "id": 111,
+        "name": "Credit Card Payment",
+        "exclude_from_totals": true
+      },
+      {
+        "id": 115,
+        "name": "Minimum payment - TD Cash Back Visa",
+        "exclude_from_totals": true,
+        "exclude_from_budget": true
+      }
+    ],
+    "tags": [],
+    "income": [
+      {
+        "id": "payroll",
+        "label": "Invented salary",
+        "frequency": "biweekly",
+        "anchor": "2026-10-09",
+        "amount": 1400,
+        "confidence": "confirmed"
+      }
+    ],
+    "bills": [],
+    "commitments": [
+      {
+        "id": "g1",
+        "label": "Invented goal",
+        "amount": 500,
+        "group": "gg",
+        "date": "2026-12-01",
+        "confidence": "confirmed",
+        "sinkingFund": true
+      }
+    ],
+    "groups": [
+      {
+        "id": "gg",
+        "label": "Invented group"
+      },
+      {
+        "id": "gg",
+        "label": "Invented group two"
+      }
+    ],
+    "budget": [
+      {
+        "id": "groceries",
+        "label": "Groceries",
+        "class": "essential",
+        "plannedPayday": 300,
+        "confidence": "confirmed",
+        "from": [
+          "Groceries"
+        ]
+      },
+      {
+        "id": "restaurants",
+        "label": "Restaurants",
+        "class": "discretionary",
+        "plannedPayday": 100,
+        "confidence": "confirmed",
+        "from": [
+          "Restaurants"
+        ]
+      }
+    ],
+    "transactions": [
+      {
+        "id": 500001,
+        "date": "2026-10-23",
+        "amount": "-1400.00",
+        "currency": "cad",
+        "payee": "Invented employer",
+        "original_name": "INVENTED EMPLOYER PAY",
+        "notes": null,
+        "category_id": 108,
+        "plaid_account_id": 9001,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500002,
+        "date": "2026-10-24",
+        "amount": "30.00",
+        "currency": "cad",
+        "payee": "Invented card payment",
+        "original_name": "AA123 TFR-TO C/C",
+        "notes": "Card payment: TD Personal Credit Card",
+        "category_id": 111,
+        "plaid_account_id": 9001,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500003,
+        "date": "2026-10-24",
+        "amount": "-30.00",
+        "currency": "cad",
+        "payee": "Payment thank you",
+        "original_name": "PAYMENT - THANK YOU",
+        "notes": null,
+        "category_id": 111,
+        "plaid_account_id": 9012,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500004,
+        "date": "2026-10-24",
+        "amount": "-0.47",
+        "currency": "cad",
+        "payee": "Invented grocer refund",
+        "original_name": "Invented grocer refund",
+        "notes": null,
+        "category_id": 101,
+        "plaid_account_id": 9012,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500005,
+        "date": "2026-10-24",
+        "amount": "-0.52",
+        "currency": "cad",
+        "payee": "Invented market refund",
+        "original_name": "Invented market refund",
+        "notes": null,
+        "category_id": 102,
+        "plaid_account_id": 9012,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500006,
+        "date": "2026-10-24",
+        "amount": "17.00",
+        "currency": "cad",
+        "payee": "Invented shop",
+        "original_name": "Invented shop",
+        "notes": null,
+        "category_id": 102,
+        "plaid_account_id": 9012,
+        "is_pending": true,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500007,
+        "date": "2026-10-24",
+        "amount": "17.00",
+        "currency": "cad",
+        "payee": "Invented shop",
+        "original_name": "Invented shop",
+        "notes": null,
+        "category_id": 102,
+        "plaid_account_id": 9012,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500008,
+        "date": "2026-10-24",
+        "amount": "50.00",
+        "currency": "cad",
+        "payee": "Invented cafe",
+        "original_name": "Invented cafe",
+        "notes": null,
+        "category_id": 102,
+        "plaid_account_id": 9012,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500009,
+        "date": "2026-10-24",
+        "amount": "12.00",
+        "currency": "cad",
+        "payee": "Invented fuel",
+        "original_name": "Invented fuel",
+        "notes": null,
+        "category_id": 103,
+        "plaid_account_id": 9012,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500010,
+        "date": "2026-10-25",
+        "amount": "25.00",
+        "currency": "cad",
+        "payee": "Invented min pay",
+        "original_name": "Invented min pay",
+        "notes": null,
+        "category_id": 115,
+        "plaid_account_id": 9001,
+        "is_pending": true,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500011,
+        "date": "2026-10-25",
+        "amount": "18.00",
+        "currency": "cad",
+        "payee": "Invented shop",
+        "original_name": "Invented shop",
+        "notes": null,
+        "category_id": null,
+        "plaid_account_id": 9011,
+        "is_pending": true,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500012,
+        "date": "2026-10-23",
+        "amount": "43.00",
+        "currency": "cad",
+        "payee": "Invented grocer",
+        "original_name": "Invented grocer",
+        "notes": null,
+        "category_id": 101,
+        "plaid_account_id": 9002,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500013,
+        "date": "2026-10-23",
+        "amount": "60.00",
+        "currency": "cad",
+        "payee": "Invented grocer",
+        "original_name": "Invented grocer",
+        "notes": null,
+        "category_id": 101,
+        "plaid_account_id": 9011,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500014,
+        "date": "2026-10-24",
+        "amount": "22.00",
+        "currency": "cad",
+        "payee": "Invented cafe",
+        "original_name": "Invented cafe",
+        "notes": null,
+        "category_id": 102,
+        "plaid_account_id": 9011,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500015,
+        "date": "2026-10-24",
+        "amount": "20.30",
+        "currency": "cad",
+        "payee": "Invented market",
+        "original_name": "Invented market",
+        "notes": null,
+        "category_id": 101,
+        "plaid_account_id": 9013,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500016,
+        "date": "2026-10-24",
+        "amount": "10.00",
+        "currency": "cad",
+        "payee": "Invented bookshop",
+        "original_name": "Invented bookshop",
+        "notes": null,
+        "category_id": 101,
+        "plaid_account_id": 9014,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      },
+      {
+        "id": 500017,
+        "date": "2026-10-24",
+        "amount": "5.00",
+        "currency": "cad",
+        "payee": "Invented bakery",
+        "original_name": "Invented bakery",
+        "notes": null,
+        "category_id": 102,
+        "plaid_account_id": 9015,
+        "is_pending": false,
+        "status": "reviewed",
+        "tags": []
+      }
+    ],
+    "identityRules": [
+      {
+        "eventId": "payroll",
+        "payeePattern": "Invented employer",
+        "atlasAccountId": "chequing-a",
+        "direction": "credit"
+      },
+      {
+        "eventId": "min-cashback",
+        "payeePattern": "Invented min pay",
+        "atlasAccountId": "chequing-a",
+        "direction": "debit"
+      }
+    ],
+    "windowStart": "2026-09-01",
+    "coverage": {
+      "complete": true,
+      "hasMore": false
+    },
+    "pendingCoverage": {
+      "basis": "is_pending-unbounded",
+      "complete": true,
+      "hasMore": false
+    },
+    "savingsPool": true,
+    "links": [],
+    "dataPatch": null,
+    "debts": [
+      {
+        "id": "travelvisa",
+        "label": "Travel",
+        "balance": 0,
+        "limit": 5000,
+        "structure": "Revolving credit",
+        "rate": 19.99,
+        "secured": false,
+        "statementCloseDay": 13,
+        "minPayment": 25
+      },
+      {
+        "id": "tdcc",
+        "label": "Emerald",
+        "balance": 0,
+        "limit": 5000,
+        "structure": "Revolving credit",
+        "rate": 19.99,
+        "secured": false,
+        "statementCloseDay": 13,
+        "minPayment": 25
+      },
+      {
+        "id": "cashback",
+        "label": "Cash Back",
+        "balance": 0,
+        "limit": 5000,
+        "structure": "Revolving credit",
+        "rate": 19.99,
+        "secured": false,
+        "statementCloseDay": 13,
+        "minPayment": 25
+      },
+      {
+        "id": "triangle",
+        "label": "Triangle",
+        "balance": 0,
+        "limit": 5000,
+        "structure": "Revolving credit",
+        "rate": 19.99,
+        "secured": false,
+        "statementCloseDay": 13,
+        "minPayment": 25
+      },
+      {
+        "id": "mbna",
+        "label": "MBNA",
+        "balance": 0,
+        "limit": 5000,
+        "structure": "Revolving credit",
+        "rate": 19.99,
+        "secured": false,
+        "statementCloseDay": 13,
+        "minPayment": 25
+      }
+    ],
+    "obligations": [
+      {
+        "id": "min-cashback",
+        "label": "Invented minimum",
+        "debtId": "cashback",
+        "effect": "payment",
+        "amount": 25,
+        "frequency": "once",
+        "date": "2026-10-24",
+        "confidence": "confirmed",
+        "payingAccount": "chequing-a"
+      }
+    ]
+  }
+}

@@ -67,7 +67,9 @@ async function main() {
   assert.equal(JSON.stringify(shape.line.minimum.reasons), JSON.stringify(['no-minimum-due-in-period']));
   const start = shape.html.indexOf(`data-debt-id="${shape.id}"`);
   const dropdownRow = start < 0 ? '' : shape.html.slice(start, shape.html.indexOf('</li>', start)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  assert.ok(!/\$/.test(dropdownRow), 'the Credit dropdown prints no minimum figure for a card with nothing due: ' + dropdownRow);
+  // Credit dropdown pair (TL-approved wording): the row prints the paid figure over what is due. Hand: 8 paid (asserted above),
+  // nothing due in the period = 0, so exactly "$8 / $0"; no minimum figure is invented for the nothing-due card.
+  assert.equal(dropdownRow.replace(/^data-debt-id="[^"]*">\s*/, ""), `Invented travelvisa $8 / $0`, 'the Credit dropdown prints the pair paid 8 over nothing due 0: ' + dropdownRow);
   const periodA = shape.page.context().recommendation.payPeriodViews.find(row => row.start === '2026-09-18');
   assert.ok((periodA.bills || []).some(row => row.id === 'travel-recurring' && row.date === '2026-10-01'),
     'the recurring payment stays a bill of period A, on its own date');

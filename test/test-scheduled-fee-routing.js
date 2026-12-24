@@ -69,6 +69,11 @@ check('future-effective receipt cannot gain a reserve in an older query', () => 
   assert.equal(current.bills.find(row=>row.id==='tdfees').scheduledFeeAllowance,undefined);
   assert.equal(F.representedOccurrence(data.plan,'tdfees','2026-09-30',day),false);
 });
+// Amendment 3.7: Budget is one pot, the larger of total budgeted and total spent. The two unexpected fees (4.19 + 13.37 = 17.56) are
+// Other spending inside the 150 pot, so 150 - 17.56 = 132.44 of it is still to spend. Their money has left the cash (4.19) or is held for
+// the card (13.37, or what is left of it once repaid), so today's room is 579.81 - 132.44 - 13.37 - 8 = 426, the same 426 as with no
+// unexpected fee at all. It read 408.44 before the ruling: the fees came off once from the money and once more beside a full 150.
+const ROOM_AFTER_UNEXPECTED=426;
 check('unexpected overdraft and current-year annual fee stay Other Spend', () => {
   const {period,advice} = run(fixture(16,true));
   const other = period.householdBudget.find(row => row.otherSpending);
@@ -77,8 +82,11 @@ check('unexpected overdraft and current-year annual fee stay Other Spend', () =>
   assert.equal(period.budgetProgress.bills.actual.amount,16,'only scheduled pair is Bills progress');
   assert.equal(period.liveCurrentBalance,487.81,'cash fee does not debit a second time');
   assert.equal(advice.cardPurchaseCoverage.reservedCash,13.37,'unpaid card fee remains native card coverage');
-  assert.equal(period.fromTodayFunding.availableNow,408.44,
-    '579.81 household cash - 150 household reserve - 13.37 card coverage - 8 scheduled remainder');
+  assert.equal(period.fromTodayFunding.remainingHousehold,132.44,'150 pot - 17.56 already spent from it');
+  assert.equal(period.fromTodayFunding.availableNow,ROOM_AFTER_UNEXPECTED,
+    '579.81 household cash - 132.44 left in the pot - 13.37 card coverage - 8 scheduled remainder');
+  assert.equal(period.budgetHold,150,'the pot still comes off Surplus once, at 150');
+  assert.equal(period.balanceAfterDeductions,826,'1000 - 24 scheduled fee - 150 pot; the unexpected fees come off nowhere else');
 });
 check('category plus approved merchant/account/occurrence recognizes existing bill', () => {
   const {packet,period} = run(internetFixture());
@@ -108,15 +116,28 @@ check('no posted fee keeps the entire scheduled reserve and settlement unknown',
   assert.equal(r.period.budgetProgress.bills.actual.amount,null);
   assert.equal(r.period.fromTodayFunding.availableNow,426);
 });
-check('pending fee cannot supply paid proof or release cash', () => {
-  const x=fixture(16);x.payload.transactions[0].is_pending=true;x.payload.accounts[0].balance=500;
-  const r=run(x),row=activeBill(r);
-  assert.equal(row.scheduledFeeAllowance,undefined);
-  assert.equal(F.representedOccurrence(r.live.data.plan,'tdfees',x.asOf,x.asOf),false);
-  assert.equal(r.period.remainingBills,24);
-  assert.equal(r.period.fromTodayFunding.status,'unavailable');
-  assert.equal(r.period.fromTodayFunding.availableNow ?? null,null);
-});
+// OD-089: the first evidence of a payment counts, so a pending fee is paid, once, at the same figures as the posted pair, with no
+// second hold. It still never counts as a settled (represented) occurrence.
+function pendingFee(legs) {
+  const x=fixture(16);
+  for(const i of legs) { x.payload.transactions[i].is_pending=true;x.payload.accounts[i].balance+=8; } // 8 has not left the bank yet
+  return x;
+}
+for(const [name,legs] of [['one leg',[0]],['both legs',[0,1]]]) {
+  check('pending fee ('+name+') counts as paid once, and never as settled', () => {
+    const r=run(pendingFee(legs)),posted=run(fixture(16)),row=activeBill(r);
+    assert.deepEqual(row.scheduledFeeAllowance,{source:'Forecast.scheduledFeeAllowance',
+      plannedAllowance:24,recordedExpense:16,remainingAllowance:8,periodCost:24});
+    assert.equal(F.representedOccurrence(r.live.data.plan,'tdfees',r.live.data.plan.opening.asOf,r.live.data.plan.opening.asOf),false);
+    assert.equal(r.packet.representedActuals.find(item=>item.id==='tdfees').pending,true,'the reading still knows it is pending');
+    assert.equal(r.period.budgetProgress.bills.actual.amount,16);
+    assert.equal(r.period.remainingBills,8,'24 allowance - 16 paid');
+    assert.equal(r.period.totalBillsThisPeriod,24);
+    assert.equal(r.period.balanceAfterDeductions,826,'1000 - 24 - 150');
+    assert.equal(r.period.stackSummary.surplus.amount,posted.period.stackSummary.surplus.amount,'Surplus as with the posted pair');
+  });
+  // That it is held once in today's room (426) is a known red: test-pending-fee-room-once.js.
+}
 check('one posted leg remains an unconfirmed occurrence', () => {
   const x=fixture(16);x.payload.transactions.pop();x.payload.accounts[1].balance=100;
   const r=run(x);
@@ -166,7 +187,7 @@ for(const paid of [5.23,13.37]) check('matched backfill '+paid+' preserves cash 
   const x=paidUnexpected(paid),r=run(x);
   assert.equal(r.period.liveCurrentBalance,Math.round((487.81-paid)*100)/100);
   assert.equal(r.advice.cardPurchaseCoverage.reservedCash,Math.round((13.37-paid)*100)/100);
-  assert.equal(r.period.fromTodayFunding.availableNow,408.44);
+  assert.equal(r.period.fromTodayFunding.availableNow,ROOM_AFTER_UNEXPECTED);
   assert.equal(r.period.budgetProgress.bills.actual.amount,16);
   assert.equal(r.period.householdBudget.find(row=>row.otherSpending).spent,17.56);
   assert.equal(r.live.data.debts[0].balance,Math.round((413.37-paid)*100)/100);
@@ -188,7 +209,7 @@ check('backfill reversal restores native card hold without another expense', () 
   const r=run(x);
   assert.equal(r.advice.cardPurchaseCoverage.reservedCash,13.37);
   assert.equal(r.period.liveCurrentBalance,487.81);
-  assert.equal(r.period.fromTodayFunding.availableNow,408.44);
+  assert.equal(r.period.fromTodayFunding.availableNow,ROOM_AFTER_UNEXPECTED);
   assert.equal(r.period.budgetProgress.bills.actual.amount,16);
   assert.equal(r.period.householdBudget.find(row=>row.otherSpending).spent,17.56);
 });

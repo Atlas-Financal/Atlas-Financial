@@ -260,8 +260,11 @@ async function checkHeldStackBills() {
     // The invented plan is 150, with 80 posted and one pending grocery charge of 38.
     ok(row?.planned === 150 && row.posted === 80 && row.pending === 38 && row.remaining === 32,
       'the packet counts the pending grocery charge once');
-    ok(/<dt[^>]*>Left<\/dt><dd[^>]*>\$32<\/dd>/.test(sheet),
-      'the current Budget sheet prints the same invented remainder');
+    const words = sheet.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    // 80 posted + 38 pending = 118 of 150: the packet's own parts. The sheet prints no "Left" line.
+    ok(words.includes('$' + (row.posted + row.pending) + ' / $' + row.planned) && words.includes('$118 / $150'),
+      'the current Budget sheet prints the same spent and planned', words);
+    ok(!/\bLeft\b/.test(words), 'the Budget sheet prints no Left line', words);
   }
 
   {
@@ -293,12 +296,16 @@ async function checkHeldStackBills() {
     ok(card?.paidBack === 105 && card.target === 25 && card.newChargesUnavailable,
       'the packet copies the current Credit payment and published nonzero target');
     const unknown = released.find(line => line.id === 'cashback');
-    ok(unknown?.paidBack === 0 && unknown.target === null && unknown.newChargesUnavailable,
-      'a known zero payment survives beside an unavailable Credit target');
+    // Amendment 3.6: the page's row prints $0 / $0, and the packet says what the page prints. A $0 that only means no
+    // confirmed payer debit was found is not a proved zero (forecast-card-period.js, rowPayment), so it is marked unavailable.
+    ok(unknown?.paidBack === 0 && unknown.paidBackTrust === 'unavailable' && unknown.target === 0 && unknown.newChargesUnavailable,
+      'an unproved zero payment prints 0, marked unavailable, beside the printed 0 target with new charges unavailable');
     const heloc = released.find(line => line.id === 'heloc');
     ok(heloc?.target === 0 && !heloc.newChargesUnavailable, 'a known zero target stays zero');
     const held = repayments('card-paid-held').find(line => line.id === 'travelvisa');
-    ok(held?.paidBack === null && held.target === null, 'withheld Credit figures stay unavailable');
+    // A card whose spending cannot be read: its row prints 0 by the earlier ruling (R31), marked unavailable.
+    ok(held?.paidBack === 0 && held.paidBackTrust === 'unavailable' && held.target === 0 && held.newChargesUnavailable,
+      'a card whose spending cannot be read states what its row prints, 0 marked unavailable');
   }
 
   const cases = [
@@ -487,13 +494,14 @@ async function checkHeldStackBills() {
     const dollar = value => '$' + new Intl.NumberFormat('en-CA', {
       minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2,
     }).format(value);
-    for (const [caseName, data, status, amount] of [
-      // Remaining is the goal 251.85 less the known Spent (Dale, #821 7556473671), whatever opening exists.
-      ['spend below the goal', charged, 'known', 222.86], // 251.85 - 28.99
-      ['spend below the goal, thin pot', zero, 'known', 222.86], // the pot does not change the goal
-      ['nothing spent yet', cold, 'known', 251.85],
+    for (const [caseName, data, status, amount, funded] of [
+      // TL ruling D6 (Dec 19): Remaining is what is funded less what is spent, 9.16 here, not the goal less spent (222.86). The other
+      // reserved 251.85 comes out of the pot first: 290.00 - 251.85 = 38.15 funded; 280.84 - 251.85 = 28.99; 503.70 - 251.85 = 251.85.
+      ['spend below the goal', charged, 'known', 9.16, 38.15], // 38.15 - 28.99
+      ['spend below the goal, thin pot', zero, 'known', 0, 28.99], // 28.99 - 28.99
+      ['nothing spent yet', cold, 'known', 38.15, 38.15],
       ['retained Spent', retained, 'withheld', null],
-      ['unrelated unreviewed row (no longer a hold)', held, 'known', 251.85],
+      ['unrelated unreviewed row (no longer a hold)', held, 'known', 251.85, 251.85],
       ['owner-paid', paid, 'unpublished', null],
     ]) {
       const page = await loadStackPage({ data });
@@ -511,7 +519,10 @@ async function checkHeldStackBills() {
       assert.equal(terms.get('Remaining'), shown, caseName + ': the served sheet control');
       assert.deepEqual(item.remaining, { status, amount, trust: detail.itemFunding?.remaining.trust ?? null },
         caseName + ': packet copies the same visible Forecast fact and its trust');
-      assert.equal(terms.get('Funded'), item.fundedAmount == null ? (detail.ownerPaid ? undefined : '—') : dollar(item.fundedAmount));
+      if (funded !== undefined) assert.equal(terms.get('Funded'), dollar(funded), caseName + ': the hand-worked funded amount');
+      // Recorded, not thrown: the cases below still run when the two disagree.
+      ok(terms.get('Funded') === (item.fundedAmount == null ? (detail.ownerPaid ? undefined : '—') : dollar(item.fundedAmount)),
+        'the packet states the Funded amount the page prints — ' + caseName, `${terms.get('Funded')} vs ${item.fundedAmount}`);
       assert.equal(terms.get('Spent')?.split(' · as of ')[0], item.spent.amount == null ? '—' : dollar(item.spent.amount));
       const publishedDate = page.sandbox.StackSheet.savingsRowFacts(ctx, detail)?.retainedAsOf ?? null;
       assert.equal(item.spent.retainedAsOf ?? null, publishedDate);

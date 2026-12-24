@@ -69,19 +69,24 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   const line = creditLine(covered.due);
   assert.equal(JSON.stringify([line.minimumCovered.value, line.minimumCovered.trust, line.minimumPaid.amount, line.minimumPaid.trust]),
     JSON.stringify([true, 'calculated', minimum, 'calculated']), 'the upcoming Credit line reads the minimum covered by the earlier payment');
-  assert.equal(line.paidToward.amount, 0, 'the generic future paid-toward figure stays unobserved (not opened)');
+  // 3.1-1 (AMENDMENTS-EXPORT.md:101) dash when unsupported, zero only when verified: a future period observes nothing, so null (3.6 prints $0 on display only).
+  assert.equal(line.paidToward.amount, null, 'the generic future paid-toward figure stays unobserved (not opened)');
   assert.ok(line.paidToward.reasons.includes('future-not-observed'));
-  // Deductions: the cash stays on its original date and the due period's Bills / Credit / Surplus figures are exactly the ones an
-  // unpaid minimum gives (this patch changes what is read as covered, never what is deducted); a paid tick cannot hide a second reserve.
+  // Deductions (Amendment 3.11: money counts in the period it leaves, once): the 25 left in the current period, so the later period where it
+  // is due no longer takes it off. By hand: due period 1,000 - 150 = 850 paid, 1,000 - 150 - 25 = 825 unpaid. Bills still lists the minimum.
   const unpaidBase = await read([]);
-  assert.equal(JSON.stringify(deductions(covered.due)), JSON.stringify(deductions(unpaidBase.due)), 'no deduction moves with the coverage read');
-  assert.equal(JSON.stringify(deductions(covered.due)), JSON.stringify({ creditDeduction: minimum, surplusCredit: minimum, billsCardMinimum: minimum,
-    billsOther: 0, assignedBills: minimum, surplus: 825 }), 'the deductions are the minimum once each');
-  // OBS-4 (Dot, #2307 7595905165): the occurrence proof flows into `deductionOf` through `minimumPaid`, where it can only change the
-  // deduction through counted-charge spill. The upcoming view never has counted charges: its cards are returned as `not-observed`
-  // before `chargesCounted` / `creditBound` are set, so the deduction reads `already-counted-unavailable` with no counted charges,
-  // the spill is zero, and no second relief exists. Pin the whole published deduction (amount, trust, reasons, counted figures) equal
-  // between the covered and the unpaid reading, with and without a counted purchase on the card in the current period.
+  assert.deepEqual(deductions(unpaidBase.due), { creditDeduction: minimum, surplusCredit: minimum, billsCardMinimum: minimum,
+    billsOther: 0, assignedBills: minimum, surplus: 825 }, 'unpaid: the minimum is held once in the period it is due');
+  assert.deepEqual(deductions(covered.due), { creditDeduction: 0, surplusCredit: 0, billsCardMinimum: minimum,
+    billsOther: 0, assignedBills: minimum, surplus: 850 }, 'paid early: not held again in the period it is due');
+  // On a pay-down card the period the money left takes it: 850 - 25 = 825, then 850. The two periods together lose the 25 once, in full
+  // or in part (10 now: 840; the 15 still open: 835).
+  for (const [amount, now, later] of [[0, 850, 825], [minimum, 825, 850], [10, 840, 835]]) {
+    const x = await read(amount ? pay(amount, ASOF) : [], { payDownOnly: ['travelvisa'] });
+    assert.deepEqual([x.active, x.due].map(v => v.stackSummary.surplus.amount), [now, later], 'pay-down card, ' + amount + ' paid early');
+  }
+  // The upcoming view never has counted charges (its cards are `not-observed`), so the proof releases the paid minimum and nothing else,
+  // with and without a counted purchase on the card in the current period.
   const spendRows = [['card', 60, ASOF, 'purchase', { payee: 'Invented grocer', original_name: 'Invented grocer', category_name: 'Groceries' }]];
   for (const [label, extra] of [['no purchase', []], ['a counted purchase this period', spendRows]]) {
     const withProof = await read(pay(minimum, ASOF).concat(extra));
@@ -89,10 +94,10 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
     const proved = creditLine(withProof.due), bare = creditLine(withoutProof.due);
     assert.equal(proved.minimumCovered.value, true, label + ': the proof is read');
     assert.equal(bare.minimumCovered.value, 'unknown', label + ': and absent without it');
-    assert.equal(JSON.stringify(proved.deduction), JSON.stringify(bare.deduction), label + ': the whole published deduction is identical (no second relief)');
+    assert.equal(bare.deduction.amount, minimum, label + ': unpaid, the deduction is the whole minimum, once');
     assert.equal(proved.deduction.alreadyCounted, null, label + ': no charges are counted in the upcoming view');
     assert.ok(proved.deduction.reasons.includes('already-counted-unavailable'), label + ': the spill input is unavailable there');
-    assert.equal(proved.deduction.amount, minimum, label + ': the deduction is the whole minimum, once');
+    assert.equal(proved.deduction.amount, 0, label + ': paid early, nothing is left to deduct');
   }
   // (2) Unpaid: no payment, the same row reads still due.
   const unpaid = await read([]);
@@ -181,7 +186,7 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   // No payment: unobserved, still due; nothing else moves (deductions equal the unpaid reading).
   assert.equal(creditLine(liveNone.due).minimumCovered.value, 'unknown', 'no payment: unobserved');
   assert.equal(liveNone.row.status, 'still due');
-  assert.equal(JSON.stringify(deductions(liveSplit.due)), JSON.stringify(deductions(liveNone.due)), 'no deduction moves with the coverage read (live shape)');
+  assert.deepEqual([liveNone.due, liveSplit.due].map(v => deductions(v).creditDeduction), [minimum, 0], 'paid early in two pieces: not held again (live shape)');
   // A single full payment in the previous period reads covered too; a part payment never does.
   const liveSingle = await liveRead(pay(minimum, '2026-12-01'));
   assert.equal(creditLine(liveSingle.due).minimumCovered.value, true, 'a single full payment in the previous period reads covered');

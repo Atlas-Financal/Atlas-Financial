@@ -156,10 +156,12 @@ console.log('\n=== 6. Forecast still computes the chain past the household-budge
   } else {
     ok(false, 'Balance After Deductions publishes without a payday-boundary opening');
   }
-  ok(alloc && alloc.extraDebt && typeof alloc.extraDebt.allocated === 'number'
-      && alloc.runningLeftover && typeof alloc.runningLeftover.afterDebtRepayment === 'number'
-      && typeof alloc.runningLeftover.afterBigPurchases === 'number',
-    'paydayAllocation.extraDebt and runningLeftover.afterDebtRepayment / afterBigPurchases remain');
+  // Amendment 3.3, decision 4: unidentified evidence gives no spending permission, transfer or sweep amount. The
+  // committed plan has essential targets that were never set and no current reading, so the allocation proposes no extra-debt
+  // amount and prints no running leftover (never a $0).
+  ok(alloc && alloc.extraDebt && alloc.extraDebt.allocated === null && alloc.available === null
+      && !alloc.runningLeftover,
+    'paydayAllocation withholds extraDebt and the running leftover while an essential target is unknown');
   const { readForecastEngineSource } = require('./lib/engine-source');
   const forecastSrc = sourceText(readForecastEngineSource());
   ok(/projectedEnding:\s*afterBigPurchases/.test(forecastSrc)

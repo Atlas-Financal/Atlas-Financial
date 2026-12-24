@@ -112,7 +112,9 @@ async function proveCardHoldStrictPairing() {
   const fuelRelease = await cardSpent([[711041, 'Fuel', 'Invented pump', 'INVENTED PUMP', 7500, 3, true],
     [711042, null, 'Invented credit', 'INVENTED CREDIT', -7500, 4, true]]);
   assert.deepEqual(fuelRelease.pairs, [], 'an unlinked pending credit never releases the fuel hold');
-  assert.equal(fuelRelease.spent, null, 'the unresolved credit withholds Spent instead of erasing both rows');
+  // 3.3(2): a card credit of unknown purpose is ignored until identified. The unlinked pending credit
+  // erases nothing and withholds nothing: the 75.00 hold still counts as a purchase (control + 75.00). The old test expected a dash.
+  assert.equal(fuelRelease.spent, control + 7500, 'the unresolved credit is ignored: the 75.00 hold still counts (control + 75.00)');
 
   // Control: the window is 0 to 3 days. The same amount posted 4 days after the hold is not provably the same.
   const late = await cardSpent([[711031, 'Groceries', 'Invented bakery', 'INVENTED BAKERY 12', 4110, 0, true],

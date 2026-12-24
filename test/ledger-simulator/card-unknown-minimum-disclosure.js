@@ -93,7 +93,14 @@ async function proveUnknownMinimumDisclosure() {
     assert.match(mixed.html, /data-source="stackSummary.bills.minimumGapDisplay.other.amount">[^<]*17/);
     assert.match(mixed.html, /data-source="stackSummary.bills.minimumGapDisplay.mortgage.amount">[^<]*81/);
     const cardRow = mixed.html.match(/<li[^>]*data-debt-id="cashback"[^>]*>.*?<\/li>/)?.[0] || '';
-    assert.match(cardRow, /data-unpublished="true"/);
+    // SWITCH2g re-point (candidate pinned = WIP-31; TL C8 ruling 4 and amendment 3.6, via the coordinator 2026-12-18): a withheld or unknown minimum is
+    // printed $0, never a dash, on a CURRENT-period Credit row: the row reads '$0 / $0'. The published figures behind it stay unknown (the null assertions
+    // above and below are unchanged: the page prints 0, no figure is made 0). A NEXT-period row reads the same pair (rulings of 2026-12-21).
+    assert.match(cardRow, /<span class="n">\$0<\/span> <i[^>]*> \/ <\/i> <span class="n">\$0<\/span>/, label + ': the row reads $0 / $0');
+    assert.doesNotMatch(cardRow, /data-unpublished|\u2014/, label + ': no dash and no unpublished marker on a Credit row');
+    // The peer's known 24 is its total in both periods; only the unknown one is 0. Its 24 transfer is not yet in the next period.
+    const peerRow = (mixed.html.match(/<li[^>]*data-debt-id="travelvisa"[^>]*>.*?<\/li>/)?.[0] || '').replace(/<[^>]*>/g, '');
+    assert.match(peerRow, /\/\s*\$24$/, label + ': the known minimum stays the total beside it');
     assert.match(mixed.billsHtml, /Invented bill/);
     assert.ok(!mixed.view.bills.find(row => row.id === 'invented-bill').stackBillPart, 'do not promote a canonical Bills row into the assistant packet');
     assert.equal(mixed.stack.credit.totals.minimumsDue.amount, null);

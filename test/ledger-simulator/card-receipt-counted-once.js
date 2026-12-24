@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const Module = require('node:module');
 const { spawnSync } = require('node:child_process');
 
-const GUARD = '      for (const o of noteless) if (o.inferred) covered.set(';
+const GUARD = 'if (mine.length !== 1) continue;';
 // Child mode (below): patch the module before anything loads it.
 if (process.argv[2] === '--mutated' && require.main === module) {
   const original = Module._extensions['.js'];
@@ -13,7 +13,7 @@ if (process.argv[2] === '--mutated' && require.main === module) {
     if (!filename.endsWith('forecast-card-period.js')) return original(module, filename);
     const source = fs.readFileSync(filename, 'utf8');
     if (!source.includes(GUARD)) { console.log('GUARD NOT FOUND'); process.exit(2); }
-    return module._compile(source.replace(GUARD, '      for (const o of []) if (o.inferred) covered.set('), filename);
+    return module._compile(source.replace(GUARD, "if (!mine.length && landings.length) { debit.inferred = { cardId: landings[0].cardId }; continue; } " + GUARD), filename);
   };
 }
 
@@ -25,7 +25,7 @@ const { observation, publish } = require('./replay');
 // first has a posted receipt of the same amount on the card. That receipt
 // already accounts for the minimum, so the second debit has no evidence left:
 // it stays unassigned and Paid back counts the receipt once. Alone, the second
-// debit still fits the minimum and counts as an estimate.
+// debit has no independent receipt or named destination.
 const SEED = 73, START = 3, AMOUNT = 20;
 const first = { id: 774001, key: 'bills', cents: AMOUNT * 100, label: 'Payment, Transfer',
   payee: 'ZZ123 TFR-TO C/C', when: START, sync: START };
@@ -58,14 +58,14 @@ async function proveCardReceiptCountedOnce() {
   const over = await read([{ ...first, cents: 2500 }, second, { ...receipt, cents: -2500 }]);
   assert.equal(over.paid, 2500, 'an overpayment with its own receipt counts once');
   assert.deepEqual(over.unassigned, [AMOUNT + 0.5], 'the other debit stays unassigned');
-  // Control: with no receipt the second debit alone still fits the minimum.
+  // Amendments 3.1-3 and 3.2, H7: neither a ledger note nor a receipt supports attribution.
   const alone = await read([second]);
-  assert.equal(alone.paid, AMOUNT * 100 + 50, 'unchanged: a lone debit that fits the minimum counts');
+  assert.equal(alone.paid, 0, 'amount alone proves no payment');
   assert.equal(alone.card.paidBack.trust, 'estimated');
-  assert.deepEqual(alone.unassigned, []);
+  assert.deepEqual(alone.unassigned, [AMOUNT + 0.5]);
 }
 
-// Mutation check: with the receipt-backed clause removed from the minimum rule,
+// Mutation check: if an unmatched debit can reuse a receipt,
 // the same proof must fail. Run in a child process so the mutated module never
 // reaches this one.
 async function proveCardReceiptMutationCaught() {
@@ -77,7 +77,7 @@ async function proveCardReceiptMutationCaught() {
 if (process.argv[2] === '--mutated' && require.main === module) {
   proveCardReceiptCountedOnce().then(
     () => { console.log('MUTANT SURVIVED'); process.exit(1); },
-    error => { console.log('MUTANT CAUGHT: ' + String(error.message).split('\n')[0]); process.exit(0); });
+    error => { assert.equal(error.code, 'ERR_ASSERTION'); console.log('MUTANT CAUGHT: ' + String(error.message).split('\n')[0]); process.exit(0); });
 }
 
 module.exports = { proveCardReceiptCountedOnce: async () => {

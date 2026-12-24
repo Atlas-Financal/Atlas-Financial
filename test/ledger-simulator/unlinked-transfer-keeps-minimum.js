@@ -29,18 +29,20 @@ async function read(rows) {
 async function proveUnlinkedTransferKeepsMinimum() {
   const none = await read([]);
   assert.deepEqual([none.due, none.paid, none.covered], [MINIMUM, 0, false], 'control: no payment, the minimum is due');
-  // Control: the same pair from Bills pairs one-to-one (#1703): paid back 20 and the minimum released.
-  const fromBills = await read([debit(9501, 'bills'), receipt(9502, 'card')]);
-  assert.deepEqual([fromBills.due, fromBills.paid, fromBills.covered], [0, 20, true], 'control: from Bills the pair is a payment');
-  for (const [label, rows] of [
-    ['reserve debit with a posted receipt', [debit(9511, 'reserve'), receipt(9512, 'card')]],
-    ['reserve debit with a pending receipt', [debit(9513, 'reserve'), receipt(9514, 'card', { pending: true })]],
-    ['Weekly debit with a posted receipt', [debit(9515, 'weekly'), receipt(9516, 'card')]],
-    ['reserve debit with the receipt on the other card', [debit(9517, 'reserve'), receipt(9518, 'second')]],
+  // Paid back is a dash (null), not a zero, wherever an unidentified credit sits on the card itself: zero only when verified
+  // (3.1-1; TL D5/D21 (d) the dash is accepted). A credit on the OTHER card leaves this card's paid back a verified 0.
+  for (const [label, rows, paid] of [
+    ['reserve debit with a posted receipt', [debit(9511, 'reserve'), receipt(9512, 'card')], null],
+    ['reserve debit with a pending receipt', [debit(9513, 'reserve'), receipt(9514, 'card', { pending: true })], null],
+    ['Weekly debit with a posted receipt', [debit(9515, 'weekly'), receipt(9516, 'card')], null],
+    ['reserve debit with the receipt on the other card', [debit(9517, 'reserve'), receipt(9518, 'second')], 0],
   ]) {
     const held = await read(rows);
-    assert.deepEqual([held.due, held.paid, held.covered, held.close], [MINIMUM, 0, false, none.close],
+    assert.deepEqual([held.due, held.paid, held.covered, held.close], [MINIMUM, paid, false, none.close],
       label + ': nothing is paid back, the minimum stays due, and the Bills close is the unpaid close');
   }
+  // Control: the same pair from Bills is the card's real POSTED payment (TL D21/FL-C2, Dec 20): paid back 20, the minimum released.
+  const fromBills = await read([debit(9501, 'bills'), receipt(9502, 'card')]);
+  assert.deepEqual([fromBills.due, fromBills.paid, fromBills.covered], [0, 20, true], 'control: from Bills the pair is a payment');
 }
 module.exports = { proveUnlinkedTransferKeepsMinimum };

@@ -17,6 +17,7 @@ const path = require('path');
 const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
 const O = require('../scripts/provider-observe.js');
+const { ROSTER, recommendWithInventedCards } = require('./lib/invented-card-evidence');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -47,6 +48,10 @@ const GROCERY_RESERVE_DELTA = GROCERY_PAYDAY - PRIOR_GROCERY_PAYDAY;
 const PLANNED_HOLD = roundCent(GROCERY_PAYDAY + 325 + 200 + 150 + 150);
 const AUDITED_HOLD_BEFORE = roundCent(2287.17 + GROCERY_RESERVE_DELTA);
 const UNRELATED = roundCent(AUDITED_HOLD_BEFORE - PLANNED_HOLD - LEG_SUM);
+// Amendment 3.7, one pot (public/forecast-period-waterfall.js, rule R28): the Household Budget hold is max(total targets, total
+// spent), no longer each row's own maximum. The invented unrelated purchase therefore also fills the $1,725 of targets, so a
+// duplicate debit still lands on top of a full pot and every audited figure below stays as it was.
+const UNRELATED_PURCHASE = roundCent(PLANNED_HOLD + UNRELATED);
 const DALE = 4264;
 const AMANDA = 2168.85;
 const CHILD = 219.45;
@@ -214,8 +219,10 @@ function recommendAudited(report) {
   // rows this Bell-split scenario never left unpaid.
   const previousPeriodSettled = (plan.bills || []).filter(b => b && b.id && b.frequency && b.frequency !== 'once')
     .flatMap(b => F.occurrences(b, '2026-08-28', '2026-09-10').map(date => ({ id: b.id, date })));
-  return F.recommend(plan, AS_OF, {
-    debts: data.debts,
+  // Rule 3.1-1 (ruling of 2026-12-18): Balance After Deductions is a dash without card evidence. This audit is about one bill, so
+  // the cards are the invented zero-balance roster; the published card term is still taken out by cardAdjustment below.
+  return recommendWithInventedCards(F, plan, AS_OF, {
+    debts: data.debts.filter(row => row && !ROSTER.includes(row.id)),
     currentPeriodActuals: report.currentPeriodActuals,
     representedEvents: ALREADY.concat(previousPeriodSettled, fromReport),
     preservePaydayPeriodOrigin: true,
@@ -226,7 +233,7 @@ function auditedTxs() {
     bellTx(88001, LEG_A),
     bellTx(88002, LEG_B),
     {
-      id: 88099, account_id: 1001, date: POSTED, amount: UNRELATED,
+      id: 88099, account_id: 1001, date: POSTED, amount: UNRELATED_PURCHASE,
       currency: 'cad', is_pending: false, payee: 'Dollarama', original_name: 'Dollarama',
       category_id: 11,
     },
@@ -388,7 +395,7 @@ console.log('\n=== AFTER: the explicit split settles Bell once ===');
     'period bill load stays the hand sum, including Prime',
     String(active && active.periodBillLoad));
   ok(other && !((other.recon) || []).some(tx => linked.has(tx.id))
-      && near(other.spent, UNRELATED),
+      && near(other.spent, UNRELATED_PURCHASE),
     'neither Bell source transaction remains in Other Spending');
   ok(!(active.householdBudget || []).some(row =>
     row && !row.otherSpending && ((row.recon) || []).some(tx => linked.has(tx.id))),
@@ -489,12 +496,21 @@ console.log('\n=== fail closed ===');
       && !((ambiguous.representedEventCandidates || []).some(c => c && c.id === 'bell-shadow')),
     '7. two occurrences that both claim the same legs do not settle Bell');
 
+  // D148: the legs of a same-account split may post on different days when they are linked or make the plan exactly.
   const splitDates = observeWith(identity, AS_OF, [
     bellTx(87071, LEG_A, { date: '2026-09-15' }),
     bellTx(87072, LEG_B, { date: '2026-09-16' }),
   ]);
-  ok(!bellCandidate(splitDates),
-    'same-account legs on different posting dates do not settle');
+  const later = bellCandidate(splitDates);
+  ok(later && near(later.observedAmount, PLANNED_BELL)
+      && (later.providerTransactionIds || []).map(String).sort().join(',') === '87071,87072',
+    'same-account legs on different posting dates that make the plan exactly settle once, with both receipts');
+  const short = observeWith(identity, AS_OF, [
+    bellTx(87073, LEG_A, { date: '2026-09-15' }),
+    bellTx(87074, 10, { date: '2026-09-16' }),
+  ]);
+  ok(!bellCandidate(short),
+    'unlinked legs on different posting dates that do not make the plan do not settle');
 
   const pending = observeWith(identity, AS_OF, [
     bellTx(87081, LEG_A),

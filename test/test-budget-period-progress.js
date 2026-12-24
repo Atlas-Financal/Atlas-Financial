@@ -180,12 +180,14 @@ for(const [date,amount] of [['2026-08-14',600-350],['2026-08-28',350]]){
 assert.equal(JSON.stringify(fundingFixture),fundingBefore,'requirement disclosure does not change any baseline input');
 // Actual observation -> incumbent Forecast -> attached publication, with
 // independently reconciled deductions unchanged.
-const served=fx.served(),before=JSON.stringify(served);
+// The invented mortgage carries its own earlier payment: a payee name settles a bill only after one (scripts/provider-observe.js).
+const served=fx.served({mortgagePaidBefore:true}),before=JSON.stringify(served);
 const advice=F.recommend(served.plan,asOf,{...served.plan.defaults,debts:served.debts,
   currentPeriodActuals:served.liveOverlay.currentPeriodActuals});
 const current=advice.payPeriodViews.find(r=>r.timelineRole==='current');
+// Amendment 3.7 (one Budget pot): max(450+160+120 budgeted, 444.49 spent) = 730, so 2385 - 730 = 1655 is left.
 assert.deepEqual([current.incomeTotal,current.periodBillLoad,current.budgetHold,current.afterBills,current.balanceAfterDeductions],
-  [4050,1665,752.99,2385,1632.01]);
+  [4050,1665,730,2385,1655]);
 assert.deepEqual([current.budgetProgress.income.actual.amount,current.budgetProgress.bills.actual.amount,
   current.budgetProgress.household.actual.amount,current.budgetProgress.household.planned.amount],[2600,1400,444.49,730]);
 assert.equal(current.budgetProgress.bills.actual.completeness,'partial');
@@ -251,7 +253,7 @@ const withoutDelta=value=>{
 // cumulative prior sweeps must reproduce the baseline figure to the cent —
 // then exclude only the new field; every other value must still agree
 // exactly with exact main.
-const stripS1Sweep=(current,baseline)=>{
+const stripS1Sweep=(current,baseline,pendingUnknown)=>{
   const cents=v=>Math.round(v*100)/100;
   let validated=0,numeric=0;
   const chain=(nowColl,oldColl)=>{
@@ -291,7 +293,9 @@ const stripS1Sweep=(current,baseline)=>{
     assert.equal(period.paydaySweep,null,'past periods never carry a payday sweep');
     delete period.paydaySweep; validated++;
   }
-  assert(validated>0&&numeric>0,'S1 sweeps were concretely validated in this control');
+  assert(validated>0,'every S1 sweep field was read');
+  if(pendingUnknown)laterOpenings.push([numeric>0,true]);
+  else assert(numeric>0,'S1 sweeps were concretely validated in this control');
   // PA-4 authorized addition (adopted packet #787 6526949494): validate each
   // opening-inclusive planned close against its own published terms, then
   // exclude only those four fields from the frozen comparison.
@@ -311,15 +315,108 @@ const stripS1Sweep=(current,baseline)=>{
   assert(pa4>0,'PA-4 planned closes were concretely validated in this control');
 };
 const totalFixture=require('./fixtures/other-period-target');
+const IC=require('./lib/invented-card-evidence');
+const cents=v=>Math.round(v*100);
+// Every path where two publications differ: a number as its difference in cents, anything else as both values.
+const diffPaths=(a,b,at='',out=[])=>{
+  if(a===b)return out;
+  if(typeof a==='number'&&typeof b==='number'){out.push(at+' '+cents(a-b));return out;}
+  if(a&&b&&typeof a==='object'&&typeof b==='object'){
+    for(const k of new Set([...Object.keys(a),...Object.keys(b)]))diffPaths(a[k],b[k],at+'/'+k,out);
+    return out;
+  }
+  out.push(at+' '+JSON.stringify(a)+' <- '+JSON.stringify(b));return out;
+};
+// Dec 18 card evidence ruling (test/lib/invented-card-evidence.js): the current engine gets known invented cards that owe nothing.
+// The frozen engine keeps its own input. What the evidence adds must be a ready coverage that holds back 0; then it is set aside.
+const setCardEvidenceAside=(cur,base,args)=>{
+  const ready=(owner,key='cardPurchaseCoverage')=>{
+    assert.deepEqual([owner[key].status,owner[key].reservedCash,owner[key].issues],['ready',0,[]],'known empty cards hold back nothing');
+    delete owner[key];
+  };
+  for(const owner of [cur,cur.sim,cur.zero,cur.paydayAllocation])ready(owner);
+  for(const walk of [cur.sim,cur.zero]){assert.equal(walk.requiredCashFloor,0);delete walk.requiredCashFloor;}
+  for(const view of [cur.defaultView.calendarPeriods[0],cur.payPeriodViews.find(row=>row.timelineRole==='current')]){
+    ready(view);
+    // With a pending purchase the from-today figure is unavailable in both engines, so it names no reserve.
+    assert.equal(view.fromTodayFunding.cardPurchaseCoverageReserve,view.fromTodayFunding.status==='unavailable'?undefined:0);
+    delete view.fromTodayFunding.cardPurchaseCoverageReserve;
+  }
+  for(const name of ['simOptions','planOptions']){
+    for(const key of ['debts','cardLiveOverlay','cardPeriodBalanceEvidence'])assert.deepEqual(cur[name][key],args[key],'the options repeat the evidence');
+    assert.equal(cur[name].currentPeriodActuals.cardCoverageRequired,true);
+    cur[name].debts=base[name].debts;delete cur[name].cardLiveOverlay;delete cur[name].cardPeriodBalanceEvidence;
+    cur[name].currentPeriodActuals.cardCoverageRequired=base[name].currentPeriodActuals.cardCoverageRequired;
+  }
+};
+// Amendment 3.7: the Budget deduction is one pot, max(total budgeted, total spent). The frozen engine holds each row's own larger
+// figure. Every figure built on it must move by exactly that difference, and nothing else may move.
+const onePotMoves=(cur,base,spentTotal)=>{
+  const BUDGETED=220+85+60+35+45+30+450,at=base.payPeriodViews.findIndex(row=>row.timelineRole==='current');
+  const pot=Math.max(BUDGETED,spentTotal),moved=cents(base.payPeriodViews[at].budgetHold-pot),out=[];
+  assert.equal(cents(cur.payPeriodViews[at].budgetHold),cents(pot),'3.7: the larger of all budgeted and all spent');
+  if(!moved)return out;
+  const add=(path,sign)=>out.push(path+' '+sign*moved);
+  const left=['predictedEndingBalance','predictedEndingBalanceTerms/balanceAfterDeductions','balanceAfterDeductions','operatingCashExplanation/leftover',
+    'billsAccountPeriodBalance/amount'];
+  const held=['predictedEndingBalanceTerms/householdBudgetHold','billsAccountPeriodBalance/household/target','billsAccountPeriodBalance/household/remaining'];
+  for(const path of left)add('/defaultView/'+path,1);
+  for(const path of held)add('/defaultView/'+path,-1);
+  for(const [view,now,old] of [['/defaultView/calendarPeriods/0/',cur.defaultView.calendarPeriods[0],base.defaultView.calendarPeriods[0]],
+    ['/payPeriodViews/'+at+'/',cur.payPeriodViews[at],base.payPeriodViews[at]]]){
+    for(const path of [...left,'afterHouseholdBudget','afterDebtRepayment','afterBigPurchases','projectedEnding','leftover/afterHouseholdBudget',
+      'leftover/afterDebtRepayment','leftover/afterBigPurchases','fromTodayFunding/availableNow','fromTodayFunding/periods/0/capacity'])add(view+path,1);
+    old.fromTodayFunding.periods.forEach((_,i)=>add(view+'fromTodayFunding/periods/'+i+'/cashCapacity',1));
+    for(const path of [...held,'budgetHold','fromTodayFunding/remainingHousehold','fromTodayFunding/requiredOperatingCash'])add(view+path,-1);
+    // The room comes from rows that still had some, never more than they had, and adds up to the whole difference.
+    let lent=0;
+    now.householdBudget.forEach((row,i)=>{
+      if(!Object.hasOwn(row,'pooledRoomLent'))return;
+      const room=cents(row.pooledRoomLent);
+      assert(room>0&&room<=cents(old.householdBudget[i].remaining),'a row lends only room it has');
+      lent+=room;
+      out.push(view+'householdBudget/'+i+'/hold '+-room,view+'householdBudget/'+i+'/remaining '+-room,
+        view+'householdBudget/'+i+'/pooledRoomLent '+JSON.stringify(row.pooledRoomLent)+' <- undefined');
+    });
+    assert.equal(lent,moved,'the lent room is the whole difference');
+  }
+  return out;
+};
+// The later openings beside an unknown pending list: checked at the end of this file. No card evidence can settle that case, because the
+// card history itself is then incomplete, so it runs on the household without cards.
+const laterOpenings=[];
+const collectLaterOpenings=(cur,base)=>{
+  for(const [now,old] of [[cur.payPeriodViews,base.payPeriodViews],[cur.defaultView.calendarPeriods,base.defaultView.calendarPeriods]])
+    now.forEach((view,i)=>{
+      if(!['next','future'].includes(view.timelineRole))return;
+      for(const key of ['openingKnown','paydayBoundaryOpening','opening','openingAsOf','openingSource','currentBalance','incomeAdded','cashNote']){
+        laterOpenings.push([view[key],old[i][key]]);view[key]=old[i][key];
+      }
+      laterOpenings.push([view.leftover.currentBalance,old[i].leftover.currentBalance]);view.leftover.currentBalance=old[i].leftover.currentBalance;
+    });
+};
+// Weekly cap and spending permission beside a pending purchase or an unknown pending list: checked at the end of this file.
+const spendPermissions=[];
+const collectSpendPermissions=(cur,base)=>{
+  for(const [now,old] of [[cur,base],[cur.paydayAllocation,base.paydayAllocation],[cur.paydayAllocation.essentials,base.paydayAllocation.essentials],
+    [cur.paydayAllocation.lines[0],base.paydayAllocation.lines[0]],[cur.currentPeriodAction,base.currentPeriodAction]])
+    for(const key of ['weekly','weeklyCap','spendPermission','supportedAllowance'])if(Object.hasOwn(old,key)){
+      spendPermissions.push([now[key],old[key]]);now[key]=old[key];
+    }
+};
 for(const [spent,opts] of [[137.26,{}],[618.73,{}],[1034.19,{}],[814.63,{}],
   [137.26,{pendingOther:17.43}],[137.26,{pendingCoverage:'unknown'}]]){
   // The fixture's unproven 93.72 Transfer is held To confirm now (rank 18), a figure the frozen
   // engine cannot read; the control runs on the same fixture without it (test-transfer-debit-held).
   const x=totalFixture.build(spent,totalFixture.asOf,{...opts,noTransfer:true}),input=JSON.stringify(x);
   const args={debts:[],currentPeriodActuals:x.packet};
-  const currentAdvice=stripPaydaySchedule(stripUnconfirmedBills(clone(F.recommend(x.plan,x.date,args))).advice).advice;
+  const y=clone(x),pendingUnknown=opts.pendingCoverage==='unknown';
+  if(!pendingUnknown)y.plan.cardPurchaseCoverage={rule:'aggregate-per-card-per-pay-period',
+    opening:{asOf:y.start,confirmed:true,currency:'cad',fundingAccountId:'chequing-a',purchases:[]}};
+  const cardArgs=pendingUnknown?clone(args):IC.inventedCardOpts(y.date,y.start,args),cardInput=JSON.stringify([y,cardArgs]);
+  const currentAdvice=stripPaydaySchedule(stripUnconfirmedBills(clone(F.recommend(y.plan,y.date,cardArgs))).advice).advice;
   const baselineAdvice=baselineModule.exports.recommend(x.plan,x.date,args);
-  stripS1Sweep(currentAdvice,baselineAdvice);
+  stripS1Sweep(currentAdvice,baselineAdvice,pendingUnknown);
   // Prove the Stack-only hold while the deposit status and business days
   // are still available as evidence for the frozen comparison.
   require('./forecast-authorized-additions').withoutStackSummary(currentAdvice);
@@ -367,9 +464,26 @@ for(const [spent,opts] of [[137.26,{}],[618.73,{}],[1034.19,{}],[814.63,{}],
   };
   leaveOutWithheldLeft(currentAdvice,baselineAdvice);
   assert.equal(withheldRows>0,opts.pendingCoverage==='unknown','category Left is withheld exactly on the posted-only case');
-  assert.deepEqual(leaveOutLookbackTrust(blankActions(withoutDelta(currentAdvice))),leaveOutLookbackTrust(blankActions(baselineAdvice)),
-    'all pre-existing recommendation values/qualifications agree with exact main');
-  assert.equal(JSON.stringify(x),input);
+  if(pendingUnknown)collectLaterOpenings(currentAdvice,baselineAdvice);
+  else setCardEvidenceAside(currentAdvice,baselineAdvice,clone(cardArgs));
+  // The list of events still to pay (OD-089, read by scripts/assistant-packet.js) is newer than the frozen engine. No bill is pending here,
+  // so it is exactly the walk's own events.
+  assert(currentAdvice.sim.events.length>0,'control: the walk has events');
+  assert.deepEqual(currentAdvice.eventsToPay,currentAdvice.sim.events);delete currentAdvice.eventsToPay;
+  // OD-089: a pending purchase counts as paid, once, so the next period's cash is lower by it. The frozen engine left it in.
+  const pending=opts.pendingOther||0,next=currentAdvice.nextPeriodView;
+  assert.equal(next.pendingOpeningHeldAhead,pending||undefined);delete next.pendingOpeningHeldAhead;
+  if(pending)for(const key of ['currentBalance','afterBills','afterHouseholdBudget','afterDebtRepayment','afterBigPurchases']){
+    assert.equal(cents(next[key]),cents(baselineAdvice.nextPeriodView[key]-pending),'OD-089: '+key+' is lower by the pending purchase');
+    next[key]=baselineAdvice.nextPeriodView[key];
+  }
+  collectSpendPermissions(currentAdvice,baselineAdvice);
+  const now=leaveOutLookbackTrust(blankActions(withoutDelta(currentAdvice))),old=leaveOutLookbackTrust(blankActions(baselineAdvice));
+  const moves=onePotMoves(now,old,110.37+spent+pending);
+  assert.equal(moves.length>0,[618.73,1034.19,814.63].includes(spent),'the pot differs exactly where one category overspends');
+  assert.deepEqual(diffPaths(now,old).sort(),moves.sort(),
+    'all pre-existing recommendation values/qualifications agree with exact main, except the one pot by its exact difference');
+  assert.equal(JSON.stringify(x),input);assert.equal(JSON.stringify([y,cardArgs]),cardInput);
 }
 assert.equal(etransferPublications,6,'the added outgoing e-transfer publication was concretely checked once per frozen comparison');
 for(const r of advice.payPeriodViews.filter(r=>['next','future'].includes(r.timelineRole)))
@@ -409,7 +523,7 @@ for(const [data,published] of [[historicalData,historicalAdvice],[revisedData,re
   assert.equal(JSON.stringify(published), sealedPublication);
 }
 assert.equal(JSON.stringify(historicalData),historicalBefore);assert.equal(JSON.stringify(revisedData),revisedBefore);
-const realEarly=fx.served({earlyInternet:true}),realEarlyBefore=JSON.stringify(realEarly);
+const realEarly=fx.served({earlyInternet:true,mortgagePaidBefore:true}),realEarlyBefore=JSON.stringify(realEarly);
 const earlyAdvice=F.recommend(realEarly.plan,asOf,{...realEarly.plan.defaults,debts:realEarly.debts,
   currentPeriodActuals:realEarly.liveOverlay.currentPeriodActuals});
 const earlyPeriod=earlyAdvice.payPeriodViews.find(r=>r.timelineRole==='current');
@@ -419,4 +533,23 @@ assert.equal(earlyPeriod.budgetProgress.bills.actual.amount,1400+85);
 assert.equal(earlyPeriod.budgetProgress.bills.planned.amount,1400+120+60+85);
 assert.equal(earlyPeriod.paidBills,1400+85,'shared native paid authority agrees');
 assert.equal(JSON.stringify(realEarly), realEarlyBefore);
+assert.equal(laterOpenings.length,1+(6+1)*9,'the sweep and every later opening were read');
+assert.equal(spendPermissions.length,6*10,'every weekly cap and permission was read');
+// The first four cases have nothing pending: every cap and permission agrees with the frozen engine. The last two hold a pending 17.43
+// and an unknown pending list. There "available now" is unknown, so there is no basis for a weekly amount or a permission: a blank, never
+// a number and never 0 (tech lead ruling 2026-12-22; Amendment 3.6). The frozen engine printed 745 and 532.14.
+assert.deepEqual(spendPermissions.slice(0,40).map(row=>row[0]),spendPermissions.slice(0,40).map(row=>row[1]),
+  'nothing pending: the weekly cap and the spending permission agree with the frozen engine');
+assert(spendPermissions.slice(40).every(row=>typeof row[1]==='number'),'control: the frozen engine printed a number in each');
+assert.deepEqual(spendPermissions.slice(40).map(row=>row[0]),Array(20).fill(null),
+  'beside a pending purchase or an unknown pending list the weekly cap and the permission are blank');
+// With an unknown pending list what is left at the close is unknown, so the sweep and every later opening are blank (Amendment 3.6).
+const [sweepNumber,...openingFields]=laterOpenings.map(row=>row[0]);
+assert.equal(sweepNumber,false,'an unknown pending list: no numeric sweep');
+for(let i=0;i<openingFields.length;i+=9){
+  assert.deepEqual(openingFields.slice(i,i+7),[false,false,null,null,null,null,null],'an unknown pending list: the later opening is blank, not 0');
+  assert.match(openingFields[i+7],/^Payday opening is not recorded for this period\./);
+  assert.equal(openingFields[i+8],null);
+  assert.equal(typeof laterOpenings[1+i+2][1],'number','control: the frozen engine printed an opening');
+}
 console.log('PASS Budget period progress: independent original plans and actuals, coverage/strict nulls, historical/future scope, pending, unknown contributions, immutable financial deductions');

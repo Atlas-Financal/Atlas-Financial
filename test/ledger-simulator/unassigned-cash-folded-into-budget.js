@@ -21,6 +21,7 @@
 const assert = require('node:assert/strict');
 const H = require('../acceptance/harness.js');
 const F = require('../../public/forecast.js');
+const { withInventedCards } = require('../lib/invented-card-evidence');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
 const payroll = () => H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll',
@@ -43,6 +44,7 @@ async function proveUnassignedCashFoldedIntoBudget() {
   // (a) A known residual of 31 folds into the Budget line; the Surplus does not move.
   {
     const w = H.baseWorld();
+    w.debts = withInventedCards(w.asOf, w.debts || []);
     w.accounts.find(row => row.id === 'chequing-a').value -= 31;
     w.transactions = [payroll(), residualDebit()];
     const { data, error } = H.dataOf(w);
@@ -67,6 +69,7 @@ async function proveUnassignedCashFoldedIntoBudget() {
   // (b) Zero residual: the publication and the page are exactly what they were (control).
   {
     const w = H.baseWorld();
+    w.debts = withInventedCards(w.asOf, w.debts || []);
     w.transactions = [payroll()];
     const { data, error } = H.dataOf(w);
     if (error) throw error;
@@ -82,10 +85,10 @@ async function proveUnassignedCashFoldedIntoBudget() {
     assert.deepEqual(budgetCell(html), { source: 'stackSummary.surplus.terms.household', text: '$400' });
   }
 
-  // (c) An unknown residual folds nothing: where the held term cannot be computed, the
-  // surplus withholds whole, exactly as before, and the Budget line reads the hold itself.
+  // (c) R43 A, H27. Ownership gates BAD only. Count the residual once.
   {
     const w = H.baseWorld();
+    w.debts = withInventedCards(w.asOf, w.debts || []);
     w.obligations = [{ id: 'inv-card-a', label: 'Invented card A minimum', debtId: 'mbna', effect: 'payment',
       frequency: 'monthly', day: 15, amount: 25, confidence: 'confirmed', payingAccount: 'chequing-a' }];
     w.accounts.find(row => row.id === 'chequing-a').value -= 25 + 31;
@@ -103,21 +106,31 @@ async function proveUnassignedCashFoldedIntoBudget() {
     assert.equal(owned.stackSummary.surplus.amount, 944, '1,400 - 431 - 25');
     assert.equal(owned.balanceAfterDeductions, 944);
 
+    // TL ruling R43 A (MIG-C4 item 3): unassigned cash whose card ownership cannot be read counts ONCE in the Surplus, which is
+    // published at the owned figure; Balance After Deductions stays withheld. Hand value: 1,400 - (400 + 31) - 25 = 944, the 31
+    // residual in the household term and the 25 debit in Credit, neither counted twice (never 1,400 - 456 - 25 = 919) nor dropped
+    // (never 1,400 - 400 - 25 = 975).
     const unreadable = structuredClone(observed.data);
     unreadable.liveOverlay.currentPeriodActuals.cardMinimumOwnership = 'unavailable';
     const withheld = current(unreadable);
     assert.equal(withheld.balanceAfterDeductions, null, 'unreadable ownership still withholds BAD');
-    assert.equal(withheld.stackSummary.surplus.amount, null);
-    assert.equal(withheld.stackSummary.surplus.terms, null, 'no terms, so no folded figure exists');
+    assert.equal(withheld.stackSummary.surplus.amount, 944, 'R43 A: the owned figure, 1,400 - 431 - 25');
+    assert.deepEqual(plainTerms(withheld.stackSummary.surplus.terms),
+      { income: 1400, bills: 0, household: 431, mortgage: 0, credit: 25 },
+      'R43 A: the residual counted once in the household term, the card debit once in Credit');
+    // MIG-B1 (R43 A, H27): the unreadable clone publishes exactly the owned terms.
+    assert.deepEqual(plainTerms(withheld.stackSummary.surplus.terms), plainTerms(owned.stackSummary.surplus.terms));
     assert.equal(withheld.stackSummary.surplus.budgetReserve, undefined,
-      'an unknown residual publishes no folded reserve either — it never becomes 0 inside one');
-    assert.equal(withheld.stackSummary.surplus.trust, 'unavailable');
+      'published terms carry the folded figure; no separate reserve is published beside them');
+    assert.equal(withheld.stackSummary.surplus.trust, 'estimated', 'never more certain than the owned reading');
     const page = await loadStackPage({ data: unreadable });
     assert.equal(page.status(), 'rendered');
     const html = page.blockHtml('waterfall');
-    assert.doesNotMatch(html, /Unassigned cash debits/, 'no row in the withheld state either');
-    assert.deepEqual(budgetCell(html), { source: 'budgetHold', text: '$400' },
-      'with no published terms the Budget line falls back to the hold itself, never a folded guess');
+    assert.doesNotMatch(html, /Unassigned cash debits/, 'no row in the unreadable state either');
+    assert.deepEqual(budgetCell(html), { source: 'stackSummary.surplus.terms.household', text: '$431' },
+      'the Budget line prints the folded household term once');
+    assert.equal(/data-source="stackSummary\.surplus\.amount">([^<]+)/.exec(html)?.[1], '+$944',
+      'the waterfall prints the owned Surplus');
   }
 
   // (d) Dot's served control (#2141 comment 7417579684): the hold and the residual are
@@ -127,6 +140,7 @@ async function proveUnassignedCashFoldedIntoBudget() {
   // counted exactly once, and no Surplus is invented.
   {
     const w = H.baseWorld();
+    w.debts = withInventedCards(w.asOf, w.debts || []);
     w.accounts.find(row => row.id === 'chequing-a').value -= 31;
     w.bills = [{ id: 'utility', label: 'Invented utility', amount: null, frequency: 'monthly', day: 15,
       confidence: 'confirmed', payingAccount: 'chequing-a' }];
@@ -150,8 +164,9 @@ async function proveUnassignedCashFoldedIntoBudget() {
     const cards = page.blockHtml('cards');
     const card = cards.match(/<details[^>]*data-stack-card="budget"[^>]*>[\s\S]*?<\/details>/)?.[0] || '';
     const reserveRow = card.match(/<li[^>]*data-row="budget-reserve"[^>]*>[\s\S]*?<\/li>/)?.[0] || '';
-    assert.ok(reserveRow.includes('data-source="stackSummary.surplus.budgetReserve"') && reserveRow.includes('$431'),
-      'the Budget card reserve row prints the same folded figure from the same source');
+    // R14 (owner asked for it to go): no reserve row on the Budget card; the waterfall line above is the single home of 431.
+    assert.equal(reserveRow, '', 'R14: no Budget card reserve row');
+    assert.doesNotMatch(card, /data-source="stackSummary\.surplus\.budgetReserve"/, 'R14: the card prints no second folded Budget figure');
   }
 }
 

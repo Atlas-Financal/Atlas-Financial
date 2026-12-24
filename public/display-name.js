@@ -26,8 +26,13 @@
     return chars.length <= MAX_CHARS ? text : chars.slice(0, MAX_CHARS - 1).join('').trimEnd() + '…';
   }
   // The item text alone, or '' when the row has none.
+  // CORE1-r4 R11 (N1): the item label only, cut at the first " (" that begins an owner-decision note ("(owner decision ...").
+  const label = text => {
+    const decision = text.search(/ \((?=\s*owner[\s-]+decision\b)/i);
+    return decision >= 0 ? text.slice(0, decision).trim() : text;
+  };
   function itemName(tx) {
-    return tx && typeof tx === 'object' ? cap(clean(tx.displayedNote)) : '';
+    return tx && typeof tx === 'object' ? cap(label(clean(tx.displayedNote))) : '';
   }
   // Item text, else the payee as the surface showed it before (displayed, then
   // original), else `fallback`.

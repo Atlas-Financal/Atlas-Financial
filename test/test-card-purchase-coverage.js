@@ -84,7 +84,16 @@ directed.payload.transactions.push({...directed.payload.transactions[0],id:80006
 const one=run(directed);
 assert.equal(one.advice.cardPurchaseCoverage.reservedCash,80);
 assert.equal(one.period.householdBudget[0].spent,80);
+// The posted charge is what counts, once, and its hold is gone (OD-029). By hand: 80 CAD posted over a hold in USD is one purchase of
+// 80, so Groceries has 80 spent, the card holds 80, and what is available now is the same as with a CAD hold. The units that decide
+// are the posted row's own.
 directed.payload.transactions.at(-1).currency='usd';
+const usdHold=run(directed);
+assert.equal(usdHold.period.householdBudget[0].spent,80,'a purchase posted in CAD counts its 80, whatever unit its hold had');
+assert.equal(usdHold.advice.cardPurchaseCoverage.reservedCash,80,'and the card holds that 80 once');
+assert.equal(typeof one.period.fromTodayFunding.availableNow,'number');
+assert.equal(usdHold.period.fromTodayFunding.availableNow,one.period.fromTodayFunding.availableNow,'the hold unit never blanks a purchase posted in CAD');
+directed.payload.transactions.at(-1).currency='cad';directed.payload.transactions[0].currency='usd';
 assert.equal(run(directed).period.fromTodayFunding.availableNow,null,'replacement cannot launder missing/foreign units');
 // Exact remote83 safety cases are retained under explicit intent rather than
 // payment-window heuristics. Missing identity/pending cash legs never credit coverage.

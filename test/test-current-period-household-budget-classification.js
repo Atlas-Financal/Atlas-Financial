@@ -540,6 +540,11 @@ console.log('\n=== 3. Walmart is Groceries, never Other spending ===');
     'Walmart does not enter Other spending');
 }
 
+// The ledger category decides (rule R4, public/forecast-ledger-reading.js): a row filed in the category the plan maps to Pets
+// counts in the Pets row whatever its payee. It is ordinary confirmed Pets spending, never the dog-food merchant reason.
+const ledgerPets = c => !!c && c.kind === 'spend' && c.categoryId === 'pets' && c.atlasRow === 'pets'
+  && c.includeReason === 'pets-category' && c.needsConfirmation !== true && c.householdSpending === true;
+
 console.log('\n=== 4. Meridian Farm is Groceries, not Dog food, not confirmation ===');
 {
   const plan = syntheticPlan();
@@ -554,8 +559,9 @@ console.log('\n=== 4. Meridian Farm is Groceries, not Dog food, not confirmation
   const petsLabel = F.classifyCurrentPeriodTransaction(Object.assign({}, tx, {
     categoryLabel: 'Pets',
   }), plan);
-  ok(petsLabel.needsConfirmation === true && petsLabel.reason === 'payee-category-contradiction',
-    'H1: a grocery merchant labelled Pets is not turned into Groceries');
+  ok(ledgerPets(petsLabel),
+    'H1: a grocery merchant labelled Pets is not turned into Groceries; it counts in Pets',
+    JSON.stringify(petsLabel));
   const truncated = F.classifyCurrentPeriodTransaction({
     date: '2026-08-31', amount: MERIDIAN_AMT, categoryLabel: 'Shopping',
     displayedPayee: 'MERIDIANFARM', originalMerchant: 'MERIDIANFARM',
@@ -674,8 +680,13 @@ console.log('\n=== 6. removing a represented bill from Household Budget avoids a
   ok(groceryBefore && groceryAfter
       && near(groceryBefore.spent, GROCERY_INDEPENDENT)
       && near(groceryAfter.spent, GROCERY_INDEPENDENT)
-      && near(groceryBefore.remaining, groceryAfter.remaining),
-    'Groceries Spent/Remaining are unchanged by the Google bill linkage');
+      // Owner amendment 3.7 (R28, ONE POT): spending in rows with no plan draws on rows with unused room.
+      // Groceries plans 2 x 450 = 900. Before the link it lends 7.50 + 3.13; after it, 7.50.
+      && near(groceryBefore.remaining, roundCent(900 - GROCERY_INDEPENDENT - OTHER_AMT - GOOGLE_AMT))
+      && near(groceryAfter.remaining, roundCent(900 - GROCERY_INDEPENDENT - OTHER_AMT))
+      && near(groceryBefore.pooledRoomLent, roundCent(OTHER_AMT + GOOGLE_AMT))
+      && near(groceryAfter.pooledRoomLent, OTHER_AMT),
+    'Groceries Spent is unchanged by the Google bill linkage; its Remaining lends the pot $3.13 less');
 }
 
 console.log('\n=== 7. provider identity uniquely links Google storage; amount is not identity ===');
@@ -726,6 +737,13 @@ console.log('\n=== 7. provider identity uniquely links Google storage; amount is
         category_id: 11,
       },
     ],
+    // Owner rule 2 (2026-12-16, scripts/provider-observe.js): a payee alone settles a recurring bill only with payment
+    // history. The 200-day read holds the July 31 payment of the same bill, from the same account, to vouch for August 31.
+    amountHistory: {
+      transactions: [{ id: 71, account_id: 1002, date: '2026-07-31', amount: GOOGLE_AMT, is_pending: false, currency: 'cad',
+        payee: 'Google', original_name: 'SERVICE _V', category_id: 33 }],
+      transactionWindow: { startDate: '2026-02-13', endDate: '2026-09-01', complete: true, hasMore: false, truncated: false },
+    },
   };
   const report = O.observe({
     provider: 'lunchmoney', payload, accountMap: map, data, identity,
@@ -822,11 +840,11 @@ console.log('\n=== 8. Dale 2026-09-02 Iron Butcher groceries; Surrey Meat stays 
       && iron.categoryId !== 'pets',
     'Iron Butcher classifies Groceries, not uncertain, not Dog food, no confirmation',
     JSON.stringify(iron));
-  const ironPets = F.classifyCurrentPeriodTransaction(
+  const merchantTwelve = F.classifyCurrentPeriodTransaction(
     ironButcherTx({ categoryLabel: 'Pets' }), plan);
-  ok(ironPets.needsConfirmation === true && ironPets.reason === 'payee-category-contradiction',
-    'H1: a grocery merchant labelled Pets is not turned into Groceries',
-    JSON.stringify(ironPets));
+  ok(ledgerPets(merchantTwelve),
+    'H1: a grocery merchant labelled Pets is not turned into Groceries; it counts in Pets',
+    JSON.stringify(merchantTwelve));
   const ironOther = F.classifyCurrentPeriodTransaction(
     ironButcherTx({ categoryLabel: 'Gifts', id: 'tx-iron-gifts' }), plan);
   ok(ironOther.needsConfirmation === true && ironOther.reason === 'unmapped-label',
@@ -838,11 +856,8 @@ console.log('\n=== 8. Dale 2026-09-02 Iron Butcher groceries; Surrey Meat stays 
     'Iron Butcher derived flags are confirmed grocery, not uncertain, not dog food',
     JSON.stringify(ironFlags));
   const localMeatPets = F.classifyCurrentPeriodTransaction(otherMeatTx(), plan);
-  ok(localMeatPets.needsConfirmation === true && localMeatPets.kind !== 'spend'
-      && localMeatPets.categoryId !== 'groceries'
-      && (localMeatPets.reason === 'payee-category-contradiction'
-        || localMeatPets.reason === 'pets-not-dog-food'),
-    'Local Butcher is not the Iron Butcher rule; Pets stays confirmation, not Groceries',
+  ok(ledgerPets(localMeatPets),
+    'Local Butcher is not the MerchantTwelve rule; Pets stays Pets, not Groceries',
     JSON.stringify(localMeatPets));
   const localMeatGroc = F.classifyCurrentPeriodTransaction(
     otherMeatTx({ categoryLabel: 'Groceries', id: 'tx-other-meat-groc' }), plan);
@@ -1125,7 +1140,7 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
     displayedPayee: 'OVERDRAFT FEE', originalMerchant: 'OVERDRAFT FEE',
     atlasAccountId: 'chequing-b', accountRole: 'household-cash',
   }, plan);
-  const googlePetsCls = F.classifyCurrentPeriodTransaction({
+  const merchantFourPetsCls = F.classifyCurrentPeriodTransaction({
     date: '2026-08-31', amount: 3.13, categoryLabel: 'Pets',
     displayedPayee: 'Google', originalMerchant: 'Google',
     atlasAccountId: 'chequing-a', accountRole: 'household-cash',
@@ -1144,11 +1159,8 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
       && overdraftCls.reason === 'unmapped-label'
       && overdraftCls.householdSpending === true,
     'Overdraft fees remains unmapped-label, not a bill and not revolving finance charge');
-  ok(googlePetsCls.kind !== 'bill'
-      && googlePetsCls.reason === 'payee-category-contradiction'
-      && googlePetsCls.needsConfirmation === true
-      && googlePetsCls.householdSpending === true,
-    'Google + Pets is a payee/category contradiction, not silent Pets');
+  ok(ledgerPets(merchantFourPetsCls),
+    'MerchantFour filed under Pets follows its ledger category, not a bill');
 
   const billPacket = actualsPacket([gas, fee, otherTx()]);
   const billAdvice = recommend(billPacket);
@@ -1196,11 +1208,13 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
       && otherAmazonIds.includes('tx-other')
       && near(amazonOther.spent, OTHER_AMT)
       && amazonShopping && (amazonShopping.recon || []).some(row => row && row.id === 'tx-amazon-mbna')
-      && near(amazonShopping.hold, OTHER_AMAZON_MBNA)
+      // Shopping has no plan of its own, so its hold folds into Other spending (shared-pot rule): 7.50 + 14.00, once.
+      && near(amazonShopping.hold, 0)
+      && near(amazonOther.hold, roundCent(OTHER_AMT + OTHER_AMAZON_MBNA))
       && near(amazonShopping.spent, roundCent(OTHER_AMAZON_MBNA + AMANDA_TRAVEL_AMAZON))
       && near(amazonShopping.spentCountedElsewhere, AMANDA_TRAVEL_AMAZON)
       && near(reconSum(amazonShopping), OTHER_AMAZON_MBNA),
-    'MBNA Amazon without owner evidence is in the Shopping row (its ledger category); the $7.50 residual stays in Other; Travel Visa Amazon is in neither');
+    'MBNA Amazon without owner evidence is in the Shopping row (its ledger category), held once with Other; the $7.50 residual stays in Other; Travel Visa Amazon is in neither');
   ok(amazonIds.includes('tx-amazon') && amazonIds.includes('tx-amazon-prime')
       && amazonIds.includes('tx-amazon-mbna'),
     'Amazon/Prime still appear in Household Budget recon, Travel Visa on Amanda and MBNA on Shopping');
@@ -1228,13 +1242,14 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
   ok(distinctOther && distinctIds.includes('tx-shopify-pending')
       && distinctIds.includes('tx-shopify-posted') && distinctIds.includes('tx-other')
       && shopifyDupRows.length === 2
-      && shopifyDupRows.every(row => row.pendingPostedDuplicate === true)
+      && shopifyDupRows.every(row => row.pendingPostedDuplicate !== true)
       && shopifyDupRows.some(row => row.pending === true)
       && shopifyDupRows.some(row => row.pending === false)
-      && near(distinctOther.spent, SHOPIFY_ONCE_PLUS_OTHER)
+      // Dec 17: unlinked card debits count separately, so Spent is the full recon sum.
+      && near(distinctOther.spent, roundCent(DISTINCT_SAME_DAY + OTHER_AMT))
       && near(reconSum(distinctOther), roundCent(DISTINCT_SAME_DAY + OTHER_AMT))
-      && !near(distinctOther.spent, roundCent(DISTINCT_SAME_DAY + OTHER_AMT)),
-    'Forecast-only pending+posted 4-tuple keeps both rows, flags possible replacement, and counts posted only in Spent');
+      && !near(distinctOther.spent, SHOPIFY_ONCE_PLUS_OTHER),
+    'Forecast-only unlinked pending+posted card 4-tuple keeps both rows, unflagged, and counts both in Spent');
 
   const map = {
     schema: 'atlas-provider-account-map/v1',
@@ -1587,13 +1602,14 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
   const digitOther = otherRow(digitPeriod);
   const digitRecon = ((digitOther && digitOther.recon) || [])
     .filter(row => row && near(row.amount, 19.14));
+  // Dec 17: unlinked card debits count separately: 2 x 19.14 = 38.28.
   ok(digitRecon.length === 2
-      && digitRecon.every(row => row.pendingPostedDuplicate === true)
+      && digitRecon.every(row => row.pendingPostedDuplicate !== true)
       && digitRecon.some(row => row.pending === true)
-      && digitOther && near(digitOther.spent, 19.14)
+      && digitOther && near(digitOther.spent, 38.28)
       && near(reconSum(digitOther), 38.28)
-      && !near(digitOther.spent, 38.28),
-    'digit-bearing same 4-tuple stays both visible; confirmed Spent is the posted $19.14 only');
+      && !near(digitOther.spent, 19.14),
+    'digit-bearing same 4-tuple stays both visible; unlinked, so Spent counts both ($38.28)');
 
   const genericTwin = O.sanitizedCurrentPeriodActuals({
     fetchedAt: '2026-09-02T18:13:00.000Z',
@@ -1618,10 +1634,10 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
   const genericTwins = (genericTwin.transactions || [])
     .filter(tx => near(tx.amount, 19.14));
   ok(genericTwins.length === 2
-      && genericTwins.every(tx => tx.pendingPostedDuplicate === true)
+      && genericTwins.every(tx => tx.pendingPostedDuplicate !== true)
       && genericTwins.some(tx => tx.pending === true)
       && genericTwins.some(tx => tx.pending === false),
-    'pending+posted without pendingTransactionId keeps both rows and surfaces a duplicate');
+    'pending+posted card rows without pendingTransactionId keep both rows, neither flagged a replacement');
   const genericPacket = actualsPacket(genericTwin.transactions || []);
   const genericAdvice = recommend(genericPacket);
   const genericPeriod = period(genericAdvice.defaultView, 'this-pay-period');
@@ -1630,51 +1646,59 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
   const genericRecon = ((genericAmanda && genericAmanda.recon) || [])
     .filter(row => row && near(row.amount, 19.14));
   ok(genericRecon.length === 2
-      && genericRecon.every(row => row.pendingPostedDuplicate === true)
+      && genericRecon.every(row => row.pendingPostedDuplicate !== true)
       && genericRecon.some(row => row.pending === true)
       && genericRecon.some(row => row.pending === false)
-      && genericAmanda && near(genericAmanda.spent, 19.14)
+      && genericAmanda && near(genericAmanda.spent, 38.28)
       && near(reconSum(genericAmanda), 38.28)
-      && !near(genericAmanda.spent, 38.28)
+      && !near(genericAmanda.spent, 19.14)
       && !(genericOther && (genericOther.recon || []).some(row => near(row.amount, 19.14))),
-    'posted $19.14 + pending $19.14 Amazon Travel Visa stay visible on Amanda, flagged possible replacement, and confirmed Spent is $19.14');
+    'posted $19.14 + unlinked pending $19.14 Amazon Travel Visa stay visible on the personal row and both count: $38.28');
 
   const PLAID_PENDING_AMT = 100.00;
   const PLAID_POSTED_AMT = 97.50;
   const PLAID_UNRELATED_AMT = 42.00;
-  const PLAID_SETTLED_TOTAL = roundCent(PLAID_POSTED_AMT + PLAID_UNRELATED_AMT);
-  ok(near(PLAID_SETTLED_TOTAL, 139.50)
+  // Dec 17: a linked card authorization stays while both legs are present, and only its
+  // uncovered excess over the posted receipt is pending: 100 - 97.50 = 2.50.
+  const PLAID_EXCESS = 2.50;
+  const PLAID_SETTLED_TOTAL = roundCent(PLAID_POSTED_AMT + PLAID_EXCESS + PLAID_UNRELATED_AMT);
+  ok(near(PLAID_SETTLED_TOTAL, 142.00)
       && near(roundCent(PLAID_PENDING_AMT + PLAID_POSTED_AMT + PLAID_UNRELATED_AMT), 239.50),
-    'independent fixture arithmetic: settled Plaid pair $97.50+$42.00=$139.50; double-count would be $239.50');
+    'independent fixture arithmetic: linked Plaid pair $97.50+$2.50+$42.00=$142.00; double-count would be $239.50');
 
+  const plaidRows = [
+    {
+      date: '2026-08-31', amount: PLAID_PENDING_AMT, pending: true, categoryLabel: 'Shopping',
+      payee: 'AMZN Mktp CA', originalName: 'AMZN Mktp CA',
+      providerAccountId: '3006', providerTransactionId: 'lm-pending-101',
+      savingsPostingEvidence: 'pending', // stamped by the observer from the provider's is_pending
+      plaidMetadata: { transaction_id: 'plaid-pending-abc' },
+    },
+    {
+      date: '2026-08-31', amount: PLAID_POSTED_AMT, pending: false, categoryLabel: 'Shopping',
+      payee: 'AMZN Mktp CA', originalName: 'AMZN Mktp CA',
+      providerAccountId: '3006', providerTransactionId: 'lm-posted-202',
+      savingsPostingEvidence: 'posted',
+      plaidMetadata: {
+        transaction_id: 'plaid-posted-def',
+        pending_transaction_id: 'plaid-pending-abc',
+      },
+    },
+    {
+      date: '2026-08-31', amount: PLAID_UNRELATED_AMT, pending: false, categoryLabel: 'Gifts',
+      payee: 'Gift Shop', originalName: 'Gift Shop',
+      providerAccountId: '1001', providerTransactionId: 'lm-posted-unrelated',
+    },
+  ];
   const plaidLinked = O.sanitizedCurrentPeriodActuals({
     fetchedAt: '2026-09-02T18:13:00.000Z',
     transactionWindow: { startDate: '2026-08-28', endDate: '2026-09-02', complete: true },
     pendingCoverage: {
       complete: true, basis: O.PENDING_COVERAGE_BASIS, hasMore: false, truncated: false,
     },
-    collapsedTransactions: [
-      {
-        date: '2026-08-31', amount: PLAID_PENDING_AMT, pending: true, categoryLabel: 'Shopping',
-        payee: 'AMZN Mktp CA', originalName: 'AMZN Mktp CA',
-        providerAccountId: '3006', providerTransactionId: 'lm-pending-101',
-        plaidMetadata: { transaction_id: 'plaid-pending-abc' },
-      },
-      {
-        date: '2026-08-31', amount: PLAID_POSTED_AMT, pending: false, categoryLabel: 'Shopping',
-        payee: 'AMZN Mktp CA', originalName: 'AMZN Mktp CA',
-        providerAccountId: '3006', providerTransactionId: 'lm-posted-202',
-        plaidMetadata: {
-          transaction_id: 'plaid-posted-def',
-          pending_transaction_id: 'plaid-pending-abc',
-        },
-      },
-      {
-        date: '2026-08-31', amount: PLAID_UNRELATED_AMT, pending: false, categoryLabel: 'Gifts',
-        payee: 'Gift Shop', originalName: 'Gift Shop',
-        providerAccountId: '1001', providerTransactionId: 'lm-posted-unrelated',
-      },
-    ],
+    // The observer hands over its normalized rows beside the collapsed ones; posting evidence is read from them.
+    transactions: plaidRows,
+    collapsedTransactions: plaidRows,
     representedEventCandidates: [],
   }, { asOf: AS_OF, plan, accountMap: map });
   const plaidTxs = plaidLinked.transactions || [];
@@ -1685,15 +1709,17 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
   const plaidAmanda = budgetRow(plaidPeriod, 'amanda-guilt-free');
   const plaidOther = otherRow(plaidPeriod);
   ok(plaidTxs.filter(tx => near(tx.amount, PLAID_PENDING_AMT) && tx.pending === true).length === 0
+      && plaidTxs.filter(tx => tx.pending === true).length === 1
+      && plaidTxs.filter(tx => tx.pending === true && tx.cardPendingExcess === true && tx.amount === PLAID_EXCESS).length === 1
       && plaidTxs.filter(tx => near(tx.amount, PLAID_POSTED_AMT) && tx.pending === false).length === 1
       && plaidTxs.filter(tx => near(tx.amount, PLAID_UNRELATED_AMT) && tx.pending === false).length === 1,
-    'Plaid-directed pending $100 is replaced; posted $97.50 and unrelated $42.00 remain');
-  ok(plaidAmanda && near(plaidAmanda.spent, PLAID_POSTED_AMT)
+    'Plaid-directed pending $100 keeps only its $2.50 excess; posted $97.50 and unrelated $42.00 remain');
+  ok(plaidAmanda && near(plaidAmanda.spent, roundCent(PLAID_POSTED_AMT + PLAID_EXCESS))
       && plaidOther && near(plaidOther.spent, PLAID_UNRELATED_AMT)
       && near(householdSpent(plaidPeriod), PLAID_SETTLED_TOTAL)
       && near(reconSum(plaidAmanda) + reconSum(plaidOther), PLAID_SETTLED_TOTAL)
       && !near(householdSpent(plaidPeriod), 239.50),
-    'independent household total after Plaid settlement is $139.50, not $239.50');
+    'independent household total after Plaid settlement is $142.00, not $239.50');
   ok(!/plaid-pending-abc|plaid-posted-def|plaid_metadata|plaidTransactionId|pending_transaction_id/.test(plaidBlob)
       && !/"providerTransactionId"\s*:/.test(plaidBlob)
       && !/lm-pending-101|lm-posted-202|lm-posted-unrelated/.test(plaidBlob),
@@ -1802,7 +1828,7 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
       && !((twoPostedOther.recon || []).some(row => row && row.pendingPostedDuplicate === true)),
     'two genuine posted same-amount purchases both count');
 
-  const googlePetsOverlay = O.sanitizedCurrentPeriodActuals({
+  const merchantFourPetsOverlay = O.sanitizedCurrentPeriodActuals({
     fetchedAt: '2026-09-02T18:13:00.000Z',
     transactionWindow: { startDate: '2026-08-28', endDate: '2026-09-02', complete: true },
     pendingCoverage: {
@@ -1817,17 +1843,13 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
     ],
     representedEventCandidates: [],
   }, { asOf: AS_OF, plan, accountMap: map });
-  const googlePetsTx = (googlePetsOverlay.transactions || [])
+  const merchantFourPetsTx = (merchantFourPetsOverlay.transactions || [])
     .find(tx => tx && near(tx.amount, GOOGLE_AMT));
-  const googlePetsOverlayCls = googlePetsTx
-    ? F.classifyCurrentPeriodTransaction(googlePetsTx, plan) : null;
-  ok(googlePetsTx && googlePetsOverlayCls
-      && googlePetsOverlayCls.kind !== 'bill'
-      && googlePetsOverlayCls.reason === 'payee-category-contradiction'
-      && googlePetsOverlayCls.needsConfirmation === true
-      && googlePetsOverlayCls.householdSpending === true,
-    'Google + Pets without storage identity is confirmation, not silent Pets/Other-as-Pets',
-    JSON.stringify(googlePetsOverlayCls));
+  const merchantFourPetsOverlayCls = merchantFourPetsTx
+    ? F.classifyCurrentPeriodTransaction(merchantFourPetsTx, plan) : null;
+  ok(merchantFourPetsTx && ledgerPets(merchantFourPetsOverlayCls),
+    'MerchantFour + Pets without storage identity is Pets spending, not the storage bill',
+    JSON.stringify(merchantFourPetsOverlayCls));
 
   const otherPetsOverlay = O.sanitizedCurrentPeriodActuals({
     fetchedAt: '2026-09-02T18:13:00.000Z',
@@ -1848,11 +1870,8 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
     .find(tx => tx && near(tx.amount, 12));
   const otherPetsCls = otherPetsTx
     ? F.classifyCurrentPeriodTransaction(otherPetsTx, plan) : null;
-  ok(otherPetsTx && otherPetsCls
-      && otherPetsCls.kind !== 'bill'
-      && otherPetsCls.reason === 'pets-not-dog-food'
-      && otherPetsCls.householdSpending === true,
-    'other Pets txs stay pets-not-dog-food; no Pets mapping was invented',
+  ok(otherPetsTx && ledgerPets(otherPetsCls),
+    'other Pets txs count in Pets by their ledger category, not as a dog-food merchant',
     JSON.stringify(otherPetsCls));
 }
 
@@ -2775,17 +2794,24 @@ console.log('\n=== 16b. Exact plural issuer INTEREST CHARGES keeps the revolving
       `${merchant} remains Household`);
   }
   const purchase = walmartTx({ date: '2026-09-08' });
-  const without = actualsPacket([purchase, otherTx()], {
+  // The card itself: its entry, its 25 minimum due in this pay period, and a ledger reference on every row. Without them a
+  // charge on the card leaves the figure blank, and two blanks compare as equal.
+  const cardPlan = { ...plan, obligations: [{ id: 'cashback-minimum', debtId: 'cashback', label: 'Cash Back minimum',
+    effect: 'payment', frequency: 'once', date: '2026-09-09', amount: 25, payingAccount: 'chequing-a', confidence: 'confirmed' }] };
+  const cardDebts = [...debts, { id: 'cashback', label: 'TD Cash Back Visa', secured: false, structure: 'Revolving',
+    balance: 400, rate: 20.99, payment: 25, pending: 0 }];
+  const referenced = tx => ({ ...tx, coverageRef: 'invented-' + tx.id });
+  const without = actualsPacket([purchase, otherTx()].map(referenced), {
     observationAsOf: '2026-09-08', coverageThrough: '2026-09-08',
   });
-  const withPlural = { ...without, transactions: [...without.transactions, plural] };
-  const advice = packet => F.recommend(plan, '2026-09-08', {
-    debts, targetBuffer: 500, currentPeriodActuals: packet,
+  const withPlural = { ...without, transactions: [...without.transactions, referenced(plural)] };
+  const advice = packet => F.recommend(cardPlan, '2026-09-08', {
+    debts: cardDebts, targetBuffer: 500, currentPeriodActuals: packet,
   });
   const before = advice(without);
   const after = advice(withPlural);
   const active = period(after.defaultView, 'this-pay-period');
-  const action = F.currentPeriodAction(plan, '2026-09-08', { debts, currentPeriodActuals: withPlural });
+  const action = F.currentPeriodAction(cardPlan, '2026-09-08', { debts: cardDebts, currentPeriodActuals: withPlural });
   // Independent reconciliation: only $41.17 grocery + $7.50 gift = $48.67
   // is consumption; the invented $17 issuer charge is debt cost, not $65.67 spend.
   ok(near(householdSpent(active), 48.67) && near(otherRow(active).spent, 7.50)
@@ -2793,10 +2819,11 @@ console.log('\n=== 16b. Exact plural issuer INTEREST CHARGES keeps the revolving
     'plural issuer $17 is excluded once; published Household spent is $48.67 and Other is $7.50',
     JSON.stringify({ householdSpent: householdSpent(active), otherSpent: otherRow(active).spent,
       excludedInterest: action.excluded.interest }));
-  ok(near(after.defaultView.liveCurrentBalance, 8000)
-      && near(after.defaultView.liveCurrentBalance, before.defaultView.liveCurrentBalance)
-      && near(active.afterHouseholdBudget, period(before.defaultView, 'this-pay-period').afterHouseholdBudget),
-    'plural issuer charge neither replays posted cash nor consumes the Household waterfall');
+  // By hand: 4264 pay - 3.13 storage - 1862.50 Household = 2398.37, less the card's 25 minimum = 2373.37, with or without the 17.
+  const now = active.afterHouseholdBudget, was = period(before.defaultView, 'this-pay-period').afterHouseholdBudget;
+  ok(Number.isFinite(now) && Number.isFinite(was) && near(now, 2373.37) && near(was, 2373.37)
+      && near(after.defaultView.liveCurrentBalance, 8000) && near(before.defaultView.liveCurrentBalance, 8000),
+    'plural issuer charge neither replays posted cash nor consumes the Household waterfall', JSON.stringify({ was, now }));
 }
 
 console.log('\n=== 17. Overlay stamps revolving finance-charge identity before merchant strip ===');

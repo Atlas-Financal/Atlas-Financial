@@ -9,6 +9,7 @@ const Live = require('../scripts/live-plan');
 const Memory = require('../scripts/server-observation-memory');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
 const { loadStackPage } = require('./lib/budget-page-harness');
+const { withBillHistory } = require('./lib/invented-bill-history');
 const { provider, environment } = require('./test-server-observation-memory');
 const { buildFiguresSnapshot } = require('../scripts/figures-snapshot');
 
@@ -20,6 +21,10 @@ const utility = 'Invented utility';
 const utilityId = 'invented-card-proof-utility';
 const receiptIdentity = { rules: [{ eventId: utilityId, payeePattern: utility,
   atlasAccountId: 'chequing-a', direction: 'debit' }], billPaymentPayees: [] };
+// A bill's name alone never settles it (owner rule 2, 2026-12-16): this payment one month earlier is the history that lets the
+// original payee settle September's 16. It names the original payee only, so it proves nothing for the renamed row.
+const earlierUtility = { id: 88100, account_id: 3001, date: '2026-08-20', amount: 16, payee: utility, original_name: null,
+  category_name: 'Utilities', is_pending: false, status: 'reviewed', currency: 'cad', notes: null };
 
 // LivePlan's timing and identity inputs are invented in the worker too.
 const periodsPath = path.resolve(__dirname, '../public/periods.json');
@@ -55,6 +60,7 @@ function observation(hour, { asOf = day, through = asOf, sync = true, extra = fa
   payload.transactionWindow.endDate = through;
   for (const account of payload.accounts) account.last_fetch = payload.fetchedAt;
   if (!sync) delete payload.accounts.find(account => account.id === 3004).last_fetch;
+  if (receipts) input.payload = withBillHistory(payload, [earlierUtility]);
   const { data } = Live.fromObservation(input);
   return { data, evidence: { schema: Memory.SCHEMA, payload }, checkedAt: payload.fetchedAt, input };
 }
@@ -128,17 +134,26 @@ if (threads.isMainThread) (async () => {
     const page = await loadStackPage({ data });
     assert.equal(page.status(), 'rendered');
     const sheet = page.sandbox.StackSheet.html(page.context(), `card:${cardId}`);
-    assert.match(sheet, /<dt>Spent this pay period<\/dt><dd[^>]*><span class="">\$117<\/span>/);
+    assert.match(sheet, /<dt>Spent<\/dt><dd class="stack-n">\$117<\/dd>/);
     // The Target row would only repeat Spent here (both published and equal), so it is hidden; the figure stays on the head and row.
     assert.doesNotMatch(sheet, /<dt>Target<\/dt>/);
     assert.doesNotMatch(sheet, /Not yet known/);
     assert.match(page.blockHtml('credit'), /data-stack-sheet="card:travelvisa"[^]*?\/ \$117/);
-    assert.match(page.blockHtml('waterfall'), /data-debt-id="travelvisa"[^]*?stackSummary\.credit\.lines\.\d+\.minimum\.amount">\$25/, `${name}: the dropdown row prints the retained card's planned repayment (its 25 minimum; the 117 target stays on the sheet and stack)`);
-    // #2281 (b): the retained card has no proved repayment of current spending, so both current-spending head totals are withheld and the
-    // head reads one dash (it read $0 / $117). The retained 117 still reaches the card's row and sheet (asserted above) and totals.target (by hand, above).
-    assert.match(page.blockHtml('credit'), /data-stack-credit-total data-unpublished>—</, `${name}: the head reads a dash (a held card carries no proved repayment)`);
+    // One card holds one amount, the larger of its purchases and its minimum (amendment 3.8): by hand max(80 + 37, 25) = 117. The
+    // dropdown row, the Credit stack's head and the income list's Credit line all print paid / that amount, and nothing is paid: $0 / $117.
+    const pair = html => html?.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    const waterfall = page.blockHtml('waterfall');
+    assert.equal(held.card.minimum.amount, 25, `${name}: the minimum is the smaller of the two`);
+    assert.equal(pair(/data-debt-id="travelvisa">[^]*?<span class="wf-card-ratio">([^]*?)<\/li>/.exec(waterfall)?.[1]), '$0 / $117',
+      `${name}: the dropdown row prints the retained card's paid and total`);
+    assert.equal(pair(/data-stack-credit-total>([^]*?)<\/span><\/span>/.exec(page.blockHtml('credit'))?.[1]), '$0 / $117',
+      `${name}: the head sums its rows`);
+    assert.equal(pair(/<span class="wf-of">([^]*?)<\/button>/.exec(waterfall)?.[1]), '$0 / $117', `${name}: the Credit line sums its rows`);
+    // #2281 (b): the proved repayment of current spending stays unpublished in the head's own field.
     assert.equal(held.view.stackSummary.credit.totals.currentRepaid.amount, null, `${name}: Forecast withholds the repaid total`);
-    assert.match(page.blockHtml('waterfall'), /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$0</, `${name}: the Credit line's paid toward the planned repayments is $0`);
+    assert.equal(held.view.stackSummary.credit.totals.minimumsPaidCapped.amount, 0, `${name}: nothing is paid toward the minimum`);
+    // Control: the thin observation alone knows only the minimum, so the 117 printed above is the retained one.
+    assert.deepEqual(current.view.stackSummary.credit.totals.rowTotals, { paid: 0, total: 25 }, `${name}: control: the thin observation's own pair`);
 
     const spentKey = `period.${held.view.start}.stackCard.${cardId}.spent`;
     const snapshot = buildFiguresSnapshot(data, []);
@@ -169,7 +184,7 @@ if (threads.isMainThread) (async () => {
     publish(memory, good);
     publish(memory, thin);
     assert.equal(read(thin.data).card.paidBack.amount, 17, 'the latest payer debit is known to the current calculation');
-    assert.equal(read(served(memory, thin)).card.paidBack.amount, 0, 'display keeps the earlier payer amount with its target');
+    assert.equal(read(served(memory, thin)).card.paidBack.amount, 17, 'today\'s payer amount stands beside the earlier purchases');
     const unsupported = observation('20');
     const activity = Forecast.cardActivityForDisplay(unsupported.data);
     const lastCard = activity.cards.find(card => card.id === cardId);
@@ -206,7 +221,9 @@ if (threads.isMainThread) (async () => {
   try {
     const Refresh = require('../scripts/server-live-refresh');
     const force = async sample => {
-      mock.payload(sample.evidence.payload);
+      // The invented provider answers every dated read with the same rows, so the earlier payment joins them for the history read.
+      const { payload } = sample.evidence;
+      mock.payload({ ...payload, transactions: [...payload.transactions, earlierUtility] });
       clock = sample.checkedAt;
       let check;
       const data = await Refresh.serve(canonical, env, { forceRefresh: true, onCheck: value => { check = value; } });
@@ -214,7 +231,10 @@ if (threads.isMainThread) (async () => {
       return data;
     };
     const cold = read(thin.data);
-    assert.equal(cold.card.paidBack.amount, 0, 'the edited payer needs an earlier proof');
+    // Nothing names the edited payer's card: the zero is unproved, so it is withheld with its reason, and no minimum reads as paid.
+    assert.deepEqual([cold.card.paidBack.amount, cold.card.paidBack.trust, cold.card.paidBack.reasons.includes('repayment-zero-unproved'),
+      cold.card.minimumPaid.amount, cold.card.minimumCovered.value], [null, 'unavailable', true, 0, false], 'the edited payer needs an earlier proof');
+    assert.equal(read(good.data).view.stackSummary.bills.paid, 16, 'the original payee, with its earlier payment, settles the bill');
     assert.equal(cold.view.stackSummary.bills.paid, 0, 'the renamed bill needs an earlier proof');
     const initial = read(await force(good));
     assert.deepEqual([initial.card.spent.amount, initial.card.paidBack.amount, initial.view.stackSummary.bills.paid], [117, 25, 16]);

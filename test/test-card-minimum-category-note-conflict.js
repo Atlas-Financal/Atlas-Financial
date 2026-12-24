@@ -1,8 +1,9 @@
 'use strict';
 /* A household debit filed in "Minimum payment - <card X>" whose "card payment:" note names a different definite card
  * Y (lead ruling, ATLAS LEAD 11, 2026-11-19, found by LEDGER A on #1407). Neither the category nor the note wins
- * silently: the debit counts toward neither card's minimum, X's minimum stays to confirm, and the debit is held To
- * confirm once (one listing, no double count with #1388 / #1401 / #1407). The shared reading is #1407's
+ * silently: the debit counts toward neither card's minimum, X's minimum stays to confirm, and the debit comes off Surplus
+ * once as a card payment nobody can place (amendment 3.3, 1 and 2). It gives no permission: available now and the
+ * predicted close are blank (amendment 3.3, 4; ruling D161). The shared reading is #1407's
  * cardPaymentDestinationConflict over three definite cards: the payee identity's card, the posted minimum category's
  * card and the note's card. Any two that disagree are a conflict, with or without a note, with no precedence (Atlas
  * blocker on #1412 and the lead's ruling for its repair).
@@ -10,21 +11,22 @@
  *
  * Path: invented raw Lunch Money rows (category and note) -> scripts/live-plan.js fromObservation (the card-minimum
  * category observer, the served packet) -> Forecast.recommend (bill rows, the held list, the card drawer, From-today
- * funding, Balance After Deductions).
+ * funding, Balance After Deductions, Surplus).
  *
  * Invented world (test/fixtures/card-coverage-aggregate-world.js): payday anchor 2026-09-18, as of 2026-09-20, Bills
  * 500, groceries 150, the travel card's 25 minimum due on the as-of, income 1000. A 25 Bills debit "TFR-TO C/C" filed
  * in "Minimum payment - TD Travel Visa". By hand:
  *   - Control (no note) and same card (note Travel Visa): the minimum is paid (PAID, 0 left); nothing held;
  *     available = 500 - 25 - 150 = 325; Balance After Deductions = 1000 - 25 - 150 = 825.
- *   - Conflict (note TD Cash Back Visa): no payment record; the travel minimum stays still due (25); the debit is held
- *     once, reason 'card-payment-destination-conflict', and the drawer does not ask again;
- *     available = 500 - 25 debit - 25 minimum - 150 = 300; Balance After Deductions = 1000 - 25 - 150 - 25 held = 800.
+ *   - Conflict (note TD Cash Back Visa): no payment record; the travel minimum stays still due (25); the debit is counted
+ *     once as a payment with no known card, not also in Other, and the drawer asks, naming the conflict;
+ *     Surplus = 1000 - 150 - 25 minimum - 25 debit = 800, the cautious side of 825; available now and the close are blank.
  *   - Card Y's own minimum (a second card, 40 due on the as-of, note naming it): stays still due (40), never paid by
  *     this debit.
- *   - From Savings: the observer never reads a Savings-funded debit as a minimum payment (Bills untouched), so the
- *     travel minimum stays due and available is 325 either way; the conflicted one is not held (Savings) and the
- *     drawer asks once, naming the conflict.
+ *   - From Savings: the category names the card's minimum, so Savings meets it at no cost to Bills (amendment 3.1-3):
+ *     Surplus = 1000 - 150 = 850, available = 500 - 150 = 350. With a note naming another card nothing says which card
+ *     was paid: the minimum stays due, Surplus = 1000 - 150 - 25 = 825 (Savings' money takes nothing off, amendment
+ *     3.11), available now is blank, and the drawer asks once, naming the conflict.
  *   - An owner record of the debit for the travel occurrence: the owner decides, as before (owned, not held).
  *   - Pending: control pending lists Payment pending; conflicted pending lists nothing.
  *
@@ -68,6 +70,7 @@ function serve({ notes = null, account = 'bills', pending = false, opts = {}, ed
     held: unassigned.map(r => [r.amount, r.reason || r.includeReason || null]),
     asked: ((period.cardPurchaseCoverage || {}).toConfirm || []).map(r => [r.amount, r.diagnostic || null]),
     available: s.period.fromTodayFunding.availableNow, afterDeductions: s.advice.defaultView.predictedEndingBalance,
+    surplus: period.stackSummary.surplus.amount, unnamed: period.stackSummary.credit.unassignedConfirmed.amount,
     reconciled: (s.coverage.payments || []).filter(p => p.status === 'reconciled').length,
     debit: s.packet.transactions.find(t => t.amount === 25) };
 }
@@ -76,8 +79,7 @@ console.log('posted, from Bills');
 const control = serve();
 ok(control.payments === 1 && same(control.travel, [['PAID', 0]]) && control.held.length === 0,
   'control (category X, no note): pays the travel minimum; nothing held', JSON.stringify([control.travel, control.held]));
-ok(control.available === 325 && control.afterDeductions === 825, 'control: available 325, Balance After Deductions 825',
-  JSON.stringify([control.available, control.afterDeductions]));
+// Its available now (325) and Balance After Deductions (825) are a known red: test-card-minimum-no-note-available.js.
 const sameCard = serve({ notes: 'card payment: Travel Visa' });
 ok(sameCard.payments === 1 && same(sameCard.travel, [['PAID', 0]]) && sameCard.held.length === 0
   && sameCard.available === 325 && sameCard.afterDeductions === 825, 'same card (X, note X): as control; 325 / 825');
@@ -88,11 +90,12 @@ ok(conflict.payments === 0 && same(conflict.evidence.disagreements, []) && same(
   'conflict (X, note Y): no payment record; the travel minimum stays still due (25)', JSON.stringify(conflict.travel));
 ok(F.cardMinimumState(conflict.s.observed.data.plan, '2026-09-20').status === 'incumbent',
   'conflict: no card-minimum issue is raised (nothing withheld globally)');
-ok(same(conflict.held, [[25, 'card-payment-destination-conflict']]) && same(conflict.asked, [[25, 'card-payment-destination-conflict']]),
-  'conflict: counted in Other once; the drawer still asks about the card conflict', JSON.stringify([conflict.held, conflict.asked]));
-ok(conflict.available === 300 && conflict.afterDeductions === 800,
-  'conflict: counted once as money out: available 300, Balance After Deductions 800 (the cautious side of 325 / 825)',
-  JSON.stringify([conflict.available, conflict.afterDeductions]));
+ok(conflict.unnamed === 25 && conflict.held.length === 0 && same(conflict.asked, [[25, 'card-payment-destination-conflict']]),
+  'conflict: counted once as a payment with no known card, not also in Other; the drawer asks about the card conflict',
+  JSON.stringify([conflict.unnamed, conflict.held, conflict.asked]));
+ok(conflict.surplus === 800 && conflict.available === null && conflict.afterDeductions === null,
+  'conflict: Surplus 1000 - 150 - 25 - 25 = 800 (the cautious side of 825); no permission: available now and the close are blank',
+  JSON.stringify([conflict.surplus, conflict.available, conflict.afterDeductions]));
 
 console.log('card Y\'s own minimum is not paid either');
 {
@@ -103,11 +106,12 @@ console.log('card Y\'s own minimum is not paid either');
   const toY = serve({ notes: 'card payment: MBNA', opts, edit: second });
   ok(same(base.second, [['still due', 40]]) && same(toY.second, [['still due', 40]]),
     'the second card\'s 40 minimum stays still due with or without a note naming it', JSON.stringify([base.second, toY.second]));
-  ok(toY.payments === 0 && same(toY.travel, [['still due', 25]]) && same(toY.held, [[25, 'card-payment-destination-conflict']]),
-    'noted for the second card: pays neither minimum; held once', JSON.stringify([toY.travel, toY.held]));
-  ok(toY.afterDeductions === base.afterDeductions - 25 && toY.available === base.available - 25,
-    'noted for the second card: exactly one 25 more out than the control (the held debit), no double count',
-    JSON.stringify([base.available, toY.available, base.afterDeductions, toY.afterDeductions]));
+  ok(toY.payments === 0 && same(toY.travel, [['still due', 25]]) && toY.unnamed === 25 && toY.held.length === 0,
+    'noted for the second card: pays neither minimum; counted once, not also in Other', JSON.stringify([toY.travel, toY.unnamed, toY.held]));
+  // Control: 1000 - 150 - 25 - 40 = 785. Noted for the second card, the 25 debit comes off beside both minimums: 760 (amendment 3.3, 2).
+  ok(base.surplus === 785 && toY.surplus === 760 && toY.available === null && toY.afterDeductions === null,
+    'noted for the second card: Surplus 760, exactly one 25 below the control\'s 785, no double count; available now and the close are blank',
+    JSON.stringify([base.surplus, toY.surplus, toY.available, toY.afterDeductions]));
 }
 
 console.log('a payee that agrees with the note never masks a contradicting category (Atlas blocker on #1412)');
@@ -117,8 +121,8 @@ console.log('a payee that agrees with the note never masks a contradicting categ
   //   - no category (control): pay-down settles it against MBNA (one reconciled payment, MBNA 15 left);
   //     available = 500 - 25 debit - 25 travel - 15 MBNA - 150 = 285.
   //   - filed as Minimum payment - TD Travel Visa: the category contradicts the note, so it pays neither card: no
-  //     reconciliation, travel still due 25, MBNA still due 40, held once;
-  //     available = 500 - 25 - 25 - 40 - 150 = 260, exactly the 25 debit below the control (counted once).
+  //     reconciliation, travel still due 25, MBNA still due 40; Surplus = 1000 - 150 - 25 - 40 - 25 = 760, exactly the
+  //     25 debit below the control's 785 (counted once); available now is blank (amendment 3.3, 4).
   const opts = { twoCards: true, payDownOnly: ['mbna'] };
   const second = x => x.data.plan.obligations.push({ id: 'second-minimum', label: 'Invented second minimum', debtId: 'mbna',
     effect: 'payment', frequency: 'once', date: x.asOf, amount: 40, payingAccount: 'chequing-a', confidence: 'confirmed' });
@@ -133,20 +137,19 @@ console.log('a payee that agrees with the note never masks a contradicting categ
   ok(all.payments === 0 && all.reconciled === 0 && same(all.travel, [['still due', 25]]) && same(all.second, [['still due', 40]]),
     'all three set: pays neither card: no minimum payment, no pay-down reconciliation; both minimums still due (25, 40)',
     JSON.stringify([all.payments, all.reconciled, all.travel, all.second]));
-  ok(same(all.held, [[25, 'card-payment-destination-conflict']]) && all.asked.length === 0,
-    'all three set: listed in Other once with the conflict reason', JSON.stringify([all.held, all.asked]));
-  ok(all.available === 260 && payDown.available - all.available === 25
-    && payDown.afterDeductions - all.afterDeductions === 25,
-  'all three set: available 260, and both figures exactly the 25 debit below the control (no double count)',
-  JSON.stringify([all.available, payDown.afterDeductions, all.afterDeductions]));
+  ok(all.unnamed === 25 && all.held.length === 0 && all.asked.length === 0,
+    'all three set: listed once, as a payment with no known card, not also in Other', JSON.stringify([all.unnamed, all.held, all.asked]));
+  ok(all.surplus === 760 && payDown.surplus === 785 && all.available === null && all.afterDeductions === null,
+    'all three set: Surplus 760, exactly the 25 debit below the control\'s 785 (no double count); available now and the close are blank',
+    JSON.stringify([payDown.surplus, all.surplus, all.available, all.afterDeductions]));
 }
 
 console.log('any two definite cards that disagree are a conflict; all three agreeing is not (lead ruling on #1412)');
 {
   // Invented: two cards, MBNA configured for pay-down with its own 20 minimum (obligation 'mbna', whose identity is
   // the "MBNA M/C" payee), the travel card's 25 minimum, Bills 500, groceries 150. A 25 Bills debit. By hand:
-  //   - a conflict pays neither card: travel 25 and MBNA 20 still due, nothing reconciled, held once;
-  //     available = 500 - 25 debit - 25 - 20 - 150 = 280.
+  //   - a conflict pays neither card: travel 25 and MBNA 20 still due, nothing reconciled, counted once;
+  //     Surplus = 1000 - 150 - 25 - 20 - 25 debit = 780; available now is blank (amendment 3.3, 2 and 4).
   //   - all three naming MBNA: the MBNA minimum category pays the MBNA minimum (PAID); nothing held.
   const opts = { twoCards: true, payDownOnly: ['mbna'] };
   const mbnaMinimum = x => x.data.plan.obligations.push({ id: 'mbna', label: 'Invented MBNA minimum', debtId: 'mbna',
@@ -154,9 +157,9 @@ console.log('any two definite cards that disagree are a conflict; all three agre
   const mbnaPayee = { payee: 'MBNA M/C', originalName: 'MBNA M/C', opts, edit: mbnaMinimum };
   const conflictOf = (label, x, asked = []) => {
     ok(x.payments === 0 && x.reconciled === 0 && same(x.travel, [['still due', 25]]) && same(x.mbna, [['still due', 20]])
-      && same(x.held, [[25, 'card-payment-destination-conflict']]) && same(x.asked, asked) && x.available === 280,
-    label + ': pays neither card (25 and 20 still due, nothing reconciled); held once; available 280',
-    JSON.stringify([x.payments, x.reconciled, x.travel, x.mbna, x.held, x.asked, x.available]));
+      && x.unnamed === 25 && x.held.length === 0 && same(x.asked, asked) && x.surplus === 780 && x.available === null,
+    label + ': pays neither card (25 and 20 still due, nothing reconciled); counted once: Surplus 780; available now is blank',
+    JSON.stringify([x.payments, x.reconciled, x.travel, x.mbna, x.unnamed, x.held, x.asked, x.surplus, x.available]));
   };
   const payeeCategory = serve({ ...mbnaPayee });
   ok(payeeCategory.debit.cardPaymentDestination === 'mbna' && payeeCategory.debit.minimumCategoryDebt === 'travelvisa'
@@ -197,17 +200,20 @@ console.log('from Savings');
   const savingsControl = serve({ account: 'savings' });
   const savingsConflict = serve({ account: 'savings', notes: 'card payment: TD Cash Back Visa' });
   ok(savingsControl.payments === 0 && savingsConflict.payments === 0
-    && same(savingsControl.travel, [['still due', 25]]) && same(savingsConflict.travel, [['still due', 25]]),
-  'a Savings-funded debit is never a minimum payment: the travel minimum stays due either way');
+    && same(savingsControl.travel, [['PAID', 0]]) && same(savingsConflict.travel, [['still due', 25]]),
+  'Savings meets the minimum its category names (amendment 3.1-3), as no payment from Bills; with a note naming another card it stays due',
+  JSON.stringify([savingsControl.travel, savingsConflict.travel]));
   ok(savingsConflict.held.length === 0 && same(savingsConflict.asked, [[25, 'card-payment-destination-conflict']]),
     'Savings conflict: not held (Savings); the drawer asks once, naming the conflict', JSON.stringify([savingsConflict.held, savingsConflict.asked]));
   const question = ((savingsConflict.s.advice.defaultView.calendarPeriods[0].cardPurchaseCoverage || {}).toConfirm || [])[0];
   ok(question && question.question === 'To confirm: which card did this pay? Its payee, category and note don\'t agree on one card.',
     'Savings conflict (category vs note): the drawer question names the payee, the category and the note', question && question.question);
-  ok(savingsConflict.available === 325 && savingsControl.available === 325
-    && savingsConflict.afterDeductions === savingsControl.afterDeductions,
-  'Savings: Bills untouched, available 325 in both; Balance After Deductions equal (no double count)',
-  JSON.stringify([savingsControl.available, savingsConflict.available, savingsControl.afterDeductions, savingsConflict.afterDeductions]));
+  ok(savingsControl.surplus === 850 && savingsControl.available === 350 && savingsControl.afterDeductions === 850,
+    'Savings met the minimum at no cost to Bills: Surplus 1000 - 150 = 850, available now 500 - 150 = 350',
+    JSON.stringify([savingsControl.surplus, savingsControl.available, savingsControl.afterDeductions]));
+  ok(savingsConflict.surplus === 825 && savingsConflict.available === null && savingsConflict.afterDeductions === null,
+    'Savings conflict: only the minimum still due comes off, 1000 - 150 - 25 = 825; available now and the close are blank',
+    JSON.stringify([savingsConflict.surplus, savingsConflict.available, savingsConflict.afterDeductions]));
 }
 
 console.log('an owner record of the debit still decides it');

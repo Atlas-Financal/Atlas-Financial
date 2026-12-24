@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "note": "Independent simulator cases set aside by name. Invented data only. A listed case must go red at exactly the recorded line, showing and wanting exactly the recorded values. See README.md, Cases set aside by name.",
+  "entries": [
+    {
+      "case": "savings-remaining-goal-less-spent",
+      "at": "savings-remaining-goal-less-spent.js:80",
+      "shown": "[ 'known', 38.15 ]",
+      "wanted": "[ 'known', 9.16 ]",
+      "reason": "A goal without a Savings pool, a state the household's page does not have: its pending charge is not yet held back.",
+      "clearedBy": {
+        "status": "backlog",
+        "ref": "After the switch: hold back a pending charge on a goal without a Savings pool"
+      },
+      "approval": {
+        "owner": "tech lead, under the owner's decision",
+        "approvedOn": "2026-12-24",
+        "expiresOn": "2027-01-07",
+        "reason": "The case stops at its first red line, so later lines are not checked while it is set aside. Red lines behind the first when recorded: 0."
+      }
+    },
+    {
+      "case": "unpooled-share-stays-funded",
+      "at": "unpooled-share-stays-funded.js:58",
+      "shown": "[ 'known', 28.99, 28.99, 0 ]",
+      "wanted": "[ 'known', 28.99, 0, 0 ]",
+      "reason": "A goal without a Savings pool, a state the household's page does not have: Funded shows its spent money when the pot leaves it no share, and its pending charge is not held back.",
+      "clearedBy": {
+        "status": "backlog",
+        "ref": "After the switch: Funded of a goal without a Savings pool when its share is zero, and its pending charge"
+      },
+      "approval": {
+        "owner": "tech lead, under the owner's decision",
+        "approvedOn": "2026-12-24",
+        "expiresOn": "2027-01-07",
+        "reason": "The case stops at its first red line, so later lines are not checked while it is set aside. Red lines behind the first when recorded: 3."
+      }
+    }
+  ]
+}

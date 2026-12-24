@@ -1,0 +1,8 @@
+'use strict'; // same guards in the main thread and in every genuine worker thread
+const fs=require('fs'),P=require('path'),Module=require('module'),net=require('net'),{isMainThread}=require('worker_threads');
+const root=process.env.SIM_ROOT||globalThis.SIM_ROOT,RS=root+P.sep;const banned=/^(data\.json|snapshots(\/|$)|raw(\/|$)|derived(\/|$)|docs\/positions\.csv|\.env|public\/balance-history\.json)/;
+const rd=fs.readFileSync,ex=fs.existsSync;fs.readFileSync=function(f,...a){if(typeof f==='string'){const r=P.resolve(f);if(r.startsWith(RS)){const rel=r.slice(RS.length).split(P.sep).join('/');if(rel==='docs/connectivity/transaction-identity.json')return process.env.SIM_IDENTITY;if(rel==='public/periods.json')return '{"monthly":[]}';if(banned.test(rel))throw Object.assign(Error('refused '+rel),{code:'ENOENT'});}}return rd.call(this,f,...a);};
+fs.existsSync=f=>typeof f==='string'&&P.resolve(f).startsWith(RS)&&banned.test(P.resolve(f).slice(RS.length).split(P.sep).join('/'))?false:ex(f);
+const con=net.Socket.prototype.connect;net.Socket.prototype.connect=function(...a){const o=Array.isArray(a[0])?a[0][0]:a[0];if(o&&o.host&&!['127.0.0.1','localhost'].includes(o.host))throw Error('network refused');return con.apply(this,a);};
+const RD=Date;globalThis.SIM={now:process.env.SIM_NOW?RD.parse(process.env.SIM_NOW):RD.now()};globalThis.Date=class extends RD{constructor(...a){super(...(a.length?a:[SIM.now]));}static now(){return SIM.now;}};
+const load=Module._load;Module._load=function(r,p,m){const x=load.apply(this,arguments);if(/local-credentials(\.js)?$/.test(r)&&x&&!x.__sim){x.__sim=1;x.envToken=()=>'invented-placeholder';x.resolveLunchMoneyAccessToken=async()=>({token:'invented-placeholder',source:'env'});}return x;};

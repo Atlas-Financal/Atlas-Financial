@@ -58,6 +58,10 @@ function input({ day = NEXT_START, rules = [PAYROLL_RULE, trust(STREAM.id), trus
         ...extra.map(args => tx(...args))],
       transactionWindow: { startDate: START, endDate: day, complete: true, hasMore: false, truncated: false },
       pendingCoverage: { complete: true, basis: 'is_pending-unbounded', hasMore: false },
+      // RP-BILLS owner Rule 2 (a name alone never settles a bill): a payee-only rule needs the bill's own payment history.
+      // The complete history read carries January's posted 7.00 cloud payment (history only; trust rules never read it).
+      amountHistory: { transactions: [tx('invented-cloud-0', 'invented-account-0', '2030-01-15', '7.00', 'Invented Cloud Co')],
+        transactionWindow: { startDate: '2029-08-01', endDate: day, complete: true } },
     },
   };
 }

@@ -133,7 +133,11 @@ check('a genuine failed Forecast cap cannot flip an earlier secondary month into
     date: '2026-12-15', amount: 100000, confidence: 'confirmed' }];
   const fundingSources = [{ id: 'empty-cash', label: 'Synthetic empty cash source',
     available: 0, rank: 1 }];
-  s.advice = F.recommend(s.plan, AS_OF, { periods: s.periods, debts: [], fundingSources });
+  const capOpts = { periods: s.periods, debts: [], fundingSources };
+  s.advice = F.recommend(s.plan, AS_OF, capOpts);
+  // fix 6a: with no live funding evidence no spend permission or weekly cap is published; the solver beside it still answers.
+  assert.equal(s.advice.weekly, null);
+  s.advice = { ...s.advice, weekly: F.recommendWeekly(s.plan, AS_OF, capOpts) };
   assert.equal(s.advice.weekly, 0);
   assert.equal(s.advice.holds, false);
   assert.equal(october(traj(s)).stage3.dateOrderResult.amount, -120);

@@ -1,9 +1,7 @@
 'use strict';
-// Superseded by D12 / OD-088. #1829 followed desk ruling (E): a purchase already in the Budget satisfied the card
-// minimum, so the close dropped that minimum. OD-088 keeps an unpaid minimum in the close until a posted payment
-// lands. The purchase does not cancel it. This suite now expects that rule. The hand-ledger proof is the simulator
-// case (invented card-coverage world, every figure worked by hand).
+// Amendment 3.8 and R41: purchases already held offset the minimum once.
 // Invented data only. `node test/test-card-minimum-close-once.js`
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,7 +13,7 @@ let checks = 0;
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
 
 proveCardMinimumCloseOnce();
-ok(true, 'hand ledger: 1,325.00 with no purchase, with 80.00, and with 10.00; 1,175.00 beside 300.00');
+ok(true, 'hand ledger: the held portion offsets the minimum once (3.8)');
 
 const IDENTITY_FILE = path.resolve(__dirname, '../docs/connectivity/transaction-identity.json');
 const IDENTITY = { rules: [], billPaymentPayees: [] };
@@ -37,7 +35,7 @@ function active(rows, synced = true) {
   } });
   const { data } = Live.fromObservation(x);
   const ov = data.liveOverlay;
-  const advice = Forecast.recommend(data.plan, x.asOf, { debts: data.debts, currentPeriodActuals: ov.currentPeriodActuals,
+  const advice = recommendWithInventedCards(Forecast, data.plan, x.asOf, { debts: data.debts, currentPeriodActuals: ov.currentPeriodActuals,
     cardPeriodBalanceEvidence: ov.cardPeriodBalanceEvidence, cardLiveOverlay: { applied: true, overlays: ov.overlays } });
   return advice.payPeriodViews.filter(view => view.role !== 'lookback');
 }
@@ -45,14 +43,15 @@ function active(rows, synced = true) {
 {
   const [v] = active([['card', 80, null, 'purchase']]);
   const terms = v.plannedPeriodCloseTerms;
-  ok(!Object.hasOwn(terms, 'cardRepaymentAdjustment')
-    && !Object.hasOwn(v.predictedEndingBalanceTerms, 'cardRepaymentAdjustment'),
-    'an unpaid minimum beside a budgeted purchase is not cancelled by a credit adjustment', JSON.stringify(terms));
-  ok(terms.identity === 'opening-plus-income-minus-bills-budget-and-annual-savings',
-    'the close identity keeps the minimum inside the bill load', terms.identity);
-  const sum = terms.opening + terms.incomeAdded - terms.periodBillLoad - terms.budgetHold - terms.annualSavingsNeed;
+  // Amendment 3.8 / R41, H3: the hold covers the full minimum.
+  ok(terms.cardRepaymentAdjustment === -25
+    && v.predictedEndingBalanceTerms.cardRepaymentAdjustment === -25,
+    'both close and predicted terms offset the minimum once', JSON.stringify(terms));
+  ok(terms.identity === 'opening-plus-income-minus-bills-budget-and-annual-savings-and-card-repayment-adjustment',
+    'the close names the adjustment alongside the bill load', terms.identity);
+  const sum = terms.opening + terms.incomeAdded - terms.periodBillLoad - terms.budgetHold - terms.annualSavingsNeed - terms.cardRepaymentAdjustment;
   ok(Math.round(sum * 100) === Math.round(v.plannedPeriodClose * 100), 'the close terms sum to the close', String(sum));
-  ok(v.plannedPeriodClose === 1325, 'the close is 500 + 1,000 − 25 − 150 = 1,325.00', String(v.plannedPeriodClose));
+  ok(v.plannedPeriodClose === 1350, '3.8: 500 + 1000 - 25 - 150 + 25', String(v.plannedPeriodClose));
 }
 {
   const [v] = active([]);

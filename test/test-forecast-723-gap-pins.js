@@ -21,6 +21,7 @@
  * Synthetic fixtures only; amounts are unlike live household figures.
  */
 const F = require('../public/forecast.js');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 
 let failures = 0;
 let passes = 0;
@@ -66,7 +67,7 @@ function plan(asOf, paidElapsed) {
 }
 
 function views(asOf, paidElapsed) {
-  const advice = F.recommend(plan(asOf, paidElapsed), asOf, { weeklyVariable: 0, debts: [] });
+  const advice = F.recommend(plan(asOf, paidElapsed), asOf, { weeklyVariable: 0, debts: withInventedCards(asOf) });
   const ppv = advice.payPeriodViews || [];
   return {
     advice,

@@ -273,16 +273,27 @@ check('owner-allocated stable debit cannot manufacture another cycle or obligati
   }
 });
 
-check('partial payment and estimated minimum withhold satisfaction', () => {
-  for (const estimated of [false, true]) {
-    const x = fixture();
-    if (estimated) delete x.data.plan.obligations[0].statementOccurrences;
-    else x.payload.transactions[0].amount = 18.12;
-    const live = Live.fromObservation(x), s = payment(live);
-    assert.equal(s.status, 'unavailable'); assert.equal(s.payments.length, 1);
-    assert.equal(s.payments[0].additionalCashRequired, null);
-    assert.equal(s.payments[0].issuerMinimumStatus, 'unconfirmed');
-  }
+// 18.12 paid toward the known 43.19 minimum: 43.19 - 18.12 = 25.07 stays open, and nothing about the reading is in doubt.
+check('a part payment of a known minimum leaves the rest open and the reading available', () => {
+  const x = fixture(), [debit] = x.payload.transactions; debit.amount = 18.12;
+  // The card ledger is open, and the card shows its receipt of the same 18.12.
+  x.payload.transactions.push({ ...debit, id: 98002, account_id: 3004, amount: -18.12, payee: 'PAYMENT - THANK YOU',
+    category_id: null, category_name: 'Credit Card Payment' });
+  x.payload.accounts[0].balance = 981.88; x.payload.accounts[3].balance = 781.88; // 1,000 and 800, each less 18.12
+  x.data.plan.cardPurchaseCoverage = { rule: 'aggregate-per-card-per-pay-period', opening: { asOf: '2035-10-01', confirmed: true,
+    currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } };
+  const live = Live.fromObservation(x), s = payment(live);
+  assert.equal(s.status, 'incumbent'); assert.deepEqual(s.payments, []); assert.deepEqual(s.issues, []);
+  const bill = F.recommend(live.data.plan, NOW, { debts: live.data.debts,
+    currentPeriodActuals: live.report.currentPeriodActuals }).defaultView.bills.find(b => b.id === 'triangle' && b.date === DUE);
+  assert.ok(bill); assert.notEqual(bill.status, 'PAID'); assert.equal(bill.remaining, 25.07);
+});
+check('an estimated minimum withholds satisfaction', () => {
+  const x = fixture(); delete x.data.plan.obligations[0].statementOccurrences;
+  const live = Live.fromObservation(x), s = payment(live);
+  assert.equal(s.status, 'unavailable'); assert.equal(s.payments.length, 1);
+  assert.equal(s.payments[0].additionalCashRequired, null);
+  assert.equal(s.payments[0].issuerMinimumStatus, 'unconfirmed');
 });
 const allocationControls = {
   'human label ambiguous': { accept: false },

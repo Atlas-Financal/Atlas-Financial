@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const Forecast = require('../../public/forecast');
 const { fixture } = require('../fixtures/card-posted-period-movement-data');
 const { loadStackPage } = require('../lib/budget-page-harness');
@@ -66,7 +67,7 @@ function part(html, kind) {
 // Same posted payer/card legs; the existing qualified split alone says
 // whether the money went to current purchases or to the previous balance.
 async function proveCurrentPurchaseRepayment() {
-  const fixture = require('../fixtures/card-purchase-coverage-data');
+  const fixture = loadWithInventedIdentity('card-purchase-coverage-data');
   const Live = require('../../scripts/live-plan');
   const read = async (purpose, edit) => {
     const x = fixture('backfill');
@@ -144,20 +145,23 @@ async function proveCreditCardActivity() {
     { ...purchase, id: 'future', date: '2026-08-21', displayedPayee: 'After cutoff' }]);
   const sheet = one.sheet('travelvisa');
   const charges = part(sheet, 'charges'), payments = part(sheet, 'payments');
-  assert.equal((charges.match(/Invented market/g) || []).length, 1, 'posted twin appears once');
-  assert.match(charges, /Invented interest/);
-  assert.doesNotMatch(charges, /Earlier period|After cutoff|is-pending/);
+  // Amendment 3.3, effects: a linked pair counts once, unlinked look-alikes stay separate. No link here, so two purchases of 41.
+  assert.equal((charges.match(/Invented market/g) || []).length, 2, 'a posted and a pending purchase with no link are two');
+  // RE-POINT (FL-C2): a card's own interest charge prints its closed label (CORE1-r4 R10b L1b, forecast-card-period.js), not the ledger payee.
+  assert.match(charges, /Interest charge/);
+  assert.doesNotMatch(charges, /Earlier period|After cutoff/);
+  assert.equal(rowsOf(charges).filter(row => /is-pending/.test(row)).length, 1, 'one of the two carries the pending mark');
   assert.equal((payments.match(/Payment sent/g) || []).length, 1, 'payer debit and issuer receipt are one payment');
   assert.match(payments, /Aug 18[\s\S]*\+\$43/);
   assert.doesNotMatch(payments, /Card-side receipt/);
   // Card-side evidence is internal and no longer on the sheet at all (owner, 2026-12-10; #2005).
   assert.doesNotMatch(sheet, /Card-side receipt|Card-side evidence|Charges out|Payments in/);
-  // One list, in date order: every printed date is not earlier than the one before it.
+  // One list, newest first (display order, public/stack-sheet.js): every printed date is not later than the one before it. RE-POINT (FL-C2).
   const days = rowsOf(activity(sheet, 'transactions')).map(row => row.match(/stack-sheet-txd">([^<]+)</)[1]);
-  assert.ok(days.length >= 3 && days.every((day, i) => !i || Date.parse(day + ' 2026') >= Date.parse(days[i - 1] + ' 2026')), 'the one list is in date order: ' + days.join(', '));
+  assert.ok(days.length >= 3 && days.every((day, i) => !i || Date.parse(day + ' 2026') <= Date.parse(days[i - 1] + ' 2026')), 'the one list is newest first: ' + days.join(', '));
   const line = one.line('travelvisa');
-  assert.deepEqual([line.paidBack.amount, line.target.amount, line.deduction.amount], [43, 48, 7]);
-  // Of the 48 target, 41 was already counted in Budget. Only the 7 interest
+  assert.deepEqual([line.paidBack.amount, line.target.amount, line.deduction.amount], [43, 89, 7]);
+  // By hand: 41 + 41 + 7 = 89 to repay, above the minimum of 20. 82 of it is already counted in Budget. Only the 7 interest
   // remains in the Credit term, although the full 43 payment appears in the sheet.
   assert.equal(one.view.stackSummary.creditBreakdown.total, 7, 'the activity does not add a second deduction');
   assert.equal(one.view.stackSummary.surplus.amount, null, 'the activity does not bypass the existing whole hold');
@@ -166,7 +170,10 @@ async function proveCreditCardActivity() {
 
   const ambiguous = await render([payment, receipt, secondReceipt]);
   for (const id of ['travelvisa', 'cashback']) {
-    assert.equal(ambiguous.line(id).paidBack.amount, 0, 'two candidate cards count toward neither');
+    // The 43 left Bills and arrived on one of two cards, and nothing says which. For each card it is 0 or 43, so neither is printed:
+    // a zero repayment that is not proved is withheld (amendment 3.1, parts 1 and 2), never 0.
+    assert.equal(ambiguous.line(id).paidBack.amount, null, 'two candidate cards count toward neither, and prove no zero');
+    assert.ok(ambiguous.line(id).paidBack.reasons.includes('repayment-zero-unproved'), 'and it says why');
     assert.doesNotMatch(part(ambiguous.sheet(id), 'payments'), /Payment sent|\$43/);
   }
   assert.equal(ambiguous.view.stackSummary.credit.unconfirmedPayments.length, 1);
@@ -190,7 +197,8 @@ async function proveCreditCardActivity() {
     data.liveOverlay.lastKnownCardActivity = { start: one.view.start, end: one.view.end,
       cards: [{ ...prior, asOf: THROUGH, observedAt: THROUGH + 'T18:00:00Z' }] };
   });
-  assert.match(retained.sheet('travelvisa'), /As of Aug 20/, 'the retained card list keeps its own date');
+  // The purchases were read on Aug 20, the payments on Aug 21: the date belongs to the charges only.
+  assert.match(retained.sheet('travelvisa'), /Charges as of Aug 20/, 'the retained card list keeps its own date');
   assert.match(part(retained.sheet('travelvisa'), 'charges'), /Invented market/);
   assert.doesNotMatch(retained.page.blockHtml('credit'), /As of/);
   const oldKey = one.page.periodKeys().find(s => s < one.view.start);

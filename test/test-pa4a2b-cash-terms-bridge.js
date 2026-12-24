@@ -1,4 +1,21 @@
 'use strict';
+const { withInventedCards, inventedCardLedger } = require('./lib/invented-card-evidence');
+// Rule: Dec 18 owner ruling (test/lib/invented-card-evidence.js header): give the declared cards dated invented card
+// evidence and leave the identity assertions as they were. The two declared cards here carry no dated card evidence, so
+// the engine withholds the active period's close (null / unknown). With the invented card ledger the expected values are
+// unchanged and hand-computed: opening 8,000.00 less the 42.50 card purchase closes 3,750 estimated; with the 20.00 bill
+// 1,750; the 70.00-opening wholly-outside case 2,750. cardCoverageRequired is left out on purpose (the ready-control
+// worlds have no card-coverage hold).
+function inventedOpts(x, extra = {}) {
+  const debts = withInventedCards(x.asOf, DEBTS);
+  const pkt = x.opts.currentPeriodActuals || {};
+  const ev = inventedCardLedger({ asOf: x.asOf, start: pkt.coverageStart || '2026-10-02',
+    coverageStart: pkt.coverageStart || '2026-10-02', coverageThrough: pkt.coverageThrough || x.asOf, debts });
+  const { cardCoverageRequired, ...packetFields } = ev.packetFields;
+  return { ...x.opts, weeklyVariable: 0, debts, ...extra,
+    cardLiveOverlay: ev.cardLiveOverlay, cardPeriodBalanceEvidence: ev.cardPeriodBalanceEvidence,
+    currentPeriodActuals: { ...pkt, ...packetFields } };
+}
 // PA-4a-2b (Astra #787 6534140193 §1-2, §4; Atlas dispositions 6531287856 and
 // 6538656590): under an eligible card-MATCHING-only hold, a current-cycle card
 // purchase inside the household hold H is not Bills cash already spent. One
@@ -35,7 +52,7 @@ function seedCase({ charge = 4250, pay = 0, payCard = 'tdcc', alloc = null, othe
   creditOnly = false, reversal = false, obligation = null, card = 'tdcc', extra = [] } = {}) {
   const x = ledger();
   x.plan.income = x.plan.income.filter(r => r.id === 'payroll');
-  x.plan.budget = { categories: [{ id: 'groceries', label: 'Groceries', monthly: 0, essential: true }] };
+  x.plan.budget = { categories: [{ id: 'groceries', label: 'Groceries', plannedMonthly: 0, plannedWeekly: 0, plannedPayday: 0, class: 'essential' }] };
   const t = (charge ? [{ ...purchase(charge / 100), atlasAccountId: card }] : []).concat(extra);
   if (pay) {
     if (!creditOnly) t.push(posted({ id: 'PAY-D', date: '2026-10-06', amount: pay / 100, atlasAccountId: 'chequing-a',
@@ -52,7 +69,7 @@ function seedCase({ charge = 4250, pay = 0, payCard = 'tdcc', alloc = null, othe
   if (obligation) x.plan.obligations = [obligation];
   x.opts.currentPeriodActuals.transactions = (x.opts.currentPeriodActuals.transactions || []).concat(t);
   const before = JSON.stringify(x);
-  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: DEBTS });
+  const a = F.recommend(x.plan, x.asOf, inventedOpts(x));
   assert.equal(JSON.stringify(x), before, 'no input mutation');
   const views = a.payPeriodViews.filter(p => p.role !== 'lookback');
   return { a, active: views[0], next: views[1] };
@@ -163,7 +180,7 @@ function b2Case({ obligations = [], bills = [], represented = [], extra = [], re
   other = 0, payDate = '2026-10-06', policy = true, otherCash = 0 } = {}) {
   const x = ledger();
   x.plan.income = x.plan.income.filter(r => r.id === 'payroll');
-  x.plan.budget = { categories: [{ id: 'groceries', label: 'Groceries', monthly: 0, essential: true }] };
+  x.plan.budget = { categories: [{ id: 'groceries', label: 'Groceries', plannedMonthly: 0, plannedWeekly: 0, plannedPayday: 0, class: 'essential' }] };
   if (!policy) delete x.plan.savingsEarmarks.allocationPolicy;
   x.plan.obligations = obligations;
   x.plan.bills = bills;
@@ -179,7 +196,7 @@ function b2Case({ obligations = [], bills = [], represented = [], extra = [], re
       accountRole: 'revolving-credit', categoryLabel: 'Credit Card Payment', coverageRef: 'pay-c' })].concat(extra);
   x.opts.currentPeriodActuals.representedActuals = represented;
   const before = JSON.stringify(x);
-  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: DEBTS });
+  const a = F.recommend(x.plan, x.asOf, inventedOpts(x));
   assert.equal(JSON.stringify(x), before, 'no input mutation');
   const views = a.payPeriodViews.filter(v => v.role !== 'lookback');
   const est = v => v.cardMatchingEstimate && v.cardMatchingEstimate.trust === 'estimated' ? cents(v.cardMatchingEstimate.opening) : null;
@@ -333,7 +350,7 @@ test('C7: a hard card hold without a Savings policy feeds no numeric dependent o
   const pkt = { schema: 'atlas-current-period-actuals/v1', observationAsOf: '2026-10-07', coverageStart: '2026-09-01',
     coverageThrough: '2026-10-07', pendingCoverage: 'complete', transactionCoverage: 'complete', representedActuals: [],
     transactions: [purchase(5000)] };
-  const a = F.recommend(p, '2026-10-07', { weeklyVariable: 0, debts: [], currentPeriodActuals: pkt });
+  const a = F.recommend(p, '2026-10-07', { weeklyVariable: 0, debts: withInventedCards('2026-10-07'), currentPeriodActuals: pkt });
   const [active, next] = a.payPeriodViews.filter(v => v.role !== 'lookback');
   assert.equal(active.plannedPeriodClose, null);
   assert.equal(next.opening, null, 'never the -3500.00 carried from a withheld close');
@@ -348,10 +365,10 @@ test('a confirmed reversal is not yet qualified by this slice: unknown, never th
 test('hard holds stay hard: incomplete history gives no seed', () => {
   const x = ledger();
   x.plan.income = x.plan.income.filter(r => r.id === 'payroll');
-  x.plan.budget = { categories: [{ id: 'groceries', label: 'Groceries', monthly: 0, essential: true }] };
+  x.plan.budget = { categories: [{ id: 'groceries', label: 'Groceries', plannedMonthly: 0, plannedWeekly: 0, plannedPayday: 0, class: 'essential' }] };
   x.opts.currentPeriodActuals.transactions = [purchase(42.5)];
   x.opts.currentPeriodActuals.transactionCoverage = 'truncated';
-  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: DEBTS });
+  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: withInventedCards(x.asOf, DEBTS) });
   assert.ok(a.cardPurchaseCoverage.issues.some(i => i.code === 'coverage-history-incomplete'));
   assert.equal(a.payPeriodViews.filter(p => p.role !== 'lookback')[1].opening, null);
 });
@@ -370,7 +387,7 @@ function savingsCase({ charge = 0, movement = false } = {}) {
   if (charge) x.opts.currentPeriodActuals.transactions = (x.opts.currentPeriodActuals.transactions || [])
     .concat([purchase(charge / 100)]);
   const before = JSON.stringify(x);
-  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: withInventedCards(x.asOf) });
   assert.equal(JSON.stringify(x), before, 'no input mutation');
   const closing = start => a.savingsFunding.periodViews.find(p => p.start === start).packet.forecastClosing;
   const published = start => {
@@ -429,7 +446,7 @@ test('a role-only card gives the same typed closes as a known card id', () => {
     date: '2026-10-09', amount: 400, confidence: 'confirmed' });
   x.opts.currentPeriodActuals.transactions = (x.opts.currentPeriodActuals.transactions || [])
     .concat([{ ...purchase(42.5), atlasAccountId: 'amexgold' }]);
-  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: withInventedCards(x.asOf) });
   const stock = s => cents(a.savingsFunding.periodViews.find(p => p.start === s).packet.forecastClosing.cardMatchingEstimate.stock);
   assert.deepEqual(FUTURE.map(stock), [47650, 155650, 255650]);
 });
@@ -469,7 +486,7 @@ test('ruling 8: the below-reserve branch is soft only on qualified operating cas
     const pkt = { schema: 'atlas-current-period-actuals/v1', observationAsOf: '2026-10-07', coverageStart: '2026-09-01',
       coverageThrough: '2026-10-07', pendingCoverage: 'complete', transactionCoverage: 'complete', representedActuals: [],
       transactions: [purchase(5000)] };
-    const a = F.recommend(p, '2026-10-07', { weeklyVariable: 0, debts: [], currentPeriodActuals: pkt });
+    const a = F.recommend(p, '2026-10-07', { weeklyVariable: 0, debts: withInventedCards('2026-10-07'), currentPeriodActuals: pkt });
     assert.ok(a.cardPurchaseCoverage.issues.some(i => i.code === 'coverage-bills-backing-unconfirmed'));
     return a.payPeriodViews.filter(v => v.role !== 'lookback')[0];
   };
@@ -495,7 +512,7 @@ function missingLaterSweep({ charge = 0, movement = false }) {
     [{ accountId: 'savings', reason: 'transaction-posting-status-unconfirmed' }];
   if (charge) x.opts.currentPeriodActuals.transactions = (x.opts.currentPeriodActuals.transactions || [])
     .concat([purchase(charge / 100)]);
-  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: withInventedCards(x.asOf) });
   return start => a.savingsFunding.periodViews.find(p => p.start === start).packet.forecastClosing;
 }
 
@@ -530,7 +547,7 @@ test('C1: a negative-pot card close withholds its gap, diagnostics and amounts b
       confidence: 'confirmed', sinkingFund: true });
     if (charge) x.opts.currentPeriodActuals.transactions = (x.opts.currentPeriodActuals.transactions || [])
       .concat([purchase(charge / 100)]);
-    const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+    const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: withInventedCards(x.asOf) });
     return a.savingsFunding.periodViews.find(p => p.start === FUTURE[0]).packet.forecastClosing;
   };
   // Clean control: the published gap is 100 (one dollar short).
@@ -589,7 +606,7 @@ function inclusionCase({ source = 'snapshot', payDate = '2026-10-02', purchaseDa
   packet.coverageThrough = asOf;
   if (packet.savingsFetchCoverage) packet.savingsFetchCoverage.endDate = asOf;
   x.plan.income = x.plan.income.filter(r => r.id === 'payroll');
-  x.plan.budget = { categories: [{ id: 'groceries', label: 'Groceries', monthly: 0, essential: true }] };
+  x.plan.budget = { categories: [{ id: 'groceries', label: 'Groceries', plannedMonthly: 0, plannedWeekly: 0, plannedPayday: 0, class: 'essential' }] };
   if (!policy) delete x.plan.savingsEarmarks.allocationPolicy;
   x.plan.obligations = [];
   x.plan.bills = bills;
@@ -605,7 +622,7 @@ function inclusionCase({ source = 'snapshot', payDate = '2026-10-02', purchaseDa
       accountRole: 'revolving-credit', categoryLabel: 'Credit Card Payment', coverageRef: 'pay-c' })];
   packet.representedActuals = represented;
   const before = JSON.stringify(x);
-  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: DEBTS });
+  const a = F.recommend(x.plan, x.asOf, inventedOpts(x));
   assert.equal(JSON.stringify(x), before, 'no input mutation');
   const views = a.payPeriodViews.filter(v => v.role !== 'lookback');
   const est = v => v.cardMatchingEstimate && v.cardMatchingEstimate.trust === 'estimated' ? cents(v.cardMatchingEstimate.opening) : null;
@@ -770,7 +787,7 @@ function shareCase({ source = 'snapshot', stock, purchases, settlements = [], bi
   if (packet.savingsFetchCoverage) Object.assign(packet.savingsFetchCoverage, { startDate: '2026-09-25', endDate: asOf });
   if (movement) packet.savingsMovementUnconfirmed = [{ accountId: 'savings', reason: 'transaction-posting-status-unconfirmed' }];
   x.plan.income = x.plan.income.filter(r => r.id === 'payroll');
-  x.plan.budget = { categories: [{ id: 'groceries', label: 'Groceries', monthly: 0, essential: true }] };
+  x.plan.budget = { categories: [{ id: 'groceries', label: 'Groceries', plannedMonthly: 0, plannedWeekly: 0, plannedPayday: 0, class: 'essential' }] };
   if (!policy) delete x.plan.savingsEarmarks.allocationPolicy;
   x.plan.obligations = [];
   x.plan.bills = bills;
@@ -780,7 +797,7 @@ function shareCase({ source = 'snapshot', stock, purchases, settlements = [], bi
   packet.transactions = [].concat(purchases, ...sets.map(s => s.txs), extra);
   packet.representedActuals = represented;
   const before = JSON.stringify(x);
-  const a = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: DEBTS, ...(gap ? { paydayGapCash: gap } : {}) });
+  const a = F.recommend(x.plan, x.asOf, inventedOpts(x, gap ? { paydayGapCash: gap } : {}));
   assert.equal(JSON.stringify(x), before, 'no input mutation');
   const views = a.payPeriodViews.filter(v => v.role !== 'lookback');
   const est = v => v.cardMatchingEstimate && v.cardMatchingEstimate.trust === 'estimated' ? cents(v.cardMatchingEstimate.opening) : null;

@@ -29,7 +29,10 @@ function world(extraBills = []) {
     { id: 'water', label: 'Invented water', amount: UNPAID, frequency: 'monthly', day: 1, confidence: 'confirmed', payee: 'Invented water co' },
     ...extraBills,
   ];
+  // RP-BILLS owner Rule 2 (a name alone never settles a bill): the payee-only internet bill needs its own payment
+  // history, so the world carries August's posted 60 (the prior occurrence, Aug 28) before the Sep 28 payment.
   w.transactions = [
+    H.lm({ id: 900000, date: '2026-08-28', amount: PAID, category: 'Internet', account: 'chequing-a', payee: 'Invented net co' }),
     H.lm({ id: 900001, date: '2026-09-25', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
     H.lm({ id: 900002, date: '2026-09-28', amount: PAID, category: 'Internet', account: 'chequing-a', payee: 'Invented net co' }),
     H.lm({ id: 900004, date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
@@ -62,7 +65,9 @@ const eq = (a, b, m) => { assert.deepEqual(a, b, m); checks++; };
 // Every bill paid: nothing remains.
 {
   const w = world();
-  w.transactions.splice(2, 0, H.lm({ id: 900003, date: '2026-10-01', amount: UNPAID, category: 'Water',
+  // RP-BILLS owner Rule 2: the water payment needs its own history too: September's posted 120 (Sep 1).
+  w.transactions.splice(2, 0, H.lm({ id: 900005, date: '2026-09-01', amount: UNPAID, category: 'Water',
+    account: 'chequing-a', payee: 'Invented water co' }), H.lm({ id: 900003, date: '2026-10-01', amount: UNPAID, category: 'Water',
     account: 'chequing-a', payee: 'Invented water co' }));
   const p = closedPeriod(w);
   eq(p.bills.find(b => b.id === 'water').status, 'PAID');

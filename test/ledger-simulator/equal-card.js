@@ -54,12 +54,18 @@ async function proveEqualCardEvidence() {
   // two proved pairings. The actual observer/Forecast path must leave both
   // debits held, in either feed order, even with one receipt on each day.
   const unproved = unprovedEqualCard(seed, day - 2);
+  const none = (await replay(seed, day, [])).view;
   for (const rows of [unproved.rows, unproved.rows.slice().reverse()]) {
     const { view } = await replay(seed, day, [{ ...unproved, rows }]);
     assert.ok(view.qualified && !view.retained);
-    assert.equal(view.amounts.cardPaid, 0, 'dates cannot distinguish equal debits without approved evidence');
-    assert.deepEqual(view.unconfirmedPayments.slice().sort((a, b) => a.date.localeCompare(b.date)),
-      unproved.transfers.map(t => ({ date: date(t.at), cents: t.cents })));
+    // 3.1-1 dash when unsupported, zero only when verified; 3.1-3 the unidentified payment sits on no card. With two
+    // unproved payments the card-paid total is not verified zero, so it is withheld (null), never a number.
+    assert.equal(view.amounts.cardPaid, null, 'dates cannot distinguish equal debits without approved evidence');
+    // 3.3 item 2 and item 3: no hold list or confirmation wording on the page; each unidentified posted payment counts
+    // against Surplus once, in full: Surplus = the no-payment Surplus minus both debits (hand arithmetic, never higher).
+    assert.deepEqual(view.unconfirmedPayments, []);
+    assert.equal(view.amounts.surplus, none.amounts.surplus - unproved.transfers.reduce((n, t) => n + t.cents, 0),
+      'each unidentified payment counts against Surplus once, in full');
   }
 
   const posted = build(seed, 'equal-card', day - 2);
@@ -74,16 +80,21 @@ async function proveEqualCardEvidence() {
   pending.entries = pending.entries.filter(entry => entry.id !== lastReceipt.id);
   const before = await replay(seed, day, [pending]);
   assert.ok(before.view.qualified);
-  assert.equal(before.view.amounts.cardPaid, first.cents + second.cents);
-  assert.equal(before.view.trust.cardPaid, 'estimated');
+  // 3.1-3 keep a payment unconfirmed until its card side is posted: a PENDING card-side receipt is not confirmation,
+  // so only the first (posted-receipt) payment is paid back, calculated; the second counts against Surplus once (3.3 item 2), the same
+  // Surplus as the fully posted control (neither dropped nor counted twice).
+  assert.equal(before.view.amounts.cardPaid, first.cents);
+  assert.equal(before.view.trust.cardPaid, 'calculated');
   assert.deepEqual(before.view.unconfirmedPayments, []);
+  assert.equal(before.view.amounts.surplus, (await replay(seed, day, [posted])).view.amounts.surplus, 'the pending-receipt payment still counts against Surplus once');
 
   // The later read loses the pending receipt. The earlier debit still has
-  // its reference on both sides, and only the second debit returns to Credit's hold list.
+  // its reference on both sides; the second debit stays unconfirmed (no hold list on the page, 3.3 item 3).
   const after = (await replay(seed, day + 1, [pending], null, before.raw)).view;
   assert.ok(after.qualified && !after.retained);
   assert.equal(after.amounts.cardPaid, first.cents);
-  assert.deepEqual(after.unconfirmedPayments, [{ date: date(second.at), cents: second.cents }]);
+  assert.deepEqual(after.unconfirmedPayments, []);
+  assert.equal(after.amounts.surplus, before.view.amounts.surplus, 'losing the pending receipt does not move Surplus: the payment counted once before and counts once after');
 
   const shared = unprovedEqualCard(seed, day - 2);
   shared.rows = shared.rows.filter(row => row.id !== second.receipt);
@@ -96,11 +107,17 @@ async function proveEqualCardEvidence() {
   expectedOnly.rows = expectedOnly.rows.filter(row => row.key === 'bills');
   expectedOnly.entries = expectedOnly.entries.filter(entry => entry.key === 'bills');
   for (const row of [...expectedOnly.rows, ...expectedOnly.entries, ...expectedOnly.transfers]) row.cents = minimum;
-  for (const event of [shared, expectedOnly]) {
+  // shared: a card-side generic receipt exists but proves no pairing, so repaid is not a verified zero (null, 3.1-1). expectedOnly: no card-side
+  // row at all and every debit reviewed, the quiet-card known zero stays 0 (estimated; card-no-payment-known-zero-repaid.js 'reviewed accounts for the debit').
+  for (const [event, paid] of [[shared, null], [expectedOnly, 0]]) {
     const { view } = await replay(seed, day, [event]);
     assert.ok(view.qualified);
-    assert.equal(view.amounts.cardPaid, 0);
-    assert.deepEqual(view.unconfirmedPayments, event.transfers.map(t => ({ date: date(t.at), cents: t.cents })));
+    // 3.1-1 dash when unsupported (an unidentified payment exists, so zero is not verified); 3.3 items 2-3: no list, and each
+    // unidentified payment counts against Surplus once, in full: the no-payment Surplus minus both debits.
+    assert.equal(view.amounts.cardPaid, paid);
+    assert.deepEqual(view.unconfirmedPayments, []);
+    assert.equal(view.amounts.surplus, none.amounts.surplus - event.transfers.reduce((n, t) => n + t.cents, 0),
+      'each unidentified payment counts against Surplus once, in full');
   }
 }
 

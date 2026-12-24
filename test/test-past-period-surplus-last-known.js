@@ -20,7 +20,10 @@ const SOURCE = readForecastPageProbe();
 const compile = (sources, name) => compileForecastPageProbe(sources, module, name);
 const shipped = compile(SOURCE, 'shipped');
 
-const { data } = H.dataOf(H.baseWorld());
+const { withInventedCards } = require('./lib/invented-card-evidence');
+const baseWorld = H.baseWorld();
+baseWorld.debts = withInventedCards(baseWorld.asOf, baseWorld.debts || []);
+const { data } = H.dataOf(baseWorld);
 const views = F => F.recommend(data.plan, data.meta.asOf, F.budgetRecommendInputs(data, {})).payPeriodViews;
 const past = views(shipped).filter(view => view.timelineRole === 'past' && Number.isFinite(view.incomeTotal));
 ok(past.length >= 2, 'the invented world has completed periods', String(past.length));

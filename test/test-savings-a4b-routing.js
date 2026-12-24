@@ -5,8 +5,8 @@ const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refun
 // Forecast classification, the combined Savings backing, the funding and
 // closing paths, with one cash-deduction owner per liability reference.
 // Every account, amount, date and identity is invented; expectations are
-// hand-derived from the adopted rules (acceptance #787 6622324225 checks 2
-// and 3; blueprint 6620986508 sections 2, 3 and 5) and written as literals.
+// hand-derived from the adopted rules (the acceptance list, checks 2 and
+// 3; the blueprint, sections 2, 3 and 5) and written as literals.
 // Nothing here computes an expected value with the code under test.
 //
 // The path is production's: an invented raw Lunch Money payload goes
@@ -177,7 +177,10 @@ const cls = (p, payee) => {
 {
   // Prepaid 100 from chequing (blueprint section 3): needs 500 then 700,
   // pool 1,000. Trip P 100, U 400 -> shares 400 / 600, gift gap 100.
-  // Savings cash stays 1,000; Household and Other exclude the purchase.
+  // Savings cash stays 1,000. Only the exact goal tag says Savings paid (the recorded rule, Amendment 3.5: by default Savings
+  // pays for a purchase that carries a goal's tag, so it stands in that goal's list, outside Other spending, and Surplus stays as it
+  // is; forecast-ledger-reading.js R13): a purchase linked by its category alone stays ordinary spending, and the
+  // trip still counts it as bought.
   const w = world({ trip: 500, gift: 700 });
   w.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }));
   const p = page(w);
@@ -185,9 +188,16 @@ const cls = (p, payee) => {
   assert.deepEqual([row(p, 'gift').saved, row(p, 'gift').stillToFund], [600, 100]);
   assert.deepEqual([stock(p), unallocated(p)], [1000, 0], 'Savings cash is not fictitiously withdrawn');
   const c = cls(p, 'Invented airline');
-  assert.deepEqual([c.kind, c.householdSpending, c.occurrenceKey], ['savings-item', false, 'trip@2026-11-20']);
-  const h = household(p);
-  assert.doesNotMatch(h.text, /Invented airline/, 'the item purchase is not a Household or Other row');
+  assert.deepEqual([c.kind, c.householdSpending], ['unclassified', true], 'no goal tag: ordinary spending');
+  assert.match(household(p).text, /Invented airline/, 'and it is listed in the Budget');
+  // With the goal tag: the same trip figures, the purchase belongs to the trip and leaves Household and Other.
+  const t = world({ trip: 500, gift: 700 });
+  t.links.push(link('tag', 201, 'trip', '2026-11-20'));
+  t.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline', tagIds: [201] }));
+  const tagged = page(t), k = cls(tagged, 'Invented airline');
+  assert.deepEqual(facts(tagged, 'trip'), facts(p, 'trip'));
+  assert.deepEqual([k.kind, k.householdSpending, k.occurrenceKey], ['savings-item', false, 'trip@2026-11-20']);
+  assert.doesNotMatch(household(tagged).text, /Invented airline/, 'the tagged purchase is not a Household or Other row');
   // The same purchase without the link stays Other, unchanged (control).
   const plain = page({ ...w, links: null });
   assert.match(household(plain).text, /Invented airline/, 'control: an unlinked purchase stays in Other');
@@ -243,25 +253,33 @@ const cls = (p, payee) => {
 
 // ------------------------- the active close deducts an item purchase once
 {
-  // Leaving the household hold must not lose the cash. Chequing purchase:
-  // the close deducts it through its item term, equal to the unlinked
-  // control where the hold deducted it. Savings-account purchase: it is in
-  // observed Savings, so the household close equals the no-purchase world.
+  // Opening 2,000 + pay 1,400, one Budget row planned at 300. The Budget deduction is one pot, max(planned, spent)
+  // (Amendment 3.7), and there is no separate Savings-items deduction (Amendment 3.5 rule 3). So:
+  //   no purchase                      3,400 − max(300, 0)   = 3,100
+  //   100, no goal tag                 3,400 − max(300, 100) = 3,100
+  //   350, no goal tag                 3,400 − max(300, 350) = 3,050
+  //   100 or 350 with the goal tag     3,100: Savings paid it, and it is in the trip's Paid
   const close = p => { const v = p.advice.payPeriodViews.find(view => view.start <= AS_OF && view.end >= AS_OF);
-    return [v.plannedPeriodClose, v.plannedPeriodCloseTerms?.savingsItemSpending ?? 0]; };
+    return [v.plannedPeriodClose, v.plannedPeriodCloseTerms?.savingsItemSpending ?? 0, v.balanceAfterDeductions]; };
   const snap = o => ({ ...world({ trip: 500, gift: 700, ...o }), snapshot: 2000 });
-  const viaChequing = snap();
-  viaChequing.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }));
-  const linked = close(page(viaChequing)), unlinked = close(page({ ...viaChequing, links: null }));
-  assert.equal(linked[1], 100, 'the close names the 100 item term');
-  assert.equal(linked[0], unlinked[0], 'chequing item purchase: the close deducts it exactly once, as before');
+  const buy = (amount, tag) => { const w = snap();
+    if (tag) w.links.push(link('tag', 201, 'trip', '2026-11-20'));
+    w.transactions.push(lm({ date: '2026-10-11', amount, category: 'Trip', payee: 'Invented airline', ...(tag ? { tagIds: [201] } : {}) }));
+    return w; };
   const none = close(page(snap()));
-  assert.equal(typeof none[0], 'number', 'the dated payday snapshot gives a known close');
-  assert.equal(Math.round((none[0] - linked[0]) * 100), 10000, 'the close is 100 below the no-purchase world');
+  assert.deepEqual(none, [3100, 0, 1100], 'no purchase');
+  for (const [amount, left] of [[100, 3100], [350, 3050]]) {
+    const untagged = buy(amount);
+    assert.deepEqual(close(page(untagged)), [left, 0, left - 2000], amount + ' without the goal tag: in the one pot, once');
+    assert.deepEqual(close(page({ ...untagged, links: null })), [left, 0, left - 2000], amount + ' with no link at all: the same');
+    const paid = page(buy(amount, true));
+    assert.deepEqual(close(paid), none, amount + ' with the goal tag: nothing comes off here');
+    assert.equal(facts(paid, 'trip').paid, amount, 'and the trip counts it as bought');
+  }
   const viaSavings = snap({ savings: 900 });
   viaSavings.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', account: 'savings', payee: 'Invented airline' }));
   const s = close(page(viaSavings));
-  assert.deepEqual(s, [none[0], 0], 'a Savings-account item purchase is never also a household deduction');
+  assert.deepEqual(s, none, 'a Savings-account item purchase is never also a household deduction');
 }
 
 // ------------------------------------- withheld evidence stays Unknown, visible
@@ -300,7 +318,13 @@ const cls = (p, payee) => {
     return ctx.module.exports.__sumCategoryActuals(d.plan, AS_OF, null, { currentPeriodActuals: d.liveOverlay.currentPeriodActuals }); };
   const linked = pendingCash(w), unlinked = pendingCash({ ...w, links: null });
   assert.deepEqual([linked.pendingCash, unlinked.pendingCash], [100, 100], 'pending item cash still encumbers household cash');
-  assert.equal(linked.excluded.savingsItems, 100, 'and is reported as item spending, not household');
+  // Item spending needs the goal tag (Amendment 3.5): the category link alone leaves it in the household reading.
+  assert.equal(linked.excluded.savingsItems, undefined, 'no goal tag: household spending');
+  const t = world({ trip: 500, gift: 700 });
+  t.links.push(link('tag', 201, 'trip', '2026-11-20'));
+  t.transactions.push(lm({ date: '2026-10-13', amount: 100, category: 'Trip', payee: 'Invented airline', tagIds: [201], pending: true }));
+  const tagged = pendingCash(t);
+  assert.deepEqual([tagged.pendingCash, tagged.excluded.savingsItems], [100, 100], 'with the goal tag: item spending, and its cash still counts');
 }
 
 // --------------------------------- A4a findings 6 and 7: split parent, pair
@@ -378,21 +402,24 @@ const cls = (p, payee) => {
   assert.equal(stock(p), 1000, 'the known stock stays visible');
 }
 
-// ------- Atlas P2 on 4d90a156: a completed period keeps its item deduction
+// ------- a completed period: an untagged purchase comes off once, a tagged one is paid by Savings
 {
-  // A posted 100 Trip purchase from chequing on Sep 30, inside the completed
-  // Sep 25 - Oct 8 pay period. Its household actuals exclude the item
-  // purchase, so its Balance After Deductions deducts it once under the
-  // item term: equal to the unlinked control, never 100 higher.
+  // Sep 25 - Oct 8, pay 1,400; a completed period deducts what was really spent. A purchase on Sep 30 without the goal tag
+  // is that spending, linked by category or not: 1,400 − 100 = 1,300 and 1,400 − 350 = 1,050. With the tag Savings paid it
+  // (Amendment 3.5): 1,400. No separate item term in either case (rule 3).
   const lookback = p => p.advice.payPeriodViews.find(v => v.start === '2026-09-25' && v.end === '2026-10-08');
-  const w = world({ trip: 500, gift: 700 });
-  w.transactions.push(lm({ date: '2026-09-30', amount: 100, category: 'Trip', payee: 'Invented airline' }));
-  const linked = lookback(page(w)), plain = lookback(page({ ...w, links: null }));
-  assert(linked && plain, 'the completed period is published');
-  assert.equal(typeof plain.balanceAfterDeductions, 'number');
-  assert.equal(linked.balanceAfterDeductions, plain.balanceAfterDeductions, 'attribution never makes the expense vanish');
-  assert.equal(linked.predictedEndingBalanceTerms.savingsItemSpending, 100, 'deducted once as the item term');
-  assert.equal(linked.predictedEndingBalanceTerms.closes, true, 'the published terms reconcile');
+  for (const amount of [100, 350]) for (const tag of [false, true]) {
+    const w = world({ trip: 500, gift: 700 });
+    if (tag) w.links.push(link('tag', 201, 'trip', '2026-11-20'));
+    w.transactions.push(lm({ date: '2026-09-30', amount, category: 'Trip', payee: 'Invented airline', ...(tag ? { tagIds: [201] } : {}) }));
+    const view = lookback(page(w)), label = amount + (tag ? ' tagged' : ' untagged');
+    assert(view, 'the completed period is published');
+    assert.equal(view.balanceAfterDeductions, tag ? 1400 : 1400 - amount, label);
+    assert.equal(view.budgetHold, tag ? 0 : amount, label + ': the Budget deduction');
+    assert.equal(view.predictedEndingBalanceTerms.savingsItemSpending ?? 0, 0, label + ': no second item term');
+    assert.equal(view.predictedEndingBalanceTerms.closes, true, 'the published terms reconcile');
+    if (!tag) assert.equal(lookback(page({ ...w, links: null })).balanceAfterDeductions, 1400 - amount, label + ': the same with no link');
+  }
 }
 
 // -- lead pre-review of 0d919cb5: the item term follows the hold's coverage

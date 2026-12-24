@@ -9,6 +9,9 @@ const H = require('./acceptance/harness.js');
 const F = require('../public/forecast.js');
 const Live = require('../scripts/live-plan.js');
 const Assistant = require('../scripts/assistant-packet.js');
+// RP-BILLS: rule 3.1-1 (a figure comes only from its own evidence): with no card evidence BAD is a dash. Owner ruling 2026-12-18:
+// invented known-zero roster cards (Credit deducts a known 0), so every BAD below keeps the hand figure it was written with.
+const { withInventedCards } = require('./lib/invented-card-evidence');
 
 const WATER = { id: 'water', label: 'Invented water', amount: 120, frequency: 'monthly', day: 1,
   confidence: 'confirmed', payee: 'Invented water co' };
@@ -29,6 +32,7 @@ function world(patch) {
   // harness's own payday opening is not applied on top.
   w.productionOpened = true;
   if (patch) patch(w);
+  w.debts = withInventedCards(w.asOf, w.debts || []);
   // Unconfigured Savings is observed as household cash, as in the harness's
   // own production opening.
   const savings = w.accounts.find(a => a.id === 'savings' && !a.held);
@@ -123,9 +127,13 @@ check('an unverified scheduled bill remains visible only in its own period', () 
   assert.deepEqual(rowsFor(next, 'water').map(row => row.date), ['2026-11-01']);
 });
 
-check('a posted matching debit settles it: not listed, not deducted, Paid in its own period', () => {
+check('a posted payee-only debit does not settle it (rule 2): not listed, not deducted, still unpaid in its own period', () => {
   const r = run(w => w.transactions.push(H.lm(waterDebit('2026-10-01'))));
-  assert.deepEqual(r.represented, ['2026-10-01'], 'the posted match is named on representedEvents');
+  // RP-BILLS re-point, rule 2 (a name alone never settles a bill): the water debit matches by payee only (no identity rule,
+  // link or qualifying payment history), so it does not settle the Oct 1 occurrence. Hand: representedEvents names nothing (was ['2026-10-01']);
+  // the closed period still owns the scheduled 120 unpaid (staysInHistory); the current period is unchanged (remaining 90, BAD 910).
+  assert.deepEqual(r.represented, [], 'the payee-only posted debit is not named on representedEvents');
+  staysInHistory(r);
   assert.equal(rowsFor(r.current, 'water').length, 0, 'no current-period row');
   assert.equal(r.current.remainingBills, 90);
   assert.equal(r.current.balanceAfterDeductions, 910);
@@ -134,8 +142,10 @@ check('a posted matching debit settles it: not listed, not deducted, Paid in its
     'Talk owes nothing for it');
   const previous = (r.advice.pastPeriodViews || []).find(v => v.start === '2026-09-25');
   assert.ok(previous, 'positive control: the closed period is published');
-  assert.deepEqual(rowsFor(previous, 'water').map(row => [row.date, row.status]), [['2026-10-01', 'PAID']],
-    'its own period shows it Paid');
+  // RP-BILLS re-point, rule 2 (a name alone never settles a bill): the water debit matches by payee only (no identity rule,
+  // link or qualifying payment history), so it does not settle the Oct 1 occurrence: its own period shows it unpaid ('planned'), never Paid (was PAID).
+  assert.deepEqual(rowsFor(previous, 'water').map(row => [row.date, row.status]), [['2026-10-01', 'planned']],
+    'its own period shows it unpaid, not Paid (rule 2)');
 });
 
 check('an owner record of the payment settles it too', () => {
@@ -153,9 +163,11 @@ check('a pending matching debit leaves the prior bill unverified', () => {
   assert.equal(r.current.remainingBills, 90);
 });
 
-check('a posted debit and a pending copy of it: paid once, nothing carried', () => {
+check('a posted payee-only debit and a pending copy of it: not settled (rule 2), nothing carried', () => {
   const r = run(w => w.transactions.push(H.lm(waterDebit('2026-10-01')), H.lm(waterDebit('2026-10-01', { pending: true }))));
-  assert.deepEqual(r.represented, ['2026-10-01']);
+  // RP-BILLS re-point, rule 2 (a name alone never settles a bill): the water debit matches by payee only (no identity rule,
+  // link or qualifying payment history), so it does not settle the Oct 1 occurrence. Hand: representedEvents [] (was ['2026-10-01']); nothing is carried into the current period.
+  assert.deepEqual(r.represented, []);
   assert.equal(rowsFor(r.current, 'water').length, 0);
   assert.equal(r.current.remainingBills, 90);
   assert.equal(r.walk.filter(e => e.id === 'water').length, 0);
@@ -273,10 +285,12 @@ check('genuine ambiguity: two look-alike bills and one payment leave both to con
   assert.equal(r.current.remainingBills, 0);
 });
 
-check('a payment on the boundary day settles the boundary-day bill', () => {
+check('a payee-only payment on the boundary day does not settle the boundary-day bill (rule 2), and nothing is carried', () => {
   const r = run(w => { w.bills[0].day = 8; w.transactions.push(H.lm(waterDebit('2026-10-08'))); });
-  assert.deepEqual(r.represented, ['2026-10-08']);
-  assert.equal(rowsFor(r.current, 'water').length, 0, 'paid on Oct 8: not carried');
+  // RP-BILLS re-point, rule 2 (a name alone never settles a bill): the water debit matches by payee only (no identity rule,
+  // link or qualifying payment history), so it does not settle the Oct 1 occurrence. Hand: representedEvents [] (was ['2026-10-08']); the Oct 8 occurrence stays in its own closed period.
+  assert.deepEqual(r.represented, []);
+  assert.equal(rowsFor(r.current, 'water').length, 0, 'due Oct 8: not carried');
   assert.equal(r.walk.filter(e => e.id === 'water').length, 0);
   assert.equal(r.current.remainingBills, 90);
 });
@@ -285,7 +299,9 @@ check('a late payment counts in the period when the ledger records the spending'
   const late = run(w => w.transactions.push(H.lm(waterDebit('2026-10-10'))));
   assert.deepEqual(counted(late, '2026-10-10'), [true]);
   staysInHistory(late);
-  assert.deepEqual(figures(late), [90, 120, 520, 790], '1,400 - 90 hydro - 520 spending');
+  // RP-BILLS re-point, rule 3.7 (one Budget pot: hold = max(budgeted, spent)). Hand: bill load 90; Other 120 (the late debit, counted
+  // once); hold = max(400, 120) = 400; BAD = 1,400 - 90 - 400 = 910 (was hold 520 = 400 + 120 on top, BAD 790).
+  assert.deepEqual(figures(late), [90, 120, 400, 910], '1,400 - 90 hydro - max(400, 120) household (rule 3.7)');
   const closed = run(w => w.transactions.push(H.lm(waterDebit('2026-10-08'))));
   staysInHistory(closed);
   assert.deepEqual(figures(closed), [90, 0, 400, 910]);
@@ -293,7 +309,8 @@ check('a late payment counts in the period when the ledger records the spending'
     w.transactions.push(H.lm(waterDebit('2026-10-10'))); });
   assert.equal(rowsFor(recorded.current, 'water').length, 0, 'recorded: not listed');
   assert.equal(recorded.walk.filter(e => e.id === 'water').length, 0, 'recorded: not deducted by the walk');
-  assert.deepEqual(figures(recorded), [90, 120, 520, 790]);
+  // RP-BILLS re-point, rule 3.7: as the late case, hold max(400, 120) = 400, BAD 910 (was 520 / 790).
+  assert.deepEqual(figures(recorded), [90, 120, 400, 910]);
 });
 
 check('timezone edge: the period closes on the household calendar day', () => {

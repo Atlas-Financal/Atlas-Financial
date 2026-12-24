@@ -26,8 +26,17 @@ const POSTED = '2026-10-05'; // next business day
 const LIVE = '2026-10-06';
 const OPENING = '2026-08-19';
 
-function live(txs) {
+// Owner rule 2 (scripts/provider-observe.js: a name alone never settles a bill). The bill is known by payee only, so where a posted
+// charge must settle it, this copy of the series starts in August and the complete history read carries that invented August payment.
+const PAID_BEFORE = '2026-08-04';
+function withHistory(data, amount) {
+  data.plan.bills.find(b => b && b.id === ID).firstDue = PAID_BEFORE;
+  return { amountHistory: { transactionWindow: { startDate: '2026-03-20', endDate: LIVE, complete: true, hasMore: false, truncated: false },
+    transactions: [tx(9601, amount, 'Phoenix Digital Corp', { date: PAID_BEFORE })] } };
+}
+function live(txs, { history = false } = {}) {
   const data = load('data.json');
+  const past = history ? withHistory(data, AMOUNT) : {};
   const observed = LIVE + 'T17:55:00.000Z';
   const debt = id => data.debts.find(d => d.id === id) || {};
   const cash = id => (data.plan.startingCash.breakdown.find(r => r.id === id) || {}).value;
@@ -51,7 +60,7 @@ function live(txs) {
         card(3010, 'TRIANGLE MASTERCARD', 'triangle'),
       ],
       categories: [{ id: 11, name: 'Personal Care', is_income: false, exclude_from_totals: false }],
-      transactions: txs,
+      transactions: txs, ...past,
     },
   });
 }
@@ -80,6 +89,7 @@ function liveSynth(txs, extra = {}) {
       b && b.id === ID ? Object.assign({}, b, { amount: extra.amount }) : b
     ));
   }
+  const past = extra.history ? withHistory(data, extra.amount) : {};
   data.plan.cardPurchaseCoverage = {
     opening: { asOf: OPENING, confirmed: true, currency: 'cad',
       fundingAccountId: 'chequing-a', purchases: [] },
@@ -111,7 +121,7 @@ function liveSynth(txs, extra = {}) {
         { id: 11, name: 'Personal Care', is_income: false, exclude_from_totals: false },
         { id: 12, name: 'Groceries', is_income: false, exclude_from_totals: false },
       ],
-      transactions: txs,
+      transactions: txs, ...past,
     },
   });
 }
@@ -176,7 +186,7 @@ console.log('\n=== owner fact 2026-11-21: due on the 4th; nothing else moves ===
 
 console.log('\n=== matching charge represents the occurrence once ===');
 {
-  const settled = live([tx(9701, AMOUNT, 'Phoenix Digital Corp'), tx(9702, 1, 'Phoenix Digital Corp')]);
+  const settled = live([tx(9701, AMOUNT, 'Phoenix Digital Corp'), tx(9702, 1, 'Phoenix Digital Corp')], { history: true });
   const plan = settled.data.plan;
   ok((plan.opening.representedEvents || []).filter(e => e.id === ID && e.date === DUE).length === 1,
     'the posted $174.99 Monday charge represents the Sunday occurrence once');
@@ -270,7 +280,7 @@ console.log('\n=== pending matching card-paid bill is reserved once ===');
     tx(9811, SYNTH, 'Phoenix Digital Corp'),
     tx(9812, GROCERY, 'Synthetic Grocer', { is_pending: true, category_id: 12, original_name: 'Synthetic Grocer' }),
     tx(9813, 1, 'Phoenix Digital Corp'),
-  ], { amount: SYNTH });
+  ], { amount: SYNTH, history: true });
   const postedPlan = posted.data.plan;
   const postedPacket = posted.data.liveOverlay.currentPeriodActuals;
   const postedAsOf = postedPlan.opening.asOf;
@@ -324,9 +334,11 @@ console.log('\n=== a charge up to two days before the 4th settles that occurrenc
   // 2026-10-04). Invented transactions; the labels and details print dates and booleans only, never an amount.
   ok(new Date('2026-10-02T00:00:00Z').getUTCDay() === 5 && new Date('2026-10-03T00:00:00Z').getUTCDay() === 6
       && new Date('2026-10-01T00:00:00Z').getUTCDay() === 4, 'hand dates: 2 Oct is a Friday, 3 Oct a Saturday, 1 Oct a Thursday');
+  // September's own charge is posted too, so the early charge can only be October's.
+  const SEPT = tx(9800, AMOUNT, 'Phoenix Digital Health', { date: '2026-09-04' });
   const settlesDue = date => {
-    const plan = live([tx(9801, AMOUNT, 'Phoenix Digital Health', { date })]).data.plan;
-    const represented = (plan.opening.representedEvents || []).filter(e => e.id === ID);
+    const plan = live([SEPT, tx(9801, AMOUNT, 'Phoenix Digital Health', { date })], { history: true }).data.plan;
+    const represented = (plan.opening.representedEvents || []).filter(e => e.id === ID && e.date !== '2026-09-04');
     return { once: represented.length === 1 && represented[0].date === DUE, none: represented.length === 0,
       carried: F.expandEvents(plan, LIVE, '2026-10-31').some(e => e.id === ID && e.date === DUE) };
   };
@@ -340,7 +352,7 @@ console.log('\n=== a charge up to two days before the 4th settles that occurrenc
   ok(c.none && c.carried, 'control: a charge on 2026-10-01 (three days early) settles nothing; the occurrence stays due',
     c.none && c.carried ? '' : `none=${c.none} carried=${c.carried}`);
   // Control: two days early but a different amount does not settle.
-  const plan = live([tx(9802, AMOUNT + 1, 'Phoenix Digital Health', { date: '2026-10-02' })]).data.plan;
+  const plan = live([tx(9802, AMOUNT + 1, 'Phoenix Digital Health', { date: '2026-10-02' })], { history: true }).data.plan;
   const otherAmount = (plan.opening.representedEvents || []).filter(e => e.id === ID).length === 0;
   ok(otherAmount, 'control: a different amount on 2026-10-02 settles nothing', otherAmount ? '' : 'represented');
 }

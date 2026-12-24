@@ -37,7 +37,9 @@ const windowed = extra => ({ ...HYDRO, rule: { ...WINDOW }, ...(extra || {}) });
 function world(bills, txs, asOf) {
   const w = H.baseWorld(asOf);
   w.bills = bills;
-  w.transactions = txs;
+  // D24: a recurring bill's debit settles only with an earlier own occurrence (or a note or link), so every world
+  // carries last month's posted payment as setup unless the world already has one. hydro() below leaves that setup occurrence out.
+  w.transactions = txs.some(tx => tx.date === '2026-09-12') ? txs : [pay('2026-09-12'), ...txs];
   return w;
 }
 const pay = (date, amount = 90, payee = 'Invented hydro') =>
@@ -48,7 +50,7 @@ function represented(w) {
   return (r.packet && r.packet.representedActuals) || [];
 }
 const keyOf = list => list.map(x => `${x.id}@${x.date}<-${x.postedOn || x.date}`).sort();
-const hydro = list => list.filter(x => x.id === 'hydro');
+const hydro = list => list.filter(x => x.id === 'hydro' && x.date !== '2026-09-12');
 
 console.log('Opt-in window: due date to two days after');
 for (const [posted, expected, label] of [
@@ -65,8 +67,10 @@ for (const [posted, expected, label] of [
   ok(got.length === 0, 'three days late does not settle the occurrence', JSON.stringify(got));
 }
 {
-  const got = hydro(represented(world([windowed()], [pay('2026-10-11')])));
-  ok(got.length === 0, 'one day early does not settle (the window is late-only)', JSON.stringify(got));
+  // D12: a payment posting a day or two off its date is ordinary; Rule 3 is
+  // +-2 days. The late-only window cannot narrow the +-2 allowance, so a debit one day early settles; three days late still does not.
+  const got = keyOf(hydro(represented(world([windowed()], [pay('2026-10-11')]))));
+  ok(JSON.stringify(got) === JSON.stringify(['hydro@2026-10-12<-2026-10-11']), 'one day early settles (Rule 3: one or two days early or late)', JSON.stringify(got));
 }
 
 console.log('No window declared: same-day only (unchanged default)');
@@ -76,14 +80,16 @@ console.log('No window declared: same-day only (unchanged default)');
     'positive control: a same-day payment settles without a window', JSON.stringify(got));
 }
 for (const posted of ['2026-10-13', '2026-10-14']) {
-  const got = hydro(represented(world([{ ...HYDRO }], [pay(posted)])));
-  ok(got.length === 0, `a rule without a window does not settle from ${posted}`, JSON.stringify(got));
+  // Dec 16 / D12: one or two days late is routine for a bill with its own payment history, with or without a declared window.
+  const got = keyOf(hydro(represented(world([{ ...HYDRO }], [pay(posted)]))));
+  ok(JSON.stringify(got) === JSON.stringify([`hydro@2026-10-12<-${posted}`]), `a rule without a window settles from ${posted} (Rule 3: +-2 days)`, JSON.stringify(got));
 }
 {
   // Oct 12, 2026 is a Monday: the explicit weekend rule allows the due date only.
   const bill = { ...HYDRO, rule: { postingDateRule: 'same-day-or-weekend-next-business-day' } };
-  const got = hydro(represented(world([bill], [pay('2026-10-13')])));
-  ok(got.length === 0, 'an explicit weekend rule keeps its own window (weekday +1 is not matched)', JSON.stringify(got));
+  // Dec 16 / D12: the +-2 day allowance applies on top of the configured window, so weekday +1 settles.
+  const got = keyOf(hydro(represented(world([bill], [pay('2026-10-13')]))));
+  ok(JSON.stringify(got) === JSON.stringify(['hydro@2026-10-12<-2026-10-13']), 'an explicit weekend rule still gets the Rule 3 +-2 days (weekday +1 settles)', JSON.stringify(got));
 }
 
 console.log('Committed production identity rules are untouched');
@@ -117,7 +123,7 @@ console.log('One payment settles at most one occurrence');
   ok(got.length === 0, 'two candidate payments for one occurrence: ambiguous, not settled twice', JSON.stringify(got));
 }
 
-console.log('Pending evidence never settles under the window (Systems Review #918)');
+console.log('A tied pending debit inside the window counts as paid, once (OD-089)');
 const F = require('../public/forecast.js');
 function billRow(w, id = 'hydro') {
   const r = H.observe(w);
@@ -129,13 +135,28 @@ function billRow(w, id = 'hydro') {
 const pendingPay = (date, extra) => H.lm({ date, amount: 90, category: 'Utilities', account: 'chequing-a',
   payee: 'Invented hydro', pending: true, ...(extra || {}) });
 for (const date of ['2026-10-12', '2026-10-13', '2026-10-14']) {
-  // A pending debit alone, inside the window: identity only, never settlement.
+  // A pending debit inside the window, tied by the bill's own history.
   const w = world([windowed()], [pendingPay(date)]);
   const got = hydro(represented(w));
-  ok(got.length === 0, `a pending-only debit on ${date} publishes no represented actual`, JSON.stringify(got));
+  ok(got.length === 1 && got[0].actual === 90, `a tied pending debit on ${date} is credited to Oct 12 once, at 90`, JSON.stringify(got));
   const row = billRow(w);
-  ok(row && row.status !== 'PAID' && row.settlement !== 'represented',
-    `a pending-only debit on ${date}: the published bill row is not Paid`, row && `${row.status}/${row.settlement}`);
+  ok(row && row.status === 'PAID' && row.actual === 90 && row.remaining === 0 && !row.paymentPending,
+    `a tied pending debit on ${date}: the bill row is paid, with no pending mark`,
+    row && `${row.status}/${row.actual}/${row.remaining}/${row.paymentPending}`);
+}
+{
+  // A day early settles a posted debit (above), so it settles a pending one.
+  const w = world([windowed()], [pendingPay('2026-10-11')]);
+  const got = hydro(represented(w));
+  const row = billRow(w);
+  ok(got.length === 1 && got[0].actual === 90 && row && row.status === 'PAID', 'a tied pending debit one day early is paid once, at 90', JSON.stringify(got));
+}
+{
+  // The window still bounds it: three days late settles neither a posted debit (above) nor a pending one.
+  const w = world([windowed()], [pendingPay('2026-10-15')], '2026-10-15');
+  const got = hydro(represented(w));
+  const row = billRow(w);
+  ok(got.length === 0 && row && row.status !== 'PAID', 'a pending debit three days late pays nothing', JSON.stringify(got));
 }
 {
   // Positive control: the same window with a posted debit on +1 is Paid.
@@ -215,10 +236,30 @@ for (const [kind, amount] of [['credit', -90], ['zero', 0]]) {
 
 {
   // Default rule (no window): the incumbent inherited-pending path is unchanged.
-  const w = world([{ ...HYDRO }], sameId('2026-10-12', '2026-10-16'), '2026-10-16');
+  // LANE-F F7: an inherited pending debit of a recurring bill needs what its posted debit needs, qualifying payment history,
+  // so last month's posted payment is in the world (before the pending row, so the replacement reading is unchanged).
+  const w = world([{ ...HYDRO }], [pay('2026-09-12')].concat(sameId('2026-10-12', '2026-10-16')), '2026-10-16');
   const got = keyOf(hydro(represented(w)));
   ok(JSON.stringify(got) === JSON.stringify(['hydro@2026-10-12<-2026-10-16']),
     'legacy control: without the window, a same-day pending replaced later still inherits as before', JSON.stringify(got));
+}
+
+console.log('Opposite world: the same payment with no history, no note and no link leaves the bill unsettled');
+{
+  // D24/D37, RULED D125 Q1: payee, amount, account and timing alone never tie a payment to a bill.
+  // Hand: nothing is represented and the Oct 12 hydro row stays unsettled with its whole 90 still owed, for every date the
+  // window or the +-2 day allowance would otherwise accept, with or without a declared window.
+  const bare = (bills, txs, asOf) => { const w = H.baseWorld(asOf); w.bills = bills; w.transactions = txs; return w; };
+  for (const [label, bill] of [['windowed', windowed()], ['no window', { ...HYDRO }]]) {
+    for (const posted of ['2026-10-11', '2026-10-12', '2026-10-13', '2026-10-14']) {
+      const w = bare([bill], [pay(posted)]);
+      const got = hydro(represented(w));
+      ok(got.length === 0, `${label}: a bare payee-and-amount debit on ${posted} is not represented`, JSON.stringify(got));
+      const row = billRow(w);
+      ok(row && row.status !== 'PAID' && row.settlement !== 'represented' && row.remaining === 90,
+        `${label}: a bare debit on ${posted} leaves the Oct 12 row unsettled with 90 remaining`, row && `${row.status}/${row.settlement}/${row.remaining}`);
+    }
+  }
 }
 
 if (failures) {

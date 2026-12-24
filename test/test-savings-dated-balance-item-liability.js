@@ -107,12 +107,15 @@ for (const [state, saved, gap] of [['absent', 500, 100], ['pending', 500, 100],
   assert.deepEqual(gift, [saved, gap], state + ' refund: gift [saved, still to fund]');
   assert.equal(stock, 1000, state + ' refund: dated stock');
 }
-// An unlinked Savings debit is not an item payment: no E term (owner policy:
-// the dated reported stock is used as reported).
+// An unlinked Savings debit is not an item payment, but the money is spent: it
+// cannot fund a goal any more (owner decision OD-105, 2026-12-09, replaces "as
+// reported" here). 1,000 dated Oct 10 - 500 spent Oct 12 = 500 left; the trip
+// (600, due first) takes all 500, the gift gets 0 and still needs 600.
 {
   const w = world(1000, '2026-10-10', [{ date: '2026-10-12', amount: 500, account: 'savings', category: 'Groceries' }]);
   const r = engine(w);
-  assert.deepEqual([r.trip, r.gift], [[600, 600], [400, 200]], 'unlinked later Savings debit: shares as reported');
+  assert.deepEqual([r.trip, r.gift], [[500, 600], [0, 600]], 'unlinked later Savings debit: the spent 500 funds no goal');
+  assert.equal(r.stock, 1000, 'unlinked later Savings debit: the reported balance stays visible');
 }
 
 // --------------------------------------- card charge paid from Savings (E)

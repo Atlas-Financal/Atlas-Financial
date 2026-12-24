@@ -7,7 +7,7 @@ const { EventEmitter, once } = require('node:events');
 const path = require('node:path');
 const Fixture = require('../fixtures/budget-surface-data');
 const { loadStackPage } = require('../lib/budget-page-harness');
-const { provider, environment, PASS, settledBrowserPage, until } = require('../test-server-observation-memory');
+const { provider, environment, CLOCK, PASS, settledBrowserPage, until } = require('../test-server-observation-memory');
 const { providerPayload } = require('./early-employer-picture');
 
 const start = '2026-07-31';
@@ -53,31 +53,39 @@ async function serveInvented(history) {
   const Capture = require('../../scripts/period-history-refresh-capture');
   const Archive = require('../../scripts/private-period-history-postgres');
   const createCapture = Capture.create;
-  let offered = false, released = false, opens = 0;
+  // Long enough that a read and a save without the gate do meet.
+  const SESSION_MS = 400;
+  let offered = false, released = false, reading = false, opens = 0, overlaps = 0;
   // Model an incumbent capture's session without starting a writer or using
-  // credentials. The real gate must give the first browser request its
-  // read after that offer settles.
+  // credentials. The archive role allows one session, so a read and a save
+  // may never overlap. Either may come first: a save now waits until the
+  // refresh has ended (period-history-session-gate.js afterRefresh), so the
+  // page can read the saved close before it. Both directions are counted
+  // here, because the app catches what a session throws.
   Capture.create = () => createCapture({ spawn() {
+    if (reading) overlaps++;
     offered = true;
     const worker = new EventEmitter();
-    setImmediate(() => {
+    setTimeout(() => {
       released = true;
       worker.emit('message', { closing: 'already-captured', opening: 'history-forecast-capture-failed' });
-    });
+    }, SESSION_MS);
     return worker;
   } });
   const records = history === 'saved' ? [savedClose()]
     : history === 'provisional' ? [savedClose('provisional')] : [];
   Archive.openPeriodHistoryPostgres = async () => {
     opens++;
-    assert.ok(offered && released, 'browser read waits for the existing capture session to retire');
+    if (offered && !released) overlaps++;
+    reading = true;
     return {
       async read(opts) {
+        if (!opts) await new Promise(resolve => setTimeout(resolve, SESSION_MS));
         return opts ? records.find(row => row.revisionId === opts.revisionId) : records.map(row => ({
           revisionId: row.revisionId, kind: row.content.kind,
         }));
       },
-      async retire() {},
+      async retire() { reading = false; },
     };
   };
   const { createApplication } = require('../../server');
@@ -85,7 +93,12 @@ async function serveInvented(history) {
   await once(server, 'listening');
   process.send({ port: server.address().port });
   process.on('message', message => {
-    if (message === 'archive-status') process.send({ offered, released, opens });
+    if (message?.now) { process.env.ATLAS_LIVE_OVERLAY_NOW = message.now; process.send({ now: message.now }); }
+    // The save may still be running: answer once it has ended (withRestart stops a server that never gets there).
+    if (message === 'archive-status') {
+      const answer = () => (released ? process.send({ offered, released, opens, overlaps }) : setTimeout(answer, 50));
+      answer();
+    }
   });
 }
 
@@ -128,10 +141,19 @@ async function withRestart(mock, canonical, history, run) {
       }
       return data;
     };
-    await run(pageData);
+    // The server's clock is pinned; evidence is ordered by its check instant (TL s22 ruling 4, scripts/server-observation-memory.js
+    // evidenceOlder), so a changed reading is checked a minute after the one before it, as a real clock would have it.
+    let now = CLOCK;
+    const tick = async () => {
+      now = new Date(Date.parse(now) + 60000).toISOString();
+      const moved = once(child, 'message');
+      child.send({ now });
+      assert.deepEqual((await moved)[0], { now });
+    };
+    await run(pageData, tick);
     const report = once(child, 'message');
     child.send('archive-status');
-    assert.deepEqual((await report)[0], { offered: true, released: true, opens: 1 });
+    assert.deepEqual((await report)[0], { offered: true, released: true, opens: 1, overlaps: 0 }, 'one read and one save, never at the same time');
   } finally {
     clearTimeout(timeout);
     if (child.exitCode === null && child.signalCode === null) {
@@ -246,11 +268,12 @@ async function proveColdEmployerSavedClose() {
       });
     }
     mock.payload(providerPayload(false));
-    await withRestart(mock, canonical, 'saved', async read => {
+    await withRestart(mock, canonical, 'saved', async (read, tick) => {
       const clear = await read();
       assert.equal(clear.liveOverlay.operatingPlan, 'live');
       mock.mode('failure');
       try {
+        await tick();
         const failed = await read(true);
         assert.equal(failed.liveOverlay.retainedRefresh.attempt.reason, 'provider-unavailable');
         assert.equal(failed.liveOverlay.retainedRefresh.figureTrust, undefined);
@@ -261,6 +284,7 @@ async function proveColdEmployerSavedClose() {
           .find(row => row.role === 'active').stackSummary.income.total.trust, 'calculated');
       } finally { mock.mode('ok'); }
       mock.payload(providerPayload(true));
+      await tick();
       const warm = await read(true);
       assert.equal(warm.liveOverlay.retainedRefresh.figureTrust, 'estimated');
       assert.deepEqual(warm.plan, clear.plan);

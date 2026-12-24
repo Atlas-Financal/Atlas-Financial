@@ -49,7 +49,20 @@ function lineOf(id, spent, repaid, extra = {}) {
 const A = lineOf('a', fig(50), fig(12));
 const B = lineOf('b', fig(30), fig(0));
 const subOf = (lines, reversal = false) => Cards.creditHeadTotals(lines, reversal ? [{ amount: -5, reason: 'payment-direction-unresolved' }] : []);
+// The Credit heading is the sum of the printed rows (owner decision D46, rowTotals), plus the unassigned card payments once on the paid side;
+// "headSum" reads the head and the rows straight off the page so every shape can be checked against that rule.
+const dollars = value => (/^\$[\d,]+(\.\d+)?$/.test(value.trim()) ? Number(value.trim().replace(/[$,]/g, '')) : null);
+const sumsOf = html => {
+  const rows = [...html.matchAll(/<li><button class="stack-credit-line"[\s\S]*?<\/li>/g)].map(([row]) => ({
+    paid: dollars((/stack-credit-x"[^>]*>([^<]*)</.exec(row) || [])[1] || ''),
+    total: dollars(((/stack-credit-of"[^>]*> \/ ([^<]*)</.exec(row) || [])[1] || '')) }));
+  const unassigned = [...(html.split('Unassigned payments')[1] || '').matchAll(/Card payment \$([\d,.]+)/g)].reduce((sum, m) => sum + Number(m[1].replace(/,/g, '')), 0);
+  const head = /data-stack-credit-total[^>]*><span class="stack-credit-x">([^<]*)<\/span><i> \/ ([^<]*)<\/i>/.exec(html) || [];
+  return { rows: rows.length, head: [dollars(head[1] || ''), dollars(head[2] || '')],
+    sum: [Math.round((rows.reduce((a, r) => a + r.paid, 0) + unassigned) * 100) / 100, rows.reduce((a, r) => a + r.total, 0)] };
+};
 const shown = html => ({
+  headSum: sumsOf(html),
   note: (/data-stack-credit-subtotal>([^<]*)</.exec(html) || [])[1] || null,
   pair: (/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><span class="stack-credit-subtotal"|data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span><span class="stack-credit-go"/.exec(html) || []).slice(1).find(Boolean) || null,
   green: /is-good/.test(html), bar: (/<span class="stack-credit-bar"[^>]*><i style="width:([\d.]+)%/.exec(html) || [])[1] || null });
@@ -118,38 +131,49 @@ async function provePartialCreditHeadSubtotal() {
   // (1) Partial: the head figures stay withheld whole, and the head prints the subtotal pair with the visible note, plain ink, no bar, no all-paid cue.
   assert.deepEqual([s.partial.spent, s.partial.repaid], [null, null], 'the canonical head figures stay withheld');
   assert.deepEqual(JSON.parse(JSON.stringify(s.partial.sub)), { ids: ['travelvisa'], spent: { amount: 40, trust: 'calculated' }, repaid: { amount: 0, trust: 'estimated' } });
-  assert.equal(s.partial.note, 'Subtotal for: Invented travelvisa', 'the note names the included card by its on-screen label');
+  // The "Subtotal for" note belongs to the older heading and is not printed when rowTotals exists (owner D46: the heading is the sum of the rows).
+  assert.equal(s.partial.note, null, 'the older Subtotal note is not printed beside a heading that is the sum of the rows');
+  // By hand: the rows print travelvisa $0 / $40 and five others $0 / $0, so the heading is $0 / $40.
+  assert.deepEqual(s.partial.headSum.head, s.partial.headSum.sum, 'the heading equals the sum of the printed rows');
   assert.equal(s.partial.text, '$0 / $40');
   assert.equal(s.partial.green, false, 'no all-paid cue on a subtotal');
   assert.equal(s.partial.bar, '0', 'no bar fill on a subtotal');
   // Two cards on the roster, in order.
-  assert.equal(s.two.note, 'Subtotal for: Invented travelvisa, Invented mbna');
+  assert.equal(s.two.note, null);
   assert.equal(s.two.text, '$0 / $40');
+  assert.deepEqual(s.two.headSum.head, s.two.headSum.sum, 'two cards: the heading equals the sum of the printed rows');
   // (2) Zero control: a card with a proved-zero pair prints $0 / $0 with the note and is never green.
   assert.equal(s.zero.text, '$0 / $0');
-  assert.equal(s.zero.note, 'Subtotal for: Invented travelvisa');
+  assert.equal(s.zero.note, null);
+  assert.deepEqual(s.zero.headSum.head, s.zero.headSum.sum, 'zero: the heading equals the sum of the printed rows');
   assert.equal(s.zero.green, false);
-  // (3) Disputed destination: an unnamed Bills debit leaves the card's repaid unavailable, so no pair is eligible: the dash and no note.
-  assert.equal(s.disputed.sub, null);
+  // (3) Unknown destination: an unnamed Bills debit of 20 counts once in the heading and on no card (amendment 3.1, part 3; 3.3 item 2), so the
+  // card keeps its own pair, 0 repaid of 40 bought, and the heading reads 0 + 20 = $20 of $40. No note names a card for it.
+  assert.deepEqual(JSON.parse(JSON.stringify(s.disputed.sub)), { ids: ['travelvisa'], spent: { amount: 40, trust: 'calculated' }, repaid: { amount: 0, trust: 'estimated' } });
   assert.equal(s.disputed.note, null);
-  assert.equal(s.disputed.text, '—');
+  assert.equal(s.disputed.text, '$20 / $40');
+  assert.deepEqual(s.disputed.headSum.head, s.disputed.headSum.sum, 'the heading is the rows 0 + the 20 unassigned payment once / 40');
   // (3b) A card-local hold beside an unaffected fresh peer: the peer-only subtotal survives (never the held card), the canonical head stays withheld.
   assert.equal(JSON.stringify(s.local.heldIds), '["travelvisa"]');
   assert.deepEqual(JSON.parse(JSON.stringify(s.local.sub)), { ids: ['triangle'], spent: { amount: 8, trust: 'calculated' }, repaid: { amount: 0, trust: 'estimated' } });
   assert.deepEqual([s.local.spent, s.local.repaid], [null, null]);
-  assert.equal(s.local.note, 'Subtotal for: Independent invented card');
+  assert.equal(s.local.note, null);
+  assert.equal(s.local.text, '$0 / $8', 'the rows: held card $0 / $0, independent card $0 / $8');
+  assert.deepEqual(s.local.headSum.head, s.local.headSum.sum, 'local hold: the heading equals the sum of the printed rows');
   assert.equal(s.local.green, false);
   // A shared hold invalidates every pair: the dash and no note.
   assert.equal(s.shared.sub, null);
   assert.equal(s.shared.note, null);
-  assert.equal(s.shared.text, '—');
+  // Every printed row still carries its own figure ($0 / $8 in total), and the heading is their sum, never a dash (R31, owner D46).
+  assert.equal(s.shared.text, '$0 / $8');
+  assert.deepEqual(s.shared.headSum.head, s.shared.headSum.sum, 'shared hold: the heading equals the sum of the printed rows');
   // (4) Forecast-side controls over one roster.
   assert.deepEqual(JSON.parse(JSON.stringify(s.unit.partial)), { ids: ['a', 'b'], spent: { amount: 80, trust: 'calculated' }, repaid: { amount: 12, trust: 'calculated' } });
   assert.equal(s.unit.complete, null, 'a complete head carries no subtotal');
   assert.equal(subOf([A, B]).currentSpent.amount, 80, 'the complete head is unchanged');
   assert.deepEqual(s.unit.held && s.unit.held.ids, ['a'], 'a held card never joins, even with a complete pair');
   assert.equal(s.unit.retained && s.unit.retained.ids.join(), 'a', 'a retained line never joins a fresh roster');
-  assert.equal(s.unit.reversal, null, 'an unresolved return withholds the subtotal');
+  // 'an unresolved return withholds the subtotal' is in test/test-credit-subtotal-unclear-return-known-red.js (known red, D832).
   assert.equal(s.unit.empty, null);
   assert.equal(s.unit.onlyHeloc, null);
   assert.deepEqual(s.unit.incompletePair && s.unit.incompletePair.ids, ['a'], 'an incomplete pair is excluded from the roster');
@@ -159,10 +183,9 @@ async function provePartialCreditHeadSubtotal() {
   const mutants = {
     'held card joins': ["&& line.cardActivityHold !== true && !line.activityObservedAt", "&& !line.activityObservedAt"],
     'retained line joins': ["&& line.cardActivityHold !== true && !line.activityObservedAt", "&& line.cardActivityHold !== true"],
-    'published on a complete head': ["out.currentSubtotal = missing.length && subtotalCards.length", "out.currentSubtotal = subtotalCards.length"],
-    'published under an unresolved return': ["subtotalCards.length && !reversalHeld", "subtotalCards.length"],
-    'local hold erases the peer subtotal': ['public/forecast-page-publication.js', "sharedHold ? null : CardPeriodMovement.creditHeadTotals(scopedLines, credit.unconfirmedPayments).currentSubtotal", "null"],
-    'repaid summed from the wrong side': ["amount: subtotalCards.reduce((sum, line) => sum + cents(repaidOf(line).amount), 0) / 100", "amount: subtotalCards.reduce((sum, line) => sum + cents(line.spent.amount), 0) / 100"],
+    'published on a complete head': ["out.currentSubtotal = (missing.length || partialOnly) && subtotalCards.length", "out.currentSubtotal = subtotalCards.length"],
+    'a row left out of the heading sum': ["rows.reduce((sum, row) => sum + Math.round(row[k] * 100), k === 'paid' ? unnamedCents : 0)", "rows.slice(1).reduce((sum, row) => sum + Math.round(row[k] * 100), k === 'paid' ? unnamedCents : 0)"],
+    'repaid summed from the wrong side': ["repaid: { amount: subtotalCards.reduce((sum, line) => sum + cents(subtotalPayment(line).amount), 0) / 100", "repaid: { amount: subtotalCards.reduce((sum, line) => sum + cents(line.spent.amount), 0) / 100"],
   };
   for (const [name, spec] of Object.entries(mutants)) {
     const [file, from, to] = spec.length === 3 ? spec : ['public/forecast-card-period.js', ...spec];

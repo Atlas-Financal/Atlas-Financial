@@ -43,22 +43,25 @@ async function proveOverduePayroll() {
   assert.equal(late.payroll.actual, null);
   assert.equal(late.payroll.depositStatus, 'to-confirm');
   assert.equal(late.payroll.businessDaysLate, 3);
+  // Late pay shows the figure (D122): income counts what the bank has really received, here nothing, so Surplus reads low and
+  // never high. By hand: received 0 - bills 65.76 + 13.14 = 78.90 - Budget 481.39 - Credit 122.07 = -682.36. Credit: the minimums
+  // 34.37 + 11.03 + 80.90 = 126.30, less the 2.11 and 2.12 bought on two of the cards, which the Budget holds (amendment 3.8).
+  // With the pay of 2,314.42 the same sum is 1,632.06.
   assert.deepEqual(
     [late.period.stackSummary.income.total.amount, late.period.stackSummary.surplus.amount],
-    [null, null],
-    '#1701 overdue unpaid payroll cannot supply active Stack income or Surplus',
+    [null, -682.36],
+    '#1701 overdue unpaid payroll supplies no active Stack income; Surplus counts only what the bank received',
   );
   assert.match(late.html, /data-source="stackSummary\.income\.dale\.amount" data-unpublished="true"><\/span>/);
-  assert.match(late.html, /Surplus after deductions<\/div>[^\n]*class="wf-dash"[^>]*>\u2014<\/span>/u);
+  assert.match(late.html, /data-source="stackSummary\.surplus\.amount">[\u2212-]\$682\.36</u);
+  assert.doesNotMatch(late.html, /Surplus after deductions<\/div>[^\n]*class="wf-dash"/u, 'a figure, not a dash');
   assert.equal(late.period.stackSummary.surplus.terms?.credit, late.period.stackSummary.creditBreakdown.total,
     'the overdue payroll hold keeps the independently published Credit deduction');
-  // Credit is the three unpaid minimums: 34.37 + 11.03 + 80.90 = 126.30. The day-0 groceries (2.11 and 2.12)
-  // are already in the budget and do not cancel them. Ruling E had published 122.07. The deduction itself is
-  // pinned above; since D3c the printed line carries the same 126.30 as its planned-repayment total
-  // (minimumsDue) with $0 paid toward it. Since the ade9f272 repair (Atlas-reviewed on #2151) a fractional
-  // total prints with its cents — $126.30, not the whole-dollar $126 this pin previously expected.
-  assert.match(late.html, /data-source="stackSummary\.credit\.totals\.minimumsDue\.amount">\$126\.30</);
-  assert.match(late.html, /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$0</);
+  // The printed Credit line is paid / total, the sum of its rows, minimum included (D348). By hand each row's total is the larger of its
+  // purchases and its minimum: 34.37 (for 2.11), 11.03 and 80.90 (for 2.12 at most), together 126.30, and nothing is paid yet: $0.
+  // A fractional total prints with its cents.
+  const creditLine = late.html.match(/data-row="credit"[\s\S]*?<\/button>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  assert.match(creditLine, /Credit \$0 \/ \$126\.30$/, 'nothing paid of 126.30');
 
   const short = await readStack(5, 200_000);
   assert.equal(short.payroll.actual, -2000);

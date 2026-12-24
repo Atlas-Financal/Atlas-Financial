@@ -60,23 +60,25 @@ async function proveSavingsGroupOpenGoalRemaining() {
   assert.deepEqual([finished.terms.get('Goal'), finished.terms.get('Spent'), finished.terms.get('Remaining')], ['$251.85', '$1', '$250.85'],
     'a finished sibling is not in the displayed Goal or Remaining');
   assert.doesNotMatch(finished.row, /spent of/, 'the row never pairs the whole-group Spent with the narrower open Goal');
-  // Dot #2307 7594598005 and the ruling on Haiku 1's blocker: the SHARED funding basis alone (read by the assistant packet) is byte-identical to
-  // main (whole-group planned cost); the existing packet Remaining field carries the same corrected per-open-member figure as the sheet.
-  assert.deepEqual(finished.packet.fundingBasis, { plannedCost: 503.7, funded: true }, 'the shared funding basis is unchanged (whole-group planned cost)');
+  // The assistant packet names the Goal the sheet prints: the open member's alone. By hand: 251.85 + 251.85 = 503.70 for the group, less the
+  // finished 251.85, is 251.85. Its Remaining carries the same per-open-member figure as the sheet.
+  assert.deepEqual(finished.packet.fundingBasis, { plannedCost: 251.85, funded: true }, 'the packet names the open goal, as the sheet does');
   assert.equal(finished.packet.remaining.amount, 250.85, 'the existing packet Remaining reads the corrected open-member figure');
 
   // Case 2: both open, one member spent past its own goal. Remaining floors per member (0 + 251.85), not 503.70 less 300.
   const over = await show({ day: 3, cents: 30000, tag: 72101, read: 2 });
   assert.deepEqual(over.claim, [251.85, 251.85], 'the card claim floors the overspent member (unchanged)');
   assert.deepEqual([over.terms.get('Goal'), over.terms.get('Funded'), over.terms.get('Spent'), over.terms.get('Remaining')],
-    ['$503.70', '$251.85', '$300', '$251.85'], 'an overspent member does not offset the other member\'s Remaining');
+    // By hand per member (SR2): kite share 0, Funded min(251.85, 0 + 300) = 251.85, left 0; loom 251.85 and nothing spent. Together 503.70 and 251.85.
+    ['$503.70', '$503.70', '$300', '$251.85'], 'an overspent member does not offset the other member\'s Remaining');
   assert.deepEqual([over.packet.fundingBasis, over.packet.remaining.amount], [{ plannedCost: 503.7, funded: true }, 251.85],
-    'the shared funding basis is untouched and the packet Remaining is in parity');
+    'both members open: 251.85 + 251.85 = 503.70, and the packet Remaining is in parity');
   assert.match(over.row, /\$300 spent of \$503\.70/, 'a same-roster caption (both members open) is unchanged');
 
-  // Control: both open, spend below the member's own goal: the sum is unchanged from the group arithmetic.
+  // Control: both open, spend below the member's own goal. Remaining is what is still in the pot for them (SR2). By hand: kite needs
+  // 251.85 - 100 = 151.85 and gets it; loom gets 261.01 - 151.85 = 109.16; together 261.01.
   const below = await show({ day: 3, cents: 10000, tag: 72101, read: 2 });
-  assert.deepEqual([below.terms.get('Goal'), below.terms.get('Spent'), below.terms.get('Remaining')], ['$503.70', '$100', '$403.70'], 'below its own goal: unchanged');
+  assert.deepEqual([below.terms.get('Goal'), below.terms.get('Spent'), below.terms.get('Remaining')], ['$503.70', '$100', '$261.01'], 'below its own goal: the shares of both members');
 
   // Control: a finished member's own Spent stays readable in Spent, while Goal and Remaining read the open member.
   const finishedSpent = await show({ day: 14, cents: 5000, tag: 72101, read: 13 });
@@ -84,7 +86,8 @@ async function proveSavingsGroupOpenGoalRemaining() {
     ['$251.85', '$50', '$251.85'], 'a finished member\'s Spent stays; Goal and Remaining are the open member\'s');
   assert.doesNotMatch(finishedSpent.row, /\$50 spent of/, 'the Funded caption omits the mixed-roster pair (whole-group Spent with the open Goal)');
   assert.match(finishedSpent.row, /Funded/, 'the Funded badge decision itself is unchanged');
-  assert.deepEqual(finishedSpent.packet.fundingBasis, { plannedCost: 503.7, funded: true }, 'the shared funding basis is unchanged');
+  // The finished member's 50 spent changes nothing here: 503.70 - 251.85 = 251.85.
+  assert.deepEqual(finishedSpent.packet.fundingBasis, { plannedCost: 251.85, funded: true }, 'the packet names the open goal, as the sheet does');
 
   // Control: every member finished: no open Goal and no Remaining; the card claim is withheld as before.
   const all = await show({ day: 70, cents: 5000, tag: 72101, read: 69 });
@@ -106,15 +109,24 @@ async function proveSavingsGroupOpenGoalRemaining() {
   // Control (Ember M10): the open members' Remaining is no stronger than its weakest Goal: an estimated member makes the packet's Remaining estimated.
   const estimated = await show({ day: 3, cents: 10000, tag: 72101, read: 2,
     edits: [input => { input.data.plan.commitments.find(item => item.id === 'loom').confidence = 'estimated'; }] });
-  assert.deepEqual([estimated.terms.get('Remaining'), estimated.packet.remaining.amount, estimated.packet.remaining.trust], ['$403.70', 403.7, 'estimated'],
+  assert.deepEqual([estimated.terms.get('Remaining'), estimated.packet.remaining.amount, estimated.packet.remaining.trust], ['$261.01', 261.01, 'estimated'],
     'an estimated member Goal keeps the group Remaining estimated, never calculated');
-  assert.equal(finished.packet.remaining.trust, 'calculated', 'confirmed members keep it calculated');
+  // Remaining is a share of the pot (SR2), so it is also no stronger than the pot's reading: the reading above is a day old, which is estimated.
+  // With a reading of the same day confirmed members keep it calculated, and one estimated member alone makes it estimated.
+  assert.equal(finished.packet.remaining.trust, 'estimated', 'a reading of the day before is an estimate');
+  const today = await show({ day: 3, cents: 10000, tag: 72101, read: 3 });
+  assert.equal(today.packet.remaining.trust, 'calculated', 'confirmed members keep it calculated');
+  const todayEstimated = await show({ day: 3, cents: 10000, tag: 72101, read: 3,
+    edits: [input => { input.data.plan.commitments.find(item => item.id === 'loom').confidence = 'estimated'; }] });
+  assert.equal(todayEstimated.packet.remaining.trust, 'estimated', 'one estimated member makes it estimated');
 
   // Control (Ember M14): a mixed-roster group that is NOT fully funded prints the open Goal on the card ("of" the open-member Goal, never the whole group).
   const short = await show({ day: 14, cents: 100, tag: 72102, read: 13, balance: 100 });
-  assert.equal(short.row, 'Invented project | $100 | of $251.85', 'a not-funded mixed-roster row reads of the open-member Goal');
+  // By hand: the pot of 100 is loom's share, and 1 is spent: Funded 101 (SR2).
+  assert.equal(short.row, 'Invented project | $101 | of $251.85', 'a not-funded mixed-roster row reads of the open-member Goal');
   assert.equal(short.terms.get('Goal'), '$251.85', 'and the sheet Goal is the open-member Goal');
-  assert.deepEqual(short.packet.fundingBasis, { plannedCost: 503.7, funded: false }, 'the shared funding basis stays the whole-group planned cost');
+  // 503.70 - 251.85 = 251.85; the pot of 100 does not fund it.
+  assert.deepEqual(short.packet.fundingBasis, { plannedCost: 251.85, funded: false }, 'the packet names the open goal, as the sheet does');
 
   // Control (Haiku 1 blocker 1, M4): one purchase carrying BOTH members' tags makes every member's tagged Spent unknown. No partial sum: the
   // group's Goal and Remaining are dashes on the sheet, the packet's Remaining is withheld with no amount, and the card claim stays withheld.
@@ -124,9 +136,9 @@ async function proveSavingsGroupOpenGoalRemaining() {
     'unknown member Spent: the packet Remaining is withheld with no amount and the shared funding basis is absent, as on main');
   assert.deepEqual(ambiguous.claim, [null, null], 'and the card claim stays withheld');
 
-  // Control: an ungrouped open goal reads exactly as before.
+  // Control: an ungrouped open goal. By hand: 261.01 less the earlier goal's 251.85 leaves 9.16, and that is what is left of its Funded (SR2).
   const single = await show({ day: 3, cents: 10000, tag: 72102, read: 2, group: false });
-  assert.deepEqual([single.terms.get('Goal'), single.terms.get('Remaining')], ['$251.85', '$151.85'], 'an open single goal is unchanged');
+  assert.deepEqual([single.terms.get('Goal'), single.terms.get('Remaining')], ['$251.85', '$9.16'], 'an open single goal shows its own share');
 }
 
 // Guards the case does NOT pin, because no served input reaches them: each sits behind a gate that already decides the same outcome

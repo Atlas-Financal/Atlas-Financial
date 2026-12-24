@@ -157,11 +157,18 @@ function card(extra) {
   const ids = travel.transactions.map(r => r.name);
   ok(!ids.includes('Example hold') && !ids.includes('Example release') && ids.includes('Example real') && ids.includes('Example other'),
     'neither leg is listed as a line; the real and unrelated charges are', JSON.stringify(ids));
+  // RE-POINT: amendment 3.3(2): a card credit of unknown purpose is ignored until identified
+  // An unmatched uncategorized pending credit therefore changes nothing: Spent stays the base 207.40, calculated, not withheld.
+  // This pinned amount null with reason card-credit-purpose-unconfirmed (the old withhold) before.
   const control = card([row('lone', -50, { category: null })]).travel;
-  ok(control.spent.amount === null && control.spent.reasons.includes('card-credit-purpose-unconfirmed'),
-    'control: an unmatched uncategorized pending credit still withholds Spent (today\'s behaviour)', JSON.stringify(control.spent));
+  ok(control.spent.amount !== null && cents(control.spent.amount) === cents(BASE_SPENT) && control.spent.trust === 'calculated'
+    && !control.spent.reasons.includes('card-credit-purpose-unconfirmed'),
+  'control: an unmatched uncategorized pending credit is ignored until identified (3.3-2): Spent stays 207.40', JSON.stringify(control.spent));
   const fuel = card([row('pump', HOLD, { category: 'Fuel' }), row('credit', -HOLD, { category: null })]).travel;
-  assert.equal(fuel.spent.amount, null, 'an unresolved credit beside a fuel hold withholds Spent');
+  // RE-POINT (3.3-2 as above): the unlabelled credit beside the fuel hold is of unknown purpose and is ignored; the fuel hold counts as
+  // the coming charge: 207.40 + 118.30 = 325.70, estimated (pending). This pinned amount null before. The Stack list still shows both rows.
+  assert.equal(cents(fuel.spent.amount), cents(BASE_SPENT + HOLD), 'an unidentified credit beside a fuel hold is ignored: Spent 325.70');
+  assert.equal(fuel.spent.trust, 'estimated', 'the pending fuel hold makes Spent estimated');
   assert.deepEqual(fuel.transactions.filter(tx => tx.pending).map(tx => cents(tx.amount)).sort((a, b) => a - b),
     [-cents(HOLD), cents(HOLD)], 'Stack Credit retains both opposite-sign pending rows');
   const clean = card([row('real', REAL)]).travel;
@@ -204,9 +211,9 @@ function budget(txs) {
   const other = budget([row('hold', HOLD), row('refund', -HOLD, { category: 'Restaurants' })]);
   ok(cents(other.groceries.spent) === cents(HOLD),
     'a same-amount credit in a different category is not consumed: the Groceries hold still counts', String(other.groceries.spent));
-  // A posted standalone categorized refund is untouched (LEDGER A item 3): it never nets a category, it is listed apart.
+  // RE-POINT: ruling Dec 19, a refund raises Surplus: a posted standalone categorized refund nets its category: 50.00 - 50.00 = 0. This pinned 50 (never nets) before.
   const posted = budget([row('buy', 50, { pending: false }), row('back', -50, { pending: false })]);
-  ok(cents(posted.groceries.spent) === cents(50), 'a posted categorized refund stays unlinked: Groceries still counts the 50.00 purchase', String(posted.groceries.spent));
+  ok(cents(posted.groceries.spent) === cents(0), 'a posted standalone categorized refund nets: Groceries 50.00 - 50.00 = 0', String(posted.groceries.spent));
   // The live ledger's four-row shape (invented amounts), the release categorized Groceries like its hold, plus an
   // earlier posted 61.20 grocery charge on another account. By hand: Groceries = 61.20 + 116.85 = 178.05 (the hold
   // and its release both dropped); Restaurants = 14.60 (Fast Food).
@@ -232,8 +239,11 @@ console.log("3b. Dale's timeline: one number per purchase at every stage (hold -
       row('final', REAL, store)], REAL],
     ['3. hold still pending + a posted final of another amount (#1711: both count)', [row('hold', HOLD, store),
       row('final', REAL, { ...store, pending: false })], 235.15],
-    ['3. hold still pending + a posted final of the same amount', [row('hold', HOLD, store),
-      row('final', HOLD, { ...store, pending: false })], HOLD],
+    // RE-POINT: unlinked look-alike pending and posted rows both count (3.3 dispositions: two separate purchases are
+    // not one because their amounts and dates are alike; Dec 17 ruling, item 5, applied there to test-stack-card-spent-pending).
+    // 118.30 + 118.30 = 236.60. This pinned 118.30 (one purchase) before.
+    ['3. hold still pending + an unlinked posted final of the same amount (both count)', [row('hold', HOLD, store),
+      row('final', HOLD, { ...store, pending: false })], 236.60],
     ['4. only the posted final', [row('final', REAL, { ...store, pending: false })], REAL],
   ];
   for (const [label, txs, want] of stages) {
@@ -283,9 +293,10 @@ console.log('4. (B) A pending hold superseded by its posted final charge (#1711:
   ok(sup(pair({}, { account: 'otherVisa' })).length === 0, 'another account does not supersede');
   // The window: 0 to 3 days after the hold, inclusive.
   ok(sup(pair({ date: '2026-08-20' }, { date: '2026-08-19' })).length === 0, 'a posted charge dated before the hold does not supersede it');
-  // A same-day copy is the incumbent same-day pending/posted pairing's (it runs first), and still counts once.
-  ok(cents(card(pair({ date: '2026-08-20' }, { date: '2026-08-20' })).travel.spent.amount) === cents(BASE_SPENT + HOLD),
-    'a same-day copy counts once (the incumbent same-day pairing)');
+  // RE-POINT: with no provider link the same-day pending and posted rows are look-alikes, and both count (3.3 dispositions: two
+  // separate purchases are not one because their amounts and dates are alike; Dec 17 ruling, item 5): 207.40 + 118.30 + 118.30 = 444.00. Pinned one copy before.
+  ok(cents(card(pair({ date: '2026-08-20' }, { date: '2026-08-20' })).travel.spent.amount) === cents(BASE_SPENT + HOLD + HOLD),
+    'an unlinked same-day look-alike counts too: both rows count (no provider link)');
   ok(sup(pair({ date: '2026-08-17' }, { date: '2026-08-20' })).length === 1 && sup(pair({ date: '2026-08-16' }, { date: '2026-08-20' })).length === 0,
     'the window is 0 to 3 days after the hold, inclusive: 3 days pairs, 4 days does not');
   // Exactly one candidate on each side, or nothing pairs and both count.
@@ -341,12 +352,14 @@ console.log('4. (B) A pending hold superseded by its posted final charge (#1711:
     row('release', -HOLD, { date: '2026-08-20', category: null, ...store }), posted('final', HOLD, { date: '2026-08-20', ...store })] });
   ok(both.pairs.length === 1 && both.superseded.length === 0, 'a hold already consumed by (A) is never superseded by (B) too');
   // Through the Stack card and the Budget.
-  ok(cents(card(pair().map(tx => ({ ...tx, date: '2026-08-20' }))).travel.spent.amount) === cents(BASE_SPENT + HOLD),
-    'Stack card: a true hold and its final count once (207.40 + 118.30)');
+  // RE-POINT: ruling Dec 19 (two look-alike purchases, one pending one posted, no predecessor link: both count
+  // (Dec 17 ruling); the error then falls LOW, which is allowed). No ledger link here, so the hold and its same-description posted final both count: 207.40 + 118.30 + 118.30 = 444.00; Groceries 236.60.
+  ok(cents(card(pair().map(tx => ({ ...tx, date: '2026-08-20' }))).travel.spent.amount) === cents(BASE_SPENT + HOLD + HOLD),
+    'Stack card: an unlinked hold and its same-description final both count (207.40 + 118.30 + 118.30)');
   const distinct = [row('hold', HOLD, { ...store }), posted('final', REAL, { ...store })];
   ok(cents(card(distinct.map(tx => ({ ...tx, date: '2026-08-20' }))).travel.spent.amount) === cents(BASE_SPENT + HOLD + REAL),
     '#1711 Stack card: a distinct authorization beside another posting both count (207.40 + 118.30 + 116.85 = 442.55)');
-  ok(cents(budget(pair()).groceries.spent) === cents(HOLD), 'Budget: Groceries counts the true pair once, 118.30');
+  ok(cents(budget(pair()).groceries.spent) === cents(HOLD + HOLD), 'Budget: Groceries counts the unlinked pair twice, 118.30 + 118.30 = 236.60');
   ok(cents(budget(distinct).groceries.spent) === cents(HOLD + REAL), '#1711 Budget: Groceries counts both, 118.30 + 116.85 = 235.15');
 }
 

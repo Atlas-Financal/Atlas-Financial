@@ -65,26 +65,33 @@ async function proveLateStatementMinimum() {
   assert.deepEqual([unpaid.credit.target.amount, unpaid.credit.stillToPayBack.amount, paid.credit.target.amount,
     paid.credit.paidBack.amount, paid.credit.stillToPayBack.amount],
   [80, 80, 80, minimum, 55], 'minimum is not added again to the independently qualified purchase remainder');
-  assert.deepEqual([unpaid.view.plannedPeriodClose - paid.view.plannedPeriodClose,
-    unpaid.view.stackSummary.surplus.amount - paid.view.stackSummary.surplus.amount],
-  [minimum, minimum], 'the settled minimum reduces the current cash plan once');
+  // The 25 lowers Surplus once, whether it is still owed or already paid (amendment 3.1, part 3): unpaid it is reserved, paid it has left Bills.
+  assert.equal(unpaid.view.stackSummary.surplus.amount - paid.view.stackSummary.surplus.amount, 0, 'the settled minimum lowers Surplus once, before and after it is paid');
+  // The planned period close (unpaid minus paid, hand figure 0: one debt of 80, amendment 3.8) is in test/test-late-minimum-plan-close-known-red.js.
 
 
-  for (const [rows, options, label] of [
-    [[], {}, 'no payment'],
-    [pair(20), {}, 'not paid in full'],
-    [pair(minimum, null), {}, 'unconfirmed statement purpose'],
-    [[pair()[0]], {}, 'no qualified receipt'],
-    [pair(), { confirmed: false }, 'no confirmed statement'],
-    [pair(), { reflected: true }, 'already reflected through posting'],
-    [pair(), { newer: true }, 'new issuer statement already includes the past due'],
+  // An unpaid minimum carries into this period and stays reserved until a payment for it is confirmed (amendments 3.1, part 3, and 3.3 item 4).
+  // By hand: nothing paid 25; 20 paid 25 - 20 = 5; a payment whose purpose or receipt is missing meets nothing: 25.
+  for (const [rows, options, label, carried] of [
+    [[], {}, 'no payment', [25]],
+    [pair(20), {}, 'not paid in full', [5]],
+    [pair(minimum, null), {}, 'unconfirmed statement purpose', [25]],
+    [[pair()[0]], {}, 'no qualified receipt', [25]],
+    [pair(), { confirmed: false }, 'no confirmed statement', []],
+    [pair(), { reflected: true }, 'already reflected through posting', []],
+    [pair(), { newer: true }, 'new issuer statement already includes the past due', []],
   ]) {
-    assert.equal((await read(world, rows, options)).rows.length, 0, label);
+    const { rows: carriedRows } = await read(world, rows, options);
+    assert.equal(carriedRows.length, carried.length, label);
+    assert.deepEqual(Array.from(carriedRows, row => row.remaining), carried, label + ': what is left of the minimum');
   }
-  const unsettled = (observed, label) => {
-    assert.equal(observed.rows.length, 0, label + ': no carried Bills row');
-    assert.equal(observed.coverage.minimumCoverage.some(row => row.carriedFrom === priorDue), false,
-      label + ': no carried minimum in Forecast, even when the page is held');
+  // `still` is what a payment that cannot be placed leaves of the carried minimum: a payment not placed on this statement marks no minimum
+  // paid (amendment 3.3, decision 4), and a supported unpaid minimum carries forward (manual), so in the current period the whole 25 is
+  // still due, reserved once, with no allocation. A pair beside the prior period's due date leaves no carried row.
+  const unsettled = (observed, label, still = []) => {
+    assert.deepEqual(Array.from(observed.rows, row => row.remaining), still, label + ': the carried Bills row is what is still due');
+    assert.equal(observed.coverage.minimumCoverage.some(row => row.carriedFrom === priorDue), still.length > 0,
+      label + ': the carried minimum in Forecast is the unpaid one, even when the page is held');
     assert.equal(observed.coverage.payments.some(payment => payment.minimumOccurrences.length > 0), false,
       label + ': no allocation to a statement');
   };
@@ -101,11 +108,11 @@ async function proveLateStatementMinimum() {
       { twoCards: true });
     assert.equal(twoCards.coverage.issues.some(i => i.code === 'coverage-payment-pair-ambiguous'), true);
     assert.equal(twoCards.coverage.payments.length, 1, 'only the valid late pair is accepted');
-    unsettled(twoCards, label + ' period: one debit with two card candidates');
+    unsettled(twoCards, label + ' period: one debit with two card candidates', when === posted ? [minimum] : []);
     const twoDebits = await read(world, [purchase, ...pair(), debit, [...debit], receipt]);
     assert.equal(twoDebits.coverage.issues.some(i => i.code === 'coverage-payment-pair-ambiguous'), true);
     assert.equal(twoDebits.coverage.payments.length, 1, 'only the valid late pair is accepted');
-    unsettled(twoDebits, label + ' period: two debit candidates for one receipt');
+    unsettled(twoDebits, label + ' period: two debit candidates for one receipt', when === posted ? [minimum] : []);
   }
 
   const twoPrior = await read(world, [purchase, ...pair()], { twoPrior: true });
@@ -113,12 +120,16 @@ async function proveLateStatementMinimum() {
   unsettled(twoPrior, 'one late receipt cannot settle either of two prior statements');
   const twoPairs = await read(world, [purchase, ...pair(), ...pair(10)]);
   assert.equal(twoPairs.coverage.payments.length, 2, 'both pairs are accepted');
-  unsettled(twoPairs, 'two accepted pairs are not the single late settlement case');
+  // By hand: two named card payments on the same day, 10 + 25 = 35, meet the 25 minimum once (10 first, then 15 of the 25): the row is
+  // PAID for 25 with nothing left, and the 10 beyond the minimum is not a second allocation to the statement.
+  assert.deepEqual(Array.from(twoPairs.rows, row => [row.status, row.actual, row.remaining]), [['PAID', minimum, 0]]);
+  assert.equal(twoPairs.coverage.payments.flatMap(payment => payment.minimumOccurrences).reduce((sum, row) => sum + row.amount, 0), minimum,
+    'two accepted pairs meet the one minimum once');
   const newer = await read(world, pair(), { newer: true });
   assert.equal(newer.view.bills.find(b => b.id === 'new-invented-statement')?.status, 'PAID');
   assert.deepEqual(Array.from(newer.coverage.payments[0].minimumOccurrences, row => [row.scheduledDate, row.amount]),
     [['2026-10-06', minimum]], 'a newer issuer case never gets a second allocation');
 }
-module.exports = { proveLateStatementMinimum };
+module.exports = { proveLateStatementMinimum, read, loadWorld, pair, purchase, minimum };
 if (require.main === module) proveLateStatementMinimum().then(() => console.log('PASS late statement minimum'))
   .catch(error => { console.error(error); process.exitCode = 1; });

@@ -4,6 +4,7 @@
 // future periods, only when both inputs are known; never presented as
 // verified and never an unpaid balance. Paid is unchanged.
 // All ledgers and literal expected cents are independently invented.
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const test = require('node:test'), assert = require('node:assert/strict');
 const path = require('node:path');
 const F = require(path.join(process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..'), 'public/forecast'));
@@ -17,7 +18,7 @@ function scenario() {
 }
 function advice(x) {
   const before = JSON.stringify(x);
-  const result = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const result = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
   assert.equal(JSON.stringify(x), before, 'no input mutation');
   return result;
 }

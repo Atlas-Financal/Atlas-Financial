@@ -5,6 +5,9 @@
 const assert = require('node:assert/strict');
 const H = require('./acceptance/harness');
 const F = require('../public/forecast');
+// RP-BILLS: rule 3.1-1 (a figure comes only from its own evidence): with no card evidence BAD and Surplus are a dash.
+// Owner ruling 2026-12-18: invented known-zero roster cards (Credit deducts a known 0), so BAD keeps its hand figure.
+const { withInventedCards } = require('./lib/invented-card-evidence');
 
 const asOf = '2026-10-14';
 const merchant = 'Invented Market';
@@ -24,6 +27,7 @@ function read(rows, { pendingCoverage, bill, unrelatedSavingsLink } = {}) {
   input.budget[0].plannedPayday = 20;
   input.budget.push({ id: 'fuel', label: 'Fuel', class: 'essential', plannedPayday: 20, confidence: 'confirmed' });
   if (pendingCoverage) input.pendingCoverage = pendingCoverage;
+  input.debts = withInventedCards(asOf, input.debts || []);
   if (bill) input.bills.push(bill);
   if (unrelatedSavingsLink) {
     input.savingsPool = {};
@@ -63,7 +67,10 @@ const duplicateFlags = view => view.purchases.map(tx => tx.pendingPostedDuplicat
   const otherView = read([purchase('2026-10-12', true, other), purchase(asOf, false, other)]);
   assert.equal(otherView.row('other-spending').spent, 28.15);
   assert.deepEqual(duplicateFlags(otherView), [true, true]);
-  assert.equal(replaced.period.balanceAfterDeductions, 1251.85, '1300 less 28.15 groceries and 20 planned fuel');
+  // RP-BILLS rule 3.7 (one Budget pot: max(budgeted, spent)): budgeted = groceries 20 + fuel 20 + restaurants 100 = 140;
+  // spent = 28.15 groceries. Pot = max(140, 28.15) = 140, so BAD = 1,400 - 140 = 1,260 (was 1,300 - 28.15 - 20 = 1,251.85,
+  // per-category overspend).
+  assert.equal(replaced.period.balanceAfterDeductions, 1260, '1400 less the 140 pot (max(20 + 20 + 100, 28.15)), rule 3.7');
 }
 
 {
@@ -166,7 +173,9 @@ const duplicateFlags = view => view.purchases.map(tx => tx.pendingPostedDuplicat
   const bill = { id: 'invented-utility', label: 'Invented utility', payee: 'Invented utility',
     amount, frequency: 'biweekly', anchor: asOf, confidence: 'confirmed' };
   const utility = { account: 'chequing-a', payee: bill.payee, originalName: 'INVENTED UTILITY' };
-  const result = read([purchase('2026-10-12', true, utility), purchase(asOf, false, utility)], { bill });
+  // RP-BILLS owner Rule 2 (a name alone never settles a bill): the payee-only utility needs its own payment history, so
+  // the world carries the prior biweekly occurrence's posted payment (Sep 30, 28.15) before the Oct 12 / Oct 14 pair.
+  const result = read([purchase('2026-09-30', false, utility), purchase('2026-10-12', true, utility), purchase(asOf, false, utility)], { bill });
   assert.equal(result.period.bills.find(row => row.id === bill.id).actual, amount, 'Bill evidence keeps its own settlement owner');
   assert.equal(result.purchases.some(tx => tx.representedBill && tx.cashPurchaseReplacement != null), false);
 }

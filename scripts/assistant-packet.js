@@ -490,6 +490,14 @@ function projectStackBills(advice) {
   if (!Array.isArray(view?.bills)) return null;
   return stackBillRows(view).map(row => {
     const mark = billPaymentMark(row);
+    // The active fixed-bill row keeps its scheduled amount. Its posted
+    // partial is already in the action's actual and remaining fields.
+    // Keep the existing evidence vocabulary and never claim a full payment.
+    const postedPartial = view.role === 'active' && !view.capturedClose && row.kind === 'bill'
+      && row.stackBillPaymentEvidence === 'pending' && row.stackBillPaid === false
+      && row.paymentState === 'partly-paid' && row.partlyPaidRemainder === true
+      && row.settlement === 'represented' && row.shortfallTrust === 'calculated' && !row.paymentPending
+      && Number.isFinite(row.actual) && row.actual > 0 && Number.isFinite(row.remaining) && row.remaining > 0;
     return {
       id: clipPacketText(row.id, 80),
       label: clipPacketText(row.label || row.name, 120),
@@ -497,7 +505,7 @@ function projectStackBills(advice) {
       amount: Number.isFinite(row.stackBillAmount) ? row.stackBillAmount : null,
       amountTrust: row.stackBillAmountTrust ?? null,
       stackBillPaid: typeof row.stackBillPaid === 'boolean' ? row.stackBillPaid : null,
-      stackBillPaymentEvidence: row.stackBillPaymentEvidence ?? null,
+      stackBillPaymentEvidence: postedPartial ? 'posted-differs' : row.stackBillPaymentEvidence ?? null,
       paidCheck: mark === null ? null : mark === 'paid',
     };
   });
@@ -778,13 +786,10 @@ function savingsStatusWordOrCode(value) {
 }
 
 // The Savings card's Completed badge for a row the packet already lists (#2430, Dale 2026-12-10 21:54 UTC on #821: "The assistant
-// gets the Completed fact only"). Qualified as the card qualifies it (public/stack-cards.js): an owner-closed goal is badged
-// whenever Forecast publishes its completion; any other goal only when that completion carries a published goal amount. Only the
-// completion's own published trust word is carried, never raised: no goal amount (not even a null), no totals, no new row.
+// gets the Completed fact only"). Like the card, expose it whenever Forecast publishes completion.
 function completedFact(detail) {
   const done = detail && detail.completed && typeof detail.completed === 'object' ? detail.completed : null;
   if (!done) return null;
-  if (detail.ownerPaid !== true && !(typeof done.plannedCost === 'number' && Number.isFinite(done.plannedCost))) return null;
   return { trust: savingsStatusWord(done.trust) };
 }
 // Item answers are a separate bounded projection. Keep savingsStatus
@@ -807,9 +812,20 @@ function projectSavingsItems(data, advice) {
     const sheetOnly = published?.commitmentCost?.taggedSpend?.sheetOnly === true;
     const detail = sheetOnly ? { key: published.key, label: published.label, ownerPaid: published.ownerPaid } : published;
     const id = detail?.key ?? row?.id;
-    const amount = detail?.ownerPaid ? null : detail?.itemFunding ? detail.itemFunding.funded.amount : row?.saved;
-    const trust = detail?.itemFunding ? detail.itemFunding.funded.trust : row?.trust;
-    const basis = detail?.fundingBasis;
+    // Funded is the figure the card row and its sheet print (itemFunding.funded), a sheet-only item's too; null where they print a dash.
+    const fundedFigure = published?.itemFunding ? published.itemFunding.funded : { amount: row?.saved, trust: row?.trust };
+    const amount = published?.ownerPaid ? null : fundedFigure?.amount;
+    const trust = fundedFigure?.trust;
+    // The Goal those surfaces print beside it (stack-sheet.js savingsHtml, same order): a group's open members only (goalDisplay), else the
+    // published basis, original cost, the goal's own plan amount or the row's need. A finished (tally-only), owner-closed or
+    // paid goal gives no planned amount here, though its sheet prints one (owner decision, issue 821, Dec 10).
+    const planned = detail?.commitmentCost?.originalCost?.status === 'known' ? detail.commitmentCost.originalCost.amount : null;
+    const over = detail?.ownerPaid || detail?.linkedPaid || detail?.tallyOnly;
+    const goal = sheetOnly || over ? null
+      : detail?.goalDisplay ? detail.goalDisplay.plannedCost
+      : [detail?.fundingBasis?.plannedCost, planned, detail && data.plan?.commitments?.find(entry =>
+        Number.isFinite(entry?.amount) && [detail.key, detail.key.replace(/^commitment:/, '')].includes(entry.id))?.amount,
+      (view.stackSummary.savingsAtBalance || savings).items.find(entry => entry.id === id)?.needed].find(Number.isFinite);
     const spend = detail && Forecast.savingsLinkTarget.displaySpend(detail, Forecast.budgetAsOf(data), data.liveOverlay);
     const spent = spend?.status === 'known' && Number.isFinite(spend.amount)
       ? { status: 'known', amount: spend.amount,
@@ -824,8 +840,8 @@ function projectSavingsItems(data, advice) {
       label: clipPacketText(detail?.label ?? row?.label, 120),
       fundedAmount: Number.isFinite(amount) ? amount : null,
       fundedTrust: Number.isFinite(amount) ? savingsStatusWord(trust) : null,
-      fundingBasis: Number.isFinite(basis?.plannedCost) && typeof basis.funded === 'boolean'
-        ? { plannedCost: basis.plannedCost, funded: basis.funded } : null,
+      // funded is Forecast's published verdict; null (not known, never "not funded") where it publishes none.
+      fundingBasis: Number.isFinite(goal) ? { plannedCost: goal, funded: detail?.fundingBasis?.funded ?? null } : null,
       spent,
       remaining: {
         status: remainingKnown ? 'known' : remaining ? 'withheld' : 'unpublished',
@@ -1215,26 +1231,31 @@ function currentCreditRepayments(credit) {
     status: 'ok',
     source: 'Forecast.payPeriodViews.stackSummary.credit.lines',
     ...(unconfirmedPaymentCount ? { unconfirmedPaymentCount } : {}),
-    lines: lines.map(({ id, label, paidBack, target, cardActivityHold, cardActivityAsOf, confirmedPaymentSent }) => {
-      if (cardActivityHold === true) {
-        // The hosted Budget page can show the dated card reading; this
-        // packet's current-only fields must not repeat it as the new reading.
-        return { id, label, paidBack: null, paidBackIncludesPending: false, target: null,
-          newChargesUnavailable: true, status: 'to-confirm',
-          ...(confirmedPaymentSent?.trust === 'calculated' && Number.isFinite(confirmedPaymentSent.amount)
-            && confirmedPaymentSent.amount > 0 ? { confirmedPaymentSent: money(confirmedPaymentSent.amount) } : {}),
-          ...(cardActivityAsOf
-            ? { retainedAsOf: cardActivityAsOf } : {}) };
-      }
-      // Stack withholds a zero target when Forecast could not establish new charges.
-      const chargesUnknown = target?.reasons?.includes('new-charges-unavailable') === true;
+    lines: lines.map(line => {
+      const { id, label, paidBack, target, confirmedPaymentSent } = line;
+      // The current Credit row prints Forecast's one pair, creditRow (stack-credit.js creditRowHtml), a held card's included. State
+      // that pair to the cent, null only where the row prints a dash. The words beside it say what backs it: a $0 printed for an
+      // unknown side reads unavailable, and a held card's figures stay to-confirm at their own date, never a new reading.
+      const pair = line.creditRow, held = line.cardActivityHold === true;
+      const card = id !== 'heloc' && line.state !== 'not-a-spend-card';
+      const printed = line[line.creditDisplay?.paid || (card ? 'currentPurchaseRepayment' : 'paidBack')];
+      // A payment noted to this card by amount prints from paidBack, at most the row's total.
+      const paidFigure = printed?.amount === pair?.paid ? printed : pair?.paid > 0 ? paidBack : null;
+      const charges = line.creditDisplay?.spent === 'displaySpent' ? line.displaySpent : line.spent;
       return {
         id, label,
-        paidBack: money(paidBack?.amount),
-        paidBackTrust: paidBack?.trust || 'unavailable',
-        paidBackIncludesPending: paidBack?.reasons?.includes('includes-pending') === true,
-        target: chargesUnknown && target.amount === 0 ? null : money(target?.amount),
-        newChargesUnavailable: chargesUnknown,
+        paidBack: money(pair?.paid),
+        paidBackTrust: paidFigure?.trust || 'unavailable',
+        paidBackIncludesPending: !card && paidBack?.reasons?.includes('includes-pending') === true,
+        target: money(pair?.total),
+        newChargesUnavailable: held || (card
+          ? !Number.isFinite(charges?.amount) || ['unknown', 'unavailable'].includes(charges.trust)
+          : target?.reasons?.includes('new-charges-unavailable') === true),
+        ...(held ? { status: 'to-confirm' } : {}),
+        ...(held && confirmedPaymentSent?.trust === 'calculated' && Number.isFinite(confirmedPaymentSent.amount)
+          && confirmedPaymentSent.amount > 0 ? { confirmedPaymentSent: money(confirmedPaymentSent.amount) } : {}),
+        // Only where the opened card prints "As of" (stack-credit.js holdNote).
+        ...(held && line.cardActivityAsOf && !line.independentSpend && !line.independentPurchaseProgress ? { retainedAsOf: line.cardActivityAsOf } : {}),
       };
     }),
   };
@@ -1264,7 +1285,8 @@ function currentBlock(data, asOf, advice, used, settlement) {
   const action = advice?.currentPeriodAction;
   const scheduleOnly = action?.scheduledActionsOnly === true;
   const dueDay = scheduleOnly ? action.asOf : asOf;
-  const dueEvents = scheduleOnly ? scheduledPaymentEvents(action, events) : events;
+  // A bill its pending payment has paid is not due again (Forecast's own list, OD-089).
+  const dueEvents = scheduleOnly ? scheduledPaymentEvents(action, events) : events && (advice.eventsToPay || events);
   const nextDue = dueEvents ? Forecast.nextDue(dueEvents, dueDay) : null;
   const nextOut = dueEvents ? Forecast.nextPaymentOut(dueEvents, dueDay) : null;
   const active = advice?.payPeriodViews?.find(view => view.timelineRole === 'current');
@@ -1343,9 +1365,9 @@ function currentBlock(data, asOf, advice, used, settlement) {
     && scheduledUnknownWithin(schedAmounts, asOf, advice.nearBoundary.until);
   const nextClaimsQualified = nextDueWithheld || nextOutWithheld || nearBoundaryWithheld;
   return {
-    spendableHouseholdCash: advice?.cardCoverageUnavailable === true
+    spendableHouseholdCash: (advice?.cardCoverageUnavailable === true || advice?.cardPurchaseCoverage?.unidentifiedReturn === true)
       && !(data.liveOverlay && data.liveOverlay.operatingPlan === 'unavailable')
-      ? { status: 'unavailable', value: null, reason: unavailableReason,
+      ? { status: 'unavailable', value: null, reason: advice.cardCoverageUnavailable === true ? unavailableReason : 'A credit into Bills is not identified yet.',
         ...cardCoverageIssueFields(data, advice),
         observedCash: Number.isFinite(spendable) ? money(spendable) : null,
         asOf: openingCash.asOf, source: 'Forecast.recommend' }
@@ -1563,12 +1585,14 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
   // depend on it while the block stays `ok` (publications it does not touch stay ready). The block names why,
   // with Forecast's own reason and unknowns, so a reader of the block alone is not left with blanks and `ok`.
   const blockSchedAmounts = scheduledAmountsOf(advice) || debtSchedAmounts;
+  // Amendment 3.3, decision 4: beside an unidentified credit into Bills, whether the plan holds is not known.
+  const unidentifiedCredit = advice.cardPurchaseCoverage?.unidentifiedReturn === true;
   return {
     status: 'ok',
     source: 'Forecast.recommend',
     ...(blockSchedAmounts ? { reason: blockSchedAmounts.reason || 'scheduled-amount-unknown',
       scheduledAmounts: scheduledAmountsProjection(blockSchedAmounts) } : {}),
-    recommendation: {
+    recommendation: unidentifiedCredit ? unavailable('A credit into Bills is not identified yet.') : {
       weekly: money(advice.weekly),
       monthlyEquivalent: capMonthly,
       mode: advice.mode || null,
@@ -1810,6 +1834,7 @@ const HELD_REASONS = {
   'pets-not-dog-food': ['merchant', 'It is filed as pets but is not from a confirmed pet-food store.'],
   'personal-unassigned': ['owner', 'It is personal spending not yet assigned to one person.'],
   'bills-only-unmatched': ['bill', 'It is filed to a bills-only category but matches no planned bill.'],
+  'beyond-late-bill': ['bill', 'It is the part of a late bill payment that the bill\'s own pay period did not take.'],
   'possible-card-paid-bill-new-price': ['bill', 'It may be a card-paid bill at a new price.'],
 };
 const HELD_DEFAULT = ['other', 'Atlas could not place it in a budget row.'];

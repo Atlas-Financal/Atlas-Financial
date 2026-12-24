@@ -12,9 +12,14 @@ const { replay } = require('./replay');
 const ROW = (day) => 410000 + day; // transport.js targets this posted Bills grocery row
 // Figures the held-out grocery row feeds: the category, the spending total and
 // everything drawn after spending. Each shows the dash.
-const TOUCHED = ['groceries', 'spending', 'bad', 'surplus', 'billsEnd'];
+// RP-BUDGET re-point, rules 3.7 (one Budget pot: the deduction is max(budgeted, spent) over the pot) and 3.1-1 (a figure comes
+// only from its own evidence; unsupported amounts show a dash). The household hold now has a path from the held-out row: it is
+// max(budgeted 481.39, known spent + the held-out amount x), and x (another currency, or unreadable) is unknown, so the pot
+// could exceed 481.39 and is not supported: it shows the dash with the other touched figures. Was: householdHold untouched
+// (equal to the clean ledger's figure), which only held while each row's hold was its own max(plan, spent).
+const TOUCHED = ['groceries', 'spending', 'householdHold', 'bad', 'surplus', 'billsEnd'];
 // Figures with no path from that row. Each must equal the clean ledger.
-const UNTOUCHED = ['income', 'cash', 'billLoad', 'householdHold', 'cardMinimum', 'cardTarget', 'otherIncome'];
+const UNTOUCHED = ['income', 'cash', 'billLoad', 'cardMinimum', 'cardTarget', 'otherIncome'];
 
 async function proveOneOddRow() {
   const seed = 37;

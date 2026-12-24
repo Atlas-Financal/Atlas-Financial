@@ -51,6 +51,7 @@ const FORECAST_NON_AUTHORITY = new Set([
   'commitmentSettledOn',
   'commitmentSettledBy',
   'commitmentNeed',
+  'cardStatementDateForDue', // A date only: the statement day that closes before a card's due date. No amount, no paid state.
   'viewRange',
   'billIsHouseholdObligation',
   'billAffectsJointCash',
@@ -83,7 +84,8 @@ function forecastExportsFrom(source, moduleFiles = defaultModuleFiles, readModul
   if (opening < 0) return null;
   const block = [null, source.slice(opening + 'registry.provide({'.length, closing)];
   const names = [];
-  const getter = /^\s*get ([A-Za-z_$][A-Za-z0-9_$]*)\(\)/gm;
+  // Every getter in the block, also a second one on the same line: a name the reader misses escapes the guard.
+  const getter = /(?:^|[,{}])\s*get ([A-Za-z_$][A-Za-z0-9_$]*)\(\)/gm;
   for (let m; (m = getter.exec(block[1])); ) names.push(m[1]);
   // A name put on the published object by direct assignment (`Forecast.name = …`, after the registry's object is
   // built) bypasses both the registry block and a module's declaration; it is a public export all the same (#1921).
@@ -158,6 +160,13 @@ const newExportProblems = forecastCoverageProblems(withNewExport, incumbentTable
 ok(newExportProblems.includes('newFinancialAuthority'),
   'adding a new Forecast export without an authority row makes the guard fail',
   newExportProblems.join(', '));
+
+const secondOnLine = forecastSource.replace('get cardStatementDateForDue() { return cardStatementDateForDue; },',
+  'get cardStatementDateForDue() { return cardStatementDateForDue; }, get newSecondAuthority() { return newSecondAuthority; },');
+const secondOnLineProblems = forecastCoverageProblems(secondOnLine, incumbentTable);
+ok(secondOnLineProblems.length === 1 && secondOnLineProblems[0] === 'newSecondAuthority',
+  'a new Forecast export behind another one on the same line without an authority row makes the guard fail',
+  secondOnLineProblems.join(', '));
 
 // Module bite proofs (#1921). Each mutation is made on an in-memory copy of a module; the repository is not edited.
 const withModule = (file, transform) => readFile => name => (name === file ? transform(readFile(name)) : readFile(name));

@@ -262,6 +262,22 @@ test('R9 the archive release saves the newest clear picture, without another ref
   assert.equal(reboot.observations.readClearDisplay(CONTEXT).checkedAt, latest);
 });
 
+test('R9a a page read that takes the session right after a long capture does not cost the save', async () => {
+  const db = fakeDatabase(), gate = SessionGate.create(), capture = gate.tryAcquire();
+  const observations = Memory.create(), notice = busyNotice(quiet());
+  const store = Pictures.create({ env: ENV, observations, open: db.open, gate, log: notice.log,
+    sessionWaitMs: 7000, busyRetryWaitMs: 20000 });
+  observations.publish('k', evidence, display(complete()));
+  const saved = store.offer(ENV);
+  await notice.busy;
+  await settle(); // the save is now waiting for the capture to finish
+  capture();
+  const read = gate.tryAcquire(); // the page's read is next, and holds the session longer than a validation takes
+  setTimeout(read, 5000);
+  await saved;
+  assert.deepEqual(db.writes.map(row => row.checkedAt), [goodAt], 'saved after the short read, not dropped');
+});
+
 test('R9b a release after the retry bound does not write or spin', async () => {
   const db = fakeDatabase();
   const gate = SessionGate.create(), release = gate.tryAcquire();
@@ -390,6 +406,31 @@ test('I2 a picture computed under another live source or household is ignored af
   p.observations.publish('k', laterEvidence('2026-08-21T09:00:00.000Z'), display(withheld(), '2026-08-21T09:00:00.000Z'));
   assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'a withheld read cannot resurrect it');
   assert.equal(p.observations.exportClear(), null);
+});
+
+test('I2b the same source is still the same after a restart when a budget category has blank fields', async () => {
+  // Switch rehearsal, Finding 7: a category with no class (or no "from") was held in memory as a blank field, which the
+  // database does not keep, so the saved picture was thrown away after every restart as another source's.
+  const { displayKey } = require('../scripts/server-live-refresh');
+  const world = require('./fixtures/saved-history-household').household({ day: '2026-10-12' });
+  const env = { ...ENV, [require('../scripts/provider-observe').MAP_JSON_ENV]: JSON.stringify(world.accountMap) };
+  const key = categories => displayKey({ ...world.data, plan: { ...world.data.plan, budget: { categories } } }, env);
+  const blank = key([{ id: 'groceries', from: ['Groceries'] }, { id: 'pets', class: 'essential' }]);
+  const db = fakeDatabase(), first = process_(db);
+  first.observations.publish('k', evidence, { ...display(complete()), context: blank });
+  await first.store.offer(ENV);
+  assert.equal(db.writes.length, 1, 'saved');
+  const reopen = async live => {
+    const p = process_(db);
+    await p.store.ready(ENV, live);
+    p.observations.observeBudget(7);
+    return p.observations.readClearDisplay(live);
+  };
+  assert.equal((await reopen(key([{ id: 'groceries', from: ['Groceries'] }, { id: 'pets', class: 'essential' }])))?.checkedAt, goodAt, 'restored');
+  for (const other of [[{ id: 'groceries', from: ['Groceries'], class: 'essential' }, { id: 'pets', class: 'essential' }],
+    [{ id: 'groceries', from: ['Food'] }, { id: 'pets', class: 'essential' }], [{ id: 'groceries', from: ['Groceries'] }]]) {
+    assert.equal(await reopen(key(other)), null, 'a real difference is still another source');
+  }
 });
 
 test('I3 identity unconfirmed at boot: nothing is served or saved (memory-only)', async () => {

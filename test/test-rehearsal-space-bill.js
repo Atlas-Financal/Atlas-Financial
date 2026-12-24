@@ -81,7 +81,7 @@ const identity = load('docs/connectivity/transaction-identity.json');
 function observe(date, payee) {
   const input = clone(data);
   input.plan.bills.push({ id: 'fortis', label: 'Invented gas control', frequency: 'monthly',
-    day: 1, firstDue: '2038-11-01', amount: AMOUNT / 100, payingAccount: 'chequing-a' });
+    day: 1, firstDue: '2038-10-01', amount: AMOUNT / 100, payingAccount: 'chequing-a' });
   return O.observe({ provider: 'lunchmoney', data: input, identity,
     accountMap: load('docs/connectivity/fixtures/provider-account-map.json'), payload: {
       provider: 'lunchmoney', fetchedAt: date + 'T18:00:00.000Z',
@@ -96,6 +96,11 @@ function observe(date, payee) {
       categories: [{ id: 11, name: 'Uncategorised', is_income: false, exclude_from_totals: false }],
       transactions: [{ id: 9701, account_id: 1001, date, amount: AMOUNT / 100,
         currency: 'cad', is_pending: false, payee, category_id: 11 }],
+      // Owner rule 2 (scripts/provider-observe.js: a name alone never settles a bill): every payee tried here also has one
+      // earlier payment on October 1, so the control settles on its history and the others still never settle rehearsal space.
+      amountHistory: { transactionWindow: { startDate: '2038-04-15', endDate: date, complete: true, hasMore: false, truncated: false },
+        transactions: [{ id: 9601, account_id: 1001, date: '2038-10-01', amount: AMOUNT / 100,
+          currency: 'cad', is_pending: false, payee, category_id: 11 }] },
     } });
 }
 for (const [date, payee] of [['2038-10-01', 'E-TRANSFER SEND'],

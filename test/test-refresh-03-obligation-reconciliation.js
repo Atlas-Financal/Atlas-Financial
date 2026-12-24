@@ -12,7 +12,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
-const O = require('../scripts/provider-observe.js');
+// A debit settles a bill only as native plan-currency evidence (scripts/provider-observe.js, currency rule). Lunch Money
+// always sends the unit; these invented rows predate that rule, so the fixture boundary declares them CAD.
+const O = require('./fixtures/native-cad-observation')(require('../scripts/provider-observe.js'));
 const Forecast = require('../public/forecast.js');
 
 const ROOT = path.join(__dirname, '..');
@@ -641,6 +643,9 @@ console.log('\n=== O. payday-period origin keeps a late-posting recurring bill v
     amount: 82.96,
     is_pending: false,
     payee: 'Bcaa-adv',
+    // Owner rule 2 (2026-12-16, scripts/provider-observe.js): a payee alone never settles a recurring bill, and this first
+    // occurrence has no earlier payment to vouch for it. The row carries the bill's own ledger link, the specific evidence.
+    recurring_id: Number(identity.rules.find(rule => rule.eventId === 'bcaa').lunchMoneyRecurringIds[0]),
   }]);
   const report = observeWith(payload, pendingMap);
   const receipt = report.obligationReconciliationReceipt;

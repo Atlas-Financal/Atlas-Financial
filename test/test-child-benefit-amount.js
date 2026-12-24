@@ -239,11 +239,17 @@ console.log('\n=== 6. weekly-cap and cash-path movement is the CCB identity, not
   ok(staleAdvice.mode === 'normal' && liveAdvice.mode === 'normal',
     'CCB restatement does not change recommend mode',
     `${staleAdvice.mode} → ${liveAdvice.mode}`);
-  ok((staleAdvice.paydayAllocation && staleAdvice.paydayAllocation.extraDebt
-        && staleAdvice.paydayAllocation.extraDebt.allocated === 0)
-      && (liveAdvice.paydayAllocation && liveAdvice.paydayAllocation.extraDebt
-        && liveAdvice.paydayAllocation.extraDebt.allocated === 0),
-    'extra-debt allocation stays $0; it is not a second cash mover');
+  // Amendment 3.3, decision 4: unidentified evidence gives no spending permission, transfer or sweep amount. With no
+  // current reading no extra-debt amount is proposed, and the cash walk itself must still move $0 of it.
+  ok([staleAdvice, liveAdvice].every(a => a.paydayAllocation && a.paydayAllocation.extraDebt
+      && a.paydayAllocation.extraDebt.allocated === null),
+    'no extra-debt transfer is proposed without a current reading');
+  ok([staleAdvice, liveAdvice].every(a => a.sim.totals.extra === 0),
+    'extra debt stays $0 in the walk; it is not a second cash mover');
+  const staleWeekly = F.recommendWeekly(planWithCcb(STALE), asOf, snapshotOpts());
+  const liveWeekly = F.recommendWeekly(planWithCcb(AMOUNT), asOf, snapshotOpts());
+  ok(staleAdvice.weekly === null && liveAdvice.weekly === null,
+    'and neither weekly answer is published as a permission');
 
   const bindDate = staleAdvice.sim && staleAdvice.sim.min && staleAdvice.sim.min.date;
   const liveBindDate = liveAdvice.sim && liveAdvice.sim.min && liveAdvice.sim.min.date;
@@ -264,14 +270,14 @@ console.log('\n=== 6. weekly-cap and cash-path movement is the CCB identity, not
   ok(independentWeeklyDelta === 50,
     'STEP 5 floors that unlock to +$50/week, not +$55 (9 × 55 / 7 > 65.86)');
 
-  const engineWeeklyDelta = liveAdvice.weekly - staleAdvice.weekly;
+  const engineWeeklyDelta = liveWeekly - staleWeekly;
   ok(engineWeeklyDelta === independentWeeklyDelta,
-    'Forecast.recommend weekly delta equals the independent STEP-floored unlock',
-    `${staleAdvice.weekly} → ${liveAdvice.weekly} (Δ ${engineWeeklyDelta})`);
+    'Forecast weekly delta equals the independent STEP-floored unlock',
+    `${staleWeekly} → ${liveWeekly} (Δ ${engineWeeklyDelta})`);
 
   const independentMonthlyDelta = independentWeeklyDelta * WEEKS_PER_MONTH;
-  const engineMonthlyDelta = F.monthlyFromWeekly(liveAdvice.weekly)
-    - F.monthlyFromWeekly(staleAdvice.weekly);
+  const engineMonthlyDelta = F.monthlyFromWeekly(liveWeekly)
+    - F.monthlyFromWeekly(staleWeekly);
   ok(near(independentMonthlyDelta, 217.4107142857, 1e-9)
       && near(engineMonthlyDelta, independentMonthlyDelta, 1e-9),
     'weeklyCapMonthly delta is 50 × 365.25 / 12 / 7 = 217.4107…',

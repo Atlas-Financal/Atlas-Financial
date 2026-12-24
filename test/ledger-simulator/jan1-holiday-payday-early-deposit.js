@@ -9,8 +9,10 @@
 //   2. Under OD-092, an early deposit dated 2026-12-31 holds the refresh on
 //      Dec 31 without rolling early; once the calendar crosses midnight into
 //      2027-01-01 while the refresh stays withheld, the Stack Budget page rolls
-//      to 2027-01-01, keeps 2026-12-18 as dated history, strips old-period
-//      balances, and publishes 2027-01-01 pay from the 2027 contribution table.
+//      to 2027-01-01 and gives the page of an ordinary payday morning with the
+//      same bank reading: 2026-12-18 is finished, the old cash is in no term of
+//      Surplus and releases nothing, and 2027-01-01 pay comes from the 2027
+//      contribution table.
 //   3. An unmarked early deposit dated 2026-12-31 counts once — never as extra
 //      2026 income and never doubled across the 2027-01-01 close, 2027-01-15
 //      opening/sweep, or savings closing chain (identical to an on-time
@@ -237,7 +239,7 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
   canonical.plan.commitments = [];
   canonical.debts.find(d => d.id === 'travelvisa').evidenceDate = OLD_PAYDAY;
 
-  function reading(instant, { depositDate = null, depositAmount = 0, endDate = OLD_YEAR_END } = {}) {
+  function reading(instant, { depositDate = null, depositAmount = 0, endDate = OLD_YEAR_END, spent = 0 } = {}) {
     const payload = Fixture.payload();
     payload.tags = [];
     payload.transactionWindow = { startDate: OLD_PAYDAY, endDate, complete: true, hasMore: false, truncated: false };
@@ -248,6 +250,13 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
     }];
     for (const row of payload.accounts) row.updated_at = row.balance_last_update = instant;
     payload.accounts[0].balance = roundCent(500 + priorPay);
+    if (spent) {
+      payload.transactions.push({
+        id: 881003, account_id: 1002, date: '2026-12-20', amount: spent, payee: 'Synthetic grocer', category_id: 11,
+        is_pending: false, status: 'reviewed', currency: 'cad',
+      });
+      payload.accounts[1].balance = roundCent(payload.accounts[1].balance - spent);
+    }
     if (depositDate) {
       payload.transactions.push({
         ...payload.transactions[0], id: 881002, date: depositDate, amount: -depositAmount,
@@ -303,7 +312,7 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
     const beforePage = await render(beforeHold);
     assert.equal(beforePage.selectedKey(), OLD_PAYDAY, 'before midnight, early Dec 31 deposit cannot roll the calendar');
     assert.equal(chip(beforePage, OLD_PAYDAY).amount, priorOldChip.amount);
-    assert.match(beforePage.blockHtml('waterfall'), /Early deposit to confirm/);
+    assert.doesNotMatch(beforePage.blockHtml('waterfall'), /to confirm/i, 'amendment 3.3 item 3: the page carries no confirmation wording');
 
     // 3. Calendar crosses midnight into 2027-01-01 while the Dec 31 bank reading
     //    with the early Dec 31 deposit stays held (current-plan-withheld).
@@ -319,9 +328,17 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
 
     const rolledPage = await render(rolledData);
     assert.equal(rolledPage.selectedKey(), JAN1_PAYDAY, 'OD-092: calendar rolls to 2027-01-01 on payday');
-    assert.deepEqual(chip(rolledPage, JAN1_PAYDAY), { current: true, pressed: true, amount: '—' });
-    assert.deepEqual(chip(rolledPage, OLD_PAYDAY), { current: false, pressed: false, amount: priorOldChip.amount });
-    assert.equal(rolledPage.document.__root.querySelector('[data-stack-cash-info]').hidden, true);
+    // Surplus is a planning figure: a number when income, bills and budget are known (amendment 3.3 item 1). By hand: the 2027 pay of 3,873.43,
+    // no bills, less the Budget of 450 + 160 + 120 = 730: 3,143.43. The old year's cash is in none of its terms (checked below).
+    assert.equal(roundCent(jan1.net - budgetHold), 3143.43);
+    assert.deepEqual(chip(rolledPage, JAN1_PAYDAY), { current: true, pressed: true, amount: '+$3,143.43' });
+    // A finished period counts what was really spent, also on a kept reading (tech lead, Dec 23, 2026). By hand: this period has one row, its pay of
+    // 4,173.43, no bill and no purchase: 4,173.43 - 0 - 0 = 4,173.43. While it ran, its Budget of 730 was still set aside: 3,443.43.
+    assert.equal(priorPay, 4173.43);
+    assert.equal(priorOldChip.amount, '+$3,443.43');
+    assert.deepEqual(chip(rolledPage, OLD_PAYDAY), { current: false, pressed: false, amount: '+$4,173.43' });
+    // The yardstick for the new period is the ordinary payday morning: the same reading of Dec 31 served normally on Jan 1. The cash button shows.
+    assert.equal(rolledPage.document.__root.querySelector('[data-stack-cash-info]').hidden, false);
 
     const views = rolledPage.context().recommendation.payPeriodViews;
     const jan1View = views.find(v => v.start === JAN1_PAYDAY);
@@ -329,12 +346,27 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
     const dec18View = views.find(v => v.start === OLD_PAYDAY);
 
     assert.equal(jan1View.role, 'active');
-    assert.equal(jan1View.openingKnown, false, 'rolled period carries no old-year opening');
-    for (const key of ['opening', 'currentBalance', 'liveCurrentBalance', 'available', 'balanceAfterDeductions', 'leftover']) {
-      assert.equal(key in jan1View, false, key + ' must not carry old-year balances into 2027-01-01');
-    }
-    assert.equal(jan1View.stackSummary.surplus.amount, null, 'surplus stays unavailable until 2027 evidence qualifies');
-    assert.equal(jan1View.stackSummary.bills.paid, null, 'paid bills stay unavailable without new evidence');
+    // Values recorded from commit 02257a169 on that ordinary morning (Dec 23, 2026), written down here, not taken from the page under test.
+    // By hand: 4,673.43 = 500 + the old pay of 4,173.43, the Bills account's own balance of Dec 31; 3,873.43 = the new pay, no bill; 730 = the Budget.
+    const plain = value => JSON.parse(JSON.stringify(value ?? null));
+    assert.deepEqual(plain({
+      openingKnown: jan1View.openingKnown, opening: jan1View.opening, openingAsOf: jan1View.openingAsOf, currentBalance: jan1View.currentBalance,
+      liveCurrentBalance: jan1View.liveCurrentBalance, available: jan1View.available, balanceAfterDeductions: jan1View.balanceAfterDeductions, leftover: jan1View.leftover,
+      billsAccount: { amount: jan1View.stackSummary.billsAccount.now.amount, asOf: jan1View.stackSummary.billsAccount.now.asOf },
+    }), {
+      openingKnown: false, opening: null, openingAsOf: null, currentBalance: null,
+      liveCurrentBalance: 4673.43, available: 3873.43, balanceAfterDeductions: null,
+      leftover: { currentBalance: null, afterBills: 3873.43, afterHouseholdBudget: null, afterDebtRepayment: null, afterBigPurchases: null },
+      billsAccount: { amount: 4673.43, asOf: OLD_YEAR_END },
+    }, 'the new period as on an ordinary payday morning');
+    // The limits: no old cash in any term of Surplus, and nothing is released.
+    assert.deepEqual(plain(jan1View.stackSummary.surplus.terms), { income: 3873.43, bills: 0, household: 730, mortgage: 0, credit: 0 });
+    const allocation = rolledPage.context().recommendation.paydayAllocation;
+    assert.deepEqual([jan1View.fromTodayFunding.status, jan1View.fromTodayFunding.contribution, jan1View.fromTodayFunding.availableNow ?? null,
+      jan1View.paydaySweep, allocation.weeklyCap, allocation.spendPermission], ['unavailable', null, null, null, null, null],
+    'no permission, no amount available now, no sweep, no weekly cap');
+    assert.equal(jan1View.stackSummary.surplus.amount, 3143.43, 'the planned Surplus of the new period: 2027 pay less the Budget');
+    assert.equal(jan1View.stackSummary.bills.paid, 0, 'as on the ordinary morning: that reading holds no paid bill of the new period');
 
     // 2027 pay on the rolled Jan 1 view and Jan 15 view uses the 2027 CRA table.
     const jan1Payroll = jan1View.income.filter(row => row.id === 'payroll');
@@ -354,9 +386,26 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
     assert.equal(jan15Payroll[0].incomeRegime, '2027-estimated');
 
     // Old 2026 period stays intact as dated history.
-    assert.equal(dec18View.role, 'past');
+    assert.deepEqual([dec18View.role, dec18View.timelineRole], ['lookback', 'past'], 'finished, as on the ordinary morning');
+    assert.equal(dec18View.fromTodayFunding, undefined, 'a finished period owns no funding of today');
     assert.equal(dec18View.stackSummary.income.total.amount, priorPay);
-    assert.equal(dec18View.stackSummary.surplus.amount, expectedPriorSurplus);
+    assert.equal(dec18View.stackSummary.surplus.amount, 4173.43, 'pay 4,173.43, nothing spent');
+
+    // The same with one purchase of 212.40 in the old period: it comes off exactly once, 4,173.43 - 212.40 = 3,961.03. While the period ran
+    // it was inside the Budget of 730: 3,443.43.
+    delete require.cache[refreshPath];
+    const spending = require(refreshPath), SPENT = 212.40;
+    now = BEFORE_MIDNIGHT;
+    mock.payload(reading(now, { spent: SPENT }));
+    const spentPage = await render(await spending.serve(canonical, env(), { forceRefresh: true }));
+    assert.equal(chip(spentPage, OLD_PAYDAY).amount, '+$3,443.43', 'while it ran');
+    now = JAN1_MIDNIGHT;
+    mock.payload(reading(ONE_SEC_BEFORE_MIDNIGHT, { depositDate: OLD_YEAR_END, depositAmount: jan1.net, endDate: JAN1_PAYDAY, spent: SPENT }));
+    const spentHeld = JSON.parse(JSON.stringify(await spending.serve(canonical, env(), { forceRefresh: true })));
+    assert.equal(spentHeld.liveOverlay.retainedRefresh?.attempt?.reason, 'current-plan-withheld');
+    const spentRolled = await render(spentHeld);
+    assert.equal(chip(spentRolled, OLD_PAYDAY).amount, '+$3,961.03', 'the purchase comes off once');
+    assert.equal(chip(spentRolled, JAN1_PAYDAY).amount, '+$3,143.43', 'and not off the new period');
 
     // Controls: an attempt before midnight or without attemptedAt cannot roll.
     const staleAttempt = structuredClone(rolledData);
@@ -386,16 +435,17 @@ async function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay
   const BILLS_AFTER_PRIOR = roundCent(OPEN_BILLS + priorPay);
   const BILLS_AFTER_BOTH = roundCent(OPEN_BILLS + priorPay + jan1.net);
 
-  // Hand-derived cash chain (no bills/spending in this isolated world):
-  //   Jan 1 close  = Bills cash after both paycheques (counted once)
-  //   Jan 15 open  = Bills before Jan 1 pay (after sweeping Jan 1 surplus = jan1.net)
-  //   Jan 15 sweep = Jan 15 open + Jan 15 pay
-  //   Jan 15 savings closing: stock = OPEN_SAVINGS + jan1.net, operatingCash = Jan 15 sweep
-  //   Jan 29 savings closing: stock = OPEN_SAVINGS + jan1.net + Jan 15 sweep, operatingCash = jan29.net
-  //   Total household cash at Jan 29 close = OPEN_SAVINGS + OPEN_BILLS + priorPay + jan1 + jan15 + jan29.
-  const expectedJan15Opening = BILLS_AFTER_PRIOR;
+  // Hand-derived cash chain (no bills, budget, annual savings or cash floor in this isolated world, so nothing is held back):
+  //   Jan 1 close  = Bills cash after both paycheques (counted once) = BILLS_AFTER_BOTH
+  //   Jan 15 morning: the payday sweep moves everything left in Bills to Savings (the whole Jan 1 close, not only the Jan 1 pay;
+  //     the older leftover was never swept, so it goes too), so the Jan 15 opening is 0
+  //   Jan 15 sweep (moved on Jan 29) = Jan 15 open 0 + Jan 15 pay
+  //   Jan 15 savings closing: stock = OPEN_SAVINGS + BILLS_AFTER_BOTH, operatingCash = Jan 15 sweep
+  //   Jan 29 savings closing: stock = that stock + Jan 15 sweep, operatingCash = jan29.net
+  //   Total household cash at Jan 29 close = OPEN_SAVINGS + OPEN_BILLS + priorPay + jan1 + jan15 + jan29 (unchanged: cash only moves between accounts).
+  const expectedJan15Opening = 0;
   const expectedJan15Sweep = roundCent(expectedJan15Opening + jan15.net);
-  const expectedC15Stock = roundCent(OPEN_SAVINGS + jan1.net);
+  const expectedC15Stock = roundCent(OPEN_SAVINGS + BILLS_AFTER_BOTH);
   const expectedC15Op = expectedJan15Sweep;
   const expectedC29Stock = roundCent(expectedC15Stock + expectedJan15Sweep);
   const expectedC29Total = roundCent(OPEN_SAVINGS + BILLS_AFTER_BOTH + jan15.net + jan29.net);
@@ -569,9 +619,10 @@ async function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay
     assert.equal(payroll.actual, null);
     assert.equal(payroll.depositStatus, 'to-confirm');
     assert.equal(payroll.businessDaysLate, 2);
-    assert.ok(view.stackSummary.income.total.amount === null && view.stackSummary.surplus.amount === null,
-      'an overdue payroll without a receipt withholds Stack Income and Surplus in either year');
-    assert.equal(chip(page, start).amount, '—');
+    // Late pay shows the figure (D122): income counts what the bank has really received. By hand: 0 received, no bills, no Budget: Surplus 0.
+    assert.deepEqual([view.stackSummary.income.total.amount, view.stackSummary.surplus.amount], [null, 0],
+      'an overdue payroll without a receipt supplies no Stack Income, and Surplus counts nothing for it, in either year');
+    assert.equal(chip(page, start).amount, '$0');
   }
   // December control and the January rollover of the same business-day rule.
   const decemberLate = runWorld(null, { asOf: '2026-12-22', bills: OPEN_BILLS, priorPosted: false });

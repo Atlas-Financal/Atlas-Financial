@@ -54,7 +54,10 @@ ok(state.status !== 'unavailable', 'card minimum state stays available', state.s
 ok(Array.isArray(state.issues) && state.issues.length === 0, 'no card minimum issue codes', JSON.stringify(state.issues));
 
 const prod = novemberRow(data.plan);
-ok(prod.r.weekly != null, 'the weekly figure is still published');
+// fix 6a: with no live funding evidence no spend permission or weekly cap is published; the solver beside it still answers.
+ok(Number.isFinite(F.recommendWeekly(data.plan, NOW, { debts: data.debts })), 'the weekly figure still has an answer');
+ok(prod.r.weekly === null && prod.r.payPeriodViews.find(v => v.role === 'active').fromTodayFunding.status === 'unavailable',
+  'no weekly cap is published without live funding evidence');
 ok(prod.hit.length === 1, 'one mbna-auto30 bill row on 2026-11-30', String(prod.hit.length));
 if (prod.hit.length === 1) {
   const { v, b } = prod.hit[0];

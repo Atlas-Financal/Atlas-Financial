@@ -11,7 +11,12 @@ module.exports = function bindProviderObserveBills({
   SETTLES_WHEN_EXACT_SCHEDULED_AMOUNT,
   SETTLES_WHEN_SCHEDULE_TRUST_ON_DUE,
   atlasAccountRole,
+  billCandidateConflicts,
   billDebitAmountConsistent,
+  billDebitPlausibleForRule,
+  billPaymentIsItsOwn,
+  NOT_HELD,
+  withKeptNo,
   calendarDaysBetween,
   candidateTransactionIds,
   categoryNameConfirmed,
@@ -456,8 +461,38 @@ function nearDueIdentityRules(opts, plan) {
     && rulePayeePatterns(rule).length > 0
     && isBillOrObligationEvent(plan, rule.eventId));
 }
+// Owner rule 2/3 display gate (2026-12-16): a posted merchant-only debit near
+// a due date is held as that bill's candidate only within its reach and with
+// supporting payment history in the collapsed rows or the 200-day history read
+// (BP3), at an amount plausible for the bill; a specific recurring link holds
+// within the same reach. Name plus timing alone stays ordinary spending. A merchant-
+// only debit is also not held when a plausible same-payee sibling bill in the
+// owner window conflicts (siblingConflict: the matcher's billCandidateConflicts,
+// BP4): the debit then stays in Other, as on the exact day.
+function ownerNearDueHoldAllowed(tx, rule, plan, collapsed, scheduledAmount, siblingConflict) {
+  if (!tx || !rule) return false;
+  const tier = transactionIdentityEvidence(tx, rule);
+  if (tier === 'recurring' || tier === 'item-note' || tier === 'category') return true;
+  const linked = tx.recurringId == null ? '' : String(tx.recurringId).trim();
+  if (linked && ruleLunchMoneyRecurringIds(rule).map(String).includes(linked)) return true;
+  if (siblingConflict && siblingConflict()) return false;
+  for (const prior of collapsed || []) {
+    if (!prior || prior === tx || prior.pending === true) continue;
+    if (String(prior.providerTransactionId) === String(tx.providerTransactionId)) continue;
+    if (String(prior.providerAccountId) !== String(tx.providerAccountId)) continue;
+    if (!(parseIsoDate(prior.date) && prior.date < tx.date)) continue;
+    if (!matchesIdentityFields(prior, rule)) continue;
+    const priorAmount = lunchMoneyDebitAmount(prior.amount);
+    if (!(Number.isFinite(priorAmount) && priorAmount > 0)) continue;
+    if (!billDebitPlausibleForRule(rule, priorAmount, scheduledAmount)) continue;
+    return true;
+  }
+  return false;
+}
 function nearDueBillCandidateIds(collapsed, opts, linkedLocalIds, existingLocalId, representedActuals) {
   const out = new Map();
+  out.named = new Map(); // unsettled debit -> the ids of the bills whose name it bears, whatever account paid and whatever the amount
+  out.linked = new Set(); // those of them that are linked to the bill, by its recurring item or by a note that names it
   // An occurrence already settled by its own matched payment has nothing to
   // confirm: a second identity debit near it stays ordinary spending. A
   // pending-only row (pendingOnlyBillActuals, pending: true) is linked
@@ -465,7 +500,8 @@ function nearDueBillCandidateIds(collapsed, opts, linkedLocalIds, existingLocalI
   // debit near it (typically that pending charge posting days later without a
   // provider link) is still held To confirm on the bill. Counting it as
   // spending while the bill is reserved would deduct the payment twice.
-  const settled = new Set((representedActuals || []).filter(row => row && row.id && row.date && row.pending !== true)
+  // A pending payment that pays its bill (OD-089) settles it: an equal debit beside it with no link to it is a second one, and counts.
+  const settled = new Set((representedActuals || []).filter(row => row && row.id && row.date && (row.pending !== true || row.sortedPending === true))
     .map(row => row.id + '@' + row.date));
   // The occurrences only a pending-only row stands on. A debit held To confirm
   // on one of them carries pendingOnlyOccurrence: the pending copy and the
@@ -512,6 +548,10 @@ function nearDueBillCandidateIds(collapsed, opts, linkedLocalIds, existingLocalI
   const mapDoc = opts && opts.accountMap;
   const rules = nearDueIdentityRules(opts, plan);
   if (!plan || !rules.length) return out;
+  const siblingRules = stampRuleSetClaims(opts && opts.identityRules).filter(Boolean);
+  const planBillIds = new Set(((plan && plan.bills) || []).map(row => row && row.id));
+  const siblingInput = { plan, accountMap: mapDoc, transactions: collapsed || [],
+    billHistoryTransactions: (opts && opts.billHistoryTransactions) || [] };
   // Posted household-cash debits that pass every gate below except date.
   const eligibleDebit = new Map();
   // Lead ruling 2026-11-19 (BACKLOG, from #1319): a lone pending identity
@@ -529,6 +569,12 @@ function nearDueBillCandidateIds(collapsed, opts, linkedLocalIds, existingLocalI
   const futurePosted = new Set();
   const competingRow = date => !observedOn || date <= observedOn;
   for (const tx of collapsed || []) {
+    const debitId = tx && lunchMoneyDebitAmount(tx.amount) > 0 ? existingLocalId(tx.providerTransactionId) : null;
+    if (debitId && !(linkedLocalIds && linkedLocalIds.has(debitId))) {
+      const ids = rules.filter(rule => planBillIds.has(rule.eventId) && matchesIdentityFields(tx, rule)).map(rule => rule.eventId);
+      if (ids.length) out.named.set(debitId, [...new Set(ids)]);
+      if (rules.some(rule => ids.includes(rule.eventId) && ['recurring', 'item-note'].includes(transactionIdentityEvidence(tx, rule)))) out.linked.add(debitId);
+    }
     if (tx && tx.pending === true) {
       if (tx.contradictoryEvidence === true || tx.pendingPostedAmbiguous === true) continue;
       const localId = existingLocalId(tx.providerTransactionId);
@@ -571,14 +617,40 @@ function nearDueBillCandidateIds(collapsed, opts, linkedLocalIds, existingLocalI
       const near = nearestBillOccurrence(plan, rule.eventId, date);
       if (near && near.off <= near.reach && competingRow(date)) postedNear.add(rule.eventId + '@' + near.date);
       // Same-day identity is the matcher's to settle or leave ambiguous.
-      if (!near || near.off < 1 || near.off > near.reach) continue;
-      found.push({ id: rule.eventId, date: near.date, offsetDays: near.offsetDays });
+      // Operating Manual, month end: a bill stays in its own due period. Posted after a later payday, its payment is still held on it.
+      const late = !!near && near.offsetDays > near.reach && planBillIds.has(rule.eventId) && !!window && near.date >= window.startDate
+        && near.date < (Forecast.spendingCycle(plan, date) || {}).start;
+      if (!near || near.off < 1 || near.off > near.reach && !late) continue;
+      found.push({ id: rule.eventId, date: near.date, offsetDays: near.offsetDays, ...(late ? { late } : {}) });
     }
     const unique = found.filter((f, i, all) => all.findIndex(g => g.id === f.id && g.date === f.date) === i)
-      .filter(f => !settled.has(f.id + '@' + f.date) && !insideOpening(f.id, f.date)
-        && (!pendingOnly.has(f.id + '@' + f.date) || pendingCopyOf(f.id + '@' + f.date, amount))
-        && billDebitAmountConsistent(rules.find(rule => rule.eventId === f.id), amount,
-          (scheduledOccurrence(plan, f.id, f.date)[0] || {}).amount));
+      .filter(f => {
+        if (settled.has(f.id + '@' + f.date) || insideOpening(f.id, f.date)) return false;
+        const scheduledAmount = (scheduledOccurrence(plan, f.id, f.date)[0] || {}).amount;
+        const billRule = rules.find(rule => rule.eventId === f.id);
+        if (!billDebitAmountConsistent(billRule, amount, scheduledAmount)
+          && !billDebitPlausibleForRule(billRule, amount, scheduledAmount)) return false;
+        // Pending-copy holds keep their incumbent path (#1315); every other
+        // posted hold obeys the owner two-day plus history/link gate.
+        if (pendingOnly.has(f.id + '@' + f.date) && pendingCopyOf(f.id + '@' + f.date, amount)) return true;
+        if (pendingOnly.has(f.id + '@' + f.date)) return false;
+        // Rule 3 settles within two days. A day further (near.reach) the bill stays due, and its tied payment is held on it:
+        // left in Other spending it would be counted beside the reserve (BILL-02, BILL-04). Paid short, it is held the same way.
+        // Neither is held by the payee alone where the shop also sells other things.
+        const known = history => (Math.abs(f.offsetDays) <= 2 && billDebitAmountConsistent(billRule, amount, scheduledAmount)
+            || billPaymentIsItsOwn(billRule, tx, { plan, transactions: collapsed, billHistoryTransactions: history }))
+          && ownerNearDueHoldAllowed(tx, billRule, plan, (collapsed || []).concat(history), scheduledAmount,
+            () => billCandidateConflicts({ ...siblingInput, billHistoryTransactions: history }, siblingRules, planBillIds,
+              billRule, tx, amount, f.date, scheduledAmount, null));
+        // The 200-day history is never in a saved copy of the reading. Where it decides a late payment, its answer is, under a name no
+        // bill has, so that no settlement reads it.
+        const history = opts.billHistoryTransactions || [], answer = { billId: 'held:' + f.id, date: f.date, usual: null, paid: null,
+          ids: [String(tx.providerTransactionId)] }, kept = opts.billPieces?.get(answer.ids[0]);
+        if (kept && kept.billId === answer.billId && kept.date === answer.date) return true;
+        const held = withKeptNo({ billPieces: opts.billPieces, refusals: history.length ? opts.heldAnswers : null, billHistoryTransactions: history }, NOT_HELD, f.id, tx, f.date, from => known(from.billHistoryTransactions));
+        if (held && f.late && opts.heldAnswers && !known([])) opts.heldAnswers.push(answer);
+        return held;
+      });
     if (unique.length === 1) {
       out.set(localId, pendingOnly.has(unique[0].id + '@' + unique[0].date)
         ? { ...unique[0], pendingOnlyOccurrence: true } : unique[0]);
@@ -693,6 +765,12 @@ function nearDueBillCandidateIds(collapsed, opts, linkedLocalIds, existingLocalI
     if (settledNow.has(key) || insideOpeningNow(f.id, f.date) || pendingOnlyNow.has(key)) continue;
     if (!billDebitAmountConsistent(rules.find(rule => rule.eventId === f.id), c.amount,
       (scheduledOccurrence(plan, f.id, f.date)[0] || {}).amount)) continue;
+    // TL ruling 2026-12-18 (as pendingOnlyBillActuals): a pending debit more than the cent above the plan is no payment of this
+    // occurrence, and a name alone never settles a bill. It is not held: it is spent once (Budget row, else Other spending) and the
+    // bill stays due, so no money is counted nowhere. At or below the plan the one amount is the reserve's, counted once there.
+    // A debit carrying the ledger's "bill paid: <item>" note never gets here: pendingOnlyBillActuals links it as that bill's payment.
+    const reserve = Math.abs(Number((scheduledOccurrence(plan, f.id, f.date)[0] || {}).amount));
+    if (Number.isFinite(reserve) && reserve > 0 && c.amount > reserve + IDENTITY_AMOUNT_EPSILON) continue;
     out.set(c.localId, { id: f.id, date: f.date, offsetDays: f.offsetDays, pendingDebit: true });
   }
   return out;
@@ -821,6 +899,11 @@ function linkedBillMisfitIds(collapsed, opts, linkedLocalIds, existingLocalId) {
     if (!localId || (linkedLocalIds && linkedLocalIds.has(localId))) continue;
     const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
     const items = noteItemNames(tx.notes);
+    const conflict = opts.conflictingBillLinks?.get(tx);
+    if (conflict) {
+      out.set(localId, { ...conflict, label: billLabel(conflict.id), otherLabel: billLabel(conflict.otherId), check: 'links disagree' });
+      continue;
+    }
     const byRecurring = rules.filter(rule => linkedTo && ruleLunchMoneyRecurringIds(rule).includes(linkedTo));
     const byItem = rules.filter(rule => items.length === 1 && ruleLunchMoneyItemNames(rule).includes(items[0]));
     const owners = byRecurring.concat(byItem.filter(rule => !byRecurring.includes(rule)));
@@ -898,6 +981,30 @@ function linkedBillAmountFits(rule, amount, scheduled) {
   return billDebitAmountConsistent(rule, amount, scheduled[0].amount);
 }
 
+// TL ruling 2026-12-18 (N2, rule 17): a pending debit from the rule's account that carries the ledger's item note or recurring link is
+// that bill's payment whatever its date. In its window the matcher links it; here one dated off the window but inside the near-due reach
+// of one occurrence links the same way (it names exactly one plan bill, the matcher's own amount gate holds), so it is a pending
+// payment of that occurrence (counted once, the bill stays due) and not a near-due hold or ordinary spending.
+function noteNearBillHit(tx, mapping, rules, plan) {
+  const date = parseIsoDate(tx.date);
+  const amount = lunchMoneyDebitAmount(tx.amount);
+  if (!date || !(amount > 0) || !mapping || !mapping.canonical) return null;
+  const found = [];
+  for (const rule of rules) {
+    if (!rule || rule.direction !== 'debit' || rule.transactionKind === 'transfer' || rule.settlesWhen || rule.sameAccountSplitLegs === true) continue;
+    if (rule.atlasAccountId !== mapping.canonical.id || !isBillOrObligationEvent(plan, rule.eventId)) continue;
+    if (!['item-note', 'recurring'].includes(transactionIdentityEvidence(tx, rule)) || !ruleCurrencyQualified(tx, rule)) continue;
+    const near = nearestBillOccurrence(plan, rule.eventId, date);
+    if (!near || near.off < 1 || near.off > near.reach) continue;
+    const planned = (scheduledOccurrence(plan, rule.eventId, near.date)[0] || {}).amount;
+    if (!(amount <= Math.abs(planned)) && !billDebitAmountConsistent(rule, amount, planned)) continue;
+    found.push({ id: rule.eventId, date: near.date, postingDate: tx.date, providerTransactionId: tx.providerTransactionId,
+      providerAccountId: tx.providerAccountId, direction: 'debit', identityEvidence: 'item-note', observedAmount: amount,
+      atlasAccountId: mapping.canonical.id, settlesWhen: null });
+  }
+  return found.length === 1 ? found[0] : null;
+}
+
 function pendingOnlyBillActuals(collapsed, opts, representedActuals, existingLocalId) {
   const window = opts && opts.transactionWindow;
   if (window && window.complete === false) return [];
@@ -942,28 +1049,34 @@ function pendingOnlyBillActuals(collapsed, opts, representedActuals, existingLoc
       // settlement: only a posted debit settles it (#918 review).
       && hit.lateWindow !== true
       && isBillOrObligationEvent(plan, hit.id));
+    if (!hits.length) {
+      const noteHit = noteNearBillHit(tx, mapping, rules, plan);
+      if (noteHit) hits.push(noteHit);
+    }
     if (hits.length !== 1) continue;
     const key = hits[0].id + '@' + hits[0].date;
     if (taken.has(key)) continue;
     const localId = existingLocalId(hits[0].providerTransactionId);
     if (!localId) continue;
-    const rule = rules.find(item => item && item.eventId === hits[0].id);
-    const evidence = transactionIdentityEvidence(tx, rule);
-    // The ledger sort already on the row (transactionIdentityEvidence): a recurring link, or an item or
-    // "bill paid:" note. A payee match alone is not that sort, and neither is a category alone (pending-twin-counts-once case 1).
-    // Only the debit's own account shows who paid (#1916): a pending debit from another account never settles a bill
-    // the Bills account pays.
-    const fromBills = !!(mapping && mapping.canonical && mapping.canonical.id === 'chequing-a');
-    const sorted = fromBills && (evidence === 'recurring' || evidence === 'item-note');
     const householdBill = ((plan && plan.bills) || []).some(bill => bill && bill.id === hits[0].id)
       && !isCardPaidPlanBill(plan, hits[0].id);
     const fellOff = !!(absent && tx.providerTransactionId != null && absent.has(String(tx.providerTransactionId)));
     // A fell-off pre-authorisation is not a payment. Keep the link so the debit is not spent beside the bill.
+    // A pending debit that pays its household bill has its row already (OD-089, pendingBillPayments). One that does not is linked, counted
+    // once and the bill stays due.
     let disposition = null;
     if (householdBill && fellOff) disposition = 'mismatch';
-    else if (householdBill && !sorted) disposition = 'unsorted';
-    else if (householdBill) disposition = 'sorted';
+    else if (householdBill) disposition = 'unsorted';
     else if (fellOff) continue;
+    // TL ruling 2026-12-18: money leaving the Bills account is never counted nowhere. An unsorted pending debit above the plan
+    // (by more than the cent, as pendingHitIsExactScheduledAmount) is no payment of this occurrence: it stays unlinked, so it is
+    // spent once in its Budget row or Other spending and the bill stays due (errs low). At or below the plan it is the bill's one
+    // payment, counted once there.
+    // TICKFAM4 item 2 (H4): a bill paid by card (or an obligation that is no household bill) has no disposition; the same rule holds for it: a debit above the plan is no payment.
+    if (disposition === 'unsorted' || disposition === null) {
+      const planned = Math.abs(Number((scheduledOccurrence(plan, hits[0].id, hits[0].date)[0] || {}).amount));
+      if (isFinite(planned) && planned > 0 && Math.abs(Number(hits[0].observedAmount)) > planned + IDENTITY_AMOUNT_EPSILON) continue;
+    }
     const list = groups.get(key) || [];
     list.push({ hit: hits[0], localId, disposition });
     groups.set(key, list);
@@ -984,8 +1097,7 @@ function pendingOnlyBillActuals(collapsed, opts, representedActuals, existingLoc
       postedOn: hit.postingDate || hit.date,
       transactionId: list[0].localId,
       pending: true,
-      // Sorted: Forecast counts this pending payment once. Unsorted and mismatch rows stay linked and unpaid.
-      ...(disposition === 'sorted' ? { sortedPending: true } : {}),
+      // Unsorted and mismatch rows stay linked and unpaid.
       ...(disposition === 'unsorted' ? { unsortedPending: true } : {}),
       ...(disposition === 'mismatch' ? { pendingMismatch: true } : {}),
       ...(tie ? { paidTie: true } : {}),
@@ -1512,6 +1624,7 @@ return {
   recurringBillScheduleReview,
   recurringBillSchedules,
   recurringItemAmounts,
+  recurringItemTiming,
   recurringRefusalPlanId,
   recurringUnnamedEntryLooksSanitized,
   sanitizedRecurringEvidence,

@@ -1,9 +1,9 @@
 'use strict';
-/* Lead ruling on #1355 (owner Dale named the mortgage): D2's fixed-amount remainder rule extends to a plain payment
+/* Lead ruling on #1355 (owner owner name N1 named the mortgage): D2's fixed-amount remainder rule extends to a plain payment
  * obligation whose amount is fixed. Rule 17 (#1832): matching payment history NEVER makes an obligation fixed --
- * only a Dale-confirmed recurring item does, and none exists -- so for now no obligation derives fixed from its
+ * only a owner name N1-confirmed recurring item does, and none exists -- so for now no obligation derives fixed from its
  * Lunch Money payment history. The D2 mechanics themselves stay: a served plan row carrying `amountFixed: true`
- * (a future Dale-approved derivation) still keeps its remainder; that is pinned in test-bill-partial-remainder.js
+ * (a future owner name N1-approved derivation) still keeps its remainder; that is pinned in test-bill-partial-remainder.js
  * and in section 3's Forecast guard below. A card minimum (statement
  * occurrences), a capitalising or non-cash leg (the HELOC shape), a once obligation and a sent minimum are never
  * fixed.
@@ -16,6 +16,11 @@
  * $800 payments (Aug 28, Sep 11, Sep 25), which used to derive it fixed and now do not. Oct 9 is the current
  * occurrence, so its own payment never decides. By hand: paid 300 of 800 reads PAID with nothing held; unpaid
  * leaves 800 still due; paid in full leaves 0.
+ *
+ * RP-BILLS re-point (2026-12-19), owner Rule 3 (matching within +/-2 days, amount tolerance opt-in): the mortgage
+ * names no tolerance, so a 300, 500 or 600 debit is not a payment of the 800 occurrence. The part-paid world equals
+ * the unpaid world: still due, actual none, 800 remaining and held by the cash walk. The debit itself is unsorted
+ * household spending (rule 3.3: Other spending holds the paid amount; Surplus may be low, never high).
  *
  * `node test/test-derived-amount-fixed-obligation.js`
  */
@@ -63,40 +68,46 @@ console.log('1. A plain payment obligation is not derived fixed, so no remainder
 {
   const full = world(800), part = world(300), none = world(0);
   ok(!full.fixed && !part.fixed && !none.fixed, 'three completed $800 payments: the mortgage does not derive fixed (history never fixes)');
-  ok(part.row && part.row.status === 'PAID' && part.row.actual === 300 && part.row.remaining === 0 && part.remaining === 0,
-    'paid 300 of 800: PAID, 300 paid, nothing remaining, nothing held', part.row && JSON.stringify([part.row.status, part.row.actual, part.row.remaining, part.remaining]));
+  // RP-BILLS Rule 3: 300 is not the 800 occurrence's payment, so the row equals unpaid: still due, none, 800, 800.
+  ok(part.row && part.row.status === 'still due' && part.row.actual === null && part.row.remaining === 800 && part.remaining === 800,
+    'paid 300 of 800: not matched (Rule 3, no tolerance): still due, none paid, 800 remaining, 800 held', part.row && JSON.stringify([part.row.status, part.row.actual, part.row.remaining, part.remaining]));
   ok(full.row && full.row.status === 'PAID' && full.row.remaining === 0 && full.remaining === 0, 'paid in full: PAID, nothing held');
   ok(none.row && none.row.status === 'still due' && none.remaining === 800, 'unpaid: still due for 800, as before');
-  // Nothing is held for a part payment, so the cash walk opens the same as paid in full; the unpaid world holds 800.
-  ok(Math.abs(part.day0 - full.day0) < 1e-9, 'part-paid opens on the same cash as paid in full: no remainder is held',
-    `${part.day0} vs ${full.day0}`);
+  // RP-BILLS Rule 3: the full 800 is still held for a 300 debit, so the cash walk opens exactly as unpaid, below paid in full.
+  ok(Math.abs(part.day0 - none.day0) < 1e-9 && part.day0 < full.day0,
+    'part-paid opens on the same cash as unpaid (800 still held), below paid in full (Rule 3)',
+    `${part.day0} vs unpaid ${none.day0} vs full ${full.day0}`);
   const noDebts = world(300, { withDebts: false });
   ok(Math.abs(noDebts.day0 - part.day0) < 1e-9, 'the same hold with and without debts: the debt walk\'s cap does not count the payment twice',
     `${noDebts.day0} vs ${part.day0}`);
 }
 
-console.log('1b. With debts supplied, cash holds nothing for a part-paid obligation (Rule 17, #1832)');
+console.log('1b. With debts supplied, a part debit is not the obligation\'s payment (RP-BILLS: owner Rule 3)');
 {
-  // By hand: paid 300, 500 or 600 of 800 all read PAID with nothing remaining; the cash walk holds nothing for any
-  // of them, and the row holds nothing either.
+  // RP-BILLS by hand: paid 300, 500 or 600 of 800 none match (no tolerance), so each row is still due with 800
+  // remaining, the cash walk holds the full 800 for the Oct 9 occurrence, and the debit sits in Other spending at its
+  // own amount (rule 3.3).
   for (const [paid] of [[300], [500], [600]]) {
     const s = world(paid);
-    ok(s.row && s.row.status === 'PAID' && s.row.remaining === 0
-      && JSON.stringify(s.held) === JSON.stringify([]) && s.remaining === 0,
-      `paid ${paid} of 800: PAID, nothing remaining, cash holds nothing`,
-      JSON.stringify([s.row && s.row.remaining, s.held, s.remaining]));
+    const p = s.rec.defaultView.calendarPeriods.find(x => x.start <= '2026-10-14' && x.end >= '2026-10-14');
+    const other = ((p && p.householdBudget) || []).find(r => r && r.otherSpending);
+    ok(s.row && s.row.status === 'still due' && s.row.remaining === 800
+      && JSON.stringify(s.held) === JSON.stringify([800]) && s.remaining === 800 && other && other.spent === paid,
+      `paid ${paid} of 800: still due, 800 remaining, cash holds 800, Other spending ${paid} (Rule 3, 3.3)`,
+      JSON.stringify([s.row && s.row.status, s.row && s.row.remaining, s.held, s.remaining, other && other.spent]));
   }
 }
 
 console.log('2. Without the derivation, the incumbent reading stands');
 {
   const noHistory = world(300, { history: null });
-  ok(!noHistory.fixed && noHistory.row && noHistory.row.status === 'PAID' && noHistory.remaining === 0,
-    'no history read: not fixed, paid 300 reads PAID and nothing is held (today\'s behaviour)');
+  // RP-BILLS Rule 3 (and Rule 2: no history): the 300 settles nothing; 800 stays due.
+  ok(!noHistory.fixed && noHistory.row && noHistory.row.status === 'still due' && noHistory.remaining === 800,
+    'no history read: not fixed, paid 300 settles nothing and 800 stays due (Rule 3)');
   const varies = world(300, { history: [pay(800, '2026-08-28'), pay(750, '2026-09-11'), pay(800, '2026-09-25')] });
-  ok(!varies.fixed && varies.row.status === 'PAID', 'a history that varies (750 once): not fixed, PAID');
+  ok(!varies.fixed && varies.row.status === 'still due' && varies.remaining === 800, 'a history that varies (750 once): not fixed, 800 still due (Rule 3)');
   const hand = world(300, { history: null, obligation: { ...MORTGAGE, amountFixed: true } });
-  ok(!hand.fixed && hand.row.status === 'PAID', 'a hand amountFixed mark on the obligation is dropped: PAID');
+  ok(!hand.fixed && hand.row.status === 'still due' && hand.remaining === 800, 'a hand amountFixed mark on the obligation is dropped: 800 still due (Rule 3)');
 }
 
 console.log('3. Obligations that are never fixed');

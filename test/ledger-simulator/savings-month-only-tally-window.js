@@ -174,7 +174,9 @@ async function proveSavingsMonthOnlyTallyWindow() {
   // the month-end extension is never reached and nothing is counted: Spent, Goal and Remaining stay dashes and the claim is withheld.
   for (const mismatch of [{ when: 'October 2026', occurrence: '2026-11-15' }, { when: 'November 2026', occurrence: '2026-10-15' }]) {
     const other = await show({ ...mismatch, bought: '2026-10-30', read: '2026-10-31' });
-    assert.deepEqual([other.spent, other.goal, other.remaining, other.listed, other.claim], ['\u2014', '\u2014', '\u2014', false, [null, null]],
+    // RP-SAVINGS re-point (owner decision: a missing source shows the last known or planned value, Atlas must not go blank; 3.1-2 plan is
+    // separate from cash): the Goal is the plan's own 251.85 and stays shown; the unresolved tally keeps Spent, Remaining and the claim withheld (3.1-1).
+    assert.deepEqual([other.spent, other.goal, other.remaining, other.listed, other.claim], ['\u2014', '$251.85', '\u2014', false, [null, null]],
       'an occurrence in a different month from the goal wording is unresolved: no month-end window');
   }
 

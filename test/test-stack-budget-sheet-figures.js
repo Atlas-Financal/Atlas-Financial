@@ -3,11 +3,15 @@
  * (C1 S4 B1: the replacement proof for the classic Household Budget markup assertions about Spent, Planned and
  * Remaining, which retire with the classic page).
  *
- *   1. hand-built rows: spent / budget in the headline and Left (or Over) as published, to the whole dollar;
+ *   1. hand-built rows: spent / budget in the headline and Over (only when over budget) as published, to the whole dollar, and
+ *      never a Left row (the manual says not to show one);
  *   2. a figure Forecast did not publish prints nothing: never $0, and never a number made from other data (the live
  *      overlay's transactions, a recon list) when Spent is withheld; a published $0 prints $0;
+ *      RP-BUDGET re-point (rule 3.1-1, uncertainty stays local: unsupported amounts show a dash, zero only when
+ *      verified): an unpublished Spent in the headline is now the dash (role="img", aria-label "not available"),
+ *      never an empty slot and never $0. The budget and Over slots are unchanged (nothing printed when unpublished).
  *   3. on every invented figures input, every household budget row of every pay period: the printed Spent, budget and
- *      Left or Over equal the published values; a completed period needs a saved close for its target. Formatting
+ *      Over equal the published values; a completed period needs a saved close for its target. Formatting
  *      is independent (whole dollars, half away from zero);
  *   4. mutation: the sheet source with each figure-affecting break fails this test (so the proof can fail).
  *
@@ -44,11 +48,16 @@ const whole = v => {
   const text = '$' + dollars.toLocaleString('en-CA');
   return dollars === 0 ? text : (v < 0 ? '−' : '') + text;
 };
-// What the sheet printed: the headline's Spent and budget, and the one row below it (Left or Over).
+// 3.1-1: the headline Spent of an unpublished figure is the dash, not '' and not $0.
+const spentWhole = v => (typeof v === 'number' && Number.isFinite(v)) ? whole(v) : '—';
+// What the sheet printed: the headline's Spent and budget, and the rows below it (Over, or none).
 function printed(html) {
-  const big = /<div class="stack-sheet-big stack-n"><span[^>]*>([^<]*)<\/span>(?:<i[^>]*> \/ ([^<]*)<\/i>)?<\/div>/.exec(html);
+  // The headline Spent is either plain text or the 3.1-1 dash (<span role="img" aria-label="not available">—</span>).
+  const big = /<div class="stack-sheet-big stack-n"><span[^>]*>(?:<span role="img" aria-label="not available">(—)<\/span>|([^<]*))<\/span>(?:<i[^>]*> \/ ([^<]*)<\/i>)?<\/div>/.exec(html);
   const dts = [...html.matchAll(/<div><dt[^>]*>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd><\/div>/g)].map(m => [m[1], m[2]]);
-  return { spent: big ? big[1] : null, budget: big ? (big[2] == null ? '' : big[2]) : null, rows: dts };
+  const spent = big ? (big[1] ?? big[2]) : null;
+  const spentMarkup = big?.[1] === '—' ? 'marked-dash' : spent === '—' ? 'plain-dash' : 'text';
+  return { spent, spentMarkup, budget: big ? (big[3] ?? '') : null, rows: dts };
 }
 const view = (rows, over = {}) => Object.assign({ start: '2031-03-01', householdBudget: rows }, over);
 const row = (over = {}) => Object.assign({ id: 'groceries', label: 'Groceries', spent: 75.75, planned: 500, remaining: 424.25, overspend: 0 }, over);
@@ -56,8 +65,8 @@ const expected = (r, v) => {
   const over = typeof r.overspend === 'number' && r.overspend > 0;
   const completed = [v.role, v.timelineRole].some(kind => kind === 'lookback' || kind === 'past') || v.lookback === true;
   const budget = completed && v.capturedClose?.source !== 'period-history' ? '' : whole(r.planned);
-  return { spent: whole(r.spent), budget,
-    rows: over ? [['Over', whole(r.overspend)]] : (whole(r.remaining) ? [['Left', whole(r.remaining)]] : []) };
+  return { spent: spentWhole(r.spent), spentMarkup: spentWhole(r.spent) === '—' ? 'marked-dash' : 'text', budget,
+    rows: over ? [['Over', whole(r.overspend)]] : [] }; // never a Left row (manual 10.2)
 };
 
 // Every claim of this test, as a list of problems for a given sheet source ([] means the sheet printed exactly what
@@ -85,6 +94,7 @@ function problems(sheetSource) {
   // A category with no planned allowance must still show the published
   // spending and overage; zero is a real plan, not a missing denominator.
   check('zero-plan overspend', row({ spent: 25, planned: 0, remaining: 0, overspend: 25 }));
+  check('Over is the published figure, not Spent minus budget', row({ spent: 600, planned: 500, remaining: 0, overspend: 90 }));
   check('published zero spent', row({ spent: 0, planned: 900, remaining: 900, recon: [] }));
   check('spent withheld (null)', row({ spent: null, planned: 900, remaining: 900, withheldReason: 'coverage lost' }));
   check('no plan published', row({ planned: null, remaining: null }));
@@ -102,7 +112,7 @@ console.log('1. Published rows print as published');
 {
   const win = loadWith(sheetSource); const sheet = sheetFor(win);
   const p = printed(sheet(view([row()]), 'groceries'));
-  ok(p.spent === '$76' && p.budget === '$500' && JSON.stringify(p.rows) === '[["Left","$424"]]', 'Spent, budget and Left print as published, to the whole dollar', JSON.stringify(p));
+  ok(p.spent === '$76' && p.budget === '$500' && p.rows.length === 0, 'Spent and budget print as published, to the whole dollar, with no Left row', JSON.stringify(p));
   const over = printed(sheet(view([row({ spent: 1100, planned: 900, remaining: 0, overspend: 200 })]), 'groceries'));
   ok(JSON.stringify(over.rows) === '[["Over","$200"]]', 'an overspent category prints Over with the published overspend and no Left row', JSON.stringify(over));
   const zeroPlanHtml = sheet(view([row({ spent: 25, planned: 0, remaining: 0, overspend: 25 })]), 'groceries');
@@ -116,14 +126,17 @@ console.log('2. An unpublished figure prints nothing');
 {
   const win = loadWith(sheetSource); const sheet = sheetFor(win);
   const withheld = printed(sheet(view([row({ spent: null, planned: 900, remaining: 900, withheldReason: 'coverage lost' })]), 'groceries'));
-  ok(withheld.spent === '' && withheld.budget === '$900', 'a withheld Spent prints nothing (not $0), beside the published budget', JSON.stringify(withheld));
+  // RP-BUDGET re-point, rule 3.1-1: hand value for an unpublished Spent is the dash, not '' and not $0.
+  ok(withheld.spent === '—' && withheld.spentMarkup === 'marked-dash' && withheld.budget === '$900', 'a withheld Spent prints the dash (not $0, not an empty slot), beside the published budget', JSON.stringify(withheld));
   const overlay = { data: { liveOverlay: { currentPeriodActuals: { transactions: [{ id: 'tx-o', amount: 61.37 }] } } } };
   const html = sheet(view([row({ spent: null, planned: 900, remaining: 900, withheldReason: 'coverage lost' })]), 'groceries', overlay);
+  const plain = html.replace('<span role="img" aria-label="not available">—</span>', '—');
+  ok(printed(plain).spentMarkup === 'plain-dash', 'a plain dash is a distinct rendering shape');
   ok(!/61|\$39|\$839/.test(html.replace(/<[^>]*>/g, ' ')), 'no number made from the live overlay\'s transactions appears when Spent is withheld');
   const zero = printed(sheet(view([row({ spent: 0, planned: 900, remaining: 900, recon: [] })]), 'groceries'));
   ok(zero.spent === '$0', 'a published $0 prints $0', JSON.stringify(zero));
   const noPlan = printed(sheet(view([row({ planned: null, remaining: null })]), 'groceries'));
-  ok(noPlan.budget === '' && noPlan.rows.length === 0, 'an unpublished budget and Left print nothing', JSON.stringify(noPlan));
+  ok(noPlan.budget === '' && noPlan.rows.length === 0, 'an unpublished budget prints nothing', JSON.stringify(noPlan));
 }
 
 console.log('3. Every household budget row on every invented figures input');
@@ -164,12 +177,14 @@ console.log('4. The proof can fail');
     ['the target hidden even for a captured period', "v.capturedClose?.source === 'period-history'", "false"],
     ['Spent drawn from the plan', 'esc(money(item.spent))', 'esc(money(item.planned))'],
     ['the budget drawn from Spent', '/ ${esc(money(item.planned))}', '/ ${esc(money(item.spent))}'],
-    ['Left drawn from Spent', "row('Left', money(item.remaining), rest)", "row('Left', money(item.spent), rest)"],
+    ['the Left row brought back', "(over ? row('Over', money(item.overspend), rest) : '')", "(over ? row('Over', money(item.overspend), rest) : row('Left', money(item.remaining), rest))"],
     ['Over drawn from the remaining', "row('Over', money(item.overspend), rest)", "row('Over', money(item.remaining), rest)"],
-    ['Left worked out as budget minus Spent instead of the published figure', "row('Left', money(item.remaining), rest)", "row('Left', money(item.planned - item.spent), rest)"],
-    ['an unpublished Spent printed as $0', 'esc(money(item.spent))', 'esc(money(item.spent || 0))'],
-    ['Over and Left swapped', "(over ? row('Over', money(item.overspend), rest) : row('Left', money(item.remaining), rest))",
-      "(over ? row('Left', money(item.remaining), rest) : row('Over', money(item.overspend), rest))"],
+    ['Over worked out as Spent minus budget instead of the published figure', "row('Over', money(item.overspend), rest)", "row('Over', money(item.spent - item.planned), rest)"],
+    // RP-BUDGET re-point (3.1-1): the Spent slot is guarded by num(item.spent) ? … : DASH, so the $0 break is made on the guard.
+    ['an unpublished Spent printed as $0', 'num(item.spent) ? esc(money(item.spent)) : DASH', 'esc(money(item.spent || 0))'],
+    ['an unpublished Spent printed as an empty slot (3.1-1)', 'num(item.spent) ? esc(money(item.spent)) : DASH', "num(item.spent) ? esc(money(item.spent)) : ''"],
+    ['an unpublished Spent printed as a plain dash', 'num(item.spent) ? esc(money(item.spent)) : DASH', "num(item.spent) ? esc(money(item.spent)) : '—'"],
+    ['Over printed for a category within its budget', "(over ? row('Over', money(item.overspend), rest) : '')", "row('Over', money(item.overspend), rest)"],
     ['Over suppressed when the plan is zero', 'const over = num(item.overspend) && item.overspend > 0;',
       'const over = num(item.overspend) && item.overspend > 0 && item.planned !== 0;'],
   ];

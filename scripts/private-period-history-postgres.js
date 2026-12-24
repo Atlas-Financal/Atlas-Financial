@@ -212,15 +212,80 @@ const PLAID_FREE_TEXT = ['name', 'merchant_name', 'original_description', 'accou
 const PLAID_NESTED = { location: ['address', 'city', 'store_number'], payment_meta: ['payee', 'payer', 'reference_number', 'ppd_id'],
   counterparties: ['name', 'entity_id', 'website'] };
 const LABEL_KEYS = new Set(['label', 'rangeLabel', 'reason', 'openingSource', 'provider', 'id']);
+// CORE1-r4 R49b: closed fixed vocabulary. A projected value that is EXACTLY one of the words the capture itself writes for
+// that key (a trust tag, basis, kind, state, settlement, status, reason code, the fixed timezone/provider/identity words) is
+// code vocabulary, not provider text, so it is not compared with provider text: a payee, note, tag or account name that
+// happens to be a piece of such a word ("Ted" in "calculated", "Mate" in "estimated", "Lunch" in "lunchmoney") no longer
+// refuses the whole record. Any other value under these keys, and every value under any other key, is scanned as before.
+// The list is explicit and closed; a new word stays scanned until it is added here.
+const FIXED_VOCABULARY = (() => {
+  const words = list => Object.freeze(new Set(list.map(word => word.toLowerCase())));
+  const TRUST = words(['calculated', 'estimated', 'unavailable', 'unknown']);
+  const HOUSEHOLD_TZ = words(['America/Vancouver']);
+  const IDENTITY = words(['balance-after-deductions', 'predicted-ending-balance',
+    'opening-plus-income-minus-bills-budget-and-annual-savings',
+    'opening-plus-income-minus-bills-budget-and-annual-savings-and-card-repayment-adjustment',
+    'opening-plus-income-minus-bills-budget-annual-savings-and-earlier-card-purchase-reserve']);
+  return Object.freeze(Object.assign(Object.create(null), {
+    trust: TRUST, plannedTrust: TRUST, incomeTrust: TRUST, periodBillLoadTrust: TRUST, afterBillsTrust: TRUST,
+    budgetHoldTrust: TRUST, balanceAfterDeductionsTrust: TRUST, plannedPeriodCloseTrust: TRUST,
+    basis: words(['period-formula', 'posted-payday-transfer', 'is_pending-unbounded']),
+    kind: words([...History.KINDS, 'income', 'bill', 'obligation']),
+    closingState: words(['complete-at-capture', 'provisional']),
+    planBasis: words(['first-qualified-opening-day-observation', 'current-policy-reconstruction',
+      'first-observed-original-unavailable', 'see-baseline-revision']),
+    reasons: words(History.REASONS),
+    reason: words([History.PAYDAY_TRANSFER_CORRECTION, 'balance-missing', 'balance-undated', 'balance-ambiguous', 'balance-dates-differ',
+      'currency-unconfirmed']),
+    settlement: words(['estimated', 'not-relied-upon', 'opening', 'received-at-source', 'relied-upon', 'represented', 'unverified', 'upcoming']),
+    settlementBasis: words(['schedule-trust-on-due']),
+    status: words(['arriving', 'complete', 'estimated', 'in opening', 'incomplete', 'PAID', 'pending', 'planned', 'received', 'relied-upon', 'saved',
+      'still due', 'to confirm', 'unavailable', 'unconfirmed', 'unresolved']),
+    confidence: words(['confirmed', 'estimated']),
+    evidenceState: words(['historical', 'live']), role: words(['active', 'lookback']), timelineRole: words(['current', 'past']),
+    rule: words(['household-day']), timezone: HOUSEHOLD_TZ, tz: HOUSEHOLD_TZ, provider: words(['lunchmoney']),
+    openingSource: words(['cutover-opening', 'cutover-walk', 'dated-opening', 'payday-morning', 'snapshot']),
+    identity: IDENTITY, predictedEndingBalanceIdentity: IDENTITY,
+    // The headings Forecast prints itself (public/forecast.js). A ledger category called "Other", "Pay" or "Eat" is a piece
+    // of one and refused every save.
+    label: words(['This Pay Period', 'Next Pay Period', 'Previous Pay Period', 'Other spending', 'Other spending · subtotal']),
+    id: words(['this-pay-period', 'next-pay-period', 'other-spending']),
+  }));
+})();
+// Forecast's fixed budget-row labels (DEFAULT_VIEW_BUDGET_LABELS), on a budget row only.
+const BUDGET_LABELS = new Set(['groceries', 'fuel', 'dog food', 'eating out', 'household', 'dale guilt-free spending',
+  'amanda guilt-free spending', 'other spend', 'shopping']);
+// A calendar range Forecast prints ("Oct 9–Oct 22"), and a past period's id ("past:2026-10-09").
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)';
+const RANGE = new RegExp('^' + MONTH + ' \\d{1,2}–' + MONTH + ' \\d{1,2}$');
+const PAST_ID = /^past:\d{4}-\d{2}-\d{2}$/;
+// The id Atlas itself makes for a reviewed Lunch Money item's bill (provider-observe recurringItemBillsFrom): a fixed word and
+// 12 hex of a one-way digest, never provider text. A payee, note, tag or account that is a piece of "recurring", or a number that is
+// a piece of the hex, refused every save of that period. Only this exact form, as written (not lowercased), only as a row's id: any
+// other id, and the same text anywhere else, is scanned as before.
+const OWN_RECURRING_ID = /^lm-recurring-[0-9a-f]{12}$/;
+// The name Forecast gives the planned close's terms (forecast-period-waterfall.js): a fixed start, then its deductions, each at
+// most once and in this order; the second form is its shorter spelling of a name over 200 characters.
+const CLOSE_IDENTITY = new RegExp('^opening-plus-income-minus-bills-budget-(?:annual-savings-and-earlier-card-purchase-reserve|and-annual-savings)'
+  + '(?:-and-posted-card-payments)?(?:-plus-released-card-minimum)?(?:-and-savings-item-spending)?(?:-and-held-outflow-spending)?'
+  + '(?:-and-manual-card-payment-beyond-minimum)?(?:-and-card-repayment-adjustment)?(?:-and-posted-savings-transfer)?$');
+const SHORT_CLOSE_IDENTITY = new RegExp('^opening\\+income-bills-budget-(?:annual-savings-and-prior-card-reserve|and-annual-savings)'
+  + '(?:-and-posted-card-payments)?(?:\\+released-minimum)?(?:-and-savings-item-spending)?(?:-and-held-outflows)?'
+  + '(?:-and-extra-card-payment)?(?:-and-card-repayment-adjustment)?(?:-and-posted-savings-transfer)?$');
+const fixedVocabulary = ({ key, budgetRow, text, written }) => typeof key === 'string' && (!!FIXED_VOCABULARY[key] && FIXED_VOCABULARY[key].has(text)
+  || key === 'label' && budgetRow && BUDGET_LABELS.has(text) || key === 'id' && budgetRow && text === 'shopping'
+  || (key === 'rangeLabel' || key === 'label') && !budgetRow && RANGE.test(text) || key === 'id' && !budgetRow && PAST_ID.test(text)
+  || key === 'id' && !budgetRow && OWN_RECURRING_ID.test(written)
+  || key === 'identity' && (CLOSE_IDENTITY.test(text) || SHORT_CLOSE_IDENTITY.test(text)));
 function strings(value, out = []) {
   if (typeof value === 'string') out.push(value);
   else if (Array.isArray(value)) value.forEach(item => strings(item, out));
   else if (value && typeof value === 'object') Object.values(value).forEach(item => strings(item, out));
   return out;
 }
-// Projected string values with their key, and whether they sit on a budget row.
+// Projected string values with their key, whether they sit on a budget row, and as they are written.
 function projectedValues(value, key = null, budgetRow = false, out = []) {
-  if (typeof value === 'string') out.push({ key, budgetRow, text: value.toLowerCase() });
+  if (typeof value === 'string') out.push({ key, budgetRow, text: value.toLowerCase(), written: value });
   else if (Array.isArray(value)) value.forEach(item => projectedValues(item, key, budgetRow, out));
   else if (value && typeof value === 'object') for (const [k, v] of Object.entries(value))
     projectedValues(v, k, budgetRow || key === 'householdBudget', out);
@@ -264,8 +329,9 @@ function providerTextLeaks(candidate, content) {
   // the capture that produced the candidate vouches for its commit.
   const { commit, ...engine } = content.engine;
   const scanned = History.isCapturedEngineCommit(candidate, commit) ? { ...content, engine } : content;
-  const values = projectedValues(scanned).filter(({ text }) => !HEX64.test(text) && !DATE.test(text)
-    && !/^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d{3})?z$/.test(text) && !plan.has(text.trim()));
+  const values = projectedValues(scanned).filter(({ key, budgetRow, text, written }) => !HEX64.test(text) && !DATE.test(text)
+    && !/^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d{3})?z$/.test(text) && !plan.has(text.trim())
+    && !fixedVocabulary({ key, budgetRow, text, written })); // CORE1-r4 R49b: the closed fixed vocabulary above
   // Provider text identical to an owner plan string is owner vocabulary.
   const own = list => list.filter(value => !plan.has(value));
   const found = providerText(candidate), free = own(found.free), categories = own(found.categories);

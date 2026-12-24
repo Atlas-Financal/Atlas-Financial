@@ -3,19 +3,25 @@
 // period records to the browser's /data.json as `periodHistory`, so Forecast
 // can reprint a completed pay period as it closed.
 //
-// Same activation switch as capture: off unless ATLAS_PERIOD_HISTORY_CAPTURE
-// is exactly 'on'. withHistory() is synchronous, never throws and never waits on
+// Reads whenever the archive is configured. ATLAS_PERIOD_HISTORY_CAPTURE blocks
+// every write unless it is exactly 'on'. Exactly 'hold' also shows every past
+// period as unavailable and opens no archive; any other value still shows what
+// was already saved. This module only ever reads. withHistory() is synchronous, never throws and never waits on
 // the store: it serves the last completed read (or nothing) and, when that
 // read is older than REFRESH_MS, starts one background read. A failed or slow
 // read leaves the served document exactly as it would be without history.
 // Only the fields Forecast reprints leave the archive.
 const SessionGate = require('./period-history-session-gate');
 const Forecast = require('../public/forecast');
-const { paydayCorrection } = require('./private-period-history');
+const { paydayCorrection, paydayTransferAmount } = require('./private-period-history');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
+const URL_ENV = 'ATLAS_PERIOD_HISTORY_DATABASE_URL';
+const readable = env => !!env && env[FLAG] !== 'hold' && (env[FLAG] === 'on' || (typeof env[URL_ENV] === 'string' && env[URL_ENV].trim() !== ''));
 const REFRESH_MS = 10 * 60 * 1000;
 const READ_TIMEOUT_MS = 60000;
+const PROVISIONAL_TRUST = ['balanceAfterDeductionsTrust', 'afterBillsTrust', 'budgetHoldTrust', 'incomeTrust',
+  'periodBillLoadTrust', 'plannedPeriodCloseTrust'];
 // Leave room within the browser's initial-load deadline after a live refresh.
 const BUDGET_RECOVERY_WAIT_MS = 25000;
 
@@ -28,9 +34,23 @@ function bankBlock(block) {
     accounts: (Array.isArray(block.accounts) ? block.accounts : []).map(row => ({ id: row.id, balance: row.balance,
       evidenceDate: row.evidenceDate })) };
 }
+// No figure of a close saved as provisional is served as settled ("calculated"). A payday transfer it proves is the exception:
+// that transfer is posted whatever else is still open. Display only; the row is unchanged. A close saved as complete is served
+// exactly as it was saved, also one that may still be completed (private-period-history.js closeNotFinal).
+function provisional(content) {
+  const publication = { ...content.publication }, surplus = publication.closeStackSurplus;
+  if (surplus && surplus.basis !== 'posted-payday-transfer' && surplus.trust === 'calculated') {
+    publication.closeStackSurplus = { ...surplus, trust: 'estimated' };
+  }
+  if (paydayTransferAmount(content) === null) for (const key of PROVISIONAL_TRUST) {
+    if (publication[key] === 'calculated') publication[key] = 'estimated';
+  }
+  return { ...content, publication };
+}
 function served(record) {
-  const c = record && record.content;
+  let c = record && record.content;
   if (!c || !c.period || !c.publication) return null;
+  if (c.kind === 'closing' && c.closingState === 'provisional') c = provisional(c);
   return {
     schema: record.schema, capturedAt: record.capturedAt,
     content: { period: c.period, kind: c.kind, asOf: c.asOf ?? null, closingState: c.closingState ?? null,
@@ -44,6 +64,57 @@ function served(record) {
   };
 }
 
+// The saved records behind `list`, as the page is given them: a complete close replaces a provisional one, and a payday
+// correction is merged into its close. A row whose record is empty or not what the list says is left out, unless `whole`: then it is refused.
+async function recordsFrom(store, list, { whole = false } = {}) {
+  const out = [];
+  const closes = new Map();
+  const check = (meta, content) => {
+    if (whole && !(content?.publication && content.kind === meta.kind && content.period?.start === meta.period.start
+      && content.period.end === meta.period.end)) throw Object.assign(new Error('history-record-invalid'), { code: 'history-record-invalid' });
+  };
+  for (const meta of list) {
+    if (meta?.kind === 'actual-correction') {
+      const correction = (await store.read({ revisionId: meta.revisionId }))?.content;
+      check(meta, correction);
+      const close = correction && closes.get(correction.period.start);
+      if (close && close.content.period.end === correction.period.end && paydayCorrection(correction)) {
+        const { balanceAfterDeductions, paydayTransferDate } = correction.publication;
+        // CORE1-r4 R48 (B): the merged correction moves paydayTransferReadAt to the correction's read. The close's own
+        // read time travels as budgetCloseReadAt (the first one, across several corrections), so the page can tell an
+        // archived revision of a posted close from the close itself after a restart, as it does in memory before one.
+        // What the close itself took off travels as originalClose (the first one), for the next period's early card payments.
+        const { budgetCloseReadAt, paydayTransferReadAt, originalClose, ...was } = close.content.publication;
+        close.content.publication = { ...close.content.publication, balanceAfterDeductions,
+          afterHouseholdBudget: balanceAfterDeductions, balanceAfterDeductionsTrust: 'calculated',
+          predictedEndingBalanceTerms: null, paydayTransferDate, paydayTransferReadAt: correction.provenance.fetchedAt,
+          originalClose: originalClose ?? { balanceAfterDeductions: was.balanceAfterDeductions, predictedEndingBalanceTerms: was.predictedEndingBalanceTerms },
+          ...(budgetCloseReadAt ?? paydayTransferReadAt ? { budgetCloseReadAt: budgetCloseReadAt ?? paydayTransferReadAt } : {}) };
+      }
+      continue;
+    }
+    if (!meta || !['closing', 'original', 'first-observed', 'reconstructed', 'plan-amendment'].includes(meta.kind)) continue;
+    const record = await store.read({ revisionId: meta.revisionId });
+    check(meta, record?.content);
+    const row = served(record);
+    if (row) {
+      // A complete close appended after a provisional one is the period's close.
+      const prior = row.content.kind === 'closing' ? closes.get(row.content.period.start) : null;
+      if (prior && prior.content.period.end === row.content.period.end) out.splice(out.indexOf(prior), 1);
+      out.push(row);
+      if (row.content.kind === 'closing') {
+        closes.set(row.content.period.start, row);
+        if (record.content.provenance?.fetchedAt) row.content.publication = {
+          ...row.content.publication, paydayTransferReadAt: record.content.provenance.fetchedAt };
+      }
+    }
+  }
+  return out;
+}
+// The earlier closes for a capture writer. One that is listed but cannot be read stops the save: skipped, this period would be saved
+// as if that one had taken every early card payment off. A period that was never saved is simply not here.
+const earlierCloses = (store, rows) => recordsFrom(store, rows.filter(row => ['closing', 'actual-correction'].includes(row.kind)), { whole: true });
+
 function create({ env = process.env, openStore, clock = () => Date.now(), log = line => console.log(line), gate = SessionGate.shared } = {}) {
   const open = openStore || (() => require('./private-period-history-postgres').openPeriodHistoryPostgres({ env }));
   let records = null, loadedAt = -Infinity, loading = null, lastFailure = null;
@@ -52,32 +123,7 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
     try {
       store = await open();
       const list = await store.read();
-      const out = [];
-      const closes = new Map();
-      for (const meta of list) {
-        if (meta?.kind === 'actual-correction') {
-          const correction = (await store.read({ revisionId: meta.revisionId }))?.content;
-          const close = correction && closes.get(correction.period.start);
-          if (close && close.content.period.end === correction.period.end && paydayCorrection(correction)) {
-            const { balanceAfterDeductions, paydayTransferDate } = correction.publication;
-            close.content.publication = { ...close.content.publication, balanceAfterDeductions,
-              afterHouseholdBudget: balanceAfterDeductions, balanceAfterDeductionsTrust: 'calculated',
-              predictedEndingBalanceTerms: null, paydayTransferDate, paydayTransferReadAt: correction.provenance.fetchedAt };
-          }
-          continue;
-        }
-        if (!meta || !['closing', 'original', 'first-observed', 'reconstructed', 'plan-amendment'].includes(meta.kind)) continue;
-        const record = await store.read({ revisionId: meta.revisionId });
-        const row = served(record);
-        if (row) {
-          out.push(row);
-          if (row.content.kind === 'closing') {
-            closes.set(row.content.period.start, row);
-            if (record.content.provenance?.fetchedAt) row.content.publication = {
-              ...row.content.publication, paydayTransferReadAt: record.content.provenance.fetchedAt };
-          }
-        }
-      }
+      const out = await recordsFrom(store, list);
       records = out; lastFailure = null;
       log(JSON.stringify({ type: 'period-history-read', outcome: 'read', records: out.length }));
     } catch (error) {
@@ -105,7 +151,7 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
     return loading;
   }
   async function prepareBudgetHold(data) {
-    if (env?.[FLAG] !== 'on' || records || !Forecast.budgetIncomeHoldWithoutPicture(data)) return;
+    if (!readable(env) || records || !Forecast.budgetIncomeHoldWithoutPicture(data)) return;
     let timer, expired = false;
     const prepare = async () => {
       const reading = refresh();
@@ -126,7 +172,12 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
   }
   function withHistory(data, { deferRefresh = false } = {}) {
     try {
-      if (!env || env[FLAG] !== 'on' || !data || typeof data !== 'object') return data;
+      if (env?.[FLAG] === 'hold' && data && typeof data === 'object') {
+        const held = { ...data, periodHistoryStatus: { status: 'unavailable', reason: 'history-held' } };
+        delete held.periodHistory;
+        return held;
+      }
+      if (!readable(env) || !data || typeof data !== 'object') return data;
       // A cold browser response must not race the owned refresh for the
       // archive session. Previously loaded records remain safe to attach.
       if (!deferRefresh) refresh();
@@ -144,4 +195,4 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
   return Object.freeze({ withHistory, prepareBudgetHold });
 }
 
-module.exports = { FLAG, REFRESH_MS, create, served };
+module.exports = { FLAG, REFRESH_MS, create, served, recordsFrom, earlierCloses };

@@ -47,11 +47,11 @@ const realShape = () => ({
   monthly: [{ month: '2030-01', categories: {} }, { month: '2030-02', categories: {} }],
 });
 function observation(day) {
-  const raw = input({ day, periodStart: START });
+  const raw = input({ day, periodStart: START, income: true });
   delete raw.kind; delete raw.periodStart;
   const at = raw.capturedAt; delete raw.capturedAt;
   const env = { [Observer.MAP_JSON_ENV]: JSON.stringify(raw.accountMap) };
-  return { canonical: raw.data, payload: raw.payload, env, now: () => new Date(at) };
+  return { canonical: raw.data, payload: raw.payload, identity: raw.identity, env, now: () => new Date(at) };
 }
 // In-memory store with the two methods captureOnce uses; no database.
 async function openDouble() {
@@ -65,7 +65,7 @@ async function openDouble() {
 test('S1 the real file shape records a closing for a fully ended period', async () => {
   const o = observation(NEXT);
   const store = await openDouble();
-  const built = Capture.inputFor(o.canonical, o.payload, o.env, { periodsFile: file('real.json', realShape()) });
+  const built = Capture.inputFor(o.canonical, o.payload, o.env, { periodsFile: file('real.json', realShape()) }); Object.assign(built, { identity: o.identity });
   assert.deepEqual(built.periods, realShape(), 'inputFor passes the parsed file, the object the served path gives Forecast');
   const result = await Capture.captureOnce({ input: built, store, now: o.now });
   assert.equal(result.closing, 'appended', 'closing captured, not history-capture-input-invalid');
@@ -76,7 +76,7 @@ test('S1 the real file shape records a closing for a fully ended period', async 
 test('S2 page equivalence: the stored closing equals Forecast on the same periods object', async () => {
   const o = observation(NEXT);
   const shape = realShape();
-  const built = Capture.inputFor(o.canonical, o.payload, o.env, { periodsFile: file('real3.json', shape) });
+  const built = Capture.inputFor(o.canonical, o.payload, o.env, { periodsFile: file('real3.json', shape) }); Object.assign(built, { identity: o.identity });
   const kept = [];
   const store = { read: async () => [], append: async ({ candidate }) => { kept.push(candidate); return { status: 'appended' }; } };
   await Capture.captureOnce({ input: built, store, now: o.now });
@@ -95,7 +95,10 @@ test('S2 page equivalence: the stored closing equals Forecast on the same period
   const servedPeriod = withoutBillPaidState(view);
   assert.ok(Object.hasOwn(servedPeriod, 'stackSummary'), 'the served period publishes stackSummary');
   delete servedPeriod.stackSummary;
-  assert.deepEqual(closing.content.publication, servedPeriod, 'stored close equals the served publication');
+  // A complete close also stores its close Surplus (a saved-close figure the served period does not carry); compare the rest.
+  const { closeStackSurplus, ...storedPublication } = closing.content.publication;
+  assert.equal(closeStackSurplus.trust, 'calculated', 'the complete close stores its close Surplus');
+  assert.deepEqual(storedPublication, servedPeriod, 'stored close equals the served publication');
   assert.deepEqual(closing.content.evidence.forecastOptions.periods, shape, 'Forecast received the same periods object');
 });
 
@@ -110,12 +113,12 @@ test('S3 fails closed on a missing file or a shape without an array monthly', as
     file('string.json', 'periods'),
   ];
   for (const periodsFile of bad) {
-    const built = Capture.inputFor(o.canonical, o.payload, o.env, { periodsFile });
+    const built = Capture.inputFor(o.canonical, o.payload, o.env, { periodsFile }); Object.assign(built, { identity: o.identity });
     const result = await Capture.captureOnce({ input: built, store, now: o.now });
     assert.equal(result.closing, 'history-capture-input-invalid', periodsFile);
   }
   assert.equal((await store.read()).length, 0, 'nothing recorded');
   // Legacy callers that supply no monthly source pass an empty array.
-  const legacy = Capture.inputFor(o.canonical, o.payload, o.env, { periodsFile: file('empty.json', []) });
+  const legacy = Capture.inputFor(o.canonical, o.payload, o.env, { periodsFile: file('empty.json', []) }); Object.assign(legacy, { identity: o.identity });
   assert.equal((await Capture.captureOnce({ input: legacy, store, now: o.now })).closing, 'appended');
 });

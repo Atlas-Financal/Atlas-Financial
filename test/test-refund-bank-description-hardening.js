@@ -75,18 +75,19 @@ test('Grok (2): only invisible text-direction and zero-width characters are remo
     String(capped.refund && Array.from(capped.refund.bankDescription || '').length));
 });
 
-test('A standalone refund has no bank text and stays out of category spend', async () => {
+test('A standalone refund has no bank text and nets into category spend', async () => {
   const s = run(PLAIN, [], undefined, { linked: false });
   ok(s.refund && !('bankDescription' in s.refund), 'a standalone category refund carries no bank description',
     JSON.stringify(s.refund && s.refund.bankDescription));
   ok(!JSON.stringify(s.r.packet).includes('Invented Refund Co.'), 'its bank text appears nowhere in the packet');
   const stack = await loadRefundPeriod(s.r.data);
+  // RE-POINT: ruling Dec 19 a refund raises Surplus: the standalone refund lowers its
+  // category, 60 - 25 = 35 (this pinned 60 before). The privacy checks (no bank text on the sheet or in the packet) are unchanged.
   const html = assertRefundCategory(stack, 'restaurants', {
-    spent: 60, headline: '$60', transactions: [['Invented diner', '$60']],
+    spent: 35, headline: '$35', transactions: [['', '−$25'], ['Invented diner', '$60']],
   });
-  ok(!stack.category('restaurants').recon.some(t => t.amount === -25), 'the refund is excluded from category activity');
-  const u = stack.period.unlinkedRefunds;
-  ok(u && u.total === 25 && u.recon.length === 1, 'the selected Stack period reports one standalone refund');
+  ok(stack.category('restaurants').recon.some(t => t.amount === -25), 'the refund is part of the category activity, netted');
+  ok(!stack.period.unlinkedRefunds, 'the selected Stack period reports no separate standalone refund');
   ok(!html.includes(PLAIN), 'the sheet does not disclose the standalone bank text');
   const linked = run(PLAIN);
   const linkedStack = await loadRefundPeriod(linked.r.data);

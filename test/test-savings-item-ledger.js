@@ -387,6 +387,88 @@ function trip() {
   assert.equal(source.amount, 12.34);
 }
 
+// ------------------------------------------- later rules, on the frozen side
+// Each difference from the pre-A4a engine gets one adapter, with its rule. It rewrites the frozen publication from the frozen rows and the
+// input packet, never from the current figures; everything else stays byte-equal.
+const later = { eventsToPay: 0, payReceived: 0, onePot: 0 };
+function followLaterRules(want, got, packet) {
+  // OD-089, events still to pay (read by scripts/assistant-packet.js): newer than the frozen engine, and exactly the walk's own events.
+  assert.deepEqual(got.eventsToPay, got.sim.events, 'events still to pay are the walk\'s own events');
+  delete got.eventsToPay; later.eventsToPay++;
+  const active = want.payPeriodViews.find(v => v.role === 'active'), shown = want.defaultView.calendarPeriods[0];
+  assert.equal(shown.start, active.start);
+  const funding = want.savingsFunding.periodViews.find(v => v.progress?.income?.actual && v.id === active.id)
+    || want.savingsFunding.periodViews[want.payPeriodViews.indexOf(active)];
+  // A pay shown as received (public/forecast.js: "Observed actual or a represented key supersedes the estimate"): the packet links this
+  // payday's salary by identity, so the row carries that receipt instead of 'opening' with no amount. Taken from the packet, not the page.
+  const receipt = (packet.representedActuals || []).find(r => r.id === 'payroll' && r.date === active.start);
+  if (receipt) {
+    for (const view of [active, shown]) {
+      const row = view.income.find(r => r.id === 'payroll' && r.date === receipt.date);
+      assert.deepEqual([row.settlement, row.actual], ['opening', null], 'the frozen engine shows this pay without its receipt');
+      row.settlement = 'represented'; row.actual = receipt.actual;
+    }
+    const paid = Math.abs(receipt.actual);
+    for (const progress of [active.budgetProgress, shown.budgetProgress, funding.progress]) {
+      assert.equal(progress.income.actual.amount, null);
+      progress.income.actual = { amount: paid, trust: 'calculated', completeness: 'complete', reason: null,
+        evidence: [{ id: receipt.id, date: receipt.date, actual: paid, settlement: 'represented', status: 'received' }] };
+    }
+    later.payReceived++;
+  }
+  // Amendment 3.7, one Budget pot: max(total budgeted, total spent). The frozen engine held each row's own larger figure, so every figure
+  // built on the hold moves by exactly that difference, worked out here from the frozen rows.
+  const c = n => Math.round((n || 0) * 100), rows = active.householdBudget;
+  for (const r of rows) assert.ok(typeof r.spent === 'number' && (typeof r.planned === 'number' || r.planned === null), 'a Budget row needs its spent figure; only a row without a budget has no planned one: ' + r.id);
+  const d = rows.reduce((t, r) => t + Math.max(c(r.planned), c(r.spent)), 0)
+    - Math.max(rows.reduce((t, r) => t + c(r.planned), 0), rows.reduce((t, r) => t + c(r.spent), 0));
+  if (d > 0) {
+    const move = (object, key, sign) => { assert.equal(typeof object[key], 'number', key); object[key] = (c(object[key]) + sign * d) / 100; };
+    const bills = b => { move(b, 'amount', 1); move(b.household, 'target', -1); move(b.household, 'remaining', -1); };
+    for (const view of [want.defaultView, shown, active]) {
+      for (const key of ['balanceAfterDeductions', 'predictedEndingBalance']) move(view, key, 1);
+      bills(view.billsAccountPeriodBalance);
+      move(view.predictedEndingBalanceTerms, 'householdBudgetHold', -1);
+      move(view.predictedEndingBalanceTerms, 'balanceAfterDeductions', 1);
+      move(view.operatingCashExplanation, 'leftover', 1);
+    }
+    for (const view of [shown, active]) {
+      for (const key of ['afterDebtRepayment', 'afterHouseholdBudget', 'plannedPeriodClose']) move(view, key, 1);
+      for (const key of ['afterDebtRepayment', 'afterHouseholdBudget']) move(view.leftover, key, 1);
+      move(view, 'budgetHold', -1);
+      move(view.plannedPeriodCloseTerms, 'budgetHold', -1);
+      const today = view.fromTodayFunding;
+      move(today, 'availableNow', 1); move(today, 'remainingHousehold', -1); move(today, 'requiredOperatingCash', -1);
+      move(today.periods[0], 'capacity', 1); move(today.periods[0], 'cashCapacity', 1);
+      // Cash capacity is cumulative, so the released amount is in every later period's too.
+      for (const period of today.periods.slice(1)) move(period, 'cashCapacity', 1);
+      // The released amount fills the set-asides in list order, each up to what it still needs: shared once, never once per item.
+      let left = d;
+      for (const item of view.bigPurchases) {
+        const take = Math.max(0, Math.min(left, c(item.cost) - c(item.savedSoFar) - c(item.allocation)));
+        for (const key of ['allocation', 'setAsideThisPayday']) if (take) item[key] = (c(item[key]) + take) / 100;
+        left -= take;
+      }
+      assert.equal(left, 0, 'all of the released amount is set aside');
+      // The one row with unused room lends it to the row that is over.
+      const lenders = view.householdBudget.filter(r => c(r.planned) - c(r.spent) >= d);
+      assert.equal(lenders.length, 1);
+      move(lenders[0], 'hold', -1); move(lenders[0], 'remaining', -1); lenders[0].pooledRoomLent = d / 100;
+    }
+    later.onePot++;
+    // The same shared Budget by hand, on the current engine's own figures: 80 for groceries, nothing spent there; 12.34 spent with no
+    // budget of its own. Budget is max(80, 12.34) = 80. Groceries lends 12.34, so 80 - 12.34 = 67.66 of it is still held.
+    // The Bills account: 200 now, less 40 of bills, less that 67.66 = 92.34.
+    const now = got.payPeriodViews.find(v => v.role === 'active');
+    assert.equal(d, 1234); assert.equal(now.budgetHold, 80);
+    assert.deepEqual(now.householdBudget.map(r => [r.id, r.planned, r.spent, r.hold, r.remaining, r.pooledRoomLent ?? null]),
+      [['groceries', 80, 0, 67.66, 67.66, 12.34], ['other-spending', null, 12.34, 12.34, null, null]]);
+    assert.equal(got.defaultView.balanceAfterDeductions, 80);
+    assert.equal(got.defaultView.billsAccountPeriodBalance.amount, 92.34);
+  }
+  return want;
+}
+
 // ------------------------------------------- settlementRowRelief adapter parity
 // The incumbent settlementRowRelief is loaded from a git blob of main before
 // A4a and compared on every reachable shape; consumers see identical relief.
@@ -425,7 +507,7 @@ const base = baseEngine();
       assert.ok(now.savingsFunding.backing.items.every(item => item.saved === null), 'no sibling share is released');
     } else {
       const cur = restoreLegacyBadFamily(now);
-      assert.deepEqual(cur, restoreLegacyBadFamily.frozenWithoutSavingsOnlyBills(restoreLegacyBadFamily.frozen(then), cur, SAVINGS_ONLY), 'relief adapter parity: ' + JSON.stringify({ amount, assigned, extra }));
+      assert.deepEqual(cur, followLaterRules(restoreLegacyBadFamily.frozenWithoutSavingsOnlyBills(restoreLegacyBadFamily.frozen(then), cur, SAVINGS_ONLY), cur, x.opts.currentPeriodActuals), 'relief adapter parity: ' + JSON.stringify({ amount, assigned, extra }));
       // Control: an ordinary bill is still a Bills row in the next period and every week it falls in.
       assert.ok(cur.nextPeriodView.bills.some(row => row.id === 'routine' && row.kind === 'bill'), 'an ordinary bill is still a Bills row');
     }
@@ -497,9 +579,10 @@ for (const [mutate, items, unknown, label] of [
   const plain = observe(x);
   assert.deepEqual(withoutLinks(enabled), plain, label + ': every existing observer field is unchanged');
   const cur = restoreLegacyBadFamily(stripPaydaySchedule(stripUnconfirmedBills(withoutOtherDetails(JSON.parse(JSON.stringify(live(x, plain))))).advice).advice);
-  assert.deepEqual(cur, restoreLegacyBadFamily.frozenWithoutSavingsOnlyBills(restoreLegacyBadFamily.frozen(require('./projected-topup-legacy')(trueLensTrust(withheldHistoricalPools(JSON.parse(JSON.stringify(base.recommend(x.plan, x.asOf,
-    { ...x.opts, currentPeriodActuals: plain, debts: [] }))))))), cur, SAVINGS_ONLY), label + ': no-link publication equals the pre-A4a engine');
+  assert.deepEqual(cur, followLaterRules(restoreLegacyBadFamily.frozenWithoutSavingsOnlyBills(restoreLegacyBadFamily.frozen(require('./projected-topup-legacy')(trueLensTrust(withheldHistoricalPools(JSON.parse(JSON.stringify(base.recommend(x.plan, x.asOf,
+    { ...x.opts, currentPeriodActuals: plain, debts: [] }))))))), cur, SAVINGS_ONLY), cur, plain), label + ': no-link publication equals the pre-A4a engine');
 }
+assert(later.eventsToPay > 0 && later.payReceived > 0 && later.onePot > 0, 'every later-rule adapter ran: ' + JSON.stringify(later));
 assert(O.currentPeriodActualsLooksSanitized((() => { const x = fixture(); return observe(x); })()));
 console.log('Savings item ledger: edge cases, traps, adapter parity, A4b live effects and no-link parity passed.');
 

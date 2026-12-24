@@ -1,13 +1,7 @@
 'use strict';
 
-// D3c (owner, Dale, 2026-12-03; LEAD 15 record 7393686012 and the owner's worked example 7389636665).
-// The income tile's Credit dropdown shows each card's planned repayment (its minimum due this period) and
-// what has been paid toward it. The paid figure is capped at the planned repayment and counts only #2138's
-// evidence: a posted paying-side payment paired to that card. A pending payment does not count, and a
-// payment that lands on the card with no paying-side debit paired to it does not count. The tile line is
-// the sum: the capped paid total over the sum of the planned repayments. The Surplus and the Credit stack
-// are not this change's surface; where a case pins a Surplus figure it is #2138's arithmetic, unchanged.
-//
+// 3.6 / C8. Current rows show payments over the larger of purchases and the minimum.
+// Amendment 3.8 and R41 keep the separate minimum coverage and cash tests.
 // Invented aggregate card-coverage world (income 1,000.00, groceries hold 150.00, opening 500.00).
 // Every expected value below is hand-computed from those inputs, not read back from Forecast.
 const assert = require('node:assert/strict');
@@ -128,34 +122,30 @@ async function proveCreditDropdownPlannedRepayment() {
   const world = loadWorld();
 
   // Case 1, the owner's worked example: minimum 20. A 100 grocery charge posts on the card.
-  // Before any payment: the row is the planned 20, unpaid (never 120: the charge is Budget spending).
-  // Surplus 1,000 − 150 hold − 20 minimum still counted (#2138) = 830.
+  // 3.8 and C8, H11. The purchase already covers the minimum inside the hold.
   const before = await read(world, [purchase]);
   assert.equal(before.line('travelvisa').minimum.amount, 20);
   assert.equal(before.line('travelvisa').minimumPaid.amount, 0, 'case 1: nothing paid toward the minimum yet');
   assert.equal(before.line('travelvisa').minimumCovered.value, false);
   assert.equal(before.view.stackSummary.credit.totals.minimumsDue.amount, 20);
   assert.equal(before.view.stackSummary.credit.totals.minimumsPaidCapped.amount, 0);
-  assert.match(before.rowOf('travelvisa'), /Invented travelvisa \$0 \/ \$20$/, 'case 1: the row is $0 / $20 before the payment');
-  assert.match(before.tile, /^− Credit \$0 \/ \$20$/, 'case 1: the tile line is $0 / $20');
-  assert.equal(before.view.stackSummary.surplus.amount, 830, 'case 1: Surplus 1,000 − 150 − 20 = 830 before the payment');
+  assert.match(before.rowOf('travelvisa'), /Invented travelvisa \$0 \/ \$100$/, 'C8: uncapped payment over the larger of purchases and minimum');
+  assert.match(before.tile, /^− Credit \$0 \/ \$100$/, 'C8: uncapped payment over the larger of purchases and minimum');
+  assert.equal(before.view.stackSummary.surplus.amount, 850, '3.8: the hold already covers the minimum');
 
-  // Then a 100 payment to the card posts, paired to it: the paid figure is the capped 20, never 100,
-  // and the Surplus rises by exactly the 20 minimum the payment absorbed (#2138's arithmetic).
+  // C8. The confirmed payment changes the display while minimumPaid stays capped.
   const after = await read(world, [purchase, ...postedPayment(100)]);
   assert.equal(after.line('travelvisa').minimumPaid.amount, 20, 'case 1: the paid figure is capped at the planned 20');
   assert.equal(after.line('travelvisa').minimumCovered.value, true);
   assert.equal(after.view.stackSummary.credit.totals.minimumsPaidCapped.amount, 20);
-  assert.match(after.rowOf('travelvisa'), /Invented travelvisa \$20 \/ \$20$/, 'case 1: the row is $20 / $20 after the payment');
-  assert.match(after.tile, /^− Credit \$20 \/ \$20$/, 'case 1: the tile line is still $20 in total');
+  assert.match(after.rowOf('travelvisa'), /Invented travelvisa \$100 \/ \$100$/, 'C8: uncapped payment over the larger of purchases and minimum');
+  assert.match(after.tile, /^− Credit \$100 \/ \$100$/, 'C8: uncapped payment over the larger of purchases and minimum');
   assert.equal(after.view.stackSummary.surplus.amount, 850, 'case 1: Surplus 1,000 − 150 = 850 after the payment');
-  assert.equal(after.view.stackSummary.surplus.amount - before.view.stackSummary.surplus.amount, 20,
-    'case 1: the Surplus rises by the 20 minimum, no more');
+  assert.equal(after.view.stackSummary.surplus.amount - before.view.stackSummary.surplus.amount, 0,
+    '3.8: no second release after the payment');
 
   // Case 2: two cards. Card A minimum 20 with the same 100 purchase counted in the Budget and a posted
-  // paired payment of 20; Card B minimum 35, no payment. Tile = 20 + 35 = 55, paid side 20.
-  // Surplus: A's spilled minimum is released by its posted payment, B's 35 still counts:
-  // 1,000 − 150 − 35 = 815 (before the payment it would be 795: only A's coverage moves it).
+  // paired payment of 20. C8 and R41, H14. Only card B adds a deduction of 35.
   const two = await read(world, [purchase, ...postedPayment(20)], { twoCards: true, secondMinimum: 35 });
   assert.equal(two.line('travelvisa').minimumPaid.amount, 20);
   assert.equal(two.line('travelvisa').minimumCovered.value, true);
@@ -164,20 +154,20 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(two.line('mbna').minimumCovered.value, false);
   assert.equal(two.view.stackSummary.credit.totals.minimumsDue.amount, 55, 'case 2: the planned sum is 20 + 35 = 55');
   assert.equal(two.view.stackSummary.credit.totals.minimumsPaidCapped.amount, 20);
-  assert.match(two.rowOf('travelvisa'), /Invented travelvisa \$20 \/ \$20$/, 'case 2: card A reads $20 / $20');
+  assert.match(two.rowOf('travelvisa'), /Invented travelvisa \$20 \/ \$100$/, 'C8: uncapped payment over the larger of purchases and minimum');
   assert.match(two.rowOf('mbna'), /Invented mbna \$0 \/ \$35$/, 'case 2: card B reads $0 / $35');
-  assert.match(two.tile, /^− Credit \$20 \/ \$55$/, 'case 2: the tile line is $20 / $55');
-  assert.equal(two.view.stackSummary.surplus.amount, 815, 'case 2: Surplus 1,000 − 150 − 35 = 815; only A\'s coverage released cash');
+  assert.match(two.tile, /^− Credit \$20 \/ \$135$/, 'C8: uncapped payment over the larger of purchases and minimum');
+  assert.equal(two.view.stackSummary.surplus.amount, 815, 'case 2: Surplus 1,000 − 150 − 35 = 815');
 
-  // Case 3: a pending payment of the full 20 does not flip the line (paid back still shows it, marked
-  // pending, as before; the planned-repayment figure counts posted evidence only).
+  // Case 3: a pending payment of the full 20 with a note shows as paid on the row and the line from the day the bank shows it
+  // (OD-056, OD-089): 20 of 20. The minimum itself stays unpaid until it posts (OD-088), and Surplus does not move.
   const pending = await read(world, [pendingPayment(20)]);
   assert.equal(pending.line('travelvisa').paidBack.amount, 20, 'case 3: control — paid back includes the pending debit');
   assert.ok(pending.line('travelvisa').paidBack.reasons.includes('includes-pending'));
   assert.equal(pending.line('travelvisa').minimumPaid.amount, 0, 'case 3: a pending payment pays nothing toward the minimum');
   assert.equal(pending.line('travelvisa').minimumCovered.value, false);
-  assert.match(pending.rowOf('travelvisa'), /Invented travelvisa \$0 \/ \$20$/, 'case 3: the row stays $0 / $20');
-  assert.match(pending.tile, /^− Credit \$0 \/ \$20$/, 'case 3: the tile line stays $0 / $20');
+  assert.match(pending.rowOf('travelvisa'), /Invented travelvisa \$20 \/ \$20$/, 'case 3: the row reads $20 / $20');
+  assert.match(pending.tile, /^− Credit \$20 \/ \$20$/, 'case 3: the tile line reads $20 / $20');
   assert.equal(pending.view.stackSummary.surplus.amount, 830, 'case 3: no Surplus rise from a pending payment');
 
   // Case 4: a 50 payment lands on the card with no paying-side debit paired to it: it cancels nothing.
@@ -196,7 +186,7 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.match(partial.tile, /^− Credit \$12 \/ \$20$/, 'case 5: the tile line is $12 / $20');
 
   // The issuer's remaining minimum already reflects the first payment.
-  // Display only the second posted payment as satisfying this minimum.
+  // Only the second payment satisfies this minimum.
   const datedPayment = (amount, date) => postedPayment(amount)
     .map(([account, value, , kind, extra]) => [account, value, date, kind, extra]);
   const preCutoff = datedPayment(17, '2026-09-19');
@@ -205,8 +195,9 @@ async function proveCreditDropdownPlannedRepayment() {
   const issuer = await read(world, [...preCutoff, ...postCutoff], issuerOpts);
   assert.equal(issuer.line('travelvisa').stillToPayBack.amount, 8, 'the issuer minimum still has eight left');
   assert.equal(issuer.line('travelvisa').minimumPaid.amount, 16, 'the payment already reflected does not fill the paid numerator');
-  assert.match(issuer.rowOf('travelvisa'), /\$16 \/ \$24$/);
-  assert.match(issuer.tile, /\$16 \/ \$24$/);
+  // C8, H18: both posted payments count on the display, only the later one against the statement.
+  assert.match(issuer.rowOf('travelvisa'), /\$33 \/ \$24$/);
+  assert.match(issuer.tile, /\$33 \/ \$24$/);
   const withPending = await read(world, [...preCutoff, ...postCutoff, pendingPayment(8)], issuerOpts);
   assert.equal(withPending.line('travelvisa').minimumPaid.amount, 16, 'pending does not restore already reflected dollars to the posted numerator');
   assert.equal(withPending.line('travelvisa').minimumCovered.value, false,
@@ -216,12 +207,12 @@ async function proveCreditDropdownPlannedRepayment() {
     'a posted and paired replacement covers the remainder');
 
   // Case 6 (control): a second card with no minimum due this period contributes 0 to the tile line
-  // and gets no paid/unpaid figure of its own.
+  // and shows a zero pair.
   const control = await read(world, [], { twoCards: true });
   assert.equal(control.view.stackSummary.credit.totals.minimumsDue.amount, 20, 'case 6: the tile sum is card A\'s 20 alone');
   assert.match(control.tile, /^− Credit \$0 \/ \$20$/, 'case 6: the tile line is $0 / $20');
   const mbnaRow = control.rowOf('mbna');
-  assert.ok(mbnaRow === null || !/\$\d/.test(mbnaRow), 'case 6: no figure is invented for the card with no minimum due', mbnaRow);
+  assert.match(mbnaRow, /\$0 \/ \$0$/, '3.6: no minimum and no activity');
 
   // The issuer places this minimum in the new period. A uniquely attributed posted
   // payment in the old period pays that occurrence, not the new period's cash.
@@ -236,15 +227,26 @@ async function proveCreditDropdownPlannedRepayment() {
     if (amount && confirmed) assert.equal(due[0].householdPaymentStatus, amount >= 20 ? 'paid' : 'partial');
     const actualPeriod = result.views.find(view => view.start === '2026-09-18');
     const earlierLine = actualPeriod.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
-    assert.equal(earlierLine.paidBack.amount, amount, 'the old period retains the cash on its actual posting date');
+    // 3.1-1/3.1-2 (hand): a zero repayment is unproved without the card observation, so it is withheld (null), never 0.
+    assert.equal(earlierLine.paidBack.amount, amount === 0 ? null : amount, 'the old period retains the cash on its actual posting date (no cash rows: null)');
     assert.equal(earlierLine.minimum.amount, null, 'no second scheduled occurrence in the cash window');
     assert.equal(line.paidBack.amount, 0, 'no generic paid-back cash moves to the due period');
-    assert.equal(result.view.stackSummary.credit.totals.deduction.amount, 20, 'the existing cash deduction does not read the display proof');
+    // Amendments 3.3 item 1 (a figure, not a dash) and 3.8 (one hold per card). By hand, nothing bought on the card: the minimum of 20 less what the
+    // earlier period paid of it: 20 - 0 = 20, 20 - 12 = 8, 20 - 20 = 0. The last world has no confirmed record, but the bank rows prove the payment themselves: 34 left Bills,
+    // 34 arrived on the card, and the note names the card. So 20 of it paid the minimum: 20 - 20 = 0, the same as with the record.
+    const bankPaid = rows.length ? Math.min(amount, 20) : 0;
+    assert.equal(result.view.stackSummary.credit.totals.deduction.amount, 20 - bankPaid, 'the deduction is what is left of the minimum');
     assert.equal(result.view.stackSummary.credit.totals.minimumsPaidCapped.amount, paid);
     assert.equal(line.minimumPaid.amount, paid, 'the exact early proof credits the later due minimum only');
-    assert.match(result.rowOf('travelvisa'), new RegExp('\\$' + paid + ' / \\$20$'));
-    assert.match(result.tile, new RegExp('\\$' + paid + ' / \\$20$'));
+    // C8 / R31 (hand): this period's confirmed payments 0 (the 09-30 payment sits in the old period) over the larger of the purchases (0) and
+    // what is left of the minimum (3.8, D348): $0 / $20 with nothing paid, $0 / $8 after 12, $0 / $0 when the confirmed 34 covers it.
+    const left = '$0 / $' + (20 - paid);
+    assert.ok(result.rowOf('travelvisa').endsWith(' ' + left), 'the row reads ' + left + ': ' + result.rowOf('travelvisa'));
+    assert.equal(result.tile, '− Credit ' + left);
   }
+  // Control (hand): the same unconfirmed record of 34 with no bank rows proves nothing, so the whole minimum stays held: 20 - 0 = 20.
+  const recordOnly = await read(world, [], { asOf: '2026-10-06', earlyPayment: 34, confirmed: false });
+  assert.equal(recordOnly.view.stackSummary.credit.totals.deduction.amount, 20, 'an unconfirmed record alone releases nothing');
   const earlyRows = postedPayment(12).map(([a, n, , k, extra]) => [a, n, '2026-09-30', k, extra]);
   const unrelated = await read(world, [...earlyRows, ...postedPayment(7)], { asOf: '2026-10-06', earlyPayment: 12 });
   assert.equal(unrelated.line('travelvisa').paidBack.amount, 7, 'the new period keeps its separate payment');
@@ -280,11 +282,14 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(earlyLine.deduction.amount, 0, 'the Credit deduction agrees with the published Surplus term');
   const partlyEarly = await read(world, [countedPurchase, ...priorPair(12)], { ...dueWindow, earlyPayment: 12 });
   assert.equal(partlyEarly.line('travelvisa').minimumCovered.value, false);
-  assert.equal(partlyEarly.line('travelvisa').deduction.amount, 88, 'only the proved part of the spill is cancelled');
+  // Hand (amendment 3.8 / R41, one card one hold, the OD-088 spill removed): the counted purchase 100 covers max(purchases 100,
+  // minimum 100) = 100 once, so the Credit deduction is 0 in all three cases below (it was 88 / 100 / 100 under the spill reading,
+  // and 88 = 100 - 12 early). The early payment changes only minimumCovered / minimumPaid. Surplus 1,000 - 150 = 850, terms credit 0.
+  assert.equal(partlyEarly.line('travelvisa').deduction.amount, 0, '3.8/R41: the counted purchase 100 covers max(purchases, minimum)=100 once; no OD-088 spill remains (early 12 only leaves minimumCovered false, minimumPaid 12)');
   const unconfirmedEarly = await read(world, [countedPurchase, ...priorPair(100)], { ...dueWindow, earlyPayment: 100, confirmed: false });
-  assert.equal(unconfirmedEarly.line('travelvisa').deduction.amount, 100, 'unconfirmed evidence cancels no spill');
+  assert.equal(unconfirmedEarly.line('travelvisa').deduction.amount, 0, '3.8/R41: no OD-088 spill remains; unconfirmed evidence changes minimumPaid/coverage only');
   const noSpill = await read(world, priorPair(100), { ...dueWindow, earlyPayment: 100 });
-  assert.equal(noSpill.line('travelvisa').deduction.amount, 100, 'the no-charge period outflow is unchanged');
+  assert.equal(noSpill.line('travelvisa').deduction.amount, 0, '3.8/R41: the early 100 covers the minimum; no spill: Surplus 850, terms credit 0');
 
   const upcoming = await read(world, earlyRows, { asOf: '2026-10-01', earlyPayment: 12 });
   const future = upcoming.views.find(view => view.start === '2026-10-02');

@@ -118,9 +118,12 @@ console.log('\n=== A2. the link decides on its own; the name is only a fallback 
   ok(!(cu.kind === 'spend' && cu.categoryId === 'pets') && cu.includeReason !== 'dog-food-merchant',
     'unlinked uncategorised CRUDO BY SURREY _F is NOT Dog food (no name fallback)', why(cu));
   const cp = cls(Object.assign({}, crudoUncat, { categoryLabel: 'Pets' }));
-  ok(cp.categoryId !== 'pets' && cp.includeReason !== 'dog-food-merchant'
-      && cp.kind === 'unclassified' && cp.reason === 'payee-category-contradiction',
-    'unlinked CRUDO BY SURREY _F under Pets is not Dog food (unclassified, payee-category-contradiction)', why(cp));
+  // The ledger category decides (rule R4, public/forecast-ledger-reading.js): a row filed under Pets counts in the Pets row
+  // whatever its payee. It is there by category alone, never as a dog-food merchant or through the link.
+  const byLedgerPets = c => c.kind === 'spend' && c.categoryId === 'pets' && c.householdSpending === true
+    && c.needsConfirmation !== true && c.includeReason === 'pets-category';
+  ok(byLedgerPets(cp),
+    'unlinked CRUDO BY SURREY _F under Pets counts in Pets by its ledger category, not as a dog-food merchant', why(cp));
   ok(cls(Object.assign({}, crudoUncat, { categoryLabel: 'Groceries' })).categoryId === 'groceries',
     'unlinked CRUDO BY SURREY under Groceries stays Groceries (Lunch Money category wins, H1)');
   ok(cls(Object.assign({}, crudoUncat, { displayedPayee: 'CRUDO', originalMerchant: 'CRUDO' })).categoryId !== 'pets',
@@ -136,11 +139,14 @@ console.log('\n=== A3. category is a second condition, never alone ===');
   const petsLabel = Object.assign({}, catOnly, { categoryLabel: 'Pets', categoryId: '1',
     displayedPayee: 'PETSMART', originalMerchant: 'PETSMART' });
   const pc = cls(petsLabel);
-  ok(pc.needsConfirmation === true && pc.reason === 'pets-not-dog-food',
-    'Pets label, no link, general pet merchant stays pets-not-dog-food confirmation', why(pc));
+  // The ledger category decides (rule R4): the Pets row, by category alone, with no dog-food merchant or link reason.
+  const byLedgerPets = r => r.kind === 'spend' && r.categoryId === 'pets' && r.householdSpending === true
+    && r.needsConfirmation !== true && r.includeReason === 'pets-category';
+  ok(byLedgerPets(pc),
+    'Pets label, no link, general pet merchant counts in Pets by its ledger category', why(pc));
   const pcHw = cls(Object.assign({}, catOnly, { categoryLabel: 'Pets', categoryId: '1' }));
-  ok(pcHw.needsConfirmation === true && pcHw.categoryId !== 'pets',
-    'Pets label, no link, non-pet merchant stays a confirmation row', why(pcHw));
+  ok(byLedgerPets(pcHw),
+    'Pets label, no link, non-pet merchant counts in Pets by its ledger category', why(pcHw));
   const linkedGroceries = Object.assign({}, crudo, { categoryLabel: 'Groceries', categoryId: '42' });
   const gc = cls(linkedGroceries);
   ok(gc.categoryId === 'groceries', 'a linked row Lunch Money filed as Groceries stays Groceries', why(gc));

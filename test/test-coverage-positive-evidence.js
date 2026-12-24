@@ -11,6 +11,7 @@
  *
  * `node test/test-coverage-positive-evidence.js`
  */
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const fs = require('fs');
 const O = require('../scripts/provider-observe.js');
 const F = require('../public/forecast.js');
@@ -32,7 +33,7 @@ function run(mutate) {
   const pk = O.observe({ provider: 'lunchmoney', data: fx.canonical(), payload, accountMap, identity })
     .currentPeriodActuals;
   const served = fx.served();
-  const advice = F.recommend(served.plan, served.meta.asOf,
+  const advice = recommendWithInventedCards(F, served.plan, served.meta.asOf,
     { debts: served.debts, weeklyVariable: 0, ...served.liveOverlay, currentPeriodActuals: pk });
   const cur = advice.payPeriodViews.find(v => v.timelineRole === 'current');
   return { pk, claim: advice.currentPeriodAction.remainingClaim, remainder: cur ? cur.balanceAfterDeductions : undefined };

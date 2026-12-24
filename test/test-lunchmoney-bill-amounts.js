@@ -119,11 +119,14 @@ const pairedItem = (price, payment) => ({
 // The invented Bills account starts with 1,400. Its posted balance already includes the debit.
 // The household budget reserves 400. A settled bill takes nothing further. An unmatched bill
 // reserves the full current item amount. The variable bill accepts an underpayment at actual.
+// A payment tied by the recurring link is paid at the actual (OD-050): the 125 rows and the first two rows below.
+// The 60.01 rows sit one cent above 1.5x of the served price: no rule states that a recurring link alone lifts that range, so they stay untied.
 for (const [price, payment, expectedPaid, expectedRemaining, expectedBalance] of [
   ['130.00', 130, 130, 0, 870],      // full price above 1.5 times the stale plan's 80
   ['130.00', 125, 125, 0, 875],      // below the served price, above the stale cap
   ['130.00', 195, 195, 0, 805],      // exactly the served 1.5x upper bound
-  ['40.00', 60.01, null, 40, 899.99], // one cent above the served cap, inside the stale cap
+  // Untied, so the 60.01 is spending inside the one Budget pot: 1,339.99 - (400 - 60.01) - 40 = 960.
+  ['40.00', 60.01, null, 40, 960], // one cent above the served cap, inside the stale cap
 ]) {
   const tx = posted(payment);
   for (const pairing of [false, true]) {
@@ -141,15 +144,18 @@ for (const [price, payment, expectedPaid, expectedRemaining, expectedBalance] of
   }
 }
 
-console.log('5d. A recorded opening keeps its occurrence settled across a price drop; with no receipt bound to it, no actual is published (review 7073788253)');
+console.log('5d. A recorded opening keeps its occurrence settled across a price drop; the payment tied to the bill that had posted by then is its receipt, and pays it at its own amount (Amendment 3, OD-050)');
 {
-  // An opening's representedEvents row names the bill and the date only (no receipt id, no actual), so no later
-  // receipt can claim the opening's settlement as its actual: one contract on both matching paths.
+  // An opening's representedEvents row names the bill and the date only (no receipt id, no actual). The payment tied to
+  // the bill that had posted by the opening is that receipt, whatever the price is now: one contract on both matching paths.
+  // By hand: paid at the receipt's own 79.50 (unchanged) or 93.25 (replaced or edited), nothing left of the bill, and the
+  // projected Bills balance is posted cash - 400.00 budget: 1,320.50 - 400 = 920.50 and 1,306.75 - 400 = 906.75.
   const tx = posted(79.5, '2026-10-14');
   for (const pairing of [false, true]) {
     const route = pairing ? 'provider-paired' : 'date-qualified';
     const r = pairing ? pairedRule : rule('band', ID);
     const it = (price, payment) => pairing ? pairedItem(price, payment) : item(ID, price);
+    // The recurring-tied 79.50 on the 80 item is paid at 79.50; the three receipt checks below follow from it.
     const prior = serve([it('80.00', tx)], { asOf: '2026-10-14', transactions: [tx], rules: [r], postedCash: 1320.5 });
     ok(prior.cur[0]?.status === 'PAID' && prior.cur[0].actual === 79.5
       && prior.opening.representedEvents.some(e => e.id === 'band' && e.date === '2026-10-20'),
@@ -166,9 +172,11 @@ console.log('5d. A recorded opening keeps its occurrence settled across a price 
     ]) {
       const s = serve([it('40.00', receipt)], { asOf: '2026-10-21', transactions: [receipt], rules: [r], postedCash: cash, opening });
       const row = s.cur[0];
-      ok(row?.status === 'PAID' && row.amount === 40 && (row.actual ?? null) === null && row.remaining === 0
-        && s.billsBalance.remainingBills === 0 && s.billsBalance.amount === cash - 400,
-        `${route}, ${label}: still settled by the opening, nothing reserved twice, no actual published`,
+      ok(row?.status === 'PAID' && row.amount === 40 && row.actual === Number(receipt.amount) && row.remaining === 0
+        && s.billsBalance.remainingBills === 0,
+        `${route}, ${label}: still settled by the opening, no bill reserve, paid at what was paid`,
+        J([row?.status, row?.actual, row?.remaining, s.billsBalance.amount]));
+      ok(s.billsBalance.amount === cash - 400, `${route}, ${label}: the receipt is not counted a second time`,
         J([row?.status, row?.actual, row?.remaining, s.billsBalance.amount]));
     }
   }
@@ -222,9 +230,11 @@ async function verifyRepeatRefresh() {
         pendingCoverage: { ...raw.pendingCoverage, truncated: false },
         recurringItems: read([pairedItem(price, tx)]) };
     });
+    // The 80.00 row is paid at 79.50; the 40.00 row (79.50 is above 1.5x of 40) stays untied.
     for (const [itemPrice, status, actual, remaining, balance] of [
       ['80.00', 'PAID', 79.5, 0, 920.5],
-      ['40.00', 'still due', null, 40, 880.5],
+      // 1,320.50 - (400 - 79.50) - 40 = 960.
+      ['40.00', 'still due', null, 40, 960],
     ]) {
       price = itemPrice;
       let observation;

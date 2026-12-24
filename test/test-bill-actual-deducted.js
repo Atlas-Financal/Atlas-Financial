@@ -1,5 +1,5 @@
 'use strict';
-// Finding 6 (#821 finish-line audit 6788704527): once a paid bill's observed
+// Once a paid bill's observed
 // actual is known, the payday plan deducts what actually left, once, and the
 // published bill totals agree. An actual below the plan keeps the plan (a
 // cheaper bill and a partial payment look the same, #962 6.4/6.17). Unknown
@@ -22,20 +22,34 @@ const quiet = fn => { const e = console.error; console.error = () => {}; try { r
 const cents = n => Math.round(n * 100);
 
 const PLANNED = { mortgage: 1400, hydro: 120, 'card-minimum': 60, internet: 85 };
-function run({ paid = null, hydroAmount, pending = false } = {}) {
+// RP-BILLS2 re-point (rules named per line below; hand figures from the invented fixture only):
+// - Owner Rule 2 (a name alone never settles a bill): the hydro and mortgage identity rules are payee-only, so a debit settles
+//   only with the bill's own payment history. The world gets that history in the complete history read (amountHistory, the
+//   observer's payment-history source beside the invented Aug 13-20 window): July's invented posted hydro 120 (Jul 18) and mortgage 1,400
+//   (Jul 15), both from the bills account. History only, never a settlement itself. `history: false` is the Rule 2 control.
+// - Rule 3.1-1 (uncertainty stays local; zero only when verified) + owner ruling 2026-12-18: with no card evidence Balance After
+//   Deductions is a dash, so the world gets the invented known-zero roster cards (test/lib/invented-card-evidence.js) and its
+//   identity assertions keep hand figures.
+function run({ paid = null, hydroAmount, pending = false, history = true } = {}) {
   const identity = structuredClone(Fixture.identity);
   identity.rules.push({ eventId: 'hydro', payeePattern: 'Synthetic hydro', atlasAccountId: 'chequing-a', direction: 'debit' });
   const payload = Fixture.payload();
   if (paid != null) payload.transactions.push({ id: 92100, account_id: 1001, date: '2026-08-18', amount: paid,
     currency: 'cad', payee: 'Synthetic hydro', category_id: 16, is_pending: pending, status: pending ? 'pending' : 'cleared' });
+  if (history) payload.amountHistory = { transactions: [
+    { id: 91915, account_id: 1001, date: '2026-07-15', amount: 1400, currency: 'cad', payee: 'Synthetic mortgage', category_id: 16, is_pending: false, status: 'cleared' },
+    { id: 91918, account_id: 1001, date: '2026-07-18', amount: 120, currency: 'cad', payee: 'Synthetic hydro', category_id: 16, is_pending: false, status: 'cleared' }],
+  transactionWindow: { startDate: '2026-02-01', endDate: '2026-08-20', complete: true, hasMore: false, truncated: false } };
   const canonical = Fixture.canonical();
+  canonical.debts = require('./lib/invented-card-evidence').withInventedCards('2026-08-20', canonical.debts);
   if (hydroAmount !== undefined) canonical.plan.bills.find(b => b.id === 'hydro').amount = hydroAmount;
   const data = quiet(() => Live.fromObservation({ data: canonical, payload, accountMap: Fixture.map, identity }).data);
   const view = F.recommend(data.plan, data.meta.asOf, { debts: data.debts, extraFacilities: data.revolvingExtra,
     currentPeriodActuals: data.liveOverlay.currentPeriodActuals, operatingPlan: data.liveOverlay.operatingPlan }).defaultView;
   const period = view.calendarPeriods[0];
   const hydro = period.bills.find(b => b.id === 'hydro');
-  return { data, view, period, hydro };
+  const other = (period.householdBudget || []).find(row => row.id === 'other-spending');
+  return { data, view, period, hydro, otherSpent: other ? other.spent : null };
 }
 
 const unpaid = run();
@@ -57,9 +71,21 @@ eq([exact.hydro.status, exact.hydro.actual], ['PAID', 120], 'exact: hydro observ
 eq(cents(exact.period.balanceAfterDeductions), cents(unpaid.period.balanceAfterDeductions), 'exact: Balance After Deductions unchanged');
 eq(cents(exact.period.periodBillLoad), cents(unpaid.period.periodBillLoad), 'exact: bill load unchanged');
 
+// 1b. RP-BILLS2 Rule 2 control (a name alone never settles a bill): the same posted 150 with no payment history for the
+//     payee-only hydro rule is not this occurrence's payment. The row stays still due with no actual.
+const overNoHistory = run({ paid: 150, history: false });
+eq([overNoHistory.hydro.status === 'PAID', overNoHistory.hydro.actual ?? null], [false, null],
+  'Rule 2 control: a posted 150 with no payment history does not settle hydro');
+
 // 3. Underpaid: the plan keeps the planned amount (cautious; #962 6.4/6.17).
 const under = run({ paid: 90 });
-eq([under.hydro.status, under.hydro.actual], ['PAID', 90], 'underpaid: hydro observed paid at 90');
+// RP-BILLS2 re-point, owner Rule 3 (amount tolerance is opt-in; the hydro rule opts into none): 90 of a 120 bill is not this
+// occurrence's payment, so the row equals the unpaid reference (still due, no actual; was ['PAID', 90]). Rule 3.3: the
+// unsorted 90 sits in Other spending: 22.99 (general store, Aug 19) + 90 = 112.99. Rule 3.7: the pot deduction stays
+// max(450 + 160 + 120 = 730, spent 308.55 + 74.20 + 38.75 + 112.99 = 534.49) = 730, so Balance After Deductions is unchanged.
+eq([under.hydro.status, under.hydro.actual], ['still due', null], 'underpaid: 90 of 120 is not the hydro payment (Rule 3): still due, no actual');
+eq([cents(unpaid.otherSpent), cents(under.otherSpent)], [cents(22.99), cents(22.99 + 90)],
+  'underpaid: the 90 sits in Other spending once (3.3): 22.99 -> 112.99');
 eq(cents(under.period.balanceAfterDeductions), cents(unpaid.period.balanceAfterDeductions),
   'underpaid: Balance After Deductions is not raised on evidence that may be a partial payment');
 eq(cents(under.period.periodBillLoad), cents(unpaid.period.periodBillLoad), 'underpaid: bill load keeps the planned 120');
@@ -71,9 +97,15 @@ for (const [label, r] of [['overpaid', over], ['exact', exact], ['unpaid', unpai
 }
 eq(cents(over.period.paidBills), cents(1400 + 150), 'overpaid: Paid discloses the observed 150 with the mortgage');
 
-// Absolute hand figures the page used to print (Balance After Deductions 1,632.01 unpaid, 1,632.01 - 30 overpaid).
-eq(cents(unpaid.period.balanceAfterDeductions), cents(1632.01), 'unpaid: Balance After Deductions is the hand figure');
-eq(cents(over.period.balanceAfterDeductions), cents(1602.01), 'overpaid: Balance After Deductions is 1,632.01 - 30');
+// Absolute hand figures (RP-BILLS2 re-point, rule 3.7 one Budget pot; 3.3 unsorted items sit in Other spending, inside the pot):
+//   income 2,600 received (Aug 14) + 1,450 partner expected (Aug 25)                     = 4,050
+//   bills 1,400 + 120 + 60 + 85                                                          = 1,665
+//   Budget pot max(budgeted 450 + 160 + 120 = 730, spent 308.55 + 74.20 + 38.75 + 22.99 = 444.49) = 730
+//   Credit: invented known-zero roster cards, no card purchase in the window; the 60 minimum is already in bills (3.8) = 0
+//   Balance After Deductions = 4,050 - 1,665 - 730 - 0 = 1,655 unpaid; overpaid 1,655 - 30 = 1,625.
+//   (Was 1,632.01 / 1,602.01: the old rule deducted the 22.99 Other spending again outside the pot, 1,655 - 22.99.)
+eq(cents(unpaid.period.balanceAfterDeductions), cents(4050 - 1665 - 730), 'unpaid: Balance After Deductions is the hand figure 1,655 (rule 3.7)');
+eq(cents(over.period.balanceAfterDeductions), cents(4050 - 1665 - 730 - 30), 'overpaid: Balance After Deductions is 1,655 - 30 = 1,625 (rule 3.7)');
 
 // 5. Unknown stays withheld, never replaced by an observed actual or a zero.
 const unknown = run({ paid: 150, hydroAmount: null });
@@ -84,41 +116,41 @@ eq(unknown.period.periodBillLoad == null && unknown.period.balanceAfterDeduction
 eq([over.period.periodBillLoadTrust, over.period.balanceAfterDeductionsTrust],
   [unpaid.period.periodBillLoadTrust, unpaid.period.balanceAfterDeductionsTrust], 'trust tags unchanged by the observed actual');
 
-// 6b. Current period, pending debit above plan (lead repair ask on #1063):
-//     pending never counts as paid. The published row calls the 150 an
-//     unconfirmed actual, so the deduction keeps the plan of 120 and Balance
-//     After Deductions equals the unpaid reference.
+// 6b. Current period, pending debit (OD-089). The bill's history ties it as it ties the posted one, so it counts as paid at
+//     the pending amount, once, with no pending mark. Above plan it moves the figures exactly as the posted 150 does:
+//     bill load 1,400 + 150 + 60 + 85 = 1,695; Balance After Deductions and the cash close 30 below unpaid; nothing in
+//     Other spending beyond the 22.99. An untied pending debit pays nothing.
 const pend = run({ paid: 150, pending: true });
-// Partly-paid PR (Grok rule 17, rule 2): a pending linked payment reads 'Payment pending' (status 'pending'), never Paid, and its
-// amount is not shown as an actual; the row shows the plan (schedule basis).
-eq([pend.hydro.status, pend.hydro.paymentPending, pend.hydro.actual], ['pending', true, null],
-  'current pending 150: the published row is Payment pending (never PAID), with no actual');
-eq(pend.hydro.displayAmountBasis, 'schedule', 'current pending 150: the row shows the planned amount, not the pending one');
-eq(cents(pend.period.periodBillLoad), cents(unpaid.period.periodBillLoad),
-  'current pending 150: the bill load keeps the planned 120 (pending never counts as paid)');
-eq(cents(pend.period.balanceAfterDeductions), cents(unpaid.period.balanceAfterDeductions),
-  'current pending 150: Balance After Deductions equals the unpaid reference');
-eq(cents(pend.period.plannedPeriodClose), cents(unpaid.period.plannedPeriodClose),
-  'current pending 150: the cash close equals the unpaid reference');
+const pendAtPlan = run({ paid: 120, pending: true });
+const pendUntied = run({ paid: 120, pending: true, history: false });
+eq([pendUntied.hydro.status === 'PAID', pendUntied.hydro.actual ?? null], [false, null],
+  'untied pending 120 (payee only, no payment history): not paid');
+eq([pend.hydro.status, Boolean(pend.hydro.paymentPending), pend.hydro.actual], ['PAID', false, 150],
+  'current pending 150, tied by history: paid at 150, no pending mark (OD-089)');
+eq(cents(pend.otherSpent), cents(22.99), 'current pending 150: counted once, on the bill, not also in Other spending');
+eq([pendAtPlan.hydro.status, Boolean(pendAtPlan.hydro.paymentPending), pendAtPlan.hydro.actual, cents(pendAtPlan.otherSpent)],
+  ['PAID', false, 120, cents(22.99)], 'current pending 120 at plan: paid at 120, not in Other spending');
+eq(cents(pend.period.periodBillLoad), cents(1400 + 150 + 60 + 85), 'current pending 150: the bill load deducts the 150');
+eq(cents(unpaid.period.balanceAfterDeductions - pend.period.balanceAfterDeductions), cents(150 - 120),
+  'current pending 150: Balance After Deductions falls by the 30 excess, once');
+eq(cents(unpaid.period.plannedPeriodClose - pend.period.plannedPeriodClose), cents(150 - 120),
+  'current pending 150: the cash close deducts the same 30 once');
 eq(over.hydro.displayAmountBasis, 'posted-actual', 'control: the posted 150 is the evidence the row calls posted');
-// Partly-paid PR: the paid disclosure no longer counts the pending 150 (it is not a payment), so Total bills now equals the
-// deduction (the planned 120 stays owed), resolving the old known 1,695 vs 1,665 difference.
-eq(cents(pend.period.totalBillsThisPeriod), cents(1400 + 120 + 60 + 85),
-  'current pending 150: Total bills no longer prints the pending amount (equals the 1,665 deduction)');
+eq(cents(pend.period.totalBillsThisPeriod), cents(1400 + 150 + 60 + 85),
+  'current pending 150: Total bills equals the 1,695 deducted');
 
 // 7. Completed period: only qualified settlement evidence changes the deduction
 //    (Codex review on #1063). Invented closed cycle 2030-02-01..14 with one
 //    monthly bill of 30 due 02-05, the same shape test-historical-bill-
-//    settlement-evidence.js uses. A pending payment is rejected by historical
-//    qualification, so the bill stays planned and deducts its plan; a posted
-//    payment above plan is proven and deducts what left. Amounts stay within
+//    settlement-evidence.js uses. A tied payment above plan, posted or pending
+//    (OD-089), is paid and deducts what left. Amounts stay within
 //    the bill matcher's 1.5x cap (#1070): a larger debit is not this bill's
 //    payment at all, and is counted as spending instead.
 {
   const Operating = require('../scripts/operating-answer');
   const START = '2030-02-01', NEXT = '2030-02-15', DUE = '2030-02-05', BILL_ID = 'invented-stream';
   const ids = ['chequing-a', 'chequing-b', 'savings'];
-  const closed = ({ paid = null, pending = false } = {}) => {
+  const closed = ({ paid = null, pending = false, history = true } = {}) => {
     const cash = ids.map((id, i) => ({ id, label: 'Invented cash ' + i, value: [1000, 500, 100][i], evidenceDate: NEXT, confidence: 'confirmed' }));
     const tx = (id, account, date, amount, payee, more = {}) => ({ id, account_id: account, date, amount, currency: 'cad',
       payee, original_name: payee.toUpperCase(), is_pending: false, updated_at: NEXT + 'T17:58:00Z', ...more });
@@ -148,6 +180,11 @@ eq(cents(pend.period.totalBillsThisPeriod), cents(1400 + 120 + 60 + 85),
           ...(paid == null ? [] : [tx('invented-stream-1', 'invented-account-0', DUE, paid.toFixed(2), 'Invented Stream Co', { is_pending: pending })])],
         transactionWindow: { startDate: START, endDate: NEXT, complete: true, hasMore: false, truncated: false },
         pendingCoverage: { complete: true, basis: 'is_pending-unbounded', hasMore: false },
+        // RP-BILLS2 owner Rule 2 (a name alone never settles a bill): the payee-only stream rule needs the bill's own payment
+        // history. The complete history read carries January's posted 30.00 payment for the Jan 5 occurrence (history only,
+        // never a settlement itself). `history: false` is the control.
+        ...(history ? { amountHistory: { transactions: [tx('invented-stream-0', 'invented-account-0', '2030-01-05', '30.00', 'Invented Stream Co')],
+          transactionWindow: { startDate: '2029-08-01', endDate: NEXT, complete: true, hasMore: false, truncated: false } } } : {}),
       },
     };
     const refreshed = quiet(() => Live.fromObservation(JSON.parse(JSON.stringify(source))));
@@ -160,18 +197,30 @@ eq(cents(pend.period.totalBillsThisPeriod), cents(1400 + 120 + 60 + 85),
   };
   const none = closed();
   const pending = closed({ paid: 40, pending: true });
-  for (const result of [none, pending]) {
-    eq(result.row.actual, null, 'unpaid or pending: no confirmed payment');
+  // OD-089: the pending 40, tied by history, is paid as the posted 40 is. Without history nothing ties it.
+  const untied = closed({ paid: 40, pending: true, history: false });
+  for (const result of [none, untied]) {
+    eq(result.row.actual, null, 'unpaid or untied pending: no confirmed payment');
     eq(cents(result.view.periodBillLoad), cents(30), 'the closed period holds the planned bill');
     eq(result.currentRow, undefined, 'the current period has no copy');
     eq(cents(result.current.periodBillLoad), 0, 'the current period holds none of the closed bill');
   }
-  eq(cents(pending.view.balanceAfterDeductions ?? NaN) || null, cents(none.view.balanceAfterDeductions ?? NaN) || null,
-    'closed pending 40: Balance After Deductions equals the unpaid reference');
+  // This invented closed period publishes no Balance After Deductions, so the deduction is compared by its bill load.
+  eq([cents(untied.view.periodBillLoad), cents(none.view.periodBillLoad)], [cents(30), cents(30)],
+    'closed untied pending 40: the period holds the planned 30, as the unpaid reference does');
   const posted = closed({ paid: 40 });
+  eq([pending.row.status, pending.row.actual], ['PAID', 40], 'closed pending 40: paid');
+  eq(cents(pending.view.periodBillLoad), cents(40), 'closed pending 40: the deduction is what left (40)');
+  eq(pending.currentRow, undefined, 'closed pending 40: the current period has no copy');
+  eq(cents(pending.current.periodBillLoad), 0, 'closed pending 40: the current period holds none of it');
+  eq([cents(pending.view.periodBillLoad), cents(posted.view.periodBillLoad), cents(none.view.periodBillLoad)], [cents(40), cents(40), cents(30)],
+    'closed pending 40: the period deducts 40 as the posted payment does, against 30 unpaid');
   eq([posted.row.status, posted.row.actual], ['PAID', 40], 'closed posted 40: the payment is proven');
   eq(cents(posted.view.periodBillLoad), cents(40), 'closed posted 40: the deduction is what left (40)');
   eq(cents(posted.view.totalBillsThisPeriod), cents(posted.view.periodBillLoad), 'closed posted 40: Total bills equals the deduction');
+  // RP-BILLS2 Rule 2 control: the same posted 40 with no payment history is a name only; the closed bill is not proven paid.
+  const postedNoHistory = closed({ paid: 40, history: false });
+  eq(postedNoHistory.row.status === 'PAID', false, 'Rule 2 control: closed posted 40 with no payment history is not proven paid');
 }
 
 console.log('PASS bill actual deducted (finding 6): ' + checks + ' checks');

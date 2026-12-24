@@ -139,7 +139,7 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     // money format (StackBlocks.money, signed; its rounding is proved in test-stack-shell §7), and a dash where none is
     // published (never $0, never a blank), drawn like every other chip value (owner decision, Dale, 2026-11-23).
     const expected = await page.evaluate(list => list.map(a => (typeof a === 'number' && Number.isFinite(a)
-      ? StackBlocks.money(a, { signed: true }) : '—')), views.map(v => (v.stackSummary && v.stackSummary.surplus ? v.stackSummary.surplus.amount : null)));
+      ? StackBlocks.money(a, { signed: true, cents: true }) : '—')), views.map(v => (v.stackSummary && v.stackSummary.surplus ? v.stackSummary.surplus.amount : null)));
     ok(view.chips.length === expected.length && view.chips.every((c, i) => c.amount === expected[i]) && expected.some(t => t !== '—'),
       "main's engine: each chip prints its view's published surplus, and a dash where none is published",
       JSON.stringify({ chips: view.chips.map(c => c.amount), expected }));
@@ -169,12 +169,13 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
       text: c.querySelector('[data-stack-chip-amount]').textContent, neg: c.classList.contains('is-neg'),
       soft: c.querySelector('[data-stack-chip-amount]').classList.contains('stack-est'),
       valueNeg: c.querySelector('[data-stack-chip-amount]').classList.contains('is-neg') })));
-    // Whole dollars, half away from zero; an amount that prints as $0 has no sign (it stays coral only when negative).
-    const want = { 1000: '+$1,000', '-250.5': '−$251', 0.25: '$0', '-3': '−$3' };
+    // stack-shell.js timelineHtml shows one Surplus figure: the chip prints the published figure in the Surplus row's own
+    // format, cents when it is fractional and whole dollars otherwise.
+    const want = { 1000: '+$1,000', '-250.5': '−$250.50', 0.25: '+$0.25', '-3': '−$3' };
     ok(printed.every((p, i) => {
       const v = invented[i % invented.length];
       return v === null ? p.text === '\u2014' && !p.soft && !p.neg : p.text === want[v] && !p.soft && p.neg === (v < 0) && p.valueNeg === (v < 0);
-    }), 'each chip prints its published surplus in whole dollars (+$1,000, −$251, $0, −$3), coral when negative, a dash when absent',
+    }), 'each chip prints its published surplus exactly (+$1,000, −$250.50, +$0.25, −$3), coral when negative, a dash when absent',
     JSON.stringify(printed.slice(0, 5)));
 
     // An estimated surplus on the selected chip draws exactly as a calculated one (owner decision, Dale, 2026-11-23: no

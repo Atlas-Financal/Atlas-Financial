@@ -7,7 +7,10 @@ const fs = require('fs');
 const { checkNoScheduleBills } = require('./lib/check-no-schedule-bills');
 const path = require('path');
 const Forecast = require('../public/forecast.js');
-const O = require('../scripts/provider-observe.js');
+// These invented rows state no currency. Only a debit in the plan currency settles a bill (scripts/provider-observe.js, currency rule, items
+// 3-4), so the shared helper declares them native CAD, as the bank feed does.
+const nativeCadObservation = require('./fixtures/native-cad-observation');
+const O = nativeCadObservation(require('../scripts/provider-observe.js'));
 const Live = require('../scripts/live-plan.js');
 
 const ROOT = path.join(__dirname, '..');

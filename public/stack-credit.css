@@ -14,19 +14,26 @@ html.stack-view .stack-credit.is-open .stack-credit-head { align-items: start; }
 html.stack-view .stack-credit-hd {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "t f" "s f"; align-items: center; column-gap: 10px;
 }
-/* A partial head (Forecast's display-only subtotal): the note spans its own row under the pair while collapsed too; the open rule below still wins when expanded. */
-html.stack-view .stack-credit-hd.is-partial { grid-template-areas: "t f" "s s"; }
 html.stack-view .stack-credit.is-open .stack-credit-hd { grid-template-columns: minmax(0, 1fr); grid-template-areas: "t" "f" "s"; }
 /* No visible descriptor under the name (Dale, 2026-11-20); the words stay for a screen reader only. */
 html.stack-view .stack-credit-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 html.stack-view .stack-credit-title { grid-area: t; font-size: 18px; font-weight: 800; letter-spacing: -.02em; }
 html.stack-view .stack-credit-figure { grid-area: f; font-size: 24px; font-weight: 800; letter-spacing: -.03em; line-height: 1.05; }
-html.stack-view .stack-credit.is-open .stack-credit-figure { font-size: 52px; margin-top: 6px; }
+/* The open total scales to its own column, and the amount after the slash drops to a second line when the pair is too long for one:
+ * four-figure totals with cents stay whole on a phone and never widen the page. A short pair keeps the full size. */
+html.stack-view .stack-credit.is-open .stack-credit-hd { container-type: inline-size; min-width: 0; }
+html.stack-view .stack-credit.is-open .stack-credit-figure { font-size: clamp(32px, 19.8cqi, 52px); margin-top: 6px; white-space: normal; }
 html.stack-view .stack-credit-figure[data-unpublished] { font-size: 14.4px; font-weight: 600; color: var(--stack-on2); }
 html.stack-view .stack-credit.is-open .stack-credit-figure[data-unpublished] { font-size: 26px; }
-/* The partial head's note: visible, wrapping, under the pair (never an all-paid cue). */
+html.stack-view .stack-credit-issues { margin-top: 10px; font-size: 14px; }
+html.stack-view .stack-credit-issues summary { cursor: pointer; padding: 12px 0; }
+html.stack-view .stack-credit-hd:has([data-stack-credit-observed]) { container-type: inline-size; min-width: 0; }
+html.stack-view .stack-credit-figure[data-stack-credit-observed] { font-size: clamp(14px, 6cqi, 21px); }
+html.stack-view .stack-credit.is-open .stack-credit-figure[data-stack-credit-observed] { font-size: clamp(18px, 9cqi, 38px); }
+html.stack-view .stack-credit-figure small { display: block; font: 600 12px/1.3 system-ui,sans-serif; letter-spacing: normal; text-align: right; }
+html.stack-view .stack-credit-exp .stack-credit-subtotal { display: block; margin-top: 12px; }
 html.stack-view .stack-credit-subtotal { grid-area: s; font-size: 12.5px; font-weight: 600; line-height: 1.3; color: var(--stack-on2); overflow-wrap: anywhere; }
-html.stack-view .stack-credit-figure i { font-style: normal; font-size: .6em; font-weight: 600; color: var(--stack-on2); }
+html.stack-view .stack-credit-figure i { font-style: normal; font-size: .6em; font-weight: inherit; color: inherit; }
 html.stack-view .stack-credit-go {
   width: 42px; height: 42px; border-radius: 50%; background: var(--stack-on); color: var(--stack-cards); display: grid; place-items: center;
 }
@@ -50,13 +57,12 @@ html.stack-view .stack-credit-top { display: flex; justify-content: space-betwee
 html.stack-view .stack-credit-name b { font-size: 17px; font-weight: 600; color: var(--stack-on); }
 html.stack-view .stack-credit-name small { display: block; font-size: 13.5px; color: var(--stack-on2); }
 html.stack-view .stack-credit-name .stack-credit-min { margin-top: 6px; }
-/* The row's right-hand figure "X / minimum" (Dale, 2026-11-20): X in green when the minimum is covered, in red when
- * spending is above payments, plain otherwise; the "/ min" is always muted. The soft treatment is per field. */
+/* Keep both period amounts at the same weight. */
 html.stack-view .stack-credit-fig { font-size: 19px; font-weight: 800; letter-spacing: -.02em; color: var(--stack-on); white-space: nowrap; }
 html.stack-view .stack-credit-mn { font-size: 15px; font-weight: 600; }
 html.stack-view .stack-credit-x.is-good, html.stack-view .stack-sheet .stack-credit-x.is-good { color: var(--stack-good); }
 html.stack-view .stack-credit-x.is-bad, html.stack-view .stack-sheet .stack-credit-x.is-bad { color: var(--stack-togo); }
-html.stack-view .stack-credit-of { font-style: normal; font-weight: 500; color: var(--stack-on2); }
+html.stack-view .stack-credit-of { font-style: normal; font-weight: inherit; color: inherit; }
 html.stack-view .stack-credit-dash { font-weight: 600; color: var(--stack-on2); }
 html.stack-view .stack-credit-pend, html.stack-view .stack-sheet .stack-credit-pend { color: var(--stack-on2); font-weight: 700; margin-right: 4px; }
 html.stack-view .stack-credit-figure .stack-credit-dash { font-size: .6em; }

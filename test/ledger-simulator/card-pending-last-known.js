@@ -6,17 +6,13 @@ const Live = require('../../scripts/live-plan');
 const Assistant = require('../../scripts/assistant-packet');
 const { loadStackPage, stripMarkup } = require('../lib/budget-page-harness');
 
-// #1727 item 1 (OD-045; lead ruling on #1727 7278152521). On the invented card-coverage world, the Travel card's
-// pending turns unknown on the live day (a pending row that may already be the posted purchase, with no provider
-// link). Before #1727 the consumer-debt series went blank on every mark. Now:
-//   * nothing posted since the dated opening (the card's posted balance is the opening's own): the day-zero Consumer
-//     debt reading is the last known one, posted plus the opening's pending, published beside the walk's mark
-//     (consumerLastKnown, tagged estimated) with the card and the opening date. The Stack Budget page has no Consumer
-//     debt tile and must not print that reading or any trust word. The walk's own consumer stays unknown, so the
-//     phase verdict gives the base's answer (ChatGPT Stand-in, #1826);
-//   * the purchase posted since the opening (posted moved): nothing carries, and the series stays unknown, so the
-//     old pending can never be counted on top of the posted purchase it may be.
-// Either way the card's own balance, room and over-limit stay unknown. Invented world only.
+// #1727 item 1 (OD-045), superseded for this world by the TL "both count" ruling (lane A; amendment 3.3 dispositions:
+// unlinked look-alikes stay separate). On the invented card-coverage world, the Travel card has a posted 60 and an
+// unlinked pending 60 on the same day (no provider link). Under "both count" the pending row is a separate known
+// purchase, so the card's pending is known on the live day and nothing is carried, whether or not the posted purchase
+// moved since the dated opening. Hand values (HANDA1 3a): posted 400 + 60 = 460, plus the known pending 60 = 520;
+// room 2000 - 520 = 1480. No last-known reading is published, and the Stack Budget page still prints no last-known
+// figure or trust word. Invented world only.
 const CHARGE = 60;
 const purchase = extra => ['card', CHARGE, null, 'purchase', extra];
 const pending = { is_pending: true, status: 'pending' };
@@ -63,32 +59,23 @@ async function read(openingPosted) {
 }
 
 async function proveCardPendingLastKnown() {
-  // Nothing posted since the opening: the opening already held the posted purchase.
-  const held = await read(400 + CHARGE);
-  assert.equal(held.card.pendingUnknown, true, 'the card pending is unknown on the live day');
-  assert.equal(held.card.pendingCarriedAsOf, held.opening, 'the overlay dates the last known pending');
-  // Hand-derived: the world's one card, posted 400 + 60 = 460, plus the opening's known pending 0.
-  assert.equal(held.walk.marks[0].consumerLastKnown, 460, '#1727: the day-zero reading is the last known one, 460');
-  assert.equal(held.walk.marks[0].consumerLastKnownTrust, 'estimated', 'tagged estimated');
-  assert.ok(held.walk.marks.every(m => m.consumer === null), 'the walk itself keeps consumer unknown on every mark');
-  assert.ok(held.walk.marks.slice(1).every(m => !('consumerLastKnown' in m)), 'only day zero carries the reading');
-  assert.equal(held.walk.trust, undefined, 'the walk keeps its own trust');
-  assert.deepEqual(held.walk.carriedPending, [{ id: 'travelvisa', asOf: held.opening }], 'naming the card and its date');
-  const travel = held.walk.marks[0].debts.find(d => d.id === 'travelvisa');
-  assert.deepEqual([travel.balance, travel.available], [null, null], 'the card balance and room stay unknown');
-  assertStackSilent(held);
-  // Blocker (ChatGPT Stand-in, #1826 7279993115): the assistant trajectory and the phase verdict keep the base answer.
-  assertBaseReaders(held, 'carried');
-
-  // The purchase posted since the opening: the old pending may be that purchase, so nothing carries.
-  const moved = await read(400);
-  assert.equal(moved.card.pendingUnknown, true);
-  assert.equal(moved.card.pendingCarriedAsOf, undefined, 'posted moved: nothing carries');
-  assert.equal(moved.walk.marks[0].consumer, null, 'the consumer series stays unknown');
-  assert.equal(moved.walk.carriedPending, undefined);
-  assert.equal('consumerLastKnown' in moved.walk.marks[0], false);
-  assertStackSilent(moved);
-  assertBaseReaders(moved, 'moved');
+  // TL ruling "both count" (lane A): an unlinked pending twin is a separate purchase, so the card pending is known
+  // on the live day and nothing is carried, whether or not the posted purchase moved since the opening.
+  for (const [label, openingPosted] of [['held', 400 + CHARGE], ['moved', 400]]) {
+    const r = await read(openingPosted);
+    assert.equal(r.card.pendingUnknown, false, label + ': both count, the unlinked pending twin is known on the live day');
+    assert.equal(r.card.pending, CHARGE, label + ': the pending 60 counts');
+    assert.equal(r.card.pendingCarriedAsOf, undefined, label + ': nothing is carried');
+    // Hand-derived: posted 400 + 60 = 460, plus the known pending 60 = 520; room 2000 - 520 = 1480.
+    assert.equal(r.walk.marks[0].consumer, 520, label + ': the day-zero consumer reading is known, 520');
+    assert.ok(r.walk.marks.every(m => !('consumerLastKnown' in m)), label + ': no last-known reading is published');
+    assert.equal(r.walk.carriedPending, undefined, label + ': no carried pending');
+    assert.equal(r.walk.trust, undefined, label + ': the walk keeps its own trust');
+    const travel = r.walk.marks[0].debts.find(d => d.id === 'travelvisa');
+    assert.deepEqual([travel.balance, travel.available], [520, 1480], label + ': the card balance and room are known');
+    assertStackSilent(r);
+    assertBaseReaders(r, label);
+  }
 }
 
 // The Stack Budget page publishes no Consumer debt reading: the last-known figure (460) is Forecast's own mark and

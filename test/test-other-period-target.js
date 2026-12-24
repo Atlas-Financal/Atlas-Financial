@@ -1,17 +1,20 @@
 'use strict';
 const assert=require('node:assert/strict'),F=require('../public/forecast'),fx=require('./fixtures/other-period-target');
 function period(f){return F.recommend(f.plan,f.date,{...f.plan.defaults,debts:[],currentPeriodActuals:f.packet}).payPeriodViews.find(p=>p.timelineRole==='current');}
-for(const [spent,cents] of [[0,0],[137.26,13726],[450,45000],[618.73,61873]]){
+// Amendment 3.7 (one Budget pot): the deduction is the larger of all budgeted (475 + 450 = 925) and all spent (groceries 110.37
+// + the 93.72 + Other). By hand: 450 gives 654.09 and 618.73 gives 822.82, both inside the 925, so 1400 - 925 = 475 is left;
+// 1034.19 gives 1238.28, over it, so 161.72. What is still to spend from today is the pot less all spent, never below 0.
+for(const [spent,cents,pot] of [[0,0,92500],[137.26,13726,92500],[450,45000,92500],[618.73,61873,92500],[1034.19,103419,123828]]){
  const D=9372,c2=cents+D,total=c2/100;// the invented 93.72 posted debit is a line item under Other (D6)
  const f=fx.build(spent),before=JSON.stringify(f.packet),p=period(f),r=p.householdBudget.find(x=>x.id==='other-spending');
  assert.ok(r);assert.equal(r.planned,450);assert.equal(r.spent,total,'Other spent is the observed Other plus the 93.72 posted unassigned debit');
  assert.equal(r.hold,Math.max(45000,c2)/100,'consume once: no 450 + actual');
  assert.equal(r.remaining,(45000-c2)/100);assert.equal(r.overspend,Math.max(0,c2-45000)/100);
- assert.equal(p.budgetHold,(47500+Math.max(45000,c2))/100,'six invented category plans sum 475; independent max policy');
+ assert.equal(p.budgetHold,pot/100,'one pot: the larger of all budgeted and all spent');
  // The fixture's invented 93.72 posted chequing debit is filed as Transfer with no proven
  // other side: it is a line item under Other spending, so no separate held term remains.
  assert.ok(!p.predictedEndingBalanceTerms.heldOutflowSpending);
- assert.equal(p.balanceAfterDeductions,(140000-47500-Math.max(45000,c2))/100,'active deduction chain consumes the once-only reserve, not target plus actual; the unassigned debit is inside it, counted once');
+ assert.equal(p.balanceAfterDeductions,(140000-pot)/100,'active deduction chain consumes the once-only reserve, not target plus actual; the unassigned debit is inside it, counted once');
  assert.equal(p.budgetProgress.household.planned.amount,925,'original total includes one Other plan');
  assert.equal(p.budgetProgress.household.actual.amount,(11037+c2)/100);
  assert.equal(JSON.stringify(f.packet),before,'budget target does not rewrite actual evidence');
@@ -21,7 +24,7 @@ for(const [spent,cents] of [[0,0],[137.26,13726],[450,45000],[618.73,61873]]){
  const clone=fx.clone(f);delete clone.plan.budget.categories.at(-1).plannedPayday;delete clone.plan.budget.categories.at(-1).targetEffectiveFrom;
  const baseline=period(clone).householdBudget.find(x=>x.id==='other-spending');assert.deepEqual(r.recon,baseline?.recon||[]);
  assert.equal(p.fromTodayFunding.status,'ready');
- assert.equal(p.fromTodayFunding.remainingHousehold,(36463+Math.max(0,45000-c2))/100,'from today reserves only unused plan');
+ assert.equal(p.fromTodayFunding.remainingHousehold,Math.max(0,92500-11037-c2)/100,'from today reserves only the unused pot');
  const opts={...f.plan.defaults,debts:[],currentPeriodActuals:f.packet};
  const allocation=F.paydayAllocation(f.plan,f.date,opts);
  const otherCash=allocation.essentials.items.find(row=>row.id==='other-spend');

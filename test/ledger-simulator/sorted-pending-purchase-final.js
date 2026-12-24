@@ -42,7 +42,7 @@ async function read(world, rows) {
   const groceries = (view.householdBudget || []).find(row => /grocer/i.test(row.label || row.name || ''));
   return {
     groceries: groceries && groceries.spent,
-    spent: line.spent.amount, spentReasons: line.spent.reasons || [],
+    spent: line.spent.amount, spentTrust: line.spent.trust, spentReasons: line.spent.reasons || [],
     target: line.target.amount, newCharges: line.target.newCharges,
     holds: { plan: view.operatingPlanUnavailable === true,
       funding: view.fromTodayFunding && view.fromTodayFunding.status,
@@ -75,11 +75,12 @@ async function proveSortedPendingPurchaseFinal() {
   const unlinked = await read(world, [pendingRow(777031), postedRow(777032, { original_name: 'ANOTHER INVENTED GROCER 9' })]);
   assert.deepEqual([unlinked.groceries, unlinked.target], [80, 80], 'an equal posting under another description with no link pairs nothing');
 
-  // 4. An UNSORTED pending purchase (no category) keeps today's behaviour: not counted in a Budget row, Credit
-  // reports the charge as unconfirmed rather than final.
+  // 4. An UNSORTED pending purchase (no category): not counted in Groceries. A pending card charge counts toward the card's Spent,
+  // tagged estimated (OD-029). By hand: one 40 purchase, so Spent 40, with its reasons (no category, still pending), never as final.
   const unsorted = await read(world, [pendingRow(777041, { category_name: null })]);
   assert.equal(unsorted.groceries, 0, 'an unsorted pending purchase is not counted in Groceries');
-  assert.equal(unsorted.spent, null, 'an unsorted pending purchase is not final in Credit');
-  assert.ok(unsorted.spentReasons.includes('card-purchase-coverage-unconfirmed'), 'it stays unconfirmed (' + unsorted.spentReasons + ')');
+  assert.equal(unsorted.spent, 40, 'an unsorted pending purchase counts 40 in Credit');
+  assert.equal(unsorted.spentTrust, 'estimated', 'it is not final in Credit');
+  assert.ok(['charge-category-unconfirmed', 'includes-pending'].every(reason => unsorted.spentReasons.includes(reason)), 'it stays unconfirmed (' + unsorted.spentReasons + ')');
 }
 module.exports = { proveSortedPendingPurchaseFinal };

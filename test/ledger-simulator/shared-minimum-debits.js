@@ -17,10 +17,10 @@ const { observation } = require('./replay');
 const SEED = 73, DAY = 3;
 const CARD_PAYMENT = { payee: 'ZZ123 TFR-TO C/C', raw: { original_name: 'ZZ123 TFR-TO C/C' } };
 
-async function credit(centsList) {
+async function credit(centsList, extra = {}) {
   const base = build(SEED, 'near-minimum', DAY);
   const [row] = base.rows;
-  const rows = centsList.map((cents, i) => ({ ...row, ...CARD_PAYMENT, id: row.id + i, cents }));
+  const rows = centsList.map((cents, i) => ({ ...row, ...CARD_PAYMENT, ...extra, id: row.id + i, cents }));
   const event = { ...base, rows, entries: rows.map(r => ({ id: r.id, key: r.key, cents: r.cents, day: DAY })) };
   const input = world(SEED, DAY, [event]);
   input.data.plan.obligations.find(o => o.id === 'sim-second-minimum').amount = 35.87;
@@ -45,9 +45,15 @@ async function proveSharedMinimumDebits() {
   assert.equal(bothTravel.travel.paidBack.amount, 0, 'control: two debits for the Travel minimum: neither');
 
   const alone = await credit([3362]);
-  assert.equal(alone.travel.paidBack.amount, 33.62, 'control: 33.62 alone counts toward Travel');
-  assert.ok(alone.travel.paidBack.reasons.includes('card-payment-inferred-by-minimum'));
+  // OD-044's expected-amount route is retired (Amendment 3.1-3: amount or date
+  // alone proves no destination; 3.3: no minimum marked paid from unidentified evidence; TL D5): 33.62 alone is an unassigned card payment.
+  assert.equal(alone.travel.paidBack.amount, 0, '33.62 alone is not matched to Travel by amount');
+  assert.ok(!alone.travel.paidBack.reasons.includes('card-payment-inferred-by-minimum'));
   assert.equal(alone.travel.paidBack.trust, 'estimated', 'no stronger than estimated');
+  // Positive control: the same debit with a note naming the card counts (a note wins).
+  const noted = await credit([3362], { notes: 'card payment: Travel Visa' });
+  assert.equal(noted.travel.paidBack.amount, 33.62, 'control: a note naming the card counts it');
+  assert.equal(noted.travel.paidBack.trust, 'calculated');
 }
 
 module.exports = { proveSharedMinimumDebits };

@@ -234,6 +234,28 @@ if (require.main === module) (async () => {
   let now = CLOCK, checks = 0;
   Date.now = () => Date.parse(now);
   const check = (a, b, label) => { assert.deepEqual(a, b, label); checks++; };
+  // The served page carries one block the directly built publication does not: liveOverlay.closedPeriods. The server keeps it with the
+  // retained picture (server-observation-memory.js ClosedPeriods.carry, scripts/closed-period-display.js; amendment 3.12 of the closed-period
+  // reads) as the whole read of the pay period that just ended (2026-07-31..2026-08-13), taken at the check (CLOCK, as of 2026-08-20).
+  // For this invented household that period has no spending: the first ledger row is dated 2026-08-14. So every category row (the three
+  // plan.budget.categories, with their labels) and every card row of the roster in public/forecast-card-period.js (travelvisa, cashback, tdcc,
+  // triangle, mbna, then heloc) is 0, nothing was paid, no purchase is listed, and there is no earlier reading or review.
+  const EXPECTED_CLOSED_PERIODS = {
+    readings: [], reviews: [],
+    reads: [{ start: '2026-07-31', end: '2026-08-13', list: [{
+      base: CLOCK, at: CLOCK, asOf: '2026-08-20', unnamed: 0,
+      rows: [['groceries', 0, 'Groceries'], ['fuel', 0, 'Fuel'], ['restaurants', 0, 'Eating out']],
+      credit: { paid: 0, rows: ['travelvisa', 'cashback', 'tdcc', 'triangle', 'mbna', 'heloc'].map(id => [id, 0, 0, 0]) },
+      paid: [{ at: CLOCK, back: { paid: 0, rows: ['travelvisa', 'cashback', 'tdcc', 'triangle', 'mbna', 'heloc'].map(id => [id, 0]) } }],
+      ledger: [],
+    }] }],
+  };
+  // Everything except that block is compared exactly as before; the block is compared on its own.
+  const checkServed = (served, expected, label) => {
+    const { closedPeriods, ...overlay } = served.liveOverlay;
+    check({ ...served, liveOverlay: overlay }, expected, label);
+    check(closedPeriods, EXPECTED_CLOSED_PERIODS, label + ': closed-period block');
+  };
   const reject = async (promise, code) => { await assert.rejects(promise, error => error.code === code); checks++; };
   {
     // Start-up readiness: a line split mid-digit across chunks still yields
@@ -610,11 +632,11 @@ if (require.main === module) (async () => {
         }
         const routeCount = mock.calls.length;
         const live = await settledBrowserPage(app);
-        check(live.status, 200, 'authenticated first read succeeds'); check(await live.json(), direct, 'actual route publication conservation');
+        check(live.status, 200, 'authenticated first read succeeds'); checkServed(await live.json(), direct, 'actual route publication conservation');
         check(mock.calls.length - routeCount, PROVIDER_GETS, 'new server process has no restored evidence');
         const routeCachedCount = mock.calls.length;
         const cached = await fetch(app.base + '/data.json', { headers: { cookie: app.cookie } });
-        check(await cached.json(), direct, 'actual browser route re-evaluates evidence');
+        checkServed(await cached.json(), direct, 'actual browser route re-evaluates evidence');
         check(cached.headers.get('X-Atlas-Observation-Source'), 'memory', 'actual route reports reuse truthfully');
         check(cached.headers.get('X-Atlas-Observation-Checked-At'), CLOCK, 'actual route keeps original provider check');
         check(mock.calls.length, routeCachedCount, 'actual sequential browser route performs zero provider GETs');

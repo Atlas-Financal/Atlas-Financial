@@ -178,6 +178,14 @@ function served(opts = {}) {
       tx(92102, 1002, '2026-08-05', 19.50, 'Synthetic historical fuel', 12));
     if (opts.fundingHistory === 'paid') observed.transactions.push(tx(92103, 1001, '2026-08-07', 105, 'Synthetic historical service', 16));
   }
+  if (opts.mortgagePaidBefore) {
+    // Owner rule 2 (scripts/provider-observe.js): a payee name settles a recurring bill only after an earlier posted payment of the same
+    // bill. The separate payment-history read carries July's invented mortgage payment; the observation window is unchanged.
+    observed.amountHistory = {
+      transactionWindow: { startDate: '2026-02-01', endDate: AS_OF, complete: true, hasMore: false, truncated: false },
+      transactions: [tx(92100, 1001, '2026-07-15', 1400, 'Synthetic mortgage', 16)],
+    };
+  }
   if (opts.mortgageObligation) {
     // Stack Wallet: the mortgage as the plan models a real one, a payment
     // obligation on the mortgage debt (planHasMortgagePayment), so the bills
@@ -256,8 +264,8 @@ function served(opts = {}) {
 // Completed Jul 31-Aug 13 period: independently invented groceries $47.25,
 // fuel $19.50 and a $105 bill on Aug 7. Current Aug 14-27 inputs stay unchanged.
 // Coverage variants are observation evidence, not renderer fault injections.
-function historical(coverage = 'missing', settlement = 'unverified') {
-  const data = served();
+function historical(coverage = 'missing', settlement = 'unverified', opts = {}) {
+  const data = served(opts);
   data.plan.bills.push({ id: 'historical-service', label: 'Synthetic historical service',
     frequency: 'once', date: '2026-08-07', amount: 105, confidence: 'confirmed', payingAccount: 'chequing-a' });
   const packet = data.liveOverlay.currentPeriodActuals;
@@ -285,8 +293,8 @@ function historical(coverage = 'missing', settlement = 'unverified') {
 // The funding walk also consumes Live's operating plan. Earn the historical
 // payment through that observation boundary before adjusting coverage, so its
 // settlement agrees across lookback and current-cash publications.
-function fundingHistorical(coverage = 'missing', settlement = 'unverified') {
-  const data = served({ fundingHistory: settlement });
+function fundingHistorical(coverage = 'missing', settlement = 'unverified', opts = {}) {
+  const data = served({ ...opts, fundingHistory: settlement });
   const packet = data.liveOverlay.currentPeriodActuals;
   if (coverage === 'missing') packet.coverageStart = '2026-08-13';
   if (coverage === 'partial') packet.coverageStart = '2026-08-04';

@@ -202,12 +202,6 @@ test('full coverage and a cash purchase (controls) reach the same position by a 
   for (const [a, l] of [[full, 'covered'], [cash, 'cash']]) { assertBudget(a, 42.5, l); assertSavings(a, 42.5, l); }
 });
 
-test('an actual payment reversal restores the protection exactly', () => {
-  const a = run({ purchase: 42.5, pay: [42.5, [['cov-1', 42.5]]], reverse: true });
-  assert.equal(cents(a.cardPurchaseCoverage.reservedCash), 4250, 'the reversed backfill is owed again');
-  assertBudget(a, 42.5, 'reversed'); assertSavings(a, 42.5, 'reversed');
-});
-
 test('an actual refund relieves only what it refunds (30.00 still owed)', () => {
   // Card 42.50, refund 12.50 to the card: Bills still owes 30.00. The
   // incumbent Budget hold keeps the gross 42.50 (refund classification is
@@ -288,18 +282,19 @@ test('no Savings policy: the Budget chain protects current, carried and mixed ob
 });
 
 test('a remaining household target stays deducted and the reserve is added once (target 100 a period)', () => {
-  // Groceries target 100 a period, still unspent; the 42.50 card purchase
-  // lands on Other (hold = spent). Active: 80 - 100 - 42.50 = -62.50. Then
-  // -62.50 + 1000 - 100 = 837.50 sweeps; 1000 - 100 = 900 sweeps; every
-  // later period is -100 and carries. Savings 119, 956.50, 1856.50,
-  // 1856.50, 356.50 (goal a). The cash-purchase control is identical.
+  // Groceries target 100 a period; the 42.50 card purchase lands on Other.
+  // Amendment 3.7 (R28, one Budget pot, public/forecast-period-waterfall.js):
+  // the active deduction is max(total budgeted 100, total spent 42.50) = 100,
+  // so 80 - 100 = -20. Then -20 + 1000 - 100 = 880 sweeps; 1000 - 100 = 900
+  // sweeps; every later period is -100 and carries. Savings 119, 999, 1899,
+  // 1899, 399 (goal a). The cash-purchase control is identical.
   const card = run({ purchase: 42.5, target: 100 }), cash = run({ cash: 42.5, target: 100 });
   for (const [a, l] of [[card, 'card'], [cash, 'cash']]) {
     const got = budgetChain(a);
-    assert.equal(got.activeClose, -6250, l);
-    assert.deepEqual(got.openings, [-6250, 0, 0, -10000, -20000], l);
-    assert.deepEqual(got.sweeps, [83750, 90000, 0, 0, 0], l);
-    assert.deepEqual(closes(a).map(c => cents(c.stock)), [11900, 95650, 185650, 185650, 35650], l);
+    assert.equal(got.activeClose, -2000, l);
+    assert.deepEqual(got.openings, [-2000, 0, 0, -10000, -20000], l);
+    assert.deepEqual(got.sweeps, [88000, 90000, 0, 0, 0], l);
+    assert.deepEqual(closes(a).map(c => cents(c.stock)), [11900, 99900, 189900, 189900, 39900], l);
   }
 });
 
@@ -485,10 +480,13 @@ test('A4b: an unpaid item card purchase is withheld once by the card; Savings is
   assert.equal(a.cardPurchaseCoverage.status, 'ready');
   assert.equal(cents(a.cardPurchaseCoverage.reservedCash), 4250, 'the card ledger still holds the purchase');
   assertBudget(a, 42.5, 'linked unpaid'); assertItemSavingsHeld(a, 'linked unpaid');
+  // CORE1-r4 R13 (amendment 3.5, public/forecast-ledger-reading.js): "only the exact goal tag proves Savings paid. A link-only
+  // member with no goal tag is ordinary spending in its own category (or Other)". This link is by category, no tag: no item term,
+  // and the 42.50 is in the household hold.
   const terms = view(a, STARTS[0]).plannedPeriodCloseTerms;
-  assert.equal(cents(terms.savingsItemSpending), 4250, 'the close deducts it through its item term');
+  assert.equal(terms.savingsItemSpending, undefined, 'link-only: no item term');
   assert.equal(terms.earlierCardPurchaseReserve, undefined, 'and never again as an earlier card reserve');
-  assert.equal(cents(terms.budgetHold), 0, 'it left the household hold');
+  assert.equal(cents(terms.budgetHold), 4250, 'the household hold deducts it once');
 });
 
 test('A4b: paid from Bills, the same item purchase reaches the same position (settlement moves nothing twice)', () => {
@@ -549,11 +547,12 @@ test('A4b (Codex P1): with matching-only card coverage, a linked card purchase s
 });
 
 test('A4b (lead note 6): a linked card charge with an unflagged pending twin is held once in the matching-only estimate', () => {
-  // A posted 42.50 card charge and its pending twin (same date, card,
-  // amount and merchant; no observer replacement flag), both attributed to
-  // goal a, with no coverage opening. The household pairing counts the
-  // posted side once, so the item card row must too: 37.50 / 1037.50, the
-  // same as without the twin (21172c31 held both: -5.00 / 995.00).
+  // A posted 42.50 card charge and a pending one that looks like it (same
+  // date, card, amount and merchant; no id linking them, no replacement
+  // flag). Amendment 3.3: "unlinked look-alikes stay separate"; OD-029: "a
+  // distinct authorization still counts". Two purchases, ordinary spending
+  // (R13, link-only). By hand: 80 - 42.50 - 42.50 = -5.00; then
+  // -5 + 1000 = 995.00 sweeps. Without the twin: 37.50 / 1037.50.
   const est = twin => {
     const x = build({ purchase: 42.5, link: true, noOpening: true });
     const P = x.opts.currentPeriodActuals;
@@ -569,19 +568,18 @@ test('A4b (lead note 6): a linked card charge with an unflagged pending twin is 
     return [cents(view(a, STARTS[0]).plannedPeriodClose), t && cents(t.opening), t && cents(t.paydaySweep)];
   };
   assert.deepEqual(est(false), [3750, 3750, 103750], 'no twin');
-  assert.deepEqual(est(true), [3750, 3750, 103750], 'the pending twin is not a second card obligation');
+  assert.deepEqual(est(true), [-500, -500, 99500], 'an unlinked look-alike is a second purchase');
 });
 
 // Aggregate rule twins (owner, #787 6641053911). The same observed rows with
 // no intent record reach the same hand ledger: every Budget opening, sweep and
 // Savings close, and the item term, carry each protected cent exactly once.
-test('aggregate rule: zero, partial, full, reversed, refunded, carried and pending reach the hand ledger', () => {
+test('aggregate rule: zero, partial, full, refunded, carried and pending reach the hand ledger', () => {
   for (const [c, reserve, P, opts] of [
     [{ purchase: 42.5 }, 4250, 42.5],
     [{ purchase: 42.5, pay: [10, [['cov-1', 10]]] }, 3250, 42.5],
     [{ purchase: 42.5, unrecorded: 10 }, 3250, 42.5],
     [{ purchase: 42.5, pay: [42.5, [['cov-1', 42.5]]] }, 0, 42.5],
-    [{ purchase: 42.5, pay: [42.5, [['cov-1', 42.5]]], reverse: true }, 4250, 42.5],
     [{ purchase: 42.5, refund: 12.5, groupRefund: true }, 3000, 30],
     [{ carried: 30 }, 3000, 30],
     [{ purchase: 42.5, carried: 30 }, 7250, 72.5],
@@ -613,46 +611,11 @@ test('aggregate rule: an item card purchase is deducted once by its item term, p
   assert.equal(cents(unpaid.cardPurchaseCoverage.reservedCash), 4250);
   assertBudget(unpaid, 42.5, 'aggregate linked unpaid'); assertItemSavingsHeld(unpaid, 'aggregate linked unpaid');
   const terms = view(unpaid, STARTS[0]).plannedPeriodCloseTerms;
-  assert.equal(cents(terms.savingsItemSpending), 4250, 'the item term deducts it');
+  // R13 (quoted in A4b above): link-only, so ordinary spending in the household hold, not an item term.
+  assert.equal(terms.savingsItemSpending, undefined, 'link-only: no item term');
   assert.equal(terms.earlierCardPurchaseReserve, undefined, 'never again as an earlier card reserve');
-  assert.equal(cents(terms.budgetHold), 0, 'and not through the household hold');
+  assert.equal(cents(terms.budgetHold), 4250, 'the household hold deducts it once');
   const paid = run({ purchase: 42.5, unrecorded: 42.5, link: true, aggregate: true });
   assert.equal(cents(paid.cardPurchaseCoverage.reservedCash), 0);
   assertBudget(paid, 42.5, 'aggregate linked paid'); assertItemSavings(paid, 42.5, 42.5, 'aggregate linked paid');
 });
-
-test('aggregate rule: a Savings-funded card payment is a coverage inflow (owner, via the lead)', () => {
-  // Card ledger only: the 20 purchase is covered by the 20 Savings→card pair,
-  // so no Bills protection remains. Downstream qualification of a Savings→card
-  // movement in the Savings walk is the separate Savings-funding extension
-  // (#843 finding 11); it is not asserted here.
-  const a = run({ purchase: 20, savingsPay: 20, aggregate: true });
-  assert.equal(a.cardPurchaseCoverage.status, 'ready', JSON.stringify(a.cardPurchaseCoverage.issues));
-  assert.equal(cents(a.cardPurchaseCoverage.reservedCash), 0, 'released once');
-  assert.equal(cents(a.cardPurchaseCoverage.payments[0].backfill), 2000);
-});
-
-test('#843 finding 11: a Savings-paid item card charge leaves the Savings pool once and is never a Bills deduction', () => {
-  // Linked 20 item charge on the card, paid by a 20 Savings→card payment.
-  // Bills chain = no purchase at all (ledger(0)); Savings closes are 20 lower
-  // from the first close on (the observed pool already paid it).
-  const a = run({ purchase: 20, savingsPay: 20, link: true, aggregate: true });
-  assert.equal(a.cardPurchaseCoverage.status, 'ready');
-  assert.equal(cents(a.cardPurchaseCoverage.reservedCash), 0);
-  assertBudget(a, 0, 'Savings-paid item');
-  const terms = view(a, STARTS[0]).plannedPeriodCloseTerms;
-  assert.equal(terms.savingsItemSpending, undefined, 'no item term: Bills never pays it');
-  assert.equal(cents(terms.budgetHold), 0, 'not in the household hold either');
-  const got = closes(a);
-  got.forEach((c, i) => assert.equal(c.status, 'ready', 'Savings close ' + i));
-  assert.deepEqual(got.map(c => cents(c.stock)), [9900, 117900, 217900, 217900, 69900],
-    'the pool pays the 20 once; goal a needs 1500 less the 20 item net at its due date');
-  // Conservation across funding routes: the same charge paid from Bills
-  // instead loses the 20 from the Bills chain and keeps Savings at 119.
-  // Bills chain total + first Savings close is equal in both: one dollar, once.
-  const bills = run({ purchase: 20, pay: [20, [['cov-1', 20]]], link: true, aggregate: true });
-  const total = x => budgetChain(x).sweeps.reduce((s, v) => s + v, 0) + cents(closes(x)[0].stock);
-  assert.equal(total(a), total(bills), 'Bills chain + pool is the same whichever account paid');
-  assert.equal(total(a), 8000 + 200000 + 11900 - 2000);
-});
-

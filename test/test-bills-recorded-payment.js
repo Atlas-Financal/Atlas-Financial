@@ -15,6 +15,7 @@ const cp = require('node:child_process');
 const F = require('../public/forecast');
 const incumbentAdvice = require('./bills-period-end-legacy-comparison');
 // Bills audit of 57cb421: the frozen side drops only lookback BAD figures.
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const frozenBad = require('./bad-full-load-legacy').frozen;
 const Detail = require('../public/bill-detail');
 const source = require('./fixtures/card-backfill-data');
@@ -82,7 +83,41 @@ function numbers(value, path = '', out = {}) {
 }
 // Fields main predates (categorySpendingTrends): proved empty, then removed.
 const { withoutAuthorizedAdditions: withoutCategoryTrends } = require('./forecast-authorized-additions');
-const incumbentNumbers = value => numbers(withoutCategoryTrends(stripMissingDeposit(stripPaydaySchedule(stripUnconfirmedBills(incumbentAdvice(value, NOW)).advice).advice).advice));
+const cardsUnknown = value => value.cardPurchaseCoverage === undefined;
+const incumbent = value => withoutCategoryTrends(stripMissingDeposit(stripPaydaySchedule(stripUnconfirmedBills(
+  incumbentAdvice(value, NOW, { cardsUnknown: cardsUnknown(value) })).advice).advice).advice);
+// A period that closed without its pay deposit has no income figure: the payday assumption covers planning only and never invents a
+// deposit (ARCHITECTURE.md, owner policy 2026-09-11; Surplus low, never high, 3.3). No deposit exists here; the frozen engine kept 1,000.
+// Only the paydays since the prior opening (2026-08-19) rest on that assumption; older ones stay as the frozen engine has them.
+function setUnprovedPastPayAside(copy, frozen) {
+  let withheld = 0;
+  for (const name of ['pastPeriodViews', 'payPeriodViews']) copy[name].forEach((view, i) => {
+    const old = frozen[name][i];
+    if (!['2026-08-28', '2026-09-11'].includes(view.start)) return;
+    eq([old.incomeTotal, view.timelineRole, view.incomeTotal, view.available, view.predictedEndingBalanceTerms, view.predictedEndingBalanceIdentity, view.incomeUnavailableReason],
+      [1000, 'past', null, null, null, null, 'A scheduled pay deposit was still missing at the close of this period.'], 'past pay without a deposit is blank');
+    for (const key of ['incomeTotal', 'available', 'predictedEndingBalanceTerms', 'predictedEndingBalanceIdentity']) view[key] = old[key];
+    withheld++;
+  });
+  eq(withheld, 4, 'two past paydays, in both period lists');
+}
+// Amendment 3.8: the invented card owes 400. Its minimum is 47.39 now (43.21 without the statement, 0 once represented) and 43.21 in
+// the November and December periods. Extra repayment takes at most the rest, and what is left after it moves by the same cents.
+function setExtraRoomAside(copy, frozen, x) {
+  const { opening, obligations } = x.data.plan, triangle = obligations.find(item => item.id === 'triangle');
+  const now = opening.representedEvents.some(row => row.id === 'triangle') ? 0 : triangle.statementOccurrences ? 47.39 : 43.21;
+  const room = held => incumbentAdvice.extraRoomBeyondMinimum(400, held), total = [copy.paydayAllocation.extraDebt, frozen.paydayAllocation.extraDebt];
+  if (total[1].absorbable !== null) { eq([total[1].absorbable, total[0].absorbable], [400, room(now)], 'extra room is what the card owes beyond its minimum'); total[0].absorbable = 400; }
+  for (const [views, olds] of [[copy.payPeriodViews, frozen.payPeriodViews], [copy.defaultView.calendarPeriods, frozen.defaultView.calendarPeriods]]) views.forEach((view, i) => {
+    const old = olds[i], held = view.timelineRole === 'current' ? now : ['2026-11-06', '2026-12-04'].includes(view.start) ? 43.21 : 0;
+    if (!(old.extraDebt?.allocated > room(held))) return;
+    eq(view.extraDebt.allocated, room(held), view.start + ': extra repayment stops at what is owed beyond the minimum');
+    const more = Math.round((old.extraDebt.allocated - room(held)) * 100);
+    view.extraDebt.allocated = old.extraDebt.allocated;
+    for (const [owner, was] of [[view, old], [view.leftover, old.leftover]]) for (const key of ['afterDebtRepayment', 'afterBigPurchases', 'projectedEnding'])
+      if (typeof was[key] === 'number') { eq(Math.round((owner[key] - was[key]) * 100), more, view.start + ': ' + key + ' keeps the difference'); owner[key] = was[key]; }
+  });
+}
 // PA-4a-2b C7 (Muse #812 6541501158): a card-held close feeds no numeric
 // dependent opening. In a card-held publication each projected period's
 // opening-dependent chain is null (the frozen engine carried numbers), its
@@ -121,10 +156,19 @@ function stripFirstDueStubs(advice) {
   walk(advice);
   return advice;
 }
-function frozenEq(r, frozenR, label = 'frozen monetary/null publications') {
-  frozenR = stripFirstDueStubs(JSON.parse(JSON.stringify(frozenR)));
-  if (r.cardPurchaseCoverage?.status !== 'unavailable') return eq(incumbentNumbers(r), numbers(frozenBad(frozenR)), label);
-  const current = incumbentNumbers(r), frozen = numbers(frozenBad(frozenR));
+function frozenEq(x, label = 'frozen monetary/null publications', r = publication(x, noCarryF).r) {
+  const frozenR = frozenBad(stripFirstDueStubs(JSON.parse(JSON.stringify(publication(x, oldF).r))));
+  const copy = incumbent(JSON.parse(JSON.stringify(r)));
+  // The list of events still to pay (OD-089, read by scripts/assistant-packet.js) is newer than the frozen engine: the walk's own events.
+  eq(copy.eventsToPay, copy.sim.events, label + ': events still to pay'); delete copy.eventsToPay;
+  setUnprovedPastPayAside(copy, frozenR); setExtraRoomAside(copy, frozenR, x);
+  if (cardsUnknown(r)) {
+    incumbentAdvice.setBlankCardFiguresAside(copy, frozenR);
+    incumbentAdvice.assertKnownCardFigures(recommendWithInventedCards(noCarryF, x.data.plan, NOW, { debts: x.data.debts }), frozenR);
+    return eq(numbers(copy), numbers(frozenR), label);
+  }
+  eq(r.cardPurchaseCoverage.status, 'unavailable', label + ': card-held');
+  const current = numbers(copy), frozen = numbers(frozenR);
   const chain = /^\/(payPeriodViews|defaultView\/calendarPeriods)\/(\d+)\/(opening|openingAsOf|openingSource|currentBalance|incomeAdded|leftover\/currentBalance)$/;
   const projected = (list, index) => {
     const p = list === 'payPeriodViews' ? r.payPeriodViews[index] : r.defaultView.calendarPeriods[index];
@@ -133,7 +177,8 @@ function frozenEq(r, frozenR, label = 'frozen monetary/null publications') {
   let nulled = 0;
   // Authorized addition (coverage authority, blocker 3): while card coverage is unavailable the
   // protected path is unavailable, and future costs and liquidity are withheld with it.
-  const withheld = /^\/paydayAllocation\/(liquidity\/(wanted|allocated)|futureCosts\/\d+\/(requiredNow|allocated|projectedByDeadline|shortfall|funded|uncertaintyFunded|margin|remaining|fundingMargin|deferred))$/;
+  // Its spending permission is a blank too, never the frozen engine's 0 (3.6).
+  const withheld = /^\/paydayAllocation\/(essentials\/(weeklyCap|spendPermission)|liquidity\/(wanted|allocated)|futureCosts\/\d+\/(requiredNow|allocated|projectedByDeadline|shortfall|funded|uncertaintyFunded|margin|remaining|fundingMargin|deferred))$/;
   for (const key of new Set([...Object.keys(current), ...Object.keys(frozen)])) {
     const m = chain.exec(key);
     if (m && projected(m[1], Number(m[2]))) { eq(current[key], null, label + ': C7 null chain ' + key); nulled++; }
@@ -144,16 +189,15 @@ function frozenEq(r, frozenR, label = 'frozen monetary/null publications') {
   for (const p of r.payPeriodViews.filter(p => p.projected)) eq(p.paydaySweep, null, label + ': no numeric sweep from a withheld close');
 }
 {
-  const x = fixture(null), { r } = publication(x, noCarryF), baseline = numbers(publication(x, oldF).r);
+  const x = fixture(null), { r } = publication(x, noCarryF);
+  frozenEq(x, 'control: the unchanged publication agrees', r);
   const changedBalance = { ...r, binding: { ...r.binding, balance: r.binding.balance + 0.01 } };
-  assert.throws(() => assert.deepEqual(incumbentNumbers(changedBalance), baseline), assert.AssertionError,
-    'a one-cent incumbent change is still detected'); checks++;
+  assert.throws(() => frozenEq(x, 'one cent', changedBalance), /one cent/, 'a one-cent incumbent change is still detected'); checks++;
   const addedMoney = { ...r, unexpectedPublishedCash: 0 };
-  assert.throws(() => assert.deepEqual(incumbentNumbers(addedMoney), baseline), assert.AssertionError,
-    'unexpected monetary additions are not excluded'); checks++;
+  assert.throws(() => frozenEq(x, 'added money', addedMoney), /added money/, 'unexpected monetary additions are not excluded'); checks++;
   const changedPublisher = { ...r, defaultView: { ...r.defaultView,
     billsAccountPeriodBalance: { ...r.defaultView.billsAccountPeriodBalance, source: 'page' } } };
-  assert.throws(() => incumbentNumbers(changedPublisher), assert.AssertionError,
+  assert.throws(() => incumbent(changedPublisher), assert.AssertionError,
     'new namespace ownership is positively validated'); checks++;
 }
 const cases = [
@@ -183,7 +227,7 @@ for (const [name, records, action] of cases) {
   const x = fixture(records), input = JSON.stringify(x.data), { r, period, row } = publication(x);
   eq(row.householdPaymentStatus, action, name + ': independent full/partial/no-recorded-action oracle');
   eq(JSON.stringify(x.data), input, 'read/render does not mutate financial data');
-  frozenEq(publication(x, noCarryF).r, publication(x, oldF).r, 'every monetary/null publication unchanged ' + name);
+  frozenEq(x, 'every monetary/null publication unchanged ' + name);
   eq([row.date, row.occurrenceKey], ['2026-10-08', 'triangle@2026-10-07']);
   // Independent cents sum: 5,233 recurring + 4,739 statement.
   eq(Math.round(period.totalBillsThisPeriod * 100), 9972, 'both in-period requirements counted exactly once');
@@ -211,7 +255,7 @@ for (const reverse of [false, true]) {
   const { r, period } = publication(x);
   eq(period.bills.filter(row => ['triangle', 'mbna'].includes(row.id))
     .some(row => ['sent', 'paid', 'partial'].includes(row.householdPaymentStatus)), false, 'one debit reused across obligations cannot establish either action');
-  frozenEq(publication(x, noCarryF).r, publication(x, oldF).r, 'cross-obligation conflict preserves every incumbent monetary field');
+  frozenEq(x, 'cross-obligation conflict preserves every incumbent monetary field');
 }
 // Independent issuer settlement takes precedence over the household send's
 // partial/estimated classification. The action qualifier and funding holds
@@ -229,7 +273,7 @@ for (const mode of ['partial', 'estimated']) for (const receipt of [false, true]
   eq(row.householdPaymentStatus, conflict ? 'unconfirmed' : mode === 'partial' ? 'partial' : 'sent', name + ': action remains separate');
   eq([row.status, row.settlement, row.remaining, row.issuerMinimumStatus, row.cashInclusionStatus],
     [baseline.row.status, baseline.row.settlement, baseline.row.remaining, baseline.row.issuerMinimumStatus, baseline.row.cashInclusionStatus], name + ': existing authority unchanged');
-  frozenEq(publication(x, noCarryF).r, baseline.r, name + ': all monetary/null publications unchanged');
+  frozenEq(x, name + ': all monetary/null publications unchanged');
   eq(JSON.stringify(x.data), immutable, name + ': read/render remains immutable');
   if (conflict || !receipt || !inclusion) eq(r.sim.ending, null, name + ': unresolved funding remains unavailable');
   else {
@@ -245,7 +289,7 @@ for (const receipt of [false, true]) for (const inclusion of [false, true]) {
   const { r, row } = publication(x);
   eq([row.issuerMinimumStatus, row.cashInclusionStatus], [receipt ? 'satisfied' : 'unconfirmed', inclusion ? 'included' : 'unconfirmed']);
   eq(r.sim.ending === null, !(receipt && inclusion), 'both separate confirmations needed to release cash publication');
-  frozenEq(publication(x, noCarryF).r, publication(x, oldF).r);
+  frozenEq(x);
   if (receipt && inclusion) {
     const sim = F.simulate(x.data.plan, NOW, { horizonDays: 10, weeklyVariable: 0 });
     eq(Math.round(sim.ending * 100), 173284, 'independent cash: 78517 - 5233 + 100000, only this Amazon cycle and no second Triangle debit');
@@ -259,14 +303,14 @@ for (const receipt of [false, true]) for (const inclusion of [false, true]) {
   eq([row.issuerMinimumStatus, row.cashInclusionStatus], [receipt ? 'satisfied' : 'unconfirmed', inclusion ? 'included' : 'unconfirmed']);
   ok(html.includes('Payment allocation unconfirmed') && !html.includes('<dt>Money sent</dt>'));
   ok(html.includes('<dt>Lender minimum confirmation</dt><dd>' + (receipt ? 'Confirmed' : 'Not confirmed') + '</dd>'));
-  frozenEq(publication(x, noCarryF).r, publication(x, oldF).r, 'settled conflict preserves incumbent money and funding holds');
+  frozenEq(x, 'settled conflict preserves incumbent money and funding holds');
 }
 {
   const x = fixture([sent()]); delete x.data.plan.obligations[0].statementOccurrences;
   const { r, row } = publication(x);
   eq(row.householdPaymentStatus, 'sent', 'estimated requirement does not establish complete payment');
   ok(Detail.html(row, x.data, {}).includes('full required amount is not confirmed'));
-  frozenEq(publication(x, noCarryF).r, publication(x, oldF).r);
+  frozenEq(x);
 }
 // The old engine deliberately rolled a prior statement into every comparison.
 // Exercise that policy change separately from the monetary parity matrix above.

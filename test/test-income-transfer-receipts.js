@@ -1,5 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),F=require('../public/forecast'),O=require('../scripts/provider-observe');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 const fx=require('./fixtures/budget-income-receipts'),clone=x=>JSON.parse(JSON.stringify(x));
 const built=fx.build(),before=JSON.stringify(built.data.plan);
 const salary=built.candidates.find(x=>x.id==='amandaSalaryMonthEnd');
@@ -7,14 +8,14 @@ assert.ok(salary,'early external payroll and later paired transfer earn the brac
 assert.equal(salary.date,'2026-06-30');assert.equal(salary.postingDate,'2026-07-01');
 assert.equal(salary.observedAmount,-1733.18,'actual receipt differs from expected plan 1800.25');
 assert.deepEqual(new Set(salary.providerTransactionIds),new Set(['credit','debit','salary']));
-const advice=F.recommend(built.data.plan,fx.AS_OF,{...built.data.plan.defaults,debts:[],currentPeriodActuals:built.packet});
+const advice=F.recommend(built.data.plan,fx.AS_OF,{...built.data.plan.defaults,debts:withInventedCards(fx.AS_OF),currentPeriodActuals:built.packet});
 const period=advice.payPeriodViews.find(x=>x.timelineRole==='current');
 assert.equal(period.start,fx.START);assert.equal(period.end,fx.END);
 assert.deepEqual([period.budgetProgress.income.actual.amount,period.budgetProgress.income.planned.amount],
  [4226.36,4320.50],'independent cents: 249318 + 173318; original plan 252025 + 180025');
 assert.equal(period.budgetProgress.income.actual.completeness,'complete');
 assert.equal(period.incomeTotal,4226.36,'active deduction chain reuses the receipt selector, not original planned income');
-assert.equal(period.balanceAfterDeductions,3834.08,'actual receipts 4226.36 minus reserve 392.28; no bills in this invented period');
+assert.equal(period.balanceAfterDeductions,3861.36,'actual receipts 4226.36 minus reserve 365; no bills in this invented period'); // 3.7
 assert.equal(period.income.filter(x=>x.id==='amandaSalaryMonthEnd').length,1);
 assert.ok(!period.income.some(x=>x.otherIncome),'transfer and external coaching are not new Other Income');
 assert.equal(period.income.find(x=>x.id==='payroll').actual,-2493.18,'native payroll cents stay exact');
@@ -30,21 +31,21 @@ assert.equal(F.incomeReceivedAmount({...receipt,actual:0}),0,'confirmed zero doe
 assert.equal(F.incomeReceivedAmount({...receipt,otherIncome:true,actual:73.19}),73.19,'normalized Other receipt uses the same selector');
 for(const actual of [null,undefined,'1733.18']){
  const malformed=fx.build();malformed.packet.representedActuals.find(row=>row.id==='amandaSalaryMonthEnd').actual=actual;
- const published=F.recommend(malformed.data.plan,fx.AS_OF,{...malformed.data.plan.defaults,debts:[],currentPeriodActuals:malformed.packet})
+ const published=F.recommend(malformed.data.plan,fx.AS_OF,{...malformed.data.plan.defaults,debts:withInventedCards(fx.AS_OF),currentPeriodActuals:malformed.packet})
   .payPeriodViews.find(row=>row.timelineRole==='current');
  assert.equal(F.incomeReceivedAmount(published.income.find(row=>row.id==='amandaSalaryMonthEnd')),null);
  assert.equal(published.budgetProgress.income.actual.amount,2493.18,'malformed represented amount cannot become zero or the plan');
  assert.equal(published.budgetProgress.income.actual.completeness,'partial');
 }
 const historical=fx.build(fx.transactions(),fx.rules,O,'2026-07-20');
-const historicPeriod=F.recommend(historical.data.plan,'2026-07-20',{...historical.data.plan.defaults,debts:[],currentPeriodActuals:historical.packet})
+const historicPeriod=F.recommend(historical.data.plan,'2026-07-20',{...historical.data.plan.defaults,debts:withInventedCards('2026-07-20'),currentPeriodActuals:historical.packet})
  .payPeriodViews.find(x=>x.start===fx.START);
 assert.equal(historicPeriod.timelineRole,'past');
 assert.deepEqual(historicPeriod.income.map(row=>F.incomeReceivedAmount(row)),[2493.18,1733.18]);
 assert.equal(historicPeriod.budgetProgress.income.actual.amount,4226.36,'completed income retains the same proven receipt total');
 assert.deepEqual([period.budgetProgress.household.actual.amount,period.budgetProgress.household.planned.amount],
  [345.94,365],'independent current-cycle eligible debits 21531+10265+1835+963; current plans 22000+8500+6000');
-assert.equal(period.budgetHold,392.28,'independent reserve max(220,215.31)+max(85,102.65)+max(60,18.35)+9.63');
+assert.equal(period.budgetHold,365,'3.7 shared reserve max(365,345.94)'); // 3.7
 assert.equal(period.householdBudget.find(x=>x.id==='other-spending').spent,9.63);
 assert.deepEqual(period.householdBudget.find(x=>x.id==='other-spending').recon.map(x=>x.amount),[9.63]);
 assert.equal(JSON.stringify(built.data.plan),before,'read-only Forecast publication preserves policy and amounts');
@@ -75,7 +76,7 @@ twoOccurrences.transactions.find(x=>x.providerTransactionId==='salary').date='20
 assert.ok(!O.representedEventCandidates(twoOccurrences).some(x=>x.id==='amandaSalaryMonthEnd'),
  'two bracketed semi-monthly occurrences cannot use one source');
 const missing=fx.build(fx.transactions().filter(x=>x.providerTransactionId!=='salary'));
-const unavailable=F.recommend(missing.data.plan,fx.AS_OF,{...missing.data.plan.defaults,debts:[],currentPeriodActuals:missing.packet})
+const unavailable=F.recommend(missing.data.plan,fx.AS_OF,{...missing.data.plan.defaults,debts:withInventedCards(fx.AS_OF),currentPeriodActuals:missing.packet})
  .payPeriodViews.find(x=>x.timelineRole==='current').budgetProgress.income;
 assert.equal(unavailable.actual.amount,2493.18);assert.equal(unavailable.actual.completeness,'partial','unknown salary is not forced equal to plan');
 const truncated=clone(built.input);truncated.transactionWindow.complete=false;

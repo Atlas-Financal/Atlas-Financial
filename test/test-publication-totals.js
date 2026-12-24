@@ -413,8 +413,12 @@ const recOpts = {
   extraFacilities: data.revolvingExtra,
 };
 const advice = F.recommend(data.plan, data.meta.asOf, recOpts);
-ok(advice && advice.weekly != null,
-  'Forecast.recommend still returns a weekly cap on this plan');
+// fix 6a (forecast-recommend.js): this stored plan carries no current-period transactions, so its from-today funding
+// is unavailable and no weekly cap is published. The measured amount itself is still a number: Forecast.recommendWeekly.
+const activeView = (advice.payPeriodViews || []).find(v => v && v.role === 'active');
+ok(advice && advice.weekly === null && activeView && activeView.fromTodayFunding.status === 'unavailable'
+  && Number.isFinite(F.recommendWeekly(data.plan, data.meta.asOf, recOpts)),
+  'Forecast.recommend publishes no weekly cap without current-period actuals; the measured amount is still a number');
 const forecastSrc = sourceText(readForecastEngineSource());
 const recMark = 'function recommend(plan, asOf, opts)';
 const recStart = forecastSrc.indexOf(recMark);

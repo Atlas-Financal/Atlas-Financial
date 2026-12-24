@@ -1,0 +1,349 @@
+{
+  "note": "ACC1 I7.3 acceptance set. All worlds are INVENTED synthetic household fixtures (no household/private/live data). Amounts are dollars; dates ISO. Built for the real path H.rawPayload -> Live.fromObservation -> F.recommend -> Stack publication (real stack-*.js rendered in a VM).",
+  "defaults": {
+    "asOf": "2026-10-25",
+    "P": "2026-10-23",
+    "Q": "2026-10-24",
+    "payroll": { "date": "2026-10-23", "amount": -1400, "payee": "Invented employer", "account": "chequing-a" },
+    "cards": ["travelvisa", "cashback", "tdcc", "triangle", "mbna"],
+    "cardLabels": { "travelvisa": "Travel", "cashback": "Cash Back", "tdcc": "Emerald", "triangle": "Triangle", "mbna": "MBNA" },
+    "cardProviderIds": { "travelvisa": 9101, "cashback": 9102, "tdcc": 9103, "triangle": 9104, "mbna": 9105 },
+    "goals": [
+      { "id": "xmas", "label": "Invented xmas", "goal": 800, "date": "2026-11-01" },
+      { "id": "sd", "label": "Invented sd", "goal": 1100, "date": "2026-11-05" }
+    ],
+    "pool": 1700,
+    "billsCash": 2000,
+    "spendingCash": 500
+  },
+  "fixtures": [
+    {
+      "id": "W01",
+      "title": "Staging owner's priority repro",
+      "source": "Recorded: CR1 EXPECTED-CR1-addendum W33_sharedHoldRepro (cards, notes, -3 on card B = cashback) + PV1 EXPECTED-PV1 lowBills / diagnose.cjs (Bills cash 1) + PV1v W01 construction note (Bills balance set to 1).",
+      "worlds": {
+        "W01_PRIORITY_REPRO": {
+          "billsCash": 1,
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "chequing-a", "amount": 30, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" },
+            { "account": "chequing-a", "amount": 41, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment" },
+            { "account": "cashback", "amount": -3, "date": "2026-10-24", "payee": "Unknown credit", "category": null }
+          ]
+        }
+      }
+    },
+    {
+      "id": "W02",
+      "title": "30.00 vs 29.99 Bills cash control (pair)",
+      "source": "Recorded: PV1v W28_bills_30 / W29_bills_2999 (I7.2 baseline trees) and PV1 EXPECTED-PV1 boundary addendum edge30 / edge2999.",
+      "worlds": {
+        "W02a_BILLS_30": {
+          "billsCash": 30,
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented shop", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented shop", "category": "Groceries" },
+            { "account": "chequing-a", "amount": 30, "date": "2026-10-24", "payee": "Invented shop", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" },
+            { "account": "chequing-b", "amount": 41, "date": "2026-10-24", "payee": "Invented transfer", "category": 111, "originalName": "AA123 TFR-TO C/C" },
+            { "account": "triangle", "amount": -3, "date": "2026-10-24", "payee": "Unknown credit", "category": null }
+          ]
+        },
+        "W02b_BILLS_2999": {
+          "billsCash": 29.99,
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented shop", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented shop", "category": "Groceries" },
+            { "account": "chequing-a", "amount": 30, "date": "2026-10-24", "payee": "Invented shop", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" },
+            { "account": "chequing-b", "amount": 41, "date": "2026-10-24", "payee": "Invented transfer", "category": 111, "originalName": "AA123 TFR-TO C/C" },
+            { "account": "triangle", "amount": -3, "date": "2026-10-24", "payee": "Unknown credit", "category": null }
+          ]
+        }
+      }
+    },
+    {
+      "id": "W03",
+      "title": "Spending payer for the unnamed 41",
+      "source": "Built here from recorded W01/PV1 lowSpend (EXPECTED-PV1 matrix row lowSpend: same as lowBills with the unnamed typed 41 from the Spending account chequing-b; Bills 1).",
+      "worlds": {
+        "W03_SPENDING_PAYER": {
+          "billsCash": 1,
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "chequing-a", "amount": 30, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" },
+            { "account": "chequing-b", "amount": 41, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment" },
+            { "account": "cashback", "amount": -3, "date": "2026-10-24", "payee": "Unknown credit", "category": null }
+          ]
+        }
+      }
+    },
+    {
+      "id": "W04",
+      "title": "Designated-reserve payer + Bills simultaneously unresolved",
+      "source": "Recorded: PV1 dual.cjs dualLow / EXPECTED-PV1 dual payer addendum (typed Bills 41 + typed savings 19, named Bills->A 30, posted B credit -3, Bills 1); PV1v W08_reserve_and_bills.",
+      "worlds": {
+        "W04_DUAL_PAYER": {
+          "billsCash": 1,
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented shop", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented shop", "category": "Groceries" },
+            { "account": "chequing-a", "amount": 30, "date": "2026-10-24", "payee": "Invented shop", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" },
+            { "account": "chequing-a", "amount": 41, "date": "2026-10-24", "payee": "Invented transfer", "category": 111, "originalName": "AA123 TFR-TO C/C" },
+            { "account": "savings", "amount": 19, "date": "2026-10-24", "payee": "Invented transfer", "category": 111, "originalName": "AA123 TFR-TO C/C" },
+            { "account": "triangle", "amount": -3, "date": "2026-10-24", "payee": "Unknown credit", "category": null }
+          ]
+        }
+      }
+    },
+    {
+      "id": "W05",
+      "title": "Category-only card payment (category 610) and plain-transfer control",
+      "source": "Built here from recorded PV1 diagnose.cjs genericB (category 610 Credit Card Payment excluded, generic payee, no note) and EXPECTED-PV1 generic addendum ordinary control (plain Transfer stays Other). Ledger classification authoritative per tech-lead ruling.",
+      "worlds": {
+        "W05a_CATEGORY_610": {
+          "extraCategories": [{ "id": 610, "name": "Credit Card Payment", "exclude_from_totals": true }],
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "chequing-a", "amount": 30, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" },
+            { "account": "chequing-a", "amount": 41, "date": "2026-10-24", "payee": "Online payment", "category": 610, "originalName": "ONLINE PAYMENT" }
+          ]
+        },
+        "W05b_PLAIN_TRANSFER": {
+          "extraCategories": [{ "id": 610, "name": "Credit Card Payment", "exclude_from_totals": true }],
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "chequing-a", "amount": 30, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" },
+            { "account": "chequing-a", "amount": 41, "date": "2026-10-24", "payee": "Invented transfer", "category": 110 }
+          ]
+        }
+      }
+    },
+    {
+      "id": "W06",
+      "title": "Unresolved credit on the card's own line",
+      "source": "Recorded: PV1v W15_credit_on_A_posted (txs buy(S,43), buy(A,60), buy(B,40), typed Spending 41, posted -3 on A; A=travelvisa, B=triangle) and PV1.1 own-card addendum (B 40 shown, only 83 known household purchases).",
+      "worlds": {
+        "W06_OWN_CARD_CREDIT": {
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented shop", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented shop", "category": "Groceries" },
+            { "account": "triangle", "amount": 40, "date": "2026-10-23", "payee": "Invented shop", "category": "Groceries" },
+            { "account": "chequing-b", "amount": 41, "date": "2026-10-24", "payee": "Invented transfer", "category": 111, "originalName": "AA123 TFR-TO C/C" },
+            { "account": "travelvisa", "amount": -3, "date": "2026-10-24", "payee": "Unknown credit", "category": null }
+          ]
+        }
+      }
+    },
+    {
+      "id": "W07",
+      "title": "Dual same-amount same-day anonymous debits (Bills + Savings)",
+      "source": "Recorded: PV1 EXPECTED-PV1 equal debit addendum (equal: Bills and Savings 41 each, same day, backing 30, no purpose gap, Surplus withheld under competing payment); PV1v W19 two_unnamed_sameday; harness mk base includes named Bills->A 30.",
+      "worlds": {
+        "W07_DUAL_ANON_41": {
+          "billsCash": 30,
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented shop", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented shop", "category": "Groceries" },
+            { "account": "chequing-a", "amount": 30, "date": "2026-10-24", "payee": "Invented shop", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" },
+            { "account": "chequing-a", "amount": 41, "date": "2026-10-24", "payee": "Invented transfer", "category": 111, "originalName": "AA123 TFR-TO C/C" },
+            { "account": "savings", "amount": 41, "date": "2026-10-24", "payee": "Invented transfer", "category": 111, "originalName": "AA123 TFR-TO C/C" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "W08",
+      "title": "Missing card feed",
+      "source": "Recorded: SCR2 W-UNKNOWN (triangle raw {} with no balanceDate, remaining cards synced) and CR1 R3a/Q2u_noFeed30 shapes.",
+      "worlds": {
+        "W08_MISSING_FEED": {
+          "noFeed": ["triangle"],
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "chequing-b", "amount": 30, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "W09",
+      "title": "HELOC three states (+ unknown-minimum negative control)",
+      "source": "Recorded: SCR1 EXPECTED-SCR1 screens 14a/14b/14c and run-fixtures-scr1.cjs H14a_UNKNOWN_PAID_ZERO_MIN, H14b_UNKNOWN_PAID_MISSING_MIN, H14c_OBSERVED_ZERO; W09d built here from CR1 Q8u minOb(20,'unknown') shape (unavailable minimum statement).",
+      "worlds": {
+        "W09a_UNKNOWN_PAID_ZERO_MIN": {
+          "obligations": [
+            { "id": "heloc-min", "label": "Invented home line minimum", "debtId": "heloc", "effect": "payment", "frequency": "monthly", "day": 28, "amount": 0, "confidence": "confirmed",
+              "statementOccurrences": [{ "scheduledDate": "2026-10-28", "dueDate": "2026-10-28", "minimum": 0, "currency": "cad", "confidence": "confirmed" }] }
+          ],
+          "txs": []
+        },
+        "W09b_UNKNOWN_PAID_MISSING_MIN": { "txs": [] },
+        "W09c_OBSERVED_ZERO": {
+          "helocObserved": true,
+          "obligations": [
+            { "id": "heloc-min", "label": "Invented home line minimum", "debtId": "heloc", "effect": "payment", "frequency": "monthly", "day": 28, "amount": 0, "confidence": "confirmed",
+              "statementOccurrences": [{ "scheduledDate": "2026-10-28", "dueDate": "2026-10-28", "minimum": 0, "currency": "cad", "confidence": "confirmed" }] }
+          ],
+          "txs": []
+        },
+        "W09d_UNKNOWN_MIN_STATEMENT": {
+          "obligations": [
+            { "id": "heloc-min", "label": "Invented home line minimum", "debtId": "heloc", "effect": "payment", "frequency": "monthly", "day": 28, "amount": 20, "confidence": "confirmed",
+              "statementOccurrences": [{ "scheduledDate": "2026-10-28", "dueDate": "2026-10-28", "minimum": null, "currency": "cad", "confidence": "unknown" }] }
+          ],
+          "txs": []
+        }
+      }
+    },
+    {
+      "id": "W10",
+      "title": "Clean world (no uncertainty; everything numeric incl. Surplus)",
+      "source": "Built here from recorded clean shapes: SAVGv fixture M base + SCR2 W-BASE payment shape (card payment from Spending with note + issuer mirror) and CR1 B0_quiet/Q6u clean surplus 1000.",
+      "worlds": {
+        "W10_CLEAN": {
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "chequing-b", "amount": 30, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "W11",
+      "title": "Savings control (Left floored at zero; heading totals) unchanged by Credit/Budget changes",
+      "source": "Recorded: SCR1 S23_OVER_GOAL_FLOOR, S26_WITHHELD_NO_FUNDING, S27b_MISSING_PENDING (EXPECTED-SCR1 screens 23/26/27b) and CR1 EXPECTED-CR1-addendum4 (Savings item sheet Goal slot). W11b built here: S23 plus clean Credit/Budget activity.",
+      "worlds": {
+        "W11a_OVER_GOAL_FLOOR": {
+          "pool": 1000,
+          "goals": [{ "id": "carrep", "label": "Car Repair", "goal": 500, "date": "2026-11-20" }],
+          "txs": [
+            { "account": "chequing-b", "amount": 600, "date": "2026-10-23", "payee": "Invented store", "category": null, "tagIds": [700] }
+          ]
+        },
+        "W11b_OVER_GOAL_PLUS_CREDIT_BUDGET": {
+          "pool": 1000,
+          "goals": [{ "id": "carrep", "label": "Car Repair", "goal": 500, "date": "2026-11-20" }],
+          "txs": [
+            { "account": "chequing-b", "amount": 600, "date": "2026-10-23", "payee": "Invented store", "category": null, "tagIds": [700] },
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "chequing-b", "amount": 30, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" }
+          ]
+        },
+        "W11c_WITHHELD_NO_FUNDING": {
+          "pool": 1700,
+          "goals": [{ "id": "xmas", "label": "Christmas", "goal": 800, "date": "2026-11-01" }],
+          "txs": [
+            { "account": "chequing-b", "amount": 180, "date": "2026-10-23", "payee": "Invented store", "category": 110, "tagIds": [700] }
+          ]
+        },
+        "W11d_MISSING_PENDING": {
+          "pool": 1700,
+          "goals": [{ "id": "xmas", "label": "Christmas", "goal": 800, "date": "2026-11-01" }],
+          "txs": [
+            { "account": "savings", "amount": 300, "date": "2026-10-24", "payee": "Invented atm", "category": null, "pending": true }
+          ]
+        }
+      }
+    },
+    {
+      "id": "W12",
+      "title": "Bills +/-2-day control unchanged",
+      "source": "Built here from SCR2 W-BASE planned-bill shape (monthly day, payingAccount chequing-b, unpaid occurrence). Bill day 1 / 3 / 5 = Nov 3 +/-2 days, all inside the current pay period Oct 23 - Nov 5.",
+      "worlds": {
+        "W12a_BILL_DAY1": {
+          "bills": [{ "id": "bill-phone", "label": "Invented phone", "amount": 80, "day": 1, "payee": "Invented phone payee", "ruleName": "Invented bill phone" }],
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "chequing-b", "amount": 30, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" }
+          ]
+        },
+        "W12b_BILL_DAY3": {
+          "bills": [{ "id": "bill-phone", "label": "Invented phone", "amount": 80, "day": 3, "payee": "Invented phone payee", "ruleName": "Invented bill phone" }],
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "chequing-b", "amount": 30, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" }
+          ]
+        },
+        "W12c_BILL_DAY5": {
+          "bills": [{ "id": "bill-phone", "label": "Invented phone", "amount": 80, "day": 5, "payee": "Invented phone payee", "ruleName": "Invented bill phone" }],
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "chequing-b", "amount": 30, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "W13",
+      "title": "Negative controls (dash MUST stay)",
+      "source": "Built here from recorded shapes: CR1 R4/Q5u/U4/Q7u (unassigned payment, pending payment, unassigned equal to minimum, minimum additive 67+20) and PV1v W31 posted credit on card B alone.",
+      "worlds": {
+        "W13a_UNKNOWN_DEST_SURPLUS_DASH": {
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "chequing-b", "amount": 41, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment" }
+          ]
+        },
+        "W13b_PENDING_RELEASES_NOTHING": {
+          "txs": [
+            { "account": "travelvisa", "amount": 100, "date": "2026-10-23", "payee": "Invented store", "category": null },
+            { "account": "chequing-b", "amount": 60, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa", "pending": true },
+            { "account": "travelvisa", "amount": -60, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU", "pending": true }
+          ]
+        },
+        "W13c_UNIQUE_UNKNOWN_ON_CARD_B": {
+          "txs": [
+            { "account": "chequing-b", "amount": 43, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "travelvisa", "amount": 60, "date": "2026-10-23", "payee": "Invented grocer", "category": "Groceries" },
+            { "account": "chequing-b", "amount": 30, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment: Travel Visa" },
+            { "account": "travelvisa", "amount": -30, "date": "2026-10-24", "payee": "Payment thank you", "category": 111, "originalName": "PAYMENT - THANK YOU" },
+            { "account": "triangle", "amount": -3, "date": "2026-10-24", "payee": "Unknown credit", "category": null }
+          ]
+        },
+        "W13d_MIN_NOT_SATISFIED_BY_UNASSIGNED": {
+          "obligations": [
+            { "id": "travel-min", "label": "Travel minimum", "debtId": "travelvisa", "effect": "payment", "frequency": "monthly", "day": 28, "amount": 40, "confidence": "confirmed",
+              "statementOccurrences": [{ "scheduledDate": "2026-10-28", "dueDate": "2026-10-28", "minimum": 40, "currency": "cad", "confidence": "confirmed" }] }
+          ],
+          "txs": [
+            { "account": "travelvisa", "amount": 100, "date": "2026-10-23", "payee": "Invented store", "category": null },
+            { "account": "chequing-b", "amount": 40, "date": "2026-10-24", "payee": "Invented card payment", "category": 111, "originalName": "TFR-TO C/C 4321", "notes": "Card payment" }
+          ]
+        },
+        "W13e_MIN_ADDITIVE_67_20": {
+          "obligations": [
+            { "id": "travel-min", "label": "Travel minimum", "debtId": "travelvisa", "effect": "payment", "frequency": "monthly", "day": 28, "amount": 20, "confidence": "confirmed",
+              "statementOccurrences": [{ "scheduledDate": "2026-10-28", "dueDate": "2026-10-28", "minimum": 20, "currency": "cad", "confidence": "confirmed" }] }
+          ],
+          "txs": [
+            { "account": "travelvisa", "amount": 67, "date": "2026-10-23", "payee": "Invented store", "category": null }
+          ]
+        }
+      }
+    }
+  ]
+}

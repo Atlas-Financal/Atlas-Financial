@@ -71,7 +71,9 @@ async function creditReadingDateControl() {
   }, undefined, Forecast.cardActivityForDisplay(prior.data));
   const held = await render(memory.withLastKnownCardActivity(key, key, thin.payload.fetchedAt, thin.data));
   assert.equal(held.line.activityObservedAt, checkedAt);
-  assert.equal(held.line.balance.asOf, '2026-10-10');
+  // Stock and activity have separate clocks (public/forecast-page-publication.js, latestCardBalances): the balance the thin day did
+  // read is newer than the retained one, so it advances while the activity stays dated.
+  assert.equal(held.line.balance.asOf, '2026-10-14');
   assert.equal(held.line.spent.trust, 'estimated');
   // The row prints no reading date (owner, Dale, 2026-12-02); the retained activity instant above is still published.
   assert.doesNotMatch(held.row('travelvisa'), /data-stack-credit-as-of|as of/i);

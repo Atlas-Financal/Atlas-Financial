@@ -7,6 +7,7 @@
  *
  * `node test/test-payday-operating-periods.js`
  */
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const F = require('../public/forecast.js');
 
 let failures = 0;
@@ -175,7 +176,7 @@ console.log('\n=== 2. Killer September: active available is current cash only ==
     'synthetic Current Balance is household cash; TENNIS INCOME is excluded');
   const expectedThis = periodFromPayday('2026-08-28');
   const expectedNext = periodFromPayday('2026-09-11');
-  const advice = F.recommend(plan, AS_OF, { targetBuffer: 500, debts });
+  const advice = recommendWithInventedCards(F, plan, AS_OF, { targetBuffer: 500, debts });
   const view = advice.defaultView;
   const active = period(view, 'this-pay-period');
   const next = period(view, 'next-pay-period');
@@ -220,7 +221,7 @@ console.log('\n=== 3. Next period receives the moved salaries once ===');
   const plan = septemberPlan();
   const expectedNext = periodFromPayday('2026-09-11');
   const following = periodFromPayday('2026-09-25');
-  const advice = F.recommend(plan, AS_OF, { targetBuffer: 500, debts });
+  const advice = recommendWithInventedCards(F, plan, AS_OF, { targetBuffer: 500, debts });
   const active = period(advice.defaultView, 'this-pay-period');
   const next = period(advice.defaultView, 'next-pay-period');
   const sep11 = incomeRow(next, 'payroll', '2026-09-11');
@@ -269,7 +270,7 @@ console.log('\n=== 4. Forecast period boundaries follow the independent 14-day g
 {
   const plan = septemberPlan();
   for (const [start, end] of REQUIRED_BOUNDARIES) {
-    const advice = F.recommend(plan, start, { targetBuffer: 500, debts });
+    const advice = recommendWithInventedCards(F, plan, start, { targetBuffer: 500, debts });
     const active = period(advice.defaultView, 'this-pay-period');
     const nextPayday = addCalendarDays(start, 14);
     const next = period(advice.defaultView, 'next-pay-period');
@@ -290,7 +291,7 @@ console.log('\n=== 5. January 2027 income cadence composes with payday periods =
   plan.opening.asOf = '2027-01-01';
   plan.opening.representedEvents = [{ id: 'payroll', date: '2027-01-01' }];
   plan.startingCash.breakdown[0].value = 8000;
-  const jan1 = F.recommend(plan, '2027-01-01', { targetBuffer: 500, debts }).defaultView;
+  const jan1 = recommendWithInventedCards(F, plan, '2027-01-01', { targetBuffer: 500, debts }).defaultView;
   const thisJan = period(jan1, 'this-pay-period');
   const nextJan = period(jan1, 'next-pay-period');
   ok(thisJan && thisJan.start === '2027-01-01' && thisJan.end === '2027-01-14',
@@ -309,7 +310,7 @@ console.log('\n=== 5. January 2027 income cadence composes with payday periods =
       && !nextSalary.some(r => r.date === '2027-01-29'),
     'Jan 15–28 contains Seaspan Jan 15 and Amanda Jan 15, not Jan 29 Seaspan',
     nextSalary.map(r => `${r.id}@${r.date}`).join(', '));
-  const jan15 = F.recommend(plan, '2027-01-15', { targetBuffer: 500, debts }).defaultView;
+  const jan15 = recommendWithInventedCards(F, plan, '2027-01-15', { targetBuffer: 500, debts }).defaultView;
   const later = period(jan15, 'next-pay-period');
   ok(later && later.start === '2027-01-29' && later.end === '2027-02-11',
     'from Jan 15, the following period is Jan 29–Feb 11');
@@ -333,7 +334,7 @@ console.log('\n=== 6. Current-period actuals stay inside the payday window ===')
     tx('tx-asof', '2026-09-01', 25),
     tx('tx-next', '2026-09-11', 90),
   ];
-  const advice = F.recommend(plan, AS_OF, {
+  const advice = recommendWithInventedCards(F, plan, AS_OF, {
     targetBuffer: 500, debts,
     currentPeriodActuals: {
       schema: 'atlas-current-period-actuals/v1',
@@ -372,7 +373,7 @@ console.log('\n=== 6. Current-period actuals stay inside the payday window ===')
 console.log('\n=== 7. Active leftover identity and represented zeros ===');
 {
   const plan = septemberPlan();
-  const advice = F.recommend(plan, AS_OF, { targetBuffer: 500, debts });
+  const advice = recommendWithInventedCards(F, plan, AS_OF, { targetBuffer: 500, debts });
   const active = period(advice.defaultView, 'this-pay-period');
   const remainingBills = (active.bills || [])
     .filter(r => r && r.status !== 'PAID' && !r.needsDate)
@@ -437,8 +438,8 @@ console.log('\n=== 8. Unpaid once cash before periodStart stays reserved after p
   };
   const control = planWithOnce([monthly]);
   const unpaid = planWithOnce([monthly, onceRow]);
-  const controlView = F.recommend(control, ROLLOVER, { targetBuffer: 500, debts }).defaultView;
-  const unpaidAdvice = F.recommend(unpaid, ROLLOVER, { targetBuffer: 500, debts });
+  const controlView = recommendWithInventedCards(F, control, ROLLOVER, { targetBuffer: 500, debts }).defaultView;
+  const unpaidAdvice = recommendWithInventedCards(F, unpaid, ROLLOVER, { targetBuffer: 500, debts });
   const controlActive = period(controlView, 'this-pay-period');
   const unpaidActive = period(unpaidAdvice.defaultView, 'this-pay-period');
   const owners = unpaidAdvice.payPeriodViews.filter(p => (p.bills || []).some(r => r.id === onceRow.id));
@@ -453,7 +454,7 @@ console.log('\n=== 8. Unpaid once cash before periodStart stays reserved after p
       && unpaidActive.afterBills != null && unpaidActive.afterBills === controlActive.afterBills,
     'an unresolved stub from an earlier period changes neither the current load nor the surplus');
 
-  const settled = F.recommend(unpaid, ROLLOVER, {
+  const settled = recommendWithInventedCards(F, unpaid, ROLLOVER, {
     targetBuffer: 500, debts,
     representedEvents: [{ id: onceRow.id, date: ONCE_POST }],
   }).defaultView;

@@ -2,7 +2,7 @@
 const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
 
 
-// #1808 (Dale, #821 7263574345), amended by #2181 (LEAD 15, B5): on the Stack Savings card an item row is funded / needed
+// #1808 (owner name N1, #821 7263574345), amended by #2181 (LEAD 15, B5): on the Stack Savings card an item row is funded / needed
 // until a purchase is tagged to it. Once spending is tagged, the row prints what its opened sheet prints, in plain words:
 // the sheet's Funded (a dash, and no bar, where the sheet has a dash) and the sheet's Spent. These single readings have no
 // proven opening allocation, so the sheet shows Spent and its rows with Funded and Remaining as dashes, and so does the row.
@@ -89,7 +89,10 @@ for (const [name, rows] of [['one purchase', [['2026-10-12', 35]]], ['a purchase
     assert.ok(item.saved > 0);
   });
   check(`${name}: the opened item shows its tally and purchases and the current share, with no stored opening`, () => {
-    assert.deepEqual(terms(s.sheet), [['Goal', '$100'], ['Funded', cents(item.saved)], ['Spent', cents(spend.amount)], ['Remaining', cents(100 - spend.amount)]]);
+    // RP-SAVINGS re-point (SR2 / TL ruling 2, Dec 19, R40 Savings by name): Funded = min(goal, net share + Spent). Hand: one purchase, share =
+    // claim 100 - 35 = 65, Funded min(100, 65 + 35) = 100; purchase and refund, Spent 25, share 75, Funded min(100, 75 + 25) = 100. Remaining = Funded - Spent.
+    assert.equal(item.saved, 100 - spend.amount, 'the net share is the whole claim');
+    assert.deepEqual(terms(s.sheet), [['Goal', '$100'], ['Funded', cents(Math.min(100, item.saved + spend.amount))], ['Spent', cents(spend.amount)], ['Remaining', cents(100 - spend.amount)]]);
     assert.ok(s.sheet.indexOf('>Remaining<') < s.sheet.indexOf('<li'));
     assert.equal((s.sheet.match(/<li/g) || []).length, rows.length, 'one row per tagged transaction');
     assert.ok(!/Saved/.test(walk(s.sheet).text), 'no Saved label');

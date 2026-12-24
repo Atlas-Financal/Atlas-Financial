@@ -98,12 +98,40 @@ async function proveCardGroupedRefundOriginal() {
   const partialCoverage = partialPublished.cardPurchaseCoverage;
   const partialRows = partialCoverage.purchases.slice().sort((a, b) => a.amount - b.amount);
   assert.deepEqual(Array.from(partialRows, row => [row.covered, row.refunded, row.remaining]),
-    [[0, 0, 18], [0, 0, 30], [15, 25, 0]], 'only the unpaid part of the original changes');
-  assert.equal(partialCoverage.periods.find(row => row.start === '2026-10-02' && row.purchases === 18).refunds, 25,
+    // RE-POINT: rule 3.8 one hold per card = the larger of purchases to pay back and the minimum, never both: the 40 payment is applied to the purchases, so the original is paid in full
+    // and a later refund of it takes nothing (as the fully paid control above). Pinned [15, 25, 0] (a separate 25 minimum slice, refund 25 on the unpaid part) before.
+    [[0, 0, 18], [0, 0, 30], [40, 0, 0]], 'the original is paid in full by the payment, so the later refund applies nothing');
+  assert.equal(partialCoverage.periods.find(row => row.start === '2026-10-02' && row.purchases === 18).refunds, 0,
     'the period counts what was applied, not the full grouped credit');
   assert.equal(partialCoverage.reservedCash, 48);
   const partialView = partialPublished.payPeriodViews.find(row => row.start === partialPage.selectedKey());
   assert.equal(partialView.stackSummary.credit.lines.find(row => row.id === 'mbna').balance.amount, 30);
+
+  // Partly paid (hand): a payment of only 15 on Sep 28 covers 15 of the 40 original; 25 of it is still unpaid. The grouped refund of 32
+  // (below the face amount, above the unpaid part) applies only to that unpaid 25, so the rows read [covered, refunded, remaining]:
+  // 18 purchase [0,0,18], 30 purchase [0,0,30], original [15,25,0]; the period counts the applied 25 (not 32), and the card holds
+  // 18 + 30 = 48. The fully paid control above (payment 40) takes nothing.
+  const partly = read([original(), ['card', -32, '2026-10-03', 'refund', { id: 7003, group_parent_id: 7001 }]], {
+    asOf: '2026-10-03', minimumDate: '2026-09-26',
+    outside: [
+      ['card', 18, '2026-10-02', 'purchase', { id: 7000 }],
+      SECOND_CARD,
+      ['bills', 15, '2026-09-28', 'cash', { id: 7120, payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C',
+        category_name: 'Transfer', notes: 'card payment: Travel Visa' }],
+      ['card', -15, '2026-09-28', 'credit', { id: 7121, payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU',
+        category_name: 'Transfer' }],
+    ],
+  });
+  const partlyPage = await loadStackPage({ data: partly.observed.data });
+  assert.equal(partlyPage.status(), 'rendered');
+  const partlyCoverage = partlyPage.context().recommendation.cardPurchaseCoverage;
+  assert.deepEqual(Array.from(partlyCoverage.purchases.slice().sort((a, b) => a.amount - b.amount), row => [row.covered, row.refunded, row.remaining]),
+    [[0, 0, 18], [0, 0, 30], [15, 25, 0]], 'a payment of 15 leaves 25 of the original unpaid, and the refund applies to exactly that 25');
+  assert.equal(partlyCoverage.periods.find(row => row.start === '2026-10-02' && row.purchases === 18).refunds, 25,
+    'the period counts the 25 applied, not the full grouped credit of 32');
+  assert.equal(partlyCoverage.reservedCash, 48);
+  const partlyView = partlyPage.context().recommendation.payPeriodViews.find(row => row.start === partlyPage.selectedKey());
+  assert.equal(partlyView.stackSummary.credit.lines.find(row => row.id === 'mbna').balance.amount, 30);
 
   // Both debits are separate eligible posted originals in the same native
   // group: a single bound cannot be proved, so neither receives the refund.
@@ -121,7 +149,9 @@ async function proveCardGroupedRefundOriginal() {
   assert.equal(ambiguousView.stackSummary.credit.lines.find(row => row.id === 'mbna').balance.amount, 30);
   const ambiguousSheet = ambiguousPage.sandbox.StackSheet.html(ambiguousPage.context(), 'budget:groceries')
     .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  assert.match(ambiguousSheet, /Transaction group · Sep 19 To confirm/);
+  // RE-POINT: 3.3 decision 3 no confirmation wording on the page: the sheet prints no group status. Pinned the "To confirm" line before.
+  assert.doesNotMatch(ambiguousSheet, /To confirm|Transaction group/);
+  assert.match(ambiguousSheet, /Groceries \$99 \/ \$150/);
 
   // User-facing path: the observer's normalized observation is served to the
   // real Stack scripts, which must retain the independent card figures and
@@ -135,7 +165,11 @@ async function proveCardGroupedRefundOriginal() {
   assert.equal(view.stackSummary.credit.lines.find(row => row.id === 'mbna').balance.amount, 30);
   const sheet = page.sandbox.StackSheet.html(page.context(), 'budget:groceries')
     .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  assert.match(sheet, /Transaction group · Sep 19 To confirm/);
+  assert.doesNotMatch(sheet, /To confirm|Transaction group/);
+  // Hand: 18 + 30 + 40 - 40 (the refund 50 is capped at its original, 40) = 48 of the 150 budget, 102 left.
+  // The sheet prints no amount left (removed on purpose) and no block does, so the 102 is read from the publication.
+  assert.match(sheet, /Groceries \$48 \/ \$150/);
+  assert.equal(view.householdBudget.find(row => row.id === 'groceries').remaining, 102);
 }
 
 module.exports = { proveCardGroupedRefundOriginal };

@@ -5,6 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
 const Fixture = require('./fixtures/budget-surface-data');
+const { withSimulatorCardEvidence } = require('./lib/invented-card-evidence');
+const ForecastEngine = require('../public/forecast');
 const { provider, environment } = require('./test-server-observation-memory');
 const { loadStackPage, stripMarkup } = require('./lib/budget-page-harness');
 
@@ -37,18 +39,32 @@ function chip(page, key) {
     amount: row[3].match(/\bdata-stack-chip-amount[^>]*>([^<]*)<\/span>/)?.[1],
   };
 }
+// RE-POINT (MIG-W2f-A; tech lead ruling 1, Dec 19, accepts the projection). OWNER QUESTION (owner decision 2, Dec 17):
+// "a period with nothing observed shows the planned figure" - when the new evidence is missing Atlas shows the last known
+// or planned value and must not go blank. Old expectation: the Surplus line, the NEXT chip and stackSummary.surplus were all
+// withheld ("—" / null) for the calendar's current period. New expectation: they publish the plan-only Surplus, and only a
+// period whose income the plan cannot name stays "—". Hand values (Surplus = income - Bills - Budget - Mortgage - Credit):
+//   Aug 28 (calendar current): 2,600 - 0 - 730 - 0 - 0                     = +1,870
+//   Sep 11 (later):            2,600 - 1,605 - 730 - 0 - 60 (the one card minimum, counted ONCE) = +205
+//   Oct 23 (later):            income not planned -> no figure             = "—" / null (unchanged)
+// Unchanged and still asserted: openingKnown=false, the opening/balance keys stay absent, bills.paid stays null (what was
+// paid needs the new evidence), the old period keeps its dated chip, the skipped periods stay dashes.
 // The Bills, Budget and Credit stacks of the selected period, with the lines the plan alone schedules and no
-// amount that needs the new evidence.
-function assertScheduledStacks(page) {
+// amount that needs the new evidence. `surplus` is the exact text after "Surplus after deductions" for that period.
+function assertScheduledStacks(page, surplus, paid = '\u2014') {
   const waterfall = stripMarkup(page.blockHtml('waterfall')), cards = stripMarkup(page.blockHtml('cards'));
   const credit = stripMarkup(page.blockHtml('credit'));
   assert.match(waterfall, /Budget \$730/, 'the scheduled Budget shows');
   assert.match(cards, /Groceries/, 'the Budget lines show');
   assert.match(cards, /Savings/, 'the Savings strip shows');
   assert.match(cards, /Invented (first|second|third) club cost/, 'the savings goals are named');
-  assert.match(credit, /Credit repaid current purchases/, 'the Credit stack shows');
-  assert.match(waterfall, /Surplus after deductions —/, 'the surplus stays unavailable');
-  assert.match(cards, /Bills — /, 'what was paid stays unavailable');
+  // Wording re-point (CORE1-r4 R2/R31, C8 pair): the Credit head now reads "Credit paid back / spent this pay period" over its
+  // $paid / $spent pair; the old words "Credit repaid current purchases" are gone. Same head, same stack; the three scheduled
+  // pages that call this helper (calendar-current, September 11 and October 23) all read it.
+  assert.match(credit, /Credit paid back \/ spent this pay period/, 'the Credit stack shows');
+  // RE-POINT (was /Surplus after deductions —/, 'the surplus stays unavailable'): the exact planned figure for this period.
+  assert.match(waterfall, new RegExp('Surplus after deductions ' + surplus.replace(/[+$]/g, '\\$&') + '(?!\\d)'), 'the planned surplus shows: ' + surplus);
+  assert.match(cards, new RegExp('Bills ' + paid.replace('$', '\\$') + ' '), 'what was paid: ' + paid);
 }
 function textOn(page, selector) {
   return page.document.__root.querySelector(selector).textContent;
@@ -85,9 +101,11 @@ test('the retained Budget crosses payday by its calendar, not by advancing the e
   try {
     mock.payload(reading(now));
     const prior = await refresh.serve(canonical, env(), { forceRefresh: true });
+    // Card endpoint evidence goes on a copy that is only rendered, so the retained observation the server keeps is untouched.
+    const priorShown = withSimulatorCardEvidence(JSON.parse(JSON.stringify(prior)), ForecastEngine);
     assert.equal(prior.meta.asOf, OLD_END);
     assert.equal(prior.liveOverlay.operatingPlan, 'live');
-    const priorPage = await render(prior);
+    const priorPage = await render(priorShown);
     const old = chip(priorPage, OLD);
     assert.equal(priorPage.selectedKey(), OLD);
     assert.equal(old.current, true);
@@ -98,10 +116,13 @@ test('the retained Budget crosses payday by its calendar, not by advancing the e
     // receipt can move the calendar or replace the retained older amounts.
     now = '2026-08-28T06:59:59Z';
     let beforeHoldPage;
-    for (const depositAmount of [2600, 127.43]) {
+    // CORE1 seal 1 re-point (TL ruling 4, s22; lane B): the second reading carries the same instant with a
+    // different deposit, a conflicting tie, so it is refused as stale evidence before the plan check. Both
+    // readings are still refused and the prior plan and amounts are kept, as before.
+    for (const [depositAmount, reason] of [[2600, 'current-plan-withheld'], [127.43, 'stale-live-cash-evidence']]) {
       mock.payload(reading(now, { depositDate: OLD_END, depositAmount }));
       const beforeHold = await refresh.serve(canonical, env(), { forceRefresh: true });
-      assert.equal(beforeHold.liveOverlay.retainedRefresh.attempt.reason, 'current-plan-withheld');
+      assert.equal(beforeHold.liveOverlay.retainedRefresh.attempt.reason, reason);
       assert.deepEqual(beforeHold.plan, prior.plan);
       beforeHoldPage = await render(beforeHold);
       assert.equal(beforeHoldPage.selectedKey(), OLD);
@@ -125,23 +146,36 @@ test('the retained Budget crosses payday by its calendar, not by advancing the e
     const page = await render(held);
     assert.equal(page.selectedKey(), NEXT, 'calendar payday should be selected after a held refresh');
     assert.equal(page.context().data.meta.asOf, OLD_END, 'rendering does not re-date the Forecast inputs');
-    assert.deepEqual(chip(page, NEXT), { current: true, pressed: true, amount: '—' });
+    // RE-POINT (owner decision 2, tech lead ruling 1): the calendar's current period chip was '—'; hand +1,870 = 2,600 - 0 - 730 - 0 - 0.
+    assert.deepEqual(chip(page, NEXT), { current: true, pressed: true, amount: '+$1,870' });
     assert.deepEqual(chip(page, OLD), { current: false, pressed: false, amount: old.amount });
     assert.equal(textOn(page, '[data-stack-updated]'), asOf);
-    assert.match(textOn(page, '[data-stack-refresh-status]'), /Refresh withheld/);
+    // Owner's decision of Dec 23, 2026: no status sentence for a kept picture.
+    assert.equal(textOn(page, '[data-stack-refresh-status]'), '');
     // The calendar's current period is Forecast's plan-only reading for that day: the independently scheduled lines and
     // the stacks they support are shown, and every amount that needs the new evidence stays unavailable.
+    const paydayPage = await render({ ...prior, liveOverlay: { ...prior.liveOverlay, paydayViewAsOf: NEXT } });
+    const paydayView = paydayPage.context().recommendation.payPeriodViews.find(view => view.start === NEXT);
     const calendarView = page.context().recommendation.payPeriodViews.find(view => view.start === NEXT);
     assert.equal(calendarView.role, 'active');
-    assert.equal(calendarView.openingKnown, false);
+    // Owner's decision of Dec 23, 2026: the reading of the old period's last day gives the page of the payday itself, whatever day it is
+    // opened. So the new period has that reading's balances, dated, and what it knows of the bills paid.
     for (const key of ['opening', 'currentBalance', 'liveCurrentBalance', 'available', 'balanceAfterDeductions', 'leftover']) {
-      assert.equal(key in calendarView, false, key + ' is old evidence and is not carried into the new period');
+      assert.deepEqual(JSON.parse(JSON.stringify(calendarView[key] ?? null)), JSON.parse(JSON.stringify(paydayView[key] ?? null)), key + ' as that reading gives it on the payday');
     }
-    assert.equal(calendarView.stackSummary.surplus.amount, null, 'surplus needs the new evidence');
-    assert.equal(calendarView.stackSummary.bills.paid, null, 'what was paid needs the new evidence');
+    // RE-POINT (was null, 'surplus needs the new evidence'): the plan-only Surplus, hand 2,600 - 0 - 730 - 0 - 0 = 1,870 (income 2,600, Bills 0, Budget 730, Mortgage 0, Credit 0).
+    assert.equal(calendarView.stackSummary.surplus.amount, 1870, 'a period with nothing observed shows the planned figure');
+    assert.deepEqual(JSON.parse(JSON.stringify(calendarView.stackSummary.surplus.terms)), { income: 2600, bills: 0, household: 730, mortgage: 0, credit: 0 }, 'the plan terms are the hand terms');
+    // Nothing that the payday itself withheld is released on a later day: no spending permission, no amount available now, no badge.
+    assert.equal(paydayView.fromTodayFunding.status, 'unavailable', 'the payday withholds the permission: its balances are of the day before');
+    assert.deepEqual(JSON.parse(JSON.stringify(calendarView.fromTodayFunding)), JSON.parse(JSON.stringify(paydayView.fromTodayFunding)), 'and so does the later day');
+    assert.ok(!Number.isFinite(calendarView.fromTodayFunding.availableNow), 'nothing is available now');
+    assert.equal(textOn(page, '[data-stack-payday-marker]'), textOn(paydayPage, '[data-stack-payday-marker]'), 'the same marker as on the payday');
+    assert.doesNotMatch(page.blockHtml('timeline'), /stack-chip-gap/, 'no warning badge on a dated picture');
+    assert.equal(calendarView.stackSummary.bills.paid, 0, 'nothing of the new period is paid in that reading');
     assert.match(page.document.__root.querySelector('[data-stack-period-head]').innerHTML, /This pay period/);
-    assert.equal(page.document.__root.querySelector('[data-stack-cash-info]').hidden, true);
-    assertScheduledStacks(page);
+    assert.equal(page.document.__root.querySelector('[data-stack-cash-info]').hidden, false);
+    assertScheduledStacks(page, '+$1,870', '$0');
     assert.equal(page.periodKeys().includes(OLD), true, 'the old period stays, dated');
     assert.equal(page.selectPeriod(OLD), OLD);
     assert.match(page.blockHtml('waterfall'), /\$2,600/);
@@ -165,22 +199,34 @@ test('the retained Budget crosses payday by its calendar, not by advancing the e
     assert.equal((await render(earlierAttempt)).selectedKey(), OLD, 'an attempt before its retained evidence cannot advance');
     // Several paydays can pass behind the refused attempt: it still opens on the calendar's current period, with the
     // same plan-only reading, and a period skipped on the way was never observed, so it shows no amounts.
-    const later = (attemptedAt, expected, skipped) => async () => {
+    // RE-POINT (owner decision 2): the period it opens on shows its planned figure when its income is available to it; `amount` is the chip text,
+    // `surplusAmt` the published Surplus, `terms` the hand terms (income left out where no total prints), `text` the waterfall text.
+    //   Sep 11: income 2,600 - Bills 1,605 - Budget 730 - Mortgage 0 - Credit 60 (the one minimum, counted ONCE) = +205.
+    //   Oct 23: the plan has 2,600 of income, not available for this Surplus -> '—' / null. 3.1-1 (keep uncertainty local; OD-045: a figure Atlas knew does
+    //   not turn unknown): the terms known from the plan still show - Bills 85 (the one Oct 24 bill), Budget 730 (450 + 160 + 120),
+    //   Mortgage 0, Credit 0 - and income is left out, so no total prints.
+    const later = (attemptedAt, expected, skipped, amount, surplusAmt, terms, text) => async () => {
       const doc = structuredClone(held);
       doc.liveOverlay.retainedRefresh.attempt.attemptedAt = attemptedAt;
       const laterPage = await render(doc);
       assert.equal(laterPage.selectedKey(), expected, 'the calendar, not the old evidence, picks the period');
-      assert.deepEqual(chip(laterPage, expected), { current: true, pressed: true, amount: '—' });
+      assert.deepEqual(chip(laterPage, expected), { current: true, pressed: true, amount });
       assert.equal(chip(laterPage, OLD).amount, old.amount, 'the old period keeps its dated figures');
       for (const key of skipped) assert.deepEqual(chip(laterPage, key), { current: false, pressed: false, amount: '—' });
       const view = laterPage.context().recommendation.payPeriodViews.find(row => row.start === expected);
       assert.equal(view.openingKnown, false);
-      assert.equal(view.stackSummary.surplus.amount, null);
+      assert.equal(view.stackSummary.surplus.amount, surplusAmt);
+      assert.deepEqual(JSON.parse(JSON.stringify(view.stackSummary.surplus.terms)), terms); // JSON round trip: the page runs in a vm realm
       assert.equal(view.stackSummary.bills.paid, null);
-      assertScheduledStacks(laterPage);
+      assertScheduledStacks(laterPage, text);
+      if (surplusAmt === null) {
+        const waterfall = stripMarkup(laterPage.blockHtml('waterfall'));
+        assert.match(waterfall, /Bills \$85 − Budget \$730 /, 'the known terms print');
+        assert.doesNotMatch(waterfall, /Total income [+−-]?\$|Surplus after deductions [+−-]?\$|\$815/, 'no total prints');
+      }
     };
-    await later('2026-09-11T07:00:00Z', '2026-09-11', [NEXT])();
-    await later('2026-10-30T18:00:00Z', '2026-10-23', [NEXT, '2026-09-11', '2026-09-25', '2026-10-09'])();
+    await later('2026-09-11T07:00:00Z', '2026-09-11', [NEXT], '+$205', 205, { income: 2600, bills: 1605, household: 730, mortgage: 0, credit: 60 }, '+$205')();
+    await later('2026-10-30T18:00:00Z', '2026-10-23', [NEXT, '2026-09-11', '2026-09-25', '2026-10-09'], '—', null, { bills: 85, household: 730, mortgage: 0, credit: 0 }, '—')();
 
     // A provider-qualified but unresolved extra receipt in the new period
     // also advances only the calendar, not the displayed old cash.
@@ -194,8 +240,14 @@ test('the retained Budget crosses payday by its calendar, not by advancing the e
     const afterHold = await refresh.serve(canonical, env(), { forceRefresh: true });
     assert.equal(afterHold.liveOverlay.retainedRefresh?.attempt.reason, 'current-plan-withheld');
     const afterHoldPage = await render(afterHold);
-    assert.deepEqual(chip(afterHoldPage, NEXT), { current: true, pressed: true, amount: '—' });
+    // Owner's decision of Dec 23, 2026: the last full reading's figure stays, also while a newer one waits for its receipt to be resolved.
+    assert.deepEqual(chip(afterHoldPage, NEXT), { current: true, pressed: true, amount: '+$1,870' });
     assert.equal(chip(afterHoldPage, OLD).amount, old.amount);
+    assert.equal(textOn(afterHoldPage, '[data-stack-updated]'), asOf, 'under its own date, not that of the withheld reading');
+    const afterHoldView = afterHoldPage.context().recommendation.payPeriodViews.find(view => view.start === NEXT);
+    assert.equal(afterHoldView.fromTodayFunding.status, 'unavailable', 'nothing withheld is released');
+    assert.ok(!Number.isFinite(afterHoldView.fromTodayFunding.availableNow));
+    assert.doesNotMatch(afterHoldPage.blockHtml('timeline'), /stack-chip-gap/);
 
     mock.payload(reading(now, { depositDate: NEXT, depositAmount: 2600 }));
     const accepted = await refresh.serve(canonical, env(), { forceRefresh: true });

@@ -4,6 +4,11 @@
 // card's spending: Bills reads the issuer's cutoff proof, and Credit's spill follows the same proof instead of gross payer cash.
 // Invented world (the issuer-cutoff world of issuer-cutoff-credit.js, plus one invented purchase on the card). The card's payments
 // total 33; its statement minimum is 24 and the issuer's "payments reflected through" date decides how much of it is still due.
+// SWITCH2i re-point (amendment 3.8, TL 2026-12-18, CORE1-r4 R36): the Credit side no longer spills the still-due minimum. The 60 purchase
+// counted in the household hold covers the whole 24 minimum, so Credit keeps nothing of it (line 0, total 19, adjustment −24, Balance
+// After Deductions 831) at every cutoff; Bills still reads the issuer's cutoff proof, and its rows and the packet rows are unchanged.
+// Retired rows (RETIRE.md names amendment 3.8): 'Credit keeps exactly the still-due minimum' and 'the reserve is kept once, so Balance After
+// Deductions falls by exactly the still-due minimum', each in the 09-19 and 09-21 worlds (they stated the replaced OD-088 spill).
 const assert = require('node:assert/strict');
 const Assistant = require('../../scripts/assistant-packet');
 const { loadStackPage } = require('../lib/budget-page-harness');
@@ -52,20 +57,22 @@ async function proveStatementMinimumReserveOnce() {
     const label = 'spill, issuer cutoff ' + cutoff;
     assert.equal(world.due, due, label + ': Bills remaining due follows the issuer cutoff');
     assert.equal(world.reserve, due + OTHER_BILL, label + ': Bills reserve is the due plus the control card');
-    assert.equal(world.line, due, label + ': Credit keeps exactly the still-due minimum on the card, not zero and not the whole minimum');
-    assert.equal(world.deduction, CONTROL_CARD + due, label + ': Credit total deduction');
-    assert.equal(world.adjustment, due - MINIMUM, label + ': Credit adjustment swaps the minimum for what Credit keeps');
-    assert.equal(world.balance, FULL - due, label + ': the reserve is kept once, so Balance After Deductions falls by exactly the still-due minimum');
+    assert.equal(world.line, 0, label + ': the 60 purchase counted above covers the minimum, so Credit keeps none of it (amendment 3.8)');
+    assert.equal(world.deduction, CONTROL_CARD, label + ': Credit total deduction is the control card alone (amendment 3.8)');
+    assert.equal(world.adjustment, -MINIMUM, label + ': Credit adjustment swaps the whole minimum for nothing (amendment 3.8)');
+    assert.equal(world.balance, FULL, label + ': Balance After Deductions carries no minimum twice (amendment 3.8)');
     assertAgreement(world, label);
   }
 
-  // Control: no spill (nothing counted above). Bills already holds the minimum, Credit adds none, and the cutoff moves nothing.
-  for (const cutoff of ['2026-09-18', '2026-09-19', '2026-09-21']) {
+  // Nothing bought: 33 left Bills for the card (17 on 09-19, 16 on 09-21) and comes off once (amendment 3.11). What the issuer had counted by
+  // its reading settles nothing of the 24 (amendment 3.8), so the 24 stands beside that part.
+  // Read 09-18: 17 + 16 = 33, Balance 831 - 33 = 798. Read 09-19: 17 + 24 = 41, 790. Read 09-21: 33 + 24 = 57, 774.
+  for (const [cutoff, off] of [['2026-09-18', 33], ['2026-09-19', 41], ['2026-09-21', 57]]) {
     const world = await read(cutoff, []);
     const label = 'no spill, issuer cutoff ' + cutoff;
-    assert.equal(world.line, MINIMUM, label + ': Credit shows the card minimum');
+    assert.equal(world.line, off, label + ': Credit holds what left Bills and what is still owing, each once');
     assert.equal(world.adjustment, 0, label + ': no adjustment');
-    assert.equal(world.balance, FULL - MINIMUM, label + ': Bills holds the minimum once');
+    assert.equal(world.balance, FULL - off, label + ': Balance After Deductions carries both once');
     assertAgreement(world, label);
   }
 

@@ -104,7 +104,13 @@ test('the HELOC-side TFR-FR receipt is not counted twice and is not a reversal',
 });
 
 test('an unnoted Bills debit to the HELOC stays an unconfirmed payment and is not counted', async () => {
-  const page = await render([billsDebit()]);
+  // A transfer to a numbered account carries nothing that marks it a card payment, and Atlas infers no destination (3.1-3;
+  // 3.1-3): it is an ordinary outgoing transfer (counted once in Other spending), pays nothing back and covers no minimum.
+  const numbered = await render([billsDebit()]);
+  assert.equal(numbered.heloc.paidBack.amount, 0);
+  assert.notEqual(numbered.heloc.minimumCovered.value, true);
+  // The TD card-payment shape "<ref> TFR-TO C/C" is an unassigned card payment: listed once, counted toward no card.
+  const page = await render([billsDebit({ original_name: 'EF789 TFR-TO C/C', displayedPayee: 'EF789 TFR-TO C/C' })]);
   assert.equal(amounts(page.credit.unconfirmedPayments), '[300]');
   assert.equal(page.heloc.paidBack.amount, 0);
   assert.equal(page.heloc.paidBack.trust, 'estimated');
@@ -133,7 +139,8 @@ test('the reverse: a spend-card note contradicted by a destination naming the HE
       packet.transactions.find(tx => tx.id === 'to-heloc')[field] = 'heloc';
     });
     assert.equal(page.heloc.paidBack.amount, 0, `${field}: not counted for the HELOC`);
-    assert.equal(page.credit.lines.find(line => line.id === 'travelvisa').paidBack.amount, 0, `${field}: not counted for Travel`);
+    // A dash, not a zero: the contradicted note leaves a doubt on Travel, and zero only when verified (3.1-1; TL D21 (d)).
+    assert.equal(page.credit.lines.find(line => line.id === 'travelvisa').paidBack.amount, null, `${field}: not counted for Travel`);
     assert.equal(amounts(page.credit.unconfirmedPayments), '[300]');
     assert.equal(page.credit.unconfirmedPayments[0].reason, 'card-payment-destination-conflict');
   }
@@ -148,7 +155,7 @@ test('a noted HELOC payment leaves the spend cards exactly as with no HELOC paym
 test('a mutant restoring the HELOC-side-only rule fails the paying-side checks', async () => {
   const file = path.join(__dirname, '..', 'public', 'forecast-card-period.js');
   const source = fs.readFileSync(file, 'utf8');
-  const from = "      if (card.id === 'heloc' && !pubCard) return future ? countedZero(['future-not-observed'])\n";
+  const from = "      if (card.id === 'heloc' && !pubCard) return withheldPaid([future ? 'future-not-observed'\n";
   assert.ok(source.includes(from), 'forecast-card-period.js carries the rule to mutate');
   // The rule this PR replaces: only the HELOC account's own posted rows of kind 'payment' count.
   const mutant = source.replace(from, `      if (card.id === 'heloc') {

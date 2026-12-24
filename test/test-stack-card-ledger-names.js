@@ -99,9 +99,10 @@ const text = html => html.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replac
   fns.waterfall(el, { data: { debts: [{ id: 'cardA', label: 'Plan A', ledgerName: 'Blue' }, { id: 'cardB', label: 'Plan B' }] }, plan: {},
     recommendation: { payPeriodViews: [view] }, selectedPeriodKey: view.start, Forecast: null });
   const t = text(el.innerHTML);
-  ok(/Blue — \/ —/.test(t) && !/Plan A/.test(t), 'waterfall: a credit row shows its ledger name (and unavailable paid / total, never the Bills minimum)', t);
-  ok(/Plan B — \/ —/.test(t), 'waterfall: no ledger name, the plan label');
-  ok(/cardZ — \/ —/.test(t) && !/\$(?:25|10|5)(?![\d.,])/.test(t.slice(t.indexOf('Credit'))), 'waterfall: no debt at all, the id (unchanged name); no Bills minimum printed');
+  // Owner, Dec 18 2026: every row reads paid / total, and a card with only a minimum of 55 "should read $0/$55". Amendment 3.6: nothing known paid is $0.
+  ok(/Blue \$0 \/ \$25(?![\d.,])/.test(t) && !/Plan A/.test(t), 'waterfall: a credit row shows its ledger name, $0 paid of its 25 minimum', t);
+  ok(/Plan B \$0 \/ \$10(?![\d.,])/.test(t), 'waterfall: no ledger name, the plan label, $0 of 10');
+  ok(/cardZ \$0 \/ \$5(?![\d.,])/.test(t) && !/—/.test(t.slice(t.indexOf('Credit'))), 'waterfall: no debt at all, the id (unchanged name), $0 of 5; no dash in any row');
 }
 {
   const { fns } = load();

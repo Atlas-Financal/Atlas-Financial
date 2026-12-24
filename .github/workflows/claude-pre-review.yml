@@ -1,4 +1,4 @@
-# Automated pre-review (owner decision, Dale, 2026-11-09).
+# Automated pre-review.
 #
 # Advisory only. This workflow is NOT a required check and never a merge gate.
 # It posts one factual findings record (CLAUDE.md "Factual findings record")

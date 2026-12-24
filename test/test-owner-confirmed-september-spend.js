@@ -77,7 +77,10 @@ ok(near(JOINS_FUEL, 95) && near(JOINS_BILLS, 122.72) && near(LEAVES_OTHER, 217.7
   'independent cents: fuel pair $95.00, Spotify+Noble $122.72, shared rows leave $36.83 in Other and $143.40 in Fuel under the 2026-10-14 rules');
 
 function liveData() {
-  return load('data.json');
+  const data = load('data.json');
+  // The June payment below needs a June occurrence to have paid, so the Noble series starts one quarter earlier in this copy.
+  data.plan.bills.find(row => row && row.id === 'noble-garbage').firstDue = '2026-06-18';
+  return data;
 }
 
 function identityDoc() {
@@ -134,6 +137,13 @@ function payload(asOf, txs) {
       { id: SHOP_CAT, name: 'Shopping', is_income: false, exclude_from_totals: false },
     ],
     transactions: txs || [],
+    // Owner rule 2 (scripts/provider-observe.js: a name alone never settles a bill): the Noble rule is a payee rule, so the complete
+    // history read carries that bill's invented June payment. Nothing else in this file reads it.
+    amountHistory: {
+      transactionWindow: { startDate: '2026-03-01', endDate: asOf, complete: true, hasMore: false, truncated: false },
+      transactions: [tx(60901, { date: '2026-06-18', amount: NOBLE, account_id: 1002,
+        payee: 'Noble Dispo', original_name: 'Noble Dispo', category_id: UNCAT })],
+    },
   };
 }
 

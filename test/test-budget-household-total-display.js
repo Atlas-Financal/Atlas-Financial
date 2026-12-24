@@ -5,14 +5,18 @@
 const assert=require('node:assert/strict');
 const F=require('../public/forecast'),fx=require('./fixtures/other-period-target');
 const publish=f=>F.recommend(f.plan,f.date,{...f.plan.defaults,debts:[],currentPeriodActuals:f.packet});
+// Amendment 3.7 (one Budget pot): the deduction is the larger of all budgeted and all spent, never row by row.
+// By hand: budgeted 220 + 85 + 60 + 35 + 45 + 30 + 450 = 925; spent 110.37 + 93.72 + the Other amount. 450 gives 654.09 and
+// 618.73 gives 822.82, both inside the 925; 730 gives 934.09 and 1034.19 gives 1238.28, both over it. The 730 row is over
+// only because the 93.72 counts, so it shows that debit is in the pot once.
 for(const [spent,actual,remaining,hold] of [[0,204.09,356.28,925],[137.26,341.35,219.02,925],
- [450,654.09,-93.72,1018.72],[618.73,822.82,-262.45,1187.45],[1034.19,1238.28,-677.91,1602.91]]){
+ [450,654.09,-93.72,925],[618.73,822.82,-262.45,925],[730,934.09,-373.72,934.09],[1034.19,1238.28,-677.91,1238.28]]){
  const f=fx.build(spent),before=JSON.stringify(f),p=publish(f).payPeriodViews.find(p=>p.timelineRole==='current');
  const sealed=JSON.stringify(p);
  assert.equal(p.budgetProgress.household.actual.amount,actual);
  assert.equal(p.budgetProgress.household.planned.amount,925);
- assert.equal(p.budgetHold,hold,'protective max reserve retains independent expected cents');
- assert.equal(p.balanceAfterDeductions,(140000-Math.round(hold*100))/100,'financial deduction: the reserve includes the invented 93.72 debit once');
+ assert.equal(p.budgetHold,hold,'one pot: the larger of all budgeted and all spent');
+ assert.equal(p.balanceAfterDeductions,(140000-Math.round(hold*100))/100,'financial deduction: 1400 less the pot, the invented 93.72 debit in it once');
  assert.equal(p.householdBudget.find(row=>row.id==='other-spending').remaining,remaining);
  assert.equal(JSON.stringify(p),sealed);assert.equal(JSON.stringify(f),before,'display cannot rewrite plans, observed cash or captured rows');
 }

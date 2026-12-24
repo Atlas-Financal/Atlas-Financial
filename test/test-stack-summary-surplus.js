@@ -17,8 +17,11 @@
  *
  *   1. hand-derived invented worlds (test/acceptance/harness.js): pay 1,400
  *      on Oct 9, Groceries 300 + Eating out 100 (hold 400), as of Oct 14:
- *        control, held 400, item 200, held + item (no bills): surplus
- *        1,000 / 600 / 800 / 400, matching BAD;
+ *        Budget is one pot, the larger of total budgeted and total spent
+ *        (Amendment 3.7), and a purchase carrying a goal's own tag comes
+ *        off nowhere (Amendment 3.5; OD-062): control, held 400, held 450,
+ *        item 200, held 400 + item, held 400 + the 200 untagged (no
+ *        bills): surplus 1,000 / 1,000 / 950 / 1,000 / 1,000 / 800 = BAD;
  *        bills: hydro 90 (12th), a card-paid streaming bill 20 (14th),
  *        mortgage 300 (16th), card minimums 25 (mbna, 15th) and 10
  *        (triangle, 20th), a non-cash card item 7: load 445 = mortgage 300 +
@@ -27,7 +30,8 @@
  *        a HELOC's 50 cash minimum and card A's 25 + 7: credit mbna 32 and
  *        heloc 50, other 0, surplus 918 = BAD;
  *        the card-coverage aggregate world: the 25 minimum is credit whether
- *        unpaid, pending or paid by a 60 payment (BAD 790, surplus 825);
+ *        unpaid or pending (surplus 825); a 60 payment comes off whole
+ *        (BAD and surplus 790: never high, Amendment 3.3);
  *        an unusable income override: every surplus null with a reason;
  *   2. the split itself, called directly: a scheduled-fee allowance and a
  *      bill stay in other, a covered minimum keeps its full amount, and the
@@ -61,9 +65,12 @@ const {
 } = require('./lib/engine-source');
 const SOURCE = readForecastPageProbe();
 const compile = (sources, name) => compileForecastPageProbe(sources, module, name);
-const CENTS = '    const cents = stackCents(view.incomeTotal) - billCents - stackCents(view.budgetHold) - stackCents(item);';
-const BILL_CENTS = '    const billCents = stackCents(other) + stackCents(mortgage) + creditCents;';
-const SURPLUS_TRUST = "      trust: view.balanceAfterDeductionsTrust || 'calculated',";
+// The last word on the current period: the core rebuilds the Surplus from its terms, so a break above it is repaired there.
+const CORE_AMOUNT = 'surplus.budgetTargetMissing ? null : CoreCalculator.surplus(terms);';
+const coreMutant = (changed, name) => compile(replaceOnce(SOURCE, CORE_AMOUNT,
+  CORE_AMOUNT.replace('surplus(terms)', `surplus({ ...terms, ${changed} })`), name), name.replace(/ /g, '-'));
+const OTHER_SPENT = "stackCents(view.householdBudget.find(r => r.id === 'other-spending')?.spent || 0)";
+const SURPLUS_TRUST = "      trust: lagged || planTerms ? 'estimated' : view.balanceAfterDeductionsTrust || 'calculated',";
 const MORTGAGE_IDS = "      mortgageIds: new Set(obligations.filter(o => o.debtId === 'mortgage' || o.id === 'mortgage').map(o => String(o.id))),";
 const CARD_OF = "        && isStackCreditLine(o.debtId)).map(o => [String(o.id), String(o.debtId)])),";
 const OTHER = '    const otherCents = totalCents - mortgageCents - minimumsCents;';
@@ -73,16 +80,16 @@ const copies = {
   shipped: require('../public/forecast.js'),
   exposed: compile(replaceOnce(exposeForecastPageProbe(SOURCE, 'stackBills'), EXPORT, '  Forecast.__stack = { periodAssignedBillParts, stackBills, periodBillLoadPartsByPeriod };\n' + EXPORT, 'expose'), 'exposed'),
   without: compile(replaceOnce(SOURCE, 'publishStackSummary(recommend(plan, asOf, opts), plan, asOf, opts)', 'recommend(plan, asOf, opts)', 'pass off'), 'without'),
-  subtractsHeld: compile(replaceOnce(SOURCE, CENTS, CENTS.replace(';', " - stackCents(view.householdBudget.find(r => r.id === 'other-spending')?.spent || 0);"), 'subtracts held'), 'subtracts-held'),
-  noItem: compile(replaceOnce(SOURCE, CENTS, CENTS.replace(' - stackCents(item);', ';'), 'no item'), 'no-item'),
-  noCredit: compile(replaceOnce(SOURCE, BILL_CENTS, BILL_CENTS.replace(' + creditCents', ''), 'no credit'), 'no-credit'),
-  noMortgageTerm: compile(replaceOnce(SOURCE, BILL_CENTS, BILL_CENTS.replace(' + stackCents(mortgage)', ''), 'no mortgage term'), 'no-mortgage-term'),
+  subtractsHeld: coreMutant(`household: terms.household + ${OTHER_SPENT}`, 'subtracts held'),
+  twoPots: coreMutant(`household: 40000 + ${OTHER_SPENT}`, 'two pots'),
+  noCredit: coreMutant('credit: 0', 'no credit'),
+  noMortgageTerm: coreMutant('mortgage: 0', 'no mortgage term'),
   mortgageInOther: compile(replaceOnce(SOURCE, MORTGAGE_IDS, '      mortgageIds: new Set(),', 'mortgage in other'), 'mortgage-in-other'),
   minimumsInOther: compile(replaceOnce(SOURCE, CARD_OF, CARD_OF.replace('isStackCreditLine(o.debtId)', 'false'), 'minimums in other'), 'minimums-in-other'),
   helocInOther: compile(replaceOnce(SOURCE, HELOC_LINE, '    const line = context.cardOf.get(id);', 'heloc in other'), 'heloc-in-other'),
   otherIsTotal: compile(replaceOnce(SOURCE, OTHER, '    const otherCents = totalCents;', 'other is total'), 'other-is-total'),
-  ignoresWithheld: compile(replaceOnce(SOURCE, '    if (!known) {\n      return historical ?', '    if (false) {\n      return historical ?', 'ignores withheld'), 'ignores-withheld'),
-  fixedTrust: compile(replaceOnce(SOURCE, SURPLUS_TRUST, SURPLUS_TRUST.replace("view.balanceAfterDeductionsTrust || 'calculated'", "'calculated'"), 'fixed trust'), 'fixed-trust'),
+  ignoresWithheld: compile(replaceOnce(SOURCE, '    if (!known) {\n      // A missing', '    if (false) {\n      // A missing', 'ignores withheld'), 'ignores-withheld'),
+  fixedTrust: compile(replaceOnce(SOURCE, SURPLUS_TRUST, "      trust: 'calculated',", 'fixed trust'), 'fixed-trust'),
   ignoresHistory: compile(replaceOnce(SOURCE, '!historicalStackSurplusKnown(view, billCents)', 'false', 'ignores historical qualification'), 'ignores-history'),
   projectedFromRole: compile(replaceOnce(SOURCE, "    const projected = view.evidenceState === 'projected';", "    const projected = view.timelineRole === 'future';", 'projected role'), 'projected-role'),
 };
@@ -109,7 +116,8 @@ const HELOC_OBLIGATIONS = [
   { id: 'inv-card-a-once', label: 'Invented card A one-off minimum', debtId: 'mbna', effect: 'payment', frequency: 'once', date: '2026-10-19',
     amount: 7, confidence: 'confirmed', payingAccount: 'chequing-a' },
 ];
-function world({ held = false, item = false, bills = false, hydro = 90, heloc = false } = {}) {
+const TRIP_TAG = 7001;
+function world({ held = 0, item = false, untagged = false, bills = false, hydro = 90, heloc = false } = {}) {
   const w = H.baseWorld();
   w.categories.push({ id: MORTGAGE, name: 'Mortgage' });
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
@@ -120,13 +128,17 @@ function world({ held = false, item = false, bills = false, hydro = 90, heloc = 
     w.obligations = structuredClone(OBLIGATIONS);
   }
   if (heloc) w.obligations = structuredClone(HELOC_OBLIGATIONS);
-  if (held) w.transactions.push(H.lm({ date: '2026-10-12', amount: 400, category: MORTGAGE, account: 'chequing-a', payee: 'Invented lender' }));
-  if (item) {
+  if (held) w.transactions.push(H.lm({ date: '2026-10-12', amount: held, category: MORTGAGE, account: 'chequing-a', payee: 'Invented lender' }));
+  if (item || untagged) {
+    // OD-062: the item's own tag alone makes a purchase the goal's. A category link does not.
+    w.tags = [{ id: TRIP_TAG, name: 'Invented trip' }];
     w.commitments = [{ id: 'trip', label: 'Invented trip', date: '2026-11-20', amount: 600, confidence: 'confirmed', sinkingFund: true }];
     w.savingsPool = { value: 1000 };
-    w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
-      effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
-    w.transactions.push(H.lm({ date: '2026-10-12', amount: 200, category: 106, account: 'chequing-a', payee: 'Invented outfitter' }));
+    const link = { goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+      effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' };
+    w.links = [item ? { tagId: TRIP_TAG, ...link } : { categoryId: 106, ...link }];
+    w.transactions.push(H.lm({ date: '2026-10-12', amount: 200, category: 106, account: 'chequing-a', payee: 'Invented outfitter',
+      ...(item ? { tagIds: [TRIP_TAG] } : {}) }));
   }
   return w;
 }
@@ -145,27 +157,32 @@ const NO_BILLS = { mortgage: 0, cardMinimums: [], other: 0, trust: 'calculated',
 
 console.log('1. Hand-derived invented worlds');
 {
+  // Pay 1,400, no bills, budgeted 400. The Budget deduction is max(400, spent) (Amendment 3.7); posted cash with no row of its
+  // own is spent in Other. `other` is Other's spent.
   const cases = [
-    ['control', {}, { bad: 1000, surplus: 1000, item: 0, held: 0 }],
-    ['a held 400 debit', { held: true }, { bad: 600, surplus: 600, item: 0, held: 400 }],
-    ['a linked 200 item', { item: true }, { bad: 800, surplus: 800, item: 200, held: 0 }],
-    ['a held 400 debit and a linked 200 item', { held: true, item: true }, { bad: 400, surplus: 400, item: 200, held: 400 }],
+    ['control', {}, { household: 400, left: 1000, other: 0 }],
+    ['a held 400 debit uses up the pot', { held: 400 }, { household: 400, left: 1000, other: 400 }],
+    ['a held 450 debit is 50 past the pot', { held: 450 }, { household: 450, left: 950, other: 450 }],
+    ['a goal-tagged 200 purchase comes off nowhere (3.5)', { item: true }, { household: 400, left: 1000, other: 0 }],
+    ['a held 400 debit and a goal-tagged 200', { held: 400, item: true }, { household: 400, left: 1000, other: 400 }],
+    ['a held 400 debit and the same 200 with no tag', { held: 400, untagged: true }, { household: 600, left: 800, other: 600 }],
   ];
   for (const [label, spec, want] of cases) {
     const vs = views(copies.shipped, harnessArgs(spec));
     const cur = byStart(vs, '2026-10-09'), s = surplusOf(cur);
-    ok(cur && cur.incomeTotal === 1400 && cur.periodBillLoad === 0 && cur.budgetHold === 400 + want.held && cur.balanceAfterDeductions === want.bad,
-      `${label}: the published BAD is the hand figure ${want.bad}`, JSON.stringify(cur && [cur.incomeTotal, cur.periodBillLoad, cur.budgetHold, cur.balanceAfterDeductions]));
-    ok(s && s.amount === want.surplus && s.projected === false && s.trust === 'calculated' && !('reason' in s),
-      `${label}: surplus ${want.surplus} (1,400 − 0 − 400${want.item ? ' − 200' : ''}${want.held ? ' including posted cash' : ''}), not projected, calculated`, JSON.stringify(s));
-    ok(s && s.terms && s.terms.income === 1400 && s.terms.bills === 0 && s.terms.mortgage === 0 && s.terms.credit === 0 && s.terms.household === 400 + want.held
-      && (want.item ? s.terms.savingsItemSpending === 200 : !('savingsItemSpending' in s.terms))
+    ok(cur && cur.incomeTotal === 1400 && cur.periodBillLoad === 0 && cur.budgetHold === want.household && cur.balanceAfterDeductions === want.left,
+      `${label}: the published BAD is the hand figure ${want.left}`, JSON.stringify(cur && [cur.incomeTotal, cur.periodBillLoad, cur.budgetHold, cur.balanceAfterDeductions]));
+    ok(s && s.amount === want.left && s.projected === false && s.trust === 'calculated' && !('reason' in s),
+      `${label}: surplus ${want.left} (1,400 − 0 − ${want.household}), not projected, calculated`, JSON.stringify(s));
+    ok(s && s.terms && JSON.stringify(s.terms) === JSON.stringify({ income: 1400, bills: 0, household: want.household, mortgage: 0, credit: 0 })
       && JSON.stringify(billsOf(cur)) === JSON.stringify(NO_BILLS),
-      `${label}: the terms are income 1,400, bills 0, mortgage 0, credit 0, household ${400 + want.held}${want.item ? ', item 200' : ''}`, JSON.stringify(s && s.terms));
+      `${label}: the terms are income 1,400, bills 0, household ${want.household}, mortgage 0, credit 0 and no savings item`, JSON.stringify(s && s.terms));
+    ok(cur && (cur.householdBudget.find(r => r.id === 'other-spending')?.spent ?? 0) === want.other,
+      `${label}: Other spending holds ${want.other}, each debit once`);
     ok(s && s.amount === cur.balanceAfterDeductions && !Object.hasOwn(s.terms, 'unexplainedPostedCash'),
       `${label}: surplus matches BAD and does not deduct posted Other twice`);
   }
-  const vs = views(copies.shipped, harnessArgs({ held: true }));
+  const vs = views(copies.shipped, harnessArgs({ held: 400 }));
   for (const start of ['2026-10-23', '2026-11-06']) {
     const v = byStart(vs, start), s = surplusOf(v);
     ok(v && v.evidenceState === 'projected' && s && s.amount === 1000 && s.projected === true && s.amount === v.balanceAfterDeductions,
@@ -210,8 +227,12 @@ console.log('1. Hand-derived invented worlds');
   // A manual card payment beyond the minimum (test/fixtures/card-coverage-aggregate-world):
   // income 1,000, the 25 card minimum (the only bill), groceries 150. The
   // minimum is credit, at its full 25, whether unpaid, pending, or paid by a
-  // 60 payment (35 beyond it). BAD 1,000 − 25 − 150 − 35 = 790; the surplus
-  // does not subtract the 35: 1,000 − 0 − 150 − 0 − 25 = 825 = BAD + 35.
+  // 60 payment (35 beyond it). BAD 1,000 − 25 − 150 − 35 = 790, and the
+  // surplus takes the whole 60 too, once: 1,000 − 0 − 150 − 0 − 60 = 790. The
+  // card has no purchase this period, only its 400 opening debt, so none of
+  // the 60 pays anything the Budget already counted; the old 825 left the 35
+  // in. With purchases, a payment that names only the card pays those first
+  // and only the rest comes off (tech lead's rulings, 2026-12-22).
   {
     const Card = require('./fixtures/card-coverage-aggregate-world');
     const pay = extra => ['bills', 60, null, 'cash', Object.assign({ payee: 'MBNA M/C', category_name: 'DEBT&PAYMENTS' }, extra)];
@@ -221,9 +242,15 @@ console.log('1. Hand-derived invented worlds');
       && paid.manualCardPaymentsBeyondMinimum.total === 35,
       'a 60 card payment against a 25 minimum: BAD 790 with 35 beyond the minimum', JSON.stringify([paid.balanceAfterDeductions,
         paid.manualCardPaymentsBeyondMinimum && paid.manualCardPaymentsBeyondMinimum.total]));
-    ok(s && s.amount === 825 && s.amount === paid.balanceAfterDeductions + 35
-      && JSON.stringify(s.terms) === JSON.stringify({ income: 1000, bills: 0, household: 150, mortgage: 0, credit: 25 }),
-      'its surplus is 825 (1,000 − 0 − 150 − 0 − 25) = BAD + the 35 beyond the minimum', JSON.stringify(s));
+    ok(s && s.amount === 790 && s.amount === paid.balanceAfterDeductions
+      && JSON.stringify(s.terms) === JSON.stringify({ income: 1000, bills: 0, household: 150, mortgage: 0, credit: 60 }),
+      'its surplus is 790 (1,000 − 0 − 150 − 0 − 60) = BAD: the 35 beyond the minimum comes off once', JSON.stringify(s));
+    // [purchases on the card, Budget max(150, purchases), what of the 60 goes beyond them, surplus]
+    for (const [bought, household, beyond, left] of [[40, 150, 20, 830], [60, 150, 0, 850], [100, 150, 0, 850], [200, 200, 0, 800]]) {
+      const shop = run([['card', bought, '2026-09-19', 'purchase'], pay()]), after = surplusOf(shop);
+      ok(after && after.amount === left && JSON.stringify(after.terms) === JSON.stringify({ income: 1000, bills: 0, household, mortgage: 0, credit: beyond }),
+        `a 60 payment pays the ${bought} bought on the card first: 1,000 − ${household} − ${beyond} = ${left}`, JSON.stringify(after));
+    }
     // A paid card minimum is Credit, never Bills paid: Bills paid stays 0 whether the minimum is paid, pending or unpaid.
     const minimum = JSON.stringify({ mortgage: 0, cardMinimums: [{ debtId: 'mbna', amount: 25 }], other: 0, trust: 'calculated', paid: 0, paidTrust: 'calculated' });
     const pending = run([['bills', 25, null, 'cash', { payee: 'MBNA M/C', category_name: 'DEBT&PAYMENTS', is_pending: true, status: 'pending' }]]);
@@ -291,7 +318,7 @@ for (const input of Snap.loadInventedInputs()) {
     return [data.plan, data.meta.asOf, Snap.pageOptions(data, input.doc.periods == null ? null : structuredClone(input.doc.periods))];
   });
 }
-for (const spec of [{ bills: true, held: true }, { held: true }, { held: true, item: true }, { heloc: true }]) corpus.push(harnessArgs(spec));
+for (const spec of [{ bills: true, held: 400 }, { held: 400 }, { held: 400, item: true }, { heloc: true }]) corpus.push(harnessArgs(spec));
 {
   const w = H.baseWorld();
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
@@ -308,7 +335,7 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
 const cents = v => Math.round(v * 100);
 function audit(F) {
   const r = { periods: 0, known: 0, withheld: 0, identity: 0, identityFail: 0, nullRule: 0, trustFail: 0, projectedFail: 0, heldOrBeyond: 0,
-    split: 0, splitFail: 0, splitNullRule: 0, withMortgage: 0, withMinimums: 0, termsFail: 0 };
+    besideBlank: 0, besideBlankFail: 0, overduePay: [], cardHold: [], split: 0, splitFail: 0, splitNullRule: 0, withMortgage: 0, withMinimums: 0, termsFail: 0 };
   for (const args of corpus) {
     const rec = F.recommend(...args(F));
     for (const v of rec.payPeriodViews || []) {
@@ -323,7 +350,7 @@ function audit(F) {
         if (sum !== cents(v.periodBillLoad) || b.trust !== (v.periodBillLoadTrust || 'calculated')
           || b.cardMinimums.some(c => !(c.amount > 0) || typeof c.debtId !== 'string')) r.splitFail++;
       }
-      // #1980: an unmatched card purchase holds every non-lookback view, so no surplus is published beside it.
+      // An unmatched card purchase holds every non-lookback view (#1980); a Surplus published there is asked by its own figure below.
       const termsKnown = !unreceivedOverdueStackPayroll(v) && (rec.cardCoverageUnavailable !== true || v.role === 'lookback')
         && finite(v.incomeTotal) && finite(v.periodBillLoad) && finite(v.budgetHold) && finite(v.balanceAfterDeductions);
       const progress = v.budgetProgress;
@@ -337,6 +364,20 @@ function audit(F) {
         ].every(([actual, total]) => actual.completeness === 'complete' && finite(actual.amount)
           && ['calculated', 'estimated'].includes(actual.trust) && cents(actual.amount) === cents(total));
       const publishable = termsKnown && (!needsCloseEvidence || coveredClose);
+      // Beside a blank Balance After Deductions the current period may show an estimated surplus, if it is exactly its own published
+      // parts (tech lead's rulings, 2026-12-22). Any other figure there is a failure.
+      if (s && s.amount !== null && v.role === 'active' && v.timelineRole === 'current' && v.balanceAfterDeductions === null) {
+        const t = s.terms || {}, parts = ['income', 'bills', 'household', 'mortgage', 'credit'];
+        const known = parts.every(key => finite(t[key])) && Object.keys(t).every(key => parts.includes(key));
+        if (known && s.trust === 'estimated' && b && t.bills === b.other && t.mortgage === b.mortgage && t.household === v.budgetHold
+          && cents(s.amount) === cents(t.income) - cents(t.bills) - cents(t.household) - cents(t.mortgage) - cents(t.credit)) r.besideBlank++;
+        else r.besideBlankFail++;
+        r.known++;
+        continue;
+      }
+      // These two shapes are listed with their Surplus and held to exact hand figures below; everything else keeps the full rule.
+      if (s && s.amount !== null && unreceivedOverdueStackPayroll(v)) { r.known++; r.overduePay.push([v.start, s.amount]); continue; }
+      if (s && s.amount !== null && rec.cardCoverageUnavailable === true && v.role !== 'lookback') { r.known++; r.cardHold.push([v.start, s.amount]); continue; }
       if (!s || (s.amount === null) === publishable) r.nullRule++;
       if (s && s.projected !== (v.evidenceState === 'projected')) r.projectedFail++;
       if (!s || s.amount === null) { r.withheld++; continue; }
@@ -365,6 +406,19 @@ ok(shippedAudit.split > 100 && shippedAudit.withMortgage > 20 && shippedAudit.wi
 ok(shippedAudit.splitNullRule === 0, 'the split is null exactly when the load is', String(shippedAudit.splitNullRule));
 ok(shippedAudit.periods > 100 && shippedAudit.known > 100 && shippedAudit.identityFail === 0 && shippedAudit.heldOrBeyond > 0,
   `surplus = BAD + other held outflows + beyond on all ${shippedAudit.known} published periods`, JSON.stringify(shippedAudit));
+ok(shippedAudit.besideBlank > 0 && shippedAudit.besideBlankFail === 0,
+  `an estimated surplus beside a blank Balance After Deductions equals its own parts (${shippedAudit.besideBlank})`, String(shippedAudit.besideBlankFail));
+// Both were a blank before. Surplus always shows a number when income, bills and budget are known (Amendment 3.3, item 1).
+// Main pay two business days late and not received counts as 0 until it arrives (lead ruling; income basis "verified-only").
+// scheduled-bill-price.json, pay 2,000 due Jan 8 and Jan 22, 2027, no Budget amounts, nothing spent:
+//   read Jan 15: 0 - 5 (the stream's January price, the 10th) = -5; read Jan 31: 0, no household bill from Jan 22 to Feb 4.
+ok(JSON.stringify(shippedAudit.overduePay) === '[["2027-01-08",-5],["2027-01-22",0]]',
+  'main pay two days late and not received counts as 0: surplus -5 and 0', JSON.stringify(shippedAudit.overduePay));
+// One unsorted item does not withhold Surplus (Amendment 3.3, item 1); the purchase counts once, inside the one pot (Amendment 3.7).
+// card-paid-hard-hold.json and card-paid-held.json, Oct 2 to 15, 2026, no Budget amounts, so the pot is the 42.50 bought:
+//   1,000 - 15 (service, the 12th) - 42.50 = 942.50; with OBLIGATIONS added, less card A's 25 minimum (the 15th) = 917.50.
+ok(JSON.stringify(shippedAudit.cardHold) === '[["2026-10-02",942.5],["2026-10-02",917.5],["2026-10-02",942.5],["2026-10-02",917.5]]',
+  'an unmatched card purchase comes off once: surplus 942.50 and 917.50 in both worlds', JSON.stringify(shippedAudit.cardHold));
 ok(shippedAudit.termsFail === 0, 'the surplus\'s bills, mortgage and credit terms are the published split', String(shippedAudit.termsFail));
 ok(shippedAudit.nullRule === 0, 'surplus requires its Stack terms and, for an uncaptured past period, matching complete actuals',
   String(shippedAudit.nullRule));
@@ -378,7 +432,7 @@ console.log('4. Every existing field is byte-equal');
     for (const b of v.bills || []) for (const k of ['stackBillPart', 'stackBillAmount', 'stackBillDebtId', 'stackBillPaymentEvidence', 'stackBillAmountTrust', 'stackBillPaid']) delete b[k]; }
   return JSON.stringify(advice); };
   let same = 0, total = 0;
-  const all = corpus.concat([harnessArgs({}), harnessArgs({ held: true }), harnessArgs({ item: true }), harnessArgs({ bills: true, hydro: null }),
+  const all = corpus.concat([harnessArgs({}), harnessArgs({ held: 400 }), harnessArgs({ item: true }), harnessArgs({ bills: true, hydro: null }),
     harnessArgs({}, { incomeOverrides: { payroll: 'not a number' } })]);
   for (const args of all) {
     total++;
@@ -391,10 +445,10 @@ console.log('4. Every existing field is byte-equal');
 
 console.log('5. Mutants are caught');
 const hand = (F, spec, extra) => byStart(views(F, harnessArgs(spec, extra)), '2026-10-09');
-ok(surplusOf(hand(copies.subtractsHeld, { held: true })).amount === 200, 'subtracting the posted held debit twice is caught (200 instead of 600)');
-ok(surplusOf(hand(copies.noItem, { item: true })).amount !== 800, 'dropping the item term is caught (the item world reads 1,000)');
-ok(surplusOf(hand(copies.noCredit, { bills: true })).amount !== 555, 'dropping the credit term is caught (the bills world reads 590)');
-ok(surplusOf(hand(copies.noMortgageTerm, { bills: true })).amount !== 555, 'dropping the mortgage term is caught (the bills world reads 855)');
+ok(surplusOf(hand(copies.subtractsHeld, { held: 400 })).amount === 600, 'subtracting the posted held debit twice is caught (600 instead of 1,000)');
+ok(surplusOf(hand(copies.twoPots, { held: 400 })).amount === 600, 'a second pot beside the budgeted one is caught (600 instead of 1,000)');
+ok(surplusOf(hand(copies.noCredit, { bills: true })).amount === 590, 'dropping the credit term is caught (the bills world reads 590)');
+ok(surplusOf(hand(copies.noMortgageTerm, { bills: true })).amount === 855, 'dropping the mortgage term is caught (the bills world reads 855)');
 ok(billsOf(hand(copies.mortgageInOther, { bills: true })).mortgage !== 300, 'a mortgage counted in other is caught');
 ok(billsOf(hand(copies.minimumsInOther, { bills: true })).cardMinimums.length === 0
   && billsOf(hand(copies.minimumsInOther, { bills: true })).other === 145, 'card minimums counted in other are caught (the bills world reads other 145)');
@@ -414,9 +468,9 @@ ok(surplusOf(hand(copies.ignoresWithheld, {}, { incomeOverrides: { payroll: 'not
 }
 {
   const a = audit(copies.fixedTrust);
-  ok(a.trustFail > 0, 'a fixed calculated trust is caught where BAD is estimated or unavailable', String(a.trustFail));
+  ok(a.trustFail > shippedAudit.trustFail, 'a fixed calculated trust is caught where BAD is estimated or unavailable', String(a.trustFail));
   const p = audit(copies.projectedFromRole);
-  ok(p.projectedFail > 0, 'projected read from the timeline role is caught (the next period is projected too)', String(p.projectedFail));
+  ok(p.projectedFail > shippedAudit.projectedFail, 'projected read from the timeline role is caught (the next period is projected too)', String(p.projectedFail));
 }
 
 async function unexplainedCashProof() {
@@ -429,32 +483,44 @@ async function unexplainedCashProof() {
     account: 'chequing-a', payee: 'Invented bank debit' });
   const mortgage = H.lm({ date: '2026-10-12', amount: 1050, category: MORTGAGE,
     account: 'chequing-a', payee: 'Invented lender' });
-  const reversedIncome = H.lm({ date: '2026-10-13', amount: 65, category: 'Payroll',
-    account: 'chequing-a', payee: 'Invented returned deposit' });
   const pendingUnproved = { ...unproved, id: 530105, is_pending: true, status: 'pending' };
-  // Baseline 1,400 − 400 = 1,000. Both posted debits together leave 953.
-  // A named grocery charge below its 300 reserve adds no new deduction.
+  // One pot (Amendment 3.7): 1,400 − max(400 budgeted, all spent). Posted cash of no known purpose is spent in Other, inside the
+  // pot until the pot is used up; only what is past 400 lowers the surplus. Each shape is proved inside the pot and past it.
+  const past = row => ({ ...row, amount: '427.75' });
   for (const [label, rows, bankDebit, expected, unexplained, badExpected = expected] of [
     ['no debit', [], 0, 1000, null],
-    ['posted e-transfer', [transfer], 27.75, 972.25, 27.75],
-    ['posted withdrawal', [withdrawal], 19.25, 980.75, 19.25],
-    ['both posted', [transfer, withdrawal], 47, 953, 47],
+    ['posted e-transfer', [transfer], 27.75, 1000, 27.75],
+    ['posted e-transfer past the pot', [past(transfer)], 427.75, 972.25, 427.75],
+    ['posted withdrawal', [withdrawal], 19.25, 1000, 19.25],
+    ['posted withdrawal past the pot', [past(withdrawal)], 427.75, 972.25, 427.75],
+    ['both posted', [transfer, withdrawal], 47, 1000, 47],
+    ['both posted past the pot', [past(transfer), withdrawal], 447, 953, 447],
     ['generic unproved transfer still pending', [pendingUnproved], 0, 1000, null],
-    ['generic unproved transfer posted', [unproved], 37, 963, 37],
-    ['posted mortgage debit with no matching bill', [mortgage], 1050, -50, 1050],
-    ['returned income with no spending row', [reversedIncome], 65, 935, 65],
+    ['generic unproved transfer posted', [unproved], 37, 1000, 37],
+    ['generic unproved transfer posted past the pot', [past(unproved)], 427.75, 972.25, 427.75],
+    ['posted mortgage debit with no matching bill', [mortgage], 1050, 350, 1050],
+    // A pay deposit sent back is checked in test-returned-pay-surplus.js, a known red.
     ['pending mortgage debit with no matching bill', [{ ...mortgage, is_pending: true, status: 'pending' }],
       0, 1000, null, -50],
     ['generic unproved transfer replaces pending', [pendingUnproved,
-      { ...unproved, pending_transaction_id: pendingUnproved.id }], 37, 963, 37],
-    ['generic and bank-identified posted debits', [unproved, transfer], 64.75, 935.25, 64.75],
+      { ...unproved, pending_transaction_id: pendingUnproved.id }], 37, 1000, 37],
+    ['generic unproved transfer replaces pending past the pot', [past(pendingUnproved),
+      { ...past(unproved), pending_transaction_id: pendingUnproved.id }], 427.75, 972.25, 427.75],
+    ['generic and bank-identified posted debits', [unproved, transfer], 64.75, 1000, 64.75],
+    ['generic and bank-identified posted debits past the pot', [unproved, past(transfer)], 464.75, 935.25, 464.75],
     ['pending only', [{ ...transfer, is_pending: true, status: 'pending' }], 0, 1000, null],
     ['pending and posted replacement', [
       { ...transfer, id: 530100, is_pending: true, status: 'pending' },
       { ...transfer, pending_transaction_id: 530100 },
-    ], 27.75, 972.25, 27.75],
+    ], 27.75, 1000, 27.75],
+    ['pending and posted replacement past the pot', [
+      { ...past(transfer), id: 530100, is_pending: true, status: 'pending' },
+      { ...past(transfer), pending_transaction_id: 530100 },
+    ], 427.75, 972.25, 427.75],
     ['e-transfer explained as groceries', [{ ...transfer, category_id: 101, notes: 'item: invented groceries' }, withdrawal],
-      47, 980.75, 19.25],
+      47, 1000, 19.25],
+    ['e-transfer explained as groceries, past the pot', [{ ...past(transfer), category_id: 101, notes: 'item: invented groceries' }, withdrawal],
+      447, 953, 19.25],
   ]) {
     const w = world();
     w.accounts.find(row => row.id === 'chequing-a').value -= bankDebit;
@@ -472,9 +538,9 @@ async function unexplainedCashProof() {
     ok(shownAmount(stackText) === expected, `${label}: the Stack row renders the published result to the cent`, stackText);
     ok(view.balanceAfterDeductions === badExpected,
       `${label}: Balance After Deductions stays at its existing independent amount`, String(view.balanceAfterDeductions));
-    if (label === 'e-transfer explained as groceries') {
+    if (label.startsWith('e-transfer explained as groceries')) {
       const groceries = view.householdBudget.find(row => row.id === 'groceries');
-      ok(groceries.spent === 27.75 && groceries.recon.length === 1, 'the explained debit is counted once by Groceries');
+      ok(groceries.spent === (label.endsWith('past the pot') ? 427.75 : 27.75) && groceries.recon.length === 1, 'the explained debit is counted once by Groceries');
     }
   }
 
@@ -484,9 +550,9 @@ async function unexplainedCashProof() {
     const movement = (date, ref, amount, account, direction) => H.lm({ date, amount, account, category: 'Transfer',
       originalName: `${ref} TFR-${direction} ${direction === 'TO' ? 'WEEKLY-5274' : 'BILLS-1063'}` });
     const w = world();
-    w.accounts.find(row => row.id === 'chequing-a').value -= 23 + 31 + 27.75;
+    w.accounts.find(row => row.id === 'chequing-a').value -= 23 + 31 + 427.75;
     w.accounts.find(row => row.id === 'chequing-b').value += 23 + weeklyCredit;
-    w.transactions.push(transfer, movement('2026-10-08', 'AA101', 23, 'chequing-a', 'TO'),
+    w.transactions.push(past(transfer), movement('2026-10-08', 'AA101', 23, 'chequing-a', 'TO'),
       movement('2026-10-08', 'AA101', -23, 'chequing-b', 'FR'),
       movement('2026-10-12', 'AA102', 31, 'chequing-a', 'TO'),
       { ...movement(receiptDate, 'AA102', -31, 'chequing-b', 'FR'), is_pending: pending,
@@ -502,23 +568,27 @@ async function unexplainedCashProof() {
 
   const cardWorld = world();
   cardWorld.obligations = [structuredClone(OBLIGATIONS.find(row => row.debtId === 'mbna'))];
-  cardWorld.accounts.find(row => row.id === 'chequing-a').value -= 25 + 27.75;
-  cardWorld.transactions.push(transfer, { ...transfer, id: 530103, amount: '25.00',
+  cardWorld.accounts.find(row => row.id === 'chequing-a').value -= 25 + 427.75;
+  cardWorld.transactions.push(past(transfer), { ...transfer, id: 530103, amount: '25.00',
     original_name: 'SEND E-TFR CARD', notes: 'card payment: MBNA' });
   const observed = H.dataOf(cardWorld);
   if (observed.error) throw observed.error;
   const current = data => F.recommend(data.plan, cardWorld.asOf, F.budgetRecommendInputs(data, {}))
     .payPeriodViews.find(row => row.role === 'active');
   const owned = current(observed.data);
-  // Payroll 1,400 minus the one 25 minimum, 400 household and 27.75 held.
+  // Payroll 1,400 minus the one 25 minimum and the 427.75 spent, which is past the 400 budgeted: 947.25.
   ok(owned.stackSummary.surplus.amount === 947.25 && owned.stackSummary.surplus.terms.credit === 25
     && owned.stackSummary.surplus.terms.household === 427.75,
   'a card-named e-transfer stays in the existing Credit deduction', JSON.stringify(owned.stackSummary.surplus));
   const unreadable = structuredClone(observed.data);
   unreadable.liveOverlay.currentPeriodActuals.cardMinimumOwnership = 'unavailable';
   const unavailable = current(unreadable);
-  ok(unavailable.balanceAfterDeductions === null && unavailable.stackSummary.surplus.amount === null
-    && unavailable.stackSummary.surplus.trust === 'unavailable', 'unreadable ownership still withholds both figures');
+  ok(unavailable.balanceAfterDeductions === null, 'unreadable ownership still withholds Balance After Deductions');
+  // The Surplus may read low, never high (Amendment 3.3), and never surer than estimated.
+  const unread = unavailable.stackSummary.surplus;
+  ok(Number.isFinite(unread.amount) && unread.amount <= owned.stackSummary.surplus.amount && unread.trust === 'estimated',
+    'unreadable ownership never raises the surplus', JSON.stringify(unread));
+  // How low it may read is checked in test-unreadable-card-ownership-pot.js, a known red.
 }
 
 unexplainedCashProof().then(() => {

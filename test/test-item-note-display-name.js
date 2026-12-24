@@ -48,6 +48,10 @@ const identity = () => ({ schema: configured.schema, rules: clone(configured.rul
 function observe(notes, extraTxs) {
   const x = { ...shaw('04', 'Shaw'), identity: identity() };
   x.payload.transactions[0].notes = notes;
+  // D24: a recurring bill settles on its payee or descriptor only with qualifying payment history, so the
+  // world carries the bill's own earlier posted payment (March) under the same identity. Neither run's expectation changes.
+  x.payload.amountHistory = { transactionWindow: { startDate: '2031-03-01', endDate: '2031-04-03', complete: true, truncated: false, hasMore: false },
+    transactions: [{ ...x.payload.transactions[0], id: 'invented-bill-history', date: '2031-03-14', notes: null }] };
   if (extraTxs) x.payload.transactions.push(...extraTxs);
   if (extraTxs) x.payload.categories.push({ id: 9912, name: 'Groceries', is_income: false, is_group: false,
     archived: false, exclude_from_budget: false, exclude_from_totals: false });
@@ -96,8 +100,10 @@ console.log('\n=== 5. card movements carry the item beside the unchanged payee =
 // The classic card movement list that printed it is deleted with its page (C1 S7); the published movement stays.
 {
   const src = read('public/forecast-card-period.js');
-  ok(/DisplayName\.itemName\(tx\)/.test(src) && /payee: typeof tx\.displayedPayee === 'string'/.test(src),
+  ok(/DisplayName\.itemName\(tx\)/.test(src) && /payee: [^;]*?typeof tx\.displayedPayee === 'string' && tx\.displayedPayee\.trim\(\) \? tx\.displayedPayee/.test(src),
     'published movement keeps `payee` and adds `displayName` only through the helper');
+  ok(/\.\.\.\(DisplayName && DisplayName\.itemName\(tx\) \? \{ displayName: DisplayName\.itemName\(tx\) \} : \{\}\)/.test(src),
+    'the item is published only as displayName, only when the helper finds one');
   ok(CardPeriod && typeof CardPeriod.publish === 'function', 'card period module loads with the helper');
 }
 

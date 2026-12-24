@@ -50,8 +50,9 @@ function load(waterfallSource = read('public/stack-waterfall.js'), creditSource 
 const fig = (amount, trust = 'calculated', reasons = []) => ({ amount, trust, reasons });
 const cov = (value, trust = 'calculated') => ({ value, trust, reasons: [] });
 // One invented published line: paid back, the minimum, the target, the coverage, and (optionally) a last balance snapshot.
-// Since D3c the dropdown prints the line's minimumPaid (the paid figure capped at the minimum) against the minimum itself.
-// #2281 (b): the Credit rows read `spent` and `currentPurchaseRepayment` (repaid), set here by hand per card; null is a published dash.
+// A current card line carries one published pair, creditRow, and both the dropdown and the Credit rows print it (owner, Dec 18:
+// paid / total, the minimum included). Paid is everything paid to that card this period; total is the larger of its purchases
+// and its minimum (Amendment 3.8). A side nobody knows prints $0 (Amendment 3.6).
 const card = (id, label, { paid, minimum, target, covered, balance = null, activity = null, spent = null, repaid = null }) => ({
   id, label, paid: fig(paid), spent: fig(spent, spent == null ? 'unavailable' : 'calculated'), net: fig(0),
   currentPurchaseRepayment: fig(repaid, repaid == null ? 'unavailable' : 'calculated'), minimum: fig(minimum), toGo: fig(0),
@@ -60,20 +61,19 @@ const card = (id, label, { paid, minimum, target, covered, balance = null, activ
   stillToPayBack: fig(paid == null ? null : Math.max(0, target - paid), paid == null ? 'unavailable' : 'calculated'),
   state: 'x', status: 'to-go', minimumCovered: cov(covered), balance: balance == null ? fig(null, 'unavailable')
     : { amount: balance, asOf: '2031-03-02', trust: 'estimated', reasons: [] },
+  creditRow: { paid: paid ?? 0, total: Math.max(spent ?? 0, minimum), held: false, exact: false },
   activityObservedAt: activity, transactions: [] });
 
-// Invented lines: Alpha has paid beyond its minimum (the old check and "Left" case; the dropdown now caps the paid
-// figure at the planned 25), Bravo has paid nothing, Charlie's paid back is withheld and shows only a stale balance
-// (the old balance snapshot with its "as of" date). The Credit stack still prints paid back / target, unchanged.
+// Invented lines: Alpha has paid 40 of 60 bought, beyond its minimum of 25; Bravo has paid nothing of 30; Charlie's payments and
+// purchases are unknown, its minimum of 20 is due, and it shows a stale balance (the old snapshot with its "as of" date).
 const LINES = withTargets([
   card('invAlpha', 'Invented Alpha', { paid: 40, minimum: 25, target: 100, covered: true, spent: 60, repaid: 40 }),
   card('invBravo', 'Invented Bravo', { paid: 0, minimum: 30, target: 30, covered: false, spent: 30, repaid: 0 }),
   card('invCharlie', 'Invented Charlie', { paid: null, minimum: 20, target: 20, covered: 'unknown', balance: 812, activity: '2031-03-02T12:00:00Z' }),
 ]);
-const EXPECT_DROPDOWN = ['Invented Alpha $25 / $25', 'Invented Bravo $0 / $30', 'Invented Charlie — / $20'];
-// Repaid over spent (#2281 b): Alpha 40 of 60, Bravo 0 of 30, Charlie neither published. The old published paid back / target stay on the lines as controls.
+const EXPECT_DROPDOWN = ['Invented Alpha $40 / $60', 'Invented Bravo $0 / $30', 'Invented Charlie $0 / $20'];
 // Owner, 2026-12-10: a card's published balance sits under its name (Charlie's is the only one published here); the pair is unchanged.
-const EXPECT_STACK = ['Invented Alpha +$40 / $60', 'Invented Bravo $0 / $30', 'Invented Charlie $812 — / —'];
+const EXPECT_STACK = ['Invented Alpha $40 / $60', 'Invented Bravo $0 / $30', 'Invented Charlie $812 $0 / $20'];
 // The balance is the only second line a Credit row may carry; no reading date, note or other small text.
 const withoutBalance = list => list.replace(/<small class="stack-credit-bal[\s\S]*?<\/small>/g, '');
 const onlyBalanceSmall = list => (list.match(/<small/g) || []).length === (list.match(/<small class="stack-credit-bal/g) || []).length;
@@ -137,13 +137,13 @@ console.log('2. The Credit stack\'s open rows: the same, plus no check, balance 
 console.log('3. Mutants: each returned descriptor is caught');
 {
   const wf = read('public/stack-waterfall.js');
-  const withLeft = wf.replace("repaymentMoney)}</span>`;",
-    "repaymentMoney)}</span><small class=\"wf-card-detail\"><span>Minimum</span><span>Left</span></small>`;");
+  const withLeft = wf.replace("${ROW_SIDE(line.creditRow.total)}</span></span></li>`;",
+    "${ROW_SIDE(line.creditRow.total)}</span></span><small class=\"wf-card-detail\"><span>Minimum</span><span>Left</span></small></li>`;");
   assert.notEqual(withLeft, wf, 'the Minimum / Left mutant applies');
-  const caption = wf.replace('    return rows.map(row => {', "    return '<li class=\"wf-card wf-caption\" data-row=\"paid-caption\"><span class=\"wf-name\">Paid back / Target</span></li>' + rows.map(row => {");
+  const caption = wf.replace('    return lines.map((line, index) => {', "    return '<li class=\"wf-card wf-caption\" data-row=\"paid-caption\"><span class=\"wf-name\">Paid back / Target</span></li>' + lines.map((line, index) => {");
   assert.notEqual(caption, wf, 'the caption mutant applies');
-  const dated = wf.replace("<b>${escape(cardLabel(ctx, row && row.debtId))}</b></span>`\n        + `<span class=\"wf-amt wf-card-figures\">${figure}</span></li>`;",
-    "<b>${escape(cardLabel(ctx, row && row.debtId))}</b><span class=\"wf-due\">Mar 5</span></span>`\n        + `<span class=\"wf-amt wf-card-figures\">${figure}<span class=\"wf-check\" role=\"img\" aria-label=\"Minimum paid\">\\u2713</span></span></li>`;");
+  const dated = wf.replace("<b>${escape(name)}</b></span>`", "<b>${escape(name)}</b><span class=\"wf-due\">Mar 5</span>"
+    + "<span class=\"wf-check\" role=\"img\" aria-label=\"Minimum paid\">\\u2713</span></span>`");
   assert.notEqual(dated, wf, 'the date and check mutant applies');
   for (const [label, source] of [['Minimum / Left', withLeft], ['caption', caption], ['date and check', dated]]) {
     const { fns, win } = load(source);
@@ -167,20 +167,19 @@ console.log('3. Mutants: each returned descriptor is caught');
   }
 }
 
-console.log('4. Only the Bills minimum is published (no Credit line): every row keeps paid / total, never the minimum');
+console.log('4. Only the Bills minimum is published (no Credit line): every row keeps paid / total, the minimum being its total');
 {
-  // Invented period: no creditBreakdown rows and no Credit lines, so the dropdown falls back to the card minimums.
-  const { fns, win } = load();
+  // Invented period: no Credit lines, so the dropdown falls back to the card minimums. The row's total includes the minimum
+  // (owner, Dec 18) and nothing is known to be paid, which prints $0 (Amendment 3.6): $0 / $25, $0 / $30, $0 / $20.
+  const { win } = load();
   const v = view();
   delete v.stackSummary.creditBreakdown;
   const ctx = { ...context([]), recommendation: { payPeriodViews: [v] } };
-  fns.credit(el(), ctx);
   const opened = win.StackWaterfall.html(ctx, { creditOpen: true });
   const rows = [...opened.matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)].map(m => text(m[1]));
-  ok(JSON.stringify(rows) === JSON.stringify(['Invented Alpha — / —', 'Invented Bravo — / —', 'Invented Charlie — / —']),
-    'each fallback row reads "name — / —" with explicit unavailable paid and total cells', JSON.stringify(rows));
+  ok(JSON.stringify(rows) === JSON.stringify(['Invented Alpha $0 / $25', 'Invented Bravo $0 / $30', 'Invented Charlie $0 / $20']),
+    'each fallback row reads "name $0 / minimum"', JSON.stringify(rows));
   const dropdown = opened.slice(opened.indexOf('<ul class="wf-cards"'), opened.indexOf('</ul>', opened.indexOf('<ul class="wf-cards"')));
-  ok(!/\$25|\$30|\$20|25|30/.test(text(dropdown)), 'no card minimum amount appears in the fallback dropdown', (text(dropdown).match(/\$?\d+/) || [])[0]);
   ok(!descriptor(dropdown) && !DATE.test(text(dropdown)), 'the fallback adds no descriptor word, check, caption or date');
 }
 
@@ -225,8 +224,8 @@ console.log('5. A held card (its refresh withheld the purchases to confirm) rend
     ok(HELD.test(text(list)) || /<small/.test(list), 'MUTANT: a restored held note on the Credit rows is caught');
   }
   const wf = read('public/stack-waterfall.js');
-  const heldWf = wf.replace("<b>${escape(cardLabel(ctx, row && row.debtId))}</b></span>`\n        + `<span class=\"wf-amt wf-card-figures\">${figure}</span></li>`;",
-    "<b>${escape(cardLabel(ctx, row && row.debtId))}</b>${line?.cardActivityHold === true ? '<small>Purchases to confirm \u00b7 As of 2031-03-02</small>' : ''}</span>`\n        + `<span class=\"wf-amt wf-card-figures\">${figure}</span></li>`;");
+  const heldWf = wf.replace("<b>${escape(name)}</b></span>`",
+    "<b>${escape(name)}</b>${line.cardActivityHold === true ? '<small>Purchases to confirm \u00b7 As of 2031-03-02</small>' : ''}</span>`");
   assert.notEqual(heldWf, wf, 'the held-note dropdown mutant applies');
   {
     const { fns, win } = load(heldWf);

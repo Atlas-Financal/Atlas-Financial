@@ -42,7 +42,9 @@ function input({ rules = [PAYROLL_RULE, PAYEE_RULE], billTx = true, billPending 
         confidence: 'confirmed', payingAccount: 'chequing-a' }],
       commitments: [], obligations: [], groups: [], funding: { options: [] },
       budget: { categories: [['groceries', 40], ['other-spend', 20]].map(([id, plannedPayday]) =>
-        ({ id, label: 'Invented ' + id, plannedPayday, class: 'essential', confidence: 'confirmed', from: id === 'groceries' ? ['Groceries'] : [] })) },
+        ({ id, label: 'Invented ' + id, plannedPayday, class: 'essential', confidence: 'confirmed', from: id === 'groceries' ? ['Groceries'] : [],
+          // Its target is in force from the period's first day, so the finished period's Surplus is known.
+          ...(id === 'other-spend' ? { targetEffectiveFrom: START } : {}) })) },
     } },
     accountMap: { provider: 'lunchmoney', schema: 'atlas-provider-account-map/v1', scope: 'owner-observed', mappings: ids.map((id, i) =>
       ({ providerAccountId: 'invented-account-' + i, atlasRole: 'household-cash', canonical: { id, collection: 'cash' } })) },
@@ -59,6 +61,10 @@ function input({ rules = [PAYROLL_RULE, PAYEE_RULE], billTx = true, billPending 
         ...extra.map(args => tx(...args))],
       transactionWindow: { startDate: START, endDate: day, complete: true, hasMore: false, truncated: false },
       pendingCoverage: { complete: true, basis: 'is_pending-unbounded', hasMore: false },
+      // RP-BILLS owner Rule 2 (a name alone never settles a bill): the payee-only rule needs the bill's own payment
+      // history. The complete history read carries January's posted 30.00 payment (history only, never a settlement).
+      amountHistory: { transactions: [tx('invented-stream-0', 'invented-account-0', '2030-01-05', '30.00', 'Invented Stream Co')],
+        transactionWindow: { startDate: '2029-08-01', endDate: day, complete: true } },
     },
   };
 }
@@ -221,7 +227,7 @@ check("control: the owner's mark (an opening represented event) with no transact
 });
 // Astra's audit of #1215 (#821 6934483625, finding 1), exact invented inputs:
 // a 30.00 bill due 2030-02-05, the opening dated 2030-02-15 naming that
-// occurrence in representedEvents (Dale's mark), plus an unbacked packet
+// occurrence in representedEvents (owner name N1's mark), plus an unbacked packet
 // entry for the same occurrence. The walk deducts nothing (the mark puts it
 // in opening cash), so the bills publication must not carry it either: the
 // current period lists none of it and counts 0. Hand-derived: 30 counted once,
@@ -251,8 +257,8 @@ for (const kind of ['once', 'monthly']) {
     assert.equal(view.totalBillsThisPeriod, BILL, 'the closed total stays 30');
   });
 }
-console.log('\n=== Dale marked it Paid at the close; a ledger entry appears later (Grok Bot, Plan #6; Dale OK on #821) ===');
-// Dale's mark (the opening representedEvents) settles the 30.00 due 02-05.
+console.log('\n=== owner name N1 marked it Paid at the close; a ledger entry appears later (Grok Bot, Plan #6; owner name N1 OK on #821) ===');
+// owner name N1's mark (the opening representedEvents) settles the 30.00 due 02-05.
 // A saved close is never overwritten. An unbacked ledger entry for the same
 // occurrence that the close did not see is disclosed on the row, counted
 // nowhere again; one the close already saw stays To confirm, as saved.
@@ -400,7 +406,7 @@ check('a multi-leg entry with every leg posted and claimed once stays PAID', () 
   assert.equal(view.budgetProgress.bills.actual.completeness, 'complete');
 });
 
-console.log('\n=== audit #26: pending evidence is never settled history ===');
+console.log('\n=== audit #26: pending income is never settled history; a pending bill payment is the payment (OD-089) ===');
 const GIFT = ['invented-gift-1', 'invented-account-0', '2030-02-10', '-25.00', 'Invented Gift Giver', { category_id: 'invented-income' }];
 const giftRow = view => (view.income || []).find(r => r && r.otherIncome === true && r.date === '2030-02-10');
 check('control: a posted 25.00 Other Income receipt in the closed period is Received', () => {
@@ -420,12 +426,17 @@ check('a pending 25.00 Other Income receipt stays expected after the period clos
   assert.equal(row.remaining, 25, 'the 25.00 has not arrived');
   assert.notEqual(view.budgetProgress.income.actual.completeness, 'complete');
 });
-check('a pending 30.00 bill debit matched by the observer is not PAID after the period closes', () => {
+check('a pending 30.00 bill debit matched by the observer is PAID in its closed period, once', () => {
   const { view, row, packet, advice } = closedView(input({ billPending: true }));
   const entry = packet.representedActuals.find(r => r.id === BILL_ID && r.date === BILL_DATE);
   const tx = entry && packet.transactions.find(t => String(t.id) === String(entry.transactionId));
   assert.ok(tx && tx.pending === true, 'control: the observer matched a pending debit');
-  assertClosedOnly('pending debit', { row, view, advice });
+  // OD-089: first evidence counts as paid. By hand: 30.00 planned, 30.00 paid, 0 left, all in the period of its own date.
+  assert.deepEqual([row.status, row.actual, row.remaining], ['PAID', 30, 0]);
+  assert.deepEqual([view.periodBillLoad, view.totalBillsThisPeriod, view.paidBills], [30, 30, 30], 'counted once in its own period');
+  const current = advice.payPeriodViews.find(p => p.start === NEXT_START);
+  assert.equal(current.bills.filter(r => r.id === BILL_ID && r.date === BILL_DATE).length, 0, 'not listed again');
+  assert.equal(current.periodBillLoad, 0, 'no later deduction');
 });
 
 console.log('\n=== scope: the current period and the non-packet records are unchanged ===');

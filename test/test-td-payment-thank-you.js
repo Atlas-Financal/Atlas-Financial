@@ -58,12 +58,38 @@ ready(run(world([purchase, cashLeg(105), cardCredit(105, null, { original_name: 
 // Since the lead's 2026-11-18 dispatches (Dale, stop 2) the unpaired debit
 // counts toward no card and the credit as neither payment nor refund: both
 // are To confirm, the 80 purchase stays reserved and the 25 minimum due.
+// Amendment 3.3, item 4: "no spending permission, transfer or sweep amount, and no card minimum marked paid, from unidentified
+// evidence." While a card payment has no name, today's room is therefore withheld (it was 220 here). Item 1: Surplus "always
+// shows a number"; one unsorted item does not withhold it.
 const bothToConfirm = (s, why) => {
   check(s.coverage.status === 'ready' && s.coverage.trust === 'estimated', why + ': an estimate');
   check(s.coverage.estimateBasis === 'card-coverage-rows-unconfirmed', why + ': both bases');
   check(s.coverage.reservedCash === 80 && s.coverage.toConfirm.length === 2, why + ': purchase reserved, two rows');
-  check(s.period.fromTodayFunding.availableNow === 220, why + ': available now 395 - 80 - 70 - 25 = 220 (got '
+  check(s.period.fromTodayFunding.availableNow === null, why + ': no room from an unnamed payment (got '
     + s.period.fromTodayFunding.availableNow + ')');
+  check(s.coverage.payments.length === 0, why + ': no payment and no minimum marked paid');
+  check(Number.isFinite(s.period.stackSummary.surplus.amount) && s.period.stackSummary.surplus.trust === 'estimated',
+    why + ': Surplus still shows a number');
+};
+// The note names another card: it wins over an equal amount (OD-044: "a ledger note wins"), so the 105 went there. Nothing was bought
+// on that card and it has no minimum, so all 105 comes off Surplus once: 1,000 - 150 - 105 = 745 (amendments 3.3, item 2, and 3.11).
+// The credit on Travel Visa "of unknown purpose is ignored until identified" (3.3, item 2): its 80 purchase and its 25 minimum both stay
+// open, and "one unsorted item does not withhold" the rest (item 1). One card holds the larger of the two (3.8), so the room is
+// 500 - 105 - 80 - 70 = 245. It may read low, never high; that it reads exactly 245 is a known red: test-card-note-other-card-room.js.
+const paidOtherCard = (s, label, why) => {
+  check(s.coverage.status === 'ready' && s.coverage.trust === 'estimated', why + ': an estimate');
+  check(s.coverage.estimateBasis === 'card-payment-source-unconfirmed' && s.coverage.toConfirm.length === 1,
+    why + ': the credit left without a source is the one unsorted row');
+  const [payment, ...more] = s.coverage.payments;
+  check(more.length === 0 && payment?.accountLabel === label && payment.amount === 105 && payment.minimumPayment === 0
+    && payment.backfill === 0 && payment.cardPayment === 105, why + ': one payment of 105, all of it to the card the note names');
+  check(s.coverage.reservedCash === 80, why + ': the Travel Visa purchase stays reserved');
+  check(s.coverage.minimumCoverage.length === 1 && s.coverage.minimumCoverage[0].due === 25
+    && s.coverage.minimumCoverage[0].covered === 0, why + ': the Travel Visa minimum stays due');
+  check(s.period.stackSummary.surplus.amount === 745, why + ': Surplus 1,000 - 150 - 105 = 745 (got '
+    + s.period.stackSummary.surplus.amount + ')');
+  const room = s.period.fromTodayFunding.availableNow;
+  check(room >= 220 && room <= 245, why + ': the room is never above 245 (got ' + room + ')');
 };
 for (const original of ['PAYMENT THANK YOU', 'PAYMENT - THANK YOU REFUND', 'PAYMENT -  THANK YOU', 'Invented credit']) {
   bothToConfirm(run(world([purchase, cashLeg(105), cardCredit(105, null, { original_name: original })])),
@@ -120,8 +146,8 @@ withheld(run(world([purchase, cashLeg(105), cardCredit(105), cashLeg(105, null, 
   ready(noted('  CARD PAYMENT: travel visa  '), 'note name is case-insensitive');
   // The note alone now names the card (lead dispatch, census rank 1): the
   // debit pays Cash Back by its note, so the Travel Visa credit is the leg
-  // left without a source. Still withheld; never paired by the amount.
-  withheld(noted('card payment: TD Cash Back Visa ...9999'), 'coverage-payment-source-unconfirmed',
+  // left without a source; never paired by the amount.
+  paidOtherCard(noted('card payment: TD Cash Back Visa ...9999'), 'Invented card cashback',
     'note names another card: the amount match does not override it');
   withheld(noted('card payment: Invented Personal Card ...9999'), 'coverage-payment-destination-unconfirmed',
     'note names a card outside the table: unknown, never guessed');
@@ -134,16 +160,32 @@ withheld(run(world([purchase, cashLeg(105), cardCredit(105), cashLeg(105, null, 
     const onTravel = noted(personal);
     check(onTravel.packet.transactions.find(t => t.amount === 105).cardPaymentNoteDestination === 'tdcc',
       'the personal card note stamps tdcc');
-    withheld(onTravel, 'coverage-payment-source-unconfirmed', 'a TD Personal note never pairs with a Travel Visa credit');
+    paidOtherCard(onTravel, 'Invented card tdcc', 'a TD Personal note never pairs with a Travel Visa credit');
     const onTdcc = run(world([purchase, cashLeg(105, null, { notes: personal }), cardCredit(105)], { card: 'tdcc' }));
     ready(onTdcc, 'the personal card note pairs with a credit on its own card (tdcc)');
     check(onTdcc.coverage.payments.length === 1, 'tdcc: exactly one payment');
     ready(run(world([purchase, cashLeg(105, null, { notes: '  CARD PAYMENT: td personal credit card ' }), cardCredit(105)],
       { card: 'tdcc' })), 'the personal card name is case-insensitive');
-    for (const near of ['TD Personal Card', 'Personal Credit Card', 'TD Personal Credit Card Visa']) {
-      withheld(run(world([purchase, cashLeg(105, null, { notes: 'card payment: ' + near }), cardCredit(105)], { card: 'tdcc' })),
-        'coverage-payment-destination-unconfirmed', '"' + near + '" is not the confirmed spelling');
+    const spelled = (near, more) => run(world([purchase, cashLeg(105, null, { notes: 'card payment: ' + near }), cardCredit(105)],
+      { card: 'tdcc', ...more }));
+    withheld(spelled('TD Personal Card'), 'coverage-payment-destination-unconfirmed', '"TD Personal Card" fits no card');
+    // Ruling D801: "Personal Credit Card" and "TD Personal Credit Card Visa" in a note name the TD personal card while only one card fits;
+    // two cards that fit = no name. By hand, the 105 pays that card's 25 minimum and its 80 purchase: Surplus 1,000 - 150 - 25 = 825, room
+    // 500 - 105 - 70 groceries left = 325. A second card whose name does not fit changes nothing.
+    const second = label => ({ twoCards: true, edit: x => { x.data.debts.find(debt => debt.id === 'mbna').label = label; } });
+    for (const near of ['Personal Credit Card', 'TD Personal Credit Card Visa']) for (const more of [{}, second('Second invented card')]) {
+      const s = spelled(near, more), why = '"' + near + '" fits one card' + (more.twoCards ? ' of two' : ''), [payment, ...others] = s.coverage.payments || [];
+      ready(s, why);
+      check(others.length === 0 && payment?.amount === 105 && payment.minimumPayment === 25 && payment.backfill === 80 && payment.cardPayment === 0,
+        why + ': one payment, the 25 minimum and the 80 purchase');
+      check(s.coverage.reservedCash === 0, why + ': reserve 0');
+      check(s.period.fromTodayFunding.availableNow === 325, why + ': room 325 (got ' + s.period.fromTodayFunding.availableNow + ')');
+      check(s.period.stackSummary.surplus.amount === 825, why + ': Surplus 825 (got ' + s.period.stackSummary.surplus.amount + ')');
     }
+    // Two cards fit: no name. The 105 is a payment nobody has named: Surplus 1,000 - 150 - 105 = 745.
+    const two = spelled('Personal Credit Card', second('Invented Personal Credit Card')), why = '"Personal Credit Card" fits two cards';
+    withheld(two, 'coverage-payment-destination-unconfirmed', why);
+    check(two.period.stackSummary.surplus.amount === 745, why + ': Surplus 745 (got ' + two.period.stackSummary.surplus.amount + ')');
   }
   // The name table is an own-key lookup: built-in object keys are not card names.
   for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {

@@ -11,9 +11,13 @@
  * on the as-of, one 80 card purchase, and a 105 TD "TFR-TO C/C" debit with no
  * card credit yet. Hand arithmetic:
  *   note names Travel Visa: the 105 pays the card (25 minimum, then the 80
- *     purchase): available now 500 - 105 - 70 (groceries left) = 325;
- *   no confirmed destination: the 105 pays nothing, so the 25 minimum and
- *     the 80 purchase are still owed: 395 - 25 - 70 - 80 = 220.
+ *     purchase): available now 500 - 105 - 70 (groceries left) = 325. Surplus: the 105 is 25 more than the larger of
+ *     the 80 bought and the 25 minimum, and that 25 comes off once (amendment 3.11): 1000 - 150 - 25 = 825;
+ *   no confirmed destination: the 105 pays nothing. Available now is withheld
+ *     while a card payment is unnamed (amendment 3.3 item 4; ruling D161, which
+ *     replaces the old 395 - 25 - 70 - 80 = 220). Surplus still shows a number
+ *     and counts the 105 once (3.3 items 1 and 2): 1000 - 150 - 105 = 745 (the
+ *     80 purchase is inside the 150 and holds the 25 minimum, 3.8).
  *
  * `node test/test-card-payment-note-comment.js`
  */
@@ -21,12 +25,21 @@ const F = require('../public/forecast.js');
 const { world, run } = require('./fixtures/card-coverage-aggregate-world');
 
 let failures = 0, checks = 0;
+const later = [];
 const ok = (cond, label, detail = '') => {
   checks++;
   if (!cond) failures++;
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail !== '' ? ' — ' + detail : ''}`);
 };
 const dest = notes => F.cardPaymentNoteDestination({ notes });
+// Surplus as the Stack page reads it, in a world whose cards have an invented reading (without one, 3.8's one hold is not applied).
+async function pageSurplus(observation) {
+  const Live = require('../scripts/live-plan'), Forecast = require('../public/forecast');
+  const { data } = Live.fromObservation(observation);
+  require('./lib/invented-card-evidence').withSimulatorCardEvidence(data, Forecast);
+  const page = await require('./lib/budget-page-harness').loadStackPage({ data });
+  return page.context().recommendation.payPeriodViews.find(view => view.role === 'active').stackSummary.surplus.amount;
+}
 
 console.log('1. The parser');
 for (const [note, want, why] of [
@@ -63,9 +76,10 @@ console.log('\n2. The page path: the suffixed note confirms the destination');
   const cash = (notes, extra) => ['bills', 105, null, 'cash', { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C',
     category_name: 'Transfer', ...(notes ? { notes } : {}), ...extra }];
   const go = (notes, extra) => {
-    const s = run(world([['card', 80, null, 'purchase'], cash(notes, extra)]));
+    const rows = [['card', 80, null, 'purchase'], cash(notes, extra)], s = run(world(rows));
     const debit = s.packet.transactions.find(t => t.amount === 105);
-    return { s, debit, stamp: debit.cardPaymentNoteDestination, available: s.period.fromTodayFunding.availableNow,
+    return { s, debit, rows, stamp: debit.cardPaymentNoteDestination, available: s.period.fromTodayFunding.availableNow,
+      reason: s.period.fromTodayFunding.reason,
       leaked: JSON.stringify(s.packet).includes('owner decision') };
   };
   const plain = go('card payment: Travel Visa ...0870');
@@ -77,9 +91,18 @@ console.log('\n2. The page path: the suffixed note confirms the destination');
   ok(suffixed.s.coverage.status === 'ready' && suffixed.available === 325,
     'the suffixed note pays the card exactly as the plain note: available now 500 - 105 - 70 = 325', String(suffixed.available));
   ok(!suffixed.leaked && !JSON.stringify(suffixed.s.packet).includes('card payment:'), 'the note text never enters the packet');
-  ok(none.available === 220, 'no note: no destination, the minimum and purchase still owed: 395 - 25 - 70 - 80 = 220', String(none.available));
-  ok(other.stamp === 'unknown' && other.available === 220,
-    'a comment naming a different card: unknown, nothing paid (220)', JSON.stringify({ stamp: other.stamp, available: other.available }));
+  // 3.3 item 4, D161: no spending permission from an unnamed card payment.
+  ok(none.available === null && none.reason === 'Card payments to match', 'no note: no destination, available now is withheld (never 325, never 220)',
+    JSON.stringify([none.available, none.reason]));
+  ok(other.stamp === 'unknown' && other.available === null && other.reason === 'Card payments to match',
+    'a comment naming a different card: unknown, nothing paid, available now is withheld', JSON.stringify([other.stamp, other.available, other.reason]));
+  later.push(async () => {
+    for (const [label, rows, hand] of [['no payment', none.rows.slice(0, 1), 850], ['no note', none.rows, 745],
+      ['a comment naming a different card', other.rows, 745], ['the plain note: the 25 above the 80 bought comes off once (3.11)', plain.rows, 825]]) {
+      const surplus = await pageSurplus(world(rows));
+      ok(surplus === hand, 'Surplus ' + hand + ': ' + label, String(surplus));
+    }
+  });
 
   const byAmount = go('card payment: Travel Visa (BY   AMOUNT) - invented appendix');
   ok(plain.debit.cardPaymentNoteByAmount === false, 'the observer preserves explicit ordinary attribution');
@@ -119,5 +142,9 @@ console.log('\n2. The page path: the suffixed note confirms the destination');
     && !Object.hasOwn(agreeing, 'cardPaymentNoteByAmount'), 'an agreeing credit exposes neither extra payee identity nor debit attribution');
 }
 
-console.log(failures ? `\n${failures} of ${checks} FAILED` : `\nAll ${checks} card-payment note comment checks passed`);
-process.exit(failures ? 1 : 0);
+(async () => {
+  console.log('\n3. Surplus on the page counts an unnamed payment once');
+  for (const run of later) await run();
+  console.log(failures ? `\n${failures} of ${checks} FAILED` : `\nAll ${checks} card-payment note comment checks passed`);
+  process.exit(failures ? 1 : 0);
+})().catch(error => { console.error(error); process.exit(1); });

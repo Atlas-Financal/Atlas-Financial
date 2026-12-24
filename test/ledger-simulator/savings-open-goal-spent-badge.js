@@ -1,9 +1,9 @@
 'use strict';
 
 // Dot (#2307 7585636653), narrowed by Dot's #2422 ruling: an OPEN goal whose exact roster has qualified, settled tagged Spent at or above its
-// positive published Goal, with its own published remaining claim ZERO, reads Funded with Spent of Goal on the CURRENT page only. This is a
-// separate display fact (spentGoal): the shared fundingBasis.funded (read by the assistant packet and Next) is unchanged, as are the sheet,
-// allocations and totals. Invented figures: kite and loom 251.85; loom is tagged 72102; a tagged Savings debit to loom is read before it is due.
+// positive published Goal, with its own published remaining claim ZERO, reads Spent of Goal on the CURRENT page only; spent above the Goal
+// it reads "Over goal", never Funded. This is a separate display fact (spentGoal): the shared fundingBasis.funded (read by the assistant
+// packet and Next) is unchanged, as are the allocations and totals. The sheet's Funded is share + spent, at most the goal (SR2). Invented figures: kite and loom 251.85; loom is tagged 72102; a tagged Savings debit to loom is read before it is due.
 const assert = require('node:assert/strict');
 const Memory = require('../../scripts/server-observation-memory');
 const { update } = require('./savings-item-remaining');
@@ -64,19 +64,21 @@ async function provePendingCaption() {
   assert.equal(earlier.items.find(item => item.id === LOOM).saved, 240);
   const exact = await read(24685, 3, [extra('5.00')]);
   const over = await read(24685, 3, [extra('6.00')]);
-  for (const [r, spent] of [[earlier, '$265'], [exact, '$251.85'], [over, '$252.85']]) {
-    assert.deepEqual(['Goal', 'Funded', 'Spent', 'Remaining'].map(k => r.terms.get(k)), ['$251.85', '$0', spent, '$0']);
-    assert.equal(r.rowText, spent + ' spent of $251.85', 'same pair as the sheet, without a badge or extra words');
-    assert.ok(!r.badge && !r.detail.spentGoal && !r.detail.fundingBasis.funded);
+  // By hand (SR2): share 0, so Funded = min(251.85, 0 + spent) = 251.85 in all three, and nothing is left. Only spending above the goal is named.
+  for (const [r, spent, above] of [[earlier, '$265', true], [exact, '$251.85', false], [over, '$252.85', true]]) {
+    assert.deepEqual(['Goal', 'Funded', 'Spent', 'Remaining'].map(k => r.terms.get(k)), ['$251.85', '$251.85', spent, '$0']);
+    assert.equal(r.rowText, (above ? 'Over goal | ' : '') + spent + ' spent of $251.85', 'same pair as the sheet, and "Over goal" only above the goal');
+    assert.equal(r.badge, above, 'no badge but "Over goal"');
+    assert.ok(!r.detail.spentGoal && !r.detail.fundingBasis.funded);
     assert.deepEqual([r.item.saved, r.item.needed, r.total.unallocated], [0, 0, 0]);
     assert.deepEqual(r.packet.fundingBasis, { plannedCost: 251.85, funded: false });
     assert.ok(!Object.hasOwn(r.packet, 'showSpentOfGoal'));
   }
   const dropped = await read(24685, 4, []);
   assert.equal(dropped.terms.get('Spent'), '$246.85');
-  assert.equal(dropped.rowText, '$0 | of $251.85', 'below plan with no share returns to funding');
+  assert.equal(dropped.rowText, '$246.85 | of $251.85', 'below plan with no share returns to funding: Funded 0 + 246.85 (SR2)');
   const posted = await read(24685, 5, [extra('6.00', false)]);
-  assert.equal(posted.rowText, '✓ | Funded | $252.85 spent of $251.85', 'posted replacement counts once');
+  assert.equal(posted.rowText, 'Over goal | $252.85 spent of $251.85', 'posted replacement counts once');
 
   const retained = await read(24685, 6, [extra('6.00', false)], LOOM, 30);
   assert.match(retained.terms.get('Spent'), /\$252\.85.*as of/);
@@ -87,16 +89,23 @@ async function provePendingCaption() {
   }], 'group:invented-project');
   assert.equal(mixed.detail.goalDisplay.sameRoster, false);
   assert.deepEqual([mixed.item.needed, mixed.terms.get('Spent'), mixed.terms.get('Goal')], [0, '$515', '$251.85']);
-  assert.equal(mixed.rowText, '$0 | of $251.85', 'never pair a wider tally with the open members alone');
+  assert.equal(mixed.rowText, '$251.85 | of $251.85', 'the open member is Funded min(251.85, 0 + spent) (SR2); never pair a wider tally with the open members alone');
 }
 async function proveSavingsOpenGoalSpentBadge() {
   for (const [label, cents, spent] of [['exactly the goal', 25185, '$251.85'], ['over the goal', 26000, '$260']]) {
     const r = await loom(1, cents, 3, reportedAt(2, 290));
-    assert.equal(r.rowText, `✓ | Funded | ${spent} spent of $251.85`, `${label}: the current card row reads Funded with Spent of Goal`);
-    assert.ok(r.badge, `${label}: badge rendered`);
+    if (cents > 25185) {
+      assert.equal(r.rowText, `Over goal | ${spent} spent of $251.85`, `${label}: the current card row reads Over goal with Spent of Goal`);
+      assert.doesNotMatch(r.rowText, /✓|Funded/, `${label}: never a funded badge`);
+    } else {
+      // Spent to the cent, 251.85 of 251.85: nothing is left to fund, so the row says "Spent", without a tick.
+      assert.equal(r.rowText, `Spent | ${spent} spent of $251.85`, `${label}: the current card row reads Spent with Spent of Goal`);
+      assert.ok(!r.badge, `${label}: no funded badge`);
+      assert.doesNotMatch(r.rowText, /✓|Funded/, `${label}: never a tick`);
+    }
     assert.equal(r.detail.fundingBasis.funded, false, `${label}: the shared funded flag is unchanged`);
     assert.equal(r.detail.spentGoal.plannedCost, 251.85, `${label}: the separate display fact carries the Goal`);
-    assert.equal(r.terms.get('Funded'), '$0', `${label}: the sheet's Funded is unchanged`);
+    assert.equal(r.terms.get('Funded'), '$251.85', `${label}: the sheet's Funded is share 0 + spent, at most the goal (SR2)`);
     assert.equal(r.terms.get('Spent'), spent, `${label}: the sheet's Spent is unchanged`);
     assert.deepEqual([r.item.saved, r.item.needed], [0, 0], `${label}: allocation unchanged`);
     assert.equal(r.packet?.fundingBasis?.funded, false, `${label}: the assistant packet keeps the shared flag`);

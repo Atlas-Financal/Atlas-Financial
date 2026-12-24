@@ -7,6 +7,7 @@
 // PR #610 carry-first semantics (retention search + projected-Savings deficit
 // coverage) wherever they conflict. All ledgers and literal expected cents
 // are independently invented and hand-derived from the fixtures.
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const test = require('node:test'), assert = require('node:assert/strict');
 const path = require('node:path');
 const F = require(path.join(process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..'), 'public/forecast'));
@@ -14,7 +15,7 @@ const input = require('./fixtures/savings-future-closing-data');
 const deficitModel = require('./fixtures/savings-deficit-coverage-data');
 const copy = x => JSON.parse(JSON.stringify(x));
 function advice(x) {
-  const before = JSON.stringify(x), result = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
+  const before = JSON.stringify(x), result = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] });
   assert.equal(JSON.stringify(x), before, 'no input, settlement or source mutation');
   return result;
 }

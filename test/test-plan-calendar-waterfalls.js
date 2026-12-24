@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
 const { sourceText } = require('./test-source-text');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -736,8 +737,10 @@ console.log('\n=== 11. Aug 28–30 live actuals are $0; bills/income/transfers e
       && p2.afterHouseholdBudget != null
       && p2.predictedEndingBalance != null,
     'Aug 30 mid-period cutover is Q01 cash, not leftover; BAD publishes rather than subtracting hold from cutover cash');
-  ok(near(p2.budgetHold, roundCent(CYCLE_PLANNED_TOTAL + 11.54)),
-    'with $0 planned-category spent, hold is the full $1,862.50 reserve plus the unmatched 11.54 Other row');
+  // rule R28 (one pot, forecast-period-waterfall.js): the hold is max(total budgeted 1,412.50, total spent 11.54), so the
+  // unmatched 11.54 sits inside the pot and is not added on top.
+  ok(near(p2.budgetHold, Math.max(CYCLE_PLANNED_TOTAL, 11.54)),
+    'with only the unmatched 11.54 Other row spent, hold is the full $1,412.50 pot', String(p2.budgetHold));
 }
 
 console.log('\n=== 12. subscriptions exist only under Bills, never as a household-budget hold ===');
@@ -871,11 +874,12 @@ console.log('\n=== 12c. unresolved Seaspan cycle fails closed; alreadyHeld stays
   });
   const baseActive = period(baseline.defaultView, 'this-pay-period');
   const baseOther = (baseActive.householdBudget || []).find(r => r.otherSpending);
-  const independentEffective = roundCent(independentHold + 80);
+  // rule R28 (one pot): max(total budgeted 1,412.50, total spent 80).
+  const independentEffective = roundCent(Math.max(independentHold, 80));
   ok(baseOther && near(baseOther.spent, 80) && near(baseOther.hold, 80),
     'in-cycle grocery without merchant identity is Other spending actual $80');
   ok(baseActive && near(baseActive.budgetHold, independentEffective),
-    'resolved Aug 28 baseline holds $1,412.50 planned plus $80 Other spending',
+    'resolved Aug 28 baseline holds the $1,412.50 pot; the $80 Other spending is inside it',
     baseActive && `${baseActive.budgetHold} extra ${baseActive.extraDebt && baseActive.extraDebt.allocated}`);
   ok(paydayBoundaryPeriod(baseActive) !== true
       && baseActive.afterHouseholdBudget != null
@@ -945,9 +949,10 @@ console.log('\n=== 13. overspend remaining is negative; leftover takes the overs
   ok(groc && groc.remaining < 0 && near(groc.remaining, roundCent(CYCLE_PLANNED.groceries - 2000))
       && near(groc.overspend, roundCent(2000 - CYCLE_PLANNED.groceries)) && near(groc.hold, 2000),
     'grocery remaining is negative as overspend disclosure; hold is max(450, 2000) = $2,000');
-  ok(near(p2.budgetHold, roundCent(CYCLE_PLANNED_TOTAL - CYCLE_PLANNED.groceries + 2000))
+  // rule R28 (one pot): max(total budgeted 1,412.50, total spent 2,000) = 2,000; the overspend draws on unused room.
+  ok(near(p2.budgetHold, Math.max(CYCLE_PLANNED_TOTAL, 2000))
       && p2.budgetHold >= 0,
-    'period hold keeps unused other-category reserves and adds grocery overspend',
+    'period hold is the one pot: the grocery overspend draws on the other categories\' unused room',
     String(p2.budgetHold));
   ok(near(p2.opening, F.startingCashAmount(plan)),
     'payday opening is still cutover starting cash after overspend');
@@ -1017,7 +1022,9 @@ console.log('\n=== 13b. Dale/Amanda guilt-free actuals need explicit evidence in
       && confirm.label === 'Other spending'
       && confirm.note === 'Not yet assigned to a budget category'
       && confirm.planned == null && confirm.remaining == null
-      && near(confirm.spent, 50 + 22) && near(confirm.hold, 50 + 22),
+      // budget defect 1 (forecast-period-waterfall.js): Shopping has no plan of its own, so its 12 + 33 reserve is held in this
+      // row (72 + 45 = 117) and the Shopping row holds 0; the spent figures stay on their own rows.
+      && near(confirm.spent, 50 + 22) && near(confirm.hold, (50 + 22) + (12 + 33)),
     // Owner (Dale, 2026-11-11; ARCHITECTURE.md Household Budget amendment):
     // what fits no budget category lands in Other and counts as spend, so
     // the classified Health 50 and Sport 22 are Other spending. The ledger's
@@ -1028,7 +1035,7 @@ console.log('\n=== 13b. Dale/Amanda guilt-free actuals need explicit evidence in
   // The unlabeled 12 and the WEEKLY SPENDING 33 are counted there; the tagged 40 and the noted 25 are in its Spent too
   // (both facts count), listed apart, while the household counts them once, in the person allowance.
   const shoppingRow = budgetRow(p1, 'shopping');
-  ok(shoppingRow && near(shoppingRow.planned, 0) && near(shoppingRow.spent, 12 + 33 + 40 + 25) && near(shoppingRow.hold, 12 + 33)
+  ok(shoppingRow && near(shoppingRow.planned, 0) && near(shoppingRow.spent, 12 + 33 + 40 + 25) && near(shoppingRow.hold, 0)
       && near(shoppingRow.spentCountedElsewhere, 40 + 25)
       && near(reconSum(shoppingRow), 12 + 33) && shoppingRow.reconMatchesSpent === true,
     'Shopping row spent is all four purchases the ledger files under Shopping (12 + 33 + 40 + 25); the 40 and 25 are counted in the allowances', shoppingRow && String(shoppingRow.spent));
@@ -1079,11 +1086,14 @@ console.log('\n=== 13c. classification: Surrey Meat, eating out, Canadian Tire, 
   ok(meridian.kind === 'spend' && meridian.categoryId === 'groceries'
       && meridian.needsConfirmation !== true && meridian.atlasRow === 'groceries',
     'Meridian Farm is Groceries, not Dog food, and does not need confirmation');
-  ok(F.classifyCurrentPeriodTransaction({
+  // rule R4, B5c (rule 17, forecast-ledger-reading.js): the ledger category decides the row, whatever the payee.
+  const petsAtGrocer = F.classifyCurrentPeriodTransaction({
     date: '2026-08-28', amount: 10, categoryLabel: 'Pets',
     originalMerchant: 'Meridian Farm', displayedPayee: 'Meridian Farm',
-  }, syntheticPlan()).reason === 'payee-category-contradiction',
-    'H1: an explicit Pets label at the grocery merchant is held for confirmation, not turned into Groceries');
+  }, syntheticPlan());
+  ok(petsAtGrocer.kind === 'spend' && petsAtGrocer.categoryId === 'pets' && petsAtGrocer.atlasRow === 'pets'
+      && petsAtGrocer.needsConfirmation !== true,
+    'an explicit Pets label at the grocery merchant counts in the Pets row, not turned into Groceries');
   const iron = F.classifyCurrentPeriodTransaction({
     date: '2026-08-28', amount: 10, categoryLabel: 'Groceries',
     originalMerchant: 'Iron Butcher', displayedPayee: 'Iron Butcher',
@@ -1166,12 +1176,12 @@ console.log('\n=== 13c. classification: Surrey Meat, eating out, Canadian Tire, 
       && near(confirm.hold, 78.38 + 96.30 + 11.54),
     'Canadian Tire rows and the unmatched 11.54 Subscriptions row sit on unassigned Other spending, deducted at actual',
     confirm && String(confirm.spent));
-  ok(near(p2.budgetHold, roundCent(
-    Math.max(CYCLE_PLANNED.groceries, 0) + Math.max(325, 55 + 40) + Math.max(37.50, 0)
-    + Math.max(100, 39) + Math.max(200, 60) + 150 + 150
-    + (78.38 + 96.30 + 11.54)
-  )),
-    'hold is max(planned, spent) per planned row plus Other spending actual',
+  // rule R28 (one pot): max(total budgeted, total spent); spent is groceries 25, fuel 95, pets 14, eating out 60, Other 186.22.
+  ok(near(p2.budgetHold, roundCent(Math.max(
+    CYCLE_PLANNED.groceries + 325 + 37.50 + 100 + 200 + 150 + 150,
+    (12 + 13) + (55 + 40) + 14 + (10 + 20 + 30) + (78.38 + 96.30 + 11.54)
+  ))),
+    'hold is one pot: max(total planned, total spent), Other spending included',
     String(p2.budgetHold));
 }
 
@@ -1658,7 +1668,9 @@ console.log('\n=== 18. unavailable current period: the next period is an estimat
     'later half lists no Aug 28/31 income and carries no calculated or verified tag');
 
   // The classic page's printed unavailable surface retired (C1 S4 B2). Replacement: test-stack-waterfall.js section 11 (a real unavailable-plan recommendation prints no amount for the current period, never $0, and every period prints only published values; a mutant printing $0 is caught). The Forecast withholdings above stay.
-  const trusted = F.recommend(plan, openingAsOf, { targetBuffer: 500, debts });
+  // Owner ruling 2026-12-18 (test/lib/invented-card-evidence.js): a world without card evidence gets invented known-zero cards.
+  // Without them the card part of this period's close is unknown, and the next opening stays blank.
+  const trusted = recommendWithInventedCards(F, plan, openingAsOf, { targetBuffer: 500, debts });
   const liveP1 = period(trusted.defaultView, 'this-pay-period');
   const liveP2 = period(trusted.defaultView, 'next-pay-period');
   ok(trusted.operatingPlanUnavailable !== true
@@ -1666,6 +1678,11 @@ console.log('\n=== 18. unavailable current period: the next period is an estimat
       && liveP2 && liveP2.role === 'future' && liveP2.operatingPlanUnavailable !== true
       && liveP2.openingKnown === true && liveP2.available != null,
     'trusted control on the same dated opening still publishes a normal future later half');
+  // The weekly figure is pinned as a number, so one that reads too high cannot pull the expected opening along with it. 1,920 is also
+  // what the separate older engine (38dc949bb) gives this household. Nothing is dated Aug 10-13, so the 8,000 opening falls only by
+  // four days of it: 8,000 − 1,920 × 4/7 = 6,902.86.
+  ok(near(trusted.weekly, 1920) && near(liveP2.opening, 6902.86),
+    'trusted next opening is the dated 8,000 less four days of the weekly figure', String(liveP2.opening));
   ok((liveP2.income || []).some(r => r.id === 'payroll' && r.date === '2026-08-14')
       && (liveP2.income || []).some(r => r.id === 'amanda15' && r.date === '2026-08-15')
       && !(liveP2.income || []).some(r => r.date === '2026-08-28' || r.date === '2026-08-31')

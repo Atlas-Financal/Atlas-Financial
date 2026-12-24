@@ -1,8 +1,9 @@
 'use strict';
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const assert=require('node:assert/strict'),test=require('node:test');
 const F=require('../public/forecast'),fx=require('./fixtures/savings-daily-allocation-contract');
 const {ledger,data}=require('./fixtures/chronological-savings-data');
-const publish=i=>F.recommend(i.plan,i.asOf,{...i.opts,weeklyVariable:0}).savingsFunding;
+const publish=i=>recommendWithInventedCards(F, i.plan,i.asOf,{...i.opts,weeklyVariable:0}).savingsFunding;
 const point=(p,date)=>{assert.equal(p.timeline.status,'ready',p.timeline.reason);const r=p.timeline.daily.find(r=>r.date===date);assert.ok(r);return [r.operatingCash,r.savingsCash,r.combinedHouseholdCash];};
 test('one planned draw and future receipt conserve 199 -> 139 -> 216 exactly',()=>{
  const i=ledger(),before=JSON.stringify(i),p=publish(i);
@@ -26,7 +27,7 @@ test('either settled deposit moves operating/reserve equally and does not change
 });
 test('operating unavailability holds proposals and projections while qualified stock/backing survives',()=>{
  const i=ledger();i.opts.operatingPlan='unavailable';
- const advice=F.recommend(i.plan,i.asOf,{...i.opts,weeklyVariable:0}),p=advice.savingsFunding;
+ const advice=recommendWithInventedCards(F, i.plan,i.asOf,{...i.opts,weeklyVariable:0}),p=advice.savingsFunding;
  assert.equal(p.stock.amount,119);assert.equal(p.backing.items[0].saved,60);
  assert.equal(p.period.proposal,null);assert.equal(p.timeline.status,'unavailable');
  assert.equal(p.schedule,advice.planSpendPaydayFunding,'one schedule alias after withholding');
@@ -49,7 +50,7 @@ test('strict canonical policy cannot be replaced or laundered by caller options'
    'an invalid policy cannot launder a future proposal via the legacy schedule');
 });
 test('current derived backing never publishes confirmed assignment/actual fulfillment',()=>{
- const d=data(),advice=F.recommend(d.plan,d.meta.asOf,{weeklyVariable:40,...d.liveOverlay}),p=advice.savingsFunding;
+ const d=data(),advice=recommendWithInventedCards(F, d.plan,d.meta.asOf,{weeklyVariable:40,...d.liveOverlay}),p=advice.savingsFunding;
  // One authority (#1441): the published schedule is the advice schedule, or,
  // where its first payday does not reprint the Budget's payday top-up, the same
  // schedule with only its payday rows and gap withheld (and the reason given).
@@ -68,14 +69,14 @@ test('before effective date retains historical policy without pulling today stoc
  i.plan.savingsEarmarks.allocationPolicy={order:'due-date-first-combined-pool',effectiveFrom:'2026-10-07',source:'Invented owner'};
  i.plan.savingsPoolObservation.accounts[0].value=i.plan.startingCash.breakdown[2].value=30;
  i.plan.savingsPoolObservation.accounts[1].value=i.plan.startingCash.heldElsewhere[0].value=89;
- const p=F.recommend(i.plan,i.asOf,i.opts).savingsFunding;
+ const p=recommendWithInventedCards(F, i.plan,i.asOf,i.opts).savingsFunding;
  assert.equal(p.backing.items.find(r=>r.id==='near').saved,30);
  assert.equal(p.backing.items.find(r=>r.id==='far').saved,0);
  assert.equal(p.asOf,'2026-10-06');
 });
 test('settled cost remains history and is absent from queue/group need on every repeat',()=>{
  const d=data('settled'),before=JSON.stringify(d);
- for(let n=0;n<3;n++){const p=F.recommend(d.plan,d.meta.asOf,{weeklyVariable:40,...d.liveOverlay}).savingsFunding;
+ for(let n=0;n<3;n++){const p=recommendWithInventedCards(F, d.plan,d.meta.asOf,{weeklyVariable:40,...d.liveOverlay}).savingsFunding;
   assert.ok(!p.backing.items.some(r=>r.id==='near'));
   assert.equal(p.rows.find(r=>r.key==='group:club').needed,170);
   assert.equal(p.rows.find(r=>r.key==='group:club').saved,95);

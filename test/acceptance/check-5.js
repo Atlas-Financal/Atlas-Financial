@@ -146,7 +146,7 @@ const scenarios = [
       await H.withBudget(later, async p => {
         const past = await stackGroceries(p, CLOSED);
         assert.equal(past.captured, false, 'the uncovered period has no saved close');
-        expectSpent(past, null, '');
+        expectSpent(past, null, '—'); // an unknown Spent prints a dash, never a blank (public/stack-sheet.js)
         expectSpent(await stackGroceries(p, CURRENT), 0, '$0');
       }, { view: 'stack' });
     },

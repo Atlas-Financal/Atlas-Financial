@@ -16,6 +16,17 @@
 //     (f) posted payment of 0.37       owes  0.00   Surplus 850.00
 // Before OD-088 the Credit adjustment cancelled the whole minimum before any payment, so (a), (b), (c) and (e) all
 // published Surplus 850.00 and a card with 0.37 still owed read as paid.
+//
+// RE-POINTED (RP-CREDIT, 2026-12-19), rule 3.8 "one card, one hold": a held card purchase offsets that card's minimum once;
+// the OD-088 spill above is gone. With the 100.00 purchase inside the 150.00 hold, every minimum here (25.00, 0.37) is
+// offset in full, so Surplus no longer moves with the payment; what the minimum still owes stays exact on Bills and the
+// dropdown (3.1-3: reserved until a confirmed repayment covers it), to the cent, never rounded away and never read as paid.
+// Hand arithmetic (not read back from Forecast): Surplus = 1,000 − max(0, owed − 100 held) − 150.
+//   (a)/(b) owes 25.00 -> 1,000 − max(0, 25 − 100) − 150 = 850.00, close 1,350.00   (was 825.00 / 1,325.00)
+//   (c)/(e) owes  0.37 -> 1,000 − max(0, 0.37 − 100) − 150 = 850.00, close 1,350.00 (was 849.63 / 1,349.63)
+//   (d)/(f) owes  0.00 -> 850.00 (unchanged). Bills remaining stays 25.00 / 25.00 / 0.37 / 0 / 0.37 / 0 to the cent.
+//   Purchase-free worlds (g)-(k) and the closing loop are unchanged: nothing is held, so the minimum is the whole target, 825.00.
+const { withSimulatorCardEvidence } = require('../lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
@@ -64,6 +75,7 @@ function read(world, minimum, rows) {
     }
   } });
   const { data } = Live.fromObservation(input);
+  withSimulatorCardEvidence(data, Forecast);
   const advice = Forecast.recommend(data.plan, input.asOf, Forecast.budgetRecommendInputs(data));
   const view = advice.payPeriodViews.find(row => row.role === 'active');
   const line = view.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
@@ -88,9 +100,10 @@ function proveSmallCardMinimumUntilPaid() {
   const withBuy = (minimum, rows) => read(world, minimum, [purchase, ...rows]);
   const plain = (minimum, rows) => read(world, minimum, rows);
 
-  const surplusOf = (label, got, owed) => {
-    const surplus = 1000 - owed - 150;
-    assert.equal(cents(got.view.balanceAfterDeductions), cents(surplus), label + ': Surplus is 1,000 - ' + owed + ' - 150');
+  // 3.8 (RP-CREDIT): the held purchase offsets what the minimum still owes, once; Bills keeps the exact owed figure.
+  const surplusOf = (label, got, owed, held = PURCHASE) => {
+    const surplus = 1000 - Math.max(0, owed - held) - 150;
+    assert.equal(cents(got.view.balanceAfterDeductions), cents(surplus), label + ': Surplus is 1,000 - max(0, ' + owed + ' - ' + held + ' held) - 150 (3.8)');
     assert.equal(cents(got.view.stackSummary.surplus.amount), cents(surplus), label + ': the Stack Surplus agrees');
     assert.equal(cents(got.view.plannedPeriodClose), cents(OPENING + surplus), label + ': close is 500 + Surplus');
     assert.equal(cents(got.bill.remaining), cents(owed), label + ': Bills shows what is still owed');
@@ -110,14 +123,18 @@ function proveSmallCardMinimumUntilPaid() {
   assert.equal(pending.bill.status, 'still due');
   const partial = withBuy(25, postedPayment(24.63));
   surplusOf('(c) posted 24.63 of 25.00', partial, 0.37);
-  assert.equal(cents(partial.view.balanceAfterDeductions), 84963, 'the 0.37 left is not rounded away');
+  // 3.8 (RP-CREDIT; was 84963): Surplus 1,000 − max(0, 0.37 − 100) − 150 = 850.00; the 0.37 stays owed on Bills, to the cent.
+  assert.equal(cents(partial.view.balanceAfterDeductions), 85000, 'the held purchase offsets the 0.37 still owed (3.8)');
+  assert.equal(cents(partial.bill.remaining), 37, 'the 0.37 left is not rounded away on Bills');
   const full = withBuy(25, postedPayment(25));
   surplusOf('(d) posted 25.00', full, 0);
   assert.equal(full.bill.status, 'PAID');
   assert.equal(full.line.deduction.amount, 0, 'the cleared minimum is not deducted again');
   const tiny = withBuy(0.37, []);
   surplusOf('(e) sub-dollar minimum, no payment', tiny, 0.37);
-  assert.equal(cents(tiny.view.balanceAfterDeductions), 84963);
+  // 3.8 (RP-CREDIT; was 84963): 1,000 − max(0, 0.37 − 100) − 150 = 850.00; Bills keeps the 0.37 owed.
+  assert.equal(cents(tiny.view.balanceAfterDeductions), 85000);
+  assert.equal(cents(tiny.bill.remaining), 37, 'the sub-dollar minimum stays owed on Bills, to the cent');
   const tinyPaid = withBuy(0.37, postedPayment(0.37));
   surplusOf('(f) sub-dollar minimum, posted', tinyPaid, 0);
 

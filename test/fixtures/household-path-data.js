@@ -16,17 +16,18 @@ const ledger = [
     groceries: 80 + 60, dining: 30, other: 35, pending: 60, billPaid: true,
     sees: 'The $120 bill is paid; $80 posted plus $60 pending groceries leaves $160; Other Spend is $35.' },
   { key: 'settlement', date: '2026-08-18', a: 1115, b: 20, card: 52,
-    groceries: 80 + 52, dining: 30, other: 35, pending: 0, billPaid: true,
-    sees: 'The uniquely linked $52 posting replaces $60 pending once, leaving $168 groceries.' },
+    // Dec 17 rule (provider-observe.js): the authorization stays while both legs are present; its $8 excess is still pending.
+    groceries: 80 + 52 + 8, dining: 30, other: 35, pending: 8, billPaid: true,
+    sees: 'The uniquely linked $52 posting and the $8 still held count the $60 purchase once, leaving $160 groceries.' },
   { key: 'refund-transfer', date: '2026-08-19', a: 1065, b: 90, card: 52,
-    groceries: 80 + 52 - 20, dining: 30, other: 35, pending: 0, billPaid: true,
+    groceries: 80 + 52 + 8 - 20, dining: 30, other: 35, pending: 8, billPaid: true,
     sees: 'The $20 refund increases cash, not income; the $50 A-to-B transfer creates neither income nor spending.' },
   { key: 'ambiguous', date: '2026-08-20', a: 1065, b: 90, card: 77,
-    groceries: 80 + 52 + 25 - 20, dining: 30, other: 35, pending: 25, billPaid: true,
-    hold: 'pending-possible-replacement',
-    sees: 'The unlinked $25 pending/posting pair stays unresolved; the posted purchase is shown and savings are withheld.' },
+    // Dec 17 rule (forecast-ledger-reading.js): unlinked card debits are two purchases and count separately, so nothing is held.
+    groceries: 80 + 52 + 8 + 25 + 25 - 20, dining: 30, other: 35, pending: 8 + 25, billPaid: true,
+    sees: 'The unlinked $25 pending and $25 posted purchases count separately; variant split keeps the unresolved case.' },
   { key: 'resolved', date: '2026-08-21', a: 1065, b: 90, card: 75,
-    groceries: 80 + 52 + 23 - 20, dining: 30, other: 35, pending: 0, billPaid: true,
+    groceries: 80 + 52 + 8 + 23 + 2 - 20, dining: 30, other: 35, pending: 8 + 2, billPaid: true,
     sees: 'New directed identity makes the second purchase $23 once; savings return without inventing a correction store.' },
 ];
 
@@ -45,14 +46,18 @@ function expected(row) {
   const refund = ['refund-transfer', 'ambiguous', 'resolved'].includes(row.key) ? 20 : 0;
   const cash = 300 + 100 + 1000 - postedDebits + refund;
   const uncoveredCard = row.card + row.pending; // No backfill in this invented ledger.
-  const remainingHousehold = 300 - row.groceries + 100 - row.dining;
+  // Owner amendment 3.7 (rule R28, one pot): the deduction is max(total budgeted 400, total spent), so the unplanned Other
+  // spending draws on unused room (Groceries lends it first) instead of being added on top of the 400.
+  const spentAll = row.groceries + row.dining + row.other;
+  const budgetHold = Math.max(300 + 100, spentAll);
+  const remainingHousehold = budgetHold - spentAll;
   const operatingBills = row.billPaid ? 0 : 120;
   return { ...row, cash, uncoveredCard, remainingHousehold, operatingBills,
-    spent: row.groceries + row.dining + row.other,
-    budgetHold: 300 + 100 + row.other,
+    spent: spentAll,
+    budgetHold,
     // The full-period Budget result does not include the $400 opening.
     periodIncome: 1000, afterBills: 1000 - 120,
-    periodResult: 1000 - 120 - 300 - 100 - row.other,
+    periodResult: 1000 - 120 - budgetHold,
     availableNow: cash - operatingBills - remainingHousehold - 50 - uncoveredCard,
     contribution: row.hold ? null : 420,
   };
@@ -90,6 +95,9 @@ function fixture(key = 'payday') {
   data.plan.cardPurchaseCoverage = require('./card-coverage-opening')('2026-08-13');
   const transactions = [tx(91001, '2026-08-14', 1001, -1000, 14, 'SEASPAN synthetic payroll')];
   if (index >= 1) transactions.push(
+    // Owner Rule 2 (2026-12-16: a name alone never settles a bill): the bill's previous payment, two weeks earlier and before the
+    // period, is the payment history the payee rule needs. It settles only its own Aug 2 occurrence.
+    tx(90901, '2026-08-02', 1001, 120, null, 'Shaw Cable synthetic bill'),
     tx(91002, '2026-08-16', 1001, 120, null, 'Shaw Cable synthetic bill'),
     tx(91003, '2026-08-16', 1002, 80, 11, 'Synthetic grocer', index >= 3 ? { parent_id: 91020 } : {}),
     tx(91004, '2026-08-16', 1001, 30, 12, 'Synthetic cafe'),
@@ -127,7 +135,7 @@ function fixture(key = 'payday') {
   return { data, map, payload, periods: { periods: { ytd: { label: 'Synthetic target basis', months: 1, spending: [] } } } };
 }
 function variant(mode) {
-  const input = fixture('resolved');
+  const input = fixture(mode === 'split' ? 'ambiguous' : 'resolved');
   if (mode === 'missing') {
     // Same-date refresh must not fill a missing observed stock from canonical.
     input.data.meta.asOf = input.data.plan.opening.asOf = '2026-08-21';
@@ -135,13 +143,19 @@ function variant(mode) {
   } else if (mode === 'stale') {
     input.payload.transactionWindow.endDate = '2026-08-20';
   } else if (mode === 'floor') {
-    // $1,155 current cash - $1,000 unpaid bill - $235 remaining targets
-    // = -$80, which is $205 below the $125 floor ($50 buffer plus $75 uncovered card). Future payday
+    // $1,155 current cash - $1,000 unpaid bill - $190 remaining targets ($400 - $145 - $30 - $35)
+    // = -$35, which is $170 below the $135 floor ($50 buffer plus $85 uncovered card). Future payday
     // income cannot fund an Aug 24 bill. No proposal is affordable now.
-    // G3a: remaining targets were $215 before the $20 Groceries refund
-    // netted (Groceries 155 -> 135); the shortfall grows by that $20.
+    // G3a: remaining targets were $170 before the $20 Groceries refund
+    // netted; the shortfall grows by that $20.
     input.data.plan.bills.push({ id: 'extra-operating', label: 'Synthetic extra bill',
       amount: 1000, date: '2026-08-24', frequency: 'once', confidence: 'confirmed' });
+  } else if (mode === 'split') {
+    // The evidence that still leaves a pair unresolved: the $25 hold posts as $15 and $10, and both postings name it.
+    const rows = input.payload.transactions, at = rows.findIndex(t => t.id === 91012);
+    const part = (id, amount) => ({ ...rows[at], id, amount,
+      plaid_metadata: { transaction_id: 'synthetic-posted-' + id, pending_transaction_id: 'synthetic-pending-two' } });
+    rows.splice(at, 1, part(91012, 15), part(91013, 10));
   } else throw new Error('Unknown household variant: ' + mode);
   return input;
 }

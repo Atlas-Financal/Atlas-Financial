@@ -21,6 +21,7 @@
 //      it prints the operating shortfall only for a known funding picture, and nothing about a shortfall amount for an
 //      unavailable one;
 //   4. publishing is read-only and repeatable: the inputs are not mutated and identical inputs publish identical output.
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
 const fixture = require('./fixtures/budget-funding-data');
@@ -58,7 +59,7 @@ function state(cash) {
     ] };
   return { data, packet };
 }
-const run = s => F.recommend(s.data.plan, AS_OF,
+const run = s => recommendWithInventedCards(F, s.data.plan, AS_OF,
   { debts: s.data.debts, currentPeriodActuals: coverage.packet(s.packet) });
 const currentOf = advice => advice.payPeriodViews.find(p => p.timelineRole === 'current');
 

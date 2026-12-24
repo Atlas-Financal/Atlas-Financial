@@ -46,11 +46,13 @@ function assertHousehold(served, result, e) {
   assert.deepEqual(detail.payments, e.billPaid ? [
     { date: '2026-08-16', amount: 120, account: 'chequing-a', pending: false },
   ] : [], 'bill evidence carries the same one debit as the cash ledger');
-  for (const [id, planned, spent] of [['groceries', 300, e.groceries], ['restaurants', 100, e.dining]]) {
+  // One pot (owner amendment 3.7): Groceries, the first row with room, lends what Other spending used, so its left is lower by it.
+  for (const [id, planned, spent, lent] of [['groceries', 300, e.groceries, e.other], ['restaurants', 100, e.dining, 0]]) {
     const category = row.householdBudget.find(c => c.id === id);
     assert.equal(category.planned, planned);
     assert.equal(category.spent, spent);
-    assert.equal(category.remaining, planned - spent);
+    assert.equal(category.remaining, planned - spent - lent);
+    assert.equal(category.pooledRoomLent || 0, lent, id + ' lends its unused room once');
     const displayed = category.recon.filter(t => !(t.pending && t.pendingPostedDuplicate));
     assert.equal(displayed.reduce((sum, t) => sum + t.amount, 0), spent,
       'independent supplied purchase total agrees with summary and drill-down for ' + id);
@@ -86,16 +88,25 @@ function assertHousehold(served, result, e) {
   }
 }
 
-function assertVariant(result, mode) {
+function assertVariant(result, mode, served) {
   const p = result.proposal;
-  if (mode === 'floor') {
+  if (mode === 'split') {
+    // Two postings claim one hold, so no figure may count the purchase twice: pending unknown, savings withheld.
+    assert.equal(served.debts[0].balance, 77); assert.equal(served.debts[0].pendingUnknown, true);
+    assert.equal(p.status, 'unavailable'); assert.equal(p.contribution, null); assert.equal(p.actualSaved, null);
+    assert.deepEqual(p.evidenceFailures.map(f => f.code), ['budget-category-amount-unavailable', 'card-purchase-coverage-unconfirmed']);
+    assert.deepEqual(served.liveOverlay.currentPeriodActuals.transactions
+      .filter(t => t.account === 'travelvisa' && t.date === '2026-08-20').map(t => [t.amount, t.pending]),
+    [[25, true], [15, false], [10, false]], 'every unresolved identity survives; no invented match');
+  } else if (mode === 'floor') {
     assert.equal(p.status, 'funding-gap');
     assert.equal(p.currentCash, 1155);
-    assert.equal(p.requiredOperatingCash, 1000 + 235 + 50 + 75);
-    assert.equal(p.operatingShortfall, 205);
+    // One pot: 400 - (145 + 30 + 35) = 190 left; card 75 posted + 10 still held.
+    assert.equal(p.requiredOperatingCash, 1000 + 190 + 50 + 85);
+    assert.equal(p.operatingShortfall, 170);
     assert.equal(p.availableNow, 0); assert.equal(p.contribution, 0);
     assert.equal(p.items[0].remainingGap, 900);
-    assert.equal(p.gap.shortBy, 205);
+    assert.equal(p.gap.shortBy, 170);
     assert.ok(p.periods.slice(1).every(r => r.status === 'unavailable' && r.contribution === null));
   } else {
     assert.equal(p.status, 'unavailable'); assert.equal(p.contribution, null);
@@ -150,9 +161,9 @@ async function main() {
     }
     assertRefundOnce(steps);
     console.log('PASS household refund once: the $20 Groceries refund adds $20 cash and $20 budget room once; available now is unchanged.');
-    for (const mode of ['missing', 'stale', 'floor']) {
-      server.write(variant(mode)); assertVariant(forecastOf(await server.get()), mode);
-      console.log('PASS household ' + mode + ': savings fail closed with the specific evidence or $205 operating shortfall.');
+    for (const mode of ['missing', 'stale', 'split', 'floor']) {
+      server.write(variant(mode)); const served = await server.get(); assertVariant(forecastOf(served), mode, served);
+      console.log('PASS household ' + mode + ': savings fail closed with the specific evidence or $170 operating shortfall.');
     }
   });
   // A new authenticated process, not a renderer reset or a retained packet.

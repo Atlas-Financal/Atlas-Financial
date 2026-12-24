@@ -65,6 +65,15 @@ function read(world, rows) {
     example.data.plan.savingsEarmarks.pools[0].goalRefs = [LINK.goalRef];
     example.accountMap.savingsLinks = { version: 1, anchorRevision: 2, links: [LINK] };
     example.payload.tags = [{ id: 201, name: 'Invented trip' }];
+    // FIXTURE EDIT (FL-C): complete the Credit roster. The product lists exactly five canonical cards (cashback, tdcc, mbna,
+    // travelvisa, triangle); the fixture builds one, so the other four lines were unavailable and Balance After Deductions null.
+    ['cashback', 'tdcc', 'triangle', 'mbna'].forEach((id, i) => {
+      example.data.debts.push({ id, label: 'Invented ' + id, structure: 'Revolving', secured: false, balance: 0, pending: 0,
+        rate: 0, limit: 1000, statementCloseDay: 17 });
+      example.accountMap.mappings.push({ providerAccountId: String(3010 + i), canonical: { collection: 'debts', id },
+        atlasRole: 'revolving-credit' });
+      example.payload.accounts.push({ ...example.payload.accounts[3], id: 3010 + i, name: 'Invented ' + id, balance: 0 });
+    });
     for (const account of example.payload.accounts) {
       account.last_fetch = example.asOf + 'T17:00:00Z';
       account.plaid_last_successful_update = example.asOf + 'T17:00:00Z';

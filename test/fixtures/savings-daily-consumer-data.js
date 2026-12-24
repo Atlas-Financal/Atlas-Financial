@@ -45,5 +45,14 @@ module.exports = function dailyConsumerData(mode = 'ready') {
   data.liveOverlay = { applied: true, operatingPlan: 'live', currentPeriodActuals: input.opts.currentPeriodActuals,
     observedCash: { asOf: input.asOf, complete: true, accounts: input.plan.startingCash.breakdown
       .filter(row => row.id.startsWith('chequing')).map(row => ({ ...row, evidenceDate: input.asOf })) } };
+  // Owner ruling 2026-12-18 (18.14a): the world has no card at all, so it gets the invented zero-balance roster cards and their
+  // endpoint evidence (test/lib/invented-card-evidence.js); every assertion is unchanged.
+  const { inventedCardOpts } = require('../lib/invented-card-evidence');
+  const cardOpts = inventedCardOpts(input.asOf, input.opts.currentPeriodActuals.coverageStart, { debts: input.debts, currentPeriodActuals: input.opts.currentPeriodActuals });
+  data.debts = cardOpts.debts;
+  Object.assign(data.liveOverlay, { debts: cardOpts.debts, cardLiveOverlay: cardOpts.cardLiveOverlay, cardPeriodBalanceEvidence: cardOpts.cardPeriodBalanceEvidence,
+    currentPeriodActuals: cardOpts.currentPeriodActuals });
+  if (!data.plan.cardPurchaseCoverage) data.plan.cardPurchaseCoverage = { rule: 'aggregate-per-card-per-pay-period',
+    opening: { asOf: input.opts.currentPeriodActuals.coverageStart, confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } };
   return data;
 };

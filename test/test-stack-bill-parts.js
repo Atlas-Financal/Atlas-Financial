@@ -68,8 +68,8 @@ console.log('1. The invented household, mortgage as a mortgage payment (the answ
   ok(JSON.stringify(placed(v)) === JSON.stringify([['mortgage', 'mortgage', 1400, null], ['hydro', 'other', 120, null],
     ['card-minimum', 'cardMinimum', 60, 'travelvisa'], ['internet', 'other', 85, null]]), 'each row is placed once, with its amount', JSON.stringify(placed(v)));
   const bills = cardHtml(v, 'bills');
-  ok(headOf(bills) === 'Bills — / $205' && JSON.stringify(rowLabels(bills)) === JSON.stringify(['Hydro $120', 'Internet $85']),
-    'Bills card: no ledger packet in this world, so paid is withheld (a dash), over Hydro $120 and Internet $85 (the card minimum is not here)', headOf(bills) + ' | ' + rowLabels(bills).join(' | '));
+  ok(headOf(bills) === 'Bills — / $205' && JSON.stringify(rowLabels(bills)) === JSON.stringify(['Hydro Due Aug 18 $120', 'Internet Due Aug 24 $85']),
+    'Bills card: no ledger packet in this world, so paid is withheld (a dash), over Hydro Due Aug 18 $120 and Internet Due Aug 24 $85 (the card minimum is not here)', headOf(bills) + ' | ' + rowLabels(bills).join(' | '));
   // There is no Mortgage card: Forecast still places the mortgage row (above), the page prints it only in the waterfall.
   ok(!pageHtml(v).includes('data-stack-card="mortgage"') && !/mortgage/i.test(text(pageHtml(v))), 'no Mortgage card on the page, and no mortgage row on any card');
 }
@@ -81,7 +81,7 @@ console.log('2. A plain bill named "mortgage" is not a mortgage payment');
   const v = current(F, {});
   ok(v.stackSummary.bills.mortgage === 0 && v.stackSummary.bills.other === 1605, 'split: mortgage 0, other 1,605');
   const bills = cardHtml(v, 'bills');
-  ok(headOf(bills) === 'Bills — / $1,605' && JSON.stringify(rowLabels(bills)) === JSON.stringify(['Mortgage $1,400', 'Hydro $120', 'Internet $85']),
+  ok(headOf(bills) === 'Bills — / $1,605' && JSON.stringify(rowLabels(bills)) === JSON.stringify(['Mortgage Due Aug 15 $1,400', 'Hydro Due Aug 18 $120', 'Internet Due Aug 24 $85']),
     'Bills card lists the lookalike with hydro and internet: 1,400 + 120 + 85 = 1,605 (other), paid withheld with no ledger packet', headOf(bills) + ' | ' + rowLabels(bills).join(' | '));
   ok(!pageHtml(v).includes('data-stack-card="mortgage"'), 'no Mortgage card to show a $0 head');
 }
@@ -143,9 +143,15 @@ function handPeriod(Forecast) {
 }
 
 console.log('3b. The check is a confirmed payment only; otherwise no check and the plan (Dale, #1465)');
+// A tied pending payment counts as paid and is checked (OD-089); this replaces what follows for tied pending payments.
 // Owner (Dale, 2026-11-20, relayed by the lead on #1465): "a check for confirmed and no check for not confirmed I don't
 // need an in between"; a pending payment is up to Grok Bot, who verifies posted rows only. So only a posted payment exactly
 // the counted amount gets the check ("Paid $X"); pending, differing or unmatched show no check and "Planned $X".
+// Owner decision PATCH-TICK (forecast-page-publication.js stackBillPostedOffPlanPaid): a posted payment of another amount
+// that the Bills count already holds (counted row = the posted amount, e.g. an overpayment) is paid too: "Paid $X" with the
+// check, display only (no total, Surplus or close moves). A posted payment below the plan is not taken up (rules 2/3: the
+// plan stays reserved, no tolerance configured) and a payment before the observed window (coverageStart 2026-09-01) is
+// unobserved: both read the plan with no check.
 const H = require('./acceptance/harness.js');
 const sheetWin = (() => {
   const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
@@ -161,11 +167,14 @@ function sheetOf(rec, date) {
   const bill = v.bills.find(b => b.id === 'hydro' && b.date === date);
   return sheetWin.StackSheet.html({ recommendation: rec, selectedPeriodKey: v.start, data: { meta: { asOf: '2026-12-31' } }, Forecast: {} }, `bill:hydro@${date}`) || '';
 }
-function hydroWorld(Forecast, octoberPending, octoberOverpaid) {
+function hydroWorld(Forecast, octoberPending, octoberOverpaid, coverageStart, untied) {
   const HYDRO = { id: 'hydro', label: 'Invented hydro', amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed', payee: 'Invented hydro' };
   const pay = (date, amount, extra = {}) => H.lm({ date, amount, category: 'Utilities', account: 'chequing-a', payee: 'Invented hydro', ...extra });
   const w = H.baseWorld(); w.bills = [HYDRO];
+  if (coverageStart) w.windowStart = coverageStart;
   w.transactions = [pay('2026-08-12', 120), pay('2026-09-12', 90), octoberPending ? pay('2026-10-12', 90, { pending: true }) : pay('2026-10-12', octoberOverpaid ? 120 : 40)];
+  // Untied: the pending 90 alone, named by payee only, with no earlier payment to tie it.
+  if (untied) w.transactions = w.transactions.slice(-1);
   const o = H.observe(w); if (o.error) throw o.error;
   return Forecast.recommend(o.plan, w.asOf, { currentPeriodActuals: o.packet });
 }
@@ -186,35 +195,57 @@ function hydroCards(rec, render = cardHtml) {
   const rec = hydroWorld(F, false);
   const c = hydroCards(rec), sheet = new Map((rec.billHistory.hydro || []).map(e => [e.date, e.amount]));
   const got = ['2026-08-12', '2026-09-12', '2026-10-12'].map(d => [d, c[d] && c[d].evidence, c[d] && c[d].shown, c[d] && c[d].checkName, c[d] && c[d].name, sheet.get(d)]);
+  // Hand values: Aug 12 (posted 120, before the observed window 2026-09-01): unobserved, the plan 90, no check, history 90;
+  // Sep 12 posted 90 = plan 90: Paid $90 + check; Oct 12 posted 40 below plan 90: not taken up, the plan 90 stays
+  // reserved (low side), no check, history 90.
   ok(JSON.stringify(got) === JSON.stringify([
-    ['2026-08-12', 'pending', 90, null, 'Planned $90', 120],
+    ['2026-08-12', 'none', 90, null, 'Planned $90', 90],
     ['2026-09-12', 'posted-equal', 90, 'Paid', 'Paid $90', 90],
-    ['2026-10-12', 'posted-differs', 90, null, '$90, payment not confirmed', 40]]),
-  'unconfirmed 120: plan, no check; posted 90 = 90: "Paid $90" + check; posted 40 vs 90: no check, not confirmed', JSON.stringify(got));
+    ['2026-10-12', 'none', 90, null, 'Planned $90', 90]]),
+  'outside coverage Aug 12: plan, no check; posted 90 = 90: "Paid $90" + check; posted 40 below plan: plan, no check', JSON.stringify(got));
   // What a sighted reader sees (Atlas 7045795702): with the accessible names removed, the confirmed row has a check
   // and the pending and differing rows have none.
   ok(c['2026-09-12'].visible.includes('\u2713') && !c['2026-08-12'].visible.includes('\u2713') && !c['2026-10-12'].visible.includes('\u2713')
     && c['2026-09-12'].visible !== c['2026-08-12'].visible,
   'visibly: a check on the confirmed row only, none on the pending or differing row', JSON.stringify([c['2026-08-12'].visible, c['2026-09-12'].visible]));
   // Atlas's probe: a pending payment (status pending, actual null) the ledger matched: no check until it posts, the plan.
+  // The history basis distinguishes a confirmed schedule amount from a confirmed payment.
+  // The September observation window never promotes the August debit to a posted history amount.
+  const history = new Map(rec.billHistory.hydro.map(entry => [entry.date, entry]));
+  const basis = ['2026-08-12', '2026-09-12', '2026-10-12', '2026-11-12']
+    .map(date => [history.get(date)?.amountBasis, history.get(date)?.paidConfirmed]);
+  ok(JSON.stringify(basis) === JSON.stringify([
+    ['schedule', false], ['posted-actual', true], ['schedule', false], ['schedule', false]]),
+    'history basis withholds payment confirmation outside coverage and on unmatched or future bills', JSON.stringify(basis));
+  ok(c['2026-08-12'].visible.includes('Due Aug 12') && c['2026-10-12'].visible.includes('Due Oct 12')
+    && !c['2026-09-12'].visible.includes('Due '),
+    'the unpaid dates read Due and the posted row has no Due line');
+  // A posted receipt on the first covered day qualifies. The earlier August debit still does not.
+  const boundary = hydroWorld(F, false, false, '2026-09-12');
+  const firstCovered = boundary.billHistory.hydro.find(entry => entry.date === '2026-09-12');
+  ok(firstCovered?.amount === 90 && firstCovered.amountBasis === 'posted-actual' && firstCovered.paidConfirmed,
+    'the evidence window includes its first day', JSON.stringify(firstCovered));
+  const u = hydroCards(hydroWorld(F, true, false, undefined, true))['2026-10-12'];
+  ok(u && u.check === false && u.name === 'Planned $90', 'an untied pending payment: no check, the planned amount', JSON.stringify(u));
+  // OD-089: tied by the bill's history, the pending 90 counts as paid, once, with no pending mark.
   const p = hydroCards(hydroWorld(F, true))['2026-10-12'];
-  ok(p && p.evidence === 'pending' && p.paidState === 'paid' && p.check === false && p.name === 'Planned $90',
-    'a pending matched payment: no check, the planned amount', JSON.stringify(p));
-  // Owner (7046237901): a posted overpayment is compared with the PLAN, not the count that already took it up:
-  // plan 90, posted 120, counted 120 is 'posted-differs', no check, until Grok Bot verifies it.
+  ok(p && p.paidState === 'paid' && p.check === true && p.name === 'Paid $90' && p.shown === 90 && !p.visible.includes('sc-pend'),
+    'a tied pending payment: paid at 90 with the check, no pending mark', JSON.stringify(p));
+  // A posted overpayment is still compared with the PLAN ('posted-differs', 7046237901); PATCH-TICK: the count already holds
+  // the posted 120 (counted row 120 = posted 120), so it is paid: "Paid $120" with the check. Hand: counted 120 (excess 30).
   const over = hydroCards(hydroWorld(F, false, true))['2026-10-12'];
-  ok(over && over.evidence === 'posted-differs' && over.check === false && over.shown === 120 && over.name === '$120, payment not confirmed',
-    'a posted overpayment (plan 90, posted 120): $120 counted, no check, named "$120, payment not confirmed" (never "Planned $120")', JSON.stringify(over && { e: over.evidence, shown: over.shown, check: over.check, name: over.name }));
-  // The bill sheet's check follows the same rule (billHistory paidConfirmed): only Sep (posted 90 = plan 90).
+  ok(over && over.evidence === 'posted-differs' && over.check === true && over.shown === 120 && over.name === 'Paid $120',
+    'a posted overpayment (plan 90, posted 120): $120 counted, "Paid $120" with the check (PATCH-TICK), still posted-differs (never "Planned $120")', JSON.stringify(over && { e: over.evidence, shown: over.shown, check: over.check, name: over.name }));
+  // The bill sheet's check follows the same rule (billHistory paidConfirmed): Sep (posted 90 = plan 90) and Oct (counted 120 = posted 120).
   const sheetRec = hydroWorld(F, false, true);
   const conf = Object.fromEntries((sheetRec.billHistory.hydro || []).map(e => [e.date, e.paidConfirmed]));
-  ok(conf['2026-08-12'] === false && conf['2026-09-12'] === true && conf['2026-10-12'] === false,
-    'billHistory paidConfirmed: unconfirmed 120 no, posted 90 = plan yes, posted 120 over plan no', JSON.stringify(conf));
+  ok(conf['2026-08-12'] === false && conf['2026-09-12'] === true && conf['2026-10-12'] === true,
+    'billHistory paidConfirmed: unobserved Aug no, posted 90 = plan yes, posted 120 counted 120 yes (PATCH-TICK)', JSON.stringify(conf));
   const sheetHtml = sheetOf(sheetRec, '2026-10-12');
   const hist = sheetHtml.split('<li>').slice(1);
-  ok(!sheetHtml.split('stack-sheet-hist')[0].includes('\u2713') && hist.length === 2
-    && hist.filter(li => li.includes('\u2713')).length === 1 && hist.find(li => li.includes('\u2713')).includes('$90'),
-    'bill sheet: no check on the over-plan headline or the unconfirmed past one; the confirmed $90 keeps its check', sheetHtml);
+  ok(/<div class="stack-sheet-big stack-n">\$120<\/div><span class="stack-sheet-check" role="img" aria-label="Paid">\u2713<\/span>/.test(sheetHtml.split('stack-sheet-hist')[0])
+    && hist.length === 2 && hist.filter(li => li.includes('\u2713')).length === 1 && hist.find(li => li.includes('\u2713')).includes('$90'),
+    'bill sheet: the counted $120 headline carries its check (PATCH-TICK); history: the confirmed Sep $90 keeps its check, unobserved Aug none', sheetHtml);
   // No matched payment: no check.
   const n = hydroCards(hydroWorld(F, false))['2026-11-12'] || hydroCards(hydroWorld(F, false))[Object.keys(hydroCards(hydroWorld(F, false))).pop()];
   ok(n && n.evidence === 'none' && n.check === false && n.name === 'Planned $90', 'no matched payment: the plan, no check', JSON.stringify(n));
@@ -247,10 +278,13 @@ console.log('4. Mutants are caught');
 {
   // The marker calls a differing posted payment equal: the plan would be named as the payment.
   const allEqual = compile(replaceOnce(SOURCE, "      return posted === cents && posted === stackBillPlannedCents(row) ? 'posted-equal' : 'posted-differs';", "      return 'posted-equal';", 'all equal'), 'all-equal');
-  ok(hydroCards(hydroWorld(allEqual, false))['2026-10-12'].check === true, 'calling a differing payment equal is caught (the plan gets a check)');
+  // The posted 40 below plan is no longer a posted-actual row, so the mutant is read on the overpaid world: the shipped
+  // 'posted-differs' would be called 'posted-equal'.
+  ok(hydroCards(hydroWorld(allEqual, false, true))['2026-10-12'].evidence === 'posted-equal', 'calling a differing payment equal is caught (the overpayment is called equal to the plan)');
   // The marker compares with the counted amount only: an overpayment the count took up gets the check.
   const countedOnly = compile(replaceOnce(SOURCE, "posted === cents && posted === stackBillPlannedCents(row) ?", "posted === cents ?", 'counted only'), 'counted-only');
-  ok(hydroCards(hydroWorld(countedOnly, false, true))['2026-10-12'].check === true, 'comparing with the counted amount only is caught (an overpayment gets the check)');
+  // PATCH-TICK already checks the counted overpayment, so the mutant is caught by its evidence: equal to the count, not the plan.
+  ok(hydroCards(hydroWorld(countedOnly, false, true))['2026-10-12'].evidence === 'posted-equal', 'comparing with the counted amount only is caught (an overpayment is called equal)');
   // The page checks every matched payment: the pending and differing rows gain a check.
   const file = path.join(__dirname, '..', 'public', 'stack-cards.js');
   // The pending mark gives way and every matched payment gets the check (pending and unconfirmed rows gain one).
@@ -261,8 +295,9 @@ console.log('4. Mutants are caught');
   const m = box.module.exports.buildCardsHTML ? box.module.exports : box.window.StackCards;
   const render = (view, kind) => m.buildCardsHTML({ data: {}, plan: {}, recommendation: { payPeriodViews: [view] },
     selectedPeriodKey: view.start, Forecast: {} }).split('data-stack-card="' + kind + '"')[1].split('</details>')[0];
-  const mc = hydroCards(hydroWorld(F, true), render);
-  ok(mc['2026-10-12'].check === true && mc['2026-08-12'].check === true, 'checking every matched payment is caught (pending and unconfirmed rows gain a check)');
+  const mc = hydroCards(hydroWorld(F, true, false, undefined, true), render);
+  // Only the untied pending Oct row has a matched payment, so only it can gain the mutant's check.
+  ok(mc['2026-10-12'].check === true && mc['2026-11-12']?.check !== true, 'checking every matched payment is caught (the untied pending row gains a check)');
 }
 
 {
@@ -274,10 +309,49 @@ console.log('4. Mutants are caught');
   require('vm').createContext(ctx);
   for (const f of ['shell', 'waterfall', 'cards', 'credit']) require('vm').runInContext(read(`public/stack-${f}.js`), ctx);
   require('vm').runInContext(replaceOnce(read('public/stack-sheet.js'), '${ePaid && e.paidConfirmed === true ? CHECK', '${ePaid ? CHECK', 'sheet paid only'), ctx);
-  const rec = hydroWorld(F, false, true);
-  const v = rec.payPeriodViews.find(p => (p.bills || []).some(b => b.id === 'hydro' && b.date === '2026-10-12'));
-  const html = ctx.StackSheet.html({ recommendation: rec, selectedPeriodKey: v.start, data: { meta: { asOf: '2026-12-31' } }, Forecast: {} }, 'bill:hydro@2026-10-12') || '';
-  ok(html.split('<li>').slice(1).filter(li => li.includes('\u2713')).length === 2, 'a sheet that checks every paid occurrence is caught (the unconfirmed one gains a check)');
+  // The Nov sheet on the untied pending-Oct world: its history holds Oct (seen, pending, not confirmed); shipped draws
+  // no check, the mutant one.
+  const rec = hydroWorld(F, true, false, undefined, true);
+  const v = rec.payPeriodViews.find(p => (p.bills || []).some(b => b.id === 'hydro' && b.date === '2026-11-12'));
+  const html = ctx.StackSheet.html({ recommendation: rec, selectedPeriodKey: v.start, data: { meta: { asOf: '2026-12-31' } }, Forecast: {} }, 'bill:hydro@2026-11-12') || '';
+  ok(html.split('<li>').slice(1).filter(li => li.includes('\u2713')).length === 1, 'a sheet that checks every paid occurrence is caught (the unconfirmed pending one gains a check)');
+}
+
+
+// PARTIAL2 and amendment 3.1-3: distinct linked parts count once for this occurrence.
+// The extra rule sees the first receipt again, but it does not create a third leg.
+{
+  const due = '2026-10-12';
+  const splitRule = { settlesWhen: 'two-leg-sum', sameAccountSplitLegs: true, payeeMatchMode: 'exact' };
+  const w = H.baseWorld();
+  w.bills = [{ id: 'hydro', label: 'Invented hydro', payee: 'Invented hydro', amount: 90,
+    frequency: 'monthly', day: 12, confidence: 'confirmed', rule: splitRule }];
+  const receipt = (id, amount, originalName) => H.lm({ id, date: due, amount, originalName,
+    payee: 'Invented hydro', category: 'Utilities', account: 'chequing-a' });
+  w.transactions = [receipt(510001, 40, 'Invented hydro first receipt'),
+    receipt(510002, 50, 'Invented hydro second receipt')];
+  w.identityRules.push({ ...splitRule, eventId: 'hydro', atlasAccountId: 'chequing-a', direction: 'debit',
+    payeePattern: 'Invented hydro', originalNamePattern: 'Invented hydro first receipt' });
+
+  const { plan, packet, error } = H.observe(w);
+  if (error) throw error;
+  plan.bills.find(bill => bill.id === 'hydro').amountFixed = true;
+  const links = packet.representedActuals.filter(link => link.id === 'hydro' && link.date === due && !link.pending);
+  const linkEvidence = links.map(link => [link.actual, link.transactionIds?.length, new Set(link.transactionIds).size]);
+  ok(JSON.stringify(linkEvidence) === JSON.stringify([[90, 2, 2]]),
+    'one represented actual from two distinct linked receipts, 40 + 50 = 90', JSON.stringify(linkEvidence));
+
+  const rec = F.recommend(plan, w.asOf, { currentPeriodActuals: packet });
+  const occurrences = rec.billHistory.hydro.filter(entry => entry.date === due);
+  const history = occurrences.map(entry => [entry.amount, entry.amountBasis, entry.paidConfirmed]);
+  ok(JSON.stringify(history) === JSON.stringify([[90, 'posted-actual', true]]),
+    'the split posts one confirmed $90 bill-history occurrence', JSON.stringify(history));
+  const card = hydroCards(rec)[due];
+  ok(card?.shown === 90 && card.check && card.name === 'Paid $90' && !card.visible.includes('Due '),
+    'the split card counts $90 with a Paid check', JSON.stringify(card));
+  const sheetHeadline = sheetOf(rec, due).split('stack-sheet-hist')[0];
+  ok(sheetHeadline.includes('$90') && sheetHeadline.includes('stack-sheet-check'),
+    'the split sheet shows the confirmed $90', sheetHeadline);
 }
 
 console.log(failures ? `\n${failures} of ${checks} FAILED` : `\nAll ${checks} stack bill part checks passed`);

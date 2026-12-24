@@ -86,7 +86,7 @@ const holds = s => completed(s).length >= 3
 
   console.log('5. mutants of the shell');
   const mutants = [
-    ['the withholding is not applied', '    state.recommendation = withholdUnavailableHistory(state.recommendation);\n', ''],
+    ['the withholding is not applied', 'withholdUnavailableHistory(state.recommendation)', 'state.recommendation'],
     ['a figure key (stackSummary) is kept on the withheld period', "'evidenceState',\n    'savedHistoryUnavailable']", "'evidenceState',\n    'savedHistoryUnavailable', 'stackSummary']"],
   ];
   const harnessSource = fs.readFileSync(path.join(__dirname, 'lib', 'budget-page-harness.js'), 'utf8');

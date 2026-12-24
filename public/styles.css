@@ -354,6 +354,8 @@ svg { display:block; width:100%; height:auto; overflow:visible; }
             font-size:.87rem; color:var(--text-secondary); }
 .note-box.crit { border-left-color:var(--critical); }
 .page-day-notice { margin:0; padding:10px 14px; }
+/* The Stack page is dark whatever the device theme, so its notice takes that page's ink, not the theme's grey. */
+html.stack-view .page-day-notice { color:var(--stack-ink, #f4f3ef); }
 .page-day-notice button { margin-left:8px; }
 
 /* ------------------------------------------------------- boot treatment

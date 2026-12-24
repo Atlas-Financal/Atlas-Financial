@@ -8,7 +8,8 @@ const { loadStackPage } = require('../lib/budget-page-harness');
 
 // #1802 (OD-062). On the invented simulator household, the kite savings item is dated 2026-10-21, in the middle of
 // the 10-09 to 10-22 pay period, and carries one tagged purchase. Read through the served Stack page, it stays on the
-// Savings card, with its tally and list, until two weeks after its date (11-04), then leaves. In its own period it
+// Savings card, with its tally and list, two weeks after its date (11-04) and later: a finished goal with a known tally above zero stays,
+// whatever its age (later owner rule). Without tagged spending it leaves the day after its two weeks. In its own period it
 // keeps its share (funded / needed on the row, the tally in the opened item); once it is dated before the current period it shows its tally only, as the
 // balance already reflects the spend (the #1505 money ruling). Before #1802 it left the card from 10-09.
 const SEED = 73, PURCHASE_DAY = 5;
@@ -69,9 +70,21 @@ async function proveSavingsItemTwoWeeks() {
   const loom = after.savings.items.find(item => item.id === 'commitment:loom');
   assert.equal(after.savings.totals.needed, loom.needed, 'the tally-only row is outside the card totals');
 
-  // The day after (11-05): it leaves the card.
-  const gone = await readCard(27, event);
-  assert.equal(gone.savings.items.some(item => item.id === KITE), false, 'the item leaves the card the day after its two weeks');
+  // The day after (11-05): with its tally it stays, as the same record outside the totals.
+  const kept = await readCard(27, event);
+  const keptItem = kept.savings.items.find(item => item.id === KITE);
+  assert.ok(keptItem, 'a finished goal with a tally stays after its two weeks');
+  assert.deepEqual([keptItem.saved, keptItem.needed], [null, null], 'still no share and no claim');
+  assert.equal(kept.savings.details.find(d => d.key === KITE).commitmentCost.taggedSpend.amount, purchase.cents / 100, 'and the same tally');
+  assert.equal(kept.row, 'Invented kite —');
+  assert.equal(kept.savings.totals.reasons.includes('items-two-weeks-after-date-left'), false, 'nothing left the card');
+
+  // The same goal without a tagged purchase: on the card on the last day of its two weeks, gone the day after.
+  const untagged = { ...event, rows: event.rows.map(row => ({ ...row, tags: [] })) };
+  const last = await readCard(26, untagged);
+  assert.ok(last.savings.items.some(item => item.id === KITE), 'no tally: still on the card on 11-04');
+  const gone = await readCard(27, untagged);
+  assert.equal(gone.savings.items.some(item => item.id === KITE), false, 'no tally: the item leaves the card the day after its two weeks');
   assert.equal(gone.row, null);
   assert.ok(gone.savings.totals.reasons.includes('items-two-weeks-after-date-left'));
 }

@@ -9,7 +9,7 @@
   },
   "scripts": {
     "postinstall": "node scripts/running-build.js",
-    "start": "node server.js",
+    "start": "MALLOC_ARENA_MAX=2 node --max-semi-space-size=8 server.js",
     "dev": "node server.js",
     "test": "node test/test.js",
     "scoreboard": "node scripts/acceptance-scoreboard.js"

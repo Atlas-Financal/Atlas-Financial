@@ -114,7 +114,11 @@ function checkLastVisibleDay() {
     const cold1 = await serve(freshProcess(), linked, '2026-10-14', BEFORE);
     eq(cold1.data.liveOverlay.operatingPlan, 'live', 'the invented refresh is current');
     eq([cold1.tally?.status, cold1.tally?.amount], ['known', 35], 'the tally counts the tagged purchase');
-    eq(cold1.sheet, 'Invented tagged goal Goal $100 Funded $65 Spent $35 Remaining $65 Oct 12 Invented merchant $35', 'the sheet lists it');
+    // RE-POINT (RP-SAVINGS; TL ruling 2 Dec 19, R40 Savings by name, owner decision SR2 2026-12-16, amendment 3.5 plain goal tag =
+    // paid by Savings; the rule W2f-A applied in savings-row-matches-sheet). Was Funded $65 (net share only). Hand: pool = Savings
+    //   1,000; one goal; the $35 tagged debit is on chequing-b, not a card, so the tagged-card reserve is 0. claim = 100 - 35 = 65;
+    //   net = min(65, 1,000 - 0) = 65; Funded = min(100, 65 + 35) = 100; Remaining = max(100 - 35, 0) = 65 (unchanged).
+    eq(cold1.sheet, 'Invented tagged goal Goal $100 Funded $100 Spent $35 Remaining $65 Oct 12 Invented merchant $35', 'the sheet lists it');
 
     console.log('2. After the next payday, fresh process');
     const cold2 = await serve(freshProcess(), linked, '2026-10-26', AFTER);

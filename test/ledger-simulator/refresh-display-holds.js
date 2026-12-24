@@ -24,6 +24,13 @@ if (process.env.ATLAS_SYNTHETIC_OBSERVATION_PRELOAD === '1') {
     return text === undefined ? read(file, ...args) : args[0] ? text : Buffer.from(text);
   };
   if (isMainThread) {
+    // The test server's clock is pinned. A reading moves it forward by naming its own time, so no two readings share an instant.
+    const { Server } = require('node:http'), { emit } = Server.prototype;
+    Server.prototype.emit = function (type, req, ...rest) {
+      const now = type === 'request' && req.headers['x-invented-now'];
+      if (now) process.env.ATLAS_LIVE_OVERLAY_NOW = now;
+      return emit.call(this, type, req, ...rest);
+    };
     const Pictures = require('../../scripts/retained-picture-store');
     const create = Pictures.create;
     const context = { accountMap: { ...Fixture.map, scope: 'live' },
@@ -48,19 +55,30 @@ async function proveRefreshDisplayHolds() {
       assert.equal(res.status, 200);
       return res.json();
     };
-    const packet = () => get('/assistant/current', { authorization: 'Bearer ' + Helpers.TOKEN });
+    // Evidence is ordered by its check instant (TL s22 ruling 4, scripts/server-observation-memory.js evidenceOlder): each
+    // changed reading is checked a minute after the one before it, as a real clock would have it.
+    let now = Helpers.CLOCK;
+    const packet = () => {
+      now = new Date(Date.parse(now) + 60000).toISOString();
+      return get('/assistant/current', { authorization: 'Bearer ' + Helpers.TOKEN, 'x-invented-now': now });
+    };
     const browser = async () => {
       const response = await Helpers.settledBrowserPage(site, true);
       assert.equal(response.status, 200);
       return response.json();
     };
-    let retained;
+    let retained, receipts;
     for (const [early, card, expected] of [[true, false, [planHold]], [false, true, [cardHold]], [true, true, [planHold, cardHold]]]) {
-      const payload = providerPayload(early);
+      const payload = providerPayload(early, '17:55');
       if (card) {
         const purchase = { ...payload.transactions[2], id: 92101, account_id: 2001,
           date: Fixture.AS_OF, amount: 47, payee: 'Invented purchase' };
-        payload.transactions.push(purchase, { ...purchase, id: 92102, is_pending: true, status: 'pending' });
+        // Two unlinked card rows are two purchases (TL ruling), so they hold nothing. One authorization the bank links to two
+        // posted receipts is still a replacement nobody can settle (provider-observe.js, pendingPostedAmbiguous): the card hold.
+        const linked = (transaction_id, pending_transaction_id = null) => ({ plaid_metadata: JSON.stringify({ transaction_id, pending_transaction_id }) });
+        receipts = [{ ...purchase, ...linked('invented-post-1', 'invented-pend') },
+          { ...purchase, id: 92103, ...linked('invented-post-2', 'invented-pend') }];
+        payload.transactions.push(...receipts, { ...purchase, id: 92102, is_pending: true, status: 'pending', ...linked('invented-pend') });
       }
       payload.accounts[0].balance += 777;
       mock.payload(payload);
@@ -78,7 +96,7 @@ async function proveRefreshDisplayHolds() {
       }
       assert.equal(metadata.sourceCheck.reason, 'reconciliation-not-ready');
       assert.equal(receipt.observedAt, oldAt, 'the first rejected read must rehydrate the saved picture');
-      assert.equal(receipt.attempt.checkedAt, Helpers.CLOCK);
+      assert.equal(receipt.attempt.checkedAt, now);
       assert.equal(receipt.attempt.reason, 'current-plan-withheld');
       assert.equal(receipt.attempt.qualified, false);
       assert.deepEqual(receipt.attempt.displayHolds, expected);
@@ -99,7 +117,7 @@ async function proveRefreshDisplayHolds() {
     incoming.candidate = { text: 'invented-extra' };
     const check = { ...incoming, retained: true, displayHolds: [planHold, 'invented-extra', { code: cardHold }, planHold] };
     const metadataFor = overrides => require('../../scripts/assistant-packet').buildPacket({
-      data: retained, periods: { monthly: [] }, questionsMarkdown: '', env: {}, now: Helpers.CLOCK,
+      data: retained, periods: { monthly: [] }, questionsMarkdown: '', env: {}, now,
       sourceCheck: { check: { ...check, ...overrides }, attemptedAt: incoming.attemptedAt },
     }).metadata;
     const clean = metadataFor({});
@@ -114,7 +132,10 @@ async function proveRefreshDisplayHolds() {
     const failed = await packet();
     assert.ok(!Object.hasOwn(failed.metadata.freshness.retainedRefresh.attempt, 'displayHolds'));
     mock.mode('ok');
-    mock.payload(providerPayload(false));
+    // Purchases already seen this period stay in the bank's list (TL s22 ruling 3): only the authorization has cleared.
+    const cleared = providerPayload(false, '17:55');
+    cleared.transactions.push(...receipts);
+    mock.payload(cleared);
     const qualified = await packet();
     assert.equal(qualified.metadata.sourceCheck.qualified, true);
     assert.equal(qualified.metadata.freshness.retainedRefresh, undefined);

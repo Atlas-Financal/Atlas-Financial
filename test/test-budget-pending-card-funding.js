@@ -263,12 +263,19 @@ const excludedIdentityNegatives = [
   ['accountId-only identity', s => { const tx = s.packet.transactions[1]; tx.accountId = tx.account; delete tx.account; }],
   ['provider duplicate', s => { s.packet.transactions[1].pendingPostedDuplicate = true; }],
   ['ambiguous replacement', s => { s.packet.transactions[1].pendingPostedAmbiguous = true; }],
-  ['possible posted replacement', s => { s.packet.transactions.push({ ...s.packet.transactions[1],
-    id: 'synthetic-excluded-posted', pending: false }); }],
 ];
 for (const [name, change] of excludedIdentityNegatives) {
   const s = excludedDebit(125, interestFields); change(s);
   assert.equal(nextFunding(run(s)).contribution, null, 'excluded obligation ' + name + ' cannot prove backing');
+}
+{
+  // Amendment 3.3: an unlinked look-alike is its own row, never one with the pending charge. The card's pending 125 still backs the
+  // pending 50 + 75, and the posted 75 is not Budget spending: 1,000 pay - 200 bill - 150 later bill - 25 minimum - 300 groceries = 325.
+  const s = excludedDebit(125, interestFields);
+  s.packet.transactions.push({ ...s.packet.transactions[1], id: 'synthetic-excluded-posted', pending: false });
+  const a = run(s);
+  assert.equal(nextFunding(a).contribution, 325, 'an unlinked posted look-alike of an excluded debit keeps the proposal');
+  assert.equal(period(a, '2026-08-14').householdBudget[0].spent, 50, 'and never becomes grocery spending');
 }
 for (const treatment of ['confirmed-settled', 'presumed-settled-for-current-forecast']) {
   const s = excludedDebit(50, interestFields);
@@ -384,7 +391,6 @@ const negatives = [
   ['stale coverage', s => { s.packet.coverageThrough = '2026-08-19'; }],
   ['stale observation', s => { s.packet.observationAsOf = '2026-08-19'; }],
   ['missing transaction evidence', s => { delete s.packet.transactions; }],
-  ['possible replacement', s => { s.packet.transactions.push({ ...s.packet.transactions[0], id: 'synthetic-posted', pending: false }); }],
   ['provider duplicate flag', s => { s.packet.transactions[0].pendingPostedDuplicate = true; }],
   ['ambiguous directed replacement', s => { s.packet.transactions[0].pendingPostedAmbiguous = true; }],
   ['missing protected cost amount', s => { delete s.data.plan.commitments[0].amount; }],
@@ -396,5 +402,15 @@ for (const [name, change] of negatives) {
   const result = nextFunding(run(s));
   assert.equal(result.status, 'unavailable', name);
   assert.equal(result.contribution, null, name + ' cannot release savings');
+}
+{
+  // Amendment 3.3: "unlinked look-alikes stay separate". Two purchases of 50 count 100 of the 300 groceries, whose hold stays 300, so
+  // the next period's proposal is the 325 worked out above.
+  const s = state();
+  s.packet.transactions.push({ ...s.packet.transactions[0], id: 'synthetic-posted', pending: false });
+  const a = run(s);
+  assert.equal(nextFunding(a).contribution, 325, 'an unlinked look-alike is a second purchase and keeps the proposal');
+  assert.deepEqual([period(a, '2026-08-14').householdBudget[0].spent, period(a, '2026-08-14').householdBudget[0].hold], [100, 300],
+    'both purchases count, inside the hold');
 }
 console.log('PASS pending-card Budget funding: complete per-card pending obligations including excluded issuer charges, known unambiguous backing, identity/settlement/split/transfer/credit controls, pending/posted conservation, no double count, minimum, interest, utilization and fail-closed negatives');

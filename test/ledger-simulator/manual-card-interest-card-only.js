@@ -1,8 +1,10 @@
 'use strict';
 // #2255 (#2126 follow-up, LEAD 15 ruling 2026-12-03 00:35 UTC; Grok Bot Rule 17):
 // An interest charge on a manual (pay-down-only, manual_accounts) card counts on
-// that card only — never in Budget spending, the Budget hold, the planned close,
-// or Surplus, and never as unexpected purchase activity.
+// that card only — never in Budget spending or the Budget hold, and never as
+// unexpected purchase activity. It counts once, on that card, and lowers the
+// planned close and Surplus by its full amount (#2126). One card has one hold
+// (amendment 3.8): the larger of what it was charged and its minimum.
 //
 // Unlike test/ledger-simulator/pay-down-interest-card-only.js (linked Plaid card
 // with syncEvidence 'proven') and test/ledger-simulator/card-interest-card-only.js
@@ -17,6 +19,13 @@
 // Hand-computed expectations:
 //   - With 25 minimum due:  hold 150, close 500 + 1000 - 25 - 150 = 1325, surplus 1000 - 25 - 150 = 825
 //   - With no minimum due:  hold 150, close 500 + 1000 - 150 = 1350,      surplus 1000 - 150 = 850
+//   - Interest 30, minimum 25 or none:  card hold 30,  close 1500 - 150 - 30 = 1320,  surplus 1000 - 150 - 30 = 820
+//   - Interest 200, minimum 25 or none: card hold 200, close 1500 - 150 - 200 = 1150, surplus 1000 - 150 - 200 = 650
+//   - Interest 30, minimum 25, 60 paid from Bills: on a pay-down card all cash from Bills comes off (amendment 3.11), and the 30 lies
+//     inside the 60: close 1500 - 150 - 60 = 1290, surplus 1000 - 150 - 60 = 790
+//   - Purchase 200 in Groceries: Budget 200, and the 200 covers the minimum: close 1500 - 200 = 1300, surplus 1000 - 200 = 800
+//   - Purchase 30 without a category: the household budget is one pot, the larger of plan and spending (amendment 3.7): max(150, 30) = 150,
+//     and the 30 covers the minimum: close 1500 - 150 = 1350, surplus 1000 - 150 = 850
 const assert = require('node:assert/strict');
 const Live = require('../../scripts/live-plan');
 const { loadStackPage, stripMarkup } = require('../lib/budget-page-harness');
@@ -147,13 +156,13 @@ async function verifyManualCard({ cardId, minimumDate, expectedMin, expectedClos
   assertManualCardSyncBoundary(control, cardId + ' control');
 
   // 1. All four qualifying interest forms stay on the manual card only: out of Budget
-  //    spending, hold, close, and Surplus; never unexpected activity; recorded once on
-  //    the card's own ledger and carried once in its balance.
-  for (const [label, extra, amount] of [
-    ['description "Interest charged" filed under Groceries', { category_name: 'Groceries', original_name: 'Interest charged' }, 30],
-    ['description "FINANCE CHARGE", uncategorised', { original_name: 'FINANCE CHARGE' }, 30],
-    ['interest category with neutral description', { category_name: 'Interest Charge', original_name: 'Invented bank' }, 30],
-    ['large interest charge exceeding Groceries allowance', { category_name: 'Groceries', original_name: 'Interest charged' }, 200],
+  //    spending and hold; never unexpected activity; recorded once on the card's own
+  //    ledger, carried once in its balance and taken once off the close and Surplus.
+  for (const [label, extra, amount, close, surplus] of [
+    ['description "Interest charged" filed under Groceries', { category_name: 'Groceries', original_name: 'Interest charged' }, 30, 1320, 820],
+    ['description "FINANCE CHARGE", uncategorised', { original_name: 'FINANCE CHARGE' }, 30, 1320, 820],
+    ['interest category with neutral description', { category_name: 'Interest Charge', original_name: 'Invented bank' }, 30, 1320, 820],
+    ['large interest charge exceeding Groceries allowance', { category_name: 'Groceries', original_name: 'Interest charged' }, 200, 1150, 650],
   ]) {
     const tag = `${cardId} (${label})`;
     const got = await readManualCard(cardId, [cardRow(amount, extra)], { minimumDate });
@@ -164,8 +173,8 @@ async function verifyManualCard({ cardId, minimumDate, expectedMin, expectedClos
       tag + ': no Other Spending amount or hold added'
     );
     assert.equal(got.view.budgetHold, 150, tag + ': Budget hold stays 150');
-    assert.equal(got.view.plannedPeriodClose, expectedClose, tag + ': planned close unchanged');
-    assert.equal(got.view.stackSummary.surplus.amount, expectedSurplus, tag + ': Surplus unchanged');
+    assert.equal(got.view.plannedPeriodClose, close, tag + ': planned close after the interest, once');
+    assert.equal(got.view.stackSummary.surplus.amount, surplus, tag + ': Surplus after the interest, once');
     assert.equal(got.coverage.issues.length, 0, tag + ': card coverage stays ready');
     assert.equal(got.coverage.unconfirmedCards, undefined, tag + ': interest is not unexpected activity');
     assert.doesNotMatch(
@@ -188,7 +197,7 @@ async function verifyManualCard({ cardId, minimumDate, expectedMin, expectedClos
     );
     assert.equal(got.line.balance.amount, 400 + amount, tag + ': manual card balance carries the interest once');
     assert.equal(got.line.target.amount, expectedMin, tag + ': card target stays on minimum (no double deduction)');
-    assert.equal(got.line.deduction.amount, expectedMin, tag + ': card deduction stays on minimum (no double deduction)');
+    assert.equal(got.line.deduction.amount, amount, tag + ': card deduction is the interest, which is more than the minimum (no double deduction)');
     assertManualCardSyncBoundary(got, tag);
   }
 
@@ -205,7 +214,7 @@ async function verifyManualCard({ cardId, minimumDate, expectedMin, expectedClos
     assert.equal(paid.view.budgetHold, 150, tag + ': Budget hold still 150');
     assert.equal(paid.view.predictedEndingBalanceTerms.manualCardPaymentBeyondMinimum, 35, tag + ': 60 - 25 = 35 beyond minimum kept');
     assert.equal(paid.view.plannedPeriodClose, expectedClose - 35, tag + ': planned close drops by 35 only (1325 - 35 = 1290)');
-    assert.equal(paid.view.stackSummary.surplus.amount, expectedSurplus, tag + ': Surplus unchanged at 825');
+    assert.equal(paid.view.stackSummary.surplus.amount, 790, tag + ': Surplus 1000 - 150 - 60 = 790, the 30 is inside the 60');
     assert.equal(paid.coverage.issues.length, 0, tag + ': coverage stays ready');
     assert.equal(paid.coverage.unconfirmedCards, undefined, tag + ': no unexpected card activity');
     assert.equal(paid.line.transactions.length, 1, tag + ': interest row recorded once on the card');
@@ -222,8 +231,8 @@ async function verifyManualCard({ cardId, minimumDate, expectedMin, expectedClos
   );
   assert.equal(overAllowance.groceries.spent, 200, cardId + ' control (200 Groceries purchase): counts in Groceries');
   assert.equal(overAllowance.view.budgetHold, 200, cardId + ' control (200 Groceries purchase): raises Budget hold to 200');
-  assert.equal(overAllowance.view.plannedPeriodClose, expectedClose - 50, cardId + ' control (200 Groceries purchase): close drops by 50');
-  assert.equal(overAllowance.view.stackSummary.surplus.amount, expectedSurplus - 50, cardId + ' control (200 Groceries purchase): Surplus drops by 50');
+  assert.equal(overAllowance.view.plannedPeriodClose, 1300, cardId + ' control (200 Groceries purchase): close 1500 - 200');
+  assert.equal(overAllowance.view.stackSummary.surplus.amount, 800, cardId + ' control (200 Groceries purchase): Surplus 1000 - 200');
   assert.match(overAllowance.groceriesSheetText, /\$200/, cardId + ' control (200 Groceries purchase): listed on Groceries sheet');
   assert.equal(overAllowance.line.transactions[0].kind, 'charge', cardId + ' control (200 Groceries purchase): card row is charge, not interest');
   assert.ok(
@@ -237,9 +246,9 @@ async function verifyManualCard({ cardId, minimumDate, expectedMin, expectedClos
     { minimumDate }
   );
   assert.equal(uncategorised.other?.spent, 30, cardId + ' control (uncategorised purchase): lands in Other Spending');
-  assert.equal(uncategorised.view.budgetHold, 180, cardId + ' control (uncategorised purchase): raises Budget hold to 180');
-  assert.equal(uncategorised.view.plannedPeriodClose, expectedClose - 30, cardId + ' control (uncategorised purchase): close drops by 30');
-  assert.equal(uncategorised.view.stackSummary.surplus.amount, expectedSurplus - 30, cardId + ' control (uncategorised purchase): Surplus drops by 30');
+  assert.equal(uncategorised.view.budgetHold, 150, cardId + ' control (uncategorised purchase): the Budget hold stays 150, the larger of plan 150 and spending 30');
+  assert.equal(uncategorised.view.plannedPeriodClose, 1350, cardId + ' control (uncategorised purchase): close 1500 - 150');
+  assert.equal(uncategorised.view.stackSummary.surplus.amount, 850, cardId + ' control (uncategorised purchase): Surplus 1000 - 150');
   assert.equal(uncategorised.line.transactions[0].kind, 'movement-unconfirmed', cardId + ' control (uncategorised purchase): card row is unconfirmed movement, not interest');
   assert.ok(
     uncategorised.coverage.unconfirmedCards?.some(c => c.cardId === cardId && c.codes.includes('coverage-pay-down-card-activity-unexpected')),

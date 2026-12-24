@@ -91,8 +91,15 @@ for (const spent of [0, 31.47, 215, 278.63]) {
   const f = fixture('2026-10-10', spent), period = current(f);
   const fuel = period.householdBudget.find(row => row.id === 'fuel');
   assert.equal(fuel.hold, Math.max(215, spent), 'actual fulfills the hold once, including overspend');
-  assert.equal(period.budgetHold, round(280 + Math.max(215, spent)));
-  assert.equal(period.balanceAfterDeductions, round(3000 - 280 - Math.max(215, spent)));
+  // Owner amendment 3.7, one pot: the period's household deduction is max(total budgeted, total spent), not the sum of each row's
+  // own larger figure. By hand: planned 220 + 215 + 60 = 495; all spending here is fuel, so the total spent is `spent`. Fuel over
+  // its 215 takes the excess from the room the other rows leave, never on top of the plan total.
+  const plannedTotal = 220 + 215 + 60, deduction = Math.max(plannedTotal, spent);
+  assert.equal(period.budgetHold, round(deduction), 'the total hold is the larger of the planned total and the total spent');
+  assert.equal(period.balanceAfterDeductions, round(3000 - deduction));
+  const lent = Math.max(0, spent - 215);
+  assert.equal(period.householdBudget.find(row => row.id === 'groceries').hold, round(220 - lent),
+    'the fuel overspend is lent from the groceries room, not added to the total');
 }
 
 const f = fixture('2026-10-10'), published = advice(f), prior = advice(legacy(f));

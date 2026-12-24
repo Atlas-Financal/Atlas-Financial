@@ -7,6 +7,8 @@
  * (BILLS). Live as-of advance merges still-qualifying Dale-gated /
  * existing opening names (in-window, carried-once, or prepaid) so
  * Budget Bills stay Paid; identity rediscovery remains additive.
+ * Noble's name alone no longer rediscovers its bill: the debit needs the
+ * bill's Lunch Money recurring link (OD-016, OD-050).
  * tdcc has no chequing TFR-TO C/C identity: chequing TFR-TO C/C is
  * already travel/cashback/tdcc card-side identity and must not invent
  * Emerald. Not card-paid standing. Synthetic observe fixtures (L-006);
@@ -132,7 +134,8 @@ function payload(txs) {
       { id: 11, name: 'Sewage and waste management', is_income: false, exclude_from_totals: false },
       { id: 12, name: 'Payment Transfer', is_income: false, exclude_from_totals: true },
     ],
-    transactions: txs || [],
+    // The invented amounts are Canadian dollars; the page counts no debit whose currency is not stated.
+    transactions: (txs || []).map(row => ({ currency: 'cad', ...row })),
   };
 }
 
@@ -152,6 +155,14 @@ function nobleTx(extra) {
     is_pending: false, payee: 'Noble Dispo', original_name: 'Noble Dispo',
     category_id: 11,
   }, extra || {});
+}
+
+// The agreed evidence for Noble: the bill's own recurring item id and the exact tag.
+const VERIFIED_TAG = [{ id: 990002, name: 'bill verified' }];
+function linkedNobleTx(extra) {
+  return nobleTx(Object.assign({
+    recurring_id: Number(rulesFor(NOBLE_ID)[0].lunchMoneyRecurringIds[0]), tags: VERIFIED_TAG,
+  }, extra || {}));
 }
 
 function helocTx(extra) {
@@ -333,7 +344,29 @@ console.log('\n=== 6. Noble Dispo actual leaves Other residual via represented-b
   ok(unmatchedCls && unmatchedCls.kind !== 'bill' && unmatchedCls.householdSpending === true,
     'unmatched Noble Dispo remains household spend (Other residual path)',
     unmatchedCls && `${unmatchedCls.kind}:${unmatchedCls.categoryId}`);
-  const report = observeWith(identity, [nobleTx()]);
+  // OD-016: a bill reads paid only from Lunch Money's own recurring match. The name alone,
+  // or the name with the 'bill verified' tag and no link, settles nothing and stays spending,
+  // also when the amount is exactly the planned 95.85.
+  for (const [label, extra, amount] of [
+    ['by name only', {}, NOBLE_OBS],
+    ['with the tag and no link', { tags: VERIFIED_TAG }, NOBLE_OBS],
+    ['by name only at the planned amount', { amount: NOBLE_PLANNED }, NOBLE_PLANNED],
+  ]) {
+    const named = observeWith(identity, [nobleTx(extra)]);
+    ok(!(named.representedEventCandidates || []).some(c => c && c.id === NOBLE_ID)
+        && !((named.currentPeriodActuals || {}).representedActuals || []).some(r => r && r.id === NOBLE_ID),
+      `Sep 18 Noble Dispo ${label} does not settle noble-garbage (OD-016)`);
+    const namedTx = ((named.currentPeriodActuals || {}).transactions || [])
+      .find(tx => tx && tx.date === NOBLE_DUE && near(tx.amount, amount));
+    const namedCls = namedTx && F.classifyCurrentPeriodTransaction(namedTx, canonical.plan, {
+      currentPeriodActuals: named.currentPeriodActuals,
+    });
+    ok(namedCls && namedTx.representedBill !== true && namedCls.kind !== 'bill'
+        && namedCls.householdSpending === true,
+      `Sep 18 Noble Dispo ${label} stays household spend`);
+  }
+  // OD-016 and OD-050: the linked debit pays the bill in full at the posted 90.11, not the planned 95.85.
+  const report = observeWith(identity, [linkedNobleTx()]);
   const hit = (report.representedEventCandidates || [])
     .find(c => c && c.id === NOBLE_ID && c.date === NOBLE_DUE);
   ok(hit && hit.postingDate === NOBLE_DUE
@@ -341,13 +374,13 @@ console.log('\n=== 6. Noble Dispo actual leaves Other residual via represented-b
       && hit.amountNotUsed === true
       && hit.atlasAccountId === 'chequing-b'
       && near(hit.observedAmount, NOBLE_OBS),
-    'Sep 18 Noble Dispo on chequing-b settles noble-garbage as same-day');
+    'Sep 18 linked Noble Dispo on chequing-b settles noble-garbage as same-day (OD-016)');
   const row = ((report.currentPeriodActuals || {}).representedActuals || [])
     .find(r => r && r.id === NOBLE_ID && r.date === NOBLE_DUE);
   ok(row && row.transactionId && near(row.actual, NOBLE_OBS),
     'representedActuals carries the observed Noble debit against noble-garbage');
   const matchedTx = ((report.currentPeriodActuals || {}).transactions || [])
-    .find(tx => tx && String(tx.id) === String(row.transactionId));
+    .find(tx => tx && row && String(tx.id) === String(row.transactionId));
   ok(matchedTx && matchedTx.representedBill === true, 'the Noble tx is flagged representedBill');
   const cls = F.classifyCurrentPeriodTransaction(matchedTx, canonical.plan, {
     currentPeriodActuals: report.currentPeriodActuals,
@@ -358,6 +391,11 @@ console.log('\n=== 6. Noble Dispo actual leaves Other residual via represented-b
   const wrongAccount = observeWith(identity, [nobleTx({ id: 42111, account_id: 1001 })]);
   ok(!(wrongAccount.representedEventCandidates || []).some(c => c && c.id === NOBLE_ID),
     'Noble Dispo on Chequing A does not settle the WEEKLY identity');
+  // OD-043, OD-050: the linked money may leave Bills or Weekly spend, and no other account.
+  const settledFrom = accountId => (observeWith(identity, [linkedNobleTx({ account_id: accountId })])
+    .representedEventCandidates || []).filter(c => c && c.id === NOBLE_ID && c.date === NOBLE_DUE).length;
+  ok(settledFrom(1001) === 1 && settledFrom(1003) === 0,
+    'linked Noble Dispo settles from Chequing A too, never from Savings (OD-043)');
   const wrongPayee = observeWith(identity, [nobleTx({
     id: 42112, payee: 'UNKNOWN DEBIT', original_name: 'UNKNOWN DEBIT',
   })]);
@@ -439,7 +477,7 @@ console.log('\n=== 9. live as-of advance keeps qualifying Dale-gated prepaid nam
     'live Budget does not invent cardPaid on these rows');
 
   const billsBefore = JSON.parse(JSON.stringify(canonical.plan.bills || []));
-  const rediscovered = overlay(identity, [nobleTx(), helocTx()]);
+  const rediscovered = overlay(identity, [linkedNobleTx(), helocTx()]);
   const next = (rediscovered.data.plan.opening
     && rediscovered.data.plan.opening.representedEvents) || [];
   ok(named(next, NOBLE_ID, NOBLE_DUE) && named(next, HELOC_ID, HELOC_DUE),
@@ -450,6 +488,11 @@ console.log('\n=== 9. live as-of advance keeps qualifying Dale-gated prepaid nam
   ok(actuals.some(r => r && r.id === NOBLE_ID && r.date === NOBLE_DUE)
       && actuals.some(r => r && r.id === HELOC_ID && r.date === HELOC_DUE),
     'identity txs populate representedActuals for noble-garbage and heloc');
+  const nameOnly = overlay(identity, [nobleTx(), helocTx()]);
+  const nameOnlyActuals = ((nameOnly.report && nameOnly.report.currentPeriodActuals) || {}).representedActuals || [];
+  ok(!nameOnlyActuals.some(r => r && r.id === NOBLE_ID)
+      && nameOnlyActuals.some(r => r && r.id === HELOC_ID && r.date === HELOC_DUE),
+    'Noble by name alone is not rediscovered; heloc beside it still is (OD-016)');
   ok(!actuals.some(r => r && r.id === TDCC_ID),
     'chequing evidence does not invent tdcc representedActuals');
   const chequingOnly = overlay(identity, [tdccChequingTx()]);

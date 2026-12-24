@@ -79,13 +79,13 @@ function keysIn(value, found = new Set()) {
   assert.deepEqual(row(ownerNoGoal, 'Invented loom').completed, { trust: 'calculated' });
   ok(true, 'owner-closed goals: Completed on both rows as on the card; an owner-closed goal is Completed with or without a goal amount');
 
-  // 4. Unqualified: a date-finished completion with no published goal amount is not a badge on the card (stack-cards.js prints
-  //    Completed for a listed row only with a numeric plannedCost), so it is not a fact here.
+  // 4. No goal amount: the card still badges a date-finished completion Completed (a dash stands for the unknown amount; ruling of
+  //    2026-12-21), so the packet carries the same fact at its published trust, still with no amount.
   for (const planned of [undefined, null, NaN, 'x', Infinity]) {
     const out = edited(finished, savings => { savings.details.find(d => d.key === 'commitment:kite').completed.plannedCost = planned; });
-    assert.equal(row(out, 'Invented kite').completed, null, 'unqualified completion (' + String(planned) + ')');
+    assert.deepEqual(row(out, 'Invented kite').completed, { trust: 'calculated' }, 'completion without a goal amount (' + String(planned) + ')');
   }
-  ok(true, 'unqualified: a date-finished completion without a published goal amount is not a Completed fact');
+  ok(true, 'no goal amount: a date-finished completion is the Completed fact the card badges, with no amount');
 
   // 5. Not already visible: no row is created for a completion the packet does not already list.
   const unlisted = edited(finished, savings => { savings.items = savings.items.filter(item => item.id !== 'commitment:kite'); });

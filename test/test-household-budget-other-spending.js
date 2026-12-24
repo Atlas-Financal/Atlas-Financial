@@ -174,6 +174,8 @@ console.log('\n=== 2. calendar Household Budget publishes the constructed amount
   const advice = recommend(fixtureTxs);
   const active = period(advice.defaultView, 'this-pay-period');
   const next = period(advice.defaultView, 'next-pay-period');
+  // Amendment 3.7 (an open period uses the larger of budgeted and spent), one Budget: budgeted 1,862.50, spent
+  // 100 + 50 + 25 + 100 = 275. The unplanned 100 uses room the first row with room, Groceries, still had.
   const groceries = budgetRow(active, 'groceries');
   const fuel = budgetRow(active, 'fuel');
   const eating = budgetRow(active, 'restaurants');
@@ -183,8 +185,8 @@ console.log('\n=== 2. calendar Household Budget publishes the constructed amount
       && active.spendingCycle.rangeLabel === 'Aug 28–Sep 10',
     'active cycle is the independent Aug 28–Sep 10 window');
   ok(groceries && near(groceries.spent, GROCERY) && near(groceries.planned, 900)
-      && near(groceries.remaining, 800),
-    'Groceries spent is the constructed $100');
+      && near(groceries.remaining, 700),
+    'Groceries spent is the constructed $100, and it lends the $100 of Other spending: 900 - 100 - 100 = 700 left');
   ok(fuel && near(fuel.spent, FUEL), 'Fuel spent is the constructed $50');
   ok(eating && near(eating.spent, EATING), 'Eating out spent is the constructed $25');
   ok(other && other.id === 'other-spending' && other.label === 'Other spending'
@@ -218,8 +220,12 @@ console.log('\n=== 2. calendar Household Budget publishes the constructed amount
 
 console.log('\n=== 3. Other spending actual is deducted once from the waterfall ===');
 {
-  const without = recommend(fixtureTxs.filter(tx => tx.id !== 'tx-other-a' && tx.id !== 'tx-other-b'));
-  const withOther = recommend(fixtureTxs);
+  // Amendment 3.7: the Budget is the larger of all budgeted (1,862.50) and all spent. Here the named spending already
+  // equals the whole Budget: 100 + 50 + 25 + 1,687.50 = 1,862.50, so there is no room left to lend and the Other 100
+  // must come off in full, once: 1,862.50 + 100 = 1,962.50; 4,264 - 1,962.50 = 2,301.50 (2,401.50 without it).
+  const full = { ...fixtureTxs[0], id: 'tx-grocery-full', amount: 1687.50 };
+  const without = recommend([...fixtureTxs.filter(tx => tx.id !== 'tx-other-a' && tx.id !== 'tx-other-b'), full]);
+  const withOther = recommend([...fixtureTxs, full]);
   const a = period(without.defaultView, 'this-pay-period');
   const b = period(withOther.defaultView, 'this-pay-period');
   const holdWithout = PLANNED_IDS.reduce((s, id) => {
@@ -236,6 +242,10 @@ console.log('\n=== 3. Other spending actual is deducted once from the waterfall 
   ok(other && near(other.hold, OTHER_TOTAL)
       && near(b.budgetHold, roundCent(a.budgetHold + OTHER_TOTAL)),
     'Other spending actual is deducted once and added to budgetHold');
+  ok(near(a.budgetHold, 1862.50) && near(b.budgetHold, 1962.50)
+      && near(a.afterHouseholdBudget, 2401.50) && near(b.afterHouseholdBudget, 2301.50),
+    'hand figures: Budget 1,862.50 then 1,962.50, left 2,401.50 then 2,301.50',
+    [a.budgetHold, b.budgetHold, a.afterHouseholdBudget, b.afterHouseholdBudget].join(' / '));
   ok(near(b.afterHouseholdBudget, roundCent(a.afterHouseholdBudget - OTHER_TOTAL)),
     'Balance after Household Budget falls by Other spending actual');
   ok(!near(a.afterHouseholdBudget, b.afterHouseholdBudget)
@@ -416,14 +426,16 @@ console.log('\n=== 8. ATLAS-043: the alias also moves hold/waterfall figures whe
   console.log('  -- 8a. base fixture: coffee absorbed by Eating Out capacity --');
   const withCoffee = period(recommend(fixtureTxs.concat([coffeeTx])).defaultView, 'this-pay-period');
   const noCoffee = period(recommend(fixtureTxs).defaultView, 'this-pay-period');
-  ok(near(withCoffee.budgetHold, 1962.50),
-    'with coffee, budgetHold is $1,962.50 — the $30 residual hold is released, not added',
+  // Amendment 3.7: larger of budgeted 1,862.50 and spent 275 + 30 = 305, so 1,862.50.
+  // 4,264 - 1,862.50 = 2,401.50; less the 1,090 of debts (90 + 1,000) = 1,311.50.
+  ok(near(withCoffee.budgetHold, 1862.50),
+    'with coffee, budgetHold is $1,862.50 — spending inside the Budget adds nothing',
     String(withCoffee.budgetHold));
-  ok(near(withCoffee.afterHouseholdBudget, 2301.50),
-    'with coffee, Balance after Household Budget is $2,301.50',
+  ok(near(withCoffee.afterHouseholdBudget, 2401.50),
+    'with coffee, Balance after Household Budget is $2,401.50',
     String(withCoffee.afterHouseholdBudget));
-  ok(near(withCoffee.projectedEnding, 1211.50),
-    'with coffee, projected ending is $1,211.50',
+  ok(near(withCoffee.projectedEnding, 1311.50),
+    'with coffee, projected ending is $1,311.50',
     String(withCoffee.projectedEnding));
   ok(near(spentSumOf(withCoffee), RELEVANT_TOTAL + COFFEE),
     'total purchase spent is conserved at $275 + $30 = $305 across all rows',
@@ -453,9 +465,10 @@ console.log('\n=== 8. ATLAS-043: the alias also moves hold/waterfall figures whe
   ok(overOther && near(overOther.spent, OTHER_TOTAL) && near(overOther.hold, OTHER_TOTAL),
     'Other spending stays the $100 residual even when Eating Out is over budget',
     overOther && String(overOther.spent));
-  ok(near(over.budgetHold, 2042.50) && near(over.afterHouseholdBudget, 2221.50)
-      && near(over.projectedEnding, 1131.50),
-    'over-budget waterfall totals are $2,042.50 / $2,221.50 / $1,131.50: with no spare capacity the coffee $30 raises a hold on either side, so totals do not move — only the carrying row changes',
+  // Amendment 3.7: spent 100 + 50 + 280 + 100 = 530, under the 1,862.50 budgeted, so the same totals as in 8a.
+  ok(near(over.budgetHold, 1862.50) && near(over.afterHouseholdBudget, 2401.50)
+      && near(over.projectedEnding, 1311.50),
+    'over-budget waterfall totals are $1,862.50 / $2,401.50 / $1,311.50: the overspend uses room left in other rows, so totals do not move — only the carrying row changes',
     String(over.budgetHold));
   ok(near(spentSumOf(over), 530),
     'over-budget total purchase spent is conserved at $530 across all rows',

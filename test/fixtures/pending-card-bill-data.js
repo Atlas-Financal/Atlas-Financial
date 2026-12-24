@@ -6,7 +6,9 @@ module.exports = function fixture(mode = 'pending', early = false) {
   const nextPeriod = early === 'next-period';
   const asOf = nextPeriod ? '2034-10-12' : early ? '2034-11-01' : '2034-10-06';
   const opening = early && !nextPeriod ? '2034-10-18' : '2034-09-18';
-  const firstDue = nextPeriod ? '2034-10-14' : early ? '2034-11-03' : '2034-10-03';
+  // LANE-F F7: a recurring bill settles on its payee only with qualifying payment history, so the plan begins one month earlier
+  // (the same day of month) and the previous month's posted payment of the same amount is the history.
+  const firstDue = nextPeriod ? '2034-09-14' : early ? '2034-10-03' : '2034-09-03';
   const p = x.data.plan;
   x.data.meta.asOf = p.opening.asOf = opening;
   p.windowDays = 90;
@@ -32,6 +34,8 @@ module.exports = function fixture(mode = 'pending', early = false) {
     is_pending: mode !== 'posted', payee: 'Invented subscription',
     original_name: 'Invented subscription', category_name: 'Personal Care' };
   x.payload.transactions = mode === 'absent' ? [] : [tx];
+  x.payload.amountHistory = { transactionWindow: { startDate: '2034-08-01', endDate: opening, complete: true, truncated: false, hasMore: false },
+    transactions: [{ ...tx, id: 81099, is_pending: false, date: firstDue }] };
   if (mode === 'unrelated') x.payload.transactions.push({ ...tx, id: 81002,
     amount: 19.37, payee: 'Invented unrelated purchase', original_name: 'Invented unrelated purchase' });
   if (mode === 'duplicate') x.payload.transactions.push({ ...tx, id: 81002 });

@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const F = require('../public/forecast.js');
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const { sourceText } = require('./test-source-text');
 
 let failures = 0;
@@ -228,7 +229,7 @@ function independentEffect(sourceAccountId, destinationAccountId) {
 }
 
 function recommend(plan, txs, extra) {
-  return F.recommend(plan, PAYDAY, Object.assign({
+  return recommendWithInventedCards(F, plan, PAYDAY, Object.assign({
     targetBuffer: 0,
     debts: [{
       id: 'heloc', label: 'HELOC', secured: true, structure: 'Revolving',
@@ -506,7 +507,7 @@ console.log('=== D. Prior-period and undated pairs do not explain this payday ==
     transactions: txs,
     representedActuals: [],
   };
-  const advice = F.recommend(plan, PAYDAY, {
+  const advice = recommendWithInventedCards(F, plan, PAYDAY, {
     targetBuffer: 0,
     debts: [{
       id: 'heloc', label: 'HELOC', secured: true, structure: 'Revolving',

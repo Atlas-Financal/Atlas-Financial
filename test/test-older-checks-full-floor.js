@@ -8,6 +8,7 @@
 // Invented world (test/fixtures/card-coverage-aggregate-world.js): 300 of card purchases not yet paid back, a 25
 // card minimum due today, Bills plus Weekly holding 2,300 or 300 in total. The expected amounts are worked by hand
 // from those inputs, not read back from the engine.
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
 const Live = require('../scripts/live-plan');
@@ -27,7 +28,7 @@ function scenario(bills, weekly, { buffer, sources, purchases = PURCHASES } = {}
   const { data } = Live.fromObservation(input);
   const opts = F.budgetRecommendInputs(data, { periods: { asOf: input.asOf, periods: {} } });
   if (sources) opts.fundingSources = sources;
-  return { advice: F.recommend(data.plan, input.asOf, opts), plan: data.plan, asOf: input.asOf };
+  return { advice: recommendWithInventedCards(F, data.plan, input.asOf, opts), plan: data.plan, asOf: input.asOf };
 }
 function shown(s, weekly) {
   const sim = F.simulate(s.plan, s.asOf, { ...s.advice.simOptions, weeklyVariable: weekly });

@@ -40,10 +40,11 @@ async function read(kind) {
   const button = page.blockHtml('credit').match(new RegExp('<button\\b[^>]*data-stack-sheet="card:' + account.manual + '"[^>]*>[\\s\\S]*?<\\/button>'))?.[0];
   assert.ok(button, 'the served Credit card row is present');
   const paid = line.paidBack.amount;
-  // #2281 (b): the row prints the proved repayment of current spending, not the paying-side payment (published above as `paid`). No purchase is proved
-  // repaid in this invented world, so the row prints no Paid back amount; the paying-side figure is asserted on the published line, and via the assistant below.
-  assert.equal(line.currentPurchaseRepayment.amount, null);
-  assert.doesNotMatch(button, /aria-label="Paid back/, 'the page prints no paying-side payment on the stack row');
+  // Owner, Dec 18 2026: every row reads paid / total. Amendment 3.6: a side with nothing known reads $0. Nothing was bought and no minimum is due, so the
+  // total is 0. No purchase is there to be repaid: that figure is 0, or unknown, never the 10.
+  assert.equal(line.currentPurchaseRepayment.amount || 0, 0);
+  const printed = [...button.matchAll(/aria-label="(Paid back|Total) ([^"]*)"/g)].map(m => m[2]);
+  assert.deepEqual(printed, ['$' + (paid ?? 0), '$0'], 'the row prints what was paid of the total');
   assert.equal(packet.predictedEndingBalance.amount, view.predictedEndingBalance, 'the assistant reads the same published ending balance');
   const terms = view.predictedEndingBalanceTerms;
   assert.ok(!Object.hasOwn(terms, 'manualCardPaymentBeyondMinimum') || Number.isFinite(terms.manualCardPaymentBeyondMinimum),
@@ -54,7 +55,8 @@ async function read(kind) {
 async function proveGroupParentPayerPayment() {
   // Hand-calculated: one parent without children supplies no payment evidence;
   // a standalone debit and a two-child group each provide one payment of 10.
-  assert.deepEqual(await read('parent'), { paid: 0, beyond: 0 }, 'a group parent is not an independent payment');
+  // The parent's own payment is unknown, not a known 0 (Amendment 3.6 keeps the two apart below the page).
+  assert.deepEqual(await read('parent'), { paid: null, beyond: 0 }, 'a group parent is not an independent payment');
   assert.deepEqual(await read('plain'), { paid: 10, beyond: 10 }, 'ungrouped destination-identified debit counts once');
   assert.deepEqual(await read('pair'), { paid: 10, beyond: 10 }, 'the independently paired two-child payment counts once');
 }

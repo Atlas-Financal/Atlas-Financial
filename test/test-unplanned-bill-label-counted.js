@@ -38,6 +38,10 @@
 //      the payday protected path (Prepare Ahead) wants and moves exactly
 //      what it does for the same debit labelled "Shopping".
 //
+// RP-BILLS (rule 3.7, one Budget pot): the unplanned rows above sit in Other spending inside the 400 pot, so the deduction is
+// max(400, spent). Cases 1-3, 6, 7 and the mortgage-without-occurrence case therefore read BAD 1,000, not the on-top figures
+// listed above (each case carries its hand derivation). Card evidence: invented known-zero roster cards (owner ruling 2026-12-18).
+//
 // Each case runs twice: through Forecast on the served document (always,
 // so `npm test` holds the proof without a browser), then through the
 // rendered Budget page when Playwright's Chromium is available.
@@ -45,6 +49,10 @@
 //   node test/test-unplanned-bill-label-counted.js
 const H = require('./acceptance/harness.js');
 const F = require('../public/forecast.js');
+// RP-BILLS: rule 3.1-1 (a figure comes only from its own evidence): with no card evidence the Credit deduction is unknown and
+// BAD is a dash. Owner ruling 2026-12-18: identity worlds get invented known-zero roster cards (test/lib/invented-card-evidence.js);
+// a known-zero card deducts 0, so every hand-derived BAD below keeps the figure it was written with.
+const { withInventedCards } = require('./lib/invented-card-evidence');
 
 const INSURANCE = 111, SUBSCRIPTIONS = 112, SHOPPING = 113;
 function world(card) {
@@ -58,6 +66,7 @@ function world(card) {
     w.planPatch = plan => { plan.cardPurchaseCoverage = { rule: 'aggregate-per-card-per-pay-period',
       opening: { asOf: '2026-10-09', confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } }; };
   }
+  w.debts = withInventedCards(w.asOf, w.debts || []);
   return w;
 }
 async function badOf(p) {
@@ -129,6 +138,7 @@ function lateMortgageWorld({ debit = true, ownerMarked = false } = {}) {
       label: 'Invented mortgage', frequency: 'monthly', day: 22, amount: 400, confidence: 'confirmed', payingAccount: 'chequing-a' }]);
     if (ownerMarked) plan.opening.representedEvents = (plan.opening.representedEvents || []).concat([{ id: 'mortgage', date: '2026-10-22' }]);
   };
+  w.debts = withInventedCards(w.asOf, w.debts || []);
   return w;
 }
 function lateEngine(w) {
@@ -156,7 +166,10 @@ const cases = [
       w.transactions.push(H.lm({ date: '2026-10-12', amount: 240, category: INSURANCE, account: 'chequing-a', payee: 'Invented insurer' }));
       return w;
     },
-    bad: 760, other: 240, page: '$760.00',
+    // RP-BILLS re-point, rule 3.7 (one Budget pot: the Budget deduction is max(budgeted, spent) over the pot; Other spending sits
+    // inside the pot, never on top of it). Hand: pot = 300 + 100 = 400; spent = 240; max(400, 240) = 400;
+    // BAD = 1,400 - 400 = 1,000 (was 760 = 1,400 - 400 - 240, the replaced on-top rule).
+    bad: 1000, other: 240, page: '$1,000.00',
     async check(s) {
       H.expectMatch(other(s), /Invented insurer/, 'the charge is listed in Other spending');
       H.expectMatch(other(s), /\$240\.00/, 'Other spending shows the 240.00 charge');
@@ -169,7 +182,10 @@ const cases = [
       w.transactions.push(H.lm({ date: '2026-10-12', amount: 15.99, category: SUBSCRIPTIONS, account: 'chequing-b', payee: 'Invented streamer' }));
       return w;
     },
-    bad: 984.01, other: 15.99, page: '$984.01',
+    // RP-BILLS re-point, rule 3.7 (one Budget pot: the Budget deduction is max(budgeted, spent) over the pot; Other spending sits
+    // inside the pot, never on top of it). Hand: max(400, 15.99) = 400; BAD = 1,400 - 400 = 1,000
+    // (was 984.01 = 1,400 - 400 - 15.99).
+    bad: 1000, other: 15.99, page: '$1,000.00',
     async check(s) { H.expectMatch(other(s), /Invented streamer/, 'the charge is listed in Other spending'); },
   },
   {
@@ -180,7 +196,10 @@ const cases = [
         providerAccountId: 9004, payee: 'Invented streamer' }));
       return w;
     },
-    bad: 984.01, other: 15.99, page: '$984.01',
+    // RP-BILLS re-point, rule 3.7 (one Budget pot: the Budget deduction is max(budgeted, spent) over the pot; Other spending sits
+    // inside the pot, never on top of it). Hand: max(400, 15.99) = 400; the card is a known 0 balance
+    // (card-a declared 0, roster invented 0), so Credit deducts 0; BAD = 1,400 - 400 = 1,000 (was 984.01).
+    bad: 1000, other: 15.99, page: '$1,000.00',
     async check(s) { H.expectMatch(other(s), /Invented streamer/, 'the card charge is listed in Other spending'); },
   },
   {
@@ -213,7 +232,10 @@ const cases = [
   {
     name: 'a pending unplanned Insurance debit on chequing is visible and deducted',
     world: () => pendingWorld(INSURANCE),
-    bad: 700, other: 300, page: '$700.00',
+    // RP-BILLS re-point, rule 3.7 (one Budget pot: the Budget deduction is max(budgeted, spent) over the pot; Other spending sits
+    // inside the pot, never on top of it). Hand: max(400, 300 pending) = 400; BAD = 1,400 - 400 = 1,000
+    // (was 700 = 1,000 - 300).
+    bad: 1000, other: 300, page: '$1,000.00',
     async check(s) { H.expectMatch(other(s), /Invented insurer/, 'the pending charge is listed in Other spending'); },
   },
   {
@@ -237,8 +259,11 @@ const cases = [
     name: 'an unmatched posted Mortgage debit counts once in Other spending',
     world: () => mortgageWorld(25),
     // Oct 25 is in the next cycle: no mortgage bill here. The posted debit
-    // enters Other once, so BAD is 1,400 - 800.
-    bad: 600, other: 400, page: '$600.00',
+    // enters Other once.
+    // RP-BILLS re-point, rule 3.7 (one Budget pot: the Budget deduction is max(budgeted, spent) over the pot; Other spending sits
+    // inside the pot, never on top of it). Hand: max(400, 400) = 400; BAD = 1,400 - 400 = 1,000
+    // (was 600 = 1,400 - 800, plan plus the debit on top).
+    bad: 1000, other: 400, page: '$1,000.00',
     async check(s) {
       H.expectMatch(other(s), /Unassigned cash debit/, 'the debit is listed in Other spending under the generic label');
       H.expectExcludes(s.household, 'Invented lender', 'the ledger payee is not published');
@@ -255,8 +280,11 @@ const cases = [
   ...BILLS_ONLY.flatMap(([id, name, catId]) => [false, true].map(pending => ({
     name: `a${pending ? ' pending' : 'n'} unplanned debit mapped to the bills-only ${name} budget category is visible and deducted`,
     world: () => mappedWorld(id, name, catId, pending),
-    // 1,000 - 240, posted or pending alike.
-    bad: 760, other: 240, page: '$760.00',
+    // Posted or pending alike.
+    // RP-BILLS re-point, rule 3.7 (one Budget pot: the Budget deduction is max(budgeted, spent) over the pot; Other spending sits
+    // inside the pot, never on top of it). Hand: the bills-only line has no target, so the pot stays 400;
+    // max(400, 240) = 400; BAD = 1,400 - 400 = 1,000 (was 760 = 1,000 - 240).
+    bad: 1000, other: 240, page: '$1,000.00',
     async check(s) { H.expectMatch(other(s), new RegExp('Invented ' + id + ' co'), 'the charge is listed in Other spending'); },
   }))),
 ];
@@ -333,10 +361,11 @@ function hasBrowser() {
   });
   await report('engine: a late posted Mortgage debit moves to Other but does not settle the mortgage', async () => {
     const r = lateEngine(lateMortgageWorld());
-    // 1,400 - 800 (budget including the debit) = 600.
-    H.expect(Math.abs(r.bad - 600) < 0.005, `BAD is 600 (got ${r.bad})`);
+    // RP-BILLS re-point, rule 3.7 (one Budget pot, max(budgeted, spent)). Hand: pot 400, spent 400 (the debit);
+    // hold = max(400, 400) = 400; BAD = 1,400 - 400 = 1,000 (was 600 = 1,400 - 800, plan plus the debit on top).
+    H.expect(Math.abs(r.bad - 1000) < 0.005, `BAD is 1000 (got ${r.bad})`);
     H.expect(r.other.spent === 400 && !r.held, 'Other includes the debit without a second held amount');
-    H.expect(r.terms && r.terms.householdBudgetHold === 800 && r.terms.closes === true, 'the Budget term deducts it once');
+    H.expect(r.terms && r.terms.householdBudgetHold === 400 && r.terms.closes === true, 'the Budget term deducts it once: max(400, 400)');
     H.expect(r.lender && r.lender.mortgageDueToConfirm === '2026-10-22', `the row names the Oct 22 mortgage (got ${JSON.stringify(r.lender)})`);
   });
   await report('engine: control: with the Oct 22 mortgage marked paid by the owner, the row carries no mortgage line', async () => {

@@ -18,8 +18,16 @@ async function proveStackUnexplainedOutflows() {
     debit.payee = descriptor;
     const { raw, view: held } = await replay(seed, day, [event]);
     assert.ok(held.qualified, descriptor);
-    assert.equal(held.amounts.bad, clean.amounts.bad - debit.cents, descriptor + ': Classic holds the debit once');
-    assert.equal(held.amounts.surplus, clean.amounts.surplus - debit.cents, descriptor + ': Stack holds the debit once');
+    // RP-BUDGET re-point, rules 3.3 (unsorted items sit in Other spending) and 3.7 (one Budget pot: the deduction is
+    // max(budgeted, spent) over the pot). Hand values from household.js, seed 37, day 5 (amounts in cents):
+    //   budgeted = Groceries 30000 + Restaurants 10000 + Fuel/Household/Pets 2713 x 3 = 48139;
+    //   spent before the debit = orchard 151 + 152 + 153 + 154 + 155 + 156 = 921 + stall 211 + 212 = 1344.
+    //   The debit lands in Other spending, inside the unused pot: the deduction moves by
+    //   max(48139, 1344 + debit) - max(48139, 1344) = 0 for this debit (was: the full debit).
+    const potMove = Math.max(48139, 1344 + debit.cents) - Math.max(48139, 1344);
+    assert.equal(potMove, 0, descriptor + ': the debit fits the unused pot (hand check)');
+    assert.equal(held.amounts.bad, clean.amounts.bad - potMove, descriptor + ': Classic holds the debit once, inside the one pot (3.7)');
+    assert.equal(held.amounts.surplus, clean.amounts.surplus - potMove, descriptor + ': Stack holds the debit once, inside the one pot (3.7)');
     assert.deepEqual(held.buys.filter(row => row.id === debit.id).map(row => [row.owner, row.cents]),
       [['other-spending', debit.cents]], descriptor + ': one Budget owner before classification');
     assert.ok(!held.heldRows.some(row => row.id === debit.id), descriptor + ': never a second held deduction');

@@ -277,7 +277,10 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
   assert.equal(special.row.commitmentCost.confirmedLinkedPaid.amount, 15, 'the incumbent still reads its own link interval');
   const ordinary = seasonal('near');
   assert.equal(ordinary.evidence.links[0].effectiveThrough, '2027-01-08');
-  assert.deepEqual([ordinary.row.commitmentCost.taggedSpend.amount, ordinary.row.commitmentCost.confirmedLinkedPaid.amount], [20, 15]);
+  assert.equal(ordinary.row.commitmentCost.confirmedLinkedPaid.amount, 15);
+  // A refund that comes back after the item's two weeks (Jan 10, cutoff Jan 8) still lowers what the purchase inside them cost:
+  // 20 - 5 = 15, the same as the paid figure (tech lead's ruling, 2026-12-22).
+  assert.equal(ordinary.row.commitmentCost.taggedSpend.amount, 15, 'a refund after the cutoff still lowers its own purchase');
   const shorter = seasonal('christmas-2026', '2027-01-06');
   assert.equal(shorter.evidence.links[0].effectiveThrough, '2027-01-06');
   for (const configuredEnd of ['2027-01-11', '2027-01-31']) {

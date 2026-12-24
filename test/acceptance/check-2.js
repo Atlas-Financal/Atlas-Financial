@@ -58,7 +58,8 @@ function assertShares(pool, expected, unallocated = 0) {
 
 function assertTotals(pool, expected) {
   assert.deepEqual(pool.totals, expected, 'observed balance, allocated savings, needs and excess to the cent');
-  assert.equal(pool.heading, expected.saved === null ? '—' : dollars(expected.saved) + ' / ' + dollars(expected.needed));
+  // The head is one pair, funded over goals (rule R10b, public/stack-cards.js): a withheld pool prints both of its sides as a dash.
+  assert.equal(pool.heading, expected.saved === null ? '— / —' : dollars(expected.saved) + ' / ' + dollars(expected.needed));
 }
 
 const scenarios = [

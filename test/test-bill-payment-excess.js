@@ -51,10 +51,13 @@ for (const [planned, paid, want, label] of [
   ok(got.state === want.state && got.excessCents === want.excessCents, label, JSON.stringify(got));
 }
 
-function rowsFor(bill, txs, shape) {
+function rowsFor(bill, txs, shape, bare) {
   const w = H.baseWorld();
   w.bills = [bill];
-  w.transactions = txs;
+  // LANE-F F7: a recurring bill's amount-at-least payment settles it with qualifying payment history, so the world carries the
+  // previous month's posted payment of the same payee and account (90 on the 12th of September).
+  const priorMonth = !bare && bill.rule && bill.rule.settlesWhen === 'amount-at-least' && txs.length ? [pay(90, { date: '2026-09-12' })] : [];
+  w.transactions = priorMonth.concat(txs);
   if (shape) shape(w);
   const r = H.observe(w);
   if (r.error) throw r.error;
@@ -130,12 +133,26 @@ for (const [label, conf] of [['explicit unknown', { confidence: 'unknown' }], ['
     'a schedule-trusted Paid row publishes no excess', JSON.stringify(row && { s: row.status, b: row.settlementBasis, e: row.excess }));
 }
 {
-  const { row } = rowsFor({ ...HYDRO }, [pay(90)]);
+  // D24: a payee-only match with no rule settles only with the bill's own earlier posted payment, so last
+  // month's exact payment is in the world as setup.
+  const { row } = rowsFor({ ...HYDRO }, [pay(90, { date: '2026-09-12' }), pay(90)]);
   ok(row && row.status === 'PAID' && !('excess' in row), 'an exact payment publishes no excess', JSON.stringify(row && row.excess));
 }
 {
   const { row } = rowsFor({ ...HYDRO }, []);
   ok(row && row.status !== 'PAID' && !('excess' in row), 'an unpaid bill publishes no excess', row && row.status);
+}
+
+{
+  // Opposite worlds (D24/D37, RULED D125 Q1): the same payment with NO history, note or link never ties to the bill. Payee, amount
+  // and account alone do not settle it, even when the payment is over plan under an amount-at-least rule. Hand: not PAID, the whole
+  // 90 stays remaining, no actual and no excess.
+  for (const [label, bill, paid] of [['exact 90, no rule', { ...HYDRO }, 90], ['exact 90, amount-at-least', { ...HYDRO, rule: { settlesWhen: 'amount-at-least' } }, 90],
+    ['over plan 100, amount-at-least', { ...HYDRO, rule: { settlesWhen: 'amount-at-least' } }, 100]]) {
+    const { row } = rowsFor(bill, [pay(paid)], undefined, true);
+    ok(row && row.status !== 'PAID' && row.remaining === 90 && row.actual === null && !('excess' in row) && !('excessTrust' in row),
+      'bare payment (' + label + '): the bill stays unsettled with 90 remaining and no excess', JSON.stringify(row && { s: row.status, r: row.remaining, a: row.actual, e: row.excess }));
+  }
 }
 
 {

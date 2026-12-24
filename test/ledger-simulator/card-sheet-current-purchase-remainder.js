@@ -1,12 +1,14 @@
 'use strict';
 
-// The card sheet's "Still to pay back" (owner, 2026-12-10; Dot's ruling, #2307 7589486562, built as the lead released it): the sheet
-// prints ONE current-purchase remainder, this period's Spent minus the current-purchase Paid back, from the same qualified period at
+// The card sheet prints "Paid back" (what left the paying account) and "Still owing" = printed Spent less printed Paid back, at least 0
+// (the sheet rule in public/stack-credit.js). By hand for the 80 purchase and the 80 payment: 80 - 80 = 0, whatever the payment was for.
+// The published field below keeps its own rule (owner, 2026-12-10; #2307 7589486562): ONE current-purchase remainder, this period's Spent minus the current-purchase Paid back, from the same qualified period at
 // the weaker input trust, and withholds it (a dash, never a zero) when either input is unknown, held, incompatible or out of range.
 // Before, the row printed the broader stillToPayBack, which counts EVERY payment against the whole repayment target: a payment that
 // went to the earlier balance, the minimum or the over-the-limit part reduced it while Paid back did not, so the sheet's rows did not
 // add up. Invented data only; every expected figure is hand arithmetic on the invented rows (a 80 purchase and an 80 payment).
 const assert = require('node:assert/strict');
+const { loadWithInventedIdentity } = require('../lib/invented-identity');
 const Cards = require('../../public/forecast-card-period');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
@@ -14,7 +16,7 @@ const text = html => html.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replac
 const fig = (amount, trust = 'calculated', reasons = []) => ({ amount, trust, reasons });
 
 async function served(purpose, edit) {
-  const fixture = require('../fixtures/card-purchase-coverage-data');
+  const fixture = loadWithInventedIdentity('card-purchase-coverage-data');
   const Live = require('../../scripts/live-plan');
   const x = fixture('backfill');
   x.payload.transactions.slice(1).forEach(tx => { tx.category_name = 'Payment, Transfer'; tx.notes = null; });
@@ -42,22 +44,28 @@ async function proveCardSheetCurrentPurchaseRemainder() {
   assert.equal(prior.line.currentPurchaseRepayment.amount, 0, 'a payment proved to be prior debt repaid none of this period');
   assert.equal(prior.line.currentPurchaseRemainder.amount, 80, 'the published remainder is spent minus current-purchase paid back');
   assert.equal(prior.line.currentPurchaseRemainder.trust, 'calculated', 'at the weaker input trust');
-  assert.match(prior.sheet, /Paid back \$0 Still to pay back \$80\b/, 'the sheet prints the current-purchase remainder: ' + prior.sheet);
+  // "Paid back" is the money sent to the card, not which purchase it retired. The sheet's 0 is Spent less Paid back; it does not say that
+  // the older balance is settled.
+  assert.match(prior.sheet, /Spent \$80 Paid back \$80 Still owing \$0\b/, 'the sheet: 80 - 80 = 0: ' + prior.sheet);
   assert.notEqual(prior.line.stillToPayBack.amount, 80, 'control: the broader stillToPayBack is a different figure here (it counts every payment)');
 
   // 2. The same payment proved to repay the purchase: Still to pay back is a known zero from two known inputs.
   const current = await served('purchases');
   assert.equal(current.line.currentPurchaseRepayment.amount, 80);
   assert.equal(current.line.currentPurchaseRemainder.amount, 0, 'a proved zero (80 - 80), not a manufactured one');
-  assert.match(current.sheet, /Paid back \$80 Still to pay back \$0\b/, 'prints the proved zero: ' + current.sheet);
+  assert.match(current.sheet, /Spent \$80 Paid back \$80 Still owing \$0\b/, 'prints the proved zero: ' + current.sheet);
 
   // 3. An unallocated payment: the repayment is unknown, so the remainder is withheld (a dash), never a zero.
   const ambiguous = await served(null);
   assert.equal(ambiguous.line.currentPurchaseRemainder.amount, null, 'withheld while the repayment is unknown');
   assert.equal(ambiguous.line.currentPurchaseRemainder.trust, 'unavailable');
   assert.ok(ambiguous.line.currentPurchaseRemainder.reasons.includes('current-purchase-remainder-unavailable'));
-  assert.match(ambiguous.sheet, /Still to pay back —/, 'prints the dash: ' + ambiguous.sheet);
-  assert.doesNotMatch(ambiguous.sheet, /Still to pay back \$/, 'never a dollar figure');
+  // The sheet does not wait for that split: 80 left the paying account for this card, 80 - 80 = 0.
+  assert.match(ambiguous.sheet, /Spent \$80 Paid back \$80 Still owing \$0\b/, 'the sheet: 80 - 80 = 0: ' + ambiguous.sheet);
+  for (const read of [prior, current, ambiguous]) assert.doesNotMatch(read.sheet, /Still to pay back/, 'the sheet has one figure for it, Still owing');
+  // Control: a payment of 50 leaves 80 - 50 = 30.
+  const part = await served(null, x => { x.payload.transactions[1].amount = 50; x.payload.transactions[2].amount = -50; });
+  assert.match(part.sheet, /Spent \$80 Paid back \$50 Still owing \$30\b/, 'the sheet: 80 - 50 = 30: ' + part.sheet);
 
   // 4. The head, Paid back and the broader published figures are unchanged by the new field (it only adds one).
   assert.equal(prior.line.paidBack.amount, current.line.paidBack.amount, 'the generic posted payment is the same in both');

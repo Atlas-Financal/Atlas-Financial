@@ -12,6 +12,7 @@
 // Tests first: against unmodified main this suite fails to load (the
 // loader module does not exist). Every unavailable fixture isolates one
 // defect, and the closing test proves each enumerated reason was hit.
+const { recommendWithInventedCards } = require('./lib/invented-card-evidence');
 const test = require('node:test'), assert = require('node:assert/strict');
 const path = require('node:path');
 const ROOT = process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..');
@@ -259,7 +260,7 @@ function surfaces(x, opts) {
   const goal = pool && pool.plannedGoals.find(g => g.key === 'commitment:near');
   const events = F.expandEvents(x.plan, x.asOf, '2026-11-30', opts)
     .filter(e => e.kind === 'commitment' && e.id === 'near');
-  const advice = F.recommend(x.plan, x.asOf, { ...x.opts, ...opts, weeklyVariable: 0, debts: [] });
+  const advice = recommendWithInventedCards(F, x.plan, x.asOf, { ...x.opts, ...opts, weeklyVariable: 0, debts: [] });
   const seq = (advice.fundingSequence || []).find(e => e.id === 'near');
   return { goal, events, seq };
 }
@@ -299,7 +300,7 @@ function freezeJson(value) {
   return value;
 }
 function savingsPublications(x, evidence) {
-  const advice = F.recommend(x.plan, x.asOf,
+  const advice = recommendWithInventedCards(F, x.plan, x.asOf,
     { ...x.opts, settlementEvidence: evidence, weeklyVariable: 0, debts: [] });
   const context = { asOf: x.asOf, advice };
   const current = F.savingsFundingPublication(advice.savingsFunding, context);

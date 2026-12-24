@@ -2,7 +2,9 @@
 
 // Invented authenticated page/worker proof. A data view already admitted by
 // synchronous serve() must not disappear when the browser follows that same
-// read asynchronously. It is still not a qualified or retained publication.
+// read asynchronously. It is still not a qualified publication. The signed-in
+// household page keeps it, dated, on every later opening; a login whose browser
+// signed out gets nothing from it.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -62,6 +64,23 @@ function unavailable({ response, data }) {
   assert.equal(data.liveOverlay.applied, false);
   assert.equal(data.liveOverlay.operatingPlan, 'unavailable');
 }
+// The kept dated view, on any signed-in opening: its own date, never current, the same hand figures and no permission.
+async function datedView({ response, data }, state = 'settled') {
+  assert.equal(response.headers.get('X-Atlas-Refresh-State') === 'running', state === 'running');
+  assert.notEqual(response.headers.get('X-Atlas-Refresh-State'), 'display-only', 'not the one browser delivery');
+  assert.equal(response.headers.get('X-Atlas-Observation-Qualified'), 'false');
+  assert.equal(data.liveOverlay.applied, true);
+  assert.equal(data.meta.asOf, STALE_DATE);
+  assert.equal(data.liveOverlay.retainedRefresh.attempt.qualified, false);
+  assert.equal(data.liveOverlay.retainedRefresh.attempt.reason, 'stale-live-cash-evidence');
+  const page = await loadStackPage({ data, periods: { monthly: [] } });
+  const { recommendation } = page.context();
+  const view = recommendation.payPeriodViews.find(p => p.start === PAYDAY);
+  assert.equal(view.stackSummary.surplus.amount, 1584, 'the same hand-worked Surplus as in evidenceDay');
+  assert.equal(view.householdBudget.find(row => row.id === 'groceries').spent, 212.40);
+  assert.deepEqual([view.fromTodayFunding.availableNow, view.paydaySweep, recommendation.currentPeriodAction.weeklyCap,
+    recommendation.currentPeriodAction.spendPermission], [null, null, null, null], 'the dated view grants no spending permission');
+}
 function delivered({ response, data }) {
   assert.equal(response.headers.get('X-Atlas-Refresh-State'), 'display-only',
     'the authenticated caller can read its already admitted display-only result');
@@ -112,35 +131,60 @@ async function evidenceDay() {
     const view = page.context().recommendation.payPeriodViews.find(p => p.start === PAYDAY);
     assert.equal(view.householdBudget.find(row => row.id === 'groceries').spent, 212.40,
       'the independent dated Grocery debit survives the actual client handoff');
-    assert.equal(view.stackSummary.surplus.amount, null, 'dependent figures are still withheld');
+    // Amendment 3.3 item 1 (Surplus always shows a number when income, bills and budget are known), item 2 (an unidentified
+    // posted card payment counts against Surplus once, in full) and 3.7/3.1-3 (card minimum kept reserved). Independent hand
+    // arithmetic from the invented fixture: income 2600 + 1450 = 4050; bills 1400 + 120 + 85 = 1605; card minimum 60;
+    // budget pots max(450 + 160 + 120, spent 444.49) = 730; the unidentified Aug 17 card payment 71, once:
+    // 4050 - 1605 - 60 - 730 - 71 = 1584 (low, never high).
+    assert.equal(view.stackSummary.surplus.amount, 4050 - 1605 - 60 - 730 - 71);
+    assert.equal(view.stackSummary.surplus.amount, 1584, 'Surplus shows the exact number, counting the unidentified payment once');
+    assert.equal(view.stackSummary.surplus.unassignedPayments, 71);
+    // Amendment 3.3 item 4: Surplus appearing grants no spending permission. Available now, the payday sweep and the
+    // weekly cap / spend permission stay withheld.
+    assert.equal(view.fromTodayFunding.availableNow, null, 'available now stays withheld');
+    assert.equal(view.paydaySweep, null, 'the payday sweep stays withheld');
+    assert.equal(page.context().recommendation.currentPeriodAction.weeklyCap, null, 'the weekly cap stays withheld');
+    assert.equal(page.context().recommendation.currentPeriodAction.spendPermission, null, 'no spending permission');
 
-    // A signed-in household browser gets only its own in-flight result.
-    // An ordinary open is not an observation replay or last-complete read.
+    // Another signed-in browser of the household, and an ordinary open, get the kept dated view. Without a login: nothing.
     const other = await signIn(site);
     assert.notEqual(other, site.cookie);
     const cross = await get('?refresh=status', other);
-    unavailable({ response: cross, data: await cross.json() });
-    const ordinary = await get('');
-    unavailable({ response: ordinary, data: await ordinary.json() });
+    await datedView({ response: cross, data: await cross.json() });
+    for (const cookie of [site.cookie, other]) {
+      const ordinary = await get('', cookie);
+      await datedView({ response: ordinary, data: await ordinary.json() });
+    }
+    for (const q of ['', '?refresh=status']) assert.equal((await get(q, 'none=1')).status, 401, 'no login gets no view');
 
-    // Signing out clears this result even if the old signed login is
-    // presented again. Signout does not make last-complete/replay evidence.
+    // Signing out ends this result and the kept dated view for that login, even if the old signed login is
+    // presented again. The other browser keeps it.
     const logout = await fetch(site.base + '/logout', { method: 'POST', redirect: 'manual', headers: { cookie: site.cookie } });
     assert.equal(logout.status, 302);
-    const signedOut = await get('?refresh=status');
-    if (signedOut.ok) unavailable({ response: signedOut, data: await signedOut.json() });
-    else assert.equal(signedOut.status, 401);
+    const oldLoginGetsNothing = async () => {
+      for (const q of ['?refresh=status', '']) {
+        const signedOut = await get(q);
+        if (signedOut.ok) unavailable({ response: signedOut, data: await signedOut.json() });
+        else assert.equal(signedOut.status, 401);
+      }
+    };
+    await oldLoginGetsNothing();
+    const stays = await get('', other);
+    await datedView({ response: stays, data: await stays.json() });
+    const again = await get('', await signIn(site));
+    await datedView({ response: again, data: await again.json() });
 
-    // A forced new check cannot use the prior delivery, including if the
-    // provider now refuses. The current page never labels that refusal OK.
+    // A forced new check cannot use the prior delivery, including if the provider now refuses. The page keeps the
+    // dated view, never as current, and the signed-out login still gets nothing.
     provider.mode('failure');
     provider.hold();
     const force = await get('?refresh=force', other);
     assert.equal(force.status, 202);
     assert.equal(force.headers.get('X-Atlas-Refresh-State'), 'running');
-    assert.equal((await force.json()).liveOverlay.applied, false);
+    await datedView({ response: force, data: await force.json() }, 'running');
     provider.release();
-    unavailable(await settled(q => get(q, other)));
+    await datedView(await settled(q => get(q, other)));
+    await oldLoginGetsNothing();
 
     provider.mode('ok');
     provider.payload(currentPayload());
@@ -217,21 +261,27 @@ async function invalidation() {
     now += 20000;
     assert.equal(witness(), false, 'even an already-read delivery cannot publish after expiry');
     const expired = read(true);
-    assert.equal(expired.check?.displayWitness, undefined);
-    assert.equal(expired.data.liveOverlay.applied, false, 'an expired browser delivery cannot be reused');
+    // The delivery is over; what stands now is the kept dated view: the same reading, marked as kept.
+    const keptOnly = ({ data, check }) => {
+      assert.equal(check?.displayWitness, undefined);
+      assert.deepEqual([check?.qualified, check?.retained], [false, true], 'kept, never current');
+      assert.deepEqual([data.meta.asOf, data.liveOverlay.retainedRefresh.observedAt, data.liveOverlay.retainedRefresh.attempt.qualified],
+        [STALE_DATE, admitted.liveOverlay.retainedRefresh.observedAt, false]);
+    };
+    keptOnly(expired);
 
+    provider.payload(currentPayload()); // a late answer would show itself by its newer day
     provider.hold();
     const calls = provider.calls.length;
     assert.equal(read(false).running, true);
     await Helpers.until(() => provider.calls.length > calls, 'the new worker is waiting');
     await Refresh.withProviderWrite(async () => {
       const cancelled = read(true);
-      assert.equal(cancelled.check?.displayWitness, undefined);
-      assert.equal(cancelled.data.liveOverlay.applied, false);
+      keptOnly(cancelled);
       provider.release();
     });
     await Helpers.until(() => !read(true).running, 'the invalidated worker exits');
-    assert.equal(read(true).data.liveOverlay.applied, false, 'a late answer cannot cross a provider write');
+    keptOnly(read(true)); // a late answer cannot cross a provider write
   } finally {
     Date.now = realNow;
     restoreFiles();

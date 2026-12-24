@@ -35,17 +35,28 @@ html.stack-view .stack-root button {
   font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit;
 }
 html.stack-view .stack-root button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 12px; }
+html.stack-view .stack-root .stack-sheet-close:focus-visible { outline-color: var(--stack-on); border-radius: 50%; }
 
 /* The title, and on its row, small and to the right, "as of" with a refresh icon (a 44px tap target). */
 html.stack-view .stack-top { padding-top: 4px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 html.stack-view .stack-top h1 { margin: 0; font-size: 46px; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
 html.stack-view .stack-asof { margin: 0 -10px 0 0; display: flex; align-items: center; gap: 0; min-width: 0; font-size: 12.5px; color: var(--stack-muted); white-space: nowrap; }
-html.stack-view .stack-updated { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+html.stack-view .stack-updated { min-width: 0; overflow-wrap: anywhere; white-space: normal; text-wrap: balance; }
 html.stack-view [data-boot-notice][data-force-refresh].is-loading {
   font-size: 1rem; color: #f4f3ef; text-shadow: 0 1px 4px #070a17, 0 1px 8px #070a17;
 }
 html.stack-view .stack-refresh-status { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
 html.stack-view .stack-refresh-status:empty { display: none; }
+/* The first-load and error screens own the viewport. A background
+   check leaves the usable Budget and its period buttons in reach. */
+html.stack-view [data-boot-notice].note-box:not(.is-loading):not(.crit) {
+  position: static; inset: auto; z-index: auto; margin: 8px auto 0; width: 100%;
+  padding: 6px 10px; flex-direction: row; flex-wrap: wrap; gap: 4px 12px;
+  border-radius: 12px; background: var(--stack-panel); color: var(--stack-ink); font-size: 14px;
+}
+html.stack-view [data-boot-notice].note-box:not(.is-loading):not(.crit) > button {
+  min-height: 44px; padding: 6px 12px;
+}
 html.stack-view .stack-payday-marker { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
 html.stack-view .stack-payday-marker:empty { display: none; }
 html.stack-view .stack-root .stack-refresh,
@@ -110,12 +121,40 @@ html.stack-view .stack-root .stack-chip.is-neg[aria-pressed="true"] { background
 html.stack-view .stack-chip[aria-pressed="true"] .stack-chip-date,
 html.stack-view .stack-chip[aria-pressed="true"] .stack-chip-value.is-neg { color: inherit; }
 html.stack-view .stack-chip[aria-pressed="true"] .stack-chip-date { opacity: .7; }
+html.stack-view .stack-chip-date:has(.stack-chip-gap) { opacity: 1 !important; }
+html.stack-view .stack-chip-gap {
+  margin-left: 4px; border-radius: 50%; background: #ffd09c; color: #402000;
+  display: inline-grid; place-items: center; width: 14px; height: 14px; font-size: 12px; font-weight: 800;
+}
 
 /* Block 2's frame: the white block that holds the shell's period header and the waterfall block's own content. */
 html.stack-view .stack-wf-block { background: var(--stack-wf); color: var(--stack-on); padding: 22px 8px 50px; }
 html.stack-view .stack-wf-block:last-child { padding-bottom: 8px; }
 html.stack-view .stack-period-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 0 14px; }
 html.stack-view .stack-period-range { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -.035em; }
+html.stack-view .stack-cash {
+  margin: 0 0 10px; padding: 14px; border-radius: 13px;
+  background: var(--stack-wf); color: var(--stack-on); font-size: 14px; font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+html.stack-view .stack-cash-period { color: var(--stack-on2); font-size: 13px; margin-bottom: 5px; }
+html.stack-view .stack-cash-evidence > [data-stack-balance-date] { color: var(--stack-muted); }
+html.stack-view .stack-cash-line {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 2px 8px; margin: 0; font-size: 15px; font-weight: 550;
+}
+html.stack-view .stack-short-when { display: block; margin-top: 5px; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; text-wrap: balance; }
+html.stack-view .stack-cash strong { font-weight: 750; }
+html.stack-view .stack-cash[data-cash-status="covered"] strong { color: #196146; }
+html.stack-view .stack-cash[data-cash-status="temporary"] strong { color: #874807; }
+html.stack-view .stack-cash[data-cash-status="shortfall"] strong { color: #a42e21; }
+html.stack-view .stack-cash:has(.stack-short-when) { background: #ffe6ca; color: #492609; }
+html.stack-view .stack-cash:has(.stack-short-when) strong { color: #76360a; }
+html.stack-view .stack-cash dl { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px 0 0; border-top: 1px solid var(--stack-on-line); margin: 12px 0 0; }
+html.stack-view .stack-cash dl div { flex: 1 0 auto; }
+html.stack-view .stack-cash dt, html.stack-view .stack-cash-note { color: var(--stack-on2); font-size: 12px; }
+html.stack-view .stack-cash dd { margin: 3px 0 0; font-size: 16px; font-weight: 700; }
+html.stack-view .stack-cash p { margin: 10px 0 0; line-height: 1.4; }
 /* The day watcher marks the old tab. Keep its published figures and dates, not its current labels. */
 html.stack-view[data-page-day-passed] [data-stack-current-label] { display: none; }
 html.stack-view .stack-period-chip {
@@ -189,3 +228,17 @@ html.stack-view .budget-cash-back { margin: 0 0 14px; min-height: 40px; backgrou
 html.stack-view .budget-cash-how:focus-visible, html.stack-view .budget-cash-back:focus-visible { outline: 2px solid var(--s1); outline-offset: 3px; }
 html.stack-view .budget-cash-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: no-preference) { html.stack-view .budget-cash-how { transition: background-color 160ms, border-color 160ms, box-shadow 160ms; } }
+
+html.stack-view .stack-root .stack-waterfall .wf-card .wf-dash { opacity: 1; }
+html.stack-view .stack-waterfall .wf-credit.open > .wf-toggle .wf-of { text-align: right; }
+/* Keep secondary totals aligned with row amounts across the two control tracks. */
+html.stack-view .stack-credit.is-open { --credit-toggle: 42px; --credit-chevron: 14px; --credit-gap: 12px; }
+html.stack-view .stack-credit.is-open .stack-credit-head {
+  grid-template-columns: minmax(0, 1fr) var(--credit-toggle); column-gap: var(--credit-gap);
+}
+html.stack-view .stack-root .stack-credit.is-open .stack-credit-line {
+  grid-template-columns: minmax(0, 1fr) auto var(--credit-chevron); column-gap: var(--credit-gap);
+}
+html.stack-view .stack-credit.is-open .stack-credit-figure small {
+  margin-inline-end: calc(var(--credit-chevron) - var(--credit-toggle));
+}

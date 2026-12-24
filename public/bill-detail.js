@@ -315,11 +315,13 @@
       + fact('Published status', trusted ? 'Settled by schedule' : text(row.status) || 'Unavailable')
       + fact('Settlement', text(row.settlement) || 'Unavailable')
       + (trusted ? fact('Settlement basis', 'Settled by schedule · payment not observed') : '')
-      + fact('Due date', date(row.scheduledDue || row.date)
-        ? (row.scheduledDue || row.date)
-        : 'Unavailable')
-      + (date(row.scheduledDue) && date(row.date) && row.scheduledDue !== row.date
-        ? fact('Occurrence date', row.date) : '')
+      + (summary.saved
+        ? fact('Saved date', date(row.date) ? row.date : 'Unavailable')
+          + (date(row.scheduledDue) && row.scheduledDue !== row.date
+            ? fact('Due date (current plan)', row.scheduledDue) : '')
+        : fact('Due date', date(row.scheduledDue || row.date) ? (row.scheduledDue || row.date) : 'Unavailable')
+          + (date(row.scheduledDue) && date(row.date) && row.scheduledDue !== row.date
+            ? fact('Occurrence date', row.date) : ''))
       + fact('Planned', money(row.planned)) + fact('Actual', money(row.actual))
       + fact('Remaining', money(row.remaining))
       + (row.paymentState === 'partly-paid' && typeof row.shortfall === 'number' && row.shortfall > 0

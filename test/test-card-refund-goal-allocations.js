@@ -12,7 +12,7 @@ const H = require('./acceptance/harness');
 const { nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
 const F = require('../public/forecast');
 
-function build(refund) {
+function build(refund, tagged = refund) {
   const w = H.baseWorld();
   const pool = refund ? 790 : 770, payment = refund ? 60 : 80;
   w.accounts.find(a => a.id === 'savings').value = pool;
@@ -37,29 +37,67 @@ function build(refund) {
       raw: { category_name: 'Credit Card Payment' } }),
     H.lm({ date: '2026-10-13', amount: -payment, account: 'travelvisa', providerAccountId: 9004, payee: 'PAYMENT - THANK YOU',
       raw: { category_name: 'Credit Card Payment' } })];
-  if (refund) {
+  if (tagged) {
     const { categoryId, ...tagLink } = w.links[0];
     w.tags = [{ id: 7711, name: 'Invented trip tag' }];
     w.links.push({ ...tagLink, tagId: 7711 });
+    w.transactions[2].tag_ids = [7711];
+  }
+  if (refund) {
     const original = w.transactions[2];
-    original.tag_ids = [7711];
     const returned = H.lm({ date: '2026-10-12', amount: -20, category: 'Trip',
       account: 'travelvisa', providerAccountId: 9004, payee: 'Invented airline' });
     w.transactions.push(returned, nativeRefundGroup([original, returned]));
   }
+  H.resetCaptures();
   const { data } = H.dataOf(H.productionOpening(w));
   const advice = F.recommend(data.plan, data.meta.asOf, { ...data.liveOverlay, debts: data.debts });
   return advice;
 }
 
-for (const refund of [false, true]) {
-  const advice = build(refund);
+// Every world runs before the file fails, so one red world never hides another.
+const failures = [];
+const world = (name, prove) => {
+  try { prove(); console.log('  PASS  ' + name); }
+  catch (error) { failures.push(name); console.error('  FAIL  ' + name + '\n' + error.message); }
+};
+function provePurpose(advice, name) {
   const codes = (advice.cardPurchaseCoverage.issues || []).map(i => i.code);
   assert(!codes.includes('coverage-payment-or-credit-purpose-unconfirmed'),
-    (refund ? 'refund' : 'control') + ': a linked item refund is not an unknown-purpose card credit: ' + codes);
+    name + ': a linked item refund is not an unknown-purpose card credit: ' + codes);
+}
+function prove(advice, name, saved) {
+  provePurpose(advice, name);
   const items = advice.savingsFunding.backing.items;
   assert.equal(advice.savingsFunding.backing.status, 'ready', advice.savingsFunding.backing.reason);
-  assert.deepEqual(items.map(r => r.saved), refund ? [390, 300, 100] : [370, 300, 100],
-    'every goal keeps its allocation (refund ' + refund + ')');
+  assert.deepEqual(items.map(r => r.saved), saved, 'every goal keeps its allocation (' + name + ')');
 }
+
+// OD-062: one Lunch Money tag per savings item says which purchases are the item's. The 80 on the card carries it, as it does in the
+// refund world. By hand: 600 - 150 - 80 = 370 for the trip, 300 for camp, and 770 - 370 - 300 = 100 for Christmas.
+world('control, the card purchase carries the goal tag', () => {
+  const advice = build(false, true);
+  prove(advice, 'tagged control', [370, 300, 100]);
+  assert.equal(advice.cardPurchaseCoverage.reservedCash, 0, 'Savings paid the 80, so nothing is still held for it');
+  const shown = advice.payPeriodViews.find(row => row.role === 'active').stackSummary.savings.items;
+  assert.deepEqual(shown.map(row => [row.saved, row.trust]), [[370, 'calculated'], [300, 'calculated'], [100, 'calculated']],
+    'the Savings rows show the same shares, calculated');
+});
+// Tech lead ruling, 2026-12-22: without the goal's own tag (OD-062) nothing proves that Savings paid for this purchase, so the 80 stays held
+// for the card and the pool withholds its shares, with the reason. It reads low, never high. The Savings rows still show 370, 300 and 100.
+world('control, tied to the goal by category only', () => {
+  const advice = build(false), backing = advice.savingsFunding.backing;
+  const codes = (advice.cardPurchaseCoverage.issues || []).map(i => i.code);
+  assert(!codes.includes('coverage-payment-or-credit-purpose-unconfirmed'), 'no unknown-purpose card credit: ' + codes);
+  assert.equal(advice.cardPurchaseCoverage.reservedCash, 80, 'the 80 purchase stays held for the card');
+  assert.equal(backing.status, 'unavailable', 'the pool does not publish its shares');
+  assert.match(backing.reason || '', /unpaid card charge attributed to a Savings item/, 'and says why');
+  assert.deepEqual((backing.items || []).map(r => r.saved ?? null).filter(saved => saved !== null), [], 'no share is published beside the reason');
+  const shown = advice.payPeriodViews.find(row => row.role === 'active').stackSummary.savings.items;
+  assert.deepEqual(shown.map(row => row.saved), [370, 300, 100], 'the Savings rows keep their shares');
+});
+// That every goal keeps its share after the refund (390, 300, 100) is a known red: test-card-refund-goal-shares.js.
+world('refund, its purpose is known', () => provePurpose(build(true), 'refund'));
+
+assert.deepEqual(failures, [], 'these worlds are wrong: ' + failures.join('; '));
 console.log('card refund goal allocations: ok');

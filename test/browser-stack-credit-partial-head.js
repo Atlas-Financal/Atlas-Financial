@@ -1,5 +1,5 @@
 'use strict';
-/* The Credit head's partial subtotal (Dot's FINISH #2307 7636657465) in a real browser: the visible note "Subtotal for: {cards}" sits
+/* The Credit head's partial subtotal (Dot's FINISH #2307 7636657465) in a real browser: the visible note "Subtotal for {cards}" sits
  * directly UNDER the repaid / spent pair in both the collapsed and the expanded card, wraps at a narrow width, and never overlaps the pair.
  * The markup is the real stack-credit.js output (rendered in a vm from an invented publication), laid out by the real public/stack*.css.
  * Invented data only. `node test/browser-stack-credit-partial-head.js`
@@ -54,9 +54,14 @@ const partial = { ...none, currentSubtotal: { ids: ['a', 'b'], spent: fig(80), r
         assert.ok(note.left <= title.left + 1, label + ': the note starts at the left edge, under the head, not in the pair column', JSON.stringify({ title, note }));
         assert.ok(note.right <= width, label + ': the note stays inside the card (wraps, no overflow)');
         const noteText = await page.$eval('[data-stack-credit-subtotal]', el => el.innerText);
-        assert.equal(noteText, 'Subtotal for: Invented Card A, Invented Card B with a rather long wrapping name');
+        // The note's words lost their colon; it now sits in the card list, so the closed head itself has to say "Subtotal"
+        // (stack-credit.js cardHtml lists the individual cards only in the expanded list).
+        const pairText = await page.$eval('[data-stack-credit-total]', el => el.innerText);
+        assert.match(pairText, /^\$0 \/ \$80\s+Subtotal$/, label + ': the pair is marked as a subtotal, open or closed');
+        assert.equal(await page.$eval('.stack-credit-exp', el => el.getBoundingClientRect().height > 0), open, label + ': the note shows with the open list');
+        assert.equal(noteText, 'Subtotal for Invented Card A, Invented Card B with a rather long wrapping name');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, label + ': no horizontal overflow');
-        checks += 4;
+        checks += 6;
         console.log('  PASS  ' + label);
         await page.close();
       }

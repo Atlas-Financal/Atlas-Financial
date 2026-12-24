@@ -70,7 +70,7 @@ const creditProof = async mutant => {
       .match(/<li class="wf-card"[^>]+data-debt-id="invented-blue">[\s\S]*?<\/li>/)?.[0],
   ];
   assert.ok(rows.every(Boolean), 'both Credit rows exist');
-  assert.deepEqual(rows.map(stripMarkup), ['Invented Blue Card $407 +$27 / $83', 'Invented Blue Card $27 / $83'],
+  assert.deepEqual(rows.map(stripMarkup), ['Invented Blue Card $407 $27 / $83', 'Invented Blue Card $27 / $83'],
     'Credit rows print only the name and paid / total');
   const labels = rows.flatMap(html => [...html.matchAll(/(?:aria-label|title)="([^"]*)"/g)].map(match => match[1]));
   assert.doesNotMatch(labels.join(' '), trustWords, 'Credit accessible labels do not expose trust words');
@@ -78,8 +78,8 @@ const creditProof = async mutant => {
 
 test('Credit dropdown and stack rows keep plain paid / total on a held, estimated card', async () => {
   await creditProof();
-  const waterfall = '${cell(\'target\')}</span>`';
-  const stack = '${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}</i>`';
+  const waterfall = '${due}</span></span></li>`';
+  const stack = '${esc(spentName(r))}</i>`';
   const name = '<b>${esc(line.label)}</b></span>';
   for (const [mutation, message] of [
     [['stack-waterfall.js', waterfall, waterfall.replace('</span>', ' calculated</span>')], /only the name and paid \/ total/],
@@ -139,7 +139,9 @@ const futureProof = async mutation => {
   assert.doesNotMatch([...blocks, sheet].map(stripMarkup).join(' '), trustWords,
     'future Stack figures do not print a trust tag or estimate marker');
   assert.equal(stripMarkup(row), 'Other Spend / $70', 'the future row prints the reserve, not posted spending');
-  assert.match(stripMarkup(sheet), /Other Spend \/ \$70 Left \$70$/, 'the sheet prints the reserve and its left amount');
+  // Wording: spent is not posted in a future period, so the sheet's spent side prints the withheld dash (no figure); the
+  // reserve ($70) stays printed, with no Left row (manual 10.2).
+  assert.match(stripMarkup(sheet), /Other Spend — \/ \$70$/, 'the sheet prints the reserve and no Left row');
 };
 
 test('future Other Spend and the future Stack blocks do not print trust tags', async () => {

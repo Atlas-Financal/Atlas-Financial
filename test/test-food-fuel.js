@@ -168,15 +168,19 @@ ok(periods.periods.ytd.months === 8
 ok(LIVE_GROCERIES !== LIVE_GROCERIES_HIST && LIVE_FUEL !== LIVE_FUEL_HIST,
   'those averages are $1,422.52 and $814.63 — not the published monthly figures');
 
-const liveAdv = F.recommend(data.plan, data.meta.asOf, {
+const liveAdvOpts = {
   scenario: data.plan.defaults.scenario, targetBuffer: data.plan.defaults.targetBuffer,
   extraDebtMonthly: 0, incomeOverrides: {}, disabled: [], debts: data.debts,
   extraDebtTarget: data.plan.nextDollar.target, fundingSources: data.plan.funding.options,
-});
+};
+const liveAdv = F.recommend(data.plan, data.meta.asOf, liveAdvOpts);
+// fix 6a: with no live funding evidence no spend permission or weekly cap is published; the solver beside it still answers.
+const liveWeekly = F.recommendWeekly(data.plan, data.meta.asOf, liveAdvOpts);
+ok(liveAdv.weekly === null && Number.isFinite(liveWeekly), 'the plan alone publishes no weekly cap; the solver still answers one');
 const liveB = F.budgetBreakdown(data.plan, periods, {
   asOf: data.meta.asOf,
   paypalPerMonth: data.paypal.perMonth, disabled: [],
-  weeklyCap: liveAdv.weekly, recommendedWeekly: liveAdv.weekly,
+  weeklyCap: liveWeekly, recommendedWeekly: liveWeekly,
 });
 const liveG = liveB.categories.find(c => c.id === 'groceries');
 const liveF = liveB.categories.find(c => c.id === 'fuel');

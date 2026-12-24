@@ -24,6 +24,8 @@ const insert = text => {
   return source.replace(ANCHOR, '\n' + text + ANCHOR);
 };
 const fails = (src, pattern, list) => problems(src, list).some(p => pattern.test(p));
+// The real allowlist carries exact entries (no spare room), so a check that inserts n lines is given exactly n lines of room.
+const room = n => ({ ...allowlist, exceptions: [...allowlist.exceptions, { kind: 'lines', count: n, reason: 'Room for the lines this check inserts.' }] });
 
 console.log('\n=== real file ===');
 ok(problems(source).length === 0, 'public/forecast.js is within its budget', problems(source).join('; '));
@@ -54,14 +56,14 @@ for (const [label, code] of Object.entries(added)) {
 }
 
 console.log('\n=== what must not fail ===');
-ok(problems(insert('  if (false) /[{]/.test("x");')).length === 0, 'a valid regex statement with a brace does not confuse it (no false red)');
-ok(problems(insert('  const plainValue = { a: 1 };\n  const ratio = 4 / 2;')).length === 0, 'a plain value or arithmetic adds nothing');
+ok(problems(insert('  if (false) /[{]/.test("x");'), room(1)).length === 0, 'a valid regex statement with a brace does not confuse it (no false red)');
+ok(problems(insert('  const plainValue = { a: 1 };\n  const ratio = 4 / 2;'), room(2)).length === 0, 'a plain value or arithmetic adds nothing');
 
 console.log('\n=== length ===');
 const TAIL = '\n})(typeof window';
 if (source.split(TAIL).length !== 2) throw new Error('the wrapper tail is missing or repeated in forecast.js: update this test');
 const withLines = n => source.replace(TAIL, '\n' + Array.from({ length: n }, () => '  // padding').join('\n') + TAIL);
-ok(problems(withLines(3)).length === 0, 'a small wiring edit within the allowance passes');
+ok(problems(withLines(3), room(3)).length === 0, 'a small wiring edit within the allowance passes');
 const grown = withLines(allowlist.wiringAllowanceLines + 5);
 ok(fails(grown, /lines, over its ceiling/), 'growth past the wiring allowance fails');
 const shrunk = source.split('\n').slice(0, allowlist.baselineLines - allowlist.staleSlack - 1).join('\n');
@@ -71,12 +73,12 @@ ok(fails(fewerFunctions, /under its baseline/), 'removing many functions without
 
 console.log('\n=== the allowlist is the only way past it ===');
 const withFunction = insert(added['a function declaration']);
-const named = { ...allowlist, exceptions: [{ kind: 'functions', count: 1, reason: 'A stated reason for the card.' }] };
+const named = { ...room(1), exceptions: [...room(1).exceptions, { kind: 'functions', count: 1, reason: 'A stated reason for the card.' }] };
 ok(problems(withFunction, named).length === 0, 'an exception with a reason lets one added function through');
 ok(fails(insert(added['a function declaration'] + '\n  function second() {}'), /over its ceiling/, named), 'it covers only the count it names');
 const noReason = { ...allowlist, exceptions: [{ kind: 'functions', count: 1, reason: '' }] };
 ok(fails(withFunction, /no reason/, noReason) && fails(withFunction, /over its ceiling/, noReason), 'an exception without a reason is a failure and allows nothing');
-const lineException = { ...allowlist, exceptions: [{ kind: 'lines', count: 100, reason: 'A stated reason for the card.' }] };
+const lineException = { ...allowlist, exceptions: [...allowlist.exceptions, { kind: 'lines', count: 100, reason: 'A stated reason for the card.' }] };
 ok(problems(grown, lineException).length === 0, 'a lines exception with a reason raises the ceiling by that many lines');
 
 console.log('\n=== regeneration after a split never accepts an addition ===');

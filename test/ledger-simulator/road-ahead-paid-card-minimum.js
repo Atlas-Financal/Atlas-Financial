@@ -78,7 +78,8 @@ function proveCarriedMinimumClose(world) {
     [25, 0, '2026-10-05', [], 475],
     [20, 2, '2026-10-05', [3], 475],
     [20, 5, '2026-10-05', [0], 475],
-    [20, 0, '2026-10-20', [], 480],
+    // One period later the 5 is still unpaid, so it is still reserved (amendment 3.1, part 3): 25 - 20 = 5, and 500 - 20 - 5 = 475.
+    [20, 0, '2026-10-20', [5], 475],
     [20, 0, '2026-10-05', [], 480, false],
   ]) {
     const rows = posted(prior, '2026-09-26');

@@ -142,13 +142,13 @@ function liveOverlayAccounts(data, asOf) {
   ];
 }
 
-function liveOverlay(asOf, txs) {
+function liveOverlay(asOf, txs, earlier) {
   const data = liveData();
   return Live.fromObservation({
     data,
     accountMap: liveAccountMap(),
     identity: identityDoc(),
-    payload: {
+    payload: (earlier ? row => withBillHistory(row, earlier) : row => row)({
       provider: 'lunchmoney',
       fetchedAt: asOf + 'T18:00:00.000Z',
       source: 'Synthetic Amazon Prime live-cutover fixture. Not a live institution pull.',
@@ -170,7 +170,7 @@ function liveOverlay(asOf, txs) {
         { id: 11, name: 'Shopping', is_income: false, exclude_from_totals: false },
       ],
       transactions: txs || [],
-    },
+    }),
   });
 }
 
@@ -191,7 +191,16 @@ function planWithoutPrime(plan) {
   return next;
 }
 
-function payload(asOf, txs) {
+// Bills rule (Dec 16; TL D24, D59): a payee name alone does not pay a bill; the same merchant with an earlier payment of its own does.
+// D24(b) names this rule: the bill shows as due until an earlier posted payment has been seen. EARLIER is the 19 September charge,
+// read in the 200-day history, so 19 October is the first occurrence a payee match can settle.
+const { withBillHistory } = require('./lib/invented-bill-history');
+const EARLIER = [tx(9000, DUE, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID)];
+function payload(asOf, txs, earlier) {
+  const base = basePayload(asOf, txs);
+  return earlier ? withBillHistory(base, earlier) : base;
+}
+function basePayload(asOf, txs) {
   return {
     provider: 'lunchmoney',
     fetchedAt: asOf + 'T18:00:00.000Z',
@@ -245,10 +254,10 @@ function tx(id, date, amount, payee, accountId, extra) {
   }, extra || {});
 }
 
-function observe(asOf, txs) {
+function observe(asOf, txs, earlier = EARLIER) {
   return O.observe({
     provider: 'lunchmoney',
-    payload: payload(asOf, txs),
+    payload: payload(asOf, txs, earlier),
     accountMap: fixtureMap(),
     data: liveData(),
     identity: identityDoc(),
@@ -339,60 +348,70 @@ console.log('\n=== identity settles one evidenced membership charge ===');
   ok(!/isAmazonPrimeMerchant|amazon-prime-bill|amazon-owner-card/.test(forecastSrc),
     'Forecast does not grow a second Prime classifier');
 
-  const settled = observe(DUE, [
-    tx(9101, DUE, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
-    tx(9102, DUE, SHOPPING, 'Amazon', TRAVEL_PROVIDER_ID),
-    tx(9103, DUE, SHOPPING, 'AMZN Mktp CA', TRAVEL_PROVIDER_ID),
+  const settled = observe(NEXT, [
+    tx(9101, NEXT, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
+    tx(9102, NEXT, SHOPPING, 'Amazon', TRAVEL_PROVIDER_ID),
+    tx(9103, NEXT, SHOPPING, 'AMZN Mktp CA', TRAVEL_PROVIDER_ID),
   ]);
   const hits = primeHits(settled);
-  ok(hits.length === 1 && hits[0].date === DUE
+  ok(hits.length === 1 && hits[0].date === NEXT
       && near(Math.abs(hits[0].observedAmount), AMOUNT)
       && String(hits[0].providerTransactionId) === '9101',
-    'one $11.19 Amazon Prime Travel Visa debit settles 2026-09-19 once',
+    'one $11.19 Amazon Prime Travel Visa debit settles 2026-10-19 once',
     hits.map(h => `${h.date}:${h.providerTransactionId}:${h.observedAmount}`).join(','));
-  const dot = observe(DUE, [
-    tx(9111, DUE, AMOUNT, 'Amazon.ca Prime', TRAVEL_PROVIDER_ID),
+  const dot = observe(NEXT, [
+    tx(9111, NEXT, AMOUNT, 'Amazon.ca Prime', TRAVEL_PROVIDER_ID),
   ]);
   const dotHits = primeHits(dot);
-  ok(dotHits.length === 1 && dotHits[0].date === DUE
+  ok(dotHits.length === 1 && dotHits[0].date === NEXT
       && String(dotHits[0].providerTransactionId) === '9111',
     'Amazon.ca Prime at $11.19 on the 19th is the same membership');
+
+  const first = observe(DUE, [
+    tx(9101, DUE, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
+    tx(9111, '2026-09-18', SHOPPING, 'Amazon', TRAVEL_PROVIDER_ID),
+  ], []);
+  ok(primeHits(first).length === 0,
+    'the first charge of a new membership, with no earlier payment, note or link, leaves the bill due (D24)');
+  const noHistory = observe(NEXT, [tx(9101, NEXT, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID)], []);
+  ok(primeHits(noHistory).length === 0,
+    'and the same charge a month later still needs the earlier payment to be seen');
 
   const bothMonths = observe(NEXT, [
     tx(9121, DUE, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
     tx(9122, NEXT, AMOUNT, 'Amazon.ca Prime', TRAVEL_PROVIDER_ID),
-  ]);
+  ], []);
   const monthHits = primeHits(bothMonths);
   const monthKeys = monthHits.map(h => `${h.date}@${h.providerTransactionId}`).sort();
-  ok(monthHits.length === 2 && monthKeys.join(',') === `${DUE}@9121,${NEXT}@9122`,
-    'each month settles once from its own charge',
+  ok(monthHits.length === 1 && monthKeys.join(',') === `${NEXT}@9122`,
+    'the second month settles once from its own charge, on the first month\'s payment; the first stays due',
     monthKeys.join(','));
 }
 
 console.log('\n=== shopping, $24.63, and a second charge do not settle it ===');
 {
-  const shopping = observe(DUE, [
-    tx(9201, DUE, AMOUNT, 'Amazon', TRAVEL_PROVIDER_ID),
-    tx(9202, DUE, AMOUNT, 'AMZN Mktp CA', TRAVEL_PROVIDER_ID),
-    tx(9203, DUE, AMOUNT, 'Amazon Prime Video', TRAVEL_PROVIDER_ID),
-    tx(9204, DUE, OTHER_PRIME_LIKE, 'Amazon Prime', TRAVEL_PROVIDER_ID),
-    tx(9205, DUE, AMOUNT, 'Amazon Prime', MBNA_PROVIDER_ID),
-    tx(9206, '2026-09-18', AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
-    tx(9207, '2026-09-20', AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
-    tx(9208, DUE, 11.2, 'Amazon Prime', TRAVEL_PROVIDER_ID),
-    tx(9209, DUE, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID, { is_pending: true }),
+  const shopping = observe(NEXT, [
+    tx(9201, NEXT, AMOUNT, 'Amazon', TRAVEL_PROVIDER_ID),
+    tx(9202, NEXT, AMOUNT, 'AMZN Mktp CA', TRAVEL_PROVIDER_ID),
+    tx(9203, NEXT, AMOUNT, 'Amazon Prime Video', TRAVEL_PROVIDER_ID),
+    tx(9204, NEXT, OTHER_PRIME_LIKE, 'Amazon Prime', TRAVEL_PROVIDER_ID),
+    tx(9205, NEXT, AMOUNT, 'Amazon Prime', MBNA_PROVIDER_ID),
+    tx(9206, '2026-10-18', AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
+    tx(9207, '2026-10-20', AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
+    tx(9208, NEXT, 11.2, 'Amazon Prime', TRAVEL_PROVIDER_ID),
+    tx(9209, NEXT, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID, { is_pending: true }),
   ]);
   ok(primeHits(shopping).length === 0,
     'shopping, Prime Video, $24.63, MBNA, the wrong day, $11.20, and pending do not settle',
     primeHits(shopping).map(h => h.providerTransactionId).join(','));
-  const twice = observe(DUE, [
-    tx(9211, DUE, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
-    tx(9212, DUE, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
+  const twice = observe(NEXT, [
+    tx(9211, NEXT, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
+    tx(9212, NEXT, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
   ]);
   ok(primeHits(twice).length === 0,
     'two same-day $11.19 membership charges do not settle twice or pick one');
   const ambiguous = (twice.sameDayInboundAmbiguity || [])
-    .filter(g => g && g.id === ID && g.date === DUE);
+    .filter(g => g && g.id === ID && g.date === NEXT);
   ok(ambiguous.length === 1 && ambiguous[0].candidateCount === 2,
     'two compatible membership charges stay ambiguous instead of settling',
     JSON.stringify(twice.sameDayInboundAmbiguity || []));
@@ -400,17 +419,17 @@ console.log('\n=== shopping, $24.63, and a second charge do not settle it ===');
 
 console.log('\n=== represented membership is not also guilt-free or Other ===');
 {
-  const report = observe(DUE, [
-    tx(9301, DUE, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
-    tx(9302, DUE, SHOPPING, 'Amazon', TRAVEL_PROVIDER_ID),
-    tx(9303, DUE, OTHER_PRIME_LIKE, 'Amazon Prime', TRAVEL_PROVIDER_ID),
+  const report = observe(NEXT, [
+    tx(9301, NEXT, AMOUNT, 'Amazon Prime', TRAVEL_PROVIDER_ID),
+    tx(9302, NEXT, SHOPPING, 'Amazon', TRAVEL_PROVIDER_ID),
+    tx(9303, NEXT, OTHER_PRIME_LIKE, 'Amazon Prime', TRAVEL_PROVIDER_ID),
   ]);
   const packet = report.currentPeriodActuals;
   const plan = liveData().plan;
   ok(packet && O.currentPeriodActualsLooksSanitized(packet),
     'current-period packet stays sanitized');
   const represented = (packet.representedActuals || []).filter(r => r && r.id === ID);
-  ok(represented.length === 1 && represented[0].date === DUE
+  ok(represented.length === 1 && represented[0].date === NEXT
       && near(represented[0].actual, AMOUNT),
     'representedActuals names the membership once at $11.19');
   const byAmount = amount => (packet.transactions || []).find(row =>
@@ -443,11 +462,11 @@ console.log('\n=== represented membership is not also guilt-free or Other ===');
   const representedEvents = primeHits(report).map(c => ({ id: c.id, date: c.date }));
   const opened = JSON.parse(JSON.stringify(plan));
   opened.opening = Object.assign({}, opened.opening, {
-    asOf: DUE,
+    asOf: NEXT,
     priorAsOf: AS_OF,
     representedEvents,
   });
-  const advice = F.recommend(opened, DUE, {
+  const advice = F.recommend(opened, NEXT, {
     debts: liveData().debts,
     currentPeriodActuals: packet,
     representedEvents,
@@ -468,7 +487,7 @@ console.log('\n=== represented membership is not also guilt-free or Other ===');
   ok(!recon.some(amount => near(amount, AMOUNT)),
     'no Household Budget recon row repeats the settled membership',
     recon.join(','));
-  const joint = F.expandEvents(opened, DUE, DUE, { representedEvents })
+  const joint = F.expandEvents(opened, NEXT, NEXT, { representedEvents })
     .filter(e => e && e.id === ID && e.jointCash !== false && !e.cardPaid);
   ok(joint.length === 0,
     'representing the card charge does not also deduct a joint-cash bill');
@@ -523,28 +542,36 @@ console.log('\n=== unmatched membership stays reserved across a live cutover ===
   ok(near(oneDayReservedDelta(noPrior, planWithoutPrime(noPrior), LIVE_AFTER), 0),
     'without priorAsOf the unmatched $11.19 is not reserved');
 
-  const settled = liveOverlay(LIVE_AFTER, [
-    liveTx(9411, DUE, AMOUNT, 'Amazon Prime'),
-    liveTx(9412, DUE, SHOPPING, 'Amazon'),
-    liveTx(9413, DUE, OTHER_PRIME_LIKE, 'Amazon Prime'),
-  ]);
+  // The first occurrence stays due on a payee name alone (D24), so the settled worlds are read on 22 October.
+  const LIVE_NEXT = '2026-10-22', AFTER_NEXT = '2026-11-19';
+  const earlier = [liveTx(9400, DUE, AMOUNT, 'Amazon Prime')];
+  const firstCycle = liveOverlay(LIVE_AFTER, [liveTx(9411, DUE, AMOUNT, 'Amazon Prime')]);
+  ok(!(firstCycle.data.plan.opening.representedEvents || []).some(e => e && e.id === ID),
+    'the first $11.19 charge, on its payee name alone, represents nothing and the membership stays due');
+  const settled = liveOverlay(LIVE_NEXT, [
+    liveTx(9411, NEXT, AMOUNT, 'Amazon Prime'),
+    liveTx(9412, NEXT, SHOPPING, 'Amazon'),
+    liveTx(9413, NEXT, OTHER_PRIME_LIKE, 'Amazon Prime'),
+  ], earlier);
   const settledPlan = settled.data.plan;
-  ok((settledPlan.opening.representedEvents || []).some(e => e && e.id === ID && e.date === DUE),
+  ok((settledPlan.opening.representedEvents || []).some(e => e && e.id === ID && e.date === NEXT),
     'a matching $11.19 Amazon Prime Travel Visa debit is represented once');
-  const settledDue = F.expandEvents(settledPlan, LIVE_AFTER, NEXT)
-    .filter(e => e && e.id === ID && e.date === DUE);
+  const settledDue = F.expandEvents(settledPlan, LIVE_NEXT, AFTER_NEXT)
+    .filter(e => e && e.id === ID && e.date === NEXT);
+  ok(F.expandEvents(settledPlan, LIVE_NEXT, AFTER_NEXT).some(e => e && e.id === ID && e.date === AFTER_NEXT),
+    '19 Nov remains the next scheduled occurrence');
   ok(settledDue.length === 0,
-    'the represented matching debit removes the 19 Sep occurrence once');
-  ok(near(oneDayReservedDelta(settledPlan, planWithoutPrime(settledPlan), LIVE_AFTER), 0),
+    'the represented matching debit removes the 19 Oct occurrence once');
+  ok(near(oneDayReservedDelta(settledPlan, planWithoutPrime(settledPlan), LIVE_NEXT), 0),
     'represented membership is not reserved again on the live opening');
-  const alias = liveOverlay(LIVE_AFTER, [
-    liveTx(9421, DUE, AMOUNT, 'Amazon.ca Prime'),
-  ]);
+  const alias = liveOverlay(LIVE_NEXT, [
+    liveTx(9421, NEXT, AMOUNT, 'Amazon.ca Prime'),
+  ], earlier);
   ok((alias.data.plan.opening.representedEvents || [])
-      .some(e => e && e.id === ID && e.date === DUE)
-    && !F.expandEvents(alias.data.plan, LIVE_AFTER, LIVE_AFTER)
-      .some(e => e && e.id === ID && e.date === DUE),
-    'Amazon.ca Prime at $11.19 also settles the carried 19 Sep occurrence once');
+      .some(e => e && e.id === ID && e.date === NEXT)
+    && !F.expandEvents(alias.data.plan, LIVE_NEXT, LIVE_NEXT)
+      .some(e => e && e.id === ID && e.date === NEXT),
+    'Amazon.ca Prime at $11.19 also settles the carried 19 Oct occurrence once');
 }
 
 if (failures) {

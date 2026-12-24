@@ -1,10 +1,13 @@
 'use strict';
-/* Live Plan residual: the posted Sep 4 BC Hydro $232.00 debit is the
- * incumbent hydro-due-sep1 actual, not Other spending. Identity is the
- * existing transaction-identity rule (payee + BILLS + debit + covers
- * due on or before posting). Amount is not identity. Forecast remains
+/* A posted BC Hydro debit is the incumbent hydro-due-sep1 actual, not Other
+ * spending. Identity is the existing transaction-identity rule (payee + BILLS
+ * + debit + covers due on or before posting). Forecast remains
  * the classifier. Synthetic observe fixtures and independent arithmetic
  * (L-002 / L-006).
+ *
+ * New rules this follows (scripts/provider-observe.js): a payee name settles a once bill only within two days of its due date (decision
+ * D1), and a debit below the plan is a partial that settles nothing. So the settling debit is the invented $238.60 on 3 September;
+ * section 8 keeps the original $232.00 on 4 September as the case that no longer settles.
  *
  * `node test/test-bc-hydro-sep4-classification.js`
  */
@@ -23,7 +26,8 @@ const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
 const load = file => JSON.parse(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 
 const AS_OF = '2026-09-04';
-const HYDRO_TX = 232.00;
+const POSTED = '2026-09-03';
+const HYDRO_TX = 238.60;
 const OTHER_TX = 19.17;
 const OBSERVED_HOUSEHOLD = roundCent(HYDRO_TX + OTHER_TX);
 const HYDRO_ID = 'hydro-due-sep1';
@@ -84,7 +88,7 @@ function payload(extraTxs) {
     ],
     transactions: extraTxs || [
       {
-        id: 9401, account_id: 1001, date: AS_OF, amount: HYDRO_TX,
+        id: 9401, account_id: 1001, date: POSTED, amount: HYDRO_TX,
         is_pending: false, payee: 'BC Hydro', original_name: 'BC Hydro',
       },
       {
@@ -170,7 +174,7 @@ console.log('\n=== 1. incumbent hydro-due-sep1 authority is already on main ==='
     'Sep. 1 once due is preserved; authorized equal-payment series is the only other Hydro bill');
 }
 
-console.log('\n=== 2. BEFORE-DEFECT PATH: missing identity leaves $232 in Other spending ===');
+console.log('\n=== 2. BEFORE-DEFECT PATH: missing identity leaves $238.60 in Other spending ===');
 {
   const broken = observeWith(identityWithoutHydro(identityDoc()));
   const hits = broken.representedEventCandidates || [];
@@ -183,7 +187,7 @@ console.log('\n=== 2. BEFORE-DEFECT PATH: missing identity leaves $232 in Other 
       && hydroTx.atlasAccountId === 'chequing-a'
       && hydroTx.representedBill !== true
       && /bc hydro/i.test(String(hydroTx.displayedPayee || '')),
-    'posted Chequing A BC Hydro $232.00 reaches the sanitized packet unclassified as a bill');
+    'posted Chequing A BC Hydro $238.60 reaches the sanitized packet unclassified as a bill');
   const cls = F.classifyCurrentPeriodTransaction(hydroTx, liveData().plan, {
     currentPeriodActuals: packet,
   });
@@ -195,7 +199,7 @@ console.log('\n=== 2. BEFORE-DEFECT PATH: missing identity leaves $232 in Other 
   const active = period(advice.defaultView, 'this-pay-period');
   const other = otherRow(active);
   ok(other && reconHasHydro(other) && near(other.spent, OBSERVED_HOUSEHOLD),
-    'Other spending includes the $232 plus the unrelated residual');
+    'Other spending includes the $238.60 plus the unrelated residual');
   const bill = hydroActionBill(advice) || hydroCalendarBill(active);
   ok(bill && bill.settlement === 'unverified' && near(bill.planned, 237.45)
       && (bill.actual == null || bill.actual === 0)
@@ -203,7 +207,7 @@ console.log('\n=== 2. BEFORE-DEFECT PATH: missing identity leaves $232 in Other 
     'hydro-due-sep1 stays unverified at the planned $237.45 when unmatched');
 }
 
-console.log('\n=== 3. CLASSIFICATION: observe identity links the $232 as the hydro bill ===');
+console.log('\n=== 3. CLASSIFICATION: observe identity links the $238.60 as the hydro bill ===');
 {
   const identity = identityDoc();
   const rule = (identity.rules || []).find(r => r && r.eventId === HYDRO_ID);
@@ -218,17 +222,17 @@ console.log('\n=== 3. CLASSIFICATION: observe identity links the $232 as the hyd
   const hit = hits.find(c => c && c.id === HYDRO_ID && c.date === HYDRO_DUE);
   ok(hit && hit.amountNotUsed === true && hit.direction === 'debit'
       && hit.atlasAccountId === 'chequing-a'
-      && hit.postingDate === AS_OF
+      && hit.postingDate === POSTED
       && near(hit.observedAmount, HYDRO_TX)
       && hits.filter(c => c && c.id === HYDRO_ID).length === 1,
-    'unique BC Hydro debit on Chequing A settles the 1 September occurrence at the observed $232');
+    'unique BC Hydro debit on Chequing A settles the 1 September occurrence at the observed $238.60');
   const packet = report.currentPeriodActuals;
   ok(packet && O.currentPeriodActualsLooksSanitized(packet),
     'current-period packet remains sanitized');
   const billRow = (packet.representedActuals || []).find(r => r.id === HYDRO_ID);
   ok(billRow && billRow.transactionId && near(billRow.actual, HYDRO_TX)
-      && billRow.date === HYDRO_DUE && billRow.postedOn === AS_OF,
-    'representedActuals carries the observed $232 against hydro-due-sep1');
+      && billRow.date === HYDRO_DUE && billRow.postedOn === POSTED,
+    'representedActuals carries the observed $238.60 against hydro-due-sep1');
   const hydroTx = (packet.transactions || []).find(tx =>
     tx && tx.id === billRow.transactionId);
   ok(hydroTx && hydroTx.representedBill === true && hydroTx.pending !== true
@@ -242,7 +246,7 @@ console.log('\n=== 3. CLASSIFICATION: observe identity links the $232 as the hyd
     'Forecast classifies the observe-linked row as the represented hydro bill');
 }
 
-console.log('\n=== 4. OTHER SPENDING DELTA is independently $232.00 ===');
+console.log('\n=== 4. OTHER SPENDING DELTA is independently $238.60 ===');
 {
   const before = recommendFromReport(observeWith(identityWithoutHydro(identityDoc())));
   const after = recommendFromReport(observeWith(identityDoc()));
@@ -251,10 +255,10 @@ console.log('\n=== 4. OTHER SPENDING DELTA is independently $232.00 ===');
   const beforeSpent = beforeOther ? Number(beforeOther.spent) : 0;
   const afterSpent = afterOther ? Number(afterOther.spent) : 0;
   ok(near(beforeSpent - afterSpent, HYDRO_TX),
-    'Other spending falls by independently $232.00 versus the unclassified twin',
+    'Other spending falls by independently $238.60 versus the unclassified twin',
     `${beforeSpent} → ${afterSpent}`);
   ok(afterOther && !reconHasHydro(afterOther) && near(afterOther.spent, OTHER_TX),
-    'the classified $232 leaves Other spending');
+    'the classified $238.60 leaves Other spending');
 }
 
 console.log('\n=== 5. BILL / ACTUAL VISIBILITY and planned amount stay distinct ===');
@@ -271,7 +275,7 @@ console.log('\n=== 5. BILL / ACTUAL VISIBILITY and planned amount stay distinct 
       && near(bill.planned != null ? bill.planned : bill.amount, planned)
       && near(bill.actual != null ? bill.actual : bill.movement, HYDRO_TX)
       && (bill.remaining == null || near(bill.remaining, 0)),
-    'Plan-path bill disclosure shows the observed $232 against the planned $237.45',
+    'Plan-path bill disclosure shows the observed $238.60 against the planned $237.45',
     JSON.stringify({
       action: actionBill && {
         settlement: actionBill.settlement, planned: actionBill.planned,
@@ -292,7 +296,7 @@ console.log('\n=== 5. BILL / ACTUAL VISIBILITY and planned amount stay distinct 
     'observe + Forecast keep the Sep. 1 once due and do not invent hydro-due-now');
 }
 
-console.log('\n=== 6. EXACTLY ONCE: $232 is not Other spending and a second spend ===');
+console.log('\n=== 6. EXACTLY ONCE: $238.60 is not Other spending and a second spend ===');
 {
   const report = observeWith(identityDoc());
   const advice = recommendFromReport(report);
@@ -309,13 +313,13 @@ console.log('\n=== 6. EXACTLY ONCE: $232 is not Other spending and a second spen
     ? Number(actionBill.actual)
     : Number(((packet.representedActuals || []).find(r => r.id === HYDRO_ID) || {}).actual);
   ok(!reconHasHydro(other),
-    'the $232 is not in Other spending after the identity hit');
+    'the $238.60 is not in Other spending after the identity hit');
   ok(!(active.householdBudget || []).some(row => !row.otherSpending && reconHasHydro(row)),
-    'the $232 is not also in a named Household Budget category');
+    'the $238.60 is not also in a named Household Budget category');
   ok(near(billActual, HYDRO_TX),
-    'the $232 appears once as hydro-due-sep1 actual settlement evidence');
+    'the $238.60 appears once as hydro-due-sep1 actual settlement evidence');
   ok(near(excludedBills, HYDRO_TX),
-    'sumCategoryActuals excluded.bills is independently the observed $232');
+    'sumCategoryActuals excluded.bills is independently the observed $238.60');
   const householdResidual = roundCent(categorized + otherSpent);
   ok(near(householdResidual, OTHER_TX),
     'categorized + Other spending is the unrelated residual only');
@@ -323,7 +327,7 @@ console.log('\n=== 6. EXACTLY ONCE: $232 is not Other spending and a second spen
     'categorized + Other + hydro actual = independently summed household-cash spend',
     `${householdResidual} + ${billActual} vs ${OBSERVED_HOUSEHOLD}`);
   ok(near(237.45, HYDRO_TX) === false,
-    'planned-reserve relief ($237.45) is not the observed $232 spend');
+    'planned-reserve relief ($237.45) is not the observed $238.60 spend');
 }
 
 console.log('\n=== 7. OTHER TRANSACTIONS UNCHANGED ===');
@@ -345,7 +349,7 @@ console.log('\n=== 8. amount / account / payee are not guessed ===');
     is_pending: false, payee: 'UNKNOWN DEBIT', original_name: 'UNKNOWN DEBIT',
   }]);
   ok(!(amountOnly.representedEventCandidates || []).some(c => c.id === HYDRO_ID),
-    'date + $232.00 without the BC Hydro payee does not settle the bill');
+    'date + $238.60 without the BC Hydro payee does not settle the bill');
 
   const wrongAccount = observeWith(identity, [{
     id: 9404, account_id: 1002, date: AS_OF, amount: HYDRO_TX,
@@ -353,6 +357,18 @@ console.log('\n=== 8. amount / account / payee are not guessed ===');
   }]);
   ok(!(wrongAccount.representedEventCandidates || []).some(c => c.id === HYDRO_ID),
     'same BC Hydro debit on Chequing B does not settle the BILLS ACCOUNT bill');
+
+  // $232.00 is $5.45 below the plan and 4 September is three days late; each alone, and both together, leave the bill due and the debit
+  // counted once as ordinary spending.
+  for (const [label, date, amount] of [['below the plan, inside two days', POSTED, 232], ['at the bill amount, three days late', AS_OF, HYDRO_TX],
+    ['$232.00 on 4 September', AS_OF, 232]]) {
+    const report = observeWith(identity, [{ id: 9406, account_id: 1001, date, amount, is_pending: false, payee: 'BC Hydro', original_name: 'BC Hydro' }]);
+    const active = period(recommendFromReport(report).defaultView, 'this-pay-period');
+    const bill = hydroCalendarBill(active), other = otherRow(active);
+    ok(!(report.representedEventCandidates || []).some(c => c.id === HYDRO_ID) && bill && near(bill.remaining, 237.45)
+        && other && near(other.spent, amount),
+      `a BC Hydro debit ${label} stays Other spending once and the bill stays due`, `${bill && bill.remaining} / ${other && other.spent}`);
+  }
 
   const sameDay = observeWith(identity, [{
     id: 9405, account_id: 1001, date: HYDRO_DUE, amount: 240.11,

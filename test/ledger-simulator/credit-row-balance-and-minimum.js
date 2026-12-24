@@ -6,12 +6,7 @@ const { date, world } = require('./household');
 const { observation } = require('./replay');
 const Cards = require('../../public/forecast-card-period');
 
-// Credit rows, owner (Dale, 2026-12-10; #821 7573426758, 7573481997; Dot's FINISH #2307 7573727114): each row is the card's name,
-// its reported balance beneath it in small type at the balance's own trust, and on the right paid back / spent for the period. A
-// card with no transaction feed, or a fed card whose period spending is PROVED zero, has no pair: its right side is its already
-// published minimum with the page's word "Minimum" when one is due in the period, otherwise empty. A held or missing spent figure
-// is not zero. The combined line sums the fed cards whose spending is observed (the same roster on both sides) and a no-feed
-// card never withholds it. The credit line is unchanged. Invented household only.
+// C8 and 3.6, H8: the current pair is paid / max(spending, minimum).
 const SEED = 73, DAY = 9;
 
 async function credit() {
@@ -34,39 +29,55 @@ async function proveCreditRowBalanceAndMinimum() {
   const balanceOf = id => /<small class="stack-credit-bal[^"]*" data-stack-credit-row-balance role="img" aria-label="Last balance ([^"]*)">([^<]*)<\/small>/.exec(c.row(id)) || [];
   const money = amount => '$' + Math.round(amount).toLocaleString('en-US');
 
-  // (1) A fed card with observed spending: name, its published balance beneath, and the unchanged pair on the right.
+  // (1) A fed card with observed spending: name, its published balance beneath, and the C8 pair on the right.
   for (const id of ['travelvisa', 'cashback']) {
     const line = c.line(id), row = c.row(id);
     assert.ok(line.spent.amount > 0, id + ' has observed spending');
     assert.equal(balanceOf(id)[2], money(line.balance.amount), id + ': the balance beneath the name is the published balance');
     assert.ok(row.indexOf('<b>') < row.indexOf('stack-credit-bal') && row.indexOf('stack-credit-bal') < row.indexOf('stack-credit-fig'), id + ': name, then balance, then the right side');
-    assert.match(c.plain(row), new RegExp(`\\$0 / ${money(line.spent.amount).replace('$', '\\$')}$`), id + ': the pair is paid back / spent');
-    assert.match(row, /aria-label="Spent \$\d+"/, id + ': the spent side has a spoken name');
+    // Derivation (D70 3c, 3.8): 211c/212c purchases are below the 3,437c/1,103c minimums, so the larger of the two is the minimum. By hand the
+    // pairs are $0 / $34.37 and $0 / $11.03: since 641a0317c a row figure with cents prints them (3.8: "as the head and the dropdown do"), where the
+    // old expectation rounded to $34 and $11. The first figure of a card with no payment is a whole $0.
+    const total = Math.max(line.spent.amount, line.minimum.amount ?? 0), shown = Number.isInteger(total) ? money(total) : '$' + total.toFixed(2);
+    assert.match(c.plain(row), new RegExp(`\\$0 / ${shown.replace('$', '\\$').replace('.', '\\.')}$`), id + ': the pair is paid / total');
+    // Derivation (D70 3c, B5): the spoken Total names the same larger-of figure as the visible second side.
+    assert.ok(row.includes('aria-label="Total ' + shown + '"'), id + ': the total side has a spoken name');
     assert.doesNotMatch(row, /Minimum/, id + ': a card with spending prints no minimum');
   }
 
-  // (2) A card with no transaction feed (hand-entered statement): no pair, no spent side. Its balance sits under the name (at most
-  // estimated) and, with no minimum due this period, the right side is empty. No dash pair.
+  // C8 and 3.6: no activity or minimum contributes zero on each side.
   const mbna = c.row('mbna');
   assert.equal(c.line('mbna').noFeed, true, 'the publication marks the hand-entered card');
   assert.equal(balanceOf('mbna')[2], '$4,105');
-  assert.doesNotMatch(mbna, /stack-credit-x|stack-credit-of|stack-credit-dash/, 'no pair and no dash pair on a no-feed card');
-  assert.doesNotMatch(mbna, /Minimum/, 'no minimum due this period: the right side is empty');
-  assert.match(mbna, /<span class="stack-credit-fig stack-n"><\/span>/);
-  // A no-feed card with no balance at all has no second line and no right side: only its name.
+  // Derivation (3.6, D70 3c): the no-feed activity fallback uses the paid / total pair without a dash or a Minimum label.
+  assert.doesNotMatch(mbna, /stack-credit-dash|Minimum/);
+  // Derivation (3.6): there is neither known in-period payment nor an applicable MBNA minimum, so both sides print zero.
+  assert.match(c.plain(mbna), /\$0 \/ \$0$/);
+  // Derivation (D70 3c, B5): the spoken Total must also give the zero shown on the right.
+  assert.match(mbna, /aria-label="Total \$0"/);
   const triangle = c.row('triangle');
   assert.equal(c.line('triangle').noFeed, true);
-  assert.doesNotMatch(triangle, /stack-credit-bal|stack-credit-x|stack-credit-dash|\$0/);
-
-  // (3) A fed card whose own transaction evidence is missing is NOT a no-feed card and is not zero: it keeps the dash pair.
+  // Replay supplied a known-zero roster balance (3.1). C8 keeps that balance separate.
+  // Derivation (AMENDMENTS-EXPORT.md:9): replay seeded this roster balance at zero; it is a known amount.
+  assert.equal(c.line('triangle').balance.amount, 0);
+  // Derivation (3.6, D70 3c): the known zero gets its own last-balance line, separate from the activity pair.
+  assert.equal(balanceOf('triangle')[2], '$0');
+  // Derivation (3.6): the activity display has no dash for this inactive no-feed row.
+  assert.doesNotMatch(triangle, /stack-credit-dash/);
+  // Derivation (3.6): no activity or applicable minimum means the visible pair is $0 / $0.
+  assert.match(c.plain(triangle), /\$0 \/ \$0$/);
+  // 3.6: unknown activity displays zero without changing the underlying publication.
   const tdcc = c.row('tdcc');
   assert.equal(c.line('tdcc').noFeed, undefined);
-  assert.match(c.plain(tdcc), /— \/ —$/, 'a fed card with missing spending keeps its dash pair');
+  // Derivation (3.6, lines 286 and 298): missing fed activity prints the zero pair while Forecast keeps its evidence state.
+  assert.match(c.plain(tdcc), /\$0 \/ \$0$/, 'unknown activity has a zero display pair');
 
-  // (4) The credit line is unchanged: its own paid back / target, no balance line.
+  // C8, H17: the line's balance is separate from its supported minimum.
   const heloc = c.row('heloc');
-  assert.doesNotMatch(heloc, /stack-credit-bal/);
-  assert.match(c.plain(heloc), /\$0 \/ \$81$/);
+  // Derivation (AMENDMENTS-EXPORT.md:9 and 286, D70 3c): the fixture reports a supported line balance of $2,148.69, separate from the $80.90 minimum.
+  assert.equal(balanceOf('heloc')[2], money(c.line('heloc').balance.amount));
+  // By hand: no payment known, the $80.90 minimum is the total; the row prints its cents (3.8, 641a0317c), so $0 / $80.90, not the old rounded $81.
+  assert.match(c.plain(heloc), /\$0 \/ \$80\.90$/);
 
   // (5) A balance can change neither total: nothing on the head reads a balance, and the head stays what Forecast published.
   assert.doesNotMatch(c.html.split('stack-credit-list')[0], /4,105|2,295|1,901/);

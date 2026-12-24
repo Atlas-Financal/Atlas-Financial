@@ -1,6 +1,6 @@
 'use strict';
 
-// A completed period with no saved close (#1704; Dale 2026-12-01, OD-045): its Stack surplus is the period's latest
+// A completed period with no saved close (#1704, OD-045): its Stack surplus is the period's latest
 // recorded baseline snapshot with its date, at most estimated; never today's plan redrawn as history; unavailable only
 // when nothing was ever recorded. Saved closes, current and future periods, and periods with complete actuals keep
 // their existing figures. Invented data and invented dates only; every expected figure is written by hand.
@@ -95,19 +95,23 @@ async function provePastPeriodSurplusLastKnown() {
   // the period adds up to something else. The as-of date stays with the total.
   const rows = /^[\s\S]*?(?=<div class="wf-slab)/.exec(snap.waterfall)[0];
   assert.doesNotMatch(rows, /\$\d/, 'no amount from today\'s plan beside the snapshot');
-  assert.equal((rows.match(/class="wf-dash"/g) || []).length, 8, 'Dale, Amanda, Other, Total, Bills, Budget, Mortgage and Credit each read a dash');
+  assert.equal((rows.match(/class="wf-dash"/g) || []).length, 8, 'both income rows, Other, Total, Bills, Budget, Mortgage and Credit each read a dash');
   assert.doesNotMatch(rows, /savings-item|Savings items/, 'Savings items has no term on a snapshot period, so it prints no line');
   assert.equal((rows.match(/data-unpublished="true"/g) || []).length, (rows.match(/data-source=/g) || []).length, 'every row is unpublished');
 
   for (const [amount, printed, label] of [
     [0.49, '+$0.49', 'Surplus after deductions'],
-    [-0.49, '−$0.49', 'Deficit after deductions'],
+    // D60: “label stays "Surplus after deductions" with negative figure shown”
+    // (TL-DECISIONS-OPEN.md:235). AMENDMENTS-EXPORT.md:119 allows using the last known
+    // value for planning, and :120 says “Preserve saved history unchanged.”
+    // This is the older period's saved estimate: -0.49 dollars = -49 cents, displayed as −$0.49.
+    [-0.49, '−$0.49', 'Surplus after deductions'],
     [0, '$0', 'Surplus after deductions'],
   ]) {
     const { loaded } = await archiveResponses(data, [baseline('2030-01-25T18:00:00Z', amount, 'estimated')]);
     const shown = await read(loaded, OLDER);
     assert.equal(shown.view.stackSummary.surplus.amount, amount, 'the snapshot keeps its published amount');
-    assert.ok(shown.waterfall.includes(`${label}</div><span`), 'the waterfall uses the published sign');
+    assert.ok(shown.waterfall.includes(`${label}</div><span`), 'the waterfall uses the ruled surplus heading');
     assert.ok(shown.waterfall.includes(`data-source="stackSummary.surplus.amount">${printed}</span>`),
       'the waterfall prints the exact snapshot amount');
     assert.match(shown.waterfall, /data-source="stackSummary\.surplus\.asOf">As of Jan 25<\/span>/);
@@ -151,13 +155,16 @@ async function provePastPeriodSurplusLastKnown() {
   assert.equal(covered.view.stackSummary.surplus.amount, null);
   assert.equal(covered.view.stackSummary.surplus.terms, null, 'an unsupported result has no formula');
   assert.equal(covered.view.stackSummary.surplus.deductions.credit, 0, 'an independent zero Credit deduction is still known');
-  // Since D3c the printed line carries the planned-repayment totals (here both zero), not the deduction cell.
-  assert.match(covered.waterfall, /data-source="stackSummary\.credit\.totals\.minimumsDue\.amount">\$0<\/span>/);
+  // A finished period's Credit line is the pair, paid / total, like the current one (ruling of 2026-12-21): nothing charged,
+  // nothing due and nothing paid is $0 / $0.
+  const creditLine = html => (html.match(/<button[^>]*data-wf-toggle="credit"[^>]*>([\s\S]*?)<\/button>/) || ['', ''])[1].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+  assert.match(creditLine(covered.waterfall), /Credit\s*\$0 \/ \$0$/);
   const withSnapshot = await archiveResponses(fundingHistorical('full', 'paid'),
     [baseline('2026-07-31T18:00:00Z', 321, 'estimated', 'original', '2026-07-31', '2026-08-13')]);
   const dated = await read(withSnapshot.loaded, '2026-07-31');
   assert.equal(dated.view.stackSummary.surplus.amount, 321, 'unsupported actuals show the recorded snapshot');
   assert.doesNotMatch(dated.waterfall, /stackSummary\.surplus\.deductions\.credit">\$/, 'a snapshot period prints no deduction beside it');
+  assert.match(creditLine(dated.waterfall), /Credit\s*\u2014$/, 'nor a paid / total pair: its Credit line is one dash');
   for (const [received, expected, printed] of [[2600, 2428.25, '+$2,428.25'], [171.75, 0, '$0']]) {
     const complete = structuredClone(withSnapshot.loaded);
     const actuals = complete.liveOverlay.currentPeriodActuals;

@@ -69,7 +69,7 @@ check('a missed subscription stays Not paid in its own period, even with an olde
   assert.equal(r.closed.budgetProgress.bills.planned.amount, 18);
   assert.equal(r.current.periodBillLoad, 0);
   assert.equal(r.current.remainingBills, 0);
-  assert.deepEqual(rows(r.all.find(v => v.start === '2026-07-31'), 'stream').map(x => [x.date, x.status]), [['2026-08-05', 'PAID']]);
+  assert.deepEqual(rows(r.all.find(v => v.start === '2026-07-31'), 'stream').map(x => [x.date, x.status]), [['2026-08-05', 'planned']]);
   assert.deepEqual(unpaidPeriods(r.all, 'stream', '2026-09-05'), ['2026-08-28']);
 });
 

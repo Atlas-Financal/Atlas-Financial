@@ -58,7 +58,8 @@ async function run(parentAmount, kids, { includeChildren, includeParent = true, 
     matches: rowOut.reconMatchesSpent,
     groupsToConfirm: (rowOut.groupsToConfirm || []).length,
     confirmationShown: /data-stack-budget-group-status[\s\S]*?To confirm/.test(sheet),
-    sheet: (sheet.match(/stack-sheet-big[\s\S]*?<span[^>]*>([^<]*)/) || [])[1],
+    // Display-only: the dash is now wrapped as <span role="img" aria-label="not available">—</span>; read the printed text, not the first span.
+    sheet: ((sheet.match(/stack-sheet-big[^>]*>([\s\S]*?)<i>/) || [])[1] || '').replace(/<[^>]*>/g, ''),
     unlinkedTotal: view.unlinkedRefunds ? view.unlinkedRefunds.total : null,
   };
 }
@@ -123,9 +124,11 @@ async function plainRun(rows) {
   //    NOT group never net; the refund is listed as unlinked.
   const plain = (id, amount) => H.lm({ id, date: '2026-10-11', amount, category: 'Groceries', account: 'chequing-a', payee: 'Invented market' });
   const standalone = await plainRun([plain(7002, 40), plain(7003, -25)]);
-  eq(standalone.spent, 40, 'standalone refund does not net: spent stays 40');
-  eq(standalone.purchases, [40], 'standalone refund stays out of the category list');
-  eq(standalone.unlinkedTotal, 25, 'standalone refund is listed under Refunds not linked');
+  // RE-POINT: ruling Dec 19 (a standalone refund raises Surplus; it is not a fault and
+  // lowers its category (M1). Hand: 40 - 25 = 15. This pinned 40 (rule 17 no-netting) before.
+  eq(standalone.spent, 15, 'standalone refund nets: spent 40 - 25 = 15');
+  eq(standalone.purchases, [40, -25], 'standalone refund is listed with its purchase');
+  eq(standalone.unlinkedTotal, null, 'standalone refund is no longer listed under Refunds not linked');
 
   // 7. Control: grouped children whose group parent row is absent from the
   //    packet stay unlinked — the fix follows only a link the packet proves.
@@ -152,20 +155,21 @@ async function plainRun(rows) {
   eq(pendingPurchase.unlinkedTotal, 25, 'pending purchase: the posted refund is listed as unmatched');
   eq(pendingPurchase.matches, true, 'pending purchase: Spent and its posted rows reconcile');
   eq(pendingPurchase.groupsToConfirm, 1, 'pending purchase: Forecast identifies one group to confirm');
-  eq(pendingPurchase.confirmationShown, true, 'pending purchase: Stack prints the separate group status');
+  // 3.3 decision 3 no confirmation wording on the page: the page prints no group status; Forecast still lists the group.
+  eq(pendingPurchase.confirmationShown, false, 'pending purchase: Stack prints no confirmation wording (3.3-3)');
 
   const pendingRefund = await run(15, [[7002, 40], [7003, -25, true]], { includeChildren: true });
   eq(pendingRefund.spent, 40, 'pending refund: only the posted purchase counts');
   eq(pendingRefund.purchases, [40], 'pending refund: only the posted purchase supports Spent');
   eq(pendingRefund.groupsToConfirm, 1, 'pending refund: Forecast identifies one group to confirm');
-  eq(pendingRefund.confirmationShown, true, 'pending refund: Stack prints the separate group status');
+  eq(pendingRefund.confirmationShown, false, 'pending refund: Stack prints no confirmation wording (3.3-3)');
 
   const missingRefund = await run(15, [[7002, 40], [7003, -25]], { includeChildren: true, omitChildId: 7003 });
   eq(missingRefund.coverage, 'incomplete', 'missing child: the provider coverage remains incomplete');
   eq(missingRefund.spent, null, 'missing child: the inexact category amount stays withheld');
   eq(missingRefund.sheet, '—', 'missing child: Stack shows a dash');
   eq(missingRefund.groupsToConfirm, 1, 'missing child: Forecast identifies one group to confirm');
-  eq(missingRefund.confirmationShown, true, 'missing child: Stack prints the separate group status');
+  eq(missingRefund.confirmationShown, false, 'missing child: Stack prints no confirmation wording (3.3-3)');
 
   for (const complete of [parentOnly, withChildren]) {
     eq(complete.groupsToConfirm, 0, 'complete group: no unresolved status');

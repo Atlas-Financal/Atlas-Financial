@@ -16,6 +16,11 @@ const O = require('../scripts/provider-observe');
 const fx = require('./fixtures/savings-daily-allocation-contract');
 const root = path.resolve(__dirname, '..');
 const clone = structuredClone;
+// Owner ruling 2026-12-18 (TL-confirmed, 18.14a): a world with no information about one of the five cards
+// Atlas always looks for is given invented zero-balance cards (test/lib/invented-card-evidence.js); its assertions stay as written.
+// The pantry-fixture's as-of day dates the invented balances. Both engines (current and the frozen older one) receive the same debts.
+const { withInventedCards } = require('./lib/invented-card-evidence');
+const INVENTED_CARDS = withInventedCards(fx.fixture().asOf);
 function fixture() {
   const x = fx.fixture();
   x.plan.savingsEarmarks.allocationPolicy = { order: 'due-date-first-combined-pool',
@@ -23,7 +28,7 @@ function fixture() {
   x.plan.savingsEarmarks.pools[0].goalRefs = [{ kind: 'commitment', id: 'near' }, { kind: 'commitment', id: 'far' }];
   x.plan.savingsEarmarks.history = [{ revision: 1, confirmedAt: '2026-10-02', source: 'Invented anchor confirmation',
     pools: [{ poolId: 'club-pool', allocations: [{ goalRef: { kind: 'commitment', id: 'near' }, amount: 40 }] }] }];
-  x.data = { meta: { asOf: x.asOf }, plan: x.plan, debts: [] };
+  x.data = { meta: { asOf: x.asOf }, plan: x.plan, debts: INVENTED_CARDS };
   x.map = { schema: 'atlas-provider-account-map/v1', provider: 'lunchmoney', scope: 'fixture', mappings: [
     { providerAccountId: 'invented-account-a', atlasRole: 'household-cash', canonical: { collection: 'cash', id: 'chequing-a' } },
     { providerAccountId: 'invented-account-b', atlasRole: 'household-cash', canonical: { collection: 'cash', id: 'chequing-b' } },
@@ -90,7 +95,7 @@ if (require.main === module) {
       delete x.plan.commitments[0].group;
     }
     const packet = observe(x);
-    const advice = F.recommend(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: packet, debts: [] });
+    const advice = F.recommend(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: packet, debts: INVENTED_CARDS });
     const pub = F.savingsFundingPublication(advice.savingsFunding, { asOf: x.asOf, advice });
     assert.equal(packet.savingsLinks.evidence[0].state, 'unresolved');
     assert.equal(packet.savingsLinks.evidence[0].reason, 'conflicting-links');
@@ -251,7 +256,7 @@ for (const mutate of [
   for (const tx of fresh.currentPeriodActuals.transactions || []) delete tx.categoryRef;
   assert.deepEqual(fresh, historical,
     'no-link entire observer report retains the independently loaded pre-change shape');
-  const opts = { ...x.opts, currentPeriodActuals: p, debts: [] };
+  const opts = { ...x.opts, currentPeriodActuals: p, debts: INVENTED_CARDS };
   const a = F.recommend(x.plan, x.asOf, opts);
   const baseline = base.recommend(x.plan, x.asOf, { ...opts, currentPeriodActuals: plain });
   // A4b enables the effects (this control was the A4a/#829 inactive guard).
@@ -272,16 +277,63 @@ for (const mutate of [
   const withoutOtherDetails = value => Array.isArray(value) ? value.map(withoutOtherDetails)
     : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)
       .filter(([key]) => !(key === 'details' && value.otherSpending === true)).map(([key, v]) => [key, withoutOtherDetails(v)])) : value;
-  const currentPub = legacy(stripPaydaySchedule(stripUnconfirmedBills(withoutOtherDetails(JSON.parse(JSON.stringify(F.recommend(x.plan, x.asOf, { ...opts, currentPeriodActuals: plain }))))).advice).advice);
-  // Home insurance is a savings item only, never a Bills row (owner direction, #2121).
-  assert.deepEqual(currentPub,
-    legacy.frozenWithoutSavingsOnlyBills(legacy.frozen(require('./projected-topup-legacy')(trueLensTrust(withheldHistoricalPools(JSON.parse(JSON.stringify(baseline)))))), currentPub, ['home-cost']), 'no-link publication byte shape unchanged');
+  // Amendment 3.7: the Budget deduction is one pot, max(total budgeted, total spent).
+  // The frozen older engine adds each row's own larger-of-planned-or-spent, so in this world (Household budget 80, one
+  // posted 12.34 charge in a category with no budget row, nothing linked) it holds 80 + 12.34 = 92.34, and 2f holds
+  // max(80, 12.34) = 80. The old byte-for-byte equality therefore cannot hold. It is replaced by an EXACT field-by-field proof:
+  // the full list of every path where the two publications differ, with each number's difference in cents, is compared
+  // for equality below. Any extra moved field, any missing one, and any amount other than 12.34 fails.
+  // eventsToPay (the bills still to pay, read by scripts/assistant-packet.js) is newer than the frozen engine. Nothing is pending in
+  // these worlds, so it must be exactly the walk's own events; only that one name is then set aside, and every other field is compared.
+  const withoutEventsToPay = advice => {
+    const { eventsToPay, ...rest } = advice;
+    assert.ok(advice.sim.events.length > 0, 'control: the walk has events');
+    assert.deepEqual(eventsToPay, advice.sim.events, 'with nothing pending, the events still to pay are the walk\'s events');
+    return rest;
+  };
+  const publicationPair = packet => {
+    const frozenIn = base.recommend(x.plan, x.asOf, { ...opts, currentPeriodActuals: packet });
+    const cur = legacy(stripPaydaySchedule(stripUnconfirmedBills(withoutOtherDetails(withoutEventsToPay(JSON.parse(JSON.stringify(F.recommend(x.plan, x.asOf, { ...opts, currentPeriodActuals: packet })))))).advice).advice);
+    // Home insurance is a savings item only, never a Bills row (owner direction, #2121).
+    const exp = legacy.frozenWithoutSavingsOnlyBills(legacy.frozen(require('./projected-topup-legacy')(trueLensTrust(withheldHistoricalPools(JSON.parse(JSON.stringify(frozenIn)))))), cur, ['home-cost']);
+    return { cur, exp };
+  };
+  const diffPaths = (a, b, at = '', out = []) => {
+    if (a === b) return out;
+    if (typeof a === 'number' && typeof b === 'number') { out.push(`${at} ${Math.round((a - b) * 100)}`); return out; }
+    if (a && b && typeof a === 'object' && typeof b === 'object') {
+      for (const k of [...new Set([...Object.keys(a), ...Object.keys(b)])]) diffPaths(a[k], b[k], `${at}/${k}`, out);
+      return out;
+    }
+    out.push(`${at} ${JSON.stringify(a)} <- ${JSON.stringify(b)}`); return out;
+  };
+  const MOVES = require('./lib/savings-link-foundation-moves');
+  const currentPub = publicationPair(plain).cur;
+  // CONTROL (the same world, the 12.34 charge removed): only the card-evidence trust words differ from the frozen engine. The
+  // invented zero-balance cards carry no ledger purchase coverage, so 2f states Balance After Deductions trust 'estimated' where the
+  // older engine printed none. No figure moves.
+  const noCharge = clone(noLink); noCharge.payload.transactions = [];
+  const control = publicationPair(observe(noCharge));
+  assert.deepEqual(diffPaths(control.cur, control.exp), MOVES.TRUST_ONLY, 'control: with no charge only the listed trust words differ');
+  assert.ok(MOVES.TRUST_ONLY.every(row => !/ -?\d+$/.test(row)), 'control: no number moves without the charge');
+  // WITH the 12.34 charge: the trust words above plus exactly the listed fields, each number by exactly +/-12.34 (1234 cents).
+  const moved = diffPaths(currentPub, publicationPair(plain).exp);
+  assert.deepEqual(moved, MOVES.WITH_CHARGE, 'every field that moves under 3.7, with its exact difference in cents');
+  const numeric = moved.filter(row => / -?\d+$/.test(row));
+  assert.ok(numeric.length > 40, 'control: the number moves are really compared');
+  assert.ok(numeric.every(row => Math.abs(Number(row.split(' ').pop())) === 1234), 'every moved number moves by exactly 12.34');
+  assert.ok(moved.filter(row => !/ -?\d+$/.test(row)).every(row => MOVES.TRUST_ONLY.includes(row) || MOVES.CHARGE_WORDS.includes(row)),
+    'every moved word is a listed one');
+  // Hand ledger (3.7): Household budget 80, spent 12.34 in total, so the held Budget deduction is max(80, 12.34) = 80 (frozen: 92.34).
+  assert.equal(currentPub.defaultView.budgetHold ?? currentPub.defaultView.calendarPeriods[0].budgetHold, 80, '3.7: the Budget deduction is max(80, 12.34)');
+  assert.equal(publicationPair(plain).exp.defaultView.calendarPeriods[0].budgetHold, 92.34, 'the frozen engine held 80 + 12.34');
+
   const publication = F.savingsFundingPublication(a.savingsFunding, { asOf: x.asOf, advice: a });
   assert(publication?.rows.some(row => row.savingsLinks), 'real Forecast goal rows must carry foundation evidence');
   const transfer = fixture(); transfer.payload.transactions = [raw({ kind: 'transfer' })];
   const transferPacket = observe(transfer);
   const transferView = F.recommend(transfer.plan, transfer.asOf,
-    { ...transfer.opts, currentPeriodActuals: transferPacket, debts: [] });
+    { ...transfer.opts, currentPeriodActuals: transferPacket, debts: INVENTED_CARDS });
   assert.equal(transferView.savingsFunding.rows.find(row => row.savingsLinks).savingsLinks.evidence[0].reason, 'nonconsumption',
     'the detail must preserve the reason a matched transfer remains unresolved');
   // Spending can follow one exact tag while unresolved settlement still
@@ -299,7 +351,7 @@ for (const mutate of [
   ]) {
     const candidate = fixture(); mutate(candidate);
     const packet = observe(candidate);
-    const view = F.recommend(candidate.plan, candidate.asOf, { ...candidate.opts, currentPeriodActuals: packet, debts: [] });
+    const view = F.recommend(candidate.plan, candidate.asOf, { ...candidate.opts, currentPeriodActuals: packet, debts: INVENTED_CARDS });
     const spending = F.classifyCurrentPeriodTransaction(packet.transactions.find(t => t.id === 'tx-1'), candidate.plan,
       { packet, currentPeriodActuals: packet });
     assert.deepEqual([spending.kind, spending.occurrenceKey ?? null], [kind, occurrenceKey],
@@ -315,7 +367,7 @@ for (const mutate of [
     const figures = pending => {
       const candidate = fixture(); candidate.payload.transactions = [raw({ is_pending: pending })];
       const packet = observe(candidate);
-      const view = F.recommend(candidate.plan, candidate.asOf, { ...candidate.opts, currentPeriodActuals: packet, debts: [] });
+      const view = F.recommend(candidate.plan, candidate.asOf, { ...candidate.opts, currentPeriodActuals: packet, debts: INVENTED_CARDS });
       return { status: view.savingsFunding.backing.status, unresolved: view.savingsFunding.unresolved.length,
         items: view.savingsFunding.backing.items.map(i => [i.key, i.needed, i.saved]) };
     };

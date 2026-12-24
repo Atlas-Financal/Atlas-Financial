@@ -4,7 +4,12 @@
 // saved-close category drawing (public/stack-saved-close.js) and the Stack page.
 // Dollar expectations are from the ledger below.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const F = require('../public/forecast');
+const Live = require('../scripts/live-plan');
+const { world: aggregateWorld } = require('./fixtures/card-coverage-aggregate-world');
+const { withInventedCards } = require('./lib/invented-card-evidence');
 const O = require('../scripts/provider-observe');
 const fx = require('./fixtures/bills-period-end-balance-data');
 const { loadStackPage } = require('./lib/budget-page-harness');
@@ -39,6 +44,11 @@ const externalIncome = ledger('external-income', BILLS, DAY, -9, 'Invented Exter
 
 function observe(rows, { manualIssuerOnly = false, ...options } = {}) {
   const data = fx.requirementsServed();
+  // SWITCH2 ruling 2026-12-18: the world's one declared card (travelvisa) carries a balance with no date, and the ledger below holds no
+  // card activity, so the Credit deduction is unknown and Balance After Deductions is withheld. Give it a known dated 0 balance (no
+  // activity) like the invented roster cards, so the transfer rows are the only thing the figures react to.
+  data.debts = withInventedCards(data.meta.asOf, (data.debts || []).map(card => card.id === 'travelvisa'
+    ? { ...card, balance: 0, pending: 0, evidenceDate: data.meta.asOf } : card));
   data.plan.bills[0].date = DAY;
   const observationMap = manualIssuerOnly
     ? { mappings: accountMap.mappings.filter(mapping => mapping.atlasRole !== 'revolving-credit') }
@@ -47,7 +57,7 @@ function observe(rows, { manualIssuerOnly = false, ...options } = {}) {
   // unavailable card-coverage dependency would mask the Bills-close defect.
   if (manualIssuerOnly) {
     delete data.plan.cardPurchaseCoverage;
-    data.debts = [];
+    data.debts = withInventedCards(data.meta.asOf);
   }
   const addPosted = (id, value) => {
     data.plan.startingCash.breakdown.find(row => row.id === id).value = value;
@@ -67,7 +77,12 @@ function observe(rows, { manualIssuerOnly = false, ...options } = {}) {
     transactions, collapsedTransactions: transactions,
     representedEventCandidates: [
       { id: 'payroll', date: fx.START, observedAmount: -1077.37 },
-      { id: 'service', date: DAY, observedAmount: 17.23, transactionId: 'required' },
+      // RE-POINT to the real shape (TL/coordinator ruling Dec 19; VERC-TRIAGE-C-DS and VERC-TRIAGE-C-EMBER item 1). The observer reads a
+      // candidate's transaction link only from `providerTransactionId(s)` (provider-observe candidateTransactionIds); the field this suite
+      // hand-wrote, `transactionId`, is never emitted by any producer and was silently ignored, leaving the debit
+      // unlinked. The emitted link is `providerTransactionId`. The R46 section below tests the schedule-trust
+      // path with an unlinked debit and with a note that names its bill.
+      { id: 'service', date: DAY, observedAmount: 17.23, providerTransactionId: 'required' },
     ],
   };
   const packet = O.sanitizedCurrentPeriodActuals(report, { asOf: fx.AS_OF, plan: data.plan, accountMap: observationMap, ...options });
@@ -180,6 +195,46 @@ for (const [label, rows] of [
   assert.equal(result.view.otherIncome.amount, 9, label);
 }
 
+// The bank can date the two sides a day apart. The one posted receipt of the same reference in the household's own cash settles
+// the debit; any other candidate, or a receipt that has not posted, leaves it unproved.
+const NEXT_DAY = '2026-08-19';
+const sourceAccountRow = result => result.packet.transactions.find(tx => tx.atlasAccountId === BILLS && tx.date === DAY && tx.amount === 26);
+const nextDay = { ...credit, date: NEXT_DAY };
+const dayApart = observe([debit, nextDay]);
+assert.equal(dayApart.movements.length, 1, 'a day apart, one posted receipt: one movement');
+assert.equal(dayApart.movements[0].destinationAccountId, WEEKLY);
+assert.deepEqual([dayApart.movements[0].sourceDate, dayApart.movements[0].destinationDate], [DAY, NEXT_DAY]);
+assert.equal(dayApart.view.balanceAfterDeductions, paired.view.balanceAfterDeductions);
+assert.equal(dayApart.view.billsAccountPeriodBalance.amount, 766.15);
+assert.equal(dayApart.view.billsAccountPeriodBalance.household.weeklyFunding, 26);
+assert.equal(dayApart.view.otherIncome.amount, 9);
+const inHeloc = { ...nextDay, providerTransactionId: 'heloc-in', providerAccountId: 'fake-heloc' };
+// A destination an earlier pair proved is not undone by a receipt of another day that is not this transfer. The receipt on
+// the line carries its own bank reference: with this transfer's reference the two proofs would disagree (below).
+const otherReference = { ...inHeloc, originalName: 'BB202 TFR-FR FAKE-BILLS-1063' };
+for (const other of [otherReference, { ...nextDay, amount: -27 }]) {
+  const proved = observe([...learningPair, debit, other]);
+  const kept = proved.movements.filter(movement => movement.date === DAY);
+  assert.equal(kept.length, 1);
+  assert.deepEqual([kept[0].destinationAccountId, kept[0].destinationTransactionId], [WEEKLY, null]);
+}
+// OD-044, Amendment 3.3(2): the same reference on the line disputes the earlier pair. No transfer to Weekly is recorded.
+const disputed = observe([...learningPair, debit, inHeloc]);
+assert.equal(disputed.movements.filter(movement => movement.date === DAY).length, 0, 'two proofs disagree: no own transfer');
+assert.equal(sourceAccountRow(disputed).cardPaymentCreditPair, undefined, 'two proofs disagree: no line payment');
+for (const [label, rows] of [
+  ['receipt in a line of credit', [debit, inHeloc]],
+  ['another receipt in a line of credit', [debit, nextDay, inHeloc]],
+  ['another pending receipt in a line of credit', [debit, nextDay, { ...inHeloc, pending: true, savingsPostingEvidence: 'pending' }]],
+  ['receipt outside the household', [debit, { ...nextDay, providerAccountId: 'fake-external' }]],
+  ['receipt still pending', [debit, { ...nextDay, pending: true, savingsPostingEvidence: 'pending' }]],
+  ['receipt posting unknown', [debit, { ...nextDay, savingsPostingEvidence: 'unknown' }]],
+]) {
+  const result = observe(rows);
+  assert.equal(result.movements.length, 0, 'a day apart, ' + label);
+  assert.equal(result.view.otherIncome.amount, 9, 'a day apart, ' + label);
+}
+
 const sourceRow = result => result.packet.transactions.find(tx => tx.atlasAccountId === BILLS && tx.date === DAY && tx.amount === 26);
 const pendingDebit = { ...debit, pending: true, savingsPostingEvidence: 'pending' };
 const pendingPair = observe([pendingDebit, pendingCredit]);
@@ -251,8 +306,12 @@ assert.ok(ambiguous.view.billsAccountPeriodBalance.issues.some(issue => issue.co
 const issuerDebit = { ...debit, payee: 'MBNA PAYMENT' };
 const issuerAlone = observe([issuerDebit], { manualIssuerOnly: true });
 const issuerBesideReceipt = observe([issuerDebit, credit], { manualIssuerOnly: true });
-for (const result of [issuerAlone, issuerBesideReceipt]) {
-  assert.equal(sourceRow(result).cardPaymentDestination, 'mbna');
+// The bank's own text says which card was paid. A payee typed over a bank text that names no card names none.
+const bankNamedDebit = { ...issuerDebit, originalName: 'MBNA PAYMENT' };
+const bankNamedAlone = observe([bankNamedDebit], { manualIssuerOnly: true });
+const bankNamedBesideReceipt = observe([bankNamedDebit, credit], { manualIssuerOnly: true });
+for (const [result, card] of [[issuerAlone, undefined], [issuerBesideReceipt, undefined], [bankNamedAlone, 'mbna'], [bankNamedBesideReceipt, 'mbna']]) {
+  assert.equal(sourceRow(result).cardPaymentDestination, card);
   assert.equal(result.classify(sourceRow(result)).kind, 'card-payment');
   assert.equal(result.movements.length, 0);
   assert.equal(result.view.billsAccountPeriodBalance.observedCash, 574.77);
@@ -324,7 +383,8 @@ const carriedProof = {
 for (const [row, field, options] of [
   [{ ...debit, minimumCategoryDebt: 'travelvisa', categoryLabel: 'Minimum payment - Travel Visa' }, 'minimumCategoryDebt'],
   [debit, 'provedPayerReceipt', { provedPayerReceipts: [carriedProof] }],
-  [{ ...debit, payee: 'MBNA PAYMENT' }, 'cardPaymentDestination'],
+  [issuerDebit, 'kindHint'],
+  [bankNamedDebit, 'cardPaymentDestination'],
   [{ ...debit, kind: 'card-payment', categoryLabel: 'Utilities' }, 'payingSideCardPaymentKind'],
   [{ ...debit, notes: 'card payment: Travel Visa' }, 'cardPaymentNoteDestination'],
 ]) {
@@ -377,9 +437,87 @@ const unseenReceipt = observe([credit]);
 assert.equal(unseenReceipt.classify(unseenReceipt.packet.transactions.find(row => row.amount === -26)).kind, 'transfer');
 assert.equal(unseenReceipt.view.otherIncome.amount, 9);
 
+// D59 (TL-DECISIONS-OPEN.md:231-232): a schedule-trusted bill takes a posted debit
+// "ONLY on a note naming the bill OR a merchant match backed by qualifying bill history".
+// D64 (TL-DECISIONS-OPEN.md:251-252) keeps unsupported debits in Other.
+// Invented world: 958.38 before one 17.23 debit on the bill's due day, a 25 card
+// minimum and a 150 Budget pot. Amendment 3.7 (AMENDMENTS-EXPORT.md:304,313)
+// counts the debit as 17.23 spent within that pot. The remaining hold is 132.77,
+// so close = 958.38 - 17.23 - 25 - 132.77 = 783.38. The bill is Due in Stack,
+// with a schedule-basis row and zero linked receipts. The debit funds the pot once.
+// With the note naming the bill, the cash debit pays the bill, Other is zero and
+// the full Budget pot remains held: 958.38 - 17.23 - 25 - 150 = 766.15.
+const r46Rules = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'connectivity', 'transaction-identity.json'), 'utf8'))
+  .rules.filter(rule => rule.settlesWhen === 'schedule-trust-on-due' && rule.eventId === 'youtube-premium');
+assert.equal(r46Rules.length, 1, 'the shipped schedule-trust rule of the invented bill');
+function observeScheduleTrust(debitAmount, debitEvidence = {}) {
+  const input = aggregateWorld([['bills', debitAmount, '2026-09-19', 'purchase', { payee: 'Invented merchant', category_name: 'Subscriptions', ...debitEvidence }]], {
+    identity: { rules: [{ ...r46Rules[0] }], billPaymentPayees: [] }, asOf: '2026-09-20',
+    edit(w) {
+      w.data.plan.bills = (w.data.plan.bills || []).concat([{ id: 'youtube-premium', label: 'Invented video', amount: 17.23, frequency: 'monthly',
+        day: 19, firstDue: '2026-08-19', confidence: 'confirmed', payingAccount: 'chequing-a', householdObligation: true }]);
+      w.payload.accounts[0].balance = Math.round((w.payload.accounts[0].balance + 458.38) * 100) / 100;
+      for (const account of w.payload.accounts) account.last_fetch = w.asOf + 'T17:00:00Z';
+    } });
+  const { data } = Live.fromObservation({ ...input, periods: [] });
+  const advice = F.recommend(data.plan, input.asOf, F.budgetRecommendInputs(data, {}));
+  const view = advice.payPeriodViews.find(v => v.role === 'active');
+  const occurrences = (data.liveOverlay.currentPeriodActuals.representedActuals || [])
+    .filter(r => r.id === 'youtube-premium' && r.date === '2026-09-19');
+  const row = occurrences[0];
+  const receipts = occurrences.filter(r => r.pending !== true && r.transactionId != null);
+  return { data, view, row, receipts, balance: view.billsAccountPeriodBalance, bill: view.bills.find(r => r.id === 'youtube-premium') };
+}
+const unlinked = observeScheduleTrust(17.23);
+assert.equal(unlinked.balance.status, 'ready');
+assert.equal(unlinked.balance.amount, 783.38, 'R46: the Bills close counts the unsupported debit once within Budget');
+assert.equal(unlinked.balance.observedCash, 941.15, 'R46: Bills cash after the one debit');
+assert.equal(unlinked.balance.remainingBills, 25, 'R46: the close keeps the schedule basis and the 25 card minimum');
+assert.equal(unlinked.row?.settlementBasis, 'schedule-trust-on-due');
+assert.equal(unlinked.receipts.length, 0, 'R46: an unsupported debit produces no posted bill receipt');
+assert.equal(unlinked.bill.stackBillPaid, false);
+assert.equal(unlinked.view.householdBudget.find(row => row.id === 'other-spending')?.spent, 17.23,
+  'R46: the debit enters Other spending once');
+assert.equal(unlinked.balance.household.funded, 17.23);
+assert.equal(unlinked.balance.household.remaining, 132.77);
+
+// The specific-item note from R46FIX's test-r46-schedule-trust-sole-debit.js.
+const bound = observeScheduleTrust(17.23, { notes: 'item: Invented video' });
+assert.equal(bound.balance.status, 'ready');
+assert.equal(bound.balance.amount, 766.15, 'R46: the specific note identifies the debit as the bill receipt');
+assert.equal(bound.balance.observedCash, 941.15, 'R46: Bills cash after the one debit');
+assert.equal(bound.balance.remainingBills, 25, 'R46: only the card minimum remains; the schedule-trust bill is paid');
+assert.ok(bound.row && bound.row.transactionId, 'R46: the named bill has a linked debit');
+assert.equal(bound.receipts.length, 1);
+assert.equal(bound.bill.status, 'PAID');
+assert.equal(bound.bill.actual, 17.23);
+assert.equal(bound.bill.remaining, 0);
+assert.equal(bound.balance.household.funded, 0, 'R46: the bill\'s debit is not also household funding');
+assert.equal(bound.balance.household.remaining, 150);
+
+{
+  const another = observeScheduleTrust(17.24);
+  assert.equal(another.balance.observedCash, 941.14);
+  assert.ok(another.row && !another.row.transactionId, 'R46: a debit of another amount links to nothing');
+  assert.equal(another.balance.household.funded, 17.24);
+  assert.equal(another.balance.amount, 783.38, 'R46: nothing binds, so the debit stays household spending (the unchanged reading)');
+}
+
 const category = view => view.householdBudget.find(row => row.id === 'groceries');
 
 (async () => {
+  const unlinkedPage = await loadStackPage({ data: unlinked.data });
+  assert.equal(unlinkedPage.status(), 'rendered');
+  const unlinkedCards = unlinkedPage.blockHtml('cards').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(unlinkedCards, /Invented video Due /);
+  assert.match(unlinkedCards, /Other spending \$17 /);
+  assert.match(unlinkedCards, /Budget spent \/ budget \$17 \/ \$150 /);
+  const boundPage = await loadStackPage({ data: bound.data });
+  assert.equal(boundPage.status(), 'rendered');
+  const boundCards = boundPage.blockHtml('cards').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(boundCards, /Invented video Paid /);
+  assert.doesNotMatch(boundCards, /Other spending /);
+
   const surplusText = async ({ data }) => {
     const page = await loadStackPage({ data });
     assert.equal(page.status(), 'rendered');

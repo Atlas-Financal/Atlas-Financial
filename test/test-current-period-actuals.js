@@ -11,7 +11,9 @@
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
-const O = require('../scripts/provider-observe.js');
+// A debit settles a bill only as native plan-currency evidence (scripts/provider-observe.js, currency rule). Lunch Money
+// always sends the unit; these invented rows predate that rule, so the fixture boundary declares them CAD.
+const O = require('./fixtures/native-cad-observation')(require('../scripts/provider-observe.js'));
 const L = require('../scripts/live-plan.js');
 
 let failures = 0;
@@ -1818,8 +1820,13 @@ console.log('\n=== G3a. an identified refund nets signed against its category; a
   ok(alone.row && near(alone.row.committed, -20),
     'a proved refund with no spend in the window shows -20 spent in its category', alone.row && alone.row.committed);
   const unlinked = run([row(), row({ amount: -10 })]);
-  ok(unlinked.row && near(unlinked.row.committed, 40),
-    'an unlinked (standalone) 10 Groceries refund does not net: 40 spent', unlinked.row && unlinked.row.committed);
+  // rule R23 (M1): a posted credit filed under one named Budget category nets against that category's
+  // own spend even when the ledger links it to no purchase, and never takes it below zero.
+  ok(unlinked.row && near(unlinked.row.committed, 30) && near(unlinked.row.remaining, planned - 30),
+    'an unlinked (standalone) posted 10 Groceries refund on 40 of groceries nets: 30 spent', unlinked.row && unlinked.row.committed);
+  const unlinkedOver = run([row(), row({ amount: -50 })]);
+  ok(unlinkedOver.row && near(unlinkedOver.row.committed, 0) && near(unlinkedOver.row.remaining, planned),
+    'an unlinked posted 50 Groceries refund on 40 of groceries stops at zero spent', unlinkedOver.row && unlinkedOver.row.committed);
   const unidentified = run([row(), row({ amount: -10, category_id: null }), row({ amount: -10, category_id: 12 })]);
   ok(unidentified.row && near(unidentified.row.committed, 40),
     'an uncategorised or non-budget inbound credit does not net against Groceries', unidentified.row && unidentified.row.committed);

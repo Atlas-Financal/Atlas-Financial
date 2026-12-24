@@ -19,9 +19,10 @@
 //   - control: a marker that does not bind to the shown balance, or is dated after the page day, is refused.
 //
 // Expected figures come from the invented rows (the purchase and the minimum), never from the code under test.
-// OD-088: the 2.11 grocery is already in the household budget. It does not cancel the unpaid 34.42 minimum.
-// A card-side receipt with no posted paying-side debit does not cancel it either. Ruling E had reduced the
-// deduction to 34.42 − 2.11 = 32.31.
+// Amendment 3.8 (TL 2026-12-18, CORE1-r4 R36; SWITCH2i re-point) replaces OD-088's unpaid-minimum spill: the 2.11 grocery already in
+// the household budget offsets the 34.42 minimum in Credit, so the dated reading deducts 34.42 − 2.11 = 32.31. The undated fallback
+// deducts the same, the purchase counted once; what the missing date still takes away is the card's Spent (Revised A1).
+// Retired row (RETIRE.md, amendment 3.8): the precondition that the purchase 'does not cancel the unpaid minimum' (OD-088).
 const assert = require('node:assert/strict');
 const { date, providerId, world } = require('./household');
 const { observation } = require('./replay');
@@ -80,9 +81,9 @@ async function proveCardMatchProvenDate() {
   assert.equal(cardOverlay(charged).length, 1, 'precondition: the changed balance is an overlay row');
   const held = period(charged);
   assert.equal(held.line.spent.amount, PURCHASE);
-  // The 2.11 is counted in the hold. No posted payment has cancelled the minimum, so the deduction stays 34.42.
-  assert.equal(held.line.deduction.amount, MINIMUM,
-    'precondition: the purchase already held in the household budget does not cancel the unpaid minimum');
+  // The 2.11 is counted in the hold and, under amendment 3.8, offsets the minimum: the deduction is 34.42 − 2.11.
+  assert.equal(cents(held.line.deduction.amount), cents(MINIMUM) - cents(PURCHASE),
+    'precondition: the purchase already held in the household budget offsets the minimum (amendment 3.8)');
 
   // The exact-balance payment: a MATCH with a proven date, no overlay row.
   const paid = await read({ payment: true });
@@ -106,11 +107,12 @@ async function proveCardMatchProvenDate() {
   assert.equal(refused.line.spent.amount, null);
   assert.ok(refused.line.spent.reasons.includes('account-date-evidence-unavailable'),
     'control: an unproven MATCH date is still refused');
-  // Both readings keep the unpaid 34.42. The purchase cancels none of it, so the fallback is not a further 2.11.
-  assert.equal(refused.line.deduction.amount, MINIMUM,
-    'control: the fallback deducts the full minimum, as Revised A1 intends');
+  // 3.8: the 2.11 is in the household budget with or without a balance date, so it is counted once here too: 34.42 − 2.11.
+  assert.equal(cents(refused.line.deduction.amount), cents(MINIMUM) - cents(PURCHASE),
+    'control: the undated reading counts the purchase once too (amendment 3.8)');
+  assert.ok(Number.isFinite(refused.bad), 'control: the undated reading still prints Balance After Deductions');
   assert.equal(cents(held.bad) - cents(refused.bad), 0,
-    'control: the dated reading keeps that same unpaid minimum, so the fallback is not stricter by the purchase');
+    'control: so both readings leave the same Balance After Deductions (amendment 3.8)');
 
   // Control: a marker carried in saved data is never reused.
   const carried = await read({ payment: true, undated: true, carriedMarker: true });

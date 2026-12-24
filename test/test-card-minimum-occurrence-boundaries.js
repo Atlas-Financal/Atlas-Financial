@@ -103,8 +103,28 @@ check('early-paid next period preserves its planned bill load',cents(next.period
 const withoutProof=clone(current);delete withoutProof.plan.obligations[0].sentPayments;
 const nextWithoutProof=F.recommend(withoutProof.plan,asOf,{...nowOpts,debts:withoutProof.debts})
  .payPeriodViews.find(period=>period.start==='2038-06-11');
-check('display-state correction does not alter projected deduction',
- cents(next.balanceAfterDeductions),cents(nextWithoutProof.balanceAfterDeductions));
+// OD-043 (paid means money left the paying account) and 3.8 (the larger of the purchases to pay back and the minimum,
+// never both): 27.79 left on June 5 toward the June 17 minimum of 23.17, so the next period takes 0 off; without that
+// payment it takes 23.17. The bill row and the planned load keep 23.17 (checked above and here).
+check('a minimum already paid takes nothing off the next period; unpaid it takes 23.17',
+ [next.balanceAfterDeductions,nextWithoutProof.balanceAfterDeductions,cents(nextWithoutProof.periodBillLoad)],[0,-23.17,2317]);
+// The minimum is held ONCE, in the paying period, through the provider feed. Invented pay-down card, minimum 23.17 due
+// Oct 5, income 1,000 and Budget 150 in each period. Sep 18: 1,000 - 150 - 27.79 (23.17 plus 4.62 extra) = 822.21, then
+// Oct 2: 1,000 - 150 = 850.00. With no payment: 850.00, then 1,000 - 150 - 23.17 = 826.83.
+{
+ const Live=require('../scripts/live-plan'),{world}=require('./fixtures/card-coverage-aggregate-world');
+ const {withSimulatorCardEvidence}=require('./lib/invented-card-evidence');
+ const held=rows=>{
+  const x=world(rows,{minimumDate:'2026-10-05',payDownOnly:['travelvisa'],edit(w){w.data.plan.obligations[0].amount=23.17;}});
+  const {data}=Live.fromObservation(x);withSimulatorCardEvidence(data,F);
+  const views=F.recommend(data.plan,x.asOf,F.budgetRecommendInputs(data,{periods:[],settlementEvidence:null})).payPeriodViews;
+  return ['2026-09-18','2026-10-02'].map(start=>views.find(period=>period.start===start).balanceAfterDeductions);
+ };
+ check('held once: the paying period takes the 27.79 that left, the due period takes nothing more',
+  held([['bills',27.79,'2026-09-19','cash',{payee:'AB123 TFR-TO C/C',original_name:'AB123 TFR-TO C/C'}],
+   ['card',-27.79,'2026-09-19','credit']]),[822.21,850]);
+ check('control, no payment: nothing is taken early and the due period holds the 23.17',held([]),[850,826.83]);
+}
 const beforeCashIncluded=F.cardMinimumState(p,'2038-06-05',nowOpts);
 check('posting without observed cash inclusion remains withheld',
  [beforeCashIncluded.status,beforeCashIncluded.payments[0].additionalCashRequired],['unavailable',null]);
