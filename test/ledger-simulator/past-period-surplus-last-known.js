@@ -37,7 +37,7 @@ async function archiveResponses(data, records) {
     env: { ATLAS_PERIOD_HISTORY_CAPTURE: 'on' },
     gate: { tryAcquire: () => () => {} },
     openStore: async () => ({
-      read: async query => query ? records[query.revisionId]
+      read: async query => query?.revisionId !== undefined ? records[query.revisionId]
         : records.map(({ content }, revisionId) => ({ kind: content.kind, revisionId })),
     }),
     log: readCompleted,

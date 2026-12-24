@@ -171,7 +171,7 @@ async function savedCloseReplay() {
   const archive = Read.create({ env, log: quiet, openStore: async () => {
     opens++;
     return { read: async options => {
-      if (options) return structuredClone(options.revisionId === 'close' ? saved : correction);
+      if (options?.revisionId) return structuredClone(options.revisionId === 'close' ? saved : correction);
       return [{ revisionId: 'close', kind: 'closing' }, { revisionId: 'correction', kind: 'actual-correction' }];
     } };
   } });

@@ -29,6 +29,8 @@
     get CardPeriodMovement() { return CardPeriodMovement; }, get CardMinimumContract() { return CardMinimumContract; },
     // The card matcher is initialized below with the Savings cents and date helpers.
     get reconcileCardPurchases() { return (...args) => reconcileCardPurchases(...args); },
+    // The card answers of the recommend in progress; none outside one.
+    recommendationCardAnswers() { return recommendationReads ? recommendationReads.cardAnswers : null; },
     get actualsCoverageState() { return actualsCoverageState; },
     get additionalCashRequiredPacket() { return additionalCashRequiredPacket; },
     get aggregateCommitmentCost() { return aggregateCommitmentCost; },
@@ -903,7 +905,27 @@
   const HOUSEHOLD_TIMEZONE = 'America/Vancouver';
   const ISO_CALENDAR_DATE = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
   const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/;
+  // Asked of the same few hundred dates tens of thousands of times in one refresh. Pure, and only plain answers to a string are
+  // kept (true or false, a date or null), so no caller can change one; the bound is the one of the date memos below.
+  let realDateMemo = null, financialDateMemo = null;
+  function rememberedByText(memo, text, answer) {
+    let known = memo.get(text);
+    if (known === undefined) {
+      known = answer(text);
+      if (memo.size >= DATE_MEMO_LIMIT) memo.clear();
+      memo.set(text, known);
+    }
+    return known;
+  }
   function realCalendarDate(value) {
+    if (typeof value !== 'string') return realCalendarDateUnmemoised(value);
+    return rememberedByText(realDateMemo ||= new Map(), value, realCalendarDateUnmemoised);
+  }
+  function financialDate(value) {
+    if (typeof value !== 'string') return financialDateUnmemoised(value);
+    return rememberedByText(financialDateMemo ||= new Map(), value, financialDateUnmemoised);
+  }
+  function realCalendarDateUnmemoised(value) {
     const match = ISO_CALENDAR_DATE.exec(value);
     if (!match) return false;
     const year = Number(match[1]);
@@ -913,7 +935,7 @@
     const lengths = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     return day <= lengths[month - 1];
   }
-  function financialDate(value) {
+  function financialDateUnmemoised(value) {
     if (value == null || value === '') return null;
     const s = String(value).trim();
     if (ISO_CALENDAR_DATE.test(s)) return realCalendarDate(s) ? s : null;
@@ -1005,7 +1027,16 @@
     && value !== '' && Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 31;
   // The nth of every month, clamped to shorter months (day 31 → 30 Sep).
   // Walk to `end` so the same expander serves both the Plan and the longer exported calendar.
+  // The same schedule is asked for the same span by every walk. The kept list is never handed out: each caller gets its own.
+  let monthlyDatesMemo = null;
   function monthlyDates(day, start, end, firstDue) {
+    if (typeof day !== 'number' || typeof start !== 'string' || typeof end !== 'string' || (firstDue && typeof firstDue !== 'string')) {
+      return monthlyDatesUnmemoised(day, start, end, firstDue);
+    }
+    return rememberedByText(monthlyDatesMemo ||= new Map(), day + '|' + start + '|' + end + '|' + (firstDue || ''),
+      () => monthlyDatesUnmemoised(day, start, end, firstDue)).slice();
+  }
+  function monthlyDatesUnmemoised(day, start, end, firstDue) {
     if (!dayOk(day)) return [];
     const out = [];
     let [y, m] = start.split('-').map(Number);
@@ -1135,11 +1166,16 @@
       && (tx.pending !== true || (typeof destination === 'string' && destination !== '' && destination !== 'unknown'));
   }
 
+  let spendingCycleMemo = null;
   function spendingCycle(plan, asOf) {
     const stream = seaspanPayroll(plan);
     const day = financialDate(asOf);
     const anchor = stream && financialDate(stream.anchor);
     if (!stream || !anchor || !day) return null;
+    // The answer follows from the anchor and the day alone, and is asked for every transaction many times over (#2530).
+    // Kept under the same bound as the date memos above. Every caller gets its own object.
+    const known = spendingCycleMemo?.get(anchor + '|' + day);
+    if (known) return { ...known };
     const from = addDays(day, -42);
     const to = addDays(day, 42);
     const dates = biweeklyDates(anchor, from, to);
@@ -1153,7 +1189,7 @@
     if (!next) next = addDays(start, 14);
     const end = addDays(next, -1);
     const rangeLabel = formatSpendingCycleRange(start, end);
-    return {
+    const cycle = {
       start,
       end,
       nextPayday: next,
@@ -1161,6 +1197,9 @@
       rangeLabel,
       label: 'Spending cycle: ' + rangeLabel,
     };
+    if (!spendingCycleMemo || spendingCycleMemo.size >= DATE_MEMO_LIMIT) spendingCycleMemo = new Map();
+    spendingCycleMemo.set(anchor + '|' + day, cycle);
+    return { ...cycle };
   }
   // Default Plan operating views: this Seaspan payday through the day
   // before the next, then the following payday through the day before
@@ -11117,7 +11156,8 @@
   // pairs: unique occurrence <-> credit matches. ambiguous: occurrences with
   // at least one compatible credit that is not a unique pair (two credits,
   // or one credit fitting two occurrences). Ambiguous is never settlement.
-  function overlayChildBenefitPairing(plan, opts, alreadyRepresented) {
+  // onlyId: the caller asks about one transaction. When no compatible credit has that id, it is in no pair.
+  function overlayChildBenefitPairing(plan, opts, alreadyRepresented, onlyId) {
     const none = { pairs: [], ambiguous: [] };
     const stream = ((plan && plan.income) || [])
       .find(s => s && s.id === CHILD_BENEFIT_STREAM_ID);
@@ -11130,14 +11170,29 @@
     if (!(scheduledAmt > EPSILON)) return none;
     const packet = currentPeriodActualsPacket(opts);
     if (!packet || !Array.isArray(packet.transactions)) return none;
-    const representedOcc = new Set(alreadyRepresented || []);
-    const linkedTxIds = new Set();
     const rows = Array.isArray(packet.representedActuals)
       ? packet.representedActuals : [];
+    let linkedTxIds = null;
+    const linkedTx = tx => {
+      linkedTxIds ||= new Set(rows.filter(row => row && row.transactionId != null).map(row => String(row.transactionId)));
+      return linkedTxIds.has(String(tx.id));
+    };
+    const candidates = [];
+    for (const tx of packet.transactions) {
+      if (!tx || !tx.date || tx.pending === true || tx.id == null) continue;
+      // The amount first: this runs over the whole ledger, and hardly any row is the benefit's amount.
+      const inflow = txInflowAmount(tx);
+      if (!(inflow > EPSILON) || roundCent(inflow) !== scheduledAmt) continue;
+      if (linkedTx(tx)) continue;
+      if ((tx.isGroup === true && tx.isLedgerGroup === true) || skipSplitParent(tx, packet)) continue; // a native group header never proves receipt
+      if (!isChildBenefitCashAccount(tx)) continue;
+      if (isInternalHouseholdTransfer(tx)) continue;
+      candidates.push(tx);
+    }
+    if (!candidates.length || (onlyId !== undefined && !candidates.some(tx => String(tx.id) === onlyId))) return none;
+    const representedOcc = new Set(alreadyRepresented || []);
     for (const row of rows) {
-      if (!row) continue;
-      if (row.id && row.date) representedOcc.add(String(row.id) + '@' + String(row.date));
-      if (row.transactionId != null) linkedTxIds.add(String(row.transactionId));
+      if (row && row.id && row.date) representedOcc.add(String(row.id) + '@' + String(row.date));
     }
     const opening = plan && plan.opening;
     for (const item of (opening && opening.representedEvents) || []) {
@@ -11145,18 +11200,6 @@
         representedOcc.add(String(item.id) + '@' + String(item.date));
       }
     }
-    const candidates = [];
-    for (const tx of packet.transactions) {
-      if (!tx || !tx.date || tx.pending === true || tx.id == null) continue;
-      if (linkedTxIds.has(String(tx.id))) continue;
-      if ((tx.isGroup === true && tx.isLedgerGroup === true) || skipSplitParent(tx, packet)) continue; // a native group header never proves receipt
-      if (!isChildBenefitCashAccount(tx)) continue;
-      if (isInternalHouseholdTransfer(tx)) continue;
-      const inflow = txInflowAmount(tx);
-      if (!(inflow > EPSILON) || roundCent(inflow) !== scheduledAmt) continue;
-      candidates.push(tx);
-    }
-    if (!candidates.length) return none;
     let start = packet.coverageStart || null;
     let end = packet.coverageThrough || null;
     for (const tx of candidates) {
@@ -11248,10 +11291,19 @@
     return ids;
   }
 
+  // representedIncomeTransactionIds for one transaction, without listing every other.
+  function isRepresentedIncomeTransaction(id, opts, plan) {
+    const packet = currentPeriodActualsPacket(opts);
+    const rows = packet && Array.isArray(packet.representedActuals)
+      ? packet.representedActuals : [];
+    return rows.some(row => row && row.transactionId != null && String(row.transactionId) === id)
+      || (packet?.transactions || []).some(tx => tx?.salaryDepositStream && String(tx.id) === id)
+      || (!!plan && overlayChildBenefitPairing(plan, opts, undefined, id).pairs.some(pair => String(pair.tx.id) === id));
+  }
+
   function txMatchesScheduledIncome(tx, plan, opts) {
     if (!tx) return false;
-    const linked = representedIncomeTransactionIds(opts, plan);
-    if (tx.id != null && linked.has(String(tx.id))) return true;
+    if (tx.id != null && isRepresentedIncomeTransaction(String(tx.id), opts, plan)) return true;
     const blob = txTextBlob(tx);
     const account = personalAccountText(tx);
     if (isTennisIncomeAccount(account + ' ' + blob)) return true;
@@ -11466,7 +11518,7 @@
     for (const tx of packet.transactions) {
       if (tx && typeof tx === 'object') classifications.set(tx, null);
     }
-    return { plan, packet, classifications, ledger: {} };
+    return { plan, packet, classifications, cardAnswers: [] };
   }
   // The exported recommend(): opens the scope above around one recommend()
   // call and drops it when the outermost call returns or throws.
@@ -13942,9 +13994,10 @@
 
   // The private identity bridge never leaves Forecast. No merchant, amount,
   // date or page-side comparison is allowed to assign coverage to a purchase.
+  // The published row owns its copy: one recommend's readers share the ledger.
   function cardCoverageAnnotation(tx, coverage) {
     const row = coverage && coverage.annotations.get(tx.coverageRef);
-    return row || { status: 'unconfirmed', remaining: null, accountLabel: 'Credit card' };
+    return row ? { ...row } : { status: 'unconfirmed', remaining: null, accountLabel: 'Credit card' };
   }
 
   // The card ledger's closed set of reasons an unreconciled card payment row
@@ -14729,21 +14782,13 @@
     const cycle = spendingCycle(plan, asOf), held = budget && budget.spendingCycle;
     return cycle && held && held.start === cycle.start && held.end === cycle.end ? reserve : null;
   }
-  // The probes and period printers ask for the same card ledger. Keep one
-  // publication inside this synchronous recommend, keyed by every input to
-  // this call. Each consumer still owns its copy, including the private link
-  // from a To-confirm row to the transaction that also appears under Held.
+  // The probes and period printers ask for the same card ledger, which one
+  // recommend works out once (reconcileCardPurchases). Each consumer there
+  // still owns its copy, including the private link from a To-confirm row to
+  // the transaction that also appears under Held.
   function recommendationCardPublication(plan, asOf, packet, debts, observedCash, cardLiveOverlay) {
-    const scope = recommendationReads?.ledger;
-    const txs = packet.transactions;
-    if (!scope || !Array.isArray(txs)) return visaPaymentReconciliation(txs, { plan, asOf, packet, debts, observedCash, cardLiveOverlay });
-    if (!scope.publication || scope.plan !== plan || scope.asOf !== asOf || scope.packet !== packet
-        || scope.txs !== txs || scope.debts !== debts || scope.observedCash !== observedCash
-        || scope.cardLiveOverlay !== cardLiveOverlay) {
-      const publication = visaPaymentReconciliation(txs, { plan, asOf, packet, debts, observedCash, cardLiveOverlay });
-      Object.assign(scope, { plan, asOf, packet, txs, debts, observedCash, cardLiveOverlay, publication });
-    }
-    return reconcileCardPurchases.clonePublication(scope.publication, COVERAGE_ROW_TRANSACTION);
+    const publication = visaPaymentReconciliation(packet.transactions, { plan, asOf, packet, debts, observedCash, cardLiveOverlay });
+    return recommendationReads ? reconcileCardPurchases.clonePublication(publication, COVERAGE_ROW_TRANSACTION) : publication;
   }
   function cardCoverageState(plan, asOf, opts) {
     const packet = currentPeriodActualsPacket(opts) || {};

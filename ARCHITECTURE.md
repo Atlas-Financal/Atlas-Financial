@@ -251,7 +251,10 @@ comments and whitespace from `public/*.js` on the throwaway build checkout
 (esbuild, a dev-only exact pin; no renaming, no source maps), then prunes back
 to the runtime dependency set, so the running server never loads esbuild and
 the repository, tests and local runs keep the readable source (the demo, `ATLAS_DEMO=1`, pins the source digests of `public/` and is packaged from source only; Render does not set it). A failed minify
-fails the build and the previous release stays live.
+fails the build and the previous release stays live. The same step packs the
+static page files once at the best Brotli level into the git directory, so the
+server does not pack them again after every start; it checks each one against the
+bytes it serves and packs whatever is missing.
 `test/test-minified-public-equivalence.js` proves the page captures the same
 figures from the source and the minified scripts.
 

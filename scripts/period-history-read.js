@@ -66,6 +66,8 @@ function served(record) {
 
 // The saved records behind `list`, as the page is given them: a complete close replaces a provisional one, and a payday
 // correction is merged into its close. A row whose record is empty or not what the list says is left out, unless `whole`: then it is refused.
+// A list read `withRecords` brings every record from the one reading that checked the whole archive. Asked for one by one, each
+// would read and check all of it again; a store that gives only the list still is.
 async function recordsFrom(store, list, { whole = false } = {}) {
   const out = [];
   const closes = new Map();
@@ -73,9 +75,10 @@ async function recordsFrom(store, list, { whole = false } = {}) {
     if (whole && !(content?.publication && content.kind === meta.kind && content.period?.start === meta.period.start
       && content.period.end === meta.period.end)) throw Object.assign(new Error('history-record-invalid'), { code: 'history-record-invalid' });
   };
+  const recordOf = meta => Object.hasOwn(meta, 'record') ? meta.record : store.read({ revisionId: meta.revisionId });
   for (const meta of list) {
     if (meta?.kind === 'actual-correction') {
-      const correction = (await store.read({ revisionId: meta.revisionId }))?.content;
+      const correction = (await recordOf(meta))?.content;
       check(meta, correction);
       const close = correction && closes.get(correction.period.start);
       if (close && close.content.period.end === correction.period.end && paydayCorrection(correction)) {
@@ -94,7 +97,7 @@ async function recordsFrom(store, list, { whole = false } = {}) {
       continue;
     }
     if (!meta || !['closing', 'original', 'first-observed', 'reconstructed', 'plan-amendment'].includes(meta.kind)) continue;
-    const record = await store.read({ revisionId: meta.revisionId });
+    const record = await recordOf(meta);
     check(meta, record?.content);
     const row = served(record);
     if (row) {
@@ -122,7 +125,7 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
     let store = null;
     try {
       store = await open();
-      const list = await store.read();
+      const list = await store.read({ withRecords: true });
       const out = await recordsFrom(store, list);
       records = out; lastFailure = null;
       log(JSON.stringify({ type: 'period-history-read', outcome: 'read', records: out.length }));

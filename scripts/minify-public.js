@@ -26,16 +26,23 @@
  * takes the same access as moving HEAD. If git or the write fails, the scripts are
  * still minified, each with one more line end so that the list of an earlier build
  * cannot match them, and saved history refuses that build.
+ *
+ * Last, that run packs the static page files, as they then stand, at the best Brotli
+ * level into atlas-public-packed in the same directory, so that the server need not
+ * do it after every start (scripts/response-compression.js, which checks each one
+ * against the bytes it serves). A build that cannot leave them says so and goes on.
  */
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { execFileSync } = require('child_process');
+const { writePacked } = require('./response-compression.js');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const BUILD_LIST = 'atlas-public-build.json';
 const REASON = { EACCES: 'no permission', EPERM: 'no permission', EROFS: 'no permission', ENOSPC: 'no space left' };
+const reason = err => REASON[err.code] || err.code || err.message;
 const hash = (kind, ...parts) => parts.reduce((h, part) => h.update(part), crypto.createHash(kind)).digest('hex');
 
 function minifyText(esbuild, text, name) {
@@ -85,7 +92,7 @@ function writeBuildList(root, files) {
     writeAtomic(path.join(gitDir, BUILD_LIST), JSON.stringify({ commit, files }));
     return true;
   } catch (err) {
-    console.error('minify-public: no build list could be written (' + (missing || REASON[err.code] || err.code || err.message)
+    console.error('minify-public: no build list could be written (' + (missing || reason(err))
       + '), so saved history will refuse this build');
     return false;
   }
@@ -134,6 +141,8 @@ if (require.main === module) {
     console.error('minify-public: REFUSED: ' + (err && err.message || err));
     process.exit(1);
   }
+  if (!out) writePacked(PUBLIC, writeAtomic).then(left => console.log('minify-public: ' + left + ' page files packed'),
+    err => console.error('minify-public: the packed page files could not be left (' + reason(err) + '), so the server packs them after every start'));
 }
 
 module.exports = { minifyPublic, minifyText };

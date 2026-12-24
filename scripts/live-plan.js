@@ -2451,6 +2451,11 @@ async function applyForServer(canonical, env, options) {
     const prior = options?.priorPostedBillReceipts;
     const receipts = options?.evidence?.postedBillReceipts
       || (householdAccountId && prior?.householdAccountId === householdAccountId ? prior.receipts : undefined);
+    // Give only a fresh acquisition to the server's comparison. The replay
+    // projection below deliberately omits inputs such as the history rows.
+    if (!fromEvidence && options?.beforeLiveEvaluation) {
+      await options.beforeLiveEvaluation({ payload, accountMap, householdAccountId, credentialSource, receipts, priorProofs });
+    }
     const report = StageTiming.sync('normalizeMs', () => observeForOverlay(
       canonical, payload, accountMap, noteCoverage, receipts, priorProofs));
     const operatingEvaluation = OA.createRefreshEvaluation();

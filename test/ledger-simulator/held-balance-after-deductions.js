@@ -34,7 +34,7 @@ async function proveHeldBalanceAfterDeductions() {
   const ready = Promise.withResolvers();
   const read = Read.create({ env: { [Read.FLAG]: 'on' }, log: ready.resolve,
     openStore: async () => ({
-      async read(query) { return query ? rows.find(row => row.revisionId === query.revisionId)
+      async read(query) { return query?.revisionId ? rows.find(row => row.revisionId === query.revisionId)
         : rows.map(row => ({ revisionId: row.revisionId, kind: row.content.kind, period: row.content.period })); },
       async retire() {},
     }) });

@@ -18,7 +18,7 @@
     isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
     obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
     savingsDate, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough,
-    transactionPendingState, payingSidePayment, representedEventEffectiveBy, cardStatementDateForDue,
+    transactionPendingState, payingSidePayment, recommendationCardAnswers, representedEventEffectiveBy, cardStatementDateForDue,
 }) {
   // A Bills payment debit and its card-side credit post within this many
   // calendar days of each other. Pairing also needs equal cents, both legs'
@@ -239,8 +239,27 @@
       expectedMinimumCents: (from, to) => expectedCreditLineMinimumCents(plan, from, to),
     };
   }
+  // One recommend asks the same few card questions dozens of times (#2530). Each is worked out once, and whoever asks again with the
+  // very same inputs is handed that answer until the recommend ends (recommendationCardAnswers). An answer is read, never changed: a
+  // consumer that publishes part of it owns a copy (recommendationCardPublication, cardCoverageAnnotation). Outside a recommend every
+  // call works it out, and so does a question that reports back through its caller's own onMinimumGroup.
   function reconcileCardPurchases(transactions, opts) {
-    opts = opts || {};
+    const { window, cycle, ...question } = opts || {};
+    // The unpaid-purchase carry applies only to the current spending cycle's own window, with the as-of day inside it. Nothing else
+    // here reads the window or its cycle, so every other window asks one and the same question.
+    question.carryWindow = !!cycle && !!window && cycle.start === window.start && cycle.end === window.end
+      && window.start <= question.asOf && question.asOf <= window.end;
+    const answers = question.onMinimumGroup ? null : recommendationCardAnswers();
+    if (!answers) return reconcileCardLedger(transactions, question);
+    const names = Object.keys(question);
+    const known = answers.find(row => row.transactions === transactions && Object.keys(row.question).length === names.length
+      && names.every(name => Object.hasOwn(row.question, name) && Object.is(row.question[name], question[name])));
+    if (known) return known.answer;
+    const answer = reconcileCardLedger(transactions, question);
+    answers.push({ transactions, question, answer });
+    return answer;
+  }
+  function reconcileCardLedger(transactions, opts) {
     const plan = opts.plan || {};
     const packet = opts.packet || opts.currentPeriodActuals || {};
     const asOf = opts.asOf || packet.observationAsOf;
@@ -276,10 +295,7 @@
     // #2447: refunds this reconciliation fully applied to their one proved same-card original, by coverageRef. In-process only; never published.
     const acceptedRefunds = new Map();
     // #1875: private per-card inputs for the Credit target, not the minimum-first Bills reserve.
-    // The unpaid-purchase carry applies only to the current spending cycle's own window, with the as-of day inside it.
-    const carryWindow = !!opts.cycle && !!opts.window && opts.cycle.start === opts.window.start && opts.cycle.end === opts.window.end
-      && opts.window.start <= opts.asOf && opts.asOf <= opts.window.end;
-    const repaymentCarryCandidates = opts.paymentDiagnostics && carryWindow ? new Map() : null;
+    const repaymentCarryCandidates = opts.paymentDiagnostics && opts.carryWindow ? new Map() : null;
     const issuerRows = opts.paymentDiagnostics && (plan.obligations || []).filter(row =>
       row?.effect === 'payment' && Array.isArray(row.statementOccurrences)
       && row.statementOccurrences.some(record => record?.paymentsReflectedThrough
@@ -611,7 +627,13 @@
       for (const key of ['payments', 'refunds', 'reversals']) {
         if (policy[key] != null && !(Array.isArray(policy[key]) && policy[key].length === 0)) issue('coverage-records-invalid');
       }
-      const periodOf = date => { const cycle = spendingCycle(plan, date); return cycle && cycle.start || null; };
+      // Asked for every purchase, per card and per period (#2530); the plan does not change within one call.
+      const periodStarts = new Map();
+      const periodOf = date => {
+        let start = periodStarts.get(date);
+        if (start === undefined) periodStarts.set(date, start = spendingCycle(plan, date)?.start || null);
+        return start;
+      };
       const ambiguousPaymentPeriods = new Set();
       const disputedMinimumDebits = new Map();
       // Owner fact (Dale 2026-11-04, via the lead): manual cards with no

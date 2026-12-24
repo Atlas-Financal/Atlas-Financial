@@ -455,7 +455,7 @@ const noNumbers = bc => !/\d\.\d\d|"gap":-?\d/.test(JSON.stringify({ ...bc, acco
   const served = (async () => new Promise(resolve => {
     let now = 0;
     const reader = Read.create({ env: { [Read.FLAG]: 'on' }, clock: () => now, log: () => {},
-      openStore: async () => ({ async read(opts) { return opts ? projected : [{ revisionId: projected.revisionId, kind: 'closing', period: projected.content.period }]; }, async retire() {} }) });
+      openStore: async () => ({ async read(opts) { return opts?.revisionId ? projected : [{ revisionId: projected.revisionId, kind: 'closing', period: projected.content.period }]; }, async retire() {} }) });
     reader.withHistory({ meta: { asOf: '2026-08-20' } });
     setTimeout(() => resolve(reader.withHistory({ meta: { asOf: '2026-08-20' } })), 20);
   }))();

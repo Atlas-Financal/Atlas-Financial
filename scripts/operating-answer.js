@@ -156,12 +156,30 @@ function createRefreshEvaluation() {
     const advice = StageTiming.sync('forecastMs', () => recommend(plan, asOf, options));
     try {
       if (recommend === Forecast.recommend && isDeepStrictEqual(snapshot, input)) {
-        entry = { input: snapshot, advice: structuredClone(advice), recommend };
+        entry = { input: snapshot, advice: structuredClone(advice), recommend, given: advice };
       }
     } catch (_) { /* Unsupported clone: retain incumbent uncached behavior. */ }
     return advice;
   }
-  return { fromRefreshedState: (data, opts) => projectRefreshedState(data, opts, evaluate) };
+  function answerFor(data) {
+    const input = { plan: data.plan, asOf: asOfFrom(data), options: recommendOpts(data) };
+    // Compared as copies: Forecast's own marks on the answer are symbols, which a copy never carries, not a change by a reader.
+    return entry && entry.recommend === Forecast.recommend && isDeepStrictEqual(entry.input, input)
+      && isDeepStrictEqual(entry.advice, structuredClone(entry.given)) ? entry.given : null;
+  }
+  return { fromRefreshedState(data, opts) {
+    const packet = projectRefreshedState(data, opts, evaluate);
+    answers.set(data, answerFor);
+    return packet;
+  } };
+}
+
+// The answer one live read already has about this very document, for the reader that would ask Forecast about it next: the
+// answer itself, because Forecast keeps private marks on its parts that a copy would lose. Null unless the document still
+// asks exactly what was answered and no reader has changed the answer since.
+const answers = new WeakMap(); // document -> its evaluation's answerFor; gone with the document
+function answerFor(data) {
+  try { return answers.get(data)?.(data) || null; } catch (_) { return null; }
 }
 
 function trustedStateFrom(data, opts) {
@@ -365,6 +383,7 @@ const api = {
   recommendOpts,
   recommendFrom,
   createRefreshEvaluation,
+  answerFor,
   fromRefreshedState,
   changeFrom,
 };
