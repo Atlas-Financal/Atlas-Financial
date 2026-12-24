@@ -512,6 +512,43 @@ function lastKnownCardActivity(previous, display, current) {
     cards: [...cards.values()], balances: [...balances.values()] };
 }
 
+// The dated Savings balances of a picture, each with the posted rows of that account the picture knew (reference, day, cents): Forecast
+// rolls the balance forward from them (savingsDayOrder). Nothing from a reading whose own Savings rows are not proved complete.
+function savingsReadings(picture) {
+  const packet = picture?.data?.liveOverlay?.currentPeriodActuals, observed = picture?.data?.plan?.savingsPoolObservation;
+  if (packet?.savingsFetchCoverage?.complete !== true || packet.savingsMovementUnconfirmed?.length !== 0
+    || !Array.isArray(packet.transactions) || !Array.isArray(observed?.accounts) || observed.carried) return [];
+  return observed.accounts.map(({ accountId, value, evidenceDate: date }) => ({ accountId, value, date,
+    rows: packet.transactions.filter(tx => tx.atlasAccountId === accountId && tx.pending === false && tx.amount !== 0)
+      .map(tx => [tx.coverageRef, tx.date, Math.round(tx.amount * 100)]) }));
+}
+// Per account the last fourteen days with a balance, each by its newest reading, which comes first.
+function newestSavingsDays(readings) {
+  const days = new Map();
+  for (const row of readings) if (Forecast.financialDate(row.date) === row.date && !days.has(row.accountId + ' ' + row.date)) days.set(row.accountId + ' ' + row.date, row);
+  return [...days.values()].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0)
+    .filter((row, i, all) => all.slice(0, i).filter(other => other.accountId === row.accountId).length < 14);
+}
+// Each balance with up to four earlier ones beside it, the newest first. An amount that only repeats is one reading, with
+// the rows known at its first one. It may stand since the day after the last other amount seen here; with none seen (after a start, say) its
+// beginning isn't known: null. At serving time only, so no picture is kept or saved with it.
+function withEarlierSavings(readings, data) {
+  const observed = data.plan?.savingsPoolObservation;
+  if (!Array.isArray(observed?.accounts)) return data;
+  return { ...data, plan: { ...data.plan, savingsPoolObservation: { ...observed, accounts: observed.accounts.map(account => {
+    const earlier = [];
+    for (const { accountId, value, date, rows } of readings) if (accountId === account.accountId && date < account.evidenceDate) {
+      const last = earlier[earlier.length - 1];
+      if (last?.value === value) last.rows = rows;
+      else {
+        if (last) last.since = Forecast.addDays(date, 1);
+        earlier.push({ value, date, since: null, rows });
+      }
+    }
+    return earlier.length ? { ...account, earlier: structuredClone(earlier.slice(0, 4)) } : account;
+  }) } } };
+}
+
 function compatibleSavingsDisplay(previous, current) {
   return previous && current && previous.version === current.version
     && previous.anchorRevision === current.anchorRevision && previous.asOf <= current.asOf;
@@ -622,6 +659,16 @@ function create() {
   let missing = null;
   // When this process published its first reading. What the household was shown before that is known from a restored picture only.
   let firstReadAt = null;
+  // The last dated Savings balances (newestSavingsDays). Evidence for one question, never a figure to show, so a dated view
+  // that drops the pictures (clear) keeps them. Process-local; a restored picture brings its own back.
+  let savingsDays = null;
+  const noteSavings = picture => {
+    const readings = savingsReadings(picture), { context, householdAccountId } = picture;
+    if (readings.length) savingsDays = { context: structuredClone(context), householdAccountId, readings: newestSavingsDays([...readings,
+      ...(savingsDays?.householdAccountId === householdAccountId && isDeepStrictEqual(savingsDays.context, context) ? savingsDays.readings : [])]) };
+  };
+  const provedBefore = (context, accountId, data) => accountId && savingsDays?.householdAccountId === accountId
+    && isDeepStrictEqual(savingsDays.context, context) ? withEarlierSavings(savingsDays.readings, data) : data;
   const same = (entry, context, accountId) => isDeepStrictEqual(entry.context, context)
     && (accountId == null || entry.householdAccountId === accountId);
   const eligible = (entry, context, accountId) => !!entry && !unconfirmed(entry) && entry.credentialSource === 'env'
@@ -816,6 +863,7 @@ function create() {
       slot = { context: null, evidence: null, postedBills: null, sourceHouseholdAccountId: null,
         display: structuredClone(saved), clearDisplay: structuredClone(saved), cardActivity: null, savingsItemOpenings: null };
       pending = { display: slot.display, clear: slot.clearDisplay, accountId: saved.householdAccountId };
+      noteSavings(saved);
       return true;
     },
     // What the saved picture knows of finished periods and this process, begun without it, does not (closed-period-display.js). Returns
@@ -852,6 +900,8 @@ function create() {
       if (slot?.clearDisplay && slot.clearDisplay.householdAccountId !== accountId) delete slot.clearDisplay.savingsDisplay;
       if (slot?.clearDisplay && slot.clearDisplay.householdAccountId !== accountId) slot.savingsItemOpenings = null;
     },
+    // A dated view is never kept here, yet the same bank reading proves the same order on every day it is shown.
+    withEarlierSavings: provedBefore,
     withLastKnownSavingsDisplay(context, householdAccountId, checkedAt, data, current) {
       // Only this read may attach an opening under the current household attestation.
       if (data?.liveOverlay && Object.hasOwn(data.liveOverlay, 'savingsItemOpenings')) {
@@ -862,6 +912,7 @@ function create() {
       const clear = slot?.clearDisplay;
       if (!clear || clear.householdAccountId !== householdAccountId || !isDeepStrictEqual(clear.context, context)
         || data?.liveOverlay?.applied !== true || planWithheld(data)) return data;
+      data = provedBefore(context, householdAccountId, data);
       const previous = clear.savingsDisplay;
       // A fully dated fallback already uses the exact captured display. On a
       // replay or fresh result, recheck against the independently built rows.
@@ -940,6 +991,7 @@ function create() {
         const prior = kept?.householdAccountId === retained.householdAccountId ? kept.savingsDisplay : null;
         retained.savingsDisplay = lastKnownSavingsDisplay(prior, savingsDisplay, retained.checkedAt);
       }
+      if (retained && clearDisplay === retained) noteSavings(retained);
       const scoped = retained?.data.liveOverlay.scopedCardRefresh === true && !planWithheld(retained.data);
       const priorCardActivity = slot?.cardActivity;
       let cardActivity = priorCardActivity && (kept || scoped)

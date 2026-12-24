@@ -494,7 +494,9 @@ if (!isMainThread) {
     // memory (lead ruling 6788734379): a process never shows figures older
     // than ones it has already superseded. An outage after a supersession is
     // then unavailable, as in a cold process.
-    return { data, check: data.liveOverlay.retainedRefresh.attempt, supersedes: !!held };
+    let shown = data;
+    try { shown = observations.withEarlierSavings(displayKey(canonical, env), accountId, data); } catch (_) { /* No compatible context: nothing earlier. */ }
+    return { data: shown, check: data.liveOverlay.retainedRefresh.attempt, supersedes: !!held };
   }
   // OD-068 F2, widened by LEAD 15 on #1797 (2026-11-30): a bank reading is current only until the bank's
   // next sync can have landed, and a sync can land at any hour (a same-day reading included). Ordinary replay

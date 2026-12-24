@@ -1995,6 +1995,69 @@
     reported ? savingsReportBeforeTaggedDebit.get(reported) : undefined;
   // One account boundary: qualify posted evidence and compare its own cutoff.
   // The incumbent owns pair identity; never reconstruct or adjust a report.
+  // Did the bank's balance already hold that day's withdrawals? Earlier balances of the same account, dated before that day
+  // (server-observation-memory.js), are rolled forward with the posted rows. A balance's date says nothing about the rows of the days just
+  // before it: a row is in the first balance of the chain, enters at a later one, or is in none yet. Every way the figures allow is
+  // followed. 'in' or 'out' only when they all agree about every withdrawal, with each one from before that day in the balance; anything
+  // else is null. They may differ about a deposit or interest: a balance without it only shows less.
+  // A row can be missing for 7 days: five from the last bank day before a four-day closure to the next, and two bank days to post. An amount
+  // that repeats counts from its first date, at most the five days a closure can repeat it, and by those five when that date isn't known.
+  // The bank may stand up to a dollar higher for interest it has not posted as a row; a way that misses by up to two dollars more still
+  // counts as a doubt.
+  const SAVINGS_INTEREST_CENTS = 100, SAVINGS_LATE_DAYS = 7, SAVINGS_REPEAT_DAYS = 5, SAVINGS_OPEN_ROWS = 8;
+  function savingsDayOrder(plan, packet, accountId, qualified) {
+    const cash = (plan.savingsPoolObservation?.accounts || []).filter(row => row?.accountId === accountId), { value, evidenceDate: date, earlier } = cash[0] || {};
+    const now = { date, cents: savingsCents(value, true) };
+    if (cash.length !== 1 || now.cents == null || !savingsDate(date) || date > packet.coverageThrough || !Array.isArray(earlier)) return null;
+    const rows = [], seen = new Map();
+    for (const tx of packet.transactions) {
+      const ids = [householdCashLocationId(tx), tx?.atlasAccountId, tx?.accountId, tx?.account].filter(id => id != null && id !== '');
+      if (tx?.amount === 0 || !ids.includes(accountId) && (ids.length || tx?.accountRole !== 'household-reserve')) continue;
+      // A row that is not plainly posted leaves the order open.
+      if (tx.pending !== false || !tx.coverageRef || seen.has(tx.coverageRef)) return null;
+      seen.set(tx.coverageRef, tx);
+      if (tx.date <= date) rows.push({ tx, date: tx.date, cents: savingsCents(tx.amount, true) });
+    }
+    const chain = [now];
+    for (const row of earlier) {
+      const first = { date: row.date, cents: savingsCents(row.value, true) };
+      if (first.cents == null || !savingsDate(row.date) || row.since !== null && (!savingsDate(row.since) || row.since > row.date) || !(row.date < chain[0].date)) return null;
+      chain.unshift(first);
+      const longest = addDays(row.date, -SAVINGS_REPEAT_DAYS), from = addDays(row.since !== null && row.since > longest ? row.since : longest, -SAVINGS_LATE_DAYS);
+      if (from < packet.coverageStart) return null;
+      // Nor may a row it knew have changed its day or amount since, or be gone.
+      const known = new Set(row.rows.map(([ref]) => ref));
+      if (row.rows.some(([ref, on, cents]) => { const tx = seen.get(ref); return tx ? tx.date !== on || savingsCents(tx.amount, true) !== cents : on >= packet.coverageStart; })) return null;
+      const open = rows.filter(({ tx }) => tx.date >= from || !known.has(tx.coverageRef));
+      if (open.some(({ tx }) => !qualified(tx, accountId) || tx.isGroup || tx.parentId != null || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate)) return null;
+      const order = open.length <= SAVINGS_OPEN_ROWS && savingsRowsOrder(chain, open);
+      if (order) return order;
+    }
+    return null;
+  }
+  // How the open rows can lie in this chain of balances, as 'in' or 'out' for the withdrawals of the last day.
+  function savingsRowsOrder(chain, open) {
+    const last = chain[chain.length - 1].date, size = 2 ** open.length;
+    const until = day => open.reduce((bits, row, i) => row.date <= day ? bits | 1 << i : bits, 0);
+    const within = (held, day) => (held & ~until(day)) === 0;
+    // Which rows a balance holds => whether the figures fit exactly all the way (else only nearly).
+    let ways = new Map();
+    for (let held = 0; held < size; held++) if (within(held, chain[0].date)) ways.set(held, true);
+    for (let i = 1; i < chain.length; i++) {
+      const next = new Map();
+      for (const [held, exact] of ways) for (let then = held; then < size; then++) {
+        if ((then & held) !== held || !within(then, chain[i].date)) continue;
+        const off = chain[i].cents - open.reduce((sum, row, k) => (then & ~held) >> k & 1 ? sum - row.cents : sum, chain[i - 1].cents);
+        if (off < -2 * SAVINGS_INTEREST_CENTS || off > 3 * SAVINGS_INTEREST_CENTS) continue;
+        next.set(then, next.get(then) === true || exact && off >= 0 && off <= SAVINGS_INTEREST_CENTS);
+      }
+      ways = next;
+    }
+    const taken = [...ways.keys()].map(held => open.flatMap((row, i) => row.cents > 0 ? [{ date: row.date, in: held >> i & 1 }] : []));
+    if (![...ways.values()].includes(true) || taken.some(way => way.some((row, i) => row.in !== taken[0][i].in || row.date < last && !row.in))) return null;
+    const day = taken[0].filter(row => row.date === last);
+    return day.every(row => row.in) ? 'in' : day.some(row => row.in) ? null : 'out';
+  }
   function savingsReportedMovementCoherence(plan, day, opts, reported, withdrawals) {
     const packet = currentPeriodActualsPacket(opts), transactions = packet?.transactions;
     const accounts = new Set(reported.accountIds), byId = new Map();
@@ -2063,11 +2126,21 @@
     };
     // Keep the bank reading and the proved purchase. A same-day date does
     // not say whether the reading includes the debit, so no current share
-    // can use either ordering as fact. A later debit uses the existing netting.
+    // can use either ordering as fact, unless an earlier balance proves it
+    // (savingsDayOrder). A later debit uses the existing netting. Bank
+    // backing and new contributions stay withheld that day either way.
+    const orders = new Map();
+    for (const id of accounts) if (transactions.some(tx => householdCashLocationId(tx) === id && tx.date === balanceDate(id) && tx.amount > 0)) {
+      const order = savingsDayOrder(plan, packet, id, qualified);
+      if (order) orders.set(id, order);
+      if (order === 'in') withdrawals.included.add(id);
+      if (order === 'out') withdrawals.leaving.set(id, transactions.reduce((sum, tx) => householdCashLocationId(tx) === id
+        && tx.date === balanceDate(id) && tx.amount > 0 ? sum + savingsCents(tx.amount) : sum, 0));
+    }
     for (const tx of transactions) {
       const accountId = householdCashLocationId(tx);
-      const sameDay = balanceDate(accountId) === tx?.date;
-      if (!accounts.has(accountId) || !qualified(tx, accountId) || (!sameDay && inclusion(tx, accountId) !== false)
+      const onDay = balanceDate(accountId) === tx?.date, sameDay = onDay && !orders.has(accountId);
+      if (!accounts.has(accountId) || !qualified(tx, accountId) || (!onDay && inclusion(tx, accountId) !== false)
           || !(savingsCents(tx.amount, true) > 0) || tx.isGroup || tx.parentId != null
           || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate) continue;
       // Only a proved pair can take money out through a transfer. Both
@@ -2086,6 +2159,7 @@
         if (tx.coverageRef && !tx.isLedgerGroup && !tx.coverageCurrencyConflict) withdrawals.cardDebits.add(tx);
         continue;
       }
+      if (onDay && orders.get(accountId) === 'in') continue;
       const item = savingsItemMember(tx, plan, { packet });
       // The category link must also be the same proved settlement
       // membership that the net backing allocation uses.
@@ -2103,9 +2177,15 @@
         if (sameDay || !ledgerInt(sum)) withdrawals.reason = uncertain;
         else withdrawals.cents = sum;
       }
+      if (withdrawals.leaving.has(accountId) && onDay && (direct || settled?.direction === 'charge')) withdrawals.leaving.set(accountId, withdrawals.leaving.get(accountId) - savingsCents(tx.amount));
       if ((linkedCharge || direct) && (sameDay || !savingsReportBeforeTaggedDebit.has(reported))) {
         savingsReportBeforeTaggedDebit.set(reported, sameDay ? 'savings-balance-withdrawal-order-unconfirmed' : null);
       }
+    }
+    // Still to leave, yet not all of it is taken off by the netting: as if nothing were proved.
+    if ([...withdrawals.leaving.values()].some(cents => cents > 0)) {
+      withdrawals.reason = uncertain;
+      savingsReportBeforeTaggedDebit.set(reported, 'savings-balance-withdrawal-order-unconfirmed');
     }
     const checked = new Set();
     for (const tx of transactions) {
@@ -2218,7 +2298,7 @@
   // (conservative). A posted linked refund to Savings after the date offsets only that
   // account's direct and card-payment amounts. Any row that cannot be placed against its account's
   // balance date withholds the goal allocation; it is never a zero.
-  function savingsReportedItemLiabilities(plan, day, opts, reported, withheld, finishedKeys, cardDebits) {
+  function savingsReportedItemLiabilities(plan, day, opts, reported, withheld, finishedKeys, { cardDebits, included }) {
     const packet = currentPeriodActualsPacket(opts), transactions = packet?.transactions;
     // A finished goal's tagged transactions are only its record (Dale, #821 7563806796): the observed balance alone funds the
     // goals that remain, so money attributed to a finished occurrence is not subtracted from it again.
@@ -2258,7 +2338,8 @@
       if (tx.accountRole !== 'household-reserve' && !accounts.has(id)) continue;
       if (!accounts.has(id) || !savingsDate(cutoff) || !savingsDate(tx.date)) return hold;
       // A pending debit is not in the posted balance whatever its date, so it leaves the pot once here.
-      if (cents > 0 && (tx.date >= cutoff || tx.pending === true)) charges.set(id, (charges.get(id) || 0) + cents);
+      // Nor is one of the balance's own day, unless the balance is proved to hold that day's withdrawals (savingsDayOrder).
+      if (cents > 0 && (tx.date > cutoff || tx.date === cutoff && !included.has(id) || tx.pending === true)) charges.set(id, (charges.get(id) || 0) + cents);
       if (cents < 0 && tx.date > cutoff && tx.pending === false && tx.savingsPostingEvidence === 'posted') {
         refunds.set(id, (refunds.get(id) || 0) - cents);
       }
@@ -2375,7 +2456,7 @@
     const reportedKnown = config.status === 'ready' && config.pools.every(p => p.role === 'purpose-reserve')
       && observations?.accounts?.length === 2 && reported?.status === 'ready'
       && Number.isSafeInteger(reported[savingsReportedCents]);
-    const withdrawals = { cents: 0, reason: null, cardDebits: new Set() };
+    const withdrawals = { cents: 0, reason: null, cardDebits: new Set(), included: new Set(), leaving: new Map() };
     const coherenceReason = reportedKnown ? savingsReportedMovementCoherence(plan, day, opts, reported, withdrawals) : null;
     // Requirement knowledge can extend beyond permission to project payroll.
     // Reuse native recurrence and funding rows; do not import a PDF scenario.
@@ -2541,7 +2622,7 @@
       : overlap || (unresolved.length ? 'Unresolved protected requirements withhold allocation; no date or priority is invented.' : null);
     const itemLiabilities = allocationReason ? { rows: null, reason: null }
       : savingsReportedItemLiabilities(plan, day, opts, reported, coherenceReason,
-        new Set(items.filter(item => item.finished).map(item => item.key)), withdrawals.cardDebits);
+        new Set(items.filter(item => item.finished).map(item => item.key)), withdrawals);
     const allocationHold = allocationReason || itemLiabilities.reason || withdrawals.reason;
     const allocationReady = !allocationHold;
     // Decision 1 (owner 2026-10-29): a hold caused only by the movement
@@ -2588,6 +2669,9 @@
         if (estimatedSoFar) item.savedTrust = 'estimated'; }
       left = pool.unallocated.cents;
     }
+    // Without an allocation there are no funds to show after a proved withdrawal: pour both ways, as when nothing is proved.
+    else if (withdrawals.leaving.size && savingsReportBeforeTaggedDebit.get(reported) === null)
+      savingsReportBeforeTaggedDebit.set(reported, 'savings-balance-withdrawal-order-unconfirmed');
     // A paid display row holds no share: Saved is a known 0 exactly when the
     // allocation is known.
     for (const item of paidDisplay) { item.savedCents = 0; item.saved = allocationReady ? 0 : null; }
