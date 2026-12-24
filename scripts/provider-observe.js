@@ -9745,6 +9745,8 @@ function accountSyncEvidence(accounts, mapDoc, endDay) {
       id: String(mapping.canonical.id),
       role,
       syncEvidence,
+      // A close needs the bank sync day, separately from the balance date.
+      ...(syncEvidence === 'proven' && syncDay <= endDay ? { transactionSyncDay: syncDay } : {}),
       // The card's age, in household calendar days, is display evidence
       // only. Preserve the existing qualification and never send raw times.
       ...(role === 'revolving-credit' && syncEvidence === 'proven' && syncDay < endDay
@@ -11009,6 +11011,18 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     for (const link of own) refs.add(link.ref);
     linkedChargeRefs.set(key, refs);
   }
+  // A return often carries another bank text than its purchase, or comes back on another account. What a goal tag marks was paid by Savings
+  // and never was in the Budget (Amendment 3.5), so its return must not lower a category there. A posted credit that nothing ties to an
+  // ordinary purchase of the same shop, and that some shop's tagged purchases before it could cover, may be such a return: it stays out of
+  // the Budget (ownerCategoryCreditShare). The mark says nothing about the goal: neither its Spent nor its funding reads it.
+  const boughtUntil = (key, day, tagged) => txs.reduce((sum, row) => sum + (row && row.amount > 0 && row.date <= day && !row.provedPayerReceipt
+    && (linkHits.get(row.id) || []).some(link => Object.hasOwn(link, 'tagId')) === tagged && !isSplitParent(row) && !isReplacedPending(row)
+    && linkedChargeKey(row) === key ? Math.round(row.amount * 100) : 0), 0);
+  const possibleGoalReturn = (row, cls) => {
+    if (!linkedChargeRefs.size || !(row.amount < 0) || cls.kind !== 'refund' || row.pending !== false || row.parentId != null || row.isGroup === true) return false;
+    const cents = Math.round(-row.amount * 100), own = linkedChargeKey(row);
+    return !(own && boughtUntil(own, row.date, false) >= cents) && [...linkedChargeRefs.keys()].some(key => boughtUntil(key, row.date, true) >= cents);
+  };
   const unassignedCashIds = Forecast.classifyCurrentPeriodTransaction.postedUnassignedCashIds(opts.plan, {
     ...classifyPacket, observationAsOf: asOf, cardMinimumOwnership: minimumOwnership.status,
   }, asOf);
@@ -11030,6 +11044,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && !isSplitParent(row) && !isReplacedPending(row) && row.amount < 0 && !row.kindHint && row.isIncome !== true
       && row.excludeFromTotals !== true && !['transfer', 'internal-movement', 'card-payment', 'income'].includes(cls.kind)
       ? linkedChargeRefs.get(linkedChargeKey(row)) : null;
+    if (!hits.length && !unlinkedRefundRefs && possibleGoalReturn(row, cls)) row.possibleGoalReturn = true;
     if (unlinkedRefundRefs) {
       row.linkedItemRefundUnresolved = true;
       savingsLinks.evidence.push({ transactionRef: row.id, date: row.date,

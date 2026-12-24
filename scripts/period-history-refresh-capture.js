@@ -67,7 +67,7 @@ function mustWait(closeWaits, rows) { return !!closeWaits && (closeWaits !== 'un
 
 // Decides and appends against an already-open store. Exported for tests;
 // production reaches it only through the worker below. Never throws.
-async function captureOnce({ input, store, transferPeriods = [], closeWaits = false, now = () => new Date() }) {
+async function captureOnce({ input, store, transferPeriods = [], closeWaits = false, olderCheck, now = () => new Date() }) {
   const History = require('./private-period-history');
   const result = { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   let rows, diagnostic = null;
@@ -94,23 +94,40 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
   const closed = rows.filter(row => row.kind === 'closing');
   const complete = content => content.sourceCompleteness?.status === 'complete';
   const saves = content => !closed.some(row => samePeriod(row, content.period) && !(complete(content) && History.closeNotFinal(row)));
+  const finalEnds = new Set(closed.filter(row => !History.closeNotFinal(row)).map(row => row.period.end));
+  function noteFinal(outcome, content) {
+    if ((outcome === 'appended' || outcome === 'duplicate') && !History.closeNotFinal(content)) finalEnds.add(content.period.end);
+  }
   // Earlier ended periods still without a final close. Their next payday has passed, so one with none at all is now saved
   // as it stands, marked provisional, unless the read itself was cut short. Runs last, and at most one missing and one
   // provisional period a run, in turn: this run holds the archive's only session, which the page and the saved picture
   // also need. While a missing one remains the day is not done, so the next visit goes on.
   async function catchUp(after) {
-    const due = History.earlierEndedPeriods(input.data.plan, after, rows)
-      .filter(period => !closed.some(row => samePeriod(row, period) && !History.closeNotFinal(row)));
+    const earlier = History.earlierEndedPeriods(input.data.plan, after, rows);
+    // A kept list proves that this older period was observed even if the archive started later.
+    if (olderCheck?.tracked && olderCheck.period.end < after.start
+      && !earlier.some(period => period.end === olderCheck.period.end)) earlier.unshift(olderCheck.period);
+    const due = earlier.filter(period => !closed.some(row => samePeriod(row, period) && !History.closeNotFinal(row)));
     const missing = due.filter(period => !closed.some(row => samePeriod(row, period)));
     const inTurn = (list, every) => list.length ? [list[Math.floor(now().getTime() / every) % list.length]] : [];
+    const protectedPeriod = due.find(period => olderCheck?.tracked && period.end === olderCheck.period.end);
+    const other = due.filter(period => period !== protectedPeriod);
+    const picks = [...inTurn(other.filter(row => missing.includes(row)), RETRY_MS),
+      ...inTurn(other.filter(row => !missing.includes(row)), DAY_MS)];
+    if (protectedPeriod && !olderCheck.wait) {
+      const index = picks.findIndex(period => missing.includes(period) === missing.includes(protectedPeriod));
+      if (index < 0) picks.push(protectedPeriod);
+      else picks[index] = protectedPeriod;
+    }
     let left = missing.length;
-    for (const period of [...inTurn(missing, RETRY_MS), ...inTurn(due.filter(row => !missing.includes(row)), DAY_MS)]) {
+    for (const period of picks) {
       let outcome;
       try {
         const earlier = History.capture({ ...input, kind: 'closing', periodStart: period.start }, { now });
-        if (!saves(earlier.content) || (!complete(earlier.content)
-          && earlier.content.sourceCompleteness.reasons.some(reason => reason.startsWith('transport:')))) continue;
+        if (!saves(earlier.content) || (!complete(earlier.content) && (period === protectedPeriod
+          || earlier.content.sourceCompleteness.reasons.some(reason => reason.startsWith('transport:'))))) continue;
         outcome = await append(earlier, () => false);
+        noteFinal(outcome, earlier.content);
       } catch (error) { outcome = code(error, 'history-capture-failed'); }
       // Forecast no longer publishes a period this old: nothing can ever be saved for it.
       const over = outcome === 'history-forecast-period-unavailable';
@@ -118,7 +135,7 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
       if (over) continue;
       if (outcome === 'appended' ? result.closing === 'already-captured' : !TERMINAL.has(outcome)) result.closing = outcome;
     }
-    if (left) result.remaining = true;
+    if (left || (protectedPeriod && !finalEnds.has(protectedPeriod.end))) result.remaining = true;
   }
   let latest = null;
   try {
@@ -132,6 +149,7 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
     // One that is not final (provisional) can still be completed, once.
     result.closing = saves(candidate.content) && (mustWait(closeWaits, rows) || !complete(candidate.content))
       ? 'history-closing-incomplete' : await append(candidate, period => !saves(candidate.content));
+    noteFinal(result.closing, candidate.content);
     // The ordinary qualified refresh already holds the payload. Reproduce each
     // observed surplus through capture; a wake-up hint alone never enters history.
     const starts = new Set(transferPeriods.map(period => period.start));
@@ -175,6 +193,7 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
     result.opening = await append(candidate, period => rows.some(row => BASELINES.includes(row.kind) && samePeriod(row, period)));
   } catch (error) { result.opening = code(error, 'history-capture-failed'); }
   try { if (latest) await catchUp(latest); } catch (error) { result.closing = code(error, 'history-capture-failed'); }
+  if (olderCheck) result.finalCloseEnds = [latest?.end, olderCheck.period.end].filter(end => finalEnds.has(end));
   if (diagnostic) result.diagnostic = diagnostic;
   return result;
 }
@@ -204,8 +223,14 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
   let store = null;
   try {
     // Before the archive is opened: the role allows one session.
-    if (closeWaits?.known) closeWaits = require('./server-observation-memory').closeGap(closeWaits.known, closeWaits.current,
-      await (readShared || require('./retained-picture-store').readShared)(env));
+    let olderCheck;
+    if (closeWaits?.known) {
+      const memory = require('./server-observation-memory');
+      const stored = await (readShared || require('./retained-picture-store').readShared)(env);
+      const older = memory.olderCloseGap(closeWaits, stored);
+      if (closeWaits.older) olderCheck = { period: closeWaits.older.period, tracked: older !== undefined, wait: older };
+      closeWaits = memory.closeGap(closeWaits.known, closeWaits.current, stored);
+    }
     let input;
     try { input = { ...buildInput(canonical, payload, env), priorPostedBillReceipts }; }
     catch (_) { return { closing: 'history-capture-input-invalid', opening: 'history-capture-input-invalid' }; }
@@ -215,7 +240,7 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
       const c = code(error, 'history-store-unavailable'); const d = diagnosticOf(error);
       return d ? { closing: c, opening: c, diagnostic: d } : { closing: c, opening: c };
     }
-    return await captureOnce({ input, store, transferPeriods, closeWaits, now });
+    return await captureOnce({ input, store, transferPeriods, closeWaits, olderCheck, now });
   } catch (_) {
     return { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   } finally {
@@ -235,8 +260,8 @@ if (!isMainThread && workerData && workerData.periodHistoryCapture === true) {
 // retried no sooner than RETRY_MS. A refresh that starts stops the capture,
 // once; it is offered again after that refresh, unless a newer reading was, and
 // then runs to its end. Results are logged as fixed codes only.
-function create({ log = line => console.log(line), clock = () => Date.now(), spawn, gate = SessionGate.shared } = {}) {
-  let running = false, doneDay = null, doneTransfers = null, lastAttempt = -Infinity, lastTransfers = null;
+function create({ log = line => console.log(line), clock = () => Date.now(), spawn, gate = SessionGate.shared, onFinalCloses } = {}) {
+  let running = false, doneDay = null, doneTransfers = null, lastAttempt = -Infinity, lastTransfers = null, lastReady = '';
   let deferred = null;
   const start = spawn || ((data, env) => new Worker(__filename, { workerData: data, env }));
   // Keep the newest offer until `free` resolves; it already has its payload.
@@ -253,7 +278,7 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
   // A qualified transfer can arrive during the first close or an archive read.
   function busy(request) {
     const held = gate.currentRelease?.();
-    return held && request.transferPeriods?.length ? later(request, held) : 'busy';
+    return held && (request.transferPeriods?.length || request.closeWaits?.ready) ? later(request, held) : 'busy';
   }
   function offer(request = {}) {
     const { canonical, evidence, env, day, transferPeriods = [], closeWaits = false } = request;
@@ -265,7 +290,9 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
       if (running) return busy(request);
       const transfers = JSON.stringify(transferPeriods);
       if (day && day === doneDay && transfers === doneTransfers) return 'done';
-      if (clock() - lastAttempt < RETRY_MS && (!transferPeriods.length || transfers === lastTransfers)) return 'throttled';
+      const ready = closeWaits?.ready || '';
+      if (clock() - lastAttempt < RETRY_MS && (!transferPeriods.length || transfers === lastTransfers)
+        && (!ready || ready === lastReady)) return 'throttled';
       if (!evidence || !evidence.payload || !canonical) return 'no-evidence';
       let worker, finish, ended = null;
       const end = reason => {
@@ -279,7 +306,7 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
       // again.
       release = gate.tryAcquire(() => end(YIELDED));
       if (!release) return busy(request);
-      running = true; lastAttempt = clock(); lastTransfers = transfers;
+      running = true; lastAttempt = clock(); lastTransfers = transfers; lastReady = ready;
       // Deferred: no capture work, clone or worker start runs inside the
       // caller's publication turn.
       setImmediate(() => {
@@ -289,6 +316,9 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
           settled = true; running = false; clearTimeout(timer); release(outcome?.closing === YIELDED);
           const ok = outcome && TERMINAL.has(outcome.closing) && TERMINAL.has(outcome.opening) && outcome.remaining !== true;
           if (ok && day) { doneDay = day; doneTransfers = transfers; }
+          if (closeWaits?.known?.scope && Array.isArray(outcome?.finalCloseEnds)) {
+            try { onFinalCloses?.(closeWaits.known.scope, outcome.finalCloseEnds); } catch (_) { /* Memory only. */ }
+          }
           const diagnostic = outcome ? cleanDiagnostic(outcome.diagnostic) : null;
           log(JSON.stringify({ type: 'period-history-capture',
             closing: known(outcome?.closing), opening: known(outcome?.opening),

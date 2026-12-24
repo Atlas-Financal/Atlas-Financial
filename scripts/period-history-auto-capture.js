@@ -179,7 +179,11 @@ async function runOnce({ canonical, env, period, windowStart, known, readShared,
     if (!completeness || completeness.status !== 'complete') return { closing: 'history-closing-incomplete', provider: true };
     if (known) {
       const Memory = require('./server-observation-memory');
-      if (Capture.mustWait(check.data ? Memory.closeGap(known, Memory.periodPurchases(check.data), shared) : 'unseen', rows)) {
+      const accountId = check.householdAccountId ?? known.scope?.accountId;
+      const local = known.scope?.accountId && known.scope.accountId !== accountId ? { end: period.end, refs: [] } : known;
+      const purchaseKnowledge = { ...local, period, ...(known.scope ? { scope: { ...known.scope, accountId } } : {}) };
+      const waits = check.data ? Memory.closeGap(purchaseKnowledge, Memory.closeReading(check.data), shared) : 'unseen';
+      if (Capture.mustWait(waits, rows)) {
         return { closing: 'history-closing-incomplete', provider: true };
       }
     }

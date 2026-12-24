@@ -508,7 +508,8 @@ async function unexplainedCashProof() {
       { ...past(unproved), pending_transaction_id: pendingUnproved.id }], 427.75, 972.25, 427.75],
     ['generic and bank-identified posted debits', [unproved, transfer], 64.75, 1000, 64.75],
     ['generic and bank-identified posted debits past the pot', [unproved, past(transfer)], 464.75, 935.25, 464.75],
-    ['pending only', [{ ...transfer, is_pending: true, status: 'pending' }], 0, 1000, null],
+    // An e-transfer to a person has left from its first day (#2590, OD-072): it stands in Other as its posted row does, inside the pot. The bank balance still has it.
+    ['pending only', [{ ...transfer, is_pending: true, status: 'pending' }], 0, 1000, 27.75],
     ['pending and posted replacement', [
       { ...transfer, id: 530100, is_pending: true, status: 'pending' },
       { ...transfer, pending_transaction_id: 530100 },

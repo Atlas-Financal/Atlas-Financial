@@ -8,6 +8,7 @@ const Forecast = require('../public/forecast');
 // taking that key so the first qualified response can be reused.
 const PreviousBudget = require('./previous-budget-evidence');
 const ClosedPeriods = require('./closed-period-display');
+const pendingCloseTransfer = require('./closing-pending-transfer');
 const SCHEMA = 'atlas-provider-observation-memory/v1';
 const ACCOUNT = 'id name display_name institution_name institution type subtype type_name currency balance available_balance available credit_limit limit updated_at balance_as_of balance_last_update date_last_fetched last_fetch plaid_last_successful_update status'.split(' ');
 const CATEGORY = 'id name display_name is_income exclude_from_totals exclude_from_budget is_group is_group_parent archived is_archived group_id'.split(' ');
@@ -407,6 +408,101 @@ function closeLacks(known, current) {
   const refs = known.refs.filter(ref => !current.present.has(ref)).sort();
   return refs.length || known.unseen ? { ...known, refs } : null;
 }
+
+function endedBefore(data, start) {
+  return Forecast.spendingCycle(data.plan, Forecast.addDays(start, -1));
+}
+
+function closeReading(data) {
+  const reading = periodPurchases(data);
+  if (!reading) return null;
+  const { transactionWindow: window, observationAsOf, pendingCoverage, syncEvidence, transactions } = data.liveOverlay.currentPeriodActuals;
+  const checkedAt = data.liveOverlay.fetchedAt;
+  const whole = completeTransactionCohort(data) && pendingCoverage === 'complete' && window?.complete === true
+    && !window.hasMore && !window.truncated && window.endDate >= observationAsOf
+    && !data.liveOverlay.retainedRefresh && !data.liveOverlay.scopedCardRefresh && !displayWithheld(data)
+    && Number.isFinite(Date.parse(checkedAt));
+  const synced = new Map();
+  for (const account of syncEvidence || []) {
+    // Conflicting declarations for an account prove nothing about its sync.
+    synced.set(account.id, synced.has(account.id) ? null : account.transactionSyncDay);
+  }
+  return { start: reading.start, asOf: reading.asOf, present: reading.present, checkedAt, synced,
+    windowStart: whole ? window.startDate : null,
+    pendingTransferDays: transactions.filter(pendingCloseTransfer).map(row => row.date) };
+}
+
+function wholeForClose(period, current) {
+  return !!current?.windowStart && current.windowStart <= period.start
+    && !current.pendingTransferDays.some(date => date >= period.start && date <= period.end);
+}
+
+function shownPosted(data, period) {
+  const packet = data.liveOverlay.currentPeriodActuals;
+  const classify = Forecast.classifyCurrentPeriodTransaction;
+  const opts = { packet, currentPeriodActuals: packet };
+  return packet.transactions.filter(row => row?.date >= period.start && row.date <= period.end
+      && row.date <= packet.observationAsOf && row.savingsPostingEvidence === 'posted'
+      && typeof row.coverageRef === 'string' && typeof row.atlasAccountId === 'string'
+      && !String(row.id).startsWith('kept-') && Number(row.amount) > 0 && !classify.skipSplitParent(row, packet)
+      && classify.householdBudgetSupportingSpendEligible(classify(row, data.plan, opts)))
+    .map(row => [row.coverageRef, row.atlasAccountId, null]);
+}
+
+// Each ended period keeps only references, their accounts and first misses. A newer whole picture
+// can clear a miss even if the row is back under a category that no longer counts as a purchase.
+function mergePurchaseChecks(left, right) {
+  if (!left || right?.final) return right;
+  if (!right || left.final) return left;
+  const [older, newer] = left.at > right.at ? [right, left] : [left, right];
+  const posted = new Map([...older.posted, ...newer.posted].map(row => [row[0], row]));
+  return { ...newer, posted: [...posted.values()] };
+}
+
+function purchaseCheck(period, pictures, seed) {
+  let known = seed;
+  for (const picture of pictures) {
+    const data = picture.data, overlay = data?.liveOverlay;
+    if (!overlay) continue;
+    const kept = overlay.closedPeriods?.purchaseChecks?.find(row => row.end === period.end);
+    if (kept) known = mergePurchaseChecks(known, kept);
+    // A retained picture from before this field existed can still prove a late posted purchase.
+    const read = !kept && overlay.closedPeriods?.reads?.find(row => row.end === period.end)?.list.at(-1);
+    const legacyPosted = read?.ledger?.filter(([, row]) => !row.hold && row.cents > 0)
+      .map(([ref, row]) => [ref, row.account, null]);
+    if (legacyPosted?.length) known = mergePurchaseChecks(known, { end: period.end, at: read.at, posted: legacyPosted });
+    if (known?.final || readingPeriod(data)?.end !== period.end || !completeTransactionCohort(data)) continue;
+    const posted = [...(overlay.closedPeriods?.lostPosted || []), ...shownPosted(data, period)];
+    if (posted.length) known = mergePurchaseChecks(known, { end: period.end, at: picture.checkedAt, posted });
+  }
+  return known;
+}
+
+function advancePurchaseCheck(period, known, current, data) {
+  if (known?.final || !current.windowStart || current.windowStart > period.start || known?.at > current.checkedAt) return known;
+  const mayMark = wholeForClose(period, current);
+  const posted = new Map(shownPosted(data, period).map(row => [row[0], row]));
+  for (const [ref, account, gone] of known?.posted || []) {
+    if (posted.has(ref)) continue;
+    const missedAt = current.present.has(ref) ? null : gone || (mayMark ? current.checkedAt : null);
+    posted.set(ref, [ref, account, missedAt]);
+  }
+  return posted.size ? { end: period.end, at: current.checkedAt, posted: [...posted.values()] } : null;
+}
+
+function postedLacks(period, known, current) {
+  return (known?.posted || []).some(([ref, account, gone]) => !current?.present.has(ref)
+    && !(wholeForClose(period, current)
+      && current.asOf > Forecast.addDays(period.end, CLOSE_WAIT_DAYS)
+      && gone && Date.parse(current.checkedAt) - Date.parse(gone) >= LOST_PURCHASE_HOLD_MS
+      && current.synced.get(account) > Forecast.financialDate(gone)));
+}
+
+function inCloseScope(picture, scope) {
+  return !scope || (isDeepStrictEqual(picture.context, scope.context)
+    && (scope.accountId == null || picture.householdAccountId === scope.accountId));
+}
+
 const purchasesIn = picture => { try { return periodPurchases(picture.data); } catch (_) { return null; } }; // null: it says nothing
 // `known`, and what these pictures say was shown of the period that ended on known.end: every purchase they list, or had
 // already lost (closedPeriods.lost), or a picture of the next period still misses (closedPeriods.missing). `unseen` stays
@@ -430,8 +526,19 @@ function shownBefore(known, pictures) {
 // read makes every close wait.
 function closeGap(known, current, stored) {
   const unread = stored && !stored.data;
-  const gap = closeLacks(unread ? { ...known, unseen: true } : shownBefore(known, stored ? [stored] : []), current);
+  const pictures = stored?.data && inCloseScope(stored, known.scope) ? [stored] : [];
+  const gap = closeLacks(unread ? { ...known, unseen: true } : shownBefore(known, pictures), current);
+  const posted = known.period && purchaseCheck(known.period, pictures, known.purchaseCheck);
+  if (postedLacks(known.period, posted, current)) return 'lost';
   return gap ? gap.refs.length || unread ? 'lost' : 'unseen' : false;
+}
+
+function olderCloseGap({ older, current, known }, stored) {
+  if (!older) return undefined;
+  const pictures = stored?.data && inCloseScope(stored, known.scope) ? [stored] : [];
+  const check = purchaseCheck(older.period, pictures, older.purchaseCheck);
+  if (!check?.posted?.length) return undefined;
+  return (stored && !stored.data) || postedLacks(older.period, check, current) ? 'lost' : false;
 }
 // Kept with a picture: what the close of its period, and of the one before it, will be asked for, with all that the
 // `earlier` pictures say. `lost` has the time each purchase was first missing; one the open period has given up waiting for
@@ -439,7 +546,8 @@ function closeGap(known, current, stored) {
 function joinClosedPeriods(picture, earlier) {
   const own = purchasesIn(picture), { closedPeriods: kept, ...overlay } = picture.data.liveOverlay;
   if (!own) return;
-  const { lost: listed, missing: asked, ...dated } = kept || {}, lost = { ...listed };
+  const { lost: listed, missing: asked, lostPosted: keptPosted, purchaseChecks: checks, ...dated } = kept || {};
+  const lost = { ...listed }, lostPosted = new Map((keptPosted || []).map(row => [row[0], row]));
   for (const entry of earlier) {
     const theirs = purchasesIn(entry);
     if (theirs?.end !== own.end) continue;
@@ -447,9 +555,27 @@ function joinClosedPeriods(picture, earlier) {
     for (const ref of theirs.refs) lost[ref] ??= Date.parse(picture.checkedAt);
   }
   for (const ref of Object.keys(lost)) if (own.present.has(ref)) delete lost[ref];
+  for (const entry of earlier) {
+    if (!inCloseScope(entry, { context: picture.context, accountId: picture.householdAccountId })
+        || readingPeriod(entry.data)?.end !== own.end) continue;
+    const check = purchaseCheck({ start: own.start, end: own.end }, [entry]);
+    for (const row of check?.posted || []) {
+      if (!own.present.has(row[0])) lostPosted.set(row[0], row);
+    }
+  }
+  for (const ref of lostPosted.keys()) if (own.present.has(ref)) lostPosted.delete(ref);
   const missing = closeLacks(shownBefore(asked || { end: Forecast.addDays(own.start, -1), refs: [] }, earlier), own);
-  picture.data.liveOverlay = { ...overlay, ...(missing || Object.keys({ ...dated, ...lost }).length
-    ? { closedPeriods: { ...dated, lost, ...(missing ? { missing } : {}) } } : {}) };
+  const current = closeReading(picture.data), latest = endedBefore(picture.data, own.start);
+  const older = latest && endedBefore(picture.data, latest.start);
+  const peers = earlier.filter(entry => inCloseScope(entry, { context: picture.context, accountId: picture.householdAccountId }));
+  const purchaseChecks = [latest, older].filter(Boolean).map(period => {
+    const mine = checks?.find(check => check.end === period.end);
+    const before = purchaseCheck(period, peers, mine);
+    return advancePurchaseCheck(period, before, current, picture.data);
+  }).filter(Boolean);
+  picture.data.liveOverlay = { ...overlay, ...(missing || purchaseChecks.length || lostPosted.size || Object.keys({ ...dated, ...lost }).length
+    ? { closedPeriods: { ...dated, lost, ...(missing ? { missing } : {}),
+      ...(lostPosted.size ? { lostPosted: [...lostPosted.values()] } : {}), ...(purchaseChecks.length ? { purchaseChecks } : {}) } } : {}) };
 }
 
 // LANE-B6: the pay period a reading belongs to (Forecast's own cycle at its budget as-of), or null when unknown.
@@ -768,20 +894,43 @@ function create() {
         .some(entry => eligible(entry, context, accountId) && listed(entry.data) > 0);
     },
     // What the save after this reading of a new pay period needs to know whether it must wait (closeGap): asked before the
-    // reading is published. False once the wait is over, or with no period; 'unseen' when nobody can say.
+    // reading is published, while the outgoing picture still holds the rows it saw.
     closeWaits(context, accountId, data) {
-      let current = null;
-      try { current = periodPurchases(data); } catch (_) { return 'unseen'; }
-      const end = current && Forecast.addDays(current.start, -1);
-      return !!closeLacks({ end, refs: [], unseen: true }, current) && { current, known: shownBefore(
-        shownHere(accepted && same(accepted, context, accountId) ? accepted : null, end),
-        [slot?.display, slot?.clearDisplay].filter(entry => eligible(entry, context, accountId))) };
+      let current;
+      try { current = closeReading(data); } catch (_) { return 'unseen'; }
+      const period = current && endedBefore(data, current.start);
+      if (!period) return false;
+      const scope = { context, accountId };
+      const pictures = [...new Set([slot?.display, slot?.clearDisplay])]
+        .filter(entry => entry?.credentialSource === 'env' && inCloseScope(entry, scope));
+      const known = { ...shownBefore(shownHere(accepted && same(accepted, context, accountId) ? accepted : null, period.end), pictures),
+        period, scope, purchaseCheck: purchaseCheck(period, pictures) };
+      const prior = endedBefore(data, period.start);
+      const older = prior && { period: prior, purchaseCheck: purchaseCheck(prior, pictures) };
+      const ready = [known, older].filter(row => row?.purchaseCheck?.posted?.length
+        && wholeForClose(row.period, current) && !postedLacks(row.period, row.purchaseCheck, current))
+        .map(row => row.period.end).join(',');
+      return { current, known, older, ready };
     },
     // The same knowledge for the timed save, which makes its own reading elsewhere. A restored picture that no refresh has
     // confirmed yet counts here: it can only make the close wait.
     closeKnown(context, end) {
-      return shownBefore(shownHere(accepted && same(accepted, context, null) ? accepted : null, end),
-        [slot?.display, slot?.clearDisplay].filter(entry => entry && entry.credentialSource === 'env' && same(entry, context, null)));
+      const pictures = [...new Set([slot?.display, slot?.clearDisplay])]
+        .filter(entry => entry?.credentialSource === 'env' && same(entry, context, null));
+      const period = pictures.length ? Forecast.spendingCycle(pictures[0].data.plan, end) : null;
+      return { ...shownBefore(shownHere(accepted && same(accepted, context, null) ? accepted : null, end), pictures),
+        scope: { context, accountId: pictures[0]?.householdAccountId ?? null },
+        ...(period?.end === end ? { period, purchaseCheck: purchaseCheck(period, pictures) } : {}) };
+    },
+    finishCloseChecks(scope, ends) {
+      for (const picture of new Set([slot?.display, slot?.clearDisplay])) {
+        if (!picture || !inCloseScope(picture, scope)) continue;
+        const checks = picture.data.liveOverlay.closedPeriods?.purchaseChecks;
+        if (!checks) continue;
+        for (let i = 0; i < checks.length; i++) {
+          if (ends.includes(checks[i].end)) checks[i] = { end: checks[i].end, final: true };
+        }
+      }
     },
     noteDelivery(context, accountId, data, checkedAt, cashEvidenceAt) {
       if (typeof accountId !== 'string') return;
@@ -1069,4 +1218,4 @@ function capturedPageInputs(payload) {
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
 }
 module.exports = { SCHEMA, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
-  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeGap, joinClosedPeriods, create };
+  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, joinClosedPeriods, create };

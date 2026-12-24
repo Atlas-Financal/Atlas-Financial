@@ -166,7 +166,8 @@ function wholeRead(previous, next) {
     for (const { id: local, amount } of entries) {
       const tx = byId.get(local), ref = tx?.coverageRef;
       if (!ref || ledger.has(ref)) continue;
-      const key = purchaseKey(tx.atlasAccountId, tx.date, tx.originalMerchant, tx.amount), cents = Math.round(amount * 100), hold = tx.savingsPostingEvidence === 'pending';
+      // An e-transfer filed as a transfer has a bank text only while it is pending: its posted copy is told without it.
+      const key = purchaseKey(tx.atlasAccountId, tx.date, tx.eTransferDescriptor === true ? null : tx.originalMerchant, tx.amount), cents = Math.round(amount * 100), hold = tx.savingsPostingEvidence === 'pending';
       rest -= cents;
       ledger.set(ref, { id, account: tx.atlasAccountId, cents, hold, atStart: prior ? prior.get(ref)?.atStart === true : true, ...(hold ? { key } : {}) });
       if (!hold && !prior?.has(ref)) fresh.add(key);

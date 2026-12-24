@@ -217,7 +217,9 @@ if (!isMainThread) {
   const PAGE_SLOT_MILESTONES = Object.freeze(['before-first-non-empty', 'first-non-empty', 'subsequent']);
   let seenNonEmptyPageSlot = false;
   // Off unless ATLAS_PERIOD_HISTORY_CAPTURE=on; offer() never throws or waits.
-  const periodCapture = require('./period-history-refresh-capture').create();
+  const periodCapture = require('./period-history-refresh-capture').create({
+    onFinalCloses: (scope, ends) => observations.finishCloseChecks(scope, ends),
+  });
   const saves = require('./period-history-session-gate').shared;
   // A save that was stopped once runs to its end before any refresh begins (period-history-session-gate.js, at most
   // SAVE_LIMIT_MS). What is asked for meanwhile gets the last good picture, dated, and the refresh starts by itself then.

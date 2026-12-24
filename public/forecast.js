@@ -8219,7 +8219,7 @@
     if (tx.linkedItemRefundUnresolved === true) return null;
     if (tx.accountRole !== 'household-cash' && tx.accountRole !== 'revolving-credit') return null;
     if (tx.currency && String(tx.currency).toLowerCase() !== 'cad') return null;
-    if (tx.excludeFromTotals === true || tx.isIncome === true) return null;
+    if (tx.isIncome === true) return null;
     const amt = Number(tx.amount);
     if (!isFinite(amt) || !(amt < 0)) return null;
     const asCharge = classifyCurrentPeriodTransaction(Object.assign({}, tx, { amount: -amt }), plan, opts);
@@ -12371,7 +12371,9 @@
     const bankTfr = bankTdTransferDescriptor(tx.original_name ?? tx.originalName);
     const internalTransferIdentity = isInternalTransferIdentity(tx);
     const card = derivedCardFlags(tx);
-    const paymentNote = cardPaymentNoteEvidence(tx, plan); // CORE1-r4 R25 (D2d): the plan's card labels veto too
+    // A guess ("by amount") says which card a payment went to, never that an e-transfer to a person was one (3.2, OD-042): there it counts as no note.
+    const cardNote = cardPaymentNoteEvidence(tx, plan), paymentNote = cardNote?.byAmount === true && Number(tx.amount) > 0 // CORE1-r4 R25 (D2d): the plan's card labels veto too
+      && /^\s*(?:SEND\s+E-TFR|(?:INTERAC\s+)?E[-\s]?TRANSFER)(?=$|[^A-Z0-9])/i.test(txBankDescriptor(tx)) ? null : cardNote;
     const cashWithdrawalIdentity = isCashWithdrawalIdentity(tx);
     const externalCashDeposit = isExternalCashDepositIdentity(tx);
     const dogFoodLunchMoneyLink = isLunchMoneyLinkedDogFood(tx, plan);
