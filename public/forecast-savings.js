@@ -2004,11 +2004,13 @@
   // that repeats counts from its first date, at most the five days a closure can repeat it, and by those five when that date isn't known.
   // The bank may stand up to a dollar higher for interest it has not posted as a row; a way that misses by up to two dollars more still
   // counts as a doubt.
+  // Without such a chain the provider's own times can say it: this balance holds every posted row of its read (holdsPosted,
+  // provider-observe.js). That stands unless a chain that can judge leaves no way with every withdrawal in the balance.
   const SAVINGS_INTEREST_CENTS = 100, SAVINGS_LATE_DAYS = 7, SAVINGS_REPEAT_DAYS = 5, SAVINGS_OPEN_ROWS = 8;
   function savingsDayOrder(plan, packet, accountId, qualified) {
-    const cash = (plan.savingsPoolObservation?.accounts || []).filter(row => row?.accountId === accountId), { value, evidenceDate: date, earlier } = cash[0] || {};
+    const cash = (plan.savingsPoolObservation?.accounts || []).filter(row => row?.accountId === accountId), { value, evidenceDate: date, earlier, holdsPosted } = cash[0] || {};
     const now = { date, cents: savingsCents(value, true) };
-    if (cash.length !== 1 || now.cents == null || !savingsDate(date) || date > packet.coverageThrough || !Array.isArray(earlier)) return null;
+    if (cash.length !== 1 || now.cents == null || !savingsDate(date) || date > packet.coverageThrough) return null;
     const rows = [], seen = new Map();
     for (const tx of packet.transactions) {
       const ids = [householdCashLocationId(tx), tx?.atlasAccountId, tx?.accountId, tx?.account].filter(id => id != null && id !== '');
@@ -2018,24 +2020,27 @@
       seen.set(tx.coverageRef, tx);
       if (tx.date <= date) rows.push({ tx, date: tx.date, cents: savingsCents(tx.amount, true) });
     }
+    const doubtful = ({ tx }) => !qualified(tx, accountId) || tx.isGroup || tx.parentId != null || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate;
+    const byTimes = holdsPosted === true && !plan.savingsPoolObservation.carried && !rows.some(row => row.date === date && doubtful(row)) ? 'in' : null;
     const chain = [now];
-    for (const row of earlier) {
+    for (const row of Array.isArray(earlier) ? earlier : []) {
       const first = { date: row.date, cents: savingsCents(row.value, true) };
-      if (first.cents == null || !savingsDate(row.date) || row.since !== null && (!savingsDate(row.since) || row.since > row.date) || !(row.date < chain[0].date)) return null;
+      if (first.cents == null || !savingsDate(row.date) || row.since !== null && (!savingsDate(row.since) || row.since > row.date) || !(row.date < chain[0].date)) return byTimes;
       chain.unshift(first);
       const longest = addDays(row.date, -SAVINGS_REPEAT_DAYS), from = addDays(row.since !== null && row.since > longest ? row.since : longest, -SAVINGS_LATE_DAYS);
-      if (from < packet.coverageStart) return null;
+      if (from < packet.coverageStart) return byTimes;
       // Nor may a row it knew have changed its day or amount since, or be gone.
       const known = new Set(row.rows.map(([ref]) => ref));
-      if (row.rows.some(([ref, on, cents]) => { const tx = seen.get(ref); return tx ? tx.date !== on || savingsCents(tx.amount, true) !== cents : on >= packet.coverageStart; })) return null;
+      if (row.rows.some(([ref, on, cents]) => { const tx = seen.get(ref); return tx ? tx.date !== on || savingsCents(tx.amount, true) !== cents : on >= packet.coverageStart; })) return byTimes;
       const open = rows.filter(({ tx }) => tx.date >= from || !known.has(tx.coverageRef));
-      if (open.some(({ tx }) => !qualified(tx, accountId) || tx.isGroup || tx.parentId != null || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate)) return null;
-      const order = open.length <= SAVINGS_OPEN_ROWS && savingsRowsOrder(chain, open);
-      if (order) return order;
+      if (open.some(doubtful)) return byTimes;
+      const found = open.length <= SAVINGS_OPEN_ROWS ? savingsRowsOrder(chain, open) : null;
+      if (byTimes ? found && !found.whole : found?.order) return byTimes ? null : found.order;
     }
-    return null;
+    return byTimes;
   }
-  // How the open rows can lie in this chain of balances, as 'in' or 'out' for the withdrawals of the last day.
+  // How the open rows can lie in this chain of balances: `order` is 'in' or 'out' for the withdrawals of the last day, `whole` says that one
+  // way has every withdrawal in the last balance.
   function savingsRowsOrder(chain, open) {
     const last = chain[chain.length - 1].date, size = 2 ** open.length;
     const until = day => open.reduce((bits, row, i) => row.date <= day ? bits | 1 << i : bits, 0);
@@ -2054,9 +2059,10 @@
       ways = next;
     }
     const taken = [...ways.keys()].map(held => open.flatMap((row, i) => row.cents > 0 ? [{ date: row.date, in: held >> i & 1 }] : []));
-    if (![...ways.values()].includes(true) || taken.some(way => way.some((row, i) => row.in !== taken[0][i].in || row.date < last && !row.in))) return null;
+    const whole = [...ways.values()].some((exact, i) => exact && taken[i].every(row => row.in));
+    if (![...ways.values()].includes(true) || taken.some(way => way.some((row, i) => row.in !== taken[0][i].in || row.date < last && !row.in))) return { order: null, whole };
     const day = taken[0].filter(row => row.date === last);
-    return day.every(row => row.in) ? 'in' : day.some(row => row.in) ? null : 'out';
+    return { order: day.every(row => row.in) ? 'in' : day.some(row => row.in) ? null : 'out', whole };
   }
   function savingsReportedMovementCoherence(plan, day, opts, reported, withdrawals) {
     const packet = currentPeriodActualsPacket(opts), transactions = packet?.transactions;

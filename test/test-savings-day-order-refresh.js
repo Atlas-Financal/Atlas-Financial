@@ -14,8 +14,8 @@ const household = () => { const data = H.canonical(); data.plan.commitments[0].a
   for (const goal of data.plan.commitments) goal.sinkingFund = true; return data; };
 const rows = (day, more) => rowsFor({ rows: () => [{ acct: 'savings', date: day, cents: 40000, payee: 'Invented withdrawal', from: at(day, 8), ...more }] });
 const NOT_IN = { nobal: true };
-// Several rows as the feed has them on one day: [day, cents, days on which the balance lacks it].
-const several = (...list) => day => rowsFor({ rows: () => list.map(([date, cents, lacks = []], i) => ({ acct: 'savings', date, cents, payee: 'Invented movement ' + i, from: at(date, 8), nobal: lacks.includes(day) })) });
+// Several rows as the feed has them on one day: [day, cents, days on which the balance lacks it, first day in the feed].
+const several = (...list) => day => rowsFor({ rows: () => list.map(([date, cents, lacks = [], seen = date], i) => ({ acct: 'savings', date, cents, payee: 'Invented movement ' + i, from: at(seen, 8), nobal: lacks.includes(day) })) });
 const SAT = '2026-09-26', SUN = '2026-09-27', MON = '2026-09-28', FRI = '2026-09-25', OCT_SAT = '2026-10-03', OCT_SUN = '2026-10-04', OCT_MON = '2026-10-05';
 const OLD_ROW = several(['2026-09-24', 40000, ['2026-09-30', '2026-10-02', OCT_SAT, OCT_SUN]], [OCT_MON, 40000, [OCT_MON]]);
 // [name, rows, readings: [day, hour, what comes before it, day of the bank's data], second goal at each reading]
@@ -33,6 +33,10 @@ const CASES = [
       ['2026-09-30', '2026-10-02', OCT_SAT, OCT_SUN, OCT_MON].map(day => [day, 12, restarts.includes(day) ? 'restart' : '']), [1000, 1000, 1000, 1000, null]]),
   ['the same, and the first reading there is on Sunday', OLD_ROW, [[OCT_SUN, 12], [OCT_MON, 12]], [1000, null]],
   ['a weekday withdrawal, nothing else for twelve days, a restart the evening before', rows('2026-09-29'), [[MON, 12], [MON, 20, 'restart'], ['2026-09-29', 12]], [1000, 1000, 600]],
+  // Of an amount that repeats, only the rows known at its first reading can be inside it.
+  ['a row of September 28 that the feed shows only from October 10, while the bank repeats 3,000',
+    several(['2026-09-28', 40000, ['2026-10-10', '2026-10-11'], '2026-10-10'], ['2026-10-12', 40000, ['2026-10-12']]),
+    ['07', '08', '09', '10', '11', '12'].map(day => ['2026-10-' + day, 12]), [1000, 1000, 1000, 1000, 1000, null]],
   ['300 on Saturday, proved by Friday and Sunday, 400 on Monday', several([SAT, 30000], [MON, 40000]), [[FRI, 12], [SUN, 12], [MON, 12]], [1000, 700, 300]],
   ['a restart between the two balances', rows('2026-09-29'), [['2026-09-28', 12], ['2026-09-29', 12, 'restart']], [1000, 600]],
   // The saved picture is then the one of the same day, and its format stays as it is.

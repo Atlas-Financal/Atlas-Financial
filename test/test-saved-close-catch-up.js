@@ -23,10 +23,12 @@ const state = (book, start) => book.closes(start).map(r => [r.content.closingSta
 const reseal = candidate => { const { schema, capturedAt, content } = candidate; return { schema, capturedAt, content, captureId: History.contract.digest({ schema, capturedAt, content }) }; };
 const closeOf = (input, start) => { const { payload, ...rest } = structuredClone(input); return History.capture({ ...rest, payload, kind: 'closing', periodStart: start }, { now: clockOf(input) }); };
 const LONG_AFTER = '2027-02-10', FOR_IT = { pay: Array.from({ length: 10 }, (_, i) => Forecast.addDays(A, 14 * i)) }; // period A is no longer rebuilt
+// Waits for the thing itself. A busy machine may take long; after half a minute the checks that follow fail.
+async function until(ready) { for (const end = Date.now() + 30000; !ready() && Date.now() < end;) await new Promise(r => setTimeout(r, 5)); }
 async function served(book, day, more) { // what the household's page is given, and what Forecast makes of it
   const lines = [], reader = Read.create({ env: { [Read.FLAG]: 'on' }, openStore: async () => book.store, log: l => lines.push(JSON.parse(l)), gate: { tryAcquire: () => () => {} } });
   reader.withHistory({});
-  for (let i = 0; i < 300 && !lines.length; i++) await new Promise(r => setTimeout(r, 5));
+  await until(() => lines.length);
   const history = reader.withHistory({}).periodHistory;
   const input = good(day, more), live = Live.fromObservation(input);
   const views = Forecast.recommend(live.data.plan, Operating.asOfFrom(live.data, {}), { ...Operating.recommendOpts(live.data, {}), periods: [], periodHistory: history }).payPeriodViews;
@@ -109,11 +111,10 @@ async function served(book, day, more) { // what the household's page is given, 
   {
     const { EventEmitter } = require('node:events');
     const answers = [{ closing: 'appended', opening: 'appended', remaining: true }, { closing: 'already-captured', opening: 'already-captured' }];
-    let clock = 0;
-    const owner = require('../scripts/period-history-refresh-capture').create({ log: () => {}, clock: () => clock, gate: require('../scripts/period-history-session-gate').create(),
+    let clock = 0, ended = 0;
+    const owner = require('../scripts/period-history-refresh-capture').create({ log: () => { ended++; }, clock: () => clock, gate: require('../scripts/period-history-session-gate').create(),
       spawn: () => { const worker = new EventEmitter(); worker.terminate = async () => {}; setImmediate(() => worker.emit('message', answers.shift())); return worker; } });
-    const settle = () => new Promise(resolve => setTimeout(resolve, 20));
-    const ask = async () => { const said = owner.offer({ canonical: {}, evidence: { payload: {} }, env: { [Read.FLAG]: 'on' }, day: '2026-12-05' }); await settle(); clock += 600001; return said; };
+    const ask = async () => { const before = ended, said = owner.offer({ canonical: {}, evidence: { payload: {} }, env: { [Read.FLAG]: 'on' }, day: '2026-12-05' }); if (said === 'started') await until(() => ended > before); clock += 600001; return said; };
     eq([await ask(), await ask(), await ask()], ['started', 'started', 'done'], 'asked again until nothing is left');
   }
 

@@ -44,10 +44,8 @@
       fundingSources: plan.funding && plan.funding.options,
       periods: opts.periods,
       currentPeriodActuals: budgetCurrentActuals(data),
-      // A kept picture has its own reading's time, never that of the attempt that failed after it.
-      ...(overlay?.applied === true && !liveOperatingPlanUnavailable(null, overlay)
-        && (overlay.retainedRefresh ? overlay.retainedRefresh.observedAt : overlay.fetchedAt)
-        ? { paydayTransferReadAt: overlay.retainedRefresh ? overlay.retainedRefresh.observedAt : overlay.fetchedAt } : {}),
+      ...(overlay?.applied === true && !overlay.retainedRefresh && !liveOperatingPlanUnavailable(null, overlay)
+        && overlay.fetchedAt ? { paydayTransferReadAt: overlay.fetchedAt } : {}),
       ...(overlay?.applied === true && overlay.paydayViewAsOf ? { paydayViewAsOf: overlay.paydayViewAsOf } : {}),
       // The card-target publication's own evidence (desk ruling (E)): the inputs the Credit tile read for itself.
       cardPeriodBalanceEvidence: overlay && overlay.applied === true ? overlay.cardPeriodBalanceEvidence || null : null,

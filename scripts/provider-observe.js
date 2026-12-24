@@ -702,6 +702,7 @@ function normalizeLunchMoneyPayload(payload, fetchedAt, opts) {
   return {
     provider: 'lunchmoney',
     fetchedAt: payload.fetchedAt || fetchedAt,
+    acquiredAt: payload.acquiredAt || payload.fetchedAt || fetchedAt, // the fetch itself, also in a dated view
     accounts: accounts.filter(account => !ambiguousAccountIds.has(account.providerAccountId)),
     transactions,
     ambiguousAccountIds,
@@ -7594,6 +7595,21 @@ function spendableCashFromObservations(observations, data) {
   return Math.round(cash * 100) / 100;
 }
 
+// A full instant: day, time and zone. Anything less says nothing about which came first.
+function zonedInstant(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/.test(value)
+    && realIsoDay(value.slice(0, 10)) ? Date.parse(value) : NaN;
+}
+// Does this balance hold every posted row of this same read? The provider read it at or after its last update from the bank, and every row
+// it has came with that update or an earlier one. Only when the balance is dated by that read, neither time lies after the fetch, each
+// withdrawal of the balance's day carries the bank's own transaction id, and no earlier one was entered by hand.
+function balanceHoldsPosted(account, normalized) {
+  const read = zonedInstant(account.balanceLastUpdate), updated = zonedInstant(account.lastSuccessfulUpdate), day = dateOnly(account.balanceLastUpdate);
+  return read >= updated && read <= Date.parse(normalized.acquiredAt) && postedBalanceEvidenceInstant(account) === account.balanceLastUpdate
+    && normalized.transactions.every(tx => tx.providerAccountId !== account.providerAccountId || tx.pending || !(tx.amount > 0) || tx.date > day
+      || !!tx.plaidTransactionId || tx.date !== day && (tx.isGroup || tx.parentId != null || tx.splitIdentity === true));
+}
+
 // Sanitized account observations only. No transaction history, allocation,
 // target, inferred purpose or financial calculation enters this packet.
 function savingsPoolObservations(data, normalized, accountMap) {
@@ -7621,7 +7637,7 @@ function savingsPoolObservations(data, normalized, accountMap) {
     accounts.push({ accountId, value: account.balance, currency: String(account.currency || '').toUpperCase(),
       evidenceDate: dateOnly(postedBalanceEvidenceInstant(account)),
       pendingState: pending ? 'pending' : postingUnknown ? 'unknown' : pendingCoverageIsComplete(normalized.pendingCoverage) ? 'clear' : 'unknown',
-      source: 'provider-observe:lunchmoney' });
+      source: 'provider-observe:lunchmoney', ...(balanceHoldsPosted(account, normalized) ? { holdsPosted: true } : {}) });
   }
   return { asOf, accounts };
 }

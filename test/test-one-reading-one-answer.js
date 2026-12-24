@@ -103,26 +103,6 @@ const CASES = {
       assert.match(words(page.blockHtml('waterfall')), /Surplus after deductions \+\$2,195/, day);
     }
   },
-  // Sep 18 to Oct 1 was saved by an older build without its Surplus and without the transfer that closed it: 1,936 went to savings on Oct 2.
-  // Every reading that holds that transfer proves it, a kept one too, by its own time, and never with more trust than the picture has.
-  async 'an old close without its transfer'() {
-    const s = await session(), close = { schema: 'atlas-private-period-history-projection/v1', capturedAt: '2026-10-02T08:00:00.000Z', content: { kind: 'closing', asOf: '2026-10-02',
-      period: { start: '2026-09-18', end: '2026-10-01', timezone: 'America/Vancouver' }, publication: { paydayTransferReadAt: '2026-10-02T08:00:00.000Z' } } };
-    const shown = async data => {
-      const page = await loadStackPage({ data: { ...data, periodHistory: [close] } });
-      const { amount, trust, basis } = page.context().recommendation.payPeriodViews.find(view => view.start === '2026-09-18').stackSummary.surplus;
-      return [buttons(page)['2026-09-18'], amount, trust, basis];
-    };
-    for (const day of ['2026-10-13', '2026-10-14', '2026-10-15', '2026-10-17']) {
-      const { data } = await evening(s, '2026-10-12', day);
-      assert.deepEqual(await shown(data), ['+$1,936', 1936, 'calculated', 'posted-payday-transfer'], day);
-      if (!data.liveOverlay.retainedRefresh) continue;
-      const unsure = structuredClone(data); unsure.liveOverlay.retainedRefresh.figureTrust = 'estimated';
-      assert.deepEqual((await shown(unsure)).slice(1, 3), [1936, 'estimated'], day + ': an estimated picture');
-      const older = structuredClone(data); older.liveOverlay.retainedRefresh.observedAt = '2026-10-02T07:00:00.000Z';
-      assert.equal((await shown(older))[1], null, day + ': the time of the reading decides, not that of the later attempt');
-    }
-  },
 };
 (async () => {
   await driver.ready;

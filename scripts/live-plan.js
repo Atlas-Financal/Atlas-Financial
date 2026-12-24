@@ -2273,7 +2273,7 @@ function sourceWindowCoversEvidenceAndRequest(payload, evidenceDay, requestDay) 
 // view (OD-068), so both read the same observer, overlay and Forecast.
 function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts,
   { identity, paydayViewAsOf, operatingEvaluation, pendingListAcquiredAt } = {}) {
-  const dated = { ...payload, fetchedAt: evidence.instant,
+  const dated = { ...payload, fetchedAt: evidence.instant, acquiredAt: payload.acquiredAt || payload.fetchedAt,
     // Rows dated after the evidence day did not exist as of that day.
     transactions: (Array.isArray(payload.transactions) ? payload.transactions : [])
       .filter(tx => !(tx && typeof tx.date === 'string' && tx.date.slice(0, 10) > evidence.day)),

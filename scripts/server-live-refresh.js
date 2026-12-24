@@ -247,6 +247,8 @@ if (!isMainThread) {
   // The newest dated view (evidenceDayDisplay). It stands on the signed-in page, dated, until another full picture is held. Only servePage reads
   // it: what saves, exports, compares or answers the assistant reads the observation memory, which never holds it.
   let datedView = null;
+  // A signed login stays valid after its browser signs out: these logins get nothing from the kept dated view. The newest 1000, in memory only.
+  const signedOut = new Set();
   const pageDisplayReceipt = Symbol('page-display-receipt');
   const pageAdmissionReceipt = Symbol('page-admission-receipt');
   const PAGE_DISPLAY_WINDOW_MS = 20000; // only the just-completed browser status poll
@@ -1241,6 +1243,8 @@ if (!isMainThread) {
   // one owned refresh. The worker still uses serve's qualification,
   // coalescing, publication barriers, retained restore and bounded timeout.
   function discardBrowserDisplay(actor) {
+    if (actor) signedOut.add(actor);
+    if (signedOut.size > 1000) signedOut.delete(signedOut.values().next().value);
     if (actor && pageDisplay?.actor === actor) pageDisplay = null;
     if (actor && pageAdmission?.actor === actor) pageAdmission = null;
     if (actor && pageRefresh?.actor === actor) pageRefresh.actor = null;
@@ -1300,7 +1304,7 @@ if (!isMainThread) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return serve(canonical, env, options);
     if (activeWrites && options.forceRefresh) return Promise.reject(unavailable('live-refresh-invalidated'));
-    const dated = heldDatedView(canonical, env);
+    const dated = signedOut.has(options.browserActor) ? null : heldDatedView(canonical, env);
     let picture = retainedDisplay(canonical, env, null, null, false, true,
       options.forceRefresh || pageRefresh ? 'pending' : true);
     // The dated view stands before a saved picture whose load ended after it was made, with older figures, and, as an earlier full picture
