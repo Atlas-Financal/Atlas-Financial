@@ -409,7 +409,25 @@ test('P4b a correctly re-hashed row with a broken chain link fails closed', { sk
     const resealed = { ...body, revisionId: digest(body) };
     w.committed[1] = { sequence: 2, revision_id: resealed.revisionId, record: canonical(resealed) };
     await rejectsWith(store.read(), 'history-integrity-failed');
+    await rejectsWith(store.read({ withRecords: true }), 'history-integrity-failed');
   }
+});
+
+test('P4c the page and the save get every record from one checked reading, the same as asked for one by one', { skip }, async () => {
+  const Read = require('../scripts/period-history-read');
+  const w = pgWorld();
+  const store = await Pg.openPeriodHistoryPostgres({ env: env(), Client: w.Client });
+  await store.append({ enabled: true, candidate: capture(input()) });
+  await store.append({ enabled: true, candidate: capture(input({ day: NEXT, kind: 'closing' })) });
+  let reads = 0;
+  const counted = { read: options => { reads++; return store.read(options); } };
+  const oneByOne = await Read.recordsFrom(counted, await counted.read());
+  assert.equal(reads, 3, 'the list, then each record: the whole archive read and checked three times');
+  reads = 0;
+  const list = await counted.read({ withRecords: true });
+  assert.deepEqual(await Read.recordsFrom(counted, list), oneByOne);
+  assert.equal(reads, 1, 'one reading brings them all');
+  assert.equal(oneByOne.length, 2);
 });
 
 test('P5b the 1.0 comparison fields and complete balance terms are pinned in every projection', () => {

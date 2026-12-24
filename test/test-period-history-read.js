@@ -36,7 +36,7 @@ function storeOf(rows, { fail, hang } = {}) {
       async read(opts) {
         calls.read++;
         if (fail === 'read') throw new Error('PRIVATE-DRIVER-TEXT');
-        if (!opts) return rows.map(r => ({ revisionId: r.revisionId, kind: r.content.kind, period: r.content.period }));
+        if (!opts?.revisionId) return rows.map(r => ({ revisionId: r.revisionId, kind: r.content.kind, period: r.content.period }));
         return rows.find(r => r.revisionId === opts.revisionId);
       },
       async retire() { calls.retire++; },

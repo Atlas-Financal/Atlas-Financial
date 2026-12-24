@@ -170,6 +170,22 @@ async function served(book, day, more) { // what the household's page is given, 
     await visit(good('2026-10-29', { sweep }), book);
     eq(book.closes(A).map(r => [r.content.closingState, r.content.publication.balanceAfterDeductions]).at(-1), ['complete-at-capture', 600], 'one that shows it does');
   }
+  // The opening of a period is an original only when it is read on the period's first day. On any other day the save
+  // no longer works the whole page out first as an original that must be refused (#2530).
+  {
+    const real = Live.fromObservation;
+    const opening = async day => {
+      const book = archive();
+      let readings = 0;
+      Live.fromObservation = (...args) => { readings++; return real(...args); };
+      try { eq((await visit(good(day), book)).opening, 'appended', day + ': the opening is saved'); } finally { Live.fromObservation = real; }
+      return [book.rows().filter(r => r.content.kind !== 'closing').map(r => [r.content.kind, r.content.period.start]), readings];
+    };
+    // A close is chosen, then captured: two readings. The opening is one more on either day.
+    eq(await opening('2026-10-23'), [[['original', B]], 3], 'on payday, an original');
+    eq(await opening('2026-10-24'), [[['first-observed', B]], 3], 'the day after, first observed, worked out once');
+  }
+
   console.log('PASS ended pay periods are caught up, provisional once, complete once (' + checks + ' checks)');
   process.exit(0);
 })().catch(error => { console.error(error); process.exit(1); });

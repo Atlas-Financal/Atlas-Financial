@@ -957,16 +957,79 @@ try {
     pile.addEventListener('contextmenu', event => { if (press || lifted) event.preventDefault(); });
   }
 
-  function render(d, periods) {
+  // A provider match says nothing about settlement, saved periods or the
+  // other inputs attached afterwards. Compare the entire delivered JSON
+  // and periods in this tab, allowing only the clocks of this fetch to move.
+  let lastForecast = null;
+  function sameDayInputs(d, periods) {
+    const live = d?.liveOverlay, at = instant(live?.fetchedAt), packet = live?.currentPeriodActuals;
+    if (!at || live.observedAt !== at || Forecast.financialDate(at) !== d.meta?.asOf
+        || live.applied !== true || live.operatingPlan !== 'live' || live.retainedRefresh
+        || live.paydayViewAsOf || packet?.transactionCoverage !== 'complete'
+        || packet.pendingCoverage !== 'complete') return null;
+    if (live.scopedCardRefresh && (live.scopedCardRefresh !== true
+        || !d.refreshTrust?.coverageLimits?.some(row => row?.id === 'card-purchase-coverage-unconfirmed'))) return null;
+    // A tie with an archived transfer leaves the archive in charge. A
+    // later reading can reverse that decision without any ledger edit.
+    const earlier = stamp => instant(stamp) && Date.parse(stamp) < Date.parse(at);
+    for (const row of d.periodHistory || []) {
+      const saved = row.content?.publication;
+      if (!earlier(row.capturedAt) || !saved
+          || [saved.paydayTransferReadAt, saved.budgetCloseReadAt].some(t => t != null && !earlier(t))) return null;
+    }
+    const closed = live.closedPeriods;
+    const reads = closed?.reads?.map(row => ({ ...row, list: row.list.map(entry =>
+      ({ ...entry, at: entry.at === at ? ['current'] : ['fixed', entry.at] })) }));
+    const overlay = { ...live, fetchedAt: null, observedAt: null,
+      ...(reads ? { closedPeriods: { ...closed, reads } } : {}) };
+    return JSON.stringify([{ ...d, liveOverlay: overlay }, periods]);
+  }
+  // The server attests the same admitted reading via unchangedFrom. Keep
+  // the phone's own answer only if its Forecast also withheld Bills backing
+  // and reported no other card issue with the page's settlement and history.
+  function scopedBillsHold(answer) {
+    const coverage = answer?.cardPurchaseCoverage;
+    if (answer?.scopedCardRefresh !== true || coverage?.status !== 'unavailable'
+        || !Array.isArray(coverage.issues) || !coverage.issues.length) return false;
+    for (const issue of coverage.issues) if (issue?.code !== 'coverage-bills-backing-unconfirmed') return false;
+    return true;
+  }
+  function liveRecommendation(d, periods, unchangedFrom, read) {
+    const previous = lastForecast;
+    lastForecast = null;
+    let inputs;
+    try { inputs = sameDayInputs(d, periods); } catch (_) { /* Uncertain inputs always compute. */ }
+    const at = d.liveOverlay?.fetchedAt;
+    if (inputs && previous && previous.at === unchangedFrom && previous.inputs === inputs
+        && Date.parse(at) >= Date.parse(previous.at)) {
+      try {
+        const answer = structuredClone(previous.answer);
+        // Both Forecast options carry the whole-reading timestamps by reference.
+        for (const options of [answer.simOptions, answer.planOptions]) {
+          if (options?.closedPeriods) options.closedPeriods = d.liveOverlay.closedPeriods;
+        }
+        lastForecast = { ...previous, at };
+        return answer;
+      } catch (_) { /* Fall through to the normal calculation. */ }
+    }
+    const answer = read(d);
+    if (inputs && answer && (!d.liveOverlay.scopedCardRefresh || scopedBillsHold(answer))) {
+      try { lastForecast = { inputs, at, answer: structuredClone(answer) }; } catch (_) { /* No reuse. */ }
+    }
+    return answer;
+  }
+
+  function render(d, periods, history, unchangedFrom) {
     if (failed) return;
-    try { prepare(d, periods); } catch (error) { fallBack(error); return; }
+    try { prepare(d, periods, unchangedFrom); } catch (error) { fallBack(error); return; }
     renderAll(true);
   }
-  function prepare(d, periods) {
+  function prepare(d, periods, unchangedFrom) {
     const wasFollowingNow = !!state.selectedPeriodKey && state.selectedPeriodKey === currentKey();
     // Never publish a retained picture that cannot be dated (#1439).
     // Withhold the picture, not the shell: Refresh can replace it in this tab.
     if (d?.liveOverlay?.retainedRefresh && !updatedInstant(d)) {
+      lastForecast = null;
       if (!state.undatedRefresh) state.undatedFollowedNow = wasFollowingNow;
       state.undatedRefresh = true;
       state.data = state.periods = state.recommendation = state.savedBudgetClose = state.heldPaydayKey = state.settlementFacts = null;
@@ -998,7 +1061,9 @@ try {
     const read = d => Forecast.recommend(d.plan, d.meta && d.meta.asOf, Forecast.budgetRecommendInputs(d, {
       periods, settlementEvidence: settlement.kind === 'qualified' ? settlement.evidence : null,
     }));
-    state.recommendation = settlement.kind === 'unavailable' || !d || !d.plan || typeof Forecast === 'undefined' ? null : read(d);
+    if (settlement.kind === 'unavailable' || !d?.plan || typeof Forecast === 'undefined') {
+      lastForecast = state.recommendation = null;
+    } else state.recommendation = liveRecommendation(d, periods, unchangedFrom, read);
     const payday = d?.liveOverlay?.paydayViewAsOf;
     if (payday && state.recommendation) {
       // The finished period: worked out from the reading, or as its saved close has it. Without either it keeps the figure the same reading

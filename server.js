@@ -596,7 +596,7 @@ app.get('/data.json', async (req, res) => {
     const refreshStatusOnly = req.query.refresh === 'status';
     if (refreshStatusOnly && !browserPage) return res.status(400).json({ error: 'invalid refresh option' });
     let refreshing = false, displayWitness = null;
-    let pageAdmission = null, pageAdmissionWitness = null, observationQualified = null;
+    let pageAdmission = null, pageAdmissionWitness = null, observationQualified = null, unchangedFrom = null;
     const browserActor = sessionActor(req);
     const displayUnavailable = () => res.status(503).json({ error: 'data unavailable' });
     await settlementHttp.browserData(req, async () => {
@@ -604,7 +604,9 @@ app.get('/data.json', async (req, res) => {
         browserPage, preferObservation: true, forceRefresh,
         refreshStatusOnly, browserActor,
         onBackgroundRefresh() { refreshing = true; },
-        onPageAdmission(admission, witness) { pageAdmission = admission; pageAdmissionWitness = witness; },
+        onPageAdmission(admission, witness, previous) {
+          pageAdmission = admission; pageAdmissionWitness = witness; unchangedFrom = previous;
+        },
         onCheck(check) {
           observationQualified = check.qualified === true;
           if (['provider', 'memory'].includes(check.source)) res.set('X-Atlas-Observation-Source', check.source);
@@ -633,6 +635,9 @@ app.get('/data.json', async (req, res) => {
           && ['rejected-before-display', 'held-by-display', 'eligible-for-display'].includes(pageAdmission)
           ? pageAdmission : 'not-observed';
         res.set('X-Atlas-Refresh-Admission', admission);
+        if (admission === 'eligible-for-display' && observationQualified && !displayWitness && unchangedFrom) {
+          res.set('X-Atlas-Unchanged-From', unchangedFrom);
+        }
         if (admission !== 'not-observed') {
           const reply = displayWitness ? 'display-only' : observationQualified === true ? 'qualified' : 'retained-or-unavailable';
           try { console.log(JSON.stringify({ type: 'live-refresh-page-admission', admission, reply })); }

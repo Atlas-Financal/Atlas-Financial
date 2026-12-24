@@ -720,9 +720,9 @@ const App = (() => {
   const hooks = [];   // re-run on every render (data arrival, theme change)
   const onceHooks = []; // run once when data arrives (control wiring)
 
-  function rerender() {
+  function rerender(unchangedFrom) {
     if (!DATA || publicationFailed) return;
-    for (const fn of hooks) fn(DATA, PERIODS, HISTORY);
+    for (const fn of hooks) fn(DATA, PERIODS, HISTORY, typeof unchangedFrom === 'string' ? unchangedFrom : null);
   }
 
   function setupTheme() {
@@ -1059,7 +1059,7 @@ const App = (() => {
                 const asof = $('asof');
                 if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
                 notice.remove();
-                rerender();
+                rerender(admitted ? response.headers.get('X-Atlas-Unchanged-From') : null);
                 installed = true;
               });
               if (admitted) installOutcome = installed ? 'installed'
@@ -1186,6 +1186,13 @@ const App = (() => {
       // Optional history cannot delay a usable dated Budget while its
       // provider check runs. Keep any feed already ready and attach late
       // successes to the same document without reacquiring financial data.
+      // Periods is not optional in that sense: it is an input to the one
+      // calculation the first render runs (Forecast.budgetRecommendInputs
+      // via stack-shell), so publishing the older picture before it lands
+      // runs that calculation twice on the same picture - once without
+      // periods, once with - before the refresh has even finished.
+      // Awaiting periods alone (history stays late) calculates the older
+      // picture once, with the inputs its second render would have used.
       const optional = [null, null];
       const collect = Promise.all(wants.slice(1).map((promise, i) => promise.then(value => { optional[i] = value; })));
       let follows = null, initializing = false;
@@ -1193,6 +1200,7 @@ const App = (() => {
         // Only a server-announced background check changes the boot order.
         // A complete data response still hands all inputs to the first render.
         if (!backgroundRefresh) await collect;
+        else await wants[1];
         const [p, h] = optional;
         if (controller.signal.aborted) throw new Error('load cancelled');
         // An accepted check is not a completed observation. Keep the current
@@ -1220,8 +1228,14 @@ const App = (() => {
           collect.then(() => {
             if (activeLoad !== attempt || !initializing || !DATA) return;
             if (PERIODS === optional[0] && HISTORY === optional[1]) return;
+            const periodsChanged = PERIODS !== optional[0];
             [PERIODS, HISTORY] = optional;
-            rerender();
+            // History alone redraws nothing: the one registered render
+            // (stack-shell render(d, periods)) takes no history, so a
+            // history-only arrival would rerun the whole calculation on
+            // identical inputs. HISTORY is stored above for App.history
+            // readers; a periods change still redraws, as today.
+            if (periodsChanged) rerender();
           });
         }
         refresh.disabled = false;

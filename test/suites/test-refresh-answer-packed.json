@@ -1,0 +1,1 @@
+["the 202 answer to a forced refresh while one is running is sent packed like its 200 form, byte for byte and with its Refresh-State header and Vary intact; every other status and route stays as today"]

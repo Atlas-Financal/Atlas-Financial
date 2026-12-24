@@ -1,0 +1,1 @@
+["the build step leaves the static page files packed at the best Brotli level in the git directory and a start takes them from there: nothing is packed again, every byte and header is as without the store, and a missing, damaged, half-written or foreign store is packed over as before"]

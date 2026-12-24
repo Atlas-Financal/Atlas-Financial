@@ -72,7 +72,7 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
   const result = { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   let rows, diagnostic = null;
   try {
-    rows = await store.read();
+    rows = await store.read({ withRecords: true });
     // What an earlier period really took off is what its saved close says, as on the page.
     input = { ...input, earlierCloses: await require('./period-history-read').earlierCloses(store, rows) };
   } catch (error) {
@@ -165,12 +165,15 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
     result.closing = c === 'history-closing-period-unavailable' ? 'not-due' : c;
   }
   try {
-    let candidate;
-    try { candidate = History.capture({ ...input, kind: 'original' }, { now }); }
-    catch (error) {
-      if (code(error) !== 'history-original-opening-unproven') throw error;
-      candidate = History.capture({ ...input, kind: 'first-observed' }, { now });
+    // Only on the pay period's own first day can capture() accept an original opening. On any other day it works the whole
+    // page out before it refuses, so that attempt is left out and the answer is the same (#2530).
+    const Forecast = require('../public/forecast'), today = Forecast.financialDate(now().toISOString());
+    let candidate = null;
+    if (Forecast.spendingCycle(input.data?.plan, today)?.start === today) {
+      try { candidate = History.capture({ ...input, kind: 'original' }, { now }); }
+      catch (error) { if (code(error) !== 'history-original-opening-unproven') throw error; }
     }
+    candidate ||= History.capture({ ...input, kind: 'first-observed' }, { now });
     const BASELINES = ['original', 'first-observed', 'reconstructed'];
     result.opening = await append(candidate, period => rows.some(row => BASELINES.includes(row.kind) && samePeriod(row, period)));
   } catch (error) { result.opening = code(error, 'history-capture-failed'); }
