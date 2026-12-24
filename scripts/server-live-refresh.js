@@ -497,7 +497,11 @@ if (!isMainThread) {
     // than ones it has already superseded. An outage after a supersession is
     // then unavailable, as in a cold process.
     let shown = data;
-    try { shown = observations.withEarlierSavings(displayKey(canonical, env), accountId, data); } catch (_) { /* No compatible context: nothing earlier. */ }
+    // What the picture it follows knew of finished periods goes on with this one, without its purchase references.
+    const { readings, reviews, reads } = accountId && (held || kept)?.data.liveOverlay.closedPeriods || {};
+    if (reads || readings || reviews) shown = { ...data, liveOverlay: { ...data.liveOverlay, closedPeriods: structuredClone({ readings, reviews,
+      reads: (reads || []).map(row => ({ ...row, list: row.list.map(({ ledger, ...read }) => read) })) }) } };
+    try { shown = observations.withEarlierSavings(displayKey(canonical, env), accountId, shown); } catch (_) { /* No compatible context: nothing earlier. */ }
     return { data: shown, check: data.liveOverlay.retainedRefresh.attempt, supersedes: !!held };
   }
   // OD-068 F2, widened by LEAD 15 on #1797 (2026-11-30): a bank reading is current only until the bank's
