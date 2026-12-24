@@ -1200,7 +1200,8 @@ const App = (() => {
         // Only a server-announced background check changes the boot order.
         // A complete data response still hands all inputs to the first render.
         if (!backgroundRefresh) await collect;
-        else await wants[1];
+        // A second at most: a feed that hangs must not keep a usable Budget off the page.
+        else await Promise.race([wants[1], new Promise(resolve => setTimeout(resolve, 1000))]);
         const [p, h] = optional;
         if (controller.signal.aborted) throw new Error('load cancelled');
         // An accepted check is not a completed observation. Keep the current

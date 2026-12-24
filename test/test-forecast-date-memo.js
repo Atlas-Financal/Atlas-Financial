@@ -195,7 +195,8 @@ console.log('7. The pay period of a day is worked out once');
     && P.spendingCycle(planOf('garbage'), '2026-03-10') === null, 'no day, no payroll or no anchor still answers null');
   lookups = 0;
   for (let i = 0; i < 1000; i++) P.spendingCycle(plan, '2026-03-10');
-  ok(lookups <= 1000, 'asking the same day 1,000 times walks no calendar again', String(lookups));
+  // Three kept answers per question: the anchor and the day are real dates, and the period itself. Working the period out again takes 17.
+  ok(lookups <= 3000, 'asking the same day 1,000 times walks no calendar again', String(lookups));
   ok(maps.every(map => map.size <= 8192), 'within the same bound');
 }
 

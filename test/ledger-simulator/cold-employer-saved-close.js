@@ -80,8 +80,8 @@ async function serveInvented(history) {
     reading = true;
     return {
       async read(opts) {
-        if (!opts) await new Promise(resolve => setTimeout(resolve, SESSION_MS));
-        return opts ? records.find(row => row.revisionId === opts.revisionId) : records.map(row => ({
+        if (!opts?.revisionId) await new Promise(resolve => setTimeout(resolve, SESSION_MS));
+        return opts?.revisionId ? records.find(row => row.revisionId === opts.revisionId) : records.map(row => ({
           revisionId: row.revisionId, kind: row.content.kind,
         }));
       },
