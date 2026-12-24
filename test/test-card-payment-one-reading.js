@@ -13,11 +13,13 @@ const DAY = '2026-10-21', LAST = '2026-10-22', PAYDAY = '2026-10-23', AFTER = '2
 const TEXT = { mbna: 'MBNA MASTERCARD', triangle: 'CAN TIRE MC', travelvisa: 'BILL PMT VISA ONLINE' }, NAME = { mbna: 'MBNA', triangle: 'Triangle Mastercard', travelvisa: 'Travel Visa' };
 let row = 98000;
 
-function reading(card, rows, date, { due = ['2026-10-19'], statement = false, time = date + 'T18:00:00.000Z' } = {}) {
-  const w = world({ date, cards: [card] }), cover = w.planPatch;
-  w.obligations = due.map((day, i) => ({ id: 'min-card' + (i || ''), label: 'Invented minimum', debtId: card, effect: 'payment', frequency: 'once', date: day, amount: 50,
+function reading(card, rows, date, { due = ['2026-10-19'], statement = false, time = date + 'T18:00:00.000Z', income = 1400, budget, minimum = 50 } = {}) {
+  const w = world({ date, cards: [card], plan: budget }), cover = w.planPatch;
+  w.income[0].amount = income;
+  for (const pay of w.transactions) pay.amount = (-income).toFixed(2); // only payroll is there so far
+  w.obligations = due.map((day, i) => ({ id: 'min-card' + (i || ''), label: 'Invented minimum', debtId: card, effect: 'payment', frequency: 'once', date: day, amount: minimum,
     payingAccount: 'chequing-a', confidence: 'confirmed',
-    ...(statement ? { statementOccurrences: [{ scheduledDate: day, dueDate: day, minimum: 50, currency: 'cad', confidence: 'confirmed' }] } : {}) }));
+    ...(statement ? { statementOccurrences: [{ scheduledDate: day, dueDate: day, minimum, currency: 'cad', confidence: 'confirmed' }] } : {}) }));
   for (const debt of w.debts) Object.assign(debt, { structure: 'Revolving', secured: false, pending: 0, evidenceDate: date, statementCloseDay: 9 });
   w.planPatch = p => { cover(p); };
   for (const [account, amount, more] of rows) if ((more.seen || more.date) <= date) { const { seen, ...rest } = more; tx(w, account, amount, { category: 'Transfer', ...rest }, { id: ++row }); }
@@ -91,6 +93,28 @@ const KINDS = [['travelvisa', 'noted'], ['mbna', 'no note'], ['triangle', 'no no
     check(card + ': then by the bank too', saved(reading(card, later, '2026-10-24')), [1350, 'calculated', 'complete']);
     const twice = [...sent('2026-10-14', 300, NOTE, '2026-10-17'), ...sent('2026-10-18', 300, null), ...sent('2026-10-19', 50)];
     check(card + ': two of 300, one without a note', [await shown(reading(card, twice, DAY)), saved(reading(card, twice, PAYDAY, early))], [350, [750, 'estimated', 'complete']]);
+  }
+  // 8. One payment covers a purchase and that card's statement minimum, and the card shows it only after payday: one 100, one hold.
+  // Pay 1,000, Budget 0, 100 bought, minimum 60. Running, the ended period seen later, the next one, the saved close.
+  const late = { income: 1000, budget: 0, minimum: 60, statement: true, due: [LAST] };
+  for (const [name, bought, paid, receipt, hand] of [
+    ['100 paid, on the card after payday', [100], 100, '2026-10-24', 900], ['100 paid, on the card the same day', [100], 100, LAST, 900],
+    ['40 bought, 100 paid', [40], 100, '2026-10-24', 900], ['two of 100 bought, one paid', [100, 100], 100, '2026-10-24', 800]]) {
+    const rows = [...bought.map((amount, i) => ['travelvisa', amount, { date: '2026-10-1' + (2 + i), category: 'Groceries' }]),
+      ['chequing-a', paid, { date: LAST, payee: 'TV123 TFR-TO C/C', notes: 'card payment: Travel Visa' }],
+      ['travelvisa', -paid, { date: receipt, payee: 'PAYMENT - THANK YOU' }]];
+    const after = reading('travelvisa', rows, AFTER, late);
+    check('minimum and purchase, ' + name, [await shown(reading('travelvisa', rows, LAST, late)), await shown(after, FIRST), await shown(after), (saved(after) || [])[0]],
+      [hand, hand, 1000, hand]);
+  }
+  // A paid minimum stays paid: 60 sent and on the card early, then 100 late. 160 left Bills for 100 bought: 1,000 - 160 = 840, next 1,000.
+  // Only 40 sent late: running 1,000 - 100 (60 held, the 40 repays the purchase) = 900; ended: no Surplus printed and not saved while 20 is owing (as on live); next 1,000 - 20 = 980.
+  for (const [name, rows, hand] of [
+    ['60 paid early, then 100 late', [['travelvisa', -60, { date: '2026-10-13', payee: 'PAYMENT - THANK YOU' }], ['chequing-a', 60, { date: '2026-10-13', payee: 'TV122 TFR-TO C/C', notes: 'card payment: Travel Visa' }],
+      ['chequing-a', 100, { date: LAST, payee: 'TV123 TFR-TO C/C', notes: 'card payment: Travel Visa' }], ['travelvisa', -100, { date: '2026-10-24', payee: 'PAYMENT - THANK YOU' }]], [840, 840, 1000, 840]],
+    ['only 40 sent late', [['chequing-a', 40, { date: LAST, payee: 'TV123 TFR-TO C/C', notes: 'card payment: Travel Visa' }], ['travelvisa', -40, { date: '2026-10-24', payee: 'PAYMENT - THANK YOU' }]], [900, null, 980, null]]]) {
+    const all = [['travelvisa', 100, { date: '2026-10-12', category: 'Groceries' }], ...rows], after = reading('travelvisa', all, AFTER, late);
+    check('minimum and purchase, ' + name, [await shown(reading('travelvisa', all, LAST, late)), await shown(after, FIRST), await shown(after), saved(after)?.[0] ?? null], hand);
   }
   done();
 })();

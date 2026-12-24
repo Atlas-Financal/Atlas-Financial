@@ -50,7 +50,8 @@ function snapshot(rows, open, day, hour) {
   accounts: [...Object.entries(CASH).map(([id, n]) => ({ id: n, ...named(id), type: 'depository', subtype: 'checking', balance: (open[id] - moved(seen, id)).toFixed(2), limit: null, ...stamp })),
     ...Object.entries(CARDS).map(([id, n]) => ({ id: n, ...named(id), type: 'credit', subtype: 'credit card', balance: (500 + moved(seen, id)).toFixed(2), limit: 8000, ...stamp }))],
   transactions: seen.map(r => ({ id: r.id, date: r.date, amount: r.amount.toFixed(4), currency: 'cad', payee: r.payee, original_name: r.payee, notes: r.notes || null, category_id: CATS[r.cat],
-    plaid_account_id: CASH[r.acct] || CARDS[r.acct], is_pending: r.pending === true, group_parent_id: null, status: 'reviewed', tag_ids: [], recurring_id: null, plaid_metadata: null })) };
+    plaid_account_id: CASH[r.acct] || CARDS[r.acct], is_pending: r.pending === true, group_parent_id: null, status: 'reviewed', tag_ids: [], recurring_id: null, plaid_metadata: r.plaid ? {
+    transaction_id: r.plaid, pending_transaction_id: r.pplaid || null, pending: r.pending === true } : null })) };
 }
 const PERIOD = { start: '2026-12-04', end: '2026-12-17', day: '2026-12-18' };
 const closes = s => s.rows.map(r => JSON.parse(r.record).content).filter(c => c.kind === 'closing' && c.period.start === PERIOD.start).map(c => c.publication.closeStackSurplus?.amount ?? 'no figure');
@@ -74,13 +75,17 @@ const person = (date, more, from = 'chequing-a') => row(from, day(date), 200, 'S
 const W = 'waits', all = (now, ended = now) => [now, ...Array(7).fill(ended)], waits = [1465, 1465, W, W, 1465, W, W, 1465];
 const CASES = { // rows; Dec 16; page, timer, refresh on Dec 18; the same on Dec 19; page on Dec 23, by hand
   posted: [[person('11')], all(1465)], pend: [[person('15', PENDING)], waits], pendw: [[person('15', PENDING, 'chequing-b')], waits],
-  late: [[person('15', { ...PENDING, gone: day('19') }), person('15', { from: day('19') })], [1465, 1465, W, W, 1465, 1465, 1465, 1465]],
-  // Vanished: the page lets go of it after three days, as of any pending purchase. The save has it right at once.
-  gone: [[person('15', { ...PENDING, gone: day('19') })], [1465, 1465, W, W, 1465, 1665, 1665, 1665]],
-  lands: [[person('15', { ...PENDING, gone: day('17') }), person('17')], all(1465)],
+  // No common id ties the posted copy to the pending row, so the saves wait; with one (latel) they don't.
+  late: [[person('15', { ...PENDING, gone: day('19') }), person('15', { from: day('19') })], [1465, 1465, W, W, 1465, W, W, 1465]],
+  latel: [[person('15', { ...PENDING, gone: day('19'), plaid: 'h' }), person('15', { from: day('19'), plaid: 'p', pplaid: 'h' })], [1465, 1465, W, W, 1465, 1465, 1465, 1465]],
+  // Vanished: the page lets go of it after three days, as of any pending purchase. A save waits as long, for any server that saw it.
+  gone: [[person('15', { ...PENDING, gone: day('19') })], [1465, 1465, W, W, 1465, W, W, 1665]],
+  // The timer's server first read on Dec 17 and never saw the pending row; the other one did.
+  lands: [[person('15', { ...PENDING, gone: day('17') }), person('17')], [1465, 1465, 1465, W, 1465, 1465, W, 1465]],
+  landsl: [[person('15', { ...PENDING, gone: day('17'), plaid: 'h' }), person('17', { plaid: 'p', pplaid: 'h' })], all(1465)],
   // The bank keeps the pending row beside its posted copy of another day: 1,465 by hand, 1,265 as in any category today (bothin). Low, and it is not saved.
   both: [[person('15', PENDING), person('17')], [1465, 1265, W, W, 1265, W, W, 1265]], bothin: [[person('15', PENDING), person('17')].map(r => ({ ...r, cat: 'Groceries' })), all(1465, 1265)],
-  drops: [[person('15', { ...PENDING, gone: day('17') })], all(1465, 1665)],
+  drops: [[person('15', { ...PENDING, gone: day('17') })], [1465, 1665, 1665, W, 1665, 1665, W, 1665]],
   own: [[row('chequing-a', day('15'), 200, 'AB987 TFR-TO ACCT', 'Transfer', PENDING)], all(1665)],
   cardp: [[bought('travelvisa', day('09'), 60), row('chequing-a', day('15'), 60, 'TV125 TFR-TO C/C', 'Transfer', { ...PENDING, notes: 'card payment: Travel Visa' })], all(1605)],
 };

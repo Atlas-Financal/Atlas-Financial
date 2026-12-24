@@ -7139,6 +7139,7 @@ function unmatchedHouseholdCash(report, opts, consumedTxIds) {
       categoryId: tx.categoryId,
       recurringId: tx.recurringId,
     });
+    const own = Forecast.classifyCurrentPeriodTransaction.derivedFlags(currentPeriodTransactionFlagInput(tx, mapping, amount, tx.tags), plan);
     const cls = Forecast.classifyCurrentPeriodTransaction({
       date: tx.date,
       amount,
@@ -7151,6 +7152,10 @@ function unmatchedHouseholdCash(report, opts, consumedTxIds) {
       kindHint,
       cardPaymentIdentity: flags.cardPaymentIdentity,
       cardFinanceChargeIdentity: flags.cardFinanceChargeIdentity,
+      // What the row itself proves: without it a proved own transfer or noted card payment reads as money that left.
+      internalTransferIdentity: own.internalTransferIdentity,
+      tfrDirection: own.tfrDirection,
+      cardPaymentNoteDestination: own.cardPaymentNoteDestination,
     }, plan);
     if (cls.kind === 'transfer' || cls.kind === 'internal-movement' || cls.kind === 'card-payment'
       || cls.kind === 'business' || cls.kind === 'external'

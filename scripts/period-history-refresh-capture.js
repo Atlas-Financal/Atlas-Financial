@@ -124,8 +124,9 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
       let outcome;
       try {
         const earlier = History.capture({ ...input, kind: 'closing', periodStart: period.start }, { now });
-        if (!saves(earlier.content) || (!complete(earlier.content) && (period === protectedPeriod
-          || earlier.content.sourceCompleteness.reasons.some(reason => reason.startsWith('transport:'))))) continue;
+        // A period with something missing is not picked above; one picked here lacks nothing the server showed, so it may be provisional.
+        if (!saves(earlier.content) || (!complete(earlier.content)
+          && earlier.content.sourceCompleteness.reasons.some(reason => reason.startsWith('transport:')))) continue;
         outcome = await append(earlier, () => false);
         noteFinal(outcome, earlier.content);
       } catch (error) { outcome = code(error, 'history-capture-failed'); }

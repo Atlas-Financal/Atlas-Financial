@@ -49,16 +49,16 @@ async function read(kind) {
   const terms = view.predictedEndingBalanceTerms;
   assert.ok(!Object.hasOwn(terms, 'manualCardPaymentBeyondMinimum') || Number.isFinite(terms.manualCardPaymentBeyondMinimum),
     'a present deduction must have a known numeric amount');
-  return { paid, beyond: terms.manualCardPaymentBeyondMinimum ?? 0 };
+  return { surplus: view.predictedEndingBalance, paid, beyond: terms.manualCardPaymentBeyondMinimum ?? 0 };
 }
 
 async function proveGroupParentPayerPayment() {
   // Hand-calculated: one parent without children supplies no payment evidence;
   // a standalone debit and a two-child group each provide one payment of 10.
   // The parent's own payment is unknown, not a known 0 (Amendment 3.6 keeps the two apart below the page).
-  assert.deepEqual(await read('parent'), { paid: null, beyond: 0 }, 'a group parent is not an independent payment');
-  assert.deepEqual(await read('plain'), { paid: 10, beyond: 10 }, 'ungrouped destination-identified debit counts once');
-  assert.deepEqual(await read('pair'), { paid: 10, beyond: 10 }, 'the independently paired two-child payment counts once');
+  assert.deepEqual(await read('parent'), { surplus: 1632.06, paid: null, beyond: 0 }, 'a group parent is not an independent payment');
+  assert.deepEqual(await read('plain'), { surplus: 1622.06, paid: 10, beyond: 10 }, 'ungrouped destination-identified debit counts once');
+  assert.deepEqual(await read('pair'), { surplus: 1622.06, paid: 10, beyond: 10 }, 'the independently paired two-child payment counts once');
 }
 
 async function run() {

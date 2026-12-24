@@ -434,7 +434,7 @@
     // the walk takes the payment off the unnamed ones and nobody takes it off here.
     const walked = new Map(), provedBy = new Map(), walks = new Map();
     for (const tx of aggregate ? rows : []) {
-      const payer = tx.pending !== false || tx.savingsPostingEvidence !== 'posted' || tx.accountRole !== 'household-cash'
+      const payer = tx.isGroup === true || tx.pending !== false || tx.savingsPostingEvidence !== 'posted' || tx.accountRole !== 'household-cash'
         || householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || !(money(tx) > 0) || !unit(tx) ? null : payingSidePayment(tx);
       const noted = payer && billsNoteCard(tx), cycle = payer && payer.cardId !== 'heloc' && spendingCycle(plan, tx.date);
       if (!cycle) continue;
@@ -2075,12 +2075,12 @@
               if (take <= 0) continue;
               minimum.covered += take; toMinimum += take;
               // #2496. A posted Bills payment can satisfy this period's
-              // minimum and its purchases. Never borrow an older statement,
+              // minimum and its purchases, also when the card shows it after payday. Never borrow an older statement,
               // a different payday's debit or a returned payment.
               if (!minimum.carriedFrom && !minimum.missed && !pair.scheduled
                   && !pairReturned(pair) && !returnedAfter(account, pair.cash.tx.date, pair).length
                   && confirmedDestination(pair) && !payDownOnly.has(account)
-                  && periodOf(pair.cash.tx.date) === start && periodOf(pair.card.tx.date) === start
+                  && periodOf(pair.cash.tx.date) === start
                   && pair.cash.tx.savingsPostingEvidence === 'posted' && pair.card.tx.savingsPostingEvidence === 'posted')
                 shareable += take;
               if (minimum.carriedFrom && confirmedNote && !minimum.reflectedThrough)

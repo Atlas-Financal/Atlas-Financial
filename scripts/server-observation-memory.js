@@ -442,11 +442,12 @@ function shownPosted(data, period) {
   const classify = Forecast.classifyCurrentPeriodTransaction;
   const opts = { packet, currentPeriodActuals: packet };
   return packet.transactions.filter(row => row?.date >= period.start && row.date <= period.end
-      && row.date <= packet.observationAsOf && row.savingsPostingEvidence === 'posted'
-      && typeof row.coverageRef === 'string' && typeof row.atlasAccountId === 'string'
-      && !String(row.id).startsWith('kept-') && Number(row.amount) > 0 && !classify.skipSplitParent(row, packet)
-      && classify.householdBudgetSupportingSpendEligible(classify(row, data.plan, opts)))
-    .map(row => [row.coverageRef, row.atlasAccountId, null]);
+      && row.date <= packet.observationAsOf && typeof row.coverageRef === 'string' && typeof row.atlasAccountId === 'string'
+      && !String(row.id).startsWith('kept-') && Number(row.amount) > 0
+      // A sent e-transfer still pending is known too: if it leaves the list, the close waits as for a posted purchase.
+      && (pendingCloseTransfer(row) || (row.savingsPostingEvidence === 'posted' && !classify.skipSplitParent(row, packet)
+        && classify.householdBudgetSupportingSpendEligible(classify(row, data.plan, opts)))))
+    .map(row => [row.coverageRef, row.atlasAccountId, null, ...(pendingCloseTransfer(row) ? ['sent'] : [])]);
 }
 
 // Each ended period keeps only references, their accounts and first misses. A newer whole picture
@@ -482,10 +483,10 @@ function advancePurchaseCheck(period, known, current, data) {
   if (known?.final || !current.windowStart || current.windowStart > period.start || known?.at > current.checkedAt) return known;
   const mayMark = wholeForClose(period, current);
   const posted = new Map(shownPosted(data, period).map(row => [row[0], row]));
-  for (const [ref, account, gone] of known?.posted || []) {
+  for (const [ref, account, gone, ...sent] of known?.posted || []) {
     if (posted.has(ref)) continue;
     const missedAt = current.present.has(ref) ? null : gone || (mayMark ? current.checkedAt : null);
-    posted.set(ref, [ref, account, missedAt]);
+    posted.set(ref, [ref, account, missedAt, ...sent]);
   }
   return posted.size ? { end: period.end, at: current.checkedAt, posted: [...posted.values()] } : null;
 }
@@ -564,7 +565,7 @@ function joinClosedPeriods(picture, earlier) {
     }
   }
   for (const ref of lostPosted.keys()) if (own.present.has(ref)) lostPosted.delete(ref);
-  const missing = closeLacks(shownBefore(asked || { end: Forecast.addDays(own.start, -1), refs: [] }, earlier), own);
+  let missing = closeLacks(shownBefore(asked || { end: Forecast.addDays(own.start, -1), refs: [] }, earlier), own);
   const current = closeReading(picture.data), latest = endedBefore(picture.data, own.start);
   const older = latest && endedBefore(picture.data, latest.start);
   const peers = earlier.filter(entry => inCloseScope(entry, { context: picture.context, accountId: picture.householdAccountId }));
@@ -573,6 +574,11 @@ function joinClosedPeriods(picture, earlier) {
     const before = purchaseCheck(period, peers, mine);
     return advancePurchaseCheck(period, before, current, picture.data);
   }).filter(Boolean);
+  // A sent transfer gone from the list is missing for the page too: it keeps the period's last reading, or a dash.
+  const sent = latest && own.asOf <= Forecast.addDays(latest.end, CLOSE_WAIT_DAYS)
+    ? (purchaseChecks.find(check => check.end === latest.end)?.posted || [])
+      .filter(row => row[3] && row[2] && !own.present.has(row[0])).map(row => row[0]) : [];
+  if (sent.length) missing = { end: latest.end, ...missing, refs: [...new Set([...(missing?.refs || []), ...sent])].sort() };
   picture.data.liveOverlay = { ...overlay, ...(missing || purchaseChecks.length || lostPosted.size || Object.keys({ ...dated, ...lost }).length
     ? { closedPeriods: { ...dated, lost, ...(missing ? { missing } : {}),
       ...(lostPosted.size ? { lostPosted: [...lostPosted.values()] } : {}), ...(purchaseChecks.length ? { purchaseChecks } : {}) } } : {}) };

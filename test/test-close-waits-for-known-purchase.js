@@ -23,7 +23,17 @@ const base = [
   purchase(9103, 'travelvisa', '2026-09-27', 120),
 ];
 const absent = [9102];
+// A sent e-transfer of 100 still pending on the last day, on purchases that leave 940 by hand: with it 840.
+const sentBase = [{ ...base[0], cents: 95000 }, { ...base[1], cents: 75800 }, base[2]];
+const sentRow = gone => purchase(9501, 'chequing-a', '2026-10-01', 100, {
+  cat: 'Transfer', pending: true, plaid: 'H6', payee: 'SEND E-TFR ***A1b', until: gone,
+});
 const writers = ['refresh', 'timer'];
+// What the page shows for the finished period after a reading that saves nothing.
+async function page(s, date, hour) {
+  const { data } = await s.refresh(date, hour, [], false);
+  return driver.advise(data).payPeriodViews.find(view => view.start === PERIOD.start)?.stackSummary?.surplus?.amount ?? null;
+}
 
 function household(rows = base) {
   const all = rowsFor({ rows: () => rows });
@@ -205,7 +215,41 @@ const cases = {
       await s.refresh('2026-10-04', 12, [9204], false);
       s.restart();
       await wait(s, writer, '2026-10-05', 12.1, [9204]);
-      await recover(s, writer, '2026-10-05', 16.1, [], [1115, 1653, 'complete-at-capture']);
+      // The transfer never posted: gone since Oct 5, it too waits a day from the first reading that notes it.
+      await s.refresh('2026-10-05', 12.2, [9204], false);
+      await wait(s, writer, '2026-10-05', 16.1, []);
+      await recover(s, writer, '2026-10-06', 12.3, [], [1115, 1653, 'complete-at-capture']);
+    }
+  },
+  async 'pending transfer missing from the bank list waits for its posting'() {
+    const sent = sentRow(at('2026-10-02', 8));
+    const posted = { ...sent, id: 9502, from: at('2026-10-04', 8), until: undefined, pending: false, plaid: 'S6', pplaid: 'H6' };
+    for (const writer of writers) {
+      const s = await opening([...sentBase, sent, posted]);
+      await wait(s, writer, '2026-10-02', 12.1, []);
+      s.restart();
+      assert.ok([840, null].includes(await page(s, '2026-10-02', 13)), 'the page must not rise on the first miss');
+      await wait(s, writer, '2026-10-03', 12.1, []);
+      assert.ok([840, null].includes(await page(s, '2026-10-03', 13)), 'nor on the next day');
+      await recover(s, writer, '2026-10-04', 12.1, [], [840, 1928, 'complete-at-capture']);
+    }
+  },
+  async 'pending transfer that never comes back is let go after three days'() {
+    for (const writer of writers) {
+      const s = await opening([...sentBase, sentRow(at('2026-10-02', 8))]);
+      await wait(s, 'refresh', '2026-10-02', 12.1, []); // a refresh notes the first miss; the timed save only asks
+      s.restart();
+      await wait(s, writer, '2026-10-04', 12.1, []);
+      await recover(s, writer, '2026-10-05', 12.1, [], [940, 1828, 'complete-at-capture']);
+    }
+  },
+  async 'pending transfer is not let go on one reading or the same sync'() {
+    for (const writer of writers) {
+      const s = await opening([...sentBase, sentRow(at('2026-10-05', 7))]);
+      await wait(s, 'refresh', '2026-10-05', 8, []);
+      s.restart();
+      await wait(s, writer, '2026-10-06', 8.1, [], { 'chequing-a': ['2026-10-05', 7.8] });
+      await recover(s, writer, '2026-10-06', 12.1, [], [940, 1828, 'complete-at-capture']);
     }
   },
   async 'a whole reading closes on its usual day'() {
