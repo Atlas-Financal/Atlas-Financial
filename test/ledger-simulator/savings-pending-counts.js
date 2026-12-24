@@ -84,9 +84,10 @@ const terms = result => ['Funded', 'Spent', 'Remaining'].map(label => result.ter
 const KITE = 'commitment:kite';
 
 // Read one item's sheet across the days a pending charge is outstanding.
-async function read(event, opening, days = [1, 3]) {
+// `first`: day 0 was never read, so no earlier balance is known.
+async function read(event, opening, days = [1, 3], { first = false } = {}) {
   const memory = Memory.create();
-  await update(memory, event, 0, opening);
+  if (!first) await update(memory, event, 0, opening);
   const out = [];
   for (const day of days) {
     const data = await update(memory, event, day, opening);
@@ -151,17 +152,23 @@ async function proveSavingsPendingCounts() {
   assert.deepEqual(funded.pour.get(ITEM), [38.15, 251.85]);
 
   // (6) Count a sorted pending charge from Savings on its item at once.
-  // A posted charge counts too, but a bank reading dated the same day cannot
-  // prove whether it already includes the debit. A newer reading restores the
-  // same pour without subtracting the charge twice.
+  // A posted charge counts too. A bank reading dated the same day cannot prove by
+  // itself whether it already includes the debit; the balance of the day before
+  // can: 290.00 - 27.93 = 262.07. Then the pour is the later one, and a newer
+  // reading doesn't subtract the charge twice. Backing waits that day either way.
   for (const pending of [true, false]) {
     const fromPot = purchase(1, { tag: LOOM_TAG, cents: 2793, pending, key: 'pool' });
     const [sameDay, later] = await read(fromPot, 29000);
     if (!pending) {
-      assert.deepEqual(terms(sameDay), ['—', '$27.93', '—'], 'posted on the stock date: Spent still counts; the Goal is withheld, so Remaining is a dash');
-      assert.deepEqual(sameDay.pour.get(ITEM), [null, null], 'the dependent share is withheld');
+      assert.deepEqual(terms(sameDay), ['$38.15', '$27.93', '$10.22'], 'posted on the stock date, and the balance of the day before proves it is in');
+      assert.deepEqual(sameDay.pour.get(ITEM), [10.22, 223.92], 'the share is the later one');
       assert.equal(sameDay.backing.status, 'unavailable');
       assert.match(sameDay.backing.reason, /Reported balance cutoffs/);
+      const [unproved] = await read(fromPot, 29000, [1], { first: true });
+      assert.deepEqual(terms(unproved), ['—', '$27.93', '—'], 'no earlier balance: Spent still counts; the Goal is withheld, so Remaining is a dash');
+      assert.deepEqual(unproved.pour.get(ITEM), [null, null], 'the dependent share is withheld');
+      assert.equal(unproved.backing.status, 'unavailable');
+      assert.match(unproved.backing.reason, /Reported balance cutoffs/);
     }
     for (const day of pending ? [sameDay, later] : [later]) {
       // By hand: 290 - 27.93 - 251.85 = 10.22 is loom's share; Funded = 10.22 + 27.93 = 38.15 and Remaining 10.22 (SR2).

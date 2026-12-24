@@ -539,7 +539,7 @@ function withEarlierSavings(readings, data) {
     const earlier = [];
     for (const { accountId, value, date, rows } of readings) if (accountId === account.accountId && date < account.evidenceDate) {
       const last = earlier[earlier.length - 1];
-      if (last?.value === value) last.rows = rows;
+      if (last?.value === value) Object.assign(last, { first: date, rows });
       else {
         if (last) last.since = Forecast.addDays(date, 1);
         earlier.push({ value, date, since: null, rows });

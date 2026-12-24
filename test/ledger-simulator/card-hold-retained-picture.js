@@ -612,7 +612,8 @@ async function checkRefreshAndReplay(multi = false, knownRed = null) {
         const wholePage = await loadStackPage({ data: fallback, periods: { monthly: [] } });
         const wholeRoot = wholePage.document.getElementById('stack-root');
         assert.match(wholeRoot.querySelector('[data-stack-updated]').textContent, /Sep.*19/);
-        assert.match(wholeRoot.querySelector('[data-stack-refresh-status]').textContent, /Refresh withheld/);
+        // Owner's decision of Dec 23, 2026: no status sentence on a kept picture; its date, above, says what it is.
+        assert.equal(wholeRoot.querySelector('[data-stack-refresh-status]').textContent, '');
 
         fs.rmSync(flag);
         // The doubt ends when the bank keeps the link on one posted row only: every posted row stays, the authorizations are gone.

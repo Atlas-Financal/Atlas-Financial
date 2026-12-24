@@ -233,8 +233,9 @@ try {
       const row = saved.find(other => other?.start === view.start && other.end === view.end);
       if (row?.capturedClose) return view.role === 'active' ? { ...row, role: view.role, timelineRole: view.timelineRole } : row;
       if (surplusOf(view) === null) return view;
-      return { ...Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.hasOwn(view, key)).map(key => [key, view[key]])),
-        stackSummary: { surplus: { amount: null, terms: null, trust: 'unavailable', projected: false } } };
+      const empty = (row, kept = []) => Object.fromEntries(Object.keys(row).map(key => [key, kept.includes(key) ? row[key] : null]));
+      return { ...empty(view, HISTORY_IDENTITY_KEYS),
+        stackSummary: { ...empty(view.stackSummary), surplus: { amount: null, terms: null, trust: 'unavailable', projected: false } } };
     }) };
   }
   const surplusOf = view => {
@@ -266,6 +267,29 @@ try {
     if (!active || !prior || !current || prior.start !== active.start || prior.end !== active.end
       || current.start < prior.nextPayday) return null;
     return { day, cycle: current, priorStart: prior.start };
+  }
+  // What only the period that is running may own: the cash of today and what it covers, funding, a sweep, a close still to come.
+  const RUNNING_KEYS = ['fromTodayFunding', 'paydaySchedule', 'paydaySweep', 'paydaySweepTrust', 'cardPurchaseCoverage', 'cardReserveShortfall',
+    'operatingCashExplanation', 'paydayBoundaryBillsObservation', 'postedBillsAccountMovements', 'billsAccountPeriodBalance', 'opening', 'openingAsOf',
+    'openingSource', 'openingTrust', 'openingBasis', 'paydayBoundaryOpening', 'liveCurrentBalance', 'currentBalance', 'incomeAdded', 'plannedPeriodClose',
+    'plannedPeriodCloseTrust', 'plannedPeriodCloseTerms', 'plannedPeriodCloseReason', 'extraDebt', 'firstCard', 'otherCards',
+    'afterDebtRepayment', 'bigPurchases', 'afterBigPurchases', 'projectedEnding', 'leftover', 'cashNote', 'spendingCycleLabel'];
+  const RUNNING_STACKS = ['cashAssessment', 'savings', 'savingsAtBalance', 'billsAccount', 'budgetEstimate'];
+  // What a finished view says of the period itself, and of its bills nobody has seen paid.
+  const ENDED_KEYS = [...HISTORY_IDENTITY_KEYS.filter(key => key !== 'savedHistoryUnavailable'), 'timelineOffset', 'remainingBills', 'unconfirmedBills', 'unconfirmedBillsTrust'];
+  // A period that has ended while its last reading could not finish it keeps the Surplus that reading showed while it ran, together with every
+  // line it is made of: one view, so they add up. It loses what only a running period owns. `finished` is Forecast's own view of it, if there is one.
+  function endedPeriod(ran, finished) {
+    const only = (row, test) => Object.fromEntries(Object.entries(row || {}).filter(([key]) => test(key)));
+    const spent = rows => (Array.isArray(rows) ? rows.map(row => row && { ...row, remaining: null, overspend: null }) : rows);
+    // A bill with the same amount and payment in both: the finished view's own row, with its words for a bill that is over.
+    const over = finished && !finished.capturedClose ? finished : null, same = (a, b) => ['id', 'date', 'amount', 'planned', 'actual'].every(key => (a?.[key] || 0) === (b?.[key] || 0));
+    const bills = over && Array.isArray(ran.bills) ? ran.bills.map(row => over.bills?.find(other => same(row, other)) || row) : ran.bills;
+    const stacks = only(ran.stackSummary, key => !RUNNING_STACKS.includes(key));
+    if (stacks.budgetRows) stacks.budgetRows = spent(stacks.budgetRows);
+    stacks.surplus = only(stacks.surplus, key => key !== 'planningEstimate');
+    return { ...only(ran, key => !RUNNING_KEYS.includes(key)), openingKnown: false, role: 'past', timelineRole: 'past', householdBudget: spent(ran.householdBudget),
+      ...only(over, key => ENDED_KEYS.includes(key)), bills, stackSummary: stacks };
   }
   // One bank reading gives one answer until a newer one comes. A kept reading of the old period's last day is read for the new period's first
   // day, whatever day the page is opened, exactly as the server reads it on the payday itself (liveOverlay.paydayViewAsOf).
@@ -306,7 +330,7 @@ try {
     const rows = [];
     for (const v of recommendation.payPeriodViews) {
       if (v.start === held.cycle.start) continue;
-      if (v.start === held.priorStart) rows.push({ ...v, role: 'past', timelineRole: 'past' });
+      if (v.start === held.priorStart) rows.push(endedPeriod(v));
       else if (v.start > held.priorStart && v.start < held.cycle.start) rows.push({ ...identity(v), role: 'past', timelineRole: 'past' });
       else rows.push(v);
     }
@@ -982,7 +1006,7 @@ try {
       const row = list[ended]?.stackSummary?.surplus?.basis === 'last-recorded-snapshot';
       const ran = ended >= 0 && (row || surplusOf(list[ended]) === null)
         ? read({ ...d, liveOverlay: { ...d.liveOverlay, paydayViewAsOf: undefined } }).payPeriodViews.find(v => v.start === list[ended].start && surplusOf(v) !== null) : null;
-      if (ran) list[ended] = { ...ran, role: 'past', timelineRole: 'past' };
+      if (ran) list[ended] = endedPeriod(ran, list[ended]);
     }
     state.settlementFacts = settlement.kind === 'unavailable' && typeof Forecast !== 'undefined'
       && typeof Forecast.budgetSettlementIndependentFacts === 'function'

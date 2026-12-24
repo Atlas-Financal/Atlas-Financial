@@ -2022,11 +2022,14 @@
     }
     const doubtful = ({ tx }) => !qualified(tx, accountId) || tx.isGroup || tx.parentId != null || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate;
     const byTimes = holdsPosted === true && !plan.savingsPoolObservation.carried && !rows.some(row => row.date === date && doubtful(row)) ? 'in' : null;
+    if (byTimes && savingsBalanceUnmoved(now.cents, earlier, rows)) return null;
     const chain = [now];
     for (const row of Array.isArray(earlier) ? earlier : []) {
       const first = { date: row.date, cents: savingsCents(row.value, true) };
       if (first.cents == null || !savingsDate(row.date) || row.since !== null && (!savingsDate(row.since) || row.since > row.date) || !(row.date < chain[0].date)) return byTimes;
       chain.unshift(first);
+      // Of an amount that repeats, its first day is a balance of its own: it cannot hold what came later. Only against the times.
+      if (byTimes && savingsDate(row.first) && row.first < row.date) chain.unshift({ ...first, date: row.first });
       const longest = addDays(row.date, -SAVINGS_REPEAT_DAYS), from = addDays(row.since !== null && row.since > longest ? row.since : longest, -SAVINGS_LATE_DAYS);
       if (from < packet.coverageStart) return byTimes;
       // Nor may a row it knew have changed its day or amount since, or be gone.
@@ -2038,6 +2041,15 @@
       if (byTimes ? found && !found.whole : found?.order) return byTimes ? null : found.order;
     }
     return byTimes;
+  }
+  // The amount is still the one an earlier reading showed first (the memory joins equal amounts and keeps the rows of the first), although
+  // rows have come since that do not cancel out: the balance has not moved with them, whatever its times say. A row keeps its reference from
+  // pending to posted and when its amount is corrected; one that comes back under another reference counts as new.
+  function savingsBalanceUnmoved(cents, earlier, rows) {
+    const last = Array.isArray(earlier) ? earlier[0] : null;
+    if (!last || !Array.isArray(last.rows) || savingsCents(last.value, true) !== cents) return false;
+    const known = new Set(last.rows.map(([ref]) => ref)), came = rows.filter(({ tx }) => !known.has(tx.coverageRef)).map(row => row.cents);
+    return came.reduce((sum, row) => sum + row, 0) !== 0;
   }
   // How the open rows can lie in this chain of balances: `order` is 'in' or 'out' for the withdrawals of the last day, `whole` says that one
   // way has every withdrawal in the last balance.
