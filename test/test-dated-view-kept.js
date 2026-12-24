@@ -7,6 +7,7 @@ const Fixture = require('./fixtures/budget-surface-data');
 const helpers = require('./test-server-observation-memory');
 const { loadStackPage } = require('./lib/budget-page-harness');
 
+const PASS = 'synthetic-site-password', SEAL = 'synthetic-session-seal';
 const DAY = '2026-08-19', LATER = '2026-08-21', at = (day, time) => day + 'T' + time + '.000Z';
 const bank = (balanceAt, cash) => {
   const p = { ...Fixture.payload(), tags: [] };
@@ -289,7 +290,7 @@ const CASES = {
   },
   // server.js passes the Savings balances of a page it served on to a later failed answer, the assistant's too. Never those of the kept view.
   async 'savings of the kept view'() {
-    const H = require('./acceptance/harness'), world = H.baseWorld(), env = { SITE_PASSWORD: 'invented-password', SESSION_SECRET: 'invented-session-secret', ATLAS_LIVE_OVERLAY: 'live' };
+    const H = require('./acceptance/harness'), world = H.baseWorld(), env = { SITE_PASSWORD: PASS, SESSION_SECRET: SEAL, ATLAS_LIVE_OVERLAY: 'live' };
     world.accounts.find(a => a.id === 'savings').value = 1000; world.savingsPool = {};
     const good = H.dataOf(world).data;
     world.planPatch = made => { delete made.savingsPoolObservation; }; world.failRefresh = true;
@@ -323,7 +324,7 @@ const CASES = {
     const web = start(), fs = require('node:fs'), read = fs.readFileSync, file = require('node:path').join(__dirname, '..', 'data.json'), bytes = JSON.stringify(canonical);
     fs.readFileSync = function (name, ...args) { return name === file ? (args[0] ? bytes : Buffer.from(bytes)) : read.call(this, name, ...args); };
     delete require.cache[require.resolve('../server')];
-    Object.assign(web.env, { SITE_PASSWORD: 'invented-password', SESSION_SECRET: 'invented-session-secret' });
+    Object.assign(web.env, { SITE_PASSWORD: PASS, SESSION_SECRET: SEAL });
     const map = JSON.parse(web.env.ATLAS_PROVIDER_ACCOUNT_MAP_JSON);
     map.mappings.find(row => row.canonical.id === 'savings').atlasRole = 'household-reserve';
     map.mappings.push({ providerAccountId: '1004', canonical: { collection: 'cash', id: 'synthetic-reserve-b' }, atlasRole: 'household-reserve' });
