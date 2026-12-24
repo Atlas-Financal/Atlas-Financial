@@ -179,6 +179,30 @@ const CASES = {
       assert.equal(html.match(/<button\b[^>]*aria-current="date"[^>]*>/)?.[0].match(/data-stack-period="([\d-]+)"/)?.[1], '2026-08-28', what + ': the new period is the current one');
     }
   },
+  // The reading of the old period's last day, opened the day after payday. Without its card history Forecast has no figure for the finished
+  // period in this household: the one the same reading showed while it ran stays.
+  async 'the last day of the old period'({ start, mock }) {
+    const web = start(), of = async data => (await buttons(data)).find(row => row.startsWith('2026-08-14'));
+    mock.payload(bank(at('2026-08-27', '17:55:00'), 1200));
+    const ran = await of((await web.open(at('2026-08-27', '18:00:00'), { actor: 'one', force: true })).last);
+    assert.match(ran, /\d$/);
+    const payday = (await web.open(at('2026-08-28', '18:00:00'))).last, after = (await web.open(at('2026-08-29', '18:00:00'))).last;
+    assert.deepEqual([payday.liveOverlay.paydayViewAsOf, payday.liveOverlay.retainedRefresh], ['2026-08-28', undefined], 'the payday itself');
+    dated(after, '2026-08-27', 1200, 'the day after payday');
+    // Every period has a row saved when it began. It never comes before the reading's own figure; a close does.
+    const saved = (kind, asOf, amount) => ({ schema: 'atlas-private-period-history-projection/v1', capturedAt: asOf + 'T19:00:00.000Z', content: { kind, asOf,
+      period: { start: '2026-08-14', end: '2026-08-27', timezone: 'America/Vancouver' }, publication: { closeStackSurplus: { amount, basis: 'period-formula', asOf, trust: 'calculated' } } } });
+    const first = saved('original', '2026-08-14', 150), sameDay = saved('plan-amendment', '2026-08-27', 160);
+    // A server started on the payday has not seen that period run, and gives the same answer from the same reading.
+    const cold = (await start().open(at('2026-08-28', '18:00:00'))).last;
+    assert.equal(cold.liveOverlay.paydayViewAsOf, '2026-08-28');
+    for (const [what, data] of [['the payday', payday], ['the payday, a new server', cold], ['the day after', after]]) {
+      assert.equal(await of(data), ran, what);
+      assert.equal(await of({ ...data, periodHistory: [first] }), ran, what + ', with the opening row');
+      assert.equal(await of({ ...data, periodHistory: [first, sameDay] }), ran, what + ', with a row of the reading\'s own day');
+      assert.equal(await of({ ...data, periodHistory: [first, saved('closing', '2026-08-28', 777.77)] }), '2026-08-14 +$777.77', what + ', with its close');
+    }
+  },
   // Friday's balances stand until Monday. Sunday is the first day they are two days old.
   async 'an ordinary weekend'({ start, mock }) {
     const FRI = '2026-08-21', SUN = '2026-08-23', MON = '2026-08-24';

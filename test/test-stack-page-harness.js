@@ -186,7 +186,8 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â
   const retained = await loadStackPage({ data: refreshFixture });
   ok(retained.status() === 'rendered' && qualified.status() === 'rendered', 'both refresh responses render Stack');
   const displayed = (page, hook) => page.document.getElementById('stack-root').querySelector(hook).textContent;
-  assert.equal(displayed(retained, '[data-stack-refresh-status]'), 'Refresh withheld. Showing the last complete refresh.');
+  // Owner's decision of Dec 23, 2026: no status sentence when the page opens on a kept picture; its date says what it is.
+  assert.equal(displayed(retained, '[data-stack-refresh-status]'), '');
   assert.equal(displayed(qualified, '[data-stack-refresh-status]'), '');
   assert.equal(displayed(retained, '[data-stack-updated]'), displayed(qualified, '[data-stack-updated]'));
   assert.match(displayed(retained, '[data-stack-updated]'), /^as of Aug 20/);

@@ -75,8 +75,8 @@ const types = { '.js': 'application/javascript', '.css': 'text/css', '.html': 't
         await ready();
         assert.equal(await asOf.textContent(), originalAsOf, 'the attempt does not masquerade as new sync evidence');
         if (outcome === 'retained') {
-          assert.equal(await status.textContent(), 'Refresh withheld. Showing the last complete refresh.');
-          assert.ok(await status.isVisible());
+          // Owner's decision of Dec 23, 2026: no status sentence for a kept picture.
+          assert.equal(await status.textContent(), '');
         } else assert.equal(await status.textContent(), '', 'qualified response clears withheld status');
       }
     }

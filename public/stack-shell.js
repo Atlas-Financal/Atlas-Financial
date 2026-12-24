@@ -267,6 +267,14 @@ try {
       || current.start < prior.nextPayday) return null;
     return { day, cycle: current, priorStart: prior.start };
   }
+  // One bank reading gives one answer until a newer one comes. A kept reading of the old period's last day is read for the new period's first
+  // day, whatever day the page is opened, exactly as the server reads it on the payday itself (liveOverlay.paydayViewAsOf).
+  function onPayday(data) {
+    const overlay = data?.liveOverlay, prior = overlay?.retainedRefresh && !overlay.paydayViewAsOf ? Forecast.spendingCycle(data.plan, data.meta?.asOf) : null;
+    const held = prior && heldPayday(data, [{ ...prior, role: 'active' }]);
+    return held && held.cycle.start === prior.nextPayday && data.meta.asOf === prior.end
+      ? { ...data, liveOverlay: { ...overlay, paydayViewAsOf: held.cycle.start } } : data;
+  }
   // The recommendation with the calendar's current period in place of the one the old evidence called active. That period
   // is Forecast's own plan-only reading for the attempt's day (no overlay: no balance, actual or card evidence), so it
   // carries the scheduled lines and the stacks the plan alone supports, and every evidence-dependent amount stays
@@ -287,7 +295,11 @@ try {
     const bare = { ...data, meta: { ...data.meta, asOf: held.day } };
     delete bare.liveOverlay;
     const fresh = Forecast.recommend(data.plan, held.day, Forecast.budgetRecommendInputs(bare, { periods, settlementEvidence: null }));
-    const view = fresh?.payPeriodViews?.find(v => v && v.start === held.cycle.start && v.end === held.cycle.end);
+    // An older reading cannot finish the old period, but it did show the next one: its own view of that stands before the plan's.
+    const own = held.cycle.start === Forecast.spendingCycle(data.plan, data.meta.asOf).nextPayday
+      && recommendation.payPeriodViews.find(v => v.role === 'future' && v.start === held.cycle.start && v.end === held.cycle.end && surplusOf(v) !== null);
+    const view = own ? { ...own, role: 'active', timelineRole: 'current' }
+      : fresh?.payPeriodViews?.find(v => v && v.start === held.cycle.start && v.end === held.cycle.end);
     if (!view) return null;
     const identity = v => Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.prototype.hasOwnProperty.call(v, key))
       .map(key => [key, v[key]]));
@@ -611,9 +623,7 @@ try {
         .map(line => StackBlocks.cardName(state.data, line.id, line.label)) : null;
     el.querySelector('[data-stack-refresh-status]').textContent = state.undatedRefresh
       ? 'Refresh withheld. The last refresh time is unavailable.'
-      : affected?.length ? (overlay.retainedRefresh ? 'Showing the earlier reading.' : 'Refresh updated.')
-      : overlay?.retainedRefresh?.attempt?.qualified === false
-        ? 'Refresh withheld. Showing the last complete refresh.' : '';
+      : affected?.length ? (overlay.retainedRefresh ? 'Showing the earlier reading.' : 'Refresh updated.') : '';
     const marker = saved ? null : paydayMarker(state.recommendation);
     const cashControls = el.querySelector('[data-stack-cash-info]');
     const hideCash = state.undatedRefresh || !!state.settlementFacts || !!saved || (state.heldPaydayKey != null && state.heldPaydayKey === state.selectedPeriodKey);
@@ -952,6 +962,7 @@ try {
       || (wasFollowingNow && leavingRetained && !state.chose))
       && d?.liveOverlay?.applied === true;
     state.undatedRefresh = state.undatedFollowedNow = false;
+    d = onPayday(d);
     state.data = d;
     state.periods = periods;
     // The same settlement gate the current page applies first (plan.js planSettlementOutcome, ATLAS-080):
@@ -959,10 +970,20 @@ try {
     const settlement = typeof planSettlementOutcome === 'function' ? planSettlementOutcome(d) : { kind: 'none' };
     // Timing only (public/client-timing.js): brackets this call as Forecast compute during the first render.
     const computeTimer = typeof AtlasClientTiming !== 'undefined' ? AtlasClientTiming.computeStart() : null;
-    state.recommendation = settlement.kind === 'unavailable' || !d || !d.plan || typeof Forecast === 'undefined' ? null
-      : Forecast.recommend(d.plan, d.meta && d.meta.asOf, Forecast.budgetRecommendInputs(d, {
-        periods, settlementEvidence: settlement.kind === 'qualified' ? settlement.evidence : null,
-      }));
+    const read = d => Forecast.recommend(d.plan, d.meta && d.meta.asOf, Forecast.budgetRecommendInputs(d, {
+      periods, settlementEvidence: settlement.kind === 'qualified' ? settlement.evidence : null,
+    }));
+    state.recommendation = settlement.kind === 'unavailable' || !d || !d.plan || typeof Forecast === 'undefined' ? null : read(d);
+    const payday = d?.liveOverlay?.paydayViewAsOf;
+    if (payday && state.recommendation) {
+      // The finished period: worked out from the reading, or as its saved close has it. Without either it keeps the figure the same reading
+      // showed while it ran. That reading is of the period's last day, so a row saved in it is never newer.
+      const list = state.recommendation.payPeriodViews, ended = list.findIndex(v => Forecast.addDays(v.end, 1) === payday);
+      const row = list[ended]?.stackSummary?.surplus?.basis === 'last-recorded-snapshot';
+      const ran = ended >= 0 && (row || surplusOf(list[ended]) === null)
+        ? read({ ...d, liveOverlay: { ...d.liveOverlay, paydayViewAsOf: undefined } }).payPeriodViews.find(v => v.start === list[ended].start && surplusOf(v) !== null) : null;
+      if (ran) list[ended] = { ...ran, role: 'past', timelineRole: 'past' };
+    }
     state.settlementFacts = settlement.kind === 'unavailable' && typeof Forecast !== 'undefined'
       && typeof Forecast.budgetSettlementIndependentFacts === 'function'
       ? Forecast.budgetSettlementIndependentFacts(d, settlement, periods) : null;
