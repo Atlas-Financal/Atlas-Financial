@@ -71,6 +71,17 @@ const tests = {
     for (const row of r.slice(3)) shows(row, HAND, 1843.4);
     for (const row of r.slice(5)) dated(row);
   },
+  async 'what a dated page is told of finished periods never raises their Surplus'() {
+    // 10.00 back, dated Sep 30, first read on Oct 9: 1,878 while that reading is whole. A dated page never shows more than the saved 1,868,
+    // of that reading (10.00 low) or of the one of Oct 12, which no longer has the refund and is first seen two days later.
+    const first = ['2026-10-09', 13], next = ['2026-10-12', 15];
+    const back = [{ acct: 'chequing-b', date: '2026-09-30', cents: -1000, from: at('2026-10-09', 8), until: at('2026-10-12', 14) }];
+    const r = await play([...GOOD.slice(0, 2), ['2026-10-05', 12], ['2026-10-09', 12], ['2026-10-10', 12, first], ['2026-10-11', 12, first],
+      ['2026-10-12', 12, first, 'new server'], ['2026-10-14', 16, next], ['2026-10-15', 12, next], ['2026-10-16', 12, next, 'new server']], back, next[0]);
+    assert.equal(r[2].saved, true, 'the period is saved before the refund arrives'); shows(r[2]);
+    assert.deepEqual(r.slice(3, 7).map(row => [row.dated, row.surplus]), [[false, 1878], [false, 1878], [false, 1868], [false, 1868]], 'the reading that has it');
+    assert.deepEqual(r.slice(7).map(row => [row.dated, row.surplus]), [[true, 1868], [true, 1868], [true, 1868]], 'the newer one');
+  },
   async 'they never go to another household, nor on under other account settings'() {
     const settings = structuredClone(H.accountMap); settings.savingsLinks.links.pop();
     for (const change of [() => { account = 535353; }, () => driver.setMap(settings)]) {

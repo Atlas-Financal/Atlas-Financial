@@ -497,10 +497,12 @@ if (!isMainThread) {
     // than ones it has already superseded. An outage after a supersession is
     // then unavailable, as in a cold process.
     let shown = data;
-    // What the picture it follows knew of finished periods goes on with this one, without its purchase references.
+    // What the picture it follows knew of finished periods goes on with this one, without its purchase references. It never raises a Surplus:
+    // a proved row that fell stays out, and an empty base matches no close, so what a read had less of gives nothing back.
     const { readings, reviews, reads } = accountId && (held || kept)?.data.liveOverlay.closedPeriods || {};
-    if (reads || readings || reviews) shown = { ...data, liveOverlay: { ...data.liveOverlay, closedPeriods: structuredClone({ readings, reviews,
-      reads: (reads || []).map(row => ({ ...row, list: row.list.map(({ ledger, ...read }) => read) })) }) } };
+    if (reads || readings || reviews) shown = { ...data, liveOverlay: { ...data.liveOverlay, closedPeriods: structuredClone({ readings,
+      reviews: reviews?.map(row => ({ ...row, rows: row.rows?.filter(item => !(item.spent < item.original)) })),
+      reads: (reads || []).map(row => ({ ...row, list: row.list.map(({ ledger, ...read }) => ({ ...read, base: '' })) })) }) } };
     try { shown = observations.withEarlierSavings(displayKey(canonical, env), accountId, shown); } catch (_) { /* No compatible context: nothing earlier. */ }
     return { data: shown, check: data.liveOverlay.retainedRefresh.attempt, supersedes: !!held };
   }

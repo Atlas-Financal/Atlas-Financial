@@ -270,10 +270,12 @@ try {
   }
   // What only the period that is running may own: the cash of today and what it covers, funding, a sweep, a close still to come.
   const RUNNING_KEYS = ['fromTodayFunding', 'paydaySchedule', 'paydaySweep', 'paydaySweepTrust', 'cardPurchaseCoverage', 'cardReserveShortfall',
-    'operatingCashExplanation', 'paydayBoundaryBillsObservation', 'postedBillsAccountMovements', 'billsAccountPeriodBalance', 'opening', 'openingAsOf',
-    'openingSource', 'openingTrust', 'openingBasis', 'paydayBoundaryOpening', 'liveCurrentBalance', 'currentBalance', 'incomeAdded', 'plannedPeriodClose',
+    'operatingCashExplanation', 'billsAccountPeriodBalance', 'opening', 'openingAsOf',
+    'openingSource', 'openingTrust', 'openingBasis', 'liveCurrentBalance', 'currentBalance', 'incomeAdded', 'plannedPeriodClose',
     'plannedPeriodCloseTrust', 'plannedPeriodCloseTerms', 'plannedPeriodCloseReason', 'extraDebt', 'firstCard', 'otherCards',
     'afterDebtRepayment', 'bigPurchases', 'afterBigPurchases', 'projectedEnding', 'leftover', 'cashNote', 'spendingCycleLabel'];
+  // And whatever Forecast observed of the Bills account at the payday, or posted there.
+  const ofRunning = key => RUNNING_KEYS.includes(key) || key.startsWith('paydayBoundary') || key.startsWith('posted');
   const RUNNING_STACKS = ['cashAssessment', 'savings', 'savingsAtBalance', 'billsAccount', 'budgetEstimate'];
   // What a finished view says of the period itself, and of its bills nobody has seen paid.
   const ENDED_KEYS = [...HISTORY_IDENTITY_KEYS.filter(key => key !== 'savedHistoryUnavailable'), 'timelineOffset', 'remainingBills', 'unconfirmedBills', 'unconfirmedBillsTrust'];
@@ -287,7 +289,7 @@ try {
     const bills = over && Array.isArray(ran.bills) ? ran.bills.map(row => over.bills?.find(other => same(row, other)) || row) : ran.bills;
     const stacks = only(ran.stackSummary, key => !RUNNING_STACKS.includes(key));
     if (stacks.budgetRows) stacks.budgetRows = spent(stacks.budgetRows);
-    return { ...only(ran, key => !RUNNING_KEYS.includes(key)), openingKnown: false, role: 'past', timelineRole: 'past', householdBudget: spent(ran.householdBudget),
+    return { ...only(ran, key => !ofRunning(key)), openingKnown: false, role: 'past', timelineRole: 'past', householdBudget: spent(ran.householdBudget),
       ...only(over, key => ENDED_KEYS.includes(key)), bills, stackSummary: stacks };
   }
   // One bank reading gives one answer until a newer one comes. A kept reading of the old period's last day is read for the new period's first
