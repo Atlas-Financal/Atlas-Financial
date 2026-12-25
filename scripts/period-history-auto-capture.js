@@ -180,7 +180,7 @@ async function runOnce({ canonical, env, period, windowStart, known, readShared,
     if (known) {
       const Memory = require('./server-observation-memory');
       const accountId = check.householdAccountId ?? known.scope?.accountId;
-      const local = known.scope?.accountId && known.scope.accountId !== accountId ? { end: period.end, refs: [] } : known;
+      const local = known.scope?.accountId && known.scope.accountId !== accountId ? { end: period.end, refs: [], unseen: true } : known;
       const purchaseKnowledge = { ...local, period, ...(known.scope ? { scope: { ...known.scope, accountId } } : {}) };
       const waits = check.data ? Memory.closeGap(purchaseKnowledge, Memory.closeReading(check.data), shared) : 'unseen';
       if (Capture.mustWait(waits, rows)) {

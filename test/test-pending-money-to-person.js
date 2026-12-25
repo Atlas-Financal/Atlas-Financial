@@ -83,8 +83,8 @@ const CASES = { // rows; Dec 16; page, timer, refresh on Dec 18; the same on Dec
   // The timer's server first read on Dec 17 and never saw the pending row; the other one did.
   lands: [[person('15', { ...PENDING, gone: day('17') }), person('17')], [1465, 1465, 1465, W, 1465, 1465, W, 1465]],
   landsl: [[person('15', { ...PENDING, gone: day('17'), plaid: 'h' }), person('17', { plaid: 'p', pplaid: 'h' })], all(1465)],
-  // The bank keeps the pending row beside its posted copy of another day: 1,465 by hand, 1,265 as in any category today (bothin). Low, and it is not saved.
-  both: [[person('15', PENDING), person('17')], [1465, 1265, W, W, 1265, W, W, 1265]], bothin: [[person('15', PENDING), person('17')].map(r => ({ ...r, cat: 'Groceries' })), all(1465, 1265)],
+  // The bank keeps the pending row beside its posted copy of another day: 1,465 by hand, 1,265 in any category (bothin). Low, and it is not saved.
+  both: [[person('15', PENDING), person('17')], [1465, 1265, W, W, 1265, W, W, 1265]], bothin: [[person('15', PENDING), person('17')].map(r => ({ ...r, cat: 'Groceries' })), [1465, 1265, W, W, 1265, W, W, 1265]],
   drops: [[person('15', { ...PENDING, gone: day('17') })], [1465, 1665, 1665, W, 1665, 1665, W, 1665]],
   own: [[row('chequing-a', day('15'), 200, 'AB987 TFR-TO ACCT', 'Transfer', PENDING)], all(1665)],
   cardp: [[bought('travelvisa', day('09'), 60), row('chequing-a', day('15'), 60, 'TV125 TFR-TO C/C', 'Transfer', { ...PENDING, notes: 'card payment: Travel Visa' })], all(1605)],

@@ -491,7 +491,7 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
         && packet.droppedCategoryRows.some(row => row && row.reason === 'currency-unconfirmed'))) add('evidence:non-cad-transaction');
   }
 
-  // An e-transfer filed as a transfer that the bank still shows as pending can post or vanish: a close waits for it, under an old word (below).
+  // A sent e-transfer that the bank still shows as pending can post or vanish: a close waits for it, under an old word (below).
   if (kind === 'closing' && Array.isArray(packet?.transactions) && packet.transactions.some(tx => pendingCloseTransfer(tx)
       && tx.date >= period.start && tx.date <= period.end)) add('evidence:reconciliation-unresolved');
 
