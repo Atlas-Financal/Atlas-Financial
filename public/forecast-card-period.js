@@ -1286,6 +1286,18 @@
     return { amount, asOf, trust: reasons.length ? 'estimated' : FRESH_BALANCE_TRUST, reasons };
   }
   const cents = value => typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 100) : null;
+  // #2596: the most this card can have owed when the period began, for a veto only. Its balance holds what is posted, so what was posted
+  // since comes off again; a purchase still pending was never in it. What may be off it already goes back on: a pending credit, and a
+  // payment sent whose receipt has not posted. A balance of another day may miss a posted purchase and says nothing: null.
+  function owedAtStart(card, publication, balance, sent) {
+    if (!card || cents(balance.amount) === null || balance.asOf !== publication.asOf) return null;
+    const sum = rows => rows.reduce((total, row) => total + (cents(row.amount) ?? NaN), 0);
+    const posted = card.posted || [], credits = (card.pending || []).filter(row => row.replacedByPosted !== true && row.amount < 0);
+    const receipts = rows => -sum(rows.filter(row => row.kind === 'payment'));
+    const onItsWay = Math.max(0, (cents(sent.amount) || 0) - receipts(posted) - receipts(credits));
+    const owed = cents(balance.amount) - sum(posted) - sum(credits) + onItsWay;
+    return Number.isSafeInteger(owed) ? owed : null;
+  }
   // The card sheet's one current-purchase remainder (owner, 2026-12-10; Dot, #2307 7589486562): this period's Spent minus the
   // current-purchase Paid back, from the same qualified period, at the weaker of the two inputs' trust. It is a sheet-only fact:
   // the broader stillToPayBack (against the whole repayment target) keeps its meaning and every other consumer. Withheld, never a
@@ -2183,6 +2195,20 @@
           reasons: covered === 'unknown' ? [...new Set(coveragePaid.reasons.concat(minimum.reasons,
             issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : []))] : [] }, minimumPaid,
         ...(settledBefore ? { minimumSettledBeforePeriod: true } : {}), ...(paidBefore > 0 ? { minimumPaidBefore: paidBefore / 100 } : {}) };
+      // #2596: while a credit waits, what is owed with the purchases of the period before that are still unpaid: those, and what was bought now,
+      // less the money sent now (OD-043); what the card received from an unknown sender comes off the older purchases. Null where the money sent
+      // is in doubt. For the card sheet only: the amount stays withheld, and the balance can veto the figure, never make it: less than that
+      // unpaid when the period began means it was paid earlier still.
+      if (publication.role === 'current' && !future && carry?.unpaidBefore > 0 && stillToPayBack.amount === null
+          && stillToPayBack.reasons.includes('previous-card-purchases-to-confirm')) {
+        const boughtCents = cents(spent.amount) ?? cents(line.displaySpent?.amount), owedCents = owedAtStart(published(card.id), publication, balance, rowPayment);
+        // Nothing sent, and only a posted credit nobody has named withheld that zero: it is ignored until identified (3.3).
+        const zeroSent = creditAccountingPayment(rowPayment).amount === 0 && cents(line.displayRepayment?.amount) === 0;
+        const sentCents = zeroSent ? 0 : rowPayment.reasons.some(reason => reason !== 'includes-pending') ? null : cents(rowPayment.amount);
+        if (boughtCents !== null && (owedCents === null || carry.unpaidBefore <= owedCents)) {
+          line.stillToPayBack = { ...stillToPayBack, owing: sentCents === null ? null : Math.max(0, Math.max(0, carry.unpaidBefore - carry.receivedNow) + boughtCents - sentCents) / 100 };
+        }
+      }
       if (!scoped(card.id)) {
         const posted = published(card.id)?.payerPaid;
         if (publication.role === 'current' && cents(posted?.amount) > 0

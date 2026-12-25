@@ -492,8 +492,10 @@
       && paidAmount(line[paidKey({ ...line, creditDisplay: null })]) != null;
     const unconfirmed = allSent && wholeTotal == null && line.stillToPayBack?.reasons?.includes('previous-card-purchases-to-confirm') === true;
     const owing = own => {
-      if (unconfirmed) return { amount: null };
       const left = amountOf(own);
+      // #2596: something from before is unpaid while a credit waits. Forecast says what is owed with it, or null where it cannot.
+      if (wholeTotal == null && left != null && line.stillToPayBack?.owing !== undefined) return { amount: line.stillToPayBack.owing };
+      if (unconfirmed) return { amount: null };
       if (!earlier && !over) {
         // The total included earlier purchases a payment has since reached: what is left of it is still owed.
         const rest = line.target?.priorPurchaseRepayment > 0 && left != null && wholeTotal > left;

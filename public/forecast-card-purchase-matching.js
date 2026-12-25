@@ -26,6 +26,9 @@
   const CARD_PAYMENT_PAIR_DAYS = 3;
   // An issuer return is tied to a payment posted at most one pay period before it. An older one is never guessed at.
   const PAYMENT_RETURN_REACH_DAYS = 14;
+  // A movement nobody has identified yet: it says nothing against the rows beside it.
+  const UNIDENTIFIED_MOVEMENT = new Set(['coverage-payment-or-credit-purpose-unconfirmed', 'coverage-payment-destination-unconfirmed',
+    'coverage-payment-source-unconfirmed']);
 
   // A current opening and a unique matching bank reading prove the Bills
   // balance, even when that balance cannot fund the card reserve.
@@ -351,6 +354,7 @@
     // Posted card credits whose purpose (payment or refund) is unconfirmed:
     // counted as neither, so no purchase is covered and no minimum is paid.
     const purposeUnconfirmed = [];
+    const pendingSent = []; // payments still pending that no receipt matched, with the card they name (null: none)
     // Posted card payment credits with no household cash leg (source
     // unconfirmed): counted toward no card, listed To confirm.
     const sourceUnconfirmed = [];
@@ -1120,6 +1124,9 @@
         // with no household cash leg covers no card; it is To confirm.
         ...pairLegs(legs.cardCredit, legs.cashDebit, legs.reserveDebit, 'coverage-payment-source-unconfirmed',
           leg => sourceUnconfirmed.push(leg), true)];
+      for (const leg of [...legs.cashDebit, ...legs.reserveDebit]) {
+        if (leg.tx.pending !== false && !leg.paired) pendingSent.push({ account: definiteNotedCard(leg.tx) || payingSidePayment(leg.tx)?.byAmountCard || null, cents: leg.cents });
+      }
       // The TD issuer identity is the credit's own PAYMENT - THANK YOU
       // description, whatever category it is filed under (Codex P2, #1316).
       for (const pair of creditPairs) {
@@ -3460,12 +3467,12 @@
     for (const [account, proof] of repaymentCarryCandidates || []) {
       // Use the exact accepted one-to-one posted pairs already checked above. A single named
       // payer-side leg may count in its own publication, but it is not a receipt here (Rule 17).
-      const settled = (pairs, from, through, current = false) => {
+      const settled = (pairs, from, through, current = false, sentAlone = false) => {
         let gross = 0, minimum = 0, purchases = 0;
         for (const pair of pairs || []) {
           const debit = pair.cash.tx, credit = pair.card.tx;
           const allocation = paymentAllocations.get(credit.coverageRef);
-          if (debit === credit || pair.scheduled !== 0 || debit.pending !== false || credit.pending !== false
+          if ((debit === credit && !sentAlone) || pair.scheduled !== 0 || debit.pending !== false || credit.pending !== false
             || debit.savingsPostingEvidence !== 'posted' || credit.savingsPostingEvidence !== 'posted'
             || debit.date < from || debit.date > through || credit.date < from || credit.date > through
             || allocation?.status !== 'reconciled') return null;
@@ -3507,7 +3514,21 @@
         && Number.isSafeInteger(proof.coveredByPriorReserve) && proof.coveredByPriorReserve >= carry;
       const currentPaid = proof.activeRefundOrReversal || unresolved(proof.start, asOf)
         ? null : settled(proof.activePairs, proof.start, asOf, true);
+      // #2596: a credit waiting to be identified withholds the whole coverage, not what this card's own rows say of the period before: bought
+      // then, less what was sent then (OD-043: with or without a receipt). For the card sheet only. Unknown where anything of that period is.
+      const creditWaits = purposeUnconfirmed.some(leg => leg.account === account && leg.tx.date >= proof.start)
+        || (publication.status !== 'ready' && issues.length > 0 && issues.every(row => UNIDENTIFIED_MOVEMENT.has(row.code)));
+      const sentBefore = creditWaits && !cardIssues.has(account) && !proof.priorAmbiguous && !unresolved(proof.previousStart, previousEnd)
+        && Number.isSafeInteger(proof.purchased) ? settled(proof.priorPairs, proof.previousStart, previousEnd, false, true) : null;
+      // A posted payment on the card that no account of the household explains: whoever sent it, the card owes that much less (never Paid back,
+      // OD-043). Less every payment counted as sent whose receipt was not found, posted or pending: this may be that receipt, days late.
+      const total = legs => legs.reduce((sum, leg) => sum + leg.cents, 0);
+      const receivedNow = Math.max(0, total(sourceUnconfirmed.filter(leg => leg.account === account && leg.tx.pending === false
+          && leg.tx.savingsPostingEvidence === 'posted' && leg.tx.date >= proof.start && leg.tx.date <= asOf))
+        - total([...(proof.priorPairs || []), ...(proof.activePairs || [])].filter(pair => pair.cash.tx === pair.card.tx).map(pair => pair.card))
+        - total(pendingSent.filter(leg => !leg.account || leg.account === account)));
       purchaseRepaymentCarry.set(account, { start: proof.start, cents: qualified ? carry : null,
+        unpaidBefore: sentBefore && Math.max(0, proof.purchased - sentBefore.gross), receivedNow,
         minimumOverlap: incumbentMinimum, settledCents: currentPaid?.minimum ?? null,
         currentPurchaseSettledCents: currentPaid?.purchases ?? null });
     }
