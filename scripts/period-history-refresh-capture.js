@@ -105,8 +105,10 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
   async function catchUp(after) {
     const earlier = History.earlierEndedPeriods(input.data.plan, after, rows);
     // A kept list proves that this older period was observed even if the archive started later.
+    // The archive never knew this one (`listedOnly`): it gets a record only when it is whole, never a provisional one.
+    let listedOnly = null;
     if (olderCheck?.tracked && olderCheck.period.end < after.start
-      && !earlier.some(period => period.end === olderCheck.period.end)) earlier.unshift(olderCheck.period);
+      && !earlier.some(period => period.end === olderCheck.period.end)) earlier.unshift(listedOnly = olderCheck.period);
     const due = earlier.filter(period => !closed.some(row => samePeriod(row, period) && !History.closeNotFinal(row)));
     const missing = due.filter(period => !closed.some(row => samePeriod(row, period)));
     const inTurn = (list, every) => list.length ? [list[Math.floor(now().getTime() / every) % list.length]] : [];
@@ -125,8 +127,8 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
       try {
         const earlier = History.capture({ ...input, kind: 'closing', periodStart: period.start }, { now });
         // A period with something missing is not picked above; one picked here lacks nothing the server showed, so it may be provisional.
-        if (!saves(earlier.content) || (!complete(earlier.content)
-          && earlier.content.sourceCompleteness.reasons.some(reason => reason.startsWith('transport:')))) continue;
+        if (!saves(earlier.content) || (!complete(earlier.content) && (period === listedOnly
+          || earlier.content.sourceCompleteness.reasons.some(reason => reason.startsWith('transport:'))))) continue;
         outcome = await append(earlier, () => false);
         noteFinal(outcome, earlier.content);
       } catch (error) { outcome = code(error, 'history-capture-failed'); }
