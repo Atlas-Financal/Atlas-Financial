@@ -168,12 +168,29 @@ for (const extra of [ { kind: 'transfer' }, { is_income: true }, { amount: '-12.
   const x = fixture(); x.payload.transactions = [raw({ is_pending: true }), raw()];
   assert.equal(matches(x).length, 1, 'incumbent same-id pending replacement counts once');
   assert.equal(matches(x)[0].state, 'posted');
-  // A4b (A4a finding 7): a different-id pair the household budget itself
-  // pairs (one pending, one posted, same date, account, amount and
-  // merchant) counts its posted successor once, as the household does.
-  x.payload.transactions = [raw({ id: 'invented-pending', is_pending: true }), raw()];
-  assert.deepEqual(matches(x).map(e => [e.transactionRef, e.state]), [['tx-2', 'posted']],
-    'a matched different-id pair: the posted successor counts once, the pending is not evidence');
+  // Dec 25, 2026: unlinked rows stay as evidence and withhold the item total. A proved link or cleared pending leaves 12.34 spent and 60 - 12.34 = 47.66 left.
+  const pending = raw({ id: 'invented-pending', is_pending: true }), posted = raw();
+  const readItem = () => {
+    const packet = observe(x);
+    const item = F.savingsItemLedger(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: packet }).items
+      .find(row => row.occurrenceKey === 'near@2026-10-21');
+    return { evidence: packet.savingsLinks.evidence.map(e => [e.transactionRef, e.state]), item };
+  };
+  x.payload.transactions = [pending, posted];
+  const unlinked = readItem();
+  assert.deepEqual(unlinked.evidence, [['tx-1', 'pending'], ['tx-2', 'posted']]);
+  assert.deepEqual([unlinked.item.spent.cents, unlinked.item.unpaid.cents, unlinked.item.reasons],
+    [null, null, ['pending-twin-unresolved']], 'the unresolved item total is withheld');
+
+  x.payload.transactions = [pending, { ...posted, pending_transaction_id: pending.id }];
+  const linked = readItem();
+  assert.deepEqual(linked.evidence, [['tx-1', 'posted']]);
+  assert.deepEqual([linked.item.spent.cents, linked.item.unpaid.cents], [1234, 4766], 'a proved link counts 12.34 once');
+
+  x.payload.transactions = [posted];
+  const cleared = readItem();
+  assert.deepEqual(cleared.evidence, [['tx-1', 'posted']]);
+  assert.deepEqual([cleared.item.spent.cents, cleared.item.unpaid.cents], [1234, 4766], 'clearing pending leaves 12.34 spent and 47.66 left');
   // Two posted candidates for one pending is no pairing: the pending stays
   // pending evidence (its item reads Unknown), and no posted row stands in.
   x.payload.transactions = [raw({ id: 'invented-pending', is_pending: true }), raw(), raw({ id: 'invented-second' })];

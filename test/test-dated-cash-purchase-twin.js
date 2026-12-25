@@ -74,11 +74,17 @@ const duplicateFlags = view => view.purchases.map(tx => tx.pendingPostedDuplicat
 }
 
 {
+  // Dec 17 / #2570: unlinked same-day cash look-alikes stay separate: 28.15 + 28.15 = 56.30 (linked pair counts once below).
   const sameDay = read([purchase(asOf, true), purchase(asOf)]);
-  assert.equal(spending(sameDay), 28.15);
-  assert.equal(sameDay.row('groceries').estimateReason, 'possible-duplicate');
+  assert.equal(spending(sameDay), 56.30);
+  assert.equal(sameDay.row('groceries').estimateReason, undefined);
   assert.ok(sameDay.purchases.every(tx => tx.cashPurchaseReplacement == null),
     'same-day evidence keeps its incumbent trust path');
+  const sameDayLinked = read([
+    purchase(asOf, true, { raw: { plaid_metadata: { transaction_id: 'invented-same-day-auth' } } }),
+    purchase(asOf, false, { raw: { plaid_metadata: { transaction_id: 'invented-same-day-post', pending_transaction_id: 'invented-same-day-auth' } } }),
+  ]);
+  assert.equal(spending(sameDayLinked), 28.15, 'same-day linked pair counts once');
   for (const [pendingDate, postedDate, expected] of [
     ['2026-10-11', asOf, 28.15],
     ['2026-10-10', asOf, 56.30],

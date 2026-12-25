@@ -77,6 +77,19 @@ const SHARED = { bills: [bill(), { ...cabin(7002), payee: PAYEE }], history: [..
 // A rule as the household has it: the item's id and a start month, no item names, and a posting rule.
 const SHIPPED = { bills: [bill({ rule: { lunchMoneyRecurringIds: [String(ITEM)], linkedFrom: '2026-10-01', postingDateRule: 'covers-early-or-due-on-or-before-posting' } })] };
 const twice = notes => ({ ...TAG, notes });
+for (const [name, tie, history, account, dates] of [
+  ['history', {}, past(14), 'chequing-a', [['12', '14'], ['14', '14'], ['14', '17']]],
+  ['item', LINK, [], 'chequing-a', [['12', '14'], ['14', '14'], ['14', '17']]],
+  ['verified item on spending account', TAG, [], 'chequing-b', [['12', '14'], ['14', '14'], ['14', '17'], ['17', '17']]],
+]) {
+  for (const [pendingDay, postedDay] of dates) test('unlinked pending Oct ' + pendingDay + ', posted Oct ' + postedDay + ', recognized by ' + name, async () => {
+    const rows = [paid(112, pendingDay, {}, { account, pending: true }), paid(112, postedDay, tie, { account })];
+    // The filled $200 budget and the single $112 payment leave $688.
+    const running = (await read(rows, { history }))[1];
+    const saved = close(rows, { history });
+    assert.deepEqual([running, saved], [688, 688], JSON.stringify({ running, saved }));
+  });
+}
 for (const [name, rows, world, ...expected] of [
   ['200, tagged, a day late', [paid(200, '15')], {}, PAID(200, 15), 600, 600],
   ['200, tagged, five days late', [paid(200, '19')], {}, PAID(200, 19), 600, 600],

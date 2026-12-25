@@ -61,7 +61,11 @@ for (const [name, day, world, no, figure] of [
   ['paid in two pieces, one on the day and one three days later', '2026-12-10', shape({ bills: [monthly('hydro', 14, 100, ITEM)], since: [SHORT[0], paid('2026-11-14', 60), paid('2026-11-17', 40)] }), ['not-tied:hydro 2026-11-14'], 700],
   ['paid in full three days late, in the running period: not held on the bill', '2026-12-17', shape({ since: [...PAST, paid('2026-12-17', 100)] }), ['not-held:hydro 2026-12-14'], 600],
   ['a short payment still pending', '2026-12-15', shape({ since: [...PAST, pending(99.6)] }), ['not-tied:hydro 2026-12-14'], 600.4],
-  ['a short payment posted beside its own pending row', '2026-12-15', shape({ since: [...PAST, pending(99.6), paid('2026-12-14', 99.6)] }), ['not-tied:hydro 2026-12-14'], 600.4],
+  // Dec 25, 2026: neither short debit settles the bill and no link joins them. 1000 - 200 - 100 - 99.60 - 99.60 = 500.80.
+  ['two unlinked short debits on the same day', '2026-12-15', shape({ since: [...PAST, pending(99.6), paid('2026-12-14', 99.6)] }), ['not-tied:hydro 2026-12-14'], 500.8],
+  ['a short debit with a ledger predecessor counts once beside the reserve', '2026-12-15', shape({ since: [...PAST,
+    paid('2026-12-14', 99.6, { id: 691001, pending: true }),
+    paid('2026-12-14', 99.6, { raw: { pending_transaction_id: 691001 } })] }), ['not-tied:hydro 2026-12-14'], 600.4],
   ['a posted and a pending piece, the shop sells nothing else: together they pay it, the posted piece alone does not', '2026-12-15',
     shape({ before: SUMMER, since: [...PAST, paid('2026-12-14', 60), pending(40)] }), ['not-tied:hydro 2026-12-14'], 700],
   ['a sister bill at the same shop paid this much in summer: it fits both and settles neither', '2026-12-10', { bills: [{ ...monthly('hydro', 14, 100, ITEM), firstDue: '2026-10-14' },

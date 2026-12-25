@@ -165,24 +165,39 @@ console.log('3b. End to end: Forecast publishes the flag, the page obeys it');
   ok(rows.length > 0, 'and the page lists the rows');
   ok(rows.reduce((s, r) => s + centsOf(r.amount), 0) === Math.round(good.row.spent * 100), 'the listed cents equal the published Spent (independent sum)');
   ok(base.row.reconMatchesSpent === true, 'a plain whole-cent case also reconciles');
-  // Pending copies of a posted purchase, through Forecast's own matching (same date, account, amount and name).
-  const twin = estimated => {
+  // Dec 17 / #2570: unlinked same-day cash look-alikes count separately (22.99 + 22.99 = 45.98); an observer-flagged pair counts 22.99 once.
+  const payload = fx.payload();
+  const purchase = payload.transactions.find(row => row.id === 92007);
+  purchase.plaid_metadata = { transaction_id: 'invented-store-post', pending_transaction_id: 'invented-store-auth' };
+  payload.transactions.push({ ...purchase, id: 92008, is_pending: true, status: 'pending',
+    plaid_metadata: { transaction_id: 'invented-store-auth' } });
+  const linkedData = require('../scripts/live-plan').fromObservation({
+    data: fx.canonical(), payload, accountMap: fx.map, identity: fx.identity,
+  }).data;
+  const linkedView = F.recommend(linkedData.plan, fx.AS_OF, Snap.pageOptions(linkedData, null))
+    .payPeriodViews.find(x => x.timelineRole === 'current');
+  const linkedOther = linkedView.householdBudget.find(row => row.otherSpending);
+  ok(linkedOther.spent === 22.99, 'a bank-linked pending and posted pair spends 22.99 once', String(linkedOther.spent));
+  const twin = ({ flagged = false, estimated = false } = {}) => {
     const data = fx.served(); const packet = data.liveOverlay.currentPeriodActuals;
     const posted = packet.transactions.find(x => x.id === 'tx-7');
+    if (flagged) posted.pendingPostedDuplicate = true;
     if (estimated) posted.distinctPendingId = 'tx-7p';
-    packet.transactions.push({ ...posted, id: 'tx-7p', pending: true, pendingTreatment: 'pending', savingsPostingEvidence: 'pending' });
+    packet.transactions.push({ ...posted, id: 'tx-7p', pending: true, pendingTreatment: 'pending', savingsPostingEvidence: 'pending', ...(flagged ? { pendingPostedDuplicate: true } : {}) });
     const rec = F.recommend(data.plan, fx.AS_OF, Snap.pageOptions(data, null));
     const v = rec.payPeriodViews.find(x => x.timelineRole === 'current');
     return { v: JSON.parse(JSON.stringify(v)), row: v.householdBudget.find(r => r.otherSpending) };
   };
-  const dup = twin(false), dupRows = show(dup);
+  const dup = twin({ flagged: true }), dupRows = show(dup);
   ok(dup.row.recon.length === 2 && dup.row.recon.some(r => r.pending === true && r.pendingPostedDuplicate === true && r.pendingAmountEstimated !== true),
-    'Forecast publishes the suppressed pending twin in recon (not counted in Spent)');
-  ok(dup.row.reconMatchesSpent === true && dupRows.length === 1, 'the sheet lists the posted purchase once, not its pending twin', String(dupRows.length));
+    'Forecast publishes the suppressed observer-flagged pending twin in recon (not counted in Spent)');
+  ok(dup.row.reconMatchesSpent === true && dupRows.length === 1, 'the sheet lists the posted purchase once, not its flagged pending twin', String(dupRows.length));
   ok(dupRows.reduce((s, r) => s + centsOf(r.amount), 0) === Math.round(dup.row.spent * 100), 'and the listed cents equal the published Spent');
-  const est = twin(true), estRows = show(est);
-  ok(est.row.recon.some(r => r.pending === true && r.pendingAmountEstimated === true), 'Forecast keeps a linked pending amount as an estimate and counts it');
-  ok(est.row.reconMatchesSpent === true && estRows.length === 2, 'the sheet lists both rows', String(estRows.length));
+  const unlinked = twin(), unlinkedRows = show(unlinked);
+  ok(unlinked.row.reconMatchesSpent === true && unlinkedRows.length === 2, 'unlinked same-day cash look-alikes both count and list (2 x posted)', String(unlinkedRows.length));
+  ok(unlinkedRows.reduce((s, r) => s + centsOf(r.amount), 0) === Math.round(unlinked.row.spent * 100), 'and their listed cents equal the published Spent');
+  const est = twin({ estimated: true }), estRows = show(est);
+  ok(est.row.reconMatchesSpent === true && estRows.length === 2, 'the sheet lists both distinct-authorization rows', String(estRows.length));
   ok(estRows.reduce((s, r) => s + centsOf(r.amount), 0) === Math.round(est.row.spent * 100), 'and the listed cents equal the published Spent');
 }
 

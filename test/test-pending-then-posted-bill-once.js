@@ -56,13 +56,16 @@ const FILLED = () => [
   H.lm({ id: ++nextId, date: '2026-10-11', amount: 100, account: 'chequing-b', payee: 'Invented diner', category: 'Restaurants' }),
 ];
 
-function serve(txs, asOf = '2026-10-17', { filled = true } = {}) {
+function serve(txs, asOf = '2026-10-17', { filled = true, history = [], item = null } = {}) {
   const w = H.baseWorld(asOf);
   w.debts = withInventedCards(w.asOf, w.debts || []);
   w.windowStart = '2026-10-01';
   w.bills = [{ id: 'hydro', label: 'Invented hydro', amount: 100, frequency: 'monthly', day: 15, firstDue: '2026-09-15',
     confidence: 'confirmed', payingAccount: 'chequing-a', householdObligation: true }];
-  w.identityRules = w.identityRules.concat([{ eventId: 'hydro', payeePattern: 'Invented Hydro', atlasAccountId: 'chequing-a', direction: 'debit' }]);
+  if (history.length) w.amountHistory = { transactions: history };
+
+  w.identityRules = w.identityRules.concat([{ eventId: 'hydro', payeePattern: 'Invented Hydro', atlasAccountId: 'chequing-a', direction: 'debit',
+    ...(item == null ? {} : { lunchMoneyRecurringIds: [String(item)] }) }]);
   w.transactions = [H.lm({ id: ++nextId, date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a',
     payee: 'Invented employer' }), ...(filled ? FILLED() : []), ...txs];
   H.productionOpening(w);
@@ -124,12 +127,26 @@ console.log('2. Pending Oct 13, posted Oct 15 (the due date), no provider link: 
   ok(cautiousOnce(s), 'claim stays classified-incomplete; Other reads the 100 once, an estimate', JSON.stringify([s.claim, s.other.spent, s.other.trust]));
 }
 
-console.log('3. The same class on one day: pending and posted Oct 17, no provider link');
+console.log('3. Unlinked same-day debits with and without bill recognition');
 {
-  const s = serve([debit('2026-10-17', { pending: true }), debit('2026-10-17')]);
-  ok(s.balance === 800, 'balance 800 (the pair spent once), never 700', String(s.balance));
-  ok(pairOnce(s), 'one possible-duplicate pair counted once; neither row held (bare rule: same-day pair, no copy); both listed');
-  ok(s.claim === 'classified-incomplete', 'claim stays classified-incomplete', s.claim);
+  // Dec 25, 2026: without qualifying bill evidence or a link, both debits count: 1400 - 400 - 100 reserve - 100 - 100 = 700.
+  const posted = debit('2026-10-17');
+  const s = serve([debit('2026-10-17', { pending: true }), posted]);
+  ok(s.balance === 700 && s.remaining === 100 && s.bill.status === 'still due', 'both debits count beside the $100 reserve', String(s.balance));
+  ok(s.rows.length === 2 && s.rows.every(row => !row.duplicate && !row.copy && spentRow(row))
+    && s.other.spent === 200 && s.claim === 'classified-incomplete', 'both rows appear as Other spending');
+  const after = serve([posted], '2026-10-18');
+  ok(after.balance === 800 && after.remaining === 100 && after.other.spent === 100,
+    'the figure returns to 800 as soon as the pending row disappears', String(after.balance));
+  for (const [name, known, options] of [
+    ['payment history', debit('2026-10-15'), { history: [debit('2026-09-15')] }],
+    ['recurring item', { ...debit('2026-10-15'), recurring_id: 991020 }, { item: 991020 }],
+  ]) {
+    const pair = serve([debit(known.date, { pending: true }), known], '2026-10-17', options);
+    ok(pair.balance === 900 && pair.remaining === 0 && pair.paid.length === 1 && pair.other.spent === 0,
+      'recognized by ' + name + ': $1400 - $400 - $100 = $900', JSON.stringify([pair.balance, pair.remaining, pair.paid, pair.other.spent]));
+    ok(pendingCopy(pair), 'recognized by ' + name + ': the pending row is the bill payment copy');
+  }
 }
 
 console.log('4. A genuine second charge still deducts, never vanishes');

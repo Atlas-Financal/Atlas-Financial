@@ -8749,7 +8749,10 @@ function collapsePendingPostedBySettlementIdentity(transactions, asOf, opts) {
   const localCardGroups = [];
   for (const pend of pending) {
     for (const post of posted) {
-      if (!directedPlaidSettlementMate(post, pend)) continue;
+      const ledgerMate = isTrustworthyTransactionId(post.pendingTransactionId)
+        && String(post.pendingTransactionId) === String(pend.providerTransactionId)
+        && (!plaidPendingTransactionIdOf(post) || plaidPendingTransactionIdOf(post) === String(post.pendingTransactionId));
+      if (!ledgerMate && !directedPlaidSettlementMate(post, pend)) continue;
       if (!sameNativeSettlementAccount(pend, post)) {
         accountConflicts.add(pend);
         accountConflicts.add(post);
@@ -8946,9 +8949,10 @@ function flagUnresolvedPendingPostedDuplicates(transactions, asOf, opts, predece
       distinctPendingByPosted.set(posted[0], pendings[0]);
       continue;
     }
-    // No directed settlement survived collapse. Similar card debits
-    // alone do not establish a replacement. Leave income checks intact.
-    if (opts?.accountMap && atlasAccountRole(mappingFor(opts.accountMap, pendings[0].providerAccountId)) === 'revolving-credit'
+    // #2570: no directed settlement survived collapse. Similar card or cash
+    // debits alone do not establish a replacement. Leave income checks intact.
+    const role = opts?.accountMap ? atlasAccountRole(mappingFor(opts.accountMap, pendings[0].providerAccountId)) : null;
+    if ((role === 'revolving-credit' || role === 'household-cash')
       && lunchMoneyDebitAmount(pendings[0].amount) > 0
       && [pendings[0], posted[0]].every(row => !row.pendingPostedAmbiguous && !row.contradictoryEvidence)) continue;
     pendings[0].pendingPostedDuplicate = true;
@@ -10585,6 +10589,22 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     const pendingId = existingLocalId(providerId);
     if (pendingId && pendingId !== posted.id && emittedIds.has(pendingId)) posted.distinctPendingId = pendingId;
   }
+  // A recognized bill can retain its authorization after posting, even on another paying account.
+  const billMate = (row, pending) => {
+    const raw = providerRowOfEmitted.get(row), key = pendingPostedSurfaceKey(raw, { accountMap: mapDoc });
+    if (!key || row.pendingPostedAmbiguous || row.contradictoryEvidence || row.distinctPendingId) return null;
+    const family = txs.filter(other => {
+      const src = providerRowOfEmitted.get(other);
+      return src && src.providerAccountId === raw.providerAccountId && other.currency === row.currency
+        && other.date <= asOf && Math.abs(Forecast.diffDays(row.date, other.date)) <= 3
+        && pendingPostedSurfaceKey({ ...src, date: raw.date }, { accountMap: mapDoc }) === key;
+    });
+    const other = family.find(tx => tx !== row);
+    return family.length === 2 && other.pending === pending && (!pending || other.savingsPostingEvidence === 'pending')
+      && !other.pendingPostedAmbiguous
+      && !other.contradictoryEvidence && !other.distinctPendingId && !other.coverageCurrencyConflict
+      && !row.coverageCurrencyConflict && (pending ? other.date <= row.date : row.date <= other.date) ? other : null;
+  };
   const representedActuals = [];
   const linkedLocalIds = new Set();
   // CORE1-r4 R4 (B4): local ids of payments settled by addRecurringVerifiedBillHits (internal to this pass).
@@ -10610,6 +10630,18 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       localIds.push(localId);
     }
     if (localIds.length) {
+      if (row.sortedPending && localIds.length === 1 && !(candidate.tiedShort?.usual > 1)) {
+        const pending = txs.find(tx => tx.id === localIds[0]);
+        const raw = providerRowOfEmitted.get(pending);
+        const posted = raw && !(lastBillVerification(raw.notes || raw.note) ?? exactBillVerifiedTag(raw.tags)) ? billMate(pending, false) : null;
+        if (hasPostedReceipt(posted) && !linkedLocalIds.has(posted.id) && Math.abs(Forecast.diffDays(row.date, posted.date)) <= 3) {
+          Object.assign(pending, { pendingBillCopy: true, pendingPostedDuplicate: true });
+          localIds[0] = posted.id;
+          row.postedOn = posted.date;
+          delete row.pending;
+          delete row.sortedPending;
+        }
+      }
       row.transactionId = localIds[0];
       if (localIds.length > 1) row.transactionIds = localIds;
       for (const localId of localIds) linkedLocalIds.add(localId);
@@ -10773,24 +10805,12 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   for (const tx of txs) {
     if (tx && linePayments.has(tx.id) && !disputed.has(tx.id)) Object.assign(tx, { cardPaymentNoteDestination: linePayments.get(tx.id), cardPaymentNoteByAmount: true, cardPaymentCreditPair: true });
   }
-  // CORE1-r4 R4, B4 (tech lead, B4C): once the posted row of a same-day pending/posted pair is the payment of a plan bill,
-  // settled by the bill's own reviewed recurring item and marked bill verified (addRecurringVerifiedBillHits), the pending
-  // row is that payment's pending copy: the pendingBillCopy treatment, as pendingBillCopyIds gives a Bills-account copy.
-  // The posted payment counts once, in Bills; the pending copy stays listed as a possible replacement, never spent and
-  // never dropped; the posted payment is not flagged. Exactly one such pending row (same account, date, currency and
-  // amount to the cent, not ambiguous, not contradicted, not itself represented) and no second posted row in the pair;
-  // anything else is left as it was.
+  // A verified item can name a payment from outside the account in the bill's payee rule.
   for (const posted of txs) {
-    if (!posted || posted.pending === true || posted.representedBill !== true || posted.pendingPostedDuplicate !== true
-      || posted.pendingPostedAmbiguous === true || posted.contradictoryEvidence === true
-      || !recurringVerifiedLocalIds.has(posted.id)) continue;
-    const sameCharge = row => row && row !== posted && row.pendingPostedDuplicate === true
-      && row.atlasAccountId === posted.atlasAccountId && row.date === posted.date && row.currency === posted.currency
-      && Math.abs(Number(row.amount) - Number(posted.amount)) <= IDENTITY_AMOUNT_EPSILON;
-    const copies = txs.filter(row => sameCharge(row) && row.pending === true && row.pendingPostedAmbiguous !== true
-      && row.contradictoryEvidence !== true && row.representedBill !== true);
-    if (copies.length !== 1 || txs.some(row => sameCharge(row) && row.pending !== true)) continue;
-    copies[0].pendingBillCopy = true;
+    if (!hasPostedReceipt(posted) || !posted.representedBill || !(posted.billVerifiedNote || recurringVerifiedLocalIds.has(posted.id))) continue;
+    const copy = billMate(posted, true);
+    if (!copy || copy.representedBill) continue;
+    Object.assign(copy, { pendingBillCopy: true, pendingPostedDuplicate: true });
     posted.pendingPostedDuplicate = false;
   }
   // C1: a raw dated row with an unreadable amount that the collapsed pass

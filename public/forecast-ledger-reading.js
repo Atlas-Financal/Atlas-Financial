@@ -187,9 +187,9 @@
     for (const [key, pendings] of pendingByKey) {
       const posted = postedByKey.get(key) || [];
       if (pendings.length !== 1 || posted.length !== 1) continue;
-      // Dec 17: unlinked card debits count separately. Preserve the
-      // duplicate check for receipts, cash, bills and conflicting evidence.
-      if (!forHoldRelease && [pendings[0], posted[0]].every(tx => tx.accountRole === 'revolving-credit'
+      // Dec 17 / #2570: unlinked card and cash debits count separately. Preserve
+      // the duplicate check for receipts, bills, proven copies and conflicting evidence.
+      if (!forHoldRelease && [pendings[0], posted[0]].every(tx => (tx.accountRole === 'revolving-credit' || tx.accountRole === 'household-cash')
         && tx.amount > 0 && !tx.pendingPostedDuplicate && !tx.pendingPostedAmbiguous
         && !tx.contradictoryEvidence && !tx.representedBill && !tx.pendingBillCopy)) continue;
       // A different authorization can be a reissue of the same purchase.

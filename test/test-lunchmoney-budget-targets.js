@@ -234,11 +234,10 @@ console.log('8. The essential cash reserve uses the same cycle-start budget as t
     `and the Budget period prints October's ${paydayOf(300)}`, String(oct23 && row(oct23, 'household').planned));
 }
 
-console.log('9. A carried budget with a possible-duplicate Spent keeps both estimates (Codex P2)');
+console.log('9. A carried budget keeps its estimate beside unlinked spending');
 {
   const H = require('./acceptance/harness.js');
-  // Invented look-alike pair (the test-pending-lookalike setup): a pending
-  // and a posted 6.50 cafe purchase with different authorizations.
+  // Dec 25, 2026: unlinked purchases count separately, 6.50 + 6.50 = 13.00. The carried 300 target is 137.99 per payday.
   const cafe = { date: '2026-10-11', amount: 6.5, category: 'Restaurants', payee: 'Invented cafe' };
   const w = H.baseWorld();
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
@@ -253,10 +252,10 @@ console.log('9. A carried budget with a possible-duplicate Spent keeps both esti
   const period = (view.calendarPeriods || []).find(p => p.id === 'this-pay-period');
   const eating = row(period, 'restaurants');
   ok(eating && near(eating.planned, paydayOf(300)) && near(eating.spent, 13),
-    `positive control: restaurants carries ${paydayOf(300)} and spent 13 (two possible duplicates)`, JSON.stringify(eating && [eating.planned, eating.spent]));
-  ok(eating && eating.trust === 'estimated' && eating.plannedTrust === 'estimated' && eating.spentTrust === 'estimated'
+    `positive control: restaurants carries ${paydayOf(300)} and spends 13 across both purchases`, JSON.stringify(eating && [eating.planned, eating.spent]));
+  ok(eating && eating.trust === 'estimated' && eating.plannedTrust == null && eating.spentTrust == null
     && eating.estimateReason === 'lunch-money-budget-carried-forward',
-    'the plan stays estimated (never calculated), Spent is estimated, and the carry-forward reason is kept',
+    'the carried plan keeps its estimate and reason while Spent counts both purchases',
     JSON.stringify(eating && { trust: eating.trust, plannedTrust: eating.plannedTrust, spentTrust: eating.spentTrust, reason: eating.estimateReason }));
   const missingPlan = F.withLunchMoneyBudgets(data.plan, { ...BLOCK, byRow: {
     restaurants: { status: 'unavailable', reason: 'group-id-missing' },
@@ -267,11 +266,19 @@ console.log('9. A carried budget with a possible-duplicate Spent keeps both esti
   ok(missing.spent === 13 && missing.planned === null && missing.remaining === null
     && missingPeriod.budgetProgress.household.planned.amount === null,
     'The Stack keeps observed spending and withholds the missing target and dependent total');
-  // Without the carry, the incumbent possible-duplicate tag is unchanged.
+  // A separately configured target does not change which debits count.
   const plainView = F.recommend(data.plan, data.meta.asOf, { currentPeriodActuals: packet, debts: data.debts }).defaultView;
   const plain = row((plainView.calendarPeriods || []).find(p => p.id === 'this-pay-period'), 'restaurants');
-  ok(plain && plain.plannedTrust === 'calculated' && plain.estimateReason === 'possible-duplicate' && plain.spentTrust === undefined,
-    'without a carried budget the possible-duplicate tag is exactly as before', JSON.stringify(plain && [plain.plannedTrust, plain.estimateReason]));
+  ok(plain && plain.spent === 13 && plain.plannedTrust == null && plain.estimateReason == null && plain.spentTrust == null,
+    'without a carried budget both debits still count without a duplicate estimate',
+    JSON.stringify(plain && [plain.spent, plain.plannedTrust, plain.estimateReason]));
+  w.transactions[1].plaid_metadata.pending_transaction_id = 'invented-cafe-visible-auth';
+  const linked = H.dataOf(w);
+  const linkedView = F.recommend(F.withLunchMoneyBudgets(linked.data.plan, block, linked.data.meta.asOf), linked.data.meta.asOf,
+    { currentPeriodActuals: linked.packet, debts: linked.data.debts }).defaultView;
+  const linkedRow = row(linkedView.calendarPeriods.find(p => p.id === 'this-pay-period'), 'restaurants');
+  ok(linkedRow?.spent === 6.5 && near(linkedRow.planned, 137.99) && linkedRow.trust === 'estimated' && linkedRow.estimateReason === 'lunch-money-budget-carried-forward',
+    'a linked pair spends 6.50 once and keeps the carried target at 137.99', JSON.stringify(linkedRow && [linkedRow.spent, linkedRow.planned]));
 }
 
 console.log('10. The monthly Budget view tags a carried budget estimated too');

@@ -149,8 +149,12 @@ add('control: same id from the other account: never ticked', () => {
 add('control: pending in one account, posted in the other: not ticked', () => {
   notPaid(read([row({ id: 910, pending: true, account: 'chequing-b' }), row({ id: 910 })]), 'moved account');
 });
-add('control: two different ids (lingering twin), category only: not ticked, counted once', () => {
-  notPaid(read([row({ id: 3041, pending: true }), row({ id: 3042 })]), 'two ids');
+add('control: same-day unlinked debits keep the pending bill evidence and posted spending', () => {
+  // Dec 25, 2026: unlinked rows stay separate. The pending 90 sits on the bill reserve and the posted 90 is Other, so 1400 - 90 - max(400, 90) = 910.
+  assert.deepEqual(read([row({ id: 3041, pending: true }), row({ id: 3042 })]), {
+    surplus: 910, paid: false, evidence: 'pending', actual: null, status: 'pending', remaining: 90, billsPaid: 0, otherSpent: 90,
+  });
+  notPaid(read([row({ id: 3041, pending: true }), row({ id: 3042, raw: { pending_transaction_id: 3041 } })]), 'linked pair', 90);
 });
 
 

@@ -61,18 +61,17 @@ check('two equal purchases with different authorizations stay visible as estimat
   }
   for (const actuals of [packet, JSON.parse(replay)]) {
     const eating = budgetRows(actuals)('restaurants');
-    // If both purchases are separate: 6.50 + 6.50 = 13.00. From 100 leaves 87.
+    // Dec 17 / #2570: unlinked same-day cash look-alikes stay separate: 6.50 + 6.50 = 13.00, 100 - 13.00 = 87.00.
     assert.equal(eating.spent, 13);
     assert.equal(eating.remaining, 87);
-    assert.equal(eating.trust, 'estimated');
-    assert.equal(eating.plannedTrust, 'calculated');
-    assert.equal(eating.estimateReason, 'possible-duplicate');
+    assert.equal(eating.trust, undefined);
+    assert.equal(eating.estimateReason, undefined);
     assert.equal(eating.recon.length, 2);
-    assert.ok(eating.recon.every(row => row.pendingPostedDuplicate === true));
+    assert.ok(eating.recon.every(row => row.pendingPostedDuplicate !== true));
   }
   posted.distinctPendingId = 'tx-999';
-  assert.equal(budgetRows(packet)('restaurants').spent, 6.5,
-    'a reference to another row leaves only the posted amount in the estimate');
+  assert.equal(budgetRows(packet)('restaurants').spent, 13,
+    'without a bank replacement link, both same-day cash purchases still count (6.50 + 6.50 = 13.00)');
 });
 
 check('a directed replacement drops its authorization and takes the posted amount once', () => {
@@ -89,18 +88,17 @@ check('a re-issued authorization leaves stale pending spending visibly estimated
   for (const actuals of [packet, JSON.parse(JSON.stringify(packet))]) {
     const period = periodFor(actuals);
     const eating = period.householdBudget.find(r => r.id === 'restaurants');
-    // One purchase: 6.50 posted. The stale 6.50 authorization can add to
-    // the estimate (13.00, leaving 87.00 of 100), with no second confirmed debit.
+    // Dec 17 / #2570: directed collapse drops reissued auth; unlinked stale 6.50 + posted 6.50 = 13.00, 100 - 13.00 = 87.00.
     assert.deepEqual([eating.spent, eating.remaining, eating.trust, eating.estimateReason],
-      [13, 87, 'estimated', 'possible-duplicate']);
+      [13, 87, undefined, undefined]);
     assert.deepEqual(eating.recon.map(row =>
       [row.amount, row.pending, row.pendingPostedDuplicate, row.pendingAmountEstimated === true]),
-    [[6.5, true, true, true], [6.5, false, true, false]]);
+    [[6.5, true, false, false], [6.5, false, false, false]]);
     const actual = period.budgetProgress.household.actual;
     assert.deepEqual([actual.amount, actual.trust, actual.includesPending], [13, 'estimated', true]);
     const action = F.currentPeriodAction(data.plan, data.meta.asOf, { currentPeriodActuals: actuals, debts: data.debts });
     const commitment = action.categories.find(row => row.id === 'restaurants');
-    assert.deepEqual([commitment.posted, commitment.pending, commitment.committed], [6.5, 0, 6.5]);
+    assert.deepEqual([commitment.posted, commitment.pending, commitment.committed], [6.5, 6.5, 13]);
   }
 });
 
@@ -110,11 +108,9 @@ check('the same uncertainty reaches Other spending and the reserve that uses its
   })));
   const period = periodFor(packet);
   const other = period.householdBudget.find(row => row.otherSpending);
-  // With no Other target, 6.50 posted + 6.50 possible pending gives an
-  // estimated 13.00 Other spent. RP-BILLS rule 3.7 (one Budget pot, max(budgeted, spent)): the pot is
-  // max(300.00 + 100.00, 13.00) = 400.00, so the hold is 400, not 400 + 13 = 413; the estimate still marks it.
-  assert.deepEqual([other.spent, other.trust, other.estimateReason], [13, 'estimated', 'possible-duplicate']);
-  assert.deepEqual([period.budgetHold, period.budgetHoldTrust], [400, 'estimated']);
+  // Dec 17 / #2570: unlinked same-day cash rows count separately (6.50 + 6.50 = 13.00); one pot max(400, 13) = 400.
+  assert.deepEqual([other.spent, other.trust, other.estimateReason], [13, undefined, undefined]);
+  assert.deepEqual([period.budgetHold, period.budgetHoldTrust], [400, null]);
 });
 
 check('missing, malformed or conflicting predecessors leave the look-alike unresolved', () => {
@@ -128,12 +124,12 @@ check('missing, malformed or conflicting predecessors leave the look-alike unres
     { ...different, raw: { ...different.raw, plaidMetadata: { pending_transaction_id: independentAuth } } },
   ]) {
     const eating = rows([pendingCafe, posted])('restaurants');
-    // Pending remains listed but unconfirmed. Posted 6.50 leaves 93.50.
-    assert.equal(eating.spent, 6.5);
-    assert.equal(eating.remaining, 93.5);
-    assert.equal(eating.estimateReason, 'possible-duplicate');
+    // Dec 17 / #2570: without a valid bank link both same-day cash rows count: 6.50 + 6.50 = 13.00, 100 - 13.00 = 87.00.
+    assert.equal(eating.spent, 13);
+    assert.equal(eating.remaining, 87);
+    assert.equal(eating.estimateReason, undefined);
     assert.equal(eating.recon.length, 2);
-    assert.ok(eating.recon.every(row => row.pendingPostedDuplicate === true));
+    assert.ok(eating.recon.every(row => row.pendingPostedDuplicate !== true));
   }
 });
 
@@ -141,21 +137,21 @@ check('a directed ID cannot collapse an authorization when the other row has unk
   const directed = postedCafe(independentAuth);
   const { packet, budgetRows } = observation([pendingCafe, { ...directed, raw: { ...directed.raw, is_pending: null } }]);
   assert.deepEqual(packet.transactions.filter(row => row.amount === 6.5).map(row => [row.savingsPostingEvidence, row.pendingPostedDuplicate]),
-    [['pending', true], ['unknown', true]]);
+    [['pending', false], ['unknown', false]]);
   assert.equal(budgetRows(packet)('restaurants').spent, null, 'neither row proves a posted total');
 });
 
 check('a pending look-alike tags its category spent estimated and keeps both rows listed', () => {
+  // Dec 17 / #2570: unlinked same-day cash look-alikes stay separate: 6.50 + 6.50 = 13.00, 100 - 13.00 = 87.00.
   const row = rows([cafe, { ...cafe, pending: true }]);
   const eating = row('restaurants');
-  assert.equal(eating.spent, 6.5, 'the posted side counts once');
-  assert.equal(eating.remaining, 93.5);
-  assert.equal(eating.trust, 'estimated');
-  assert.equal(eating.plannedTrust, 'calculated', 'the plan keeps its own trust');
-  assert.equal(eating.estimateReason, 'possible-duplicate');
+  assert.equal(eating.spent, 13, 'both unlinked same-day rows count');
+  assert.equal(eating.remaining, 87);
+  assert.equal(eating.trust, undefined);
+  assert.equal(eating.estimateReason, undefined);
   assert.equal(eating.hold, 100, 'the hold keeps the plan');
   assert.deepEqual(eating.recon.map(r => [r.amount, r.pending === true, r.pendingPostedDuplicate === true]),
-    [[6.5, false, true], [6.5, true, true]]);
+    [[6.5, false, false], [6.5, true, false]]);
   const groceries = row('groceries');
   assert.equal(groceries.spent, 0, 'an unrelated category keeps its precise spent');
   assert.equal(groceries.trust, undefined);
@@ -196,7 +192,7 @@ check('consecutive days: a look-alike on Oct 11 does not mark a different-day pu
     { date: '2026-10-12', amount: 20, category: 'Groceries', payee: 'Invented grocer' }]);
   assert.equal(row('groceries').spent, 20);
   assert.equal(row('groceries').trust, undefined, 'unrelated category stays precise');
-  assert.equal(row('restaurants').trust, 'estimated');
+  assert.equal(row('restaurants').spent, 13);
 });
 check('fixed context: the same input observed twice publishes identical rows', () => {
   const input = [cafe, { ...cafe, pending: true }];

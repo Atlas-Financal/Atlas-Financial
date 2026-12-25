@@ -494,6 +494,18 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
   // A sent e-transfer that the bank still shows as pending can post or vanish: a close waits for it, under an old word (below).
   if (kind === 'closing' && Array.isArray(packet?.transactions) && packet.transactions.some(tx => pendingCloseTransfer(tx)
       && tx.date >= period.start && tx.date <= period.end)) add('evidence:reconciliation-unresolved');
+  // #2570: an unlinked pending debit beside an equal same-shop/day posted row can still vanish as a copy: a close waits for it.
+  if (kind === 'closing' && Array.isArray(packet?.transactions)) {
+    const keyOf = Forecast.classifyCurrentPeriodTransaction.spendDuplicateKey;
+    const postedKeys = new Set(packet.transactions.filter(tx => tx && tx.pending === false && tx.amount > 0
+      && ['household-cash', 'revolving-credit'].includes(tx.accountRole)).map(keyOf).filter(Boolean));
+    if (packet.transactions.some(tx => tx && tx.pending === true && tx.pendingPostedDuplicate !== true
+      && tx.pendingBillCopy !== true && tx.cardPendingExcess !== true && tx.amount > 0
+      && ['household-cash', 'revolving-credit'].includes(tx.accountRole)
+      && tx.date >= period.start && tx.date <= period.end && postedKeys.has(keyOf(tx)))) {
+      add('evidence:reconciliation-unresolved');
+    }
+  }
 
   const pub = publication || {};
   if (pub.operatingPlanUnavailable === true) add('publication:operating-plan-unavailable');
