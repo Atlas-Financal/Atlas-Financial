@@ -486,7 +486,13 @@
     // Earlier purchases Forecast counts or still has to confirm, with no amount left published: a $0 would be a guess.
     const unsettled = wholeTotal == null && (line.target?.priorPurchaseRepayment > 0
       || (line.target?.reasons || []).includes('previous-card-purchases-to-confirm'));
+    // #2496: the row prints all the money sent (creditDisplayKeys) instead of a smaller current-purchase repayment. While earlier purchases are
+    // still to be confirmed, some of that money may be theirs, so this period's spending less all of it could be too low: a dash.
+    const allSent = line.creditDisplay?.paid === 'paidBack' && !line.paidBack?.reasons?.length
+      && paidAmount(line[paidKey({ ...line, creditDisplay: null })]) != null;
+    const unconfirmed = allSent && wholeTotal == null && line.stillToPayBack?.reasons?.includes('previous-card-purchases-to-confirm') === true;
     const owing = own => {
+      if (unconfirmed) return { amount: null };
       const left = amountOf(own);
       if (!earlier && !over) {
         // The total included earlier purchases a payment has since reached: what is left of it is still owed.

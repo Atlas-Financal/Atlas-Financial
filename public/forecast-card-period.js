@@ -2419,6 +2419,12 @@
         && back.amount >= 0 && ['calculated', 'estimated'].includes(back.trust) && Array.isArray(back.reasons)
         && back.reasons.every(reason => NO_CARD_DOUBT.includes(reason))) paid = 'paidBack';
     }
+    // #2496: the same while the current-purchase repayment is below what was bought, and more posted money was sent to this card without a
+    // doubt (the minimum's part, or for an earlier balance). With or without a pending credit; never where the
+    // card's activity carries the date of an older reading.
+    if (paid === 'currentPurchaseRepayment' && line.activityObservedAt == null && line.paidBack?.trust === 'calculated'
+      && line.paidBack.reasons?.length === 0 && displayAmount(line[paid]) < displayAmount(line[spent])
+      && displayAmount(line.paidBack) > displayAmount(line[paid])) paid = 'paidBack';
     // A payment that names this card counts from the day the bank shows it, pending too (OD-056, OD-089). Print only: the minimum stays
     // unpaid until it posts (OD-088), and nothing that decides money reads this.
     const own = Array.isArray(line.paidBack?.reasons) ? line.paidBack.reasons.filter(reason => !NO_CARD_DOUBT.includes(reason)) : [];
