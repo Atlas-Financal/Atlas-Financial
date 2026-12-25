@@ -169,7 +169,7 @@ async function play(extraRows, opts = {}) {
   const refS = driver.session();
   const timS = driver.session();
   const byDay = {};
-  for (const day of DAYS) {
+  for (const day of opts.days || DAYS) {
     const fin = day >= '2027-01-01';
     const r = await refS.refresh(...step(day, 12), 'ok', true);
     await timS.refresh(...step(day, 12), 'ok', false);
@@ -351,6 +351,94 @@ const CASES = {
     assert.equal(d['2027-01-05'].fin, 1400, 'page returns to 1400 once pending copy gone and wait ends');
     const firstSave = saver => Object.keys(d).find(day => d[day][saver]?.amount != null);
     return { d, note: `firstSave=${firstSave('ref')}/${firstSave('tim')} run=${d['2026-12-30'].run} jan1save=${d['2027-01-01'].ref?.amount ?? 'wait'} jan4save=${d['2027-01-04'].ref?.amount}/${d['2027-01-04'].tim?.amount} jan5fin=${d['2027-01-05'].fin}` };
+  },
+  async '5c: second purchase still pending Jan 1, absent Jan 2, posts Jan 3'() {
+    // 2026-12-25, #2570. Two unlinked purchases count twice. The second has its own linked posting
+    // after a gap in the bank list. Neither saver can freeze 1400 in the gap: 2000 - 200 - 300 - 40 - 60 - 60 = 1340.
+    for (const [acct, noNative] of [['chequing-b', false], ['travelvisa', false], ['travelvisa', true]]) {
+      const rows = f4Rows(acct, '5c', { linkedPost: true });
+      // Check the original pair and a card control without a bank reference for the first charge.
+      if (noNative) delete rows.find(r => r.id === 901).plaid;
+      rows.find(r => r.id === 903).from = '2027-01-03';
+      const d = await play(rows);
+      assert.equal(d['2026-12-31'].run, 1340);
+      for (const saver of ['ref', 'tim']) {
+        if (acct === 'travelvisa') {
+          assert.equal(d['2027-01-01'][saver]?.amount, 1340, 'the same lower Visa close as main');
+          assert.deepEqual(d['2027-01-02'][saver], d['2027-01-01'][saver]);
+        } else {
+          assert.equal(d['2027-01-01'][saver], null, acct + ': unresolved pair');
+          assert.equal(d['2027-01-02'][saver], null, acct + ': still missing');
+        }
+        assert.equal(d['2027-01-03'][saver]?.amount, 1340, acct + ': both posted');
+        assert.equal(d['2027-01-05'][saver]?.amount, 1340);
+        assert.equal(d['2027-01-05'][saver]?.count, 1);
+      }
+    }
+    return { note: 'both savers save 1340 once, waiting for the unresolved cash pair' };
+  },
+  async '5d: Visa retains both full card charges when one disappears until Jan 5'() {
+    // 2026-12-25 #2570: main saved 4000 - 45 - 550 - 59 - 59 = 3287 on Jan 1. A proved link
+    // for the second purchase arrives on Jan 5. Until then a cancellation looks identical.
+    const grocery = (id, extra) => row(id, 'travelvisa', '2026-12-30', 59, SHOP, 'Groceries', extra);
+    // 2026-12-25: the same 3287 is due when the first row has only a ledger ID.
+    for (const [returns, first] of [[true, 'first'], [false, 'first'], [true, null]]) {
+      const d = await play([
+        grocery(901, { plaid: first }),
+        grocery(902, { plaid: 'second', pending: true, gone: '2027-01-02' }),
+        ...(returns ? [grocery(903, { plaid: 'second-posted', pplaid: 'second', from: '2027-01-05' })] : []),
+      ], { pay: 4000, bill: 45, priorGroceries: 550 });
+      assert.equal(d['2026-12-31'].run, 3287);
+      for (const saver of ['ref', 'tim']) {
+        assert.equal(d['2027-01-01'][saver]?.amount, 3287);
+        // As on main, a genuine cancellation can leave the archive 59 low (3346 - 59 = 3287).
+        assert.deepEqual(d['2027-01-05'][saver], d['2027-01-01'][saver]);
+        assert.equal(d['2027-01-05'][saver]?.count, 1);
+      }
+    }
+    return { note: 'Visa saves 3287 once, cancellation limitation unchanged from main' };
+  },
+  async '5e: cross-date or merchantless pairs on cash and card wait'() {
+    // 2026-12-25 #2570: cannot lock in either 2000 - 200 - 300 - 40 - 60 = 1400
+    // or 1400 - 60 = 1340 until the second charge resolves.
+    for (const acct of ['chequing-b', 'travelvisa']) for (const dated of [true, false]) {
+      const d = await play([g40('chequing-a'),
+        row(901, acct, '2026-12-30', 60, dated ? SHOP : '', 'Groceries', { plaid: 'first' }),
+        row(902, acct, dated ? '2026-12-28' : '2026-12-30', 60, dated ? SHOP : '', 'Groceries',
+          { plaid: 'second', pending: true }),
+      ], { days: ['2026-12-31', '2027-01-01'] });
+      assert.equal(d['2027-01-01'].ref, null, acct + ': refresh must wait');
+      assert.equal(d['2027-01-01'].tim, null, acct + ': timer must wait');
+    }
+    return { note: 'both savers wait for both accounts' };
+  },
+  async '5f: conflict or missing receipt on either card charge keeps the close waiting'() {
+    const History = require('../scripts/private-period-history'), Observer = require('../scripts/provider-observe');
+    // Examine this reason alone. In the control both 59 charges have full, distinct card evidence.
+    const waits = (side, flag) => {
+      const bankRows = ['first', 'second'].map(id => ({ providerAccountId: '2001', providerTransactionId: id,
+        plaidTransactionId: 'native-' + id, provider: 'lunchmoney' }));
+      const transactions = bankRows.map((row, i) => ({ id: row.providerTransactionId, pending: !!i,
+        accountRole: 'revolving-credit', atlasAccountId: 'travelvisa', originalDescriptionKnown: true,
+        originalMerchant: SHOP, currency: 'cad', date: '2026-12-30', amount: 59, coverageRef: Observer.cardCoverageReference(row) }));
+      const recon = transactions.map(tx => ({ id: tx.id, pending: tx.pending, amount: 59,
+        cardPurchaseCoverage: { status: 'awaiting-coverage', remaining: 59 } }));
+      if (flag === 'unproved') recon.splice(side, 1);
+      else if (flag === 'other predecessor') bankRows[side].pendingTransactionId = 'someone-else';
+      else if (flag === 'missing reference') delete transactions[side].coverageRef;
+      else if (flag === 'duplicate reference') transactions[side].coverageRef = transactions[1 - side].coverageRef;
+      else if (flag) transactions[side][flag] = true;
+      return History.sourceCompletenessFor({ kind: 'closing', period: PERIOD, bankRows, fetchedAt: '2027-01-01T17:00:00Z',
+        report: { currentPeriodActuals: { transactions }, obligationReconciliationReceipt: {
+          trusted: true, oneOccurrenceOneTransaction: true, noTransactionConsumedTwice: true, counts: { unverified: 0, ambiguous: 0 } } },
+        publication: { budgetProgress: { household: { actual: { completeness: 'complete', evidence: [{ recon }] } } } },
+      }).reasons.includes('evidence:reconciliation-unresolved');
+    };
+    assert.equal(waits(), false);
+    for (const side of [0, 1]) for (const flag of ['pendingPostedDuplicate', 'pendingPostedAmbiguous',
+      'contradictoryEvidence', 'coverageCurrencyConflict', 'unproved', 'other predecessor',
+      'missing reference', 'duplicate reference']) assert.equal(waits(side, flag), true, flag);
+    return { note: 'both charges need full, uncontradicted evidence' };
   },
   async '6: amounts 60 and 61 count as two'() {
     const d = await play([

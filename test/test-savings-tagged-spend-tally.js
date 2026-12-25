@@ -5,7 +5,7 @@ const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refun
 // The ledger's Paid (P = N + C - X) keeps its coverage/pending holds; the
 // plain tally (spent, no stronger than calculated) sums resolved tagged
 // purchases in the packet — posted and pending, a pending row counted once
-// with its posted twin by the observer — minus posted tagged refunds,
+// with a proved posted successor by the observer — minus posted tagged refunds,
 // through two weeks after the item's own date, and reaches the bar as
 // commitmentCost.taggedSpend even while Paid is withheld. It counts TAG
 // evidence only, labels pending purchases as pending, is withheld (never a
@@ -90,9 +90,16 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
     { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' },
     'a withheld tally reaches the bar as its own state: no amount, never zero');
 }
-{ // (c) pending with a posted twin counts once; pending alone counts as tally.
-  const twin = tagged([raw({ id: 'invented-pending', is_pending: true }), raw()]);
+{ // 2026-12-25 #2570: 12.34 + 12.34 = 24.68 in unlinked debits. Withhold the item until resolved.
+  const unresolved = ledgerOf(tagged([raw({ id: 'invented-pending', is_pending: true }), raw()]));
+  assert.deepEqual(unresolved.packet.savingsLinks.evidence.map(row => row.state), ['pending', 'posted']);
+  assert.deepEqual(unresolved.packet.transactions.map(tx => Math.round(tx.amount * 100)), [1234, 1234]);
+  const heldTwin = item(unresolved.ledger);
+  assert.deepEqual([heldTwin.paid.cents, heldTwin.spent.cents, heldTwin.reasons], [null, null, ['pending-twin-unresolved']]);
+  // A ledger link counts 12.34 once, leaving 60 - 12.34 = 47.66.
+  const twin = tagged([raw({ id: 'invented-pending', is_pending: true }), raw({ pending_transaction_id: 'invented-pending' })]);
   const twinLedger = ledgerOf(twin);
+  assert.equal(item(twinLedger.ledger).unpaid.cents, 4766);
   assert.equal(twinLedger.packet.savingsLinks.evidence.length, 1, 'the observer counts the twin once');
   assert.deepEqual([cents(item(twinLedger.ledger).paid), cents(item(twinLedger.ledger).spent)], [1234, 1234]);
   assert.equal(item(twinLedger.ledger).spent.pendingCents, 0, 'the posted twin is not also counted as pending');

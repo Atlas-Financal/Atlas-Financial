@@ -166,7 +166,17 @@ function postedReplacesPendingOnce() {
   assert.deepEqual(replaced.actuals, posted.actuals);
   assert.deepEqual([replaced.paid, replaced.paidTrust, replaced.surplus, replaced.billsEnd],
     [posted.paid, posted.paidTrust, posted.surplus, posted.billsEnd]);
-  assert.deepEqual(replaced.copies, [
+  // 2026-12-25 (#2570). The posted row explicitly replaces 81021. One $90 bill leaves
+  // $1,400 - $400 - $90 = $910. The $2,000 balance already includes it, leaving $1,600 after Budget.
+  assert.deepEqual(replaced.copies, posted.copies);
+
+  // Without a settlement link Atlas still recognises this one bill. Keep the marked copy as evidence.
+  const recognized = picture(world([POWER], [
+    debit({ pending: true, id: 81023, notes: 'bill paid: Invented power' }),
+    debit({ id: 81024, notes: 'bill paid: Invented power' }),
+  ]));
+  assert.deepEqual([recognized.paid, recognized.surplus, recognized.billsEnd], [90, 910, 1600]);
+  assert.deepEqual(recognized.copies, [
     { pending: true, copy: true, bill: false, amount: 90 },
     { pending: false, copy: false, bill: true, amount: 90 },
   ]);

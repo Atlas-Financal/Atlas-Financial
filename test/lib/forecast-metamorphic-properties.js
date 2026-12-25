@@ -5,8 +5,8 @@ const { isDeepStrictEqual } = require('node:util');
 const fc = require('fast-check');
 const Forecast = require('../../public/forecast');
 
-// Small integers/arrays shrink directly to a readable recipe. Each purchase is one
-// economic event, even when the feed shows both its pending and posted versions.
+// Small integers/arrays shrink directly to a readable recipe. The first purchase has
+// an equal pending row without a settlement link.
 const cents = fc.integer({ min: 1, max: 50000 });
 const purchases = fc.array(fc.record({
   cents, day: fc.integer({ min: 15, max: 20 }), pending: fc.boolean(),
@@ -89,11 +89,18 @@ function transactionOrder({ h, permutation }) {
   const indices = permutation.filter(i => i < rows.length);
   if (indices.every((n, i) => n === i)) indices.reverse();
   changed.opts.currentPeriodActuals.transactions = indices.map(i => rows[i]);
-  const expected = h.purchases.reduce((sum, purchase) => sum + purchase.cents, 0) / 100;
+  // 2026-12-25 #2570: unlinked 1 cent + 1 cent = 2 cents in either order. Linked, just 1 cent.
+  const once = h.purchases.reduce((sum, purchase) => sum + purchase.cents, 0);
+  const expected = (once + h.purchases[0].cents) / 100;
+  const linked = structuredClone(original);
+  linked.opts.currentPeriodActuals = require('./linked-cash-control')(linked.opts.currentPeriodActuals, linked.plan,
+    'purchase-0', 'pending-copy');
+  const current = publish(linked).find(v => v.timelineRole === 'current');
+  assert.equal(current.householdBudget.find(row => row.id === 'groceries').spent, once / 100);
   const before = publish(original), after = publish(changed);
   for (const views of [before, after]) {
     const groceries = views.find(v => v.timelineRole === 'current').householdBudget.find(row => row.id === 'groceries');
-    assert.equal(groceries.spent, expected, 'published spend counts each invented purchase once');
+    assert.equal(groceries.spent, expected, 'published spend counts each unlinked row once');
   }
   sameViews(sortedReceipts(before), sortedReceipts(after));
 }

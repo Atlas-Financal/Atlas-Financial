@@ -338,10 +338,14 @@ const cls = (p, payee) => {
   const p = page(w);
   assert.deepEqual(facts(p, 'trip'), { saved: 400, needed: 400, still: 0, paid: 100, unpaid: 400 },
     'the child counts once; the parent never makes the item Unknown');
-  // A unique pending/posted pair: the posted successor counts once.
+  // 2026-12-25 #2570: 100 + 100 = 200 in unlinked debits. Savings stays unresolved. A link leaves 500 - 100 = 400.
   const q = world({ trip: 500, gift: 700 });
   q.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline', pending: true }),
     lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }));
+  const unresolved = page(q);
+  assert.deepEqual(unresolved.packet.transactions.filter(t => t.amount === 100).map(t => t.pending), [true, false]);
+  assert.deepEqual(facts(unresolved, 'trip'), { saved: null, needed: null, still: null, paid: 'unavailable', unpaid: 'unavailable' });
+  q.transactions.at(-1).pending_transaction_id = q.transactions.at(-2).id;
   assert.deepEqual(facts(page(q), 'trip'), { saved: 400, needed: 400, still: 0, paid: 100, unpaid: 400 },
     'pending replaced by its posted successor: 100 once, never 200 and never Unknown');
   // An ambiguous pair (two posted candidates) stays Unknown.

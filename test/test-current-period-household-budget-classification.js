@@ -1725,7 +1725,9 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
       && !/lm-pending-101|lm-posted-202|lm-posted-unrelated/.test(plaidBlob),
     'Plaid transaction ids, pending_transaction_id, plaid_metadata, and Lunch Money ids stay out of sanitized actuals');
 
-  const falseLmLink = O.sanitizedCurrentPeriodActuals({
+  // 2026-12-25 #2570: an explicit ledger predecessor proves one 19.14 debit.
+  // Remove only the link and both purchases count, 19.14 + 19.14 = 38.28.
+  const ledgerLink = pendingTransactionId => O.sanitizedCurrentPeriodActuals({
     fetchedAt: '2026-09-02T18:13:00.000Z',
     transactionWindow: { startDate: '2026-08-28', endDate: '2026-09-02', complete: true },
     pendingCoverage: {
@@ -1742,16 +1744,17 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
         date: '2026-08-31', amount: 19.14, pending: false, categoryLabel: 'Shopping',
         payee: 'Amazon', originalName: 'Amazon',
         providerAccountId: '3006', providerTransactionId: 'shop-post',
-        pendingTransactionId: 'shop-pend',
+        pendingTransactionId,
       },
     ],
     representedEventCandidates: [],
   }, { asOf: AS_OF, plan, accountMap: map });
-  const falseLmTwins = (falseLmLink.transactions || []).filter(tx => near(tx.amount, 19.14));
-  ok(falseLmTwins.length === 2
-      && falseLmTwins.some(tx => tx.pending === true)
-      && falseLmTwins.some(tx => tx.pending === false),
-    'posted pendingTransactionId pointing at a Lunch Money id is not Plaid identity and does not collapse');
+  const linked = ledgerLink('shop-pend').transactions, unlinked = ledgerLink(null).transactions;
+  ok(linked.length === 1 && linked[0].pending === false && near(linked[0].amount, 19.14),
+    'a ledger predecessor proves one posted purchase');
+  ok(unlinked.length === 2 && unlinked.some(tx => tx.pending) && unlinked.some(tx => !tx.pending)
+      && near(unlinked.reduce((sum, tx) => sum + tx.amount, 0), 38.28),
+    'same details without the ledger link keep both purchases');
 
   const ambiguousPlaid = O.sanitizedCurrentPeriodActuals({
     fetchedAt: '2026-09-02T18:13:00.000Z',

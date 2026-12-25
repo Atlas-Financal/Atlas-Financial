@@ -163,16 +163,26 @@ async function main() {
   console.log('PASS savings evidence integration: authenticated server -> observer -> reconciliation -> overlay -> Forecast; same/advancing dates, pending/posted changes, missing accounts');
 }
 module.exports = { fixture, addPair, forecastOf, withServer };
-// The duplicate check that counting both rows leaves in place: the same pair paid from household cash still holds the proposal.
+// 2026-12-25 #2570: no link, 50 + 50 = 100 spent. Unresolved cash still withholds the proposal.
 async function cashPair() {
   const input = fixture(true);
   input.payload.transactions[0].account_id = 1001; addPair(input.payload);
   await withServer(input, async server => {
     const held = await server.get(), shown = forecastOf(held);
-    assert.deepEqual(held.liveOverlay.currentPeriodActuals.transactions.map(t => t.pendingPostedDuplicate), [true, true]);
+    assert.deepEqual(held.liveOverlay.currentPeriodActuals.transactions.map(t => t.pendingPostedDuplicate), [false, false]);
+    assert.equal(shown.row.householdBudget.find(r => r.id === 'groceries').spent, 100);
     assert.equal(shown.proposal.status, 'unavailable');
     assert.equal(shown.proposal.contribution, null);
-    assert.deepEqual(shown.proposal.evidenceFailures.map(r => r.code), ['pending-account-unresolved']);
+    assert.deepEqual(shown.proposal.evidenceFailures.map(r => r.code), ['pending-account-unresolved', 'pending-cash-unresolved']);
+  });
+  // A directed link leaves 300 - 50 = 250, with no second pending charge.
+  input.payload.transactions[1].plaid_metadata.pending_transaction_id = 'synthetic-pending-identity';
+  await withServer(input, async server => {
+    const linked = await server.get(), shown = forecastOf(linked);
+    assert.equal(linked.liveOverlay.currentPeriodActuals.transactions.length, 1);
+    assert.equal(shown.proposal.status, 'ready');
+    assert.equal(shown.proposal.remainingHousehold, 250);
+    assert.equal(shown.proposal.contribution, 250);
   });
 }
 if (require.main === module) main().then(cashPair).catch(error => { console.error(error); process.exitCode = 1; });

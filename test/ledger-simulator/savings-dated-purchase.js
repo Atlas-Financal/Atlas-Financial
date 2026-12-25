@@ -24,6 +24,7 @@ function purchase(date, fields = {}) {
 
 const pending = purchase(pendingDate, { pending: true });
 const posted = purchase(postedDate);
+const sameDayPending = purchase(postedDate, { pending: true });
 const postedRefund = purchase('2026-10-14', { amount: -30 });
 const pendingRefund = purchase('2026-10-13', { amount: -30, pending: true });
 const activeAuthorization = { plaid_metadata: { transaction_id: 'invented-active-authorization' } };
@@ -39,7 +40,11 @@ const scenarios = [
     dated: [purchase(pendingDate, { pending: true, raw: activeAuthorization }), posted],
     open: [purchase(pendingDate, { pending: true, amount: 65, raw: activeAuthorization })],
     spent: 265, entries: [[100, true], [100, false], [65, true]] },
-  { name: 'same day', dated: [purchase(postedDate, { pending: true }), posted], spent: 100, entries: [[100, false]], served: true },
+  // 2026-12-25 (#2570). Two unlinked $100 rows stay in evidence. Savings withholds the total
+  // until the pending row goes or a link proves replacement. $100 posted + $0 still pending = $100 spent.
+  { name: 'same day', dated: [sameDayPending, posted], withheld: true, served: true },
+  { name: 'same day linked', dated: [sameDayPending, { ...posted, pending_transaction_id: String(sameDayPending.id) }],
+    spent: 100, entries: [[100, false]], served: true },
   { name: 'native replacement', dated: [
     purchase(pendingDate, { pending: true, amount: 95, raw: { plaid_metadata: { transaction_id: 'invented-auth' } } }),
     purchase(postedDate, { raw: { plaid_metadata: { transaction_id: 'invented-post', pending_transaction_id: 'invented-auth' } } }),
@@ -185,9 +190,15 @@ async function proveOlderDatedView(w) {
 function assertFigures(result, scenario) {
   const { period, cost } = result;
   const tally = cost.taggedSpend;
-  assert.equal(tally.status, 'known', scenario.name);
-  assert.equal(tally.amount, scenario.spent, scenario.name + ': tagged spending');
-  assert.deepEqual(tally.recon.map(row => [row.amount, row.pending]), scenario.entries, scenario.name + ': tally rows');
+  if (scenario.withheld) {
+    const evidence = result.data.liveOverlay.currentPeriodActuals.savingsLinks.evidence;
+    assert.deepEqual(evidence.map(row => row.tagPostingState), ['pending', 'posted'], scenario.name);
+    assert.deepEqual([tally.status, tally.amount], ['withheld', null], scenario.name);
+  } else {
+    assert.equal(tally.status, 'known', scenario.name);
+    assert.equal(tally.amount, scenario.spent, scenario.name + ': tagged spending');
+    assert.deepEqual(tally.recon.map(row => [row.amount, row.pending]), scenario.entries, scenario.name + ': tally rows');
+  }
   assert.equal(tally.pendingRefundAmount, scenario.pendingRefund, scenario.name + ': pending refund is not netted');
   assert.equal(cost.confirmedLinkedPaid.amount, null, scenario.name + ': the tag supplies no Paid proof');
   // #1804 (Dale): the tagged purchases are paid from the item's pot, so neither period figure deducts them.
@@ -213,6 +224,12 @@ async function assertStack(data, scenario) {
     await p.page.locator('[data-stack-card="savings"] > summary').click();
     await p.page.locator('[data-stack-sheet="savings:commitment:trip"]').click();
     const detail = p.page.locator('.stack-sheet[role="dialog"]');
+    if (scenario.withheld) {
+      assert.equal(await detail.locator('dt:text-is("Spent") + dd').innerText(), '—', scenario.name);
+      assert.equal(await detail.locator('dt:text-is("Remaining") + dd').innerText(), '—', scenario.name);
+      assert.deepEqual(p.errors, [], scenario.name);
+      return;
+    }
     assert.equal(await detail.locator('dt:text-is("Spent") + dd').innerText(), '$' + scenario.spent, scenario.name);
     const rows = await detail.locator('.stack-sheet-tx li').allTextContents();
     assert.equal(rows.length, scenario.entries.length, scenario.name + ': Stack detail rows');
@@ -247,6 +264,10 @@ async function proveSavingsDatedPurchase({ served = false } = {}) {
       if (served) await assertStack(replayed.data, scenario);
     }
     if (!served || !scenario.served) continue;
+    if (scenario.withheld) {
+      await assertStack(result.data, scenario);
+      continue;
+    }
     if (scenario.stack) await assertStack(result.data, scenario);
     const p = await H.openBudget(result.data);
     try {

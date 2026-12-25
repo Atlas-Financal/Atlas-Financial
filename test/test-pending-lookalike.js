@@ -200,5 +200,35 @@ check('fixed context: the same input observed twice publishes identical rows', (
   assert.deepEqual(a, b);
 });
 
+// 2026-12-25 #2570. Ambiguity proves no replacement. The $400 pot is already spent:
+// $1,400 - $400 - $60 - $60 = $880. A proved link instead leaves $940.
+check('a conflicting row does not cancel either purchase on cash or card', () => {
+  const filled = { ...cafe, amount: 400, category: 'Groceries', payee: 'Invented market' };
+  const debit = { ...cafe, amount: 60 };
+  const { packet, periodFor } = observation([filled, { ...debit, pending: true }, debit]);
+  for (const role of ['household-cash', 'revolving-credit']) {
+    for (const flag of ['pendingPostedAmbiguous', 'contradictoryEvidence']) {
+      for (const pending of [true, false]) {
+        const copy = structuredClone(packet);
+        for (const row of copy.transactions.filter(t => t.amount === 60)) {
+          row.accountRole = role;
+          if (role === 'revolving-credit') row.account = row.atlasAccountId = 'travelvisa';
+          if (row.pending === pending) row[flag] = true;
+        }
+        const period = periodFor(copy);
+        assert.equal(period.householdBudget.find(r => r.id === 'restaurants').spent, 120, role + ' ' + flag);
+        assert.equal(period.balanceAfterDeductions, 880);
+      }
+    }
+  }
+  const conflict = observation([filled, { ...debit, pending: true, raw: { contradictoryEvidence: true } }, debit]);
+  assert.equal(conflict.budgetRows(conflict.packet)('restaurants').spent, 120);
+  const proved = observation([filled, { ...debit, pending: true, id: 12301 },
+    { ...debit, id: 12302, raw: { pending_transaction_id: '12301' } }]);
+  const single = proved.periodFor(proved.packet);
+  assert.equal(single.householdBudget.find(r => r.id === 'restaurants').spent, 60);
+  assert.equal(single.balanceAfterDeductions, 940);
+});
+
 console.log(failures ? `\n${failures} failure(s)` : '\nall cases pass');
 process.exit(failures ? 1 : 0);

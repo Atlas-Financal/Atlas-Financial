@@ -423,9 +423,34 @@ function isDate(value) {
   try { date(value); return true; } catch (_) { return false; }
 }
 function finite(value) { return typeof value === 'number' && Number.isFinite(value); }
+// #2570, Dec 25: keep main's lower Visa close for the two full charges Forecast still shows.
+// Both charges must be in Budget and card coverage with separate observer references. A bank ID
+// can be absent on an imported ledger row. A later cancellation can leave this close low, as on main.
+function bothCardChargesCounted(pending, packet, publication, bankRows) {
+  if (pending.accountRole !== 'revolving-credit' || !pending.originalDescriptionKnown
+      || !Forecast.classifyCurrentPeriodTransaction.spendDuplicateKey(pending) || !Array.isArray(bankRows)) return false;
+  const pair = packet.transactions.filter(row => row?.atlasAccountId === pending.atlasAccountId
+    && row.amount === pending.amount);
+  if (pair.length !== 2 || pair.filter(row => row.pending === false).length !== 1) return false;
+  const receipts = publication?.budgetProgress?.household?.actual;
+  if (receipts?.completeness !== 'complete' || !Array.isArray(receipts.evidence)) return false;
+  const charges = receipts.evidence.flatMap(row => row.recon || []);
+  const refs = new Set(pair.map(row => row.coverageRef));
+  if (refs.size !== 2 || !pair.every(row => row.coverageRef && row.id) || pair[0].id === pair[1].id) return false;
+  const bank = bankRows.filter(tx => refs.has(Observer.cardCoverageReference(tx)));
+  return bank.length === 2 && new Set(bank.map(tx => Observer.cardCoverageReference(tx))).size === 2
+    && bank.every(tx => !Observer.hasSettlementPredecessor(tx))
+    && pair.every(row => row.date === pending.date && row.originalDescriptionKnown && row.originalMerchant === pending.originalMerchant
+      && row.currency === 'cad' && row.accountRole === 'revolving-credit'
+      && !row.pendingPostedDuplicate && !row.pendingPostedAmbiguous && !row.contradictoryEvidence
+      && !row.coverageCurrencyConflict && !row.distinctPendingId && !row.representedBill && !row.cardPendingExcess
+      && charges.some(entry => entry.id === row.id && entry.amount === row.amount && entry.pending === row.pending
+        && !entry.pendingPostedDuplicate && entry.cardPurchaseCoverage?.status === 'awaiting-coverage'
+        && entry.cardPurchaseCoverage.remaining === row.amount));
+}
 // Declared evidence coverage at capture, never final household truth. Reads
 // only already-published observer/Forecast fields; computes no figure.
-function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCoverage, report, publication, kind }) {
+function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCoverage, report, publication, kind, bankRows }) {
   const reasons = new Set();
   const add = code => { if (!REASONS.includes(code)) fail('history-reason-invalid'); reasons.add(code); };
   const w = transactionWindow || {};
@@ -494,17 +519,10 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
   // A sent e-transfer that the bank still shows as pending can post or vanish: a close waits for it, under an old word (below).
   if (kind === 'closing' && Array.isArray(packet?.transactions) && packet.transactions.some(tx => pendingCloseTransfer(tx)
       && tx.date >= period.start && tx.date <= period.end)) add('evidence:reconciliation-unresolved');
-  // #2570: an unlinked pending debit beside an equal same-shop/day posted row can still vanish as a copy: a close waits for it.
-  if (kind === 'closing' && Array.isArray(packet?.transactions)) {
-    const keyOf = Forecast.classifyCurrentPeriodTransaction.spendDuplicateKey;
-    const postedKeys = new Set(packet.transactions.filter(tx => tx && tx.pending === false && tx.amount > 0
-      && ['household-cash', 'revolving-credit'].includes(tx.accountRole)).map(keyOf).filter(Boolean));
-    if (packet.transactions.some(tx => tx && tx.pending === true && tx.pendingPostedDuplicate !== true
-      && tx.pendingBillCopy !== true && tx.cardPendingExcess !== true && tx.amount > 0
-      && ['household-cash', 'revolving-credit'].includes(tx.accountRole)
-      && tx.date >= period.start && tx.date <= period.end && postedKeys.has(keyOf(tx)))) {
-      add('evidence:reconciliation-unresolved');
-    }
+  // #2570: wait on unresolved copies, including conflicting, cross-date and merchantless pairs.
+  if (kind === 'closing' && ObservationMemory.unresolvedCloseTwins(packet?.transactions, period)
+      .some(tx => !bothCardChargesCounted(tx, packet, publication, bankRows))) {
+    add('evidence:reconciliation-unresolved');
   }
 
   const pub = publication || {};
@@ -639,7 +657,7 @@ function capture(input, { now = () => new Date() } = {}) {
   const stablePayload = { ...payload }; delete stablePayload.fetchedAt;
   const sourceCompleteness = sourceCompletenessFor({ period, fetchedAt,
     transactionWindow: normalized.transactionWindow, pendingCoverage: normalized.pendingCoverage,
-    report: refreshed.report, publication, kind });
+    report: refreshed.report, publication, kind, bankRows: normalized.transactions });
   const files = engineFiles();
   const commit = engineCommit(files);
   const content = safeJson({

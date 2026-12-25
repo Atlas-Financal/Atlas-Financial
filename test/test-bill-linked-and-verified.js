@@ -77,6 +77,68 @@ const SHARED = { bills: [bill(), { ...cabin(7002), payee: PAYEE }], history: [..
 // A rule as the household has it: the item's id and a start month, no item names, and a posting rule.
 const SHIPPED = { bills: [bill({ rule: { lunchMoneyRecurringIds: [String(ITEM)], linkedFrom: '2026-10-01', postingDateRule: 'covers-early-or-due-on-or-before-posting' } })] };
 const twice = notes => ({ ...TAG, notes });
+test('#2570 conflicting predecessors keep both café charges until they settle', async () => {
+  const purchase = extra => paid(60, '14', {}, { account: 'chequing-b', category: 'Groceries', payee: 'Invented café', ...extra });
+  const pending = purchase({ id: 101, pending: true, raw: { plaid_metadata: { transaction_id: 'auth-101' } } });
+  const posted = raw => purchase({ id: 102, raw });
+  const world = { bills: [], history: [] };
+  // 2026-12-25. Conflicting evidence cannot prove replacement. $1,000 - $200 - $60 - $60 = $680.
+  for (const raw of [
+    { pending_transaction_id: 101, plaid_metadata: { pending_transaction_id: 'auth-999' } },
+    { pending_transaction_id: '101', plaid_metadata: JSON.stringify({ transaction: { pendingTransactionId: 'auth-999' } }) },
+    { pending_transaction_id: '101', pendingTransactionId: '999' },
+  ]) {
+    const rows = [pending, posted(raw)];
+    assert.equal((await read(rows, world))[1], 680);
+    assert.match(close(rows, world), /evidence:reconciliation-unresolved/);
+  }
+  // A unique numeric ledger link or a unique bank link proves one $60 debit, leaving $740.
+  for (const raw of [{ pending_transaction_id: 101 }, { plaid_metadata: { pending_transaction_id: 'auth-101' } }]) {
+    const rows = [pending, posted(raw)];
+    assert.deepEqual([(await read(rows, world))[1], close(rows, world)], [740, 740]);
+  }
+});
+
+test('#2570 directed settlement keeps a unique recurring tie across the due day', async () => {
+  // 2026-12-25: one payment of 112, not a second 120 reserve. 1000 - 200 - 112 = 688.
+  const world = { history: [] };
+  const earlier = paid(112, '12', LINK, { id: 101, pending: true });
+  const later = paid(112, '15', {}, { id: 102, ...SHOP, raw: { pending_transaction_id: 101 } });
+  for (const row of [later, { ...later, raw: { ...later.raw, ...LINK.raw } }]) {
+    const rows = [earlier, row];
+    assert.deepEqual([...await read(rows, world), close(rows, world)], [PAID(112, 15), 688, 688]);
+  }
+  // Without the link, the two payments stand separately. 1000 - 200 - 112 - 112 = 576.
+  const independent = [earlier, { ...later, raw: {} }];
+  assert.equal((await read(independent, world))[1], 576);
+});
+
+for (const [name, account, first, last] of [
+  ['pending linked to the item', 'chequing-a', LINK, {}],
+  ['pending linked on spending', 'chequing-b', LINK, {}],
+  ['posted verified on Bills', 'chequing-a', {}, TAG],
+  ['posted verified on spending', 'chequing-b', {}, TAG],
+]) test('#2570 different predecessor, ' + name, async () => {
+  // 2026-12-25. The other authorization cannot replace this one. $1,000 - $200 - $112 - $112 = $576.
+  const pending = paid(112, '12', first, { account, id: 101, pending: true,
+    raw: { ...first.raw, plaid_metadata: { transaction_id: 'auth-101' } } });
+  const posted = raw => paid(112, '14', last, { account, id: 102, raw: { ...last.raw, ...raw } });
+  const world = { history: [] };
+  for (const predecessor of [{ pending_transaction_id: 999 }, { plaid_metadata: { pending_transaction_id: 'auth-999' } }]) {
+    const rows = [pending, posted(predecessor)];
+    assert.equal((await read(rows, world))[1], 576);
+    assert.match(close(rows, world), /evidence:reconciliation-unresolved/);
+  }
+  // With no contrary evidence the recognized bill counts once, leaving $1,000 - $200 - $112 = $688.
+  const clean = [pending, posted({})];
+  assert.deepEqual([(await read(clean, world))[1], close(clean, world)], [688, 688]);
+  // A directed link carries the recurring identity even when only the earlier authorization has it.
+  const linked = [pending, posted({ pending_transaction_id: 101 })];
+  assert.deepEqual([...await read(linked, world), close(linked, world)], [PAID(112, 14), 688, 688]);
+  const sameDay = [{ ...pending, date: '2026-10-14' }, linked[1]];
+  assert.deepEqual([...await read(sameDay, world), close(sameDay, world)], [PAID(112, 14), 688, 688]);
+});
+
 for (const [name, tie, history, account, dates] of [
   ['history', {}, past(14), 'chequing-a', [['12', '14'], ['14', '14'], ['14', '17']]],
   ['item', LINK, [], 'chequing-a', [['12', '14'], ['14', '14'], ['14', '17']]],

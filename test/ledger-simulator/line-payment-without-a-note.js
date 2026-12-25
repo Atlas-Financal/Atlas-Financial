@@ -88,7 +88,17 @@ const CASES = [
   ['both sides, 30 past the minimum', [sent(100), landed(100)], once(900, 430, 100, { available: 900 })],
   ['both sides, part of the minimum', [sent(40), landed(40)], once(930, 400, 40, { available: 930 })],
   ['the same with the ledger note', [sent(70, DAY, 'AB123', NOTED), landed()], { ...once(930, 400, 70), trust: 'calculated' }],
-  ['the posted payment beside its own old pending copy', [sent(), sent(70, DAY, 'AB123', PENDING), landed()], once(930, 400, 70)],
+  // 2026-12-25 (#2570, OD-044). Two unlinked debits compete for one receipt. Neither pays the minimum.
+  // Only the posted transfer enters Spent. $1,400 - $400 - $70 posted - $70 reserved = $860.
+  // The unresolved pending transfer blocks Available now. Once both post, $860 - $70 = $790.
+  ['two unlinked debits, one pending, one receipt', [sent(), sent(70, DAY, 'AB123', PENDING), landed()],
+    { ...once(860, 470, 0), available: undefined }],
+  ['both unlinked debits posted, one receipt', [sent(), sent(), landed()], untied(140)],
+  // A proved replacement leaves one payment, covering the minimum. $1,400 - $400 - $70 = $930.
+  ['the posted payment beside its own old pending copy', [
+    sent(70, DAY, 'AB123', { raw: { pending_transaction_id: '81081' } }),
+    sent(70, DAY, 'AB123', { ...PENDING, id: 81081 }), landed(),
+  ], once(930, 400, 70, { available: 930 })],
   ['a category that says card payment and names no card', [sent(70, DAY, 'AB123', { category: CARD_PAYMENT }), landed()], once(930, 400, 70)],
   ['no category yet', [sent(70, DAY, 'AB123', { category: null }), landed()], once(930, 400, 70)],
   ['a wrong category', [sent(70, DAY, 'AB123', { category: 'Groceries' }), landed()], once(930, 400, 70)],

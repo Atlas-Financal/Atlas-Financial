@@ -558,6 +558,9 @@ function readSavingsMarkerInput(raw) {
 }
 
 const issuerFeeReversal = Symbol('issuerFeeReversal');
+// A null resolved predecessor can mean conflicting fields. Retain that distinction privately even
+// when normalization picks one spelling of the ledger field or the metadata object.
+const conflictingPredecessor = Symbol('conflictingPredecessor');
 function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
   if (!raw || !isTrustworthyTransactionId(raw.id)) fail('Lunch Money transaction is missing a stable id.');
   const accountId = lunchMoneyTransactionAccountId(raw);
@@ -574,7 +577,9 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
   const minimumCategoryDebt = fromIndex && categoryName === fromIndex.name && raw.is_pending === false
     ? MinimumCategory.categoryDebt(fromIndex) : null;
   const markerInput = opts?.savingsMarkerAccountIds?.has(String(accountId)) ? readSavingsMarkerInput(raw) : null;
+  const predecessors = plaidPredecessors(raw);
   return {
+    ...(predecessorsDisagree(predecessors) ? { [conflictingPredecessor]: true } : {}),
     ...(markerInput ? { [savingsMarkerInput]: markerInput } : {}),
     // Never infer issuer text from an edited payee or a manual entry.
     ...(typeof raw.original_name === 'string' && /^ANNUAL FEE REVERSAL$/i.test(raw.original_name.trim())
@@ -601,7 +606,7 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
     plaidId: raw.plaid_id || raw.plaidId || null,
     plaidMetadata: raw.plaid_metadata || raw.plaidMetadata || null,
     plaidTransactionId: plaidTransactionIdFromRaw(raw),
-    plaidPendingTransactionId: plaidPendingTransactionIdFromRaw(raw),
+    plaidPendingTransactionId: consistentPlaidIdentity(predecessors),
     isGroup: raw.is_group === true || raw.is_group_parent === true
       || raw.has_children === true,
     // isGroup also covers the older split-parent shape. These explicit
@@ -2158,6 +2163,9 @@ function billPaidNoteNames(notes) {
 // Fail closed: only a complete read with no pagination doubt; a row listed twice under one item, or under two items,
 // is no tie; a pending row is never tied from the item side (its tie is the note line alone).
 const LM_FOUND_ITEM = new WeakMap();
+// A unique directed replacement can carry its authorization's recurring bill link,
+// without attributing a recurring_id or a recurring-item listing to the bank's posted row.
+const replacementBillItem = new WeakMap();
 // A posted row a complete read lists ambiguously (twice under one item, or under two items): no tie, as above, and for
 // the above-range bill tie a conflict, never the same as no listing (ChatGPT (Atlas) P1 on #1740 7251190889).
 const LM_FOUND_AMBIGUOUS = new WeakSet();
@@ -2235,7 +2243,7 @@ function billPaidTie(tx, rules) {
   if (conflictingBillLinks.has(tx)) return false;
   if (!tx || !Array.isArray(rules) || !rules.length) return false;
   if (tx.pending !== true) {
-    const linked = tx.recurringId == null ? '' : String(tx.recurringId).trim();
+    const linked = tx.recurringId == null ? replacementBillItem.get(tx) : String(tx.recurringId).trim();
     if (linked && rules.some(rule => ruleLunchMoneyRecurringIds(rule).includes(linked))) return true;
     const foundUnder = typeof tx === 'object' ? LM_FOUND_ITEM.get(tx) : undefined;
     if (foundUnder && rules.some(rule => ruleLunchMoneyRecurringIds(rule).includes(foundUnder))) return true;
@@ -2505,7 +2513,7 @@ function readTransactionIdentityEvidence(tx, rule, previouslyProvedPayee = false
   if (identityEvidenceExcluded(tx, rule)) return null;
   const recurringIds = ruleLunchMoneyRecurringIds(rule);
   const itemNames = ruleLunchMoneyItemNames(rule);
-  const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
+  const linkedTo = tx.recurringId == null ? replacementBillItem.get(tx) || '' : String(tx.recurringId).trim();
   if (recurringIds.length && linkedTo && recurringIds.includes(linkedTo)) return 'recurring';
   if (payerClaimed) return null;
   const noted = noteItemNames(tx.notes), names = rule[RULE_SET_ITEM_CLAIMS];
@@ -4468,7 +4476,7 @@ function collectIdentityHits(tx, input, rules, payeeRulesByHit) {
 }
 
 // Provider-native 1:1 pending→posted replacement. Same Lunch Money id, or
-// the incumbent directed Plaid link plus the same known provider account.
+// the directed ledger or Plaid link used at collapse plus the same known provider account.
 // Merchant, date, and amount are not this link. Ambiguous mates are not
 // a link. This does not collapse rows; collapse stays the incumbent path.
 function uniqueProviderReplacementLinks(transactions, opts) {
@@ -4498,7 +4506,7 @@ function uniqueProviderReplacementLinks(transactions, opts) {
   const pairs = [];
   for (const pend of pendingLeft) {
     for (const post of postedLeft) {
-      if (!directedPlaidSettlementMate(post, pend)) continue;
+      if (!directedSettlementMate(post, pend)) continue;
       if (!sameNativeSettlementAccount(pend, post)) continue;
       pairs.push({ pending: pend, posted: post });
     }
@@ -4571,6 +4579,24 @@ function stampPendingReplacementHits(preTransactions, collapsedTransactions, inp
       hit && hit.settlesWhen !== SETTLES_WHEN_TWO_LEG_SUM
       && hit.sameAccountSplitLegs !== true
       && isBillOrObligationEvent(input.plan, hit.id));
+    // #2570. Carry the unique recurring bill identity through the existing posting-date,
+    // amount and competition checks. Neither the due date nor the paid amount is inferred here.
+    const series = link.pending.recurringId;
+    if (!hits.length && series && !link.posted.recurringId && link.pending.date <= link.posted.date
+        && atlasAccountRole(mappingFor(input.accountMap, link.posted.providerAccountId)) === 'household-cash'
+        && Forecast.diffDays(link.pending.date, link.posted.date) <= 3 && link.pending.amount === link.posted.amount
+        && link.pending.amount > 0 && !provedPayerReceiptClaims.has(link.posted) && !LM_MATCHED.has(link.posted)
+        && [link.pending, link.posted].every(tx => !tx.contradictoryEvidence && !tx.pendingPostedAmbiguous
+          && !tx.isGroup && tx.parentId == null && !tx.splitIdentity && !transactionIsTransfer(tx) && !billTieWithdrawn(tx))) {
+      const owners = rules.filter(rule => ordinaryBillRuleForOwnerWindow(rule, input.plan, billIdSet, input.accountMap)
+        && ruleLunchMoneyRecurringIds(rule).includes(series) && rule[RULE_SET_RECURRING_OWNERS]?.get(series)?.size === 1
+        && !aboveRangeIdentityConflict(rule, link.pending) && !aboveRangeIdentityConflict(rule, link.posted));
+      if (owners.length === 1 && !identityEvidenceExcluded(link.posted, owners[0])
+          && ruleCurrencyQualified(link.posted, owners[0])) {
+        replacementBillItem.set(survivors[0], String(series));
+        identityReadings?.delete(survivors[0]);
+      }
+    }
     if (hits.length !== 1) continue;
     // LANE-O3 (TL ruling Dec 20, same rule as O2/D4): a category alone is no payment evidence (CITATIONS L14, 3.1-3). The pending
     // leg keeps its category link (an unsorted linked row, never a tick), but that link is not inherited by the posted survivor:
@@ -8666,22 +8692,29 @@ function plaidFieldsFromMetadata(meta, keys) {
   return sources.flatMap(source => keys.map(key => source[key]));
 }
 
-function consistentPlaidIdentity(raw, directKeys, metadataKeys) {
-  if (!raw || typeof raw !== 'object') return null;
-  const values = directKeys.map(key => raw[key])
+function plaidIdentityFields(raw, directKeys, metadataKeys) {
+  if (!raw || typeof raw !== 'object') return [];
+  return directKeys.map(key => raw[key])
     .concat([raw.plaid_metadata, raw.plaidMetadata].flatMap(meta => plaidFieldsFromMetadata(meta, metadataKeys)))
     .filter(value => value != null && value !== '');
+}
+
+function consistentPlaidIdentity(values) {
   const [first] = values;
   return typeof first === 'string' && /^\S+$/.test(first) && values.every(value => value === first) ? first : null;
 }
 
 function plaidTransactionIdFromRaw(raw) {
-  return consistentPlaidIdentity(raw, ['plaidTransactionId'], ['transaction_id', 'transactionId']);
+  return consistentPlaidIdentity(plaidIdentityFields(raw, ['plaidTransactionId'], ['transaction_id', 'transactionId']));
 }
 
-function plaidPendingTransactionIdFromRaw(raw) {
-  return consistentPlaidIdentity(raw, ['plaidPendingTransactionId', 'pending_transaction_id', 'pendingTransactionId'],
+function plaidPredecessors(raw) {
+  return plaidIdentityFields(raw, ['plaidPendingTransactionId', 'pending_transaction_id', 'pendingTransactionId'],
     ['pending_transaction_id', 'pendingTransactionId']);
+}
+
+function predecessorsDisagree(values) {
+  return values.some(id => !isTrustworthyTransactionId(id) || String(id) !== String(values[0]));
 }
 
 function plaidTransactionIdOf(tx) {
@@ -8691,7 +8724,20 @@ function plaidTransactionIdOf(tx) {
 
 function plaidPendingTransactionIdOf(tx) {
   if (tx?.provider === 'lunchmoney' && Object.hasOwn(tx, 'plaidPendingTransactionId')) return tx.plaidPendingTransactionId;
-  return plaidPendingTransactionIdFromRaw(tx);
+  return consistentPlaidIdentity(plaidPredecessors(tx));
+}
+
+// A proved replacement was already collapsed. When a posted row still names a predecessor,
+// a similar bill or purchase cannot override it, even when the supplied IDs disagree.
+function hasSettlementPredecessor(tx) {
+  return !!tx?.[conflictingPredecessor] || plaidPredecessors(tx).length > 0;
+}
+
+function directedSettlementMate(post, pend) {
+  if (post[conflictingPredecessor]) return false;
+  const ledgerMate = isTrustworthyTransactionId(post.pendingTransactionId)
+    && String(post.pendingTransactionId) === String(pend.providerTransactionId);
+  return (ledgerMate || directedPlaidSettlementMate(post, pend)) && !predecessorsDisagree(plaidPredecessors(post));
 }
 
 function directedPlaidSettlementMate(posted, pending) {
@@ -8829,10 +8875,7 @@ function collapsePendingPostedBySettlementIdentity(transactions, asOf, opts) {
   const localCardGroups = [];
   for (const pend of pending) {
     for (const post of posted) {
-      const ledgerMate = isTrustworthyTransactionId(post.pendingTransactionId)
-        && String(post.pendingTransactionId) === String(pend.providerTransactionId)
-        && (!plaidPendingTransactionIdOf(post) || plaidPendingTransactionIdOf(post) === String(post.pendingTransactionId));
-      if (!ledgerMate && !directedPlaidSettlementMate(post, pend)) continue;
+      if (!directedSettlementMate(post, pend)) continue;
       if (!sameNativeSettlementAccount(pend, post)) {
         accountConflicts.add(pend);
         accountConflicts.add(post);
@@ -9029,12 +9072,15 @@ function flagUnresolvedPendingPostedDuplicates(transactions, asOf, opts, predece
       distinctPendingByPosted.set(posted[0], pendings[0]);
       continue;
     }
-    // #2570: no directed settlement survived collapse. Similar card or cash
+    // #2570: a linked CAD authorization can survive a non-CAD posting. Keep its
+    // unresolved status so the pending amount cannot pay the bill. Similar card or cash
     // debits alone do not establish a replacement. Leave income checks intact.
     const role = opts?.accountMap ? atlasAccountRole(mappingFor(opts.accountMap, pendings[0].providerAccountId)) : null;
-    if ((role === 'revolving-credit' || role === 'household-cash')
-      && lunchMoneyDebitAmount(pendings[0].amount) > 0
-      && [pendings[0], posted[0]].every(row => !row.pendingPostedAmbiguous && !row.contradictoryEvidence)) continue;
+    const currencyConflict = role === 'household-cash' && pendings[0].currency === 'cad' && posted[0].currency !== 'cad'
+      && postedForPendingSettlement(posted[0]) && directedSettlementMate(posted[0], pendings[0]);
+    // A conflict or competing claim is not a replacement. Keep those flags, never invent a duplicate.
+    if ((role === 'revolving-credit' || role === 'household-cash') && !currencyConflict
+      && lunchMoneyDebitAmount(pendings[0].amount) > 0) continue;
     pendings[0].pendingPostedDuplicate = true;
     posted[0].pendingPostedDuplicate = true;
   }
@@ -9069,6 +9115,7 @@ const {
   recurringUnnamedEntryLooksSanitized,
   sanitizedRecurringEvidence,
 } = require('./provider-observe-bills.js')({
+  hasSettlementPredecessor,
   BILL_IDENTITY_AMOUNT_SHARE,
   EXTERNAL_LIVE_ROLE,
   Forecast,
@@ -9957,9 +10004,7 @@ function qualifyCashPurchaseReplacements(rows, plan, packet, { window, pendingCo
       const within = group.filter(other => other.at >= pending.at && other.at - pending.at <= days);
       const posted = within.filter(other => other.reliable && other.tag === pending.tag && !other.row.pending
         && other.row.savingsPostingEvidence === 'posted' && other.row.pendingTreatment === 'confirmed-settled'
-        && other.raw.pendingTransactionId == null && !plaidPendingTransactionIdOf(other.raw)
-        && !plaidFieldsFromMetadata(other.raw.plaidMetadata, ['pending_transaction_id', 'pendingTransactionId'])
-          .some(value => value != null && value !== ''));
+        && !hasSettlementPredecessor(other.raw));
       const competitors = posted.flatMap(final => group.filter(other => other !== pending && other.row.pending
         && other.at <= final.at && final.at - other.at <= days));
       // A group with only same-day evidence stays on the incumbent path.
@@ -10680,6 +10725,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         && pendingPostedSurfaceKey({ ...src, date: raw.date }, { accountMap: mapDoc }) === key;
     });
     const other = family.find(tx => tx !== row);
+    const posted = pending ? raw : providerRowOfEmitted.get(other);
+    if (!posted || hasSettlementPredecessor(posted)) return null;
     return family.length === 2 && other.pending === pending && (!pending || other.savingsPostingEvidence === 'pending')
       && !other.pendingPostedAmbiguous
       && !other.contradictoryEvidence && !other.distinctPendingId && !other.coverageCurrencyConflict
@@ -11684,6 +11731,7 @@ const api = {
   calendarDaysBetween,
   isBillOrPaymentTransaction,
   pendingForecastTreatment,
+  hasSettlementPredecessor,
   collapseByProviderTransactionId,
   pendingObservationsFromTransactions,
   inferredCardState,

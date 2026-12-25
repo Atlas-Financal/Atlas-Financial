@@ -140,7 +140,7 @@ function periodsFixture() {
 
 // Hand ledger. `count` is this file's membership decision, not Forecast's.
 // Completed window counts posted rows only. Current window counts posted
-// rows plus the one pending purchase, because pending coverage is precise.
+// rows plus both pending purchases, because pending coverage is precise.
 const LEDGER = [
   { id: 'g-done', date: '2026-09-01', amount: 120, count: 'completed', note: 'posted groceries' },
   { id: 'f-done', date: '2026-09-02', amount: 30, count: 'completed', note: 'posted fuel' },
@@ -164,8 +164,9 @@ const LEDGER = [
   { id: 'split-parent', date: '2026-09-17', amount: 50, count: null, note: 'split parent' },
   { id: 'split-a', date: '2026-09-17', amount: 25, count: 'current', note: 'split child' },
   { id: 'split-b', date: '2026-09-17', amount: 25, count: 'current', note: 'split child' },
+  // 2026-12-25 #2570: no link, so 438 + 12 + 12 = 462. Add 30 fuel, then (215 + 492) / 2 = 353.50.
   { id: 'twin-posted', date: '2026-09-18', amount: 12, count: 'current', note: 'posted twin' },
-  { id: 'twin-pending', date: '2026-09-18', amount: 12, count: null, note: 'pending twin' },
+  { id: 'twin-pending', date: '2026-09-18', amount: 12, count: 'current', note: 'pending twin' },
   { id: 'xfer-now', date: '2026-09-12', amount: 500, count: null, note: 'current transfer' },
   { id: 'card-now', date: '2026-09-12', amount: 75, count: null, note: 'current card payment' },
 ];
@@ -330,10 +331,10 @@ console.log('=== windows and hand ledger ===');
     'previous Seaspan cycle is the completed window',
     previous.start + '–' + previous.end);
   ok(COMPLETED_ACTUAL === 215, 'hand completed posted normal spend is 215', String(COMPLETED_ACTUAL));
-  ok(CURRENT_ACTUAL === 450, 'hand current eligible actual-to-date is 450', String(CURRENT_ACTUAL));
+  ok(CURRENT_ACTUAL === 462, 'hand current eligible actual-to-date is 462', String(CURRENT_ACTUAL));
   ok(CURRENT_REMAINING === 30, 'hand remaining fuel reserve is 30', String(CURRENT_REMAINING));
-  ok(CURRENT_FULL === 480, 'hand current full-period estimate is 480', String(CURRENT_FULL));
-  ok(PAY_PERIOD_BASELINE === 347.5, 'hand two-period combination is 347.50', String(PAY_PERIOD_BASELINE));
+  ok(CURRENT_FULL === 492, 'hand current full-period estimate is 492', String(CURRENT_FULL));
+  ok(PAY_PERIOD_BASELINE === 353.5, 'hand two-period combination is 353.50', String(PAY_PERIOD_BASELINE));
   ok(near(WEEKLY * 2, PAY_PERIOD_BASELINE), 'weekly walk rate is the 14-day baseline once');
 }
 
@@ -346,6 +347,10 @@ console.log('\n=== provisional baseline feeds one walk ===');
   const commitmentsBefore = JSON.stringify(plan.commitments);
   const packet = packetFrom(LEDGER);
   const traj = ask(plan, packet);
+  // The linked $12 is one purchase. (215 + 438 + 12 + 30) / 2 = 347.50.
+  const paired = require('./lib/linked-cash-control')(packet, plan, 'twin-posted', 'twin-pending');
+  const linked = ask(plan, paired).normalSpending;
+  assert.deepEqual([linked.currentPeriod.actualToDate, linked.payPeriodAmount], [450, 347.5]);
   const fallback = ask(plan, null);
   ok(JSON.stringify(plan.budget) === budgetBefore, 'owner budget targets are unchanged on the plan');
   ok(JSON.stringify(plan.income) === incomeBefore, 'income schedule is unchanged');
@@ -390,7 +395,7 @@ console.log('\n=== provisional baseline feeds one walk ===');
   const blendSum = roundCent((ns.categories || []).reduce((s, row) => s + row.amount, 0));
   const blend = id => (ns.categories || []).find(row => row && row.id === id);
   ok(ns.categories && blendSum === PAY_PERIOD_BASELINE
-      && blend('groceries') && blend('groceries').amount === 220
+      && blend('groceries') && blend('groceries').amount === 226
       && blend('fuel') && blend('fuel').amount === 35
       && blend('pets') && blend('pets').amount === 50
       && blend('household') && blend('household').amount === 7.5
@@ -491,16 +496,16 @@ console.log('\n=== odd-cent 14-day identity ===');
   // (roundCent(baseline / 2) * 2) is the defect; a full Seaspan cycle
   // must apply the published baseline, not that drifted weekly * 2.
   const ODD_COMPLETED = 215.02;
-  const ODD_CURRENT_FULL = 480;
+  const ODD_CURRENT_FULL = 492;
   const ODD_BASELINE = roundCent((ODD_COMPLETED + ODD_CURRENT_FULL) / 2);
   const DOUBLE_ROUNDED_APPLY = roundCent(roundCent(ODD_BASELINE / 2) * 2);
   const ODD_STAGE1 = roundCent(1000 - 80 - 0 - ODD_BASELINE);
-  ok(ODD_COMPLETED === 215.02 && ODD_CURRENT_FULL === 480,
-    'hand odd-cent inputs are 215.02 completed and 480 current-full');
-  ok(ODD_BASELINE === 347.51, 'hand two-period combination is 347.51', String(ODD_BASELINE));
-  ok(DOUBLE_ROUNDED_APPLY === 347.52 && DOUBLE_ROUNDED_APPLY !== ODD_BASELINE,
-    'hand proof: a second weekly rounding would apply 347.52, not 347.51');
-  ok(ODD_STAGE1 === 572.49, 'hand Stage 1 is 1000 − 80 − 347.51 = 572.49', String(ODD_STAGE1));
+  ok(ODD_COMPLETED === 215.02 && ODD_CURRENT_FULL === 492,
+    'hand odd-cent inputs are 215.02 completed and 492 current-full');
+  ok(ODD_BASELINE === 353.51, 'hand two-period combination is 353.51', String(ODD_BASELINE));
+  ok(DOUBLE_ROUNDED_APPLY === 353.52 && DOUBLE_ROUNDED_APPLY !== ODD_BASELINE,
+    'hand proof: a second weekly rounding would apply 353.52, not 353.51');
+  ok(ODD_STAGE1 === 566.49, 'hand Stage 1 is 1000 − 80 − 353.51 = 566.49', String(ODD_STAGE1));
 
   const plan = planFixture();
   const packet = packetFrom(LEDGER.concat([{
@@ -513,19 +518,19 @@ console.log('\n=== odd-cent 14-day identity ===');
       && ns.completedPeriod.amount === ODD_COMPLETED
       && ns.currentPeriod && ns.currentPeriod.fullPeriodEstimate === ODD_CURRENT_FULL
       && ns.payPeriodAmount === ODD_BASELINE,
-    'published baseline is the odd-cent hand mean 347.51',
+    'published baseline is the odd-cent hand mean 353.51',
     ns && String(ns.payPeriodAmount));
   const next = payPeriodByPayday(traj, '2026-09-25');
   ok(next && next.stage1 && next.stage1.householdBudget
       && next.stage1.householdBudget.walkDays === 14
       && next.stage1.householdBudget.amount === ODD_BASELINE
       && next.stage1.householdBudget.amount !== DOUBLE_ROUNDED_APPLY,
-    'a full Seaspan cycle applies exactly the published 347.51, not 347.52',
+    'a full Seaspan cycle applies exactly the published 353.51, not 353.52',
     next && next.stage1 && String(next.stage1.householdBudget.amount));
   ok(next.stage1.result && next.stage1.result.amount === ODD_STAGE1
       && next.stage2.result.amount === ODD_STAGE1
       && next.stage3.result.amount === ODD_STAGE1,
-    'Stage 1 on that cycle is income − bills − the published 347.51',
+    'Stage 1 on that cycle is income − bills − the published 353.51',
     next && next.stage1 && String(next.stage1.result.amount));
 }
 
@@ -539,14 +544,14 @@ console.log('\n=== posted-only current coverage does not treat pending as comple
   // exercise posted-only normal spending. The full ledger above still includes it.
   const postedOnly = packetFrom(LEDGER.filter(row => row.id !== 'fin-1'), pendingUnknown);
   const traj = ask(plan, postedOnly);
-  const actual = roundCent(CURRENT_ACTUAL - 8);
+  const actual = roundCent(CURRENT_ACTUAL - 8 - 12);
   const full = roundCent(actual + CURRENT_REMAINING);
   const mean = roundCent((COMPLETED_ACTUAL + full) / 2);
   ok(traj.normalSpending && traj.normalSpending.currentPeriod.actualToDate === actual
       && traj.normalSpending.currentPeriod.fullPeriodEstimate === full
       && traj.normalSpending.payPeriodAmount === mean
       && traj.normalSpending.currentPeriod.provisional === true,
-    'the pending-only current purchase is omitted when pending coverage is not precise',
+    'both pending purchases are omitted when pending coverage is not precise',
     traj.normalSpending && String(traj.normalSpending.currentPeriod.actualToDate));
 }
 

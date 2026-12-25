@@ -188,10 +188,17 @@
       const posted = postedByKey.get(key) || [];
       if (pendings.length !== 1 || posted.length !== 1) continue;
       // Dec 17 / #2570: unlinked card and cash debits count separately. Preserve
-      // the duplicate check for receipts, bills, proven copies and conflicting evidence.
-      if (!forHoldRelease && [pendings[0], posted[0]].every(tx => (tx.accountRole === 'revolving-credit' || tx.accountRole === 'household-cash')
-        && tx.amount > 0 && !tx.pendingPostedDuplicate && !tx.pendingPostedAmbiguous
-        && !tx.contradictoryEvidence && !tx.representedBill && !tx.pendingBillCopy)) continue;
+      // the duplicate check for receipts, bills and proved copies. Even in a replay of an older
+      // packet, conflicting evidence cannot make one of two purchases disappear.
+      const pair = [pendings[0], posted[0]];
+      if (!forHoldRelease && pair.every(tx => (tx.accountRole === 'revolving-credit' || tx.accountRole === 'household-cash')
+        && tx.amount > 0 && !tx.representedBill && !tx.pendingBillCopy)) {
+        if (pair.some(tx => tx.pendingPostedAmbiguous || tx.contradictoryEvidence)) {
+          for (const tx of pair) flagged.delete(String(tx.id));
+          continue;
+        }
+        if (pair.every(tx => !tx.pendingPostedDuplicate)) continue;
+      }
       // A different authorization can be a reissue of the same purchase.
       // The exact packet-local link admits its amount only to an estimate.
       const [pending] = pendings;

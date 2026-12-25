@@ -140,15 +140,25 @@ function cashEvents(input) {
     }
   }
   assert.deepEqual(actual.sort(), expected.sort(), 'signed cash occurrences by period');
-  // Each purchase describes one economic event even when both pending and
-  // posted rows were supplied. Reconcile Spent directly to the generator.
+  // 2026-12-25 #2570: the generator supplies no predecessor. 1 cent + 1 cent = 2 cents.
+  // With a directed link the same two rows give one posted cent.
+  const i = input.purchases.findIndex(p => p.pendingCopy);
+  const linkedId = 'purchase-' + i;
+  const linked = i < 0 ? null : require('./linked-cash-control')(opts.currentPeriodActuals, plan, linkedId, linkedId + '-pending');
+  const paired = linked && Forecast.recommend(plan, input.asOf, { ...opts, currentPeriodActuals: linked }).payPeriodViews;
   for (const view of views.filter(v => v.start <= input.asOf)) {
     const spentCents = input.purchases.reduce((sum, p) => {
       const date = plus(input.asOf, -p.daysAgo);
-      return sum + (view.start <= date && date <= view.end ? p.cents : 0);
+      return sum + (view.start <= date && date <= view.end ? p.cents * (p.pendingCopy ? 2 : 1) : 0);
     }, 0);
     assert.equal(view.householdBudget.find(b => b.id === 'groceries').spent, spentCents / 100,
-      'each purchase counted once toward Spent in ' + view.start);
+      'each unlinked row counted once toward Spent in ' + view.start);
+    if (paired) {
+      const date = plus(input.asOf, -input.purchases[i].daysAgo);
+      const expected = spentCents - (view.start <= date && date <= view.end ? input.purchases[i].cents : 0);
+      const match = paired.find(v => v.start === view.start);
+      assert.equal(match.householdBudget.find(b => b.id === 'groceries').spent, expected / 100);
+    }
   }
   for (const receipt of opts.currentPeriodActuals.representedActuals) {
     const row = views.flatMap(view => view.income).find(r => r.id === receipt.id && r.date === receipt.date);

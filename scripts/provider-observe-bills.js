@@ -3,6 +3,7 @@
 // Bind the observer helpers at the original initialization point, without a circular import.
 // The moved declarations retain their original source text.
 module.exports = function bindProviderObserveBills({
+  hasSettlementPredecessor,
   BILL_IDENTITY_AMOUNT_SHARE,
   EXTERNAL_LIVE_ROLE,
   Forecast,
@@ -863,6 +864,7 @@ function pendingBillCopyIds(collapsed, opts, linkedLocalIds, existingLocalId, re
     const posts = posted.get(key) || [];
     if (pendings.length !== 1 || posts.length !== 1) continue;
     const [p] = pendings, [q] = posts;
+    if (hasSettlementPredecessor(byLocal.get(q.localId))) continue;
     if (p.account !== q.account || Math.abs(p.amount - q.amount) > IDENTITY_AMOUNT_EPSILON || p.date > q.date) continue;
     out.add(p.localId);
   }

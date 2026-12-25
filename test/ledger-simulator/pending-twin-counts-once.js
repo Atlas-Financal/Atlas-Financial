@@ -197,16 +197,38 @@ async function casePostedOnly() {
   return result;
 }
 
-// 3. The lingering twin. The posted row arrives with a new id beside the
-//    pending row it settles. The pair is one purchase: 100; 90 paid; 430. OD-089 (#2207): the posted payment is
-//    the payment, so the bill reads as paid as in case 2, with the pending copy neither marking nor counting again.
+// 3. 2026-12-25 (#2570). No settlement link means $100 + $100 = $200 of groceries.
+//    The recurring item identifies one $90 bill. Keep both $70 tag rows, but withhold
+//    the Savings total until the pending row clears or a link proves replacement.
 async function caseLingeringTwin() {
   const result = await read([
     budgetRow({ id: 1021, pending: true }), budgetRow({ id: 1022 }),
     billRow({ id: 1023, pending: true }), billRow({ id: 1024 }),
     savingsRow({ id: 1025, pending: true }), savingsRow({ id: 1026 }),
   ]);
-  expectOnePurchase(result, {
+  const states = reading => reading.data.liveOverlay.currentPeriodActuals.savingsLinks.evidence.map(row => row.state);
+  assert.deepEqual(states(result), ['pending', 'posted']);
+  assert.deepEqual(surfaceRecord(result), {
+    budgetSpent: 200,
+    billStatus: 'PAID',
+    billPaidState: 'paid',
+    billPaid: true,
+    billEvidence: 'posted-verified',
+    billActual: 90,
+    billRemaining: 0,
+    savingsSpent: '—',
+    savingsSaved: null,
+    savingsNeeded: null,
+  }, 'case 3 unlinked purchases and a recognized bill');
+
+  // Proved replacements count once. $100 spent, $90 paid, $500 - $70 = $430 left.
+  const linked = await read([
+    budgetRow({ id: 1021, pending: true }), budgetRow({ id: 1022, raw: { pending_transaction_id: '1021' } }),
+    billRow({ id: 1023, pending: true }), billRow({ id: 1024, raw: { recurring_id: 8101, pending_transaction_id: '1023' } }),
+    savingsRow({ id: 1025, pending: true }), savingsRow({ id: 1026, raw: { pending_transaction_id: '1025' } }),
+  ]);
+  assert.deepEqual(states(linked), ['posted']);
+  expectOnePurchase(linked, {
     budgetSpent: 100,
     billStatus: 'PAID',
     billPaidState: 'paid',
@@ -217,7 +239,7 @@ async function caseLingeringTwin() {
     savingsSpent: '$70',
     savingsSaved: 430,
     savingsNeeded: 430,
-  }, 'case 3 lingering twin');
+  }, 'case 3 proved replacements');
   return result;
 }
 

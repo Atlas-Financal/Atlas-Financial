@@ -413,6 +413,29 @@ function endedBefore(data, start) {
   return Forecast.spendingCycle(data.plan, Forecast.addDays(start, -1));
 }
 
+// #2570: an authorization can have a different date from its posting. Missing bank text or a
+// duplicate flag is not proof of settlement. Keep the same candidates for both missing-row checks.
+function unresolvedCloseTwins(transactions, period) {
+  if (!Array.isArray(transactions)) return [];
+  const keyOf = Forecast.classifyCurrentPeriodTransaction.spendDuplicateKey;
+  const conflict = tx => tx.pendingPostedAmbiguous || tx.contradictoryEvidence || tx.coverageCurrencyConflict;
+  const debits = transactions.filter(tx => tx?.amount > 0 && ['household-cash', 'revolving-credit'].includes(tx.accountRole));
+  const posted = debits.filter(tx => tx.pending === false);
+  return debits.filter(tx => {
+    if (!tx.pending || tx.date < period.start || tx.date > period.end) return false;
+    const key = keyOf(tx);
+    return posted.some(post => {
+      if (post.accountRole !== tx.accountRole || (post.atlasAccountId || post.account) !== (tx.atlasAccountId || tx.account)
+          || post.amount !== tx.amount || !(post.date >= period.start && post.date <= period.end
+            || Math.abs(Forecast.diffDays(post.date, tx.date)) <= 3)) return false;
+      if (conflict(tx) || conflict(post)) return true;
+      if (tx.pendingBillCopy || tx.cardPendingExcess) return false;
+      const other = keyOf({ ...post, date: tx.date });
+      return !key || !other || key === other;
+    });
+  });
+}
+
 function closeReading(data) {
   const reading = periodPurchases(data);
   if (!reading) return null;
@@ -518,6 +541,16 @@ function shownBefore(known, pictures) {
       : own && Forecast.addDays(own.start, -1) === end ? missing || { refs: [] } : null;
     if (!row) continue;
     for (const ref of row.refs) refs.add(ref);
+    // A pending twin still present on payday was never marked missing. If it drops out of the next bank
+    // list, keep its own reference for the same three-day wait as a purchase missing on payday itself.
+    if (own.start > end && own.asOf <= Forecast.addDays(end, CLOSE_WAIT_DAYS)) {
+      const period = endedBefore(picture.data, own.start);
+      if (period?.end === end) {
+        for (const tx of unresolvedCloseTwins(picture.data.liveOverlay.currentPeriodActuals.transactions, period)) {
+          if (typeof tx.coverageRef === 'string') refs.add(tx.coverageRef);
+        }
+      }
+    }
     if (!row.unseen) seen = true;
   }
   return { end, refs: [...refs], ...(seen ? {} : { unseen: true }) };
@@ -1237,4 +1270,4 @@ function capturedPageInputs(payload) {
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
 }
 module.exports = { SCHEMA, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
-  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, joinClosedPeriods, create };
+  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, unresolvedCloseTwins, closeReading, closeGap, olderCloseGap, joinClosedPeriods, create };
