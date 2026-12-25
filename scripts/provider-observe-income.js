@@ -264,6 +264,31 @@ function salaryDescriptionEligible(tx) {
     && !fields.some(text => typeof text === 'string' && NEAR_PAYDAY_EXCLUDED_WORDS.some(word => word.test(text)));
 }
 
+// The posted debits of one amount on another account than the credit's, within so many business days of it, in row order.
+// The rows are read once and kept by the cent. amountsMatchExactly still decides: it allows half a cent, so two equal amounts
+// can round to neighbouring cents, and those are asked too.
+function equalDebitLookup(transactions, posted) {
+  let byCents = null;
+  const read = () => {
+    byCents = new Map();
+    (transactions || []).forEach((row, index) => {
+      const debit = posted(row) ? lunchMoneyDebitAmount(row.amount) : null;
+      if (!(debit > 0)) return;
+      const cents = Math.round(debit * 100);
+      if (!byCents.has(cents)) byCents.set(cents, []);
+      byCents.get(cents).push({ row, index, debit });
+    });
+  };
+  return (tx, amount, days) => {
+    if (!byCents) read();
+    const wanted = Math.abs(amount), cents = Math.round(wanted * 100);
+    return [...new Set([cents - 1, cents, cents + 1])].flatMap(key => byCents.get(key) || [])
+      .filter(({ row, debit }) => row !== tx && String(row.providerAccountId) !== String(tx.providerAccountId)
+        && amountsMatchExactly(debit, wanted) && businessDaysApart(row.date, tx.date) <= days)
+      .sort((left, right) => left.index - right.index).map(({ row }) => row);
+  };
+}
+
 // Every posted credit that could be her pay under a near-amount-and-payday rule, before timing and amount: each
 // exclusion nearPaydaySalaryHits applies (posted native CAD money in on the rule's account; no refund, reversal,
 // reimbursement, coaching or business mark; no non-salary income category; no other credit rule's identity; no
@@ -281,10 +306,7 @@ function nearPaydaySalaryCandidates(input, rules, sourceOnly = false) {
     && !!parseIsoDate(tx.date) && tx.providerTransactionId != null;
   const householdRole = mapping => !!mapping && ['household-cash', 'household-reserve'].includes(mapping.atlasRole);
   // A posted debit of the same amount on another account, within the rule's business-day window of the credit.
-  const equalDebitsNear = (tx, amount, days) => (input.transactions || []).filter(other => other && other !== tx
-    && posted(other) && String(other.providerAccountId) !== String(tx.providerAccountId)
-    && lunchMoneyDebitAmount(other.amount) > 0 && amountsMatchExactly(lunchMoneyDebitAmount(other.amount), Math.abs(amount))
-    && businessDaysApart(other.date, tx.date) <= days);
+  const equalDebitsNear = equalDebitLookup(input.transactions, posted);
   // An internal household move: an equal debit on another household account within the window, the same day or
   // posted days apart (#1294 review).
   const internalMove = (tx, amount, days) => equalDebitsNear(tx, amount, days)
@@ -512,6 +534,7 @@ function salaryReceiptTransferHits(input, rules) {
 
 return {
   earlyPayrollNoteDate,
+  equalDebitLookup,
   explicitPayrollReceipt,
   nearPaydayRule,
   nearPaydaySalaryCandidates,

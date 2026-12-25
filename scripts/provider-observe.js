@@ -2167,6 +2167,7 @@ const LM_FOUND_AMBIGUOUS = new WeakSet();
 const conflictingBillLinks = new WeakMap();
 function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan) {
   for (const tx of transactions || []) if (tx && typeof tx === 'object') {
+    identityReadings?.delete(tx);
     LM_FOUND_ITEM.delete(tx);
     LM_FOUND_AMBIGUOUS.delete(tx);
     conflictingBillLinks.delete(tx);
@@ -2329,6 +2330,7 @@ function stampRuleSetClaims(rules) {
   if (!Array.isArray(rules)) return rules;
   if (ruleLists && lastStamped?.rules === rules && lastStamped.members.length === rules.length
     && lastStamped.members.every((rule, i) => rule === rules[i])) return rules;
+  if (identityReadings) identityReadings = new WeakMap();
   const claimed = new Set();
   const owners = new Map();
   const claimedItems = new Set();
@@ -2476,7 +2478,10 @@ function claimProvedPayerReceipts(transactions, proofs, accountMap, plan) {
     if (!tx || typeof tx !== 'object' || provedPayerReceiptClaims.has(tx)) continue;
     const mapping = mappingFor(accountMap, tx.providerAccountId);
     if (!mapping || !mapping.canonical) continue;
-    if (Forecast.carriedPayerReceipt(provedPayerStandIn(tx, mapping, plan), proofs)) provedPayerReceiptClaims.add(tx);
+    if (Forecast.carriedPayerReceipt(provedPayerStandIn(tx, mapping, plan), proofs)) {
+      provedPayerReceiptClaims.add(tx);
+      identityReadings?.delete(tx);
+    }
   }
 }
 
@@ -3833,6 +3838,17 @@ function withBillPass(input, rules, run) {
     window: new Set(input.transactions || []), history: new Set(input.billHistoryTransactions || []), identities: new Map(), nearest: new Map() };
   try { return run(); } finally { billPass = outer; }
 }
+// One observation runs the matching pass three times over the same rows and rules. What a row is to a rule is read once and kept
+// for that observation only: dropped for a row when a claim or a recurring link of it is set, and altogether when the rules are stamped.
+let identityReadings = null;
+function identityReading(row, rule) {
+  if (!identityReadings || !row || typeof row !== 'object') return readTransactionIdentityEvidence(row, rule);
+  let byRule = identityReadings.get(row);
+  if (!byRule) identityReadings.set(row, byRule = new Map());
+  let tier = byRule.get(rule);
+  if (tier === undefined) byRule.set(rule, tier = readTransactionIdentityEvidence(row, rule));
+  return tier;
+}
 // Row to its identity evidence for this rule, in row order, only the rows that have any.
 function passIdentities(rows, rule) {
   let byRows = billPass.identities.get(rule);
@@ -3841,7 +3857,7 @@ function passIdentities(rows, rule) {
   if (!found) {
     byRows.set(rows, found = new Map());
     for (const row of rows) {
-      const tier = readTransactionIdentityEvidence(row, rule);
+      const tier = identityReading(row, rule);
       if (tier) found.set(row, tier);
     }
   }
@@ -7741,9 +7757,9 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
 // null capture the execution — and every output — is exactly the shipped
 // behaviour.
 function observeCore(input, capture) {
-  const outer = [ruleLists, schedules];
-  ruleLists = new WeakMap(); schedules = []; lastStamped = null;
-  try { return observeOnce(input, capture); } finally { [ruleLists, schedules] = outer; lastStamped = null; }
+  const outer = [ruleLists, schedules, identityReadings];
+  ruleLists = new WeakMap(); schedules = []; identityReadings = new WeakMap(); lastStamped = null;
+  try { return observeOnce(input, capture); } finally { [ruleLists, schedules, identityReadings] = outer; lastStamped = null; }
 }
 function observeOnce(input, capture) {
   provedPayerReceiptClaims = new WeakSet();
