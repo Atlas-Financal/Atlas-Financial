@@ -44,9 +44,9 @@ async function periods(rows, world, history) {
   return { past: surplus(views.find(view => view.start === PAYDAYS[0])), running: surplus(views.find(view => view.role === 'active')) };
 }
 
-const pay = (amount, day, { card = 'travelvisa', from = 'chequing-a', receipt = true } = {}) => [
-  { account: from, amount, date: '2026-10-' + day, category: 'Transfer', payee: 'AB123 TFR-TO C/C', notes: NOTE[card] },
-  ...(receipt ? [{ account: card, amount: -amount, date: '2026-10-' + day, category: 'Transfer', payee: 'PAYMENT - THANK YOU' }] : [])];
+const pay = (amount, day, { card = 'travelvisa', from = 'chequing-a', receipt = true, shows = day, note = NOTE[card] } = {}) => [
+  { account: from, amount, date: '2026-10-' + day, category: 'Transfer', payee: 'AB123 TFR-TO C/C', notes: note },
+  ...(receipt ? [{ account: card, amount: -amount, date: '2026-10-' + shows, category: 'Transfer', payee: 'PAYMENT - THANK YOU' }] : [])];
 const buy = (amount, day) => ({ account: 'travelvisa', amount, date: '2026-10-' + day, category: 'Groceries', payee: 'Invented grocer' });
 
 async function proveClosedExtraPayments() {
@@ -65,6 +65,9 @@ async function proveClosedExtraPayments() {
       ['160 twice, two days apart', [...pay(160, '13'), ...pay(160, '15'), ...other], 880, 1250, true],
       ['160 three times', [...pay(160, '13'), ...pay(160, '14'), ...pay(160, '15'), ...other], 720, 1250, true],
       ['160 twice, the second receipt still to come', [...pay(160, '13'), ...pay(160, '21', { receipt: false }), ...other], 880, 1250],
+      // Sent on the last day, on the card on payday: off in the period it left (OD-043), and not again in the next one.
+      ['160 more on the last day, on the card the day after', [...pay(160, '13'), ...pay(160, '22', { shows: '23' }), ...other], 880, 1250],
+      ['the same without a note', [...pay(160, '13'), ...pay(160, '22', { shows: '23', note: null }), ...other], 880, 1250],
       ['160 on each card', [...pay(160, '13'), ...pay(160, '13', { card: 'mbna' })], 930, 1250],
       ['160 on each side of the payday: each close its own', [...pay(160, '13'), ...pay(160, '24'), ...other], 1040, 1090],
       ['160 more from the everyday account: nothing more leaves Bills', [...pay(160, '13'), ...pay(100, '19', { from: 'chequing-b' }), ...other], 1040, 1250],

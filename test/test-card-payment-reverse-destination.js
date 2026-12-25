@@ -60,18 +60,21 @@ for (const [name, rows] of [...orders(noted), ['credits first', creditsFirst]]) 
 }
 // 2. The genuinely ambiguous control: the same rows without notes. Nothing
 // says which debit paid which card, so the plan withholds, as today.
-// 3. One debit noted, one not: the un-noted debit could still be either
-// card's, so it stays ambiguous, as today.
-for (const [label, a, b] of [['no notes', {}, {}], ['one note only', { notes: TRAVEL }, {}]]) {
-  const rows = [...purchases, debit('AB123', a), debit('CD456', b), credit('card'), credit('card2')];
-  for (const [name, r] of orders(rows)) {
-    const s = go(r);
-    const why = label + ', ' + name;
-    check(s.coverage.status === 'unavailable', why + ': withheld');
-    check(s.coverage.reservedCash === null, why + ': no reserve claim');
-    check(s.period.fromTodayFunding.availableNow === null, why + ': no available-cash claim');
-    check(issues(s).includes('coverage-payment-pair-ambiguous'), why + ': pair-ambiguous in ' + JSON.stringify(issues(s)));
-  }
+for (const [name, r] of orders([...purchases, debit('AB123'), debit('CD456'), credit('card'), credit('card2')])) {
+  const s = go(r), why = 'no notes, ' + name;
+  check(s.coverage.status === 'unavailable', why + ': withheld');
+  check(s.coverage.reservedCash === null, why + ': no reserve claim');
+  check(s.period.fromTodayFunding.availableNow === null, why + ': no available-cash claim');
+  check(issues(s).includes('coverage-payment-pair-ambiguous'), why + ': pair-ambiguous in ' + JSON.stringify(issues(s)));
+}
+// 3. One debit noted, one not: the note takes the receipt on its own card, so the other 80 landed on exactly one card (OD-044, Dale,
+// 2026-11-25). The figures are those of two notes, 325, as an estimate.
+for (const [name, r] of orders([...purchases, debit('AB123', { notes: TRAVEL }), debit('CD456'), credit('card'), credit('card2')])) {
+  const s = go(r), why = 'one note only, ' + name;
+  check(s.coverage.status === 'ready' && s.coverage.reservedCash === 0 && s.coverage.payments.length === 2, why + ': two payments, reserve 0');
+  check(s.period.fromTodayFunding.availableNow === 325, why + ': available now 325 (got ' + s.period.fromTodayFunding.availableNow + ')');
+  check(s.period.stackSummary.surplus.amount === 825 && s.period.stackSummary.surplus.trust === 'estimated',
+    why + ': Surplus 1,000 - 150 - the 25 beyond the 55 = 825, estimated (got ' + s.period.stackSummary.surplus.amount + ')');
 }
 
 console.log(`  PASS  equal same-day payments to two cards pair by their notes (${checks} checks)`);

@@ -19,7 +19,8 @@
  * Invented inputs only. `node test/test-payday-search-shortcut.js`
  */
 const { readForecastEngineSource } = require('./lib/engine-source');
-const { runForecastSource } = require('./lib/engine-scripts');
+const { runForecastSource, CARD_PERIOD_SCRIPT } = require('./lib/engine-scripts');
+const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const Snap = require('../scripts/figures-snapshot.js');
 
 let failures = 0, checks = 0;
@@ -51,7 +52,10 @@ function load({ reference }) {
       '    if (false) {', 'shortcut off');
   }
   const probe = { n: 0, searches: [] };
-  const context = { module: { exports: {} }, __probe: probe };
+  // The card matcher calls forecast-card-period.js, which the shared loader leaves out: run it as the page does, before `module` exists.
+  const context = vm.createContext({ __probe: probe });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', CARD_PERIOD_SCRIPT), 'utf8'), context);
+  context.module = { exports: {} };
   runForecastSource(text, context, { filename: reference ? 'forecast-reference.js' : 'forecast-shortcut.js' });
   return { F: context.module.exports, probe };
 }

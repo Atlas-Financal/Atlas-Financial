@@ -130,7 +130,8 @@ function proveRoadAheadPaidCardMinimum() {
   assert.equal(proved.due.actual, MINIMUM);
   assert.equal(partial.due.remaining, MINIMUM - PARTIAL_PAYMENT);
   assert.equal(pending.due.remaining, MINIMUM);
-  assert.equal(unproved.due.remaining, MINIMUM);
+  // Its words prove nothing, but the same 100 left Bills that day and landed on exactly this card (OD-044): the minimum is paid.
+  assert.equal(unproved.due.remaining, 0);
   assert.equal(pending.coverage.status, 'unavailable', 'the pending payment leaves card coverage on full hold');
   for (const projection of [pending.trajectory]) {
     assert.equal(projection.status, 'unavailable', 'a full card hold withholds the monthly trajectory');
@@ -141,12 +142,11 @@ function proveRoadAheadPaidCardMinimum() {
   // eleven days of variable spending use 110, and there is no other cash flow.
   const normalClose = BILLS_BEFORE + WEEKLY_CASH - MINIMUM - SPENDING_THROUGH_MONTH_END;
   const paidClose = BILLS_BEFORE - PAYMENT + WEEKLY_CASH - SPENDING_THROUGH_MONTH_END;
-  const unprovedClose = BILLS_BEFORE - PAYMENT + WEEKLY_CASH - MINIMUM - SPENDING_THROUGH_MONTH_END;
   for (const [name, result, expected, cardCredit, remaining] of [
     ['normal', normal, normalClose, 0, MINIMUM],
     ['proved posted payment', proved, paidClose, PAYMENT, 0],
     ['partial posted payment', partial, normalClose, PARTIAL_PAYMENT, MINIMUM - PARTIAL_PAYMENT],
-    ['unproved posted credit', unproved, unprovedClose, PAYMENT, MINIMUM],
+    ['posted credit without the bank\'s words', unproved, paidClose, PAYMENT, 0],
   ]) {
     assert.equal(result.trajectory.status, 'ready');
     const month = result.trajectory.months[0];

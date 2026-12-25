@@ -472,7 +472,8 @@
     // The classifier's generic reasons only. A proven card identity (TD
     // recipient, issuer and finance identities, the observer's own
     // 'card-payment' stamp) is another reason and stays proven.
-    const generic = (cls.kind === 'transfer' && (cls.reason === 'transfer-label' || cls.reason === 'kind-hint'))
+    // A category the ledger only leaves out of its totals proves no transfer either: the money left, so it counts once (OD-072).
+    const generic = (cls.kind === 'transfer' && ['transfer-label', 'kind-hint', 'exclude-from-totals'].includes(cls.reason))
       || (cls.kind === 'card-payment' && cls.reason === 'kind-hint' && (hint === 'payment' || hint === 'bill-payment'));
     // A payee identity contradicted by its note proves nothing (obs 4 b).
     const conflicted = cardPaymentDestinationConflict(tx);
@@ -757,8 +758,9 @@
     // no longer drops the row. A planned loan payment matches its represented
     // bill below; an unplanned one is Other spending, counted, because no
     // planned payment deducts its cash anywhere else.
-    if (TRANSFER_CATEGORY_LABELS.has(label)
-      || (tx.excludeFromTotals === true && TRANSFER_CATEGORY_LABELS.has(label))) {
+    // An e-transfer to a person is no transfer of the household's own: still pending, it counts as a pending debit in any category does (OD-072).
+    const sentPending = tx.eTransferDescriptor === true && tx.pending === true && tx.accountRole === 'household-cash' && !cardPaymentOtherSideEvidence(tx);
+    if (!sentPending && TRANSFER_CATEGORY_LABELS.has(label)) {
       return { kind: 'transfer', categoryId: null, householdSpending: false, reason: 'transfer-label' };
     }
     // Incumbent plan.budget.excluded / Business wins before cancelled-service
@@ -1018,8 +1020,12 @@
     // Lunch Money (and equivalents) mark transfers/payments exclude-from-totals.
     // That identity is not a merchant guess. An unmatched excluded row is not
     // household category spending and is not silently dropped: it is counted
-    // as a transfer so the household can still see it was observed.
-    if (tx.excludeFromTotals === true) {
+    // as a transfer so the household can still see it was observed. A row the ledger did give a category is no transfer:
+    // it is unsorted spending, in Other, pending as posted, like any category the plan does not name (Amendments 3.3, 3.9).
+    // The household's own transfers and card payments filed there keep their own ways.
+    const spent = !!label && !lunchMoneyLeftUncategorised(label) && !tx.kindHint && (tx.accountRole === 'revolving-credit'
+      || tx.accountRole === 'household-cash' && tx.internalTransferIdentity !== true && tx.tfrDirection == null && !cardPaymentOtherSideEvidence(tx));
+    if (tx.excludeFromTotals === true && !spent) {
       return {
         kind: 'transfer', categoryId: null, householdSpending: false,
         reason: 'exclude-from-totals',
@@ -1290,6 +1296,7 @@
       || ['cardPaymentNoteDestination', 'cardPaymentDestination', 'minimumCategoryDebt'].some(key => typeof row[key] === 'string' && row[key] !== '')
       || ['card-payment', 'payment', 'transfer', 'internal-transfer', 'bill-payment'].includes(normalizeCategoryLabel(row.kindHint || ''))
       || isTdCardPaymentIdentity(row) === true
+      || row.possibleGoalReturn === true // it may be a goal purchase coming back (provider-observe.js): never in the Budget, so nothing to give back there
       || (row.id != null && savingsLinked.has(String(row.id)))
       || !!savingsItemMember(row, plan, classifyOpts) || !!savingsItemMember(row, plan, classifyOpts, true);
     const creditCategory = (row, cls) => {

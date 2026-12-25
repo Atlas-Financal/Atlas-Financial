@@ -51,6 +51,8 @@ const RULE_PINS = {
   late_plus2_debit_21_asOf24: other(),
   // D57: these fixture fields supply no bill identity. The 17.23 debit remains in Other.
   transfer_exclude_totals: other(),
+  // A posted debit outside the totals counts in the one Budget pot (3.7): 941.15 - (150 - 17.23) - 25 = 783.38, $17 of $150, Other $17.
+  exclude_from_totals_raw: { close: 783.38, budget: '$17 / $150', other: '$17' },
   transfer_payee_TFR_TO_SAVINGS_purchase: other(),
   // D57: the visible debit rounds to 17; sub-cent cash and unused reserve round independently.
   'amount_17.225_halfcent': other(17, 783.39),

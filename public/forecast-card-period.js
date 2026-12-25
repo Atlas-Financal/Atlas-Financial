@@ -166,7 +166,7 @@
       // trust of an agreeing suggestion without letting it choose the card.
       const suggested = debit.tx.cardPaymentNoteByAmount === true
         && debit.tx.cardPaymentNoteDestination === landing.cardId;
-      debit.inferred = { cardId: landing.cardId, ...(suggested ? { reason: 'card-payment-by-amount' } : {}) };
+      debit.inferred = { cardId: landing.cardId, receipt: landing.tx.coverageRef, ...(suggested ? { reason: 'card-payment-by-amount' } : {}) };
     }
     return out.map(entry => ({ tx: entry.tx, value: entry.value, destination: entry.inferred, reason: entry.destination.reason }));
   }
@@ -415,7 +415,7 @@
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
           // FL-C2: this debit reached the card only through the amount-and-receipt inference above (flagged below), except on a
           // delayed feed (FL-C4).
-          bucket.debits.push({ date: tx.date, cents: value, ref: tx.coverageRef, inferred: !delayedFeed(destination.cardId),
+          bucket.debits.push({ date: tx.date, cents: value, ref: tx.coverageRef, receipt: destination.receipt, inferred: !delayedFeed(destination.cardId),
             bills: (tx.atlasAccountId || tx.account || tx.accountId) === primitives.billsAccountId });
           if (destination.reason) bucket.reasons.add(destination.reason);
         } else {
@@ -545,6 +545,12 @@
       return paid && Number.isFinite(paid.amount) && ['estimated', 'calculated'].includes(paid.trust)
         ? Math.round(paid.amount * 100) : null;
     };
+  }
+  // Which card this walk gives each posted debit of one period to, by the debit's own reference, and the one receipt that proved it (OD-044):
+  // for the card ledger's own list.
+  function payerCards(packet, start, through, end, primitives) {
+    const payer = periodPayerPayments(packet, start, through, true, primitives, end);
+    return new Map(cardIdentities.flatMap(([id]) => payer.postedDebits(id).map(row => [row.ref, { card: id, receipt: row.receipt }])));
   }
   // #2473. The observer can prove that *all* rejected rows are ordinary
   // purchases on other cards. Require the same earned window, no ignored
@@ -902,7 +908,9 @@
         }
         if (matchedRefund && tx.annualFeeReversalOf) annualFeeRefunds.add(published);
         const filed = String(tx.categoryLabel || '').trim().toLowerCase();
-        if (value < 0 && /^(payment|payment, transfer|credit card payment|cc payment)$/.test(filed)) filedPayments.add(published);
+        // So is one the card ledger paired with the debit that sent it (OD-044): it may still not show Spent, but it is no refund.
+        if (value < 0 && (/^(payment|payment, transfer|credit card payment|cc payment)$/.test(filed)
+          || id !== 'heloc' && paymentAllocations?.get(tx.coverageRef)?.status === 'reconciled')) filedPayments.add(published);
         if (value > 0 && /bank fees$/.test(filed)) cardFees.add(published);
         const allocation = paymentAllocations?.get(tx.coverageRef);
         if (id !== 'heloc' && (allocation || kind === 'payment' || kind === 'credit-unconfirmed')) {
@@ -1790,7 +1798,9 @@
         const countedKnown = heldCard ? 0 : Math.max(0, cents(bound.counted) - uncounted(card.id));
         const beyondPaid = beyondOf(card.id);
         const dueBound = Math.max(0, high - countedKnown);
-        const nettedBound = Math.min(beyondPaid, Math.max(0, dueBound - minCents));
+        // Spending-card excess is measured after its charges and interest, as below: only the amount over the limit can overlap it.
+        const nettedBound = Math.min(beyondPaid, dueBound, Math.max(0, split?.spendingExcess?.has(card.id)
+          ? high - Math.max(minCents, cents(bound.spentUpper)) : dueBound - minCents));
         // CORE1-r4 R36 (3.8): the counted charges offset the target too, but only the ones the household hold still holds. Read
         // as a refund, the unconfirmed credit may have lowered a household row's spent (a categorized refund nets there), so of the
         // counted charges only those beyond the credit are sure to be held: the target's floor less them stays deducted (the cautious
@@ -2658,5 +2668,5 @@
     // The payments with no card stay on no row and count once in the heading, as in the current period (Amendment 3.1-3).
     return { ...view, stackSummary: { ...view.stackSummary, credit: publishCreditRows({ ...credit, lines }, cents(credit.unassignedConfirmed?.amount) || 0) } };
   }
-  return { payerCoverageRefOf, namesOneCard, publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer };
+  return { payerCoverageRefOf, namesOneCard, publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
 });
