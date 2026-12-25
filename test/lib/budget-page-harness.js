@@ -72,10 +72,12 @@ function recordingDocument() {
   return doc;
 }
 
-async function loadStackPage({ data, periods = null, history = null, globals = {}, Forecast = null } = {}) {
+async function loadStackPage({ data, periods = null, history = null, globals = {}, Forecast = null, build = null } = {}) {
   if (!data) throw new Error('loadStackPage needs the served document (data)');
   const errors = [];
   const document = recordingDocument();
+  // The build label of index.html, for a page that is served with one.
+  if (build) document.querySelector = selector => (selector === '.running-build' ? { textContent: build } : null);
   const sandbox = Object.assign({
     document, console: { log() {}, warn() {}, error: (...a) => errors.push(a), info() {} },
     setTimeout, clearTimeout, AbortController, URLSearchParams, Date, Math, JSON,

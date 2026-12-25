@@ -35,6 +35,7 @@ const SettlementEvidenceServing = require('./scripts/settlement-evidence-serving
 const settlementEvidenceServing = SettlementEvidenceServing.createSettlementEvidenceServing();
 const Assistant = require('./scripts/assistant-packet.js');
 const RunningBuild = require('./scripts/running-build.js');
+const PageAnswer = require('./scripts/page-answer.js');
 const AssistantMcp = require('./scripts/assistant-mcp.js');
 const LunchMoneyAssistant = require('./scripts/assistant-lunchmoney.js');
 const StandingRuntime = require('./scripts/assistant-standing-runtime.js');
@@ -607,6 +608,7 @@ app.get('/data.json', async (req, res) => {
         onPageAdmission(admission, witness, previous) {
           pageAdmission = admission; pageAdmissionWitness = witness; unchangedFrom = previous;
         },
+        onRefreshOver: pageAnswer.refreshed,
         onCheck(check) {
           observationQualified = check.qualified === true;
           if (['provider', 'memory'].includes(check.source)) res.set('X-Atlas-Observation-Source', check.source);
@@ -644,7 +646,10 @@ app.get('/data.json', async (req, res) => {
           catch (_) { /* Diagnostics only. */ }
         }
       }
-      res.json(periodHistoryRead.withHistory(served, { deferRefresh: browserPage && refreshing }));
+      const page = periodHistoryRead.withHistory(served, { deferRefresh: browserPage && refreshing });
+      const text = browserPage ? pageAnswer.body(page, { start: !refreshing }) : null;
+      if (text) res.type('json').send(text);
+      else res.json(page);
     });
   } catch (err) {
     if (err.code === 'SETTLEMENT_RUNTIME_UNAVAILABLE' || err.code === 'SETTLEMENT_COMPOSITION_UNAVAILABLE') {
@@ -689,8 +694,12 @@ app.get('/balance-history.json', (_req, res) => {
 // Bind the label to this HTML response, not a later metadata fetch or GitHub
 // main. An open tab keeps its own build identity across a deployment.
 const runningBuildSha = Assistant.versionIdentifier(environment).gitSha;
+const runningBuild = RunningBuild.label(__dirname, runningBuildSha);
 const budgetHtml = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
-  .replace('Running build unavailable', RunningBuild.label(__dirname, runningBuildSha));
+  .replace('Running build unavailable', runningBuild);
+// Forecast's answer goes to the page with the data, so the phone does not work it out again. No refresh and no save waits for it.
+const pageAnswer = PageAnswer.create({ build: runningBuild, views: () => ServerLiveRefresh.pageViews(loadCanonicalData(), environment)
+  .map(view => periodHistoryRead.withHistory(view, { deferRefresh: true })) });
 app.get(['/', '/index.html'], (_req, res) => res.type('html').end(budgetHtml));
 // Switched-off legacy pages (owner decisions: #787 6709716878, the household
 // uses only the main app at /; #821 6786692208, modellers and plan spend go).
@@ -770,7 +779,7 @@ app.use((_req, res) => res.status(404).type('text/plain').send('Not found'));
 // ATLAS_LIVE_REFRESH_WARMUP=on; an injected base reader (an active settlement composition) is never warmed.
 app[LIVE_REFRESH_WARMUP] = () => LiveRefreshWarmup.start({ env: environment, composition: baseSource ? 'active' : 'inactive',
   serve: options => ServerLiveRefresh.serve(loadCanonicalData(), environment, options),
-  retain: withRetainedSavingsEvidence, claim: claimProcessWarmUp });
+  retain(served) { withRetainedSavingsEvidence(served); pageAnswer.prepare(); }, claim: claimProcessWarmUp });
 
 return app;
 }

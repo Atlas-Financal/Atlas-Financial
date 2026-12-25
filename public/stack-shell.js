@@ -168,6 +168,21 @@ try {
   StackBlocks.rangeLabel = rangeLabel; // the sheets' kicker reads the same range
   const state = { ready: false, data: null, periods: null, recommendation: null,
     selectedPeriodKey: null, chose: false, settlementFacts: null, savedBudgetClose: null, heldPaydayKey: null, undatedRefresh: false, undatedFollowedNow: false };
+  // The page's one question to Forecast, and a fingerprint of everything in it: the plan, the day, the readings and the saved periods.
+  // The server puts the same question ahead of time and names its answer by it (scripts/page-answer.js).
+  StackBlocks.question = (forecast, d, periods, settlementEvidence = null) => {
+    const inputs = forecast.budgetRecommendInputs(d, { periods, settlementEvidence });
+    // A plan, a day and inputs that read the same in JSON are the same question.
+    const text = JSON.stringify([d.plan, d.meta && d.meta.asOf, inputs]);
+    const { imul } = Math;
+    let a = 0x9e3779b9, b = 0x85ebca6b;
+    for (let i = 0, end = text.length; i < end; i++) {
+      const c = text.charCodeAt(i);
+      a = imul(a ^ c, 0x5bd1e995); a ^= a >>> 15;
+      b = imul(b ^ c, 0x1b873593); b ^= b >>> 13;
+    }
+    return { inputs, key: [text.length, a >>> 0, b >>> 0].join('-') };
+  };
   // The reorderable stacks' order rule (below), readable by tests without a page.
   StackBlocks.orderOf = (defaults, saved) => orderOf(defaults, saved);
   if (typeof window !== 'undefined') window.StackBlocks = StackBlocks;
@@ -319,7 +334,8 @@ try {
   function calendarPeriodRecommendation(data, recommendation, held, periods) {
     const bare = { ...data, meta: { ...data.meta, asOf: held.day } };
     delete bare.liveOverlay;
-    const fresh = Forecast.recommend(data.plan, held.day, Forecast.budgetRecommendInputs(bare, { periods, settlementEvidence: null }));
+    const fresh = serverAnswer(bare, periods, null)
+      || Forecast.recommend(data.plan, held.day, Forecast.budgetRecommendInputs(bare, { periods, settlementEvidence: null }));
     // An older reading cannot finish the old period, but it did show the next one: its own view of that stands before the plan's.
     const own = held.cycle.start === Forecast.spendingCycle(data.plan, data.meta.asOf).nextPayday
       && recommendation.payPeriodViews.find(v => v.role === 'future' && v.start === held.cycle.start && v.end === held.cycle.end && surplusOf(v) !== null);
@@ -957,6 +973,16 @@ try {
     pile.addEventListener('contextmenu', event => { if (press || lifted) event.preventDefault(); });
   }
 
+  // The answer the server sent with the data, only when it is this build's answer to the very question the page would ask now;
+  // otherwise null, and the page asks Forecast itself. The list is copied, as the page may replace a finished period in it.
+  function serverAnswer(d, periods, settlementEvidence) {
+    const sent = d.forecastAnswers;
+    if (!sent || !/\d/.test(sent.build) || sent.build !== document.querySelector('.running-build')?.textContent) return null;
+    const { key } = StackBlocks.question(Forecast, d, periods, settlementEvidence);
+    const advice = sent.answers.find(answer => answer.key === key)?.advice;
+    return advice ? { ...advice, payPeriodViews: [...advice.payPeriodViews] } : null;
+  }
+
   // A provider match says nothing about settlement, saved periods or the
   // other inputs attached afterwards. Compare the entire delivered JSON
   // and periods in this tab, allowing only the clocks of this fetch to move.
@@ -982,7 +1008,8 @@ try {
       ({ ...entry, at: entry.at === at ? ['current'] : ['fixed', entry.at] })) }));
     const overlay = { ...live, fetchedAt: null, observedAt: null,
       ...(reads ? { closedPeriods: { ...closed, reads } } : {}) };
-    return JSON.stringify([{ ...d, liveOverlay: overlay }, periods]);
+    // The server's finished answers (scripts/page-answer.js) are no input: they come with one of two equal readings, or with none.
+    return JSON.stringify([{ ...d, liveOverlay: overlay, forecastAnswers: undefined }, periods]);
   }
   // The server attests the same admitted reading via unchangedFrom. Keep
   // the phone's own answer only if its Forecast also withheld Bills backing
@@ -1058,9 +1085,9 @@ try {
     const settlement = typeof planSettlementOutcome === 'function' ? planSettlementOutcome(d) : { kind: 'none' };
     // Timing only (public/client-timing.js): brackets this call as Forecast compute during the first render.
     const computeTimer = typeof AtlasClientTiming !== 'undefined' ? AtlasClientTiming.computeStart() : null;
-    const read = d => Forecast.recommend(d.plan, d.meta && d.meta.asOf, Forecast.budgetRecommendInputs(d, {
-      periods, settlementEvidence: settlement.kind === 'qualified' ? settlement.evidence : null,
-    }));
+    const settlementEvidence = settlement.kind === 'qualified' ? settlement.evidence : null;
+    const read = d => serverAnswer(d, periods, settlementEvidence)
+      || Forecast.recommend(d.plan, d.meta && d.meta.asOf, Forecast.budgetRecommendInputs(d, { periods, settlementEvidence }));
     if (settlement.kind === 'unavailable' || !d?.plan || typeof Forecast === 'undefined') {
       lastForecast = state.recommendation = null;
     } else state.recommendation = liveRecommendation(d, periods, unchangedFrom, read);
