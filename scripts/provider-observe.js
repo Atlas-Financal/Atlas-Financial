@@ -6644,6 +6644,13 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
         && lunchMoneyDebitAmount(tx.amount) < 0
         && mappingFor(input.accountMap, tx.providerAccountId)?.canonical?.id === 'chequing-a'
         && (group === salary ? group.some(rule => salaryCandidate(tx, rule)) : group.some(rule => matchesIdentityFields(tx, rule))));
+      // A recurring item that lists the main pay names no payday (Lunch Money's own pairing is read above), so it does not make
+      // a late pay the next one (#2490). A link no item read bears out, or an item that is something else's, holds it as before.
+      const linkedElsewhere = tx => {
+        const link = String(tx.recurringId ?? '').trim(), listed = LM_FOUND_ITEM.get(tx) || '';
+        return (!!link || !!listed) && (group !== payroll || !listed || (!!link && link !== listed)
+          || group.some(rule => recurringLinkClaimedElsewhere(rule, listed)));
+      };
       for (const [index, event] of events.entries()) {
         const next = events[index + 1];
         if (!next || claimedKeys.has(event.id + '@' + event.date)
@@ -6671,12 +6678,12 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
         if (candidates.some(tx => !tx.isIncome || tx.isGroup || tx.parentId != null || tx.splitIdentity || tx.isLedgerGroup
             || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.pendingReplacementHit
             || tx.coverageCurrencyConflict || transactionIsTransfer(tx) || explicitPersonalOwnerFromTagsNotes(tx)
-            || LM_FOUND_ITEM.has(tx) || noteItemNames(tx.notes).length
+            || linkedElsewhere(tx) || noteItemNames(tx.notes).length
             || (group === payroll && Forecast.businessDaysAfter(event.date, tx.date) <= PAYROLL_LATE_BUSINESS_DAYS)
             || (group === salary && (tx.excludeFromTotals || mappingFor(input.accountMap, tx.providerAccountId)?.atlasRole !== 'household-cash'
               || !group.some(rule => rule.eventId === event.id && salaryCandidate(tx, rule))
               || rules.some(rule => !salaryIds.has(rule.eventId) && matchesIdentityFields(tx, rule))))
-            || LM_MATCHED.has(tx) || LM_FOUND_AMBIGUOUS.has(tx) || tx.recurringId != null
+            || LM_MATCHED.has(tx) || LM_FOUND_AMBIGUOUS.has(tx)
             || (group === payroll && /early pay for scheduled payday/i.test(tx.notes || ''))
             || (input.transactions || []).some(other => other && other !== tx
               && String(other.providerTransactionId) === String(tx.providerTransactionId)))) continue;
