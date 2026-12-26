@@ -1496,7 +1496,7 @@ function retainPrePaydayBillsBase(next, canonicalPlan, liveAsOf, report) {
   });
 }
 
-function collectObservedCash(report, liveAsOf) {
+function collectObservedCash(report, liveAsOf, laggedBillsDate, plan) {
   const accounts = [];
   if (!report || !liveAsOf) {
     return { complete: false, asOf: liveAsOf || null, accounts };
@@ -1513,7 +1513,22 @@ function collectObservedCash(report, liveAsOf) {
       evidenceDate: liveEvidenceDate(fresh),
     });
   }
+  // #2550: a qualified previous-day reading is display-only. Agreeing rows
+  // can attest one value. Conflicting rows cannot attest either value.
+  const billsValues = new Set();
+  const planRows = laggedBillsDate ? (plan?.startingCash?.breakdown || []).filter(row => row?.id === 'chequing-a') : [];
+  const plannedBills = planRows.length === 1 && Number.isFinite(planRows[0].value) && planRows[0].unknown !== true
+    ? round2(planRows[0].value) : null;
+  if (laggedBillsDate && plannedBills != null && !accounts.some(row => row.id === 'chequing-a')) {
+    for (const row of postedRowsForLocator(report, 'cash:chequing-a')) {
+      if (trustworthyNumeric(row) && liveEvidenceDate(row) === laggedBillsDate) {
+        billsValues.add(Number(row.evidenceValue));
+      }
+    }
+  }
   return {
+    ...(billsValues.size === 1 && round2(billsValues.values().next().value) === plannedBills
+      ? { lastBills: { value: plannedBills, evidenceDate: laggedBillsDate } } : {}),
     complete: accounts.some(row => row.id === 'chequing-a')
       && accounts.some(row => row.id === 'chequing-b'),
     asOf: liveAsOf,
@@ -1867,7 +1882,9 @@ function overlayLiveState(input) {
     // when the history read was asked for (server live, CLI --live).
     ...(report.billPaymentHistory ? { billPaymentHistory: ObservationMemory.billPaymentHistory(report.billPaymentHistory) } : {}),
     observationReceipt: report.observationReceipt,
-    observedCash: collectObservedCash(report, liveAsOf || cutover.liveAsOf),
+    observedCash: collectObservedCash(report, liveAsOf || cutover.liveAsOf,
+      laggingCash.find(row => row.id === 'chequing-a')?.evidenceDate,
+      data.plan),
     fetchedAt: report.fetchedAt || null,
     observedAt: report.fetchedAt || null,
   });

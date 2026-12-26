@@ -2631,7 +2631,8 @@
     const record = billsAccountReadingByPublication.get(pub) || {};
     const outsideProved = !!record.outsideOmission && record.outsideOmission.newerMovements === false;
     const readingIssue = (pub.issues || []).find(row => row && BILLS_READING_ISSUES.has(row.code)
-      && !(outsideProved && row.code === 'posted-window-incomplete'));
+      && !(outsideProved && row.code === 'posted-window-incomplete')
+      && !(record.datedReading && row.code === 'bills-cash-unavailable'));
     // Fail closed: a publication that has no record (a copy, a saved close) or no chequing observation has no reading.
     const observed = record.observed === true;
     const now = !readingIssue && observed && finite(pub.observedCash) && pub.observedAsOf
@@ -2639,13 +2640,16 @@
       : { amount: null, asOf: null, trust: 'unavailable',
         reason: readingIssue ? readingIssue.message : observed ? 'A dated posted Bills account balance is unavailable.'
           : 'No bank reading of the Bills account is available.' };
+    const selectedReading = !readingIssue && record.datedReading
+      ? { ...record.datedReading, trust: 'estimated', reason: null, dateStale: true }
+      : now;
     const ledger = billsAccountTransactionsByPublication.get(pub);
     const ready = !!ledger && ledger.status === 'ready' && Array.isArray(ledger.transactions);
     const reason = ready ? null : (ledger && ledger.reason) || 'Bills account transactions are unavailable.';
     return {
       status: ready ? 'ready' : 'unavailable',
       reason,
-      now,
+      now: selectedReading,
       transactions: ready ? ledger.transactions.map(row => ({ ...row })) : null,
     };
   }

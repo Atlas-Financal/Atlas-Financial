@@ -51,7 +51,7 @@ function recordingDocument() {
       querySelectorAll: () => [],
     };
     let html = '';
-    Object.defineProperty(el, 'innerHTML', { get: () => html, set(v) { html = String(v); } });
+    Object.defineProperty(el, 'innerHTML', { configurable: true, get: () => html, set(v) { html = String(v); } });
     return el;
   };
   const getById = id => { if (!byId.has(id)) byId.set(id, make(id)); return byId.get(id); };
@@ -64,7 +64,9 @@ function recordingDocument() {
     createElementNS: () => make(),
     querySelector: () => null, querySelectorAll: () => [],
     documentElement, body: make('body'), head: make('head'),
-    addEventListener() {}, fonts: undefined, readyState: 'complete',
+    listeners: {},
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+    fonts: undefined, readyState: 'complete',
   };
   // The shell mounts <main id="stack-root"> under .wrap or the body: keep the element it appends.
   const bodyAppend = doc.body.appendChild.bind(doc.body);

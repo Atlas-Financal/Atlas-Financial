@@ -13420,6 +13420,11 @@
     const observedRows = (opts.observedCash && opts.observedCash.accounts || [])
       .filter(row => row && (row.accountId || row.id) === BILLS_ACCOUNT_ID);
     const observedRow = observedRows.length === 1 ? observedRows[0] : null;
+    // #2550: the aligned lagging balance is evidence for the tile alone.
+    const lastBills = opts.observedCash?.asOf === day ? opts.observedCash?.lastBills : null;
+    const lastBillsDate = observedRows.length === 0 && cashRow?.laggedBehind === true
+      && finite(lastBills?.value) && savingsDate(lastBills.evidenceDate) && lastBills.evidenceDate === cashRow.laggedEvidenceDate
+      ? lastBills.evidenceDate : null;
     // The printed balance is the plan's Bills value, so its date is that value's own
     // row: the observed row's date only when that row carries the same amount.
     // A newer observation that disagrees never lends its date to the older value.
@@ -13769,9 +13774,12 @@
       grantsSpendPermission: false };
     billsAccountTransactionsByPublication.set(publication, billsAccountLedgerTransactions(packet, cycle, day, posted, opts, plan));
     const outsidePosted = cycle && posted && posted.complete !== true && packet ? postedAccountMovements(plan, BILLS_ACCOUNT_ID, { start: cycle.start, through }, { ...opts, billsOutsideOmission: true }) : null; // #2433: Bills-only proof when every omitted row is outside Bills; the strict `posted` (list, issues) is unchanged
-    let newerMovements = false; for (const row of (outsidePosted && outsidePosted.movements) || []) if (cashDate && row.date > cashDate) newerMovements = true;
+    const readingDate = lastBillsDate || cashDate;
+    let newerMovements = false; for (const row of (outsidePosted && outsidePosted.movements) || []) if (readingDate && row.date > readingDate) newerMovements = true;
+    const datedReading = lastBillsDate && !newerMovements && !posted?.movements?.some(row => row.date > lastBillsDate)
+      ? { amount: lastBills.value, asOf: lastBillsDate } : null;
     // Only this in-memory reading retains the schedule behind its total.
-    billsAccountReadingByPublication.set(publication, { observed: observedRows.length > 0, datedCash, sortedPendingOut,
+    billsAccountReadingByPublication.set(publication, { observed: observedRows.length > 0, datedCash, sortedPendingOut, datedReading,
       outsideOmission: outsidePosted && outsidePosted.complete === true ? { newerMovements } : null });
     return publication;
   }
