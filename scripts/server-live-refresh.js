@@ -173,7 +173,11 @@ if (!isMainThread) {
   const Live = require('./live-plan');
   const controller = new AbortController();
   let check = { qualified: false, checkedAt: null, evidence: null };
-  parentPort.on('message', message => { if (message?.abort) controller.abort(); });
+  // Once the refresh is over, the same worker, warm and loaded, can be asked for the page's answer (page-answer.js).
+  parentPort.on('message', message => {
+    if (message?.documents) require('./page-answer').answer(message, parentPort);
+    else if (message?.abort) controller.abort();
+  });
   if (workerData.acquire) {
     // Private acquisition job: the result is an acquisition for the
     // private waiter only. It is never a served response.
@@ -343,6 +347,7 @@ if (!isMainThread) {
   const signedOut = new Set();
   const pageDisplayReceipt = Symbol('page-display-receipt');
   const pageAdmissionReceipt = Symbol('page-admission-receipt');
+  const pageRefreshOver = Symbol('page-refresh-over');
   const PAGE_DISPLAY_WINDOW_MS = 20000; // only the just-completed browser status poll
   // Item c (#822): one process-memory copy of the last qualified replay
   // result, so a later page load replaying the same retained observation
@@ -838,6 +843,7 @@ if (!isMainThread) {
     job.outcome = error ? error.code : 'completed';
     clearTimeout(job.timer);
     if (jobs.get(job.key) === job) jobs.delete(job.key);
+    const over = !error && !job.evidence && !job.acquire && [...job.waiters].find(waiter => waiter.pageRefreshOver)?.pageRefreshOver;
     for (const waiter of [...job.waiters]) settleWaiter(job, waiter, error, data);
     // Timing only: every waiter is resolved here, before any worker cleanup
     // starts. The event-loop snapshot lets emitTiming split the wait for the
@@ -849,7 +855,15 @@ if (!isMainThread) {
     try { job.worker.postMessage({ abort: true }); } catch (_) { /* Already exited. */ }
     // Give cooperative transports their existing grace, then stop synchronous work.
     if (error) setTimeout(terminate, 50).unref();
-    else terminate();
+    else if (!over) terminate();
+    else if (job.unchangedFrom) { terminate(); over({ unchangedFrom: job.unchangedFrom, at: job.check.checkedAt }); }
+    else {
+      // To everyone else this refresh ends here: a save or another refresh starts as if the worker were gone, and ends it.
+      active.delete(job.worker);
+      job.ended();
+      emitTiming(job);
+      over({ worker: job.worker });
+    }
   }
   function invalidate() {
     lastLive = null;
@@ -903,7 +917,7 @@ if (!isMainThread) {
       });
       return;
     }
-    const ended = saves.refreshStarted(); // a running save gives way, once, until this worker has exited
+    const ended = job.ended = saves.refreshStarted(); // a running save gives way, once, until this worker has exited
     try {
       const worker = job.worker = new Worker(__filename, { workerData: { canonical, evidence: job.evidence,
         liveContext: job.liveContext, previousKey: job.previous?.liveKey,
@@ -1329,7 +1343,7 @@ if (!isMainThread) {
     return new Promise((resolve, reject) => {
       const waiter = { resolve, reject, signal, onCheck: options.onCheck, forceRefresh: options.forceRefresh === true,
         onServedPath: options.onServedPath, pageDisplayReceipt: options[pageDisplayReceipt],
-        pageAdmissionReceipt: options[pageAdmissionReceipt], started: fresh };
+        pageAdmissionReceipt: options[pageAdmissionReceipt], pageRefreshOver: options[pageRefreshOver], started: fresh };
       const leave = code => {
         if (!job.waiters.has(waiter)) return;
         if (code === 'live-refresh-cancelled') job.cancelledWaiters++;
@@ -1415,6 +1429,10 @@ if (!isMainThread) {
       }));
     } catch (_) { /* Diagnostics only; the existing response still wins. */ }
   }
+  // The held picture as the page is given it: as the current one, and as an older one while a later refresh runs.
+  function pageViews(canonical, env) {
+    return [true, 'pending'].map(slot => retainedDisplay(canonical, env, null, null, false, true, slot)?.data);
+  }
   function servePage(canonical, env, options = {}) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return serve(canonical, env, options);
@@ -1483,7 +1501,8 @@ if (!isMainThread) {
         .then(() => saves.finishingSave()) // the page keeps its dated picture and the refresh stays pending
         .then(() => serve(canonical, env, { timeoutMs: options.timeoutMs,
           [pageDisplayReceipt]: value => { receipt = value; },
-          [pageAdmissionReceipt]: value => { admission = value; } }))
+          [pageAdmissionReceipt]: value => { admission = value; },
+          [pageRefreshOver]: options.onRefreshOver }))
         .then(data => {
           remember(data?.liveOverlay?.reason);
           if (!request.actor || !receipt || receipt.generation !== generation || receipt.epoch !== observationEpoch
@@ -1693,6 +1712,6 @@ if (!isMainThread) {
       if (fresh) startJob(job, input, workerEnv);
     });
   }
-  module.exports = { serve, servePage, displayKey, closeKnown, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
+  module.exports = { serve, servePage, pageViews, displayKey, closeKnown, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
     FAILED_CHECK_RETRY_GAP_MS, PAGE_SLOT_MILESTONES };
 }
