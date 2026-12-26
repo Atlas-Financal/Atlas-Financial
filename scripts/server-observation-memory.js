@@ -789,6 +789,13 @@ function create() {
   // restored picture the clock starts again at the first reading that misses the purchase, so it ends later, never
   // earlier; with no restored picture nothing is held, so nothing is refused (as before this clock).
   let missing = null;
+  let lastKnown = null;
+  const rememberKnown = entry => {
+    const f = entry?.credentialSource === 'env' ? readingFigures(entry.data) : null, p = f && purchasesIn(entry);
+    if (p && [f.surplus, f.spent].every(Number.isFinite))
+      lastKnown = { context: structuredClone(entry.context), householdAccountId: entry.householdAccountId,
+        start: p.start, end: p.end, planFingerprint: entry.planFingerprint, ...f, count: new Set(p.refs).size };
+  };
   // When this process published its first reading. What the household was shown before that is known from a restored picture only.
   let firstReadAt = null;
   // The last dated Savings balances (newestSavingsDays). Evidence for one question, never a figure to show, so a dated view
@@ -827,11 +834,11 @@ function create() {
   // LANE-B6 (B4 section 5 bound): in the same-instant tie, a served picture whose known pay period differs from the
   // reading's known period has no comparable figure (two periods' Surpluses are not comparable), so it keeps out no
   // known reading. With either period unknown, or outside the tie, the comparison is unchanged.
-  const lowerThanServed = (next, held, tie = false, period = null) => {
+  const lowerThanServed = (next, held, tie = false, period = null, fallback = null) => {
     const served = held.find(entry => entry.served), mine = next.surplus();
     const otherPeriod = tie && !!period && !!served?.period
       && (served.period.start !== period.start || served.period.end !== period.end);
-    const theirs = otherPeriod ? undefined : served?.stamp.surplus();
+    const theirs = otherPeriod ? undefined : (served?.stamp.surplus() ?? fallback?.surplus);
     return Number.isFinite(mine) && (Number.isFinite(theirs) ? mine < theirs : tie);
   };
   const carriedRefs = (context, accountId, period) => carried && same(carried, context, accountId)
@@ -852,7 +859,7 @@ function create() {
   const shownHere = (delivered, end) => ({ end, refs: delivered?.purchases?.end === end ? delivered.purchases.refs : [],
     ...(firstReadAt && Forecast.financialDate(firstReadAt) <= end ? {} : { unseen: true }) });
   return Object.freeze({
-    clear() { slot = null; pending = null; accepted = null; carried = null; missing = null; firstReadAt = null; captureTimes.clear(); },
+    clear() { slot = null; pending = null; accepted = null; carried = null; missing = null; lastKnown = null; firstReadAt = null; captureTimes.clear(); },
     // Ruling 4 order against every held entry (both pictures and the session-only delivery); a same-instant conflict
     // with any of them is decided once, against the served picture (LANE-B3), never against an unserved entry.
     // LANE-B5 (TL ruling 4: no lane serves a figure above BASE): only a held picture refuses an older reading. A
@@ -870,7 +877,7 @@ function create() {
     },
     // The purchases already observed in this pay period that the new reading lost without a linked explanation:
     // those of the held pictures, the session-only delivery, and the ones a lower install lost (LANE-B3 carried).
-    lostPurchases(context, accountId, data, checkedAt, cashEvidenceAt) {
+    lostPurchases(context, accountId, data, checkedAt, cashEvidenceAt, planFingerprint) {
       data = withKnownRows(context, accountId, data);
       const current = periodPurchases(data), held = heldEvidence(context, accountId);
       if (!current || !held.length) return [];
@@ -883,12 +890,16 @@ function create() {
       // raise Surplus; refusing it would serve more than the reading itself (BASE's). It is installed, at the same
       // check instant or later, and what it lost is carried. Ordering still refuses anything older; equal or unknown
       // keeps the refusal, whose served picture is then not higher than the reading.
-      if (lowerThanServed(next, held)) return [];
+      const served = held.find(entry => entry.served), servedSpent = served?.stamp.spent();
+      const fallback = !Number.isFinite(served?.stamp.surplus()) && lastKnown && same(lastKnown, context, accountId)
+        && lastKnown.start === current.start && lastKnown.end === current.end
+        && !!planFingerprint && lastKnown.planFingerprint === planFingerprint
+        && Number.isFinite(servedSpent) && servedSpent <= lastKnown.spent && refs.size <= lastKnown.count ? lastKnown : null;
+      if (lowerThanServed(next, held, false, null, fallback)) return [];
       // TL D104/D107 (F1 a): a reading that shows more spent than the served picture, and a Surplus that is not higher,
       // is installed too, and what it lost is carried. All four figures must be published, for the same pay period.
-      const served = held.find(entry => entry.served);
-      const known = [next.spent(), served?.stamp.spent(), next.surplus(), served?.stamp.surplus()];
-      if (served?.period?.start === current.start && served.period.end === current.end && known.every(Number.isFinite)
+      const known = [next.spent(), fallback ? fallback.spent : servedSpent, next.surplus(), fallback ? fallback.surplus : served?.stamp.surplus()];
+      if ((fallback || served?.period?.start === current.start && served.period.end === current.end) && known.every(Number.isFinite)
         && known[0] > known[1] && known[2] <= known[3]) return [];
       return lost;
     },
@@ -1203,6 +1214,8 @@ function create() {
         // The dated figures of ended periods stand beside those lists.
         if (ended) retained.data.liveOverlay.closedPeriods = { ...structuredClone(ended), ...retained.data.liveOverlay.closedPeriods };
       }
+      if (!nextDisplay) lastKnown = null;
+      else if (retained) { if (!lastKnown && eligible(slot?.display, retained.context, retained.householdAccountId)) rememberKnown(slot.display); rememberKnown(retained); }
       firstReadAt ??= evidence.payload?.fetchedAt || null;
       slot = { context, evidence: { schema: SCHEMA, payload: sourceInputs(evidence.payload),
         ...(receipts ? { postedBillReceipts: receipts } : {}) }, postedBills,
