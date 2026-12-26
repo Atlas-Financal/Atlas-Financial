@@ -2158,6 +2158,7 @@ function billPaidNoteNames(notes) {
 // Fail closed: only a complete read with no pagination doubt; a row listed twice under one item, or under two items,
 // is no tie; a pending row is never tied from the item side (its tie is the note line alone).
 const LM_FOUND_ITEM = new WeakMap();
+const LM_FOUND_PAYDAY = new WeakMap();
 // A posted row a complete read lists ambiguously (twice under one item, or under two items): no tie, as above, and for
 // the above-range bill tie a conflict, never the same as no listing (ChatGPT (Atlas) P1 on #1740 7251190889).
 const LM_FOUND_AMBIGUOUS = new WeakSet();
@@ -2169,6 +2170,7 @@ function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan
   for (const tx of transactions || []) if (tx && typeof tx === 'object') {
     identityReadings?.delete(tx);
     LM_FOUND_ITEM.delete(tx);
+    LM_FOUND_PAYDAY.delete(tx);
     LM_FOUND_AMBIGUOUS.delete(tx);
     conflictingBillLinks.delete(tx);
   }
@@ -2176,11 +2178,18 @@ function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan
   if (!read || !Array.isArray(read.items) || read.unexpectedPaginationEvidence !== false) return;
   const ruleOwners = rules.find(rule => rule?.[RULE_SET_RECURRING_OWNERS])?.[RULE_SET_RECURRING_OWNERS];
   const reviewedMatches = new Set();
+  const paydays = new Map();
   const owners = new Map();
   for (const item of read.items) {
     const found = item && item.matches && Array.isArray(item.matches.foundTransactions) ? item.matches.foundTransactions : null;
     if (!found || item.providerId == null) continue;
     const itemId = String(item.providerId);
+    // An unclaimed item has no rule pairing. Only a single reviewed occurrence can date a late pay.
+    const { expectedOccurrenceDates: expected, missingTransactionDates: missing } = item.matches;
+    if (paydays.has(itemId)) paydays.set(itemId, null);
+    else paydays.set(itemId, item.status === 'reviewed' && item.unavailableFields?.length === 0
+      && found.length === 1 && Array.isArray(expected) && expected.length === 1
+      && Array.isArray(missing) && !missing.length ? { due: expected[0], date: found[0]?.date } : null);
     const ids = found.map(f => (f && f.transactionId != null ? String(f.transactionId) : ''));
     for (const id of ids) {
       if (!id) continue;
@@ -2197,6 +2206,8 @@ function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan
     const itemId = owners.get(String(tx.providerTransactionId));
     if (itemId) LM_FOUND_ITEM.set(tx, itemId);
     else if (itemId === null) LM_FOUND_AMBIGUOUS.add(tx);
+    const occurrence = paydays.get(itemId);
+    if (occurrence && occurrence.date === tx.date) LM_FOUND_PAYDAY.set(tx, occurrence.due);
     const linked = String(tx.recurringId ?? '').trim();
     if (!linked || !itemId || linked === itemId || !reviewedMatches.has(String(tx.providerTransactionId))
         || !(lunchMoneyDebitAmount(tx.amount) > 0)) continue;
@@ -6644,6 +6655,11 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
         && lunchMoneyDebitAmount(tx.amount) < 0
         && mappingFor(input.accountMap, tx.providerAccountId)?.canonical?.id === 'chequing-a'
         && (group === salary ? group.some(rule => salaryCandidate(tx, rule)) : group.some(rule => matchesIdentityFields(tx, rule))));
+      const linkedElsewhere = (tx, due) => {
+        const link = String(tx.recurringId ?? '').trim(), listed = LM_FOUND_ITEM.get(tx) || '';
+        return (!!link || !!listed) && (group !== payroll || !listed || LM_FOUND_PAYDAY.get(tx) !== due || (!!link && link !== listed)
+          || group.some(rule => recurringLinkClaimedElsewhere(rule, listed)));
+      };
       for (const [index, event] of events.entries()) {
         const next = events[index + 1];
         if (!next || claimedKeys.has(event.id + '@' + event.date)
@@ -6671,12 +6687,12 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
         if (candidates.some(tx => !tx.isIncome || tx.isGroup || tx.parentId != null || tx.splitIdentity || tx.isLedgerGroup
             || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.pendingReplacementHit
             || tx.coverageCurrencyConflict || transactionIsTransfer(tx) || explicitPersonalOwnerFromTagsNotes(tx)
-            || LM_FOUND_ITEM.has(tx) || noteItemNames(tx.notes).length
+            || linkedElsewhere(tx, event.date) || noteItemNames(tx.notes).length
             || (group === payroll && Forecast.businessDaysAfter(event.date, tx.date) <= PAYROLL_LATE_BUSINESS_DAYS)
             || (group === salary && (tx.excludeFromTotals || mappingFor(input.accountMap, tx.providerAccountId)?.atlasRole !== 'household-cash'
               || !group.some(rule => rule.eventId === event.id && salaryCandidate(tx, rule))
               || rules.some(rule => !salaryIds.has(rule.eventId) && matchesIdentityFields(tx, rule))))
-            || LM_MATCHED.has(tx) || LM_FOUND_AMBIGUOUS.has(tx) || tx.recurringId != null
+            || LM_MATCHED.has(tx) || LM_FOUND_AMBIGUOUS.has(tx)
             || (group === payroll && /early pay for scheduled payday/i.test(tx.notes || ''))
             || (input.transactions || []).some(other => other && other !== tx
               && String(other.providerTransactionId) === String(tx.providerTransactionId)))) continue;
