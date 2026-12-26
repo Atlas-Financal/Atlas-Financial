@@ -143,6 +143,16 @@ function liveInputKey(context, { payload, ...other }) {
       })
       // A pending absence is proof tied to this exact acquisition instant.
       || source.transactions.some(row => Object.hasOwn(row, 'atlasPendingAbsentAt'))) return null;
+  // Sync evidence uses the successful update first. With a valid success,
+  // only the presence of last_fetch is read. Keep the fallback, malformed
+  // clocks and future instants distinct, and publish the actual new stamp.
+  const Forecast = require('../public/forecast');
+  source.accounts = source.accounts.map(account => {
+    const success = account.plaid_last_successful_update;
+    if (typeof success !== 'string' || !Forecast.financialDate(success)
+        || typeof account.last_fetch !== 'string' || !Forecast.financialDate(account.last_fetch)) return account;
+    return { ...account, last_fetch: undefined };
+  });
   return require('node:crypto').createHmac('sha256', context)
     .update(JSON.stringify(contextValue([source, other]))).digest('hex');
 }
@@ -173,7 +183,11 @@ if (!isMainThread) {
   const Live = require('./live-plan');
   const controller = new AbortController();
   let check = { qualified: false, checkedAt: null, evidence: null };
-  parentPort.on('message', message => { if (message?.abort) controller.abort(); });
+  // Once the refresh is over, the same worker, warm and loaded, can be asked for the page's answer (page-answer.js).
+  parentPort.on('message', message => {
+    if (message?.documents) require('./page-answer').answer(message, parentPort);
+    else if (message?.abort) controller.abort();
+  });
   if (workerData.acquire) {
     // Private acquisition job: the result is an acquisition for the
     // private waiter only. It is never a served response.
@@ -183,7 +197,7 @@ if (!isMainThread) {
       .then(acquisition => parentPort.postMessage({ acquisition, check }))
       .catch(() => parentPort.postMessage({ error: 'live-refresh-unavailable' }));
   } else {
-    let liveKey = null;
+    let liveKey = null, comparison;
     // Check Forecast's issues directly. The diagnostic log projects a closed
     // vocabulary and could hide a second, unrecognised reason.
     function billsBackingOnly(coverage) {
@@ -195,12 +209,31 @@ if (!isMainThread) {
       let data = await Live.applyForServer(workerData.canonical, process.env, { signal: controller.signal,
         async beforeLiveEvaluation(inputs) {
           try { liveKey = liveInputKey(workerData.liveContext, inputs); } catch (_) { liveKey = null; }
+          // Opt-in diagnosis only. Never log inputs, identifiers, or hashes.
+          if (process.env.ATLAS_REFRESH_KEY_LOG === '1' && (!liveKey || liveKey !== workerData.previousKey)) {
+            try {
+              const { payload, priorProofs, receipts, ...mapping } = inputs;
+              const { fetchedAt, accounts, transactions, amountHistory, ...coverage } = payload;
+              const parts = { fetchClock: accounts.map(a => a.last_fetch),
+                accounts: accounts.map(({ last_fetch, ...a }) => a), transactions, amountHistory,
+                coverage, priorProofs, receipts, mapping };
+              const context = workerData.liveContext, previous = workerData.previousComparison;
+              const names = Object.keys(parts);
+              if (liveKey) comparison = { context, hashes: names.map(name => require('node:crypto')
+                .createHmac('sha256', context).update(JSON.stringify(parts[name]) ?? 'undefined').digest('hex')) };
+              const changed = !liveKey ? ['ineligible'] : !previous ? ['noPrevious']
+                : previous.context !== context ? ['context']
+                : names.filter((name, i) => comparison.hashes[i] !== previous.hashes[i]);
+              console.log(JSON.stringify({ type: 'live-refresh-key-miss', changed: changed.length ? changed : ['structure'] }));
+            } catch (_) { /* Diagnostics never decide reuse. */ }
+          }
           if (!liveKey || liveKey !== workerData.previousKey) return;
           // The parent checks the disk witness at publication. On a miss
           // continue with this very fetch. A hit ends the job and its worker.
           await new Promise(resolve => {
             parentPort.once('message', message => { if (message?.compute) resolve(); });
-            parentPort.postMessage({ type: 'unchanged', liveKey, fetchedAt: inputs.payload.fetchedAt });
+            parentPort.postMessage({ type: 'unchanged', liveKey, fetchedAt: inputs.payload.fetchedAt,
+              lastFetch: inputs.payload.accounts.map(account => account.last_fetch) });
           });
         },
         priorPostedBillReceipts: workerData.priorPostedBillReceipts,
@@ -284,7 +317,7 @@ if (!isMainThread) {
       .then(result => {
         let reads = null;
         try { reads = recordReads(); } catch (_) { reads = null; }
-        parentPort.postMessage({ ...result, check, ...(workerData.evidence ? { reads } : { liveKey, liveReads: reads }) });
+        parentPort.postMessage({ ...result, check, ...(workerData.evidence ? { reads } : { liveKey, liveReads: reads, comparison }) });
       })
       .catch(() => parentPort.postMessage({ error: 'live-refresh-unavailable' }));
   }
@@ -343,6 +376,7 @@ if (!isMainThread) {
   const signedOut = new Set();
   const pageDisplayReceipt = Symbol('page-display-receipt');
   const pageAdmissionReceipt = Symbol('page-admission-receipt');
+  const pageRefreshOver = Symbol('page-refresh-over');
   const PAGE_DISPLAY_WINDOW_MS = 20000; // only the just-completed browser status poll
   // Item c (#822): one process-memory copy of the last qualified replay
   // result, so a later page load replaying the same retained observation
@@ -838,6 +872,7 @@ if (!isMainThread) {
     job.outcome = error ? error.code : 'completed';
     clearTimeout(job.timer);
     if (jobs.get(job.key) === job) jobs.delete(job.key);
+    const over = !error && !job.evidence && !job.acquire && [...job.waiters].find(waiter => waiter.pageRefreshOver)?.pageRefreshOver;
     for (const waiter of [...job.waiters]) settleWaiter(job, waiter, error, data);
     // Timing only: every waiter is resolved here, before any worker cleanup
     // starts. The event-loop snapshot lets emitTiming split the wait for the
@@ -849,7 +884,15 @@ if (!isMainThread) {
     try { job.worker.postMessage({ abort: true }); } catch (_) { /* Already exited. */ }
     // Give cooperative transports their existing grace, then stop synchronous work.
     if (error) setTimeout(terminate, 50).unref();
-    else terminate();
+    else if (!over) terminate();
+    else if (job.unchangedFrom) { terminate(); over({ unchangedFrom: job.unchangedFrom, at: job.check.checkedAt }); }
+    else {
+      // To everyone else this refresh ends here: a save or another refresh starts as if the worker were gone, and ends it.
+      active.delete(job.worker);
+      job.ended();
+      emitTiming(job);
+      over({ worker: job.worker });
+    }
   }
   function invalidate() {
     lastLive = null;
@@ -903,10 +946,10 @@ if (!isMainThread) {
       });
       return;
     }
-    const ended = saves.refreshStarted(); // a running save gives way, once, until this worker has exited
+    const ended = job.ended = saves.refreshStarted(); // a running save gives way, once, until this worker has exited
     try {
       const worker = job.worker = new Worker(__filename, { workerData: { canonical, evidence: job.evidence,
-        liveContext: job.liveContext, previousKey: job.previous?.liveKey,
+        liveContext: job.liveContext, previousKey: job.previous?.liveKey, previousComparison: job.previous?.comparison,
         priorPostedBillReceipts: job.priorPostedBillReceipts,
         ...(job.provedPayerReceipts ? { provedPayerReceipts: job.provedPayerReceipts } : {}),
         acquire: job.acquire === true }, env });
@@ -946,6 +989,9 @@ if (!isMainThread) {
               && job.observationEpoch === observationEpoch && !activeWrites && !replayHeld
               && Forecast.financialDate(at) === job.day && Date.parse(at) >= Date.parse(previous.check.checkedAt)
               && readsCurrent(previous.liveReads)) {
+            previous.check.evidence.payload.accounts.forEach((account, index) => {
+              if (Object.hasOwn(account, 'last_fetch')) account.last_fetch = result.lastFetch[index];
+            });
             // This job owns the copy. Keep actual balance, sync and
             // transaction times intact. Re-enter every live publication
             // check, including lost purchases and period capture.
@@ -1329,7 +1375,7 @@ if (!isMainThread) {
     return new Promise((resolve, reject) => {
       const waiter = { resolve, reject, signal, onCheck: options.onCheck, forceRefresh: options.forceRefresh === true,
         onServedPath: options.onServedPath, pageDisplayReceipt: options[pageDisplayReceipt],
-        pageAdmissionReceipt: options[pageAdmissionReceipt], started: fresh };
+        pageAdmissionReceipt: options[pageAdmissionReceipt], pageRefreshOver: options[pageRefreshOver], started: fresh };
       const leave = code => {
         if (!job.waiters.has(waiter)) return;
         if (code === 'live-refresh-cancelled') job.cancelledWaiters++;
@@ -1415,6 +1461,10 @@ if (!isMainThread) {
       }));
     } catch (_) { /* Diagnostics only; the existing response still wins. */ }
   }
+  // The held picture as the page is given it: as the current one, and as an older one while a later refresh runs.
+  function pageViews(canonical, env) {
+    return [true, 'pending'].map(slot => retainedDisplay(canonical, env, null, null, false, true, slot)?.data);
+  }
   function servePage(canonical, env, options = {}) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return serve(canonical, env, options);
@@ -1483,7 +1533,8 @@ if (!isMainThread) {
         .then(() => saves.finishingSave()) // the page keeps its dated picture and the refresh stays pending
         .then(() => serve(canonical, env, { timeoutMs: options.timeoutMs,
           [pageDisplayReceipt]: value => { receipt = value; },
-          [pageAdmissionReceipt]: value => { admission = value; } }))
+          [pageAdmissionReceipt]: value => { admission = value; },
+          [pageRefreshOver]: options.onRefreshOver }))
         .then(data => {
           remember(data?.liveOverlay?.reason);
           if (!request.actor || !receipt || receipt.generation !== generation || receipt.epoch !== observationEpoch
@@ -1693,6 +1744,6 @@ if (!isMainThread) {
       if (fresh) startJob(job, input, workerEnv);
     });
   }
-  module.exports = { serve, servePage, displayKey, closeKnown, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
+  module.exports = { serve, servePage, pageViews, displayKey, closeKnown, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
     FAILED_CHECK_RETRY_GAP_MS, PAGE_SLOT_MILESTONES };
 }

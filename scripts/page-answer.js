@@ -1,0 +1,182 @@
+'use strict';
+
+// Forecast's answer for the Budget page, worked out here before the phone asks, so the phone does not run the calculator
+// again. Forecast stays the only calculator: a worker puts the page's own question (public/stack-shell.js
+// StackBlocks.question) to Forecast.recommend on the exact document the page is served, and /data.json carries the answer
+// beside it, named by a fingerprint of that question. The page uses an answer only for the very question it would ask itself,
+// from the same build; in every other case it calculates as before. Display only: nothing here is saved or read back.
+// Nobody waits for it: a new picture is published as soon as it is there, and its answer serves the next opening. A refresh or a
+// save that starts ends this worker at once (period-history-session-gate.js), and the work begins again after it.
+const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const SessionGate = require('./period-history-session-gate');
+const PUBLIC = path.join(__dirname, '..', 'public');
+const PERIODS = path.join(PUBLIC, 'periods.json');
+const KIND = 'atlas-page-answer';
+const KEPT = 6; // the newest pictures' answers: as current, as an older picture, and what a payday adds to each
+const LIMIT_MS = 180000;
+// Parts of the answer no page script reads (test/test-page-answer.js holds the page to that): four fifths of its size.
+const UNREAD = ['simOptions', 'planOptions', 'pastPeriodViews', 'savingsFunding', 'defaultView', 'sim', 'zero', 'weekViews'];
+const digest = text => crypto.createHash('sha256').update(text).digest('hex');
+
+function pageQuestion() {
+  const host = { window: {} };
+  require('node:vm').runInNewContext(fs.readFileSync(path.join(PUBLIC, 'stack-shell.js'), 'utf8'), host);
+  return host.window.StackBlocks.question;
+}
+// What the page gets for the saved periods file: its contents, or nothing.
+function periodsIn(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return null; }
+}
+// Every reading the page may ask of one document (stack-shell.js prepare): the document's own; on a payday the finished period's too;
+// and for an older picture whose last try fell in a later pay period, the plan alone, and the reading as that period's first day has it.
+function readings(Forecast, data) {
+  const overlay = data.liveOverlay, seenOn = paydayViewAsOf => ({ ...data, liveOverlay: { ...overlay, paydayViewAsOf } });
+  if (overlay.paydayViewAsOf) return [data, seenOn(undefined)];
+  const tried = overlay.retainedRefresh?.attempt?.attemptedAt, day = tried ? Forecast.financialDate(tried) : null;
+  const shown = Forecast.spendingCycle(data.plan, data.meta.asOf), now = day && Forecast.spendingCycle(data.plan, day);
+  if (!shown || !now || now.start < shown.nextPayday) return [data];
+  const { liveOverlay, ...rest } = data, planOnly = { ...rest, meta: { ...data.meta, asOf: day } };
+  return now.start === shown.nextPayday && data.meta.asOf === shown.end ? [seenOn(now.start), data, planOnly] : [data, planOnly];
+}
+// The time of the bank reading in a question, and a digest of everything else in it. That time stands in two places: as the read time,
+// and beside what this same reading saw of the periods already finished.
+function apartFromClock(data, inputs) {
+  const at = data.liveOverlay?.fetchedAt ?? null, apart = time => (at && time === at ? ['this reading'] : time);
+  const { paydayTransferReadAt, closedPeriods } = inputs, rest = { ...inputs };
+  if (paydayTransferReadAt) rest.paydayTransferReadAt = apart(paydayTransferReadAt);
+  if (Array.isArray(closedPeriods?.reads)) rest.closedPeriods = { ...closedPeriods, reads: closedPeriods.reads.map(row => (Array.isArray(row?.list)
+    ? { ...row, list: row.list.map(read => ({ ...read, at: apart(read?.at) })) } : row)) };
+  return { at, rest: digest(JSON.stringify([data.plan, data.meta.asOf, rest])) };
+}
+
+// In a worker: the refresh's own, once it is over, or one started for this. `held`: what the server has already.
+function answer({ documents, held = [], periodsFile = PERIODS }, port) {
+  const Forecast = require('../public/forecast');
+  const question = pageQuestion(), periods = periodsIn(periodsFile), done = new Set(held);
+  for (const text of documents) {
+    for (const data of readings(Forecast, JSON.parse(text))) {
+      const { key, inputs } = question(Forecast, data, periods);
+      if (done.has(key)) continue;
+      done.add(key);
+      const clock = apartFromClock(data, inputs);
+      const advice = { ...Forecast.recommend(data.plan, data.meta.asOf, inputs) };
+      for (const name of UNREAD) delete advice[name];
+      port.postMessage({ key, ...clock, advice: JSON.stringify(advice) }); // held as text: a fraction of the memory
+    }
+  }
+  port.postMessage({ finished: true });
+}
+if (!isMainThread && workerData?.kind === KIND) parentPort.on('message', message => answer(message, parentPort));
+
+// `views`: the documents the page may be given next.
+function create({ build, views = () => [], periodsFile = PERIODS, gate = SessionGate.shared }) {
+  const Forecast = require('../public/forecast');
+  const question = pageQuestion(), periods = periodsIn(periodsFile);
+  let held = [], asked = null, wanted = false, waiting = false, running = false;
+  let complete = false; // everything the page may be given after the newest reading has its answer
+  let unchanged = []; // the times of the newest reading: the server confirmed that nothing but the time differs between them
+  let turn = 0; // counts what can change which answers are found
+  const known = []; // the last documents sent, by digest, with the keys of their questions: a page asks for the same one again and again
+  // Keep scoped receipt text in its one live list. Duplicating it in advice would also
+  // let it survive a projection that strips that list for a saved or withheld picture.
+  const answerable = data => data?.liveOverlay?.applied === true && !!data.plan && !!data.meta
+    && !data.liveOverlay.otherIncomeReceipts?.length;
+  const byKey = key => held.find(entry => entry.keys.has(key));
+
+  // The server has confirmed that a later reading found nothing changed, and nothing but its time differs in the question. Forecast only
+  // compares that time with those in the saved periods: when every one of them is before both readings, the answer is the same.
+  function sameReading(data, inputs, key) {
+    const { at, rest } = apartFromClock(data, inputs);
+    if (!at || !unchanged.includes(at)) return;
+    const entry = held.find(one => one.rest === rest && unchanged.includes(one.at));
+    if (!entry) return;
+    const first = Math.min(Date.parse(at), Date.parse(entry.at));
+    if ((data.periodHistory || []).every(row => [row.capturedAt, row.content?.publication?.paydayTransferReadAt,
+      row.content?.publication?.budgetCloseReadAt].every((time, i) => (i && time == null) || Date.parse(time) < first))) entry.keys.add(key);
+  }
+  function keysOf(data, text) {
+    const id = digest(text), before = known.find(one => one.id === id);
+    if (before && (before.turn === turn || before.keys.every(byKey))) return before.keys;
+    const keys = readings(Forecast, data).map(reading => {
+      const { key, inputs } = question(Forecast, reading, periods);
+      if (!byKey(key)) sameReading(reading, inputs, key);
+      return key;
+    });
+    known.unshift({ id, keys, turn });
+    known.length = Math.min(known.length, 3);
+    return keys;
+  }
+  // The document's JSON as it is sent, with its answers beside everything else in it, or null: a page without figures. An ordinary
+  // opening without an answer asks for it, for the next. A reading that nobody has worked on yet costs no fingerprint.
+  function body(data, { start = false } = {}) {
+    if (!answerable(data)) return null;
+    const text = JSON.stringify(data);
+    try {
+      const at = data.liveOverlay.fetchedAt ?? null, times = unchanged.includes(at) ? unchanged : [at];
+      const keys = held.some(entry => times.includes(entry.at)) ? keysOf(data, text) : [], found = keys.filter(byKey);
+      if (start && !running && (!found.length || found.length < keys.length)) { asked = text; prepare(); }
+      if (!found.length) return text;
+      const answers = found.map(key => `{"key":"${key}","advice":${byKey(key).advice}}`);
+      return `${text.slice(0, -1)},"forecastAnswers":{"build":${JSON.stringify(build)},"answers":[${answers.join()}]}}`;
+    } catch (_) { return text; }
+  }
+  // A page's refresh is over. With a changed reading its worker is lent, and ended here. With an unchanged one the answer that is held
+  // already serves the new reading too, and nothing is calculated.
+  function refreshed({ worker = null, unchangedFrom = null, at = null }) {
+    turn++;
+    if (!unchangedFrom) { unchanged = []; complete = false; }
+    else unchanged = [...(unchanged.includes(unchangedFrom) ? unchanged : [unchangedFrom]), at].slice(-50);
+    if (!complete || !held.some(entry => unchanged.includes(entry.at))) prepare(worker);
+  }
+  // Works out what is missing, once neither a refresh nor a save needs the processor and the memory.
+  function prepare(lent = null) {
+    let worker = lent, timer = null, over = false;
+    const free = running ? null : gate.spare(() => { wanted = true; end(); });
+    const end = failed => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      worker?.terminate();
+      free(); running = false;
+      if (failed) { asked = null; wanted = false; } // the page calculates; the next refresh or opening asks again
+      if (wanted || asked) later();
+    };
+    if (!free) { wanted = true; lent?.terminate(); return later(); }
+    running = true; wanted = false;
+    // After what is going on now: the finished refresh is published first.
+    setImmediate(() => {
+      if (over) return;
+      try {
+        const documents = [...new Set([...views().filter(answerable).map(data => JSON.stringify(data)), ...(asked ? [asked] : [])])];
+        asked = null;
+        if (!documents.length) return end();
+        worker ||= new Worker(__filename, { workerData: { kind: KIND } });
+        worker.on('message', message => {
+          if (over) return;
+          if (message.finished) { complete = true; return end(); }
+          if (!message.key) return;
+          turn++;
+          held = [...held.filter(entry => !entry.keys.has(message.key)),
+            { keys: new Set([message.key]), rest: message.rest, at: message.at, advice: message.advice }].slice(-KEPT);
+        });
+        worker.once('error', () => end(true));
+        worker.once('exit', () => end(true));
+        worker.unref();
+        worker.postMessage({ documents, held: held.flatMap(entry => [...entry.keys]), periodsFile });
+        timer = setTimeout(() => end(true), LIMIT_MS);
+        timer.unref();
+      } catch (_) { end(true); }
+    });
+  }
+  function later() {
+    if (waiting || running) return;
+    waiting = true;
+    void gate.afterWork().then(() => { waiting = false; if (wanted || asked) prepare(); });
+  }
+  return Object.freeze({ body, prepare, refreshed });
+}
+
+module.exports = { create, answer, UNREAD };
