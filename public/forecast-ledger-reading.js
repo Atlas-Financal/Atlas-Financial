@@ -472,7 +472,8 @@
     // The classifier's generic reasons only. A proven card identity (TD
     // recipient, issuer and finance identities, the observer's own
     // 'card-payment' stamp) is another reason and stays proven.
-    const generic = (cls.kind === 'transfer' && (cls.reason === 'transfer-label' || cls.reason === 'kind-hint'))
+    // A category the ledger only leaves out of its totals proves no transfer either: the money left, so it counts once (OD-072).
+    const generic = (cls.kind === 'transfer' && ['transfer-label', 'kind-hint', 'exclude-from-totals'].includes(cls.reason))
       || (cls.kind === 'card-payment' && cls.reason === 'kind-hint' && (hint === 'payment' || hint === 'bill-payment'));
     // A payee identity contradicted by its note proves nothing (obs 4 b).
     const conflicted = cardPaymentDestinationConflict(tx);
@@ -757,8 +758,9 @@
     // no longer drops the row. A planned loan payment matches its represented
     // bill below; an unplanned one is Other spending, counted, because no
     // planned payment deducts its cash anywhere else.
-    if (TRANSFER_CATEGORY_LABELS.has(label)
-      || (tx.excludeFromTotals === true && TRANSFER_CATEGORY_LABELS.has(label))) {
+    // An e-transfer to a person is no transfer of the household's own: still pending, it counts as a pending debit in any category does (OD-072).
+    const sentPending = tx.eTransferDescriptor === true && tx.pending === true && tx.accountRole === 'household-cash' && !cardPaymentOtherSideEvidence(tx);
+    if (!sentPending && TRANSFER_CATEGORY_LABELS.has(label)) {
       return { kind: 'transfer', categoryId: null, householdSpending: false, reason: 'transfer-label' };
     }
     // Incumbent plan.budget.excluded / Business wins before cancelled-service
@@ -1018,8 +1020,12 @@
     // Lunch Money (and equivalents) mark transfers/payments exclude-from-totals.
     // That identity is not a merchant guess. An unmatched excluded row is not
     // household category spending and is not silently dropped: it is counted
-    // as a transfer so the household can still see it was observed.
-    if (tx.excludeFromTotals === true) {
+    // as a transfer so the household can still see it was observed. A row the ledger did give a category is no transfer:
+    // it is unsorted spending, in Other, pending as posted, like any category the plan does not name (Amendments 3.3, 3.9).
+    // The household's own transfers and card payments filed there keep their own ways.
+    const spent = !!label && !lunchMoneyLeftUncategorised(label) && !tx.kindHint && (tx.accountRole === 'revolving-credit'
+      || tx.accountRole === 'household-cash' && tx.internalTransferIdentity !== true && tx.tfrDirection == null && !cardPaymentOtherSideEvidence(tx));
+    if (tx.excludeFromTotals === true && !spent) {
       return {
         kind: 'transfer', categoryId: null, householdSpending: false,
         reason: 'exclude-from-totals',
@@ -1272,7 +1278,8 @@
   // category, not income), listed on its own as before. Several such credits in one category share that room in date then id
   // order. The card side is unchanged (amendment 3.3(2): the card's Credit pair and walk still ignore the credit), so it counts
   // once. Returns null when the row is not such a credit (or is outside the window); otherwise { category, matched, excess }.
-  function ownerCategoryCreditShare(tx, packet, plan, opts, from, to) {
+  function ownerCategoryCreditShare(tx, packet, plan, opts, from, to, shares) {
+    if (shares?.has(tx)) return shares.get(tx);
     if (!tx || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted' || tx.isGroup === true || tx.parentId != null) return null;
     const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
     const classifyOpts = Object.assign({}, opts || {}, { packet, currentPeriodActuals: packet });
@@ -1290,6 +1297,7 @@
       || ['cardPaymentNoteDestination', 'cardPaymentDestination', 'minimumCategoryDebt'].some(key => typeof row[key] === 'string' && row[key] !== '')
       || ['card-payment', 'payment', 'transfer', 'internal-transfer', 'bill-payment'].includes(normalizeCategoryLabel(row.kindHint || ''))
       || isTdCardPaymentIdentity(row) === true
+      || row.possibleGoalReturn === true // it may be a goal purchase coming back (provider-observe.js): never in the Budget, so nothing to give back there
       || (row.id != null && savingsLinked.has(String(row.id)))
       || !!savingsItemMember(row, plan, classifyOpts) || !!savingsItemMember(row, plan, classifyOpts, true);
     const creditCategory = (row, cls) => {
@@ -1324,9 +1332,13 @@
     for (const row of credits) {
       const take = Math.min(-Number(row.amount), room);
       room = roundCent(room - take);
-      if (row === tx) return { category, matched: roundCent(take), excess: roundCent(-Number(tx.amount) - take) };
+      if (shares) {
+        // One scan already ordered every eligible credit in this category.
+        // Preserve the first occurrence even for a repeated row reference.
+        if (!shares.has(row)) shares.set(row, { category, matched: roundCent(take), excess: roundCent(-Number(row.amount) - take) });
+      } else if (row === tx) return { category, matched: roundCent(take), excess: roundCent(-Number(tx.amount) - take) };
     }
-    return null;
+    return shares?.get(tx) || null;
   }
 
   // Where a pending debit linked to a bill occurrence (packet.representedActuals, sortedPending) stands: 'outside-cycle' (an occurrence outside the
@@ -1386,6 +1398,8 @@
     const classifyOpts = Object.assign({}, opts || {}, { packet, currentPeriodActuals: packet });
     const duplicateIds = pendingPostedDuplicateIdSet(packet);
     const { unposted: unpostedGroupRows } = budgetGroupPosting(packet);
+    // Private to this one packet, plan, options and date window.
+    const creditShares = new Map();
     const etransferItems = [];
     const heldOf = heldOutflowReader(plan, packet, opts, asOf);
     const datedOtherTarget = otherSpendPayPeriodTarget(plan, periodStart);
@@ -1568,7 +1582,7 @@
         const share = groupedRefundShare(tx, packet, plan, classifyOpts);
         const refundCat = state === 'posted' && !(share && share.matched <= 0) ? linkedCategoryRefund(tx, cls, plan, classifyOpts) : null;
         // CORE1-r4 R23 (M1): an unlinked posted merchant credit of one named category nets up to the category's posted spend.
-        const ownerCredit = !refundCat && !share ? ownerCategoryCreditShare(tx, packet, plan, opts, periodStart, asOf) : null;
+        const ownerCredit = !refundCat && !share ? ownerCategoryCreditShare(tx, packet, plan, opts, periodStart, asOf, creditShares) : null;
         if (refundCat) {
           if (!out.byId.has(refundCat)) out.byId.set(refundCat, { posted: 0, pending: 0, count: 0 });
           const row = out.byId.get(refundCat);

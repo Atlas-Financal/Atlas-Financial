@@ -205,7 +205,19 @@ console.log('\n=== 5. N2: per-account sync evidence feeds the stamp ===');
   const shape = byId(present, 'chequing-a');
   ok(JSON.stringify(shape.fields) === JSON.stringify({ last_fetch: true, plaid_last_successful_update: false, status: true }),
     'present fields are recorded by name and boolean');
-  ok(!/2026-08|active|T15:00/.test(JSON.stringify(present.syncEvidence)), 'no timestamp or status value appears in the sync evidence');
+  // The one approved date is the proved sync day (a close needs it). Without that field: no date, raw time or status value.
+  const undated = present.syncEvidence.map(({ transactionSyncDay, ...rest }) => rest);
+  ok(shape.transactionSyncDay === '2026-08-16' && !/\d{4}-\d{2}-\d{2}|T\d{2}:|active/.test(JSON.stringify(undated)),
+    'the sync evidence holds the proved sync day in transactionSyncDay, and no other date, time or status value');
+  for (const [label, extra, want] of [
+    ['failed', { status: 'error', last_fetch: '2026-08-16T15:00:00Z' }, 'failed'],
+    ['missing', { status: 'active' }, 'absent'],
+    ['future', { last_fetch: '2026-08-17T18:00:00Z' }, 'proven'],
+  ]) {
+    const row = byId(withAccounts([acct(1001, extra)]), 'chequing-a');
+    ok(row.syncEvidence === want && !Object.hasOwn(row, 'transactionSyncDay') && !/\d{4}-\d{2}-\d{2}|T\d{2}:|active|error/.test(JSON.stringify(row)),
+      `a ${label} sync gives no day, raw time or status value`);
+  }
 
   // An invalid sync field is not 'absent': it falls back to the next field, and if none parses it fails closed.
   const garbageThenStale = withAccounts([acct(1001, { plaid_last_successful_update: 'garbage', last_fetch: '2026-08-01T00:00:00Z' })]);

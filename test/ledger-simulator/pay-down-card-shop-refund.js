@@ -6,7 +6,7 @@ const Module = require('node:module');
 const { spawnSync } = require('node:child_process');
 
 const GUARD = 'const payDownReceipt = payDownCredit && tx.isGroup !== true';
-const PAYMENT_LIKE_GUARD = 'const paymentLike = tx => tx.isGroup !== true';
+const PAYMENT_LIKE_GUARD = 'const ownPaymentLike = tx => tx.isGroup !== true';
 // Child mode (below): patch the module before anything loads it.
 if ((process.argv[2] === '--mutated' || process.argv[2] === '--mutated-payment-like') && require.main === module) {
   const original = Module._extensions['.js'];
@@ -23,8 +23,8 @@ if ((process.argv[2] === '--mutated' || process.argv[2] === '--mutated-payment-l
     }
     if (!source.includes(PAYMENT_LIKE_GUARD)) { console.log('PAYMENT_LIKE_GUARD NOT FOUND'); process.exit(2); }
     const mutated = source.replace(
-      /const paymentLike = tx => tx\.isGroup !== true\s*&& \(([^;]+)\);/,
-      'const paymentLike = tx => $1;'
+      /const ownPaymentLike = tx => tx\.isGroup !== true\s*&& \(([^;]+)\);/,
+      'const ownPaymentLike = tx => $1;'
     );
     return module._compile(mutated, filename);
   };

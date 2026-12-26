@@ -69,8 +69,10 @@ async function proveEqualCardEvidence() {
   }
 
   const posted = build(seed, 'equal-card', day - 2);
-  equalCardControl({ seed, day, events: [posted], baseline: (await replay(seed, day, [])).view },
-    (await replay(seed, day, [posted])).view);
+  const postedView = (await replay(seed, day, [posted])).view;
+  equalCardControl({ seed, day, events: [posted], baseline: (await replay(seed, day, [])).view }, postedView);
+  // Both posted: 1,632.06 - 18.47 (52.84 sent less the 34.37 minimum already held) = 1,613.59.
+  assert.equal(postedView.amounts.surplus, 161359, 'both posted: only what goes beyond the minimum comes off');
 
   const pending = build(seed, 'equal-card', day - 2);
   const [first, second] = pending.transfers;
@@ -81,12 +83,12 @@ async function proveEqualCardEvidence() {
   const before = await replay(seed, day, [pending]);
   assert.ok(before.view.qualified);
   // 3.1-3 keep a payment unconfirmed until its card side is posted: a PENDING card-side receipt is not confirmation,
-  // so only the first (posted-receipt) payment is paid back, calculated; the second counts against Surplus once (3.3 item 2), the same
-  // Surplus as the fully posted control (neither dropped nor counted twice).
+  // so only the first (posted-receipt) payment is paid back, calculated; the second counts against Surplus once (3.3 item 2).
   assert.equal(before.view.amounts.cardPaid, first.cents);
   assert.equal(before.view.trust.cardPaid, 'calculated');
   assert.deepEqual(before.view.unconfirmedPayments, []);
-  assert.equal(before.view.amounts.surplus, (await replay(seed, day, [posted])).view.amounts.surplus, 'the pending-receipt payment still counts against Surplus once');
+  // A pending receipt proves no card: 1,632.06 - 26.42 = 1,605.64, in full, and the rest of the minimum stays held until it posts.
+  assert.equal(before.view.amounts.surplus, 160564, 'the pending-receipt payment comes off in full');
 
   // The later read loses the pending receipt. The earlier debit still has
   // its reference on both sides; the second debit stays unconfirmed (no hold list on the page, 3.3 item 3).

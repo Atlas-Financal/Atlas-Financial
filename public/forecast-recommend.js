@@ -2484,8 +2484,8 @@
             && item.scheduledDate === scheduledDate && item.date === row.date);
           // Only the minimum settles here. What was sent beyond it is deducted on its own (Amendment 3.11).
           // Its own paired payments decide, one at least and all reconciled. What another card leaves open stays with that card (Amendment 3.1-1).
-          // The receiving side has its own date. A debit at the end of
-          // the period cannot borrow issuer satisfaction from tomorrow.
+          // A payment is of the day it left the paying account, also when
+          // the card shows it after the period (OD-043, Amendment 3.11).
           receiptCoverage ||= cardCoverageState(plan, asOf, opts);
           const paired = (receiptCoverage.payments || []).filter(payment =>
             payment.minimumOccurrences?.some(part => part.obligationId === row.id
@@ -2495,7 +2495,7 @@
           const from = closed && closed < period.start ? closed : period.start;
           const within = day => savingsDate(day) && day >= from && day <= through;
           if (observedMinimums.status === 'ready' && records.length && paired.length
-              && paired.every(payment => payment.status === 'reconciled' && payment.minimumOccurrences.length === 1 && within(payment.date))
+              && paired.every(payment => payment.status === 'reconciled' && payment.minimumOccurrences.length === 1 && within(payment.sentOn || payment.date))
               && roundCent(paired.reduce((sum, payment) => sum + payment.minimumOccurrences[0].amount, 0)) === row.planned
               && records.every(paid => paid.minimumConfirmationSource === row.minimumConfirmationSource
                 && paid.cashInclusionStatus === 'included' && paid.issuerMinimumStatus === 'satisfied' && within(paid.cashSentOn))
@@ -2556,7 +2556,9 @@
         // that occurrence remains inside the current selected period.
         const observed = !contradiction && settled && (direction === 'bills' || row.date <= through)
           && finite(row.actual) && trusted(rowTrust);
-        if (observed) {
+        const sentWhole = () => past && complete && scheduledDate && finite(row.planned) && coverageRowCard.finishedCoverage(receiptCoverage ||= cardCoverageState(plan, asOf, opts), period.start).status === 'ready'
+          && receiptCoverage.minimumCoverage?.some(paid => paid.sentWhole && !paid.carriedFrom && paid.obligationId === row.id && paid.scheduledDate === scheduledDate);
+        if (observed && !(row.actual > row.planned && sentWhole())) {
           // Reuse incumbent receipt semantics: raw credits and normalized
           // benefit/Other Income actuals have different provider signs.
           // The numeric actual guard above forbids its planned fallback.
@@ -2568,10 +2570,9 @@
           if (left > 0 && couldBePaid(row, left)) missing++;
           evidence.push({ id: row.id || null, date: row.date, actual,
             settlement: row.settlement, status: row.status, ...(left > 0 ? { unpaid: row.remaining } : {}) });
-        } else if (past && complete && scheduledDate && finite(row.planned) && coverageRowCard.finishedCoverage(receiptCoverage ||= cardCoverageState(plan, asOf, opts), period.start).status === 'ready'
-            && receiptCoverage.minimumCoverage?.some(paid => paid.sentWhole && !paid.carriedFrom && paid.obligationId === row.id && paid.scheduledDate === scheduledDate)) {
-          // Money for the whole minimum left in this period, part of it before the statement closed. That part settles nothing: it stays
-          // owing on the bill and is carried once (OD-055). The period itself is known.
+        } else if (sentWhole()) {
+          // Money for the whole minimum left in this period, part of it before the statement closed, or known by amount only. That part settles
+          // nothing: it stays owing on the bill and is carried once (OD-055). The period itself is known: what went beyond is off on its own (3.11).
           amount = roundCent(amount + row.planned); known++;
           evidence.push({ id: row.id, date: row.date, scheduledDate, actual: row.planned, kind: 'minimum-cash-sent-early' });
         } else if (!contradiction && row.date > through && !settled) {
@@ -2710,7 +2711,10 @@
     }));
     return { source: 'Forecast.budgetPeriodProgress', asOf, start: scope ? period.start : null,
       end: scope ? period.end : null, currency: 'CAD', role: future ? 'future' : past ? 'past' : 'current',
-      coverage: { ...coverage, complete, includesPending: householdActual.includesPending === true },
+      coverage: { ...coverage, complete, includesPending: householdActual.includesPending === true,
+        // A payment a card gave back is still out until the bank gives it back too: the figure stands, but the period is not final yet.
+        ...(past && (receiptCoverage?.payDownBeyondMinimum || []).some(row => row.awaitsBank && row.date >= period.start && row.date <= period.end)
+          ? { remainingClaim: 'posted-only' } : {}) },
       income, bills, household,
       savings: { planned: requiredKnown
           ? { ...stamp(funding.minimumRequiredContribution, funding.trust, 'complete'), basis: 'current-Forecast-minimum-now' }

@@ -29,7 +29,7 @@ module.exports=function createDriver(root,{identity}){
     const send=(s,b)=>{r.writeHead(s,{'content-type':'application/json'});r.end(JSON.stringify(b));};
     if(q.method!=='GET')return send(500,{});
     if(mode==='down')return send(503,{});
-    if(e==='me')return send(200,{id:1,account_id:424242});
+    if(e==='me')return send(200,state.me||{id:1,account_id:424242});
     if(mode==='late503')return send(503,{});
     if(e==='plaid_accounts')return send(200,{plaid_accounts:mode==='noaccounts'?[]:state.accounts});
     if(e==='manual_accounts')return send(200,{manual_accounts:state.manual||[]});

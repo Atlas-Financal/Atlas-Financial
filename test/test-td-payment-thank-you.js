@@ -91,12 +91,22 @@ const paidOtherCard = (s, label, why) => {
   const room = s.period.fromTodayFunding.availableNow;
   check(room >= 220 && room <= 245, why + ': the room is never above 245 (got ' + room + ')');
 };
+// Later than the ruling: OD-044 (Dale, 2026-11-25). An unnoted debit from Bills counts toward the one card on which a payment or credit of
+// the same amount lands within a few days, whatever its bank text; #1982 releases that card's minimum and marks it estimated. The words
+// alone still prove nothing. By hand as in (1): one payment, 25 and 80, reserve 0, Surplus 1,000 - 150 - 25 = 825, an estimate.
+const byReceipt = (s, why) => {
+  ready(s, why);
+  check(s.coverage.reservedCash === 0 && s.coverage.payments.length === 1 && s.coverage.payments[0].minimumPayment === 25
+    && s.coverage.payments[0].backfill === 80 && s.coverage.payments[0].cardPayment === 0, why + ': one payment, 25 and 80');
+  const surplus = s.period.stackSummary.surplus;
+  check(surplus.amount === 825 && surplus.trust === 'estimated', why + ': Surplus 825, estimated (got ' + surplus.amount + ' ' + surplus.trust + ')');
+};
 for (const original of ['PAYMENT THANK YOU', 'PAYMENT - THANK YOU REFUND', 'PAYMENT -  THANK YOU', 'Invented credit']) {
-  bothToConfirm(run(world([purchase, cashLeg(105), cardCredit(105, null, { original_name: original })])),
+  byReceipt(run(world([purchase, cashLeg(105), cardCredit(105, null, { original_name: original })])),
     'original "' + original + '" is not the ruled description');
 }
 // 3. The displayed payee alone is not the bank description.
-bothToConfirm(run(world([purchase, cashLeg(105), cardCredit(105, null, { original_name: 'INVENTED CREDIT' })])),
+byReceipt(run(world([purchase, cashLeg(105), cardCredit(105, null, { original_name: 'INVENTED CREDIT' })])),
   'payee "PAYMENT - THANK YOU" over another bank description');
 // 4. Pending does not count: the posted cash leg has no card leg.
 withheld(run(world([purchase, cashLeg(105), cardCredit(105, null, { is_pending: true })])),
@@ -114,20 +124,19 @@ neverPaired(run(world([['card', 80, '2026-09-20', 'purchase'], cashLeg(105, '202
   { asOf: '2026-09-25' })), 'four days apart never pair');
 ready(run(world([['card', 80, '2026-09-20', 'purchase'], cashLeg(105, '2026-09-20'), cardCredit(105, '2026-09-23')],
   { asOf: '2026-09-25' })), 'control: three days apart pairs');
-// 6. It pairs only with a TD "TFR-TO C/C" debit, not with any other payment-like debit.
-withheld(run(world([purchase, ['bills', 105, null, 'cash', { payee: 'Invented card payment', category_name: 'Credit Card Payment' }],
-  cardCredit(105)])), 'coverage-payment-source-unconfirmed', 'a non-TD cash leg does not pair with it');
-// 7. Only on a mapped TD card: the same credit on another card is no payment.
-// Both legs are then To confirm (lead's 2026-11-18 dispatches, Dale): both
-// purchases stay reserved.
+// 6. By its words it pairs only with a TD "TFR-TO C/C" debit. Any other card payment from Bills pairs by the receipt (OD-044).
+byReceipt(run(world([purchase, ['bills', 105, null, 'cash', { payee: 'Invented card payment', category_name: 'Credit Card Payment' }],
+  cardCredit(105)])), 'a non-TD cash leg pairs by its one receipt');
+// 7. On another card the words are no TD receipt, but the same 40 lands on that one card (OD-044): it repays the 40 bought there.
 {
   const s = run(world([['card', 80, null, 'purchase'], ['card2', 40, null, 'purchase'], cashLeg(40),
     ['card2', -40, null, 'credit', { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', ...transfer }]],
     { twoCards: true }));
   const why = 'not a mapped TD card (invented mbna)';
-  check(s.coverage.status === 'ready' && s.coverage.estimateBasis === 'card-coverage-rows-unconfirmed', why + ': both To confirm');
-  check(s.coverage.reservedCash === 120 && s.coverage.toConfirm.length === 2, why + ': both purchases reserved (80 + 40)');
-  check(s.coverage.payments.length === 0, why + ': no payment published');
+  ready(s, why);
+  check(s.coverage.reservedCash === 80, why + ': the 80 on the first card stays reserved');
+  check(s.coverage.payments.length === 1 && s.coverage.payments[0].amount === 40 && s.coverage.payments[0].backfill === 40, why + ': one payment, 40 on the 40');
+  check(s.period.stackSummary.surplus.trust === 'estimated', why + ': an estimate');
 }
 // 8. Two TD cards, one amount: ambiguous, never guessed.
 withheld(run(world([purchase, cashLeg(105), cardCredit(105), cashLeg(105, null, { payee: 'CD456 TFR-TO C/C', original_name: 'CD456 TFR-TO C/C' })])),

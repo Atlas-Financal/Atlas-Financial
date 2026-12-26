@@ -8258,7 +8258,7 @@
     if (tx.linkedItemRefundUnresolved === true) return null;
     if (tx.accountRole !== 'household-cash' && tx.accountRole !== 'revolving-credit') return null;
     if (tx.currency && String(tx.currency).toLowerCase() !== 'cad') return null;
-    if (tx.excludeFromTotals === true || tx.isIncome === true) return null;
+    if (tx.isIncome === true) return null;
     const amt = Number(tx.amount);
     if (!isFinite(amt) || !(amt < 0)) return null;
     const asCharge = classifyCurrentPeriodTransaction(Object.assign({}, tx, { amount: -amt }), plan, opts);
@@ -12423,7 +12423,9 @@
     const bankTfr = bankTdTransferDescriptor(tx.original_name ?? tx.originalName);
     const internalTransferIdentity = isInternalTransferIdentity(tx);
     const card = derivedCardFlags(tx);
-    const paymentNote = cardPaymentNoteEvidence(tx, plan); // CORE1-r4 R25 (D2d): the plan's card labels veto too
+    // A guess ("by amount") says which card a payment went to, never that an e-transfer to a person was one (3.2, OD-042): there it counts as no note.
+    const cardNote = cardPaymentNoteEvidence(tx, plan), paymentNote = cardNote?.byAmount === true && Number(tx.amount) > 0 // CORE1-r4 R25 (D2d): the plan's card labels veto too
+      && /^\s*(?:SEND\s+E-TFR|(?:INTERAC\s+)?E[-\s]?TRANSFER)(?=$|[^A-Z0-9])/i.test(txBankDescriptor(tx)) ? null : cardNote;
     const cashWithdrawalIdentity = isCashWithdrawalIdentity(tx);
     const externalCashDeposit = isExternalCashDepositIdentity(tx);
     const dogFoodLunchMoneyLink = isLunchMoneyLinkedDogFood(tx, plan);
@@ -13418,6 +13420,11 @@
     const observedRows = (opts.observedCash && opts.observedCash.accounts || [])
       .filter(row => row && (row.accountId || row.id) === BILLS_ACCOUNT_ID);
     const observedRow = observedRows.length === 1 ? observedRows[0] : null;
+    // #2550: the aligned lagging balance is evidence for the tile alone.
+    const lastBills = opts.observedCash?.asOf === day ? opts.observedCash?.lastBills : null;
+    const lastBillsDate = observedRows.length === 0 && cashRow?.laggedBehind === true
+      && finite(lastBills?.value) && savingsDate(lastBills.evidenceDate) && lastBills.evidenceDate === cashRow.laggedEvidenceDate
+      ? lastBills.evidenceDate : null;
     // The printed balance is the plan's Bills value, so its date is that value's own
     // row: the observed row's date only when that row carries the same amount.
     // A newer observation that disagrees never lends its date to the older value.
@@ -13767,9 +13774,12 @@
       grantsSpendPermission: false };
     billsAccountTransactionsByPublication.set(publication, billsAccountLedgerTransactions(packet, cycle, day, posted, opts, plan));
     const outsidePosted = cycle && posted && posted.complete !== true && packet ? postedAccountMovements(plan, BILLS_ACCOUNT_ID, { start: cycle.start, through }, { ...opts, billsOutsideOmission: true }) : null; // #2433: Bills-only proof when every omitted row is outside Bills; the strict `posted` (list, issues) is unchanged
-    let newerMovements = false; for (const row of (outsidePosted && outsidePosted.movements) || []) if (cashDate && row.date > cashDate) newerMovements = true;
+    const readingDate = lastBillsDate || cashDate;
+    let newerMovements = false; for (const row of (outsidePosted && outsidePosted.movements) || []) if (readingDate && row.date > readingDate) newerMovements = true;
+    const datedReading = lastBillsDate && !newerMovements && !posted?.movements?.some(row => row.date > lastBillsDate)
+      ? { amount: lastBills.value, asOf: lastBillsDate } : null;
     // Only this in-memory reading retains the schedule behind its total.
-    billsAccountReadingByPublication.set(publication, { observed: observedRows.length > 0, datedCash, sortedPendingOut,
+    billsAccountReadingByPublication.set(publication, { observed: observedRows.length > 0, datedCash, sortedPendingOut, datedReading,
       outsideOmission: outsidePosted && outsidePosted.complete === true ? { newerMovements } : null });
     return publication;
   }

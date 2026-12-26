@@ -24,6 +24,7 @@
   const date = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso) ? day.format(new Date(`${iso}T12:00:00Z`)) : '');
 
   let ctx = null, lastRow = null, container = null;
+  let openKey = null, openPeriod = null;
   // Forecast's creditDisplayView adds the Credit pair to a finished or upcoming period, as the Credit card draws it.
   const drawn = v => (typeof ForecastCardPeriod !== 'undefined' && ForecastCardPeriod.creditDisplayView ? ForecastCardPeriod.creditDisplayView(v) : v);
   const view = () => (ctx && ctx.recommendation && Array.isArray(ctx.recommendation.payPeriodViews)
@@ -451,19 +452,26 @@
   function open(key, from) {
     const item = container && find(key);
     if (!item || !item.html) return;
+    openKey = key;
+    openPeriod = ctx.selectedPeriodKey;
     lastRow = from || null;
     lock();
+    draw(item, true);
+  }
+  function draw(item, focusClose) {
     container.innerHTML = `<div class="stack-sheet-scrim" data-stack-sheet-scrim><div class="stack-sheet" data-kind="${esc(item.kind)}"`
       + ` role="dialog" aria-modal="true" aria-labelledby="stack-sheet-title">${item.html}</div></div>`;
-    const button = container.querySelector('[data-stack-sheet-close]');
-    if (button) button.focus();
+    if (focusClose) container.querySelector('[data-stack-sheet-close]')?.focus();
   }
-  function close() {
-    if (!container || !container.firstChild) return;
-    container.innerHTML = '';
-    unlock();
-    if (lastRow && lastRow.isConnected) lastRow.focus({ preventScroll: true });
-    lastRow = null;
+  function close(restoreFocus = true) {
+    const row = lastRow;
+    openKey = openPeriod = lastRow = null;
+    try {
+      if (container?.firstChild) container.innerHTML = '';
+    } finally {
+      unlock();
+    }
+    if (restoreFocus && row?.isConnected) row.focus({ preventScroll: true });
   }
 
   let wired = false;
@@ -504,6 +512,7 @@
     savingsRowLine: (context, item) => { const saved = ctx; ctx = context; try { return savingsRowLine(item); } finally { ctx = saved; } },
     savingsRowFacts: (context, item) => { const saved = ctx; ctx = context; try { return savingsRowFacts(item); } finally { ctx = saved; } },
     partialBillAmounts,
+    close: () => close(false),
     billHeadline: (context, bill) => {
       if (!bill || typeof bill !== 'object' || bill.id == null) return null;
       const saved = ctx; ctx = context;
@@ -513,9 +522,14 @@
   window.StackBlocks.register('sheet', (el, context) => {
     container = el;
     ctx = context;
-    // A re-render (a new period or new data) closes an open sheet: its item may no longer be the selected one.
-    container.innerHTML = '';
-    unlock();
+    const item = openKey && openPeriod === ctx.selectedPeriodKey ? find(openKey) : null;
+    if (item?.html) {
+      const focusInside = container.contains(document.activeElement);
+      lastRow = document.querySelector(`#stack-root [data-stack-sheet="${CSS.escape(openKey)}"]`);
+      draw(item, focusInside);
+    } else {
+      close(false);
+    }
     wire();
   });
 })();

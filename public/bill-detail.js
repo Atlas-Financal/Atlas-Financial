@@ -175,10 +175,10 @@
   }
   function historyHtml(row, data) {
     const overlay = data && data.liveOverlay;
-    const asOf = data && data.plan && data.plan.opening && data.plan.opening.asOf;
+    // The payment history has its own read date, independent of the plan opening and period on screen.
+    const asOf = overlay?.observedAsOf;
     const series = overlay && overlay.billPaymentHistory;
-    if (!row || !text(row.id) || !overlay || overlay.applied !== true || overlay.operatingPlan === 'unavailable'
-      || !date(asOf) || overlay.effectiveAsOf !== asOf || overlay.observedAsOf !== asOf
+    if (!row || !text(row.id) || overlay?.applied !== true || !date(asOf)
       || (data.meta && data.meta.asOf !== asOf)) return historyUnavailable('observation');
     if (!series || series.source !== 'lunchmoney-payment-history') return historyUnavailable('history-unavailable');
     if (series.status !== 'complete') return historyUnavailable(HISTORY_REASONS[series.reason] ? series.reason : 'history-unavailable');
@@ -239,6 +239,8 @@
   function html(row, data, summary) {
     row = row || {};
     summary = summary || {};
+    // Saved disclosures omit current settlement evidence. Only the separate history uses the page's reading.
+    const historyData = data ?? (summary.saved ? globalThis.StackBlocks?.context?.()?.data : null);
     const found = evidence(row, data);
     const paid = row.status === 'PAID';
     const recorded = row.cashPaymentStatus === 'sent'
@@ -333,7 +335,7 @@
           + (row.excessReview === true ? ' · Review in Lunch Money' : '')) : '')
       + fact('Planned payer', text(row.payerLabel) || 'Unavailable')
       + '</dl><h4>Payment evidence</h4>' + recordedProof + proof + candidateProof + otherProof
-      + historyHtml(row, data) + '</div></details>';
+      + historyHtml(row, historyData) + '</div></details>';
   }
 
   // The card ledger owns the reasons and their lines (Forecast.CARD_PAYMENT_REASONS, #1416): the page prints the

@@ -8,10 +8,9 @@
 // world without the credit; a real payment, from anywhere, or a refund could
 // only cover more. The plan stays live, the credit is one "To confirm: where
 // did this card payment come from?" row, and every figure built on card
-// coverage carries an estimated tag (the #1358 machinery). A near cash leg
-// that cannot pair (contradicting evidence), or any other card issue, still
-// withholds; one whose ledger note names another card pays that card (OD-044)
-// and withholds nothing here. A pending credit withholds exactly as before. Invented numbers
+// coverage carries an estimated tag (the #1358 machinery). Any other
+// card issue still withholds. A near debit whose ledger note names another card pays that card
+// (OD-044) and withholds nothing here. A pending credit withholds exactly as before. Invented numbers
 // only; every expected figure is hand-derived.
 //
 // World (test/fixtures/card-coverage-aggregate-world.js): payday anchor
@@ -220,10 +219,12 @@ console.log('3. Same class, other shapes');
 
 console.log('4. Still withheld, or unchanged, exactly as before');
 {
-  // A near cash leg that cannot pair is contradicting evidence: withheld.
+  // A card payment from Bills without the bank's own words has this one receipt (OD-044, Dale, 2026-11-25): one payment, 25 and 80, as with
+  // the words. Surplus 1,000 - 150 - 25 = 825, an estimate.
   const nonTd = run(world([purchase, ['bills', 105, null, 'cash', { payee: 'Invented card payment', category_name: 'Credit Card Payment' }], credit()]));
-  check(nonTd.coverage.status === 'unavailable' && codes(nonTd).includes('coverage-payment-source-unconfirmed')
-    && nonTd.coverage.trust === undefined, 'a near non-TD debit that cannot pair: withheld');
+  check(nonTd.coverage.status === 'ready' && nonTd.coverage.reservedCash === 0 && nonTd.coverage.payments.length === 1
+    && nonTd.coverage.payments[0].minimumPayment === 25 && nonTd.coverage.payments[0].backfill === 80
+    && nonTd.period.stackSummary.surplus.amount === 825 && nonTd.period.stackSummary.surplus.trust === 'estimated', 'a near non-TD debit pairs by its one receipt');
   const otherCard = run(world([purchase, cashLeg(105, { notes: 'card payment: TD Cash Back Visa ...9999' }), credit()]));
   // The ledger note wins (OD-044): the 105 paid the other card, where nothing was bought, so it comes off once (amendment 3.11), and the
   // credit here only still needs its own source. This card keeps its 80 and its 25: available now 395 - 80 - 70 - 25 = 220, Surplus

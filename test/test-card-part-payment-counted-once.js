@@ -102,10 +102,11 @@ same(left(read('mbna', [paid('mbna', 60, 'none', both)])), beside(630, [60]), 't
 const now = (amount, how, extra) => paid('mbna', amount, how, extra, 'bills', '2026-10-06');
 same(read('mbna', [now(60, 'category'), now(-30, 'none')], late).surplus, -310, 'the pay is late, 60 named and 30 came back unnamed');
 same(read('mbna', [now(60, 'bank', { id: 777 }), now(60, 'bank', { id: 777 })], late).surplus, null, 'the pay is late, one identity twice');
-// Late, and the ledger's own rule took the whole payment for the minimum: 160 of 160 is covered by what Credit holds; 170 is not, so no figure.
+// Late, and the ledger's own rule took the whole payment for the minimum: 160 of 160 is covered by what Credit holds; of 170 the 10 beyond
+// it comes off once: 0 - 150 - 170.
 const travel = { ...late, identity: { rules: [{ eventId: 'travelvisa-minimum', payeePattern: PLAIN, atlasAccountId: 'chequing-a', direction: 'debit' }], billPaymentPayees: [] } };
 same(read('travelvisa', [paid('travelvisa', 160, 'category', {}, 'bills', '2026-10-06')], travel).surplus, -310, 'the pay is late, the whole minimum paid');
-same(read('travelvisa', [paid('travelvisa', 170, 'category', {}, 'bills', '2026-10-06')], travel).surplus, null, 'the pay is late, 170 paid and 160 held');
+same(read('travelvisa', [paid('travelvisa', 170, 'category', {}, 'bills', '2026-10-06')], travel).surplus, -320, 'the pay is late, 170 paid and 160 held');
 // Savings paid a part, and Bills the whole minimum by the exact category: all of the 160 left Bills and comes off, whatever Savings paid beside it.
 const savings = (amount, how = 'note', date = null) => paid('travelvisa', amount, how, {}, 'savings', date), whole = paid('travelvisa', 160, 'category');
 for (const [rows, surplus, label] of [[[savings(60), whole], 690, '60'], [[savings(60, 'category'), whole], 690, '60 by category'], [[savings(100), whole], 690, '100'], [[savings(160), whole], 690, '160'],

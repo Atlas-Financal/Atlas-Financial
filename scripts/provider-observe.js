@@ -2158,6 +2158,7 @@ function billPaidNoteNames(notes) {
 // Fail closed: only a complete read with no pagination doubt; a row listed twice under one item, or under two items,
 // is no tie; a pending row is never tied from the item side (its tie is the note line alone).
 const LM_FOUND_ITEM = new WeakMap();
+const LM_FOUND_PAYDAY = new WeakMap();
 // A posted row a complete read lists ambiguously (twice under one item, or under two items): no tie, as above, and for
 // the above-range bill tie a conflict, never the same as no listing (ChatGPT (Atlas) P1 on #1740 7251190889).
 const LM_FOUND_AMBIGUOUS = new WeakSet();
@@ -2167,7 +2168,9 @@ const LM_FOUND_AMBIGUOUS = new WeakSet();
 const conflictingBillLinks = new WeakMap();
 function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan) {
   for (const tx of transactions || []) if (tx && typeof tx === 'object') {
+    identityReadings?.delete(tx);
     LM_FOUND_ITEM.delete(tx);
+    LM_FOUND_PAYDAY.delete(tx);
     LM_FOUND_AMBIGUOUS.delete(tx);
     conflictingBillLinks.delete(tx);
   }
@@ -2175,11 +2178,18 @@ function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan
   if (!read || !Array.isArray(read.items) || read.unexpectedPaginationEvidence !== false) return;
   const ruleOwners = rules.find(rule => rule?.[RULE_SET_RECURRING_OWNERS])?.[RULE_SET_RECURRING_OWNERS];
   const reviewedMatches = new Set();
+  const paydays = new Map();
   const owners = new Map();
   for (const item of read.items) {
     const found = item && item.matches && Array.isArray(item.matches.foundTransactions) ? item.matches.foundTransactions : null;
     if (!found || item.providerId == null) continue;
     const itemId = String(item.providerId);
+    // An unclaimed item has no rule pairing. Only a single reviewed occurrence can date a late pay.
+    const { expectedOccurrenceDates: expected, missingTransactionDates: missing } = item.matches;
+    if (paydays.has(itemId)) paydays.set(itemId, null);
+    else paydays.set(itemId, item.status === 'reviewed' && item.unavailableFields?.length === 0
+      && found.length === 1 && Array.isArray(expected) && expected.length === 1
+      && Array.isArray(missing) && !missing.length ? { due: expected[0], date: found[0]?.date } : null);
     const ids = found.map(f => (f && f.transactionId != null ? String(f.transactionId) : ''));
     for (const id of ids) {
       if (!id) continue;
@@ -2196,6 +2206,8 @@ function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan
     const itemId = owners.get(String(tx.providerTransactionId));
     if (itemId) LM_FOUND_ITEM.set(tx, itemId);
     else if (itemId === null) LM_FOUND_AMBIGUOUS.add(tx);
+    const occurrence = paydays.get(itemId);
+    if (occurrence && occurrence.date === tx.date) LM_FOUND_PAYDAY.set(tx, occurrence.due);
     const linked = String(tx.recurringId ?? '').trim();
     if (!linked || !itemId || linked === itemId || !reviewedMatches.has(String(tx.providerTransactionId))
         || !(lunchMoneyDebitAmount(tx.amount) > 0)) continue;
@@ -2329,6 +2341,7 @@ function stampRuleSetClaims(rules) {
   if (!Array.isArray(rules)) return rules;
   if (ruleLists && lastStamped?.rules === rules && lastStamped.members.length === rules.length
     && lastStamped.members.every((rule, i) => rule === rules[i])) return rules;
+  if (identityReadings) identityReadings = new WeakMap();
   const claimed = new Set();
   const owners = new Map();
   const claimedItems = new Set();
@@ -2476,7 +2489,10 @@ function claimProvedPayerReceipts(transactions, proofs, accountMap, plan) {
     if (!tx || typeof tx !== 'object' || provedPayerReceiptClaims.has(tx)) continue;
     const mapping = mappingFor(accountMap, tx.providerAccountId);
     if (!mapping || !mapping.canonical) continue;
-    if (Forecast.carriedPayerReceipt(provedPayerStandIn(tx, mapping, plan), proofs)) provedPayerReceiptClaims.add(tx);
+    if (Forecast.carriedPayerReceipt(provedPayerStandIn(tx, mapping, plan), proofs)) {
+      provedPayerReceiptClaims.add(tx);
+      identityReadings?.delete(tx);
+    }
   }
 }
 
@@ -3833,6 +3849,17 @@ function withBillPass(input, rules, run) {
     window: new Set(input.transactions || []), history: new Set(input.billHistoryTransactions || []), identities: new Map(), nearest: new Map() };
   try { return run(); } finally { billPass = outer; }
 }
+// One observation runs the matching pass three times over the same rows and rules. What a row is to a rule is read once and kept
+// for that observation only: dropped for a row when a claim or a recurring link of it is set, and altogether when the rules are stamped.
+let identityReadings = null;
+function identityReading(row, rule) {
+  if (!identityReadings || !row || typeof row !== 'object') return readTransactionIdentityEvidence(row, rule);
+  let byRule = identityReadings.get(row);
+  if (!byRule) identityReadings.set(row, byRule = new Map());
+  let tier = byRule.get(rule);
+  if (tier === undefined) byRule.set(rule, tier = readTransactionIdentityEvidence(row, rule));
+  return tier;
+}
 // Row to its identity evidence for this rule, in row order, only the rows that have any.
 function passIdentities(rows, rule) {
   let byRows = billPass.identities.get(rule);
@@ -3841,7 +3868,7 @@ function passIdentities(rows, rule) {
   if (!found) {
     byRows.set(rows, found = new Map());
     for (const row of rows) {
-      const tier = readTransactionIdentityEvidence(row, rule);
+      const tier = identityReading(row, rule);
       if (tier) found.set(row, tier);
     }
   }
@@ -6628,6 +6655,11 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
         && lunchMoneyDebitAmount(tx.amount) < 0
         && mappingFor(input.accountMap, tx.providerAccountId)?.canonical?.id === 'chequing-a'
         && (group === salary ? group.some(rule => salaryCandidate(tx, rule)) : group.some(rule => matchesIdentityFields(tx, rule))));
+      const linkedElsewhere = (tx, due) => {
+        const link = String(tx.recurringId ?? '').trim(), listed = LM_FOUND_ITEM.get(tx) || '';
+        return (!!link || !!listed) && (group !== payroll || !listed || LM_FOUND_PAYDAY.get(tx) !== due || (!!link && link !== listed)
+          || group.some(rule => recurringLinkClaimedElsewhere(rule, listed)));
+      };
       for (const [index, event] of events.entries()) {
         const next = events[index + 1];
         if (!next || claimedKeys.has(event.id + '@' + event.date)
@@ -6655,12 +6687,12 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
         if (candidates.some(tx => !tx.isIncome || tx.isGroup || tx.parentId != null || tx.splitIdentity || tx.isLedgerGroup
             || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.pendingReplacementHit
             || tx.coverageCurrencyConflict || transactionIsTransfer(tx) || explicitPersonalOwnerFromTagsNotes(tx)
-            || LM_FOUND_ITEM.has(tx) || noteItemNames(tx.notes).length
+            || linkedElsewhere(tx, event.date) || noteItemNames(tx.notes).length
             || (group === payroll && Forecast.businessDaysAfter(event.date, tx.date) <= PAYROLL_LATE_BUSINESS_DAYS)
             || (group === salary && (tx.excludeFromTotals || mappingFor(input.accountMap, tx.providerAccountId)?.atlasRole !== 'household-cash'
               || !group.some(rule => rule.eventId === event.id && salaryCandidate(tx, rule))
               || rules.some(rule => !salaryIds.has(rule.eventId) && matchesIdentityFields(tx, rule))))
-            || LM_MATCHED.has(tx) || LM_FOUND_AMBIGUOUS.has(tx) || tx.recurringId != null
+            || LM_MATCHED.has(tx) || LM_FOUND_AMBIGUOUS.has(tx)
             || (group === payroll && /early pay for scheduled payday/i.test(tx.notes || ''))
             || (input.transactions || []).some(other => other && other !== tx
               && String(other.providerTransactionId) === String(tx.providerTransactionId)))) continue;
@@ -7139,6 +7171,7 @@ function unmatchedHouseholdCash(report, opts, consumedTxIds) {
       categoryId: tx.categoryId,
       recurringId: tx.recurringId,
     });
+    const own = Forecast.classifyCurrentPeriodTransaction.derivedFlags(currentPeriodTransactionFlagInput(tx, mapping, amount, tx.tags), plan);
     const cls = Forecast.classifyCurrentPeriodTransaction({
       date: tx.date,
       amount,
@@ -7151,6 +7184,10 @@ function unmatchedHouseholdCash(report, opts, consumedTxIds) {
       kindHint,
       cardPaymentIdentity: flags.cardPaymentIdentity,
       cardFinanceChargeIdentity: flags.cardFinanceChargeIdentity,
+      // What the row itself proves: without it a proved own transfer or noted card payment reads as money that left.
+      internalTransferIdentity: own.internalTransferIdentity,
+      tfrDirection: own.tfrDirection,
+      cardPaymentNoteDestination: own.cardPaymentNoteDestination,
     }, plan);
     if (cls.kind === 'transfer' || cls.kind === 'internal-movement' || cls.kind === 'card-payment'
       || cls.kind === 'business' || cls.kind === 'external'
@@ -7736,9 +7773,9 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
 // null capture the execution — and every output — is exactly the shipped
 // behaviour.
 function observeCore(input, capture) {
-  const outer = [ruleLists, schedules];
-  ruleLists = new WeakMap(); schedules = []; lastStamped = null;
-  try { return observeOnce(input, capture); } finally { [ruleLists, schedules] = outer; lastStamped = null; }
+  const outer = [ruleLists, schedules, identityReadings];
+  ruleLists = new WeakMap(); schedules = []; identityReadings = new WeakMap(); lastStamped = null;
+  try { return observeOnce(input, capture); } finally { [ruleLists, schedules, identityReadings] = outer; lastStamped = null; }
 }
 function observeOnce(input, capture) {
   provedPayerReceiptClaims = new WeakSet();
@@ -9745,6 +9782,8 @@ function accountSyncEvidence(accounts, mapDoc, endDay) {
       id: String(mapping.canonical.id),
       role,
       syncEvidence,
+      // A close needs the bank sync day, separately from the balance date.
+      ...(syncEvidence === 'proven' && syncDay <= endDay ? { transactionSyncDay: syncDay } : {}),
       // The card's age, in household calendar days, is display evidence
       // only. Preserve the existing qualification and never send raw times.
       ...(role === 'revolving-credit' && syncEvidence === 'proven' && syncDay < endDay
@@ -11009,6 +11048,18 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     for (const link of own) refs.add(link.ref);
     linkedChargeRefs.set(key, refs);
   }
+  // A return often carries another bank text than its purchase, or comes back on another account. What a goal tag marks was paid by Savings
+  // and never was in the Budget (Amendment 3.5), so its return must not lower a category there. A posted credit that nothing ties to an
+  // ordinary purchase of the same shop, and that some shop's tagged purchases before it could cover, may be such a return: it stays out of
+  // the Budget (ownerCategoryCreditShare). The mark says nothing about the goal: neither its Spent nor its funding reads it.
+  const boughtUntil = (key, day, tagged) => txs.reduce((sum, row) => sum + (row && row.amount > 0 && row.date <= day && !row.provedPayerReceipt
+    && (linkHits.get(row.id) || []).some(link => Object.hasOwn(link, 'tagId')) === tagged && !isSplitParent(row) && !isReplacedPending(row)
+    && linkedChargeKey(row) === key ? Math.round(row.amount * 100) : 0), 0);
+  const possibleGoalReturn = (row, cls) => {
+    if (!linkedChargeRefs.size || !(row.amount < 0) || cls.kind !== 'refund' || row.pending !== false || row.parentId != null || row.isGroup === true) return false;
+    const cents = Math.round(-row.amount * 100), own = linkedChargeKey(row);
+    return !(own && boughtUntil(own, row.date, false) >= cents) && [...linkedChargeRefs.keys()].some(key => boughtUntil(key, row.date, true) >= cents);
+  };
   const unassignedCashIds = Forecast.classifyCurrentPeriodTransaction.postedUnassignedCashIds(opts.plan, {
     ...classifyPacket, observationAsOf: asOf, cardMinimumOwnership: minimumOwnership.status,
   }, asOf);
@@ -11030,6 +11081,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && !isSplitParent(row) && !isReplacedPending(row) && row.amount < 0 && !row.kindHint && row.isIncome !== true
       && row.excludeFromTotals !== true && !['transfer', 'internal-movement', 'card-payment', 'income'].includes(cls.kind)
       ? linkedChargeRefs.get(linkedChargeKey(row)) : null;
+    if (!hits.length && !unlinkedRefundRefs && possibleGoalReturn(row, cls)) row.possibleGoalReturn = true;
     if (unlinkedRefundRefs) {
       row.linkedItemRefundUnresolved = true;
       savingsLinks.evidence.push({ transactionRef: row.id, date: row.date,

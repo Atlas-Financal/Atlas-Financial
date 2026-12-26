@@ -40,20 +40,14 @@ const orders = rows => [['in order', rows], ['reversed', rows.slice().reverse()]
 // 1. A grouped generic card payment (no TD identity, no note): the group alone proves it.
 const grouped = [purchase, ['bills', 105, null, 'cash', { ...generic, ...group }], ['card', -105, null, 'credit', { ...generic, ...group }]];
 for (const [name, rows] of orders(grouped)) paidOnce(run(world(rows)), 'grouped pair, ' + name);
-// 2. The same rows ungrouped behave as today: the generic credit's purpose is unconfirmed.
-// Since the lead's 2026-11-18 dispatch (Dale, stop 2) the generic credit is
-// To confirm, counted as neither payment nor refund (the generic debit is no
-// card-payment leg), so the 80 purchase stays reserved and the 25 minimum due.
+// 2. The same rows ungrouped, later than the lead's 2026-11-18 dispatch: OD-044 (Dale, 2026-11-25). The same 105 left Bills and lands on
+// exactly this card, so the credit is that debit's receipt: the same one payment, marked an estimate (#1982). It was read as 105 of
+// spending beside a minimum still due. By hand: 1,000 - 150 - the 25 beyond the 80 bought = 825.
 {
   const s = run(world([purchase, ['bills', 105, null, 'cash', generic], ['card', -105, null, 'credit', generic]]));
-  const why = 'ungrouped generic pair';
-  check(s.coverage.status === 'ready' && s.coverage.estimateBasis === 'card-credit-purpose-unconfirmed', why + ': the credit To confirm');
-  check(s.coverage.reservedCash === 80 && s.coverage.toConfirm.length === 1 && s.coverage.toConfirm[0].amount === 105
-    && s.coverage.payments.length === 0, why + ': purchase reserved, one row, no payment');
-  // One pot (amendment 3.7): the generic 105 from Bills is spending in Other beside the 80 bought, so nothing of the 150 is left to hold:
-  // 500 - 25 minimum - max(150, 80 + 105) = 290. It was 395 - 80 - 70 - 25 = 220, which held 70 for groceries on top.
-  check(s.period.fromTodayFunding.availableNow === 290, why + ': available now 500 - 25 - max(150, 80 + 105) = 290 (got '
-    + s.period.fromTodayFunding.availableNow + ')');
+  paidOnce(s, 'ungrouped generic pair');
+  const surplus = s.period.stackSummary.surplus;
+  check(surplus.amount === 825 && surplus.trust === 'estimated', 'ungrouped generic pair: Surplus 825, estimated (got ' + surplus.amount + ' ' + surplus.trust + ')');
 }
 // 3. A grouped TD pair pays once, and an extra ungrouped TD debit of the same amount
 // does not join it: it has no destination of its own. Since the lead's
@@ -82,8 +76,13 @@ const creditToConfirm = (s, why, amount, available) => {
 // Bills 500 - 105 = 395; 395 - 80 - 70 - 25 = 220.
 creditToConfirm(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...group }], ['card', -100, null, 'credit', { ...generic, ...group }]])),
   'grouped, unequal amounts', 100, 220);
-// Bills 500 - 105 - 10 = 385; 385 - 80 - 70 - 25 = 210.
-creditToConfirm(run(world([...grouped, ['bills', 10, null, 'cash', { ...generic, ...group }]])), 'grouped, three members', 105, 210);
+// The 105 has its receipt (OD-044), so an odd group around it is a card payment in doubt, like the pending one below: no room is shown. Surplus
+// takes the payment off once all the same: 1,000 - max(150, 80 + 10) - the 25 beyond the 80 = 825. It read 850, without the payment.
+{
+  const s = run(world([...grouped, ['bills', 10, null, 'cash', { ...generic, ...group }]]));
+  withheld(s, 'grouped, three members', 'coverage-payment-group-unconfirmed');
+  check(s.period.stackSummary.surplus.amount === 825, 'grouped, three members: Surplus 825 (got ' + s.period.stackSummary.surplus.amount + ')');
+}
 withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...group }],
   ['card', -105, null, 'credit', { ...generic, ...group, is_pending: true }]])), 'grouped, pending credit');
 // 4b. A grouped Savings debit (lead ruling, ATLAS LEAD 11, 2026-11-19; owner rule: money onto the card counts from

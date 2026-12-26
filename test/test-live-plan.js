@@ -1520,8 +1520,9 @@ console.log('\n=== 17. posted payday-window mortgage and Fit4less Msp are repres
     'Aug 28 Payment/Transfer excludeFromTotals is observed household-cash');
   const unmatched = (result.report.obligationReconciliationReceipt
     && result.report.obligationReconciliationReceipt.unmatchedCashEvidence) || [];
-  ok(!unmatched.some(row => near(row.amount, SYNTHETIC_TRANSFER)),
-    'excludeFromTotals transfer is not unmatched household cash');
+  // 'INTERNAL TRANSFER' names no account and has no second side: 19.03 left chequing, so it counts once and is listed; never written.
+  ok(unmatched.filter(row => near(row.amount, SYNTHETIC_TRANSFER)).length === 1,
+    'excluded transfer that proves no own account is unmatched household cash, once');
   ok(result.writesCanonicalState === false
       && result.data.liveOverlay.writesCanonicalState === false,
     'live overlay still does not write canonical state');
@@ -1529,10 +1530,10 @@ console.log('\n=== 17. posted payday-window mortgage and Fit4less Msp are repres
   ok(!(preview.proposed || []).some(row => near(row.proposedValue, SYNTHETIC_TRANSFER)
       || near(row.currentValue, SYNTHETIC_TRANSFER)),
     'canonical preview does not write the unmatched $ transfer');
-  ok(!(preview.unresolved || []).some(row =>
+  ok((preview.unresolved || []).some(row =>
       row.reason === 'unmatched-household-cash-must-not-write'
       && near(row.amount, SYNTHETIC_TRANSFER)),
-    'excludeFromTotals transfer does not become an unmatched write row');
+    'that unmatched transfer is held as must-not-write');
   ok((preview.ownerQuestions || []).some(row => row.id === 'fit4less'
       && row.reason === 'unverified-settlement-owner-fact'),
     'unknown Fit4Less payee remains an unverified-settlement owner question');

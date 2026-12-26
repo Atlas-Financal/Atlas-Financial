@@ -452,8 +452,14 @@
         return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target)
           + '><span><b class="sc-n">' + esc(i.label) + '</b></span>' + spentLine + (target ? RCV : '') + '</li>';
       }
-      if (funded == null) return row(i.label, null, null, null, null, target, false,
-        goal != null && i.saved === null && i.needed != null ? 'Goal ' + goal : null);
+      if (funded == null) {
+        // The sheet may publish Spent and a same-roster Goal even when Funded is withheld.
+        var sheetGoal = facts?.plannedText ?? money(sheetDetail?.goalDisplay?.plannedCost);
+        var spentOfGoal = sheetDetail && !facts?.mixedRoster && facts?.spentText != null && sheetGoal != null
+          ? facts.spentText + ' spent of ' + sheetGoal : null;
+        return row(i.label, null, null, null, null, target, false,
+          goal != null && i.saved === null && i.needed != null ? 'Goal ' + goal : spentOfGoal);
+      }
       // Fully funded on Forecast's published claim (fundingBasis.funded, read as published, never recomputed here): the dark Funded
       // badge with Spent of Goal beneath. No published Spent: no amount line at all, no zero and no new word. Never sticky: the next reading's flag decides (Dot, #2307 7565006251).
       if ((!dated || detail?.fundedEitherOrder === true) && facts && facts.basisFunded === true && goal != null) {
@@ -559,7 +565,7 @@
     // "now" says the reading is current: a bank sync dated today or the previous household day (OD-068). A dated or
     // retained view (liveOverlay.retainedRefresh, the same signal that turns the current-period chip from "Now" to
     // "As of", plan.js budgetSurfaceHtml) drops the word, and the bank-reading date beside the figure stands alone (#1712).
-    var dated = !!get(buildCtx, ['data', 'liveOverlay', 'retainedRefresh']);
+    var dated = !!get(buildCtx, ['data', 'liveOverlay', 'retainedRefresh']) || !!(ba.now && ba.now.dateStale === true);
     return strip('billsacct', 'Bills account', sub, now, now == null || dated ? null : '', 0, body, ' now', null, false, true, null, true, marker);
   }
 

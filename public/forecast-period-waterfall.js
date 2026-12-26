@@ -1171,7 +1171,8 @@
     const used = new Map();
     let total = 0, outside = 0;
     for (const payment of coverage.payments || []) {
-      if (payment.date < window.start || payment.date > window.end || payment.reversed || payment.status !== 'reconciled') continue;
+      const paidOn = payment.sentOn || payment.date; // the day it left (3.11)
+      if (paidOn < window.start || paidOn > window.end || payment.reversed || payment.status !== 'reconciled') continue;
       // A settled minimum funded outside Bills is already paid. Keep
       // its gross bill for audit, without taking it from income again. What was paid before the statement settles nothing of it.
       for (const part of minimumPurchaseOffsets(payment) || []) {
@@ -2282,7 +2283,9 @@
       // fallback of unknown evidence (a withheld Spent deducts the target as the minimum), not proof that the target is the
       // minimum (#1573 review 7106640633). Complete card evidence keeps the deduction's own (calculated) trust.
       const balanceAfterDeductionsTrust = periodWaterfallCombinedTrust(afterBillsTrust, budgetHoldTermTrust,
-        ...(cardAdjusts ? [cardCredit.remainderTrust] : []));
+        ...(cardAdjusts ? [cardCredit.remainderTrust] : []),
+        // A payment known by its amount only makes the figure an estimate, finished and saved too (OD-042, OD-044).
+        ...(cardCoverage.guessedDays?.some(day => day >= window.start && day <= window.end) ? ['estimated'] : []));
       const balanceAfterDeductionsTrustExceptCard = periodWaterfallCombinedTrust(afterBillsTrust, budgetHoldTermTrust);
       // PA-4 opening provenance for the planned close. The active opening is
       // the recorded/qualified opening; a projected opening is the carry's
@@ -2955,9 +2958,11 @@
       // #2496. The income-led close already deducted excess cash above
       // the spending card target. Include it once in the Stack Credit term,
       // leaving category spending and the amount still owed unchanged.
+      const extraCents = lookback ? 0 : beyondMinimum?.spendingCardExcess || 0;
       if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
         ...(cardAdjusts && beyondMinimum?.rows.length ? { extraRows: beyondMinimum.rows } : {}),
-        ...(beyondMinimum?.cents > (beyondMinimum?.spendingCardExcess || 0) ? { payDownCents: beyondMinimum.cents - (beyondMinimum.spendingCardExcess || 0), payDownRows: beyondMinimum.rows } : {}), ...(overlap ? { closedMinimumOffset: overlap } : {}), ...(justEnded ? { justEnded } : {}),
+        // In a finished period that extra is only what a card gave back and the bank has not: gone all the same (3.11).
+        ...(beyondMinimum?.cents > extraCents ? { payDownCents: beyondMinimum.cents - extraCents, payDownRows: beyondMinimum.rows } : {}), ...(overlap ? { closedMinimumOffset: overlap } : {}), ...(justEnded ? { justEnded } : {}),
         ...(independentTerms ? { independentTerms } : {}),
         ...(displayBudgetReserve !== null ? { displayBudgetReserve } : {}),
         ...(displayPlan ? { displayPlan } : {}),

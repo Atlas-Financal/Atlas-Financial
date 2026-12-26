@@ -296,7 +296,11 @@ console.log('5. Resolves exactly as today');
   const debit = cashLeg(30);
   const unresolved = run(world([purchase, debit, unknown()]));
   const paid = run(world([purchase, debit, ['card', -30, null, 'credit']]));
-  check(unresolved.coverage.payments.length === 0 && paid.coverage.payments.length === 1, 'only the identified 30 payment pairs');
+  // Later than this direction: OD-044 (Dale, 2026-11-25). The same 30 left Bills and lands on exactly this card within a few days, so the
+  // credit is that debit's receipt, whatever its text. By hand both are one payment of 30 on the 80 bought: 50 left to pay, Surplus 1,000 - 150.
+  check(unresolved.coverage.payments.length === 1 && paid.coverage.payments.length === 1
+    && [unresolved, paid].every(s => s.coverage.reservedCash === 50 && s.period.stackSummary.surplus.amount === 850 && s.period.stackSummary.surplus.trust === 'estimated'),
+  'an equal debit from Bills names the 30: one payment, 50 left');
   atMostTruth(unresolved, paid, 'same debit and credit amounts, resolved as a payment');
 }
 
