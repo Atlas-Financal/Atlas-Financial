@@ -32,6 +32,7 @@ function showRetry(error) {
   if (typeof console !== 'undefined') console.error('stack page failed', error);
   if (typeof document === 'undefined' || !document.documentElement) return;
   try {
+    window.StackSheet?.close?.();
     document.documentElement.classList.add('stack-view');
     const wrap = document.querySelector('.wrap') || document.body;
     let el = document.getElementById('stack-root');
@@ -689,6 +690,7 @@ try {
       if (saved) {
         if (name === 'waterfall') renderFn(container, { ...ctx, savedBudgetClose: saved });
         else container.innerHTML = '';
+        if (name === 'sheet') window.StackSheet?.close?.();
         continue;
       }
       try {
@@ -697,6 +699,7 @@ try {
         if (name === 'cards') markerPlaced = rendered === true;
       } catch (error) {
         container.innerHTML = '';
+        window.StackSheet?.close?.();
         if (typeof console !== 'undefined') console.error('stack block ' + name + ' failed', error);
       }
     }

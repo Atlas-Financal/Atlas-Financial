@@ -216,9 +216,7 @@ console.log('8. a sheet holds the page still (the browser proof is test/browser-
     'the sheet is capped at 90dvh (90vh where dvh is unknown) and scrolls inside itself, contained, with momentum');
   ok(/lockY = window\.pageYOffset/.test(js) && /classList\.add\('stack-sheet-open'\)/.test(js) && /classList\.remove\('stack-sheet-open'\)/.test(js)
     && /window\.scrollTo\(/.test(js), 'the sheet locks on open, and unlock restores the scroll position');
-  const unlocks = js.split('unlock();').length - 1;
-  ok(unlocks >= 2 && /function close\(\) \{[^}]*unlock\(\);/.test(js) && /container\.innerHTML = '';\s*unlock\(\);\s*wire\(\);/.test(js),
-    'every way a sheet goes away unlocks the page: close() (button, scrim, Escape) and a re-render');
+  // test-stack-sheet-lifecycle.js exercises the close and redraw paths through the real scripts.
 }
 
 console.log('9. The top, decluttered, and dark always (owner, Dale, 2026-11-20)');
