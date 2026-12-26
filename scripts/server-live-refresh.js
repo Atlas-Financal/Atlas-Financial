@@ -143,6 +143,16 @@ function liveInputKey(context, { payload, ...other }) {
       })
       // A pending absence is proof tied to this exact acquisition instant.
       || source.transactions.some(row => Object.hasOwn(row, 'atlasPendingAbsentAt'))) return null;
+  // Sync evidence uses the successful update first. With a valid success,
+  // only the presence of last_fetch is read. Keep the fallback, malformed
+  // clocks and future instants distinct, and publish the actual new stamp.
+  const Forecast = require('../public/forecast');
+  source.accounts = source.accounts.map(account => {
+    const success = account.plaid_last_successful_update;
+    if (typeof success !== 'string' || !Forecast.financialDate(success)
+        || typeof account.last_fetch !== 'string' || !Forecast.financialDate(account.last_fetch)) return account;
+    return { ...account, last_fetch: undefined };
+  });
   return require('node:crypto').createHmac('sha256', context)
     .update(JSON.stringify(contextValue([source, other]))).digest('hex');
 }
@@ -183,7 +193,7 @@ if (!isMainThread) {
       .then(acquisition => parentPort.postMessage({ acquisition, check }))
       .catch(() => parentPort.postMessage({ error: 'live-refresh-unavailable' }));
   } else {
-    let liveKey = null;
+    let liveKey = null, comparison;
     // Check Forecast's issues directly. The diagnostic log projects a closed
     // vocabulary and could hide a second, unrecognised reason.
     function billsBackingOnly(coverage) {
@@ -195,12 +205,31 @@ if (!isMainThread) {
       let data = await Live.applyForServer(workerData.canonical, process.env, { signal: controller.signal,
         async beforeLiveEvaluation(inputs) {
           try { liveKey = liveInputKey(workerData.liveContext, inputs); } catch (_) { liveKey = null; }
+          // Opt-in diagnosis only. Never log inputs, identifiers, or hashes.
+          if (process.env.ATLAS_REFRESH_KEY_LOG === '1' && (!liveKey || liveKey !== workerData.previousKey)) {
+            try {
+              const { payload, priorProofs, receipts, ...mapping } = inputs;
+              const { fetchedAt, accounts, transactions, amountHistory, ...coverage } = payload;
+              const parts = { fetchClock: accounts.map(a => a.last_fetch),
+                accounts: accounts.map(({ last_fetch, ...a }) => a), transactions, amountHistory,
+                coverage, priorProofs, receipts, mapping };
+              const context = workerData.liveContext, previous = workerData.previousComparison;
+              const names = Object.keys(parts);
+              if (liveKey) comparison = { context, hashes: names.map(name => require('node:crypto')
+                .createHmac('sha256', context).update(JSON.stringify(parts[name]) ?? 'undefined').digest('hex')) };
+              const changed = !liveKey ? ['ineligible'] : !previous ? ['noPrevious']
+                : previous.context !== context ? ['context']
+                : names.filter((name, i) => comparison.hashes[i] !== previous.hashes[i]);
+              console.log(JSON.stringify({ type: 'live-refresh-key-miss', changed: changed.length ? changed : ['structure'] }));
+            } catch (_) { /* Diagnostics never decide reuse. */ }
+          }
           if (!liveKey || liveKey !== workerData.previousKey) return;
           // The parent checks the disk witness at publication. On a miss
           // continue with this very fetch. A hit ends the job and its worker.
           await new Promise(resolve => {
             parentPort.once('message', message => { if (message?.compute) resolve(); });
-            parentPort.postMessage({ type: 'unchanged', liveKey, fetchedAt: inputs.payload.fetchedAt });
+            parentPort.postMessage({ type: 'unchanged', liveKey, fetchedAt: inputs.payload.fetchedAt,
+              lastFetch: inputs.payload.accounts.map(account => account.last_fetch) });
           });
         },
         priorPostedBillReceipts: workerData.priorPostedBillReceipts,
@@ -284,7 +313,7 @@ if (!isMainThread) {
       .then(result => {
         let reads = null;
         try { reads = recordReads(); } catch (_) { reads = null; }
-        parentPort.postMessage({ ...result, check, ...(workerData.evidence ? { reads } : { liveKey, liveReads: reads }) });
+        parentPort.postMessage({ ...result, check, ...(workerData.evidence ? { reads } : { liveKey, liveReads: reads, comparison }) });
       })
       .catch(() => parentPort.postMessage({ error: 'live-refresh-unavailable' }));
   }
@@ -906,7 +935,7 @@ if (!isMainThread) {
     const ended = saves.refreshStarted(); // a running save gives way, once, until this worker has exited
     try {
       const worker = job.worker = new Worker(__filename, { workerData: { canonical, evidence: job.evidence,
-        liveContext: job.liveContext, previousKey: job.previous?.liveKey,
+        liveContext: job.liveContext, previousKey: job.previous?.liveKey, previousComparison: job.previous?.comparison,
         priorPostedBillReceipts: job.priorPostedBillReceipts,
         ...(job.provedPayerReceipts ? { provedPayerReceipts: job.provedPayerReceipts } : {}),
         acquire: job.acquire === true }, env });
@@ -946,6 +975,9 @@ if (!isMainThread) {
               && job.observationEpoch === observationEpoch && !activeWrites && !replayHeld
               && Forecast.financialDate(at) === job.day && Date.parse(at) >= Date.parse(previous.check.checkedAt)
               && readsCurrent(previous.liveReads)) {
+            previous.check.evidence.payload.accounts.forEach((account, index) => {
+              if (Object.hasOwn(account, 'last_fetch')) account.last_fetch = result.lastFetch[index];
+            });
             // This job owns the copy. Keep actual balance, sync and
             // transaction times intact. Re-enter every live publication
             // check, including lost purchases and period capture.
