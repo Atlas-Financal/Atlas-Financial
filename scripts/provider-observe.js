@@ -6552,6 +6552,75 @@ function pendingBillPayments(input, posted, absentPendingIds) {
   });
 }
 
+const SECOND_PAY_IDS = new Set(['amandaSalary15', 'amandaSalaryMonthEnd']);
+// A plain scheduled income (its own credit rule, not the main pay or the second earner's) that posts after Forecast's hold of three
+// days, in the pay period it was due in: the deposit is dated cash where it landed, and the day it was due is no longer relied on, so
+// it counts once. Forecast alone cannot tell: the deposit may lie nearer another income's payday. Whatever this declines keeps the plan
+// as it was. So the deposits after the day, oldest first, must come within a tenth of the plan, together or one of them alone (a bonus
+// may come before the pay, and what the payer sends after it is more money), and nothing else may stand for that day: no other deposit
+// of this income until then, in any account, and no unexplained income that Forecast's own hold might read as pay, this one or another,
+// alone or together with the late deposit.
+// A child benefit of exactly its planned amount is Forecast's own pairing (one deposit a month).
+const LATE_INCOME_HOLD_DAYS = 3, LATE_INCOME_AMOUNT_SHARE = 0.1;
+function markLateOtherIncome(input, rules, schedule, { claimedKeys, ambiguous, native, marks }) {
+  const { plan } = input, credits = rules.filter(rule => rule.direction === 'credit');
+  const amount = tx => -lunchMoneyDebitAmount(tx.amount), home = tx => mappingFor(input.accountMap, tx.providerAccountId);
+  const inflows = (input.transactions || []).filter(tx => tx && parseIsoDate(tx.date) && amount(tx) > 0);
+  const cycle = date => Forecast.spendingCycle(plan, date)?.start;
+  // The payday of another income whose hold a credit falls in: from the day after its own previous one to three days after it, the
+  // nearest first. A payday already met when the credit came claims nothing.
+  const otherPays = id => schedule.filter(event => event.id !== id);
+  const nearestPay = (tx, id) => otherPays(id).filter(pay => tx.date <= Forecast.addDays(pay.date, LATE_INCOME_HOLD_DAYS)
+      && !schedule.some(event => event.id === pay.id && event.date < pay.date && event.date >= tx.date)
+      && !(pay.date <= tx.date && claimedKeys.has(pay.id + '@' + pay.date)))
+    .sort((a, b) => Math.abs(Forecast.diffDays(a.date, tx.date)) - Math.abs(Forecast.diffDays(b.date, tx.date)) || a.date.localeCompare(b.date))[0];
+  const paysAnother = (tx, id) => credits.some(rule => rule.eventId !== id && (matchesIdentityFields(tx, rule)
+    || (rule.salaryReceiptPayeePatterns || []).some(alias => anyIdentityFieldMatches(identityPayeeFields(tx).concat(identityOriginalNameFields(tx)), alias))));
+  const plain = (tx, id) => native(tx) && hasPostedReceipt(tx) && tx.isIncome === true && home(tx)?.atlasRole === 'household-cash'
+    && !tx.isGroup && !tx.isLedgerGroup && tx.parentId == null && !tx.splitIdentity && !tx.excludeFromTotals
+    && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.pendingReplacementHit && !tx.coverageCurrencyConflict
+    && !transactionIsTransfer(tx) && !explicitPersonalOwnerFromTagsNotes(tx) && !paysAnother(tx, id)
+    && tx.recurringId == null && !LM_MATCHED.has(tx) && !LM_FOUND_ITEM.has(tx) && !LM_FOUND_AMBIGUOUS.has(tx)
+    && !noteItemNames(tx.notes).length && !/early pay for scheduled payday/i.test(tx.notes || '')
+    && input.transactions.every(other => !other || other === tx || String(other.providerTransactionId) !== String(tx.providerTransactionId))
+    && credits.some(rule => rule.eventId === id && home(tx).canonical?.id === rule.atlasAccountId && matchesIdentityFields(tx, rule));
+  for (const id of new Set(credits.filter(rule => rule.transactionKind !== 'transfer').map(rule => rule.eventId))) {
+    if (id === 'payroll' || SECOND_PAY_IDS.has(id)) continue;
+    const events = schedule.filter(event => event.id === id);
+    if (events.length < 2) continue;
+    // The day before the window counts too: a deposit nearer to it is its own.
+    const from = input.transactionWindow.startDate;
+    const days = scheduledEventsOnRange(plan, Forecast.addDays(from, -LATE_POSTING_LOOKBACK_DAYS), Forecast.addDays(from, -1))
+      .filter(event => event.id === id && event.kind === 'income').concat(events).map(event => event.date);
+    const own = inflows.filter(tx => credits.some(rule => rule.eventId === id && matchesIdentityFields(tx, rule)));
+    const unexplained = inflows.filter(tx => !own.includes(tx) && (native(tx) || tx.pending === true) && !transactionIsTransfer(tx)
+      && ['household-cash', 'household-reserve'].includes(home(tx)?.atlasRole)
+      && (tx.isIncome === true || Forecast.classifyCurrentPeriodTransaction.derivedFlags({ payee: tx.payee, originalName: tx.originalName }).externalCashDeposit === true));
+    for (const [index, event] of events.entries()) {
+      if (index === events.length - 1 || claimedKeys.has(id + '@' + event.date)
+          || (ambiguous || []).some(row => row.id === id && row.date === event.date)
+          || (plan.opening?.representedEvents || []).some(row => row?.id === id && row.date === event.date)) continue;
+      const gap = tx => Math.abs(Forecast.diffDays(event.date, tx.date));
+      const mayStand = tx => days.every(day => gap(tx) <= Math.abs(Forecast.diffDays(day, tx.date)));
+      const late = own.filter(tx => tx.date > event.date && days.every(day => day === event.date || gap(tx) < Math.abs(Forecast.diffDays(day, tx.date)))
+        && cycle(tx.date) === cycle(event.date) && plain(tx, id) && !(id === 'childBenefit' && amountsMatchExactly(amount(tx), event.amount)));
+      const sum = list => list.reduce((total, tx) => total + amount(tx), 0);
+      const until = date => late.filter(tx => tx.date <= date);
+      const planned = dollars => Math.abs(dollars - event.amount) <= event.amount * LATE_INCOME_AMOUNT_SHARE + IDENTITY_AMOUNT_EPSILON;
+      const paid = late.map(tx => tx.date).sort().find(date => planned(sum(until(date))) || late.some(tx => tx.date === date && planned(amount(tx))));
+      if (!paid || Forecast.diffDays(event.date, paid) <= LATE_INCOME_HOLD_DAYS
+          || own.some(tx => !late.includes(tx) && tx.date <= paid && mayStand(tx))) continue;
+      const other = unexplained.filter(tx => cycle(tx.date) === cycle(event.date) || (tx.date <= event.date && mayStand(tx)));
+      const half = pay => pay.amount / 2 - IDENTITY_AMOUNT_EPSILON;
+      if (sum(other) >= half(event) || otherPays(id).some(pay => {
+        const near = list => list.filter(tx => nearestPay(tx, id) === pay);
+        return near(other).length && sum(near(other)) + sum(near(late)) >= half(pay);
+      })) continue;
+      for (const tx of late) marks.set(tx, { unassignedPayrollPrior: event.date, unassignedSalaryStream: id });
+    }
+  }
+}
+
 // A qualified posted receipt can be in today's stock before its nominal
 // occurrence. This is uncertainty evidence only: never select a settlement,
 // change the calendar, or attach the receipt to a future represented event.
@@ -6625,6 +6694,7 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
     uncertainPaydays.push({ id: deposit.salaryDepositStream, date: deposit.salaryDepositPayday,
       earliestPostingDate: tx.date, candidateCount: 1 });
   }
+  markLateOtherIncome(input, identityRules, schedule, { claimedKeys, ambiguous, native, marks: unassignedPayroll });
   for (const group of groups) {
     const ids = new Set(group.map(rule => rule.eventId));
     const events = schedule.filter(event => (group === salary ? salaryIds : ids).has(event.id));
@@ -8330,11 +8400,14 @@ function transactionLooksSanitized(tx) {
       || tx.possibleEarlyPayrollDate <= tx.date || tx.atlasAccountId !== 'chequing-a'
       || tx.pending !== false || tx.savingsPostingEvidence !== 'posted' || !(Number(tx.amount) < 0))) return false;
   if (Object.hasOwn(tx, 'unassignedPayrollPrior') && (!parseIsoDate(tx.unassignedPayrollPrior)
-      || tx.unassignedPayrollPrior >= tx.date || tx.atlasAccountId !== 'chequing-a'
+      || tx.unassignedPayrollPrior >= tx.date
+      || (tx.atlasAccountId !== 'chequing-a' && (!tx.unassignedSalaryStream || SECOND_PAY_IDS.has(tx.unassignedSalaryStream)
+        || tx.accountRole !== 'household-cash' || tx.atlasAccountId === 'savings'))
       || tx.pending !== false || tx.savingsPostingEvidence !== 'posted' || !(Number(tx.amount) < 0))) return false;
   if (Object.hasOwn(tx, 'unassignedSalaryStream') && (!tx.unassignedPayrollPrior || tx.isIncome !== true
-      || !['amandaSalary15', 'amandaSalaryMonthEnd'].includes(tx.unassignedSalaryStream))) return false;
-  if (Object.hasOwn(tx, 'unassignedSalaryNext') && (!tx.unassignedSalaryStream
+      || typeof tx.unassignedSalaryStream !== 'string' || !tx.unassignedSalaryStream.trim() || tx.unassignedSalaryStream === 'payroll'
+      || tx.accountRole !== 'household-cash')) return false;
+  if (Object.hasOwn(tx, 'unassignedSalaryNext') && (!SECOND_PAY_IDS.has(tx.unassignedSalaryStream)
       || !parseIsoDate(tx.unassignedSalaryNext) || tx.unassignedSalaryNext <= tx.date)) return false;
   for (const key of RAW_TX_METADATA_KEYS) {
     if (Object.prototype.hasOwnProperty.call(tx, key)) return false;
