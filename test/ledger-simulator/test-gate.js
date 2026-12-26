@@ -13,7 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { digest, judge, validateLedger, loadLedger, loadCaseList, keyOf } = require('./gate');
+const { casePart, digest, judge, validateLedger, loadLedger, loadCaseList, keyOf } = require('./gate');
 const { discoverGateCases } = require('./gate-cases');
 const { effect } = require('./signature');
 
@@ -287,7 +287,7 @@ test('the pure judgement matches the command', () => {
 // Exercise the production discovery and gate together in a small isolated
 // copy. Make directory order deliberately backwards and record when each
 // module loads and when its asynchronous proof completes.
-function gateWithCases({ registrations = {}, modules = {}, sample = report([brokenA]), useReport = false, entries = [entry(brokenA)], setAside = [], caseList = JSON.stringify({ schema: 1, note: 'Invented case list for the gate tests.', entries: setAside }) } = {}) {
+function gateWithCases({ part, registrations = {}, modules = {}, sample = report([brokenA]), useReport = false, entries = [entry(brokenA)], setAside = [], caseList = JSON.stringify({ schema: 1, note: 'Invented case list for the gate tests.', entries: setAside }) } = {}) {
   const fixture = fs.mkdtempSync(path.join(dir, 'discovery-'));
   const registry = path.join(fixture, 'gate-cases');
   fs.mkdirSync(registry);
@@ -326,12 +326,14 @@ function gateWithCases({ registrations = {}, modules = {}, sample = report([brok
   if (caseList !== null) fs.writeFileSync(path.join(fixture, 'known-case-failures.json'), caseList);
   fs.writeFileSync(sampleFile, JSON.stringify(sample));
   const args = [path.join(fixture, 'gate.js'), '--output', output, '--verdict', verdict];
+  if (part) args.push('--part', part);
   if (useReport) args.push('--report', sampleFile);
   const result = spawnSync(process.execPath, args, { encoding: 'utf8' });
   return {
     code: result.status,
     text: result.stdout + result.stderr,
     events: fs.readFileSync(trace, 'utf8').split('\n').filter(Boolean),
+    receipt: part && fs.existsSync(verdict) ? JSON.parse(fs.readFileSync(verdict, 'utf8')) : null,
     wroteReport: fs.existsSync(output),
     wroteVerdict: fs.existsSync(verdict),
   };
@@ -566,6 +568,63 @@ test('a missing or malformed case list stops the gate before any case runs', () 
   for (const over of [{ at: 'red.js' }, { at: '../../public/forecast.js:4' }, { shown: 3500 }, { wanted: '' }, { reason: 'two\nlines' }, { clearedBy: { status: 'soon', ref: 'x' } }, { extra: 1 }])
     stopsBeforeVerdict(aside(redCase(), { setAside: [asideEntry(over)] }), /fails closed.*case entry red/);
   stopsBeforeVerdict(aside(redCase(), { setAside: [asideEntry(), asideEntry()] }), /duplicate case entry red/);
+});
+
+test('CI partitions both real phases exactly once and runs the sample once', () => {
+  const cases = discoverGateCases();
+  const parts = ['early1', 'early2', 'early3', 'early4', 'early5', 'late1', 'late2'];
+  const names = rows => rows.map(c => c.name).sort();
+  for (const [phase, prefix] of [['before-sample', 'early'], ['after-report-validation', 'late']]) {
+    const rows = parts.filter(p => p.startsWith(prefix)).flatMap(p => casePart(cases, p));
+    assert.deepEqual(names(rows), names(cases[phase]));
+    assert.equal(new Set(names(rows)).size, rows.length);
+  }
+  const registrations = Object.fromEntries(parts.map(p =>
+    [p, p.startsWith('early') ? 'before-sample' : 'after-report-validation']));
+  const modules = Object.fromEntries(parts.map(p => [p, caseModule(p)]));
+  const events = [...parts, 'replay'].flatMap(part => {
+    const result = gateWithCases({ registrations, modules, part });
+    assert.equal(result.code, 0, result.text);
+    assert.ok(result.wroteVerdict);
+    assert.equal(result.wroteReport, part === 'replay');
+    return result.events.filter(event => !event.startsWith('load '));
+  });
+  assert.deepEqual(events, [...parts.map(p => 'run ' + p), 'sample']);
+  assert.equal(gateWithCases({ registrations, modules, part: 'early6' }).code, 2);
+  assert.equal(gateWithCases({ registrations, modules: {}, part: 'early1' }).code, 2);
+  assert.equal(gateWithCases({ registrations, modules, part: 'early1', setAside: [asideEntry()] }).code, 2);
+  const red = { registrations: { red: 'before-sample' }, modules: { red: redCase() }, part: 'early1' };
+  assert.equal(gateWithCases(red).code, 2);
+  assert.equal(gateWithCases({ ...red, setAside: [asideEntry()] }).code, 0);
+  assert.equal(gateWithCases({ ...red, modules: { red: caseModule('red') }, setAside: [asideEntry()] }).code, 2);
+});
+
+test('a red case does not hide the next red and only fixed signatures become public', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+  const registrations = Object.fromEntries(ids.map(id => [id, 'before-sample']));
+  const modules = { a: redCase(), f: 'exports.prove = () => { throw new Error("private detail"); };' };
+  const result = gateWithCases({ registrations, modules, part: 'early1' });
+  assert.equal(result.code, 2);
+  const wf = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/ledger-simulator.yml'), 'utf8');
+  const command = /node -e '([^']+)' "\$receipt"/.exec(wf)[1];
+  const file = path.join(dir, 'receipt.json');
+  const publish = receipt => {
+    fs.writeFileSync(file, JSON.stringify(receipt));
+    return spawnSync(process.execPath, ['-e', command, file], { encoding: 'utf8', env: { ...process.env, PART: 'early1' } });
+  };
+  const out = publish(result.receipt);
+  assert.equal(out.status, 2);
+  assert.equal(out.stdout + out.stderr, '  NEW  a\n  NEW  f\n');
+  assert.equal(publish({ part: 'early1', failures: [] }).status, 0);
+  const invalid = publish({ part: 'early1', failures: [{ name: 'a\nprivate detail', kind: 'NEW' }] });
+  assert.equal(invalid.status, 2);
+  assert.equal(invalid.stdout + invalid.stderr, '');
+  const red = { registrations: { red: 'before-sample' }, part: 'early1', setAside: [asideEntry()] };
+  for (const [code, kind] of [[caseModule('red'), 'STALE'], [redCase({ shown: '77' }), 'MOVED']]) {
+    const r = gateWithCases({ ...red, modules: { red: code } });
+    assert.equal(r.code, 2);
+    assert.equal(publish(r.receipt).stdout, '  ' + kind + '  red\n');
+  }
 });
 
 test('the checked-in list of cases set aside is valid today and names registered cases', () => {

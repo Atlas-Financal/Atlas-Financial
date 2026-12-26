@@ -18,7 +18,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { args, gateFailures, runLabel } = require('../scripts/acceptance-scoreboard.js');
+const { scenariosForPart, args, gateFailures, runLabel } = require('../scripts/acceptance-scoreboard.js');
 
 const ROOT = path.join(__dirname, '..');
 let failures = 0, checks = 0;
@@ -82,11 +82,68 @@ check('CLI: --gate exits 1 on a run that finds nothing; without --gate the score
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+check('the four workers partition every discovered check and reject bad part numbers', () => {
+  const dir = path.join(ROOT, 'test/acceptance');
+  const files = fs.readdirSync(dir).filter(f => /^check-\d+\.js$/.test(f));
+  assert(files.length);
+  for (const file of files) {
+    const { scenarios } = require(path.join(dir, file));
+    const all = ['1', '2', '3', '4'].flatMap(part => scenariosForPart(scenarios, args(['--part', part]).part));
+    assert.equal(all.length, scenarios.length);
+    for (const scenario of scenarios) assert.match(scenario.id, /^\d+\.\d+$/);
+    assert.deepEqual(new Set(all), new Set(scenarios));
+    assert.deepEqual(scenariosForPart(scenarios), scenarios);
+  }
+  for (const bad of [[], ['0'], ['5'], ['01'], ['1', '--part', '2']])
+    assert(args(['--part', ...bad]).errors.length);
+});
+
 check('workflow: the advisory job runs the full gate privately and fails on its result', () => {
   const wf = fs.readFileSync(path.join(ROOT, '.github/workflows/acceptance-scoreboard.yml'), 'utf8')
     .split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
   assert.match(wf, /node scripts\/ci-output\.js --identity acceptance-scoreboard -- \\\n\s+node scripts\/acceptance-scoreboard\.js --gate --json/);
   assert.doesNotMatch(wf, /acceptance-scoreboard\.js[^\n]*--check/, 'the CI run is never partial');
+  assert.match(wf, /--gate --json "\$\{report\}" --part "\$PART"/);
+  assert.deepEqual([...wf.matchAll(/^      PART: '(\d+)'$/gm)].map(m => m[1]), ['1', '2', '3', '4']);
+  assert.equal((wf.match(/^    needs: \[escaping\]\n    if: \$\{\{ !cancelled\(\) \}\}$/gm) || []).length, 4);
+  const summary = /node -e '([^']+)' "\$\{report\}"/.exec(wf)[1];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'board-summary-'));
+  try {
+    const report = path.join(dir, 'report.json');
+    const publish = row => {
+      fs.writeFileSync(report, JSON.stringify(row));
+      return spawnSync(process.execPath, ['-e', summary, report], {
+        encoding: 'utf8', env: { ...process.env, PART: row.part },
+      });
+    };
+    const scenarios = [sc('1.1', false), sc('1.2', false, 'private'), sc('1.3', true), sc('2.?', false)];
+    const row = { part: '1', partial: true, total: 4, passing: 1, specTotal: 4, specPassing: 1,
+      checks: board(...scenarios), gate: ids(gateFailures(board(...scenarios))) };
+    for (const part of ['1', '2', '3', '4']) {
+      const out = publish({ ...row, part });
+      assert.equal(out.status, 1);
+      assert.equal(out.stdout + out.stderr, 'scenarios passing 1/4; adopted spec 1/4; partial true\ngate failures: 1.1 2.?\n');
+    }
+    const unsafe = publish({ ...row, gate: ['1.1\nprivate'] });
+    assert.equal(unsafe.status, 1);
+    assert.equal(unsafe.stdout + unsafe.stderr, '');
+    assert.equal(publish({ ...row, gate: [] }).status, 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  assert(wf.includes('needs: [board1, board2, board3, board4, escaping]'));
+  assert(wf.includes('if: ${{ always() }}'));
+  const command = /node -e '([^']+)'/.exec(wf.split('  acceptance-scoreboard:\n')[1])[1];
+  const results = { escaping: { result: 'success' } };
+  const status = values => spawnSync(process.execPath, ['-e', command], {
+    env: { ...process.env, RESULTS: JSON.stringify(values) },
+  }).status;
+  for (const part of ['1', '2', '3', '4']) {
+    assert.equal(status(results), 1);
+    results['board' + part] = { result: 'success', outputs: { completed: part } };
+  }
+  assert.equal(status(results), 0);
+  assert.equal(status({ ...results, board2: results.board1 }), 1);
+  assert.equal(status({ ...results, board2: { result: 'failure', outputs: { completed: '2' } } }), 1);
+  assert.equal(status({ ...results, escaping: { result: 'skipped' } }), 1);
   assert.doesNotMatch(wf, /--verbose|continue-on-error/);
   assert.match(wf, /exit "\$\{status\}"/);
   assert.match(wf, /playwright@\d+\.\d+\.\d+ /, 'Playwright is pinned to an exact version');

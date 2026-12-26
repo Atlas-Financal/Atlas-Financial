@@ -283,11 +283,23 @@ function explain(v, ledgerFile) {
   return lines.join('\n') + '\n';
 }
 
+// CI keeps the same phase barriers. Each worker validates both full ledgers,
+// then executes only its share in discovery order. Local runs stay serial.
+function casePart(cases, part) {
+  const match = /^(early[1-5]|late[12])$/.exec(part);
+  if (!match) fail('unknown simulator part');
+  const early = part.startsWith('early');
+  const phase = cases[early ? 'before-sample' : 'after-report-validation'];
+  const selected = phase.filter((_, i) => i % (early ? 5 : 2) === Number(part.at(-1)) - 1);
+  if (!selected.length) fail('empty simulator part');
+  return selected;
+}
+
 function options(argv) {
   const opts = { ledger: DEFAULT_LEDGER };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (!['--ledger', '--report', '--output', '--verdict'].includes(arg)) throw new LedgerError('unknown option ' + arg);
+    if (!['--ledger', '--report', '--output', '--verdict', '--part'].includes(arg)) throw new LedgerError('unknown option ' + arg);
     if (i + 1 >= argv.length) throw new LedgerError('missing value for ' + arg);
     opts[arg.slice(2)] = argv[++i];
   }
@@ -298,6 +310,7 @@ async function main(argv) {
   const opts = options(argv);
   const ledger = loadLedger(opts.ledger);
   let report;
+  if (opts.part !== undefined && opts.report) fail('cannot partition a saved report');
   if (opts.report) {
     let parsed;
     try {
@@ -312,11 +325,30 @@ async function main(argv) {
     assert.equal(ledger.run.mode, 'advisory', 'the in-process gate runs the fixed advisory sample');
     const cases = discoverGateCases();
     const setAside = loadCaseList(CASE_LIST, Object.values(cases).flat().map((c) => c.name));
-    await runGateCases(cases['before-sample'], setAside);
+    if (opts.part !== undefined && opts.part !== 'replay') {
+      if (!opts.verdict) fail('missing part receipt path');
+      const failures = [];
+      for (const row of casePart(cases, opts.part)) {
+        try {
+          await runGateCases([row], setAside);
+        } catch (error) {
+          // Publish only a registered identifier and a fixed classification.
+          // No exception text, assertion operands or stack enter the receipt.
+          const listed = setAside.some(entry => entry.case === row.name);
+          const kind = !listed ? 'NEW' : error?.message?.startsWith?.('STALE ' + row.name + ' ') ? 'STALE'
+            : error?.message?.startsWith?.('MOVED ' + row.name + ':') ? 'MOVED' : 'ERROR';
+          failures.push({ name: row.name, kind });
+        }
+      }
+      fs.writeFileSync(opts.verdict, JSON.stringify({ part: opts.part, failures }) + '\n');
+      if (failures.length) return 2;
+      return 0;
+    }
+    if (!opts.part) await runGateCases(cases['before-sample'], setAside);
     report = await sim.run({ ...sim.options(['--advisory']), tolerateMissingConsensus: true });
     if (opts.output) fs.writeFileSync(opts.output, JSON.stringify(report, null, 2) + '\n');
     validateReport(report, ledger, { checkIdentity: true });
-    await runGateCases(cases['after-report-validation'], setAside);
+    if (!opts.part) await runGateCases(cases['after-report-validation'], setAside);
   }
   const verdict = judge(report, ledger);
   if (opts.verdict) fs.writeFileSync(opts.verdict, JSON.stringify(verdict, null, 2) + '\n');
@@ -336,4 +368,4 @@ if (require.main === module)
     }
   );
 
-module.exports = { judge, validateLedger, loadLedger, validateCaseList, loadCaseList, validateReport, keyOf, LedgerError, digest };
+module.exports = { casePart, judge, validateLedger, loadLedger, validateCaseList, loadCaseList, validateReport, keyOf, LedgerError, digest };
