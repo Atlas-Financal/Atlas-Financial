@@ -31,12 +31,24 @@ const path = require('node:path');
 const DIR = path.join(__dirname, '..', 'test', 'acceptance');
 const TIMEOUT_MS = 90000;
 
+// Each CI worker loads every check. Split within each file so that a long
+// check cannot monopolize a worker and a new check is covered automatically.
+function scenariosForPart(scenarios, part) {
+  if (part === undefined) return scenarios;
+  if (!/^[1-4]$/.test(part)) throw new Error('invalid scoreboard part');
+  return scenarios.filter((_, i) => i % 4 === Number(part) - 1);
+}
+
 function args(argv) {
   const out = { json: path.join(os.tmpdir(), 'atlas-acceptance-scoreboard.json'), check: null, verbose: false,
     gate: false, errors: [] };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--json') out.json = argv[++i];
-    else if (argv[i] === '--check') {
+    else if (argv[i] === '--part') {
+      const part = argv[++i];
+      if (!/^[1-4]$/.test(part || '') || out.part) out.errors.push('invalid scoreboard part');
+      else out.part = part;
+    } else if (argv[i] === '--check') {
       const value = argv[++i];
       if (/^[1-9][0-9]*$/.test(value || '')) out.check = Number(value);
       else out.errors.push(`--check needs a check number (got ${value === undefined ? 'nothing' : value})`);
@@ -61,7 +73,7 @@ function short(err) {
 
 async function runCheck(mod, H, opts) {
   const results = [];
-  for (const sc of mod.scenarios) {
+  for (const sc of scenariosForPart(mod.scenarios, opts.part)) {
     const started = Date.now();
     let pass = false, reason = null;
     try {
@@ -93,6 +105,7 @@ function gateFailures(checks, { partial = false, errors = [] } = {}) {
 }
 
 function runLabel(opts, found) {
+  if (opts.part && opts.check == null) return `CI part ${opts.part}/4. This is not the whole scoreboard.`;
   if (opts.check == null) return null;
   return found ? `PARTIAL RUN: check ${opts.check} only. This is not the whole scoreboard.`
     : `PARTIAL RUN: check ${opts.check} does not exist; nothing ran.`;
@@ -171,7 +184,7 @@ async function main() {
   }
 
   const report = { schema: 'atlas-acceptance-scoreboard/v1', generatedAt: new Date().toISOString(), head: headSha,
-    partial: opts.check != null, checksRun: checks.map(c => c.check),
+    partial: opts.check != null || !!opts.part, part: opts.part, checksRun: checks.map(c => c.check),
     passing, total, specPassing, specTotal, gate: gate.map(g => g.id), checks };
   try {
     fs.mkdirSync(path.dirname(path.resolve(opts.json)), { recursive: true });
@@ -192,4 +205,4 @@ if (require.main === module) {
     err => { console.error('scoreboard error: ' + short(err)); process.exitCode = gateMode ? 1 : 0; });
 }
 
-module.exports = { args, gateFailures, runLabel };
+module.exports = { scenariosForPart, args, gateFailures, runLabel };

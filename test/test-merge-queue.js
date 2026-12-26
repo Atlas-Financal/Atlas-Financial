@@ -104,7 +104,8 @@ const REQUIRED = {
 };
 // Required contexts that aggregate parallel jobs (test.yml shards `standard`,
 // parts `refresh-isolation`).
-const AGGREGATED = { 'standard': ['standard-shard', 'savings-consumer-guard'],
+const simulator = ['early1', 'early2', 'early3', 'early4', 'early5', 'replay', 'late1', 'late2'];
+const AGGREGATED = { 'Ledger simulator gate': simulator, 'standard': ['standard-shard', 'savings-consumer-guard'],
   'refresh-isolation': ['refresh-isolation-part'] };
 const docs = read('docs/RISK_LABELS.md');
 const queueSection = (docs.split(/^### Merge queue$/m)[1] || '').split(/^##+ /m)[0];
@@ -127,15 +128,42 @@ for (const [context, [file, jobId]] of Object.entries(REQUIRED)) {
   const name = /^    name: (.*)$/m.exec(job);
   ok((name ? name[1].trim() : jobId) === context, `job ${jobId} reports the required context "${context}"`);
   if (AGGREGATED[context]) {
-    // Every aggregate dependency must be unconditional and independent.
+    // Only the simulator has phase barriers.
     const dependencies = AGGREGATED[context];
     ok((job.match(/^    if:/gm) || []).length === 1 && /^    if: \$\{\{ always\(\) \}\}$/m.test(job),
       `job ${jobId} runs always() and has no condition that could skip it in the queue`);
     ok(new RegExp(`^    needs: \\[${dependencies.join(', ')}\\]$`, 'm').test(job), `job ${jobId} has exactly its required dependencies`);
     for (const shardId of dependencies) {
       const shard = (src.split(new RegExp(`\\n  ${shardId}:\\n`))[1] || '').split(/\n  [A-Za-z0-9_-]+:\n/)[0];
-      ok(shard.length > 0 && !/^    if:/m.test(shard) && !/^    needs:/m.test(shard),
-        `aggregated job ${shardId} has no condition and no dependency`);
+      const expected = shardId === 'replay' ? ['    needs: [early1, early2, early3, early4, early5]']
+        : shardId.startsWith('late') ? ['    needs: [replay]'] : [];
+      const condition = shardId === 'replay' ? ['    if: ${{ !cancelled() }}']
+        : shardId.startsWith('late') ? ["    if: ${{ !cancelled() && needs.replay.outputs.validated == 'true' }}"] : [];
+      ok(shard.length > 0 && JSON.stringify(shard.match(/^    if:.*$/gm) || []) === JSON.stringify(condition) &&
+        JSON.stringify(shard.match(/^    needs:.*$/gm) || []) === JSON.stringify(expected),
+        `aggregated job ${shardId} has only its required phase condition and predecessors`);
+      if (dependencies === simulator && shardId !== 'replay')
+        ok(shard.includes('      PART: ' + shardId + '\n'), 'simulator assigns ' + shardId);
+    }
+    if (dependencies === simulator) {
+      ok(job.includes('RESULTS: ${{ toJSON(needs) }}'), 'all simulator outcomes reach the gate');
+      const command = /node -e '([^']+)'/.exec(job)[1];
+      const results = Object.fromEntries(simulator.map(id => [id, { result: 'success', outputs: { completed: id } }]));
+      const run = values => spawnSync(process.execPath, ['-e', command], {
+        env: { ...process.env, RESULTS: JSON.stringify(values) }, encoding: 'utf8',
+      });
+      const status = values => run(values).status;
+      const reds = run({ ...results, early1: { result: 'failure', detail: 'private' }, late1: undefined });
+      ok(reds.status === 1 && reds.stdout.trim() === 'early1 failure\nlate1 missing', 'gate names every red or lost part only');
+      ok(status(results) === 0, 'all simulator parts pass');
+      for (const id of simulator) {
+        const missing = { ...results };
+        delete missing[id];
+        ok(status(missing) === 1, 'missing ' + id + ' fails');
+        ok(status({ ...results, [id]: { result: 'success', outputs: {} } }) === 1, 'no receipt fails ' + id);
+      }
+      for (const result of ['failure', 'cancelled', 'skipped'])
+        ok(status({ ...results, early1: { ...results.early1, result } }) === 1, result + ' fails the simulator');
     }
   } else {
     ok(!/^    if:/m.test(job), `job ${jobId} has no job-level condition that could skip it in the queue`);
