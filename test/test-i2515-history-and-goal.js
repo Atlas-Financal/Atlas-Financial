@@ -121,6 +121,18 @@ test('Trip card shows the same Spent and Goal as its sheet', async () => {
   assert.match(card, /\$300 spent of \$300/);
 });
 
+test('a known Goal stays visible when Saved is unknown even with published Spent', async () => {
+  const goals = savings({ status: 'known', amount: 100 }, {
+    fundingBasis: { plannedCost: 300, funded: false },
+    itemFunding: { funded: { amount: null }, remaining: { amount: 200 } },
+  });
+  goals.items[0].needed = 200;
+  goals.totals.spent = 100;
+  const { card, sheet } = trip(await render({ goals }));
+  assert.match(sheet, /Goal \$300 Funded — Spent \$100 Remaining \$200/);
+  assert.equal(card, 'Trip Goal $300');
+});
+
 test('a fallback Goal uses the ordinary card format while Spent keeps its cents', async () => {
   const goalDisplay = { plannedCost: 300.50, sameRoster: true };
   const spend = { status: 'known', amount: 300.50 };

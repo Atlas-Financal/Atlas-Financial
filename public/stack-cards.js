@@ -458,7 +458,7 @@
         var spentOfGoal = sheetDetail && !facts?.mixedRoster && facts?.spentText != null && sheetGoal != null
           ? facts.spentText + ' spent of ' + sheetGoal : null;
         return row(i.label, null, null, null, null, target, false,
-          spentOfGoal ?? (goal != null && i.saved === null && i.needed != null ? 'Goal ' + goal : null));
+          goal != null && i.saved === null && i.needed != null ? 'Goal ' + goal : spentOfGoal);
       }
       // Fully funded on Forecast's published claim (fundingBasis.funded, read as published, never recomputed here): the dark Funded
       // badge with Spent of Goal beneath. No published Spent: no amount line at all, no zero and no new word. Never sticky: the next reading's flag decides (Dot, #2307 7565006251).
