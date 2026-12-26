@@ -16,10 +16,84 @@ permissions:
   contents: read
 
 jobs:
-  sample:
-    name: Ledger simulator gate
+  early1:
     runs-on: ubuntu-latest
-    # 278 cases, each to its end. A cancelled required check is a failure, so the limit leaves room for a slow runner.
+    timeout-minutes: 45
+    env:
+      PART: early1
+    outputs: &receipt
+      completed: ${{ steps.cases.outputs.completed }}
+    steps: &cases
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - name: Install runtime dependencies
+        run: bash scripts/ci-test.sh install-runtime
+      - id: cases
+        run: |
+          set -euo pipefail
+          umask 077
+          receipt="$RUNNER_TEMP/ledger-part.json"
+          status=0
+          node test/ledger-simulator/gate.js --part "$PART" --verdict "$receipt" > "$RUNNER_TEMP/ledger-part.log" 2>&1 || status=$?
+          if [ ! -f "$receipt" ]; then
+            echo "Simulator harness, coverage or known-failure ledger failed (fails closed)."
+            exit 2
+          fi
+          node -e '
+            let r;
+            try { r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); } catch { process.exit(2); }
+            if (r?.part !== process.env.PART || !Array.isArray(r.failures)) process.exit(2);
+            for (const failure of r.failures) {
+              const { name, kind } = failure || {};
+              if (typeof name !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || !["NEW", "STALE", "MOVED", "ERROR"].includes(kind)) process.exit(2);
+              console.log("  " + kind + "  " + name);
+            }
+            if (r.failures.length) process.exit(2);
+          ' "$receipt"
+          test "$status" -eq 0
+          echo "completed=$PART" >> "$GITHUB_OUTPUT"
+
+  early2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PART: early2
+    outputs: *receipt
+    steps: *cases
+
+  early3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PART: early3
+    outputs: *receipt
+    steps: *cases
+
+  early4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PART: early4
+    outputs: *receipt
+    steps: *cases
+
+  early5:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PART: early5
+    outputs: *receipt
+    steps: *cases
+
+  replay:
+    outputs:
+      completed: ${{ steps.judge.outputs.completed }}
+      validated: ${{ steps.judge.outputs.validated }}
+    needs: [early1, early2, early3, early4, early5]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -37,14 +111,15 @@ jobs:
             exit 1
           fi
           tail -n 1 "$RUNNER_TEMP/ledger-gate-tests.log"
-      - name: Replay the fixed synthetic sample against the known-failure ledger
+      - id: judge
+        name: Replay the fixed synthetic sample against the known-failure ledger
         run: |
           set -euo pipefail
           umask 077
           report="$RUNNER_TEMP/ledger-simulator.json"
           verdict="$RUNNER_TEMP/ledger-simulator-verdict.json"
           status=0
-          node test/ledger-simulator/gate.js --output "$report" --verdict "$verdict" \
+          node test/ledger-simulator/gate.js --part replay --output "$report" --verdict "$verdict" \
             > "$RUNNER_TEMP/ledger-simulator.log" 2>&1 || status=$?
           # The verdict names ledger entries and failure signatures only.
           if [ -f "$verdict" ]; then
@@ -69,4 +144,50 @@ jobs:
               console.log("Synthetic sample SHA-256 " + crypto.createHash("sha256").update(bytes).digest("hex"));
             ' "$report"
           fi
+          echo "validated=true" >> "$GITHUB_OUTPUT"
+          if [ "$status" -eq 0 ]; then echo "completed=replay" >> "$GITHUB_OUTPUT"; fi
           exit "$status"
+
+  late1:
+    runs-on: ubuntu-latest
+    needs: [replay]
+    if: ${{ !cancelled() && needs.replay.outputs.validated == 'true' }}
+    timeout-minutes: 45
+    env:
+      PART: late1
+    outputs: *receipt
+    steps: *cases
+
+  late2:
+    runs-on: ubuntu-latest
+    needs: [replay]
+    if: ${{ !cancelled() && needs.replay.outputs.validated == 'true' }}
+    timeout-minutes: 45
+    env:
+      PART: late2
+    outputs: *receipt
+    steps: *cases
+
+  sample:
+    name: Ledger simulator gate
+    runs-on: ubuntu-latest
+    needs: [early1, early2, early3, early4, early5, replay, late1, late2]
+    if: ${{ always() }}
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node -e '
+            const results = JSON.parse(process.env.RESULTS);
+            for (const id of "early1 early2 early3 early4 early5 replay late1 late2".split(" ")) {
+              const result = results[id];
+              if (result?.result === "success" && result.outputs?.completed === id) continue;
+              const state = ["failure", "cancelled", "skipped"].includes(result?.result) ? result.result : "missing";
+              console.log(id + " " + state);
+              process.exitCode = 1;
+            }
+          '
+concurrency:
+  group: ledger-simulator-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}

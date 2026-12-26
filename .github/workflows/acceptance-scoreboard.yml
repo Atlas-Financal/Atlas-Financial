@@ -6,7 +6,7 @@
 # file fails to load, or when the run is partial. A marked scenario that
 # starts passing is reported, not failed.
 #
-# The same job then runs the two browser escaping twins
+# A separate job runs the two browser escaping twins
 # (test/browser-forecast-text-escaping.js, test/browser-page-renderer-escaping.js):
 # they catch Forecast or page text rendered as markup in a real browser.
 #
@@ -32,8 +32,88 @@ permissions:
   contents: read
 
 jobs:
-  acceptance-scoreboard:
-    name: acceptance scoreboard (advisory)
+  # Occupy one runner at launch. Even a red escaping test must not hide the board.
+  board1:
+    needs: [escaping]
+    if: ${{ !cancelled() }}
+    env:
+      PART: '1'
+    outputs: &receipt
+      completed: ${{ steps.board.outputs.completed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps: &board
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+
+      - name: Install runtime dependencies
+        run: bash scripts/ci-test.sh install-runtime
+
+      # Playwright is not a runtime dependency; pin it here for the job only.
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.63.0 > /dev/null
+          npx --no-install playwright install --with-deps chromium > /dev/null
+
+      - id: board
+        name: Run the scoreboard gate
+        run: |
+          set -uo pipefail
+          report="${RUNNER_TEMP}/acceptance-scoreboard.json"
+          status=0
+          node scripts/ci-output.js --identity acceptance-scoreboard -- \
+            node scripts/acceptance-scoreboard.js --gate --json "${report}" --part "$PART" || status=$?
+          if [ -f "${report}" ]; then
+            node -e '
+              let r;
+              try { r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); } catch { process.exit(1); }
+              if (!r || !Array.isArray(r.gate) || !r.gate.every(id => typeof id === "string" && /^(?:run|options|\d+\.(?:\d+|\?))$/.test(id))) process.exit(1);
+              if (![r.passing, r.total, r.specPassing, r.specTotal].every(Number.isSafeInteger) || r.partial !== true) process.exit(1);
+              if (r.part !== process.env.PART || !r.total || r.gate.length) process.exitCode = 1;
+              console.log(`scenarios passing ${r.passing}/${r.total}; adopted spec ${r.specPassing}/${r.specTotal}; partial ${r.partial}`);
+              console.log(`gate failures: ${r.gate.length ? r.gate.join(" ") : "none"}`);
+            ' "${report}" || status=1
+          else
+            echo "scoreboard report missing"
+            status=1
+          fi
+          if [ "$status" -eq 0 ]; then echo "completed=$PART" >> "$GITHUB_OUTPUT"; fi
+          exit "${status}"
+
+  board2:
+    needs: [escaping]
+    if: ${{ !cancelled() }}
+    env:
+      PART: '2'
+    outputs: *receipt
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps: *board
+
+  board3:
+    needs: [escaping]
+    if: ${{ !cancelled() }}
+    env:
+      PART: '3'
+    outputs: *receipt
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps: *board
+
+  board4:
+    needs: [escaping]
+    if: ${{ !cancelled() }}
+    env:
+      PART: '4'
+    outputs: *receipt
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps: *board
+
+  escaping:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -52,25 +132,6 @@ jobs:
           npm install --no-save --no-audit --no-fund playwright@1.63.0 > /dev/null
           npx --no-install playwright install --with-deps chromium > /dev/null
 
-      - name: Run the scoreboard gate
-        run: |
-          set -uo pipefail
-          report="${RUNNER_TEMP}/acceptance-scoreboard.json"
-          status=0
-          node scripts/ci-output.js --identity acceptance-scoreboard -- \
-            node scripts/acceptance-scoreboard.js --gate --json "${report}" || status=$?
-          if [ -f "${report}" ]; then
-            node -e '
-              const r = require(process.argv[1]);
-              console.log(`scenarios passing ${r.passing}/${r.total}; adopted spec ${r.specPassing}/${r.specTotal}; partial ${r.partial}`);
-              console.log(`gate failures: ${r.gate.length ? r.gate.join(" ") : "none"}`);
-            ' "${report}"
-          else
-            echo "scoreboard report missing"
-            status=1
-          fi
-          exit "${status}"
-
       # Hostile Forecast and page text must stay text in real Chromium.
       # Output stays private (ci-output.js); only the outcome is printed.
       # Both twins run even when the first fails.
@@ -84,3 +145,22 @@ jobs:
           node scripts/ci-output.js --identity browser-page-renderer-escaping -- \
             node test/browser-page-renderer-escaping.js || status=1
           exit "${status}"
+
+  acceptance-scoreboard:
+    name: acceptance scoreboard (advisory)
+    runs-on: ubuntu-latest
+    needs: [board1, board2, board3, board4, escaping]
+    if: ${{ always() }}
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node -e '
+            const results = JSON.parse(process.env.RESULTS);
+            for (const part of ["1", "2", "3", "4"]) {
+              const job = results["board" + part];
+              if (job?.result !== "success" || job.outputs?.completed !== part) process.exit(1);
+            }
+            if (results.escaping?.result !== "success") process.exit(1);
+          '

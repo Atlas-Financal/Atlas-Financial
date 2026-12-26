@@ -204,12 +204,11 @@ function selectionFromArgs(args) {
 // in exactly one shard, including a suite added tomorrow, and each shard keeps
 // manifest order. SHARD_SECONDS holds observed durations in seconds, used
 // only to balance the shards; an unlisted suite counts as
-// DEFAULT_SHARD_SECONDS. Re-measured 2026-11-09 (issue #821, Next up item 1):
-// standalone local runs on Node 24.22.1 for 470 suites, scaled to hosted
-// seconds by the hosted/local ratio on suites with trustworthy prior hints,
-// plus hosted-log estimates for the four figures-coverage parts, whose old
-// hints understated them (they set each shard's floor). A wrong or stale
-// hint can only make one shard slower, never drop or repeat a suite
+// DEFAULT_SHARD_SECONDS. The first three shards in runs 51860629604 and
+// 51819228254 held just one suite each. Use the slower observed time for
+// each, and the slower whole fourth shard as a ceiling for its largest
+// suite. Other hints retain the November calibration except for the two
+// invented probes refreshed in December. A stale hint can only make one shard slower, never drop or repeat a suite
 // (test-ci-split.js proves the partition).
 const SHARD_COUNT = 12;
 // The most shards a split may have, and the one <index>/<count> spelling (no leading zero); scripts/ci-test.js
@@ -220,10 +219,10 @@ const SHARD_ARG = /^([1-9]|1[0-6])\/([1-9]|1[0-6])$/;
 const SHARD_LANES = 4;
 const DEFAULT_SHARD_SECONDS = 5;
 const SHARD_SECONDS = Object.freeze({
-  'test-figures-coverage-part-4.js': 560,
-  'test-figures-coverage-part-1.js': 540,
-  'test-figures-coverage-part-2.js': 512,
-  'test-figures-coverage-part-3.js': 350,
+  'test-figures-coverage-part-4.js': 220,
+  'test-figures-coverage-part-1.js': 98,
+  'test-figures-coverage-part-2.js': 106,
+  'test-figures-coverage-part-3.js': 308,
   'test-savings-consumer-contract-part-5.js': 190,
   'test-savings-consumer-contract-part-1.js': 180,
   'test-savings-consumer-contract-part-3.js': 175,
@@ -232,9 +231,11 @@ const SHARD_SECONDS = Object.freeze({
   'test-savings-consumer-contract-part-2.js': 160,
   'test-bill-settlement-identities.js': 119,
   'test-assistant-routine-cleanup.js': 106,
-  'test-cardcoverage-probe-reuse.js': 92,
+  // Shared Windows runs (13.56s and 31.48s), scaled by the median old
+  // hint/local ratio across these two probes and latest-known allocation.
+  'test-cardcoverage-probe-reuse.js': 44,
   'test-settlement-evidence-refresh-acquisition.js': 87,
-  'test-savings-observer-contract.js': 78,
+  'test-savings-observer-contract.js': 101,
   'test-settlement-evidence-confirmation.js': 71,
   'test-server-observation-memory.js': 69,
   'test-budget-surface.js': 63,
@@ -327,11 +328,11 @@ const SHARD_SECONDS = Object.freeze({
   'test-weekly-cap.js': 6,
 });
 
-// A shard's estimated wall clock: its longest suite holds one lane for its
-// whole run, and the rest share the other lanes. This keeps the longest
-// suites apart and lightly loaded, since they set the floor of the whole check.
+// Spread total work, reserving one extra suite-length of slack across
+// four lanes for scheduling skew. Charging the longest suite's entire
+// duration on top of its neighbours stranded three singleton shards.
 function shardEstimate(longest, total) {
-  return longest + (total - longest) / (SHARD_LANES - 1);
+  return (total + longest) / SHARD_LANES;
 }
 
 function shardSuites(selection, index, count = SHARD_COUNT, seconds = SHARD_SECONDS) {
@@ -342,8 +343,8 @@ function shardSuites(selection, index, count = SHARD_COUNT, seconds = SHARD_SECO
   }
   const weight = file => Object.prototype.hasOwnProperty.call(seconds, file)
     ? seconds[file] : DEFAULT_SHARD_SECONDS;
-  // Longest first, each onto the shard whose estimate grows least; ties keep
-  // manifest order and the lowest shard number, so the split is deterministic.
+  // Longest first, each onto the shard whose estimate grows least; ties prefer
+  // less total work and then the lowest shard number, so the split is deterministic.
   const longest = new Array(count).fill(0);
   const totals = new Array(count).fill(0);
   const owner = new Map();
@@ -354,7 +355,10 @@ function shardSuites(selection, index, count = SHARD_COUNT, seconds = SHARD_SECO
     let best = 0, bestEstimate = Infinity;
     for (let shard = 0; shard < count; shard++) {
       const estimate = shardEstimate(Math.max(longest[shard], w), totals[shard] + w);
-      if (estimate < bestEstimate) { best = shard; bestEstimate = estimate; }
+      if (estimate < bestEstimate || (estimate === bestEstimate && totals[shard] < totals[best])) {
+        best = shard;
+        bestEstimate = estimate;
+      }
     }
     longest[best] = Math.max(longest[best], w);
     totals[best] += w;
