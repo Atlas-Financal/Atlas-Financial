@@ -694,9 +694,9 @@ app.get('/balance-history.json', (_req, res) => {
 // Bind the label to this HTML response, not a later metadata fetch or GitHub
 // main. An open tab keeps its own build identity across a deployment.
 const runningBuildSha = Assistant.versionIdentifier(environment).gitSha;
-const runningBuild = RunningBuild.label(__dirname, runningBuildSha);
 const budgetHtml = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
-  .replace('Running build unavailable', runningBuild);
+  .replace('Running build unavailable', RunningBuild.label(__dirname, runningBuildSha));
+const runningBuild = budgetHtml.match(/class="running-build"[^>]*>([^<]*)</)?.[1] || 'Running build unavailable';
 // Forecast's answer goes to the page with the data, so the phone does not work it out again. No refresh and no save waits for it.
 const pageAnswer = PageAnswer.create({ build: runningBuild, views: () => ServerLiveRefresh.pageViews(loadCanonicalData(), environment)
   .map(view => periodHistoryRead.withHistory(view, { deferRefresh: true })) });
