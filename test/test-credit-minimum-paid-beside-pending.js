@@ -7,8 +7,8 @@
  *   comes off once (3.11). So the card takes 0 with 100 or 25 bought, 25 - 20 = 5 with 20 bought (115), 125 - 100 = 25 with 125 sent (95).
  *   Still to pay back is the larger of purchases and minimum, less the money sent. The heading's paid side is this card's and the other 35.
  * Purchases of the period before that are still unpaid are owed as well. Where the row now prints more money sent, the opened card's Still owing
- * is never less than what was bought in both periods less that money: 200 + 100 - 100 = 200, 60 + 100 - 100 = 60, 60 + 100 - 60 = 100. While a waiting credit
- * leaves the earlier purchases to be confirmed, nobody knows that figure: a dash, not 100 less the money now on the row.
+ * is never less than what was bought in both periods less that money: 200 + 100 - 100 = 200, 60 + 100 - 100 = 60, 60 + 100 - 60 = 100. While a credit
+ * waits, Forecast still knows what was bought and sent in both periods (issue 2596): exactly those figures, not 100 less the money now on the row.
  * With the 60 also paid in the period before, 60 - 60 + 100 - 25 = 75 is owed, and the sheet says so in every one.
  * Two cards with a minimum of 35 and 146.30 bought on each: 2,400 - 155 - 1,300 - 790 - 15 = 140; heading 35 + 35 + 15 = 85.
  * The two finished cases need committed source: a period is only ever saved by a committed version.
@@ -117,7 +117,7 @@ async function main() {
     check(name, got, want);
   }
   // [bought before, sent, owed at the least]. The 100 of this period and the 120 of Surplus stay as they are in every one.
-  for (const [before, paid, least] of [[200, 100, 200], [60, 100, 60], [60, 60, 100]]) for (const waits of [false, true]) {
+  for (const [before, paid, least] of [[200, 100, 200 + 100 - 100], [60, 100, 60 + 100 - 100], [60, 60, 60 + 100 - 60]]) for (const waits of [false, true]) {
     const name = `${before} bought before and unpaid, ${paid} sent${waits ? ', a credit waiting' : ''}`;
     if (!wanted(name)) continue;
     const data = await read([bought('01', before), B, ...sent('07', paid, NOTE), ...(waits ? [waiting] : [])]);
@@ -126,7 +126,7 @@ async function main() {
     const [, spent, back, owing] = text.match(/Spent (\S+) Paid back (\S+) .*?Still owing (\S+)/) || [];
     check(name, { row: [line.creditRow.paid, line.creditRow.total], print: pairIn(page.blockHtml('waterfall'), 'travelvisa'), sheet: [spent, back],
       owing: waits ? owing : Number(owing?.replace(/[$,]/g, '')) >= least, surplus: s.surplus.amount, terms: termsLeave(s.surplus.terms, 0), takes: line.deduction.amount },
-    { row: [paid, 100], print: printed(paid) + ' / $100', sheet: ['$100', printed(paid)], owing: waits ? '\u2014' : true, surplus: 120, terms: 120, takes: 0 });
+    { row: [paid, 100], print: printed(paid) + ' / $100', sheet: ['$100', printed(paid)], owing: waits ? printed(least) : true, surplus: 120, terms: 120, takes: 0 });
   }
   // The same with the 60 paid off before this period. In the last one that payment left the bank and the card never showed it.
   const paidOff = [bought('01', 60), ...sent('01', 60, NOTE), B, ...sent('07', 25, NOTE)];

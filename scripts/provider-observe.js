@@ -8233,6 +8233,42 @@ function observeOnce(input, capture) {
         && normalized.ambiguousAccountIds.has(String(lunchMoneyTransactionAccountId(raw))))) {
     amountHistory = { transactions: [], transactionWindow: { ...amountHistory.transactionWindow, complete: false } };
   }
+  // #2596: a late card credit could be the receipt of a payment before the coverage opening.
+  // Keep only a veto on the matching card credit, never copy history into the spending ledger.
+  const packet = assembled.currentPeriodActuals;
+  const openingDay = input.data?.plan?.cardPurchaseCoverage?.opening?.asOf;
+  if (packet && openingDay && amountHistory?.transactionWindow?.complete === true && Array.isArray(amountHistory.transactions)) {
+    const cash = new Set(mapDoc.mappings.filter(row => row.atlasRole === 'household-cash').map(row => String(row.providerAccountId)));
+    const cards = new Map(mapDoc.mappings.filter(row => row.atlasRole === 'revolving-credit')
+      .map(row => [String(row.providerAccountId), row.canonical?.id]));
+    const prior = new Map(), receipts = [];
+    for (const raw of amountHistory.transactions) {
+      if (!raw || !parseIsoDate(raw.date) || raw.date >= openingDay || raw.is_pending !== false || raw.currency !== 'cad') continue;
+      const id = String(lunchMoneyTransactionAccountId(raw)), amount = Number(raw.amount);
+      if (amount < 0 && cards.has(id)) {
+        const credit = { amount, atlasAccountId: cards.get(id), originalName: raw.original_name };
+        if (Forecast.classifyCurrentPeriodTransaction.derivedFlags(credit, input.data.plan).tdCardPaymentCredit)
+          receipts.push({ key: cards.get(id) + ':' + Math.round(-amount * 100), date: raw.date });
+      }
+      if (!(amount > 0) || !cash.has(id)) continue;
+      const card = Forecast.cardPaymentNoteDestination(raw, input.data.plan);
+      if (!card || card === 'unknown') continue;
+      const key = card + ':' + Math.round(amount * 100);
+      if (!prior.has(key)) prior.set(key, []);
+      prior.get(key).push(raw.date);
+    }
+    // An issuer receipt already seen can retire one earlier send, never a later one.
+    for (const receipt of receipts.sort((a, b) => a.date.localeCompare(b.date))) {
+      const dates = prior.get(receipt.key);
+      const index = dates?.findIndex(date => date <= receipt.date);
+      if (index >= 0) dates.splice(index, 1);
+    }
+    for (const tx of packet.transactions || []) {
+      if (tx.accountRole !== 'revolving-credit' || !(tx.amount < 0) || tx.pending) continue;
+      const count = prior.get(tx.atlasAccountId + ':' + Math.round(-tx.amount * 100))?.length;
+      if (count) tx.possibleOlderPaymentCount = count;
+    }
+  }
   // The fixed-amount derivation, for live-plan to apply to the served plan.
   // Internal to the report; present only when the history read was asked for.
   if (amountHistory !== undefined) {
