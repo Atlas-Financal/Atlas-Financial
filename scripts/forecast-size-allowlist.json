@@ -40,6 +40,16 @@
    "kind": "lines",
    "count": 2,
    "reason": "First small update (#2598, #2580): two lines in the refund and person-transfer rules beside the functions they belong to; to be moved into modules with the calculator core."
+  },
+  {
+   "kind": "arrows",
+   "count": 1,
+   "reason": "Dated Bills balance (#2550): the lagging balance is read beside the Bills reading it belongs to; to be moved into modules with the calculator core."
+  },
+  {
+   "kind": "lines",
+   "count": 8,
+   "reason": "Dated Bills balance (#2550): the lagging balance is read beside the Bills reading it belongs to; to be moved into modules with the calculator core."
   }
  ]
 }
