@@ -505,6 +505,10 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     // newer than the saved one is the ordinary quiet case.
     if (!picture) { note('save-skipped-no-clear-picture'); return false; }
     if (savedAt && Date.parse(picture.checkedAt) <= Date.parse(savedAt)) return false;
+    const ended = gate.saveStarted?.();
+    try { return await savePicture(picture, wait); } finally { ended?.(); }
+  }
+  async function savePicture(picture, wait) {
     let why = null;
     let workerTiming = null;
     const onTiming = diagnosticsOn() ? value => { workerTiming = value; } : null;
