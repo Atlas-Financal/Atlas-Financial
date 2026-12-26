@@ -620,7 +620,7 @@ if (!isMainThread) {
       const context = displayKey(canonical, env);
       return observations.emptiedList(context, accountId || null, result.data)
         || observations.lostPurchases(context, accountId || null, result.data,
-          result.check?.checkedAt, result.check?.cashEvidenceAt).length > 0;
+          result.check?.checkedAt, result.check?.cashEvidenceAt, planFingerprint(canonical)).length > 0;
     } catch (_) { return false; }
   }
   // True only for a failed provider check attempted within the retry gap. A

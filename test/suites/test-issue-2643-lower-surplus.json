@@ -1,0 +1,1 @@
+["Issue 2643: when the served picture has no Surplus, lostPurchases compares against the last known Surplus and spending of the same period and plan, never letting higher Surplus, changed plan, prior period or stale figures through"]
