@@ -21,7 +21,7 @@ function createGate() {
     if (stop) stop();
   }
   function end() {
-    if (refreshes || saves || !idle) return;
+    if (refreshes || saves || stopSpare || !idle) return;
     idle.resolve(); idle = null;
   }
   function saveStarted() {
@@ -80,10 +80,16 @@ function createGate() {
     spare(stop) {
       if (refreshes || saves || stopSpare) return null;
       stopSpare = stop;
-      return () => { if (stopSpare === stop) stopSpare = null; };
+      // Another application can share this gate while our worker is still finishing.
+      // Wake it on release. Retrying an already resolved promise would starve worker events.
+      return () => {
+        if (stopSpare !== stop) return;
+        stopSpare = null;
+        end();
+      };
     },
     afterWork() {
-      if (!refreshes && !saves) return Promise.resolve();
+      if (!refreshes && !saves && !stopSpare) return Promise.resolve();
       idle ||= Promise.withResolvers();
       return idle.promise;
     },

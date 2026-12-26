@@ -80,7 +80,10 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
   let unchanged = []; // the times of the newest reading: the server confirmed that nothing but the time differs between them
   let turn = 0; // counts what can change which answers are found
   const known = []; // the last documents sent, by digest, with the keys of their questions: a page asks for the same one again and again
-  const answerable = data => data?.liveOverlay?.applied === true && !!data.plan && !!data.meta;
+  // Keep scoped receipt text in its one live list. Duplicating it in advice would also
+  // let it survive a projection that strips that list for a saved or withheld picture.
+  const answerable = data => data?.liveOverlay?.applied === true && !!data.plan && !!data.meta
+    && !data.liveOverlay.otherIncomeReceipts?.length;
   const byKey = key => held.find(entry => entry.keys.has(key));
 
   // The server has confirmed that a later reading found nothing changed, and nothing but its time differs in the question. Forecast only

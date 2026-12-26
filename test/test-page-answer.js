@@ -109,6 +109,9 @@ async function page(data, { build = BUILD, saved = PERIODS } = {}) {
 
   // A document without figures has nothing to answer; an ordinary opening without an answer starts one for the next opening.
   same(answers.send({ ...data, liveOverlay: { applied: false } }).forecastAnswers, undefined, 'a page without figures gets none');
+  const named = copy(data);
+  named.liveOverlay.otherIncomeReceipts = [{ name: 'Invented receipt', note: 'Invented note' }];
+  same(answers.body(named, { start: true }), null, 'scoped receipt text stays in the original document only');
   const later = serverFor([]);
   same(later.send(data, { start: true }).forecastAnswers, undefined, 'the first opening is sent as before');
   same((await later.answered(data)).forecastAnswers.answers.length, 1, 'the next has the answer');

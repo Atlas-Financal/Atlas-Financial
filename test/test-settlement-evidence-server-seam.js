@@ -318,7 +318,7 @@ test('server wiring: the shared return point passes through the bridge, construc
   const dataEnd = source.indexOf('// Dated balance snapshots.', dataStart);
   assert.ok(dataStart >= 0 && dataEnd > dataStart, 'the /data.json route is bounded by the next server.js section');
   const dataRoute = source.slice(dataStart, dataEnd);
-  const browserCall = dataRoute.match(/await settlementHttp\.browserData\(req,\s*async \(\) => \{([\s\S]*?)\n[ \t]*\},\s*served => \{([\s\S]*?)\}\);/);
+  const browserCall = dataRoute.match(/await settlementHttp\.browserData\(req,\s*async \(\) => \{([\s\S]*?)\n[ \t]*\},\s*served => \{([\s\S]*?)\n    \}\);/);
   assert.ok(browserCall,
     'only browser data wraps the incumbent raw-base path in the authorized capability');
   const [, readBrowserBase, publish] = browserCall;
@@ -330,7 +330,7 @@ test('server wiring: the shared return point passes through the bridge, construc
     'archive preparation has no call site outside that read callback');
   assert.match(publish, /^\s*if \(res\.destroyed\) return;/,
     'destroyed clients are not published to');
-  assert.match(publish, /res\.json\(periodHistoryRead\.withHistory\(served, \{ deferRefresh: browserPage && refreshing \}\)\);\s*$/,
+  assert.match(publish, /const page = periodHistoryRead\.withHistory\(served, \{ deferRefresh: browserPage && refreshing \}\);\s*const text = browserPage \? pageAnswer\.body\(page, \{ start: !refreshing \}\) : null;\s*if \(text\) res\.type\('json'\)\.send\(text\);\s*else res\.json\(page\);\s*$/,
     'the synchronous publication callback attaches archive data through the existing call');
   assert.doesNotMatch(publish, /\bawait\b|\bservedAtlasData\s*\(|\bprepareBudgetHold\s*\(/,
     'the publication callback does not await an archive or repeat data acquisition');
