@@ -2163,6 +2163,7 @@ function billPaidNoteNames(notes) {
 // Fail closed: only a complete read with no pagination doubt; a row listed twice under one item, or under two items,
 // is no tie; a pending row is never tied from the item side (its tie is the note line alone).
 const LM_FOUND_ITEM = new WeakMap();
+const LM_FOUND_PAYDAY = new WeakMap();
 // A unique directed replacement can carry its authorization's recurring bill link,
 // without attributing a recurring_id or a recurring-item listing to the bank's posted row.
 const replacementBillItem = new WeakMap();
@@ -2177,6 +2178,7 @@ function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan
   for (const tx of transactions || []) if (tx && typeof tx === 'object') {
     identityReadings?.delete(tx);
     LM_FOUND_ITEM.delete(tx);
+    LM_FOUND_PAYDAY.delete(tx);
     LM_FOUND_AMBIGUOUS.delete(tx);
     conflictingBillLinks.delete(tx);
   }
@@ -2184,11 +2186,18 @@ function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan
   if (!read || !Array.isArray(read.items) || read.unexpectedPaginationEvidence !== false) return;
   const ruleOwners = rules.find(rule => rule?.[RULE_SET_RECURRING_OWNERS])?.[RULE_SET_RECURRING_OWNERS];
   const reviewedMatches = new Set();
+  const paydays = new Map();
   const owners = new Map();
   for (const item of read.items) {
     const found = item && item.matches && Array.isArray(item.matches.foundTransactions) ? item.matches.foundTransactions : null;
     if (!found || item.providerId == null) continue;
     const itemId = String(item.providerId);
+    // An unclaimed item has no rule pairing. Only a single reviewed occurrence can date a late pay.
+    const { expectedOccurrenceDates: expected, missingTransactionDates: missing } = item.matches;
+    if (paydays.has(itemId)) paydays.set(itemId, null);
+    else paydays.set(itemId, item.status === 'reviewed' && item.unavailableFields?.length === 0
+      && found.length === 1 && Array.isArray(expected) && expected.length === 1
+      && Array.isArray(missing) && !missing.length ? { due: expected[0], date: found[0]?.date } : null);
     const ids = found.map(f => (f && f.transactionId != null ? String(f.transactionId) : ''));
     for (const id of ids) {
       if (!id) continue;
@@ -2205,6 +2214,8 @@ function stampRecurringFoundTransactions(transactions, rawRecurring, rules, plan
     const itemId = owners.get(String(tx.providerTransactionId));
     if (itemId) LM_FOUND_ITEM.set(tx, itemId);
     else if (itemId === null) LM_FOUND_AMBIGUOUS.add(tx);
+    const occurrence = paydays.get(itemId);
+    if (occurrence && occurrence.date === tx.date) LM_FOUND_PAYDAY.set(tx, occurrence.due);
     const linked = String(tx.recurringId ?? '').trim();
     if (!linked || !itemId || linked === itemId || !reviewedMatches.has(String(tx.providerTransactionId))
         || !(lunchMoneyDebitAmount(tx.amount) > 0)) continue;
@@ -6740,11 +6751,9 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
         && lunchMoneyDebitAmount(tx.amount) < 0
         && mappingFor(input.accountMap, tx.providerAccountId)?.canonical?.id === 'chequing-a'
         && (group === salary ? group.some(rule => salaryCandidate(tx, rule)) : group.some(rule => matchesIdentityFields(tx, rule))));
-      // A recurring item that lists the main pay names no payday (Lunch Money's own pairing is read above), so it does not make
-      // a late pay the next one (#2490). A link no item read bears out, or an item that is something else's, holds it as before.
-      const linkedElsewhere = tx => {
+      const linkedElsewhere = (tx, due) => {
         const link = String(tx.recurringId ?? '').trim(), listed = LM_FOUND_ITEM.get(tx) || '';
-        return (!!link || !!listed) && (group !== payroll || !listed || (!!link && link !== listed)
+        return (!!link || !!listed) && (group !== payroll || !listed || LM_FOUND_PAYDAY.get(tx) !== due || (!!link && link !== listed)
           || group.some(rule => recurringLinkClaimedElsewhere(rule, listed)));
       };
       for (const [index, event] of events.entries()) {
@@ -6774,7 +6783,7 @@ function futureIncomeUncertainty(input, represented, ambiguous) {
         if (candidates.some(tx => !tx.isIncome || tx.isGroup || tx.parentId != null || tx.splitIdentity || tx.isLedgerGroup
             || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.pendingReplacementHit
             || tx.coverageCurrencyConflict || transactionIsTransfer(tx) || explicitPersonalOwnerFromTagsNotes(tx)
-            || linkedElsewhere(tx) || noteItemNames(tx.notes).length
+            || linkedElsewhere(tx, event.date) || noteItemNames(tx.notes).length
             || (group === payroll && Forecast.businessDaysAfter(event.date, tx.date) <= PAYROLL_LATE_BUSINESS_DAYS)
             || (group === salary && (tx.excludeFromTotals || mappingFor(input.accountMap, tx.providerAccountId)?.atlasRole !== 'household-cash'
               || !group.some(rule => rule.eventId === event.id && salaryCandidate(tx, rule))
@@ -8249,6 +8258,24 @@ function observeOnce(input, capture) {
       && amountHistory.transactions.some(raw => raw
         && normalized.ambiguousAccountIds.has(String(lunchMoneyTransactionAccountId(raw))))) {
     amountHistory = { transactions: [], transactionWindow: { ...amountHistory.transactionWindow, complete: false } };
+  }
+  // #2596: a late card credit could be the receipt of a payment before the coverage opening.
+  // Keep only a veto on the matching card credit, never copy history into the spending ledger.
+  const packet = assembled.currentPeriodActuals;
+  const openingDay = input.data?.plan?.cardPurchaseCoverage?.opening?.asOf;
+  if (packet && openingDay && amountHistory?.transactionWindow?.complete === true && Array.isArray(amountHistory.transactions)) {
+    const cash = new Set(mapDoc.mappings.filter(row => row.atlasRole === 'household-cash').map(row => String(row.providerAccountId)));
+    const prior = new Set();
+    for (const raw of amountHistory.transactions) {
+      if (!raw || raw.date >= openingDay || raw.is_pending !== false || raw.currency !== 'cad' || !(Number(raw.amount) > 0)
+          || !cash.has(String(lunchMoneyTransactionAccountId(raw)))) continue;
+      const card = Forecast.cardPaymentNoteDestination(raw, input.data.plan);
+      if (card && card !== 'unknown') prior.add(card + ':' + Math.round(Number(raw.amount) * 100));
+    }
+    for (const tx of packet.transactions || []) {
+      if (tx.accountRole === 'revolving-credit' && tx.amount < 0 && !tx.pending
+          && prior.has(tx.atlasAccountId + ':' + Math.round(-tx.amount * 100))) tx.possibleOlderPayment = true;
+    }
   }
   // The fixed-amount derivation, for live-plan to apply to the served plan.
   // Internal to the report; present only when the history read was asked for.
@@ -10760,7 +10787,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       if (row.sortedPending && localIds.length === 1 && !(candidate.tiedShort?.usual > 1)) {
         const pending = txs.find(tx => tx.id === localIds[0]);
         const raw = providerRowOfEmitted.get(pending);
-        const posted = raw && !(lastBillVerification(raw.notes || raw.note) ?? exactBillVerifiedTag(raw.tags)) ? billMate(pending, false) : null;
+        // A deliberate bill note belongs to this debit. A similar later debit alone cannot inherit it.
+        const posted = raw && !noteItemNames(raw.notes || raw.note).length
+          && !(lastBillVerification(raw.notes || raw.note) ?? exactBillVerifiedTag(raw.tags)) ? billMate(pending, false) : null;
         if (hasPostedReceipt(posted) && !linkedLocalIds.has(posted.id) && Math.abs(Forecast.diffDays(row.date, posted.date)) <= 3) {
           Object.assign(pending, { pendingBillCopy: true, pendingPostedDuplicate: true });
           localIds[0] = posted.id;

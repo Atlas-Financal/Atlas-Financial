@@ -26,9 +26,9 @@ const credit = (date, cents, payee, more) => ({ acct: 'chequing-a', date, cents:
 const pay = (date, more) => credit(date, 240000, 'Invented Employer', more);
 const LINK = { raw: { recurring_id: 7001 } }; // no rule names 7001; 7002 is the gym's
 // The item lists the deposit itself, as Lunch Money does for a matched one. The late pay is the first row a case adds: 9000.
-const listing = (id, date = '2026-10-06') => [{ id, description: 'Invented item', status: 'reviewed', transaction_criteria: { granularity: 'week', quantity: 2, anchor_date: '2026-10-02',
+const listing = (id, date = '2026-10-06', expected = ['2026-10-02']) => [{ id, description: 'Invented item', status: 'reviewed', transaction_criteria: { granularity: 'week', quantity: 2, anchor_date: '2026-10-02',
   start_date: '2026-10-02', end_date: null, payee: null, amount: '-2400.0000', currency: 'cad', plaid_account_id: null, manual_account_id: null }, overrides: {},
-  matches: { expected_occurrence_dates: ['2026-10-02'], missing_transaction_dates: [], found_transactions: [{ date, transaction_id: 9000 }] },
+  matches: { expected_occurrence_dates: expected, missing_transaction_dates: [], found_transactions: [{ date, transaction_id: 9000 }] },
   created_by: 1, created_at: '2026-09-01T00:00:00Z', updated_at: '2026-09-01T00:00:00Z', source: 'manual' }];
 const without = (...dates) => e => e.econ?.t === 'income' && e.econ.id === 'payroll' && dates.some(date => e.econ.due === H.day(date));
 const noClinic = e => e.econ?.t === 'income' && e.econ.id === 'clinic';
@@ -47,6 +47,8 @@ const CASES = [
   ['main pay 6 days late', [pay('2026-10-08')], OCT2, arrives('2026-10-08', 11343)],
   ['main pay 4 days late, tied to a recurring item', [pay('2026-10-06', LINK)], OCT2, arrives('2026-10-06', 11368), H.canonical, listing(7001)],
   ['main pay 6 days late, tied to a recurring item', [pay('2026-10-08', LINK)], OCT2, arrives('2026-10-08', 11343), H.canonical, listing(7001, '2026-10-08')],
+  ...[[], ['2026-10-06'], ['2026-10-16'], ['2026-10-02', '2026-10-16']].map(expected =>
+    ['wrong occurrence ' + JSON.stringify(expected), [pay('2026-10-06', LINK)], OCT2, HELD, H.canonical, listing(7001, '2026-10-06', expected)]),
   ['main pay 4 days late, listed by a recurring item', [pay('2026-10-06')], OCT2, arrives('2026-10-06', 11368), H.canonical, listing(7001)],
   // A link that no item bears out, an item that is somebody else's, or not the one the deposit names, still holds the page.
   // The first is held by test-seaspan-pay-lm-matched.js too (two business days late, no list read).

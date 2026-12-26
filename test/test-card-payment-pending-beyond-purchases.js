@@ -91,8 +91,14 @@ function read(rows, opts = {}) {
   const over = [
     // name, saver, the minimum's own payment left out, rows, the period on Oct 1, 2 and 3, the next one on Oct 3, saved, by
     ['minimum open, posts with its old date', 'refresh', unpaid, [waiting(), posts()], [1920, 1920, 1920], 95, 1920, '2026-10-03'],
-    ['minimum open, both copies a day apart without a link', 'refresh', unpaid, [waiting({ date: '2026-09-30', from: at('2026-09-30', 8), until: at('2026-10-06', 8) }),
-      payment({ id: 9202, plaid: 'S9', from: at('2026-10-01', 8) })], [1920, 1920, 1920], 95, 1920, '2026-10-02'],
+    // A second posting costs another 40. A visible unresolved pair waits until the pending row clears.
+    ...['refresh', 'timed'].flatMap(saver => [
+      ['minimum open, both copies a day apart without a link', saver, unpaid, [waiting({ date: '2026-09-30', from: at('2026-09-30', 8), until: at('2026-10-06', 8) }),
+        payment({ id: 9202, plaid: 'S9', from: at('2026-10-01', 8) })], [1920, 1920, 1920, 1920, 1920, 1920], 95, 1920, '2026-10-06'],
+      ['minimum open, second payment posts', saver, unpaid, [waiting({ date: '2026-09-30', from: at('2026-09-30', 8) }),
+        payment({ id: 9202, plaid: 'S9', from: at('2026-10-01', 8) }), posts({ id: 9203, date: '2026-09-30' })],
+        [1920, 1920, 1948 - (80 - 12)], 95, 1880, '2026-10-03'],
+    ]),
     ['minimum paid, posts in the next period', 'refresh', undefined, [waiting(), posts({ date: '2026-10-02' })], [1908, 1948, 1948], 95 - 40, 1948, '2026-10-02'],
     ['minimum paid, posts in the next period', 'timed', undefined, [waiting(), posts({ date: '2026-10-02' })], [1908, 1948, 1948], 95 - 40, 1948, '2026-10-02'],
     ['minimum paid, gone again', 'timed', undefined, [waiting()], [1908, 1948, 1948], 95, 1948, '2026-10-02'],
@@ -101,7 +107,7 @@ function read(rows, opts = {}) {
     const rows = rowsFor({ drop, rows: () => [groceries, ...added] }), shared = { rows: [], picture: null }, session = driver.session(shared);
     const closes = () => shared.rows.map(row => (typeof row.record === 'string' ? JSON.parse(row.record) : row.record).content).filter(content => content.kind === 'closing');
     session.saving = saver === 'refresh';
-    for (const [date, hour, hand] of [['2026-09-29', 12, null], ['2026-10-01', 21, hands[0]], ['2026-10-02', 7.5, hands[1]], ['2026-10-03', 12, hands[2]]]) {
+    for (const [date, hour, hand] of [['2026-09-29', 12, null], ['2026-10-01', 21, hands[0]], ['2026-10-02', 7.5, hands[1]], ...hands.slice(2).map((amount, i) => ['2026-10-0' + (3 + i), 12, amount])]) {
       const snapshot = H.snapshot(rows, at(date, hour) - 600000), label = `${name}, ${saver} saver, ${date}`;
       const result = await session.refresh(H.canonical(), H.iso(at(date, hour)), snapshot, 'ok');
       if (hand === null) continue;

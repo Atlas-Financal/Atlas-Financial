@@ -491,10 +491,13 @@
     const allSent = line.creditDisplay?.paid === 'paidBack' && !line.paidBack?.reasons?.length
       && paidAmount(line[paidKey({ ...line, creditDisplay: null })]) != null;
     const unconfirmed = allSent && wholeTotal == null && line.stillToPayBack?.reasons?.includes('previous-card-purchases-to-confirm') === true;
-    const owing = own => {
+    const owing = (own, minimumOnly = false) => {
       const left = amountOf(own);
       // #2596: something from before is unpaid while a credit waits. Forecast says what is owed with it, or null where it cannot.
-      if (wholeTotal == null && left != null && line.stillToPayBack?.owing !== undefined) return { amount: line.stillToPayBack.owing };
+      if (wholeTotal == null && left != null && line.stillToPayBack?.owing !== undefined) {
+        const amount = line.stillToPayBack.owing;
+        return { amount: minimumOnly && num(amount) ? Math.max(left, amount) : amount };
+      }
       if (unconfirmed) return { amount: null };
       if (!earlier && !over) {
         // The total included earlier purchases a payment has since reached: what is left of it is still owed.
@@ -523,7 +526,7 @@
     const due = amountOf(line.minimum), rest = amountOf(line.minimumRemainder), sent = waiting && amountOf(repaidFigure(waiting));
     const minimumLeft = [due, rest, sent].every(num) ? { ...line.minimumRemainder, amount: Math.min(rest, Math.max(0, Math.round((due - sent) * 100) / 100)) } : line.minimumRemainder;
     const rows = onlyMinimum
-      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (waiting || line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]))) || line.minimumPaid)) + extra + item('Still owing', loan ? helocStillOwing(line) : owing(minimumLeft))
+      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (waiting || line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]))) || line.minimumPaid)) + extra + item('Still owing', loan ? helocStillOwing(line) : owing(minimumLeft, true))
       : (!line.observedCharges ? item('Spent', spentShown(line)) + item('Paid back', payment)
         : item('Charges', line.observedCharges) + item('Paid back', payment))
         + extra + item('Still owing', sheetLeft);

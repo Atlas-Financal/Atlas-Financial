@@ -163,7 +163,8 @@ function surplusOf(data, start) {
 
 async function play(extraRows, opts = {}) {
   const open = { 'chequing-a': 9000, 'chequing-b': 3000, savings: 3000 };
-  const all = [...baseHistory(opts), ...extraRows];
+  const history = baseHistory(opts).filter(row => !opts.replaceDecemberBill || row.id !== 201);
+  const all = [...history, ...extraRows];
   const canon = () => makeCanonical({ ...opts, open });
   const step = (day, hour) => [canon(), at(day, hour).toISOString(), snapshot(all, open, day, hour)];
   const refS = driver.session();
@@ -467,6 +468,19 @@ const CASES = {
     assert.equal(d['2027-01-05'].ref?.amount, 1280);
     assert.equal(d['2027-01-05'].tim?.amount, 1280);
     return { d, note: `run=${d['2026-12-30'].run} saved=${d['2027-01-05'].ref?.amount}/${d['2027-01-05'].tim?.amount}` };
+  },
+  async 'noted bill and separate debit three days later'() {
+    // 2000 less 200 paid on the bill, 300 groceries and a separate 200 expense.
+    const d = await play([
+      row(901, 'chequing-a', '2026-12-20', 200, 'Invented Hydro Co', 'Utilities', { pending: true, notes: 'bill paid: Invented Hydro Co' }),
+      row(902, 'chequing-a', '2026-12-23', 200, 'Invented Hydro Co', 'Utilities'),
+    ], { replaceDecemberBill: true, days: DAYS.slice(1, 6) });
+    assert.equal(d['2026-12-31'].run, 1300);
+    for (const day of DAYS.slice(2, 6)) {
+      const { fin, ref, tim } = d[day];
+      assert.deepEqual([fin, ref?.amount, ref?.count, tim?.amount, tim?.count], [1300, 1300, 1, 1300, 1], day);
+    }
+    return { d, note: 'both savers 1300 on Jan 1' };
   },
   async '8: bill due and its pending copy counts once'() {
     // Filled budget (400 groceries) so any double-count of the 200 Hydro pending copy drops Surplus 1400 -> 1200.

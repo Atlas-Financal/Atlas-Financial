@@ -354,6 +354,7 @@
     // Posted card credits whose purpose (payment or refund) is unconfirmed:
     // counted as neither, so no purchase is covered and no minimum is paid.
     const purposeUnconfirmed = [];
+    const sentWithoutReceipt = [];
     const pendingSent = []; // payments still pending that no receipt matched, with the card they name (null: none)
     // Posted card payment credits with no household cash leg (source
     // unconfirmed): counted toward no card, listed To confirm.
@@ -1352,7 +1353,10 @@
         else if (!row.pending) bucket(row.accountId, row.date)?.purchases.push(row);
       }
       for (const row of refundRows) bucket(row.account, row.tx.date)?.refunds.push(row);
-      for (const pair of paid) bucket(pair.card.account, pair.date || pair.card.tx.date)?.payments.push(pair);
+      for (const pair of paid) {
+        if (pair.cash.tx === pair.card.tx) sentWithoutReceipt.push(pair.card);
+        bucket(pair.card.account, pair.date || pair.card.tx.date)?.payments.push(pair);
+      }
       for (const pair of reversed) bucket(pair.card.account, pair.card.tx.date)?.reversals.push(pair);
       for (const { card, cash: leg } of guesses) {
         const period = bucket(card.account, leg.tx.date);
@@ -3523,9 +3527,9 @@
       // A posted payment on the card that no account of the household explains: whoever sent it, the card owes that much less (never Paid back,
       // OD-043). Less every payment counted as sent whose receipt was not found, posted or pending: this may be that receipt, days late.
       const total = legs => legs.reduce((sum, leg) => sum + leg.cents, 0);
-      const receivedNow = Math.max(0, total(sourceUnconfirmed.filter(leg => leg.account === account && leg.tx.pending === false
+      const receivedNow = Math.max(0, total(sourceUnconfirmed.filter(leg => leg.account === account && !leg.tx.possibleOlderPayment && leg.tx.pending === false
           && leg.tx.savingsPostingEvidence === 'posted' && leg.tx.date >= proof.start && leg.tx.date <= asOf))
-        - total([...(proof.priorPairs || []), ...(proof.activePairs || [])].filter(pair => pair.cash.tx === pair.card.tx).map(pair => pair.card))
+        - total(sentWithoutReceipt.filter(leg => leg.account === account))
         - total(pendingSent.filter(leg => !leg.account || leg.account === account)));
       purchaseRepaymentCarry.set(account, { start: proof.start, cents: qualified ? carry : null,
         unpaidBefore: sentBefore && Math.max(0, proof.purchased - sentBefore.gross), receivedNow,

@@ -423,6 +423,28 @@ function isDate(value) {
   try { date(value); return true; } catch (_) { return false; }
 }
 function finite(value) { return typeof value === 'number' && Number.isFinite(value); }
+// The bill itself and a separate posted expense have both reduced the close.
+// Require the actual bill receipt and the posted Budget entry, not a name match.
+function billAndExpenseCounted(pending, packet, publication, period, bankRows) {
+  if (!pending.representedBill || pending.accountRole !== 'household-cash' || !pending.atlasAccountId
+      || !Array.isArray(bankRows)) return false;
+  const pair = packet.transactions.filter(tx => tx?.atlasAccountId === pending.atlasAccountId && tx.amount === pending.amount
+    && ((tx.date >= period.start && tx.date <= period.end) || Math.abs(Forecast.diffDays(tx.date, pending.date)) <= 3));
+  const posted = pair.find(tx => tx.pending === false);
+  if (pair.length !== 2 || !posted || posted.representedBill || posted.id === pending.id
+      || !pair.every(tx => tx.id && tx.coverageRef && tx.currency === 'cad' && tx.date >= period.start && tx.date <= period.end
+        && !tx.pendingPostedDuplicate && !tx.pendingPostedAmbiguous && !tx.contradictoryEvidence && !tx.coverageCurrencyConflict)) return false;
+  const refs = new Set(pair.map(tx => tx.coverageRef));
+  const bank = bankRows.filter(tx => refs.has(Observer.cardCoverageReference(tx)));
+  if (bank.length !== 2 || new Set(bank.map(tx => Observer.cardCoverageReference(tx))).size !== 2
+      || bank.some(Observer.hasSettlementPredecessor)) return false;
+  const actual = publication?.budgetProgress?.household?.actual;
+  return actual?.completeness === 'complete' && actual.evidence?.some(row => row.recon?.some(entry =>
+    entry.id === posted.id && entry.pending === false && !entry.pendingPostedDuplicate && entry.amount === posted.amount))
+    && packet.representedActuals?.some(entry => entry.transactionId === pending.id && !entry.transactionIds?.length
+      && publication.bills?.some(bill => bill.id === entry.id && [bill.date, bill.scheduledDate].includes(entry.date)
+        && bill.status === 'PAID' && bill.actual === pending.amount));
+}
 // #2570, Dec 25: keep main's lower Visa close for the two full charges Forecast still shows.
 // Both charges must be in Budget and card coverage with separate observer references. A bank ID
 // can be absent on an imported ledger row. A later cancellation can leave this close low, as on main.
@@ -521,7 +543,8 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
       && tx.date >= period.start && tx.date <= period.end)) add('evidence:reconciliation-unresolved');
   // #2570: wait on unresolved copies, including conflicting, cross-date and merchantless pairs.
   if (kind === 'closing' && ObservationMemory.unresolvedCloseTwins(packet?.transactions, period)
-      .some(tx => !bothCardChargesCounted(tx, packet, publication, bankRows))) {
+      .some(tx => !bothCardChargesCounted(tx, packet, publication, bankRows)
+        && !billAndExpenseCounted(tx, packet, publication, period, bankRows))) {
     add('evidence:reconciliation-unresolved');
   }
 

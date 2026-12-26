@@ -70,6 +70,8 @@ const CASES = [
   ['60 paid before, 40 sent without a note', [E, ...sent('01', 60), B, ...noNote('07', 40), waiting], [40, 100], 40, 60 - 60 + 100 - 40],
   // Then 60 arrived on the card and nobody knows who sent it: whether anything is unpaid from before is not known, so a dash.
   ['60 before and 60 received then from nobody known, 40 sent without a note', [E, received('01', 60), B, ...noNote('07', 40), waiting], [40, 100], 40, null],
+  ['guard older sent alone', [on('2026-09-10', left('01', 60)), E, B, ...S, received('08', 60), waiting], [25, 100], 25, 60 + 100 - 25],
+  ['guard minimum remainder', [E, ...sent('07', 50), waiting], [0, 0], 0, 60 - 50, 95],
   ['60 before, nothing bought now', [E, ...S, waiting], [0, 0], 0, 60 - 25, 95],
   ['200 before, nothing bought now', [bought('01', 200), ...S, waiting], [0, 0], 0, 200 - 25, 95],
   ['60 before, beside a payment with no card', [E, B, ...S, noCard, waiting], [25, 100], 25, null, 110],
@@ -127,6 +129,13 @@ async function main() {
     if (process.argv[2] && !name.includes(process.argv[2])) continue;
     const data = await read(rows, balance, day), s = driver.advise(data).payPeriodViews.find(v => v.role === 'active').stackSummary;
     const page = await loadStackPage({ data }), line = s.credit.lines.find(l => l.id === 'travelvisa');
+    if (name === 'guard minimum remainder') {
+      // This household has no qualified split during a hold. Supply the review's known minimum to the actual sheet.
+      const figure = amount => ({ amount, trust: 'calculated', reasons: [] });
+      const shown = { ...line, cardActivityHold: false, state: 'active', spent: figure(0), minimum: figure(25), minimumRemainder: figure(25), minimumPaid: figure(0), transactions: [] };
+      const html = page.sandbox.StackCredit.sheetHtml(shown, { esc: String, date: String, txMoney: String, head: () => '' });
+      assert.match(stripMarkup(html).replace(/\s+/g, ' '), /Minimum \$25 .*Still owing \$25/);
+    }
     const text = stripMarkup(page.sandbox.StackSheet.html(page.context(), 'card:travelvisa')).replace(/\s+/g, ' ');
     const got = { row: [line.creditRow.paid, line.creditRow.total], sheet: text.match(/Spent \S+ Paid back \S+ .*?Still owing \S+/)?.[0], surplus: s.surplus.amount };
     const want = { row: pair, sheet: `Spent ${money(pair[1])} Paid back ${money(back)} Still owing ${money(owing)}`, surplus };
