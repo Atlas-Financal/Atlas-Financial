@@ -124,7 +124,14 @@ Opening baselines and final closes cannot be replaced. A close that is not
 final (provisional, or dated on the period's own last day) keeps its row, and
 exactly one `complete-at-capture` close may be appended after it. That close
 must still hold any payday transfer the period already proves. The read side
-serves the complete one; until then it serves the row it has. No figure of a row
+serves the complete one; until then it serves the row it has.
+A final close that an older build saved as complete without its Surplus stays
+final (#2561). One later complete close may only fill in that Surplus: the store
+accepts it when it agrees with every figure and word the older row holds, and
+when no payday transfer is proved for the period yet. Both rows stay; the read
+side serves the older one, on its own day, with the Surplus added. A reading
+that differs in anything adds nothing and the Surplus stays blank. The metadata
+list marks such a row `surplusMissing: true`. No figure of a row
 saved as `provisional` is tagged stronger than estimated (a proved transfer
 excepted); a row saved as complete is served exactly as saved. A matching retry
 returns the existing revision. Identical financial/source content at a later
