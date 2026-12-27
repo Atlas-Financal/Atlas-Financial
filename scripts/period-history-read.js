@@ -10,6 +10,7 @@
 // the store: it serves the last completed read (or nothing) and, when that
 // read is older than REFRESH_MS, starts one background read. A failed or slow
 // read leaves the served document exactly as it would be without history.
+// A save that added a record has the list read again at once (reread, #2513).
 // Only the fields Forecast reprints leave the archive.
 const SessionGate = require('./period-history-session-gate');
 const Forecast = require('../public/forecast');
@@ -121,7 +122,7 @@ const earlierCloses = (store, rows) => recordsFrom(store, rows.filter(row => ['c
 function create({ env = process.env, openStore, clock = () => Date.now(), log = line => console.log(line), gate = SessionGate.shared } = {}) {
   const open = openStore || (() => require('./private-period-history-postgres').openPeriodHistoryPostgres({ env }));
   let records = null, loadedAt = -Infinity, loading = null, lastFailure = null;
-  async function load() {
+  async function load(afterSave) {
     let store = null;
     try {
       store = await open();
@@ -131,13 +132,14 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
       log(JSON.stringify({ type: 'period-history-read', outcome: 'read', records: out.length }));
     } catch (error) {
       const code = error && typeof error.code === 'string' && /^history-[a-z-]+$/.test(error.code) ? error.code : 'history-read-failed';
-      lastFailure = code;
+      // The reading after a save is an extra one. If it fails the page stays as it is, and the next one asks again.
+      if (afterSave) loadedAt = -Infinity; else lastFailure = code;
       log(JSON.stringify({ type: 'period-history-read', outcome: code, records: records ? records.length : 0 }));
     } finally {
       if (store && typeof store.retire === 'function') { try { await store.retire(); } catch (_) { /* owner retires */ } }
     }
   }
-  function refresh() {
+  function refresh(afterSave = false) {
     if (loading || clock() - loadedAt < REFRESH_MS) return loading;
     // The archive role allows one session, shared with the capture writer. If a
     // capture holds it, skip this round without spending the refresh window;
@@ -148,11 +150,25 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
     let timer;
     // The session is released when the read itself settles (its own timeouts
     // are bounded), not when the 60 s wait below gives up.
-    const reading = load().catch(() => {}).finally(release);
+    const reading = load(afterSave).catch(() => {}).finally(release);
     loading = Promise.race([reading, new Promise(resolve => { timer = setTimeout(resolve, READ_TIMEOUT_MS); if (timer.unref) timer.unref(); })])
       .catch(() => {}).finally(() => { clearTimeout(timer); loading = null; });
     return loading;
   }
+  // A save added a record, so the list is old from now on. Read it again when no refresh runs and whoever waits for the
+  // session has had it, so that the next page is served the saved period. A page opened before that asks for it itself.
+  async function reread() {
+    if (!readable(env)) return;
+    loadedAt = -Infinity;
+    for (;;) {
+      await new Promise(resolve => setImmediate(resolve));
+      const busy = gate.afterRefresh() || gate.currentRelease();
+      if (!busy) break;
+      await busy;
+    }
+    refresh(true);
+  }
+  gate.onRecord?.(reread);
   async function prepareBudgetHold(data) {
     if (!readable(env) || records || !Forecast.budgetIncomeHoldWithoutPicture(data)) return;
     let timer, expired = false;
@@ -172,6 +188,12 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
       })]);
     } catch (_) { /* The existing history status and unavailable figure still apply. */ }
     finally { clearTimeout(timer); }
+  }
+  // Called as the server starts to listen: no page, refresh or save of its own wants the archive yet. Without it the first page
+  // after a restart had no saved period (#2557). If this reading fails, the page asks for itself, as it did before.
+  function readAtStart() {
+    if (!readable(env)) return;
+    refresh()?.then(() => { if (!records) { loadedAt = -Infinity; lastFailure = null; } });
   }
   function withHistory(data, { deferRefresh = false } = {}) {
     try {
@@ -195,7 +217,7 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
         ...(unavailable ? { periodHistoryStatus: unavailable } : {}) };
     } catch (_) { return data; }
   }
-  return Object.freeze({ withHistory, prepareBudgetHold });
+  return Object.freeze({ withHistory, prepareBudgetHold, readAtStart });
 }
 
 module.exports = { FLAG, REFRESH_MS, create, served, recordsFrom, earlierCloses };

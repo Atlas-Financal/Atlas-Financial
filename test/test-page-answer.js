@@ -64,6 +64,89 @@ async function page(data, { build = BUILD, saved = PERIODS } = {}) {
   same(sent.forecastAnswers.answers.length, 1, 'the answer goes with the document');
   same({ ...sent, forecastAnswers: undefined }, { ...copy(data), forecastAnswers: undefined }, 'and nothing else in it changes');
 
+  const lend = failure => Object.assign(new EventEmitter(), { ended: 0, asked: null, terminate() { this.ended++; }, unref() {},
+    postMessage(message) { this.asked = message; setImmediate(() => (failure ? this.emit(failure, new Error('invented')) : PageAnswer.answer(message,
+      { postMessage: reply => this.emit('message', reply) }))); } });
+
+  // Stall a worker after its first result. A request must return synchronously,
+  // without waiting for exit or exposing that unfinished batch.
+  const { mock } = require('node:test');
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let available = true;
+    const idle = serverFor([], { views: () => available ? [data] : [] }), plain = JSON.stringify(data);
+    const step = () => new Promise(resolve => setImmediate(resolve));
+    for (let i = 0; i < 10; i++) {
+      const worker = lend(null);
+      worker.postMessage = () => worker.emit('message', { key: sent.forecastAnswers.answers[0].key,
+        at: data.liveOverlay.fetchedAt ?? null, advice: '{}' });
+      idle.refreshed({ worker });
+      await step();
+      same(worker.ended, 0, 'a new preparation has the spare slot');
+      same(idle.body(data), plain, 'no partial answer');
+      const finish = idle.requestStarted(), close = idle.requestStarted();
+      same(worker.ended, 1, 'request stops the worker before serving');
+      worker.emit('message', { finished: true });
+      same(idle.body(data), plain, 'late completion ignored');
+      const release = idle.gate.spare(() => {});
+      ok(release, 'no spare slot retained');
+      release();
+      finish(); finish();
+      mock.timers.tick(8000);
+      const stillFree = idle.gate.spare(() => {});
+      ok(stillFree, 'finish and close cannot release another request');
+      stillFree();
+      const blocked = lend(null);
+      idle.prepare(blocked);
+      same(blocked.ended, 1, 'another response remains open');
+      close();
+      const early = lend(null);
+      idle.refreshed({ worker: early });
+      same(early.ended, 1, 'a refresh cannot lend its worker during phone calculation');
+      // Let the retry find no current picture between rounds.
+      available = false;
+      mock.timers.tick(7000);
+      await step();
+      available = true;
+    }
+    for (const alreadyGone of [false, true]) {
+      const lost = lend(null), owner = serverFor([data]);
+      if (alreadyGone) lost.threadId = -1;
+      owner.refreshed({ worker: lost });
+      if (!alreadyGone) lost.emit('exit', 1);
+      await step();
+      const released = owner.gate.spare(() => {});
+      ok(released && !lost.asked, 'an early exit cannot hold the gate');
+      released();
+    }
+    // A save releases its slot and a fresh preparation wins it before the
+    // queued retry resumes. The same pending document needs just one pass.
+    let passes = 0;
+    const queued = serverFor([], { views() { passes++; return [data]; } });
+    const saved = queued.gate.saveStarted();
+    queued.body(data, { start: true });
+    mock.timers.tick(7000);
+    saved();
+    queued.prepare(lend(null));
+    await step(); await step(); await step();
+    same(passes, 1, 'the queued retry yields to work already started');
+
+    let calls = 0;
+    const delivery = serverFor([], { views() { calls++; return []; } });
+    same(delivery.body(data, { start: true }), plain, 'immediate fallback');
+    mock.timers.tick(6000);
+    await step();
+    same(calls, 0, 'leave the phone alone');
+    delivery.requestStarted()();
+    mock.timers.tick(6000);
+    await step();
+    same(calls, 0, 'another request restarts the interval');
+    mock.timers.tick(1000);
+    await step();
+    same(calls, 1, 'prepare once after quiet');
+    delivery.requestStarted()();
+  } finally { mock.timers.reset(); }
+
   const before = await page(data), after = await page(sent);
   same([before.status, before.runs, after.status, after.runs], ['rendered', 1, 'rendered', 0], 'the page no longer runs Forecast');
   ok(Object.keys(before.seen).length > 8 && Object.values(before.seen).some(html => /\$\d/.test(html)), 'the pages compared hold figures');
@@ -170,9 +253,6 @@ async function page(data, { build = BUILD, saved = PERIODS } = {}) {
   same(tied.has(reading(T1, saved)), false, 'a saved period from between the readings: calculated');
 
   // A finished refresh lends its worker. It is asked after the refresh is published, and ended, also when it fails or says nothing.
-  const lend = failure => Object.assign(new EventEmitter(), { ended: 0, asked: null, terminate() { this.ended++; }, unref() {},
-    postMessage(message) { this.asked = message; setImmediate(() => (failure ? this.emit(failure, new Error('invented')) : PageAnswer.answer(message,
-      { postMessage: reply => this.emit('message', reply) }))); } });
   for (const failure of ['error', 'exit', null]) {
     const lent = lend(failure), lender = serverFor([data]);
     same([lender.refreshed({ worker: lent }), lent.asked], [undefined, null], 'the refresh does not wait');
@@ -196,6 +276,28 @@ async function page(data, { build = BUILD, saved = PERIODS } = {}) {
     same([second.has(data), second.gate.spare(() => {})], [false, null], 'nothing is worked out beside ' + label);
     end();
     ok((await second.answered(data)).forecastAnswers, 'and the answer is there after ' + label);
+  }
+  // An answer waits packed: its text beside a save, for every picture kept, was a good part of the server's memory.
+  const posted = [];
+  PageAnswer.answer({ documents: [JSON.stringify(data)], periodsFile }, { postMessage: message => posted.push(message) });
+  const waiting = posted[0].advice, asText = JSON.stringify(sent.forecastAnswers.answers[0].advice);
+  ok(waiting instanceof Uint8Array && waiting.byteLength * 4 < asText.length && waiting.buffer.byteLength * 3 < asText.length,
+    'a waiting answer takes less than a quarter of its text');
+  const whole = answers.body(data), [{ key }] = sent.forecastAnswers.answers;
+  ok(Buffer.isBuffer(whole) && /[^\x00-\x7f]/.test(asText), 'the page gets bytes: one text more would be the whole document again, at two bytes a character');
+  same(whole.toString(), `${JSON.stringify(data).slice(0, -1)},"forecastAnswers":{"build":"${BUILD}","answers":[{"key":"${key}","advice":${asText}}]}}`, 'the very same ones');
+  // Memory while a save runs: no page worker, and the document of the last opening is given up. The next work reads the pictures anew.
+  for (const early of [true, false]) {
+    const now = copy(data), shown = [], kept = serverFor([], { views: () => shown });
+    let saved = null;
+    if (early) saved = kept.gate.saveStarted();
+    kept.body(data, { start: true }); // the opening, with its whole document
+    if (!early) saved = kept.gate.saveStarted();
+    now.plan.bills[0].amount += 1;
+    shown.push(now);
+    saved();
+    await kept.answered(now);
+    same([kept.has(now), kept.has(data)], [true, false], 'the old document is not kept beside a save: ' + (early ? 'opened during it' : 'opened before it'));
   }
   const reader = serverFor([]);
   ok(reader.gate.tryAcquire() && reader.gate.spare(() => {}), 'a reader of the saved periods is no save');

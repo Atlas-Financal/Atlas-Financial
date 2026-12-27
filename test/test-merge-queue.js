@@ -6,7 +6,8 @@
  * leaves the queue waiting; a job that "passes" there without judging anything
  * would be a false green. This suite proves:
  *   - every required check named in docs/RISK_LABELS.md lives in a workflow
- *     that runs on merge_group, with no job-level condition that could skip it;
+ *     that runs on merge_group, with no job-level condition that could skip it
+ *     (its parts skip drafts only; test-draft-quick-checks.js runs that wiring);
  *   - the group-ref helper identifies exactly one PR on main or refuses;
  *   - the primary-risk gate re-evaluates the live card and labels in the queue,
  *     read-only, and fails closed on a mismatch, a moved head or a bad ref.
@@ -19,6 +20,8 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { parseMergeGroupRef, resolveMergeGroup } = require('../scripts/merge-group-ref.js');
+
+const { NOT_DRAFT, IF_NOT_DRAFT, PR_TYPES } = require('./lib/workflow-graph');
 
 const ROOT = path.join(__dirname, '..');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -104,7 +107,8 @@ const REQUIRED = {
 };
 // Required contexts that aggregate parallel jobs (test.yml shards `standard`,
 // parts `refresh-isolation`).
-const AGGREGATED = { 'standard': ['standard-shard', 'savings-consumer-guard'],
+const simulator = ['early1', 'early2', 'early3', 'early4', 'early5', 'replay', 'late1', 'late2'];
+const AGGREGATED = { 'Ledger simulator gate': simulator, 'standard': ['standard-shard', 'savings-consumer-guard'],
   'refresh-isolation': ['refresh-isolation-part'] };
 const docs = read('docs/RISK_LABELS.md');
 const queueSection = (docs.split(/^### Merge queue$/m)[1] || '').split(/^##+ /m)[0];
@@ -117,8 +121,8 @@ for (const [context, [file, jobId]] of Object.entries(REQUIRED)) {
     const events = (src.split(/^on:$/m)[1] || '').split(/^[^\s#]/m)[0];
     const triggers = events.replace(/^[ \t]*#.*$/gm, '').split(/^(?=  [\w-]+:)/m)
       .map(block => block.trimEnd());
-    ok(triggers.includes('  pull_request:'),
-      'the simulator runs on pull requests without event filters');
+    ok(triggers.includes(`  pull_request:\n    types: [${PR_TYPES.join(', ')}]`),
+      'the simulator starts on every pull request event that can change what is tested, without a path filter');
     ok(triggers.includes('  merge_group:\n    types: [checks_requested]'),
       'the simulator runs on checks_requested merge groups without event filters');
   }
@@ -127,15 +131,43 @@ for (const [context, [file, jobId]] of Object.entries(REQUIRED)) {
   const name = /^    name: (.*)$/m.exec(job);
   ok((name ? name[1].trim() : jobId) === context, `job ${jobId} reports the required context "${context}"`);
   if (AGGREGATED[context]) {
-    // Every aggregate dependency must be unconditional and independent.
+    // Only the simulator has phase barriers.
     const dependencies = AGGREGATED[context];
     ok((job.match(/^    if:/gm) || []).length === 1 && /^    if: \$\{\{ always\(\) \}\}$/m.test(job),
       `job ${jobId} runs always() and has no condition that could skip it in the queue`);
     ok(new RegExp(`^    needs: \\[${dependencies.join(', ')}\\]$`, 'm').test(job), `job ${jobId} has exactly its required dependencies`);
     for (const shardId of dependencies) {
       const shard = (src.split(new RegExp(`\\n  ${shardId}:\\n`))[1] || '').split(/\n  [A-Za-z0-9_-]+:\n/)[0];
-      ok(shard.length > 0 && !/^    if:/m.test(shard) && !/^    needs:/m.test(shard),
-        `aggregated job ${shardId} has no condition and no dependency`);
+      const expected = shardId === 'replay' ? ['    needs: [early1, early2, early3, early4, early5]']
+        : shardId.startsWith('late') ? ['    needs: [replay]'] : [];
+      const condition = shardId === 'replay' ? ['    if: ${{ !cancelled() && (' + NOT_DRAFT + ') }}']
+        : shardId.startsWith('late') ? ["    if: ${{ !cancelled() && needs.replay.outputs.validated == 'true' }}"]
+          : shardId === 'savings-consumer-guard' ? [] : [IF_NOT_DRAFT];
+      ok(shard.length > 0 && JSON.stringify(shard.match(/^    if:.*$/gm) || []) === JSON.stringify(condition) &&
+        JSON.stringify(shard.match(/^    needs:.*$/gm) || []) === JSON.stringify(expected),
+        `aggregated job ${shardId} has only its required phase condition and predecessors`);
+      if (dependencies === simulator && shardId !== 'replay')
+        ok(shard.includes('      PART: ' + shardId + '\n'), 'simulator assigns ' + shardId);
+    }
+    if (dependencies === simulator) {
+      ok(job.includes('RESULTS: ${{ toJSON(needs) }}'), 'all simulator outcomes reach the gate');
+      const command = /node -e '([^']+)'/.exec(job)[1];
+      const results = Object.fromEntries(simulator.map(id => [id, { result: 'success', outputs: { completed: id } }]));
+      const run = values => spawnSync(process.execPath, ['-e', command], {
+        env: { ...process.env, RESULTS: JSON.stringify(values) }, encoding: 'utf8',
+      });
+      const status = values => run(values).status;
+      const reds = run({ ...results, early1: { result: 'failure', detail: 'private' }, late1: undefined });
+      ok(reds.status === 1 && reds.stdout.trim() === 'early1 failure\nlate1 missing', 'gate names every red or lost part only');
+      ok(status(results) === 0, 'all simulator parts pass');
+      for (const id of simulator) {
+        const missing = { ...results };
+        delete missing[id];
+        ok(status(missing) === 1, 'missing ' + id + ' fails');
+        ok(status({ ...results, [id]: { result: 'success', outputs: {} } }) === 1, 'no receipt fails ' + id);
+      }
+      for (const result of ['failure', 'cancelled', 'skipped'])
+        ok(status({ ...results, early1: { ...results.early1, result } }) === 1, result + ' fails the simulator');
     }
   } else {
     ok(!/^    if:/m.test(job), `job ${jobId} has no job-level condition that could skip it in the queue`);

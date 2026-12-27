@@ -11,14 +11,28 @@ const { Worker, isMainThread, parentPort, workerData } = require('node:worker_th
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const SessionGate = require('./period-history-session-gate');
 const PUBLIC = path.join(__dirname, '..', 'public');
 const PERIODS = path.join(PUBLIC, 'periods.json');
 const KIND = 'atlas-page-answer';
 const KEPT = 6; // the newest pictures' answers: as current, as an older picture, and what a payday adds to each
 const LIMIT_MS = 180000;
+const QUIET_MS = 7000;
 // Parts of the answer no page script reads (test/test-page-answer.js holds the page to that): four fifths of its size.
 const UNREAD = ['simOptions', 'planOptions', 'pastPeriodViews', 'savingsFunding', 'defaultView', 'sim', 'zero', 'weekViews'];
+// An answer waits packed, a small part of its text, so that it does not stand beside a save (512 MiB for everything). The worker packs it;
+// it is opened only for a page that gets it.
+const pack = text => zlib.deflateRawSync(text, { level: 1 });
+// A document with `parts` (text or bytes) in place of its last brace, as the bytes that are sent. Never as one text more: that is the
+// whole document again, and twice its size as soon as one character of an answer is not Latin-1.
+function joined(text, parts) {
+  const rest = parts.map(part => (typeof part === 'string' ? Buffer.from(part) : part)), size = Buffer.byteLength(text) - 1;
+  const whole = Buffer.allocUnsafeSlow(size + rest.reduce((sum, part) => sum + part.length, 0));
+  let at = whole.write(text) - 1;
+  for (const part of rest) at += part.copy(whole, at);
+  return whole;
+}
 const digest = text => crypto.createHash('sha256').update(text).digest('hex');
 
 function pageQuestion() {
@@ -64,7 +78,7 @@ function answer({ documents, held = [], periodsFile = PERIODS }, port) {
       const clock = apartFromClock(data, inputs);
       const advice = { ...Forecast.recommend(data.plan, data.meta.asOf, inputs) };
       for (const name of UNREAD) delete advice[name];
-      port.postMessage({ key, ...clock, advice: JSON.stringify(advice) }); // held as text: a fraction of the memory
+      port.postMessage({ key, ...clock, advice: pack(JSON.stringify(advice)) });
     }
   }
   port.postMessage({ finished: true });
@@ -75,7 +89,27 @@ if (!isMainThread && workerData?.kind === KIND) parentPort.on('message', message
 function create({ build, views = () => [], periodsFile = PERIODS, gate = SessionGate.shared }) {
   const Forecast = require('../public/forecast');
   const question = pageQuestion(), periods = periodsIn(periodsFile);
-  let held = [], asked = null, wanted = false, waiting = false, running = false;
+  let held = [], asked = null, wanted = false, waiting = false, cancel = null;
+  let requests = 0, quiet = null;
+  // The phone never reports when it finishes calculating. Give it a quiet interval
+  // after the last response, including later assets and refresh polls.
+  function requestStarted() {
+    requests++;
+    clearTimeout(quiet);
+    quiet = null;
+    cancel?.();
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      if (--requests) return;
+      quiet = setTimeout(() => {
+        quiet = null;
+        if (wanted || asked) prepare();
+      }, QUIET_MS);
+      quiet.unref();
+    };
+  }
   let complete = false; // everything the page may be given after the newest reading has its answer
   let unchanged = []; // the times of the newest reading: the server confirmed that nothing but the time differs between them
   let turn = 0; // counts what can change which answers are found
@@ -109,7 +143,7 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
     known.length = Math.min(known.length, 3);
     return keys;
   }
-  // The document's JSON as it is sent, with its answers beside everything else in it, or null: a page without figures. An ordinary
+  // The document's JSON as it is sent (bytes when it has answers beside everything else in it), or null: a page without figures. An ordinary
   // opening without an answer asks for it, for the next. A reading that nobody has worked on yet costs no fingerprint.
   function body(data, { start = false } = {}) {
     if (!answerable(data)) return null;
@@ -117,53 +151,71 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
     try {
       const at = data.liveOverlay.fetchedAt ?? null, times = unchanged.includes(at) ? unchanged : [at];
       const keys = held.some(entry => times.includes(entry.at)) ? keysOf(data, text) : [], found = keys.filter(byKey);
-      if (start && !running && (!found.length || found.length < keys.length)) { asked = text; prepare(); }
+      if (start && (!found.length || found.length < keys.length)) {
+        if (gate.saving?.()) wanted = true; else asked = text;
+        if (!requests) requestStarted()(); // direct delivery outside the HTTP middleware
+      }
       if (!found.length) return text;
-      const answers = found.map(key => `{"key":"${key}","advice":${byKey(key).advice}}`);
-      return `${text.slice(0, -1)},"forecastAnswers":{"build":${JSON.stringify(build)},"answers":[${answers.join()}]}}`;
+      return joined(text, [`,"forecastAnswers":{"build":${JSON.stringify(build)},"answers":[`,
+        ...found.flatMap((key, i) => [`${i ? ',' : ''}{"key":"${key}","advice":`, zlib.inflateRawSync(byKey(key).advice), '}']), ']}}']);
     } catch (_) { return text; }
   }
+  // A save needs the memory: the document of the last opening is given up. The work after the save reads the pictures anew.
+  const giveUp = () => { if (asked) { asked = null; wanted = true; } };
+  gate.onSave?.(giveUp);
   // A page's refresh is over. With a changed reading its worker is lent, and ended here. With an unchanged one the answer that is held
   // already serves the new reading too, and nothing is calculated.
   function refreshed({ worker = null, unchangedFrom = null, at = null }) {
     turn++;
-    if (!unchangedFrom) { unchanged = []; complete = false; }
+    if (!unchangedFrom) { unchanged = []; complete = false; asked = null; }
     else unchanged = [...(unchanged.includes(unchangedFrom) ? unchanged : [unchangedFrom]), at].slice(-50);
     if (!complete || !held.some(entry => unchanged.includes(entry.at))) prepare(worker);
   }
   // Works out what is missing, once neither a refresh nor a save needs the processor and the memory.
   function prepare(lent = null) {
-    let worker = lent, timer = null, over = false;
-    const free = running ? null : gate.spare(() => { wanted = true; end(); });
+    let worker = lent, timer = null, over = false, batch = null;
+    if (requests || quiet) { wanted = true; lent?.terminate(); return; }
+    const stop = () => { wanted = true; end(); };
+    const free = cancel ? null : gate.spare(stop);
     const end = failed => {
       if (over) return;
       over = true;
+      batch = null;
       clearTimeout(timer);
       worker?.terminate();
-      free(); running = false;
+      free(); cancel = null;
       if (failed) { asked = null; wanted = false; } // the page calculates; the next refresh or opening asks again
       if (wanted || asked) later();
     };
     if (!free) { wanted = true; lent?.terminate(); return later(); }
-    running = true; wanted = false;
+    cancel = stop; wanted = false;
+    // A lent worker is already running. Observe its exit before yielding even once.
+    function watch() {
+      worker.once('error', () => end(true));
+      worker.once('exit', () => end(true));
+    }
+    if (lent) {
+      if (lent.threadId === -1) return end(true);
+      watch();
+    }
     // After what is going on now: the finished refresh is published first.
     setImmediate(() => {
       if (over) return;
       try {
         const documents = [...new Set([...views().filter(answerable).map(data => JSON.stringify(data)), ...(asked ? [asked] : [])])];
-        asked = null;
         if (!documents.length) return end();
-        worker ||= new Worker(__filename, { workerData: { kind: KIND } });
+        if (!worker) {
+          worker = new Worker(__filename, { workerData: { kind: KIND } });
+          watch();
+        }
+        batch = held;
         worker.on('message', message => {
           if (over) return;
-          if (message.finished) { complete = true; return end(); }
+          if (message.finished) { held = batch; asked = null; turn++; complete = true; return end(); }
           if (!message.key) return;
-          turn++;
-          held = [...held.filter(entry => !entry.keys.has(message.key)),
+          batch = [...batch.filter(entry => !entry.keys.has(message.key)),
             { keys: new Set([message.key]), rest: message.rest, at: message.at, advice: message.advice }].slice(-KEPT);
         });
-        worker.once('error', () => end(true));
-        worker.once('exit', () => end(true));
         worker.unref();
         worker.postMessage({ documents, held: held.flatMap(entry => [...entry.keys]), periodsFile });
         timer = setTimeout(() => end(true), LIMIT_MS);
@@ -172,11 +224,11 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
     });
   }
   function later() {
-    if (waiting || running) return;
+    if (waiting || cancel || requests || quiet) return;
     waiting = true;
-    void gate.afterWork().then(() => { waiting = false; if (wanted || asked) prepare(); });
+    void gate.afterWork().then(() => { waiting = false; if (!cancel && (wanted || asked)) prepare(); });
   }
-  return Object.freeze({ body, prepare, refreshed });
+  return Object.freeze({ body, prepare, refreshed, requestStarted });
 }
 
 module.exports = { create, answer, UNREAD };

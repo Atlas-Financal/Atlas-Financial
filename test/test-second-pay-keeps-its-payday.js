@@ -102,9 +102,12 @@ for (const [plan, amount] of [['on plan', 1800], ['off plan', 1720]]) for (const
   check('short read, ' + how + ', deposited Dec 31, moved Jan 2', newYear(closedAlone([src('2026-12-31', -amount, WHO), ...move('2027-01-02', amount, ref)], '1400 / 1400 / 0 / none')));
   for (const wait of [1, 4]) check(`short read, ${how}, deposited Oct 22, moved ${wait} days later`, closedAlone([src('2026-10-22', -amount, WHO), ...move('2026-10-' + (22 + wait), amount, ref)], '1400 / 1400 / 0 / none'));
 }
-// Deposited late, inside the read, and moved the next day: that is this period's own pay and is never dropped.
-check('short read, on plan, deposited late on Jan 4, moved Jan 5', newYear(closedAlone([src('2027-01-04', -1800, WHO), ...move('2027-01-05', 1800, 'QX731')], '3200 / 3200 / 0 / none')));
-check('short read, on plan, deposited in two pieces on Jan 4, moved whole on Jan 5', newYear(closedAlone([src('2027-01-04', -1000, WHO), src('2027-01-04', -800, WHO), ...move('2027-01-05', 1800, 'QX731')], '3200 / 3200 / 0 / none')));
+// Deposited late on Jan 4, the first business day after Dec 31, and moved the next day. Changed expectation (#2509, tech lead, 2026-12-23): inside
+// three business days the pay belongs to the period it was planned for, whole or in pieces. It was: the newer period's own, 3200 / 3200.
+check('short read, on plan, deposited late on Jan 4, moved Jan 5', newYear(closedAlone([src('2027-01-04', -1800, WHO), ...move('2027-01-05', 1800, 'QX731')], '1400 / 1400 / 0 / none')));
+check('short read, on plan, deposited in two pieces on Jan 4, moved whole on Jan 5', newYear(closedAlone([src('2027-01-04', -1000, WHO), src('2027-01-04', -800, WHO), ...move('2027-01-05', 1800, 'QX731')], '1400 / 1400 / 0 / none')));
+// Later than the wait (Jan 7 is the fourth business day): the newer period has it once, and the move adds nothing.
+check('short read, on plan, deposited on Jan 7, moved Jan 8', newYear(closedAlone([src('2027-01-07', -1800, WHO), ...move('2027-01-08', 1800, 'QX731')], '3200 / 3200 / 0 / 1800')));
 // The bank's text on the deposit says nothing, or the debit that left the pay account is not in the ledger yet: still one pay, in its payday's period.
 const other = H.lm({ id: ++n, date: '2026-10-22', amount: -1800, category: 'Payroll', account: 'tennis', providerAccountId: SRC, payee: WHO, raw: { original_name: 'DIRECT DEPOSIT' } });
 const bare = H.lm({ id: ++n, date: '2026-10-24', amount: -1800, category: 'Payroll', account: 'chequing-a', payee: 'Invented move', raw: { original_name: 'Invented move' } });
@@ -115,15 +118,17 @@ for (const [what, rows] of [['another bank text', [other, ...move('2026-10-24', 
   // A credit whose debit never shows is not explained: the close names no Surplus.
   is('next period, saved', figures(close(PAY[2], rows).content.publication), rows.includes(bare) ? '1400 /  / 0 / none' : '1400 / 1400 / 0 / none');
 });
-// Moved on the evening of its deposit, Jan 14, before a payday that opens a new period (Jan 15): the older period has it, the newer one nothing.
+// Moved on the evening of its deposit, Jan 14, before a payday that opens a new period (Jan 15). Changed expectation (#2509, tech lead, 2026-12-23:
+// "the planned payday decides the period, also when the pay lands the evening before"): the newer period has it, the older one nothing. It was the
+// other way round.
 for (const [plan, amount, sum] of [['on plan', 1800, 3200], ['off plan', 1720, 3120]])
   check(`evening before, ${plan}, moved the same evening`, is => { const was = [PAY, PAYDAY]; [PAY, PAYDAY] = [['2027-01-01', '2027-01-15', '2027-01-29'], '2027-01-15']; try {
     const rows = [src('2027-01-14', -amount, WHO), ...move('2027-01-14', amount, 'QX731')], income = view => view.split(' / ').slice(0, 3).join(' / ');
-    is('older period, open', income(views('2027-01-14', rows)(PAY[0])), `${sum} / ${sum - 400} / 0`);
-    const first = close(PAY[1], rows); is('older period, saved', income(figures(first.content.publication)), `${sum} / ${sum} / 0`);
-    is('newer period, open', views('2027-01-18', rows)(PAY[1]), '1400 / 1000 / 0 / none');
-    is('newer period, open, beside the saved one', views('2027-01-18', rows, [first])(PAY[1]), '1400 / 1000 / 0 / none');
-    is('newer period, saved', figures(close(PAY[2], rows).content.publication), '1400 / 1400 / 0 / none');
+    is('older period, open', income(views('2027-01-14', rows)(PAY[0])), '1400 / 1000 / 0');
+    const first = close(PAY[1], rows); is('older period, saved', income(figures(first.content.publication)), '1400 / 1400 / 0');
+    is('newer period, open', views('2027-01-18', rows)(PAY[1]), `${sum} / ${sum - 400} / 0 / none`);
+    is('newer period, open, beside the saved one', views('2027-01-18', rows, [first])(PAY[1]), `${sum} / ${sum - 400} / 0 / none`);
+    is('newer period, saved', figures(close(PAY[2], rows).content.publication), `${sum} / ${sum} / 0 / none`);
   } finally { [PAY, PAYDAY] = was; } });
 // Taken back: the plan stays open again. An open plan is counted while the period runs, and a finished period with one has no Surplus.
 for (const [who, payee] of [['the payer', WHO], ['a reversal', 'Invented reversal']]) check('on plan, taken back by ' + who, is => {

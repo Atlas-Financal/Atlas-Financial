@@ -30,6 +30,67 @@ if (threads.isMainThread) {
   const Refresh = require('../scripts/server-live-refresh'), PageAnswer = require('../scripts/page-answer');
   console.log = () => {};
 
+  // Real gate and response path. Hold a preparation open so cancellation can
+  // be observed at the very start of the signed-in read, before any figures.
+  async function checkTraffic(picture) {
+    const create = PageAnswer.create, serve = Refresh.servePage, stat = fs.statSync, readFile = fs.readFileSync;
+    const file = path.resolve(__dirname, '..', 'data.json');
+    const stalled = Object.assign(new (require('node:events').EventEmitter)(), {
+      unref() {}, postMessage() { this.started = true; }, terminate() { this.stopped = true; },
+    });
+    let answers, site, cancelledAtRead, requests = 0;
+    try {
+      fs.statSync = (name, ...args) => name === file ? { mtimeMs: 1 } : stat(name, ...args);
+      fs.readFileSync = (name, ...args) => name === file ? '{}' : readFile(name, ...args);
+      Refresh.servePage = () => { cancelledAtRead = stalled.stopped; return picture; };
+      PageAnswer.create = options => {
+        answers = create({ ...options, views: () => [picture] });
+        return { ...answers, requestStarted() { requests++; return answers.requestStarted(); } };
+      };
+      const app = require('../server').createApplication({ env: { SITE_PASSWORD: 'invented-page-password',
+        SESSION_SECRET: 'invented-page-session-secret-0123456789', ATLAS_LIVE_OVERLAY: 'live' } });
+      site = app.listen(0, '127.0.0.1');
+      await require('node:events').once(site, 'listening');
+      const base = 'http://127.0.0.1:' + site.address().port;
+      const login = await fetch(base + '/login', { method: 'POST', redirect: 'manual',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'password=invented-page-password' });
+      const headers = { cookie: login.headers.get('set-cookie').split(';')[0] };
+      const open = async () => (await fetch(base + '/data.json', { headers })).json();
+      async function background() {
+        assert.equal((await fetch(base + '/healthz')).status, 200);
+        assert.equal(stalled.stopped, undefined, 'health cannot cancel');
+        assert.equal((await fetch(base + '/', { redirect: 'manual' })).status, 302);
+        assert.equal((await fetch(base + '/data.json')).status, 401);
+        assert.equal(stalled.stopped, undefined, 'a stranger cannot cancel');
+      }
+      answers.prepare(stalled);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.ok(stalled.started);
+      await background();
+      const first = await open();
+      assert.equal(cancelledAtRead, true, 'signed request cancels before the read');
+      assert.equal(first.forecastAnswers, undefined);
+      for (let i = 0; i < 15; i++) {
+        await pause(2000);
+        assert.equal((await fetch(base + '/healthz')).status, 200);
+        assert.equal(requests, 1, 'health cannot postpone preparation');
+        assert.equal((await fetch(base + '/data.json')).status, 401);
+        assert.equal(requests, 1, 'a stranger cannot postpone preparation');
+        if (i >= 3 && JSON.parse(answers.body(first)).forecastAnswers) break;
+      }
+      assert.ok((await open()).forecastAnswers?.answers.length, 'reopening uses the prepared answer');
+      await fetch(base + '/', { headers });
+      assert.equal(requests, 3, 'signed page and figure requests count');
+    } finally {
+      if (site) {
+        site.closeAllConnections();
+        await new Promise(resolve => site.close(resolve));
+      }
+      PageAnswer.create = create; Refresh.servePage = serve;
+      fs.readFileSync = readFile; fs.statSync = stat;
+    }
+  }
+
   (async () => {
     const server = await provider({ accountId: 501 });
     const data = fixture.canonical(), payload = { ...fixture.payload(), tags: [], recurringItems: [] };
@@ -99,8 +160,9 @@ if (threads.isMainThread) {
       end();
       for (let i = 0; i < 3000 && !answered(third); i++) await pause(10);
       assert.ok(answered(third), 'it is there after the save');
+      await checkTraffic(third);
       output('Page answer refresh checks passed.');
     } finally { await server.close(); }
   })().catch(error => { console.error(error); process.exitCode = 1; })
-    .finally(() => { console.log = output; Date.now = clock; threads.Worker = Worker; fs.readFileSync = read; process.exit(); });
+    .finally(() => { console.log = output; Date.now = clock; threads.Worker = Worker; fs.readFileSync = read; });
 }

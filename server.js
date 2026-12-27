@@ -557,6 +557,15 @@ app.use((req, res, next) => {
 // is unchanged; its public exceptions are not marked).
 app.use((req, _res, next) => { if (authed(req)) RequestTiming.markAuthed(req); next(); });
 
+// Only a signed-in page or figure read takes priority. Health probes,
+// login redirects and timing beacons must leave the quiet interval alone.
+app.get(['/', '/index.html', '/data.json', '/periods.json', '/balance-history.json'], (_req, res, next) => {
+  const done = pageAnswer.requestStarted();
+  res.once('finish', done);
+  res.once('close', done);
+  next();
+});
+
 // Response compression for the allowlisted page and data responses only
 // (scripts/response-compression.js). It runs after the gate, so the gate's
 // 401 and redirect, and every route above, are never compressed.
@@ -777,9 +786,13 @@ app.use((_req, res) => res.status(404).type('text/plain').send('Not found'));
 
 // Boot warm-up: one ordinary open's refresh through the incumbent path, retained as an open's result is. Off unless
 // ATLAS_LIVE_REFRESH_WARMUP=on; an injected base reader (an active settlement composition) is never warmed.
-app[LIVE_REFRESH_WARMUP] = () => LiveRefreshWarmup.start({ env: environment, composition: baseSource ? 'active' : 'inactive',
-  serve: options => ServerLiveRefresh.serve(loadCanonicalData(), environment, options),
-  retain(served) { withRetainedSavingsEvidence(served); pageAnswer.prepare(); }, claim: claimProcessWarmUp });
+// The saved periods are read before it, flag or no flag: Atlas's own archive, for the first page (#2557).
+app[LIVE_REFRESH_WARMUP] = () => {
+  periodHistoryRead.readAtStart();
+  return LiveRefreshWarmup.start({ env: environment, composition: baseSource ? 'active' : 'inactive',
+    serve: options => ServerLiveRefresh.serve(loadCanonicalData(), environment, options),
+    retain(served) { withRetainedSavingsEvidence(served); pageAnswer.prepare(); }, claim: claimProcessWarmUp });
+};
 
 return app;
 }

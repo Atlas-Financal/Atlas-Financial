@@ -1,0 +1,1 @@
+["The timer that saves a finished pay period looks again every half minute while the archive is in use, so a short read does not cost its four-hour window; nothing starts outside a window, a window is used once and looks do not pile up"]
