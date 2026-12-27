@@ -17,7 +17,7 @@
     isRevolvingCardAccount, isRevolvingCardFinanceCharge, isTdCardPaymentCredit,
     isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
     obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
-    savingsDate, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough,
+    savingsDate, savingsLinkTarget, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough,
     transactionPendingState, payingSidePayment, recommendationCardAnswers, representedEventEffectiveBy, cardStatementDateForDue,
 }) {
   // A Bills payment debit and its card-side credit post within this many
@@ -1533,6 +1533,11 @@
       // repayment for that purchase. Anything else is uncertain: the repayment allocates to no purchase.
       const tagLinks = Array.isArray(packet?.savingsLinks?.links) ? packet.savingsLinks.links.filter(link => link
         && link.type === 'tag' && link.status === 'linked' && savingsDate(link.effectiveFrom) && savingsDate(link.effectiveThrough)) : [];
+      // #2589: a goal no Savings pool names has no linked ledger entry. Its tag's own window, from the shared tag reader, stands.
+      for (const link of savingsLinkTarget.taggedEvidence(plan, packet.observationAsOf, packet)?.links || []) {
+        if (link.status === 'linked' && !tagLinks.some(known => known.occurrenceKey === link.occurrenceKey)
+          && savingsLinkTarget.unpooled(plan, packet.observationAsOf, [String(link.occurrenceKey).replace(/^goal:/, '')])) tagLinks.push(link);
+      }
       const goalTagOf = row => {
         const tx = byRef.get(row.ref);
         if (!tx || row.pending || tx.pending !== false || tx.savingsPostingEvidence !== 'posted') return null;
