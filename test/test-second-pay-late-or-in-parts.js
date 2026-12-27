@@ -16,6 +16,9 @@
  *   100: 950 finished. 200 + 150: 1,200. 440 + 100: 1,390. 640 + 200: 1,690, but saved at 1,490 on the first, which is within the tenth.
  *   1,500 planned (rule 10, parts into more than one account): 1,100 + 400 = 1,500, so 2,100 running and 2,350 finished. 1,100 + 340: 1,000 + 1,440
  *   - 150 = 2,290 after the wait, and 700 + 400: 1,000 + 1,100 - 150 = 1,950. 1,500 and a further 400: 1,000 + 1,900 = 2,900, so 2,500 and 2,750.
+ *   An expense of 698 repaid by the employer is other income where it lands, never the pay: beside the plan or the pay of 700 it is 1,000 + 700 +
+ *   698 - 400 = 1,998 running and 2,248 finished; without a pay 1,548; in the second period 1,000 + 698 - 400 = 1,298, finished 1,698. Of 90:
+ *   1,390 and 1,640 beside the pay, 940 without one. Of 400 without a pay: 1,700 while the plan stands, then 1,250.
  *   700 paid and taken back: the 700 out is spent beside the 150, 850 in all, more than 400: 1,700 - 850 = 850 both times.
  *   700 in the second period: 1,300 and 1,700. 640 there: 1,240 and 1,640. 100 there: 700 and 1,100.
  * `node test/test-second-pay-late-or-in-parts.js [part of a name]` */
@@ -25,6 +28,7 @@ const { pay, atSource, stranger, moved, shop, row, addDays, WHO } = T;
 const OCT = { start: '2026-10-09', payday: '2026-10-16', plan: 700 }, YEAR = { start: '2026-12-18', payday: '2026-12-31', plan: 700 };
 const JAN = { start: '2027-01-01', payday: '2027-01-15', plan: 700, spent: [] };
 const PARTS = { plan: 300 }, SPLIT = { start: '2026-12-18', payday: '2026-12-31', plan: 1500, reserve: true }; // Savings is a reserve account
+const repaid = (date, amount, account = 'bills') => row(account, date, -amount, 'Invented studio expenses', 'Payroll'); // the same employer, another word
 const own = (account, date, amount) => row(account, date, -amount, WHO, 'Payroll'); // the payer, straight into another own account
 const WAIT = 'waits'; // no save yet
 // Per day: [first period on the page, saved by refresh, saved by timer, second period on the page, saved by refresh, saved by timer]
@@ -154,6 +158,25 @@ const CASES = [
     { '2027-01-01': over(1550, 600), '2027-01-04': [2250, 1550, 1550, 600, WAIT, WAIT], '2027-01-15': [2250, 1550, 1550, 1000, 1000, 1000] }],
   ['700 from somebody else, then the pay late', { ...YEAR, rows: [stranger('2026-12-31', 700), pay('2027-01-08', 700)] },
     { '2027-01-01': over(1550, 600), '2027-01-08': over(1550, 1300), '2027-01-15': done(1550, 1700) }],
+  // An expense the employer repays is never the pay (owner, 2026-11-18, #821 6967081727), however close its amount and day.
+  ['698 repaid after the year-end, no pay', { ...YEAR, rows: [repaid('2027-01-04', 698)] },
+    { '2027-01-01': open(1300), '2027-01-04': open(1300, 1298), '2027-01-07': over(850, 1298), '2027-01-15': done(850, 1698) }],
+  ['698 repaid, then the pay after the year-end', { ...YEAR, rows: [repaid('2026-12-30', 698), pay('2027-01-04', 700)] },
+    { '2026-12-31': run(1998), '2027-01-01': open(1998), '2027-01-04': over(2248, 600), '2027-01-15': done(2248, 1000) }],
+  ['698 repaid and the pay on the same day', { ...YEAR, rows: [repaid('2026-12-31', 698), pay('2026-12-31', 700)] },
+    { '2026-12-31': run(1998), '2027-01-01': over(2248, 600), '2027-01-15': done(2248, 1000) }],
+  ['698 repaid beside an unknown sender\'s 700', { ...YEAR, rows: [repaid('2026-12-31', 698), stranger('2026-12-31', 700)] },
+    { '2026-12-31': run(1998), '2027-01-01': over(2248, 600), '2027-01-15': done(2248, 1000) }],
+  ['698 repaid on payday, no pay', { ...YEAR, rows: [repaid('2026-12-31', 698)] },
+    { '2027-01-01': open(1998), '2027-01-06': open(1998), '2027-01-07': over(1548, 600), '2027-01-15': done(1548, 1000) }],
+  ['698 repaid after the wait, no pay', { ...YEAR, rows: [repaid('2027-01-08', 698)] },
+    { '2027-01-07': over(850, 600), '2027-01-08': over(850, 1298), '2027-01-15': done(850, 1698) }],
+  ['698 repaid into Savings, no pay', { ...YEAR, reserve: true, rows: [repaid('2027-01-04', 698, 'savings')] },
+    { '2027-01-04': open(1300, 1298), '2027-01-07': over(850, 1298), '2027-01-15': done(850, 1698) }],
+  ['400 repaid, no pay', { ...YEAR, rows: [repaid('2026-12-30', 400)] }, { '2026-12-31': run(1700), '2027-01-07': over(1250, 600), '2027-01-15': done(1250, 1000) }],
+  ['as it was: 90 repaid beside the pay', { ...YEAR, rows: [repaid('2026-12-30', 90), pay('2026-12-31', 700)] },
+    { '2026-12-31': run(1390), '2027-01-01': over(1640, 600), '2027-01-15': done(1640, 1000) }],
+  ['90 repaid, no pay', { ...YEAR, rows: [repaid('2026-12-30', 90)] }, { '2026-12-31': run(1390), '2027-01-07': over(940, 600) }],
   // The ledger files the gift as income, so beside the payer's own pay it is Other income: 1,000 + 700 + 700 - 150 = 2,250.
   ['a gift as large as the pay, beside the pay', { ...YEAR, rows: [stranger('2026-12-31', 700), pay('2026-12-31', 700)] },
     { '2026-12-31': run(1300), '2027-01-01': over(2250, 600), '2027-01-15': done(2250, 1000) }],

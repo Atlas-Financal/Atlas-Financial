@@ -112,15 +112,21 @@ function payWaitDays(left, right) {
 //    nothing: the plan stands while the wait runs, and after it the amount counts nowhere and holds no close (owner, 2026-12-24, no. 4).
 // 10. Added on 2026-12-27 (#2621, 8129374657): a payday not settled in Bills or in the pay account also takes what its payer put straight
 //     into another account of the household, by name. It counts with that payday, never beside a plan that still holds it, and links nothing.
+// 11. Added on 2026-12-27 (owner, 2026-11-18, #821 6967081727: "Reimbursements, coaching, card refunds and pending rows never qualify"):
+//     a deposit the bank says is the employer's but not its pay (bankSaysPay false, an expense repaid) is never the pay, at any amount or
+//     date. It is marked so, and Forecast counts it as the other income it is, in the period it lands, without holding it for a payday.
 const PAYER_AMOUNT_FLOOR = 0.5;
 const PAYER_AMOUNT_CEILING = 2;
 const WHOLE_PAY_SHARE = 0.9;
 const REST_STAYS_PLANNED = true;
 function readSecondPay(input, rules) {
   const read = { hits: [], landed: new Map(), receipts: [] };
-  const inBills = nearPaydaySalaryCandidates(input, rules);
+  const bills = nearPaydaySalaryCandidates(input, rules), others = nearPaydaySalaryCandidates(input, rules, false, true);
+  const repaid = row => bankSaysPay(row.tx, row.rule) === false;
+  for (const row of bills.concat(others).filter(repaid)) read.landed.set(row.tx, { repaid: true });
+  const inBills = bills.filter(row => !repaid(row));
   const atSource = nearPaydaySalaryCandidates(input, rules, true);
-  const elsewhere = nearPaydaySalaryCandidates(input, rules, false, true).filter(row => salaryPayee(row.tx, row.rule));
+  const elsewhere = others.filter(row => !repaid(row) && salaryPayee(row.tx, row.rule));
   const rows = inBills.concat(atSource, elsewhere);
   if (!rows.length) return read;
   const idCount = new Map();
@@ -338,10 +344,10 @@ function wholeDeposit(tx, payday) {
 // qualifies for To confirm, before any occurrence is classified.
 // The returned list also carries `landed`: the deposits readSecondPay counts by themselves, as the marks Forecast reads on the
 // transaction: which income, which payday's plan it uses up, whether it counts in that payday's period (or where it landed), whether
-// it is that payday's whole pay, and whether nothing of the plan is left.
+// it is that payday's whole pay, and whether nothing of the plan is left. An expense repaid by the employer carries one word of its own.
 function nearPaydaySalaryHits(input, rules) {
   const { hits, landed } = readSecondPay(input, rules);
-  return Object.assign(hits, { landed: new Map([...landed].map(([tx, { event, whole, covered, atPayday, unproven }]) => [tx,
+  return Object.assign(hits, { landed: new Map([...landed].map(([tx, { event, whole, covered, atPayday, unproven, repaid }]) => [tx, repaid ? { repaidByEmployer: true } :
     { salaryDepositStream: event.id, salaryDepositPayday: event.date, 
       ...(unproven ? { salaryDepositUnproven: true, unprovenSecondPay: true } : {}), ...(atPayday ? { salaryDepositAtPayday: true } : {}), ...(whole ? { salaryDepositWhole: true } : {}), ...(covered ? { salaryDepositCovered: true } : {}) }])) });
 }

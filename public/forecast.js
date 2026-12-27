@@ -11675,8 +11675,8 @@
         if (tx.id != null && linkedIds.has(String(tx.id))) continue;
         if (isGenuineOtherIncomeTransaction(tx, plan, opts)) {
           if (tx.date >= span.start) actualCandidates.push(tx);
-          // An unassigned deposit is dated cash, never an early-pay leg.
-          if (!savingsDate(tx.unassignedPayrollPrior)) runUpCandidates.push(tx);
+          // An unassigned deposit is dated cash, never an early-pay leg. Nor is an expense the employer repaid.
+          if (!savingsDate(tx.unassignedPayrollPrior)) tx.repaidByEmployer || runUpCandidates.push(tx);
           else {
             unassignedPayrollDates.add((tx.unassignedSalaryStream || 'payroll') + '@' + tx.unassignedPayrollPrior);
             if (savingsDate(tx.unassignedSalaryNext)) unassignedPayrollDates.add('amanda@' + tx.unassignedSalaryNext);
