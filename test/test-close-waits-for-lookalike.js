@@ -1,7 +1,7 @@
 'use strict';
 /* #2570: a period does not close while a chequing account shows one pending and one posted purchase that look the same (account, shop, day,
  * amount) and no link says whether they are one. The page counts them once, so a save then would be too high for good if they are two.
- * The page's figures are not touched here. The bank leaves the link empty on chequing accounts: only time tells.
+ * The wait ends three days after the period does, so that no period stays unsaved. The page's figures are not touched here. The bank leaves the link empty on chequing accounts: only time tells.
  * Through the real refresh path and both savers, in an invented household (test/lib/refresh-household).
  * By hand, Sep 18 to Oct 1: pay 3,100, bills 250, minimums 82, groceries 820.  3,100 - 250 - 82 - 820 = 1,948; 60 more: 1,888; 120: 1,828; 180: 1,768.
  * `node test/test-close-waits-for-lookalike.js [part of a name]` */
@@ -18,17 +18,17 @@ const base = [buy(9101, { date: '2026-09-25', cents: 82000, from: at('2026-09-25
 const pending = (id, gone, more) => buy(id, { pending: true, plaid: 'A' + id, ...(gone ? { until: at(gone, 6) } : {}), ...more });
 const posts = (id, day, more) => buy(id + 50, { from: at(day, 6), ...more });
 
-// Two savers that never meet: one household saves after its refreshes, the other only by the timer. After each reading: the page's figure for
+// Each saver in a household of its own: one saves after its refreshes, one only by the timer, 'both' has the two over one archive. After each reading: the page's figure for
 // the first period, and every save of it so far, [amount, state].
-async function play(rows, days = DAYS) {
+async function play(rows, days = DAYS, savers = ['refresh', 'timer']) {
   const all = rowsFor({ rows: () => [...base, ...rows] }), out = {};
-  for (const saver of ['refresh', 'timer']) {
+  for (const saver of savers) {
     const session = driver.session(), page = [], saved = [];
     for (const date of days) {
       const t = at(date, 12), step = () => [H.canonical(), H.iso(t), H.snapshot(all, t - 600000)];
-      const { data } = await session.refresh(...step(), 'ok', saver === 'refresh');
+      const { data } = await session.refresh(...step(), 'ok', saver !== 'timer');
       const ended = PERIODS.filter(period => period.end < date).at(-1); // the timer saves the period that ended last
-      if (saver === 'timer' && ended) await session.timed(...step(), ended);
+      if (saver !== 'refresh' && ended) await session.timed(...step(), ended);
       const amount = driver.advise(data).payPeriodViews.find(view => view.start === PERIODS[0].start)?.stackSummary?.surplus?.amount;
       page.push(Number.isFinite(amount) ? Math.round(amount * 100) / 100 : null);
       saved.push(session.rows.map(row => JSON.parse(row.record).content).filter(row => row.kind === 'closing' && row.period.start === PERIODS[0].start)
@@ -48,10 +48,12 @@ const tests = {
   async 'the pending one vanishes: saved once it has, with one'() {
     check(await play([buy(9201), pending(9202, '2026-10-03')]), [1888, 1888, 1888, 1888], [null, null, 1888, 1888]);
   },
-  async 'a pending one that stays past the next payday: provisional then, final once it has gone; the timer alone saves nothing'() {
-    const { refresh, timer } = await play([buy(9201), pending(9202, '2026-10-19')], ['2026-09-30', '2026-10-02', '2026-10-14', '2026-10-16', '2026-10-20']);
-    assert.deepEqual(refresh, { page: Array(5).fill(1888), saved: [[], [], [], [[1888, 'provisional']], [[1888, 'provisional'], ...FINAL(1888)]] });
-    assert.deepEqual(timer, { page: Array(5).fill(1888), saved: Array(5).fill([]) });
+  async 'a pending one that never goes away: saved once, from the fourth day after the period, by either saver or both'() {
+    // As without the wait: 1,888. Oct 1 is the last day, so Oct 4 still waits and Oct 5 saves.
+    const days = ['2026-09-30', '2026-10-02', '2026-10-04', '2026-10-05', '2026-10-14', '2026-10-20'];
+    const result = await play([buy(9201), pending(9202, null)], days, ['refresh', 'timer', 'both']);
+    assert.deepEqual(Object.keys(result), ['refresh', 'timer', 'both']);
+    check(result, Array(6).fill(1888), [null, null, null, 1888, 1888, 1888]);
   },
   async 'control: a pair the bank links is one and saves at once'() {
     check(await play([buy(9201, { pplaid: 'A9202' }), pending(9202, '2026-10-03')]), [1888, 1888, 1888, 1888], [null, 1888, 1888, 1888]);

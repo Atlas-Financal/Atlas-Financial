@@ -496,7 +496,8 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
       && tx.date >= period.start && tx.date <= period.end)) add('evidence:reconciliation-unresolved');
   // #2570: a pending purchase from a chequing account beside an equal posted one of the same day, with no link, is counted as its copy. It can
   // be a second one: only time tells, so a close waits until the pending row has posted or gone. A bill's known copy is no question.
-  if (kind === 'closing' && Array.isArray(packet?.transactions) && packet.transactions.some(tx => tx?.pending === true && tx.amount > 0
+  // One that stays keeps no period unsaved: the wait ends when the one for a purchase missing from the list does (closeLacks there).
+  if (kind === 'closing' && fetchedDay <= Forecast.addDays(period.end, ObservationMemory.CLOSE_WAIT_DAYS) && Array.isArray(packet?.transactions) && packet.transactions.some(tx => tx?.pending === true && tx.amount > 0
       && tx.accountRole === 'household-cash' && tx.pendingPostedDuplicate === true && tx.pendingBillCopy !== true && tx.cashPurchaseReplacement == null
       && tx.date >= period.start && tx.date <= period.end)) add('evidence:reconciliation-unresolved');
 

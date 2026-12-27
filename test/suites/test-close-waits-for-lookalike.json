@@ -1,1 +1,1 @@
-["A period does not close while a chequing account shows an unlinked pending copy of a posted purchase; it closes once that row has posted or gone (#2570)", 300000]
+["A period waits up to three days to close while a chequing account shows an unlinked pending copy of a posted purchase, then closes (#2570)", 300000]
