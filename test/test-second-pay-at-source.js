@@ -87,7 +87,9 @@ test('pending, foreign, taken back, sorted as a transfer, or not one pay: the pl
   for (const amount of [650, 2600]) await shows(6, [deposit(6, amount)], PLAN, amount + ' is half or twice the plan');
   await shows(7, [deposit(5, 1337.40), deposit(6, 1290)], PLAN, 'two pay deposits for one payday');
   await shows(7, [deposit(5, 1337.40), deposit(6, 1337.40)], PLAN, 'two equal pay deposits for one payday');
-  await shows(13, [deposit(13, 1337.40)], PLAN, 'five business days after the payday');
+  // Changed expectation (#2509, owner, 2026-12-24): later than three business days, a pay counts once in the period it lands. Here that is its
+  // payday's own period, so it takes the plan's place. It was the plan, 3,614.42 and 2,932.06.
+  await shows(13, [deposit(13, 1337.40)], OVER, 'five business days after the payday');
   await shows(7, [deposit(6, 1337.40), deposit(6, 90, PAY, PAY, { label: 'Transfer' })], OVER, 'a transfer from the employer beside the pay');
 });
 
@@ -101,21 +103,22 @@ test('each payday has its own deposit: across a period edge, and two paydays in 
   // Payday Fri Oct 23, deposited on Thu Oct 22: the pay of the next period.
   const early = await read(13, [deposit(13, 1337.40)], 23);
   assert.deepEqual([early.period(PERIOD).income, early.period(NEXT).income], [ONE, 3651.82]);
-  // Paydays Mon Oct 12 and Wed Oct 21, one deposit each.
+  // Paydays Mon Oct 12 and Wed Oct 21, one deposit each. Changed expectation (#2509, owner, 2026-12-24, no. 2): on Oct 21 the wait for Oct 12 is
+  // over (Oct 15), so a pay that never came for it is planned no more. Each figure below without it is 1,300.00 lower than before.
   const two = (rows, first = 12, second = 21) => read(12, rows, first, w => {
     const [stream, rule] = [w.income.at(-1), w.identityRules.at(-1)], id = incomeRules[2].eventId;
     w.income.push({ ...stream, id, day: second });
     w.identityRules.push({ ...rule, eventId: id });
   });
   const figures = reading => [reading.period(PERIOD).income, reading.period(PERIOD).surplus];
-  assert.deepEqual(figures(await two([])), [4914.42, 4232.06], 'both planned at 1,300.00');
+  assert.deepEqual(figures(await two([])), [3614.42, 2932.06], 'only the second still planned at 1,300.00');
   assert.deepEqual(figures(await two([deposit(3, 1337.40)])), [4951.82, 4269.46], 'the first at its amount, the second planned');
-  assert.deepEqual(figures(await two([deposit(12, 1262.60)])), [4877.02, 4194.66], 'the second at its amount, the first planned');
+  assert.deepEqual(figures(await two([deposit(12, 1262.60)])), [3577.02, 2894.66], 'the second at its amount, the first not come');
   assert.deepEqual(figures(await two([deposit(3, 1337.40), deposit(12, 1262.60)])), [4914.42, 4232.06], 'each at its own amount');
   assert.deepEqual(figures(await two([deposit(3, 1337.40), deposit(12, 1337.40)])), [4989.22, 4306.86], 'two equal ones, one each');
   // Two deposits for the second payday never fill in for the first, and one that fits both paydays proves neither.
-  assert.deepEqual(figures(await two([deposit(11, 1337.40), deposit(12, 1290)])), [4914.42, 4232.06], 'two for one payday: both planned');
-  assert.deepEqual(figures(await two([deposit(8, 1337.40)], 15, 20)), [4914.42, 4232.06], 'one that fits Oct 15 and Oct 20: both planned');
+  assert.deepEqual(figures(await two([deposit(11, 1337.40), deposit(12, 1290)])), [3614.42, 2932.06], 'two for one payday: it stays planned, the first has not come');
+  assert.deepEqual(figures(await two([deposit(8, 1337.40)], 15, 20)), [3614.42, 2932.06], 'one that fits Oct 15 and Oct 20: the second still planned');
 });
 
 test('a pay that is already proven in Bills is not read again in the pay account', async () => {
