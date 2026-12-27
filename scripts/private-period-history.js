@@ -425,8 +425,12 @@ function isDate(value) {
 function finite(value) { return typeof value === 'number' && Number.isFinite(value); }
 // #2492: a card used in this period or the one before, whose bank feed last answered before the period's last day, may still
 // hold purchases of this period. Only a card with a proven feed day counts: one kept by hand has none and is never waited for.
+// A wait must not cost a purchase: a pending one of this period can post after payday, dated in the next period and unlinked,
+// and a later reading would lose it. While the reading holds one, nothing is waited for and it saves with what it has.
 function quietCard(packet, period, previousStart) {
   if (!previousStart || !Array.isArray(packet?.syncEvidence) || !Array.isArray(packet.transactions)) return false;
+  if (packet.transactions.some(tx => tx && tx.pending === true && Number(tx.amount) > 0
+      && tx.date >= period.start && tx.date <= period.end)) return false;
   return packet.syncEvidence.some(card => card?.role === 'revolving-credit' && card.syncEvidence === 'proven'
     && card.transactionSyncDay < period.end && packet.transactions.some(tx => tx && tx.atlasAccountId === card.id
       && tx.date >= previousStart && tx.date <= period.end));
