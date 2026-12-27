@@ -62,6 +62,8 @@ html.stack-view [data-boot-notice].note-box:not(.is-loading):not(.crit) > button
 html.stack-view body:has(> .app-release-notice) [data-boot-notice].note-box:not(.is-loading):not(.crit) {
   bottom: calc(170px + env(safe-area-inset-bottom, 0px));
 }
+/* While both can stand there, the end of the page has room to scroll its last card clear of them. */
+html.stack-view body:has(> .app-release-notice) .stack-root { padding-bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
 html.stack-view .stack-payday-marker { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
 html.stack-view .stack-payday-marker:empty { display: none; }
 html.stack-view .stack-root .stack-refresh,

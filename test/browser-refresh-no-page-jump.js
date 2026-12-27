@@ -133,6 +133,10 @@ async function run(browser) {
       return a.bottom <= b.top || a.right <= b.left;
     });
     assert.ok(apart, viewport.width + ': the two notices do not touch');
+    await toEnd();
+    const clear = await page.evaluate(sel => [...document.querySelectorAll(sel)].at(-1).getBoundingClientRect().bottom
+      <= document.querySelector('[data-boot-notice]').getBoundingClientRect().top, heads);
+    assert.ok(clear, viewport.width + ': at the end of the page the last card lies clear of both notices');
     assert.deepEqual(site.errors, []);
     await page.close();
   }
