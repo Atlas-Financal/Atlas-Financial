@@ -1322,8 +1322,10 @@ if (!isMainThread) {
     const signal = options.signal;
     if (signal?.aborted) return Promise.reject(unavailable('live-refresh-cancelled'));
     const unavailableDisplay = code => {
+      // No reading may begin now, for example while a save runs. The assistant gets what the page shows meanwhile: the newest picture also
+      // when a card is on hold in it, with that hold and its date, not an earlier one that may be many days old.
       const retained = retainedDisplay(canonical, env, null, { source: null, qualified: false,
-        checkedAt: null, attemptedAt: new Date(Date.now()).toISOString(), reason: code });
+        checkedAt: null, attemptedAt: new Date(Date.now()).toISOString(), reason: code }, true, true, 'pending');
       if (!retained) return Promise.reject(unavailable(code));
       try { options.onCheck?.({ ...retained.check, retained: true }); } catch (_) { /* Closed response. */ }
       servedPath('retained');
