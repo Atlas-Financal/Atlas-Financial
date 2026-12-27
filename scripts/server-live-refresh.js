@@ -1589,7 +1589,11 @@ if (!isMainThread) {
         });
     }
     if (pageRefresh) options.onBackgroundRefresh?.();
+    // The time of the last try places a kept picture in the calendar: after a payday it is the ended period's, never the new one's (#2513).
+    const triedAt = made => new Date(Math.max(Date.parse(made.attemptedAt) || 0, pageRefresh?.at || 0, retry?.at || 0)).toISOString();
     if (picture) {
+      const made = picture.current ? null : picture.data.liveOverlay.retainedRefresh?.attempt; // This answer's own copy, and its check.
+      if (made && (pageRefresh || retry)) made.attemptedAt = triedAt(made);
       options.onCheck?.(picture.current ? picture.check : { ...picture.check, retained: true });
       options.onServedPath?.(picture.current ? 'replay' : 'retained');
       logPageSlot(picture.pageSlot.slot, picture.pageSlot.reason,
@@ -1598,10 +1602,8 @@ if (!isMainThread) {
     }
     if (dated) {
       options.onDatedView?.();
-      // The time of the last try places it in the calendar: after a payday it is the ended period's, never the new one's.
       const { observedAt, attempt: made } = dated.data.liveOverlay.retainedRefresh;
-      const tried = Math.max(Date.parse(made.attemptedAt), pageRefresh?.at || 0, retry?.at || 0);
-      const attempt = { ...made, attemptedAt: new Date(tried).toISOString() };
+      const attempt = { ...made, attemptedAt: triedAt(made) };
       options.onCheck?.({ ...attempt, retained: true });
       options.onServedPath?.('retained');
       logPageSlot('newest', 'dated-view', attempt.reason, env);
