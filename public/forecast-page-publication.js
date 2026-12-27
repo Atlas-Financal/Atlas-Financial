@@ -611,7 +611,7 @@
       // The amount built from them is withheld below; only an independent proof may keep one.
       const heldPlanTerms = !actual && !planTerms && view.role === 'active' && !view.capturedClose
         ? planTermsUnderHold.get(view) || null : null;
-      const saved = actual || closedLessUnidentified(view, lastDaySurplus(view, stackSurplus(view, bills, planTerms || heldPlanTerms, payDownExtraCents(view, credit, result?.cardPurchaseCoverage)), opts), credit);
+      const saved = actual || closedLessUnidentified(view, lastDaySurplus(view, stackSurplus(view, bills, planTerms || heldPlanTerms, payDownExtraCents(view, credit, result?.cardPurchaseCoverage)), opts), credit, opts);
       const surplus = revisedBudget(view, saved, opts, asOf) || saved;
       // #1980: a card purchase Forecast cannot match holds the whole operating
       // answer. The page reaches this view only when no earlier reliable picture
@@ -873,7 +873,7 @@
       }
       // The closing period's saved Balance takes an unnamed payment off as its Surplus does (closedLessUnidentified).
       if (!actual && !independent && (view.role === 'active' || view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose
-          && !view.paydayTransferDate && coverageNow?.unassignedPaymentPeriod !== view.start) balanceLessUnidentified(view, credit, coverageNow);
+          && !view.paydayTransferDate && coverageNow?.unassignedPaymentPeriod !== view.start) balanceLessUnidentified(view, credit, coverageNow, opts);
       const closedBudget = savedBudgetFigures(view, opts);
       const budgetRows = budgetListRows(view);
       const categoryOverage = currentBudgetOverage(view, surplus, budgetRows);
@@ -937,16 +937,48 @@
   // closed period read this one total.
   // Not one from Savings: that was never this plan's cash (Amendment 3.11). The minimum stays held until the ledger names a card.
   // The Credit heading shows it all the same (`savingsToo`, Amendment 3.1-3).
-  function unidentifiedPaymentCents(credit, savingsToo = false) {
+  function unidentifiedPaymentCents(credit, savingsToo = false, view, opts) {
     const sum = rows => rows.filter(p => p?.amount > 0).reduce((total, p) => total + stackCents(p.amount), 0), rows = credit?.unconfirmedPayments || [];
-    return (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(rows)) - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings)));
+    const gross = (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(rows)) - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings)));
+    if (!(gross > 0) || !view?.lookback || view.capturedClose) return gross;
+    // #2586. Other spending may have deducted this debit already. Follow the
+    // payer's unique bank reference to the exact transaction Budget counted.
+    const other = view.householdBudget?.find(row => row.id === 'other-spending');
+    if (!other?.recon?.length || other.withheldReason || !Number.isFinite(other.hold) || other.hold < 0) return gross;
+    const transactions = currentPeriodActualsPacket(opts)?.transactions || [];
+    const used = new Set();
+    let included = 0;
+    for (const payment of rows) {
+      if (!(payment?.amount > 0) || payment.fromSavings) continue;
+      const ref = CardPeriodMovement.payerCoverageRefOf(payment);
+      const matches = ref && transactions.filter(tx => tx?.coverageRef === ref);
+      if (matches?.length !== 1) continue;
+      const [tx] = matches;
+      if (!tx.id || used.has(tx.id) || tx.pending !== false || tx.savingsPostingEvidence !== 'posted'
+          || tx.atlasAccountId !== BILLS_ACCOUNT_ID || tx.date !== payment.date || tx.amount !== payment.amount) continue;
+      if (!other.recon.some(row => row.reclassifiedCashDebit && row.id === tx.id && row.account === tx.atlasAccountId
+          && row.date === tx.date && row.pending === false && row.amount === tx.amount)) continue;
+      used.add(tx.id);
+      included += stackCents(tx.amount);
+    }
+    // A linked return can reduce the hold below the debit. In that case require
+    // the entire signed list to account for the hold before allowing the overlap.
+    if (!included || included > gross) return gross;
+    if (included > stackCents(other.hold)) {
+      const net = other.recon.reduce((n, row) => n + (Number.isFinite(row?.amount) ? stackCents(row.amount) : NaN), 0);
+      if (net !== stackCents(other.hold)) return gross;
+    }
+    return gross - included;
   }
   // TL D104/D107 (F2): a completed period's formula Surplus takes them off too, as the current period's does, so the close
   // saves it lower and never higher. A saved close, a posted payday transfer and a recorded snapshot are read as they stand.
-  function closedLessUnidentified(view, figure, credit) {
-    const cents = (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose && !figure.basis
-      && Number.isFinite(figure.amount) ? unidentifiedPaymentCents(credit) : 0;
-    return cents > 0 ? { ...figure, amount: (stackCents(figure.amount) - cents) / 100, trust: 'estimated', unassignedPayments: cents / 100 } : figure;
+  function closedLessUnidentified(view, figure, credit, opts) {
+    if (!(view.timelineRole === 'past' || view.lookback === true) || view.capturedClose || figure.basis
+        || !Number.isFinite(figure.amount) || !(unidentifiedPaymentCents(credit) > 0)) return figure;
+    const cents = unidentifiedPaymentCents(credit, false, view, opts);
+    // Counting the debit in Other does not establish which card received it.
+    return cents > 0 ? { ...figure, amount: (stackCents(figure.amount) - cents) / 100, trust: 'estimated', unassignedPayments: cents / 100 }
+      : { ...figure, trust: 'estimated' };
   }
   // Manual 17.1, Amendment 3.11: what was paid on a card beyond its purchases and minimum stays with that card. The Credit term takes it
   // once; here the card's own deduction (paidBeyond) and the two totals say so too. Display only, and only where the lines then add up to
@@ -978,14 +1010,15 @@
   // TL D125 (H1): while the card receipt is still pending no payment hold is open, so Balance After Deductions (and its two
   // aliases) had not taken the payment off as the Surplus does. With the hold open forecast-recommend already took it off once.
   // The part of the same payment the terms already carry as beyond the minimum is not taken off again.
-  function balanceLessUnidentified(view, credit, coverage) {
+  function balanceLessUnidentified(view, credit, coverage, opts) {
     const carried = payDownUnidentifiedCents(stackCents(view.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum || 0), credit, coverage, view);
-    const cents = Number.isFinite(view.balanceAfterDeductions) && view.balanceAfterDeductionsTrust !== 'unavailable'
-      ? unidentifiedPaymentCents(credit) - carried : 0;
+    if (!Number.isFinite(view.balanceAfterDeductions) || view.balanceAfterDeductionsTrust === 'unavailable'
+        || !(unidentifiedPaymentCents(credit) > carried)) return;
+    view.balanceAfterDeductionsTrust = 'estimated';
+    const cents = unidentifiedPaymentCents(credit, false, view, opts) - carried;
     if (!(cents > 0)) return;
     const less = value => (stackCents(value) - cents) / 100;
     for (const key of ['balanceAfterDeductions', 'afterHouseholdBudget', 'predictedEndingBalance']) if (Number.isFinite(view[key])) view[key] = less(view[key]);
-    view.balanceAfterDeductionsTrust = 'estimated';
     const terms = view.predictedEndingBalanceTerms;
     const term = view.role === 'active' ? 'heldOutflowSpending' : 'manualCardPaymentBeyondMinimum'; // a close keeps it as card money, which withEarlyPaid reads
     if (Number.isFinite(terms?.balanceAfterDeductions)) view.predictedEndingBalanceTerms = { ...terms,
