@@ -453,8 +453,8 @@
           + '><span><b class="sc-n">' + esc(i.label) + '</b></span>' + spentLine + (target ? RCV : '') + '</li>';
       }
       if (funded == null) {
-        // The sheet may publish Spent and a same-roster Goal even when Funded is withheld.
-        var sheetGoal = facts?.plannedText ?? money(sheetDetail?.goalDisplay?.plannedCost);
+        // The sheet may publish Spent and a same-roster Goal even when Funded is withheld, and it does for a goal wholly spent earlier.
+        var sheetGoal = facts?.plannedText ?? money(sheetDetail?.goalDisplay?.plannedCost ?? facts?.spentOutGoal);
         var spentOfGoal = sheetDetail && !facts?.mixedRoster && facts?.spentText != null && sheetGoal != null
           ? facts.spentText + ' spent of ' + sheetGoal : null;
         return row(i.label, null, null, null, null, target, false,

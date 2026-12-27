@@ -195,6 +195,24 @@
       }).join('') + '</ul>' : '');
   }
 
+  // Goal: the planned cost Forecast publishes for the item (fundingBasis, #2249). An item with no tagged spending has no spend to
+  // shrink its need, so its goal is the one its card row carries. A tagged item with no published planned cost has no goal
+  // here: a dash, never the remaining need (which falls as Spent rises) and never a figure the page works out.
+  // A mixed group prints the page-only open-member Goal (goalDisplay, #2409), withheld when unknown; the shared fundingBasis is untouched.
+  // CR1/SCR1: the known original goal shows even when fundingBasis is absent (withheld
+  // tally, pending movement, completed goal): fall back to the item's already-published
+  // original/completed planned cost. Dependent amounts (Funded/Remaining) keep withholds.
+  function savingsGoal(item) {
+    const original = item.commitmentCost?.originalCost;
+    return item.goalDisplay ? item.goalDisplay.plannedCost
+      : num(item.fundingBasis?.plannedCost) ? item.fundingBasis.plannedCost
+      : original?.status === 'known' && num(original.amount) ? original.amount
+      : num(item.completed?.plannedCost) ? item.completed.plannedCost
+      : (ctx.data?.plan?.commitments || []).filter(entry => entry && (entry.id === item.key || entry.id === item.id
+          || entry.id === String(item.key || '').replace(/^commitment:/, '')))
+          .map(entry => entry.amount).find(num);
+  }
+
   function spentGoalLabel(item, spend) {
     const goal = item.spentGoal?.plannedCost;
     if (item.goalDisplay?.sameRoster === false || spend?.status !== 'known' || spend.retainedAsOf
@@ -237,21 +255,7 @@
     const savings = v.stackSummary.savingsAtBalance || v.stackSummary.savings;
     const funds = item.itemFunding ? item.itemFunding.funded.amount : savings.items.find(entry => entry.id === item.key)?.saved;
     const planned = cost.originalCost?.status === 'known' ? cost.originalCost.amount : null;
-    // Goal: the planned cost Forecast publishes for the item (fundingBasis, #2249). An item with no tagged spending has no spend to
-    // shrink its need, so its goal is the one its card row carries. A tagged item with no published planned cost has no goal
-    // here: a dash, never the remaining need (which falls as Spent rises) and never a figure the page works out.
-    // A mixed group prints the page-only open-member Goal (goalDisplay, #2409), withheld when unknown; the shared fundingBasis is untouched.
-    // CR1/SCR1: the known original goal shows even when fundingBasis is absent (withheld
-    // tally, pending movement, completed goal): fall back to the item's already-published
-    // original/completed planned cost. Dependent amounts (Funded/Remaining) keep withholds.
-    const goal = item.goalDisplay ? item.goalDisplay.plannedCost
-      : num(item.fundingBasis?.plannedCost) ? item.fundingBasis.plannedCost
-      : num(planned) ? planned
-      : num(item.completed?.plannedCost) ? item.completed.plannedCost
-      : (ctx.data?.plan?.commitments || []).filter(entry => entry && (entry.id === item.key || entry.id === item.id
-          || entry.id === String(item.key || '').replace(/^commitment:/, '')))
-          .map(entry => entry.amount).find(num)
-      ?? savings.items.find(entry => entry.id === item.key)?.needed;
+    const goal = savingsGoal(item) ?? (item.goalDisplay ? null : savings.items.find(entry => entry.id === item.key)?.needed);
     const goalRow = row('Goal', num(goal) ? txMoney(goal) : '\u2014');
     const spend = spendOf(item);
     const members = spend?.status === 'known' ? '' : item.memberDetails.map(member =>
@@ -304,6 +308,7 @@
     // Absent means unknown, never unfunded. Passed through as published; the page does no arithmetic on it.
     const basis = item.fundingBasis && num(item.fundingBasis.plannedCost) && typeof item.fundingBasis.funded === 'boolean'
       ? item.fundingBasis : null;
+    const goal = savingsGoal(item);
     return { funding: share, fundingText: share == null ? null : txMoney(share),
       spent, spentText: spent == null ? null : txMoney(spent),
       retainedAsOf, retainedText: retainedAsOf ? txMoney(known) + ' · as of ' + date(retainedAsOf) : null,
@@ -311,6 +316,8 @@
       basisFunded: basis ? basis.funded : null,
       exceedsGoal: !!basis && spent != null && spent > basis.plannedCost,
       plannedText: basis ? (item.goalDisplay ? (num(item.goalDisplay.plannedCost) ? txMoney(item.goalDisplay.plannedCost) : null) : txMoney(basis.plannedCost)) : null,
+      // #2515: the Goal the sheet prints for a goal that is wholly spent. Once its period has ended Forecast publishes no basis for it.
+      spentOutGoal: spent != null && num(goal) && goal > 0 && spent >= goal ? goal : null,
       // The open Goal and the whole-group Spent are different rosters when a sibling left the Goal: the caption never pairs them.
       mixedRoster: !!(item.goalDisplay && item.goalDisplay.sameRoster === false),
       spentGoalLabel: basis ? spentGoalLabel(item, spend) : null,
