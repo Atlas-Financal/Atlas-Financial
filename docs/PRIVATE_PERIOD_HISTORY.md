@@ -618,7 +618,8 @@ in Render); merging it activates nothing.
   aborted at once.
   In-process, it shares the one-session gate with
   the archive read and the capture-on-refresh writer; when the session is busy,
-  the tick skips. While an attempt runs (at most a few minutes) the page's
+  or a refresh runs, the tick skips and looks again every 30 seconds until its
+  window closes. While an attempt runs (at most a few minutes) the page's
   archive read skips too.
 - It logs fixed codes only:
   `{"type":"period-history-auto-capture","closing":<code>,"provider":<bool>}`.
