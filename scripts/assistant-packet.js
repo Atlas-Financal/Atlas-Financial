@@ -827,9 +827,15 @@ function projectSavingsItems(data, advice) {
         Number.isFinite(entry?.amount) && [detail.key, detail.key.replace(/^commitment:/, '')].includes(entry.id))?.amount,
       (view.stackSummary.savingsAtBalance || savings).items.find(entry => entry.id === id)?.needed].find(Number.isFinite);
     const spend = detail && Forecast.savingsLinkTarget.displaySpend(detail, Forecast.budgetAsOf(data), data.liveOverlay);
-    const spent = spend?.status === 'known' && Number.isFinite(spend.amount)
-      ? { status: 'known', amount: spend.amount,
-        ...(spend.retainedAsOf ? { retainedAsOf: spend.retainedAsOf } : {}) }
+    // Spent is the one the goal's sheet and row print (stack-sheet.js spendOf, same guards, #2527): the tagged tally and the purchases tied to
+    // the goal by category only. A withheld or dated tally stays as published; a yearly-bill or reserve item keeps its sheet-only tally.
+    const byCategory = /^(?:commitment|group):/.test(detail?.key) && spend?.status !== 'withheld' && !spend?.retainedAsOf
+      ? Forecast.savingsLinkTarget.categoryOnlySpend(detail, data) : null;
+    const spentAmount = !byCategory ? spend?.amount : spend?.status !== 'known' ? byCategory.cents / 100
+      : Number.isFinite(spend.amount) ? (Math.round(spend.amount * 100) + byCategory.cents) / 100 : null;
+    const spent = (byCategory || spend?.status === 'known') && Number.isFinite(spentAmount)
+      ? { status: 'known', amount: spentAmount,
+        ...(spend?.retainedAsOf ? { retainedAsOf: spend.retainedAsOf } : {}) }
       : { status: spend?.status === 'withheld' ? 'withheld' : 'unpublished', amount: null };
     // The sheet exposes Remaining alongside known or withheld Spent, not on the Paid path.
     const remaining = !detail?.ownerPaid && (spend?.status === 'known' || spend?.status === 'withheld')

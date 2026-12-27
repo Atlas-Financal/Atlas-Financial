@@ -202,20 +202,20 @@
     return spend.amount > goal ? 'Over goal' : 'Spent';
   }
 
+  // CORE1-r4 R17 (G1): the goal's category-only purchases join its list and Spent (display only). A withheld tagged tally stays
+  // withheld; a known one adds them; a goal with no tagged tally shows them alone. The sheet and the goal's row read this one Spent (#2527).
+  function spendOf(row) {
+    const F = ctx.Forecast, asOf = F?.budgetAsOf(ctx.data);
+    const spend = F?.savingsLinkTarget?.displaySpend(row, asOf, ctx.data?.liveOverlay);
+    const extra = F?.savingsLinkTarget?.categoryOnlySpend?.(row, ctx.data);
+    if (!extra || spend?.status === 'withheld' || spend?.retainedAsOf) return spend;
+    if (spend?.status === 'known' && num(spend.amount)) {
+      return { ...spend, amount: (Math.round(spend.amount * 100) + extra.cents) / 100, recon: [...(spend.recon || []), ...extra.recon] };
+    }
+    return spend?.status === 'known' ? spend : { status: 'known', amount: extra.cents / 100, recon: extra.recon };
+  }
+
   function savingsHtml(item, v) {
-    const F = ctx.Forecast, overlay = ctx.data?.liveOverlay;
-    const asOf = F?.budgetAsOf(ctx.data);
-    // CORE1-r4 R17 (G1): the goal's category-only purchases join its list and Spent (display only). A withheld tagged tally stays
-    // withheld; a known one adds them; a goal with no tagged tally shows them alone.
-    const spendOf = row => {
-      const spend = F?.savingsLinkTarget?.displaySpend(row, asOf, overlay);
-      const extra = F?.savingsLinkTarget?.categoryOnlySpend?.(row, ctx.data);
-      if (!extra || spend?.status === 'withheld' || spend?.retainedAsOf) return spend;
-      if (spend?.status === 'known' && num(spend.amount)) {
-        return { ...spend, amount: (Math.round(spend.amount * 100) + extra.cents) / 100, recon: [...(spend.recon || []), ...extra.recon] };
-      }
-      return spend?.status === 'known' ? spend : { status: 'known', amount: extra.cents / 100, recon: extra.recon };
-    };
     const displayName = tx => {
       const payee = tx.displayedPayee || tx.originalMerchant || '';
       const label = window.DisplayName ? window.DisplayName.displayName(tx, payee) : payee;
@@ -280,11 +280,10 @@
   }
 
   // The row line of a savings item with tagged spending, from the very figures savingsHtml prints for Funded and Spent (the
-  // same itemFunding and displaySpend, to the cent), so the row and its sheet cannot disagree (#2181). A proved zero is a figure.
+  // same itemFunding and spendOf, to the cent), so the row and its sheet cannot disagree (#2181). A proved zero is a figure.
   function savingsRowLine(item) {
-    const F = ctx.Forecast, overlay = ctx.data?.liveOverlay;
-    if (!item || item.ownerPaid || !item.itemFunding || !F?.savingsLinkTarget?.displaySpend) return null;
-    const spend = F.savingsLinkTarget.displaySpend(item, F.budgetAsOf(ctx.data), overlay);
+    if (!item || item.ownerPaid || !item.itemFunding || !ctx.Forecast?.savingsLinkTarget?.displaySpend) return null;
+    const spend = spendOf(item);
     if (spend?.status !== 'known' || !num(spend.amount) || spend.amount < 0) return null;
     const share = num(item.itemFunding.funded.amount) ? item.itemFunding.funded.amount : null;
     const funded = share == null ? '—' : txMoney(share);
@@ -294,15 +293,14 @@
   }
 
   // #2248 (Dale, 2026-12-07): the two published figures a Funded item's row prints under its badge, from the very figures
-  // savingsHtml prints for Funded and Spent (the same itemFunding and displaySpend), no arithmetic and no invented zero.
+  // savingsHtml prints for Funded and Spent (the same itemFunding and spendOf), no arithmetic and no invented zero.
   // funding: the sheet's Funded (null where the sheet has a dash). spent: the ledger's published Spent, a published zero
   // included (a retained one too, as the sheet prints it), or null when it is withheld or unpublished. Null without tagged spending.
   function savingsRowFacts(item) {
-    const F = ctx.Forecast, overlay = ctx.data?.liveOverlay;
     // An owner-closed goal (completed) has no funding but carries the same published Spent the sheet prints.
     const ownerDone = !!item && item.ownerPaid === true && !!item.completed;
-    if (!item || (item.ownerPaid && !ownerDone) || (!item.itemFunding && !ownerDone) || !F?.savingsLinkTarget?.displaySpend) return null;
-    const spend = F.savingsLinkTarget.displaySpend(item, F.budgetAsOf(ctx.data), overlay);
+    if (!item || (item.ownerPaid && !ownerDone) || (!item.itemFunding && !ownerDone) || !ctx.Forecast?.savingsLinkTarget?.displaySpend) return null;
+    const spend = spendOf(item);
     const share = item.itemFunding && num(item.itemFunding.funded.amount) ? item.itemFunding.funded.amount : null;
     const known = spend?.status === 'known' && num(spend.amount) && spend.amount >= 0 ? spend.amount : null;
     // A retained earlier Spent is not the current one: it carries its date (the sheet's '· as of <date>') and is never
