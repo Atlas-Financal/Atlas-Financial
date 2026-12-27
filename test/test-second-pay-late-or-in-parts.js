@@ -14,6 +14,8 @@
  *   Second pay S: first period 1,000 + S - 400 running, 1,000 + S - 150 finished. Second period 1,000 - 400 = 600, finished 1,000.
  *   S = 700: 1,300 and 1,550. 640: 1,240 and 1,490. 300: 900 and 1,150. None: 600 and 850. 640 in parts: 1,490.
  *   100: 950 finished. 200 + 150: 1,200. 440 + 100: 1,390. 640 + 200: 1,690, but saved at 1,490 on the first, which is within the tenth.
+ *   1,500 planned (rule 10, parts into more than one account): 1,100 + 400 = 1,500, so 2,100 running and 2,350 finished. 1,100 + 340: 1,000 + 1,440
+ *   - 150 = 2,290 after the wait, and 700 + 400: 1,000 + 1,100 - 150 = 1,950. 1,500 and a further 400: 1,000 + 1,900 = 2,900, so 2,500 and 2,750.
  *   700 paid and taken back: the 700 out is spent beside the 150, 850 in all, more than 400: 1,700 - 850 = 850 both times.
  *   700 in the second period: 1,300 and 1,700. 640 there: 1,240 and 1,640. 100 there: 700 and 1,100.
  * `node test/test-second-pay-late-or-in-parts.js [part of a name]` */
@@ -22,7 +24,8 @@ const { pay, atSource, stranger, moved, shop, row, addDays, WHO } = T;
 
 const OCT = { start: '2026-10-09', payday: '2026-10-16', plan: 700 }, YEAR = { start: '2026-12-18', payday: '2026-12-31', plan: 700 };
 const JAN = { start: '2027-01-01', payday: '2027-01-15', plan: 700, spent: [] };
-const PARTS = { plan: 300 };
+const PARTS = { plan: 300 }, SPLIT = { start: '2026-12-18', payday: '2026-12-31', plan: 1500, reserve: true }; // Savings is a reserve account
+const own = (account, date, amount) => row(account, date, -amount, WHO, 'Payroll'); // the payer, straight into another own account
 const WAIT = 'waits'; // no save yet
 // Per day: [first period on the page, saved by refresh, saved by timer, second period on the page, saved by refresh, saved by timer]
 const run = (one, two = 600) => [one, WAIT, WAIT, two, WAIT, WAIT];
@@ -71,6 +74,28 @@ const CASES = [
     { '2027-01-01': open(900), '2027-01-06': open(900), '2027-01-07': over(1050, 600), '2027-01-15': done(1050, 1000) }],
   ['the rest after the wait, in the pay account', { ...YEAR, ...PARTS, rows: [atSource('2026-12-31', 200), atSource('2027-01-07', 100)] },
     { '2027-01-06': open(900), '2027-01-07': over(1050, 700), '2027-01-15': done(1050, 1100) }],
+  // Parts into more than one own account (#2621, 8129374657): the plan never stands beside a part that is already there.
+  ['1,100 into Bills and 400 straight into Savings', { ...SPLIT, rows: [pay('2026-12-31', 1100), own('savings', '2026-12-31', 400)] },
+    { '2026-12-31': run(2100), '2027-01-01': over(2350, 600), '2027-01-07': over(2350, 600), '2027-01-15': done(2350, 1000) }],
+  ['1,100 into Bills and 400 into Weekly, moved to Bills later', { ...SPLIT, rows: [pay('2026-12-31', 1100), own('weekly', '2026-12-31', 400),
+    row('weekly', '2027-01-02', 400, 'QX741 TFR-TO', 'Transfer'), row('bills', '2027-01-02', -400, 'QX741 TFR-FR', 'Transfer')] },
+    { '2026-12-31': run(2100), '2027-01-01': over(2350, 600), '2027-01-04': over(2350, 600), '2027-01-15': done(2350, 1000) }],
+  ['the part in Savings a business day later', { ...SPLIT, rows: [pay('2026-12-31', 1100), own('savings', '2027-01-04', 400)] },
+    { '2026-12-31': run(2100), '2027-01-01': open(2100), '2027-01-04': over(2350, 600), '2027-01-15': done(2350, 1000) }],
+  ['the part in Savings first', { ...SPLIT, rows: [own('savings', '2026-12-31', 400), pay('2027-01-04', 1100)] },
+    { '2026-12-31': run(2100), '2027-01-01': open(2100), '2027-01-04': over(2350, 600), '2027-01-15': done(2350, 1000) }],
+  ['1,100 into the pay account, moved on later, and 400 into Savings', { ...SPLIT, rows: [atSource('2026-12-31', 1100), ...moved('2027-01-02', 1100), own('savings', '2026-12-31', 400)] },
+    { '2026-12-31': run(2100), '2027-01-01': over(2350, 600), '2027-01-04': over(2350, 600), '2027-01-15': done(2350, 1000) }],
+  ['1,100 into Bills and 400 into the pay account, moved on later', { ...SPLIT, rows: [pay('2026-12-31', 1100), atSource('2026-12-31', 400), ...moved('2027-01-04', 400)] },
+    { '2026-12-31': run(2100), '2027-01-01': over(2350, 600), '2027-01-04': over(2350, 600), '2027-01-15': done(2350, 1000) }],
+  ['the whole pay straight into Savings', { ...SPLIT, rows: [own('savings', '2026-12-31', 1500)] },
+    { '2026-12-31': run(2100), '2027-01-01': over(2350, 600), '2027-01-15': done(2350, 1000) }],
+  ['1,100 into Bills and 340 into Savings, nothing more', { ...SPLIT, rows: [pay('2026-12-31', 1100), own('savings', '2026-12-31', 340)] },
+    { '2026-12-31': run(2100), '2027-01-06': open(2100), '2027-01-07': over(2290, 600), '2027-01-15': done(2290, 1000) }],
+  ['700 into Bills and 400 into Savings, nothing more', { ...SPLIT, rows: [pay('2026-12-31', 700), own('savings', '2026-12-31', 400)] },
+    { '2026-12-31': run(2100), '2027-01-06': open(2100), '2027-01-07': over(1950, 600), '2027-01-15': done(1950, 1000) }],
+  ['as it was: the whole pay into Bills and a further 400 into Savings', { ...SPLIT, rows: [pay('2026-12-31', 1500), own('savings', '2026-12-31', 400)] },
+    { '2026-12-31': run(2500), '2027-01-01': over(2750, 600), '2027-01-15': done(2750, 1000) }],
   // 2. Within a tenth.
   ['640 for 700', { ...OCT, rows: [pay('2026-10-16', 640)] }, { '2026-10-16': run(1240), '2026-10-23': over(1490, 600), '2026-11-06': done(1490, 1000) }],
   ['640 for 700 after the year-end', { ...YEAR, rows: [pay('2027-01-04', 640)] },

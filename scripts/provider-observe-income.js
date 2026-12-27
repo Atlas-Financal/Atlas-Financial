@@ -110,6 +110,8 @@ function payWaitDays(left, right) {
 // 9. The owner's rule in 1 stands (tech lead, 2026-12-27): one amount within its dollars and days is the pay whoever sent it, and it counts
 //    with its planned payday too. The payer's own deposit beats a stranger's. Further off plan, half to twice, an unknown sender proves
 //    nothing: the plan stands while the wait runs, and after it the amount counts nowhere and holds no close (owner, 2026-12-24, no. 4).
+// 10. Added on 2026-12-27 (#2621, 8129374657): a payday not settled in Bills or in the pay account also takes what its payer put straight
+//     into another account of the household, by name. It counts with that payday, never beside a plan that still holds it, and links nothing.
 const PAYER_AMOUNT_FLOOR = 0.5;
 const PAYER_AMOUNT_CEILING = 2;
 const WHOLE_PAY_SHARE = 0.9;
@@ -118,7 +120,8 @@ function readSecondPay(input, rules) {
   const read = { hits: [], landed: new Map(), receipts: [] };
   const inBills = nearPaydaySalaryCandidates(input, rules);
   const atSource = nearPaydaySalaryCandidates(input, rules, true);
-  const rows = inBills.concat(atSource);
+  const elsewhere = nearPaydaySalaryCandidates(input, rules, false, true).filter(row => salaryPayee(row.tx, row.rule));
+  const rows = inBills.concat(atSource, elsewhere);
   if (!rows.length) return read;
   const idCount = new Map();
   for (const tx of input.transactions) {
@@ -192,6 +195,11 @@ function readSecondPay(input, rules) {
       const same = moves.filter(row => row.amount === amount), carried = same.filter(take);
       if (carried.length === same.length || new Set(same.map(row => period(row.tx.date))).size === 1) proven.push(...carried);
     }
+    const enough = Math.abs(Number(payday.event.amount)) * WHOLE_PAY_SHARE - IDENTITY_AMOUNT_EPSILON;
+    const settled = inBills.filter(row => near(row, payday) && onPlan(row, payday)).concat(proven, atSource.filter(row => near(row, payday)))
+      .some(row => onPlan(row, payday) || Math.abs(row.amount) >= enough);
+    const beside = settled ? [] : elsewhere.filter(whole);
+    if (beside.length) return [payday, proven.concat(beside)];
     // One deposit on plan follows the owner's near-amount rule. Several from the payer are all money received.
     return [payday, proven.length > 1 || proven.some(row => !onPlan(row, payday)) ? proven : []];
   }));
@@ -211,8 +219,8 @@ function readSecondPay(input, rules) {
     // source once all together reach the plan. Before that the plan holds them. After the wait every proven deposit counts there.
     const parts = !waitOpen && known.length !== 1 || waiting.length + proven.length > 1 && paid.length === waiting.length
       && !waiting.some(row => settles(Math.abs(row.amount))) ? paid : [];
-    const stillThere = uncarried(parts, proven), reached = total(proven) + total(stillThere) >= planned - IDENTITY_AMOUNT_EPSILON;
-    const whole = row => proven.length === 1 && onePay(row) && (settles(Math.abs(row.amount)) || !stillThere.length);
+    const stillThere = uncarried(parts, proven.filter(row => !elsewhere.includes(row))), reached = total(proven) + total(stillThere) >= planned - IDENTITY_AMOUNT_EPSILON;
+    const whole = row => proven.length === 1 && !elsewhere.includes(row) && onePay(row) && (settles(Math.abs(row.amount)) || !stillThere.length);
     const nearPlan = inBills.filter(row => near(row, payday) && !provenTx.has(row.tx) && onPlan(row, payday));
     const fits = proven.length ? proven.filter(whole) : nearPlan.some(row => row.salaryEvidence) ? nearPlan.filter(row => row.salaryEvidence) : nearPlan;
     const fitsAnother = row => paydays.some(other => other !== payday && inReach(row, other) && onPlan(row, other));
@@ -235,7 +243,8 @@ function readSecondPay(input, rules) {
     if (!waitOpen && !proven.length && !fits.length && !known.length && !paid.length) for (const row of inBills.filter(looksLikePay)) {
       if (!read.landed.has(row.tx)) read.landed.set(row.tx, { event, whole: true, covered: false, unproven: true });
     }
-    const covered = !REST_STAYS_PLANNED || total(proven) >= planned - IDENTITY_AMOUNT_EPSILON;
+    const covered = !REST_STAYS_PLANNED || total(proven) >= planned - IDENTITY_AMOUNT_EPSILON
+      || proven.length === 1 && !stillThere.length && settles(total(proven));
     if (!fits.length) for (const row of proven) read.landed.set(row.tx, { event, whole: false, covered, atPayday: true });
     // Known at the source and not proven in Bills: income only. A later move into Bills that proves nothing changes nothing:
     // the deposit at the source still stands. One already carried into Bills is never read again here.
@@ -374,7 +383,8 @@ function equalDebitLookup(transactions, posted) {
 // reimbursement, coaching or business mark; no non-salary income category; no other credit rule's identity; no
 // internal household move; a transfer only from the rule's salary source). One home for those exclusions: the
 // matcher adds the owner's window, and the early plain-credit hold (futureIncomeUncertainty) reads the same pairs.
-function nearPaydaySalaryCandidates(input, rules, sourceOnly = false) {
+// `elsewhere` reads the same credits on the household's other own accounts instead.
+function nearPaydaySalaryCandidates(input, rules, sourceOnly = false, elsewhere = false) {
   const window = input && input.transactionWindow;
   if (!window || window.complete !== true || !parseIsoDate(window.startDate) || !parseIsoDate(window.endDate)) return [];
   const near = (rules || []).filter(nearPaydayRule);
@@ -418,13 +428,13 @@ function nearPaydaySalaryCandidates(input, rules, sourceOnly = false) {
         || tx.excludeFromTotals === true || /transfer|refund|reversal|reimburs/i.test(tx.kind || '')
         || tx.isGroup || tx.parentId != null || tx.splitIdentity || tx.coverageCurrencyConflict
         || tx.date < window.startDate || tx.date > window.endDate || tx.date > input.asOf) continue;
-    } else if (!mapping || !mapping.canonical || mapping.atlasRole !== 'household-cash') continue;
+    } else if (!mapping?.canonical || !(elsewhere ? householdRole(mapping) : mapping.atlasRole === 'household-cash')) continue;
     if (!salaryDescriptionEligible(tx)) continue;
     if (others.some(rule => ruleMatchesTransactionIdentity(tx, rule))) continue;
     for (const rule of near) {
       if (sourceOnly) {
         if (ruleCounterpartExternalId(rule) !== mappingExternalId(mapping)) continue;
-      } else if (mapping.canonical.id !== rule.atlasAccountId) continue;
+      } else if ((mapping.canonical.id === rule.atlasAccountId) === elsewhere) continue;
       if (internalMove(tx, amount, rule.postingBusinessDays)) continue;
       if (transactionIsTransfer(tx) && !transferFromSalarySource(tx, amount, rule.postingBusinessDays, rule)) continue;
       if (rulePayeeExcludePatterns(rule).some(pattern => anyIdentityFieldMatches(identityPayeeFields(tx), pattern)
