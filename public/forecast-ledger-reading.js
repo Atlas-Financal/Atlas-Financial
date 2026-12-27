@@ -1908,14 +1908,19 @@
 
   // Debits out of Bills that pay a bill a second time (#2505, #2548): the reading names exactly one bill on them, another
   // transaction is that bill's payment in full, and the money left no more than 15 days after the due date already paid (a later
-  // one is nearer the next due date). Known by the shop alone, only the same amount counts. A credit of that amount to Bills,
-  // filed the same way and dated since the bill was paid, gives one of them back. Parts of one payment are its own
-  // transactions; a card charge never left Bills.
+  // one is nearer the next due date). Known by the shop alone, only the same amount counts. Parts of one payment are its own
+  // transactions; a card charge never left Bills. In doubt it is no repeat: money into any of the household's cash accounts,
+  // dated since the bill was paid, that is exactly that amount (alone or in parts) and is neither a matched pay or bill nor one
+  // side of a transfer between its own accounts, may be that payment coming back. Each such credit answers for one.
   function repeatBillPaymentIds(packet, plan) {
     const out = new Set(), taken = new Set();
     const rows = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
     const paid = packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : [];
     const cents = value => Math.round(Number(value) * 100);
+    const explained = new Set(paid.flatMap(entry => [entry?.transactionId, ...(entry?.transactionIds || [])]).map(String));
+    const moved = pairHouseholdInternalMovements(rows).byTxId;
+    const loose = rows.filter(row => row && row.accountRole === 'household-cash' && Number(row.amount) < 0
+      && !explained.has(String(row.id)) && !moved.has(String(row.id)));
     for (const tx of rows) {
       if (tx?.atlasAccountId !== 'chequing-a' || !(Number(tx.amount) > 0) || tx.id == null || tx.representedBill !== false
           || tx.billNames?.length !== 1 || tx.billNameOnly === true || tx.pendingPostedDuplicate || tx.pendingPostedAmbiguous) continue;
@@ -1931,9 +1936,15 @@
       });
       if (!first) continue;
       const since = [first.postedOn || first.date, tx.date].sort()[0];
-      const back = rows.find(row => row && !taken.has(row) && row.atlasAccountId === tx.atlasAccountId && !row.isIncome
-        && row.date >= since && row.categoryLabel === tx.categoryLabel && cents(row.amount) === -cents(tx.amount));
-      if (back) taken.add(back);
+      // The credits not yet answering for another repeat that add up to this one, to the cent.
+      const target = cents(tx.amount), sums = new Map([[0, []]]);
+      for (const row of loose) {
+        const value = -cents(row.amount);
+        if (taken.has(row) || row.date < since || !(value > 0)) continue;
+        for (const [sum, used] of [...sums]) if (sum + value <= target && !sums.has(sum + value)) sums.set(sum + value, [...used, row]);
+      }
+      const back = sums.get(target);
+      if (back) back.forEach(row => taken.add(row));
       else out.add(String(tx.id));
     }
     return out;

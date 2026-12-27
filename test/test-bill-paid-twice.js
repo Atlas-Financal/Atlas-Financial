@@ -66,3 +66,26 @@ test('no tie on the second payment, or money back: as before', () => {
 test('a tied second payment counts while it is still pending, as it will once posted', () => {
   assert.deepEqual(read([paid(ONE, 120, 'note'), paid(TWO, 120, 'note', { pending: true })]), [560, 760]);
 });
+
+test('money back that could be the second payment leaves the reading as it was, however it is filed', () => {
+  const twice = [paid(ONE, 120, 'note'), paid(TWO, 120, 'note')];
+  const back = (amount, extra) => ({ account: 'chequing-a', amount: -amount, date: '2026-10-31', payee: 'Invented refund', category: 'Utilities', ...extra });
+  for (const [name, credits] of [
+    ['as the payment was filed', [back(120)]],
+    ['with no category', [back(120, { category: undefined })]],
+    ['as Groceries', [back(120, { category: 'Groceries' })]],
+    ['on the Weekly account', [back(120, { account: 'chequing-b' })]],
+    ['in two halves', [back(60), back(60, { date: '2026-11-01' })]],
+  ]) assert.deepEqual(read([...twice, ...credits]), [680, 760], name);
+});
+
+test('money that cannot be the second payment does not switch it off', () => {
+  const twice = [paid(ONE, 120, 'note'), paid(TWO, 120, 'note')];
+  // The pay of 1,000 is in every one of these readings.
+  const refund = { account: 'chequing-a', amount: -35, date: '2026-10-31', category: 'Groceries', payee: 'Invented grocer' };
+  assert.equal(read([...twice, refund])[0], 560, 'an unrelated refund of another amount');
+  assert.equal(read([...twice, { ...refund, amount: -120, date: '2026-10-27' }])[0], 560, 'money in before the bill was paid');
+  assert.equal(read([...twice,
+    { account: 'chequing-b', amount: 120, date: '2026-10-31', payee: 'TV195 TFR-TO C/C', category: 'Transfer' },
+    { account: 'chequing-a', amount: -120, date: '2026-10-31', payee: 'TV195 TFR-FR C/C', category: 'Transfer' }])[0], 560, 'moved between the household accounts');
+});
