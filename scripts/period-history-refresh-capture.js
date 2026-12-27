@@ -93,7 +93,9 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
   }
   const closed = rows.filter(row => row.kind === 'closing');
   const complete = content => content.sourceCompleteness?.status === 'complete';
-  const saves = content => !closed.some(row => samePeriod(row, content.period) && !(complete(content) && History.closeNotFinal(row)));
+  // One that lacks only its Surplus (#2561) may still have it filled in; the store decides whether this reading may.
+  const open = row => History.closeNotFinal(row) || row.surplusMissing === true;
+  const saves = content => !closed.some(row => samePeriod(row, content.period) && !(complete(content) && open(row)));
   const finalEnds = new Set(closed.filter(row => !History.closeNotFinal(row)).map(row => row.period.end));
   function noteFinal(outcome, content) {
     if ((outcome === 'appended' || outcome === 'duplicate') && !History.closeNotFinal(content)) finalEnds.add(content.period.end);
@@ -109,7 +111,7 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
     let listedOnly = null;
     if (olderCheck?.tracked && olderCheck.period.end < after.start
       && !earlier.some(period => period.end === olderCheck.period.end)) earlier.unshift(listedOnly = olderCheck.period);
-    const due = earlier.filter(period => !closed.some(row => samePeriod(row, period) && !History.closeNotFinal(row)));
+    const due = earlier.filter(period => !closed.some(row => samePeriod(row, period) && !open(row)));
     const missing = due.filter(period => !closed.some(row => samePeriod(row, period)));
     const inTurn = (list, every) => list.length ? [list[Math.floor(now().getTime() / every) % list.length]] : [];
     const protectedPeriod = due.find(period => olderCheck?.tracked && period.end === olderCheck.period.end);
