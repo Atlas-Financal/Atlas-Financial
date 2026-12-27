@@ -553,6 +553,21 @@ function watchStackableTables() {
   }).observe(document.body, { childList: true, subtree: true });
 }
 
+// Going Back, a browser may read this page anew but take its scripts from its own store without asking (#2512). They are
+// then of the release of the last load that did ask. When that is not this page's release, the page is loaded once more
+// before it reads or shows anything: a reload asks about every script, so page and scripts are of one release.
+function reloadsForItsScripts() {
+  try {
+    const release = / ([0-9a-f]{7})$/i.exec(document.querySelector('.running-build').textContent.trim())[1].toLowerCase();
+    const asked = localStorage.getItem('atlas-scripts-build');
+    const back = performance.getEntriesByType('navigation')[0].type === 'back_forward';
+    if (back && (!asked || asked === release)) return false;
+    localStorage.setItem('atlas-scripts-build', release); // Before the reload, so that one Back never reloads twice.
+    if (back) location.reload();
+    return back;
+  } catch { return false; } // Without a release, storage or timing the page opens as it always has.
+}
+
 // A resumed Budget document can keep earlier scripts even with no-store HTTP
 // responses. Compare its response-bound build label with the incumbent HTML;
 // never replace that label with the probe's identity or refresh financial data.
@@ -781,6 +796,7 @@ const App = (() => {
   }
 
   function boot(opts = {}) {
+    if (reloadsForItsScripts()) return; // The loading screen of the page itself stays up until then.
     setupTheme();
     setupSpy();
     watchStackableTables();
