@@ -1,0 +1,1 @@
+["The first page after a pay period is saved shows the saved figure: the list is read again right after the save, never during a refresh or before a waiting save, and a failed reading leaves the page as it was"]

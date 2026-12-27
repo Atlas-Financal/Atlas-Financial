@@ -183,8 +183,9 @@ function fingerprintFiles(files) {
   return files.map(file => ({ path: file,
     sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, file))).digest('hex') }));
 }
+// Contents are compared, not the executable bit: the host sets that on two helper scripts, and it is no part of the engine (#2610).
 function runGit(args) {
-  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  return execFileSync('git', ['-c', 'core.fileMode=false', ...args], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 }
 // A local .git directory or worktree marker must resolve to this checkout.
 // Without that marker, only Render's runtime metadata names the commit.
