@@ -984,7 +984,8 @@ if (!isMainThread) {
             job.unchangedFrom = previous.check.checkedAt;
             if (job.stages) job.stages.workerComplete = true;
             previous.check.checkedAt = previous.check.evidence.payload.fetchedAt = at;
-            previous.data.liveOverlay.fetchedAt = previous.data.liveOverlay.observedAt = at;
+            // A previous-day reading keeps the bank's own time: only the check moved.
+            if (previous.data.meta.asOf === job.day) previous.data.liveOverlay.fetchedAt = previous.data.liveOverlay.observedAt = at;
             return publishResult(job, canonical, env, previous);
           }
           worker.postMessage({ compute: true });
@@ -1104,11 +1105,16 @@ if (!isMainThread) {
             // Fire-and-forget period-history capture of this same qualified
             // evidence; nothing served waits on it or depends on its result.
             const checked = result.check;
+            // The time the picture itself must carry: this check's, or the bank's own for a qualified previous-day
+            // reading (OD-068). Any other day is never remembered.
+            const pictureAt = result.data.meta?.asOf === job.day ? checked.checkedAt
+              : result.data.meta?.asOf === Forecast.addDays(job.day, -1)
+                && Forecast.financialDate(checked.cashEvidenceAt) === result.data.meta.asOf ? checked.cashEvidenceAt : null;
             if (completeDisplay && result.liveKey && checked.householdAccountId === job.householdAccountId
                 && checked.credentialSource === 'env' && checked.cashEvidenceAt
                 && checked.checkedAt === checked.evidence.payload.fetchedAt
-                && result.data.meta?.asOf === job.day && !result.data.liveOverlay.retainedRefresh
-                && result.data.liveOverlay.fetchedAt === checked.checkedAt && result.data.liveOverlay.observedAt === checked.checkedAt
+                && pictureAt && !result.data.liveOverlay.retainedRefresh
+                && result.data.liveOverlay.fetchedAt === pictureAt && result.data.liveOverlay.observedAt === pictureAt
                 && result.data.liveOverlay.currentPeriodActuals.pendingCoverage === 'complete'
                 && (!displayHolds.length || (scopedCardRefresh && result.admittedBillsHold === true))
                 && readsCurrent(result.liveReads)) {
