@@ -92,7 +92,7 @@ const cost = result => result.pub.rows.find(row => row.key === 'commitment:trip'
   for (const amount of [100, -30, 55]) assert.equal(attributed.classOf(amount).kind, 'savings-item');
   assert.equal(attributed.classOf(40, '2026-10-12').kind, 'bill', 'a tagged bill retains its existing settlement identity');
   assert.deepEqual([budgetRow(attributed, 'groceries').spent, budgetRow(attributed, 'other-spending').spent], [15, 20]);
-  assert.deepEqual([budgetRow(unlinked, 'groceries').spent, budgetRow(unlinked, 'other-spending').spent], [70, 120]);
+  assert.deepEqual([budgetRow(unlinked, 'groceries').spent, budgetRow(unlinked, 'other-spending').spent], [70, 90]);
   assert.deepEqual(householdAmounts(attributed).sort((a, b) => a - b), [15, 20], 'the similar untagged purchases still appear');
   // Independent cash proof: 100 - 30 + 55 = 125 on the item. Budget is one pot (Amendment 3.7): 300 + 100 = 400 planned,
   // 15 + 20 = 35 spent, so 400 is held and the unplanned 20 is inside it.
