@@ -850,15 +850,21 @@
           && (cash.tx.cardPaymentNoteDestination == null || cash.tx.cardPaymentNoteDestination === card.account)));
       // The receipt that proved whose payment a debit is (the walk above) is that debit's and no other's, and the debit has no other receipt.
       // #2554: the payment that names the card wins its receipt. A debit nobody named is no candidate for a card's posted receipt
-      // when the debits whose own notes name that card are enough for every receipt they could answer.
+      // when the debits whose own notes name that card are enough for every receipt they could answer. It stays one, as before,
+      // when that amount came back within two weeks, on a card or into the account it left, however the row reads (which payment
+      // returned is not known), and a named debit of a later pay period, dated after the receipt, claims nothing.
+      const soon = (cash, tx) => Math.abs(diffDays(cash.tx.date, tx.date)) <= 14;
+      const cameBack = cash => [...legs.cardDebit, ...returnLegs].some(back => back.cents === cash.cents && soon(cash, back.tx))
+        || pool.some(tx => money(tx) === -cash.cents && tx.date >= cash.tx.date && soon(cash, tx) && mappedPayerId(tx) === cash.account);
       const nameless = leg => !notePays(leg) && !cardPaymentNoteEvidence(leg.tx) && leg.tx.cardPaymentNoteDestination == null
         && leg.tx.minimumCategoryDebt == null && leg.tx.cardMinimumOwned !== true;
       const outnamed = (card, cash) => {
         // Money onto the card only: a return keeps its own pairing.
-        if (!legs.cardCredit.includes(card) || legs.cashCredit.includes(cash) || card.tx.pending !== false || !nameless(cash)) return false;
+        if (!legs.cardCredit.includes(card) || legs.cashCredit.includes(cash) || card.tx.pending !== false || !nameless(cash) || cameBack(cash)) return false;
         const names = c => notePays(c) === card.account
           || (c.tx.pending === false && c.tx.cardPaymentNoteDestination === card.account && c.tx.cardPaymentNoteByAmount === false);
-        const named = [...legs.cashDebit, ...legs.reserveDebit].filter(c => names(c) && !walked.get(c.tx)?.receipt && fits(card, c));
+        const named = [...legs.cashDebit, ...legs.reserveDebit].filter(c => names(c) && !walked.get(c.tx)?.receipt && fits(card, c)
+          && (c.tx.date <= card.tx.date || periodOf(c.tx.date) === periodOf(cash.tx.date)));
         return named.length > 0 && named.length >= legs.cardCredit.filter(r => r.account === card.account && r.tx.pending === false
           && !provedBy.has(r.tx.coverageRef) && named.some(c => fits(r, c))).length;
       };
