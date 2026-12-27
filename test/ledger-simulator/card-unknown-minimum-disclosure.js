@@ -18,8 +18,8 @@ function loadWorld() {
   finally { ids.forEach((id, i) => { if (prior[i]) require.cache[id] = prior[i]; else delete require.cache[id]; }); }
 }
 
-async function read({ unknown = false, next = false, noncanonical = false, disabled = false, authoredNull = false, statementElsewhere = false, heloc = false, billGap = false, represented = false } = {}) {
-  const due = next ? '2026-10-06' : DUE;
+async function read({ unknown = false, next = false, noncanonical = false, disabled = false, authoredNull = false, statementElsewhere = false, heloc = false, billGap = false, represented = false, dueAt = null } = {}) {
+  const due = dueAt || (next ? '2026-10-06' : DUE);
   const statement = minimum => ({ scheduledDate: due, dueDate: due, minimum,
     currency: 'cad', confidence: 'confirmed', dateConfidence: 'confirmed' });
   const example = loadWorld()([
@@ -56,8 +56,8 @@ async function read({ unknown = false, next = false, noncanonical = false, disab
   }
   const page = await loadStackPage({ data, ...((disabled || represented) ? { Forecast: { ...Forecast, recommend } } : {}) });
   assert.equal(page.status(), 'rendered');
-  const view = page.context().recommendation.payPeriodViews.find(v => v.role === (next ? 'future' : 'active'));
-  if (next) page.selectPeriod(view.start);
+  const view = page.context().recommendation.payPeriodViews.find(v => (dueAt ? v.start <= due && due <= v.end : v.role === (next ? 'future' : 'active')));
+  if (next || dueAt) page.selectPeriod(view.start);
   const stack = view.stackSummary;
   const lines = stack.credit.lines;
   const current = page.context().recommendation.payPeriodViews.find(v => v.role === 'active');
@@ -110,6 +110,26 @@ async function proveUnknownMinimumDisclosure() {
     assert.equal(mixed.view.periodBillLoad, null);
     assert.equal(mixed.view.balanceAfterDeductions, null);
     assert.equal(mixed.stack.surplus.amount, null);
+  }
+  // #2445: the third and fourth pay periods read the same as the first two. By hand, everything dated in the period: bill 17,
+  // mortgage 81, the first card's 24, the second card listed without an amount; no load, Balance After Deductions or Surplus.
+  for (const dueAt of ['2026-10-20', '2026-11-03']) {
+    const later = await read({ unknown: true, dueAt });
+    assert.equal(later.view.role, 'future');
+    assert.ok(later.view.start > '2026-10-02', dueAt + ': past the next period');
+    assert.equal(later.stack.bills.minimumGapDisplay?.other.amount, 17, dueAt + ': bills');
+    assert.equal(later.stack.bills.minimumGapDisplay?.mortgage.amount, 81, dueAt + ': mortgage');
+    assert.equal(later.peer.minimum.amount, PEER_MIN, dueAt + ': the other card keeps its minimum');
+    assert.equal(later.bad.minimum.amount, null);
+    assert.equal(later.bad.minimumCovered.value, 'unknown');
+    const rows = later.view.bills.filter(row => row.id === 'invented-secondary-minimum');
+    assert.equal(rows.length, 1, dueAt + ': the unknown minimum is listed once');
+    assert.deepEqual([rows[0].amount, rows[0].remaining], [null, null]);
+    assert.match(later.html, /data-source="stackSummary.bills.minimumGapDisplay.other.amount">[^<]*17/);
+    assert.match(later.html, /data-source="stackSummary.bills.minimumGapDisplay.mortgage.amount">[^<]*81/);
+    assert.deepEqual([later.view.periodBillLoad, later.view.balanceAfterDeductions, later.stack.surplus.amount,
+      later.stack.credit.totals.minimumsDue.amount, later.stack.credit.totals.deduction.amount], [null, null, null, null, null],
+      dueAt + ': nothing that needs the missing amount is released');
   }
   const futureOnly = await read({ unknown: true, next: true });
   assert.ok(!futureOnly.current.bills.some(row => row.id === 'invented-secondary-minimum'),

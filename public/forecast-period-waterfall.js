@@ -1354,7 +1354,6 @@
     opts = opts || {};
     const windows = opts.periodWindows || operatingPayPeriodWindows(plan, asOf);
     if (!windows.length) return { calendarPeriods: [], activeCalendarPeriodId: null };
-    const nextMinimumWindow = windows.find(window => window.role === 'future');
     const cardCoverageReuse = cardCoverageHolderFor(plan, asOf, opts);
     const calendarOpts = Object.assign({}, opts, { periodWindows: windows, cardCoverageReuse });
     let activeBillsReading;
@@ -2154,7 +2153,7 @@
       // When a dated statement price alone is malformed, keep the proved
       // peer minima for display. Neither the monetary split nor its trust changes.
       const mayDisclose = !planUnavailable && !billLoadParts && billLoadUnknown && !planBillAmountUnknown;
-      const unpricedMinimums = mayDisclose && (role === 'active' || window === nextMinimumWindow)
+      const unpricedMinimums = mayDisclose && (role === 'active' || role === 'future')
         && windowLoadUnknowns.length && unknownLoadRows.every(row => row.amountUnknown === true
           && windowLoadUnknowns.some(gap => gap.carrier === row.kind && gap.id === row.id && gap.date === row.date))
         ? statementMinimumDisclosure(assignedBillRows, deductedBillAmount, plan, windowLoadUnknowns, true) : null;

@@ -933,7 +933,6 @@
     const disabledBills = new Set(opts.disabled || []);
     const unknownInputs = scheduledAmountUnknowns(plan, span.start, span.end,
       Object.assign({}, opts, { keepRepresented: true }));
-    const nextMinimumWindow = windows.find(window => window.role === 'future');
     for (const u of unknownInputs) {
       if (!u || u.dateUnknown || !u.date || disabledBills.has(u.id)) continue;
       const host = windowContainingDate(windows, u.date);
@@ -942,7 +941,7 @@
       const minimum = u.carrier === 'obligation' && host.role === 'lookback'
         && (plan.obligations || []).find(o => o && o.id === u.id && !o.nonCash
           && o.effect !== 'capitalise' && o.jointCash !== false);
-      const unpriced = (host.role === 'active' || host === nextMinimumWindow) && unpricedCashCardMinimum(plan, u);
+      const unpriced = (host.role === 'active' || host.role === 'future') && unpricedCashCardMinimum(plan, u);
       const source = bill || minimum || unpriced;
       if (!source || (bill && (billOffPaydayWaterfall(bill, plan) || isSavingsFundedPaydayBill(bill, plan)))) continue;
       const key = (source.id || source.label || '') + '@' + u.date;
