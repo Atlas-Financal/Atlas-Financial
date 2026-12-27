@@ -150,7 +150,9 @@ if (threads.isMainThread) {
       await refresh('UTC changed, Vancouver still Aug 20', { hit: true, at: '2026-08-21T06:59:59Z' });
       const bankTime = '2026-08-20T17:56:00.000Z';
       await refresh('midnight in Vancouver', { at: '2026-08-21T07:00:00Z', bankTime });
-      await refresh('previous-day balances never relabelled', { bankTime });
+      // An identical previous-day reading is taken over (#2282); it keeps the bank's own time and day.
+      const kept = await refresh('previous-day balances never relabelled', { hit: true, bankTime });
+      assert.equal(kept.result.meta.asOf, '2026-08-20');
     } finally { await server.close(); }
   }
 
