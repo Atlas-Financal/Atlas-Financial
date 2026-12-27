@@ -1237,4 +1237,5 @@ function capturedPageInputs(payload) {
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
 }
 module.exports = { SCHEMA, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
-  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, joinClosedPeriods, create };
+  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, joinClosedPeriods, create,
+  CLOSE_WAIT_DAYS };

@@ -423,9 +423,18 @@ function isDate(value) {
   try { date(value); return true; } catch (_) { return false; }
 }
 function finite(value) { return typeof value === 'number' && Number.isFinite(value); }
+// #2492: a card used in this period or the one before, whose bank feed last answered before the period's last day, may still
+// hold purchases of this period. Only a card with a proven feed day counts: one kept by hand has none and is never waited for.
+function quietCard(packet, period, previousStart) {
+  if (!previousStart || !Array.isArray(packet?.syncEvidence) || !Array.isArray(packet.transactions)) return false;
+  return packet.syncEvidence.some(card => card?.role === 'revolving-credit' && card.syncEvidence === 'proven'
+    && card.transactionSyncDay < period.end && packet.transactions.some(tx => tx && tx.atlasAccountId === card.id
+      && tx.date >= previousStart && tx.date <= period.end));
+}
+
 // Declared evidence coverage at capture, never final household truth. Reads
 // only already-published observer/Forecast fields; computes no figure.
-function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCoverage, report, publication, kind }) {
+function sourceCompletenessFor({ period, previousStart, fetchedAt, transactionWindow, pendingCoverage, report, publication, kind }) {
   const reasons = new Set();
   const add = code => { if (!REASONS.includes(code)) fail('history-reason-invalid'); reasons.add(code); };
   const w = transactionWindow || {};
@@ -447,6 +456,9 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
     add(p.status === 'bounded-window' ? 'transport:pending-coverage-bounded-window' : 'transport:pending-coverage-unproven');
   }
   if (fetchedDay <= period.end) add('transport:source-fetched-before-cutoff');
+  // A close waits for a quiet card as long as for a missing purchase, then saves what it has. An old reason word on purpose.
+  if (kind === 'closing' && fetchedDay <= Forecast.addDays(period.end, ObservationMemory.CLOSE_WAIT_DAYS)
+      && quietCard(report?.currentPeriodActuals, period, previousStart)) add('transport:source-fetched-before-cutoff');
 
   const observation = report && report.observationReceipt;
   if (!observation || typeof observation !== 'object') add('evidence:observation-receipt-unavailable');
@@ -625,7 +637,8 @@ function capture(input, { now = () => new Date() } = {}) {
   if (['plan-amendment', 'actual-correction'].includes(kind)
       && (typeof clean.reason !== 'string' || !clean.reason.trim())) fail('history-revision-reason-required');
   const stablePayload = { ...payload }; delete stablePayload.fetchedAt;
-  const sourceCompleteness = sourceCompletenessFor({ period, fetchedAt,
+  const previousStart = Forecast.spendingCycle(refreshed.data.plan, Forecast.addDays(period.start, -1))?.start;
+  const sourceCompleteness = sourceCompletenessFor({ period, previousStart, fetchedAt,
     transactionWindow: normalized.transactionWindow, pendingCoverage: normalized.pendingCoverage,
     report: refreshed.report, publication, kind });
   const files = engineFiles();
