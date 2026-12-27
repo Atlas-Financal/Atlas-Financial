@@ -2787,9 +2787,14 @@ function postingDateRelation(scheduledDate, postingDate, rule, tx) {
   return weekendMonday ? 'weekend-next-business-day' : BANK_HOLIDAY_RELATION;
 }
 
-// #2568: a date only a holiday opens gives way. A payment that is also another occurrence's by an incumbent reading, and is
-// the only payment that occurrence has, pays that one: a bill already read as paid is never un-paid by the holiday reading.
+// #2568: a date only a holiday opens gives way. An occurrence with a payment in full on a day of its own takes that one, and
+// the reopening day counts only when nothing else fits. A payment that is also another occurrence's by an incumbent reading,
+// and is the only payment that occurrence has, pays that one. A bill already read as paid is never un-paid by the new reading.
 function dropYieldingHolidayHits(eventHits) {
+  for (const [key, list] of eventHits) {
+    if (!list.some(hit => hit.postingDateRelation !== BANK_HOLIDAY_RELATION && !hit.tiedShort)) continue;
+    eventHits.set(key, list.filter(hit => hit.postingDateRelation !== BANK_HOLIDAY_RELATION));
+  }
   const needed = new Set();
   for (const list of eventHits.values()) {
     if (list.length === 1 && list[0].postingDateRelation !== BANK_HOLIDAY_RELATION) needed.add(String(list[0].providerTransactionId));

@@ -103,6 +103,18 @@ test('a bill covered early by its own rule is unchanged by the holiday', () => {
   assert.deepEqual(page(world('2027-01-01', '2027-01-05', [early], rows), '2027-01-01').paid, ['water']);
 });
 
+// Duet's finding: due Monday December 28, a closed day, and paid on it and once more on the 29th. The payment on the due day is
+// the bill's; the other is spending: 1,500 - 400 - 120 - 120 = 860. With the 28th unpaid the 29th still pays it: 980.
+test('a payment on the closed due day itself wins over one on the reopening day', () =>
+  everywhere('2026-12-18', '2026-12-29', [bill('water', '2026-12-28')], [paid('2026-12-28'), paid('2026-12-29')], 860, ['water']));
+test('with the closed due day unpaid, the reopening day pays the bill', () =>
+  everywhere('2026-12-18', '2026-12-29', [bill('water', '2026-12-28')], [paid('2026-12-29')], 980, ['water']));
+// Two bills of one payee: water due the 28th, a second of 90 due the 25th. 1,500 - 400 - 120 - 90 = 890.
+const twoBills = () => [bill('water', '2026-12-28'), bill('second', '2026-12-25', 90, { payee: 'Invented water co' })];
+test('two bills of one payee, one paid on the due day and one on the reopening day', () => {
+  const view = page(world('2026-12-18', '2026-12-31', twoBills(), [paid('2026-12-28'), paid('2026-12-29', 90)]), '2026-12-18');
+  assert.deepEqual([view.surplus, view.paid], [890, ['second', 'water']]);
+});
 // ---------------------------------------------------------------- what must not change
 const read = (asOf, bills, rows) => page(world('2026-12-18', asOf, bills, rows), '2026-12-18');
 test('a bill that is really unpaid stays unpaid', () => assert.deepEqual(read('2026-12-31', [bill('water', '2026-12-25')], []).paid, []));
