@@ -622,18 +622,21 @@ try {
   function fallBack(error) { showRetry(error); }
   // Owner decision (Dale, 2026-11-17; #2095): a plain marker, no amount, when Forecast's payday check found a shortfall
   // ("Payday shortfall reported"). A check that could not run prints nothing (CORE1-r4 R2, L2). The page only reads two published
-  // verdicts: paydayAllocation's obligations / essentials shortfall and the active period's fromTodayFunding status.
-  // It is that period's own word (#2563): with a finished or a later period open the page does not say it.
+  // verdicts: paydayAllocation's obligations / essentials shortfall and the active period's fromTodayFunding.
+  // It stands on the pay period that is short and on no other (#2563): the running one while today's money does not reach, else the one of the
+  // payday Forecast names. When Forecast withholds that day, it stays on the running one.
   function paydayMarker(recommendation) {
     if (!recommendation) return null;
-    const active = (recommendation.payPeriodViews || []).find(view => view && view.role === 'active');
-    const status = active && keyOf(active) === state.selectedPeriodKey && active.fromTodayFunding && active.fromTodayFunding.status;
+    const all = recommendation.payPeriodViews || [], active = all.find(view => view && view.role === 'active');
+    const funding = (active && active.fromTodayFunding) || {}, alloc = recommendation.paydayAllocation || {};
     // CORE1-r4 R2 (L2; amendment 3.3): a check that could not run prints nothing (no explanatory marker).
-    if (status !== 'ready' && status !== 'funding-gap') return null;
-    const alloc = recommendation.paydayAllocation || {};
+    if (funding.status !== 'ready' && funding.status !== 'funding-gap') return null;
     const short = amount => amount != null && Number.isFinite(Number(amount)) && Number(amount) > 0;
-    return status === 'funding-gap' || short((alloc.obligations || {}).shortfall) || short((alloc.essentials || {}).shortfall)
-      ? { text: 'Payday shortfall reported', kind: 'reported' } : null;
+    const today = short((alloc.obligations || {}).shortfall) || short((alloc.essentials || {}).shortfall);
+    if (funding.status === 'ready' && !today) return null;
+    const payday = !today && !short(funding.operatingShortfall) && funding.gap ? funding.gap.payday : null;
+    const period = payday ? all.find(view => view && view.start <= payday && view.end >= payday) : active;
+    return period && keyOf(period) === state.selectedPeriodKey ? { text: 'Payday shortfall reported', kind: 'reported' } : null;
   }
   function renderAll(refreshCashEvidence = false) {
     if (failed) return;
