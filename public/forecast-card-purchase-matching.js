@@ -1672,6 +1672,9 @@
               if (take > 0) {
                 refund.original.refunded = (savingsCents(refund.original.refunded) + take) / 100;
                 refund.original.audit.push({ kind: 'aggregate-refund', amount: take / 100 });
+                // A goal purchase's own return is no other hand on it (#2603): that much less is owed for it.
+                if (refund.goal) savingsOwed.set(refund.original,
+                  (savingsOwed.has(refund.original) ? savingsOwed.get(refund.original) : savingsCents(refund.original.amount)) - take);
                 refunded += take;
                 used.add(refund.tx.coverageRef);
                 acceptedRefunds.set(refund.tx.coverageRef, { account: refund.account, cents: take, originalDate: refund.original.date });
@@ -2207,9 +2210,7 @@
             // Each matched purchase must be untouched by anything but its own matched Savings repayments; a split purchase stays
             // reserved until its last matched repayment, and a part that takes nothing leaves the later parts unmatched too.
             const owed = row => savingsOwed.has(row) ? savingsOwed.get(row) : savingsCents(row.amount);
-            // A goal purchase's own return is no other hand on it (#2603).
-            const intact = matched.length > 0 && matched.every(row => remainingCents(row) === owed(row)
-              - period.refunds.reduce((sum, back) => sum + (back.goal && back.original === row ? savingsCents(row.refunded) : 0), 0));
+            const intact = matched.length > 0 && matched.every(row => remainingCents(row) === owed(row));
             for (const row of matched) {
               const open = (savingsOpen.get(row) || 1) - 1;
               savingsOpen.set(row, open);
