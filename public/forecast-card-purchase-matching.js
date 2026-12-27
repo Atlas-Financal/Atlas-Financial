@@ -785,7 +785,18 @@
                 refundRows.push({ tx, account, cents: savingsCents(share.matched), original });
               }
             } else if (itemRefund || categoryRefund) {
-              if (tx.pending === false) refundRows.push({ tx, account, cents: -cents, goal: !!itemRefund });
+              if (tx.pending === false) {
+                // #2603: a goal's return carries its purchase, where its ledger group holds exactly one of that goal on this card.
+                const bought = !itemRefund || tx.parentId == null || !nativeGroupIds.has(String(tx.parentId)) ? []
+                  : packet.transactions.filter(row => {
+                    if (!row || String(row.parentId) !== String(tx.parentId) || cardId(row) !== account || !(money(row) > 0)) return false;
+                    const of = classifyCurrentPeriodTransaction(row, plan, { packet });
+                    return of.kind === 'savings-item' && of.direction === 'charge' && of.occurrenceKey === cls.occurrenceKey;
+                  });
+                const original = bought.length === 1 && purchases.get(bought[0].coverageRef);
+                refundRows.push({ tx, account, cents: -cents, goal: !!itemRefund,
+                  ...(original && !original.pending && periodOf(original.date) <= periodOf(tx.date) ? { original } : {}) });
+              }
               // #2457: a pending native group credit proves no refund (a bare group flag is not proof): the identical standalone pending credit's purpose hold.
               else if (!itemRefund && tx.isLedgerGroup === true) issue('coverage-payment-or-credit-purpose-unconfirmed', tx.coverageRef);
             }
@@ -1544,10 +1555,16 @@
         const tagged = savingsPairs.length ? ordered.filter(row => !row.pending && !payDownOnly.has(row.accountId)
           && !row.audit.some(entry => entry.kind === 'confirmed-opening'))
           .map(row => ({ row, key: goalTagOf(row) })).filter(entry => entry.key) : [];
-        const fits = (pair, { row, key }) => row.accountId === pair.card.account
-          && roundedMatch(savingsCents(row.amount), pair.card.cents)
+        // #2603: what had come back of a goal purchase by the day of the payment.
+        const backBy = (row, day) => refundRows.reduce((sum, refund) => sum
+          + (refund.goal && refund.original === row && refund.tx.date <= day ? refund.cents : 0), 0);
+        const inReach = (pair, { row, key }) => row.accountId === pair.card.account
           && row.date <= pair.card.tx.date && row.date <= pair.cash.tx.date
           && inTagWindow(key, pair.card.tx.date) && inTagWindow(key, pair.cash.tx.date);
+        const fitsPrice = (pair, entry) => inReach(pair, entry) && roundedMatch(savingsCents(entry.row.amount), pair.card.cents);
+        // The price less the return counts only for a payment that no full price fits.
+        const fits = (pair, entry) => fitsPrice(pair, entry) || (inReach(pair, entry) && !tagged.some(other => fitsPrice(pair, other))
+          && roundedMatch(savingsCents(entry.row.amount) - backBy(entry.row, pair.card.tx.date), pair.card.cents));
         for (const pair of savingsPairs) {
           const rows = tagged.filter(entry => fits(pair, entry));
           if (rows.length === 1 && savingsPairs.filter(other => fits(other, rows[0])).length === 1) {
@@ -1577,8 +1594,10 @@
             || bought.some(row => savingsReserved.has(row))) continue;
           const paidCents = group.reduce((sum, pair) => sum + pair.card.cents, 0);
           const boughtCents = bought.reduce((sum, row) => sum + savingsCents(row.amount), 0);
+          const lastPaid = group.reduce((day, pair) => pair.card.tx.date > day ? pair.card.tx.date : day, '');
+          const backCents = bought.reduce((sum, row) => sum + backBy(row, lastPaid), 0);
           if (!Number.isSafeInteger(paidCents) || !Number.isSafeInteger(boughtCents)
-            || paidCents !== boughtCents) continue;
+            || (paidCents !== boughtCents && paidCents !== boughtCents - backCents)) continue;
           for (const pair of group) savingsMatches.set(pair, bought);
           for (const row of bought) { savingsReserved.add(row); savingsOpen.set(row, group.length); }
         }
@@ -1813,7 +1832,7 @@
           // the charge base once. Keep gross purchases in the audit. Never
           // reassign a later credit, an unused share or a prior purchase.
           const refund = period.refunds.length === 1 && period.refunds[0];
-          const netGroup = refund && period.purchases.length === 1 && !cutoffMinimum
+          const netGroup = refund && !refund.goal && period.purchases.length === 1 && !cutoffMinimum
             && refunded > 0 && refunded < purchased && refund.original === period.purchases[0]
             && !refund.tx.annualFeeReversalOf && refund.tx.parentId != null
             && refund.original.date <= refund.tx.date && refunded === savingsCents(-refund.tx.amount)
@@ -2188,7 +2207,9 @@
             // Each matched purchase must be untouched by anything but its own matched Savings repayments; a split purchase stays
             // reserved until its last matched repayment, and a part that takes nothing leaves the later parts unmatched too.
             const owed = row => savingsOwed.has(row) ? savingsOwed.get(row) : savingsCents(row.amount);
-            const intact = matched.length > 0 && matched.every(row => remainingCents(row) === owed(row));
+            // A goal purchase's own return is no other hand on it (#2603).
+            const intact = matched.length > 0 && matched.every(row => remainingCents(row) === owed(row)
+              - period.refunds.reduce((sum, back) => sum + (back.goal && back.original === row ? savingsCents(row.refunded) : 0), 0));
             for (const row of matched) {
               const open = (savingsOpen.get(row) || 1) - 1;
               savingsOpen.set(row, open);
