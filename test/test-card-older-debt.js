@@ -215,7 +215,7 @@ const worlds = [
   ['three periods, no interest, 50 then 350', [spent, ...onCard(50, '2027-01-08'), ...onCard(350, '2027-01-20')], [1000, 1400, 1400, 1400], three, third],
 ];
 
-module.exports = { archive, pageOf, pageSurplus };
+module.exports = { archive, pageOf, pageSurplus, observation, figures };
 
 if (require.main === module) (async () => {
   const differences = [];
