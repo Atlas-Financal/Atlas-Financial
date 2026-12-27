@@ -133,8 +133,40 @@ const offers = [
   ['the same on a card', [spent(350), tomorrow(130, CARD)], [920, null, 920, 0], '1,400 − (350 + 130)'],
   ['offers beside a purchase inside the plan', [spent(270), tomorrow(130)], [1000, null, 1000, 0], '1,400 − 400'],
 ];
+// The fourth place: the planned-cost funding of the next period, and what may be set aside from today. In order: [next Surplus, its extra
+// debt, its planned-cost funding, what is left after that funding, the same on the Savings page], then [Surplus, available from today, that
+// plan's own part for the next period]. None is above the Surplus beside it; `null` with its reason only where the cash itself waits.
+async function funded(rows) {
+  const stamp = TODAY + 'T16:00:00.000Z', o = household(TODAY, stamp, rows, { offers: true });
+  at(stamp);
+  const page = (await controller(o).page(await worker(o), o.canonical)).data;
+  const advice = (await loadStackPage({ data: structuredClone(page) })).context().recommendation;
+  const [now, next] = [START, NEXT].map(start => advice.payPeriodViews.find(v => v.start === start)), f = next.plannedCostFunding, t = now.fromTodayFunding;
+  if (f.contribution == null) assert.match(f.reason, /pending household-cash/, 'withheld for the pending cash, as before');
+  else assert.equal(f.operatingPeriodSurplus, next.stackSummary.surplus.amount, 'it starts from the Surplus');
+  return [next.stackSummary.surplus.amount, next.extraDebt.allocated, f.contribution, f.afterProposedFunding ?? null,
+    advice.savingsFunding.lenses.find(l => l.key === 'payday').proposal, now.stackSummary.surplus.amount, t.availableNow ?? null,
+    t.periods.find(p => p.payday === NEXT)?.contribution ?? null];
+}
+const ahead = (date, amount) => [CARD, date, amount, 'Groceries', { pending: true }];
+const funding = [ // the invented goal is 1,800, so the next period could take all it has
+  ['planned costs, nothing pending', [spent(270)], [1000, 1000, 1000, 0, 1000, 1000, 1000, 1000], 'next 1,400 − 400'],
+  ['planned costs beside a card purchase of the next payday', [spent(270), nextPeriod(500, CARD)], [900, 900, 900, 0, 900, 1000, 1000, 900], 'next 1,400 − 500'],
+  ['the same, later in that period', [spent(270), ahead('2027-01-08', 500)], [900, 900, 900, 0, 900, 1000, 1000, 900], 'next 1,400 − 500'],
+  ['the same inside that plan', [spent(270), nextPeriod(300, CARD)], [1000, 1000, 1000, 0, 1000, 1000, 1000, 1000], 'next 1,400 − 400'],
+  ['the same two periods ahead', [spent(270), ahead('2027-01-20', 500)], [1000, 1000, 1000, 0, 1000, 1000, 1000, 1000], 'next 1,400 − 400'],
+  ['the same takes the whole pay', [spent(270), nextPeriod(1400, CARD)], [0, 0, 0, 0, 0, 1000, 1000, null], 'next 1,400 − 1,400'],
+  ['the same in cash', [spent(270), nextPeriod(500)], [900, 900, null, null, null, 1000, null, null], 'next 1,400 − 500; the funding waits'],
+  ['beside 130 of the pay taken back', [spent(130), takenBack(130), nextPeriod(500, CARD)], [900, 900, 900, 0, 900, 870, 870, null], 'next 1,400 − 500; now 1,400 − 130 − 400'],
+  ['beside a purchase over the plan tomorrow', [spent(350), tomorrow(130, CARD), nextPeriod(500, CARD)], [900, 900, 900, 0, 900, 920, 920, 900], 'next 1,400 − 500; now 1,400 − (350 + 130)'],
+];
 (async () => {
   let failures = 0;
+  for (const [name, rows, right, how] of funding) {
+    const seen = await funded(rows).catch(e => e.message);
+    try { assert.deepEqual(seen, right); console.log('  PASS  ' + name + ': ' + how); }
+    catch { failures++; console.log('  FAIL  ' + name + ': ' + how + '\n        right ' + JSON.stringify(right) + '\n        seen  ' + JSON.stringify(seen)); }
+  }
   for (const [name, rows, right, how] of offers) {
     const seen = await offered(rows).catch(e => e.message);
     try { assert.deepEqual(seen, right); console.log('  PASS  ' + name + ': ' + how); }

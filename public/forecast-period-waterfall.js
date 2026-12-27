@@ -3513,11 +3513,14 @@
       const from = p.start < asOf ? asOf : p.start;
       // Monotonic pennies preserve the exact period allowance, including
       // alternating category targets, without a daily rounding remainder.
-      budgetAllowanceDays(daily, from, p.end, allowance, p.bills);
+      // #2604, #2616: the Surplus comes down by this figure later (deductLinkedPendingBillAhead). Off the cash walk and the capacity alike,
+      // so the planned costs are funded from the Surplus and the two still reconcile.
+      const beside = p.start >= asOf ? besideBudget(p, plan, asOf, opts) : 0;
+      budgetAllowanceDays(daily, from, p.end, allowance + beside, p.bills);
       for (const row of p.income || []) {
         if (row.date >= asOf && row.date <= end) incomes.set(row.id + '@' + row.date, row);
       }
-      if (p.start >= asOf) basis.set(p.start, { end: p.end, capacity: p.balanceAfterDeductions, period: p });
+      if (p.start >= asOf) basis.set(p.start, { end: p.end, capacity: roundCent(p.balanceAfterDeductions - beside), period: p, beside });
     }
     for (let d = asOf; d <= end; d = addDays(d, 1)) {
       if (!daily.has(d)) return unavailable('The Budget cash-walk coverage is incomplete.',
@@ -3624,7 +3627,7 @@
           // Even on payday, observed consumption has already happened. Do
           // not replay it, or add today's scheduled salary to observed cash.
           const remaining = cardRemaining != null ? cardRemaining / 100
-            : roundCent(currentItems.reduce((s, r) => s + heldRemainder(r), 0));
+            : roundCent(currentItems.reduce((s, r) => s + heldRemainder(r), 0) + besideBudget(current, plan, asOf, opts));
           const forwardDaily = new Map(daily);
           budgetAllowanceDays(forwardDaily, asOf, current.end, remaining, current.bills);
           const forwardOpts = Object.assign({}, walkOpts, {
@@ -3765,11 +3768,11 @@
           // of new income and not evidence of an actual savings withdrawal.
           billPaymentsAlreadyDeducted: b.billPayments,
           proposedFundingForBillPayments: billConsumption,
-          afterProposedFunding: roundCent(b.period.balanceAfterDeductions - row.contribution + billConsumption
+          afterProposedFunding: roundCent(b.period.balanceAfterDeductions - row.contribution + billConsumption - b.beside
             + row.payments.filter(r => b.billPaymentIds.includes(r.id)).reduce((sum, r) => sum + (r.reserveFunded || 0), 0)),
           projectedPayments: row.payments,
           capacity: b.capacity,
-          operatingPeriodSurplus: b.period.balanceAfterDeductions,
+          operatingPeriodSurplus: roundCent(b.period.balanceAfterDeductions - b.beside),
           unscheduled: seq.filter(c => !schedule.costs.some(cost => cost.id === c.id)).map(c => Object.assign({
             id: c.id, label: c.label,
             confidence: confidenceOrEstimated(c.confidence), date: c.date || null, when: c.when || null,
