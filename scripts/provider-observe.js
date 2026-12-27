@@ -969,6 +969,33 @@ function mergeTransactionsById(primary, extra, pendingUniverseIdentified) {
   return out;
 }
 
+// #2627, #2640: the ledger can hold one bank transaction under two of its own
+// ids. The bank's transaction number proves it: another payment never carries
+// it. One row stays (the lowest ledger id, so a copy that arrives later
+// changes nothing), before any reader sees either, so page, replay and saves
+// read the same rows. Every row with that number must be the same record; a
+// split or grouped row shares its number rightly. Anything less stays as it
+// is: equal amount, day and shop never prove a copy (rule 17).
+function onePerBankTransaction(rows) {
+  const byNumber = new Map();
+  for (const tx of rows) {
+    const number = isTrustworthyTransactionId(tx?.id) ? plaidTransactionIdFromRaw(tx) : null;
+    if (number) byNumber.set(number, [...(byNumber.get(number) || []), tx]);
+  }
+  const record = ({ id, created_at, updated_at, ...rest }) => rest;
+  const partOfAnother = tx => ['parent_id', 'group_parent_id', 'split_parent_id'].some(key => tx[key] != null)
+    || ['is_group', 'is_group_parent', 'is_split_parent', 'has_children'].some(key => tx[key] === true)
+    || tx.children?.length > 0;
+  const copies = new Set();
+  for (const list of byNumber.values()) {
+    if (list.length < 2 || list.some(partOfAnother)
+      || !list.every(tx => isDeepStrictEqual(record(tx), record(list[0])))) continue;
+    const kept = list.reduce((first, tx) => (tx.id < first.id ? tx : first));
+    for (const tx of list) if (tx !== kept) copies.add(tx);
+  }
+  return copies.size ? rows.filter(tx => !copies.has(tx)) : rows;
+}
+
 async function fetchLunchMoneyTransactionsPaged(url, token, opts) {
   const limit = (opts && opts.limit) || PENDING_QUERY_PAGE_LIMIT;
   const maxPages = (opts && opts.maxPages) || PENDING_QUERY_MAX_PAGES;
@@ -1160,7 +1187,8 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
     if (plaidId) activePlaidIds.add(plaidId);
     return true;
   });
-  const transactions = mergeTransactionsById(txPage.transactions, pendingPage.transactions, pendingUniverseIdentified).map(tx => {
+  const transactions = onePerBankTransaction(
+    mergeTransactionsById(txPage.transactions, pendingPage.transactions, pendingUniverseIdentified)).map(tx => {
     if (!tx || typeof tx !== 'object' || Array.isArray(tx)) return tx;
     const absent = txPage.complete === true && pendingUniverseIdentified && tx.is_pending === true
       && isTrustworthyTransactionId(tx.id) && !activePendingIds.has(String(tx.id))
@@ -1242,7 +1270,7 @@ async function fetchAmountHistory(token, now, base, options) {
     // overlaps it, so its rows are never counted a second time.
     const { onCoverageDiagnostic, ...quiet } = options || {};
     const page = await fetchLunchMoneyTransactionsPaged(url, token, quiet);
-    return { transactions: page.transactions || [], transactionWindow: { ...window,
+    return { transactions: onePerBankTransaction(page.transactions || []), transactionWindow: { ...window,
       complete: page.complete === true, hasMore: page.hasMore, truncated: page.truncated === true } };
   } catch (err) {
     if (options && options.signal && options.signal.aborted) throw err;
