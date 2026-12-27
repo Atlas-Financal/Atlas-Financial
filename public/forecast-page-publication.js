@@ -693,9 +693,13 @@
       // CORE1-r4 R43 (TL item 3): cold start. The display is held (no earlier picture) by a card hold that names no card and an UNSCOPED
       // credit (an unconfirmed payment row that is a credit, purpose unknown: amendment 3.3): the current Surplus withheld here stays
       // withheld, so the waterfall prints no Surplus amount. Any other hold (a scoped hold, C1T; a hold with no unscoped credit) is unchanged.
+      // #2630 (amendment 3.3, 1 and 2): not when card credits nobody has identified yet are the whole hold. They are ignored, as is
+      // an unidentified credit into Bills: the Surplus is the one without them.
+      const creditIgnored = view.role === 'active' && !view.capturedClose && result?.cardCoverageUnavailable === true
+        && independentCardPlan.ignoredCreditHold(result.cardPurchaseCoverage);
       let coldCardHold = false;
       if (result && result.cardCoverageUnavailable === true && view.role !== 'lookback' && !laggedPeriodTerms.has(view) && !independent && !cashOnlyHold) {
-        coldCardHold = view.role === 'active' && result.scopedCardRefresh !== true
+        coldCardHold = view.role === 'active' && result.scopedCardRefresh !== true && !creditIgnored
           && (credit?.unconfirmedPayments || []).some(payment => payment && payment.amount < 0);
         // The terms stay: the waterfall reads its independent deductions (Credit, bills) from them.
         surplus.amount = null;
@@ -825,7 +829,7 @@
           }
           surplus.trust = keptTrust;
           surplus.incomeBasis = 'verified-only';
-          surplus.reason = 'Income counts verified deposits only; the overdue payroll counts as $0 until it is received.';
+          surplus.reason = VERIFIED_INCOME_ONLY;
         }
       }
       const income = stackIncome(stackIncomeView, opts);
@@ -887,15 +891,20 @@
       // is told the income is withheld, writes no Surplus amount, and the plan-only mode (which writes only a Surplus) is not run.
       const incomeWithheldHeldBudget = overduePayroll && !view.householdActualsUnavailable
         && result?.cardCoverageUnavailable === true && !Number.isFinite(view.budgetHold);
-      if (!actual && !independent && (!overduePayroll || incomeWithheldHeldBudget) && view.role === 'active' && !view.capturedClose
+      // #2630: with the payroll overdue the core counts the verified deposits (R8, above) and takes the deductions as it does with
+      // this credit when the payroll is on time.
+      const verifiedIncome = overduePayroll && creditIgnored && surplus.amount === null && !surplus.status && !surplus.basis && !view.householdActualsUnavailable
+        ? (view.income || []).reduce((sum, row) => sum + stackCents((row && incomeReceivedAmount(row)) ?? 0), 0) : null;
+      if (!actual && !independent && (!overduePayroll || incomeWithheldHeldBudget || verifiedIncome !== null) && view.role === 'active' && !view.capturedClose
           && !view.paydayTransferDate && view.operatingPlanUnavailable !== true
           && surplus.basis !== 'last-recorded-snapshot') {
         // CORE1-r2 fix 2 (3.3(1) + D2): with household actuals unavailable the core still computes the Surplus, from plan
         // figures only (coreFigures' planOnly mode: the planned Budget as the reserve's floor, the cards' D2 deductions, the
         // unidentified posted payments once). It writes the Surplus and the two deductions P5 requires beside it, nothing else.
         const core = coreFigures(view, result, opts, bills, surplus, credit, currentLines, heldPlanTerms || planTerms,
-          view.householdActualsUnavailable ? { plan } : null, incomeWithheldHeldBudget, coldCardHold);
+          view.householdActualsUnavailable ? { plan } : null, incomeWithheldHeldBudget && verifiedIncome === null, coldCardHold, verifiedIncome);
         if (core) credit = core.credit;
+        if (verifiedIncome !== null && Number.isFinite(surplus.amount)) Object.assign(surplus, { incomeBasis: 'verified-only', reason: VERIFIED_INCOME_ONLY });
         // The Budget it waited on is now shown; the Surplus still waits on the income term and the held card.
         if (core && incomeWithheldHeldBudget && Number.isFinite(view.budgetHold) && Array.isArray(surplus.dependsOn)) {
           surplus.dependsOn = surplus.dependsOn.filter(name => name !== 'budget');
@@ -962,6 +971,8 @@
     }
     return result;
   }
+
+  const VERIFIED_INCOME_ONLY = 'Income counts verified deposits only; the overdue payroll counts as $0 until it is received.';
 
   // Amendment 3.3(2): the posted card payments no evidence identifies, in cents, each once and in full. The current and the
   // closed period read this one total.
@@ -1069,7 +1080,7 @@
   //   Surplus = income - Bills - mortgage - Budget - Credit - savings items - unidentified posted card payments (once).
   // Writes display fields of this view only. Returns null (and writes nothing) when the reading is not complete.
   function coreFigures(view, result, opts, bills, surplus, credit, currentLines, keptTerms, planOnly = null, incomeWithheld = false,
-    surplusHeld = false) {
+    surplusHeld = false, verifiedIncome = null) {
     const { coreUnheldBudgetByPeriod, coreD2BillPartsByPeriod, pendingPostedDuplicateIdSet } = lookup;
     const entry = coreUnheldBudgetByPeriod.get(view);
     const unheld = entry?.budget;
@@ -1223,7 +1234,7 @@
       && !(typeof t.cardPaymentNoteDestination === 'string' && t.cardPaymentNoteDestination && t.cardPaymentNoteByAmount === false)).map(t => t.coverageRef)) : null) - payDownShared)
       // An everyday card's proven excess (above its minimum, purchases and interest) is the same cash; Balance already takes it.
       + (planOnly ? 0 : periodCardCreditByPeriod.get(view)?.spendingExcessCents || 0);
-    const terms = { income: incomeWithheld ? null : cents(base ? base.income : view.incomeTotal),
+    const terms = { income: incomeWithheld ? null : verifiedIncome ?? cents(base ? base.income : view.incomeTotal),
       bills: cents(base ? base.bills : isStackFigure(bills?.other) ? bills.other : d2 ? d2.other : null),
       mortgage: cents(base ? base.mortgage : isStackFigure(bills?.other) ? bills?.mortgage : d2 ? d2.mortgage : null), household: budget.reserve + unexplainedCents,
       credit: creditCents === null ? null : creditCents + extraCents, savingsItem, unassigned: unassignedCents };
