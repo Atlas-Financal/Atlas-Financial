@@ -7732,6 +7732,10 @@
       return { kind: 'hold-release', categoryId: null, householdSpending: false, atlasRow: null,
         reason: 'pending-hold-release', includeReason: 'pending-hold-release' };
     }
+    if (tx && tx.id != null && cashPutBackAmounts(plan, opts)?.get(String(tx.id)) === Number(tx.amount)) {
+      return { kind: 'transfer', categoryId: null, householdSpending: false, atlasRow: null,
+        reason: 'cash-put-back', includeReason: 'cash-put-back' };
+    }
     const cls = ownerAllowanceListing(tx, withMortgageDueNote(tx, plan, opts,
       merchantLabelUnbudgetedResult(tx, classifyCurrentPeriodTransactionCore(tx, plan, opts))));
     if (cls && cls.householdSpending === true && tx && tx.accountRole === 'household-reserve'
@@ -11093,6 +11097,66 @@
     return false;
   }
 
+  // Cash taken out at the machine and put back the same day or the next, on the same chequing account and in the same pay
+  // period, is neither spending nor income: one deposit cancels one withdrawal (#2615). Both legs by id, with their amounts.
+  // A deposit that finds no withdrawal of its own leaves every equal row a day or less apart as it was: which one is the
+  // household's own cash is not provable. So do pending and grouped rows, a row the ledger does not leave open (cashLeftOpen),
+  // and a deposit that an expected income of the period may be.
+  const cashPutBackCache = new WeakMap();
+  function cashPutBackAmounts(plan, opts) {
+    const txs = currentPeriodActualsPacket(opts)?.transactions;
+    if (!Array.isArray(txs)) return null;
+    const kept = cashPutBackCache.get(txs);
+    if (kept && kept.plan === plan) return kept.amounts;
+    const amounts = new Map(), seen = new Set(), alike = new Map();
+    cashPutBackCache.set(txs, { plan, amounts });
+    for (const tx of txs) {
+      if (!tx || tx.id == null || tx.pending === true || tx.accountRole !== 'household-cash' || !savingsDate(tx.date)
+          || tx.isGroup === true || tx.parentId != null || seen.has(String(tx.id))) continue;
+      const amount = Number(tx.amount), start = spendingCycle(plan, tx.date)?.start;
+      if (!start || !(amount > EPSILON ? cashTakenOut(tx, plan, opts) : cashPutIn(tx, plan, opts, start))) continue;
+      seen.add(String(tx.id));
+      const key = [householdCashLocationId(tx), start, roundCent(Math.abs(amount))].join('|');
+      if (!alike.has(key)) alike.set(key, []);
+      alike.get(key).push({ id: String(tx.id), date: tx.date, amount });
+    }
+    for (const rows of alike.values()) {
+      rows.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : b.amount - a.amount);
+      let out = [], pairs = [], inDoubt = false, last = null;
+      const settle = () => { if (!inDoubt) for (const row of pairs) amounts.set(row.id, row.amount); };
+      for (const row of rows) {
+        if (last && diffDays(last, row.date) > 1) { settle(); out = []; pairs = []; inDoubt = false; }
+        last = row.date;
+        if (row.amount > 0) { out.push(row); continue; }
+        while (out.length && diffDays(out[0].date, row.date) > 1) out.shift();
+        if (out.length) pairs.push(out.shift(), row); else inDoubt = true;
+      }
+      settle();
+    }
+    return amounts;
+  }
+  // The ledger decides (OD-016): a row filed as spending in any category, as income, as a card payment, or linked to a bill is
+  // what it is filed as and cancels nothing. The classifier says how it is filed; a credit asks as the same row going out,
+  // since every credit answers 'refund' before its category is read. Nothing is copied from it here.
+  function cashLeftOpen(tx, plan, opts) {
+    if (tx.isIncome === true || cardPaymentNoteDestination(tx) || txMatchesRepresentedBill(tx, opts)
+        || tx.linkedBillMisfit || tx.nearDueBillCandidate || tx.billNames || tx.billVerifiedNote === true) return false;
+    const cls = classifyTransaction({ ...tx, amount: Math.abs(Number(tx.amount)) }, plan, opts);
+    return cls.reason === 'transfer-label' ? /transfer/.test(normalizeCategoryLabel(tx.categoryLabel))
+      : cls.kind === 'transfer' || (['no-category', 'unmapped-label'].includes(cls.reason)
+        && lunchMoneyLeftUncategorised(normalizeCategoryLabel(tx.categoryLabel)));
+  }
+  function cashTakenOut(tx, plan, opts) {
+    return isCashWithdrawalIdentity(tx) && !!householdCashLocationId(tx) && cashLeftOpen(tx, plan, opts);
+  }
+  function cashPutIn(tx, plan, opts, start) {
+    const inflow = txInflowAmount(tx);
+    return inflow > EPSILON && isExternalCashDepositIdentity(tx) && !!householdCashLocationId(tx) && cashLeftOpen(tx, plan, opts)
+      && !txMatchesScheduledIncome(tx, plan, opts)
+      && !((plan && plan.income) || []).some(row => row && row.frequency === 'once' && roundCent(row.amount) === inflow
+        && spendingCycle(plan, row.date)?.start === start);
+  }
+
   function hasMatchingCashWithdrawal(tx, opts) {
     if (!tx) return false;
     const inflow = txInflowAmount(tx);
@@ -11339,6 +11403,7 @@
         || cls.kind === 'savings-item') {
       return false;
     }
+    if (cls.reason === 'cash-put-back') return false;
     if (cls.kind === 'transfer' && !isExternalCashDepositIdentity(tx)) return false;
     if (!savingsDate(tx.unassignedPayrollPrior) && txMatchesScheduledIncome(tx, plan, opts)) return false;
     // Automatic path: TD ATM deposit into household-cash, with no same-day
