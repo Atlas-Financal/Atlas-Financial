@@ -31,8 +31,8 @@
 //     published, the scoped Surplus is also admitted when it is the CORE1 core record, deep-equal to the unscoped one:
 //     finite amount, trust 'estimated', none of the retired keys (reason, dependsOn, paymentHold, status,
 //     budgetReserve, planningEstimate, deductions) and no basis, a terms record of finite integer-cent figures, an optional
-//     unassignedPayments that is > 0 and equals the sum of the positive credit.unconfirmedPayments (counted once, in
-//     full), and amount exactly income - bills - household - mortgage - credit - savingsItemSpending -
+//     unassignedPayments that is > 0 and equals the sum of the positive credit.unconfirmedPayments and credit.pendingUnassigned
+//     (each counted once, in full), and amount exactly income - bills - household - mortgage - credit - savingsItemSpending -
 //     unassignedPayments. Surplus is a display figure: every clause (b) permission and (d) hold stays required.
 //     v3 narrow case (amendment 3.1-2: a Bills cash shortfall changes only cash
 //     status and its permissions; projected Surplus stays): when NO card is
@@ -92,7 +92,9 @@ function coreSurplusRecord(surplus, unscopedSurplus, credit) {
       if (row.amount > 0) { if (!isCents(row.amount)) return false; if (row.fromSavings !== true) listed += cents(row.amount); }
     }
   }
-  if (listed !== cents(unassigned)) return false;
+  // #2528: with the ones the bank still shows as pending, which Forecast keeps out of the list.
+  const waiting = credit?.pendingUnassigned === undefined ? 0 : credit.pendingUnassigned;
+  if (!isCents(waiting) || waiting < 0 || listed + cents(waiting) !== cents(unassigned)) return false;
   return cents(surplus.amount) === cents(terms.income) - cents(terms.bills) - cents(terms.household) - cents(terms.mortgage)
     - cents(terms.credit) - cents(savings) - cents(unassigned);
 }

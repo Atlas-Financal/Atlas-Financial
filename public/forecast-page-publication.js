@@ -928,7 +928,8 @@
   // The Credit heading shows it all the same (`savingsToo`, Amendment 3.1-3).
   function unidentifiedPaymentCents(credit, savingsToo = false, view, opts) {
     const sum = rows => rows.filter(p => p?.amount > 0).reduce((total, p) => total + stackCents(p.amount), 0), rows = credit?.unconfirmedPayments || [];
-    const gross = (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(rows)) - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings)));
+    // #2528: with one the bank still shows as pending. Budget never holds that one.
+    const gross = (credit?.pendingUnassigned > 0 ? stackCents(credit.pendingUnassigned) : 0) + (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(rows)) - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings)));
     if (!(gross > 0) || !view?.lookback || view.capturedClose) return gross;
     // #2586. Other spending may have deducted this debit already. Follow the
     // payer's unique bank reference to the exact transaction Budget counted.

@@ -233,6 +233,9 @@
     // may be a repayment, so no figure can claim "no payment" (#2384) for the cards it singles out. Set by the real walk only.
     // CORE1-r2 fix 3 and CORE1-r3 ruling (ii): the cards a doubtful debit (pending or posted) singles out.
     const ignoredFor = new Set();
+    // #2528: card payments from Bills that name no card and that the bank still shows as pending.
+    const pendingUnnamed = [], identitiesSeen = new Map();
+    let pendingUnassigned = 0;
     const walk = (buckets, outside) => {
       let debitSeen = false;
       const candidates = [];
@@ -249,6 +252,7 @@
           count.total++;
           if (!pending) count.posted++;
           identities.set(key, count);
+          if (buckets === byCard) identitiesSeen.set(key, count.total);
         }
         const inPeriod = primitives.date(tx.date) && tx.date >= start && tx.date <= through;
         // Only a row the ledger already recognises as payment-like (a card-payment identity, a card note, or an explicit
@@ -256,6 +260,15 @@
         const paymentLike = tx.cardPaymentIdentity === true || !!primitives.cardPaymentNote?.(tx)
           || ['payment', 'card-payment', 'bill-payment', 'transfer', 'internal-transfer'].includes(typeof tx.kindHint === 'string' ? tx.kindHint.trim().toLowerCase() : '');
         const outgoing = inPeriod && paymentLike && tx.accountRole !== 'revolving-credit' && primitives.money(tx) > 0;
+        // #2528: the money has left Bills, so it comes off once, as its posted copy will. The same evidence rules as a posted one's.
+        if (pending && buckets === byCard && inPeriod && pendingObserved && tx.savingsPostingEvidence === 'pending' && primitives.money(tx) > 0
+          && tx.accountRole === 'household-cash' && keys.length && !tx.representedBill
+          && [tx.atlasAccountId, tx.account, tx.accountId].every(v => v == null || v === primitives.billsAccountId)
+          && !primitives.replacedPending?.(tx) && !primitives.unnotedHouseholdMovement?.(tx)
+          && tx.pendingPostedAmbiguous !== true && tx.isGroup !== true && tx.contradictoryEvidence !== true && primitives.incomingCardReversal?.(tx)) {
+          const { cardId, reason, byAmountCard } = primitives.payingSidePayment(tx) || {};
+          if (cardId === null && !reason && !byAmountCard) pendingUnnamed.push({ tx, value: primitives.money(tx), destination: { cardId }, keys });
+        }
         // OD-056 admits only a ledger-named Bills debit. OD-044 inference remains posted-only.
         if (pending && (buckets !== byCard || tx.savingsPostingEvidence !== 'pending'
           || tx.accountRole !== 'household-cash' || (tx.atlasAccountId || tx.account || tx.accountId) !== primitives.billsAccountId
@@ -461,15 +474,31 @@
       }
       // Amendments 3.3(2), 3.8: a payment from Bills whose bank text or exact minimum category names one card is that card's, and comes off once,
       // inside the minimum Credit holds. The card's own ledger counts it, or it fits there beside all the card was paid since the statement.
-      for (const [tx, entry] of partPayments) {
+      const ownCard = (tx, earlier = 0) => {
         const card = primitives.namedDestination?.(tx), own = card !== 'heloc' && byCard.get(card), value = primitives.money(tx), minimum = own && primitives.openMinimum?.(card, start, end || through);
         const paidSince = () => packet.transactions.reduce((sum, row) => (row?.date >= minimum.opens && row.date < start && primitives.money(row) > 0
           && [primitives.payingSidePayment(row)?.cardId, primitives.payingSidePayment(row)?.byAmountCard, primitives.namedDestination(row)].includes(card)
-          ? sum + primitives.money(row) : sum), own.cents + value);
-        if (!minimum || tx.date < minimum.opens || !primitives.cardLedgerCounts(tx) && paidSince() > minimum.cents) { partPayments.delete(tx); continue; }
+          ? sum + primitives.money(row) : sum), own.cents + value + earlier);
+        return !minimum || tx.date < minimum.opens || !primitives.cardLedgerCounts(tx) && paidSince() > minimum.cents ? null : own;
+      };
+      for (const [tx, entry] of partPayments) {
+        const own = ownCard(tx), value = primitives.money(tx);
+        if (!own) { partPayments.delete(tx); continue; }
         own.cents += value;
         own.debits.push({ date: tx.date, cents: value, ref: tx.coverageRef, bills: true });
         unconfirmedPayments.splice(unconfirmedPayments.indexOf(entry), 1);
+      }
+      // #2528: one that a card's own posted receipt or bank text places is that card's once posted, as above; until then it moves nothing.
+      if (pendingUnnamed.length) {
+        const placed = new Set(inferDestinations(packet, start, end || through, assigned, [...unassigned, ...pendingUnnamed], byCard, primitives)
+          .filter(row => row.destination).map(row => row.tx));
+        const inside = new Map();
+        for (const { tx, value, keys } of pendingUnnamed) {
+          if (placed.has(tx) || keys.some(key => identitiesSeen.get(key) > 1)) continue;
+          const card = primitives.namedDestination?.(tx), earlier = inside.get(card) || 0;
+          if (ownCard(tx, earlier)) inside.set(card, earlier + value);
+          else pendingUnassigned += value;
+        }
       }
       if (!payerObserved) globalGaps.add('paying-account-not-observed');
       // The hold reader needs the exact posted rows accepted by this walk.
@@ -533,7 +562,7 @@
       }
       return { ...figures, issuerPostedRemaining, issuerMinimumRemaining: remaining.reduce((sum, value) => sum + value, 0) / 100 };
     };
-    return { figures, unconfirmedPayments, partPayments, postedDebits: id => byCard.get(id).debits };
+    return { figures, unconfirmedPayments, pendingUnassigned, partPayments, postedDebits: id => byCard.get(id).debits };
   }
   // #2440. Only the posted, allocation-aware figure can prevent a
   // previously settled minimum from reappearing after payday.
@@ -1056,6 +1085,7 @@
     return { schema: 'atlas-card-period-movements/v1', source: 'Forecast.cardPeriodMovements', currency: 'CAD',
       asOf: date(asOf) ? asOf : null, start: date(start) ? start : null, end: date(end) ? end : null,
       through: date(through) ? through : null, role, cards, unconfirmedPayments: payer.unconfirmedPayments,
+      ...(payer.pendingUnassigned > 0 ? { pendingUnassigned: payer.pendingUnassigned / 100 } : {}),
       observationAsOf: date(packet?.observationAsOf) ? packet.observationAsOf : null,
       semantics: 'Posted liability movement, not spending-only totals, available cash, payment instructions or minimum settlement.' };
   }
@@ -2298,6 +2328,8 @@
     const unassignedTotal = unconfirmedPayments.reduce((sum, payment) =>
       sum + (cents(payment?.amount) > 0 ? cents(payment.amount) : 0), 0);
     credit.unassignedConfirmed = { amount: unassignedTotal / 100, trust: unassignedTotal ? 'estimated' : 'calculated', reasons: [] };
+    // #2528: on no card and in no list; the heading and the Surplus take it once.
+    if (publication.pendingUnassigned > 0) credit.pendingUnassigned = publication.pendingUnassigned;
     const display = independentProgress.get(publication);
     if (display) independentProgress.set(credit, display);
     return credit;
@@ -2666,7 +2698,7 @@
       return keys || early ? { ...line, ...(keys ? { creditDisplay: keys } : {}), ...(early ? { minimumSettledBeforePeriod: true } : {}) } : line;
     });
     // The payments with no card stay on no row and count once in the heading, as in the current period (Amendment 3.1-3).
-    return { ...view, stackSummary: { ...view.stackSummary, credit: publishCreditRows({ ...credit, lines }, cents(credit.unassignedConfirmed?.amount) || 0) } };
+    return { ...view, stackSummary: { ...view.stackSummary, credit: publishCreditRows({ ...credit, lines }, (cents(credit.unassignedConfirmed?.amount) || 0) + (cents(credit.pendingUnassigned) || 0)) } };
   }
   return { payerCoverageRefOf, namesOneCard, publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
 });
