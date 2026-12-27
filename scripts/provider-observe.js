@@ -11017,9 +11017,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       held.supersededByPostedId = pair.postedId; posted.supersedesPendingId = pair.pendingId;
     }
   }
-  // #2536: a goal tag set only on a Lunch Money group speaks for the purchases and returns in it (OD-062: Atlas only reads the tag).
-  // It counts when the group names one goal and no member names a goal itself. The list gives a group as its members' rows, which take
-  // the tag, or as one posted line that stands for them. Income, transfers and the like never take it. Any other group is read as before.
+  // #2536: a goal tag on a Lunch Money group speaks for the purchases and returns in it (OD-062: Atlas only reads the tag). The group counts
+  // for a goal when the tag is on the group or on ALL its members (tech lead's ruling, December 27, 2026), and no member names another goal.
+  // The list gives a group as its members' rows, which take the tag, or as one posted line that stands for them. Income, transfers and the
+  // like never take it. Any other group is read as before: a member's own tag counts for that member's row alone.
   const taggedGroupLines = new Set();
   const goalMovement = row => {
     const cls = Forecast.classifyCurrentPeriodTransaction(row, opts.plan, { packet: classifyPacket, currentPeriodActuals: classifyPacket });
@@ -11029,23 +11030,28 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   };
   if (savingsLinks) for (const group of txs) {
     const source = group?.isLedgerGroup === true ? providerRowOfEmitted.get(group) : null;
+    if (!source) continue;
     const tagLinks = ids => privateLinks.filter(link => Object.hasOwn(link, 'tagId') && ids.includes(String(link.tagId)));
-    const links = tagLinks(source?.tagIds || []);
-    if (new Set(links.map(link => String(link.tagId))).size !== 1) continue;
-    const members = txs.filter(row => row && row !== group && row.parentId === group.id);
+    const goals = links => new Set(links.map(link => String(link.tagId)));
+    const inWindow = (links, date) => links.filter(link => savingsLinkDate(date) && date >= link.effectiveFrom && date <= link.effectiveThrough && date <= asOf);
+    const onGroup = tagLinks(source.tagIds || []), members = txs.filter(row => row && row !== group && row.parentId === group.id);
     if (!members.length) {
-      const own = (source.groupChildTagIds || []).map(ids => ids && tagLinks(ids).map(link => link.ref).join());
-      const same = links.map(link => link.ref).join();
-      if (group.pending || !own.length || !own.every(refs => refs === '') && !own.every(refs => refs === same)) continue;
-      if (group.amount > 0) taggedGroupLines.add(group.id);
-      else if (group.amount === 0) linkHits.delete(group.id); // bought and wholly returned: nothing moved
+      const own = (source.groupChildTagIds || []).map(ids => ids && tagLinks(ids));
+      if (group.pending || !own.length || own.includes(null) || !onGroup.length && own.some(links => !links.length)) continue;
+      const links = onGroup.length ? onGroup : own[0];
+      if (goals([...links, ...own.flat()]).size !== 1) continue;
+      if (group.amount > 0) {
+        if (!onGroup.length) linkHits.set(group.id, [...(linkHits.get(group.id) || []), ...inWindow(links, group.date)]);
+        taggedGroupLines.add(group.id);
+      }
+      if (group.amount === 0) linkHits.delete(group.id); // bought and wholly returned: nothing moved
       continue;
     }
-    if (!completeGroupParent(group) || members.some(row => (linkHits.get(row.id) || []).some(link => Object.hasOwn(link, 'tagId')))) continue;
+    const tagged = row => (linkHits.get(row.id) || []).filter(link => Object.hasOwn(link, 'tagId'));
+    if (!onGroup.length || !completeGroupParent(group) || goals([...onGroup, ...members.flatMap(tagged)]).size !== 1) continue;
     const taking = members.filter(goalMovement);
     if (taking.reduce((sum, row) => sum + Math.round(row.amount * 100), 0) < 0) continue; // more came back than was bought
-    for (const row of taking) linkHits.set(row.id, [...(linkHits.get(row.id) || []), ...links.filter(link => savingsLinkDate(row.date)
-      && row.date >= link.effectiveFrom && row.date <= link.effectiveThrough && row.date <= asOf)]);
+    for (const row of taking) if (!tagged(row).length) linkHits.set(row.id, [...(linkHits.get(row.id) || []), ...inWindow(onGroup, row.date)]);
   }
   // An inbound row with no item link of its own that shares its account and
   // merchant with a linked charge may be that charge's refund (a refund

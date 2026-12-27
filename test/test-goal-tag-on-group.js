@@ -1,5 +1,5 @@
 'use strict';
-/* #2536: one goal tag set only on a Lunch Money group counts for the purchase and the return in it (OD-062).
+/* #2536: a goal tag on a Lunch Money group, or on all its members, counts for the purchase and the return in it (OD-062).
  * Invented household: pay 1,000 on Oct 9 and 500 on Oct 13, Budget 200, groceries 120, a trip of 600. In one group a purchase of 90
  * (Oct 12) and its return of 30 (Oct 14). By hand: the trip has 90 - 30 = 60 spent and 600 - 60 = 540 left, Other spending has nothing.
  * Surplus: 1500 - 200 = 1300 while the period runs, 1500 - 120 = 1380 saved. The list gives a group as one line with its members
@@ -54,6 +54,9 @@ const unknown = (other, surplus, saved) => ({ card: '-', sheet: '—', assistant
   for (const form of ['line', 'rows']) {
     await same('the tag on the group only', of(60), form, [TRIP], PAIR);
     await same('the tag on the group and on both members', of(60), form, [TRIP], PAIR.map(row => ({ ...row, tagIds: [TRIP] })));
+    // The tech lead's ruling of December 27, 2026: the group counts when the tag is on the group or on ALL its members.
+    await same('the tag on both members, not on the group', of(60), form, [], PAIR.map(row => ({ ...row, tagIds: [TRIP] })));
+    await same('the tag on the group and on one member', of(60), form, [TRIP], [{ ...PAIR[0], tagIds: [TRIP] }, PAIR[1]]);
     await same('all of it came back', of(0), form, [TRIP], [bought(12, 90), bought(14, -90)]);
     await same('two purchases', of(120), form, [TRIP], [bought(12, 90), bought(14, 30)]);
     await same('a member has a tag that is no goal', of(60), form, [TRIP], [bought(12, 90, [7099]), bought(14, -30)]);
@@ -72,6 +75,8 @@ const unknown = (other, surplus, saved) => ({ card: '-', sheet: '—', assistant
   await same("the members' tags were not sent", unknown(60, 1300, 1320), 'line', [TRIP], PAIR,
     { change(line) { line.children = line.children.map(({ tag_ids, ...row }) => row); } });
   await same('no tag', of(0, 60, 1300, 1320), 'line', [], PAIR);
+  await same('the tag on one member only', of(0, 60, 1300, 1320), 'line', [], [{ ...PAIR[0], tagIds: [TRIP] }, PAIR[1]]);
+  await same('the tag on one member only: its own row alone', of(90), 'rows', [], [{ ...PAIR[0], tagIds: [TRIP] }, PAIR[1]]);
   assert.deepEqual(failed, []);
 
   // What the server keeps of a reading gives the same page after a restart, and it keeps no more of a member than its ids.
