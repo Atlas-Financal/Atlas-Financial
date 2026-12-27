@@ -1632,7 +1632,7 @@
     return representedKeySet(plan, opts, asOf).has(id + '@' + due);
   }
   function obligationOccurrences(row, start, end, periodStart, plan) {
-    const all = CardMinimumContract.resolveOccurrences(row, start, end, occurrences, outflowDates, plan), dates = CardPeriodMovement?.withoutHeldMinimums(plan, row, all, { occurrences, resolve: obligationOccurrences, payPeriod: spendingCycle }) || all;
+    const all = CardMinimumContract.resolveOccurrences(row, start, end, occurrences, outflowDates, plan), dates = CardPeriodMovement?.withoutHeldMinimums(plan, row, all, { occurrences, resolve: obligationOccurrences, spendingCycle }) || all;
     // A statement can move a once minimum across payday in either direction.
     // Apply the period boundary to its effective due date after replacement.
     return periodStart && row.frequency === 'once' ? dates.filter(occ => occ.date >= periodStart) : dates;

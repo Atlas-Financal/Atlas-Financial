@@ -2697,7 +2697,7 @@
   // True when a recurring payment linked to this minimum already takes the money of this very month out: it leaves once, with the
   // payment's own amount. A payment below the minimum, two payments for one month or an unknown amount hold nothing. Nor does a payment
   // of another pay period: once that period is over, this reader cannot see whether it was really sent, and the minimum may still be owed.
-  function minimumHeldByPayment(plan, row, occurrence, { occurrences, resolve, payPeriod }) {
+  function minimumHeldByPayment(plan, row, occurrence, { occurrences, resolve, spendingCycle }) {
     if (!cardRow(row) || !(cents(occurrence?.amount) > 0)) return false;
     const links = (plan?.obligations || []).filter(other => other && other !== row && other.paysMinimum != null);
     if (!links.length) return false;
@@ -2710,9 +2710,9 @@
           || from === null || first === null || due < first) return [];
       return inMonth(other, due - first + from).map(date => ({ date, cents: cents(resolve(other, date, date)[0]?.amount) }));
     });
-    const period = payPeriod(plan, occurrence.date)?.start;
+    const period = spendingCycle(plan, occurrence.date)?.start;
     return payments.length === 1 && payments[0].cents >= cents(occurrence.amount) && inMonth(row, due).length === 1
-      && !!period && payPeriod(plan, payments[0].date)?.start === period;
+      && !!period && spendingCycle(plan, payments[0].date)?.start === period;
   }
   const withoutHeldMinimums = (plan, row, dates, read) => dates.filter(occurrence => !minimumHeldByPayment(plan, row, occurrence, read));
   return { continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
