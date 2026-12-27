@@ -864,7 +864,7 @@
         const names = c => notePays(c) === card.account
           || (c.tx.pending === false && c.tx.cardPaymentNoteDestination === card.account && c.tx.cardPaymentNoteByAmount === false);
         const named = [...legs.cashDebit, ...legs.reserveDebit].filter(c => names(c) && !walked.get(c.tx)?.receipt && fits(card, c)
-          && (c.tx.date <= card.tx.date || periodOf(c.tx.date) === periodOf(cash.tx.date)));
+          && (periodOf(c.tx.date) === periodOf(cash.tx.date) || (periodOf(c.tx.date) < periodOf(cash.tx.date) && c.tx.date <= card.tx.date)));
         return named.length > 0 && named.length >= legs.cardCredit.filter(r => r.account === card.account && r.tx.pending === false
           && !provedBy.has(r.tx.coverageRef) && named.some(c => fits(r, c))).length;
       };

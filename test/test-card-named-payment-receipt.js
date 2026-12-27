@@ -47,6 +47,8 @@ async function card(rows, options, id) {
   const stepsBack = [
     ['the amount came back to Bills', [...named(day, TRAVEL), bare(day), row('2026-12-24', BILLS, -60, { payee: 'AB777 TFR-TO C/C' })]],
     ['the named one in the next pay period, after the receipt', [bare('2026-12-31'), receipt('2026-12-31', TRAVEL), named('2027-01-01', TRAVEL)[0]]],
+    ['the named one in the next pay period, the same day as the receipt',
+      [bare('2026-12-31'), receipt('2027-01-01', TRAVEL), named('2027-01-01', TRAVEL)[0]]],
   ];
   for (const [name, rows] of stepsBack) {
     const { actual } = await figures(rows, base);
