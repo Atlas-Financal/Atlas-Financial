@@ -43,5 +43,15 @@ async function card(rows, options, id) {
     assert.deepEqual(await card(rows, base, TRAVEL), shown, `${name}: the card's row`);
     assert.ok(records.every(saved => saved.some(record => record.content.period.start === START)), `${name}: saved`);
   }
-  console.log(`card named payment receipt: ${worlds.length} worlds`);
+  // Where the claim steps back, the page and the saves read as they did without it: no finished figure, nothing saved.
+  const stepsBack = [
+    ['the amount came back to Bills', [...named(day, TRAVEL), bare(day), row('2026-12-24', BILLS, -60, { payee: 'AB777 TFR-TO C/C' })]],
+    ['the named one in the next pay period, after the receipt', [bare('2026-12-31'), receipt('2026-12-31', TRAVEL), named('2027-01-01', TRAVEL)[0]]],
+  ];
+  for (const [name, rows] of stepsBack) {
+    const { actual } = await figures(rows, base);
+    assert.equal(actual[1], null, `${name}: no finished figure`);
+    assert.ok(actual.slice(2).every(saved => typeof saved === 'string'), `${name}: nothing saved`);
+  }
+  console.log(`card named payment receipt: ${worlds.length + stepsBack.length} worlds`);
 })().catch(error => { console.error(error); process.exitCode = 1; });
