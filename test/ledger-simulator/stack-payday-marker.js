@@ -58,9 +58,9 @@ async function marker(bills, weekly, afterOverlay, options = {}) {
     assert.ok(other, 'invented picture has a second period');
     assert.equal(page.selectPeriod(other), other);
     assert.deepEqual(markers(page.blockHtml('cards')), [], 'never attach the current verdict to another period card');
-    assert.equal(element.textContent, 'Payday shortfall reported', 'keep the original header fallback when no current card is visible');
+    assert.equal(element.textContent, '', 'nor above the page: it belongs to the running period only (#2563)');
     assert.equal(page.selectPeriod(current), current);
-    assert.equal(element.textContent, '', 'returning to the Bills card clears the previous header marker');
+    assert.equal(element.textContent, '', 'back on the running period it stands in the Bills card alone');
   }
   return { header: element.textContent, marks: markers(summary), hasCard: !!summary, funding: active.fromTodayFunding.status };
 }
