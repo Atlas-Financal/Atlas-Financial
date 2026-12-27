@@ -839,7 +839,8 @@
       // when the debits whose own notes name that card are enough for every receipt they could answer.
       const nameless = tx => !cardPaymentNoteEvidence(tx) && tx.cardPaymentNoteDestination == null && tx.cardMinimumOwned !== true;
       const outnamed = (card, cash) => {
-        if (card.tx.pending !== false || !nameless(cash.tx)) return false;
+        // Money onto the card only: a return keeps its own pairing.
+        if (!legs.cardCredit.includes(card) || legs.cashCredit.includes(cash) || card.tx.pending !== false || !nameless(cash.tx)) return false;
         const names = c => notePays(c) === card.account
           || (c.tx.pending === false && c.tx.cardPaymentNoteDestination === card.account && c.tx.cardPaymentNoteByAmount === false);
         const named = [...legs.cashDebit, ...legs.reserveDebit].filter(c => names(c) && !walked.get(c.tx)?.receipt && fits(card, c));
