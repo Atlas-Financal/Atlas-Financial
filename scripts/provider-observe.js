@@ -1860,6 +1860,7 @@ const LM_MATCHED = new WeakMap();
 // postingDateRule matches a payment posted on the due date or up to two days
 // after it, never earlier and never three days late. A rule without a
 // postingDateRule stays same-day; no default widens.
+const BANK_HOLIDAY_RELATION = 'bank-holiday-next-business-day';
 const DUE_OR_UP_TO_TWO_DAYS_AFTER = 'due-or-up-to-two-days-after';
 const DUE_OR_UP_TO_TWO_DAYS_AFTER_DAYS = 2;
 const SETTLES_WHEN_AMOUNT_AT_LEAST = 'amount-at-least';
@@ -2809,11 +2810,50 @@ function postingDateRelation(scheduledDate, postingDate, rule, tx) {
     return COVER_DUE_ON_OR_BEFORE_POSTING;
   }
   if (!rule || rule.postingDateRule !== WEEKEND_NEXT_BUSINESS_DAY) return null;
+  if (!rolledPostingDates(scheduled, rule).includes(posted)) return null;
+  const weekendMonday = weekendDay(scheduled) && posted === Forecast.addDays(scheduled, weekendDay(posted) ? 0 : 1 + (new Date(`${scheduled}T00:00:00Z`).getUTCDay() === 6));
+  return weekendMonday ? 'weekend-next-business-day' : BANK_HOLIDAY_RELATION;
+}
+
+// #2568: a date only a holiday opens gives way. An occurrence with a payment in full on a day of its own takes that one, and
+// the reopening day counts only when nothing else fits. A payment that is also another occurrence's by an incumbent reading,
+// and is the only payment that occurrence has, pays that one. A bill already read as paid is never un-paid by the new reading.
+function dropYieldingHolidayHits(eventHits) {
+  for (const [key, list] of eventHits) {
+    if (!list.some(hit => hit.postingDateRelation !== BANK_HOLIDAY_RELATION && !hit.tiedShort)) continue;
+    eventHits.set(key, list.filter(hit => hit.postingDateRelation !== BANK_HOLIDAY_RELATION));
+  }
+  const needed = new Set();
+  for (const list of eventHits.values()) {
+    if (list.length === 1 && list[0].postingDateRelation !== BANK_HOLIDAY_RELATION) needed.add(String(list[0].providerTransactionId));
+  }
+  for (const [key, list] of eventHits) {
+    const kept = list.filter(hit => hit.postingDateRelation !== BANK_HOLIDAY_RELATION || !needed.has(String(hit.providerTransactionId)));
+    if (!kept.length) eventHits.delete(key);
+    else if (kept.length !== list.length) eventHits.set(key, kept);
+  }
+}
+
+// The later dates a WEEKEND_NEXT_BUSINESS_DAY rule accepts for one due date: the Monday after a weekend, as before, and for
+// a payment out (#2568) the first day the banks are open after a due date they are closed on, by Forecast's one holiday list.
+// Pay keeps the weekend reading: how long a missing pay is waited for is #2509.
+function weekendDay(date) {
+  return [0, 6].includes(new Date(`${date}T00:00:00Z`).getUTCDay());
+}
+
+function bankClosed(date) {
+  return weekendDay(date) || Forecast.classifyCurrentPeriodTransaction.bankHoliday(date);
+}
+
+function rolledPostingDates(scheduled, rule) {
   const weekday = new Date(`${scheduled}T00:00:00Z`).getUTCDay();
-  const nextBusinessDay = weekday === 6
-    ? Forecast.addDays(scheduled, 2)
-    : weekday === 0 ? Forecast.addDays(scheduled, 1) : null;
-  return nextBusinessDay === posted ? 'weekend-next-business-day' : null;
+  const dates = weekday === 6 ? [Forecast.addDays(scheduled, 2)] : weekday === 0 ? [Forecast.addDays(scheduled, 1)] : [];
+  if (rule.direction === 'debit' && bankClosed(scheduled)) {
+    let open = Forecast.addDays(scheduled, 1);
+    while (bankClosed(open)) open = Forecast.addDays(open, 1);
+    if (!dates.includes(open)) dates.push(open);
+  }
+  return dates;
 }
 
 function sourceFrequency(plan, eventId) {
@@ -2912,9 +2952,12 @@ function scheduledDatesForPosting(postingDate, rule) {
   const posted = parseIsoDate(postingDate);
   if (!posted) return [];
   const dates = [posted];
-  if (rule && (rule.postingDateRule === WEEKEND_NEXT_BUSINESS_DAY
-    || rule.postingDateRule === DUE_OR_UP_TO_TWO_DAYS_AFTER)) {
+  if (rule && rule.postingDateRule === DUE_OR_UP_TO_TWO_DAYS_AFTER) {
     dates.push(Forecast.addDays(posted, -1), Forecast.addDays(posted, -2));
+  }
+  // Six days reaches past the longest closed run (a weekend with Christmas and Boxing Day observed after it).
+  if (rule && rule.postingDateRule === WEEKEND_NEXT_BUSINESS_DAY) {
+    for (let back = 1; back <= 6; back += 1) dates.push(Forecast.addDays(posted, -back));
   }
   return dates.filter((date, index) => date && dates.indexOf(date) === index
     && postingDateRelation(date, posted, rule));
@@ -4053,7 +4096,15 @@ function billAmountRuleExempt(rule) {
   return !rule || rule.direction !== 'debit' || !!rule.settlesWhen || rule.transactionKind === 'transfer';
 }
 function billDebitWithinRange(rule, amount, scheduledAmount, recentPaid) {
-  if (billAmountRuleExempt(rule)) return true;
+  return billAmountRuleExempt(rule) || billAmountWithinRange(rule, amount, scheduledAmount, recentPaid);
+}
+// #2568: on a day only a bank holiday opens, a debit needs proof that it is this bill: the bill's own ledger link or exact
+// note, or its amount inside the bill's range. A payee name alone is not that proof, whatever the rule exempts on its own days.
+function holidayDateProved(relation, rule, tx, amount, scheduledAmount, recentPaid) {
+  return relation !== BANK_HOLIDAY_RELATION || billPieceLinked(rule, tx)
+    || billAmountWithinRange(rule, amount, scheduledAmount, recentPaid);
+}
+function billAmountWithinRange(rule, amount, scheduledAmount, recentPaid) {
   const need = Math.abs(Number(scheduledAmount));
   if (!(Number.isFinite(need) && need > 0)) return true;
   if (!Number.isFinite(amount) || Math.abs(amount) > need * BILL_IDENTITY_AMOUNT_SHARE + IDENTITY_AMOUNT_EPSILON) return false;
@@ -4477,6 +4528,7 @@ function collectIdentityHits(tx, input, rules, payeeRulesByHit) {
           continue;
         }
       }
+      if (!holidayDateProved(relation, rule, tx, amount, scheduled[0].amount)) continue;
       if (!shortBillTie(rule, tx, amount, scheduled[0]) && !billDebitAmountConsistent(rule, amount, scheduled[0].amount)) continue;
       if (rule.transactionKind === 'transfer') {
         const counterpartCount = countTransferCounterparts(tx, rule, input, amount);
@@ -6193,6 +6245,7 @@ function representedEventHitGroups(input) {
         const admission = overlap ? undefined : { tx, plan: input.plan, mapping,
           native: uniquePosted && (rule.settlementFrom !== SETTLEMENT_FROM_LM_MATCHED || relation === LM_MATCHED_RELATION) };
         const recentPaid = billRecentPaidIfShort(input, rules, rule, tx, amount, scheduled[0].amount, scheduledDate);
+        if (!holidayDateProved(relation, rule, tx, amount, scheduled[0].amount, recentPaid)) continue;
         const tiedShort = admission && withKeptNo(input, NOT_TIED, rule.eventId, tx, scheduledDate, from => shortBillTie(rule, tx, amount, scheduled[0], recentPaid, from));
         if (!tiedShort && !billDebitAmountConsistent(rule, amount, scheduled[0].amount, admission, recentPaid)) continue;
         const onceOutsideWindow = onceNameOnly && Math.abs(Forecast.diffDays(tx.date, scheduledDate)) > OFF_DUE_BILL_DAYS;
@@ -6293,6 +6346,7 @@ function representedEventHitGroups(input) {
       }
     }
   }
+  dropYieldingHolidayHits(eventHits);
   for (const tx of input.transactions || []) {
     const inherited = tx && tx.pendingReplacementHit;
     if (!inherited || !inherited.id || !inherited.date || !hasPostedReceipt(tx)) continue;
@@ -6985,9 +7039,7 @@ function allowedPostingDatesFor(scheduledDate, rule) {
   if (!scheduled) return [];
   const dates = [scheduled];
   if (rule && rule.postingDateRule === WEEKEND_NEXT_BUSINESS_DAY) {
-    const weekday = new Date(`${scheduled}T00:00:00Z`).getUTCDay();
-    if (weekday === 6) dates.push(Forecast.addDays(scheduled, 2));
-    if (weekday === 0) dates.push(Forecast.addDays(scheduled, 1));
+    dates.push(...rolledPostingDates(scheduled, rule));
   }
   if (rule && rule.postingDateRule === COVER_EARLY_OR_DUE_ON_OR_BEFORE_POSTING) {
     const lookahead = ruleEarlyPayLookaheadDays(rule);
