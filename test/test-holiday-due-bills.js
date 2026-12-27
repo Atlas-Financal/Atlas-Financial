@@ -92,6 +92,17 @@ for (const [name, tie] of [['its exact note', { notes: 'bill paid: Invented wate
     assert.deepEqual(page(world('2026-12-18', '2026-12-31', [linked], [paid('2026-12-29', 100, 'water', tie)]), '2026-12-18').paid, ['water']);
   });
 
+// An ordinary weekend, no holiday: due Saturday December 5, the same 47 on Monday December 7. Read as before this change.
+test('the same 47 on the first bank day after an ordinary weekend reads as it did', () => {
+  const view = page(world('2026-12-04', '2026-12-10', [bill('water', '2026-12-05')], [fuel('2026-12-07')]), '2026-12-04');
+  assert.deepEqual([view.surplus, view.paid], [980, ['water']]);
+});
+test('a bill covered early by its own rule is unchanged by the holiday', () => {
+  const early = bill('water', '2027-01-01', 120, { rule: { postingDateRule: 'covers-early-or-due-on-or-before-posting', settlesWhen: 'single-leg' } });
+  const rows = [paid('2026-12-01'), paid('2026-12-31')];
+  assert.deepEqual(page(world('2027-01-01', '2027-01-05', [early], rows), '2027-01-01').paid, ['water']);
+});
+
 // ---------------------------------------------------------------- what must not change
 const read = (asOf, bills, rows) => page(world('2026-12-18', asOf, bills, rows), '2026-12-18');
 test('a bill that is really unpaid stays unpaid', () => assert.deepEqual(read('2026-12-31', [bill('water', '2026-12-25')], []).paid, []));
