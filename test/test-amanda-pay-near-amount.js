@@ -11,10 +11,6 @@
  * amount is the posted credit; the period's income stays calculated, never
  * verified.
  *
- * Changed readings (#2509, owner, 2026-12-24, #821 8046269845, no. 2 and 4): the plan and an amount from an unknown sender stand for three
- * business days after the payday and no longer. This file is therefore read on Tue Oct 20 and Wed Nov 4, the last day of each wait. It was
- * read on Oct 22 and Nov 5. After the wait: test-second-pay-late-or-in-parts.js.
- *
  * Path: invented raw Lunch Money payload -> scripts/live-plan.js (acceptance
  * harness) -> served data -> Forecast.recommend, with the repository's own
  * rules for the two streams (docs/connectivity/transaction-identity.json).
@@ -55,7 +51,7 @@ const bills = (date, amount, extra = {}) => H.lm({ id: ++nextId, date, amount: -
   account: 'chequing-a', payee: extra.payee || 'Invented deposit', pending: extra.pending, raw: extra.raw,
   notes: extra.notes, tagIds: extra.tagIds });
 
-function serve({ asOf = '2026-10-20', txs = [], monthEndDay = 31, monthEndAmount = 2200, categories = [], tags = [] }) {
+function serve({ asOf = '2026-10-22', txs = [], monthEndDay = 31, monthEndAmount = 2200, categories = [], tags = [] }) {
   const w = H.baseWorld(asOf);
   w.categories = w.categories.concat(categories);
   w.tags = tags;
@@ -93,6 +89,10 @@ function serve({ asOf = '2026-10-20', txs = [], monthEndDay = 31, monthEndAmount
   };
 }
 const settledOct15 = (s, amount) => JSON.stringify(s.settled) === JSON.stringify([`15@2026-10-15:${amount}`]);
+// Changed expectation (#2509, owner, 2026-12-24, #821 8046269845, no. 2): this file reads on Thu Oct 22 and the three business days for Oct 15
+// ended on Tue Oct 20. A pay that has not come is planned no more: income is the first earner's 1400. It was 3400, with the scheduled 2000.
+// Everything within $5 and three days is unchanged, and so are two amounts that compete for the payday.
+const neverCame = s => s.settled.length === 0 && s.income === 1400 && !(s.rowOf('amandaSalary15', '2026-10-15') || {}).alreadyInCash;
 const notReceived = s => s.settled.length === 0 && s.income === 3400 && !(s.rowOf('amandaSalary15', '2026-10-15') || {}).alreadyInCash;
 
 console.log('1. In the window: within $5 and 3 business days settles the occurrence once, at its actual amount');
@@ -123,13 +123,13 @@ for (const [date, amount, why] of [
   // non-salary deposit outside the window is Other Income on main too (BACKLOG: an early credit projected again).
   const s = serve({ txs: [H.lm({ id: ++nextId, date, amount, category: 'Transfer', account: 'tennis', providerAccountId: TENNIS,
     payee: 'Invented transfer' }), bills(date, amount, { category: 'Transfer', payee: 'Invented transfer' })] });
-  ok(s.live && notReceived(s), `${why}: Oct 15 is not received (income stays 3400 at the scheduled 2000)`,
+  ok(s.live && neverCame(s), `${why}: Oct 15 is not received (income 1400, the wait is over)`,
     JSON.stringify([s.settled, s.income]));
 }
 
 console.log('3. Weekend and holiday paydays (no holiday calendar: a holiday counts as a business day)');
 {
-  const end = serve({ asOf: '2026-11-04', txs: [bills('2026-11-04', 2200)] });
+  const end = serve({ asOf: '2026-11-05', txs: [bills('2026-11-04', 2200)] });
   ok(JSON.stringify(end.settled) === JSON.stringify(['MonthEnd@2026-10-31:2200']),
     'Sat Oct 31 month-end: a Wed Nov 4 credit (3 business days after) settles it', JSON.stringify(end.settled));
   const late = serve({ asOf: '2026-11-06', txs: [bills('2026-11-05', 2200)] });
@@ -191,17 +191,17 @@ console.log('4b. Not salary by its ledger marks, or an internal move or transfer
     ['a tag "coaching"', { tagIds: [301] }],
   ]) {
     const s = serve({ txs: [bills('2026-10-15', 2000, extra)], categories: cats, tags });
-    ok(notReceived(s), `${label}: not her pay`, JSON.stringify(s.settled));
+    ok(neverCame(s), `${label}: not her pay`, JSON.stringify(s.settled));
   }
   // An internal household move posted a day apart (the review's case): Weekly debit Oct 14, Bills credit Oct 15.
   const lagged = serve({ txs: [H.lm({ id: ++nextId, date: '2026-10-14', amount: 2000, category: 'Transfer', account: 'chequing-b',
     payee: 'Invented transfer' }), bills('2026-10-15', 2000, { category: 'Transfer', payee: 'Invented transfer' })] });
-  ok(notReceived(lagged), 'a move from Weekly posted a day earlier is not her pay', JSON.stringify(lagged.settled));
+  ok(neverCame(lagged), 'a move from Weekly posted a day earlier is not her pay', JSON.stringify(lagged.settled));
   const laggedDeposit = serve({ txs: [H.lm({ id: ++nextId, date: '2026-10-12', amount: 2000, category: 'Transfer', account: 'savings',
     payee: 'Invented transfer' }), bills('2026-10-15', 2000)] });
-  ok(notReceived(laggedDeposit), 'an equal Savings debit 3 business days earlier makes even a non-transfer credit not her pay');
+  ok(neverCame(laggedDeposit), 'an equal Savings debit 3 business days earlier makes even a non-transfer credit not her pay');
   const transferNoSource = serve({ txs: [bills('2026-10-15', 2000, { category: 'Transfer', payee: 'Invented transfer' })] });
-  ok(notReceived(transferNoSource), 'a credit LM marks as a transfer, with no TENNIS INCOME leg, is not her pay');
+  ok(neverCame(transferNoSource), 'a credit LM marks as a transfer, with no TENNIS INCOME leg, is not her pay');
   // Positive control: the owner-confirmed path, a TENNIS INCOME transfer into Bills, a day apart.
   const tennis = serve({ txs: [H.lm({ id: ++nextId, date: '2026-10-15', amount: 2000, category: 'Transfer', account: 'tennis',
     providerAccountId: TENNIS, payee: 'Invented transfer' }), bills('2026-10-16', 2000, { category: 'Transfer', payee: 'Invented transfer' })] });

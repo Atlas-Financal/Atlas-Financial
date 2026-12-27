@@ -107,9 +107,9 @@ function payWaitDays(left, right) {
 // 7. Same day (the tenth is the tech lead's, 8049339956; waiting for the rest is the owner's): inside the wait a proven deposit more than a tenth under the plan is a first part, and the rest of the plan stays planned
 //    until the parts reach it. After the wait Forecast plans no rest any more, and what has come is what counts.
 // 8. Same day, owner: pay that lands after the wait counts once, where it lands.
-// 9. Same day, owner: an on-plan amount from an unknown sender is shown as the pay while the wait runs, in its payday's own period only,
-//    and marked unproven, so no close is saved on it. After the wait it is not the pay: like any amount between half and twice the plan
-//    from an unknown sender, it counts nowhere and holds no close. Beside the payer's own deposit it is no pay either.
+// 9. The owner's rule in 1 stands (tech lead, 2026-12-27): one amount within its dollars and days is the pay whoever sent it, and it counts
+//    with its planned payday too. The payer's own deposit beats a stranger's. Further off plan, half to twice, an unknown sender proves
+//    nothing: the plan stands while the wait runs, and after it the amount counts nowhere and holds no close (owner, 2026-12-24, no. 4).
 const PAYER_AMOUNT_FLOOR = 0.5;
 const PAYER_AMOUNT_CEILING = 2;
 const WHOLE_PAY_SHARE = 0.9;
@@ -173,7 +173,7 @@ function readSecondPay(input, rules) {
       && mappingExternalId(mappingFor(input.accountMap, other.providerAccountId)) === ruleCounterpartExternalId(rule));
     return !paidIn.some(other => amountsMatchExactly(other.amount, amount) || bankSaysPay(other, rule) || salaryPayee(other, rule));
   };
-  const sent = new Map(); // payday -> the deposits its payer is proven to have sent, on plan or off
+  const presumed = new Set(); // read as the pay by amount and day alone
   const provenByPayday = new Map(paydays.map(payday => {
     const whole = row => onlyPayday(row, payday) && wholeDeposit(row.tx, payday.event.date)
       && idCount.get(String(row.tx.providerTransactionId)) === 1;
@@ -193,13 +193,12 @@ function readSecondPay(input, rules) {
       if (carried.length === same.length || new Set(same.map(row => period(row.tx.date))).size === 1) proven.push(...carried);
     }
     // One deposit on plan follows the owner's near-amount rule. Several from the payer are all money received.
-    if (proven.length) sent.set(payday, new Set(proven.map(row => row.tx)));
     return [payday, proven.length > 1 || proven.some(row => !onPlan(row, payday)) ? proven : []];
   }));
   const provenTx = new Set([...provenByPayday.values()].flat().map(row => row.tx));
   for (const [payday, proven] of provenByPayday) {
     const { rule, event } = payday, planned = Math.abs(Number(event.amount));
-    const waits = item => payWaitDays(item.event.date, input.asOf) <= item.rule.postingBusinessDays, waitOpen = waits(payday);
+    const waitOpen = payWaitDays(event.date, input.asOf) <= rule.postingBusinessDays;
     const settles = amount => amount >= planned * WHOLE_PAY_SHARE - IDENTITY_AMOUNT_EPSILON;
     const onePay = row => onPlan(row, payday) || (Math.abs(row.amount) > planned * PAYER_AMOUNT_FLOOR
       && (!waitOpen || settles(Math.abs(row.amount))) && Math.abs(row.amount) < planned * PAYER_AMOUNT_CEILING);
@@ -215,9 +214,8 @@ function readSecondPay(input, rules) {
     const stillThere = uncarried(parts, proven), reached = total(proven) + total(stillThere) >= planned - IDENTITY_AMOUNT_EPSILON;
     const whole = row => proven.length === 1 && onePay(row) && (settles(Math.abs(row.amount)) || !stillThere.length);
     const nearPlan = inBills.filter(row => near(row, payday) && !provenTx.has(row.tx) && onPlan(row, payday));
-    const alsoFits = row => paydays.filter(other => other !== payday && inReach(row, other) && onPlan(row, other)), fitsAnother = row => alsoFits(row).length > 0;
-    const fits = proven.length ? proven.filter(whole) : nearPlan.some(row => row.salaryEvidence) ? nearPlan.filter(row => row.salaryEvidence)
-      : nearPlan.filter(row => (fitsAnother(row) ? [payday, ...alsoFits(row)].some(waits) : waitOpen && period(row.tx.date) === period(event.date)));
+    const fits = proven.length ? proven.filter(whole) : nearPlan.some(row => row.salaryEvidence) ? nearPlan.filter(row => row.salaryEvidence) : nearPlan;
+    const fitsAnother = row => paydays.some(other => other !== payday && inReach(row, other) && onPlan(row, other));
     const pay = fits.length === 1 && idCount.get(String(fits[0].tx.providerTransactionId)) === 1 && !fitsAnother(fits[0]) ? fits[0] : null;
     // Rules 5 and 6: the deposit at the source keeps its payday's own period, and so do parts moved on together. The same amount that
     // reaches Bills in another period, not deposited there by the payer, is the same money and counts nothing there.
@@ -229,13 +227,12 @@ function readSecondPay(input, rules) {
       read.receipts.push(sourceReceipt(before, event)); continue;
     }
     if (pay && depositedBeforeRead(pay, payday)) { read.receipts.push({ ...secondPayHit(pay, event), postingDate: dayBefore }); continue; }
-    if (pay && period(pay.tx.date) !== period(event.date)) read.landed.set(pay.tx, { event, whole: true, covered: true,
-      atPayday: movedOn || !!sent.get(payday)?.has(pay.tx) });
-    else for (const row of fits) read.hits.push({ ...secondPayHit(row, event), ...(row.salaryEvidence ? {} : { unproven: true }) });
-    // Nobody proven has paid this payday: what could be its pay counts nowhere until its sender is proven.
-    const looksLikePay = row => near(row, payday) && !row.salaryEvidence && onePay(row)
-      && (!waitOpen || onPlan(row, payday) && period(row.tx.date) !== period(event.date));
-    if (!proven.length && !fits.length && !known.length && !paid.length) for (const row of inBills.filter(looksLikePay)) {
+    if (pay && period(pay.tx.date) !== period(event.date)) read.landed.set(pay.tx, { event, whole: true, covered: true, atPayday: true });
+    else for (const row of fits) read.hits.push(secondPayHit(row, event));
+    if (pay && !pay.salaryEvidence) presumed.add(pay.tx);
+    // Nobody has paid this payday: after the wait what could be its pay counts nowhere until its sender is proven.
+    const looksLikePay = row => near(row, payday) && !row.salaryEvidence && onePay(row);
+    if (!waitOpen && !proven.length && !fits.length && !known.length && !paid.length) for (const row of inBills.filter(looksLikePay)) {
       if (!read.landed.has(row.tx)) read.landed.set(row.tx, { event, whole: true, covered: false, unproven: true });
     }
     const covered = !REST_STAYS_PLANNED || total(proven) >= planned - IDENTITY_AMOUNT_EPSILON;
@@ -263,11 +260,12 @@ function readSecondPay(input, rules) {
     const inBillsLate = inBills.filter(row => !row.fromSalarySource && salaryPayee(row.tx, row.rule) && latePayday(row)
       && wholeDeposit(row.tx, latePayday(row).event.date) && once(row));
     const late = uncarried(atSource.filter(row => latePayday(row) && payProvenAtSource(row, latePayday(row).event.date)), inBillsLate);
-    // A payday that has its pay: another of more than half a pay may be the next one early, and is left out as before.
+    // A payday that has its pay from the payer: another of more than half a pay may be the next one early, and is left out as before.
+    const presumedIds = new Set([...presumed].map(tx => String(tx.providerTransactionId)));
     const extra = row => {
       const { event } = latePayday(row), planned = Math.abs(Number(event.amount)), sum = list => list.reduce((left, amount) => left + Math.abs(amount), 0);
-      const has = sum(read.hits.concat(read.receipts).filter(hit => hit.id === event.id && hit.date === event.date).map(hit => hit.observedAmount))
-        + sum([...read.landed].filter(([, mark]) => mark.event === event && !mark.unproven).map(([tx]) => lunchMoneyDebitAmount(tx.amount)));
+      const has = sum(read.hits.concat(read.receipts).filter(hit => hit.id === event.id && hit.date === event.date && !presumedIds.has(String(hit.providerTransactionId))).map(hit => hit.observedAmount))
+        + sum([...read.landed].filter(([tx, mark]) => mark.event === event && !mark.unproven && !presumed.has(tx)).map(([tx]) => lunchMoneyDebitAmount(tx.amount)));
       return has >= planned * WHOLE_PAY_SHARE - IDENTITY_AMOUNT_EPSILON && Math.abs(row.amount) > planned * PAYER_AMOUNT_FLOOR;
     };
     const counted = inBillsLate.filter(row => !extra(row)), byDay = new Map();

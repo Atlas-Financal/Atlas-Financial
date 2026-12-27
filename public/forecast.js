@@ -11591,13 +11591,13 @@
     const settlementAsOf = settlementOpeningDate(plan, asOf);
     const events = withChildBenefitWhereItLanded(plan, opts, represented, observed, (expandEvents(plan, span.start, span.end,
       Object.assign({}, opts || {}, { keepRepresented: true })) || []).slice());
-    // Second-pay deposits count where readSecondPay puts them (its rules 6 to 8); only the rest of the plan stays planned, for three business days (#821 8046269845). Early ones may be in the opening already.
-    const packet = currentPeriodActualsPacket(opts), landed = new Map(), landedEarly = new Map(), receipts = Object.entries(packet?.salarySourceReceipts || {}), read = packet?.transactionWindow;
-    for (const stream of plan?.income || []) for (const tx of packet?.transactions || []) {
+    // Second-pay deposits count where readSecondPay puts them (its rules 6 to 8); only the rest of the plan stays planned, for three business days (#821 8046269845), or while two deposits compete for it. Early ones may be in the opening already.
+    const packet = currentPeriodActualsPacket(opts), landed = new Map(), landedEarly = new Map(), receipts = Object.entries(packet?.salarySourceReceipts || {}), read = packet?.transactionWindow, doubt = new Set();
+    for (const stream of plan?.income || []) for (const tx of packet?.transactions || []) { doubt.add(tx?.unprovenPayday);
       if (!stream || tx?.salaryDepositStream !== stream.id || tx.salaryDepositUnproven || tx.pending !== false || !(txInflowAmount(tx) > EPSILON)) continue;
       const deposit = { id: stream.id + ':' + tx.id, label: stream.label, kind: 'income', date: tx.salaryDepositAtPayday ? tx.salaryDepositPayday : tx.date,
         amount: txInflowAmount(tx), confidence: stream.confidence }, payday = stream.id + '@' + tx.salaryDepositPayday, key = deposit.id + '@' + deposit.date;
-      landed.set(payday, (landed.get(payday) || 0) + (tx.salaryDepositCovered === true ? Infinity : deposit.amount));
+      landed.set(payday, (landed.get(payday) || 0) + (tx.salaryDepositCovered === true ? Infinity : tx.salaryDepositAtPayday ? deposit.amount : 0));
       events.push(deposit); represented.add(key);
       if (tx.date < deposit.date) landedEarly.set(key, [{ date: tx.date, amount: deposit.amount, pending: false, account: tx.atlasAccountId }]);
       observed.set(key, { actual: -deposit.amount, postedOn: tx.date });
@@ -11618,7 +11618,7 @@
     for (const event of events || []) {
       if (!event || event.kind !== 'income' || !event.date) continue;
       if (event.date < span.start || event.date > span.end) continue;
-      const key = event.id + '@' + event.date, taken = read?.complete === true && !represented.has(key) && !packet.salarySourceReceipts?.[key] && incomeClassForEvent(plan, event) === 'amanda' && businessDaysAfter(read.startDate, event.date) >= 3 && businessDaysAfter(event.date, read.endDate, true) > 3 ? Infinity : landed.get(key);
+      const key = event.id + '@' + event.date, taken = read?.complete === true && !represented.has(key) && !doubt.has(key) && !packet.salarySourceReceipts?.[key] && incomeClassForEvent(plan, event) === 'amanda' && businessDaysAfter(read.startDate, event.date) >= 3 && businessDaysAfter(event.date, read.endDate, true) > 3 ? Infinity : landed.get(key);
       push(windowContainingDate(windows, event.date), calendarIncomeRowFromEvent(plan,
         taken ? { ...event, amount: roundCent(event.amount - taken) } : event, asOf, represented, observed, settlementAsOf, notRelied, opts));
     }

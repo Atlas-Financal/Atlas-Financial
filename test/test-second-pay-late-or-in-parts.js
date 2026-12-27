@@ -5,8 +5,9 @@
  * period, also when the pay lands the evening before. Three business days, January 1 being none, to wait. A proven deposit within a
  * tenth of the plan is the whole pay. Parts count once each, and only what is not proven stays planned. Pay later than the wait counts
  * once, where it lands. Moving it to Bills adds nothing. After the wait the missing pay, or the missing rest, leaves income and Surplus
- * and the period is saved with what is there. An on-plan amount from an unknown sender is shown, holds the save as long as the wait, and
- * then counts nowhere. A move to Savings closes nothing while the pay can still come. Everything invented.
+ * and the period is saved with what is there. An amount within 5 dollars of the plan is the pay whoever sent it (owner, 2026-11-18, #821
+ * 6967081727), the payer's own first; two of them are a doubt, as before. Further off, an unknown sender proves nothing: no save while the
+ * wait runs, then saved without it. A move to Savings closes nothing while the pay can still come. Everything invented.
  *
  * Hand arithmetic. Main pay 1,000 a period. Groceries: planned 400, 150 spent in the first period, nothing in the second.
  *   While a period runs, the Budget takes the larger of planned and spent, 400. Once it is over it takes what was spent.
@@ -106,20 +107,28 @@ const CASES = [
   // The move to Savings after payday is the finished period's Surplus: 300.
   ['a move to Savings while the pay can still come', { ...YEAR, rows: [row('bills', '2027-01-01', 300, 'QX735 TFR-TO', 'Transfer'), row('savings', '2027-01-01', -300, 'QX735 TFR-FR', 'Transfer')] },
     { '2027-01-01': [300, WAIT, WAIT, 600, WAIT, WAIT], '2027-01-06': [300, WAIT, WAIT, 600, WAIT, WAIT], '2027-01-07': over(300, 600) }],
-  // 4. An amount like the pay from somebody else.
+  // 4. From somebody else. Within 5 dollars and three business days it is the pay, with its planned payday.
   ['700 from somebody else', { ...OCT, rows: [stranger('2026-10-16', 700)] },
-    { '2026-10-16': run(1300), '2026-10-21': run(1300), '2026-10-22': run(600), '2026-10-23': over(850, 600), '2026-11-06': done(850, 1000) }],
+    { '2026-10-16': run(1300), '2026-10-22': run(1300), '2026-10-23': over(1550, 600), '2026-11-06': done(1550, 1000) }],
   ['700 from somebody else on December 31', { ...YEAR, rows: [stranger('2026-12-31', 700)] },
-    { '2026-12-31': run(1300), '2027-01-01': open(1550), '2027-01-06': open(1550), '2027-01-07': over(850, 600), '2027-01-15': done(850, 1000) }],
+    { '2026-12-31': run(1300), '2027-01-01': over(1550, 600), '2027-01-07': over(1550, 600), '2027-01-15': done(1550, 1000) }],
   ['700 from somebody else on January 4', { ...YEAR, rows: [stranger('2027-01-04', 700)] },
-    { '2027-01-04': open(1300), '2027-01-06': open(1300), '2027-01-07': over(850, 600), '2027-01-15': done(850, 1000) }],
-  ['700 from somebody else on January 6', { ...YEAR, rows: [stranger('2027-01-06', 700)] },
-    { '2027-01-06': open(1300), '2027-01-07': over(850, 600), '2027-01-15': done(850, 1000) }],
-  ['650 from somebody else', { ...YEAR, rows: [stranger('2026-12-31', 650)] }, { '2027-01-06': open(1300), '2027-01-07': over(850, 600), '2027-01-15': done(850, 1000) }],
+    { '2027-01-01': open(1300), '2027-01-04': over(1550, 600), '2027-01-07': over(1550, 600), '2027-01-15': done(1550, 1000) }],
+  ['700 from somebody else on January 6, the last day of the wait', { ...YEAR, rows: [stranger('2027-01-06', 700)] },
+    { '2027-01-04': open(1300), '2027-01-06': over(1550, 600), '2027-01-15': done(1550, 1000) }],
+  // Further off than 5 dollars: listed, no save on it while the wait runs, and then saved without it.
+  ...[694, 640, 650].map(amount => [amount + ' from somebody else', { ...YEAR, rows: [stranger('2026-12-31', amount)] },
+    { '2027-01-01': open(1300), '2027-01-06': open(1300), '2027-01-07': over(850, 600), '2027-01-15': done(850, 1000) }]),
+  // After the wait the first period is saved without it. The next one waits: it may be the next pay early, as it was.
+  ['700 from somebody else, after the wait', { ...YEAR, rows: [stranger('2027-01-08', 700)] },
+    { '2027-01-07': over(850, 600), '2027-01-08': over(850, 600), '2027-01-15': [850, 850, 850, 600, WAIT, WAIT] }],
+  ['as it was: two amounts from somebody else compete', { ...YEAR, rows: [stranger('2026-12-31', 700), stranger('2026-12-31', 702)] },
+    { '2027-01-01': open(1300), '2027-01-07': open(1300), '2027-01-15': [1300, 'saved without', WAIT, 1000, 1000, 1000] }],
+  // Saved on January 1 with the stranger's 700 as the pay. The payer's own 700 then takes its place on the page, and the saved figure stays.
   ['700 from somebody else, then the pay in time', { ...YEAR, rows: [stranger('2026-12-31', 700), pay('2027-01-04', 700)] },
-    { '2027-01-01': open(1550), '2027-01-04': over(2250, 600), '2027-01-15': done(2250, 1000) }],
+    { '2027-01-01': over(1550, 600), '2027-01-04': [2250, 1550, 1550, 600, WAIT, WAIT], '2027-01-15': [2250, 1550, 1550, 1000, 1000, 1000] }],
   ['700 from somebody else, then the pay late', { ...YEAR, rows: [stranger('2026-12-31', 700), pay('2027-01-08', 700)] },
-    { '2027-01-07': over(850, 600), '2027-01-08': over(850, 1300), '2027-01-15': done(850, 1700) }],
+    { '2027-01-01': over(1550, 600), '2027-01-08': over(1550, 1300), '2027-01-15': done(1550, 1700) }],
   // The ledger files the gift as income, so beside the payer's own pay it is Other income: 1,000 + 700 + 700 - 150 = 2,250.
   ['a gift as large as the pay, beside the pay', { ...YEAR, rows: [stranger('2026-12-31', 700), pay('2026-12-31', 700)] },
     { '2026-12-31': run(1300), '2027-01-01': over(2250, 600), '2027-01-15': done(2250, 1000) }],
