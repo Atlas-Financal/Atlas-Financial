@@ -1303,7 +1303,7 @@
     for (const row of coverage.payDownPaid) {
       if (!(row.date >= cycle.start && row.date <= through)) continue;
       const card = paid.get(row.account) || { account: row.account, accountLabel: row.accountLabel || null, cents: 0, ahead: 0, count: 0 };
-      card.cents += savingsCents(row.amount, true); card.ahead += savingsCents(row.ahead || 0, true); card.count += 1;
+      card.cents += savingsCents(row.amount, true) + savingsCents(row.weekly || 0, true); card.ahead += savingsCents(row.ahead || 0, true); card.count += 1;
       // A minimum the issuer read after this payment is still to be paid whole beside it.
       if (row.minimumReadAfter) beside.set(row.account, (beside.get(row.account) ?? savingsCents(row.minimumReadAfter)) + savingsCents(row.amount, true));
       paid.set(row.account, card);
@@ -1332,7 +1332,9 @@
     // A payment from Savings cost no period anything, so all of it counts; not while its card has a row To confirm: it may be coming back.
     const rows = (coverage?.payDownEarlyMinimum || []).filter(row => row.date < window.start && row.due >= window.start && row.due <= window.end
       && !(row.savings && coverage.unconfirmedCards?.some(card => card.cardId === row.account)));
-    if (!terms || !rows.length) return terms;
+    // A payment of this window that repaid older debt met this much of its minimum: an earlier period took it off as well.
+    const met = (coverage?.olderMetMinimum || []).filter(row => row.start === window.start);
+    if (!terms || !rows.length && !met.length) return terms;
     const cents = value => savingsCents(value, true) || 0, room = new Map(), earlyPaid = new Map();
     for (const row of rows) {
       const cycle = spendingCycle(plan, row.date);
@@ -1357,6 +1359,7 @@
       earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: cents(row.amount), counted,
         ...(row.settlesNothing ? { settlesNothing: true } : {}) }));
     }
+    for (const row of met) earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: 0, counted: cents(row.amount) }));
     terms.earlyPaid = earlyPaid;
     return terms;
   }
