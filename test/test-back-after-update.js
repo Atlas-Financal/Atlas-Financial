@@ -4,12 +4,14 @@
  *
  * The page is served no-store and its scripts `private, no-cache` (server.js). An ordinary open or a reload asks the server
  * about every script. Back does not: the browser reads the page anew and takes the scripts from its own store unasked. This
- * test plays that with the real public/app.js in a small browser: one store of scripts and one localStorage shared by the
- * tabs, and a server whose release changes. Each release's app.js is the real source with its release written in front, so
- * the test knows which scripts run. Invented releases only, no figures.
+ * test plays that with the real public/app.js in a small browser: one store of scripts, one localStorage and one clock shared
+ * by the tabs, and a server whose release changes. /app.js stands for the scripts before the start-up, /last.js for those
+ * after it. Each release's app.js is the real source with its release written in front, so the test knows which scripts run.
+ * A load is played in two halves, so that it can be left in the middle or run beside another tab's. Invented releases only.
  *
- * Failure it detects: a page after Back that asks for its figures while its scripts are of another release; any notice for
- * that; a second load where nothing changed; a page that keeps loading itself.
+ * Failure it detects: a page after Back that asks for its figures while one of its scripts is of another release, also after
+ * an extra load that was cut short and with two tabs at once; any notice for that; a second load where nothing changed; a
+ * page that keeps loading itself.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -18,99 +20,168 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
 const ONE = '1111111', TWO = '2222222';
+const settle = () => new Promise(resolve => setImmediate(resolve));
 
-// how: 'navigate' and 'reload' ask the server about the script; 'back_forward' takes the stored one, asked or not.
+// how: 'navigate' and 'reload' ask the server about each script; 'back_forward' takes the stored one, asked or not.
 function browser({ storage = true, timing = true, stuck = false } = {}) {
-  const server = { release: ONE };
+  const server = { release: ONE, reachable: true };
   const store = new Map(), kept = new Map();
-  const file = () => `globalThis.scriptRelease = '${server.release}';\n${source}`;
-  function load(how) {
-    const label = server.release ? `Running commit ${server.release}` : 'Running build unavailable';
-    if (how !== 'back_forward' || !store.has('/app.js')) store.set('/app.js', file());
-    let reloads = 0;
-    const touched = [];
-    const context = vm.createContext({ Intl, console,
-      addEventListener() {},
-      document: { getElementById: () => null, addEventListener() {}, querySelector: selector => (touched.push(selector), selector === '.running-build' ? { textContent: ` ${label}\n` } : null) },
-      location: { reload: () => { reloads++; } },
-      ...(timing ? { performance: { getEntriesByType: type => (type === 'navigation' ? [{ type: how }] : []) } } : {}),
-      ...(storage ? { localStorage: { getItem: k => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, String(v)); } } } : {}),
+  let clock = 1000;
+  class Clock extends Date { static now() { return clock; } }
+  function ask(file) {
+    if (!server.reachable) throw new TypeError('no connection');
+    store.set(file, server.release);
+  }
+  function start(how, { slowStart = false } = {}) {
+    const began = clock += 10, page = server.release, scripts = {}, touched = [], atLoad = [];
+    const label = page ? `Running commit ${page}` : 'Running build unavailable';
+    let left = false, reloads = 0;
+    const take = file => { if (how !== 'back_forward' || !store.has(file)) ask(file); scripts[file] = store.get(file); clock += 10; };
+    const context = vm.createContext({ Intl, console, Date: Clock,
+      addEventListener: (type, fn) => { if (type === 'load') atLoad.push(fn); },
+      document: { getElementById: () => null, addEventListener() {}, scripts: [{ src: '/app.js' }, { src: '' }, { src: '/last.js' }],
+        querySelector: selector => (touched.push(selector), selector === '.running-build' ? { textContent: ` ${label}\n` } : null) },
+      location: { reload: () => { if (!left) reloads++; } },
+      fetch: async (file, options) => {
+        assert.equal(options.cache, 'no-cache', 'the store itself is renewed');
+        await settle();
+        if (left) return new Promise(() => {});
+        ask(file); clock += 10;
+        return { ok: true };
+      },
+      ...(timing ? { performance: { now: () => clock - began, getEntriesByType: type => (type === 'navigation' ? [{ type: how }] : []) } } : {}),
+      ...(storage ? { localStorage: { getItem: k => kept.get(k) ?? null, setItem: (k, v) => { if (storage === 'full') throw new Error('full'); kept.set(k, String(v)); } } } : {}),
     });
-    vm.runInContext(store.get('/app.js'), context);
+    take('/app.js');
+    vm.runInContext(source, context);
     touched.length = 0;
     // The real start-up. It ends at the first thing this small page does not have, unless it stopped before it.
-    let went = true;
-    try { vm.runInContext('App.boot()', context); went = false; } catch (error) { assert.equal(error.name, 'TypeError', error.stack); }
-    return { page: server.release, scripts: context.scriptRelease, reloads, opened: went, touched };
+    let opened = null;
+    function boot() {
+      opened = true;
+      try { vm.runInContext('App.boot()', context); opened = false; } catch (error) { assert.equal(error.name, 'TypeError', error.stack); }
+    }
+    if (!slowStart) boot();
+    return {
+      leave() { left = true; },
+      async end() {
+        if (slowStart) boot();
+        take('/last.js');
+        for (const fn of atLoad) fn();
+        for (let i = 0; i < 6; i++) await settle();
+        return { page, scripts: scripts['/app.js'] === scripts['/last.js'] ? scripts['/app.js'] : 'mixed', reloads, opened, touched };
+      },
+    };
   }
   // What the person ends on, with every load on the way there.
-  function open(how) {
-    const loads = [load(how)];
-    while (loads.at(-1).reloads) { assert.ok(loads.length < 5, 'the page keeps loading itself'); loads.push(load(stuck ? how : 'reload')); }
+  async function finish(first) {
+    const loads = [await first.end()];
+    while (loads.at(-1).reloads) { assert.ok(loads.length < 5, 'the page keeps loading itself'); loads.push(await start(stuck ? 'back_forward' : 'reload').end()); }
     return { ...loads.at(-1), loads };
   }
-  return { server, open, kept };
+  return { server, start, finish, open: how => finish(start(how)), kept };
 }
+const seen = page => [page.page, page.scripts, page.loads.length, page.opened];
 
 let passed = 0;
-function check(label, fn) { fn(); passed++; console.log(`  PASS  ${label}`); }
+async function check(label, fn) { await fn(); passed++; console.log(`  PASS  ${label}`); }
 
-check('Back reads the new page and the stored old scripts: loaded once more, and both are new', () => {
-  const b = browser();
-  const first = b.open('navigate');
-  assert.deepEqual([first.page, first.scripts, first.loads.length, first.opened], [ONE, ONE, 1, true]);
-  b.server.release = TWO;
-  const back = b.open('back_forward');
-  assert.deepEqual([back.loads[0].page, back.loads[0].scripts], [TWO, ONE], 'the case itself: page and scripts of two releases');
-  assert.deepEqual([back.page, back.scripts, back.opened], [TWO, TWO, true], 'the page the person sees is of one release');
-  assert.equal(back.loads.length, 2, 'one more load, not two');
-  assert.deepEqual([back.loads[0].opened, back.loads[0].touched], [false, ['.running-build']],
-    'the first load stops before it opens anything: no notice, no figures, the loading screen untouched');
-  const again = b.open('back_forward');
-  assert.deepEqual([again.page, again.scripts, again.loads.length], [TWO, TWO, 1], 'the next Back is an ordinary one');
-});
+(async () => {
+  await check('Back reads the new page and the stored old scripts: loaded once more, and both are new', async () => {
+    const b = browser();
+    assert.deepEqual(seen(await b.open('navigate')), [ONE, ONE, 1, true]);
+    b.server.release = TWO;
+    const back = await b.open('back_forward');
+    assert.deepEqual([back.loads[0].page, back.loads[0].scripts], [TWO, ONE], 'the case itself: page and scripts of two releases');
+    assert.deepEqual(seen(back), [TWO, TWO, 2, true], 'the page the person sees is of one release, after one more load');
+    assert.deepEqual([back.loads[0].opened, back.loads[0].touched], [false, ['.running-build']],
+      'the first load stops before it opens anything: no notice, no figures, the loading screen untouched');
+    assert.deepEqual(seen(await b.open('back_forward')), [TWO, TWO, 1, true], 'the next Back is an ordinary one');
+  });
 
-check('Back with no update, and an ordinary open or a reload after one: a single load', () => {
-  const b = browser();
-  b.open('navigate');
-  assert.equal(b.open('back_forward').loads.length, 1);
-  for (const how of ['navigate', 'reload']) {
-    b.server.release = b.server.release === ONE ? TWO : ONE;
-    const page = b.open(how);
-    assert.deepEqual([page.page === page.scripts, page.loads.length, page.opened], [true, 1, true], how);
-  }
-});
+  await check('Back with no update, and an ordinary open or a reload after one: a single load', async () => {
+    const b = browser();
+    await b.open('navigate');
+    assert.deepEqual(seen(await b.open('back_forward')), [ONE, ONE, 1, true]);
+    for (const how of ['navigate', 'reload']) {
+      const next = b.server.release = b.server.release === ONE ? TWO : ONE;
+      assert.deepEqual(seen(await b.open(how)), [next, next, 1, true], how);
+    }
+  });
 
-check('another tab took the update: its scripts are in the one store, so Back in this tab is already new', () => {
-  const b = browser();
-  b.open('navigate'); b.server.release = TWO; b.open('navigate');
-  const back = b.open('back_forward');
-  assert.deepEqual([back.page, back.scripts, back.loads.length], [TWO, TWO, 1]);
-});
+  await check('another tab took the update: its scripts are in the one store, so Back in this tab is already new', async () => {
+    const b = browser();
+    await b.open('navigate'); b.server.release = TWO; await b.open('navigate');
+    assert.deepEqual(seen(await b.open('back_forward')), [TWO, TWO, 1, true]);
+  });
 
-check('a release taken back is a change too', () => {
-  const b = browser(); b.server.release = TWO; b.open('navigate'); b.server.release = ONE;
-  const back = b.open('back_forward');
-  assert.deepEqual([back.page, back.scripts, back.loads.length], [ONE, ONE, 2]);
-});
+  await check('a release taken back is a change too', async () => {
+    const b = browser(); b.server.release = TWO; await b.open('navigate'); b.server.release = ONE;
+    assert.deepEqual(seen(await b.open('back_forward')), [ONE, ONE, 2, true]);
+  });
 
-check('a browser that calls the second load a Back as well: it still ends after one', () => {
-  const b = browser({ stuck: true }); b.open('navigate'); b.server.release = TWO;
-  const back = b.open('back_forward');
-  assert.deepEqual([back.loads.length, back.opened], [2, true]);
-});
+  await check('the person leaves during the extra load and goes Back again: page and scripts are of one release', async () => {
+    for (const when of ['before its scripts are asked about', 'while they are asked about', 'during the reload']) {
+      const b = browser(); await b.open('navigate'); b.server.release = TWO;
+      const first = b.start('back_forward');
+      if (when.startsWith('before')) first.leave();
+      else if (when.startsWith('while')) { const ending = first.end(); first.leave(); await ending; }
+      else { await first.end(); b.start('reload').leave(); }
+      const again = await b.open('back_forward');
+      assert.deepEqual([again.page, again.scripts, again.opened], [TWO, TWO, true], when);
+      assert.ok(again.loads.length <= 2, when);
+    }
+  });
 
-check('no storage, no timing, nothing remembered or no release on the page: it opens as before', () => {
-  for (const without of [{ storage: false }, { timing: false }]) {
-    const b = browser(without); b.open('navigate'); b.server.release = TWO;
-    const back = b.open('back_forward');
+  await check('the connection is gone during the extra load and comes back later', async () => {
+    const b = browser(); await b.open('navigate'); b.server.release = TWO;
+    const first = b.start('back_forward');
+    b.server.reachable = false;
+    assert.equal((await first.end()).reloads, 1, 'the browser itself says that there is no connection');
+    b.server.reachable = true;
+    assert.deepEqual(seen(await b.open('back_forward')), [TWO, TWO, 2, true]);
+  });
+
+  await check('an ordinary open that is left before its last scripts arrived is not taken for a whole one', async () => {
+    const b = browser(); await b.open('navigate'); b.server.release = TWO;
+    b.start('navigate').leave();
+    assert.deepEqual(seen(await b.open('back_forward')), [TWO, TWO, 2, true]);
+    b.server.release = ONE; b.start('navigate').leave(); b.server.release = TWO; // Tried and taken back in between.
+    assert.deepEqual(seen(await b.open('back_forward')), [TWO, TWO, 2, true]);
+  });
+
+  await check('two tabs go Back together: neither runs old scripts', async () => {
+    const together = browser(); await together.open('navigate'); together.server.release = TWO;
+    const [a, c] = [together.start('back_forward'), together.start('back_forward')];
+    for (const page of await Promise.all([together.finish(a), together.finish(c)])) assert.deepEqual(seen(page), [TWO, TWO, 2, true]);
+    // The second tab took its first scripts from the store while the first tab was still asking, and starts up after it is done.
+    const later = browser(); await later.open('navigate'); later.server.release = TWO;
+    const first = later.start('back_forward'), second = later.start('back_forward', { slowStart: true });
+    assert.deepEqual(seen(await later.finish(first)), [TWO, TWO, 2, true]);
+    assert.deepEqual(seen(await later.finish(second)), [TWO, TWO, 2, true]);
+  });
+
+  await check('a browser that calls the second load a Back as well: it still ends after one', async () => {
+    const b = browser({ stuck: true }); await b.open('navigate'); b.server.release = TWO;
+    assert.deepEqual(seen(await b.open('back_forward')), [TWO, TWO, 2, true]);
+  });
+
+  await check('no storage, no timing or no release on the page: it opens as before', async () => {
+    for (const without of [{ storage: false }, { storage: 'full' }, { timing: false }]) {
+      const b = browser(without); await b.open('navigate'); b.server.release = TWO;
+      const back = await b.open('back_forward');
+      assert.deepEqual([back.loads.length, back.opened], [1, true]);
+    }
+    const unknown = browser(); await unknown.open('navigate'); unknown.server.release = null;
+    const back = await unknown.open('back_forward');
     assert.deepEqual([back.loads.length, back.opened], [1, true]);
-  }
-  const cleared = browser(); cleared.open('navigate'); cleared.kept.clear(); cleared.server.release = TWO;
-  assert.equal(cleared.open('back_forward').loads.length, 1);
-  const unknown = browser(); unknown.open('navigate'); unknown.server.release = null;
-  const back = unknown.open('back_forward');
-  assert.deepEqual([back.loads.length, back.opened], [1, true]);
-});
+  });
 
-console.log(`\nAll ${passed} checks passed.`);
+  await check('a store that was cleared: the scripts are asked about once, then Back is ordinary again', async () => {
+    const b = browser(); await b.open('navigate'); b.kept.clear(); b.server.release = TWO;
+    assert.deepEqual(seen(await b.open('back_forward')), [TWO, TWO, 2, true]);
+    assert.deepEqual(seen(await b.open('back_forward')), [TWO, TWO, 1, true]);
+  });
+
+  console.log(`\nAll ${passed} checks passed.`);
+})().catch(error => { console.error(error); process.exit(1); });
