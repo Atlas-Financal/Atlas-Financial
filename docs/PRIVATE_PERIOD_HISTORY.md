@@ -680,6 +680,12 @@ completed read, or nothing, and starts one background read when that read is
 older than ten minutes. A failed or slow read serves the page exactly as it
 would be without history.
 
+When a save has added a record, or was cut short so that nobody can say, the
+list is read again at once, so that the next page has the saved period (#2513).
+That read waits for a running refresh and for whoever already waits for the
+archive's one session. If it fails, the page stays as it was and the next page
+asks again.
+
 Only the fields Forecast reprints leave the archive: the period, kind, capture
 time, as-of, closing state, plan basis, the policy fingerprint, and the
 allowlisted publication. Source fingerprints and engine identity stay in the
