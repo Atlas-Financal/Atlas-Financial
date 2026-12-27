@@ -1695,10 +1695,29 @@
     return proof && !provedPayerReceiptDisagrees(tx, proof) ? proof : null;
   }
 
-  // Close: no business day lies between the two dates (businessDaysAfter: Monday to Friday, no holiday calendar).
-  function transferSidesClose(a, b) {
+  // A day the Canadian banks settle nothing among themselves. One that falls on a weekend is kept on the next weekday. Family Day and
+  // BC Day are left out: they are provincial, and leaving a day out only keeps a transfer counted (the cautious side).
+  const BANK_HOLIDAYS = ['01-01', '07-01', '09-30', '11-11', '12-25', '12-26'];
+  function bankHoliday(date) {
+    const fixed = back => BANK_HOLIDAYS.includes(addDays(date, -back).slice(5));
+    const weekday = new Date(date + 'T12:00:00Z').getUTCDay(), [year, month, day] = date.split('-').map(Number);
+    if (fixed(0) || (weekday === 1 && (fixed(1) || fixed(2))) || (weekday === 2 && ['12-27', '12-28'].includes(date.slice(5)))) return true;
+    // Victoria Day (the Monday before May 25), Labour Day and Thanksgiving.
+    if (weekday === 1) return (month === 5 && day >= 18 && day <= 24) || (month === 9 && day <= 7) || (month === 10 && day >= 8 && day <= 14);
+    if (weekday !== 5 || month < 3 || month > 4) return false;
+    // Good Friday, two days before Easter Sunday (Gauss, valid 1900 to 2099).
+    const moon = (19 * (year % 19) + 24) % 30, week = (2 * (year % 4) + 4 * (year % 7) + 6 * moon + 5) % 7;
+    const late = moon + week - ((moon === 29 && week === 6) || (moon === 28 && week === 6 && year % 19 > 10) ? 7 : 0);
+    return addDays(year + '-03-22', late - 2) === date;
+  }
+
+  // Close: no business day lies between the two dates (businessDaysAfter: Monday to Friday), nor one `isHoliday` does not excuse.
+  function transferSidesClose(a, b, isHoliday = () => false) {
     const [first, second] = [a, b].sort();
-    return businessDaysAfter(first, addDays(second, -1)) === 0;
+    for (let day = addDays(first, 1); day < second; day = addDays(day, 1)) {
+      if (businessDaysAfter(addDays(day, -1), day) === 1 && !isHoliday(day)) return false;
+    }
+    return true;
   }
 
   // OD-044 (Amendments 3.3 and 3.11, manual 12.3): most line-of-credit payments carry no ledger note, but the bank gives both
@@ -1796,6 +1815,7 @@
     // The bank can date the two sides of one transfer a day apart, or Friday and Monday. Join them under the sending side's
     // date only when they are the only legs of that bank reference that close, both posted in the bank's own wording, in two
     // of the household's own cash accounts, for exactly opposite amounts. Anything less leaves both groups as they were.
+    // The same once more across a bank holiday (#2622): Thursday December 24 and Monday 28. Second, so that it undoes no pair above.
     if (!pendingEncumbranceOnly) {
       const byReference = new Map();
       groups.forEach((legs, key) => legs.forEach(leg => {
@@ -1803,8 +1823,8 @@
         list.push({ leg, key });
         byReference.set(leg.parsed.tfrReference, list);
       }));
-      const near = (a, b) => transferSidesClose(a.leg.date, b.leg.date);
-      byReference.forEach(entries => entries.forEach(source => {
+      for (const isHoliday of [undefined, bankHoliday]) byReference.forEach(entries => entries.forEach(source => {
+        const near = (a, b) => transferSidesClose(a.leg.date, b.leg.date, isHoliday);
         const others = entries.filter(entry => entry !== source && near(entry, source));
         const receipt = others[0];
         if (source.leg.parsed.tfrDirection !== 'TO' || others.length !== 1 || receipt.leg.parsed.tfrDirection !== 'FR'
