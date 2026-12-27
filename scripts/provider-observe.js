@@ -4371,7 +4371,8 @@ function aboveRangeTiedBillDebit(rule, tx, plan, mapping, { native = false, note
 // item, a complete read listing it ambiguously (LM_FOUND_AMBIGUOUS: under two items, or twice under one), a deliberate item name other than this bill's (an "item:" part on any line or ";" part, or a second
 // "bill paid:" name), or a category another rule claims as its single-bill category. Above the range the note alone
 // identifies the bill, so any disagreement fails closed and the row stays on the incumbent path (the bound applies).
-function aboveRangeIdentityConflict(rule, tx) {
+// `planNames`: the bill's own name in the plan, where its rule has none (ownBillNoteNames, #2654).
+function aboveRangeIdentityConflict(rule, tx, planNames = []) {
   const recurringIds = ruleLunchMoneyRecurringIds(rule);
   const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
   if (linkedTo && !recurringIds.includes(linkedTo)) return true;
@@ -4383,7 +4384,7 @@ function aboveRangeIdentityConflict(rule, tx) {
     .filter(part => part.slice(0, ITEM_NOTE_PREFIX.length).toLowerCase() === ITEM_NOTE_PREFIX)
     .map(part => normalizeItemName(part.slice(ITEM_NOTE_PREFIX.length)));
   const names = new Set(itemParts.concat(billPaidNoteNames(notes)).filter(Boolean));
-  const own = ruleLunchMoneyItemNames(rule);
+  const own = ruleLunchMoneyItemNames(rule).concat(planNames);
   if ([...names].some(name => !own.includes(name))) return true;
   const categoryId = tx.categoryId == null ? '' : String(tx.categoryId).trim();
   return categoryClaimedElsewhere(rule, categoryId);
@@ -5253,6 +5254,64 @@ function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits)
   }
   return new Set([...keysByDebit.values()].filter(keys => keys.size > 1)
     .flatMap(keys => [...keys]));
+}
+
+// #2654: a rule that knows its bill by the payee alone has no item name to hold a "bill paid:" note against, so a note naming its own plan
+// bill read as another bill's, and an early payment came off beside the bill it had paid. The exact note is the proof (OD-016): it names the
+// bill by its label or id, and no other bill bears that name. Returns that name in a list, or null. An "item:" note is not this proof, and
+// neither is a payment of clearly less than the bill (BILL_HISTORY_ALONE_SHARE): it may be one part of it (#2540).
+function ownBillNoteNames(rule, tx, plan) {
+  if (ruleLunchMoneyItemNames(rule).length || ruleLunchMoneyRecurringIds(rule).length || billTieWithdrawn(tx)) return null;
+  const noted = billPaidNoteNames(tx.notes || tx.note);
+  if (noted.length !== 1) return null;
+  const named = (plan?.bills || []).filter(bill => bill && [bill.id, bill.label].some(name => typeof name === 'string' && normalizeItemName(name) === noted[0]));
+  return named.length === 1 && named[0].id === rule.eventId
+    && lunchMoneyDebitAmount(tx.amount) >= named[0].amount * (1 - BILL_HISTORY_ALONE_SHARE) - IDENTITY_AMOUNT_EPSILON ? noted : null;
+}
+// Whether an own-note payment may hold this due date: it was paid in the pay period the bill is due in, and no other payment dated up to the
+// end of that period is noted for the same date, or still pending near it. Nothing dated later is asked, so a bill never changes hands after
+// its period was saved.
+function ownNoteHolds(input, rule, tx, date) {
+  const { plan } = input, period = Forecast.spendingCycle(plan, date);
+  if (!period || tx.date < period.start || tx.date > period.end
+    || (plan.opening?.representedEvents || []).some(row => row?.id === rule.eventId && row.date === date)) return false;
+  return !(input.transactions || []).some(other => other && other !== tx && lunchMoneyDebitAmount(other.amount) > 0
+    && realIsoDay(other.date) && other.date <= period.end && matchesIdentityFields(other, rule)
+    && ((ownBillNoteNames(rule, other, plan) && nearestOccurrence(input, rule, other.date)?.date === date)
+      || (other.pending === true && Math.abs(Forecast.diffDays(other.date, date)) <= OFF_DUE_BILL_DAYS)));
+}
+// Runs after every other claim, on bank payments only. A due date another payment holds stays with it, so a second payment beside the noted
+// one counts as before; only a payment of a later pay period, known by its payee alone, does not reach back to it.
+function addOwnNoteBillHits(input, rules, billIds, postedIdCount, eventHits) {
+  const { plan, transactions, accountMap, transactionWindow: window } = input;
+  if (!postedWindowIsComplete(window) || !parseIsoDate(window.startDate) || !parseIsoDate(window.endDate)) return;
+  const claimed = new Set([...eventHits.values()].flat().flatMap(candidateTransactionIds).map(String));
+  const held = new Map([...eventHits].filter(([, hits]) => !hits.every(hit => billMerchantEvidenceTier(hit?.identityEvidence)
+    && hit.postingDate > Forecast.spendingCycle(plan, hit.date)?.end)));
+  for (const rule of rules) {
+    if (!rule.atlasAccountId || !ordinaryBillRuleForOwnerWindow(rule, plan, billIds, accountMap)) continue;
+    for (const tx of transactions || []) {
+      const names = hasPostedReceipt(tx) && ownBillNoteNames(rule, tx, plan), id = String(tx?.providerTransactionId);
+      if (!names || postedIdCount.get(id) !== 1 || claimed.has(id) || !parseIsoDate(tx.date) || tx.date < window.startDate || tx.date > window.endDate
+        || tx.pendingReplacementHit || tx.pendingPostedAmbiguous || !transactionIdentityEvidence(tx, rule)) continue;
+      const mapping = mappingFor(accountMap, tx.providerAccountId), amount = lunchMoneyDebitAmount(tx.amount);
+      if (!mapping?.canonical || !ruleAccountAccepts(rule, mapping.canonical.id, tx, plan) || !ruleCurrencyQualified(tx, rule)
+        || aboveRangeIdentityConflict(rule, tx, names) || !offDueBillDebit(tx, mapping, amount, plan)) continue;
+      const near = scheduledEventsOnRange(plan, Forecast.addDays(tx.date, -OFF_DUE_BILL_DAYS), Forecast.addDays(tx.date, OFF_DUE_BILL_DAYS))
+        .filter(occurrence => occurrence.id === rule.eventId && occurrence.date !== tx.date);
+      const early = near.length ? null : earlyNamedBillDate(input, rule, tx, amount, held);
+      const date = near.length === 1 ? near[0].date : early, key = rule.eventId + '@' + date;
+      const scheduled = date && !held.has(key) && ownNoteHolds(input, rule, tx, date) ? scheduledOccurrence(plan, rule.eventId, date) : [];
+      if (scheduled.length !== 1) continue;
+      const need = Math.abs(Number(scheduled[0].amount)), short = amount + BILL_SETTLE_ROUNDING + IDENTITY_AMOUNT_EPSILON < need;
+      if (!short && !billDebitWithinRange(rule, amount, need)) continue;
+      eventHits.set(key, [{ id: rule.eventId, date, postingDate: tx.date, postingDateRelation: OFF_DUE_BILL_RELATION, direction: 'debit',
+        providerTransactionId: tx.providerTransactionId, providerAccountId: tx.providerAccountId, payee: tx.payee,
+        identity: ruleIdentityLabel(rule), identityEvidence: 'item-note', amountNotUsed: true, observedAmount: amount,
+        atlasAccountId: mapping.canonical.id, settlesWhen: null, sameAccountSplitLegs: false,
+        ...(early ? { paidEarly: true } : {}), ...(short ? { tiedShort: { need, usual: 0, piece: true } } : {}) }]);
+    }
+  }
 }
 
 // CORE1-r4 R2, B4 (Manual p.28, subscriptions): a planned monthly bill that is charged to a card can post days after its
@@ -6257,6 +6316,7 @@ function representedEventHitGroups(input) {
   addPostedBillChargeHits(input, rules, billIds, postedIdCount, eventHits);
   addFirstWordCardBillHits(input, rules, billIds, postedIdCount, eventHits);
   bindScheduleTrustSoleDebits(input, rules, postedIdCount, eventHits, nameOnlyByTx);
+  addOwnNoteBillHits(input, rules, billIds, postedIdCount, eventHits);
   const unique = [];
   const ambiguous = [];
   // Q2 (owner decision 6967081727): one near-amount-and-payday credit that qualifies for two or more
