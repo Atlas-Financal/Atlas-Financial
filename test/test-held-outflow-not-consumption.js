@@ -14,8 +14,8 @@
  * is hand arithmetic on those inputs:
  *   control:          BAD 1,400 - 0 - 400 = 1,000; close 2,500 + 1,400 - 0 - 400 = 3,500
  *   3.7 and N4-U. Posted 400 fits the plan. Pending 400 stays separate under R42.
- *   Posted 50 also fits. Either posted debit alone leaves 1000 and closes at 3500.
- *   Both together spend 450, leaving 950 and closing at 3450.
+ *   The posted 50 is pay taken back, not spending (#2616): it comes off beside the plan and never out of its unused room.
+ *   1,400 - 50 - 400 = 950 and 2,500 + 1,400 - 50 - 400 = 3,450. With the 400 in the plan as well: the same 950 and 3,450.
  * In every case the budget hold stays 400, Other spending 0 and household
  * budget progress actual 0: the held money is not consumption.
  *
@@ -77,10 +77,10 @@ ok(near(control.v.plannedPeriodClose, 3500), 'close 2,500 + 1,400 - 400 = 3,500'
 ok(!control.v.heldOutflowsToConfirm && !Object.hasOwn(control.v.predictedEndingBalanceTerms || {}, 'heldOutflowSpending')
   && !Object.hasOwn(control.v.plannedPeriodCloseTerms || {}, 'heldOutflowSpending'), 'nothing held, no held term published');
 
-for (const [name, extra, held, bad, close] of [
+for (const [name, extra, held, bad, close, beside = 0] of [ // beside: comes off beside the Budget hold
   ['a 400 Mortgage-labelled debit, no planned mortgage', [mortgage()], 400, 1000, 3500], // 3.7 and N4-U
   ['the same debit still pending', [mortgage({ pending: true })], 400, 600, 3100],
-  ['a 50 debit in an income category (a reversal)', [incomeDebit()], 50, 1000, 3500], // 3.7 and N4-U
+  ['a 50 debit in an income category (a reversal)', [incomeDebit()], 50, 950, 3450, 50], // #2616
   ['both together', [mortgage(), incomeDebit()], 450, 950, 3450], // 3.7 and N4-U
 ]) {
   console.log(`\n=== ${name} ===`);
@@ -90,7 +90,7 @@ for (const [name, extra, held, bad, close] of [
   const pending = extra.filter(row => row.is_pending === true);
   const residual = pending.reduce((sum, row) => sum + Number(row.amount), 0);
   const moved = held - residual;
-  ok(near(t.heldOutflowSpending || 0, residual) && t.closes === true, 'only pending remains held and the terms close');
+  ok(near(t.heldOutflowSpending || 0, residual + beside) && t.closes === true, 'only pending and pay taken back stay beside the Budget and the terms close');
   ok(near(r.v.plannedPeriodClose, close) && near(c.heldOutflowSpending || 0, residual),
     'the close deducts each cash amount exactly once');
   ok(near(r.v.budgetHold, Math.max(400, moved)) && near(t.householdBudgetHold, Math.max(400, moved)), 'posted cash is in Budget hold'); // 3.7
