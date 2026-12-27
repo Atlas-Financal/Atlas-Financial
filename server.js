@@ -768,9 +768,13 @@ app.use((_req, res) => res.status(404).type('text/plain').send('Not found'));
 
 // Boot warm-up: one ordinary open's refresh through the incumbent path, retained as an open's result is. Off unless
 // ATLAS_LIVE_REFRESH_WARMUP=on; an injected base reader (an active settlement composition) is never warmed.
-app[LIVE_REFRESH_WARMUP] = () => LiveRefreshWarmup.start({ env: environment, composition: baseSource ? 'active' : 'inactive',
-  serve: options => ServerLiveRefresh.serve(loadCanonicalData(), environment, options),
-  retain: withRetainedSavingsEvidence, claim: claimProcessWarmUp });
+// The saved periods are read before it, flag or no flag: Atlas's own archive, for the first page (#2557).
+app[LIVE_REFRESH_WARMUP] = () => {
+  periodHistoryRead.readAtStart();
+  return LiveRefreshWarmup.start({ env: environment, composition: baseSource ? 'active' : 'inactive',
+    serve: options => ServerLiveRefresh.serve(loadCanonicalData(), environment, options),
+    retain: withRetainedSavingsEvidence, claim: claimProcessWarmUp });
+};
 
 return app;
 }
