@@ -102,7 +102,7 @@ for (const [plan, amount] of [['on plan', 1800], ['off plan', 1720]]) for (const
   check('short read, ' + how + ', deposited Dec 31, moved Jan 2', newYear(closedAlone([src('2026-12-31', -amount, WHO), ...move('2027-01-02', amount, ref)], '1400 / 1400 / 0 / none')));
   for (const wait of [1, 4]) check(`short read, ${how}, deposited Oct 22, moved ${wait} days later`, closedAlone([src('2026-10-22', -amount, WHO), ...move('2026-10-' + (22 + wait), amount, ref)], '1400 / 1400 / 0 / none'));
 }
-// Deposited late on Jan 4, the first business day after Dec 31, and moved the next day. Changed expectation (#2509, owner, 2026-12-24): inside
+// Deposited late on Jan 4, the first business day after Dec 31, and moved the next day. Changed expectation (#2509, tech lead, 2026-12-23): inside
 // three business days the pay belongs to the period it was planned for, whole or in pieces. It was: the newer period's own, 3200 / 3200.
 check('short read, on plan, deposited late on Jan 4, moved Jan 5', newYear(closedAlone([src('2027-01-04', -1800, WHO), ...move('2027-01-05', 1800, 'QX731')], '1400 / 1400 / 0 / none')));
 check('short read, on plan, deposited in two pieces on Jan 4, moved whole on Jan 5', newYear(closedAlone([src('2027-01-04', -1000, WHO), src('2027-01-04', -800, WHO), ...move('2027-01-05', 1800, 'QX731')], '1400 / 1400 / 0 / none')));
@@ -118,7 +118,7 @@ for (const [what, rows] of [['another bank text', [other, ...move('2026-10-24', 
   // A credit whose debit never shows is not explained: the close names no Surplus.
   is('next period, saved', figures(close(PAY[2], rows).content.publication), rows.includes(bare) ? '1400 /  / 0 / none' : '1400 / 1400 / 0 / none');
 });
-// Moved on the evening of its deposit, Jan 14, before a payday that opens a new period (Jan 15). Changed expectation (#2509, owner, 2026-12-24:
+// Moved on the evening of its deposit, Jan 14, before a payday that opens a new period (Jan 15). Changed expectation (#2509, tech lead, 2026-12-23:
 // "the planned payday decides the period, also when the pay lands the evening before"): the newer period has it, the older one nothing. It was the
 // other way round.
 for (const [plan, amount, sum] of [['on plan', 1800, 3200], ['off plan', 1720, 3120]])

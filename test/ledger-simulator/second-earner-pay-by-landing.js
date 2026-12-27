@@ -5,7 +5,7 @@
 // Rule (job D follow-up, ruling 3): "The second pay belongs to the period in which it lands in BILLS. One carried in from
 // the source account counts in the period the transfer reaches Bills." The second sentence gave way on 2026-12-22 (D175, the lead's word): a deposit
 // proven to be the pay stays with its payday's own period, and the later move adds nothing.
-// Changed expectations (#2509, owner, 2026-12-24, #821 8046269845): the planned payday decides the period for every proven deposit inside three
+// Changed expectations (#2509, tech lead's ruling of 2026-12-23, 8019363974; the three days are the owner's, #821 8046269845): the planned payday decides the period for every proven deposit inside three
 // business days, also the evening before and also straight into Bills. It was: the period it lands in Bills. The figures below changed sides.
 //
 // Hand arithmetic, the world of second-earner-pay-by-payer (seed 73). Period A is Oct 9 to Oct 22, period B starts Fri Oct 23.

@@ -1,6 +1,7 @@
 'use strict';
 /* #2509: the second pay that comes late, in parts or never, read day by day through the real refresh, the page and both savers.
- * The rules (owner, 2026-12-24, #821 8046269845; builder notes on #2509 8019363974 and 8049339956): the planned payday decides the
+ * The rules (waiting, saving and the unknown sender: owner, 2026-12-24, #821 8046269845; the planned payday and the tenth: tech lead, #2509
+ * 8019363974 and 8049339956): the planned payday decides the
  * period, also when the pay lands the evening before. Three business days, January 1 being none, to wait. A proven deposit within a
  * tenth of the plan is the whole pay. Parts count once each, and only what is not proven stays planned. Pay later than the wait counts
  * once, where it lands. Moving it to Bills adds nothing. After the wait the missing pay, or the missing rest, leaves income and Surplus

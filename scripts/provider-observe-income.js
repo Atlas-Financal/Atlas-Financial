@@ -101,13 +101,13 @@ function payWaitDays(left, right) {
 // Any other pay counts in the pay period it lands in. Only a pay that lands in its payday's own period is linked to that payday
 // (hits); every other deposit above is returned in `landed`, with the payday it uses up. Where two rows could be the same
 // money in two different periods, neither is proven, and it is left as an unproven credit.
-// 6. Added on 2026-12-27 (#2509, owner decisions of 2026-12-24, #821 8046269845): a proven deposit inside the wait, the rule's business
+// 6. Added on 2026-12-27 (#2509, tech lead's ruling of 2026-12-23, 8019363974; the days are the owner's, #821 8046269845): a proven deposit inside the wait, the rule's business
 //    days with January 1 as none, counts in its payday's period on whichever side of a period edge it lands. This wins over "the period
 //    it lands in" above.
-// 7. Same day: inside the wait a proven deposit more than a tenth under the plan is a first part, and the rest of the plan stays planned
+// 7. Same day (the tenth is the tech lead's, 8049339956; waiting for the rest is the owner's): inside the wait a proven deposit more than a tenth under the plan is a first part, and the rest of the plan stays planned
 //    until the parts reach it. After the wait Forecast plans no rest any more, and what has come is what counts.
-// 8. Same day: pay that lands after the wait counts once, where it lands.
-// 9. Same decisions: an on-plan amount from an unknown sender is shown as the pay while the wait runs, in its payday's own period only,
+// 8. Same day, owner: pay that lands after the wait counts once, where it lands.
+// 9. Same day, owner: an on-plan amount from an unknown sender is shown as the pay while the wait runs, in its payday's own period only,
 //    and marked unproven, so no close is saved on it. After the wait it is not the pay: like any amount between half and twice the plan
 //    from an unknown sender, it counts nowhere and holds no close. Beside the payer's own deposit it is no pay either.
 const PAYER_AMOUNT_FLOOR = 0.5;
