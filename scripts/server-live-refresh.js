@@ -594,6 +594,7 @@ if (!isMainThread) {
     // Nor does one with older balances replace the dated view the page keeps.
     const kept = heldDatedView(canonical, env, accountId);
     if (kept && Date.parse(data.liveOverlay.retainedRefresh.observedAt) < Date.parse(kept.data.liveOverlay.retainedRefresh.observedAt)) return null;
+    if (emptiedList(canonical, env, data, accountId)) return null;
     // Any supersession, same day or later, drops the superseded cohort from
     // memory (lead ruling 6788734379): a process never shows figures older
     // than ones it has already superseded. An outage after a supersession is
@@ -643,13 +644,18 @@ if (!isMainThread) {
         result.check?.checkedAt, result.check?.cashEvidenceAt);
     } catch (_) { return false; }
   }
+  // A list without one row, after a picture that had some, is no reading (Memory emptiedList), the page's kept dated view included.
+  function emptiedList(canonical, env, data, accountId) {
+    try { return observations.emptiedList(displayKey(canonical, env), accountId || null, data, heldDatedView(canonical, env, accountId)?.data); }
+    catch (_) { return false; }
+  }
   // TL s22 ruling 3: a complete reading that lost a purchase already observed in this pay period, with no linked
   // explanation (Memory lostPurchases), is not installed; the earlier picture keeps serving, dated.
   function lostObservedPurchase(canonical, env, result, accountId) {
     try {
       if (!Credentials.envToken(env || process.env) || !ObservationMemory.completeTransactionCohort(result?.data)) return false;
       const context = displayKey(canonical, env);
-      return observations.emptiedList(context, accountId || null, result.data)
+      return emptiedList(canonical, env, result.data, accountId)
         || observations.lostPurchases(context, accountId || null, result.data,
           result.check?.checkedAt, result.check?.cashEvidenceAt, planFingerprint(canonical)).length > 0;
     } catch (_) { return false; }
