@@ -45,6 +45,7 @@ const SessionGate = require('./period-history-session-gate');
 const FLAG = 'ATLAS_PERIOD_HISTORY_AUTO_CAPTURE';
 const FIRST_TICK_MS = 60 * 1000;
 const TICK_MS = 15 * 60 * 1000;
+const BUSY_MS = 30 * 1000;
 const SLOT_HOURS = Object.freeze([0, 4, 8, 12, 16, 20]);
 const SLOT_WINDOW_MS = TICK_MS;
 const MAX_PROVIDER_ATTEMPTS_PER_DAY = SLOT_HOURS.length;
@@ -273,13 +274,21 @@ function create({ env = process.env, loadCanonical, closeKnown, clock = () => Da
 function start({ env = process.env, loadCanonical, ...options } = {}) {
   if (!enabled(env) || typeof loadCanonical !== 'function') return null;
   const owner = create({ env, loadCanonical, ...options });
-  const run = () => { owner.tick().catch(() => {}); };
+  // A read, a save or a refresh was in the way. Look again soon, so that a few seconds of it do not cost four hours (#2595).
+  // tick() decides every time whether a save may start, so none starts outside its window, and there is one next look at most.
+  let again = null;
+  const run = () => { owner.tick().then(said => {
+    if (said !== 'busy') return;
+    clearTimeout(again);
+    again = setTimeout(run, BUSY_MS);
+    if (again.unref) again.unref();
+  }).catch(() => {}); };
   const first = setTimeout(run, FIRST_TICK_MS);
   const every = setInterval(run, TICK_MS);
   if (first.unref) first.unref();
   if (every.unref) every.unref();
-  return Object.freeze({ tick: owner.tick, stop() { clearTimeout(first); clearInterval(every); } });
+  return Object.freeze({ tick: owner.tick, stop() { clearTimeout(first); clearInterval(every); clearTimeout(again); } });
 }
 
-module.exports = { FLAG, FIRST_TICK_MS, TICK_MS, SLOT_HOURS, SLOT_WINDOW_MS, MAX_PROVIDER_ATTEMPTS_PER_DAY,
+module.exports = { FLAG, FIRST_TICK_MS, TICK_MS, BUSY_MS, SLOT_HOURS, SLOT_WINDOW_MS, MAX_PROVIDER_ATTEMPTS_PER_DAY,
   enabled, closedPeriod, slotAt, runOnce, create, start };

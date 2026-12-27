@@ -225,7 +225,7 @@ try {
   function withholdPlanOnly(data, recommendation, periods) {
     const live = data?.liveOverlay;
     if (live?.applied !== false || live.operatingPlan !== 'unavailable' || !Array.isArray(recommendation?.payPeriodViews)) return recommendation;
-    const day = Forecast.financialDate(new Date().toISOString()), bare = { ...data, meta: { ...data.meta, asOf: day } };
+    const day = dayOf(new Date().toISOString()), bare = { ...data, meta: { ...data.meta, asOf: day } };
     delete bare.liveOverlay;
     const saved = Array.isArray(data.periodHistory) && data.periodHistory.length && day >= data.meta?.asOf ? withholdUnavailableHistory(Forecast.recommend(data.plan, day,
       Forecast.budgetRecommendInputs(bare, { periods, settlementEvidence: null })))?.payPeriodViews || [] : [];
@@ -250,6 +250,8 @@ try {
   // Formatted by app.js formatCompleteRefreshTime. Dates only: no banner (owner, 2026-11-20).
   const instant = value => (typeof value === 'string' && value.includes('T') && Number.isFinite(Date.parse(value))
     && typeof Forecast !== 'undefined' && Forecast.financialDate(value) ? value : null);
+  // The household's day of an instant, right also on a phone with old time tables (app.js, #2562).
+  const dayOf = value => (typeof householdDayOf === 'function' ? householdDayOf(value) : Forecast.financialDate(value));
   // A refused check does not move the bank evidence date, and it does not stop the calendar: the pay period rolls on
   // the household's own payday schedule, however many paydays the old evidence is behind (owner, OD-092). The server's
   // attempt time only locates the calendar's current period (Forecast.spendingCycle); it cannot promote the old
@@ -261,7 +263,7 @@ try {
     const observedAt = instant(retained?.observedAt);
     if (data?.liveOverlay?.applied !== true || retained?.attempt?.qualified !== false
       || retained.asOf !== data.meta?.asOf || !attemptedAt || !observedAt || Date.parse(attemptedAt) <= Date.parse(observedAt)) return null;
-    const day = Forecast.financialDate(attemptedAt);
+    const day = dayOf(attemptedAt);
     const prior = Forecast.spendingCycle(data.plan, retained.asOf);
     const current = Forecast.spendingCycle(data.plan, day);
     const active = list.find(v => v.role === 'active');
@@ -356,16 +358,13 @@ try {
   // household's time zone, the same zone as app.js formatCompleteRefreshTime, with minutes only when they are not on the
   // hour. Nothing when no instant is published.
   const AS_OF_ZONE = 'America/Vancouver';
-  const asOfDay = new Intl.DateTimeFormat('en-CA', { timeZone: AS_OF_ZONE, month: 'short', day: 'numeric' });
-  const asOfHour = new Intl.DateTimeFormat('en-CA', { timeZone: AS_OF_ZONE, hour: 'numeric' });
-  const asOfTime = new Intl.DateTimeFormat('en-CA', { timeZone: AS_OF_ZONE, hour: 'numeric', minute: '2-digit' });
-  const asOfMinute = new Intl.DateTimeFormat('en-CA', { timeZone: AS_OF_ZONE, minute: 'numeric' });
   function lastUpdated(d) {
     const at = updatedInstant(d);
     if (!at) return '';
-    const when = new Date(at);
-    const onTheHour = Number(asOfMinute.format(when)) === 0;
-    return 'as of ' + asOfDay.format(when) + ', ' + (onTheHour ? asOfHour : asOfTime).format(when);
+    const when = new Date(at), old = typeof oldTablesZone === 'function' ? oldTablesZone(when) : null;
+    const say = parts => new Intl.DateTimeFormat('en-CA', { timeZone: AS_OF_ZONE, ...parts, ...old }).format(when);
+    const onTheHour = Number(say({ minute: 'numeric' })) === 0;
+    return 'as of ' + say({ month: 'short', day: 'numeric' }) + ', ' + say(onTheHour ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
   }
 
   function timelineHtml(hideCash) {
