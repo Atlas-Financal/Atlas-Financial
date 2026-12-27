@@ -333,11 +333,19 @@ function evidenceStamp(data, checkedAt, cashEvidenceAt) {
 function readingFigures(data) {
   try {
     const advice = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), Forecast.budgetRecommendInputs(data));
-    const view = advice?.payPeriodViews?.find(row => row.role === 'active');
-    const amount = view?.stackSummary?.surplus?.amount, actual = view?.budgetProgress?.household?.actual;
-    return { surplus: Number.isFinite(amount) ? amount : null,
-      spent: actual?.completeness === 'complete' && Number.isFinite(actual.amount) ? actual.amount : null };
+    return figuresOf(advice?.payPeriodViews?.find(row => row.role === 'active'));
   } catch (_) { return { surplus: null, spent: null }; }
+}
+function figuresOf(view) {
+  const amount = view?.stackSummary?.surplus?.amount, actual = view?.budgetProgress?.household?.actual;
+  return { surplus: Number.isFinite(amount) ? amount : null,
+    spent: actual?.completeness === 'complete' && Number.isFinite(actual.amount) ? actual.amount : null };
+}
+function currentReadingFigures(advice) {
+  const view = advice?.payPeriodViews?.find(row => row.role === 'active');
+  // Publication adds closedPeriods, and an unchanged refresh can advance
+  // paydayTransferReadAt. Forecast uses both only for historical publication.
+  return view?.timelineRole === 'current' && !view.lookback && !view.capturedClose ? figuresOf(view) : null;
 }
 // TL D104/D107 (F1 b): a purchase missing from every complete reading for this long no longer refuses a reading.
 const LOST_PURCHASE_HOLD_MS = 24 * 60 * 60 * 1000;
@@ -790,8 +798,8 @@ function create() {
   // earlier; with no restored picture nothing is held, so nothing is refused (as before this clock).
   let missing = null;
   let lastKnown = null;
-  const rememberKnown = entry => {
-    const f = entry?.credentialSource === 'env' ? readingFigures(entry.data) : null, p = f && purchasesIn(entry);
+  const rememberKnown = (entry, workerFigures) => {
+    const f = entry?.credentialSource === 'env' ? (workerFigures ?? readingFigures(entry.data)) : null, p = f && purchasesIn(entry);
     if (p && [f.surplus, f.spent].every(Number.isFinite))
       lastKnown = { context: structuredClone(entry.context), householdAccountId: entry.householdAccountId,
         start: p.start, end: p.end, planFingerprint: entry.planFingerprint, ...f, count: new Set(p.refs).size };
@@ -1128,14 +1136,18 @@ function create() {
     noteAttempt(context, attempt) {
       if (slot?.display && isDeepStrictEqual(slot.display.context, context)) slot.display.attempt = structuredClone(attempt);
     },
-    publish(context, evidence, display, billContext, activity, savingsDisplay) {
+    publish(context, evidence, display, billContext, activity, savingsDisplay, workerFigures) {
       if (evidence?.schema !== SCHEMA) throw new Error('observation-input-invalid');
       const incompleteCandidate = display && !completeTransactionCohort(display.data);
       const retained = display && display.context != null
         && completeTransactionCohort(display.data)
         && display.checkedAt === evidence.payload?.fetchedAt
         ? structuredClone(display) : null;
-      if (retained) retained.data = withKnownRows(retained.context, retained.householdAccountId, retained.data);
+      if (retained) {
+        const withRows = withKnownRows(retained.context, retained.householdAccountId, retained.data);
+        if (withRows !== retained.data) workerFigures = null;
+        retained.data = withRows;
+      }
       const nextDisplay = retained || (display === undefined || incompleteCandidate ? slot?.display || null : null);
       // The clear slot follows the display slot, except that a withheld
       // publication keeps the earlier clear picture. When the display slot
@@ -1215,7 +1227,10 @@ function create() {
         if (ended) retained.data.liveOverlay.closedPeriods = { ...structuredClone(ended), ...retained.data.liveOverlay.closedPeriods };
       }
       if (!nextDisplay) lastKnown = null;
-      else if (retained) { if (!lastKnown && eligible(slot?.display, retained.context, retained.householdAccountId)) rememberKnown(slot.display); rememberKnown(retained); }
+      else if (retained) {
+        if (!lastKnown && eligible(slot?.display, retained.context, retained.householdAccountId)) rememberKnown(slot.display);
+        rememberKnown(retained, workerFigures);
+      }
       firstReadAt ??= evidence.payload?.fetchedAt || null;
       slot = { context, evidence: { schema: SCHEMA, payload: sourceInputs(evidence.payload),
         ...(receipts ? { postedBillReceipts: receipts } : {}) }, postedBills,
@@ -1237,4 +1252,4 @@ function capturedPageInputs(payload) {
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
 }
 module.exports = { SCHEMA, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
-  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, joinClosedPeriods, create };
+  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, joinClosedPeriods, currentReadingFigures, create };

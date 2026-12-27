@@ -239,7 +239,7 @@ if (!isMainThread) {
         onCoverageDiagnostic: counts => CoverageDiagnostics.merge(check.coverageDiagnostics ||= {}, counts),
         onHouseholdIdentity: value => parentPort.postMessage({ type: 'household-identity', accountId: value }) });
       let cardActivity = null, savingsDisplay = null, transferPeriods = [], displayHoldDetail = null;
-      let peerDisplayOnly = false, admittedBillsHold = false;
+      let peerDisplayOnly = false, admittedBillsHold = false, readingFigures = null;
       if (check.qualified) {
         const Memory = require('./server-observation-memory');
         const packet = data?.liveOverlay?.currentPeriodActuals;
@@ -264,7 +264,7 @@ if (!isMainThread) {
           } catch (_) { /* Keep the previous admission rule on any missing proof. */ }
         } else if (Memory.completeTransactionCohort(data) && !Memory.planWithheld(data)) {
           const forecast = require('../public/forecast');
-          let advice;
+          let advice, budgetAdvice;
           const savingsOrHistory = data.liveOverlay.currentPeriodActuals?.savingsLinks
             || process.env.ATLAS_PERIOD_HISTORY_CAPTURE === 'on';
           const cardHold = Memory.displayHoldCodes(data).includes('card-purchase-coverage-unconfirmed');
@@ -272,7 +272,8 @@ if (!isMainThread) {
             forecast.budgetAsOf(input), forecast.budgetRecommendInputs(input)));
           if (savingsOrHistory || cardHold) {
             try {
-              advice = refreshAnswer(data, forecast) || recommend(data);
+              advice = refreshAnswer(data, forecast);
+              if (!advice) advice = budgetAdvice = recommend(data);
               if (cardHold) {
                 try { displayHoldDetail = CoverageDiagnostics.displayHoldDetail(advice.cardPurchaseCoverage); }
                 catch (_) { /* Diagnostics only. */ }
@@ -286,7 +287,7 @@ if (!isMainThread) {
                 if (require('./scoped-card-admission').scopedCardAdmission(scoped, advice).admit) {
                   admittedBillsHold = billsBackingOnly(advice.cardPurchaseCoverage) && billsBackingOnly(scoped.cardPurchaseCoverage);
                   data = candidate;
-                  advice = scoped;
+                  advice = budgetAdvice = scoped;
                 }
               }
               if (savingsOrHistory) {
@@ -299,15 +300,24 @@ if (!isMainThread) {
           }
           try {
             if (check.evidence && check.credentialSource === 'env' && check.householdAccountId) {
+              // Card activity would ask this same Budget question if given no answer.
+              if (!advice && Array.isArray(data.debts) && forecast.spendingCycle(data.plan, forecast.budgetAsOf(data))) {
+                advice = budgetAdvice = recommend(data);
+              }
               cardActivity = StageTiming.sync('forecastMs', () => forecast.cardActivityForDisplay(data, advice));
               if (cardActivity && data.liveOverlay.scopedCardRefresh === true) {
                 cardActivity.cards = cardActivity.cards.filter(line => line.cardActivityHold !== true);
               }
             }
           } catch (_) { liveKey = null; /* Do not reuse a failed projection. */ }
+          if (check.evidence && check.credentialSource === 'env' && check.householdAccountId) {
+            // The operating answer may have used different inputs. Only a recommendation
+            // made with the Budget inputs of the selected document can supply these figures.
+            readingFigures = Memory.currentReadingFigures(budgetAdvice);
+          }
         }
       }
-      return { data, cardActivity, savingsDisplay, transferPeriods, displayHoldDetail, peerDisplayOnly, admittedBillsHold };
+      return { data, cardActivity, savingsDisplay, transferPeriods, displayHoldDetail, peerDisplayOnly, admittedBillsHold, readingFigures };
     },
     stages => parentPort.postMessage({ type: StageTiming.MESSAGE, stages }))
       .then(result => {
@@ -1092,7 +1102,7 @@ if (!isMainThread) {
                 ...(typeof result.check.cashEvidenceAt === 'string' ? { cashEvidenceAt: result.check.cashEvidenceAt } : {}),
               } : undefined, completeDisplay && accountId ? {
                 context: metadata.billContext, householdAccountId: accountId,
-              } : undefined, result.cardActivity, result.savingsDisplay);
+              } : undefined, result.cardActivity, result.savingsDisplay, result.readingFigures);
               published = true;
             } catch (_) { /* Live path only. */ }
           }
