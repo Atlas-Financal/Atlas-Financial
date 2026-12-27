@@ -274,7 +274,7 @@ function paydayInstructionShellHtml(advice, period, schedule, liveOverlay, { onl
     billsTag = ['estimated', 'calculated'].includes(activePeriod?.periodBillLoadTrust) ? '' : null;
   }
   // With only the everyday account's balance a day behind, the requirement is still published and every bill of the current period has
-  // its amount (its published trust; an unknown minimum would leave a total that is too low). Only the cash to pay it is unconfirmed (#2609).
+  // its amount (its published trust; an unknown minimum would leave a total that is too low). Only the cash to pay it is not known (#2609).
   const fundingBehind = !scheduledOnly && alloc.openingCash?.lagOnly === true
     && !(alloc.openingCash.accounts || ['chequing-a']).includes('chequing-a') && ['estimated', 'calculated'].includes(
       (advice.payPeriodViews || []).find(row => row?.timelineRole === 'current')?.periodBillLoadTrust);
@@ -285,8 +285,7 @@ function paydayInstructionShellHtml(advice, period, schedule, liveOverlay, { onl
   const billsBlock = block('Bills & required minimums',
     (billsKnown ? `<p class="instruction-amount">${money2(billsValue)}${billsTag}</p>`
       : unavailableNote('Bills & required minimums'))
-    + (scheduledOnly && billsKnown ? '<p class="operating-note">Scheduled for this pay period. Funding is unconfirmed.</p>' : '')
-    + (fundingBehind && billsKnown && billsValue > 0 ? '<p class="operating-note">Funding is unconfirmed.</p>' : '')
+    + (scheduledOnly && billsKnown ? '<p class="operating-note">Scheduled for this pay period.</p>' : '')
     + billsAttention, { attention: billsAttention, headline: '<span role="img" aria-label="not available">—</span>' });
   if (onlyMoneyAndBills) {
     return `<div class="payday-instruction-shell"><div class="instruction-blocks">${availableBlock}${billsBlock}</div></div>`;

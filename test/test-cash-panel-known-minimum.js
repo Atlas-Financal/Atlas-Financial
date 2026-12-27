@@ -4,8 +4,10 @@
  * required, whatever the everyday balance is. Surplus is 1,000 - 150 Budget = 850 (the 80 bought and the 25 are inside the Budget).
  * What is not known stays a dash: the cash itself, every case in which the Bills balance is the one behind, and a minimum with no
  * amount (Forecast's total then leaves it out, so it reads 0 or too low).
+ * The panel carries no confirmation wording in any state (Amendment 3.3; the owner, December 27, 2026, #821 comment 8130660746).
  * `node test/test-cash-panel-known-minimum.js` */
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 process.env.REFRESH_HOUSEHOLD_START = '2026-12-18';
 const F = require('../public/forecast');
@@ -21,11 +23,13 @@ const check = (name, got, want) => {
     failures++; console.log('  FAIL  ' + name + '\n        got  ' + JSON.stringify(got) + '\n        want ' + JSON.stringify(want));
   }
 };
+const CONFIRMING = /confirm/i;
 // The panel the button opens, read block by block: what stands in its heading line, and what stands under it when it is opened.
 function panelOf(page) {
   const root = page.document.getElementById('stack-root');
   const id = /aria-controls="([^"]+)"/.exec(root.querySelector('[data-stack-cash-info]').innerHTML)[1];
   const html = root.querySelector('#' + id).innerHTML;
+  assert.doesNotMatch(stripMarkup(html), CONFIRMING, 'the whole panel');
   return Object.fromEntries(['Money available', 'Bills & required minimums'].map(title => {
     const block = html.split('data-payday-breakdown="' + title.replace('&', '&amp;') + '"')[1].split('</details>')[0];
     const [, summary, detail] = /<summary><h3>[^<]*<\/h3>([\s\S]*?)<\/summary>([\s\S]*)$/.exec(block);
@@ -47,14 +51,21 @@ const NONE = ['Unavailable', 'Money available: unavailable.'], DASH = ['—', 'B
 const BILLS = 0, EVERYDAY = 1;
 
 (async () => {
+  // Every state at once: no text this panel can print (the shell up to its two blocks) speaks of confirming. A payday before the bank sync is played in
+  // ledger-simulator/payday-previous-day-budget.js.
+  const source = fs.readFileSync(path.join(__dirname, '../public/stack-boot.js'), 'utf8');
+  const start = source.indexOf('function paydayInstructionShellHtml('), end = source.indexOf('if (onlyMoneyAndBills) {', start);
+  const printed = source.slice(start, end).split('\n').filter(line => !line.trim().startsWith('//')).join('\n');
+  check('no text of the panel speaks of confirming', [start > 0 && end > start, printed.match(CONFIRMING)], [true, null]);
+
   const today = await read();
   check('control, both balances read today', today, { 'Money available': ['$500.00', ''], 'Bills & required minimums': ['$25.00', ''], surplus: 850 });
 
   const lag = await read(behind(EVERYDAY));
-  check('the everyday balance a day behind: the 25 stands, its funding is unconfirmed, the cash is not known',
-    lag, { 'Money available': NONE, 'Bills & required minimums': ['$25.00', 'Funding is unconfirmed.'], surplus: 850 });
+  check('the everyday balance a day behind: the 25 stands, the cash is not known',
+    lag, { 'Money available': NONE, 'Bills & required minimums': ['$25.00', ''], surplus: 850 });
   const short = await read(w => { w.payload.accounts[BILLS].balance = 10; behind(EVERYDAY)(w); });
-  check('the same with 10 in Bills beside the 80 on the card', short['Bills & required minimums'], ['$25.00', 'Funding is unconfirmed.']);
+  check('the same with 10 in Bills beside the 80 on the card', short['Bills & required minimums'], ['$25.00', '']);
 
   check('the Bills balance a day behind: as before', await read(behind(BILLS)),
     { 'Money available': NONE, 'Bills & required minimums': DASH, surplus: 850 });
@@ -78,7 +89,7 @@ const BILLS = 0, EVERYDAY = 1;
     };
     const [full] = await serve(false);
     assert.match(full, /^\$[\d,]+\.\d\d$/, day + ': the control prints an amount');
-    check(day + ', the everyday balance from the day before', await serve(true), [full, 'Funding is unconfirmed.']);
+    check(day + ', the everyday balance from the day before', await serve(true), [full, '']);
   }
   console.log(failures ? `\n${failures} of ${checks} FAILED` : `\nAll ${checks} checks passed`);
   process.exit(failures ? 1 : 0);
