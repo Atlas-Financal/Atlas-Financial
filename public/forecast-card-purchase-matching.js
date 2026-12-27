@@ -3530,8 +3530,8 @@
     return kept && kept.start === start ? { ...coverage, ...kept.read } : coverage;
   };
   reconcileCardPurchases.minimumPurchaseOffsets = row => minimumPurchaseOffsets.get(row);
-  reconcileCardPurchases.ignoredCreditHold = coverage => ignoredCreditHolds.has(coverage);
   reconcileCardPurchases.independentCardPlan = coverage => independentCardPlans.get(coverage);
+  reconcileCardPurchases.independentCardPlan.ignoredCreditHold = coverage => ignoredCreditHolds.has(coverage);
   reconcileCardPurchases.closeCardHold = (coverage, start) => heldClosePeriods.get(coverage)?.has(start) === true;
   reconcileCardPurchases.unresolvedDisplayDebit = (coverage, tx) =>
     pendingDisplayDebits.get(coverage)?.has(tx.coverageRef) === true;

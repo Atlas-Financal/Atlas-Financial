@@ -11,7 +11,7 @@
     businessDaysAfter, MISSING_DEPOSIT_BUSINESS_DAYS, incomeReceivedAmount,
     billsAccountTransactionsByPublication, calendarIncomeContribution, currentPeriodActualsPacket, historicalIncomeRowUnproven,
     expandEvents, financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
-    householdInternalMovements, householdRowSpent, independentCardPlan, ignoredCreditHold, closeCardHold, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff, skipSplitParent,
+    householdInternalMovements, householdRowSpent, independentCardPlan, closeCardHold, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff, skipSplitParent,
     billAssignedAmount, stackBillPartContext, stackBillPartOf,
   } = lookup;
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
@@ -656,7 +656,7 @@
       // #2630 (amendment 3.3, 1 and 2): not when card credits nobody has identified yet are the whole hold. They are ignored, as is
       // an unidentified credit into Bills: the Surplus is the one without them.
       const creditIgnored = view.role === 'active' && !view.capturedClose && result?.cardCoverageUnavailable === true
-        && ignoredCreditHold(result.cardPurchaseCoverage);
+        && independentCardPlan.ignoredCreditHold(result.cardPurchaseCoverage);
       let coldCardHold = false;
       if (result && result.cardCoverageUnavailable === true && view.role !== 'lookback' && !laggedPeriodTerms.has(view) && !independent && !cashOnlyHold) {
         coldCardHold = view.role === 'active' && result.scopedCardRefresh !== true && !creditIgnored
