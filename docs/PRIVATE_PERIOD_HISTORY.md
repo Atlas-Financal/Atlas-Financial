@@ -677,6 +677,8 @@ browser's `/data.json` as `periodHistory` whenever the archive database is
 configured. Any `ATLAS_PERIOD_HISTORY_CAPTURE` value but exactly `on` blocks every
 write to the archive and the saved picture, but not this read. Exactly `hold`
 blocks this read too: every past period is then shown as unavailable.
+The server starts one such read as it starts to listen, before anything else
+needs the archive, so that the first page after a restart has them (#2557).
 `withHistory()` never throws and never waits on the store. It serves the last
 completed read, or nothing, and starts one background read when that read is
 older than ten minutes. A failed or slow read serves the page exactly as it
