@@ -189,6 +189,12 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
     } catch (_) { /* The existing history status and unavailable figure still apply. */ }
     finally { clearTimeout(timer); }
   }
+  // Called as the server starts to listen: no page, refresh or save of its own wants the archive yet. Without it the first page
+  // after a restart had no saved period (#2557). If this reading fails, the page asks for itself, as it did before.
+  function readAtStart() {
+    if (!readable(env)) return;
+    refresh()?.then(() => { if (!records) { loadedAt = -Infinity; lastFailure = null; } });
+  }
   function withHistory(data, { deferRefresh = false } = {}) {
     try {
       if (env?.[FLAG] === 'hold' && data && typeof data === 'object') {
@@ -211,7 +217,7 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
         ...(unavailable ? { periodHistoryStatus: unavailable } : {}) };
     } catch (_) { return data; }
   }
-  return Object.freeze({ withHistory, prepareBudgetHold });
+  return Object.freeze({ withHistory, prepareBudgetHold, readAtStart });
 }
 
 module.exports = { FLAG, REFRESH_MS, create, served, recordsFrom, earlierCloses };

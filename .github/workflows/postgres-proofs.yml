@@ -18,9 +18,10 @@
 name: postgres proofs
 
 on:
-  push:
-    branches: [main]
+  # Not on a draft (docs/RISK_LABELS.md, "Drafts"), and not on main: the merge
+  # queue has already run these proofs on the exact commit that becomes main.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   merge_group:
     types: [checks_requested]
 
@@ -34,6 +35,7 @@ permissions:
 jobs:
   postgres-proofs:
     name: postgres proofs (advisory)
+    if: ${{ !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
