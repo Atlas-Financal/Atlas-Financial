@@ -426,6 +426,26 @@
         .some(r => r && r.date >= cycle.start && r.date <= cycle.end && obligationOccurrencePositive(o, r)));
   }
 
+  // #2582: a debit filed under Mortgage that is neither the planned instalment, nor a part of it, nor the next one paid early. Known only when the
+  // observer saw another payee than the lender's (besideLender) and every instalment due in the debit's own cycle already has its own posted payment.
+  // Debits that together reach an instalment may be one: those, like everything else that can't be told apart, stay with the planned payment.
+  // So does a pending one until it posts: a pending debit filed under Mortgage lowers no running Surplus in any period.
+  function besideMortgagePayment(tx, plan, opts) {
+    if (tx.besideLender !== true || tx.pending !== false || tx.accountRole !== 'household-cash') return false;
+    const packet = opts && (opts.packet || opts.currentPeriodActuals), cycle = spendingCycle(plan, financialDate(tx.date));
+    const paid = (packet && packet.representedActuals) || [], due = plan.obligations
+      .filter(o => o && (o.debtId === 'mortgage' || o.id === 'mortgage') && obligationMayBePositive(o))
+      .flatMap(o => obligationOccurrences(o, cycle.start, cycle.end).filter(r => r && r.date >= cycle.start && r.date <= cycle.end && obligationOccurrencePositive(o, r))
+        .map(r => ({ amount: Number(r.amount), settled: paid.some(row => row && row.id === o.id && [r.date, r.scheduledDate].includes(row.date)
+          && row.transactionId && row.pending !== true && row.morePieces !== true) })));
+    if (!due.length || !due.every(r => r.settled)) return false;
+    const least = Math.min(...due.map(r => r.amount));
+    const open = ((packet && packet.transactions) || []).filter(row => row && row.accountRole === 'household-cash' && row.representedBill !== true
+      && normalizeCategoryLabel(row.categoryLabel) === 'mortgage' && row.date >= cycle.start && row.date <= cycle.end && row.pendingPostedDuplicate !== true
+      && Number(row.amount) > 0 && (row.besideLender === true || Number(row.amount) < least));
+    return open.reduce((sum, row) => sum + Number(row.amount), 0) < least - EPSILON;
+  }
+
   function merchantRuleMayAssignFuel(tx, label) {
     if ((tx && tx.ownerConfirmedFuel === true) || isOwnerConfirmedFuelTransaction(tx)) return true;
     return lunchMoneyLeftUncategorised(label) && isConfirmedFuelMerchant(tx);
@@ -889,7 +909,8 @@
     // finding 4, 3a). An issuer "Other Bank Fees" charge on a card is not a
     // planned bill unless it matched one above; it falls through to Other
     // spending like any unmatched bill-type label (3c).
-    if (label === 'mortgage' && planHasMortgagePayment(plan, tx && tx.date)) {
+    // #2582: a debit beside an instalment already paid is deducted by nothing else either, and falls through the same way.
+    if (label === 'mortgage' && planHasMortgagePayment(plan, tx && tx.date) && !besideMortgagePayment(tx, plan, opts)) {
       return {
         kind: 'bill', categoryId: null, householdSpending: false,
         reason: 'bill-label', includeReason: 'bill-label',

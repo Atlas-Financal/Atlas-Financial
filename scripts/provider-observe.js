@@ -8306,6 +8306,35 @@ function sanitizedMerchantIdentity(value) {
   return text || null;
 }
 
+// #2582: the emitted debits filed under Mortgage that the lender did not take (besideLender), by the evidence the instalments are matched with: no
+// link, item note or payee of the mortgage's own rules, and another name than the payments that settled an instalment. A transfer, a grouped or split
+// row, a debit that names a bill, and one the same payee (or an equal amount on the same account) gave back prove nothing and are left out.
+function markBesideLender(txs, collapsed, opts, representedActuals, existingLocalId) {
+  const plan = opts.planForIdentity || opts.plan, ids = new Set(((plan && plan.obligations) || [])
+    .filter(o => o && (o.debtId === 'mortgage' || o.id === 'mortgage')).map(o => o.id));
+  const asked = txs.filter(tx => tx && String(tx.categoryLabel || '').trim().toLowerCase() === 'mortgage' && tx.accountRole === 'household-cash' && tx.amount > 0
+    && tx.currency === 'cad' && !tx.coverageCurrencyConflict && !tx.contradictoryEvidence && !tx.pendingPostedAmbiguous
+    && !tx.representedBill && !tx.nearDueBillCandidate && !tx.linkedBillMisfit && !tx.billReturnMate && !tx.billNames && !tx.isGroup && tx.parentId == null
+    && !tx.kindHint && !tx.internalTransferIdentity && tx.tfrDirection == null && !tx.outgoingETransferIdentity && !tx.cardPaymentIdentity);
+  const paid = new Set(representedActuals.filter(row => ids.has(row.id) && row.pending !== true).flatMap(row => row.transactionIds || [row.transactionId]).filter(Boolean));
+  if (!asked.length || !paid.size) return;
+  const names = tx => [...new Set([...identityPayeeFields(tx), ...identityOriginalNameFields(tx)]
+    .map(name => String(name ?? '').toUpperCase().replace(/[^A-Z]+/g, ' ').trim()).filter(Boolean))];
+  const alike = (a, b) => a.some(x => b.some(y => x.includes(y) || y.includes(x)));
+  const cents = tx => Math.round(lunchMoneyDebitAmount(tx.amount) * 100);
+  const byLocal = new Map((collapsed || []).filter(Boolean).map(tx => [existingLocalId(tx.providerTransactionId), tx]));
+  const lender = [...paid].filter(id => byLocal.has(id)).flatMap(id => names(byLocal.get(id)));
+  const backs = [...byLocal.values()].filter(tx => cents(tx) < 0 && tx.isIncome !== true);
+  const rules = stampRuleSetClaims(opts.identityRules).filter(rule => rule && ids.has(rule.eventId));
+  for (const row of lender.length ? asked : []) {
+    const tx = byLocal.get(row.id), own = tx ? names(tx) : [];
+    if (own.length && !alike(own, lender) && !conflictingBillLinks.has(tx) && !rules.some(rule => matchesIdentityFields(tx, rule) || payeeRuleEvidence(tx, rule))
+      && !noteItemNames(tx.notes).length && !billVerifiedNoteNames(tx.notes).length
+      && !backs.some(back => back.date >= tx.date && (alike(own, names(back))
+        || back.providerAccountId === tx.providerAccountId && cents(back) === -cents(tx)))) row.besideLender = true;
+  }
+}
+
 function stripRawTransactionMetadata(tx) {
   if (!tx || typeof tx !== 'object') return tx;
   for (const key of RAW_TX_METADATA_KEYS) {
@@ -10775,6 +10804,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     }
     stripRawTransactionMetadata(tx);
   }
+  markBesideLender(txs, collapsed, opts, representedActuals, existingLocalId);
   // OD-044 (Amendments 3.3 and 3.11, manual 12.3): a Bills debit whose other side the bank posted to the line of credit is read as
   // the line's payment, as if noted by amount (estimated, never the ledger's own note). The rule is Forecast's (lineOfCreditPayments).
   // The pair marker keeps it to this reading: no stored proof, so a later note naming another card still wins.

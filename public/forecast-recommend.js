@@ -2425,13 +2425,14 @@
     // verified under its name and not settled, or still pending under its name. The name alone or a similar amount is not enough
     // (Amendment 3.1): the debit is counted as spending, beside the bill. Where no period counts it (uncounted), the bill's rest stands for
     // it: under the bill's name it must not be more than that, and under another name not near it. Of the days before the period, names
-    // count from two weeks and the others from three days before the due date.
+    // count from two weeks and the others from three days before the due date. A debit known to be beside the mortgage (besideLender, #2582) is asked
+    // as if it weren't: that it is no instalment doesn't say that it is no payment of this bill.
     let openDebits;
     const couldBePaid = (row, left) => {
       if (!openDebits) {
         const linked = new Set((packet.representedActuals || []).flatMap(entry => entry?.transactionIds || [entry?.transactionId]));
         openDebits = packet.transactions.filter(tx => tx && tx.amount > 0 && tx.date <= through && !linked.has(tx.id)).map(tx => {
-          const found = tx.billNames || tx.date >= addDays(period.start, -3) ? classifyCurrentPeriodTransaction(tx, plan, { ...opts, packet, currentPeriodActuals: packet }) : {};
+          const found = tx.billNames || tx.date >= addDays(period.start, -3) ? classifyCurrentPeriodTransaction(tx.besideLender ? { ...tx, besideLender: false } : tx, plan, { ...opts, packet, currentPeriodActuals: packet }) : {};
           return { tx, cents: savingsCents(tx.amount), open: found.needsConfirmation === true || found.reason === 'bill-label',
             uncounted: found.householdSpending !== true && (found.kind !== 'held-outflow' || tx.accountRole !== 'household-cash'),
             named: [tx.linkedBillMisfit?.id, tx.linkedBillMisfit?.otherId, tx.pendingPossibleCardPaidBill?.id].filter(Boolean) };
