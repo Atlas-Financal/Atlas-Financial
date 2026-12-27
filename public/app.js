@@ -553,6 +553,21 @@ function watchStackableTables() {
   }).observe(document.body, { childList: true, subtree: true });
 }
 
+// Going Back, a browser may read this page anew but take its scripts from its own store without asking (#2512). They are
+// then of the release of the last load that did ask. When that is not this page's release, the page is loaded once more
+// before it reads or shows anything: a reload asks about every script, so page and scripts are of one release.
+function reloadsForItsScripts() {
+  try {
+    const release = / ([0-9a-f]{7})$/i.exec(document.querySelector('.running-build').textContent.trim())[1].toLowerCase();
+    const asked = localStorage.getItem('atlas-scripts-build');
+    const back = performance.getEntriesByType('navigation')[0].type === 'back_forward';
+    if (back && (!asked || asked === release)) return false;
+    localStorage.setItem('atlas-scripts-build', release); // Before the reload, so that one Back never reloads twice.
+    if (back) location.reload();
+    return back;
+  } catch { return false; } // Without a release, storage or timing the page opens as it always has.
+}
+
 // A resumed Budget document can keep earlier scripts even with no-store HTTP
 // responses. Compare its response-bound build label with the incumbent HTML;
 // never replace that label with the probe's identity or refresh financial data.
@@ -561,15 +576,8 @@ function watchBudgetRelease() {
     const text = doc.querySelector('.running-build')?.textContent;
     return /^Running (?:commit |PR #[1-9]\d* \u00b7 )([0-9a-f]{7})$/i.exec(typeof text === 'string' ? text.trim() : '')?.[1].toLowerCase();
   };
-  const pageBuild = buildFrom(document);
-  if (!pageBuild) return; // Only Budget has a response-bound build identity.
-  // Going Back, a browser may read this page anew but take its scripts from its own store without asking (#2512). They
-  // are then of the release of the last load that did ask, and that is the release this document runs.
-  let loadedBuild = pageBuild;
-  try {
-    if (performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') localStorage.setItem('atlas-scripts-build', pageBuild);
-    else loadedBuild = localStorage.getItem('atlas-scripts-build') || pageBuild;
-  } catch { /* Without either, the page's own label stands. */ }
+  const loadedBuild = buildFrom(document);
+  if (!loadedBuild) return; // Only Budget has a response-bound build identity.
   let inFlight = false, lastCheck = -Infinity, hidden = document.visibilityState === 'hidden';
   let notice = null;
   async function checkRelease() {
@@ -608,9 +616,7 @@ function watchBudgetRelease() {
     } catch { /* An unavailable release check does not change app/data/auth state. */ }
     finally { clearTimeout(timeout); inFlight = false; }
   }
-  // A document brought back whole is always compared, however short ago it was checked before it was left.
-  addEventListener('pageshow', event => { if (event.persisted) { lastCheck = -Infinity; checkRelease(); } });
-  if (loadedBuild !== pageBuild) checkRelease();
+  addEventListener('pageshow', event => { if (event.persisted) checkRelease(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') hidden = true;
     else if (hidden) { hidden = false; checkRelease(); }
@@ -776,6 +782,7 @@ const App = (() => {
   }
 
   function boot(opts = {}) {
+    if (reloadsForItsScripts()) return; // The loading screen of the page itself stays up until then.
     setupTheme();
     setupSpy();
     watchStackableTables();
