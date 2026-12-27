@@ -570,7 +570,9 @@
       <ul class="wf-math">${rows}</ul></details>`;
     const formatDate = savedDate;
     const close = view.capturedClose;
-    const captured = Forecast.financialDate(close.capturedAt);
+    // The household's day, right also on a phone with old time tables (app.js, #2562).
+    const phoneDay = Forecast.financialDate(close.capturedAt);
+    const captured = phoneDay && typeof householdDayOf === 'function' ? householdDayOf(close.capturedAt) : phoneDay;
     const note = close.planChangedSinceEarlierCapture
       ? 'Plan changed after this period’s earlier capture. Close captured ' + (captured || 'on an unknown date') + '.'
       : 'Shown as captured when this period closed (' + (captured || 'date unknown') + ').';

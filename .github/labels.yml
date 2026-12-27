@@ -18,6 +18,12 @@
   color: "b60205"   # red
   description: "A gate failed, or a contradiction is open. Not mergeable as it stands."
 
+# ---------------------------------------------------------------- CONTROL
+# Set by hand. Not a risk value and not a category.
+- name: full-tests
+  color: "bfd4f2"   # light blue
+  description: "Run the full test suites on this draft, now and on every push. Ready pull requests always do."
+
 # --------------------------------------------------------------- CATEGORY
 # Zero or more per PR, applied automatically by path. Never blocking — they
 # describe what was touched, they do not judge it.
