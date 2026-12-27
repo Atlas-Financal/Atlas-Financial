@@ -366,7 +366,7 @@ if (!isMainThread) {
   let lastLive = null;
   let pageRefresh = null, pageRetry = null, pageDisplay = null, pageAdmission = null;
   // The newest dated view (evidenceDayDisplay). It stands on the signed-in page, dated, until another full picture is held. Only servePage reads
-  // it: what saves, exports, compares or answers the assistant reads the observation memory, which never holds it.
+  // it: what saves, exports, compares or answers the assistant reads the observation memory, which never holds it. One exception: laterDatedView.
   let datedView = null;
   // A signed login stays valid after its browser signs out: these logins get nothing from the kept dated view. The newest 1000, in memory only.
   const signedOut = new Set();
@@ -569,13 +569,23 @@ if (!isMainThread) {
     datedView = null; // superseded by this one, whether or not this one can be kept
     if (!accountId || result.check.credentialSource !== 'env') return;
     try {
-      datedView = { context: displayKey(canonical, env), householdAccountId: accountId, data: structuredClone(data) };
+      datedView = { context: displayKey(canonical, env), householdAccountId: accountId, data: structuredClone(data), epoch: observationEpoch };
     } catch (_) { /* No compatible context: only its own caller sees it. */ }
   }
   function heldDatedView(canonical, env, accountId = null) {
     try {
       return datedView && Credentials.envToken(env || process.env) && (!accountId || accountId === datedView.householdAccountId)
         && isDeepStrictEqual(datedView.context, displayKey(canonical, env)) ? datedView : null;
+    } catch (_) { return null; }
+  }
+  // For who waited for a reading that another one overtook: the dated view made meanwhile, when it shows a purchase of the same pay period
+  // that the overtaken reading has not seen. Its own figures would go out as today's without that purchase.
+  function laterDatedView(canonical, env, job, data, accountId) {
+    try {
+      const view = accountId && heldDatedView(canonical, env, accountId);
+      if (!view || !(view.epoch > job.observationEpoch)) return null;
+      const mine = ObservationMemory.periodPurchases(data), theirs = ObservationMemory.periodPurchases(view.data);
+      return theirs.start === mine.start && theirs.refs.some(ref => !mine.present.has(ref)) ? view : null;
     } catch (_) { return null; }
   }
   // Another household drops it for good.
@@ -1068,10 +1078,11 @@ if (!isMainThread) {
             const retained = retainedDisplay(canonical, env, result.check?.householdAccountId || job.householdAccountId,
               failedAttempt(result.check, result.data.liveOverlay?.reason), false);
             if (retained) { job.displayCheck = retained.check; job.servedRetained = true; return finishJob(job, null, retained.data); }
-            if (heldRowDisplay(result)) return finishJob(job, null, result.data);
-            return finishJob(job, null, require('./live-plan').withoutCompleteRefresh(result.data));
+            if (!heldRowDisplay(result)) return finishJob(job, null, require('./live-plan').withoutCompleteRefresh(result.data));
           }
-          return finishJob(job, null, result.data);
+          const later = laterDatedView(canonical, env, job, result.data, result.check?.householdAccountId || job.householdAccountId);
+          if (later) { job.displayCheck = later.data.liveOverlay.retainedRefresh.attempt; job.servedRetained = true; }
+          return finishJob(job, null, later ? later.data : result.data);
         }
         if (result.check?.householdAccountId) {
           observations.observeBudget(result.check.householdAccountId);
