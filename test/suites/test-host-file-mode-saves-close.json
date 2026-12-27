@@ -1,0 +1,1 @@
+["A pay period is saved when the host has set the executable bit on a file: contents are compared, the bit is not, and any change of contents still refuses, in a real git checkout with both writers"]

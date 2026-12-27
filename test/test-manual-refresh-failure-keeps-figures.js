@@ -45,7 +45,9 @@ const drawn = page => ['waterfall', 'cards', 'credit'].map(name => page.blockHtm
     await press(buttonOf(page));
     const notice = noticeOf(page);
     assert.equal(notice.className, 'note-box', name + ': a notice beside the figures, not the full-page error');
-    assert.match(notice.textContent, /^Provider refresh failed\. This page has not been updated\. As at August 20 /, name + ': says it failed and how old the figures are');
+    // A dropped connection is not a failed provider refresh, and the notice says which it was (#2517).
+    const says = name === 'the connection drops' ? 'Connection lost' : 'Provider refresh failed';
+    assert.ok(notice.textContent.startsWith(says + '. This page has not been updated. As at August 20 '), name + ': says what happened and how old the figures are');
     assert.doesNotMatch(notice.textContent, /unavailable/, name);
     assert.equal(app.data, shown, name + ': the same reading stays');
     assert.equal(drawn(page), before, name + ': every figure as it was');

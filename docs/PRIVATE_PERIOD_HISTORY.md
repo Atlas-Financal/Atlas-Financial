@@ -547,7 +547,8 @@ capture at rollover below.
   own rewrite of `public/*.js`, proved by the list that step leaves in the git
   directory (`atlas-public-build.json`: the commit, and per script the committed
   bytes it read and the bytes it wrote). Any other change, or a missing or
-  different list, refuses. The list is not signed: it does not stop someone who
+  different list, refuses. Contents are compared, not a file's executable bit,
+  which the host sets on two helper scripts. The list is not signed: it does not stop someone who
   can write in the git directory. With no `.git`, a Render runtime
   (`RENDER=true`) can supply its 40-hex `RENDER_GIT_COMMIT`. Capture records file
   hashes for both paths and refuses unavailable identity as
@@ -617,7 +618,8 @@ in Render); merging it activates nothing.
   aborted at once.
   In-process, it shares the one-session gate with
   the archive read and the capture-on-refresh writer; when the session is busy,
-  the tick skips. While an attempt runs (at most a few minutes) the page's
+  or a refresh runs, the tick skips and looks again every 30 seconds until its
+  window closes. While an attempt runs (at most a few minutes) the page's
   archive read skips too.
 - It logs fixed codes only:
   `{"type":"period-history-auto-capture","closing":<code>,"provider":<bool>}`.
