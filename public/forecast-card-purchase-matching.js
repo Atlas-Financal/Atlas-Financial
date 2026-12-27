@@ -2328,7 +2328,7 @@
           }
           // Only release the part still protected after ordinary allocations.
           // This is a reserve offset, never a second payment or cash receipt.
-          let movedOn = 0;
+          const stoodOn = new Map();
           for (const { record, payment, shareable, closeDebit } of sharedMinimums) {
             let sharedMinimum = shareable;
             // RF3 (v3.0 p.17): the same posted dollars also repay the card's purchases. This period's purchases
@@ -2361,23 +2361,26 @@
               sharedMinimum -= take;
               if (!sharedMinimum) break;
             }
-            // #2708: other money has already filled this period's groceries. The minimum's cents stand on them (the give-back
-            // below), and as much of that other money goes on to the goal purchase it was short of.
-            const filled = period.purchases.filter(ordinaryPurchase).reduce((sum, row) => sum + savingsCents(row.covered)
-              - row.audit.reduce((cents, entry) => cents + (entry.kind === 'minimum-overlap' ? savingsCents(entry.amount) : 0), 0), 0);
-            for (const row of period.purchases.filter(goalTagged)) {
-              const take = Math.min(sharedMinimum, remainingCents(row), filled - movedOn);
-              if (take <= 0) continue;
-              row.covered = (savingsCents(row.covered) + take) / 100;
-              row.audit.push({ kind: 'minimum-moved-on', amount: take / 100 });
-              if (opts.closeFunding) closeDebit?.sharedPurchases.push({ ref: row.ref, cents: take });
-              const part = record.allocations.find(p => p.purchaseRef === row.ref);
-              if (part) part.amount = (savingsCents(part.amount) + take) / 100;
-              else record.allocations.push({ purchaseRef: row.ref, amount: take / 100 });
-              record.otherAmount = (savingsCents(record.otherAmount) - take) / 100;
-              if (!record.otherAmount) record.otherPurpose = null;
-              movedOn += take;
-              sharedMinimum -= take;
+            // #2708: other money has already filled this period's groceries. The minimum's cents stand on them, and as much of
+            // that other money goes on to the goal purchase it was short of.
+            const byOther = row => savingsCents(row.covered) - (stoodOn.get(row) || 0)
+              - row.audit.reduce((cents, entry) => cents + (entry.kind === 'minimum-overlap' ? savingsCents(entry.amount) : 0), 0);
+            for (const goal of period.purchases.filter(goalTagged)) {
+              for (const row of period.purchases.filter(ordinaryPurchase)) {
+                const take = Math.min(sharedMinimum, remainingCents(goal), byOther(row));
+                if (take <= 0) continue;
+                stoodOn.set(row, (stoodOn.get(row) || 0) + take);
+                goal.covered = (savingsCents(goal.covered) + take) / 100;
+                goal.audit.push({ kind: 'minimum-moved-on', amount: take / 100 });
+                // The close reads where the minimum stands: on the groceries.
+                if (opts.closeFunding) closeDebit?.sharedPurchases.push({ ref: row.ref, cents: take });
+                const part = record.allocations.find(p => p.purchaseRef === goal.ref);
+                if (part) part.amount = (savingsCents(part.amount) + take) / 100;
+                else record.allocations.push({ purchaseRef: goal.ref, amount: take / 100 });
+                record.otherAmount = (savingsCents(record.otherAmount) - take) / 100;
+                if (!record.otherAmount) record.otherPurpose = null;
+                sharedMinimum -= take;
+              }
             }
             // purchases and backfill describe the exclusive part of the
             // debit. This overlap is already included in minimumPayment.
