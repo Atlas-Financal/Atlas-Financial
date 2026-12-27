@@ -115,7 +115,8 @@ async function proveUnpaidCardPurchaseCarry() {
   assert.deepEqual([late.line.minimum.amount, late.line.target.amount, late.line.paidBack.amount,
     late.line.stillToPayBack.amount, late.line.deduction.amount],
     [30, 85, 20, 65, 10], 'the confirmed minimum payment reduces the combined target exactly once');
-  assert.match(late.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*>\$35<\/dd>/);
+  assert.equal(late.line.target.priorPurchaseRemaining, 35, 'Forecast: 55 less 20');
+  assert.match(late.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*>\$55<\/dd>/, 'the sheet prints them before the 20, which Paid back takes off (#2577)');
 
   const cleared = await read(world, NEXT_LATE, [...history, ...paid(55, NEXT_LATE)], { secondMinimum: 60 });
   assert.ok(cleared.line.stillToPayBack.amount > 0, 'other minimum remains after clearing the earlier purchases');
@@ -127,7 +128,7 @@ async function proveUnpaidCardPurchaseCarry() {
   const owes = reading => /<dt>Still owing<\/dt><dd[^>]*>([^<]*)</.exec(reading.sheet)[1];
   assert.deepEqual([cleared.line.stillToPayBack.amount, owes(cleared)], [60, '$5'], 'the purchases are repaid: the rest of the minimum');
   const minimumMet = await read(world, NEXT_LATE, [...history, ...paid(60, NEXT_LATE)], { secondMinimum: 60 });
-  assert.equal(owes(late), '$35', 'the 35 is after the 20 payment, so the payment does not come off it again');
+  assert.equal(owes(late), '$35', '55 less the 20 payment, once');
   assert.equal(minimumMet.line.stillToPayBack.amount, 55, 'Forecast: 115 less 60');
   assert.equal(owes(minimumMet), '$0', 'both are covered by the one payment');
   assert.equal(owes(next), '$55', 'nothing paid yet and no minimum: the earlier purchases');
