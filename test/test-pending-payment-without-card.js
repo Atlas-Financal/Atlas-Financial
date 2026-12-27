@@ -10,6 +10,7 @@ const identity = { schema: 'atlas-provider-transaction-identity/v1', billPayment
   { eventId: 'hydro', payeePattern: 'Invented Hydro Co', atlasAccountId: 'chequing-a', direction: 'debit' } ] };
 // In this one process a module first loaded during a reading would make the server drop that reading; its own worker thread has none of that.
 require('../scripts/scoped-card-admission');
+const { loadStackPage } = require('./lib/budget-page-harness');
 const driver = require('./lib/refresh-household/driver')(path.join(__dirname, '..'), { identity });
 const START = '2026-11-06', PAID = 'Credit Card Payment';
 const CASH = { 'chequing-a': 1001, 'chequing-b': 1002, savings: 1003 }, CARDS = { cashback: 2002, travelvisa: 2001, tdcc: 2003, heloc: 2004, mbna: 2005, triangle: 2006 };
@@ -126,27 +127,34 @@ const CASES = { // rows; Dec 15 and 16; page, timer, refresh on Dec 18; the same
 const NEXT = { start: '2026-12-18', end: '2026-12-31' }, JANUARY = '2027-01-01', DAYS = ['2027-01-01', '2027-01-04', '2027-01-05', '2027-01-07'];
 const waiting = more => ({ ...pay('30', PENDING), gone: '2027-01-04', ...more }), posts = (date, more) => ({ ...pay('30'), date, from: '2027-01-04', ...more });
 const link = [{ plaid: 'h' }, { plaid: 'p', pplaid: 'h' }], first = [1641, W, W, 1665];
+// Last, on each day, December's Credit heading on the timer's server and on the other one.
+const goes = [159, 159, 22, 22, 22, 22, 22, 22], stays = Array(8).fill(159);
 const PAYDAY = {
-  jan: [[waiting(link[0]), posts('2027-01-04', link[1])], [1641, ...first, ...Array(3).fill([1778, 1778, 1778, 1528]).flat()]],
-  jann: [[waiting(), posts('2027-01-04')], [1641, ...first, 1778, W, W, 1528, 1778, W, 1778, 1528, 1778, 1778, 1778, 1528]],
-  dec: [[waiting(link[0]), posts('2026-12-30', link[1])], [1641, ...first, ...Array(3).fill([1641, 1641, 1641, 1665]).flat()]],
-  decn: [[waiting(), posts('2026-12-30')], [1641, ...first, 1641, W, W, 1665, 1641, W, 1641, 1665, 1641, 1641, 1641, 1665]],
-  off: [[waiting()], [1641, ...first, 1778, W, W, 1665, 1778, W, 1778, 1665, 1778, 1778, 1778, 1665]],
+  jan: [[waiting(link[0]), posts('2027-01-04', link[1])], [1641, ...first, ...Array(3).fill([1778, 1778, 1778, 1528]).flat(), ...goes]],
+  jann: [[waiting(), posts('2027-01-04')], [1641, ...first, 1778, W, W, 1528, 1778, W, 1778, 1528, 1778, 1778, 1778, 1528, ...goes]],
+  dec: [[waiting(link[0]), posts('2026-12-30', link[1])], [1641, ...first, ...Array(3).fill([1641, 1641, 1641, 1665]).flat(), ...stays]],
+  decn: [[waiting(), posts('2026-12-30')], [1641, ...first, 1641, W, W, 1665, 1641, W, 1641, 1665, 1641, 1641, 1641, 1665, ...stays]],
+  off: [[waiting()], [1641, ...first, 1778, W, W, 1665, 1778, W, 1778, 1665, 1778, 1778, 1778, 1665, ...goes]],
 };
 async function overPayday(rows) {
   const all = [...EVERY, ...LAST, ...rows], open = { 'chequing-a': 9000, 'chequing-b': 3000, savings: 3000 };
   const step = (date, hour) => [household(open, []), at(date, hour).toISOString(), snapshot(all, open, date, hour)];
   const shown = (data, start) => driver.advise(data).payPeriodViews.find(v => v.start === start)?.stackSummary?.surplus?.amount ?? null;
-  const [timed, pressed] = [driver.session(), driver.session()], out = [];
+  // What the page's Credit heading says December was paid back: 12 and 10, with the 137 for as long as December's Surplus has it.
+  const heading = async data => { const page = await loadStackPage({ data, periods: [] }); page.selectPeriod(NEXT.start);
+    return Number(/paid back \/ spent this pay period<\/span>(?:<[^>]+>|\s)*\$([\d,]+)/.exec(page.blockHtml('credit'))?.[1].replace(',', '')); };
+  const [timed, pressed] = [driver.session(), driver.session()], out = [], paid = [];
   for (const s of [timed, pressed]) { const { data } = await s.refresh(...step(NEXT.end, 12), 'ok', false); if (s === pressed) out.push(shown(data, NEXT.start)); }
   for (const date of DAYS) {
     // The timer's server is read by the household as well: that is how it learns what the page had shown.
     await timed.timed(...step(date, 0), NEXT);
-    await timed.refresh(...step(date, 11), 'ok', false);
+    // Once it has saved December, its page reads that close from the archive.
+    paid.push(await heading((await timed.refresh(...step(date, 11), 'ok', closes(timed, NEXT.start).length > 0)).data));
     const { data } = await pressed.refresh(...step(date, 12));
     out.push(shown(data, NEXT.start), closes(timed, NEXT.start).join() || W, closes(pressed, NEXT.start).join() || W, shown(data, JANUARY));
+    paid.push(await heading(data));
   }
-  return out;
+  return [...out, ...paid];
 }
 (async () => {
   await driver.ready;

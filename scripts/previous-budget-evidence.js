@@ -188,7 +188,7 @@ function wholeRead(previous, next) {
     if ((row.hold || !next.byRef.has(ref)) && cards.has(row.account)) cards.set(row.account, cards.get(row.account) + row.cents);
   }
   return { ledger, read: { base: previous?.read.base ?? next.checkedAt, at: next.checkedAt, asOf: next.asOf, unnamed: Math.max(previous?.read.unnamed || 0, next.whole.unnamed), rows: [...sums].map(([id, cents]) => [id, cents, labels.get(id) || id]),
-    credit: { paid: next.whole.credit.paid, rows: next.whole.credit.rows.map(([id, paid, total, , early]) => [id, paid, Math.max(total, cards.get(id) / 100, (own.get(id) || 0) / 100), early]) } } };
+    credit: { ...(next.whole.credit.waits ? { waits: true } : {}), paid: next.whole.credit.paid, rows: next.whole.credit.rows.map(([id, paid, total, , early]) => [id, paid, Math.max(total, cards.get(id) / 100, (own.get(id) || 0) / 100), early]) } } };
 }
 
 // The purchases of the same period in the clear picture before this read (`kept`): after a restart their list goes on.

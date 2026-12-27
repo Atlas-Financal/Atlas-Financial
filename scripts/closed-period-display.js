@@ -46,7 +46,10 @@ function carry(prior, data, budget) {
     const { start, end, whole: { ledger, read } } = budget, own = reads.get(start)?.list.at(-1);
     const known = own?.base === read.base ? own.paid : [], { at, asOf, credit } = read;
     const back = { paid: credit.paid, rows: credit.rows.map(([id, cents]) => [id, cents]) };
-    const paid = known.length && (asOf > Forecast.addDays(end, 3) || isDeepStrictEqual(known.at(-1).back, back)) ? known : [...known, { at, back }].slice(-20);
+    // A pending payment without a card keeps the close waiting for as long as it is pending (#2528), so what was read with it is not the last word.
+    const waits = credit.waits ? { waits: true } : {}, before = known.at(-1);
+    const paid = before && (asOf > Forecast.addDays(end, 3) && !before.waits || !before.waits === !waits.waits && isDeepStrictEqual(before.back, back))
+      ? known : [...known, { at, back, ...waits }].slice(-20);
     for (const [day, row] of reads) reads.set(day, { ...row, list: row.list.map(({ ledger: purchases, ...item }) => item) });
     reads.set(start, { start, end, list: [{ ...read, paid, ledger: [...ledger] }] });
   }
