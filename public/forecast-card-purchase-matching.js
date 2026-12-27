@@ -2290,6 +2290,14 @@
               remaining: Math.max(0, minimum.cents - minimum.covered)
             })));
           }
+          // #2519: a refund without a ledger group is on no purchase here, and it may stand on another Budget line than what was bought. The Budget
+          // took it off all the same (budgetRefund), so a paid minimum is given back only against what the purchases then still deduct. Older
+          // purchases that nothing else sent here repaid came off in their own period: a minimum that repays those stays given back.
+          const deducted = period.purchases.filter(ordinaryPurchase), olderStill = Math.max(0, olderDue - Math.max(0,
+            sortedPayments.reduce((sum, pair) => sum + effective.get(pair), 0) - minimums.reduce((sum, m) => sum + m.covered, 0)));
+          let given = 0;
+          const givable = () => deducted.reduce((sum, row) => sum + savingsCents(row.amount) - savingsCents(row.refunded), 0) + pendingBought
+            - Math.max(0, budgetRefund - olderStill) - given;
           // Only release the part still protected after ordinary allocations.
           // This is a reserve offset, never a second payment or cash receipt.
           for (const { record, payment, shareable, closeDebit } of sharedMinimums) {
@@ -2310,7 +2318,10 @@
               if (opts.closeFunding) closeDebit?.sharedPurchases.push({ ref: row.ref, cents: take });
               // Retain the allocation's purchase identity privately. Dates and amounts cannot establish it.
               const offsets = minimumPurchaseOffsets.get(payment) || [];
-              offsets.push({ id: byRef.get(row.ref)?.id, account, cents: take, met: minimums.every(minimum => minimum.counted >= minimum.cents) });
+              // The running period's funding reads the whole overlap (cardFunding in forecast.js); only a finished one gives a minimum back.
+              const own = !running && deducted.includes(row), back = own ? Math.max(0, Math.min(take, givable())) : take;
+              if (own) given += back;
+              if (back) offsets.push({ id: byRef.get(row.ref)?.id, account, cents: back, met: minimums.every(minimum => minimum.counted >= minimum.cents) });
               overlapped.set(row, (overlapped.get(row) || 0) + take);
               minimumPurchaseOffsets.set(payment, offsets);
               // Reclassify this part of the actual debit in the Bills
@@ -2336,10 +2347,11 @@
             const open = part.outsideCents;
             part.outsideCents = 0;
             part.purchases = [];
-            for (const row of period.purchases.filter(ordinaryPurchase)) {
-              const take = Math.min(open - part.outsideCents,
+            for (const row of deducted) {
+              const take = Math.min(open - part.outsideCents, givable(),
                 savingsCents(row.amount) - savingsCents(row.refunded) - (overlapped.get(row) || 0));
               if (!(take > 0)) continue;
+              given += take;
               overlapped.set(row, (overlapped.get(row) || 0) + take);
               part.outsideCents += take;
               part.purchases.push({ ref: byRef.get(row.ref)?.id, cents: take });
