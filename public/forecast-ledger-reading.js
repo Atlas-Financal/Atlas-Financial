@@ -1341,6 +1341,96 @@
     return shares?.get(tx) || null;
   }
 
+  // #2591: is this credit income, or may it still turn out to be? Asked of the income reader itself (calendarIncomeSections) over the
+  // credit's own pay period; nothing is decided here. It is income when the reader lists it on any income row, and it may be while the
+  // reader still waits for an income of that period without a receipt it accepts. The reader takes no card credit.
+  function incomeCredits(packet, plan, opts, through) {
+    const periods = new Map();
+    const rowsOf = cycle => {
+      if (!periods.has(cycle.start)) {
+        const window = { id: 'period', start: cycle.start, end: cycle.end }, asOf = through && through < cycle.end ? through : cycle.end;
+        periods.set(cycle.start, late('qualifyHistoricalScheduledIncome')(late('calendarIncomeSections')(plan, asOf, [window], opts).period || [], window, opts));
+      }
+      return periods.get(cycle.start);
+    };
+    return tx => {
+      if (tx.accountRole !== 'household-cash') return false;
+      if (late('isGenuineOtherIncomeTransaction')(tx, plan, opts) || late('txMatchesScheduledIncome')(tx, plan, opts)) return true;
+      const cycle = spendingCycle(plan, tx.date);
+      return !!cycle && rowsOf(cycle).some(row => (Array.isArray(row.recon) && row.recon.length
+        ? row.recon.some(item => item && item.id != null && String(item.id) === String(tx.id))
+        : !late('historicalSettlementProven')(row)));
+    };
+  }
+
+  // #2591: ownerCategoryCreditShare's answer for a category the plan gives no row and no name of its own. Its purchase is counted in Other
+  // spending, so its posted return comes back there, if it fits whole into the posted purchases dated on or before it in the same ledger category (its
+  // reference, never its name) on the same account, in the same window. A return grouped by the ledger reduces its group's one purchase
+  // only. Without that proof null: the credit stays out, as before. One credit does one job: what the income reader takes is no return.
+  function noRowCategoryCreditShare(tx, packet, plan, opts, from, to) {
+    const place = row => row.atlasAccountId || row.account;
+    if (!tx || !(Number(tx.amount) < 0) || !tx.categoryRef || !place(tx)) return null;
+    const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
+    const classifyOpts = Object.assign({}, opts, { packet, currentPeriodActuals: packet });
+    const { unposted } = budgetSupportingRowSink(packet, null, []);
+    const seen = new Set();
+    const rows = txs.filter(row => row && row.categoryRef === tx.categoryRef && place(row) === place(tx) && typeof row.date === 'string'
+      && (!from || row.date >= from) && (!to || row.date <= to) && transactionPendingState(row) === 'posted' && row.isGroup !== true
+      && !unposted.has(row) && row.pendingPostedAmbiguous !== true && row.contradictoryEvidence !== true
+      && (!row.currency || String(row.currency).toLowerCase() === 'cad')
+      && (row.id == null || (!seen.has(String(row.id)) && !!seen.add(String(row.id)))));
+    const noRow = row => { const cls = classifyCurrentPeriodTransaction(row, plan, classifyOpts);
+      return cls.kind === 'unclassified' && cls.reason === 'unmapped-label' && cls.householdSpending === true; };
+    const goalRefs = new Set((packet?.savingsLinks?.evidence || []).map(item => String(item?.transactionRef)));
+    const mayBeIncome = incomeCredits(packet, plan, classifyOpts, to);
+    const cents = value => Math.round(Number(value) * 100);
+    const returned = row => {
+      const cls = classifyCurrentPeriodTransaction(row, plan, classifyOpts);
+      return cls.kind === 'refund' && cls.reason === 'refund' && !row.kindHint && row.isIncome !== true
+        && (row.accountRole === 'household-cash' || row.accountRole === 'revolving-credit')
+        && row.linkedItemRefundUnresolved !== true && row.possibleGoalReturn !== true && !(row.id != null && goalRefs.has(String(row.id)))
+        && row.tdCardPaymentCredit !== true && row.cardPaymentIdentity !== true && row.cardPaymentCreditPair !== true
+        && !row.provedPayerReceipt && row.payingSideCardPaymentKind !== true && !isTdCardPaymentIdentity(row)
+        && !row.cardPaymentNoteDestination && !row.cardPaymentDestination && !row.minimumCategoryDebt
+        && !savingsItemMember(row, plan, classifyOpts) && !savingsItemMember(row, plan, classifyOpts, true)
+        && noRow(Object.assign({}, row, { amount: -Number(row.amount) })) && !mayBeIncome(row);
+    };
+    if (!rows.includes(tx) || !returned(tx)) return null;
+    const bought = rows.filter(row => Number(row.amount) > 0 && noRow(row)).map(row => ({ row, left: cents(row.amount) }));
+    const group = row => txs.find(parent => parent && parent !== row && row.parentId != null && parent.isGroup === true
+      && parent.isLedgerGroup === true && String(parent.id) === String(row.parentId));
+    // Grouped returns take their own purchase first; the others share what is left, in date then id order.
+    const credits = rows.filter(row => Number(row.amount) < 0 && returned(row)).sort((a, b) => (group(a) ? 0 : 1) - (group(b) ? 0 : 1)
+      || a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id)));
+    for (const credit of credits) {
+      const parent = group(credit);
+      let open = bought.filter(({ row }) => row.date <= credit.date && (!parent || String(row.parentId) === String(credit.parentId)));
+      if (parent && (open.length !== 1 || parent.groupMembersIncomplete === true)) open = [];
+      let due = -cents(credit.amount);
+      // More came back than is left of what was bought: no rule on record says where that goes, so the whole credit stays out, as before.
+      const fits = open.reduce((sum, purchase) => sum + purchase.left, 0) >= due;
+      if (credit === tx) return fits ? { category: tx.categoryRef, matched: due / 100, excess: 0 } : null;
+      for (const purchase of fits ? open : []) {
+        const take = Math.min(purchase.left, due);
+        purchase.left -= take;
+        due -= take;
+      }
+    }
+    return null;
+  }
+
+  // #2591: a card charge in a category without a row, all of it returned: Other spending holds the category at zero, so Credit must not
+  // charge it again. Read from the same Budget rows, in the current spending cycle.
+  function noRowChargeReturned(tx, plan, packet, asOf, opts) {
+    if (!tx || !tx.categoryRef || !(Number(tx.amount) > 0) || !savingsDate(asOf)) return false;
+    const own = row => row.categoryRef === tx.categoryRef && (row.atlasAccountId || row.account) === (tx.atlasAccountId || tx.account);
+    const cycle = (packet?.transactions || []).some(row => row && Number(row.amount) < 0 && own(row)) ? spendingCycle(plan, asOf) : null;
+    if (!cycle) return false;
+    const rows = late('householdBudgetSupportingRows')(plan, packet, cycle.start, asOf, Object.assign({}, opts, { categoryRefunds: true })).filter(({ tx: row }) => own(row));
+    return rows.some(({ tx: row }) => row === tx) && rows.some(({ cls, amount }) => amount < 0 && cls.reason === 'no-row-category-refund')
+      && roundCent(rows.reduce((sum, { amount }) => sum + amount, 0)) === 0;
+  }
+
   // Where a pending debit linked to a bill occurrence (packet.representedActuals, sortedPending) stands: 'outside-cycle' (an occurrence outside the
   // spending cycle of asOf), 'opening-settled' (the plan opening already settled it, effective by asOf), or false (unlinked, unknown, or one of
   // this cycle's assigned bills, whose pending cash the walk deducts already).
@@ -2006,6 +2096,7 @@
   return {
     otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare, lineOfCreditPayments,
+    // #2591: the Budget rows, the refund list and the card payments all get the same answer, also for a category without a row.
+    ownerCategoryCreditShare: (...args) => ownerCategoryCreditShare(...args) || noRowCategoryCreditShare(...args), lineOfCreditPayments, noRowChargeReturned,
   };
 });
