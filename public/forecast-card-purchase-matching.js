@@ -852,7 +852,7 @@
       // #2554: the payment that names the card wins its receipt. A debit nobody named is no candidate for a card's posted receipt
       // when the debits whose own notes name that card are enough for every receipt they could answer. It stays one, as before,
       // when that amount came back within two weeks, on a card or into the account it left, however the row reads (which payment
-      // returned is not known), and a named debit of a later pay period, dated after the receipt, claims nothing.
+      // returned is not known), and a named debit of a later pay period claims nothing, whatever its date.
       const soon = (cash, tx) => Math.abs(diffDays(cash.tx.date, tx.date)) <= 14;
       const cameBack = cash => [...legs.cardDebit, ...returnLegs].some(back => back.cents === cash.cents && soon(cash, back.tx))
         || pool.some(tx => money(tx) === -cash.cents && tx.date >= cash.tx.date && soon(cash, tx) && mappedPayerId(tx) === cash.account);
