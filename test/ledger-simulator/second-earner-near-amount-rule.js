@@ -4,6 +4,9 @@
 // through the matcher before and after this branch; the full comparison found no difference outside rule 2 below.
 // 1. The owner's rule (#821 6967081727): within 5 dollars and 3 business days of the plan, whoever paid. Two such deposits, or
 //    one that fits two paydays, settle nothing. Refunds, reversals, reimbursements, coaching, business and pending never qualify.
+//    Changed expectation (#2509, owner, 2026-12-24, #821 8046269845, no. 4 and 2): from an unknown sender only while the three business days run,
+//    and never beside the payer's own deposit. The grid is therefore read on the last day of the wait, Fri Oct 23, and once more after it.
+//    It was read on Oct 28, with the stranger's deposit still the pay.
 // 2. Added 2026-12-21: a deposit proven to be from the payer counts at the amount deposited, however far from the plan.
 //
 // Every expected value is read off those two rules by hand. Planned pay 1,300.00 on Tue 2026-10-20 and Sat 2026-10-31. Three
@@ -12,7 +15,8 @@ const assert = require('node:assert/strict');
 const Observer = require('../../scripts/provider-observe');
 const { accountMap, data, rules } = require('../fixtures/budget-income-receipts');
 
-const AS_OF = '2026-10-28', PAYER = 'INVENTED STUDIO PAYROLL';
+let AS_OF = '2026-10-23';
+const PAYER = 'INVENTED STUDIO PAYROLL';
 let nextId = 0;
 const row = (account, day, amount, payee, categoryLabel, extra = {}) => ({ providerTransactionId: 'row-' + ++nextId, providerAccountId: account,
   date: '2026-10-' + day, amount, payee, categoryLabel, currency: 'cad', pending: false, savingsPostingEvidence: 'posted',
@@ -43,11 +47,14 @@ async function proveSecondEarnerNearAmountRule() {
     for (const amount of [1300, 1304.99, 1295.01, 1305, 1295]) is(bills('20', amount, payee), ['20:' + amount], amount + ' from ' + payee);
     for (const day of ['16', '19', '21', '23']) is(bills(day, 1300, payee), ['20:1300'], 'Oct ' + day + ' from ' + payee);
     is(bills('26', 1300, payee), [], 'four business days after, from ' + payee);
-    is([...bills('19', 1300, payee), ...bills('20', 1304)], [], 'two that qualify, the first from ' + payee);
+    is([...bills('19', 1300, payee), ...bills('20', 1304)], payee === PAYER ? ['20:1300'] : [], 'two that qualify, the first from ' + payee);
     is(bills('21', 1300, payee), [], 'one that fits Oct 20 and Oct 22, from ' + payee, 22);
     // A pay period starts on Oct 16, between the two paydays it fits.
     is(bills('16', 1300, payee), [], 'one that fits Oct 15 and Oct 20, from ' + payee, 20, 15);
   }
+  AS_OF = '2026-10-26';
+  for (const payee of ['INVENTED STRANGER', '', PAYER]) is(bills('20', 1300, payee), payee === PAYER ? ['20:1300'] : [], 'after the wait, from ' + payee);
+  AS_OF = '2026-10-23';
   is(move('20', 1300), ['20:1300'], 'the planned amount moved in from the salary source');
   // Rule 1, what never qualifies, not even from the payer.
   for (const notes of ['refund', 'reversal', 'reimbursement', 'coaching', 'business']) {

@@ -494,6 +494,8 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
   // A sent e-transfer that the bank still shows as pending can post or vanish: a close waits for it, under an old word (below).
   if (kind === 'closing' && Array.isArray(packet?.transactions) && packet.transactions.some(tx => pendingCloseTransfer(tx)
       && tx.date >= period.start && tx.date <= period.end)) add('evidence:reconciliation-unresolved');
+  // A second pay whose sender is not proven is shown but not saved on. The observer drops it after three business days (#2509).
+  if (kind === 'closing' && report?.representedEventCandidates?.some(hit => hit?.unproven === true && hit.date >= period.start && hit.date <= period.end)) add('evidence:reconciliation-unresolved');
 
   const pub = publication || {};
   if (pub.operatingPlanUnavailable === true) add('publication:operating-plan-unavailable');

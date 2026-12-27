@@ -11,6 +11,10 @@
  * amount is the posted credit; the period's income stays calculated, never
  * verified.
  *
+ * Changed readings (#2509, owner, 2026-12-24, #821 8046269845, no. 2 and 4): the plan and an amount from an unknown sender stand for three
+ * business days after the payday and no longer. This file is therefore read on Tue Oct 20 and Wed Nov 4, the last day of each wait. It was
+ * read on Oct 22 and Nov 5. After the wait: test-second-pay-late-or-in-parts.js.
+ *
  * Path: invented raw Lunch Money payload -> scripts/live-plan.js (acceptance
  * harness) -> served data -> Forecast.recommend, with the repository's own
  * rules for the two streams (docs/connectivity/transaction-identity.json).
@@ -51,7 +55,7 @@ const bills = (date, amount, extra = {}) => H.lm({ id: ++nextId, date, amount: -
   account: 'chequing-a', payee: extra.payee || 'Invented deposit', pending: extra.pending, raw: extra.raw,
   notes: extra.notes, tagIds: extra.tagIds });
 
-function serve({ asOf = '2026-10-22', txs = [], monthEndDay = 31, monthEndAmount = 2200, categories = [], tags = [] }) {
+function serve({ asOf = '2026-10-20', txs = [], monthEndDay = 31, monthEndAmount = 2200, categories = [], tags = [] }) {
   const w = H.baseWorld(asOf);
   w.categories = w.categories.concat(categories);
   w.tags = tags;
@@ -125,7 +129,7 @@ for (const [date, amount, why] of [
 
 console.log('3. Weekend and holiday paydays (no holiday calendar: a holiday counts as a business day)');
 {
-  const end = serve({ asOf: '2026-11-05', txs: [bills('2026-11-04', 2200)] });
+  const end = serve({ asOf: '2026-11-04', txs: [bills('2026-11-04', 2200)] });
   ok(JSON.stringify(end.settled) === JSON.stringify(['MonthEnd@2026-10-31:2200']),
     'Sat Oct 31 month-end: a Wed Nov 4 credit (3 business days after) settles it', JSON.stringify(end.settled));
   const late = serve({ asOf: '2026-11-06', txs: [bills('2026-11-05', 2200)] });
