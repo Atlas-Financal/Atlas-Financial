@@ -61,8 +61,13 @@
       && tx.accountRole === 'household-cash' && (tx.atlasAccountId || tx.account || tx.accountId) === primitives.billsAccountId
       && typeof primitives.cardPaymentNote === 'function'
       && (!primitives.cardPaymentNote(tx) || tx.cardPaymentNoteByAmount === true));
+    // #2573: a note "(by amount)" only guesses the card. Where the bank's own words name another card the two stay in conflict, until a
+    // posted receipt on the card the bank names, which no other payment can claim, beats the guess. A note without "(by amount)" never is.
+    const guesses = out.filter(({ tx, value, destination }) => value > 0 && destination.reason === 'card-payment-destination-conflict'
+      && tx.cardPaymentNoteByAmount === true && !tx.payeeNamesTwoCards && tx.accountRole === 'household-cash'
+      && (tx.atlasAccountId || tx.account || tx.accountId) === primitives.billsAccountId && byCard.has(primitives.namedDestination?.(tx)));
     // A debit whose own row names a line may only be confirmed to that line; two names that disagree infer nothing.
-    const named = new Map(noteless.map(d => [d, typeof primitives.namedDestination === 'function' ? primitives.namedDestination(d.tx) : null]));
+    const named = new Map([...noteless, ...guesses].map(d => [d, typeof primitives.namedDestination === 'function' ? primitives.namedDestination(d.tx) : null]));
     const allowed = (d, cardId) => !named.get(d) || named.get(d) === cardId;
     const rows = Array.isArray(packet && packet.transactions) ? packet.transactions : [];
     const landings = [];
@@ -108,7 +113,7 @@
       const ref = originalSentReference(tx);
       return !(ref && landing.tx.bankTfrReceipt === true && ref !== landing.tx.tfrReference);
     });
-    const nearby = new Map([...assigned, ...noteless].map(d => [d, landings.filter(l => near(d, l))]));
+    const nearby = new Map([...assigned, ...noteless, ...guesses].map(d => [d, landings.filter(l => near(d, l))]));
     const reserved = new Set();
     function candidatesFor(debit) {
       const mine = nearby.get(debit).filter(l => !reserved.has(l)
@@ -167,6 +172,12 @@
       const suggested = debit.tx.cardPaymentNoteByAmount === true
         && debit.tx.cardPaymentNoteDestination === landing.cardId;
       debit.inferred = { cardId: landing.cardId, receipt: landing.tx.coverageRef, ...(suggested ? { reason: 'card-payment-by-amount' } : {}) };
+    }
+    for (const debit of guesses) {
+      const [landing, ...more] = candidatesFor(debit);
+      if (!landing || more.length || landing.duplicate || landing.pending || landing.tx.savingsPostingEvidence !== 'posted' || outsideClaim(landing)
+        || [...unresolved, ...guesses].some(other => other !== debit && candidatesFor(other).includes(landing))) continue;
+      debit.inferred = { cardId: landing.cardId, receipt: landing.tx.coverageRef };
     }
     return out.map(entry => ({ tx: entry.tx, value: entry.value, destination: entry.inferred, reason: entry.destination.reason }));
   }

@@ -10459,7 +10459,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     const explicitCardKind = kindHint === 'payment' && String(tx.kind).toLowerCase() === 'card-payment';
     if (amount !== 0 && emittedRow.savingsPostingEvidence === 'posted' && (flags.cardPaymentNoteDestination || explicitCardKind)) {
       const payment = Forecast.payingSidePayment(emittedRow);
-      if (amount > 0 && payment?.cardId && typeof flags.cardPaymentNoteByAmount === 'boolean') {
+      // #2573: a guess the bank's own words contradict says that it is a guess, so that a posted receipt can beat it.
+      if (amount > 0 && typeof flags.cardPaymentNoteByAmount === 'boolean' && (payment?.cardId
+        || (flags.cardPaymentNoteByAmount && payeeDestination && payment?.reason === 'card-payment-destination-conflict'))) {
         emittedRow.cardPaymentNoteByAmount = flags.cardPaymentNoteByAmount;
       } else if (!payment && explicitCardKind && Forecast.payingSidePayment({ ...emittedRow, kindHint: 'card-payment' })) {
         // The generic hint also covers ordinary bills. Keep the explicit kind if the category and note lost that distinction.
