@@ -100,6 +100,7 @@
     get coverageRowCard() { return reconcileCardPurchases.coverageRowCard; },
     get independentCardPlan() { return reconcileCardPurchases.independentCardPlan; },
     get minimumPurchaseOffsets() { return reconcileCardPurchases.minimumPurchaseOffsets; },
+    get ignoredCreditHold() { return reconcileCardPurchases.ignoredCreditHold; },
     get closeCardHold() { return reconcileCardPurchases.closeCardHold; },
     get unresolvedDisplayDebit() { return reconcileCardPurchases.unresolvedDisplayDebit; },
     get lastUnbudgetedPrincipal() { return reconcileCardPurchases.lastUnbudgetedPrincipal; },

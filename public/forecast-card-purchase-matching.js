@@ -79,6 +79,8 @@
   const heldClosePeriods = new WeakMap();
   // What the period that just ended reads while today's Bills balance is the only thing withholding the coverage (finishedCoverage).
   const finishedCoverages = new WeakMap();
+  // #2630: coverages withheld by nothing but card credits nobody has identified yet, which every figure ignores (amendment 3.3, 2).
+  const ignoredCreditHolds = new WeakSet();
   function withCoverageCard(row, card) {
     if (card) coverageRowCards.set(row, card);
     return row;
@@ -2805,6 +2807,9 @@
     // SEAM1-r3 fix 1 (Amendment 3.1-1): which bank debit matches which issuer credit changes no card's spending and no
     // other card's figures, so a pairing ambiguity alone never turns another estimate leg into a withholding issue.
     const withholding = issues.some(row => row.code !== 'coverage-bills-backing-unconfirmed' && row.code !== 'coverage-payment-pair-ambiguous');
+    // The rows raised below withhold only beside such an issue. Judged here, before they are, and with the Bills backing left out (cash only).
+    const ignoredCreditHold = aggregate && withholding
+      && issues.every(row => ['coverage-payment-or-credit-purpose-unconfirmed', 'coverage-bills-backing-unconfirmed'].includes(row.code));
     if (withholding) for (const leg of [...destinationUnconfirmed, ...returnUnconfirmed]) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
     if (withholding) for (const leg of purposeUnconfirmed) issue('coverage-payment-or-credit-purpose-unconfirmed', leg.tx.coverageRef);
     if (withholding) for (const leg of sourceUnconfirmed) issue('coverage-payment-source-unconfirmed', leg.tx.coverageRef);
@@ -3231,6 +3236,7 @@
       ...(aggregate ? { savingsFunded: held || twinCopy(row) || cardIssues.has(row.accountId) ? null : (savingsFundedByRef.get(row.ref) || 0) / 100 } : {}),
     }];
     const annotations = new Map(ledger.map(row => annotate(row, issues.length > 0)));
+    if (ignoredCreditHold) ignoredCreditHolds.add(publication);
     if (backingOnly) {
       const { toConfirm } = publication;
       delete publication.toConfirm;
@@ -3524,6 +3530,7 @@
     return kept && kept.start === start ? { ...coverage, ...kept.read } : coverage;
   };
   reconcileCardPurchases.minimumPurchaseOffsets = row => minimumPurchaseOffsets.get(row);
+  reconcileCardPurchases.ignoredCreditHold = coverage => ignoredCreditHolds.has(coverage);
   reconcileCardPurchases.independentCardPlan = coverage => independentCardPlans.get(coverage);
   reconcileCardPurchases.closeCardHold = (coverage, start) => heldClosePeriods.get(coverage)?.has(start) === true;
   reconcileCardPurchases.unresolvedDisplayDebit = (coverage, tx) =>
@@ -3532,6 +3539,7 @@
   reconcileCardPurchases.clonePublication = (source, coverageRowTransactions) => {
     const copy = structuredClone(source);
     if (heldClosePeriods.has(source)) heldClosePeriods.set(copy, heldClosePeriods.get(source));
+    if (ignoredCreditHolds.has(source)) ignoredCreditHolds.add(copy);
     if (finishedCoverages.has(source)) finishedCoverages.set(copy, finishedCoverages.get(source));
     if (pendingDisplayDebits.has(source)) pendingDisplayDebits.set(copy, pendingDisplayDebits.get(source));
     if (independentCardPlans.has(source)) independentCardPlans.set(copy, independentCardPlans.get(source));
