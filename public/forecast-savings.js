@@ -1990,6 +1990,9 @@
       && typeof policy.source === 'string' && !!policy.source.trim() && policy.source.length <= 200;
   }
   const savingsDailyBackingContexts = new WeakMap();
+  // Per reported stock and account: the cents of posted withdrawals its balance can lack, from its own day or before (savingsBalanceLacks).
+  const savingsWithdrawalsInDoubt = new WeakMap();
+  savingsLinkTarget.withdrawalsInDoubt = reported => savingsWithdrawalsInDoubt.get(reported) || new Map();
   const savingsReportBeforeTaggedDebit = new WeakMap();
   savingsLinkTarget.reportedFundsAfterTaggedDebit = reported =>
     reported ? savingsReportBeforeTaggedDebit.get(reported) : undefined;
@@ -2005,8 +2008,8 @@
   // The bank may stand up to a dollar higher for interest it has not posted as a row; a way that misses by up to two dollars more still
   // counts as a doubt.
   // Without such a chain the provider's own times can say it: this balance holds every posted row of its read (holdsPosted,
-  // provider-observe.js). That stands unless a chain that can judge leaves no way with every withdrawal in the balance.
-  const SAVINGS_INTEREST_CENTS = 100, SAVINGS_LATE_DAYS = 7, SAVINGS_REPEAT_DAYS = 5, SAVINGS_OPEN_ROWS = 8;
+  // provider-observe.js). That stands unless an earlier balance says that the total is another (savingsBalanceLacks).
+  const SAVINGS_INTEREST_CENTS = 100, SAVINGS_LATE_DAYS = 7, SAVINGS_LATE_ROWS = 3, SAVINGS_REPEAT_DAYS = 5, SAVINGS_OPEN_ROWS = 8, SAVINGS_TRIED_ROWS = 10, SAVINGS_TRIED_WAYS = 512;
   function savingsDayOrder(plan, packet, accountId, qualified) {
     const cash = (plan.savingsPoolObservation?.accounts || []).filter(row => row?.accountId === accountId), { value, evidenceDate: date, earlier, holdsPosted } = cash[0] || {};
     const now = { date, cents: savingsCents(value, true) };
@@ -2022,37 +2025,124 @@
     }
     const doubtful = ({ tx }) => !qualified(tx, accountId) || tx.isGroup || tx.parentId != null || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate;
     const byTimes = holdsPosted === true && !plan.savingsPoolObservation.carried && !rows.some(row => row.date === date && doubtful(row)) ? 'in' : null;
-    if (byTimes && savingsBalanceUnmoved(now.cents, earlier, rows)) return null;
+    // With the times the total settles it; without them the rows have to be placed one by one, below.
+    if (byTimes) return savingsBalanceLacks(cash[0], packet) > 0 ? null : byTimes;
     const chain = [now];
-    for (const row of Array.isArray(earlier) ? earlier : []) {
+    for (const row of Array.isArray(earlier) ? earlier.slice(0, 4) : []) {
       const first = { date: row.date, cents: savingsCents(row.value, true) };
-      if (first.cents == null || !savingsDate(row.date) || row.since !== null && (!savingsDate(row.since) || row.since > row.date) || !(row.date < chain[0].date)) return byTimes;
+      if (first.cents == null || !savingsDate(row.date) || row.since !== null && (!savingsDate(row.since) || row.since > row.date) || !(row.date < chain[0].date)) return null;
       chain.unshift(first);
-      // Of an amount that repeats, its first day is a balance of its own: it cannot hold what came later. Only against the times.
-      if (byTimes && savingsDate(row.first) && row.first < row.date) chain.unshift({ ...first, date: row.first });
       const longest = addDays(row.date, -SAVINGS_REPEAT_DAYS), from = addDays(row.since !== null && row.since > longest ? row.since : longest, -SAVINGS_LATE_DAYS);
-      if (from < packet.coverageStart) return byTimes;
+      if (from < packet.coverageStart) return null;
       // Nor may a row it knew have changed its day or amount since, or be gone.
       const known = new Set(row.rows.map(([ref]) => ref));
-      if (row.rows.some(([ref, on, cents]) => { const tx = seen.get(ref); return tx ? tx.date !== on || savingsCents(tx.amount, true) !== cents : on >= packet.coverageStart; })) return byTimes;
+      if (row.rows.some(([ref, on, cents]) => { const tx = seen.get(ref); return tx ? tx.date !== on || savingsCents(tx.amount, true) !== cents : on >= packet.coverageStart; })) return null;
       const open = rows.filter(({ tx }) => tx.date >= from || !known.has(tx.coverageRef));
-      if (open.some(doubtful)) return byTimes;
+      if (open.some(doubtful)) return null;
       const found = open.length <= SAVINGS_OPEN_ROWS ? savingsRowsOrder(chain, open) : null;
-      if (byTimes ? found && !found.whole : found?.order) return byTimes ? null : found.order;
+      if (found) return found;
     }
-    return byTimes;
+    return null;
   }
-  // The amount is still the one an earlier reading showed first (the memory joins equal amounts and keeps the rows of the first), although
-  // rows have come since that do not cancel out: the balance has not moved with them, whatever its times say. A row keeps its reference from
-  // pending to posted and when its amount is corrected; one that comes back under another reference counts as new.
-  function savingsBalanceUnmoved(cents, earlier, rows) {
-    const last = Array.isArray(earlier) ? earlier[0] : null;
-    if (!last || !Array.isArray(last.rows) || savingsCents(last.value, true) !== cents) return false;
-    const known = new Set(last.rows.map(([ref]) => ref)), came = rows.filter(({ tx }) => !known.has(tx.coverageRef)).map(row => row.cents);
-    return came.reduce((sum, row) => sum + row, 0) !== 0;
+  // How many cents of posted withdrawals can this balance lack at most? 0: it has moved, since the newest earlier one that is proved, by
+  // exactly what the posted rows that came in between say (a little more for interest), so every new withdrawal is in it. null: nothing to
+  // compare, or no new withdrawal recent enough to be missing. The total settles it, not each row by itself. The oldest balance is where it
+  // starts; each later one that moved as its rows say is proved and takes its place.
+  function savingsBalanceLacks(account, packet) {
+    const { value, evidenceDate: date, earlier, morning, accountId } = account || {}, now = savingsCents(value, true), transactions = packet.transactions;
+    if (now == null || !savingsDate(date)) return null;
+    const rows = new Map(), mine = transactions.filter(tx => householdCashLocationId(tx) === accountId && tx.pending === false && tx.amount !== 0);
+    // A split or a group is its own rows where they are listed, else the one row it is.
+    const parents = new Set(mine.filter(tx => tx.parentId != null).map(tx => String(tx.parentId))), whole = new Set();
+    for (const tx of mine) {
+      const cents = savingsCents(tx.amount, true);
+      if (!tx.coverageRef || cents == null || rows.has(tx.coverageRef)) return null;
+      if (tx.isGroup && parents.has(String(tx.id))) whole.add(tx.coverageRef);
+      else rows.set(tx.coverageRef, { on: tx.date, cents });
+    }
+    const readings = [morning, ...(Array.isArray(earlier) ? earlier : [])].filter(row => row && Array.isArray(row.rows)
+      && savingsCents(row.value, true) != null && savingsDate(row.first || row.date)).reverse()
+      // Nobody knows whether it held what it listed after its own date: `ahead`.
+      .map(row => {
+        const on = row.first || row.date, listed = row.rows.filter(([ref]) => !whole.has(ref)).map(([ref, day, cents]) => [ref, { on: day, cents }]);
+        return { cents: savingsCents(row.value, true), date: on, rows: new Map(listed.filter(([, tx]) => tx.on <= on)), ahead: new Map(listed.filter(([, tx]) => tx.on > on)) };
+      });
+    let base = readings.shift();
+    if (!base) return null;
+    // Withdrawals the first one knew: nobody knows whether it held them.
+    const late = [...base.rows.values()].filter(row => row.cents > 0 && row.on >= addDays(base.date, -SAVINGS_LATE_DAYS));
+    const moved = next => {
+      const since = addDays(base.date, -SAVINGS_LATE_DAYS), recently = addDays(next.date, -SAVINGS_LATE_DAYS), came = [], open = [];
+      // What has come since. A row with another amount counts by the difference, one that is gone although its day is still read by its amount back.
+      for (const [ref, row] of next.rows) {
+        const knew = base.rows.get(ref) || base.ahead.get(ref);
+        if (row.on >= since && knew?.cents !== row.cents) came.push({ on: row.on, cents: row.cents - (knew?.cents || 0), deposit: row.cents < 0 });
+      }
+      for (const known of [base.rows, base.ahead]) for (const [ref, row] of known) if (!next.rows.has(ref) && !next.ahead.has(ref) && row.on >= packet.coverageStart) came.push({ on: row.on, cents: -row.cents, deposit: row.cents < 0 });
+      // Rows that may have come since or not: `due` if this balance should hold them by now.
+      for (const [ref, { cents }] of base.ahead) open.push({ ref, cents, due: next.rows.has(ref) && next.rows.get(ref).on >= recently });
+      for (const [ref, { cents }] of next.ahead) if (!base.rows.has(ref) && !base.ahead.has(ref)) open.push({ ref, cents, early: true });
+      const changed = [...next.ahead].some(([ref, { cents }]) => cents !== (base.rows.get(ref) || base.ahead.get(ref) || { cents }).cents);
+      const out = came.filter(row => row.cents > 0), held = savingsSums(late.filter(row => row.on >= recently).map(row => row.cents), SAVINGS_LATE_ROWS);
+      const recent = out.some(row => row.on >= recently) || open.some(row => row.due && row.cents > 0);
+      const over = next.cents - (base.cents - came.reduce((sum, row) => sum + row.cents, 0));
+      // At most what it is too high by, should the first one have lacked every withdrawal that can be late; never more than the recent ones,
+      // and what a deposit has shrunk by.
+      const all = savingsTotal([...[...next.rows.values()].filter(row => row.cents > 0 && row.on >= recently), ...out.filter(row => row.deposit)]);
+      const high = over + savingsTotal(late) + savingsTotal(open.filter(row => row.cents > 0)), lacks = high > 0 ? Math.min(high, all) : all;
+      if (changed || open.length && 2 ** open.length * held.length > SAVINGS_TRIED_WAYS) return { recent, lacks: all, exact: false };
+      // Interest without a row: up to 1.00, but never as much as the smallest new withdrawal. More than that needs its row: it can as well be
+      // a withdrawal the balance lacks beside a debit nobody listed.
+      const interest = Math.min(SAVINGS_INTEREST_CENTS, ...[...out, ...open.filter(row => row.due && row.cents > 0)].map(row => row.cents - 1));
+      const ways = Array.from({ length: 2 ** open.length }, (_, bits) => {
+        const has = open.filter((row, i) => bits >> i & 1), left = open.filter((row, i) => !(bits >> i & 1) && row.due && row.cents > 0);
+        // `early`: withdrawals it took before their day. They make up for as much that it lacks. `lacks`: what it may lack, unless the earlier one held it.
+        return { has, over: over + savingsTotal(has), early: savingsTotal(has.filter(row => row.early && row.cents > 0)), lacks: savingsTotal(left) };
+      });
+      const recentOut = out.filter(row => row.on >= recently).map(row => row.cents);
+      // Withdrawals the first one did not hold may have gone out since, and in place of new ones of about as much: `extra` is the interest
+      // taken for granted. Then the balance lacks new ones.
+      const missing = extra => ways.some(way => held.some(cents => { const high = way.over + cents, low = high - extra;
+        return low <= 0 && high >= 0 && way.lacks > way.early || high + way.lacks > way.early && savingsSumWithin(recentOut, low, high); }));
+      // It fits as the rows say, or lower by such late ones: the way that takes the least interest for granted.
+      const fits = ways.flatMap(way => held.map(cents => ({ way, extra: way.over + cents })).filter(({ extra }) => extra >= 0 && extra <= interest));
+      const least = Math.min(...fits.map(({ extra }) => extra)), best = fits.filter(({ extra }) => extra === least);
+      if (fits.length) return { recent, lacks, exact: !missing(least), took: ref => best.map(({ way }) => way.has.some(row => row.ref === ref)) };
+      // Or new deposits are still to come: then the balance is less than there is.
+      const deposits = came.filter(row => row.cents < 0).map(row => -row.cents);
+      const lower = deposits.length > SAVINGS_OPEN_ROWS ? [] : savingsSums(deposits, deposits.length).flatMap(sum => ways.flatMap(way => held.map(cents => way.over + sum + cents)))
+        .filter(extra => extra >= 0 && extra <= interest);
+      return { recent, lacks, exact: false, less: lower.length > 0 && !missing(lower.reduce((low, extra) => Math.min(low, extra))) };
+    };
+    for (const next of readings) {
+      const { exact, took } = moved(next);
+      if (!exact) continue;
+      // The total can also say whether it holds a row of a later day.
+      const { ahead, rows: known } = base;
+      next.ahead = new Map([...next.ahead].filter(([ref, row]) => {
+        if (known.has(ref) || took(ref).every(Boolean)) next.rows.set(ref, row);
+        return !next.rows.has(ref) && (ahead.has(ref) || took(ref).some(Boolean));
+      }));
+      base = next;
+    }
+    const mineBy = test => new Map([...rows].filter(([, row]) => test(row.on)));
+    const { recent, lacks, exact, less } = moved({ cents: now, date, rows: mineBy(on => on <= date), ahead: mineBy(on => on > date) });
+    return !recent ? null : exact || less === true ? 0 : lacks;
   }
-  // How the open rows can lie in this chain of balances: `order` is 'in' or 'out' for the withdrawals of the last day, `whole` says that one
-  // way has every withdrawal in the last balance.
+  const savingsTotal = rows => rows.reduce((sum, row) => sum + row.cents, 0);
+  // Every total that at most `count` of these amounts can make, nothing included.
+  function savingsSums(amounts, count) {
+    let sums = new Map([[0, 0]]);
+    for (const cents of amounts) for (const [sum, used] of [...sums]) if (used < count && !(sums.get(sum + cents) <= used + 1)) sums.set(sum + cents, used + 1);
+    return [...sums.keys()];
+  }
+  // Can some of these amounts make a total from `low` to `high`? With more of them than can be tried, it counts as yes.
+  function savingsSumWithin(amounts, low, high) {
+    const small = high > 0 ? amounts.filter(cents => cents <= high) : [], from = Math.max(low, 1);
+    if (small.reduce((sum, cents) => sum + cents, 0) < from) return false;
+    return small.length > SAVINGS_TRIED_ROWS || savingsSums(small, small.length).some(sum => sum >= from && sum <= high);
+  }
+  // How the open rows can lie in this chain of balances: 'in' or 'out' for the withdrawals of the last day, else null.
   function savingsRowsOrder(chain, open) {
     const last = chain[chain.length - 1].date, size = 2 ** open.length;
     const until = day => open.reduce((bits, row, i) => row.date <= day ? bits | 1 << i : bits, 0);
@@ -2071,10 +2161,9 @@
       ways = next;
     }
     const taken = [...ways.keys()].map(held => open.flatMap((row, i) => row.cents > 0 ? [{ date: row.date, in: held >> i & 1 }] : []));
-    const whole = [...ways.values()].some((exact, i) => exact && taken[i].every(row => row.in));
-    if (![...ways.values()].includes(true) || taken.some(way => way.some((row, i) => row.in !== taken[0][i].in || row.date < last && !row.in))) return { order: null, whole };
+    if (![...ways.values()].includes(true) || taken.some(way => way.some((row, i) => row.in !== taken[0][i].in || row.date < last && !row.in))) return null;
     const day = taken[0].filter(row => row.date === last);
-    return { order: day.every(row => row.in) ? 'in' : day.some(row => row.in) ? null : 'out', whole };
+    return day.every(row => row.in) ? 'in' : day.some(row => row.in) ? null : 'out';
   }
   function savingsReportedMovementCoherence(plan, day, opts, reported, withdrawals) {
     const packet = currentPeriodActualsPacket(opts), transactions = packet?.transactions;
@@ -2155,9 +2244,25 @@
       if (order === 'out') withdrawals.leaving.set(id, transactions.reduce((sum, tx) => householdCashLocationId(tx) === id
         && tx.date === balanceDate(id) && tx.amount > 0 ? sum + savingsCents(tx.amount) : sum, 0));
     }
+    // A withdrawal of an earlier day counts as in, unless an earlier balance says that this one lacks something.
+    const holdsPosted = id => plan.savingsPoolObservation?.accounts?.find(row => row?.accountId === id)?.holdsPosted === true;
+    const hold = () => { withdrawals.reason = uncertain; savingsReportBeforeTaggedDebit.set(reported, 'savings-balance-withdrawal-order-unconfirmed'); };
+    const inDoubt = new Map();
+    savingsWithdrawalsInDoubt.set(reported, inDoubt);
+    for (const account of plan.savingsPoolObservation?.accounts || []) if (accounts.has(account?.accountId) && !orders.has(account.accountId)) {
+      const lacks = savingsBalanceLacks(account, packet);
+      if (lacks > 0) { inDoubt.set(account.accountId, lacks); hold(); }
+    }
     for (const tx of transactions) {
       const accountId = householdCashLocationId(tx);
       const onDay = balanceDate(accountId) === tx?.date, sameDay = onDay && !orders.has(accountId);
+      // A group or split that no row of its own stands for, and a transfer that by the times or by its date only the other
+      // Savings balance holds: not known to have left. Without times the two reports stand as they are.
+      if (accounts.has(accountId) && tx.pending === false && savingsCents(tx.amount, true) > 0 && (sameDay || !onDay && inclusion(tx, accountId) === false)) {
+        const other = provenInternalMovementForTx(tx, opts)?.movement?.destinationAccountId;
+        if (tx.isGroup && !transactions.some(row => row !== tx && row.parentId != null && String(row.parentId) === String(tx.id))
+          || other !== accountId && accounts.has(other) && balanceDate(other) >= tx.date && holdsPosted(other) && (!onDay || !holdsPosted(accountId))) hold();
+      }
       if (!accounts.has(accountId) || !qualified(tx, accountId) || (!onDay && inclusion(tx, accountId) !== false)
           || !(savingsCents(tx.amount, true) > 0) || tx.isGroup || tx.parentId != null
           || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate) continue;
@@ -2202,8 +2307,7 @@
     }
     // Still to leave, yet not all of it is taken off by the netting: as if nothing were proved.
     if ([...withdrawals.leaving.values()].some(cents => cents > 0)) {
-      withdrawals.reason = uncertain;
-      savingsReportBeforeTaggedDebit.set(reported, 'savings-balance-withdrawal-order-unconfirmed');
+      hold();
     }
     const checked = new Set();
     for (const tx of transactions) {

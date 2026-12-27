@@ -25,7 +25,7 @@ const CASES = [
   // A weekend's balance can lack what the feed already shows: Monday's balance may then hold Saturday's row and not Monday's.
   ['400 on Saturday that Sunday lacks, 400 on Monday that Monday lacks', several([SAT, 40000, [SAT, SUN]], [MON, 40000, [MON]]), [[SUN, 12], [MON, 12]], [1000, null]],
   ['a deposit on Saturday that Sunday lacks, 400 on Monday', several([SAT, -40000, [SAT, SUN]], [MON, 40000]), [[SUN, 12], [MON, 12]], [1000, null]],
-  ['the amount of Friday until Monday, 400 on Saturday and on Monday', several([SAT, 40000, [SAT, SUN, MON]], [MON, 40000, [MON]]), [[FRI, 12], [SAT, 12], [SUN, 12], [MON, 12]], [1000, 600, 1000, null]],
+  ['the amount of Friday until Monday, 400 on Saturday and on Monday', several([SAT, 40000, [SAT, SUN, MON]], [MON, 40000, [MON]]), [[FRI, 12], [SAT, 12], [SUN, 12], [MON, 12]], [1000, 600, null, null]],
   ['an amount that repeats from Friday to Sunday, a row from nine days before Sunday', several(['2026-09-18', 40000], [MON, 40000]), [[FRI, 12], [SUN, 12], [MON, 12]], [600, 600, null]],
   // The bank repeats 3,000 from Wednesday to Sunday without September's 400. No restart may forget that the amount can be an old one.
   ...[['without a restart'], ['a restart on Saturday', OCT_SAT], ['a restart on Sunday', OCT_SUN], ['a restart on Monday', OCT_MON], ['restarts on Saturday and Monday', OCT_SAT, OCT_MON]].map(([name, ...restarts]) =>

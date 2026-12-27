@@ -7702,7 +7702,9 @@ function zonedInstant(value) {
 // withdrawal of the balance's day carries the bank's own transaction id, and no earlier one was entered by hand.
 function balanceHoldsPosted(account, normalized) {
   const read = zonedInstant(account.balanceLastUpdate), updated = zonedInstant(account.lastSuccessfulUpdate), day = dateOnly(account.balanceLastUpdate);
-  return read >= updated && read <= Date.parse(normalized.acquiredAt) && postedBalanceEvidenceInstant(account) === account.balanceLastUpdate
+  // Date.parse stops at the millisecond: within one, the rest of the fraction decides.
+  const fine = value => (/:\d{2}\.(\d+)/.exec(value)?.[1] || '').slice(3).padEnd(20, '0');
+  return (read > updated || read === updated && fine(account.balanceLastUpdate) >= fine(account.lastSuccessfulUpdate)) && read <= Date.parse(normalized.acquiredAt) && postedBalanceEvidenceInstant(account) === account.balanceLastUpdate
     && normalized.transactions.every(tx => tx.providerAccountId !== account.providerAccountId || tx.pending || !(tx.amount > 0) || tx.date > day
       || !!tx.plaidTransactionId || tx.date !== day && (tx.isGroup || tx.parentId != null || tx.splitIdentity === true));
 }
