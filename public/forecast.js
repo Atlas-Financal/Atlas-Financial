@@ -13003,6 +13003,23 @@
   function cardTargetBeyondMinimum(cardCoverage, window, asOf) {
     const terms = window && manualCardBeyondMinimumCycle(cardCoverage, window, asOf);
     if (terms) terms.unresolvedArrears = cardCoverage?.unresolvedArrears;
+    // A minimum applied to earlier Budget purchases has already cost that earlier period.
+    if (terms && cardCoverage?.status === 'ready' && window.start <= asOf && asOf <= window.end) {
+      for (const payment of cardCoverage.payments || []) {
+        const day = payment.sentOn || payment.date;
+        if (day < window.start || day > asOf || payment.reversed || payment.status !== 'reconciled'
+            || !payment.minimumOverlap || payment.minimumOccurrences?.length !== 1) continue;
+        const occurrence = payment.minimumOccurrences[0];
+        if (!cardCoverage.minimumCoverage?.some(row => row.obligationId === occurrence.obligationId
+            && row.scheduledDate === occurrence.scheduledDate && row.status === 'covered-by-payment'
+            && row.paymentIds.includes(payment.id))) continue;
+        for (const link of reconcileCardPurchases.minimumPurchaseOffsets(payment) || []) {
+          if (!link.prior || !link.met) continue;
+          const paid = terms.priorMinimumPaid ||= new Map();
+          paid.set(link.account, (paid.get(link.account) || 0) + link.cents);
+        }
+      }
+    }
     return terms;
   }
   // The trust the Credit deduction lends Balance After Deductions and the Surplus (#1573 review 7106640633; the lead's
@@ -13084,6 +13101,7 @@
     const split = shownMinimums ? { cardMinimums: minimums ? minimums.map(card => ({ debtId: card.debtId, amount: card.amount })) : shownMinimums,
       trust: minimums ? splitTrust || 'calculated' : 'unavailable', displayOnly: !minimums,
       spendingExcess: beyondMinimum?.spendingCards,
+      priorMinimumPaid: beyondMinimum?.priorMinimumPaid,
       occurrencePaid: CardPeriodMovement.earlyMinimumPayments(shownMinimums, window.start,
         spendingCycle.bind(null, plan), expectedCreditLineMinimumCents.bind(null, plan), beyondMinimum?.unresolvedArrears,
         reconcileCardPurchases.cardMinimumPaidFrom.bind(null, plan, debts || plan?.debts), beyondMinimum?.earlyPaid) } : null;

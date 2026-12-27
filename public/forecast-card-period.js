@@ -1773,6 +1773,7 @@
       // the target is at most max(lower bound, Spent without the credit), and the counted charges are known, so the largest
       // deduction any reading of the credit supports is that bound less the counted charges. Estimated, with its reason.
       // Atlas reads the rows; it matches nothing (rule 17).
+      const priorPaid = publication.role === 'current' && !hasUnassignedReversal ? split?.priorMinimumPaid?.get(card.id) || 0 : 0;
       const bound = card.id !== 'heloc' && card.creditBound && target.reasons.includes('new-charges-unavailable')
         ? card.creditBound : null;
       if (bound) {
@@ -1785,7 +1786,7 @@
         // as below): this period's credit cannot undo it, whether or not the card is held To confirm.
         const early = earlyPaidCards.get(split?.occurrencePaid)?.get(String(card.id));
         const before = settledBefore === true ? originalMinimum - (early ? early.paid - early.counted : 0) : early?.counted || 0;
-        const released = publication.role === 'current' && !hasUnassignedReversal ? Math.min(originalMinimum, Math.max(0, before)
+        const released = publication.role === 'current' && !hasUnassignedReversal ? Math.min(originalMinimum, priorPaid + Math.max(0, before)
           + (scoped(card.id) ? 0 : Math.min(cents(proved?.amount) || 0, outside))) : 0;
         const minCents = originalMinimum - released;
         const high = Math.max(released ? Math.max(minCents, overLimitOf(card.id, card).cents) : cents(target.amount),
@@ -1892,7 +1893,7 @@
       const newCharges = future ? 0 : target.newCharges;
       // The Savings part (`outside`) rests on its own name: a payment nobody named, or a row of an earlier period, does not touch it.
       const released = settledBefore === true && newCharges !== null ? Math.max(0, minimumCents - (early ? early.paid - early.counted : 0))
-        : Math.min(minimumCents, (newCharges !== null ? early?.counted || 0 : 0) + (publication.role === 'current' && !hasUnassignedReversal
+        : Math.min(minimumCents, priorPaid + (newCharges !== null ? early?.counted || 0 : 0) + (publication.role === 'current' && !hasUnassignedReversal
         && !(doubtedNowIds || []).some(id => String(id) === String(card.id)) && target.newCharges !== null
         ? Math.min(minimumCents, cents(proved?.amount) || 0, outside) : 0));
       if ((potCents > 0 || released > 0) && newCharges !== null) {

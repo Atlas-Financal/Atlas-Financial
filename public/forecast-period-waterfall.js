@@ -1166,7 +1166,7 @@
 
   // The closed Budget includes actual purchases. Remove only the part also
   // paid by an included, settled minimum in this same period.
-  function closedMinimumOffset(coverage, window, budget, bills, parts, byCard = new Map(), allByCard = new Map(), justEnded = false) {
+  function closedMinimumOffset(coverage, window, budget, bills, parts, byCard = new Map(), allByCard = new Map(), justEnded = false, payDownOnly = []) {
     if (coverage.status !== 'ready' || !parts?.cardMinimums?.length || !Number.isFinite(budget.hold)) return 0;
     const used = new Map();
     let total = 0, outside = 0;
@@ -1201,6 +1201,35 @@
         allByCard.set(part.account, (allByCard.get(part.account) || 0) + part.outsideCents);
         if (part.purchases) byCard.set(part.account, (byCard.get(part.account) || 0) + part.outsideCents);
       }
+      // Pay-down purchases are in Budget but deliberately outside the purchase queue.
+      // Count only posted net purchases and the paid share of this exact occurrence.
+      const account = coverageRowCard(payment);
+      if (Array.isArray(payDownOnly) && payDownOnly.includes(account) && payment.minimumOccurrences?.length === 1) {
+        const part = payment.minimumOccurrences[0];
+        const matches = bills.filter(b => b.id === part.obligationId && (b.scheduledDate || b.date) === part.scheduledDate);
+        const bill = matches[0], minimum = parts.cardMinimums.find(row => row.debtId === account);
+        if (matches.length !== 1 || !minimum || bill.amount !== minimum.amount || bill.status !== 'PAID' || bill.remaining !== 0
+            || bill.minimumCoverage?.status !== 'covered-by-payment' || !bill.minimumCoverage.paymentIds?.includes(payment.id)) continue;
+        let left = Math.min(savingsCents(minimum.amount) - (allByCard.get(account) || 0),
+          savingsCents(part.amount), savingsCents(payment.minimumPayment));
+        for (const item of budget.items) {
+          if (item.withheldReason || item.pendingAllocation || !(left > 0)) continue;
+          // Another card's refund may have erased this category's cost. Preserve
+          // every other purchase before releasing any of this card's minimum.
+          const rows = item.recon || [];
+          const posted = cardPurchaseCents({ items: [{ recon: rows.filter(row => row.pending === false || row.amount < 0) }] }, account);
+          const other = rows.reduce((sum, row) => sum + (row.account !== account && row.amount > 0 ? savingsCents(row.amount) : 0), 0);
+          const key = item.id + ' ' + account;
+          const cents = Math.min(left, Math.min(posted, savingsCents(item.spent) - other) - (used.get(key) || 0));
+          if (!(cents > 0)) continue;
+          used.set(key, (used.get(key) || 0) + cents);
+          left -= cents;
+          total += cents;
+          byCard.set(account, (byCard.get(account) || 0) + cents);
+          allByCard.set(account, (allByCard.get(account) || 0) + cents);
+        }
+        continue;
+      }
       if (!payment.minimumOverlap) continue;
       const links = minimumPurchaseOffsets(payment);
       const occurrence = payment.minimumOccurrences?.length === 1 && payment.minimumOccurrences[0];
@@ -1219,6 +1248,16 @@
       // A payment above the minimum meets it as well; never more than the minimum is given back.
       if (!minimum || !(cash >= minimum.amount) || bill.amount !== minimum.amount) continue;
       for (const link of links) {
+        // The matcher already allocated this part to a posted earlier purchase.
+        // Its hold is outside this Budget and cannot offset this period's interest.
+        if (link.prior && link.met) {
+          const allocated = (used.get(minimum) || 0) + link.cents;
+          if (allocated > savingsCents(minimum.amount)) return 0;
+          used.set(minimum, allocated);
+          outside += link.cents;
+          allByCard.set(link.account, (allByCard.get(link.account) || 0) + link.cents);
+          continue;
+        }
         const matches = budget.items.flatMap(item => (item.recon || []).filter(row => row.id === link.id)
           .map(row => ({ item, row })));
         if (matches.length !== 1) continue;
@@ -2245,7 +2284,7 @@
       const overlapByCard = new Map(), offsetByCard = new Map(), interestByCard = new Map();
       // Older periods read everything as before.
       const current = lookback && spendingCycle(plan, asOf), justEnded = !!current && spendingCycle(plan, addDays(current.start, -1))?.start === window.start;
-      const paidOverlap = lookback && cardCredit ? closedMinimumOffset(coverageRowCard.finishedCoverage(cardCoverage, window.start), window, budget, bills, billLoadParts, overlapByCard, offsetByCard, justEnded) : 0;
+      const paidOverlap = lookback && cardCredit ? closedMinimumOffset(coverageRowCard.finishedCoverage(cardCoverage, window.start), window, budget, bills, billLoadParts, overlapByCard, offsetByCard, justEnded, plan.cardPurchaseCoverage?.payDownOnly) : 0;
       // What an earlier period already took off for a minimum due here is given back in the finished period too (3.11): off once.
       const earlyByCard = lookback && cardCredit ? earlierMinimumCents(beyondTerms?.earlyPaid, billLoadParts?.cardMinimums, paidOverlap ? offsetByCard : new Map()) : new Map();
       const overlap = paidOverlap + [...earlyByCard.values()].reduce((sum, cents) => sum + cents, 0) - (lookback && cardCredit && billLoadParts?.cardMinimums

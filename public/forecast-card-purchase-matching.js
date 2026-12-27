@@ -2245,7 +2245,7 @@
               if (opts.closeFunding) closeDebit?.sharedPurchases.push({ ref: row.ref, cents: take });
               // Retain the allocation's purchase identity privately. Dates and amounts cannot establish it.
               const offsets = minimumPurchaseOffsets.get(payment) || [];
-              offsets.push({ id: byRef.get(row.ref)?.id, account, cents: take, met: minimums.every(minimum => minimum.counted >= minimum.cents) });
+              offsets.push({ id: byRef.get(row.ref)?.id, account, cents: take, prior: !thisPeriod.has(row) && ordinaryPurchase(row), met: minimums.every(minimum => minimum.counted >= minimum.cents) });
               overlapped.set(row, (overlapped.get(row) || 0) + take);
               minimumPurchaseOffsets.set(payment, offsets);
               // Reclassify this part of the actual debit in the Bills
