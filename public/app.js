@@ -945,17 +945,21 @@ const App = (() => {
         if (active === follow) cancelFollow();
       };
       const statusUnavailable = 'Refresh status could not be confirmed. This page has not been updated.';
+      // What the last status read found: null when it gave no answer. Only the deadline speaks of it; a failure is a failure (#2517).
+      let lastRead = null;
+      const atDeadline = () => (lastRead === null ? statusUnavailable
+        : (lastRead === 'lost' ? 'Connection lost.' : 'Refresh running in the background.') + ' This page has not been updated.');
       const later = () => {
         if (!current()) { finish(); return; }
         const remaining = deadline - Date.now();
-        if (remaining <= 0) { finish(statusUnavailable); return; }
+        if (remaining <= 0) { finish(atDeadline()); return; }
         active.timer = setTimeout(check, Math.min(delay, remaining));
         delay = Math.min(delay * 2, 4000);
       };
       async function check() {
         if (!current()) return;
         const remaining = deadline - Date.now();
-        if (remaining <= 0) { finish(statusUnavailable); return; }
+        if (remaining <= 0) { finish(atDeadline()); return; }
         const read = new AbortController();
         const abortRead = () => read.abort();
         controller.signal.addEventListener('abort', abortRead, { once: true });
@@ -968,6 +972,7 @@ const App = (() => {
         }, Math.min(8000, remaining));
         const retryTimedOutRead = () => {
           if (!readTimedOut && Date.now() < deadline) return false;
+          lastRead = null;
           later();
           return true;
         };
@@ -979,6 +984,7 @@ const App = (() => {
             // Fetch reports a connection failure before headers as TypeError.
             // Abort and all response/body decisions have their own paths.
             if (!read.signal.aborted && current() && error?.name === 'TypeError') {
+              lastRead = 'lost';
               later();
               return null;
             }
@@ -1024,6 +1030,7 @@ const App = (() => {
                 });
               }
             }
+            lastRead = 'running';
             later(); return;
           }
           const qualified = response.headers?.get('X-Atlas-Observation-Qualified');
@@ -1247,13 +1254,15 @@ const App = (() => {
       }).catch(err => {
         if (publicationStarted) publicationFailed = true;
         if (err.message === 'auth') return;
+        // A fetch or its body that the connection cut off rejects as TypeError; a server that answered badly does not (#2517).
+        const failed = err?.name === 'TypeError' || globalThis.navigator?.onLine === false ? 'Connection lost.' : 'Provider refresh failed.';
         // A manual refresh that brought nothing back takes nothing away: the figures already on the page stay, under the date they
         // already carry, beside a notice that says it failed. Never after a settlement outcome or a publication that had begun.
         if (forceRefresh && ordinary && DATA !== null && !publicationStarted) {
           controller.abort();
           restoreShell();
           notice.className = 'note-box';
-          notice.textContent = (cancelled ? 'Refresh cancelled.' : 'Provider refresh failed.')
+          notice.textContent = (cancelled ? 'Refresh cancelled.' : failed)
             + ' This page has not been updated. ' + formatSiteAsOfChip(DATA, PERIODS) + '. ';
           const again = document.createElement('button');
           again.type = 'button';
@@ -1271,7 +1280,7 @@ const App = (() => {
           ? 'Assignment outcome needs reconciliation. Figures remain unavailable. '
           : cancelled
           ? 'Loading cancelled. Figures remain unavailable. '
-          : forceRefresh ? 'Provider refresh failed. Figures remain unavailable. '
+          : forceRefresh ? failed + ' Figures remain unavailable. '
             : 'Current data could not be loaded. Figures remain unavailable. ';
         // The textContent reset wiped the loading copy of the
         // treatment; the terminated surface keeps the same branding
