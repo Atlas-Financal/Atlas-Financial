@@ -54,7 +54,7 @@ function liveSpendingEvidenceDate(overlay) {
 // Presentation of the original complete observation instant, never fetch/serve time.
 function formatCompleteRefreshTime(value) {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
-    ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(value))
+    ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short', ...oldTablesZone(value) }).format(new Date(value))
     : 'date/time unavailable';
 }
 
@@ -616,9 +616,23 @@ function watchBudgetRelease() {
 // becomes visible again and once a minute while it is open; the timer only reads the
 // clock. The day it compares is read from the clock, never from the served data.
 function householdDayNow() {
+  try { return householdDayOf(new Date()); } catch { return null; }
+}
+// British Columbia stays seven hours behind UTC and no longer goes back an hour in November. A phone whose time tables are older than that still
+// does (#2562), and tells so by New Year's midnight of 2027, which it puts at 11 p.m. the day before. On such a phone the seven hours are asked
+// for by name from November 1, 2026 on: this is laid over the household's zone. Every other phone keeps its own tables, and nothing is laid over.
+const phoneTablesTooOld = (() => {
   try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  } catch { return null; }
+    const hour = timeZone => new Intl.DateTimeFormat('en-CA', { timeZone, hour: 'numeric', hourCycle: 'h23' }).format(new Date('2027-01-01T07:00:00Z'));
+    return Number(hour('America/Vancouver')) === 23 && Number(hour('Etc/GMT+7')) === 0;
+  } catch { return false; }
+})();
+function oldTablesZone(value) {
+  return phoneTablesTooOld && new Date(value) >= Date.UTC(2026, 10, 1) ? { timeZone: 'Etc/GMT+7' } : null;
+}
+// The household's calendar day of an instant, 'YYYY-MM-DD'.
+function householdDayOf(value) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit', ...oldTablesZone(value) }).format(new Date(value));
 }
 // A page left open past the household day is OLD, not current. It must never reload or fetch by
 // itself (the period-close rule: no unattended read), so it marks itself dated instead: the
