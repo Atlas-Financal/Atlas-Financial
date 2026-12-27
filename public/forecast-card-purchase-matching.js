@@ -2372,8 +2372,12 @@
                 stoodOn.set(row, (stoodOn.get(row) || 0) + take);
                 goal.covered = (savingsCents(goal.covered) + take) / 100;
                 goal.audit.push({ kind: 'minimum-moved-on', amount: take / 100 });
-                // The close reads where the minimum stands: on the groceries.
+                // Where the minimum stands is read from the groceries, as for one set against them directly.
                 if (opts.closeFunding) closeDebit?.sharedPurchases.push({ ref: row.ref, cents: take });
+                const offsets = minimumPurchaseOffsets.get(payment) || [];
+                offsets.push({ id: byRef.get(row.ref)?.id, account, cents: take, met: minimums.every(minimum => minimum.counted >= minimum.cents) });
+                overlapped.set(row, (overlapped.get(row) || 0) + take);
+                minimumPurchaseOffsets.set(payment, offsets);
                 const part = record.allocations.find(p => p.purchaseRef === goal.ref);
                 if (part) part.amount = (savingsCents(part.amount) + take) / 100;
                 else record.allocations.push({ purchaseRef: goal.ref, amount: take / 100 });
