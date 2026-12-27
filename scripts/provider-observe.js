@@ -10585,6 +10585,30 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       row.cardPaymentNoteByAmount = false;
       row.cardPaymentCreditPair = true;
     }
+    // #2574 / #2545: a payment is known by its proof, not its bank's wording. A posted debit from the household's cash whose note
+    // names a card, and one posted credit on that card, same cents, same day or a day apart, in one pay period, each the only
+    // candidate for the other, are one payment to that card. No credit, two candidates or a note naming another card leave the row as it was.
+    const onCard = txs.filter(row => posted(row) && row.accountRole === 'revolving-credit' && cents(row) < 0);
+    const paying = txs.filter(row => posted(row) && payerRole(row) && cents(row) > 0);
+    const oneDay = (debit, credit) => -cents(credit) === cents(debit) && Math.abs(Forecast.diffDays(debit.date, credit.date)) <= 1
+      && Forecast.spendingCycle(opts.planForIdentity, debit.date)?.start === Forecast.spendingCycle(opts.planForIdentity, credit.date)?.start;
+    for (const row of paying) {
+      // Only a debit nothing else has recognised yet; the TD cards' own wording and pair rule above already read theirs.
+      if (row.minimumCategoryDebt || row.provedPayerReceipt || Forecast.cardPaymentDestinationConflict(row)) continue;
+      const mine = onCard.filter(credit => oneDay(row, credit));
+      if (mine.length !== 1 || paying.some(other => other !== row && oneDay(other, mine[0]))) continue;
+      const card = mine[0].atlasAccountId;
+      const noted = row.cardPaymentNoteDestination;
+      if (!card || tdNoteCards.has(card) || (noted && noted !== 'unknown' && noted !== card) || (row.cardPaymentDestination && row.cardPaymentDestination !== card)) continue;
+      // Only a plain note is proof here. A note by amount (OD-042), a payee identity or an amount alone (OD-044) already says estimated and stays as it is.
+      const source = providerRowOfEmitted.get(row) || row; // the note is read on the provider row
+      if (noted !== card || row.cardPaymentNoteByAmount === true || /\(by amount\)/i.test(String(source.notes ?? source.note ?? ''))) continue;
+      row.cardPaymentNoteDestination = card;
+      row.cardPaymentNoteByAmount = false;
+      row.cardPaymentCreditPair = true;
+      row.cardPaymentDestination = card;
+      row.cardPaymentIdentity = true;
+    }
   }
   // End-to-end closure: if an input member was withheld by the packet
   // emitter, this is not local proof. Rows carry only the size of their
