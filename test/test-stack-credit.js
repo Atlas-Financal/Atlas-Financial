@@ -22,15 +22,8 @@ const vm = require('node:vm');
 const root = path.join(__dirname, '..');
 const read = rel => fs.readFileSync(path.join(root, rel), 'utf8');
 let checks = 0;
-// L-001, no arithmetic on money in a page file. One subtraction is ruled: a card drawer's Still owing is spent less paid (manual 12.1), in cents and
-// never below 0. Those exact statements are taken out before the scan, so a change to one of them or any other sum is seen.
+// L-001, no arithmetic on money in a page file.
 const ARITH = /\.reduce\(|Math\.(round|floor|ceil)\(|\b(amount|paid|spent|net|minimum|planned|remaining|overspend)\s*[+\-*/]\s|[\s(][+\-*/]\s*(paid|spent|t\.amount|\w+\.amount)\b/;
-// A goal's Spent adds its tagged and its category-only purchases on the page. No rule says the page may: see the last check of this file.
-const GOAL_SPENT = ['amount: (Math.round(spend.amount * 100) + extra.cents) / 100,'];
-const without = (src, statements) => statements.reduce((rest, one) => {
-  assert.equal(rest.split(one).length, 2, 'the statement is in the page file once: ' + one);
-  return rest.replace(one, '');
-}, src);
 // Code only: comments and plain '...' strings (printed words such as 'paid back / spent') are removed.
 const codeOf = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').replace(/'[^'\n]*'/g, "''");
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
@@ -774,8 +767,8 @@ console.log('6. L-001: no arithmetic on money');
 {
   // public/stack-credit.js is checked in test/test-stack-credit-own-sum-known-red.js (known red, D782).
   {
-    const file = 'public/stack-sheet.js', src = codeOf(without(read(file), GOAL_SPENT));
-    ok(!ARITH.test(src), `${file}: no sum, rounding or arithmetic on a figure but the one listed at the end of this file`);
+    const file = 'public/stack-sheet.js', src = codeOf(read(file));
+    ok(!ARITH.test(src), `${file}: no sum, rounding or arithmetic on a figure`);
     ok(!/Math\.\w+\(/.test(src.replace(/Math\.min\(1, Math\.max\(0,/g, '')), `${file}: no other Math call`);
   }
 }
