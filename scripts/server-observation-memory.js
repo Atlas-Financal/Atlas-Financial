@@ -284,6 +284,7 @@ function completeTransactionCohort(data) {
   return data?.liveOverlay?.applied === true
     && data.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete';
 }
+const listedRows = data => data?.liveOverlay?.currentPeriodActuals?.transactions?.length;
 // #1715: a refresh whose only transaction gap is a row the observer held out
 // of its one certain budget category (coverageExceptCategories). The stamp
 // still reads 'incomplete', so it is never a complete cohort: it is not kept
@@ -912,12 +913,12 @@ function create() {
         && known[0] > known[1] && known[2] <= known[3]) return [];
       return lost;
     },
-    // The bank list came back with no rows at all while a held picture of the same household lists some. The list reaches
-    // months back, so that is a failed answer, whatever Surplus it would give; the next answer with rows is accepted.
-    emptiedList(context, accountId, data) {
-      const listed = picture => picture?.liveOverlay?.currentPeriodActuals?.transactions?.length;
-      return listed(data) === 0 && [slot?.display, slot?.clearDisplay]
-        .some(entry => eligible(entry, context, accountId) && listed(entry.data) > 0);
+    // The bank list came back with no rows at all while a held picture of the same household lists some, or the session-only delivery or
+    // the dated view the page keeps (`dated`) did. The list reaches months back, so that is a failed answer, whatever Surplus it would
+    // give; the next answer with rows is accepted. `unread`: there may be a saved picture that nobody could read yet.
+    emptiedList(context, accountId, data, dated = null, unread = false) {
+      return listedRows(data) === 0 && (unread || listedRows(dated) > 0 || !!accepted?.listed && same(accepted, context, accountId)
+        || [slot?.display, slot?.clearDisplay].some(entry => eligible(entry, context, accountId) && listedRows(entry.data) > 0));
     },
     // What the save after this reading of a new pay period needs to know whether it must wait (closeGap): asked before the
     // reading is published, while the outgoing picture still holds the rows it saw.
@@ -964,7 +965,7 @@ function create() {
       if (accepted && accepted.householdAccountId === accountId && isDeepStrictEqual(accepted.context, context)
         && evidenceOlder(stamp, accepted.stamp)) return;
       const purchases = periodPurchases(data);
-      accepted = { context: structuredClone(context), householdAccountId: accountId, stamp,
+      accepted = { context: structuredClone(context), householdAccountId: accountId, stamp, listed: listedRows(data) > 0,
         purchases: purchases && { start: purchases.start, end: purchases.end, refs: purchases.refs } };
     },
     admitCapture(context, day, accountId, checkedAt, fetchedAt) {
