@@ -1068,13 +1068,14 @@ try {
     } else state.recommendation = liveRecommendation(d, periods, unchangedFrom, read);
     const payday = d?.liveOverlay?.paydayViewAsOf;
     if (payday && state.recommendation) {
-      // The finished period: worked out from the reading, or as its saved close has it. Without either it keeps the figure the same reading
-      // showed while it ran. That reading is of the period's last day, so a row saved in it is never newer.
-      const list = state.recommendation.payPeriodViews, ended = list.findIndex(v => Forecast.addDays(v.end, 1) === payday);
-      const row = list[ended]?.stackSummary?.surplus?.basis === 'last-recorded-snapshot';
-      const ran = ended >= 0 && (row || surplusOf(list[ended]) === null)
-        ? read({ ...d, liveOverlay: { ...d.liveOverlay, paydayViewAsOf: undefined } }).payPeriodViews.find(v => v.start === list[ended].start && surplusOf(v) !== null) : null;
-      if (ran) list[ended] = endedPeriod(ran, list[ended]);
+      // This reading is of the ended period's last day, so what was bought after it is not in it. The period keeps the view it had while it ran,
+      // its Budget still set aside, until a reading from after that day. Only a saved Surplus or a posted payday transfer is final before that.
+      const list = state.recommendation.payPeriodViews, ended = list.findIndex(v => Forecast.addDays(v.end, 1) === payday), finished = list[ended];
+      if (finished && !(finished.capturedClose && surplusOf(finished) !== null) && !provedSurplus(finished)) {
+        const ran = read({ ...d, liveOverlay: { ...d.liveOverlay, paydayViewAsOf: undefined } }).payPeriodViews.find(v => v.start === finished.start);
+        const recorded = finished.stackSummary?.surplus?.basis === 'last-recorded-snapshot';
+        if (ran && (surplusOf(ran) !== null || !recorded && surplusOf(finished) !== null)) list[ended] = endedPeriod(ran, finished);
+      }
     }
     state.settlementFacts = settlement.kind === 'unavailable' && typeof Forecast !== 'undefined'
       && typeof Forecast.budgetSettlementIndependentFacts === 'function'

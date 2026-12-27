@@ -1,7 +1,8 @@
 'use strict';
 // One bank reading gives one answer, whatever day the page is opened, until a newer one comes (owner's decision of Dec 23, 2026).
 // Real refresh path and page, an invented household. Payday Oct 16. Worked out by hand:
-//   Oct 2 to 15, finished: 2,400 - 1,300 mortgage - 155 bills - 60 cards - 500 really spent = 385. While it runs its Budget of 790 is set aside: 95.
+//   Oct 2 to 15: 2,400 - 1,300 mortgage - 155 bills - 60 cards - 790 Budget = 95. The reading of its last day cannot hold what is bought after it, so 95
+//   stays until a reading from after that day. Then it counts what was really spent.
 //   Oct 16 to 29, running: 3,100 - 45 bills - 790 Budget - 70 cards = 2,195. The minimums are 82, and 12 of them were paid in September.
 //   Savings goals: trip 600, 130 spent, 470 left; gifts 400, 200 spent, 200 left.
 // `node test/test-one-reading-one-answer.js [name of one case]`
@@ -47,13 +48,45 @@ function everything(page) {
   return Object.fromEntries(Object.entries(said).map(([key, text]) => [key, text.replace('dated balance', 'current balance').replace(/(Bank reading \w+ \d+ \$[\d,.]+) now/, '$1')]));
 }
 // `bank`'s reading of 8 in the evening, opened on `day`.
-async function evening(session, bank, day) {
-  const { data } = await session.refresh(household(), H.iso(at(day, 12)), H.snapshot(world, at(bank, 20)));
+async function evening(session, bank, day, { rows = world, hour = 20, mode = 'ok' } = {}) {
+  const { data } = await session.refresh(household(), H.iso(at(day, 12)), H.snapshot(rows, at(bank, hour)), mode);
   return { data, page: await loadStackPage({ data }) };
 }
 const session = async () => { const s = driver.session(); s.saving = false; await evening(s, '2026-09-27', '2026-09-28'); return s; };
 
 const CASES = {
+  async 'the last day has unread purchases'() {
+    // The 10 a.m. reading has $500 spent and shows $95 after the $790 Budget reserve.
+    // Another $50 is bought at 6 p.m. The true close is $385 - $50 = $335.
+    const rows = [...world, { id: 9900, ...bought('2026-10-15', 5000), from: at('2026-10-15', 18),
+      cat: 'Groceries', payee: 'Invented late grocer' }];
+    const observed = [];
+    const inspect = page => {
+      const chip = buttons(page)[ENDED];
+      page.selectPeriod(ENDED);
+      const waterfall = words(page.blockHtml('waterfall'));
+      return [chip, waterfall.match(/Budget (\$[\d,.]+)/)?.[1], waterfall.match(/Surplus after deductions (\+\$[\d,.]+)/)?.[1]];
+    };
+    for (let opening = 0; opening < 2; opening++) {
+      const s = await session();
+      const previous = await evening(s, '2026-10-15', '2026-10-15', { rows, hour: 10 });
+      assert.equal(buttons(previous.page)[ENDED], '+$95');
+      for (const day of ['2026-10-16', '2026-10-17']) {
+        const { page } = await evening(s, '2026-10-15', day, { rows, hour: 10 });
+        observed.push([day, inspect(page)]);
+      }
+      const current = await evening(s, '2026-10-19', '2026-10-19', { rows, hour: 10 });
+      const held = await evening(s, '2026-10-19', '2026-10-20', { rows, hour: 10, mode: 'down' });
+      const skippedSession = await session();
+      await evening(skippedSession, '2026-10-15', '2026-10-15', { rows, hour: 10 });
+      const skipped = await evening(skippedSession, '2026-10-15', '2026-10-30', { rows, hour: 10 });
+      observed.push(['fresh', inspect(current.page)], ['held after the end', inspect(held.page)], ['two paydays later', inspect(skipped.page)]);
+    }
+    const wanted = [['2026-10-16', ['+$95', '$790', '+$95']], ['2026-10-17', ['+$95', '$790', '+$95']],
+      ['fresh', ['+$335', '$550', '+$335']], ['held after the end', ['+$335', '$550', '+$335']],
+      ['two paydays later', ['+$95', '$790', '+$95']]];
+    assert.equal(JSON.stringify(observed), JSON.stringify([...wanted, ...wanted]), 'chip, Budget and waterfall Surplus on two fresh starts');
+  },
   async 'a payday has passed'() {
     const s = await session(), payday = await evening(s, '2026-10-15', '2026-10-16');
     assert.equal(payday.data.liveOverlay.retainedRefresh, undefined, 'on the payday the reading is still current');
@@ -62,7 +95,8 @@ const CASES = {
       const { data, page } = day === '2026-10-16' ? payday : await evening(s, '2026-10-15', day), shown = buttons(page);
       if (day !== '2026-10-16') assert.equal(data.liveOverlay.retainedRefresh.attempt.qualified, false, day + ': dated, never current');
       assert.equal(page.selectedKey(), RUNNING, day);
-      assert.deepEqual([shown[ENDED], shown[RUNNING]], ['+$385', '+$2,195'], day);
+      // 385 before: the Budget stays set aside until a reading from after the last day, tech lead's ruling of Dec 27, 2026 (#2488, comment 8124784625).
+      assert.deepEqual([shown[ENDED], shown[RUNNING]], ['+$95', '+$2,195'], day);
       const said = everything(page);
       assert.match(said[RUNNING], /Credit \$0 \/ \$70 .*Surplus after deductions \+\$2,195/, day);
       assert.match(said[RUNNING + ' savings:commitment:trip'], /Goal \$600 Funded \$600 Spent \$130 Remaining \$470/, day);
@@ -78,7 +112,8 @@ const CASES = {
     for (const [what, page] of [['the first look', first.page], ['later, the bank down', await loadStackPage({ data })]]) {
       assert.equal(page.selectedKey(), RUNNING, what);
       assert.match(words(page.blockHtml('waterfall')), /Total income \$3,100 .*Surplus after deductions \+\$2,195/, what);
-      assert.deepEqual([buttons(page)[ENDED], buttons(page)[RUNNING]], ['+$385', '+$2,195'], what);
+      // 385 before; the same ruling (#2488, comment 8124784625).
+      assert.deepEqual([buttons(page)[ENDED], buttons(page)[RUNNING]], ['+$95', '+$2,195'], what);
     }
   },
   // A page left open over the payday moves on to the new period, unless the household had chosen another one.
@@ -91,7 +126,8 @@ const CASES = {
     Object.defineProperty(page.sandbox, 'fetch', { configurable: true, get: () => answer,
       set(real) { answer = url => real(url).then(reply => (String(url).includes('refresh=status') ? { ...reply, headers } : reply)); } });
     await page.refreshInPlace(later.data);
-    assert.equal(page.selectedKey(), RUNNING); assert.equal(buttons(page)[ENDED], '+$385');
+    // 385 before; the same ruling (#2488, comment 8124784625).
+    assert.equal(page.selectedKey(), RUNNING); assert.equal(buttons(page)[ENDED], '+$95');
   },
   // The reading of Oct 14 cannot finish the old period, a day of it is unread. Both buttons keep what that reading showed.
   async 'a reading older than the last day'() {

@@ -332,11 +332,12 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
     // no bills, less the Budget of 450 + 160 + 120 = 730: 3,143.43. The old year's cash is in none of its terms (checked below).
     assert.equal(roundCent(jan1.net - budgetHold), 3143.43);
     assert.deepEqual(chip(rolledPage, JAN1_PAYDAY), { current: true, pressed: true, amount: '+$3,143.43' });
-    // A finished period counts what was really spent, also on a kept reading (tech lead, Dec 23, 2026). By hand: this period has one row, its pay of
-    // 4,173.43, no bill and no purchase: 4,173.43 - 0 - 0 = 4,173.43. While it ran, its Budget of 730 was still set aside: 3,443.43.
+    // The reading is of the period's last day: what is bought after it is not in it, so its Budget of 730 stays set aside until a reading from
+    // after that day (tech lead, Dec 27, 2026, #2488 comment 8124784625; the ruling of Dec 23 gave 4,173.43 here). By hand: the pay of 4,173.43,
+    // no bill: 4,173.43 - 730 = 3,443.43.
     assert.equal(priorPay, 4173.43);
     assert.equal(priorOldChip.amount, '+$3,443.43');
-    assert.deepEqual(chip(rolledPage, OLD_PAYDAY), { current: false, pressed: false, amount: '+$4,173.43' });
+    assert.deepEqual(chip(rolledPage, OLD_PAYDAY), { current: false, pressed: false, amount: '+$3,443.43' });
     // The yardstick for the new period is the ordinary payday morning: the same reading of Dec 31 served normally on Jan 1. The cash button shows.
     assert.equal(rolledPage.document.__root.querySelector('[data-stack-cash-info]').hidden, false);
 
@@ -389,23 +390,25 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
     assert.deepEqual([dec18View.role, dec18View.timelineRole], ['lookback', 'past'], 'finished, as on the ordinary morning');
     assert.equal(dec18View.fromTodayFunding, undefined, 'a finished period owns no funding of today');
     assert.equal(dec18View.stackSummary.income.total.amount, priorPay);
-    assert.equal(dec18View.stackSummary.surplus.amount, 4173.43, 'pay 4,173.43, nothing spent');
+    assert.equal(dec18View.stackSummary.surplus.amount, 3443.43, 'pay 4,173.43 less the Budget of 730'); // 4,173.43 before: 8124784625
 
-    // The same with one purchase of 212.40 in the old period: it comes off exactly once, 4,173.43 - 212.40 = 3,961.03. While the period ran
-    // it was inside the Budget of 730: 3,443.43.
+    // The same with purchases in the old period: 212.40 is inside the Budget of 730, 3,443.43; 912.40 is over it and comes off exactly once,
+    // 4,173.43 - 912.40 = 3,261.03. Both while the period ran and after it (3,961.03 before for the first: 8124784625).
+    for (const [SPENT, shown] of [[212.40, '+$3,443.43'], [912.40, '+$3,261.03']]) {
     delete require.cache[refreshPath];
-    const spending = require(refreshPath), SPENT = 212.40;
+    const spending = require(refreshPath);
     now = BEFORE_MIDNIGHT;
     mock.payload(reading(now, { spent: SPENT }));
     const spentPage = await render(await spending.serve(canonical, env(), { forceRefresh: true }));
-    assert.equal(chip(spentPage, OLD_PAYDAY).amount, '+$3,443.43', 'while it ran');
+    assert.equal(chip(spentPage, OLD_PAYDAY).amount, shown, 'while it ran');
     now = JAN1_MIDNIGHT;
     mock.payload(reading(ONE_SEC_BEFORE_MIDNIGHT, { depositDate: OLD_YEAR_END, depositAmount: jan1.net, endDate: JAN1_PAYDAY, spent: SPENT }));
     const spentHeld = JSON.parse(JSON.stringify(await spending.serve(canonical, env(), { forceRefresh: true })));
     assert.equal(spentHeld.liveOverlay.retainedRefresh?.attempt?.reason, 'current-plan-withheld');
     const spentRolled = await render(spentHeld);
-    assert.equal(chip(spentRolled, OLD_PAYDAY).amount, '+$3,961.03', 'the purchase comes off once');
+    assert.equal(chip(spentRolled, OLD_PAYDAY).amount, shown, 'the purchase comes off once');
     assert.equal(chip(spentRolled, JAN1_PAYDAY).amount, '+$3,143.43', 'and not off the new period');
+    }
 
     // Controls: an attempt before midnight or without attemptedAt cannot roll.
     const staleAttempt = structuredClone(rolledData);
