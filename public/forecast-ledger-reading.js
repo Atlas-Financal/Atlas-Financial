@@ -1906,6 +1906,39 @@
     return { movements, byTxId, contradictedSources, pairedPendingSourceIds };
   }
 
+  // Debits out of Bills that pay a bill a second time (#2505, #2548): the reading names exactly one bill on them, another
+  // transaction is that bill's payment in full, and the money left no more than 15 days after the due date already paid (a later
+  // one is nearer the next due date). Known by the shop alone, only the same amount counts. A credit of that amount to Bills,
+  // filed the same way and dated since the bill was paid, gives one of them back. Parts of one payment are its own
+  // transactions; a card charge never left Bills.
+  function repeatBillPaymentIds(packet, plan) {
+    const out = new Set(), taken = new Set();
+    const rows = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
+    const paid = packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : [];
+    const cents = value => Math.round(Number(value) * 100);
+    for (const tx of rows) {
+      if (tx?.atlasAccountId !== 'chequing-a' || !(Number(tx.amount) > 0) || tx.id == null || tx.representedBill !== false
+          || tx.billNames?.length !== 1 || tx.billNameOnly === true || tx.pendingPostedDuplicate || tx.pendingPostedAmbiguous) continue;
+      const id = tx.billNames[0], bill = (plan?.bills || []).find(row => row?.id === id);
+      if (!bill) continue;
+      const first = paid.find(entry => {
+        if (entry?.id !== id || String(entry.transactionId) === String(tx.id)
+            || (entry.transactionIds || []).map(String).includes(String(tx.id))) return false;
+        // A part or a purchase standing as the payment is no full payment, unless this is the same amount again.
+        if (cents(entry.actual) < cents(bill.amount) && cents(entry.actual) !== cents(tx.amount)) return false;
+        const days = (Date.parse(tx.date) - Date.parse(entry.date)) / 86400000;
+        return days >= -15 && days <= 15;
+      });
+      if (!first) continue;
+      const since = [first.postedOn || first.date, tx.date].sort()[0];
+      const back = rows.find(row => row && !taken.has(row) && row.atlasAccountId === tx.atlasAccountId && !row.isIncome
+        && row.date >= since && row.categoryLabel === tx.categoryLabel && cents(row.amount) === -cents(tx.amount));
+      if (back) taken.add(back);
+      else out.add(String(tx.id));
+    }
+    return out;
+  }
+
   // What one published household row counts itself: its Spent less the part another row counts (#1760, spentCountedElsewhere).
   // An Unknown Spent (null, withheld, lookback, not ready) stays as it is, never 0: only two known numbers are subtracted.
   function householdRowSpent(row) {
@@ -1985,7 +2018,7 @@
 
   return {
     otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
     ownerCategoryCreditShare, lineOfCreditPayments,
   };
 });

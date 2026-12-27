@@ -27,7 +27,7 @@
   debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, earlyReceiptCloseReason, earlyReceiptOpeningSeed,
   singleIdentityIncomeReceipt, earlyReceiptLegAccount, earlyReceiptLegMembership,
   earlyReceiptSeedOverlap, earlyReceiptSweptSeed, expandEvents, financialDate, finiteRecordedOpening, fundingSequence,
-  futurePayPeriodOtherSpend, futureTimelineDaleDepositMaps, heldOutflowCycleSpend, heldOutflowReader, heldRemainder, householdRowSpent,
+  futurePayPeriodOtherSpend, futureTimelineDaleDepositMaps, heldOutflowCycleSpend, heldOutflowReader, heldRemainder, householdRowSpent, repeatBillPaymentIds,
   historicalBillSettlementEvidence, historicalIncomeRowUnproven, historicalRemainingBills, historicalSettlementProven,
   historicalUnconfirmedBillsPublication, householdBudgetDigest, householdBudgetGlance, householdBudgetSupportingRows, householdCashLocationId,
   incomeAlreadyInPaydayOpening, invalidAdjustedRows, isPaydayBoundaryOpening, isPossibleReplacementPending,
@@ -921,18 +921,29 @@
       const c = v => Math.round(Number(v) * 100);
       const shopFolded = items.some(row => row.id === OTHER_SPENDING_ID) && items.some(row => row.id === SHOPPING_ROW_ID && row.hold === 0);
       const shopRow = shopFolded ? items.find(row => row.id === SHOPPING_ROW_ID) : null;
+      // A bill paid a second time left Bills: it comes off in full, never out of the room other rows have not used (#2505, #2548).
+      const repeatIds = repeatBillPaymentIds(packet, plan);
+      const repeatCents = row => (row?.recon || []).reduce((s, t) => s + (t.amount > 0 && repeatIds.has(String(t.id)) ? c(t.amount) : 0), 0);
       const parts = items.map(row => {
         const folded = row === shopRow;
         const own = householdRowSpent(row);
         const heldSpend = folded ? 0 : row.id === OTHER_SPENDING_ID && shopRow
           ? c(own) + c(householdRowSpent(shopRow)) : c(own);
         const plan = folded || !Number.isFinite(row.planned) ? 0 : c(row.planned);
-        return { row, hold: c(row.hold), heldSpend, plan, ok: !row.withheldReason && Number.isFinite(row.hold) && Number.isFinite(own)
+        const repeat = Math.max(0, Math.min(heldSpend, repeatCents(row) + (row.id === OTHER_SPENDING_ID && shopRow ? repeatCents(shopRow) : 0)));
+        return { row, hold: c(row.hold), heldSpend, plan, repeat: folded ? 0 : repeat, ok: !row.withheldReason && Number.isFinite(row.hold) && Number.isFinite(own)
           && Number.isFinite(row.spent) && (!folded || Number.isFinite(householdRowSpent(row))) };
       });
       if (parts.every(p => p.ok && Number.isSafeInteger(p.hold) && Number.isSafeInteger(p.heldSpend)
         && p.hold === Math.max(p.plan, p.heldSpend))) {
-        const over = parts.reduce((s, p) => s + Math.max(0, p.heldSpend - p.plan), 0);
+        for (const p of parts) {
+          if (!p.repeat) continue;
+          p.hold = Math.max(p.plan, p.heldSpend - p.repeat) + p.repeat;
+          p.row.hold = p.hold / 100;
+          p.row.repeatPaid = p.repeat / 100;
+          if (Number.isFinite(p.row.remaining)) p.row.remaining = Math.max(0, p.plan - (p.heldSpend - p.repeat)) / 100;
+        }
+        const over = parts.reduce((s, p) => s + Math.max(0, p.heldSpend - p.repeat - p.plan), 0);
         const room = parts.reduce((s, p) => s + Math.max(0, Math.min(p.hold, p.hold - p.heldSpend)), 0);
         let left = Math.min(over, room);
         pooledRelease = left;
