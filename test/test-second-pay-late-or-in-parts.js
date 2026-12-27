@@ -28,6 +28,15 @@ const over = (one, two) => [one, one, one, two, WAIT, WAIT], done = (one, two) =
 const open = (one, two = 600) => run(one, two); // over, and still waiting for a pay: no save
 
 const CASES = [
+  // 0. The plain case: the whole pay on its payday. Saved on the first day after the period, as before this rule.
+  ['the whole pay on payday, into Bills', { ...OCT, rows: [pay('2026-10-16', 700)] },
+    { '2026-10-15': run(1300), '2026-10-16': run(1300), '2026-10-22': run(1300), '2026-10-23': over(1550, 600), '2026-11-06': done(1550, 1000) }],
+  ['the whole pay on payday, over the year-end', { ...YEAR, rows: [pay('2026-12-31', 700)] },
+    { '2026-12-31': run(1300), '2027-01-01': over(1550, 600), '2027-01-07': over(1550, 600), '2027-01-15': done(1550, 1000) }],
+  ['the whole pay on payday, into the pay account and on to Bills', { ...YEAR, rows: [atSource('2026-12-31', 700), ...moved('2027-01-02', 700)] },
+    { '2026-12-31': run(1300), '2027-01-01': over(1550, 600), '2027-01-04': over(1550, 600), '2027-01-15': done(1550, 1000) }],
+  ['the whole pay on a payday that opens a period', { ...JAN, rows: [pay('2027-01-15', 700)] },
+    { '2027-01-14': run(600, 1300), '2027-01-15': over(1000, 1300), '2027-01-29': done(1000, 1700) }],
   // 1. Parts.
   ['two parts in one period', { ...OCT, ...PARTS, rows: [pay('2026-10-16', 200), pay('2026-10-20', 100)] },
     { '2026-10-16': run(900), '2026-10-20': run(900), '2026-10-23': over(1150, 600), '2026-11-06': done(1150, 1000) }],

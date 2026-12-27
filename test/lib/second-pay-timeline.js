@@ -101,7 +101,7 @@ async function play(c) {
     const now = views.find(v => v.start <= day && v.end >= day);
     // What Bills is expected to hold at the end of the running period, by its own walk and by the plan.
     const bills = [round(advice?.defaultView?.billsAccountPeriodBalance?.amount), round(now?.plannedPeriodClose)];
-    out.push({ day, asOf: page.meta?.asOf, why, bills, ...(c.full ? { advice } : {}), pages: Object.fromEntries(starts.map(s => [s, shown(views.find(v => v.start === s))])),
+    out.push({ day, asOf: page.meta?.asOf, why, bills, ...(c.full ? { page, advice, records: starts.map(s => [refresh.closing(s), timer.closing(s)]) } : {}), pages: Object.fromEntries(starts.map(s => [s, shown(views.find(v => v.start === s))])),
       refresh: Object.fromEntries(starts.map(s => [s, saved(refresh, s)])), timer: Object.fromEntries(starts.map(s => [s, saved(timer, s)])) });
   }
   return out;
