@@ -786,16 +786,19 @@
               }
             } else if (itemRefund || categoryRefund) {
               if (tx.pending === false) {
-                // #2603: a goal's return carries its purchase, where its ledger group holds exactly one of that goal on this card.
-                const bought = !itemRefund || tx.parentId == null || !nativeGroupIds.has(String(tx.parentId)) ? []
-                  : packet.transactions.filter(row => {
-                    if (!row || String(row.parentId) !== String(tx.parentId) || cardId(row) !== account || !(money(row) > 0)) return false;
-                    const of = classifyCurrentPeriodTransaction(row, plan, { packet });
-                    return of.kind === 'savings-item' && of.direction === 'charge' && of.occurrenceKey === cls.occurrenceKey;
-                  });
+                // #2603: a goal's return carries its purchase, where its ledger group holds exactly one of that goal on this card,
+                // of the same pay period, and no more came back in the group than it cost. Any other shape reads as before.
+                const members = !itemRefund || tx.parentId == null || !nativeGroupIds.has(String(tx.parentId)) ? []
+                  : packet.transactions.filter(row => row && String(row.parentId) === String(tx.parentId) && cardId(row) === account);
+                const bought = members.filter(row => {
+                  const of = money(row) > 0 && classifyCurrentPeriodTransaction(row, plan, { packet });
+                  return !!of && of.kind === 'savings-item' && of.direction === 'charge' && of.occurrenceKey === cls.occurrenceKey;
+                });
                 const original = bought.length === 1 && purchases.get(bought[0].coverageRef);
+                const came = members.reduce((sum, row) => sum + (money(row) < 0 ? -money(row) : 0), 0);
                 refundRows.push({ tx, account, cents: -cents, goal: !!itemRefund,
-                  ...(original && !original.pending && periodOf(original.date) <= periodOf(tx.date) ? { original } : {}) });
+                  ...(original && !original.pending && original.date <= tx.date && periodOf(original.date) === periodOf(tx.date)
+                    && came <= money(bought[0]) ? { original } : {}) });
               }
               // #2457: a pending native group credit proves no refund (a bare group flag is not proof): the identical standalone pending credit's purpose hold.
               else if (!itemRefund && tx.isLedgerGroup === true) issue('coverage-payment-or-credit-purpose-unconfirmed', tx.coverageRef);
