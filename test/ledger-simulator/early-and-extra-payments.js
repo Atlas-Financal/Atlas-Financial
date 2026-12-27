@@ -157,8 +157,8 @@ async function proveExtra() {
     ['175 with a 160 minimum: 1,000 - 150 - 175', pay(175), due(160), 675],
     ['15 with nothing due: 1,000 - 150 - 15', pay(15), due(160, FAR), 835],
     // Purchases an EARLIER period counted: repaying them takes nothing off again. What is left is new money leaving Bills, and it
-    // already contains the 60 minimum; with nothing new the 60 is still held.
-    ['500 for 500 of them: nothing new, 1,000 - 150 - 60', [bought, ...pay(500)], due(60, earlier), 790],
+    // already contains the 60 minimum; with nothing new the 60 is met as well (card rules 1 and 3, Dec 23: older purchases first).
+    ['500 for 500 of them: nothing new, 1,000 - 150', [bought, ...pay(500)], due(60, earlier), 850],
     ['600 for 500 of them: 100 new, 1,000 - 150 - 100', [bought, ...pay(600)], due(60, earlier), 750],
     ['500 for 500 of which 100 was refunded: 100 new, 1,000 - 150 - 100', [...refunded, ...pay(500)], due(60, earlier), 750],
     ['500 for 500 of which 200 was repaid then: 200 new, 1,000 - 150 - 200', [bought, ...pay(200, '2026-09-15'), ...pay(500)], due(60, earlier), 650],
