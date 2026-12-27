@@ -1391,7 +1391,11 @@
       }
       // Resolved rows belong only to their resolved occurrence; an unresolved
       // row touching any of this item's links makes it Unknown.
+      // OD-062: a goal of the plan counts only purchases that carry its own tag. One known by its category alone is ordinary
+      // spending in the Budget, so it never lowers what the goal still needs. Yearly bills and reserves keep their category links.
+      const ownTags = commitments.length ? new Set(own.filter(link => link.type === 'tag').map(link => link.ref)) : null;
       const rows = links.evidence.filter(item => item.reason !== 'refund-unlinked'
+        && (!ownTags || item.linkRefs.some(ref => ownTags.has(ref)))
         && (item.state === 'unresolved' ? item.linkRefs.some(ref => ownRefs.has(ref)) : item.occurrenceKey === key));
       let transactions;
       if (own.some(link => link.history !== 'complete')) transactions = { status: 'unknown', reason: 'history-incomplete' };
