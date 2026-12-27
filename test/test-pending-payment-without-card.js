@@ -94,6 +94,10 @@ const CASES = { // rows; Dec 15 and 16; page, timer, refresh on Dec 18; the same
   // Vanished: nothing left Bills. Never saved with it; the page lets go of it after three days, as of any pending purchase.
   drops: [[pay('15', until('17'))], [1528, 1528, 1665, 1665, W, 1665, 1665, W, 1665, N, N]], gone: [[pay('15', until('19'))], waits(1528, 1665)],
   two: [[pay('15', PENDING), pay('15', PENDING)], waits(1391)], both: [[pay('14'), pay('15', PENDING)], waits(1391)], six: [[pay('15', PENDING), pay('15', PENDING, 60)], waits(1468)],
+  // Pending on Dec 16, posted on Dec 19: this period has it while it is pending, the next one from its posted day (1,778 - 137 = 1,641), and the two
+  // together lose 137 once. With no common id this page holds the pending row up to three days longer: low, and not saved.
+  next: [[pay('16', until('19', { plaid: 'h' })), pay('19', { from: day('19'), plaid: 'p', pplaid: 'h' })], [1665, 1528, 1528, W, W, 1665, 1665, 1665, 1665, 1641, 1641]],
+  nextn: [[pay('16', until('19')), pay('19', { from: day('19') })], [1665, 1528, 1528, W, W, 1528, W, W, 1665, 1641, 1641]],
   // A real purchase of the same amount goes past the pot of 200 and counts as well.
   buy: [[bought('chequing-a', day('15'), 137), pay('15', PENDING)], waits(1391)],
   // The minimum of 15 is not paid: it stays held beside the payment nobody named.
