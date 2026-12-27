@@ -47,6 +47,8 @@ function lm(f) {
 }
 const link = (kind, id, goalId, date) => ({ [kind === 'tag' ? 'tagId' : 'categoryId']: id,
   goalRef: { kind: 'commitment', id: goalId }, occurrenceDate: date, effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' });
+// OD-062: only a purchase with the goal's own tag counts for the goal; the category link alone does not.
+const tripTag = () => link('tag', 201, 'trip', '2026-11-20');
 // Two items in need-date order: trip 2026-11-20, gift 2026-12-10.
 function world({ trip = 600, gift = 600, savings = 1000 } = {}) {
   return { savings, accounts: clone(ACCOUNTS),
@@ -167,35 +169,45 @@ const cls = (p, payee) => {
   // B is the observed 500: trip 100, gift 400, gap 200. Nothing is added
   // back to the pool for the 100 not yet spent (R4 once).
   const w = world({ savings: 500 });
-  w.transactions.push(lm({ date: '2026-10-12', amount: 500, category: 'Trip', account: 'savings', payee: 'Invented airline' }));
+  w.links.push(tripTag());
+  w.transactions.push(lm({ date: '2026-10-12', amount: 500, category: 'Trip', account: 'savings', payee: 'Invented airline', tagIds: [201] }));
   const p = page(w);
   assert.deepEqual(facts(p, 'trip'), { saved: 100, needed: 100, still: 0, paid: 500, unpaid: 100 });
   assert.deepEqual([row(p, 'gift').saved, row(p, 'gift').stillToFund, unallocated(p)], [400, 200, 0]);
+  // The same 500 without the tag (OD-062): it left Savings, so 500 is there, and the trip still needs its whole 600.
+  const u = world({ savings: 500 });
+  u.links.push(tripTag());
+  u.transactions.push(lm({ date: '2026-10-12', amount: 500, category: 'Trip', account: 'savings', payee: 'Invented airline' }));
+  const q = page(u);
+  assert.deepEqual(facts(q, 'trip'), { saved: 500, needed: 600, still: 100, paid: 0, unpaid: 600 });
+  assert.deepEqual([row(q, 'gift').saved, row(q, 'gift').stillToFund, unallocated(q)], [0, 600, 0]);
 }
 
 // --------------------------------------------- check 3: trip spending once
 {
   // Prepaid 100 from chequing (blueprint section 3): needs 500 then 700,
-  // pool 1,000. Trip P 100, U 400 -> shares 400 / 600, gift gap 100.
+  // pool 1,000. With the tag: trip P 100, U 400 -> shares 400 / 600, gift gap 100.
+  // Without it (OD-062): trip P 0, U 500 -> shares 500 / 500, gift gap 200.
   // Savings cash stays 1,000. Only the exact goal tag says Savings paid (the recorded rule, Amendment 3.5: by default Savings
   // pays for a purchase that carries a goal's tag, so it stands in that goal's list, outside Other spending, and Surplus stays as it
-  // is; forecast-ledger-reading.js R13): a purchase linked by its category alone stays ordinary spending, and the
-  // trip still counts it as bought.
+  // is; forecast-ledger-reading.js R13): a purchase linked by its category alone stays ordinary spending, and it
+  // is not the trip's as well.
   const w = world({ trip: 500, gift: 700 });
   w.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }));
   const p = page(w);
-  assert.deepEqual(facts(p, 'trip'), { saved: 400, needed: 400, still: 0, paid: 100, unpaid: 400 });
-  assert.deepEqual([row(p, 'gift').saved, row(p, 'gift').stillToFund], [600, 100]);
+  assert.deepEqual(facts(p, 'trip'), { saved: 500, needed: 500, still: 0, paid: 0, unpaid: 500 });
+  assert.deepEqual([row(p, 'gift').saved, row(p, 'gift').stillToFund], [500, 200]);
   assert.deepEqual([stock(p), unallocated(p)], [1000, 0], 'Savings cash is not fictitiously withdrawn');
   const c = cls(p, 'Invented airline');
   assert.deepEqual([c.kind, c.householdSpending], ['unclassified', true], 'no goal tag: ordinary spending');
   assert.match(household(p).text, /Invented airline/, 'and it is listed in the Budget');
-  // With the goal tag: the same trip figures, the purchase belongs to the trip and leaves Household and Other.
+  // With the goal tag: the trip counts it, the purchase belongs to the trip and leaves Household and Other.
   const t = world({ trip: 500, gift: 700 });
   t.links.push(link('tag', 201, 'trip', '2026-11-20'));
   t.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline', tagIds: [201] }));
   const tagged = page(t), k = cls(tagged, 'Invented airline');
-  assert.deepEqual(facts(tagged, 'trip'), facts(p, 'trip'));
+  assert.deepEqual(facts(tagged, 'trip'), { saved: 400, needed: 400, still: 0, paid: 100, unpaid: 400 });
+  assert.deepEqual([row(tagged, 'gift').saved, row(tagged, 'gift').stillToFund], [600, 100]);
   assert.deepEqual([k.kind, k.householdSpending, k.occurrenceKey], ['savings-item', false, 'trip@2026-11-20']);
   assert.doesNotMatch(household(tagged).text, /Invented airline/, 'the tagged purchase is not a Household or Other row');
   // The same purchase without the link stays Other, unchanged (control).
@@ -232,7 +244,8 @@ const cls = (p, payee) => {
 {
   // A purchase made before the item period, inside covered history.
   const w = world({ trip: 500, gift: 700 });
-  w.transactions.push(lm({ date: '2026-09-05', amount: 100, category: 'Trip', payee: 'Invented early booking' }));
+  w.links.push(tripTag());
+  w.transactions.push(lm({ date: '2026-09-05', amount: 100, category: 'Trip', payee: 'Invented early booking', tagIds: [201] }));
   assert.deepEqual(facts(page(w), 'trip').paid, 100, 'no creation-date cutoff');
 }
 
@@ -242,9 +255,10 @@ const cls = (p, payee) => {
   // 1,000): the trip is 100 paid / 400 needed either way. Savings is never
   // reduced twice; only the observed balance differs, and the gift gets it.
   const viaSavings = world({ trip: 500, gift: 700, savings: 900 });
-  viaSavings.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', account: 'savings', payee: 'Invented airline' }));
+  viaSavings.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', account: 'savings', payee: 'Invented airline', tagIds: [201] }));
   const viaChequing = world({ trip: 500, gift: 700, savings: 1000 });
-  viaChequing.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }));
+  viaChequing.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline', tagIds: [201] }));
+  for (const w of [viaSavings, viaChequing]) w.links.push(tripTag());
   const s = page(viaSavings), c = page(viaChequing);
   assert.deepEqual(facts(s, 'trip'), facts(c, 'trip'), 'one item position whichever account paid');
   assert.deepEqual([stock(s), row(s, 'gift').saved, row(s, 'gift').stillToFund], [900, 500, 200]);
@@ -284,17 +298,25 @@ const cls = (p, payee) => {
 
 // ------------------------------------- withheld evidence stays Unknown, visible
 {
-  // Ambiguous: the category names two items. Neither receives the 80; the
-  // purchase stays in Household/Other once and both items keep their need.
+  // The category names two items and the purchase has no tag. Neither receives the 80, and nothing is in doubt (OD-062): the
+  // purchase stays in Household/Other once and both items keep their whole need of 300.
   const w = world({ trip: 300, gift: 300 });
   w.links.push(link('category', 106, 'gift', '2026-12-10'));
   w.transactions.push(lm({ date: '2026-10-11', amount: 80, category: 'Trip', payee: 'Invented outfitter' }));
   const p = page(w);
   assert.equal(cls(p, 'Invented outfitter').kind !== 'savings-item', true, 'unresolved attribution is not membership');
   assert.deepEqual([row(p, 'trip').needed, row(p, 'gift').needed, row(p, 'trip').saved, row(p, 'gift').saved],
-    [null, null, null, null], 'no guessed allocation: attribution and the dependent totals are Unknown');
+    [300, 300, 300, 300], 'an untagged purchase never blanks a goal');
   assert.equal(stock(p), 1000, 'the independently known pool stays visible');
   assert.match(household(p).text, /Invented outfitter/, 'the purchase stays visible once');
+  // The trip's tag in the gift's category: two goals are named and one is by tag, so the trip is Unknown, and so is every later share.
+  const c = world({ trip: 300, gift: 300 });
+  c.links.push(tripTag(), link('category', 107, 'gift', '2026-12-10'));
+  c.transactions.push(lm({ date: '2026-10-11', amount: 80, category: 'Gifts', payee: 'Invented outfitter', tagIds: [201] }));
+  const d = page(c);
+  assert.deepEqual([row(d, 'trip').needed, row(d, 'trip').saved, row(d, 'gift').saved],
+    [null, null, null], 'no guessed allocation: attribution and the dependent totals are Unknown');
+  assert.equal(stock(d), 1000, 'the independently known pool stays visible');
 }
 {
   // Pending linked charge (OD-089): a sorted pending charge counts as paid, so
@@ -302,8 +324,12 @@ const cls = (p, payee) => {
   // posts. Its pending cash still counts in the cash walk (display membership
   // only).
   const w = world({ trip: 500, gift: 700 });
+  const s = world({ trip: 500, gift: 700 });
+  s.links.push(tripTag());
+  s.transactions.push(lm({ date: '2026-10-13', amount: 100, category: 'Trip', payee: 'Invented airline', tagIds: [201], pending: true }));
+  const p = page(s);
   w.transactions.push(lm({ date: '2026-10-13', amount: 100, category: 'Trip', payee: 'Invented airline', pending: true }));
-  const p = page(w);
+  assert.equal(row(page(w), 'trip').needed, 500, 'without the tag the trip still needs its whole 500');
   assert.equal(row(p, 'trip').needed, 400, 'a sorted pending charge counts as paid: 500 planned less 100');
   assert.equal(row(p, 'trip').saved, 400, 'and the dependent backing publishes');
   assert.notEqual(row(p, 'gift').needed, null, 'the other item is not held');
@@ -332,23 +358,26 @@ const cls = (p, payee) => {
   // A split parent with its children present is excluded; the qualified
   // child decides (100 of a 150 parent is Trip, 50 is Groceries).
   const w = world({ trip: 500, gift: 700 });
+  w.links.push(tripTag());
   w.transactions.push(lm({ id: 700001, date: '2026-10-11', amount: 150, category: 'Trip', payee: 'Invented store', raw: { is_group: true } }),
-    lm({ id: 700002, date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented store', raw: { parent_id: 700001 } }),
+    lm({ id: 700002, date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented store', tagIds: [201], raw: { parent_id: 700001 } }),
     lm({ id: 700003, date: '2026-10-11', amount: 50, category: 'Groceries', payee: 'Invented store', raw: { parent_id: 700001 } }));
   const p = page(w);
   assert.deepEqual(facts(p, 'trip'), { saved: 400, needed: 400, still: 0, paid: 100, unpaid: 400 },
     'the child counts once; the parent never makes the item Unknown');
   // A unique pending/posted pair: the posted successor counts once.
   const q = world({ trip: 500, gift: 700 });
-  q.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline', pending: true }),
-    lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }));
+  q.links.push(tripTag());
+  q.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline', tagIds: [201], pending: true }),
+    lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline', tagIds: [201] }));
   assert.deepEqual(facts(page(q), 'trip'), { saved: 400, needed: 400, still: 0, paid: 100, unpaid: 400 },
     'pending replaced by its posted successor: 100 once, never 200 and never Unknown');
   // An ambiguous pair (two posted candidates) stays Unknown.
   const z = world({ trip: 500, gift: 700 });
-  z.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline', pending: true }),
-    lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }),
-    lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }));
+  z.links.push(tripTag());
+  z.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline', tagIds: [201], pending: true }),
+    lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline', tagIds: [201] }),
+    lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline', tagIds: [201] }));
   assert.equal(facts(page(z), 'trip').needed, null, 'an unproven replacement keeps the item Unknown');
 }
 

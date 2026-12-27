@@ -41,7 +41,7 @@ function build(refund, tagged = refund) {
     const { categoryId, ...tagLink } = w.links[0];
     w.tags = [{ id: 7711, name: 'Invented trip tag' }];
     w.links.push({ ...tagLink, tagId: 7711 });
-    w.transactions[2].tag_ids = [7711];
+    for (const purchase of w.transactions.slice(1, 3)) purchase.tag_ids = [7711];
   }
   if (refund) {
     const original = w.transactions[2];
@@ -73,8 +73,8 @@ function prove(advice, name, saved) {
   assert.deepEqual(items.map(r => r.saved), saved, 'every goal keeps its allocation (' + name + ')');
 }
 
-// OD-062: one Lunch Money tag per savings item says which purchases are the item's. The 80 on the card carries it, as it does in the
-// refund world. By hand: 600 - 150 - 80 = 370 for the trip, 300 for camp, and 770 - 370 - 300 = 100 for Christmas.
+// OD-062: one Lunch Money tag per savings item says which purchases are the item's. The 150 from Savings and the 80 on the card carry it,
+// as they do in the refund world. By hand: 600 - 150 - 80 = 370 for the trip, 300 for camp, and 770 - 370 - 300 = 100 for Christmas.
 world('control, the card purchase carries the goal tag', () => {
   const advice = build(false, true);
   prove(advice, 'tagged control', [370, 300, 100]);
@@ -84,7 +84,9 @@ world('control, the card purchase carries the goal tag', () => {
     'the Savings rows show the same shares, calculated');
 });
 // Tech lead ruling, 2026-12-22: without the goal's own tag (OD-062) nothing proves that Savings paid for this purchase, so the 80 stays held
-// for the card and the pool withholds its shares, with the reason. It reads low, never high. The Savings rows still show 370, 300 and 100.
+// for the card and the pool withholds its shares, with the reason. It reads low, never high.
+// #2527 (OD-062, tags only): neither purchase is the trip's, so the Savings rows show the trip's whole need. By hand: 600 for the trip,
+// 770 - 600 = 170 for camp, nothing for Christmas. The 370, 300 and 100 shown before took the two untagged purchases off the trip.
 world('control, tied to the goal by category only', () => {
   const advice = build(false), backing = advice.savingsFunding.backing;
   const codes = (advice.cardPurchaseCoverage.issues || []).map(i => i.code);
@@ -94,7 +96,7 @@ world('control, tied to the goal by category only', () => {
   assert.match(backing.reason || '', /unpaid card charge attributed to a Savings item/, 'and says why');
   assert.deepEqual((backing.items || []).map(r => r.saved ?? null).filter(saved => saved !== null), [], 'no share is published beside the reason');
   const shown = advice.payPeriodViews.find(row => row.role === 'active').stackSummary.savings.items;
-  assert.deepEqual(shown.map(row => row.saved), [370, 300, 100], 'the Savings rows keep their shares');
+  assert.deepEqual(shown.map(row => row.saved), [600, 170, 0], 'the trip still needs its whole 600');
 });
 // That every goal keeps its share after the refund (390, 300, 100) is a known red: test-card-refund-goal-shares.js.
 world('refund, its purpose is known', () => provePurpose(build(true), 'refund'));
