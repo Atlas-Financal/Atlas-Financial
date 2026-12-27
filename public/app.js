@@ -561,8 +561,15 @@ function watchBudgetRelease() {
     const text = doc.querySelector('.running-build')?.textContent;
     return /^Running (?:commit |PR #[1-9]\d* \u00b7 )([0-9a-f]{7})$/i.exec(typeof text === 'string' ? text.trim() : '')?.[1].toLowerCase();
   };
-  const loadedBuild = buildFrom(document);
-  if (!loadedBuild) return; // Only Budget has a response-bound build identity.
+  const pageBuild = buildFrom(document);
+  if (!pageBuild) return; // Only Budget has a response-bound build identity.
+  // Going Back, a browser may read this page anew but take its scripts from its own store without asking (#2512). They
+  // are then of the release of the last load that did ask, and that is the release this document runs.
+  let loadedBuild = pageBuild;
+  try {
+    if (performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') localStorage.setItem('atlas-scripts-build', pageBuild);
+    else loadedBuild = localStorage.getItem('atlas-scripts-build') || pageBuild;
+  } catch { /* Without either, the page's own label stands. */ }
   let inFlight = false, lastCheck = -Infinity, hidden = document.visibilityState === 'hidden';
   let notice = null;
   async function checkRelease() {
@@ -601,7 +608,9 @@ function watchBudgetRelease() {
     } catch { /* An unavailable release check does not change app/data/auth state. */ }
     finally { clearTimeout(timeout); inFlight = false; }
   }
-  addEventListener('pageshow', event => { if (event.persisted) checkRelease(); });
+  // A document brought back whole is always compared, however short ago it was checked before it was left.
+  addEventListener('pageshow', event => { if (event.persisted) { lastCheck = -Infinity; checkRelease(); } });
+  if (loadedBuild !== pageBuild) checkRelease();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') hidden = true;
     else if (hidden) { hidden = false; checkRelease(); }
