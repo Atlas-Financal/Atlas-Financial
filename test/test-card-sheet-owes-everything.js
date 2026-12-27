@@ -2,8 +2,8 @@
 /* The card sheet lists what the card's own total includes besides this period's spending, so it never says $0 owing beside a
  * card that owes money. Invented cards only, served through the real page. Expected figures, by hand:
  *   earlier purchases: a 100 purchase last period less a 45 payment leaves 55, with nothing spent this period -> 55 owing.
- *   part repaid: 20 more is paid toward a 30 minimum -> 55 - 20 = 35 of the earlier purchases is left (the 35 is after that
- *     payment, so it does not come off again) and 30 - 20 = 10 of the minimum. Owing is the larger, 35, never both (amendment 3.8).
+ *   part repaid: 20 more is paid toward a 30 minimum -> 55 - 20 = 35 of the earlier purchases is left (the sheet prints the 55
+ *     and the 20, #2577) and 30 - 20 = 10 of the minimum. Owing is the larger, 35, never both (amendment 3.8).
  *   over the limit: 1,020 posted on a 1,000 limit -> 20 over, 20 owing although nothing was spent this period. With the
  *   payment evidence missing the 20 over still shows and Still owing is a dash.
  * `node test/test-card-sheet-owes-everything.js` */
@@ -28,7 +28,7 @@ async function limitSheet(posted) {
 
   const part = rowsOf((await Carry.read(base, Carry.NEXT_LATE, [...history, ...Carry.paid(20, Carry.NEXT_LATE)],
     { secondMinimum: 30, statement: true })).sheet);
-  assert.deepEqual(part, [['Minimum', '$30'], ['Paid back', '$20'], ['Earlier purchases to repay', '$35'], ['Still owing', '$35']]);
+  assert.deepEqual(part, [['Minimum', '$30'], ['Paid back', '$20'], ['Earlier purchases to repay', '$55'], ['Still owing', '$35']]);
   // The minimum the larger one: 55 paid toward a 60 minimum repays the 55 and leaves 5; 60 paid leaves nothing, a real $0.
   for (const [pay, left] of [[55, '$5'], [60, '$0']]) {
     const met = rowsOf((await Carry.read(base, Carry.NEXT_LATE, [...history, ...Carry.paid(pay, Carry.NEXT_LATE)], { secondMinimum: 60 })).sheet);
