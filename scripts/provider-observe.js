@@ -595,7 +595,13 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
     // A4a: bare tag IDs (tags: [501]) resolve through resolveRawTags too.
     ...(opts?.savingsLinks ? { tagIds: [...new Set([...(Array.isArray(raw.tag_ids) ? raw.tag_ids : []),
       ...(Array.isArray(raw.tags) ? (resolveRawTags({ tags: raw.tags }, null) || []).map(tag => tag && tag.id) : [])]
-      .filter(id => isTrustworthyTransactionId(id)).map(String))] } : {}),
+      .filter(id => isTrustworthyTransactionId(id)).map(String))],
+      // #2536: the tag ids of each member a group line carries inside it; null when they were not sent, or when the member's
+      // category is income or kept out of totals or Budget, so it is no purchase or return.
+      ...((raw.is_group_parent === true || raw.is_group === true) && Array.isArray(raw.children) ? { groupChildTagIds: raw.children.map(child => {
+        const own = child && categoriesById?.get(String(child.category_id));
+        return Array.isArray(child?.tag_ids) && !own?.isIncome && !own?.excludeFromTotals && !own?.excludeFromBudget ? child.tag_ids.map(String) : null;
+      }) } : {}) } : {}),
     externalId: raw.external_id || raw.externalId || null,
     pendingTransactionId: raw.pending_transaction_id || raw.pendingTransactionId || null,
     plaidId: raw.plaid_id || raw.plaidId || null,
@@ -11011,6 +11017,36 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       held.supersededByPostedId = pair.postedId; posted.supersedesPendingId = pair.pendingId;
     }
   }
+  // #2536: a goal tag set only on a Lunch Money group speaks for the purchases and returns in it (OD-062: Atlas only reads the tag).
+  // It counts when the group names one goal and no member names a goal itself. The list gives a group as its members' rows, which take
+  // the tag, or as one posted line that stands for them. Income, transfers and the like never take it. Any other group is read as before.
+  const taggedGroupLines = new Set();
+  const goalMovement = row => {
+    const cls = Forecast.classifyCurrentPeriodTransaction(row, opts.plan, { packet: classifyPacket, currentPeriodActuals: classifyPacket });
+    return row.isIncome !== true && row.currency === 'cad' && !row.excludeFromTotals && !row.excludeFromBudget && !row.representedBill
+      && cls.kind !== 'unmapped' && cls.kind !== 'external' && (row.amount > 0 ? cls.householdSpending || cls.kind === 'savings-paid'
+        : row.amount < 0 && cls.kind === 'refund' && cls.reason === 'refund' && !row.kindHint);
+  };
+  if (savingsLinks) for (const group of txs) {
+    const source = group?.isLedgerGroup === true ? providerRowOfEmitted.get(group) : null;
+    const tagLinks = ids => privateLinks.filter(link => Object.hasOwn(link, 'tagId') && ids.includes(String(link.tagId)));
+    const links = tagLinks(source?.tagIds || []);
+    if (new Set(links.map(link => String(link.tagId))).size !== 1) continue;
+    const members = txs.filter(row => row && row !== group && row.parentId === group.id);
+    if (!members.length) {
+      const own = (source.groupChildTagIds || []).map(ids => ids && tagLinks(ids).map(link => link.ref).join());
+      const same = links.map(link => link.ref).join();
+      if (group.pending || !own.length || !own.every(refs => refs === '') && !own.every(refs => refs === same)) continue;
+      if (group.amount > 0) taggedGroupLines.add(group.id);
+      else if (group.amount === 0) linkHits.delete(group.id); // bought and wholly returned: nothing moved
+      continue;
+    }
+    if (!completeGroupParent(group) || members.some(row => (linkHits.get(row.id) || []).some(link => Object.hasOwn(link, 'tagId')))) continue;
+    const taking = members.filter(goalMovement);
+    if (taking.reduce((sum, row) => sum + Math.round(row.amount * 100), 0) < 0) continue; // more came back than was bought
+    for (const row of taking) linkHits.set(row.id, [...(linkHits.get(row.id) || []), ...links.filter(link => savingsLinkDate(row.date)
+      && row.date >= link.effectiveFrom && row.date <= link.effectiveThrough && row.date <= asOf)]);
+  }
   // An inbound row with no item link of its own that shares its account and
   // merchant with a linked charge may be that charge's refund (a refund
   // posted without the purchase's tag or category). Atlas cannot tell which
@@ -11107,7 +11143,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       const refund = row.amount < 0 && cls.kind === 'refund' && cls.reason === 'refund' && !row.kindHint;
       let postingReason = null;
       if (!(row.amount > 0 || refund) || row.isIncome === true || row.currency !== 'cad' || row.excludeFromTotals
-          || row.excludeFromBudget || row.isGroup || txs.some(child => child.parentId === row.id)
+          || row.excludeFromBudget || row.isGroup && !taggedGroupLines.has(row.id) || txs.some(child => child.parentId === row.id)
           || row.representedBill || !(cls.householdSpending || cls.kind === 'savings-paid' || refund) || ['unmapped', 'external'].includes(cls.kind))
         postingReason = 'nonconsumption';
       else if (row.pendingPostedAmbiguous || row.pendingPostedDuplicate && row.pending === true) postingReason = 'replacement-unresolved';
