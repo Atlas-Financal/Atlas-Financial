@@ -579,7 +579,9 @@ if (!isMainThread) {
     } catch (_) { return null; }
   }
   // Another household drops it for good.
+  let lastHousehold = null;
   function datedViewHousehold(accountId) {
+    lastHousehold = accountId;
     if (datedView && accountId !== datedView.householdAccountId) datedView = null;
   }
   function evidenceDayDisplay(canonical, env, result, accountId) {
@@ -1069,8 +1071,16 @@ if (!isMainThread) {
         if (superseded) {
           if (!result?.data) return finishJob(job, unavailable('live-refresh-unavailable'));
           if (!completeDisplay) {
-            const dated = evidenceDayDisplay(canonical, env, result, result.check?.householdAccountId || job.householdAccountId);
-            if (dated) { job.displayCheck = dated.check; return finishJob(job, null, dated.data); }
+            const accountId = result.check?.householdAccountId || job.householdAccountId;
+            const dated = evidenceDayDisplay(canonical, env, result, accountId);
+            if (dated) {
+              // Kept for the next opening like any other, unless the one kept there was read later or the bank has named another household.
+              if (accountId === lastHousehold && !(Date.parse(datedView?.data.liveOverlay.retainedRefresh.attempt.checkedAt) >= Date.parse(dated.check.checkedAt))) {
+                keepDatedView(canonical, env, result, accountId, dated.data);
+              }
+              job.displayCheck = dated.check;
+              return finishJob(job, null, dated.data);
+            }
             const retained = retainedDisplay(canonical, env, result.check?.householdAccountId || job.householdAccountId,
               failedAttempt(result.check, result.data.liveOverlay?.reason), false);
             if (retained) { job.displayCheck = retained.check; job.servedRetained = true; return finishJob(job, null, retained.data); }
