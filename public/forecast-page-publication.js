@@ -1087,12 +1087,12 @@
       const spent = cents(row?.spent);
       const delta = deltas.get(row?.id) || 0;
       return { id: row?.id, planned: cents(row?.planned), spent: spent === null ? null : spent + delta,
-        hold: cents(row?.hold), adjusted: delta !== 0, other, unsorted, folded: row === shopRow, held: heldOf(row) + heldDelta(row) };
+        hold: cents(row?.hold), adjusted: delta !== 0, repeat: cents(row?.repeatPaid) || 0, other, unsorted, folded: row === shopRow, held: heldOf(row) + heldDelta(row) };
     });
     // The reading held one pot when every row's hold, with the room it lent, is the larger of its plan and its spending.
     const onePot = unheld.spentReady === true && !unheld.coverageLost && !unheld.ledgerTargetWithheld && !unheld.holdDependsOnMissing
       && unheld.items.every((row, i) => rows[i].spent !== null && Number.isSafeInteger(rows[i].hold)
-        && rows[i].hold + (cents(row.pooledRoomLent) || 0) === Math.max(row === shopRow ? 0 : Math.max(0, rows[i].planned || 0), heldOf(row)));
+        && rows[i].hold + (cents(row.pooledRoomLent) || 0) === Math.max(row === shopRow ? 0 : Math.max(0, rows[i].planned || 0), heldOf(row) - rows[i].repeat) + rows[i].repeat);
     // The reading's own reserve is the same arithmetic before any core adjustment; otherwise the core does not publish.
     if (rows.reduce((sum, row) => sum + (row.hold || 0), 0) !== cents(unheld.hold)) return null;
     const budget = CoreCalculator.budgetReserve(rows, onePot);
