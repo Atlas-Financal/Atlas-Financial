@@ -168,7 +168,7 @@ const CASES = [
   ['698 repaid beside an unknown sender\'s 700', { ...YEAR, rows: [repaid('2026-12-31', 698), stranger('2026-12-31', 700)] },
     { '2026-12-31': run(1998), '2027-01-01': over(2248, 600), '2027-01-15': done(2248, 1000) }],
   ['698 repaid on payday, no pay', { ...YEAR, rows: [repaid('2026-12-31', 698)] },
-    { '2027-01-01': open(1998), '2027-01-06': open(1998), '2027-01-07': over(1548, 600), '2027-01-15': done(1548, 1000) }],
+    { '2026-12-31': run(1998), '2027-01-01': open(1998), '2027-01-06': open(1998), '2027-01-07': over(1548, 600), '2027-01-15': done(1548, 1000) }],
   ['698 repaid after the wait, no pay', { ...YEAR, rows: [repaid('2027-01-08', 698)] },
     { '2027-01-07': over(850, 600), '2027-01-08': over(850, 1298), '2027-01-15': done(850, 1698) }],
   ['698 repaid into Savings, no pay', { ...YEAR, reserve: true, rows: [repaid('2027-01-04', 698, 'savings')] },
