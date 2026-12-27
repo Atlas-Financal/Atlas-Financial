@@ -316,11 +316,10 @@ try {
     return held && held.cycle.start === prior.nextPayday && data.meta.asOf === prior.end
       ? { ...data, liveOverlay: { ...overlay, paydayViewAsOf: held.cycle.start } } : data;
   }
-  // The recommendation with the calendar's current period in place of the one the old evidence called active. That period
-  // is Forecast's own plan-only reading for the attempt's day (no overlay: no balance, actual or card evidence), so it
-  // carries the scheduled lines and the stacks the plan alone supports, and every evidence-dependent amount stays
-  // unavailable. The old period keeps its dated figures as history; a period skipped between the two was never observed,
-  // so it keeps its identity only. Null when Forecast does not publish that period (the old page then stays).
+  // The recommendation with the calendar's current period in place of the one the old evidence called active. Every period keeps what the
+  // last reading showed for it, however many paydays have passed (#2565): the one that runs now, those that ended since, those to come. A
+  // period that ended and was saved meanwhile shows its saved close. A period the last reading did not reach shows the plan's figures while the
+  // plan still has all of its pay (withWholePay). Null when Forecast does not publish that period either (the old page then stays).
   // The plan's balances are the old evidence's (an opening, a current balance and what follows from them), so the new
   // period carries none of them: they read as unavailable, never as this period's observation.
   const OLD_BALANCE_KEYS = ['opening', 'openingAsOf', 'openingSource', 'paydayBoundaryOpening', 'liveCurrentBalance', 'currentBalance',
@@ -332,27 +331,33 @@ try {
     for (const key of OLD_BALANCE_KEYS) delete out[key];
     return out;
   }
+  // A period no reading has reached, from the plan alone. Read for a later day the plan may have lost a pay that lies before that day. Forecast then
+  // calls the period's income unavailable, also when only one of two pays is gone: a dash stands for the income and the Surplus, never the sum without it.
+  function withWholePay(planned) {
+    const today = planned.stackSummary || {}, { income, ...scheduled } = today.surplus?.terms || {};
+    return ['calculated', 'estimated'].includes(today.income?.total?.trust) ? planned : { ...planned, stackSummary: { ...today, income: null,
+      surplus: { amount: null, terms: scheduled, trust: 'unavailable', projected: false } } };
+  }
   function calendarPeriodRecommendation(data, recommendation, held, periods) {
-    const bare = { ...data, meta: { ...data.meta, asOf: held.day } };
+    const bare = { ...data, meta: { ...data.meta, asOf: held.day } }, isNow = v => v?.start === held.cycle.start && v.end === held.cycle.end;
     delete bare.liveOverlay;
-    const fresh = serverAnswer(bare, periods, null)
-      || Forecast.recommend(data.plan, held.day, Forecast.budgetRecommendInputs(bare, { periods, settlementEvidence: null }));
-    // An older reading cannot finish the old period, but it did show the next one: its own view of that stands before the plan's.
-    const own = held.cycle.start === Forecast.spendingCycle(data.plan, data.meta.asOf).nextPayday
-      && recommendation.payPeriodViews.find(v => v.role === 'future' && v.start === held.cycle.start && v.end === held.cycle.end && surplusOf(v) !== null);
-    const view = own ? { ...own, role: 'active', timelineRole: 'current' }
-      : fresh?.payPeriodViews?.find(v => v && v.start === held.cycle.start && v.end === held.cycle.end);
+    const plan = (serverAnswer(bare, periods, null)
+      || Forecast.recommend(data.plan, held.day, Forecast.budgetRecommendInputs(bare, { periods, settlementEvidence: null })))?.payPeriodViews || [];
+    const planned = plan.find(isNow), today = planned?.stackSummary || {}, view = recommendation.payPeriodViews.find(isNow) || planned && withWholePay(planned);
     if (!view) return null;
-    const identity = v => Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.prototype.hasOwnProperty.call(v, key))
-      .map(key => [key, v[key]]));
+    // Its Credit pair as a later period's is drawn: the running one's own needs a reading of its days. The savings goals and the balances of the
+    // cards stand on the last reading, not on a period, and a later period may have none of its own.
+    const { stackSummary } = typeof ForecastCardPeriod !== 'undefined' && ForecastCardPeriod.creditDisplayView ? ForecastCardPeriod.creditDisplayView(view) : view;
+    const { savings, savingsAtBalance } = stackSummary.savings ? stackSummary : today;
+    const lines = stackSummary.credit?.lines?.map(line => ({ ...line, balance: today.credit?.lines?.find(row => row.id === line.id)?.balance || line.balance }));
     const rows = [];
     for (const v of recommendation.payPeriodViews) {
       if (v.start === held.cycle.start) continue;
-      if (v.start === held.priorStart) rows.push(endedPeriod(v));
-      else if (v.start > held.priorStart && v.start < held.cycle.start) rows.push({ ...identity(v), role: 'past', timelineRole: 'past' });
-      else rows.push(v);
+      const ended = v.start >= held.priorStart && v.start < held.cycle.start;
+      rows.push(!ended ? v : plan.find(row => row?.capturedClose && row.start === v.start && row.end === v.end) || endedPeriod(v));
     }
-    rows.push(withoutOldBalances(view));
+    rows.push({ ...withoutOldBalances(view), role: 'active', timelineRole: 'current',
+      stackSummary: { ...stackSummary, savings, ...(savingsAtBalance ? { savingsAtBalance } : {}), ...(lines ? { credit: { ...stackSummary.credit, lines } } : {}) } });
     rows.sort((x, y) => (x.start < y.start ? -1 : x.start > y.start ? 1 : 0));
     return { ...recommendation, payPeriodViews: rows };
   }

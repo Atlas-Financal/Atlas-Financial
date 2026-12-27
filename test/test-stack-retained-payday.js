@@ -46,9 +46,11 @@ function chip(page, key) {
 // period whose income the plan cannot name stays "—". Hand values (Surplus = income - Bills - Budget - Mortgage - Credit):
 //   Aug 28 (calendar current): 2,600 - 0 - 730 - 0 - 0                     = +1,870
 //   Sep 11 (later):            2,600 - 1,605 - 730 - 0 - 60 (the one card minimum, counted ONCE) = +205
-//   Oct 23 (later):            income not planned -> no figure             = "—" / null (unchanged)
-// Unchanged and still asserted: openingKnown=false, the opening/balance keys stay absent, bills.paid stays null (what was
-// paid needs the new evidence), the old period keeps its dated chip, the skipped periods stay dashes.
+//   Oct 23 (later):            2,600 - 85 - 730 - 0 - 0                    = +1,785
+// Unchanged and still asserted: openingKnown=false, the opening/balance keys stay absent, the old period keeps its dated chip.
+// RE-POINT (#2565; owner's decision of Dec 23, 2026, one bank reading gives one answer until a newer one comes): the last reading showed a figure
+// for each of these periods while it was still to come. It keeps that figure, also when it was skipped without a reading of its own. Until then
+// the skipped ones turned to dashes, and Oct 23 lost its planned pay, which the plan read for Oct 30 no longer has.
 // The Bills, Budget and Credit stacks of the selected period, with the lines the plan alone schedules and no
 // amount that needs the new evidence. `surplus` is the exact text after "Surplus after deductions" for that period.
 function assertScheduledStacks(page, surplus, paid = '\u2014') {
@@ -198,13 +200,12 @@ test('the retained Budget crosses payday by its calendar, not by advancing the e
     earlierAttempt.liveOverlay.retainedRefresh.attempt.attemptedAt = '2026-08-28T06:58:00.000Z';
     assert.equal((await render(earlierAttempt)).selectedKey(), OLD, 'an attempt before its retained evidence cannot advance');
     // Several paydays can pass behind the refused attempt: it still opens on the calendar's current period, with the
-    // same plan-only reading, and a period skipped on the way was never observed, so it shows no amounts.
+    // last reading's own figures, and a period skipped on the way keeps the figure that reading gave it.
     // RE-POINT (owner decision 2): the period it opens on shows its planned figure when its income is available to it; `amount` is the chip text,
     // `surplusAmt` the published Surplus, `terms` the hand terms (income left out where no total prints), `text` the waterfall text.
     //   Sep 11: income 2,600 - Bills 1,605 - Budget 730 - Mortgage 0 - Credit 60 (the one minimum, counted ONCE) = +205.
-    //   Oct 23: the plan has 2,600 of income, not available for this Surplus -> '—' / null. 3.1-1 (keep uncertainty local; OD-045: a figure Atlas knew does
-    //   not turn unknown): the terms known from the plan still show - Bills 85 (the one Oct 24 bill), Budget 730 (450 + 160 + 120),
-    //   Mortgage 0, Credit 0 - and income is left out, so no total prints.
+    //   Oct 23: income 2,600 - Bills 85 (the one Oct 24 bill) - Budget 730 (450 + 160 + 120) - Mortgage 0 - Credit 0 = +1,785.
+    //   Skipped: Aug 28 +1,870; Sep 11 +205; Sep 25 2,600 - 0 - 730 - 0 - 0 = +1,870; Oct 9 2,600 - 1,520 - 730 - 0 - 60 = +290.
     const later = (attemptedAt, expected, skipped, amount, surplusAmt, terms, text) => async () => {
       const doc = structuredClone(held);
       doc.liveOverlay.retainedRefresh.attempt.attemptedAt = attemptedAt;
@@ -212,21 +213,21 @@ test('the retained Budget crosses payday by its calendar, not by advancing the e
       assert.equal(laterPage.selectedKey(), expected, 'the calendar, not the old evidence, picks the period');
       assert.deepEqual(chip(laterPage, expected), { current: true, pressed: true, amount });
       assert.equal(chip(laterPage, OLD).amount, old.amount, 'the old period keeps its dated figures');
-      for (const key of skipped) assert.deepEqual(chip(laterPage, key), { current: false, pressed: false, amount: '—' });
+      for (const [key, kept] of Object.entries(skipped)) {
+        assert.equal(chip(priorPage, key).amount, kept, key + ': as the last reading itself showed it');
+        assert.deepEqual(chip(laterPage, key), { current: false, pressed: false, amount: kept });
+      }
+      assert.equal(chip(priorPage, expected).amount, amount, expected + ': as the last reading itself showed it');
       const view = laterPage.context().recommendation.payPeriodViews.find(row => row.start === expected);
       assert.equal(view.openingKnown, false);
       assert.equal(view.stackSummary.surplus.amount, surplusAmt);
       assert.deepEqual(JSON.parse(JSON.stringify(view.stackSummary.surplus.terms)), terms); // JSON round trip: the page runs in a vm realm
-      assert.equal(view.stackSummary.bills.paid, null);
-      assertScheduledStacks(laterPage, text);
-      if (surplusAmt === null) {
-        const waterfall = stripMarkup(laterPage.blockHtml('waterfall'));
-        assert.match(waterfall, /Bills \$85 − Budget \$730 /, 'the known terms print');
-        assert.doesNotMatch(waterfall, /Total income [+−-]?\$|Surplus after deductions [+−-]?\$|\$815/, 'no total prints');
-      }
+      assert.equal(view.stackSummary.bills.paid, 0, 'nothing of that period is paid in the last reading');
+      assertScheduledStacks(laterPage, text, '$0');
     };
-    await later('2026-09-11T07:00:00Z', '2026-09-11', [NEXT], '+$205', 205, { income: 2600, bills: 1605, household: 730, mortgage: 0, credit: 60 }, '+$205')();
-    await later('2026-10-30T18:00:00Z', '2026-10-23', [NEXT, '2026-09-11', '2026-09-25', '2026-10-09'], '—', null, { bills: 85, household: 730, mortgage: 0, credit: 0 }, '—')();
+    await later('2026-09-11T07:00:00Z', '2026-09-11', { [NEXT]: '+$1,870' }, '+$205', 205, { income: 2600, bills: 1605, household: 730, mortgage: 0, credit: 60 }, '+$205')();
+    await later('2026-10-30T18:00:00Z', '2026-10-23', { [NEXT]: '+$1,870', '2026-09-11': '+$205', '2026-09-25': '+$1,870', '2026-10-09': '+$290' }, '+$1,785', 1785,
+      { income: 2600, bills: 85, household: 730, mortgage: 0, credit: 0 }, '+$1,785')();
 
     // A provider-qualified but unresolved extra receipt in the new period
     // also advances only the calendar, not the displayed old cash.
