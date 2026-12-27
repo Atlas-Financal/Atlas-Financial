@@ -623,10 +623,11 @@ try {
   // Owner decision (Dale, 2026-11-17; #2095): a plain marker, no amount, when Forecast's payday check found a shortfall
   // ("Payday shortfall reported"). A check that could not run prints nothing (CORE1-r4 R2, L2). The page only reads two published
   // verdicts: paydayAllocation's obligations / essentials shortfall and the active period's fromTodayFunding status.
+  // It is that period's own word (#2563): with a finished or a later period open the page does not say it.
   function paydayMarker(recommendation) {
     if (!recommendation) return null;
     const active = (recommendation.payPeriodViews || []).find(view => view && view.role === 'active');
-    const status = active && active.fromTodayFunding && active.fromTodayFunding.status;
+    const status = active && keyOf(active) === state.selectedPeriodKey && active.fromTodayFunding && active.fromTodayFunding.status;
     // CORE1-r4 R2 (L2; amendment 3.3): a check that could not run prints nothing (no explanatory marker).
     if (status !== 'ready' && status !== 'funding-gap') return null;
     const alloc = recommendation.paydayAllocation || {};
