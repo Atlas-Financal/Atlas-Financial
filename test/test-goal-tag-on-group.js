@@ -64,6 +64,10 @@ const unknown = (other, surplus, saved) => ({ card: '-', sheet: '—', assistant
   // Income in the group is no purchase and no return. As rows only the purchase takes the tag: 1500 + 25 - 200 and 1500 + 25 - 120.
   const income = [bought(12, 90), bought(14, -25, [], { category: 'Payroll', payee: 'Invented aunt' })];
   await same('income in the group', of(90, 0, 1325, 1405), 'rows', [TRIP], income);
+  // The purchase has the tag itself as well: the row beside it that is no purchase changes nothing (it once blanked the goal, comment 8103438867).
+  const own = { ...income[0], tagIds: [TRIP] };
+  await same('income beside a purchase with its own tag', of(90, 0, 1325, 1405), 'rows', [TRIP], [own, income[1]]);
+  await same('groceries without a tag in a tagged group', of(90 + 27), 'rows', [TRIP], [own, bought(14, 27, [], { category: 'Groceries', payee: 'Invented grocer' })]);
   // Not settled by a recorded rule, or in doubt: read as before.
   await same('income in the group', unknown(65, 1300, 1315), 'line', [TRIP], income);
   await same('more came back than was bought', of(0, 90, 1290, 1290), 'rows', [TRIP], [bought(12, 90), bought(14, -100)]);
