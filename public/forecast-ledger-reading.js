@@ -2050,6 +2050,6 @@
   return {
     otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare, lineOfCreditPayments,
+    ownerCategoryCreditShare, lineOfCreditPayments, bankHoliday,
   };
 });
