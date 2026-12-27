@@ -494,6 +494,11 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
   // A sent e-transfer that the bank still shows as pending can post or vanish: a close waits for it, under an old word (below).
   if (kind === 'closing' && Array.isArray(packet?.transactions) && packet.transactions.some(tx => pendingCloseTransfer(tx)
       && tx.date >= period.start && tx.date <= period.end)) add('evidence:reconciliation-unresolved');
+  // #2570: a pending purchase from a chequing account beside an equal posted one of the same day, with no link, is counted as its copy. It can
+  // be a second one: only time tells, so a close waits until the pending row has posted or gone. A bill's known copy is no question.
+  if (kind === 'closing' && Array.isArray(packet?.transactions) && packet.transactions.some(tx => tx?.pending === true && tx.amount > 0
+      && tx.accountRole === 'household-cash' && tx.pendingPostedDuplicate === true && tx.pendingBillCopy !== true && tx.cashPurchaseReplacement == null
+      && tx.date >= period.start && tx.date <= period.end)) add('evidence:reconciliation-unresolved');
 
   const pub = publication || {};
   if (pub.operatingPlanUnavailable === true) add('publication:operating-plan-unavailable');
