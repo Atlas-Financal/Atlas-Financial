@@ -216,8 +216,21 @@
       if (!spentRows.length || !spentRows.every(item => item.reconMatchesSpent === true && !item.withheldReason && !item.projected
         && Number.isFinite(item.spent))) return null;
       const drawn = CardPeriodMovement.creditDisplayView(view)?.stackSummary?.credit;
-      return { unnamed: unidentifiedPaymentCents(drawn),
-        rows: spentRows.map(({ id, label, spent, recon }) => ({ id, label, spent, entries: (recon || []).filter(reconRowCounted).map(({ id, amount }) => ({ id, amount })) })),
+      const rows = spentRows.map(({ id, label, spent, recon }) => ({ id, label, spent,
+        entries: (recon || []).filter(reconRowCounted).map(({ id, amount }) => ({ id, amount })) }));
+      // #2602. A posted payroll recovery is already in Other. Give its
+      // pending debit the same place in this display reading so the existing
+      // purchase ledger can follow its posting or wait for its withdrawal.
+      for (const entry of view.heldOutflowsToConfirm?.recon || []) {
+        if (entry?.includeReason !== 'income-category-debit' || entry.pending !== true || entry.categoryLabel !== 'Payroll'
+          || !entry.id || !(entry.amount > 0) || entry.date < view.start || entry.date > view.end
+          || rows.some(row => row.entries.some(item => item.id === entry.id))) continue;
+        let other = rows.find(row => row.id === 'other-spending');
+        if (!other) rows.push(other = { id: 'other-spending', label: 'Other spending', spent: 0, entries: [] });
+        other.entries.push({ id: entry.id, amount: entry.amount });
+        other.spent = roundCent(other.spent + entry.amount);
+      }
+      return { unnamed: unidentifiedPaymentCents(drawn), rows,
         credit: { paid: drawn?.totals?.rowTotals?.paid ?? null, rows: (drawn?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid, line.creditRow.total > (line.minimum?.amount || 0) ? line.creditRow.total : line.spent?.amount || 0, bought(line),
           line.id !== 'heloc' && line.minimumPaidBefore || 0]) } };
     };
