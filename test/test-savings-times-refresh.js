@@ -1,7 +1,7 @@
 'use strict';
 /* The provider's own times (test-savings-times.js) through the real refresh: on the first reading there is, after a second start the same day,
- * and on every day of a weekend that shows Friday's balance. Not where the chain of earlier balances shows a withdrawal is missing; the chain is
- * asked only on a day with a withdrawal of its own.
+ * and on every day of a weekend that shows Friday's balance. Not where an earlier balance shows that a
+ * withdrawal is missing, on that day or on one of the days before.
  * Invented household: 3,000 + 500 in Savings, goals 2,500 (Nov 20) and 2,000 (Dec 20), so 1,000 for the second; 600 once 400 has left. Open:
  * null. `node test/test-savings-times-refresh.js [part of a name | 1/3 | 2/3 | 3/3]` */
 const assert = require('node:assert/strict'), path = require('node:path');
@@ -24,16 +24,21 @@ const CASES = [
   ['Friday shown until Sunday, first seen on Friday', rows([FRI]), [[FRI, FRI, 12], [SAT, FRI, 12], [SUN, FRI, 12]], [600, 600, 600], [true, true, true]],
   ['a later update on Sunday without a new balance', rows([FRI]), [[FRI, FRI, 12], [SUN, FRI, 12, '', 86400000]], [600, null], [true, false]],
   ['the balance of the day before shows it is missing', rows([TUE, [TUE]]), [[MON, MON, 12], [TUE, TUE, 12]], [1000, null], [true, true]],
-  // Accepted: Sunday has no withdrawal of its own, so Saturday's counts as in and the goal shows 1,000 although 600 is backed (issue 2555).
-  // Monday has one, the chain is asked, and the goal waits.
-  ['a weekend balance read again without Saturday\'s withdrawal, Friday known', rows([SAT, [SAT, SUN]], [MON, [MON]]), [[FRI, FRI, 12], [SUN, SUN, 12], [MON, MON, 12]], [1000, 1000, null], [true, true, true]],
+  // 600 is backed on Sunday, 200 on Monday; the balance still says 1,000 (issue 2555).
+  ['a weekend balance read again without Saturday\'s withdrawal, Friday known', rows([SAT, [SAT, SUN]], [MON, [MON]]), [[FRI, FRI, 12], [SUN, SUN, 12], [MON, MON, 12]], [1000, null, null], [true, true, true]],
   // The bank repeats Friday's amount. What counts is what has come since Friday: since Sunday the new rows cancel out.
-  // Accepted: Sunday has no withdrawal of its own, so nothing is asked and Saturday's count as in, although 600 is backed.
   ['the amount of Friday until Monday, eight withdrawals on Saturday', rows(...Array.from({ length: 8 }, () => [SAT, [SAT, SUN, MON], 'savings', 5000]), [MON, [MON], 'savings', 10000], [MON, [MON], 'savings', -10000]),
-    [[FRI, FRI, 12], [SAT, SAT, 12], [SUN, SUN, 12], [MON, MON, 12]], [1000, null, 1000, null], [true, true, true, true]],
+    [[FRI, FRI, 12], [SAT, SAT, 12], [SUN, SUN, 12], [MON, MON, 12]], [1000, null, null, null], [true, true, true, true]],
   // The posted row names the pending one, as the bank's does. Without that link the server keeps Monday's reading.
   ['pending on Monday, posted on Tuesday under another id, the balance unmoved', rows([MON, [], 'savings', 40000, { pending: true, until: at(TUE, 6) }], [TUE, [TUE], 'savings', 40000, { pplaid: 'invented-bank-id-0' }]),
     [[MON, MON, 12], [TUE, TUE, 12]], [AS_IT_IS, null], [true, true]],
+  ['400 on Tuesday after the first reading there is, the balance unmoved', rows([TUE, [TUE], 'savings', 40000, { from: at(TUE, 15) }]), [[TUE, TUE, 12], [TUE, TUE, 18]], [1000, null], [true, true]],
+  // 400 pending on Tuesday posts as 450 dated Tuesday, after Wednesday's balance was read.
+  ['pending 400 that posts as 450 with the day before as its date', rows([MON, [], 'savings', 40000, { pending: true, until: at(TUE, 6) }], [MON, [TUE], 'savings', 45000, { pplaid: 'invented-bank-id-0', from: at(TUE, 8) }]),
+    [[MON, MON, 12], [TUE, TUE, 12]], [AS_IT_IS, null], [true, true]],
+  // 50 on Saturday, Monday and Tuesday, all listed by the evening. Each balance is a day older than the list and holds every row up to its own day.
+  ['a balance that is always a day older than the rows beside it', rows([SAT, [FRI], 'savings', 5000], [MON, [FRI, SAT], 'savings', 5000], [TUE, [FRI, SAT, MON], 'savings', 5000]),
+    [[FRI, FRI, 12], [MON, SAT, 12, 'rows ahead'], [TUE, MON, 12, 'rows ahead'], ['2026-09-30', TUE, 12, 'rows ahead']], [1000, 900, 850, 850], [true, true, true, true]],
   ['Friday shown until Sunday, the other account read nine minutes after the rest', rows([FRI, [], 'savings-dont-touch']), [[FRI, FRI, 12], [SUN, FRI, 12]], [600, 600], [true, true]],
 ];
 async function main() {
@@ -47,7 +52,8 @@ async function main() {
     const shared = { rows: [], picture: null }, s = driver.session(shared), got = [], yes = [];
     for (const [day, bank, hour, before, later = 0] of readings) {
       if (before === 'restart') s.restart();
-      const t = at(day, hour), snap = H.snapshot(list(bank), bank === day ? t - 600000 : at(bank, 20));
+      const t = at(day, hour), ahead = before === 'rows ahead', snap = H.snapshot(list(bank), bank === day || ahead ? t - 600000 : at(bank, 20));
+      if (ahead) for (const account of snap.accounts) if ([H.ACCT.savings, H.ACCT['savings-dont-touch']].includes(account.id)) account.balance_last_update = new Date(at(bank, 11)).toISOString();
       for (const account of snap.accounts) if (account.plaid_last_successful_update) account.plaid_last_successful_update = new Date(Date.parse(account.balance_last_update) + later).toISOString();
       if (/other account/.test(name)) for (const account of snap.accounts) if (account.id === H.ACCT['savings-dont-touch'])
         for (const key of ['balance_last_update', 'plaid_last_successful_update']) account[key] = new Date(Date.parse(account[key]) + 540000).toISOString();

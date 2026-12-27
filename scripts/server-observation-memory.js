@@ -654,14 +654,21 @@ function savingsReadings(picture) {
     rows: packet.transactions.filter(tx => tx.atlasAccountId === accountId && tx.pending === false && tx.amount !== 0)
       .map(tx => [tx.coverageRef, tx.date, Math.round(tx.amount * 100)]) }));
 }
-// Per account the last fourteen days with a balance, each by its newest reading, which comes first.
+// Per account the last fourteen days with a balance, each by its newest reading, which comes first. The first reading of the newest day
+// stays beside it (`morning`): what came later that day is new to it.
 function newestSavingsDays(readings) {
   const days = new Map();
   for (const row of readings) if (Forecast.financialDate(row.date) === row.date && !days.has(row.accountId + ' ' + row.date)) days.set(row.accountId + ' ' + row.date, row);
-  return [...days.values()].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0)
+  const kept = [...days.values()].map(({ morning, ...row }) => row).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0)
     .filter((row, i, all) => all.slice(0, i).filter(other => other.accountId === row.accountId).length < 14);
+  return kept.map((row, i) => {
+    if (kept.findIndex(other => other.accountId === row.accountId) !== i) return row;
+    const same = readings.filter(other => other.accountId === row.accountId && other.date === row.date), first = same[same.length - 1];
+    const { value, date, rows } = first.morning || first;
+    return { ...row, morning: { value, date, rows } };
+  });
 }
-// Each balance with up to four earlier ones beside it, the newest first. An amount that only repeats is one reading, with
+// Each balance with the earlier ones of those days beside it, the newest first. An amount that only repeats is one reading, with
 // the rows known at its first one. It may stand since the day after the last other amount seen here; with none seen (after a start, say) its
 // beginning isn't known: null. At serving time only, so no picture is kept or saved with it.
 function withEarlierSavings(readings, data) {
@@ -677,7 +684,8 @@ function withEarlierSavings(readings, data) {
         earlier.push({ value, date, since: null, rows });
       }
     }
-    return earlier.length ? { ...account, earlier: structuredClone(earlier.slice(0, 4)) } : account;
+    const morning = readings.find(row => row.accountId === account.accountId && row.date === account.evidenceDate)?.morning;
+    return { ...account, ...(earlier.length ? { earlier: structuredClone(earlier) } : {}), ...(morning ? { morning: structuredClone(morning) } : {}) };
   }) } } };
 }
 
