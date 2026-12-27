@@ -906,9 +906,9 @@ function create() {
     },
     // The bank list came back with no rows at all while a held picture of the same household lists some, or the session-only delivery or
     // the dated view the page keeps (`dated`) did. The list reaches months back, so that is a failed answer, whatever Surplus it would
-    // give; the next answer with rows is accepted.
-    emptiedList(context, accountId, data, dated = null) {
-      return listedRows(data) === 0 && (listedRows(dated) > 0 || !!accepted?.listed && same(accepted, context, accountId)
+    // give; the next answer with rows is accepted. `unread`: there may be a saved picture that nobody could read yet.
+    emptiedList(context, accountId, data, dated = null, unread = false) {
+      return listedRows(data) === 0 && (unread || listedRows(dated) > 0 || !!accepted?.listed && same(accepted, context, accountId)
         || [slot?.display, slot?.clearDisplay].some(entry => eligible(entry, context, accountId) && listedRows(entry.data) > 0));
     },
     // What the save after this reading of a new pay period needs to know whether it must wait (closeGap): asked before the

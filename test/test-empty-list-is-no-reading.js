@@ -16,7 +16,12 @@ const assert = require('node:assert/strict');
 const Forecast = require('../public/forecast');
 const H = require('./acceptance/harness');
 const helpers = require('./test-server-observation-memory');
+const Pg = require('../scripts/private-period-history-postgres');
 
+// The archive's one saved picture, in memory: `on` for a server that has one, `down` while it cannot be read.
+const archive = { on: false, down: false, row: null };
+Pg.openRetainedPicturePostgres = async () => { if (archive.down) throw Object.assign(new Error('unavailable'), { code: 'history-io-failed' });
+  return { readPicture: async () => archive.row && archive.row.record, writePicture: async picture => { archive.row = structuredClone(picture); return 'written'; }, retire: async () => {} }; };
 const at = (day, time) => day + 'T' + time + '.000Z';
 const row = (id, date, amount, more) => H.lm({ id, date, amount, category: 'Groceries', payee: 'Invented shop', ...more });
 const pay = (id, date) => H.lm({ id, date, amount: -1400, account: 'chequing-a', category: 'Payroll', payee: 'Invented employer' });
@@ -53,6 +58,7 @@ function seen(data) {
 async function bench(run) {
   const bank = await helpers.provider({ accountId: 501 }); fresh();
   const env = { ...helpers.environment(bank.base), ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify(map) };
+  if (archive.on) Object.assign(env, { ATLAS_PERIOD_HISTORY_CAPTURE: 'on', ATLAS_PERIOD_HISTORY_DATABASE_URL: 'postgres://invented.invalid/none' });
   const w = { bank, env,
     // A refresh on `day`: the balances are of `balanceDay`, the list has `rows`. What the browser shows when it has ended.
     async open(day, balanceDay, rows) {
@@ -63,7 +69,7 @@ async function bench(run) {
       for (const end = performance.now() + 20000; running;) { assert.ok(performance.now() < end, 'the refresh ends'); await helpers.pause(20); data = await ask({ refreshStatusOnly: true }); }
       return seen(data);
     } };
-  try { await run(w.open); } finally { alone = false; await bank.close(); }
+  try { await run(w.open); } finally { alone = archive.on = archive.down = false; archive.row = null; await bank.close(); }
 }
 const MORE = [...ROWS, row(3, '2026-10-15', 100)]; // 1,400 - 500 - 100 = 800
 const CASES = {
@@ -99,6 +105,33 @@ const CASES = {
     assert.equal(await open('2026-10-14', '2026-10-14', []), null);
     assert.deepEqual(await open('2026-10-15', '2026-10-15', MORE), [800, '2026-10-15', false]);
   },
+  // A new process remembers nothing but the saved picture.
+  async 'after a restart'(open) {
+    await open('2026-10-12', '2026-10-12', ROWS);
+    await helpers.until(() => archive.row, 'the picture is saved');
+    fresh();
+    assert.deepEqual(await open('2026-10-14', '2026-10-14', []), [900, '2026-10-12', true]);
+  },
+  // Nobody can say then whether there were rows, so no figure, and not a wrong one, until the archive or the bank answers.
+  async 'after a restart while the archive is down'(open) {
+    await open('2026-10-12', '2026-10-12', ROWS);
+    await helpers.until(() => archive.row, 'the picture is saved');
+    archive.down = true; fresh();
+    const offers = offered;
+    assert.equal(await open('2026-10-14', '2026-10-14', []), null);
+    assert.equal(offered, offers, 'nothing is offered to be saved');
+    assert.deepEqual(await open('2026-10-15', '2026-10-15', MORE), [800, '2026-10-15', false], 'a list with rows counts, whatever the archive does');
+    fresh();
+    assert.equal(await open('2026-10-16', '2026-10-16', []), null);
+    archive.down = false;
+    assert.deepEqual(await open('2026-10-17', '2026-10-17', []), [900, '2026-10-12', true], 'the archive answers again: its picture stands');
+  },
+  async 'a new household, before and after its archive answers'(open) {
+    archive.down = true;
+    assert.equal(await open('2026-10-10', '2026-10-10', []), null);
+    archive.down = false;
+    assert.deepEqual(await open('2026-10-11', '2026-10-11', []), [1000, '2026-10-11', false], 'it has no saved picture: its page');
+  },
   // An account that never had a row has its page, on the first day and later: the pay is still expected, 1,400 - 400 = 1,000.
   async 'an account without transactions'(open) {
     assert.deepEqual(await open('2026-10-10', '2026-10-10', []), [1000, '2026-10-10', false]);
@@ -123,6 +156,7 @@ const CASES = {
   for (const [name, test] of Object.entries(CASES)) {
     if (only && only !== name) continue;
     run++;
+    archive.on = /restart|archive/.test(name);
     try { await bench(test); say('PASS ' + name); }
     catch (error) { process.exitCode = 1; say('FAIL ' + name + ': ' + String(error.message).split('\n').join(' / ')); }
   }

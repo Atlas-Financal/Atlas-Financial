@@ -655,8 +655,10 @@ if (!isMainThread) {
     } catch (_) { return false; }
   }
   // A list without one row, after a picture that had some, is no reading (Memory emptiedList), the page's kept dated view included.
+  // Nor is it while the saved picture has not been read since the start: that one may have rows.
   function emptiedList(canonical, env, data, accountId) {
-    try { return observations.emptiedList(displayKey(canonical, env), accountId || null, data, heldDatedView(canonical, env, accountId)?.data); }
+    try { return observations.emptiedList(displayKey(canonical, env), accountId || null, data, heldDatedView(canonical, env, accountId)?.data,
+      ['loading', 'retry-scheduled', 'unavailable'].includes(retainedPictures.diagnosticState())); }
     catch (_) { return false; }
   }
   // TL s22 ruling 3: a complete reading that lost a purchase already observed in this pay period, with no linked
