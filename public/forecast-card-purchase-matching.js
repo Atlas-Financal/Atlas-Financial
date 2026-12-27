@@ -835,7 +835,19 @@
         && (!tdPaymentCreditOnly(card.tx) || (cash.tx.tdCardPaymentIdentity === true
           && (cash.tx.cardPaymentNoteDestination == null || cash.tx.cardPaymentNoteDestination === card.account)));
       // The receipt that proved whose payment a debit is (the walk above) is that debit's and no other's, and the debit has no other receipt.
-      const matches = (card, cash) => provedBy.has(card.tx.coverageRef) || walked.get(cash.tx)?.receipt ? provedBy.get(card.tx.coverageRef) === cash.tx : fits(card, cash);
+      // #2554: the payment that names the card wins its receipt. A debit nobody named is no candidate for a card's posted receipt
+      // when the debits whose own notes name that card are enough for every receipt they could answer.
+      const nameless = tx => !cardPaymentNoteEvidence(tx) && tx.cardPaymentNoteDestination == null && tx.cardMinimumOwned !== true;
+      const outnamed = (card, cash) => {
+        if (card.tx.pending !== false || !nameless(cash.tx)) return false;
+        const names = c => notePays(c) === card.account
+          || (c.tx.pending === false && c.tx.cardPaymentNoteDestination === card.account && c.tx.cardPaymentNoteByAmount === false);
+        const named = [...legs.cashDebit, ...legs.reserveDebit].filter(c => names(c) && !walked.get(c.tx)?.receipt && fits(card, c));
+        return named.length > 0 && named.length >= legs.cardCredit.filter(r => r.account === card.account && r.tx.pending === false
+          && !provedBy.has(r.tx.coverageRef) && named.some(c => fits(r, c))).length;
+      };
+      const matches = (card, cash) => provedBy.has(card.tx.coverageRef) || walked.get(cash.tx)?.receipt ? provedBy.get(card.tx.coverageRef) === cash.tx
+        : fits(card, cash) && !outnamed(card, cash);
       // A qualified Bills note already names its card. Keep the existing
       // TD note path for other funding accounts; contradictory notes pay neither.
       const incumbentNotePays = leg => leg.tx.pending === false && leg.tx.tdCardPaymentIdentity === true
