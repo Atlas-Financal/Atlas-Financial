@@ -547,7 +547,8 @@ capture at rollover below.
   own rewrite of `public/*.js`, proved by the list that step leaves in the git
   directory (`atlas-public-build.json`: the commit, and per script the committed
   bytes it read and the bytes it wrote). Any other change, or a missing or
-  different list, refuses. The list is not signed: it does not stop someone who
+  different list, refuses. Contents are compared, not a file's executable bit,
+  which the host sets on two helper scripts. The list is not signed: it does not stop someone who
   can write in the git directory. With no `.git`, a Render runtime
   (`RENDER=true`) can supply its 40-hex `RENDER_GIT_COMMIT`. Capture records file
   hashes for both paths and refuses unavailable identity as
