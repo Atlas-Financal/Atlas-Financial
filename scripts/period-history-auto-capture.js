@@ -234,7 +234,7 @@ function create({ env = process.env, loadCanonical, closeKnown, clock = () => Da
     } catch (_) { finish(); }
   }));
   async function tick() {
-    let release = null, mine = false, yielded = false;
+    let release = null, mine = false, yielded = false, wrote = false;
     try {
       if (!enabled(env)) return 'disabled';
       if (running) return 'busy';
@@ -261,11 +261,12 @@ function create({ env = process.env, loadCanonical, closeKnown, clock = () => Da
       const provider = !outcome || outcome.provider !== false;
       const closing = known(outcome?.closing);
       yielded = closing === YIELDED;
+      wrote = Capture.mayHaveWritten(outcome);
       if (SAVED.has(closing)) savedKey = key;
       log(JSON.stringify({ type: 'period-history-auto-capture', closing, provider }));
       return closing;
     } catch (_) { return 'failed'; }
-    finally { if (mine) running = false; if (release) release(yielded); }
+    finally { if (mine) running = false; if (release) release(yielded, wrote); }
   }
   return Object.freeze({ tick });
 }
