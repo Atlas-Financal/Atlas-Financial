@@ -33,6 +33,7 @@
   // LANE-A2 (3.3(2), 3.8): a pending card row whose posted look-alike twin no link ties to it (primitives.lookalikeTwin).
   // Both count as spending; only the amount common to every resolution of the pair offsets the card minimum. Internal.
   const lookalikeTwins = new WeakSet();
+  const billedElsewhere = new WeakSet();
   // A return can affect this period's repayments only if a debit or
   // issuer receipt could precede it. A later retry is never its source.
   function paymentAtRisk(card) {
@@ -892,6 +893,11 @@
           ...(chargeCategoryUnconfirmed ? { chargeCategoryUnconfirmed,
             otherChargeCounted: primitives.otherChargeCounted?.(tx) === true } : {}) };
         if (role === 'current' && id !== 'heloc') { const held = householdRowFor(tx); if (held) householdRowOf.set(published, held); }
+        // #2601. A bill belonging to a different payday does not meet
+        // this one's card minimum. Keep the actual purchase on its card.
+        if (role === 'current' && kind === 'charge' && !replaced && published.potFunded !== true && tx.representedBill === true && tx.id != null
+          && Array.isArray(packet.representedActuals) && packet.representedActuals.some(r => r && date(r.date) && (r.date < start || r.date > end)
+            && (r.transactionId === tx.id || (Array.isArray(r.transactionIds) && r.transactionIds.includes(tx.id))))) billedElsewhere.add(published);
         if (id !== 'heloc' && tx.pending === true && !replaced && value > 0 && primitives.lookalikeTwin?.(tx) === true) lookalikeTwins.add(published);
         // A fee reversal lowers this card's net charges, not the separate
         // household purchases available to overlap its minimum.
@@ -1916,8 +1922,14 @@
       // so the hold never falls below the posted-only reading. The charges term is unchanged.
       const lookalike = countedCents !== null && counted === card.chargesCounted ? card.lookalikeCents || 0 : 0;
       const minimumFloor = (potCents > 0 || released > 0) && newCharges !== null ? minimumCents - released : minimumCents;
+      // A linked bill in another period cannot cover this minimum. Keep it
+      // in the charge total, and credit any excess already deducted here.
+      const otherPeriod = countedCents && counted === card.chargesCounted && minimumFloor > 0
+        ? [...(source?.posted || []), ...(source?.pending || [])].reduce((sum, row) =>
+          billedElsewhere.has(row) && !lookalikeTwins.has(row) ? sum + cents(row.amount) : sum, 0) : 0;
+      const separate = Math.max(0, otherPeriod - (split?.spendingExcess?.has(card.id) ? beyond : 0));
       const due = Math.max(0, targetCents - (countedCents || 0),
-        Math.min(targetCents, minimumFloor) - Math.max(0, (countedCents || 0) - lookalike));
+        Math.min(targetCents, minimumFloor) - Math.max(0, (countedCents || 0) - lookalike - separate));
       // Spending-card excess is measured after interest. Only a larger
       // over-limit requirement can still overlap that cash.
       const alreadyMet = split?.spendingExcess?.has(card.id)
