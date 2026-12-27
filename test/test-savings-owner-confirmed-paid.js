@@ -19,9 +19,11 @@ const H = require('./acceptance/harness');
 const { nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
 const F = require('../public/forecast');
 
-const TRIP_LINK = { categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+// OD-062: the trip's purchases carry its tag. The one known by its category alone is played at the end.
+const TRIP_TAG = 7711;
+const TRIP_LINK = { tagId: TRIP_TAG, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
   effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' };
-const GIFT_LINK = { categoryId: 106, goalRef: { kind: 'commitment', id: 'gift' }, occurrenceDate: '2026-12-10',
+const GIFT_LINK = { tagId: TRIP_TAG, goalRef: { kind: 'commitment', id: 'gift' }, occurrenceDate: '2026-12-10',
   effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' };
 
 // A 600 trip (Nov 20, owner-confirmed Oct 12) and a 600 gift (Dec 10).
@@ -36,12 +38,9 @@ function world(savings, purchases, { links = [TRIP_LINK], settled = true } = {})
   w.savingsPool = {};
   w.links = [...links];
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
-    ...purchases.map(p => H.lm({ date: '2026-10-12', category: 'Trip', payee: 'Invented airline', ...p }))];
+    ...purchases.map(p => H.lm({ date: '2026-10-12', category: 'Trip', payee: 'Invented airline', tagIds: [TRIP_TAG], ...p }))];
+  w.tags = [{ id: TRIP_TAG, name: 'Invented trip tag' }];
   if (purchases.length === 2 && purchases[0].amount > 0 && purchases[1].amount < 0) {
-    const { categoryId, ...tagLink } = TRIP_LINK;
-    w.tags = [{ id: 7711, name: 'Invented trip tag' }];
-    w.links.push({ ...tagLink, tagId: 7711 });
-    w.transactions[1].tag_ids = [7711];
     w.transactions.push(nativeRefundGroup(w.transactions.slice(1)));
   }
   return w;
@@ -108,11 +107,16 @@ unknown('pending linked Savings debit', world(500, [{ amount: 500, account: 'sav
 unknown('chequing-only linked debit', world(1000, [{ amount: 500, account: 'chequing-b' }]));
 unknown('held reserve (not the item\'s pool account) linked debit', world(1000, [{ amount: 500, account: 'savings-dont-touch' }]));
 unknown('Savings and chequing debits together', world(700, [{ amount: 300, account: 'savings' }, { amount: 200, account: 'chequing-b' }]));
-unknown('ambiguous link (one category names two occurrences)', world(500, [{ amount: 500, account: 'savings' }], { links: [TRIP_LINK, GIFT_LINK] }));
+unknown('ambiguous link (one tag names two occurrences)', world(500, [{ amount: 500, account: 'savings' }], { links: [TRIP_LINK, GIFT_LINK] }));
 {
   const w = world(500, [{ amount: 500, account: 'savings' }]);
   w.coverage = { complete: false, hasMore: true };
   unknown('incomplete transaction history', w);
+}
+// Only the category ties the debit to the trip: it is not the trip's spending (OD-062), so it proves no Paid amount.
+{
+  const { tagId, ...byCategory } = TRIP_LINK;
+  unknown('Savings debit without the tag', world(500, [{ amount: 500, account: 'savings', tagIds: [] }], { links: [TRIP_LINK, { ...byCategory, categoryId: 106 }] }));
 }
 // An owner-stated amount beside the transaction with no evidenced overlap.
 unknown('owner amount with unknown overlap', world(500, [{ amount: 500, account: 'savings' }]),

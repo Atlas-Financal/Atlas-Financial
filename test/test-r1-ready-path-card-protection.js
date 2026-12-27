@@ -64,7 +64,7 @@ function build(c = {}) {
     x.plan.savingsEarmarks.history = [{ revision: 1, confirmedAt: '2026-10-01', source: 'Invented anchor confirmation',
       pools: [{ poolId: 'club-pool', allocations: [] }, { poolId: 'home-pool', allocations: [] }] }];
     if (c.link === true) P.savingsLinks = { source: 'provider-observe:lunchmoney', mode: 'foundation', asOf: x.asOf,
-      version: 1, anchorRevision: 1, links: [{ ref: 'link-1', type: 'category', goalRef: { kind: 'commitment', id: 'a' },
+      version: 1, anchorRevision: 1, links: [{ ref: 'link-1', type: c.tag ? 'tag' : 'category', goalRef: { kind: 'commitment', id: 'a' },
         occurrenceDate: '2026-12-18', effectiveFrom: '2026-10-02', effectiveThrough: '2026-12-31' },
         ...(c.refund ? [{ ref: 'link-2', type: 'tag', goalRef: { kind: 'commitment', id: 'a' },
           occurrenceDate: '2026-12-18', effectiveFrom: '2026-10-02', effectiveThrough: '2026-12-31' }] : [])],
@@ -448,6 +448,7 @@ test('a represented bill naming a transaction absent from the packet is untraced
 // With P the card obligation still owed from Bills and N the item's net:
 //   Budget chain = ledger(P) (unchanged hand ledger above);
 //   Savings closes 119, 1199 - P, 2199 - P, 2199 - P, 699 - P + N.
+// OD-062 (#2527): N counts purchases with the goal's own tag only. With the category link alone N = 0 and goal a still needs 1500.
 // Guard (owner fact: Savings pays the card): while any of the item's card
 // charge is still owed, the dependent Savings allocation is withheld and the
 // known stock stays visible; the Budget chain is unchanged.
@@ -492,7 +493,10 @@ test('A4b: an unpaid item card purchase is withheld once by the card; Savings is
 test('A4b: paid from Bills, the same item purchase reaches the same position (settlement moves nothing twice)', () => {
   const a = run({ purchase: 42.5, pay: [42.5, [['cov-1', 42.5]]], link: true });
   assert.equal(cents(a.cardPurchaseCoverage.reservedCash), 0);
-  assertBudget(a, 42.5, 'linked paid'); assertItemSavings(a, 42.5, 42.5, 'linked paid');
+  assertBudget(a, 42.5, 'linked paid'); assertItemSavings(a, 42.5, 0, 'linked paid');
+  // The same purchase with the goal's tag is the goal's: it needs 1500 - 42.50 = 1457.50.
+  const tagged = run({ purchase: 42.5, pay: [42.5, [['cov-1', 42.5]]], link: true, tag: true }).savingsFunding.rows.find(r => r.key === 'commitment:a');
+  assert.deepEqual([cents(tagged.needed), cents(tagged.commitmentCost.confirmedLinkedPaid.amount)], [145750, 4250], 'tagged: the goal counts it once');
   // Partial backfill: 32.50 still owed to the card; same position.
   const part = run({ purchase: 42.5, pay: [10, [['cov-1', 10]]], link: true });
   assert.equal(cents(part.cardPurchaseCoverage.reservedCash), 3250);
@@ -617,5 +621,5 @@ test('aggregate rule: an item card purchase is deducted once by its item term, p
   assert.equal(cents(terms.budgetHold), 4250, 'the household hold deducts it once');
   const paid = run({ purchase: 42.5, unrecorded: 42.5, link: true, aggregate: true });
   assert.equal(cents(paid.cardPurchaseCoverage.reservedCash), 0);
-  assertBudget(paid, 42.5, 'aggregate linked paid'); assertItemSavings(paid, 42.5, 42.5, 'aggregate linked paid');
+  assertBudget(paid, 42.5, 'aggregate linked paid'); assertItemSavings(paid, 42.5, 0, 'aggregate linked paid');
 });
