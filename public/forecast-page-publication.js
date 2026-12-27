@@ -1321,7 +1321,9 @@
         || packet.savingsMovementUnconfirmed?.length) return null;
     const dates = new Map(stock.balanceDates.map(row => [row.accountId, row.date]));
     if (dates.size !== stock.balanceDates.length || !dates.size) return null;
-    let margin = 0;
+    // Where earlier balances say how much this one can lack, that stands for its posted debits up to its own day.
+    const inDoubt = savingsLinkTarget.withdrawalsInDoubt(stock);
+    let margin = [...inDoubt.values()].reduce((sum, cents) => sum + cents, 0);
     for (const tx of packet.transactions) {
       const account = tx?.atlasAccountId || tx?.account || tx?.accountId;
       if (!dates.has(account)) {
@@ -1330,7 +1332,7 @@
       }
       const day = dates.get(account);
       if (!savingsDate(day) || !savingsDate(tx.date) || day < packet.coverageStart || !Number.isFinite(tx.amount)) return null;
-      if (tx.amount <= 0 || tx.date < day) continue;
+      if (tx.amount <= 0 || tx.date < day || inDoubt.has(account) && tx.date === day && tx.pending === false) continue;
       margin += savingsFigureCents(tx.amount);
     }
     return Number.isSafeInteger(margin) && margin > 0 ? margin : null;
