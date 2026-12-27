@@ -600,7 +600,7 @@
       lookalikeTwin: tx => !!(tx && tx.pending === true && tx.id != null && lookalikeIds.has(String(tx.id))),
       // The one hold/release decision (pendingHoldReleases): both legs are left off the card's rows and Spent.
       holdReleaseLeg: tx => pendingHoldReleaseLeg(tx, packet), hasExplicitFuelEvidence, isConfirmedFuelMerchant,
-      otherChargeCounted: tx => opts.otherCardCharges?.has(tx) === true,
+      otherChargeCounted: tx => opts.otherCardCharges?.has(tx) === true || noRowChargeReturned(tx, plan, packet, asOf, opts),
       classify: (tx, selectedPlan) => classifyCurrentPeriodTransaction(tx, selectedPlan,
         Object.assign({}, opts, { currentPeriodActuals: packet, useActuals: true })),
       // CORE1-r4 R41 (TL rulings D1-D4): the household budget's own rows for the current spending cycle (each transaction with the
@@ -12595,7 +12595,7 @@
         const share = groupedRefundShare(tx, packet, plan, classifyOpts), shown = share ? -share.matched : amount, linked = linkedCategoryRefund(tx, cls, plan, classifyOpts), refundCat = share && share.matched <= 0 ? null : linked; if (linked && share && share.excess > 0) opts.recordBudgetGroupToConfirm?.(share.parent, visibleCategories.has(linked) ? { atlasRow: linked } : confirmationResult('no-row-category-refund'), tx, false); // unmatched part: existing To confirm
         // CORE1-r4 R23 (M1): an unlinked posted merchant credit of one named category joins it, up to its posted spend, as a
         // ledger-linked refund does. Any excess stays out (listed on its own by the waterfall).
-        const ownerCredit = !linked && !share ? ownerCategoryCreditShare(tx, packet, plan, opts, windowStart, through) : null;
+        const ownerCredit = !linked && !(share && share.matched > 0) ? ownerCategoryCreditShare(tx, packet, plan, opts, windowStart, through) : null;
         if (ownerCredit && ownerCredit.matched > 0) {
           addSupportingRow(tx, visibleCategories.has(ownerCredit.category)
             ? Object.assign(spendResult(ownerCredit.category, 'category-refund'), { direction: 'refund' })
@@ -14080,7 +14080,7 @@
   const {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare, lineOfCreditPayments,
+    ownerCategoryCreditShare, lineOfCreditPayments, noRowChargeReturned,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
   Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments });

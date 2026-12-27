@@ -9550,6 +9550,14 @@ function sanitizedCategoryDiscovery(rawCategories, rawBudgets, plan, mapDoc, asO
     if (collides) neutral.add(cat.id);
     kids.push(cat);
   }
+  // A spending category the ledger leaves out of its totals or its budget is not listed, but its purchases count in Other spending all the
+  // same: they carry its reference too, so a return is never matched to another category of the same name (#2591).
+  for (const cat of catalog.values()) {
+    if (cat.isGroup || cat.isIncome || eligible(cat) || planClaimed(cat) || !categoryLabelOk(cat.name) || MinimumCategory.categoryDebt(cat)) continue;
+    const known = cat.name.trim().toLowerCase();
+    if (configuredNames.nameOnly.has(known) || configuredNames.groupOwned.has(known) || !reachesOtherSpending(cat.name, plan, asOf)) continue;
+    refs.set(cat.id, categoryRefOf('category', cat.id));
+  }
   const usedGroups = new Set(kids.map(cat => cat.groupId).filter(id => id != null && groupEntries.has(id)));
   const hasChildren = new Set([...catalog.values()].filter(c => !c.isGroup && c.groupId != null).map(c => c.groupId));
   for (const [id, cat] of groupEntries) {
