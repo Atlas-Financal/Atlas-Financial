@@ -48,14 +48,19 @@ html.stack-view [data-boot-notice][data-force-refresh].is-loading {
 html.stack-view .stack-refresh-status { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
 html.stack-view .stack-refresh-status:empty { display: none; }
 /* The first-load and error screens own the viewport. A background
-   check leaves the usable Budget and its period buttons in reach. */
+   check leaves the usable Budget and its period buttons in reach: its notice lies over the foot of the screen, so nothing
+   on the page moves when it comes or goes (#2578), and an open sheet (z-index 30) covers it. */
 html.stack-view [data-boot-notice].note-box:not(.is-loading):not(.crit) {
-  position: static; inset: auto; z-index: auto; margin: 8px auto 0; width: 100%;
+  position: fixed; inset: auto 0 calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 20; margin: 0 auto; width: min(440px, calc(100% - 24px));
   padding: 6px 10px; flex-direction: row; flex-wrap: wrap; gap: 4px 12px;
   border-radius: 12px; background: var(--stack-panel); color: var(--stack-ink); font-size: 14px;
 }
 html.stack-view [data-boot-notice].note-box:not(.is-loading):not(.crit) > button {
   min-height: 44px; padding: 6px 12px;
+}
+/* The "Atlas update is available" notice stands at the same place (running-build.css): the refresh notice moves above it. */
+html.stack-view body:has(> .app-release-notice) [data-boot-notice].note-box:not(.is-loading):not(.crit) {
+  bottom: calc(170px + env(safe-area-inset-bottom, 0px));
 }
 html.stack-view .stack-payday-marker { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
 html.stack-view .stack-payday-marker:empty { display: none; }
