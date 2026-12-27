@@ -110,6 +110,15 @@ const cases = {
       await expect(s, writer, '2026-10-02', 12.1, still('travelvisa'), [1868, 900, 'complete-at-capture']);
     }
   },
+  async 'a last-day pending refund that re-posts unlinked: no wait, saved as before with it'() {
+    const pend = purchase(9304, 'chequing-b', '2026-10-01', -80, { pending: true, plaid: 'H7', until: at('2026-10-02', 13) });
+    const post = purchase(9305, 'chequing-b', '2026-10-02', -80, { from: at('2026-10-03', 8), plaid: 'S7' });
+    for (const writer of writers) {
+      const s = household([...base, pend, post]);
+      await s.open(still('travelvisa'));
+      await expect(s, writer, '2026-10-02', 12.1, still('travelvisa'), [2028, 740, 'complete-at-capture']);
+    }
+  },
   async 'a pending purchase that shows up during the wait ends it, and is saved'() {
     const pend = purchase(9303, 'chequing-b', '2026-10-01', 80, { pending: true, plaid: 'H8', from: at('2026-10-03', 8) });
     for (const writer of writers) {
