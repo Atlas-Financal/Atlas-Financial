@@ -18,7 +18,7 @@ const paid = (amount, extra) => ['bills', amount, null, 'cash', extra], bought =
 const arrived = amount => ['card', -amount, null, 'credit', pending];
 const twin = [paid(25, { ...noted, ...pending, plaid_metadata: { transaction_id: 'p1' } }),
   paid(25, { ...noted, plaid_metadata: { transaction_id: 'p2', pending_transaction_id: 'p1' } })];
-// [name, rows, paid, total, the sheet's paid and still owing, Surplus]
+// [name, rows, paid, total, the sheet's paid and still owing, Surplus, the heading's paid where it is not the row's]
 const cases = [
   ['20 pending, nothing bought', [paid(20, { ...noted, ...pending })], 20, 25, 20, 5, 825],
   ['25 pending, nothing bought', [paid(25, { ...noted, ...pending })], 25, 25, 25, 0, 825],
@@ -31,9 +31,9 @@ const cases = [
   ['25 pending and its posted twin, 80 bought', [bought, ...twin], 25, 80, 25, 55, 850],
   ['25 posted, 80 bought', [bought, paid(25, noted)], 25, 80, 25, 55, 850],
   ['the pending payment is gone again', [bought], 0, 80, 0, 80, 850],
-  // Nothing names the card: the row claims no payment.
-  ['no note, bank text only', [bought, paid(105, pending)], 0, 80, 0, 80],
-  ['no note, with a pending receipt of the same amount', [bought, paid(105, pending), arrived(105)], 0, 80, null, null],
+  // Nothing names the card: the row claims no payment. The heading counts it and Surplus gives it whole, once: 1,000 - 150 - 105 = 745 (#2528).
+  ['no note, bank text only', [bought, paid(105, pending)], 0, 80, 0, 80, 745, 105],
+  ['no note, with a pending receipt of the same amount', [bought, paid(105, pending), arrived(105)], 0, 80, null, null, 745, 105],
 ];
 const find = (node, depth = 0) => {
   if (!node || typeof node !== 'object' || depth > 6) return null;
@@ -44,7 +44,7 @@ const find = (node, depth = 0) => {
 const money = text => (text.includes('$') ? Number(text.replace(/[$,]/g, '')) : null);
 
 (async () => {
-  for (const [name, rows, sent, total, sheetPaid, owing, surplus] of cases) {
+  for (const [name, rows, sent, total, sheetPaid, owing, surplus, headed = sent] of cases) {
     const input = world(rows, { edit(w) {
       // The bank's card balance already has what is posted, never what is pending.
       w.payload.accounts[3].balance = 400 + rows.filter(row => row[0] === 'card' && !row[4].is_pending).reduce((sum, row) => sum + row[1], 0);
@@ -55,7 +55,7 @@ const money = text => (text.includes('$') ? Number(text.replace(/[$,]/g, '')) : 
     const view = ctx.recommendation.payPeriodViews.find(row => row.role === 'active'), credit = view.stackSummary.credit;
     const line = credit.lines.find(row => row.id === 'travelvisa');
     assert.deepEqual([line.creditRow.paid, line.creditRow.total], [sent, total], name + ': the row');
-    assert.deepEqual([credit.totals.rowTotals.paid, credit.totals.rowTotals.total], [sent, total], name + ': the heading');
+    assert.deepEqual([credit.totals.rowTotals.paid, credit.totals.rowTotals.total], [headed, total], name + ': the heading');
     assert.ok(stripMarkup(page.blockHtml('credit')).replace(/\s+/g, ' ').includes(`$${sent} / $${total}`), name + ': printed');
     const sheet = page.sandbox.StackSheet.html(ctx, 'card:travelvisa');
     const cell = label => {
