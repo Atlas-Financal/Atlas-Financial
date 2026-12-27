@@ -102,6 +102,13 @@ const CASES = {
     await w.overtaken(at(LATER, '18:00:00'), answer(at(DAY, '17:55:00'), 1200), () => w.assistant(at(LATER, '18:00:30'), 'failure'));
     dated((await w.open(at(LATER, '18:02:00'))).first, DAY, 1200, 'the page');
   },
+  // The slow answer lists no row at all, although the page before it had some: that is no reading (#2558, test-empty-list-is-no-reading.js).
+  async 'an overtaken empty list is not kept'(w) {
+    w.other.payload(answer(at('2026-08-18', '17:55:00'), 1100));
+    dated((await w.open(at(LATER, '12:00:00'), { force: true })).last, '2026-08-18', 1100, 'before');
+    await w.overtaken(at(LATER, '18:00:00'), { ...answer(at(DAY, '17:55:00'), 1200), transactions: [] }, () => w.assistant(at(LATER, '18:00:30'), 'failure'));
+    dated((await w.open(at(LATER, '18:02:00'))).first, '2026-08-18', 1100, 'the page');
+  },
   // The other reading is complete and of today: the slow one never stands before it, and is not kept behind it either.
   async 'a complete newer reading stays'(w) {
     await w.overtaken(at(LATER, '18:00:00'), answer(at(DAY, '17:55:00'), 1200), () => w.assistant(at(LATER, '18:00:30'), 'ok', answer(at(LATER, '17:59:00'), 1300)));
