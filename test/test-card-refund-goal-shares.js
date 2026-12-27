@@ -35,7 +35,7 @@ original.tag_ids = [7711];
 const returned = H.lm({ date: '2026-10-12', amount: -20, category: 'Trip', ...onCard, payee: 'Invented airline' });
 w.transactions = [
   H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
-  H.lm({ date: '2026-10-10', amount: 150, category: 'Trip', account: 'savings', payee: 'Invented airline' }),
+  H.lm({ date: '2026-10-10', amount: 150, category: 'Trip', account: 'savings', payee: 'Invented airline', tagIds: [7711] }),
   original,
   H.lm({ date: '2026-10-13', amount: 60, account: 'savings', payee: 'Invented card payment', category: 'Transfer',
     raw: { category_name: 'Credit Card Payment' } }),

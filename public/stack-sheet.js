@@ -205,17 +205,8 @@
   function savingsHtml(item, v) {
     const F = ctx.Forecast, overlay = ctx.data?.liveOverlay;
     const asOf = F?.budgetAsOf(ctx.data);
-    // CORE1-r4 R17 (G1): the goal's category-only purchases join its list and Spent (display only). A withheld tagged tally stays
-    // withheld; a known one adds them; a goal with no tagged tally shows them alone.
-    const spendOf = row => {
-      const spend = F?.savingsLinkTarget?.displaySpend(row, asOf, overlay);
-      const extra = F?.savingsLinkTarget?.categoryOnlySpend?.(row, ctx.data);
-      if (!extra || spend?.status === 'withheld' || spend?.retainedAsOf) return spend;
-      if (spend?.status === 'known' && num(spend.amount)) {
-        return { ...spend, amount: (Math.round(spend.amount * 100) + extra.cents) / 100, recon: [...(spend.recon || []), ...extra.recon] };
-      }
-      return spend?.status === 'known' ? spend : { status: 'known', amount: extra.cents / 100, recon: extra.recon };
-    };
+    // OD-062: Spent is the goal's tagged tally, the one figure its row and the assistant read too.
+    const spendOf = row => F?.savingsLinkTarget?.displaySpend(row, asOf, overlay);
     const displayName = tx => {
       const payee = tx.displayedPayee || tx.originalMerchant || '';
       const label = window.DisplayName ? window.DisplayName.displayName(tx, payee) : payee;

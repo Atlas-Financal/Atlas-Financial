@@ -14128,28 +14128,6 @@
     return { asOf, version: packet.savingsLinks.version, anchorRevision: packet.savingsLinks.anchorRevision, rows };
   };
   // Renderers may use a dated display row only to fill its own withheld tally.
-  // CORE1-r4 R17 (G1, display only): a goal's category-only members (linked by category, no goal tag), posted on or before asOf,
-  // for its sheet's list and Spent. They are ordinary spending, counted once there; nothing else reads this.
-  savingsLinkTarget.categoryOnlySpend = function (row, data) {
-    const plan = data?.plan, packet = data?.liveOverlay?.currentPeriodActuals, asOf = budgetAsOf(data);
-    if (!plan || !packet || !row || !savingsDate(asOf)) return null;
-    const spending = savingsItemMembership(plan, packet);
-    if (!spending) return null;
-    const members = new Set(row.members || [row.key]);
-    const txById = new Map((packet.transactions || []).filter(Boolean).map(tx => [String(tx.id), tx]));
-    const recon = [];
-    let cents = 0;
-    for (const [ref, member] of spending) {
-      if (!member || member.tagged === true || !members.has(member.occurrenceKey)) continue;
-      const tx = txById.get(String(ref));
-      if (!tx || tx.pending === true || !savingsDate(tx.date) || tx.date > asOf) continue;
-      const amount = savingsCents(tx.amount, true);
-      if (!Number.isSafeInteger(amount)) return null;
-      cents += amount;
-      recon.push({ id: tx.id, date: tx.date, amount: amount / 100, pending: false, ...reconTxFrom(tx, null, { displayIdentityOnly: true }) });
-    }
-    return recon.length ? { cents, recon } : null;
-  };
   savingsLinkTarget.displaySpend = function (row, asOf, overlay) {
     const current = row?.commitmentCost?.taggedSpend;
     const retained = overlay?.retainedSavingsSpend;

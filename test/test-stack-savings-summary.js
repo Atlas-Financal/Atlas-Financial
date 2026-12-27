@@ -429,9 +429,9 @@ console.log('7. The card pours the reported total as is (owner ruling, Dale 2026
   // my savings account. That's it. ... Savings amount. Funds. Every savings item in order." The card pours the
   // reported total of both savings accounts as reported, nearest due first, and adds none of the Savings
   // allocator's holds; the allocator's own figures keep them. Hand-derived on the invented world of
-  // test-savings-dated-balance-item-liability: a 600 trip due Nov 20 (linked to the Trip category) and a 600 gift
+  // test-savings-dated-balance-item-liability: a 600 trip due Nov 20 (its purchases carry its tag, OD-062) and a 600 gift
   // due Dec 10, as of Oct 14.
-  const TRIP_LINK = { categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+  const TRIP_LINK = { tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
     effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' };
   const linked = (savings, balanceDate, purchases, { card = false } = {}) => {
     const w = H.baseWorld();
@@ -443,9 +443,11 @@ console.log('7. The card pours the reported total as is (owner ruling, Dale 2026
       { id: 'gift', label: 'Invented gift', date: '2026-12-10', amount: 600, confidence: 'confirmed', sinkingFund: true },
     ];
     w.savingsPool = {};
-    w.links = [TRIP_LINK];
+    const { tagId, ...byCategory } = TRIP_LINK;
+    w.links = [TRIP_LINK, { ...byCategory, categoryId: 106 }];
+    w.tags = [{ id: 201, name: 'Invented trip' }];
     w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
-      ...purchases.map(p => H.lm({ category: 'Trip', payee: 'Invented airline', ...p }))];
+      ...purchases.map(p => H.lm({ category: 'Trip', payee: 'Invented airline', tagIds: [201], ...p }))];
     if (card) {
       w.accounts.push({ id: 'travelvisa', providerId: 9004, role: 'revolving-credit', collection: 'debts', label: 'Invented card', value: 0 });
       w.debts = [{ id: 'travelvisa', label: 'Invented card', structure: 'Revolving', secured: false, balance: 0,
@@ -473,12 +475,12 @@ console.log('7. The card pours the reported total as is (owner ruling, Dale 2026
     && dated.s.totals.balance === 1000 && dated.s.totals.unallocated === 0 && dated.s.items.every(x => x.trust === 'estimated'),
     'a later purchase from Savings: dated reported balance stays intact; the pour cannot use cash already withdrawn',
     JSON.stringify(pick(dated.s)));
-  // (a) An unpaid card charge of 500 for the trip: its need is 100, and the allocator withholds its own Saved. The card
-  // pours the reported total as is: trip 100, gift 600, 300 left.
-  const unpaid = engine(shipped, linked(1000, '2026-10-10', [{ date: '2026-10-11', amount: 500, account: 'travelvisa', providerAccountId: 9004 }], { card: true }));
+  // (a) An unpaid card charge of 500 in the trip's category, without its tag: the allocator withholds its own Saved. The card
+  // pours the reported total as is. The 500 is not the trip's (OD-062, #2527), so the trip needs 600 and the gift gets 400.
+  const unpaid = engine(shipped, linked(1000, '2026-10-10', [{ date: '2026-10-11', amount: 500, account: 'travelvisa', providerAccountId: 9004, tagIds: [] }], { card: true }));
   ok(unpaid.sf.goalAllocation.status === 'unavailable'
-    && JSON.stringify(goals(unpaid.s)) === JSON.stringify([['commitment:trip', 100, 100], ['commitment:gift', 600, 600]])
-    && unpaid.s.totals.balance === 1000 && unpaid.s.totals.unallocated === 300,
+    && JSON.stringify(goals(unpaid.s)) === JSON.stringify([['commitment:trip', 600, 600], ['commitment:gift', 400, 600]])
+    && unpaid.s.totals.balance === 1000 && unpaid.s.totals.unallocated === 0,
     '(a) an unpaid card charge for a goal: the allocator withholds, the card pours the reported total as is', JSON.stringify(pick(unpaid.s)));
   // (b) One transfer between the two savings accounts held in both reported balances (the repository's fixture:
   // pool A 100 dated 10-06, pool B 100 dated 10-08, a posted 100 transfer between them on 10-07). Hand value: the
