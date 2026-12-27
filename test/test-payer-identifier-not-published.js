@@ -80,5 +80,10 @@ function strings(root) {
   assert.equal(proof(surplus, structuredClone(surplus), credit({})), true);
   assert.equal(proof(surplus, structuredClone(surplus), credit({ payerCoverageRef: tx.coverageRef })), false);
   assert.equal(proof(surplus, structuredClone(surplus), credit({ amount: 21 })), false, 'and still refuses a wrong total');
+  // #2528: one the bank still shows as pending is in no list; the published pending total stands for it, to the cent.
+  const waiting = pendingUnassigned => ({ unconfirmedPayments: [], pendingUnassigned });
+  assert.equal(proof(surplus, structuredClone(surplus), waiting(20)), true);
+  for (const wrong of [21, 0, -20, undefined]) assert.equal(proof(surplus, structuredClone(surplus), waiting(wrong)), false);
+  assert.equal(proof(surplus, structuredClone(surplus), { ...credit({}), pendingUnassigned: 20 }), false, 'nor one payment as both');
   console.log('payer identifier not published: ok');
 })().catch(error => { console.error(error); process.exitCode = 1; });

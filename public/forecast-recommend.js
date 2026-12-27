@@ -2151,7 +2151,8 @@
       // low. Cash, the close, the chain past it and every permission stay withheld below.
       const unassignedAmount = unassigned && !competing && !cardUnknown && !scopedCardRefresh && !lagOpening && !scheduledUnknown
         && opts.operatingPlan !== 'unavailable' && period && !period.capturedClose
-        ? periodCardCreditByPeriod?.get(period)?.credit?.unconfirmedPayments.reduce((sum, p) => sum + (p.amount > 0 && !p.fromSavings ? p.amount : 0), 0) : null;
+        ? periodCardCreditByPeriod?.get(period)?.credit?.unconfirmedPayments.reduce((sum, p) => sum + (p.amount > 0 && !p.fromSavings ? p.amount : 0),
+          periodCardCreditByPeriod.get(period).credit.pendingUnassigned || 0) : null; // #2528: with one still pending
       const unassignedCents = Number.isFinite(unassignedAmount) && unassignedAmount >= 0 ? savingsCents(unassignedAmount, true) : null;
       const keptPlan = Number.isSafeInteger(unassignedCents) && Number.isFinite(period?.balanceAfterDeductions)
         && period.balanceAfterDeductionsTrust !== 'unavailable'

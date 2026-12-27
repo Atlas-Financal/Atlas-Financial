@@ -218,7 +218,8 @@
       const drawn = CardPeriodMovement.creditDisplayView(view)?.stackSummary?.credit;
       return { unnamed: unidentifiedPaymentCents(drawn),
         rows: spentRows.map(({ id, label, spent, recon }) => ({ id, label, spent, entries: (recon || []).filter(reconRowCounted).map(({ id, amount }) => ({ id, amount })) })),
-        credit: { paid: drawn?.totals?.rowTotals?.paid ?? null, rows: (drawn?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid, line.creditRow.total > (line.minimum?.amount || 0) ? line.creditRow.total : line.spent?.amount || 0, bought(line),
+        // `waits`: with a payment that names no card and is still pending (#2528).
+        credit: { ...(drawn?.pendingUnassigned > 0 ? { waits: true } : {}), paid: drawn?.totals?.rowTotals?.paid ?? null, rows: (drawn?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid, line.creditRow.total > (line.minimum?.amount || 0) ? line.creditRow.total : line.spent?.amount || 0, bought(line),
           line.id !== 'heloc' && line.minimumPaidBefore || 0]) } };
     };
     const whole = wholeOf(prior);
@@ -939,7 +940,8 @@
   // The Credit heading shows it all the same (`savingsToo`, Amendment 3.1-3).
   function unidentifiedPaymentCents(credit, savingsToo = false, view, opts) {
     const sum = rows => rows.filter(p => p?.amount > 0).reduce((total, p) => total + stackCents(p.amount), 0), rows = credit?.unconfirmedPayments || [];
-    const gross = (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(rows)) - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings)));
+    // #2528: with one the bank still shows as pending. Budget never holds that one.
+    const gross = (credit?.pendingUnassigned > 0 ? stackCents(credit.pendingUnassigned) : 0) + (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(rows)) - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings)));
     if (!(gross > 0) || !view?.lookback || view.capturedClose) return gross;
     // #2586. Other spending may have deducted this debit already. Follow the
     // payer's unique bank reference to the exact transaction Budget counted.
@@ -2454,7 +2456,9 @@
     const reads = finishedReads(view, opts), sum = read => read.rows.reduce((total, row) => total + row[1], 0);
     if (!reads.length || !Array.isArray(credit?.lines)) return credit;
     const now = reads.reduce((kept, read) => (sum(read) < sum(kept) ? kept : read)).credit;
-    const then = reads.flatMap(read => read.paid || []).filter(row => Date.parse(row.at) <= Date.parse(view.capturedClose.capturedAt)).pop()?.back;
+    const backs = reads.flatMap(read => read.paid || []), last = backs.filter(row => Date.parse(row.at) <= Date.parse(view.capturedClose.capturedAt)).length - 1;
+    // No close is saved while a payment without a card is pending (#2528): the first read without it is what the close was saved with.
+    const then = (backs[last]?.waits ? backs.slice(last).find(row => !row.waits) : backs[last])?.back;
     const today = new Map(now.rows.map(row => [row[0], row])), saved = new Map(then?.rows);
     // `early`: what an earlier period had already paid of the minimum. A read from before that was kept has the minimum in its total.
     const asked = ([id, , bought, early]) => Math.max(stackCents(bought), early === undefined ? 0 : (own.get(id) || 0) - stackCents(early));

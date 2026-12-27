@@ -447,7 +447,7 @@ function shownPosted(data, period) {
       // A sent e-transfer still pending is known too: if it leaves the list, the close waits as for a posted purchase.
       && (pendingCloseTransfer(row) || (row.savingsPostingEvidence === 'posted' && !classify.skipSplitParent(row, packet)
         && classify.householdBudgetSupportingSpendEligible(classify(row, data.plan, opts)))))
-    .map(row => [row.coverageRef, row.atlasAccountId, null, ...(pendingCloseTransfer(row) ? ['sent'] : [])]);
+    .map(row => [row.coverageRef, row.atlasAccountId, null, ...(pendingCloseTransfer.sentTransfer(row) ? ['sent'] : [])]);
 }
 
 // Each ended period keeps only references, their accounts and first misses. A newer whole picture
@@ -575,6 +575,7 @@ function joinClosedPeriods(picture, earlier) {
     return advancePurchaseCheck(period, before, current, picture.data);
   }).filter(Boolean);
   // A sent transfer gone from the list is missing for the page too: it keeps the period's last reading, or a dash.
+  // Not so a card payment without a card (#2528): it posts under a new id with no link, so the page lets go at once and only the save waits.
   const sent = latest && own.asOf <= Forecast.addDays(latest.end, CLOSE_WAIT_DAYS)
     ? (purchaseChecks.find(check => check.end === latest.end)?.posted || [])
       .filter(row => row[3] && row[2] && !own.present.has(row[0])).map(row => row[0]) : [];

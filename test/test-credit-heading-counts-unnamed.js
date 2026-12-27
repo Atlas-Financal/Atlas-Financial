@@ -1,5 +1,5 @@
 'use strict';
-/* A posted card payment no card is known for counts once in the paid side of both Credit headings (the Credit card and the Credit line of the income list),
+/* A card payment no card is known for, posted or (from Bills) still pending, counts once in the paid side of both Credit headings (the Credit card and the Credit line of the income list),
  * and stands on no card's row (Amendment 3.1-3; manual p. 11). Heading paid = the rows' paid + the unnamed payments. Nothing else reads it.
  *
  * Invented world (test/fixtures/card-coverage-aggregate-world.js, every card answers its bank): 60 bought on Travel Visa, minimums 25 on it and 25 on MBNA.
@@ -38,7 +38,7 @@ async function read(rows) {
     ['the 30 is noted later: it moves to the row, the heading stands', [sent(40, VISA), receipt(40), sent(30, VISA), receipt(30)], 70, 0],
     ['two of 30 on one day, neither noted: both count', [sent(30), sent(30)], 0, 60],
     ['30 from Weekly, not noted', [sent(30, null, 'weekly')], 0, 30],
-    ['30 still pending counts nowhere', [sent(30, null, 'bills', { is_pending: true, status: 'pending' })], 0, 0],
+    ['30 from Bills still pending counts from the first day (#2528)', [sent(30, null, 'bills', { is_pending: true, status: 'pending' })], 0, 30],
     ['cents', [sent(40.25, VISA), receipt(40.25), sent(29.4)], 40.25, 29.4]]) {
     const got = await read(rows), paid = Math.round((onRows + unnamed) * 100) / 100;
     same(got.rows, onRows, label + ', on the rows');
