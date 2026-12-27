@@ -618,7 +618,8 @@ in Render); merging it activates nothing.
   aborted at once.
   In-process, it shares the one-session gate with
   the archive read and the capture-on-refresh writer; when the session is busy,
-  the tick skips. While an attempt runs (at most a few minutes) the page's
+  or a refresh runs, the tick skips and looks again every 30 seconds until its
+  window closes. While an attempt runs (at most a few minutes) the page's
   archive read skips too.
 - It logs fixed codes only:
   `{"type":"period-history-auto-capture","closing":<code>,"provider":<bool>}`.
@@ -676,10 +677,18 @@ browser's `/data.json` as `periodHistory` whenever the archive database is
 configured. Any `ATLAS_PERIOD_HISTORY_CAPTURE` value but exactly `on` blocks every
 write to the archive and the saved picture, but not this read. Exactly `hold`
 blocks this read too: every past period is then shown as unavailable.
+The server starts one such read as it starts to listen, before anything else
+needs the archive, so that the first page after a restart has them (#2557).
 `withHistory()` never throws and never waits on the store. It serves the last
 completed read, or nothing, and starts one background read when that read is
 older than ten minutes. A failed or slow read serves the page exactly as it
 would be without history.
+
+When a save has added a record, or was cut short so that nobody can say, the
+list is read again at once, so that the next page has the saved period (#2513).
+That read waits for a running refresh and for whoever already waits for the
+archive's one session. If it fails, the page stays as it was and the next page
+asks again.
 
 Only the fields Forecast reprints leave the archive: the period, kind, capture
 time, as-of, closing state, plan basis, the policy fingerprint, and the
