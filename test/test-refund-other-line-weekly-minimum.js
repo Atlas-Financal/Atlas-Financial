@@ -103,9 +103,8 @@ const tests = {
     // 80 on card K cover its 25: 628 - 80 = 548.
     await finished([M, B, back(), groceries('cashback', '19', 80), ...sent(WEEKLY, 25, '28', 'cashback'), ...sent(WEEKLY, 42)], 548, { minimums: [['tdcc', 30, 42], ['cashback', 29, 25]] });
   },
-  async 'a purchase of the period before, already repaid by Bills, or too small to hold the minimum'() {
-    // It came off its own period. Repaid on its own, it changes nothing: 628. 5 of it still open: 30 + 5 hold 35 of the 42: 640 - 7 = 633.
-    await finished([groceries('tdcc', '10', 100), M, B, back(), ...sent(BILLS, 100, '19'), ...sent(WEEKLY, 42)], 628);
+  async 'a purchase of the period before, too small to hold the minimum'() {
+    // It came off its own period. 5 of it still open: 30 + 5 hold 35 of the 42: 640 - 7 = 633.
     await finished([groceries('tdcc', '10', 5), M, B, back(), ...sent(WEEKLY, 42)], 633);
   },
   // From here on right before the cure as well, and it has to stay so.
@@ -134,6 +133,17 @@ const tests = {
     // 100 of Dec 10 came off its own period and is still on the card: the 42 repays that, nothing more comes off. 670 - 30 = 640.
     await finished([groceries('tdcc', '10', 100), M, B, back(), ...sent(WEEKLY, 42)], 640);
     await finished([groceries('tdcc', '10', 100), M, B, back(), ...sent(BILLS, 42)], 640);
+  },
+  async 'control: Bills repaid a purchase of the period before, and met the minimum with it'() {
+    // 100 of Dec 10 came off its own period. The 100 from Bills repays it and meets the 42 (#2525): only the 30 come off, 670 - 30 = 640.
+    // What Weekly sends after that is no minimum any more, and Weekly's own extra takes nothing off: 640 still. It was 628 before #2525,
+    // when the minimum came off beside the older purchase. The same household that bought 30 and returned nothing reads the same.
+    const older = [groceries('tdcc', '10', 100), ...sent(BILLS, 100, '19'), M], bought = groceries('tdcc', '19', 30);
+    await finished([...older, B, back()], 640);
+    await finished([...older, B, back(), ...sent(WEEKLY, 42)], 640);
+    await finished([...older, bought, ...sent(WEEKLY, 42)], 640);
+    // 42 more from Bills is Bills' own money: 142 sent for 100 + 30, 12 beyond: 628.
+    await finished([...older, B, back(), ...sent(BILLS, 42)], 628);
   },
   async 'control: a pending purchase that posts is counted for the card too'() {
     // 150 - 120 + 40 = 70 on the card: 670 - 70 = 600.
