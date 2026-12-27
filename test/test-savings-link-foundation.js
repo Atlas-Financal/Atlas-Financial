@@ -337,11 +337,11 @@ for (const mutate of [
   assert.equal(transferView.savingsFunding.rows.find(row => row.savingsLinks).savingsLinks.evidence[0].reason, 'nonconsumption',
     'the detail must preserve the reason a matched transfer remains unresolved');
   // Spending can follow one exact tag while unresolved settlement still
-  // withholds the need and dependent share for each item it touches.
+  // withholds the need and dependent share for each item whose own tag it touches (OD-062: a category alone touches no goal).
   const near = 'near@2026-10-21';
   const far = 'far@2026-10-28';
   for (const [mutate, kind, occurrenceKey, unknown] of [
-    [x => { x.map.savingsLinks.links[1] = link('tag', 'far', '2026-10-28'); }, 'savings-item', far, [near, far]],
+    [x => { x.map.savingsLinks.links[1] = link('tag', 'far', '2026-10-28'); }, 'savings-item', far, [far]],
     [x => { x.payload.transactions = [raw({ kind: 'transfer' })]; }, 'transfer', null, [near]],
     [x => { x.map.savingsLinks.anchorRevision = 2; }, 'savings-item', near, [near]],
     [x => {

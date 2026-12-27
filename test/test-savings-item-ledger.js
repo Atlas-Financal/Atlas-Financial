@@ -571,8 +571,9 @@ for (const [mutate, items, unknown, label] of [
     [['home-cost@2026-10-25', 24, 24], ['far@2026-10-28', 170, 95]], [],
     'settled item: late spend is the item\'s; far receives 119 - 24 = 95'],
   [x => { x.map.savingsLinks.links = [link('category'), link('category', 'far', '2026-10-28')]; },
-    [['home-cost@2026-10-25', 24, null]], [['near@2026-10-21', null], ['far@2026-10-28', null]],
-    'one category on two items: both Unknown, no guess'],
+    // OD-062 (#2527): neither goal is linked by its tag, so the 12.34 is neither's: 60 + 24 are due first and far receives 119 - 84 = 35.
+    [['near@2026-10-21', 60, 60], ['home-cost@2026-10-25', 24, 24], ['far@2026-10-28', 170, 35]], [],
+    'one category on two items: an untagged purchase is neither\'s, no guess'],
 ]) {
   const x = fixture(); mutate(x);
   const enabled = observe(x), a = live(x, enabled);
