@@ -50,6 +50,7 @@ async function run(browser) {
 }
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH });
-  try { await run(browser); } finally { await browser.close(); }
-  console.log('PASS the page-day notice is readable');
+  // The page's other notice, the one a refresh shows: it moves nothing on the page (#2578).
+  try { await run(browser); await require('./browser-refresh-no-page-jump').run(browser); } finally { await browser.close(); }
+  console.log('PASS the page-day notice is readable, and the refresh notice moves nothing');
 })().catch(error => { console.error(error); process.exitCode = 1; });
