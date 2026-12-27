@@ -351,7 +351,7 @@ if (!isMainThread) {
       forceRefresh: options.forceRefresh === true || afterSave?.options.forceRefresh === true } };
   }
   const noRoom = () => active.size >= MAX_ACTIVE_LIVE_REFRESHES || saves.finishingSave() !== null;
-  const root = path.resolve(__dirname, '..') + path.sep;
+  const root = path.resolve(__dirname, '..') + path.sep, libraries = path.join(root, 'node_modules') + path.sep;
   // Private process-local identity only. Never log a key, environment or input.
   const keySalt = crypto.randomBytes(32);
   const active = new Set();
@@ -430,7 +430,9 @@ if (!isMainThread) {
 
   function financialDay() { return Forecast.financialDate(new Date(Date.now()).toISOString()); }
   function jobKey(canonical, env, metadata = { readable: true }) {
-    const runtime = Object.keys(require.cache).filter(file => file.startsWith(root))
+    // Without the libraries: no figure is made with one, the refresh worker loads none, and the server loads some only at a
+    // first use (the text reader of a sign-in or a speed report). Counted, that first use would look like a changed program.
+    const runtime = Object.keys(require.cache).filter(file => file.startsWith(root) && !file.startsWith(libraries))
       .sort().map(file => fileRevision(file, metadata));
     const files = [Observer.DEFAULT_IDENTITY, Observer.DEFAULT_MAP, Observer.LOCAL_MAP,
       env[Observer.MAP_PATH_ENV] && path.resolve(env[Observer.MAP_PATH_ENV]),
