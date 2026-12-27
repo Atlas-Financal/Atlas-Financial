@@ -13,7 +13,7 @@
   BILLS_ACCOUNT_ID, openingMayHoldSameDayCash, paydayPairs, CALENDAR_PERIOD_BUDGET_IDS, CARD_CLOSE_REASONS, CARD_MATCH_UNKNOWN_TEXT, CardMinimumContract, CardPeriodMovement, DALE_PAYROLL_REGIME_FROM,
   DEFAULT_VIEW_BUDGET_LABELS, FUTURE_OTHER_SPEND_LABEL, HOUSEHOLD_CHEQUING_IDS, paydayTransferSurplus, LUNCH_MONEY_BUDGET_CARRIED,
   OTHER_SPENDING_ID, OTHER_SPEND_ID, SHOPPING_ROW_ID, actualsCoverageState, addDays, applyFutureTimelineDaleIncome,
-  applyHistoricalObservedAmount, attachCardMatchingChain, attachPaydayCarryover, bigPurchasesGlance,
+  applyHistoricalObservedAmount, attachCardMatchingChain, attachPaydayCarryover, besideBudget, bigPurchasesGlance,
   billAssignedAmount, billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billNeedsDate,
   billOccurrenceRequirementUnknown, billOffPaydayWaterfall, billPricedPerOccurrence, billRowsAmountUnknown,
   billsAccountPeriodBalance, incomeDepositAccountId, budgetAllowanceDays, budgetTargetNeverSet, budgetRowRemaining, budgetSavingsCashSeed, calendarBillSections,
@@ -2467,6 +2467,10 @@
         ? roundCent(Math.max(0, availableRemainder)) : null;
       let extraAllocated = 0;
       let extraDebt;
+      // #2604, #2616: the Surplus comes down by this figure later (deductLinkedPendingBillAhead), so nothing is proposed out of it here.
+      const householdBudget = planUnavailable ? [] : displayBudgetItems();
+      const beside = !lookback && !planUnavailable && afterHouseholdBudget != null
+        ? besideBudget({ role, start: window.start, end: window.end, householdBudget }, plan, asOf, opts) : 0;
       // Amendment 3.3, decision 4: an unidentified credit into Bills pays no extra debt and carries or sweeps no cash, in any period.
       const unidentifiedCredit = !lookback && cardCoverage.unidentifiedReturn === true;
       if (planUnavailable || (!lookback && (cardCoverage.status === 'unavailable' || unidentifiedCredit || annualSavingsUnknown))) {
@@ -2480,7 +2484,7 @@
         };
       } else {
         if (!lookback && afterHouseholdBudget != null) {
-          const room = roundCent(Math.max(0, afterHouseholdBudget - buffer - annualSavingsNeed));
+          const room = roundCent(Math.max(0, afterHouseholdBudget - beside - buffer - annualSavingsNeed));
           const heldCardMinimums = billLoadParts && billLoadParts.rows
             ? billLoadParts.rows.filter(mark => mark && mark.part === 'cardMinimum' && mark.debtId
               && mark.row && mark.row.settlement !== 'represented')
@@ -2506,7 +2510,7 @@
       const afterDebtRepayment = afterHouseholdBudget != null && extraDebt.allocated != null
         ? roundCent(afterHouseholdBudget - extraAllocated) : null;
       const purchaseRoom = !lookback && afterDebtRepayment != null
-        ? roundCent(Math.max(0, afterDebtRepayment - buffer - annualSavingsNeed)) : 0;
+        ? roundCent(Math.max(0, afterDebtRepayment - beside - buffer - annualSavingsNeed)) : 0;
       const purchases = calendarPeriodPurchases(plans, purchaseRoom, role);
       const afterBigPurchases = afterDebtRepayment != null
         ? roundCent(afterDebtRepayment - purchases.taken) : null;
@@ -2826,7 +2830,7 @@
         afterRemainingBills,
         afterBills,
         afterBillsTrust,
-        householdBudget: planUnavailable ? [] : displayBudgetItems(),
+        householdBudget,
         // Savings audit (PR 1): display only. Already in observed Savings;
         // not in budgetHold, Balance After Deductions, the close or the sweep.
         ...(!planUnavailable && budget.savingsPaid ? { savingsPaidSpending: budget.savingsPaid } : {}),
@@ -3512,11 +3516,14 @@
       const from = p.start < asOf ? asOf : p.start;
       // Monotonic pennies preserve the exact period allowance, including
       // alternating category targets, without a daily rounding remainder.
-      budgetAllowanceDays(daily, from, p.end, allowance, p.bills);
+      // #2604, #2616: the Surplus comes down by this figure later (deductLinkedPendingBillAhead). Off the cash walk and the capacity alike,
+      // so the planned costs are funded from the Surplus and the two still reconcile.
+      const beside = p.start >= asOf ? besideBudget(p, plan, asOf, opts) : 0;
+      budgetAllowanceDays(daily, from, p.end, allowance + beside, p.bills);
       for (const row of p.income || []) {
         if (row.date >= asOf && row.date <= end) incomes.set(row.id + '@' + row.date, row);
       }
-      if (p.start >= asOf) basis.set(p.start, { end: p.end, capacity: p.balanceAfterDeductions, period: p });
+      if (p.start >= asOf) basis.set(p.start, { end: p.end, capacity: roundCent(p.balanceAfterDeductions - beside), period: p, beside });
     }
     for (let d = asOf; d <= end; d = addDays(d, 1)) {
       if (!daily.has(d)) return unavailable('The Budget cash-walk coverage is incomplete.',
@@ -3623,7 +3630,7 @@
           // Even on payday, observed consumption has already happened. Do
           // not replay it, or add today's scheduled salary to observed cash.
           const remaining = cardRemaining != null ? cardRemaining / 100
-            : roundCent(currentItems.reduce((s, r) => s + heldRemainder(r), 0));
+            : roundCent(currentItems.reduce((s, r) => s + heldRemainder(r), 0) + besideBudget(current, plan, asOf, opts));
           const forwardDaily = new Map(daily);
           budgetAllowanceDays(forwardDaily, asOf, current.end, remaining, current.bills);
           const forwardOpts = Object.assign({}, walkOpts, {
@@ -3764,11 +3771,11 @@
           // of new income and not evidence of an actual savings withdrawal.
           billPaymentsAlreadyDeducted: b.billPayments,
           proposedFundingForBillPayments: billConsumption,
-          afterProposedFunding: roundCent(b.period.balanceAfterDeductions - row.contribution + billConsumption
+          afterProposedFunding: roundCent(b.period.balanceAfterDeductions - row.contribution + billConsumption - b.beside
             + row.payments.filter(r => b.billPaymentIds.includes(r.id)).reduce((sum, r) => sum + (r.reserveFunded || 0), 0)),
           projectedPayments: row.payments,
           capacity: b.capacity,
-          operatingPeriodSurplus: b.period.balanceAfterDeductions,
+          operatingPeriodSurplus: roundCent(b.period.balanceAfterDeductions - b.beside),
           unscheduled: seq.filter(c => !schedule.costs.some(cost => cost.id === c.id)).map(c => Object.assign({
             id: c.id, label: c.label,
             confidence: confidenceOrEstimated(c.confidence), date: c.date || null, when: c.when || null,

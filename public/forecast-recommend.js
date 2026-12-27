@@ -18,7 +18,7 @@
   publishBudgetPeriodFundingCore, savingsClosingWalks, cashAssessmentByPeriod, laggedPeriodTerms, planTermsUnderHold, billsAccountReadingByPublication,
   BILLS_ACCOUNT_ID, CALENDAR_MONTH_DAYS, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_ESTIMATE_CAUSE, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
   DALE_PAYROLL_REGIME_FROM, EPSILON, EXTRA_FACILITY_HEADROOM, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
-  REFUND_LABELS, actualsCoverageState, addDays, cardMinimumPaidFrom, applyCapturedPeriodHistory, assetRows, atLeast, below,
+  REFUND_LABELS, actualsCoverageState, addDays, cardMinimumPaidFrom, applyCapturedPeriodHistory, assetRows, atLeast, below, besideBudget,
   billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billOccurrenceCashAmount, billPaymentVerified, billScheduleDisplayTrust,
   billsAccountRowEstimated, budgetAllowanceDays, budgetBreakdown, budgetSavingsCashSeed, calendarBillSections, calendarIncomeSections,
   canAutoCoverOpeningGap, capturedHistoryRecords, cardCoverageNoAdvice, cardCoverageState, cardCoverageTrust, coverageRowCard,
@@ -1775,16 +1775,10 @@
     if (!result) return result;
     const sums = sumCategoryActuals(plan, asOf, null, opts);
     const ahead = roundCent(Number(sums.pendingLinkedBillAhead) || 0);
-    // TICKFAM6: the next-period opening also reads the ordinary pending spending of this cycle (pendingOpeningRows), which moves nothing else here.
-    if (!(ahead > 0) && !(Array.isArray(sums.pendingOpeningRows) && sums.pendingOpeningRows.length)) return result;
     const views = new Set([result.defaultView, ...(result.defaultView?.calendarPeriods || []), ...(result.payPeriodViews || []), result.nextPeriodView]);
-    for (const view of ahead > 0 ? views : []) {
-      if (!view || view.role !== 'active' || !Number.isFinite(view.plannedPeriodClose) || view.plannedPeriodCloseTerms?.pendingBillsHeldAhead != null) continue;
-      view.plannedPeriodClose = roundCent(view.plannedPeriodClose - ahead);
-      if (view.plannedPeriodCloseTerms) view.plannedPeriodCloseTerms = { ...view.plannedPeriodCloseTerms, pendingBillsHeldAhead: ahead };
-    }
-    // TICKFAM4 item 6: a pending household-cash debit dated after the as-of that matches no bill is spending of the cycle holding its OWN date: that
-    // view's Surplus chain is lower by it (the active view's planned close was lowered above, for any cycle, as the cash has left). Never raises a figure.
+    // TICKFAM4 item 6: a pending household-cash debit dated after the as-of that matches no bill is spending of the cycle holding its OWN date.
+    // #2604, #2616: inside that cycle's Budget, so its view is lower only by what comes off beside the Budget hold (besideBudget); the active
+    // view's planned close also by the rest of `ahead`, for any cycle, as that cash has left. Never raises a figure.
     const rows = Array.isArray(sums.pendingSpendAheadRows) ? sums.pendingSpendAheadRows : [];
     const chain = ['balanceAfterDeductions', 'predictedEndingBalance', 'afterRemainingBills', 'afterBills', 'afterHouseholdBudget', 'afterDebtRepayment',
       'afterBigPurchases', 'projectedEnding'];
@@ -1792,12 +1786,19 @@
     for (const view of views) {
       if (!view || (view.role !== 'active' && view.role !== 'future') || !view.start || !view.end || view.pendingSpendHeldAhead != null) continue;
       const amt = roundCent(rows.filter(row => row.date >= view.start && row.date <= view.end).reduce((sum, row) => sum + row.amount, 0));
-      if (!(amt > 0)) continue;
-      view.pendingSpendHeldAhead = amt;
-      for (const key of chain) lower(view, key, amt);
-      for (const key of ['afterBills', 'afterHouseholdBudget', 'afterDebtRepayment', 'afterBigPurchases']) lower(view.leftover, key, amt);
-      lower(view.stackSummary && view.stackSummary.surplus, 'amount', amt);
-      lower(view.predictedEndingBalanceTerms, 'balanceAfterDeductions', amt);
+      const beside = besideBudget(view, plan, asOf, opts), close = roundCent(ahead - amt + beside);
+      if (view.role === 'active' && close > 0 && Number.isFinite(view.plannedPeriodClose) && view.plannedPeriodCloseTerms?.pendingBillsHeldAhead == null) {
+        view.plannedPeriodClose = roundCent(view.plannedPeriodClose - close);
+        if (view.plannedPeriodCloseTerms) view.plannedPeriodCloseTerms = { ...view.plannedPeriodCloseTerms, pendingBillsHeldAhead: close };
+      }
+      if (!(beside > 0)) continue;
+      view.pendingSpendHeldAhead = beside;
+      for (const key of chain) lower(view, key, beside);
+      for (const key of ['afterBills', 'afterHouseholdBudget', 'afterDebtRepayment', 'afterBigPurchases']) lower(view.leftover, key, beside);
+      lower(view.stackSummary && view.stackSummary.surplus, 'amount', beside);
+      const terms = view.predictedEndingBalanceTerms; // its own copy, and still adding up to the balance
+      if (Number.isFinite(terms?.balanceAfterDeductions)) view.predictedEndingBalanceTerms = { ...terms,
+        heldOutflowSpending: roundCent((terms.heldOutflowSpending || 0) + beside), balanceAfterDeductions: roundCent(terms.balanceAfterDeductions - beside) };
     }
     // TICKFAM5 (N1): the same pending debits have left cash that the next period's opening is read from (the master walk's cash on the next payday,
     // which holds no pending spending). The next-period panel opens lower by their total, once, whatever cycle each is dated in. Only ever lowers.

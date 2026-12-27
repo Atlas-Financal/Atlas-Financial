@@ -354,6 +354,46 @@
   // SEAM1 (Amendment 3.1-2): the active period's plan terms kept by recommend when a hold withholds the
   // cash terms. Read only to publish the supported deduction lines; never a Surplus amount on its own.
   const planTermsUnderHold = new WeakMap();
+  // #2604 with #2616: what comes off beside the Budget hold as it was read. The rule: the larger of all planned and all spent, one pot,
+  // with this view's pending purchases dated after the as-of (cash or card) inside it; pay the employer took back comes off on its own,
+  // never out of unused Budget room. The rows and their holds stay as read, so nothing that compares a hold with its plan sees a change.
+  // cashAhead: the pending cash dated in this view. What of it is no Budget spending stays on top in full.
+  // The one figure for the Surplus, the extra debt (forecast-period-waterfall) and the Savings proposal (forecast-savings).
+  function besideBudget(view, plan, asOf, opts) {
+    const packet = currentPeriodActualsPacket(opts), txs = Array.isArray(packet?.transactions) ? packet.transactions : [];
+    const comes = txs.some(tx => tx?.pending === true && tx.date > asOf && tx.date >= view.start && tx.date <= view.end);
+    const cashAhead = comes ? roundCent((lookup.sumCategoryActuals(plan, asOf, null, opts).pendingSpendAheadRows || [])
+      .filter(row => row.date >= view.start && row.date <= view.end).reduce((sum, row) => sum + row.amount, 0)) : 0;
+    const rows = (view.householdBudget || []).filter(row => row && !row.informational);
+    if (!rows.length || rows.some(row => !Number.isFinite(row.hold))) return cashAhead;
+    let ahead = 0, onTop = stackCents(cashAhead);
+    if (comes) {
+      const twins = lookup.pendingPostedDuplicateIdSet(packet);
+      for (const { tx, amount } of lookup.householdBudgetSupportingRows(plan, packet, view.start, view.end, opts)) {
+        if (tx.pending !== true || !(tx.date > asOf) || !(amount > 0) || lookup.isPossibleReplacementPending(tx, twins)) continue;
+        ahead += stackCents(amount);
+        if (tx.accountRole === 'household-cash') onTop -= stackCents(amount);
+      }
+    }
+    const paidInto = new Set(view.role !== 'active' ? [] : (packet?.representedActuals || [])
+      .filter(r => r?.id === 'payroll' && r.actual < 0 && r.date >= view.start && r.date <= view.end && r.transactionId)
+      .map(r => txs.find(tx => tx?.id === r.transactionId && tx.pending === false)?.account).filter(Boolean));
+    const other = rows.find(row => row.id === 'other-spending');
+    const returned = (other?.recon || []).filter(t => t?.includeReason === 'income-category-debit' && t.pending === false && t.amount > 0
+      && paidInto.has(t.account) && String(t.categoryLabel).trim().toLowerCase() === 'payroll').reduce((sum, t) => sum + stackCents(t.amount), 0);
+    if (!(ahead > 0) && !(returned > 0)) return cashAhead;
+    let hold = 0, own = 0, over = ahead, room = 0;
+    for (const row of rows) {
+      const held = stackCents(row.hold), future = view.role === 'future', read = future ? 0 : householdRowSpent(row);
+      hold += held;
+      if (!Number.isFinite(read) || row.withheldReason) { own += held; continue; } // not measured: no room is lent from it
+      const plan = future ? held : Math.max(0, stackCents(row.planned || 0)), spent = stackCents(read) - (row === other ? returned : 0);
+      own += Math.max(plan, spent);
+      over += Math.max(0, spent - plan);
+      room += Math.max(0, plan - Math.max(0, spent));
+    }
+    return (Math.max(0, own + ahead - Math.min(over, room) + returned - hold) + Math.max(0, onTop)) / 100;
+  }
   function publishStackSummary(result, plan, asOf, opts) {
     // CORE1-r4 R48 (C): the page's figures need the reference calculator (public/forecast-core-figures.js). A page whose
     // calculator script did not load is a build mismatch: it fails loudly, before any figure is published, and the
@@ -631,7 +671,7 @@
         // CORE1-r4 (amendment 3.3): an unassigned card credit of unknown purpose never moves the Surplus.
         && !(credit?.unconfirmedPayments || []).some(payment => payment && payment.amount < 0)
         && (planTerms || view.predictedEndingBalanceTerms)?.closes === true && Number.isFinite(surplus.amount)
-        && (planTerms?.balanceAfterDeductions ?? view.balanceAfterDeductions) === surplus.amount
+        && (planTerms?.balanceAfterDeductions ?? roundCent(view.balanceAfterDeductions + (view.pendingSpendHeldAhead || 0))) === surplus.amount
         && surplus.trust !== 'unavailable' && !actual;
       if (independent) {
         surplus.trust = 'estimated';
@@ -911,12 +951,13 @@
         cashAssessmentByPeriod.has(view) ? { cashAssessment: cashAssessmentByPeriod.get(view) } : {},
         { income, bills, surplus, savings,
           billsAccount: stackBillsAccount(view), credit: creditShown, creditBreakdown });
-      // TICKFAM4 item 6: a pending household-cash debit dated after the as-of that matches no bill is spending of this view's cycle (forecast-recommend
-      // deductLinkedPendingBillAhead stamped it): the Surplus is lower by it, shown as its own term. Only ever lowers.
-      if (Number(view.pendingSpendHeldAhead) > 0 && view.stackSummary.surplus && Number.isFinite(view.stackSummary.surplus.amount)) {
-        const held = Number(view.pendingSpendHeldAhead), shown = view.stackSummary.surplus;
-        shown.amount = Math.round((shown.amount - held) * 100) / 100;
-        if (shown.terms) shown.terms = { ...shown.terms, pendingSpendAhead: held };
+      // TICKFAM4 item 6, #2604, #2616: what comes off beside the Budget hold (besideBudget), from the rows as the page now shows them. It is in
+      // the Budget line, so the lines still add up to the Surplus. Only ever lowers.
+      const beside = ['active', 'future'].includes(view.role) && !view.capturedClose ? besideBudget(view, plan, asOf, opts) : 0;
+      if (beside > 0 && view.stackSummary.surplus && Number.isFinite(view.stackSummary.surplus.amount)) {
+        const shown = view.stackSummary.surplus;
+        shown.amount = roundCent(shown.amount - beside);
+        if (Number.isFinite(shown.terms?.household)) shown.terms = { ...shown.terms, household: roundCent(shown.terms.household + beside) };
       }
     }
     return result;
@@ -3145,7 +3186,7 @@
 
   return {
     paydayPairs, billPaidState, paydayTransferSurplus, budgetSettlementIndependentFacts, cardDisplaySnapshot, heldCardLineCoversPayerGap, otherIncomeReceiptScope, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments,
-    publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown, cashAssessmentByPeriod, laggedPeriodTerms,
+    publishReconMatchesSpent, publishStackSummary, besideBudget, recordPeriodSnapshot, stackCreditBreakdown, cashAssessmentByPeriod, laggedPeriodTerms,
     planTermsUnderHold,
   };
 });
