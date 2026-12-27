@@ -454,7 +454,7 @@
       }
       if (funded == null) {
         // The sheet may publish Spent and a same-roster Goal even when Funded is withheld, and it does for a goal wholly spent earlier.
-        var sheetGoal = facts?.plannedText ?? money(sheetDetail?.goalDisplay?.plannedCost) ?? txMoney(facts?.spentOutGoal);
+        var sheetGoal = facts?.plannedText ?? money(sheetDetail?.goalDisplay?.plannedCost) ?? facts?.spentOutText;
         var spentOfGoal = sheetDetail && !facts?.mixedRoster && facts?.spentText != null && sheetGoal != null
           ? facts.spentText + ' spent of ' + sheetGoal : null;
         return row(i.label, null, null, null, null, target, false,

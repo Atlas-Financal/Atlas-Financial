@@ -326,7 +326,7 @@
       exceedsGoal: !!basis && spent != null && spent > basis.plannedCost,
       plannedText: basis ? (item.goalDisplay ? (num(item.goalDisplay.plannedCost) ? txMoney(item.goalDisplay.plannedCost) : null) : txMoney(basis.plannedCost)) : null,
       // #2515: the Goal the sheet prints for a goal that is wholly spent. Once its period has ended Forecast publishes no basis for it.
-      spentOutGoal: spent != null && num(goal) && goal > 0 && spent >= goal ? goal : null,
+      spentOutText: spent != null && num(goal) && goal > 0 && spent >= goal ? txMoney(goal) : null,
       // The open Goal and the whole-group Spent are different rosters when a sibling left the Goal: the caption never pairs them.
       mixedRoster: !!(item.goalDisplay && item.goalDisplay.sameRoster === false),
       spentGoalLabel: basis ? spentGoalLabel(item, spend) : null,
