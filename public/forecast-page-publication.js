@@ -357,15 +357,17 @@
   // #2604 with #2616: what comes off beside the Budget hold as it was read. The rule: the larger of all planned and all spent, one pot,
   // with this view's pending purchases dated after the as-of (cash or card) inside it; pay the employer took back comes off on its own,
   // never out of unused Budget room. The rows and their holds stay as read, so nothing that compares a hold with its plan sees a change.
-  // cashAhead: the pending cash of this view, known to forecast-recommend. What of it is no Budget spending stays on top in full.
-  const cashAheadByView = new WeakMap();
-  function besideBudget(view, plan, asOf, opts, cashAhead = cashAheadByView.get(view) || 0) {
-    cashAheadByView.set(view, cashAhead);
+  // cashAhead: the pending cash dated in this view. What of it is no Budget spending stays on top in full.
+  // The one figure for the Surplus, the extra debt (forecast-period-waterfall) and the Savings proposal (forecast-savings).
+  function besideBudget(view, plan, asOf, opts) {
     const packet = currentPeriodActualsPacket(opts), txs = Array.isArray(packet?.transactions) ? packet.transactions : [];
+    const comes = txs.some(tx => tx?.pending === true && tx.date > asOf && tx.date >= view.start && tx.date <= view.end);
+    const cashAhead = comes ? roundCent((lookup.sumCategoryActuals(plan, asOf, null, opts).pendingSpendAheadRows || [])
+      .filter(row => row.date >= view.start && row.date <= view.end).reduce((sum, row) => sum + row.amount, 0)) : 0;
     const rows = (view.householdBudget || []).filter(row => row && !row.informational);
     if (!rows.length || rows.some(row => !Number.isFinite(row.hold))) return cashAhead;
     let ahead = 0, onTop = stackCents(cashAhead);
-    if (txs.some(tx => tx?.pending === true && tx.date > asOf && tx.date >= view.start && tx.date <= view.end)) {
+    if (comes) {
       const twins = lookup.pendingPostedDuplicateIdSet(packet);
       for (const { tx, amount } of lookup.householdBudgetSupportingRows(plan, packet, view.start, view.end, opts)) {
         if (tx.pending !== true || !(tx.date > asOf) || !(amount > 0) || lookup.isPossibleReplacementPending(tx, twins)) continue;

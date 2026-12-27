@@ -13,7 +13,7 @@
   BILLS_ACCOUNT_ID, openingMayHoldSameDayCash, paydayPairs, CALENDAR_PERIOD_BUDGET_IDS, CARD_CLOSE_REASONS, CARD_MATCH_UNKNOWN_TEXT, CardMinimumContract, CardPeriodMovement, DALE_PAYROLL_REGIME_FROM,
   DEFAULT_VIEW_BUDGET_LABELS, FUTURE_OTHER_SPEND_LABEL, HOUSEHOLD_CHEQUING_IDS, paydayTransferSurplus, LUNCH_MONEY_BUDGET_CARRIED,
   OTHER_SPENDING_ID, OTHER_SPEND_ID, SHOPPING_ROW_ID, actualsCoverageState, addDays, applyFutureTimelineDaleIncome,
-  applyHistoricalObservedAmount, attachCardMatchingChain, attachPaydayCarryover, bigPurchasesGlance,
+  applyHistoricalObservedAmount, attachCardMatchingChain, attachPaydayCarryover, besideBudget, bigPurchasesGlance,
   billAssignedAmount, billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billNeedsDate,
   billOccurrenceRequirementUnknown, billOffPaydayWaterfall, billPricedPerOccurrence, billRowsAmountUnknown,
   billsAccountPeriodBalance, incomeDepositAccountId, budgetAllowanceDays, budgetTargetNeverSet, budgetRowRemaining, budgetSavingsCashSeed, calendarBillSections,
@@ -2464,6 +2464,10 @@
         ? roundCent(Math.max(0, availableRemainder)) : null;
       let extraAllocated = 0;
       let extraDebt;
+      // #2604, #2616: the Surplus comes down by this figure later (deductLinkedPendingBillAhead), so nothing is proposed out of it here.
+      const householdBudget = planUnavailable ? [] : displayBudgetItems();
+      const beside = !lookback && !planUnavailable && afterHouseholdBudget != null
+        ? besideBudget({ role, start: window.start, end: window.end, householdBudget }, plan, asOf, opts) : 0;
       // Amendment 3.3, decision 4: an unidentified credit into Bills pays no extra debt and carries or sweeps no cash, in any period.
       const unidentifiedCredit = !lookback && cardCoverage.unidentifiedReturn === true;
       if (planUnavailable || (!lookback && (cardCoverage.status === 'unavailable' || unidentifiedCredit || annualSavingsUnknown))) {
@@ -2477,7 +2481,7 @@
         };
       } else {
         if (!lookback && afterHouseholdBudget != null) {
-          const room = roundCent(Math.max(0, afterHouseholdBudget - buffer - annualSavingsNeed));
+          const room = roundCent(Math.max(0, afterHouseholdBudget - beside - buffer - annualSavingsNeed));
           const heldCardMinimums = billLoadParts && billLoadParts.rows
             ? billLoadParts.rows.filter(mark => mark && mark.part === 'cardMinimum' && mark.debtId
               && mark.row && mark.row.settlement !== 'represented')
@@ -2503,7 +2507,7 @@
       const afterDebtRepayment = afterHouseholdBudget != null && extraDebt.allocated != null
         ? roundCent(afterHouseholdBudget - extraAllocated) : null;
       const purchaseRoom = !lookback && afterDebtRepayment != null
-        ? roundCent(Math.max(0, afterDebtRepayment - buffer - annualSavingsNeed)) : 0;
+        ? roundCent(Math.max(0, afterDebtRepayment - beside - buffer - annualSavingsNeed)) : 0;
       const purchases = calendarPeriodPurchases(plans, purchaseRoom, role);
       const afterBigPurchases = afterDebtRepayment != null
         ? roundCent(afterDebtRepayment - purchases.taken) : null;
@@ -2823,7 +2827,7 @@
         afterRemainingBills,
         afterBills,
         afterBillsTrust,
-        householdBudget: planUnavailable ? [] : displayBudgetItems(),
+        householdBudget,
         // Savings audit (PR 1): display only. Already in observed Savings;
         // not in budgetHold, Balance After Deductions, the close or the sweep.
         ...(!planUnavailable && budget.savingsPaid ? { savingsPaidSpending: budget.savingsPaid } : {}),

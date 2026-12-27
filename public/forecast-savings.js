@@ -3727,7 +3727,8 @@
       }
       alreadySavedIncome += saved.reduce((sum, tx) => sum - savingsCents(tx.amount, true), 0);
     }
-    const nativePeriodSurplus = savingsCents(current.balanceAfterDeductions, true);
+    // #2604, #2616: the Surplus the page shows, after what comes off beside the Budget hold.
+    const nativePeriodSurplus = savingsCents(roundCent(current.balanceAfterDeductions - lookup.besideBudget(current, plan, day, opts)), true);
     const nativeReceived = (current.income || []).filter(row => row.alreadyInCash === true
       || ['represented', 'opening'].includes(row.settlement)).reduce((sum, row) => sum + savingsCents(row.amount), 0);
     // A credit that discharged an owner-expected one-off row is that row's

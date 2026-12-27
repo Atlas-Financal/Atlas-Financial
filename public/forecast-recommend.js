@@ -1786,7 +1786,7 @@
     for (const view of views) {
       if (!view || (view.role !== 'active' && view.role !== 'future') || !view.start || !view.end || view.pendingSpendHeldAhead != null) continue;
       const amt = roundCent(rows.filter(row => row.date >= view.start && row.date <= view.end).reduce((sum, row) => sum + row.amount, 0));
-      const beside = besideBudget(view, plan, asOf, opts, amt), close = roundCent(ahead - amt + beside);
+      const beside = besideBudget(view, plan, asOf, opts), close = roundCent(ahead - amt + beside);
       if (view.role === 'active' && close > 0 && Number.isFinite(view.plannedPeriodClose) && view.plannedPeriodCloseTerms?.pendingBillsHeldAhead == null) {
         view.plannedPeriodClose = roundCent(view.plannedPeriodClose - close);
         if (view.plannedPeriodCloseTerms) view.plannedPeriodCloseTerms = { ...view.plannedPeriodCloseTerms, pendingBillsHeldAhead: close };

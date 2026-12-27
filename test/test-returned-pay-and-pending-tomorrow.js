@@ -32,7 +32,7 @@ function archive() {
     closes: () => rows.map(r => (typeof r.record === 'string' ? JSON.parse(r.record) : r.record).content)
       .filter(c => c.kind === 'closing' && c.period.start === START).map(c => c.publication.closeStackSurplus?.amount) };
 }
-function household(day, stamp, rows, { restaurants, other }) {
+function household(day, stamp, rows, { restaurants, other, offers }) {
   const w = H.baseWorld(day), sync = { status: 'active', balance_last_update: stamp, plaid_last_successful_update: stamp };
   Object.assign(w.income[0], { amount: 1400, anchor: START });
   w.budget = [{ id: 'groceries', label: 'Groceries', class: 'essential', plannedPayday: 400, confidence: 'confirmed', from: ['Groceries'] }];
@@ -45,6 +45,18 @@ function household(day, stamp, rows, { restaurants, other }) {
   w.obligations = []; w.bills = [];
   w.planPatch = plan => { plan.cardPurchaseCoverage = { rule: 'aggregate-per-card-per-pay-period', payDownOnly: [],
     opening: { confirmed: true, asOf: START, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } }; };
+  // For the proposals: a goal without savings, card debt with a policy to pay it down, and no cash but this period's pay.
+  if (offers) {
+    const patch = w.planPatch, left = rows.filter(r => !r[4]?.pending && r[0] !== CARD).reduce((sum, r) => sum - r[2], 1400);
+    w.savingsPool = true;
+    w.commitments.push({ id: 'invented-laptop', label: 'Invented laptop', date: '2027-01-06', amount: 1800, confidence: 'confirmed', sinkingFund: true });
+    w.accounts[0].value = left; w.accounts[1].value = 0;
+    w.accounts.find(a => a.id === 'savings').value = 0;
+    w.accounts.find(a => a.id === CARD).value = w.debts[0].balance = 2500;
+    w.debts[0].minPayment = 0;
+    w.planPatch = plan => { patch(plan); plan.opening.paydaySnapshot = { periodStart: START, asOf: START, opening: 0 };
+      plan.nextDollar = { policy: 'true-surplus-highest-interest', provenance: 'owner-stated' }; };
+  }
   const tx = (id, account, date, amount, category, pending = false, raw = {}) => Object.assign(H.lm({ id, date, amount, pending,
     category: CATEGORY[category], payee: category === 'Payroll' ? 'Invented employer' : 'Invented shop',
     ...(account === CARD ? { account: 'card', providerAccountId: 9101 } : { account }) }), raw);
@@ -104,8 +116,30 @@ const cases = [
     [CARD, '2026-12-28', 100, 'Groceries', { names: 'whole' }], [CARD, '2026-12-28', 100, 'Groceries', { names: 'whole' }]],
     [400, 400, 600, null], '1,400 − 200 − 800, then − 200 − 600 (no figure for the next period while it is open)', { restaurants: 100, other: 200 }],
 ];
+// What the page offers on the day before the last: [Surplus, Savings now, extra debt, left after that debt]. Neither offer
+// is above the Surplus and nothing is left below zero. Savings waits (null) while a purchase dated ahead is pending, as before.
+async function offered(rows) {
+  const stamp = TODAY + 'T16:00:00.000Z', o = household(TODAY, stamp, rows, { offers: true });
+  at(stamp);
+  const page = (await controller(o).page(await worker(o), o.canonical)).data;
+  const advice = (await loadStackPage({ data: structuredClone(page) })).context().recommendation, view = advice.payPeriodViews.find(v => v.start === START);
+  return [view.stackSummary.surplus.amount, advice.savingsFunding.period.proposal ?? null, view.extraDebt.allocated, view.afterDebtRepayment];
+}
+const offers = [
+  ['offers, nothing unusual', [spent(130)], [1000, 1000, 1000, 0], '1,400 − 400'],
+  ['offers after 130 of the pay is taken back', [spent(130), takenBack(130)], [870, 870, 870, 0], '1,400 − 130 − 400'],
+  ['offers after 900 of the pay is taken back', [spent(130), takenBack(900)], [100, 100, 100, 0], '1,400 − 900 − 400'],
+  ['offers beside a purchase pending for tomorrow', [spent(350), tomorrow(130)], [920, null, 920, 0], '1,400 − (350 + 130)'],
+  ['the same on a card', [spent(350), tomorrow(130, CARD)], [920, null, 920, 0], '1,400 − (350 + 130)'],
+  ['offers beside a purchase inside the plan', [spent(270), tomorrow(130)], [1000, null, 1000, 0], '1,400 − 400'],
+];
 (async () => {
   let failures = 0;
+  for (const [name, rows, right, how] of offers) {
+    const seen = await offered(rows).catch(e => e.message);
+    try { assert.deepEqual(seen, right); console.log('  PASS  ' + name + ': ' + how); }
+    catch { failures++; console.log('  FAIL  ' + name + ': ' + how + '\n        right ' + JSON.stringify(right) + '\n        seen  ' + JSON.stringify(seen)); }
+  }
   for (const [name, rows, [today, last, closed, next], how, more] of cases) {
     const seen = await play(rows, more).catch(e => e.message), right = [today, last, closed, [closed], [closed], next];
     try { assert.deepEqual(seen, right); console.log('  PASS  ' + name + ': ' + how); }
