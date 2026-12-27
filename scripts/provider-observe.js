@@ -4063,7 +4063,15 @@ function billAmountRuleExempt(rule) {
   return !rule || rule.direction !== 'debit' || !!rule.settlesWhen || rule.transactionKind === 'transfer';
 }
 function billDebitWithinRange(rule, amount, scheduledAmount, recentPaid) {
-  if (billAmountRuleExempt(rule)) return true;
+  return billAmountRuleExempt(rule) || billAmountWithinRange(rule, amount, scheduledAmount, recentPaid);
+}
+// #2568: on a day only a bank holiday opens, a debit needs proof that it is this bill: the bill's own ledger link or exact
+// note, or its amount inside the bill's range. A payee name alone is not that proof, whatever the rule exempts on its own days.
+function holidayDateProved(relation, rule, tx, amount, scheduledAmount, recentPaid) {
+  return relation !== BANK_HOLIDAY_RELATION || billPieceLinked(rule, tx)
+    || billAmountWithinRange(rule, amount, scheduledAmount, recentPaid);
+}
+function billAmountWithinRange(rule, amount, scheduledAmount, recentPaid) {
   const need = Math.abs(Number(scheduledAmount));
   if (!(Number.isFinite(need) && need > 0)) return true;
   if (!Number.isFinite(amount) || Math.abs(amount) > need * BILL_IDENTITY_AMOUNT_SHARE + IDENTITY_AMOUNT_EPSILON) return false;
@@ -4486,6 +4494,7 @@ function collectIdentityHits(tx, input, rules, payeeRulesByHit) {
           continue;
         }
       }
+      if (!holidayDateProved(relation, rule, tx, amount, scheduled[0].amount)) continue;
       if (!shortBillTie(rule, tx, amount, scheduled[0]) && !billDebitAmountConsistent(rule, amount, scheduled[0].amount)) continue;
       if (rule.transactionKind === 'transfer') {
         const counterpartCount = countTransferCounterparts(tx, rule, input, amount);
@@ -6144,6 +6153,7 @@ function representedEventHitGroups(input) {
         const admission = overlap ? undefined : { tx, plan: input.plan, mapping,
           native: uniquePosted && (rule.settlementFrom !== SETTLEMENT_FROM_LM_MATCHED || relation === LM_MATCHED_RELATION) };
         const recentPaid = billRecentPaidIfShort(input, rules, rule, tx, amount, scheduled[0].amount, scheduledDate);
+        if (!holidayDateProved(relation, rule, tx, amount, scheduled[0].amount, recentPaid)) continue;
         const tiedShort = admission && withKeptNo(input, NOT_TIED, rule.eventId, tx, scheduledDate, from => shortBillTie(rule, tx, amount, scheduled[0], recentPaid, from));
         if (!tiedShort && !billDebitAmountConsistent(rule, amount, scheduled[0].amount, admission, recentPaid)) continue;
         const onceOutsideWindow = onceNameOnly && Math.abs(Forecast.diffDays(tx.date, scheduledDate)) > OFF_DUE_BILL_DAYS;

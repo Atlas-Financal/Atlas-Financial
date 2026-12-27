@@ -74,6 +74,24 @@ test('three bills due over the Christmas closure, all paid the 29th: 1,500 - 400
   [bill('water', '2026-12-26'), bill('heat', '2026-12-27', 60), bill('light', '2026-12-28', 30)],
   [paid('2026-12-29'), paid('2026-12-29', 60, 'heat'), paid('2026-12-29', 30, 'light')], 890, ['heat', 'light', 'water']));
 
+// ---------------------------------------------------------------- Dot's finding: a holiday date alone never ties a debit to a bill
+// The water bill of 120 is unpaid; 47 at the same shop's pumps is fuel. 1,500 - 400 - 120 held - 47 spent = 933.
+const fuel = (date, amount = 47) => paid(date, amount, 'water', { category: 'Fuel' });
+for (const [name, rows, surplus] of [['47 of fuel', [fuel('2026-12-29')], 933], ['118, nearly the bill\'s amount', [fuel('2026-12-29', 118)], 862],
+  ['47 of fuel still pending', [fuel('2026-12-29', 47)].map(row => ({ ...row, pending: true })), 933]]) {
+  test('an unpaid bill beside ' + name + ' on a day the holiday adds stays due', () => {
+    const view = page(world('2026-12-18', '2026-12-31', [bill('water', '2026-12-25')], rows), '2026-12-18');
+    assert.deepEqual([view.surplus, view.paid], [surplus, []]);
+  });
+}
+test('the period with an unpaid bill and fuel beside it is finished and saved as usual', () =>
+  everywhere('2026-12-18', '2026-12-29', [bill('water', '2026-12-25')], [fuel('2026-12-29')], 933, []));
+for (const [name, tie] of [['its exact note', { notes: 'bill paid: Invented water' }], ['its ledger link', { raw: { recurring_id: 7001 } }]])
+  test('a cheaper bill on a day the holiday adds is paid with ' + name, () => {
+    const linked = bill('water', '2026-12-25', 120, { rule: { ...RULE, lunchMoneyItemNames: ['Invented water'], lunchMoneyRecurringIds: ['7001'] } });
+    assert.deepEqual(page(world('2026-12-18', '2026-12-31', [linked], [paid('2026-12-29', 100, 'water', tie)]), '2026-12-18').paid, ['water']);
+  });
+
 // ---------------------------------------------------------------- what must not change
 const read = (asOf, bills, rows) => page(world('2026-12-18', asOf, bills, rows), '2026-12-18');
 test('a bill that is really unpaid stays unpaid', () => assert.deepEqual(read('2026-12-31', [bill('water', '2026-12-25')], []).paid, []));
