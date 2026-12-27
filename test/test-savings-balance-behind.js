@@ -47,6 +47,8 @@ const CASES = [
   ['400 in and 150 out on Saturday, both in the balance', [[SAT, -40000], [SAT, 15000]], [[FRI, 1000], [SUN, 1250], [MON, 1250], ...after(1250)]],
   // The balance shows less than there is: 850 now, 1,250 once the deposit is in.
   ['400 in on Saturday that the bank shows from Tuesday, 150 out at once', [[SAT, -40000, [SAT, SUN, MON]], [SAT, 15000]], [[FRI, 1000], [SUN, 850], [MON, 850], [TUE, 1250]]],
+  // The bank says 3,499.50: the 2.00 is missing and 0.50 went out without a row. 997.50 is there, not 999.50.
+  ['2 out on Tuesday and missing, 0.50 gone without a row', [[TUE, 200, [TUE]]], [[MON, 1000], [TUE, null, { add: -50 }]]],
   // Equal amounts, one of them late.
   ['two of 200 on Saturday, one in', [[SAT, 20000], [SAT, 20000, [SAT, SUN, MON]]], [[FRI, 1000], [SUN, null], [MON, null], [TUE, 600]]],
   ['200 out on Saturday and 200 back on Monday, both in', [[SAT, 20000], [MON, -20000]], [[FRI, 1000], [SUN, 800], [MON, 1000], [TUE, 1000]]],

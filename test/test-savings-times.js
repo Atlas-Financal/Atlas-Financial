@@ -86,11 +86,13 @@ const CASES = [
   // The earlier balance is there. It can judge, except where the case says it cannot.
   ['an earlier balance agrees', { earlier: [['2026-10-12', 5400]] }, 1300, YES],
   ['an earlier balance says the withdrawal is missing', { earlier: [['2026-10-12', 5000]] }, null, YES],
-  // Without a row, up to 1.00 or 0.5% of the balance is interest, but always less than the smallest new withdrawal.
-  ['2.00 are in, and 1.50 of interest', { rows: [out(2)], earlier: [['2026-10-12', 5000.5]] }, 1300, YES],
+  // Without a row, up to 1.00 is interest, but always less than the smallest new withdrawal. 1.50 more than the rows say can be interest, or the 2.00
+  // is missing and 0.50 went out without a row: nothing proves which.
+  ['1.50 more than the rows say, beside a withdrawal of 2.00', { rows: [out(2)], earlier: [['2026-10-12', 5000.5]] }, null, YES],
+  ['the same, and a row lists the 1.50', { rows: [out(2), out(-1.5, { payee: 'Interest' })], earlier: [['2026-10-12', 5000.5]] }, 1300, YES],
   ['2.00 are missing', { rows: [out(2)], earlier: [['2026-10-12', 5000]] }, null, YES],
   ['0.80 are missing', { rows: [out(0.8)], earlier: [['2026-10-12', 5000]] }, null, YES],
-  ['11.67 of interest, 400 is in', { balance: 5011.67, earlier: [['2026-10-12', 5400]] }, 1311.67, YES],
+  ['11.67 more than the rows say, beside 400', { balance: 5011.67, earlier: [['2026-10-12', 5400]] }, null, YES],
   ['11.67 of interest, 400 is in and 10 missing', { balance: 5011.67, earlier: [['2026-10-12', 5400]], rows: [out(400), out(10)] }, null, YES],
   ['26 more than the rows say', { balance: 5026, earlier: [['2026-10-12', 5400]] }, null, YES],
   ['an earlier balance leaves room for one of two', { earlier: [['2026-10-12', 5400]], rows: [out(400), out(150)] }, null, YES],
@@ -126,8 +128,7 @@ const CASES = [
   ['the same seven, and the balance moved by another amount', { rows: [...OLD, ...SEVEN], earlier: [['2026-10-12', 5300]] }, null, YES],
   ['six of the seven are in', { rows: [...OLD, ...SEVEN], earlier: [['2026-10-12', 5815]] }, null, YES],
   ['1.00 of interest beside the seven', { rows: [...OLD, ...SEVEN], earlier: [['2026-10-12', 5914]] }, 1300, YES],
-  // 5,000 * 0.5% = 25.
-  ['25.01 beside the seven', { rows: [...OLD, ...SEVEN], earlier: [['2026-10-12', 5889.99]] }, null, YES],
+  ['1.01 beside the seven', { rows: [...OLD, ...SEVEN], earlier: [['2026-10-12', 5913.99]] }, null, YES],
   ['two of 400, one in', { rows: [out(400), out(400)], earlier: [['2026-10-12', 5400]] }, null, YES],
   ['two of 400, both in', { rows: [out(400), out(400)], earlier: [['2026-10-12', 5800]] }, 1300, YES],
   // The 400 of the 12th may be missing from 5,400. If it went out only now, the new one is still to come: 900.

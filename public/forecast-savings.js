@@ -2091,8 +2091,9 @@
       const all = savingsTotal([...[...next.rows.values()].filter(row => row.cents > 0 && row.on >= recently), ...out.filter(row => row.deposit)]);
       const high = over + savingsTotal(late) + savingsTotal(open.filter(row => row.cents > 0)), lacks = high > 0 ? Math.min(high, all) : all;
       if (changed || open.length && 2 ** open.length * held.length > SAVINGS_TRIED_WAYS) return { recent, lacks: all, exact: false };
-      // Interest without a row: up to 1.00 or 0.5% of the balance, but never as much as the smallest new withdrawal.
-      const interest = Math.min(Math.max(SAVINGS_INTEREST_CENTS, Math.floor(next.cents / 200)), ...[...out, ...open.filter(row => row.due && row.cents > 0)].map(row => row.cents - 1));
+      // Interest without a row: up to 1.00, but never as much as the smallest new withdrawal. More than that needs its row: it can as well be
+      // a withdrawal the balance lacks beside a debit nobody listed.
+      const interest = Math.min(SAVINGS_INTEREST_CENTS, ...[...out, ...open.filter(row => row.due && row.cents > 0)].map(row => row.cents - 1));
       const ways = Array.from({ length: 2 ** open.length }, (_, bits) => {
         const has = open.filter((row, i) => bits >> i & 1), left = open.filter((row, i) => !(bits >> i & 1) && row.due && row.cents > 0);
         // `early`: withdrawals it took before their day. They make up for as much that it lacks. `lacks`: what it may lack, unless the earlier one held it.
