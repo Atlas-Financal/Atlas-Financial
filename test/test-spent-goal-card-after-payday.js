@@ -11,15 +11,15 @@ require('../scripts/scoped-card-admission');
 const driver = require('./lib/refresh-household/driver')(path.resolve(__dirname, '..'), { identity });
 const { loadStackPage, stripMarkup } = require('./lib/budget-page-harness');
 
-function household(due) {
+function household(due, goalOf = 300) {
   const map = structuredClone(H.accountMap), model = H.canonical(), day = { trip: due, gifts: '2027-03-10' };
   for (const link of map.savingsLinks.links) link.occurrenceDate = day[link.goalRef.id];
-  for (const goal of model.plan.commitments) Object.assign(goal, { date: day[goal.id], sinkingFund: true, ...(goal.id === 'trip' ? { amount: 300 } : {}) });
+  for (const goal of model.plan.commitments) Object.assign(goal, { date: day[goal.id], sinkingFund: true, ...(goal.id === 'trip' ? { amount: goalOf } : {}) });
   driver.setMap(map);
   return model;
 }
-async function seen(due, spent, days) {
-  const model = household(due), session = driver.session(), out = {};
+async function seen(due, spent, days, goalOf) {
+  const model = household(due, goalOf), session = driver.session(), out = {};
   const rows = rowsFor({ rows: () => [{ id: 9103, acct: 'savings', date: '2026-12-21', cents: Math.round(spent * 100), cat: 'Travel', payee: 'Invented airline', tag: 801, from: at('2026-12-21', 8) }] });
   for (const day of ['2026-12-28', ...days]) {
     const now = at(day, 12), { data } = await session.refresh(structuredClone(model), H.iso(now), H.snapshot(rows, now - 600000), 'ok', true);
@@ -42,9 +42,14 @@ async function seen(due, spent, days) {
   const days = ['2026-12-29', '2027-01-02', '2027-01-16'], before = ['Spent $300 spent of $300', '$300', '$300'], after = ['$300 spent of $300', '$300', '$300'];
   assert.deepEqual(await seen('2026-12-30', 300, days), { [days[0]]: before, [days[1]]: after, [days[2]]: after }, 'its day is over, wholly spent');
   assert.deepEqual((await seen('2026-12-30', 320.5, ['2027-01-02']))['2027-01-02'], ['$320.50 spent of $300', '$300', '$320.50'], 'more than its Goal');
+  // The Goal has its cents, as on the sheet and on the card before payday, and none when there are none: 300.50, 299.99, 300 (above).
+  for (const [amount, text] of [[300.5, '$300.50'], [299.99, '$299.99']]) {
+    assert.deepEqual(await seen('2026-12-30', amount, days.slice(0, 2), amount),
+      { [days[0]]: ['Spent ' + text + ' spent of ' + text, text, text], [days[1]]: [text + ' spent of ' + text, text, text] }, 'a Goal of ' + text);
+  }
   // As before: its day is over and it is not wholly spent; its day is still to come.
   assert.deepEqual((await seen('2026-12-30', 120, ['2027-01-02']))['2027-01-02'], ['—', '$300', '$120'], 'not wholly spent');
   assert.deepEqual((await seen('2027-02-20', 300, ['2027-01-02']))['2027-01-02'], before, 'still open, wholly spent');
   assert.deepEqual((await seen('2027-02-20', 120, ['2027-01-02']))['2027-01-02'], ['✓ Funded $120 spent of $300', '$300', '$120'], 'still open');
-  console.log('7 readings on phone and computer passed');
+  console.log('11 readings on phone and computer passed');
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => driver.close());
