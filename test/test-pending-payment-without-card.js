@@ -55,7 +55,7 @@ function snapshot(rows, open, day, hour) {
     transaction_id: r.plaid, pending_transaction_id: r.pplaid || null, pending: r.pending === true } : null })) };
 }
 const PERIOD = { start: '2026-12-04', end: '2026-12-17', day: '2026-12-18' };
-const closes = s => s.rows.map(r => JSON.parse(r.record).content).filter(c => c.kind === 'closing' && c.period.start === PERIOD.start).map(c => c.publication.closeStackSurplus?.amount ?? 'no figure');
+const closes = (s, start = PERIOD.start) => s.rows.map(r => JSON.parse(r.record).content).filter(c => c.kind === 'closing' && c.period.start === start).map(c => c.publication.closeStackSurplus?.amount ?? 'no figure');
 // The running figures of Dec 15 and 16; then on Dec 18 and 19 what the page shows for the finished period, and what the timer and a refresh have saved; the page
 // on Dec 23. Last, the next period on Dec 19 and 23.
 async function read(rows, drop = () => false, cards = ['cashback']) {
@@ -84,6 +84,7 @@ async function read(rows, drop = () => false, cards = ['cashback']) {
 }
 const pay = (date, more, amount = 137) => row('chequing-a', day(date), amount, 'TV125 TFR-TO C/C', 'Transfer', more), PENDING = { pending: true };
 const W = 'waits', N = 1778, all = (now, ended = now) => [now, now, ...Array(7).fill(ended), N, N], waits = (now, last = now) => [now, now, now, W, W, now, W, W, last, N, N];
+const left = () => [1528, 1528, 1528, W, W, 1665, W, W, 1665, N, N];
 const until = (d, more) => ({ ...PENDING, gone: day(d), ...more }), on = (acct, r) => ({ ...r, acct }), named = (more, amount = 12) => ({ ...pay('15', more, amount), payee: 'CAN TIRE MC' });
 const CASES = { // rows; Dec 15 and 16; page, timer, refresh on Dec 18; the same on Dec 19; page on Dec 23; the next period on Dec 19 and 23, by hand
   none: [[], all(1665)], posted: [[pay('11')], all(1528)], pend: [[pay('15', PENDING)], waits(1528)],
@@ -91,13 +92,13 @@ const CASES = { // rows; Dec 15 and 16; page, timer, refresh on Dec 18; the same
   late: [[pay('15', until('19')), pay('15', { from: day('19') })], waits(1528)],
   latel: [[pay('15', until('19', { plaid: 'h' })), pay('15', { from: day('19'), plaid: 'p', pplaid: 'h' })], [1528, 1528, 1528, W, W, 1528, 1528, 1528, 1528, N, N]],
   landsl: [[pay('15', until('17', { plaid: 'h' })), pay('17', { plaid: 'p', pplaid: 'h' })], all(1528)],
-  // Vanished: nothing left Bills. Never saved with it; the page lets go of it after three days, as of any pending purchase.
-  drops: [[pay('15', until('17'))], [1528, 1528, 1665, 1665, W, 1665, 1665, W, 1665, N, N]], gone: [[pay('15', until('19'))], waits(1528, 1665)],
+  // Vanished: nothing left Bills. Never saved with it; the page lets go of it at once.
+  drops: [[pay('15', until('17'))], [1528, 1528, 1665, 1665, W, 1665, 1665, W, 1665, N, N]], gone: [[pay('15', until('19'))], left()],
   two: [[pay('15', PENDING), pay('15', PENDING)], waits(1391)], both: [[pay('14'), pay('15', PENDING)], waits(1391)], six: [[pay('15', PENDING), pay('15', PENDING, 60)], waits(1468)],
   // Pending on Dec 16, posted on Dec 19: this period has it while it is pending, the next one from its posted day (1,778 - 137 = 1,641), and the two
-  // together lose 137 once. With no common id this page holds the pending row up to three days longer: low, and not saved.
+  // together lose 137 once, with a common id or without. Without one only the save waits on.
   next: [[pay('16', until('19', { plaid: 'h' })), pay('19', { from: day('19'), plaid: 'p', pplaid: 'h' })], [1665, 1528, 1528, W, W, 1665, 1665, 1665, 1665, 1641, 1641]],
-  nextn: [[pay('16', until('19')), pay('19', { from: day('19') })], [1665, 1528, 1528, W, W, 1528, W, W, 1665, 1641, 1641]],
+  nextn: [[pay('16', until('19')), pay('19', { from: day('19') })], [1665, 1528, 1528, W, W, 1665, W, W, 1665, 1641, 1641]],
   // A real purchase of the same amount goes past the pot of 200 and counts as well.
   buy: [[bought('chequing-a', day('15'), 137), pay('15', PENDING)], waits(1391)],
   // The minimum of 15 is not paid: it stays held beside the payment nobody named.
@@ -114,18 +115,47 @@ const CASES = { // rows; Dec 15 and 16; page, timer, refresh on Dec 18; the same
   // Two of them: the minimum of 12 holds one, the other left Bills as well.
   twice: [[named(PENDING), named(PENDING)], [...waits(1641).slice(0, 9), 1790, 1790], r => r.acct === 'triangle' || r.payee === 'CAN TIRE MC', undefined, 16],
   // Known for a card payment by its category alone, and gone on Dec 19; and one whose note names no card there is.
-  category: [[{ ...pay('15', until('19')), payee: 'INVENTED PAYEE 9', cat: PAID }], waits(1528, 1665)], note: [[pay('15', { ...PENDING, notes: 'card payment: the blue one' })], waits(1528)],
+  category: [[{ ...pay('15', until('19')), payee: 'INVENTED PAYEE 9', cat: PAID }], left()], note: [[pay('15', { ...PENDING, notes: 'card payment: the blue one' })], waits(1528)],
   // Never this plan's cash (Amendment 3.11).
   savings: [[on('savings', pay('15', PENDING))], all(1665)],
 };
+// Over the payday of Jan 1, by hand: Dec 18 to 31 is 1,778, with the 137 it is 1,641; Jan 1 to 14 is 2,000 - 200 - 120 - 15 = 1,665, with it 1,528.
+// Seen pending on Dec 30; from Jan 4 the bank has it posted, with a common id or without, or not at all. On Dec 31 the running page; then on each day what
+// the page shows for December, what the timer and a refresh have saved of it, and what the page shows for January. With no common id a save waits until
+// the row has been gone for 24 hours: the refresh of Jan 5 at noon is the first, the timer's next try after it.
+const NEXT = { start: '2026-12-18', end: '2026-12-31' }, JANUARY = '2027-01-01', DAYS = ['2027-01-01', '2027-01-04', '2027-01-05', '2027-01-07'];
+const waiting = more => ({ ...pay('30', PENDING), gone: '2027-01-04', ...more }), posts = (date, more) => ({ ...pay('30'), date, from: '2027-01-04', ...more });
+const link = [{ plaid: 'h' }, { plaid: 'p', pplaid: 'h' }], first = [1641, W, W, 1665];
+const PAYDAY = {
+  jan: [[waiting(link[0]), posts('2027-01-04', link[1])], [1641, ...first, ...Array(3).fill([1778, 1778, 1778, 1528]).flat()]],
+  jann: [[waiting(), posts('2027-01-04')], [1641, ...first, 1778, W, W, 1528, 1778, W, 1778, 1528, 1778, 1778, 1778, 1528]],
+  dec: [[waiting(link[0]), posts('2026-12-30', link[1])], [1641, ...first, ...Array(3).fill([1641, 1641, 1641, 1665]).flat()]],
+  decn: [[waiting(), posts('2026-12-30')], [1641, ...first, 1641, W, W, 1665, 1641, W, 1641, 1665, 1641, 1641, 1641, 1665]],
+  off: [[waiting()], [1641, ...first, 1778, W, W, 1665, 1778, W, 1778, 1665, 1778, 1778, 1778, 1665]],
+};
+async function overPayday(rows) {
+  const all = [...EVERY, ...LAST, ...rows], open = { 'chequing-a': 9000, 'chequing-b': 3000, savings: 3000 };
+  const step = (date, hour) => [household(open, []), at(date, hour).toISOString(), snapshot(all, open, date, hour)];
+  const shown = (data, start) => driver.advise(data).payPeriodViews.find(v => v.start === start)?.stackSummary?.surplus?.amount ?? null;
+  const [timed, pressed] = [driver.session(), driver.session()], out = [];
+  for (const s of [timed, pressed]) { const { data } = await s.refresh(...step(NEXT.end, 12), 'ok', false); if (s === pressed) out.push(shown(data, NEXT.start)); }
+  for (const date of DAYS) {
+    // The timer's server is read by the household as well: that is how it learns what the page had shown.
+    await timed.timed(...step(date, 0), NEXT);
+    await timed.refresh(...step(date, 11), 'ok', false);
+    const { data } = await pressed.refresh(...step(date, 12));
+    out.push(shown(data, NEXT.start), closes(timed, NEXT.start).join() || W, closes(pressed, NEXT.start).join() || W, shown(data, JANUARY));
+  }
+  return out;
+}
 (async () => {
   await driver.ready;
   await read([]); // a process's very first reading can be dropped
-  const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(CASES); let failed = 0;
+  const names = process.argv.length > 2 ? process.argv.slice(2) : [...Object.keys(CASES), ...Object.keys(PAYDAY)]; let failed = 0;
   for (const name of names) {
-    const [rows, want, drop, cards, due = 20] = CASES[name];
+    const [rows, want, drop, cards, due = 20] = CASES[name] || PAYDAY[name];
     triangleDue = due;
-    const got = await read(rows, drop, cards), ok = JSON.stringify(got.map(String)) === JSON.stringify(want.map(String));
+    const got = await (CASES[name] ? read(rows, drop, cards) : overPayday(rows)), ok = JSON.stringify(got.map(String)) === JSON.stringify(want.map(String));
     if (!ok) failed++;
     console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}: ${got.map(x => x ?? 'a dash').join(', ')}; expected ${want.join(', ')}`);
   }
