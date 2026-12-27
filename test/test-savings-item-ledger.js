@@ -172,7 +172,8 @@ function trip() {
   const x = fixture();
   x.plan.commitments.find(c => c.id === 'near').amount = 500;
   x.plan.commitments.find(c => c.id === 'far').amount = 700;
-  x.map.savingsLinks.links = [link('category')];
+  // OD-062 (#2527): a goal of the plan counts only purchases that carry its own tag, so the item is linked by its tag.
+  x.map.savingsLinks.links = [link('tag')];
   x.payload.transactions = [];
   return x;
 }
@@ -196,7 +197,7 @@ function trip() {
 {
   // Refund: planned 500, spending 100, a uniquely linked refund of 30.
   const x = trip();
-  x.map.savingsLinks.links.push(link('tag'));
+  x.map.savingsLinks.links.push(link('category'));
   x.payload.transactions = grouped([raw({ id: 'c1', amount: '100.00' }), raw({ id: 'r1', amount: '-30.00', date: '2026-10-04' })]);
   const ev = observe(x).savingsLinks.evidence;
   assert.deepEqual(ev.map(row => [row.direction, row.state]), [['charge', 'posted'], ['refund', 'posted']]);
@@ -213,7 +214,7 @@ function trip() {
 {
   // A native full reversal differs from a separately categorized credit.
   const x = trip();
-  x.map.savingsLinks.links.push(link('tag'));
+  x.map.savingsLinks.links.push(link('category'));
   x.payload.transactions = grouped([raw({ id: 'c1', amount: '100.00' }), raw({ id: 'r1', amount: '-100.00', date: '2026-10-04' })]);
   assert.deepEqual([item(ledgerOf(x), NEAR).net, item(ledgerOf(x), NEAR).unpaid].map(cents), [0, 50000]);
   x.payload.transactions = [raw({ id: 'r1', amount: '-100.00', date: '2026-10-04' })];
@@ -257,17 +258,17 @@ function trip() {
   x.map.savingsLinks.links = [link('category'), link('category', 'far', '2026-10-28')];
   x.payload.transactions = [raw({ id: 'c1', amount: '80.00', tag_ids: [] })];
   const both = ledgerOf(x);
-  assert.deepEqual(both.items.map(row => cents(row.paid)), [null, null]);
+  assert.deepEqual(both.items.map(row => cents(row.paid)), [0, 0], 'an untagged purchase is neither goal\'s and puts neither in doubt (OD-062)');
   assert.equal(both.unresolved.evidence.length, 1, 'the purchase stays visible for review');
   x.map.savingsLinks.links.push(link('tag'));
   x.payload.transactions = [raw({ id: 'c1', amount: '80.00' })];
   const tagged = ledgerOf(x);
   assert.deepEqual([cents(item(tagged, NEAR).paid), cents(item(tagged, FAR).paid)], [8000, 0], 'exactly one allocation of 80');
-  // Ambiguous link: the category points to A and the tag points to B.
+  // Ambiguous link: the category points to A and the tag points to B. B is named by tag and stays Unknown; A has no tagged purchase.
   x.map.savingsLinks.links = [link('category'), link('tag', 'far', '2026-10-28')];
   x.payload.transactions = [raw({ id: 'c1', amount: '60.00' })];
   const ambiguous = ledgerOf(x);
-  assert.deepEqual(ambiguous.items.map(row => cents(row.paid)), [null, null], 'no guessed allocation, no duplicate total');
+  assert.deepEqual(ambiguous.items.map(row => cents(row.paid)), [0, null], 'no guessed allocation, no duplicate total');
   assert.equal(ambiguous.unresolved.evidence[0].reason, 'conflicting-links');
   // Category and tag agreeing count once.
   x.map.savingsLinks.links = [link('category'), link('tag')];
@@ -276,8 +277,11 @@ function trip() {
 {
   // Prepaid from chequing: pool 1,000; needs 500 then 700; 100 prepaid.
   const x = trip();
-  x.map.savingsLinks.links = [link('category'), link('tag', 'far', '2026-10-28')];
+  x.map.savingsLinks.links = [link('tag'), link('category'), { ...link('tag', 'far', '2026-10-28'), tagId: 'invented-far-tag' }];
   x.payload.transactions = [raw({ id: 'c1', amount: '100.00', tag_ids: [], account_id: 'invented-account-a' })];
+  assert.deepEqual(ledgerOf(x, { pool: { cashCents: 100000, liabilities: [] } }).items.map(row => [row.occurrenceKey, cents(row.unpaid), cents(row.share), cents(row.stillToFund)]),
+    [[NEAR, 50000, 50000, 0], [FAR, 70000, 50000, 20000]], 'without the goal\'s tag the 100 is ordinary spending: near still needs its 500 (OD-062)');
+  x.payload.transactions = [raw({ id: 'c1', amount: '100.00', account_id: 'invented-account-a' })];
   const before = JSON.stringify(x.plan);
   const ledger = ledgerOf(x, { pool: { cashCents: 100000, liabilities: [] } });
   assert.equal(observe(x).transactions.find(t => t.id === 'tx-1').atlasAccountId, 'chequing-a');
@@ -294,9 +298,9 @@ function trip() {
 {
   // Confirmed, then late spending; the unpaid sibling stays visible.
   const x = trip();
-  x.map.savingsLinks.links = [link('category'), link('tag', 'far', '2026-10-28')];
+  x.map.savingsLinks.links = [link('tag'), { ...link('tag', 'far', '2026-10-28'), tagId: 'invented-far-tag' }];
   x.plan.commitments.find(c => c.id === 'near').settledOn = '2026-10-03';
-  x.payload.transactions = [raw({ id: 'late', amount: '90.00', date: '2026-10-04', tag_ids: [] })];
+  x.payload.transactions = [raw({ id: 'late', amount: '90.00', date: '2026-10-04' })];
   const ledger = ledgerOf(x);
   const near = item(ledger, NEAR), far = item(ledger, FAR);
   assert(near, 'a settled item keeps its late spend (retained identity, not only future events)');
@@ -305,8 +309,7 @@ function trip() {
   assert(far && !far.closed && cents(far.unpaid) === 70000, 'a group-level confirmation never hides an unpaid sibling (trap)');
   // Owner partial overlapping linked transactions, through the plan ledger.
   delete x.plan.commitments.find(c => c.id === 'near').settledOn;
-  x.map.savingsLinks.links[1].tagId = 'invented-far-tag';
-  x.map.savingsLinks.links.push(link('tag'));
+  x.map.savingsLinks.links.push(link('category'));
   x.payload.transactions = grouped([raw({ id: 'c1', amount: '50.00' }), raw({ id: 'r1', amount: '-20.00' })]);
   const confirmation = { occurrenceKey: NEAR, status: 'partial', cents: 5000, confirmedOn: '2026-10-04' };
   assert.equal(cents(item(ledgerOf(x, { confirmations: [{ ...confirmation, overlapRefs: ['tx-1'] }] }), NEAR).paid), 3000);
@@ -568,8 +571,9 @@ for (const [mutate, items, unknown, label] of [
     [['home-cost@2026-10-25', 24, 24], ['far@2026-10-28', 170, 95]], [],
     'settled item: late spend is the item\'s; far receives 119 - 24 = 95'],
   [x => { x.map.savingsLinks.links = [link('category'), link('category', 'far', '2026-10-28')]; },
-    [['home-cost@2026-10-25', 24, null]], [['near@2026-10-21', null], ['far@2026-10-28', null]],
-    'one category on two items: both Unknown, no guess'],
+    // OD-062 (#2527): neither goal is linked by its tag, so the 12.34 is neither's: 60 + 24 are due first and far receives 119 - 84 = 35.
+    [['near@2026-10-21', 60, 60], ['home-cost@2026-10-25', 24, 24], ['far@2026-10-28', 170, 35]], [],
+    'one category on two items: an untagged purchase is neither\'s, no guess'],
 ]) {
   const x = fixture(); mutate(x);
   const enabled = observe(x), a = live(x, enabled);
