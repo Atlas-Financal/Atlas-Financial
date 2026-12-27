@@ -1205,12 +1205,21 @@
         && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate
         && (paymentLike(tx) || (tx.internalTransferIdentity !== true && tx.externalCashDeposit !== true
           && (!tx.categoryLabel || tx.minimumCategoryDebt || TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))))));
-      const bankGaveBack = (pair, tx) => {
-        const at = bankCredits.findIndex(row => -money(row) === pair.card.cents && mappedPayerId(row) === mappedPayerId(pair.cash.tx)
+      // That credit is proved to be this payment by the bank's own reference, back from where the payment went, or, where not both carry
+      // one, by the ledger naming the card (its note or its category). The same amount alone proves nothing.
+      const provedBack = (row, { card, cash }) => row.tfrReference && cash.tx.tfrReference
+        ? row.tfrReference === cash.tx.tfrReference && row.tfrDirection === 'FR' && cash.tx.tfrDirection === 'TO'
+        : definiteNotedCard(row) === card.account || row.minimumCategoryDebt === card.account;
+      // `same`: every payment the return could undo. Of equal ones it does not matter which: the proof is that the credit is one of them.
+      const bankGaveBack = (pair, tx, same = [pair]) => {
+        const proof = row => provedBack(row, pair) ? 2 : same.some(other => provedBack(row, other)) ? 1 : 0;
+        const [credit = null] = bankCredits.filter(row => -money(row) === pair.card.cents && mappedPayerId(row) === mappedPayerId(pair.cash.tx)
           && row.date >= pair.cash.tx.date && diffDays(tx.date, row.date) <= PAYMENT_RETURN_REACH_DAYS
           && [cardPaymentNoteEvidence(row)?.destination, row.cardPaymentDestination, row.minimumCategoryDebt]
-            .every(named => typeof named !== 'string' || named === '' || named === pair.card.account));
-        return at >= 0 && bankCredits.splice(at, 1).length === 1;
+            .every(named => typeof named !== 'string' || named === '' || named === pair.card.account))
+          .sort((a, b) => proof(b) - proof(a) || a.date.localeCompare(b.date));
+        if (credit) bankCredits.splice(bankCredits.indexOf(credit), 1);
+        return credit && { date: credit.date, ...(proof(credit) ? { ref: credit.coverageRef } : {}) };
       };
       const untiedReturns = [], returned = { debits: new Map(), refs: new Set(), returns: new Set(), cashBack: new Set() };
       for (const leg of returnLegs.sort((a, b) => a.tx.date.localeCompare(b.tx.date)
@@ -1249,8 +1258,14 @@
         list.splice(list.indexOf(target), 1);
         // The card's own row reopens the minimum. Until the bank's credit is seen the cash is deducted once, on the day it left,
         // beside the minimum that is owed again.
-        if (!undone && householdCashLocationId(target.cash.tx) === BILLS_ACCOUNT_ID && !bankGaveBack(target, tx)) cashNotBack.push({ account,
-          accountLabel: label(account), date: target.cash.tx.date, spendingCardExcess: true, awaitsBank: true, cents });
+        if (!undone && householdCashLocationId(target.cash.tx) === BILLS_ACCOUNT_ID) {
+          const credit = bankGaveBack(target, tx, candidates);
+          // A credit in a later period does not undo this one: the cash was gone when it ended (OD-043). The later period gets it back once,
+          // when it is proved to be this payment (returnedCardCash).
+          const late = credit && periodOf(credit.date) !== periodOf(target.cash.tx.date);
+          if (!credit || late) cashNotBack.push({ account, accountLabel: label(account), date: target.cash.tx.date, spendingCardExcess: true, cents,
+            ...(late ? { backOn: credit.date, backRef: credit.ref } : { awaitsBank: true }) });
+        }
         identifiedReturns.set(tx.coverageRef, target);
         reversedPairs.add(target);
         returnDays.push({ account, start: periodOf(target.date || target.card.tx.date), day: tx.date });

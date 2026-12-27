@@ -1330,7 +1330,7 @@
         const closes = (Array.isArray(history) ? history : []).filter(record => record?.content?.kind === 'closing'
           && record.content.period?.start <= row.date && record.content.period.end >= row.date);
         const inCycle = list => (list || []).filter(r => r.date >= cycle.start && r.date <= cycle.end).reduce((sum, r) => sum + cents(r.amount) - cents(r.repaid || 0), 0);
-        const owed = inCycle((coverage.payDownEarlyMinimum || []).map(r => (r.bought ? { ...r, amount: r.amount - r.bought } : r))) + inCycle((coverage.payDownBeyondMinimum || []).filter(r => r.ahead !== true));
+        const owed = inCycle((coverage.payDownEarlyMinimum || []).map(r => (r.bought ? { ...r, amount: r.amount - r.bought } : r))) + inCycle((coverage.payDownBeyondMinimum || []).filter(r => r.ahead !== true && !r.backOn));
         room.set(cycle.start, !closes.length ? Infinity : Math.min(...closes.map(({ content: { period, publication: pub } }) => {
           if (pub?.closeStackSurplus?.basis === 'posted-payday-transfer') return Infinity;
           // An older build saved no figure of its own: the payday transfer the page proves for that period says the same.
@@ -1348,6 +1348,36 @@
     }
     terms.earlyPaid = earlyPaid;
     return terms;
+  }
+
+  // Card payments of an earlier period that the bank gave back in this one: income here, once, when that period lost the money.
+  // What that period closed with proves it, by figures every close already keeps: its own card term is not less than what the period
+  // takes off today with the payment gone, or its payday transfer moved no more than was left without that money. A close that had
+  // already given the money back shows neither, so it is never given a second time.
+  function returnedCardCash(coverage, window, income, plan, asOf, opts, periodView) {
+    const rows = (coverage?.payDownBeyondMinimum || []).filter(row => row.backRef && row.backOn >= window.start && row.backOn <= window.end);
+    // Closes that exist and were not read yet prove nothing.
+    const history = opts.periodHistory || opts.earlierCloses;
+    if (!rows.length || !history && opts.periodHistoryStatus?.status === 'unavailable') return [];
+    const term = view => savingsCents(view.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum || 0, true);
+    const lost = day => {
+      const now = periodView(day);
+      if (!now || !(term(now) > 0) || !Number.isFinite(now.balanceAfterDeductions)) return false;
+      const closes = (history || []).map(record => record?.content).filter(content => content?.kind === 'closing'
+        && content.period?.start <= day && content.period.end >= day).map(content => content.publication);
+      const moved = !closes.length && paydayTransferSurplus({ start: now.start, end: now.end, lookback: true }, plan, asOf, opts);
+      if (moved) return moved.amount <= now.balanceAfterDeductions;
+      return closes.every(pub => pub?.predictedEndingBalanceTerms ? term(pub) >= term(now)
+        : !!pub?.paydayTransferDate && Number.isFinite(pub.balanceAfterDeductions) && pub.balanceAfterDeductions <= now.balanceAfterDeductions);
+    };
+    const packet = currentPeriodActualsPacket(opts)?.transactions || [], counted = new Set(income.map(row => row?.id));
+    return rows.flatMap(row => {
+      const tx = packet.find(item => item?.coverageRef === row.backRef), id = 'other-income:' + tx?.id;
+      if (!tx || counted.has(id) || !lost(row.date)) return [];
+      return [{ id, label: row.accountLabel, kind: 'income', date: tx.date, planned: 0, amount: row.amount, actual: row.amount, remaining: 0,
+        settlement: 'represented', status: 'received', glanceKind: 'in', movement: row.amount, confidence: 'confirmed', alreadyInCash: true,
+        otherIncome: true, incomeClass: 'other', recon: [reconTxFrom(tx, { kind: 'income', reason: 'other-income', includeReason: 'other-income' })] }];
+    });
   }
 
   function calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts, opts) {
@@ -1503,6 +1533,10 @@
       const projected = role === 'future';
       const lookback = role === 'lookback';
       let income = incomeByWindow[window.id] || [];
+      income = income.concat(returnedCardCash(cardCoverage, window, income, plan, asOf, opts, day => {
+        const ended = completedPayPeriodWindows(plan, asOf, 6).find(past => past.start <= day && past.end >= day);
+        return ended && calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts, { ...opts, periodWindows: [ended] }).calendarPeriods[0];
+      }));
       if (daleMaps && (role === 'future' || role === 'active')
           && window.end >= DALE_PAYROLL_REGIME_FROM) {
         income = applyFutureTimelineDaleIncome(plan, window, income, daleMaps);
