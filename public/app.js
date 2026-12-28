@@ -553,6 +553,38 @@ function watchStackableTables() {
   }).observe(document.body, { childList: true, subtree: true });
 }
 
+// Going Back, a browser may read this page anew but take its scripts from its own store without asking (#2512). They can be
+// trusted when a load that asked about every one of them had ended, for this page's release, before this load began. If not,
+// the page asks about each of them and is loaded once more before it reads or shows anything. What cuts that short (a slow
+// line, no connection, another tab at the same moment) leaves no note, so the next Back does it again. The asking has one
+// limit in all: past it, or after any failure, `goOn` starts this same page as it always has, with its timeout and Retry.
+function reloadsForItsScripts(goOn) {
+  try {
+    const release = / ([0-9a-f]{7})$/i.exec(document.querySelector('.running-build').textContent.trim())[1].toLowerCase();
+    const back = performance.getEntriesByType('navigation')[0].type === 'back_forward', began = Date.now() - performance.now();
+    const [asked, ended] = (localStorage.getItem('atlas-scripts-build') || '').split(' ');
+    if (back && asked === release && ended < began) return false;
+    localStorage.setItem('atlas-scripts-build', ''); // A store that keeps nothing throws here, and the page opens as it always has.
+    const note = () => localStorage.setItem('atlas-scripts-build', release + ' ' + Date.now());
+    if (!back) { addEventListener('load', note); return false; }
+    const stop = new AbortController();
+    let over = false, limit = null;
+    const done = renewed => {
+      if (over) return;
+      over = true;
+      clearTimeout(limit);
+      if (renewed) return location.reload();
+      stop.abort();
+      goOn();
+    };
+    limit = setTimeout(() => done(false), 5000); // From now, not from `load`: a file that never ends holds `load` back too.
+    const ask = script => fetch(script.src, { cache: 'no-cache', signal: stop.signal }).then(answer => { if (!answer.ok) throw answer; });
+    addEventListener('load', () => { if (!over) Promise.all([...document.scripts].filter(script => script.src).map(ask))
+      .then(() => { if (!over) { note(); done(true); } }).catch(() => done(false)); });
+    return true;
+  } catch { return false; } // Without a release, storage or timing the page opens as it always has.
+}
+
 // A resumed Budget document can keep earlier scripts even with no-store HTTP
 // responses. Compare its response-bound build label with the incumbent HTML;
 // never replace that label with the probe's identity or refresh financial data.
@@ -781,6 +813,8 @@ const App = (() => {
   }
 
   function boot(opts = {}) {
+    // The loading screen of the page itself stays up until the reload, or until the renewal is given up.
+    if (!opts.scriptsAsked && reloadsForItsScripts(() => boot({ ...opts, scriptsAsked: true }))) return;
     setupTheme();
     setupSpy();
     watchStackableTables();
