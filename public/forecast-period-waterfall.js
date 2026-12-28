@@ -1370,8 +1370,9 @@
   // already given the money back shows neither, so it is never given a second time.
   function returnedCardCash(coverage, window, income, plan, asOf, opts, periodView) {
     const rows = (coverage?.payDownBeyondMinimum || []).filter(row => row.backRef && row.backOn >= window.start && row.backOn <= window.end);
-    if (!rows.length) return [];
+    // Closes that exist and were not read yet prove nothing, and a payday transfer alone cannot say whether the money was already back.
     const history = opts.periodHistory || opts.earlierCloses, unread = opts.periodHistoryStatus?.status === 'unavailable';
+    if (!rows.length || !history && unread) return [];
     const term = view => savingsCents(view.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum || 0, true);
     const lost = day => {
       const now = periodView(day);
