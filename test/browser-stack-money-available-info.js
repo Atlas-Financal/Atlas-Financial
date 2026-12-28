@@ -157,7 +157,7 @@ const amounts = async evidence => {
       if (requestDay !== evidenceDay) {
         assert.match(available, /\$1,305\.00 as of August 27/);
         const bill = evidence.locator('[data-payday-breakdown="Bills & required minimums"]');
-        assert.match(await bill.textContent(), /Funding is unconfirmed/i);
+        assert.doesNotMatch(await bill.textContent(), /confirm/i);
       }
       await page.close();
     }

@@ -7,8 +7,11 @@ name: invented ledger simulator
 # Requiring this job on main involved
 # a settings decision (the lead’s and owner’s approval) plus the required-check list in
 # docs/RISK_LABELS.md and test/test-merge-queue.js.
+# On a DRAFT the parts are skipped and the gate reports RED, never skipped
+# (docs/RISK_LABELS.md, "Drafts").
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   merge_group:
     types: [checks_requested]
 
@@ -17,6 +20,7 @@ permissions:
 
 jobs:
   early1:
+    if: ${{ !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -56,6 +60,7 @@ jobs:
           echo "completed=$PART" >> "$GITHUB_OUTPUT"
 
   early2:
+    if: ${{ !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -64,6 +69,7 @@ jobs:
     steps: *cases
 
   early3:
+    if: ${{ !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -72,6 +78,7 @@ jobs:
     steps: *cases
 
   early4:
+    if: ${{ !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -80,6 +87,7 @@ jobs:
     steps: *cases
 
   early5:
+    if: ${{ !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -92,7 +100,7 @@ jobs:
       completed: ${{ steps.judge.outputs.completed }}
       validated: ${{ steps.judge.outputs.validated }}
     needs: [early1, early2, early3, early4, early5]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-tests')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
