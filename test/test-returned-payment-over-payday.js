@@ -166,8 +166,13 @@ const worlds = [
   check('saved before the card took it back', [ordinary.amounts, (await save(observation(AFTER, later), NEXT, NEXT_END, ordinary.closes)).amounts],
     [[600, 600], [1200, 1200]]);
   // Closes that cannot be read, as after a restart, prove nothing: never more than the page showed before.
-  check('closes not read', await surplus(first.during, NEXT, { periodHistory: undefined,
-    periodHistoryStatus: { status: 'unavailable', reason: 'history-not-loaded' } }), 900);
+  const unread = { periodHistoryStatus: { status: 'unavailable', reason: 'history-read-failed' } };
+  check('closes not read', await surplus(first.during, NEXT, { ...unread, periodHistory: undefined }), 900);
+  // Nor does an earlier reading that does not hold December. One that does hold it still says what December lost.
+  check('closes of an earlier reading, without December', await surplus(first.during, NEXT, { ...unread, periodHistory: [] }), 900);
+  check('closes of an earlier reading, December at 600', await surplus(first.during, NEXT,
+    { ...unread, periodHistory: first.closes[0].map(History.served) }), 1200);
+  check('closes of an earlier reading, December at 900', await surplus(first.during, NEXT, { ...unread, ...shown }), 900);
 
   assert.deepEqual(wrong, []);
   console.log('ok: a card payment given back over a payday, ' + worlds.length + ' households through the page and both writers');

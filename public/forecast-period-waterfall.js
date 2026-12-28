@@ -1370,15 +1370,16 @@
   // already given the money back shows neither, so it is never given a second time.
   function returnedCardCash(coverage, window, income, plan, asOf, opts, periodView) {
     const rows = (coverage?.payDownBeyondMinimum || []).filter(row => row.backRef && row.backOn >= window.start && row.backOn <= window.end);
-    // Closes that exist and were not read yet prove nothing.
-    const history = opts.periodHistory || opts.earlierCloses;
-    if (!rows.length || !history && opts.periodHistoryStatus?.status === 'unavailable') return [];
+    if (!rows.length) return [];
+    const history = opts.periodHistory || opts.earlierCloses, unread = opts.periodHistoryStatus?.status === 'unavailable';
     const term = view => savingsCents(view.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum || 0, true);
     const lost = day => {
       const now = periodView(day);
       if (!now || !(term(now) > 0) || !Number.isFinite(now.balanceAfterDeductions)) return false;
       const closes = (history || []).map(record => record?.content).filter(content => content?.kind === 'closing'
         && content.period?.start <= day && content.period.end >= day).map(content => content.publication);
+      // The saved closes could not be read now: one that an earlier reading does not hold may exist all the same.
+      if (!closes.length && unread) return false;
       const moved = !closes.length && paydayTransferSurplus({ start: now.start, end: now.end, lookback: true }, plan, asOf, opts);
       if (moved) return moved.amount <= now.balanceAfterDeductions;
       return closes.every(pub => pub?.predictedEndingBalanceTerms ? term(pub) >= term(now)
