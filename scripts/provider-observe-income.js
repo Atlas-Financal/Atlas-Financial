@@ -364,6 +364,18 @@ function salaryDescriptionEligible(tx) {
 // can round to neighbouring cents, and those are asked too.
 function equalDebitLookup(transactions, posted) {
   let byCents = null;
+  const calendarDays = new Map();
+  const calendarDay = date => {
+    if (calendarDays.has(date)) return calendarDays.get(date);
+    let day = NaN;
+    // Forecast's Date.UTC treats years 00 through 99 as 1900 through 1999.
+    if (typeof date === 'string' && /^(?!00)\d{4}-\d{2}-\d{2}$/.test(date)) {
+      const time = Date.parse(date + 'T00:00:00Z');
+      if (Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date) day = time / 86400000;
+    }
+    calendarDays.set(date, day);
+    return day;
+  };
   const read = () => {
     byCents = new Map();
     (transactions || []).forEach((row, index) => {
@@ -377,9 +389,17 @@ function equalDebitLookup(transactions, posted) {
   return (tx, amount, days) => {
     if (!byCents) read();
     const wanted = Math.abs(amount), cents = Math.round(wanted * 100);
+    // The interval excludes the first date. Every full week contains five weekdays;
+    // the remaining interval can have at most two weekend days (even for zero weekdays).
+    // Only reject if the exact counter would reach the bound before its 62-day cap.
+    const maxSpan = Number.isSafeInteger(days) && days >= 0 ? days + 2 * (Math.floor(days / 5) + 1) : Infinity;
+    let creditDay;
     return [...new Set([cents - 1, cents, cents + 1])].flatMap(key => byCents.get(key) || [])
       .filter(({ row, debit }) => row !== tx && String(row.providerAccountId) !== String(tx.providerAccountId)
-        && amountsMatchExactly(debit, wanted) && businessDaysApart(row.date, tx.date) <= days)
+        && amountsMatchExactly(debit, wanted)
+        // Invalid or missing dates fall through to the original counter.
+        && !(maxSpan < 62 && Math.abs(calendarDay(row.date) - (creditDay ??= calendarDay(tx.date))) > maxSpan)
+        && businessDaysApart(row.date, tx.date) <= days)
       .sort((left, right) => left.index - right.index).map(({ row }) => row);
   };
 }
