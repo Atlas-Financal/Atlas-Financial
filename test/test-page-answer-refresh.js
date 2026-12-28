@@ -6,6 +6,8 @@ const assert = require('node:assert/strict');
 const threads = require('node:worker_threads');
 const fs = require('node:fs');
 const path = require('node:path');
+const { randomBytes } = require('node:crypto');
+const PASS = randomBytes(12).toString('hex'), SECRET = randomBytes(32).toString('hex');
 const fixture = require('./fixtures/budget-surface-data');
 const read = fs.readFileSync;
 fs.readFileSync = function (file, ...args) {
@@ -47,13 +49,13 @@ if (threads.isMainThread) {
         answers = create({ ...options, views: () => [picture] });
         return { ...answers, requestStarted() { requests++; return answers.requestStarted(); } };
       };
-      const app = require('../server').createApplication({ env: { SITE_PASSWORD: 'invented-page-password',
-        SESSION_SECRET: 'invented-page-session-secret-0123456789', ATLAS_LIVE_OVERLAY: 'live' } });
+      const app = require('../server').createApplication({ env: { SITE_PASSWORD: PASS,
+        SESSION_SECRET: SECRET, ATLAS_LIVE_OVERLAY: 'live' } });
       site = app.listen(0, '127.0.0.1');
       await require('node:events').once(site, 'listening');
       const base = 'http://127.0.0.1:' + site.address().port;
       const login = await fetch(base + '/login', { method: 'POST', redirect: 'manual',
-        headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'password=invented-page-password' });
+        headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `password=${PASS}` });
       const headers = { cookie: login.headers.get('set-cookie').split(';')[0] };
       const open = async () => (await fetch(base + '/data.json', { headers })).json();
       async function background() {
