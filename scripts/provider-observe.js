@@ -6167,7 +6167,8 @@ function representedEventHitGroups(input) {
       }
       if (ownerCoverDate && !dates.includes(ownerCoverDate)) dates = [ownerCoverDate];
       let fallbackDates = [];
-      if (!subscription && !LM_MATCHED.has(tx) && uniquePosted && rule.direction === 'debit'
+      // Only a posted payment: a pending one, also as the stand-in of the pending pass, may still change or go.
+      if (!subscription && !input.pendingToo && hasPostedReceipt(tx) && !LM_MATCHED.has(tx) && uniquePosted && rule.direction === 'debit'
         && rule.postingDateRule === WEEKEND_NEXT_BUSINESS_DAY && isBillOrObligationEvent(input.plan, rule.eventId)
         && !overlap && !reuse && !rule.transactionKind && !tx.pendingReplacementHit && !tx.pendingPostedAmbiguous
         && !tx.isGroup && !tx.isLedgerGroup && tx.parentId == null && !tx.splitIdentity && !billTieWithdrawn(tx)) {

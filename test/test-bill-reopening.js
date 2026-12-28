@@ -50,7 +50,7 @@ const mortgage = {
 function world(start, asOf, bills, rows, previous = []) {
   const w = H.baseWorld(asOf);
   const mortgageWorld = bills.includes(mortgage);
-  w.income = [{ id: 'payroll', label: 'Invented salary', frequency: 'biweekly', anchor: CHRISTMAS,
+  w.income = [{ id: 'payroll', label: 'Invented salary', frequency: 'biweekly', anchor: start < CHRISTMAS ? start : CHRISTMAS,
     amount: mortgageWorld ? 2000 : 1500, confidence: 'confirmed' }];
   w.budget = w.budget.slice(0, 1);
   w.budget[0].plannedPayday = mortgageWorld ? 200 : 400;
@@ -300,6 +300,34 @@ for (const [name, extra, surplus] of [['alone', [], 1500],
     everywhere(NEW_YEAR, reopeningMonday, [mortgage], [installment, ...extra], surplus, ['mortgage']);
   });
 }
+
+// A pending payment may still change or go: until it posts, the bill of a closed day stays due and every figure is as before this rule.
+test('a pending payment dated the first open day does not close a period that ends inside the closure', () => {
+  // Period December 12 to 25, bill of 100 due on the 25th, read on the 26th: 1500 - 400 - 100 still due = 1000. The saved period keeps it.
+  const start = '2026-12-12', next = '2026-12-26', bills = [bill('water', '2026-12-25', 100)];
+  H.resetCaptures();
+  const early = world(start, next, bills, []);
+  early.transactions.push(H.lm({ id: 641060, ...paid(REOPEN, 120, { pending: true }) }));
+  assert.deepEqual(page(early, start), [1000, []]);
+  const closing = H.capturedRecords().find(record => record.content.kind === 'closing' && record.content.period.start === start);
+  assert.equal(closing.content.closingState, 'complete-at-capture');
+  assert.equal(closing.content.publication.closeStackSurplus.amount, 1000);
+  for (const amount of [120, 100, 140, null]) {
+    const { data, error } = H.dataOf(world(start, REOPEN, bills, amount ? [paid(REOPEN, amount, { id: 641061 })] : []));
+    assert.equal(error, null);
+    const reopened = { ...data, periodHistory: [JSON.parse(JSON.stringify(closing))] };
+    assert.deepEqual(view(reopened, REOPEN, start), [1000, []], 'then ' + (amount || 'gone'));
+    // 1500 - 400: the payment belongs to the bill of the period before.
+    assert.equal(view(reopened, REOPEN, next)[0], 1100, 'the period after, then ' + (amount || 'gone'));
+  }
+});
+
+test('the New Year mortgage stays due while its payment is pending and is paid once it has posted', () => {
+  // 2000 - 200 - 300 = 1500, whether the 300 is still held for the mortgage or has paid it.
+  const row = { payee: mortgage.payee, category: 513 };
+  assert.deepEqual(page(world(NEW_YEAR, reopeningMonday, [mortgage], [paid(reopeningMonday, 300, { ...row, id: 641070, pending: true })]), NEW_YEAR), [1500, []]);
+  everywhere(NEW_YEAR, F.addDays(reopeningMonday, 1), [mortgage], [paid(reopeningMonday, 300, { ...row, id: 641071 })], 1500, ['mortgage']);
+});
 
 test('a grocery purchase filed to Budget cannot pay a closed-day bill by merchant alone', () => {
   // 1500 - (400 + 120) groceries - 120 still due.
