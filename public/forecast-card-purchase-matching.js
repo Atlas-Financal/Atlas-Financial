@@ -1962,15 +1962,15 @@
             const free = billsPairs.filter(pair => billsCash(pair.cash.tx) && posted(pair) && !pairReturned(pair) && !excludeMinimum(pair) && !laterPayments.has(pair.cash.tx)
               && !returnedAfter(account, pair.cash.tx.date, pair).length && pair.cash.tx.cardMinimumOlderStatement !== true
               && confirmedCardPaymentNote(pair, account) && !names(pair));
-            // Nor one an earlier period already met in part, or that these payments do not meet whole: what is left of it stays held.
+            // An earlier payment reduces what is open; only the portion paid from counted purchases can release it.
             const m = minimums.length === 1 && !minimums[0].carriedFrom && !minimums[0].held && minimums[0].from
-              && !savedEarly.get(minimums[0]) && !earlyParts.has(minimums[0].id + '@' + minimums[0].scheduledDate) ? minimums[0] : null;
+              && minimums[0].covered < minimums[0].cents && savedEarly.get(minimums[0]) <= minimums[0].covered ? minimums[0] : null;
             if (m) {
               const own = free.filter(pair => !tooEarly(m, pair.cash.tx)), first = billsPairs.reduce((sum, pair) => sum + (free.includes(pair) ? 0 : sent(pair)), 0);
-              const open = Math.max(0, m.cents - savingsIn), now = own.reduce((sum, pair) => sum + sent(pair), 0);
-              const cents = first + now < open ? 0 : Math.min(now, Math.max(0, open - first), Math.min(olderCounted, olderDue - weekly.older) - Math.max(0, first - open));
+              const open = Math.max(0, m.cents - m.covered - savingsIn), now = own.reduce((sum, pair) => sum + sent(pair), 0);
+              const cents = !m.covered && first + now < open ? 0 : Math.min(now, Math.max(0, open - first), Math.min(olderCounted, olderDue - weekly.older) - Math.max(0, first - open));
               if (cents > 0) {
-                savedEarly.set(m, cents);
+                savedEarly.set(m, savedEarly.get(m) + cents);
                 olderMet.push({ account, start, due: m.date, date: own[own.length - 1].cash.tx.date, cents });
               }
             }

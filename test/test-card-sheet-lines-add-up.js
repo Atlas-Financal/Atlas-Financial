@@ -33,9 +33,11 @@ const CASES = [
   ['150 paid, still pending', 200, 0, 100, 25, pending(paid(150, NOW)), 'Spent $100, Paid back $150, Earlier $200, Still owing $150', 300, 850],
   ['30 paid against 5 earlier and 40 now', 100, 95, 40, 30, paid(30, NOW), 'Spent $40, Paid back $30, Earlier $5, Still owing $15', 15, 850],
   ['nothing bought now, 40 paid', 100, 45, 0, 30, paid(40, NOW), 'Minimum $30, Paid back $40, Earlier $55, Still owing $15', 55, 850],
-  // Where the minimum is the larger, what is left of it is owing, as before.
-  ['80 paid of a minimum of 100, 60 bought in all', 100, 45, 5, 100, paid(80, NOW), 'Spent $5, Paid back $80, Still owing $20', 75, 800],
-  ['55 paid of a minimum of 60', 100, 45, 0, 60, paid(55, NOW), 'Minimum $60, Paid back $55, Still owing $5', 60, 835],
+  // Where the minimum is the larger, what is left of it is owing, as before. Surplus (#2525): the 45 sent before stays paid of the minimum; the
+  // payment now fills the rest of it, and what is left over repays the 55 still open and already counted. 80 of 100: 55 + 5 are covered, 20 go
+  // beyond, 850 - 20 = 830. 55 of 60: all of it fits in the 55, 850.
+  ['80 paid of a minimum of 100, 60 bought in all', 100, 45, 5, 100, paid(80, NOW), 'Spent $5, Paid back $80, Still owing $20', 75, 830],
+  ['55 paid of a minimum of 60', 100, 45, 0, 60, paid(55, NOW), 'Minimum $60, Paid back $55, Still owing $5', 60, 850],
   // What an earlier period sent toward this minimum is already off the earlier purchases: it does not come off again.
   ['30 of the minimum sent before, nothing now', 100, 45, 0, 30, [], 'Minimum $30, Paid back $30, Earlier $55, Still owing $55', 85, 850],
   // Over the limit: at least that amount is owing, whatever was paid.

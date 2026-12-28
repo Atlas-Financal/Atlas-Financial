@@ -111,10 +111,11 @@ async function proveUnpaidCardPurchaseCarry() {
 
   const latePair = paid(20, NEXT_LATE);
   const late = await read(world, NEXT_LATE, [...history, ...latePair], { secondMinimum: 30, statement: true });
-  // The last figure is what the period still holds: minimum 30 less the 20 paid = 10 (one hold per card, amendment 3.8). The 20 left Bills already.
+  // The last figure is what comes off for the card: 45 - 25 = 20 of the minimum of 30 was sent before and stays paid. Of the 20 now, 10 fill the rest
+  // and 10 repay purchases; all 20 fit in the 55 already counted, so nothing is held and nothing comes off again (#2525).
   assert.deepEqual([late.line.minimum.amount, late.line.target.amount, late.line.paidBack.amount,
     late.line.stillToPayBack.amount, late.line.deduction.amount],
-    [30, 85, 20, 65, 10], 'the confirmed minimum payment reduces the combined target exactly once');
+    [30, 85, 20, 65, 0], 'the confirmed minimum payment reduces the combined target exactly once');
   assert.equal(late.line.target.priorPurchaseRemaining, 35, 'Forecast: 55 less 20');
   assert.match(late.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*>\$55<\/dd>/, 'the sheet prints them before the 20, which Paid back takes off (#2577)');
 

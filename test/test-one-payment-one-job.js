@@ -72,8 +72,9 @@ CASES.push(
     [...without(T, C), pay('2026-11-30', 4000, 'travel')], { records: stated({ 'travel 2026-12': [6000] }) }),
   dec('the same 40.00, already in the 60.00 the issuer read on Dec 1: 929.91, then 894.50 - 60.00 - 30.00', [92991, { travel: 6000 }], [80450, { travel: 6000 }],
     [...without(T, C), pay('2026-11-30', 4000, 'travel')], { records: stated({ 'travel 2026-12': [6000, '2026-12-01'] }) }),
-  // 20.00 of the 35.00 pay the rest, 15.00 repay what Travel bought in the period before (124.63).
-  { what: '40.00 of 60.00 and 35.00 on payday: 894.50 - 20.00 - 30.00', days: [['2026-12-04', 84450, { travel: 0 }]],
+  // 40.00 of 60.00 was paid earlier. 20.00 of the 35.00 clears the rest and 15.00 exceeds it.
+  // All 35.00 fits inside 427.37 in already-counted purchases, leaving only Cash Back's 30.00 to deduct from 894.50.
+  { what: '40.00 of 60.00 and 35.00 on payday: 894.50 - 30.00', days: [['2026-12-04', 86450, { travel: 0 }]],
     lines: [...without(T, C), pay('2026-11-30', 4000, 'travel'), pay('2026-12-04', 3500, 'travel')], records: stated({ 'travel 2026-12': [6000] }) },
   { what: '30.00 on payday itself: 894.50 - 25.00, the 30.00 repay what is already counted (#2656, 46)', days: [['2026-12-04', 86950, { cashback: 0 }]], lines: [...without(T, C), pay('2026-12-04', 3000, 'cashback')], records: stated() },
   dec('a note naming the statement before: 929.91, then 894.50 - 55.00', [92991, { travel: 2500 }], [83950, { travel: 2500 }],
