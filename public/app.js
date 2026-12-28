@@ -556,8 +556,9 @@ function watchStackableTables() {
 // Going Back, a browser may read this page anew but take its scripts from its own store without asking (#2512). They can be
 // trusted when a load that asked about every one of them had ended, for this page's release, before this load began. If not,
 // the page asks about each of them and is loaded once more before it reads or shows anything. What cuts that short (a slow
-// line, no connection, another tab at the same moment) leaves no note, so the next Back does it again.
-function reloadsForItsScripts() {
+// line, no connection, another tab at the same moment) leaves no note, so the next Back does it again. The asking has one
+// limit in all: past it, or after any failure, `goOn` starts this same page as it always has, with its timeout and Retry.
+function reloadsForItsScripts(goOn) {
   try {
     const release = / ([0-9a-f]{7})$/i.exec(document.querySelector('.running-build').textContent.trim())[1].toLowerCase();
     const back = performance.getEntriesByType('navigation')[0].type === 'back_forward', began = Date.now() - performance.now();
@@ -565,10 +566,22 @@ function reloadsForItsScripts() {
     if (back && asked === release && ended < began) return false;
     localStorage.setItem('atlas-scripts-build', ''); // A store that keeps nothing throws here, and the page opens as it always has.
     const note = () => localStorage.setItem('atlas-scripts-build', release + ' ' + Date.now());
-    const ask = script => fetch(script.src, { cache: 'no-cache' }).then(answer => { if (!answer.ok) throw answer; });
-    addEventListener('load', !back ? note : () => Promise.all([...document.scripts].filter(script => script.src).map(ask)).then(note)
-      .catch(() => {}).then(() => location.reload()));
-    return back;
+    if (!back) { addEventListener('load', note); return false; }
+    const stop = new AbortController();
+    let over = false, limit = null;
+    const done = renewed => {
+      if (over) return;
+      over = true;
+      clearTimeout(limit);
+      if (renewed) return location.reload();
+      stop.abort();
+      goOn();
+    };
+    limit = setTimeout(() => done(false), 5000); // From now, not from `load`: a file that never ends holds `load` back too.
+    const ask = script => fetch(script.src, { cache: 'no-cache', signal: stop.signal }).then(answer => { if (!answer.ok) throw answer; });
+    addEventListener('load', () => { if (!over) Promise.all([...document.scripts].filter(script => script.src).map(ask))
+      .then(() => { if (!over) { note(); done(true); } }).catch(() => done(false)); });
+    return true;
   } catch { return false; } // Without a release, storage or timing the page opens as it always has.
 }
 
@@ -800,7 +813,8 @@ const App = (() => {
   }
 
   function boot(opts = {}) {
-    if (reloadsForItsScripts()) return; // The loading screen of the page itself stays up until then.
+    // The loading screen of the page itself stays up until the reload, or until the renewal is given up.
+    if (!opts.scriptsAsked && reloadsForItsScripts(() => boot({ ...opts, scriptsAsked: true }))) return;
     setupTheme();
     setupSpy();
     watchStackableTables();

@@ -11,7 +11,7 @@
  *
  * Failure it detects: a page after Back that asks for its figures while one of its scripts is of another release, also after
  * an extra load that was cut short and with two tabs at once; any notice for that; a second load where nothing changed; a
- * page that keeps loading itself.
+ * page that keeps loading itself; a page that stays loading because a request for a script, or the load itself, never ends.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -24,7 +24,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 // how: 'navigate' and 'reload' ask the server about each script; 'back_forward' takes the stored one, asked or not.
 function browser({ storage = true, timing = true, stuck = false } = {}) {
-  const server = { release: ONE, reachable: true };
+  const server = { release: ONE, reachable: true, silent: false, loads: true };
   const store = new Map(), kept = new Map();
   let clock = 1000;
   class Clock extends Date { static now() { return clock; } }
@@ -35,17 +35,18 @@ function browser({ storage = true, timing = true, stuck = false } = {}) {
   function start(how, { slowStart = false } = {}) {
     const began = clock += 10, page = server.release, scripts = {}, touched = [], atLoad = [];
     const label = page ? `Running commit ${page}` : 'Running build unavailable';
-    let left = false, reloads = 0;
+    let left = false, reloads = 0, waiting = [];
     const take = file => { if (how !== 'back_forward' || !store.has(file)) ask(file); scripts[file] = store.get(file); clock += 10; };
-    const context = vm.createContext({ Intl, console, Date: Clock,
+    const context = vm.createContext({ Intl, console, Date: Clock, AbortController,
+      setTimeout: (fn, ms) => waiting.push({ fn, ms }), clearTimeout: id => { if (waiting[id - 1]) waiting[id - 1].fn = null; },
       addEventListener: (type, fn) => { if (type === 'load') atLoad.push(fn); },
-      document: { getElementById: () => null, addEventListener() {}, scripts: [{ src: '/app.js' }, { src: '' }, { src: '/last.js' }],
+      document: { getElementById: () => null, addEventListener() {}, get documentElement() { touched.push('start-up'); return undefined; }, scripts: [{ src: '/app.js' }, { src: '' }, { src: '/last.js' }],
         querySelector: selector => (touched.push(selector), selector === '.running-build' ? { textContent: ` ${label}\n` } : null) },
       location: { reload: () => { if (!left) reloads++; } },
       fetch: async (file, options) => {
         assert.equal(options.cache, 'no-cache', 'the store itself is renewed');
         await settle();
-        if (left) return new Promise(() => {});
+        if (left || server.silent) return new Promise(() => {});
         ask(file); clock += 10;
         return { ok: true };
       },
@@ -67,9 +68,22 @@ function browser({ storage = true, timing = true, stuck = false } = {}) {
       async end() {
         if (slowStart) boot();
         take('/last.js');
-        for (const fn of atLoad) fn();
+        if (server.loads) for (const fn of atLoad) fn();
         for (let i = 0; i < 6; i++) await settle();
-        return { page, scripts: scripts['/app.js'] === scripts['/last.js'] ? scripts['/app.js'] : 'mixed', reloads, opened, touched };
+        return this.now();
+      },
+      // Lets the page's own waits run out, as time passing does. Returns how long they were.
+      async elapse() {
+        const due = waiting.filter(wait => wait.fn);
+        waiting = [];
+        for (const wait of due) { try { wait.fn(); } catch (error) { assert.equal(error.name, 'TypeError', error.stack); } }
+        for (let i = 0; i < 6; i++) await settle();
+        return due.map(wait => wait.ms);
+      },
+      // `opened`: the start-up went on in this document, at once or after giving the renewal up.
+      now() {
+        return { page, scripts: scripts['/app.js'] === scripts['/last.js'] ? scripts['/app.js'] : 'mixed', reloads,
+          opened: opened || touched.includes('start-up'), touched };
       },
     };
   }
@@ -85,6 +99,9 @@ const seen = page => [page.page, page.scripts, page.loads.length, page.opened];
 
 let passed = 0;
 async function check(label, fn) { await fn(); passed++; console.log(`  PASS  ${label}`); }
+
+// A start-up given up to from a request's own answer ends where this small page ends, as one called directly does.
+process.on('unhandledRejection', error => assert.equal(error.name, 'TypeError', error.stack));
 
 (async () => {
   await check('Back reads the new page and the stored old scripts: loaded once more, and both are new', async () => {
@@ -133,13 +150,44 @@ async function check(label, fn) { await fn(); passed++; console.log(`  PASS  ${l
     }
   });
 
-  await check('the connection is gone during the extra load and comes back later', async () => {
+  await check('a request for a script that never ends: one limit, then this same page starts as it always has', async () => {
+    const b = browser(); await b.open('navigate'); b.server.release = TWO; b.server.silent = true;
+    const first = b.start('back_forward');
+    const held = await first.end();
+    assert.deepEqual([held.opened, held.reloads], [false, 0], 'still waiting for the scripts');
+    assert.deepEqual(await first.elapse(), [5000], 'one limit over the whole renewal');
+    const after = first.now();
+    assert.deepEqual([after.opened, after.reloads, after.scripts], [true, 0, ONE], 'no reload: the start-up of an ordinary page');
+    b.server.silent = false;
+    assert.deepEqual(seen(await b.open('back_forward')), [TWO, TWO, 2, true], 'the next Back asks again');
+  });
+
+  await check('a request for a script that fails: the page starts at once, without a reload', async () => {
     const b = browser(); await b.open('navigate'); b.server.release = TWO;
     const first = b.start('back_forward');
     b.server.reachable = false;
-    assert.equal((await first.end()).reloads, 1, 'the browser itself says that there is no connection');
+    const after = await first.end();
+    assert.deepEqual([after.opened, after.reloads], [true, 0]);
+    assert.deepEqual(await first.elapse(), [], 'the limit is taken down with it');
     b.server.reachable = true;
     assert.deepEqual(seen(await b.open('back_forward')), [TWO, TWO, 2, true]);
+  });
+
+  await check('a page whose load never ends: the same limit starts it', async () => {
+    const b = browser(); await b.open('navigate'); b.server.release = TWO; b.server.loads = false;
+    const first = b.start('back_forward');
+    assert.equal((await first.end()).opened, false);
+    await first.elapse();
+    assert.deepEqual([first.now().opened, first.now().reloads], [true, 0]);
+  });
+
+  await check('Back and Forward five times over updates: each time one more load at most, and one release', async () => {
+    const b = browser(); await b.open('navigate');
+    for (let time = 0; time < 5; time++) {
+      const next = b.server.release = b.server.release === ONE ? TWO : ONE;
+      assert.deepEqual(seen(await b.open('back_forward')), [next, next, 2, true], 'Back ' + time);
+      assert.deepEqual(seen(await b.open('back_forward')), [next, next, 1, true], 'Forward ' + time);
+    }
   });
 
   await check('an ordinary open that is left before its last scripts arrived is not taken for a whole one', async () => {
