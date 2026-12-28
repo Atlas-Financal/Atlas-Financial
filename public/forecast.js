@@ -540,7 +540,7 @@
       const id = String(o.debtId);
       if (o.nonCash) { for (const occ of capitalisingCashMinimumOccurrences(o, from, to)) addMinimum(id, occ.amount); continue; }
       if (o.effect !== 'payment') continue;
-      for (const occ of obligationOccurrences(o, from, to)) addMinimum(id, occ.amount);
+      for (const occ of obligationOccurrences(o, from, to, null, plan)) addMinimum(id, occ.amount);
     }
     return out;
   }
@@ -686,18 +686,18 @@
     if (fixed == null) return statement ? statement.minimum : base.amount;
     return statement ? Math.max(fixed, statement.minimum) : fixed;
   }
-  function resolveOccurrences(row, start, end, occurrences, outflowDates) {
+  function resolveOccurrences(row, start, end, occurrences, outflowDates, plan) {
     // A schedule with a fixed interest minimum is invalid (fail closed), so
     // the fixed rule is not evaluated on that row.
-    const fixed = obligationHasAmountSchedule(row) ? null : fixedInterestMinimum(row);
-    if (row.statementOccurrences == null) return outflowDates(row, start, end).map(scheduledDate => {
+    const fixed = obligationHasAmountSchedule(row) ? null : fixedInterestMinimum(row), older = CardPeriodMovement?.continuedStatements(plan, row, occurrences, statementRows) || [];
+    if (row.statementOccurrences == null && !older.length) return outflowDates(row, start, end).map(scheduledDate => {
       const base = obligationScheduledBase(row, scheduledDate);
       return { scheduledDate, date: scheduledDate, amount: plannedOccurrenceAmount(row, null, fixed, base),
         confidence: base.confidence, statement: false };
     });
     const st = {}, statements = statementRows(row, occurrences, st), byScheduled = new Map(), candidates = new Set(outflowDates(row, start, end));
     // Include a moved occurrence even when its original date lies outside the window. Replacement precedes filtering; no estimated twin is emitted.
-    const records = [];
+    const records = older;
     for (const record of statements) {
       byScheduled.set(record.scheduledDate, record);
       if (record.dueDate <= end && (record.dueDate >= start || row.frequency === 'once')) candidates.add(record.scheduledDate);
@@ -710,9 +710,9 @@
     // Future minimums carry the row's latest published minimum (owner, Dale, #821 7173859561, 2026-11-25: "make the
     // minimums for future pay periods what the minimums are for this pay period"): an occurrence of this row dated
     // after its latest statement, with no statement of its own, takes that statement's minimum, tagged estimated,
-    // never more certain (a fixed interest minimum is not a floor for it, #2386). Within this row only: a dated
-    // successor row keeps its own planned amount until it has a statement of its own, and a dated amount-schedule
-    // term wins over the carry.
+    // never more certain (a fixed interest minimum is not a floor for it, #2386). Within this row and the rows it
+    // continues by link only: an unlinked successor row keeps its own planned amount until it has a statement of its
+    // own, and a dated amount-schedule term wins over the carry.
     return Array.from(candidates).map(scheduledDate => {
       const invalidItem = st.invalid.get(scheduledDate);
       if (st.rowInvalid || invalidItem) return { scheduledDate, date: invalidItem?.dueDate || scheduledDate, amount: null,
@@ -1540,7 +1540,7 @@
             || !['cashback', 'travelvisa', 'tdcc'].includes(row.debtId)))) continue;
       const due = statementOccurrenceDate(plan, row.id, p.scheduledDate);
       const occurrence = obligationOccurrences(row, p.scheduledDate < due ? p.scheduledDate : due,
-        p.scheduledDate > due ? p.scheduledDate : due)
+        p.scheduledDate > due ? p.scheduledDate : due, null, plan)
         .find(o => o.scheduledDate === p.scheduledDate);
       // Forecast alone decides amount satisfaction. This is the household's
       // category confirmation, never a fabricated issuer posting transaction.
@@ -1631,8 +1631,8 @@
     const due = statementOccurrenceDate(plan, id, original);
     return representedKeySet(plan, opts, asOf).has(id + '@' + due);
   }
-  function obligationOccurrences(row, start, end, periodStart) {
-    const dates = CardMinimumContract.resolveOccurrences(row, start, end, occurrences, outflowDates);
+  function obligationOccurrences(row, start, end, periodStart, plan) {
+    const all = CardMinimumContract.resolveOccurrences(row, start, end, occurrences, outflowDates, plan), dates = CardPeriodMovement?.withoutHeldMinimums(plan, row, all, { occurrences, resolve: obligationOccurrences, spendingCycle }) || all;
     // A statement can move a once minimum across payday in either direction.
     // Apply the period boundary to its effective due date after replacement.
     return periodStart && row.frequency === 'once' ? dates.filter(occ => occ.date >= periodStart) : dates;
@@ -3439,7 +3439,7 @@
       let impossibleDayReported = false;
       const statementState = {}; CardMinimumContract.statementRows(o, occurrences, statementState);
       if (statementState.dateUnknown) unknowns.push({ carrier: 'obligation', id: o.id || null, date: start, dateUnknown: true, reason: 'statement-occurrence-invalid' });
-      for (const occurrence of obligationOccurrences(o, start, end, periodStart)) {
+      for (const occurrence of obligationOccurrences(o, start, end, periodStart, plan)) {
         if (occurrence.statement !== true && !impossibleDayReported
           && impossibleDates.has(occurrence.scheduledDate || occurrence.date)) {
           unknowns.push({ carrier: 'obligation', id: o.id || null, date: occurrence.date,
@@ -3564,7 +3564,7 @@
         }
         for (const o of plan.obligations || []) {
           if (!o || o.nonCash) continue;
-          for (const occurrence of obligationOccurrences(o, from, to)) {
+          for (const occurrence of obligationOccurrences(o, from, to, null, plan)) {
             if (scheduledAmountValue(occurrence.amount) != null) continue;
             pushLookback('obligation', o.id || null, occurrence.date,
               occurrence.scheduledDate, occurrence.invalidStatement ? 'statement-occurrence-invalid' : null);
@@ -4064,7 +4064,7 @@
     const obligation = (plan.obligations || []).find(item => item && item.id === id
       && item.nonCash !== true && obligationMayBePositive(item));
     if (obligation) {
-      return obligationOccurrences(obligation, date, date)
+      return obligationOccurrences(obligation, date, date, null, plan)
         .some(occ => occ.date === date && obligationOccurrencePositive(obligation, occ));
     }
     const capitalising = (plan.obligations || []).find(item => item && item.id === id
@@ -4666,7 +4666,7 @@
     }
     const obligationMinimumState = minimumStateForLoop(plan, start, opts);
     for (const o of plan.obligations) {
-      for (const occurrence of obligationOccurrences(o, start, end, periodStart)) {
+      for (const occurrence of obligationOccurrences(o, start, end, periodStart, plan)) {
         const date = occurrence.date;
         const evidenceEvent = { id: o.id, date, scheduledDate: occurrence.scheduledDate,
           kind: 'obligation', effect: o.effect };
@@ -13655,7 +13655,7 @@
         if (obligation.nonCash) continue;
         const st = {}; CardMinimumContract.statementRows(obligation, occurrences, st);
         if (st.dateUnknown && billsCashScope(obligation)) issue('remaining-cash-unknown', 'A remaining obligation statement date is unknown.');
-        for (const occurrence of obligationOccurrences(obligation, cycle.start, cycle.end, cycle.start)) {
+        for (const occurrence of obligationOccurrences(obligation, cycle.start, cycle.end, cycle.start, plan)) {
           if (settled(obligation.id, occurrence.date) || occurrence.amount === 0) continue;
           if (!billsCashScope(obligation)) continue;
           if (!finite(occurrence.amount) || occurrence.amount < 0) issue('remaining-cash-unknown', 'A remaining obligation amount is unknown.');
@@ -14128,28 +14128,6 @@
     return { asOf, version: packet.savingsLinks.version, anchorRevision: packet.savingsLinks.anchorRevision, rows };
   };
   // Renderers may use a dated display row only to fill its own withheld tally.
-  // CORE1-r4 R17 (G1, display only): a goal's category-only members (linked by category, no goal tag), posted on or before asOf,
-  // for its sheet's list and Spent. They are ordinary spending, counted once there; nothing else reads this.
-  savingsLinkTarget.categoryOnlySpend = function (row, data) {
-    const plan = data?.plan, packet = data?.liveOverlay?.currentPeriodActuals, asOf = budgetAsOf(data);
-    if (!plan || !packet || !row || !savingsDate(asOf)) return null;
-    const spending = savingsItemMembership(plan, packet);
-    if (!spending) return null;
-    const members = new Set(row.members || [row.key]);
-    const txById = new Map((packet.transactions || []).filter(Boolean).map(tx => [String(tx.id), tx]));
-    const recon = [];
-    let cents = 0;
-    for (const [ref, member] of spending) {
-      if (!member || member.tagged === true || !members.has(member.occurrenceKey)) continue;
-      const tx = txById.get(String(ref));
-      if (!tx || tx.pending === true || !savingsDate(tx.date) || tx.date > asOf) continue;
-      const amount = savingsCents(tx.amount, true);
-      if (!Number.isSafeInteger(amount)) return null;
-      cents += amount;
-      recon.push({ id: tx.id, date: tx.date, amount: amount / 100, pending: false, ...reconTxFrom(tx, null, { displayIdentityOnly: true }) });
-    }
-    return recon.length ? { cents, recon } : null;
-  };
   savingsLinkTarget.displaySpend = function (row, asOf, overlay) {
     const current = row?.commitmentCost?.taggedSpend;
     const retained = overlay?.retainedSavingsSpend;

@@ -183,7 +183,11 @@ if (!isMainThread) {
   const Live = require('./live-plan');
   const controller = new AbortController();
   let check = { qualified: false, checkedAt: null, evidence: null };
-  parentPort.on('message', message => { if (message?.abort) controller.abort(); });
+  // Once the refresh is over, the same worker, warm and loaded, can be asked for the page's answer (page-answer.js).
+  parentPort.on('message', message => {
+    if (message?.documents) require('./page-answer').answer(message, parentPort);
+    else if (message?.abort) controller.abort();
+  });
   if (workerData.acquire) {
     // Private acquisition job: the result is an acquisition for the
     // private waiter only. It is never a served response.
@@ -372,6 +376,7 @@ if (!isMainThread) {
   const signedOut = new Set();
   const pageDisplayReceipt = Symbol('page-display-receipt');
   const pageAdmissionReceipt = Symbol('page-admission-receipt');
+  const pageRefreshOver = Symbol('page-refresh-over');
   const PAGE_DISPLAY_WINDOW_MS = 20000; // only the just-completed browser status poll
   // Item c (#822): one process-memory copy of the last qualified replay
   // result, so a later page load replaying the same retained observation
@@ -589,7 +594,9 @@ if (!isMainThread) {
     } catch (_) { return null; }
   }
   // Another household drops it for good.
+  let lastHousehold = null;
   function datedViewHousehold(accountId) {
+    lastHousehold = accountId;
     if (datedView && accountId !== datedView.householdAccountId) datedView = null;
   }
   function evidenceDayDisplay(canonical, env, result, accountId) {
@@ -604,6 +611,7 @@ if (!isMainThread) {
     // Nor does one with older balances replace the dated view the page keeps.
     const kept = heldDatedView(canonical, env, accountId);
     if (kept && Date.parse(data.liveOverlay.retainedRefresh.observedAt) < Date.parse(kept.data.liveOverlay.retainedRefresh.observedAt)) return null;
+    if (emptiedList(canonical, env, data, accountId)) return null;
     // Any supersession, same day or later, drops the superseded cohort from
     // memory (lead ruling 6788734379): a process never shows figures older
     // than ones it has already superseded. An outage after a supersession is
@@ -653,13 +661,20 @@ if (!isMainThread) {
         result.check?.checkedAt, result.check?.cashEvidenceAt);
     } catch (_) { return false; }
   }
+  // A list without one row, after a picture that had some, is no reading (Memory emptiedList), the page's kept dated view included.
+  // Nor is it while the saved picture has not been read since the start: that one may have rows.
+  function emptiedList(canonical, env, data, accountId) {
+    try { return observations.emptiedList(displayKey(canonical, env), accountId || null, data, heldDatedView(canonical, env, accountId)?.data,
+      ['loading', 'retry-scheduled', 'unavailable'].includes(retainedPictures.diagnosticState())); }
+    catch (_) { return false; }
+  }
   // TL s22 ruling 3: a complete reading that lost a purchase already observed in this pay period, with no linked
   // explanation (Memory lostPurchases), is not installed; the earlier picture keeps serving, dated.
   function lostObservedPurchase(canonical, env, result, accountId) {
     try {
       if (!Credentials.envToken(env || process.env) || !ObservationMemory.completeTransactionCohort(result?.data)) return false;
       const context = displayKey(canonical, env);
-      return observations.emptiedList(context, accountId || null, result.data)
+      return emptiedList(canonical, env, result.data, accountId)
         || observations.lostPurchases(context, accountId || null, result.data,
           result.check?.checkedAt, result.check?.cashEvidenceAt, planFingerprint(canonical)).length > 0;
     } catch (_) { return false; }
@@ -879,6 +894,7 @@ if (!isMainThread) {
     job.outcome = error ? error.code : 'completed';
     clearTimeout(job.timer);
     if (jobs.get(job.key) === job) jobs.delete(job.key);
+    const over = !error && !job.evidence && !job.acquire && [...job.waiters].find(waiter => waiter.pageRefreshOver)?.pageRefreshOver;
     for (const waiter of [...job.waiters]) settleWaiter(job, waiter, error, data);
     // Timing only: every waiter is resolved here, before any worker cleanup
     // starts. The event-loop snapshot lets emitTiming split the wait for the
@@ -890,7 +906,15 @@ if (!isMainThread) {
     try { job.worker.postMessage({ abort: true }); } catch (_) { /* Already exited. */ }
     // Give cooperative transports their existing grace, then stop synchronous work.
     if (error) setTimeout(terminate, 50).unref();
-    else terminate();
+    else if (!over) terminate();
+    else if (job.unchangedFrom) { terminate(); over({ unchangedFrom: job.unchangedFrom, at: job.check.checkedAt }); }
+    else {
+      // To everyone else this refresh ends here: a save or another refresh starts as if the worker were gone, and ends it.
+      active.delete(job.worker);
+      job.ended();
+      emitTiming(job);
+      over({ worker: job.worker });
+    }
   }
   function invalidate() {
     lastLive = null;
@@ -944,7 +968,7 @@ if (!isMainThread) {
       });
       return;
     }
-    const ended = saves.refreshStarted(); // a running save gives way, once, until this worker has exited
+    const ended = job.ended = saves.refreshStarted(); // a running save gives way, once, until this worker has exited
     try {
       const worker = job.worker = new Worker(__filename, { workerData: { canonical, evidence: job.evidence,
         liveContext: job.liveContext, previousKey: job.previous?.liveKey, previousComparison: job.previous?.comparison,
@@ -1073,8 +1097,16 @@ if (!isMainThread) {
         if (superseded) {
           if (!result?.data) return finishJob(job, unavailable('live-refresh-unavailable'));
           if (!completeDisplay) {
-            const dated = evidenceDayDisplay(canonical, env, result, result.check?.householdAccountId || job.householdAccountId);
-            if (dated) { job.displayCheck = dated.check; return finishJob(job, null, dated.data); }
+            const accountId = result.check?.householdAccountId || job.householdAccountId;
+            const dated = evidenceDayDisplay(canonical, env, result, accountId);
+            if (dated) {
+              // Kept for the next opening like any other, unless the one kept there was read later or the bank has named another household.
+              if (accountId === lastHousehold && !(Date.parse(datedView?.data.liveOverlay.retainedRefresh.attempt.checkedAt) >= Date.parse(dated.check.checkedAt))) {
+                keepDatedView(canonical, env, result, accountId, dated.data);
+              }
+              job.displayCheck = dated.check;
+              return finishJob(job, null, dated.data);
+            }
             const retained = retainedDisplay(canonical, env, result.check?.householdAccountId || job.householdAccountId,
               failedAttempt(result.check, result.data.liveOverlay?.reason), false);
             if (retained) { job.displayCheck = retained.check; job.servedRetained = true; return finishJob(job, null, retained.data); }
@@ -1382,7 +1414,7 @@ if (!isMainThread) {
     return new Promise((resolve, reject) => {
       const waiter = { resolve, reject, signal, onCheck: options.onCheck, forceRefresh: options.forceRefresh === true,
         onServedPath: options.onServedPath, pageDisplayReceipt: options[pageDisplayReceipt],
-        pageAdmissionReceipt: options[pageAdmissionReceipt], started: fresh };
+        pageAdmissionReceipt: options[pageAdmissionReceipt], pageRefreshOver: options[pageRefreshOver], started: fresh };
       const leave = code => {
         if (!job.waiters.has(waiter)) return;
         if (code === 'live-refresh-cancelled') job.cancelledWaiters++;
@@ -1468,6 +1500,10 @@ if (!isMainThread) {
       }));
     } catch (_) { /* Diagnostics only; the existing response still wins. */ }
   }
+  // The held picture as the page is given it: as the current one, and as an older one while a later refresh runs.
+  function pageViews(canonical, env) {
+    return [true, 'pending'].map(slot => retainedDisplay(canonical, env, null, null, false, true, slot)?.data);
+  }
   function servePage(canonical, env, options = {}) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return serve(canonical, env, options);
@@ -1536,7 +1572,8 @@ if (!isMainThread) {
         .then(() => saves.finishingSave()) // the page keeps its dated picture and the refresh stays pending
         .then(() => serve(canonical, env, { timeoutMs: options.timeoutMs,
           [pageDisplayReceipt]: value => { receipt = value; },
-          [pageAdmissionReceipt]: value => { admission = value; } }))
+          [pageAdmissionReceipt]: value => { admission = value; },
+          [pageRefreshOver]: options.onRefreshOver }))
         .then(data => {
           remember(data?.liveOverlay?.reason);
           if (!request.actor || !receipt || receipt.generation !== generation || receipt.epoch !== observationEpoch
@@ -1746,6 +1783,6 @@ if (!isMainThread) {
       if (fresh) startJob(job, input, workerEnv);
     });
   }
-  module.exports = { serve, servePage, displayKey, closeKnown, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
+  module.exports = { serve, servePage, pageViews, displayKey, closeKnown, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
     FAILED_CHECK_RETRY_GAP_MS, PAGE_SLOT_MILESTONES };
 }

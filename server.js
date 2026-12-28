@@ -35,6 +35,7 @@ const SettlementEvidenceServing = require('./scripts/settlement-evidence-serving
 const settlementEvidenceServing = SettlementEvidenceServing.createSettlementEvidenceServing();
 const Assistant = require('./scripts/assistant-packet.js');
 const RunningBuild = require('./scripts/running-build.js');
+const PageAnswer = require('./scripts/page-answer.js');
 const AssistantMcp = require('./scripts/assistant-mcp.js');
 const LunchMoneyAssistant = require('./scripts/assistant-lunchmoney.js');
 const StandingRuntime = require('./scripts/assistant-standing-runtime.js');
@@ -556,6 +557,15 @@ app.use((req, res, next) => {
 // is unchanged; its public exceptions are not marked).
 app.use((req, _res, next) => { if (authed(req)) RequestTiming.markAuthed(req); next(); });
 
+// Only a signed-in page or figure read takes priority. Health probes,
+// login redirects and timing beacons must leave the quiet interval alone.
+app.get(['/', '/index.html', '/data.json', '/periods.json', '/balance-history.json'], (_req, res, next) => {
+  const done = pageAnswer.requestStarted();
+  res.once('finish', done);
+  res.once('close', done);
+  next();
+});
+
 // Response compression for the allowlisted page and data responses only
 // (scripts/response-compression.js). It runs after the gate, so the gate's
 // 401 and redirect, and every route above, are never compressed.
@@ -607,6 +617,7 @@ app.get('/data.json', async (req, res) => {
         onPageAdmission(admission, witness, previous) {
           pageAdmission = admission; pageAdmissionWitness = witness; unchangedFrom = previous;
         },
+        onRefreshOver: pageAnswer.refreshed,
         onCheck(check) {
           observationQualified = check.qualified === true;
           if (['provider', 'memory'].includes(check.source)) res.set('X-Atlas-Observation-Source', check.source);
@@ -644,7 +655,10 @@ app.get('/data.json', async (req, res) => {
           catch (_) { /* Diagnostics only. */ }
         }
       }
-      res.json(periodHistoryRead.withHistory(served, { deferRefresh: browserPage && refreshing }));
+      const page = periodHistoryRead.withHistory(served, { deferRefresh: browserPage && refreshing });
+      const text = browserPage ? pageAnswer.body(page, { start: !refreshing }) : null;
+      if (text) res.type('json').send(text);
+      else res.json(page);
     });
   } catch (err) {
     if (err.code === 'SETTLEMENT_RUNTIME_UNAVAILABLE' || err.code === 'SETTLEMENT_COMPOSITION_UNAVAILABLE') {
@@ -691,6 +705,10 @@ app.get('/balance-history.json', (_req, res) => {
 const runningBuildSha = Assistant.versionIdentifier(environment).gitSha;
 const budgetHtml = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
   .replace('Running build unavailable', RunningBuild.label(__dirname, runningBuildSha));
+const runningBuild = budgetHtml.match(/class="running-build"[^>]*>([^<]*)</)?.[1] || 'Running build unavailable';
+// Forecast's answer goes to the page with the data, so the phone does not work it out again. No refresh and no save waits for it.
+const pageAnswer = PageAnswer.create({ build: runningBuild, views: () => ServerLiveRefresh.pageViews(loadCanonicalData(), environment)
+  .map(view => periodHistoryRead.withHistory(view, { deferRefresh: true })) });
 app.get(['/', '/index.html'], (_req, res) => res.type('html').end(budgetHtml));
 // Switched-off legacy pages (owner decisions: #787 6709716878, the household
 // uses only the main app at /; #821 6786692208, modellers and plan spend go).
@@ -773,7 +791,7 @@ app[LIVE_REFRESH_WARMUP] = () => {
   periodHistoryRead.readAtStart();
   return LiveRefreshWarmup.start({ env: environment, composition: baseSource ? 'active' : 'inactive',
     serve: options => ServerLiveRefresh.serve(loadCanonicalData(), environment, options),
-    retain: withRetainedSavingsEvidence, claim: claimProcessWarmUp });
+    retain(served) { withRetainedSavingsEvidence(served); pageAnswer.prepare(); }, claim: claimProcessWarmUp });
 };
 
 return app;

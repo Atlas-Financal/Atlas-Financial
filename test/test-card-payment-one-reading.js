@@ -82,15 +82,16 @@ const KINDS = [['travelvisa', 'noted'], ['mbna', 'no note'], ['triangle', 'no no
     for (const statement of [false, true]) check(card + ', ' + kind + ': a missed minimum' + (statement ? ' of a confirmed statement' : '') + ', then 300',
       await shown(reading(card, sent('2026-10-24', 300), AFTER, { statement })), 700);
   }
-  // 7. Only the card gave it back: the cash is still gone, so the figure takes it off, and the close waits for the bank. The day the bank
-  // gives it back too, it cost nothing. Two equal payments, one of them without a note: each has its own receipt, each off once.
+  // 7. Only the card gave it back: the cash is still gone, so the figure takes it off, and the close waits for the bank. When the bank
+  // gives it back after payday, the ended period closes without it (1,400 - 50 - 300) and the new one gets it (1,400 - 400 + 300, #2599). Two equal payments, one of them without a note: each has its own receipt, each off once.
   for (const card of ['travelvisa', 'mbna']) {
     const NOTE = 'card payment: ' + NAME[card], text = card === 'travelvisa' ? 'TV123 TFR-TO C/C' : TEXT[card];
     const sent = (date, amount, notes = NOTE, seen = date) => [['chequing-a', amount, { date, payee: text, notes }], [card, -amount, { date: seen, payee: 'PAYMENT - THANK YOU' }]];
     const gone = [...sent('2026-10-14', 300), [card, 300, { date: '2026-10-17', payee: 'PAYMENT REVERSED' }], ...sent('2026-10-19', 50)];
     const later = [...gone, ['chequing-a', -300, { date: '2026-10-24', payee: 'Returned transfer to card', notes: NOTE }]], early = { time: PAYDAY + 'T07:01:00.000Z' };
     check(card + ': given back by the card only', [await shown(reading(card, gone, DAY)), saved(reading(card, gone, PAYDAY, early))], [650, [1050, 'calculated', 'incomplete']]);
-    check(card + ': then by the bank too', saved(reading(card, later, '2026-10-24')), [1350, 'calculated', 'complete']);
+    check(card + ': then by the bank too', saved(reading(card, later, '2026-10-24')), [1050, 'calculated', 'complete']);
+    check(card + ': the new period gets it', await shown(reading(card, later, '2026-10-24')), 1300);
     const twice = [...sent('2026-10-14', 300, NOTE, '2026-10-17'), ...sent('2026-10-18', 300, null), ...sent('2026-10-19', 50)];
     check(card + ': two of 300, one without a note', [await shown(reading(card, twice, DAY)), saved(reading(card, twice, PAYDAY, early))], [350, [750, 'estimated', 'complete']]);
   }

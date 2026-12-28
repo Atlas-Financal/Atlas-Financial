@@ -14,6 +14,29 @@ const SAVE_LIMIT_MS = 480000;
 function createGate() {
   let held = null, stopSave = null, stopped = false, finishing = false, refreshes = 0, quiet = null;
   const readers = [];
+  let saves = 0, stopSpare = null, idle = null;
+  const savers = []; // told when a save begins, before it takes any memory
+  // Spare work goes first, before a refresh or a save has begun.
+  function begin() {
+    const stop = stopSpare;
+    stopSpare = null;
+    if (stop) stop();
+  }
+  function end() {
+    if (refreshes || saves || stopSpare || !idle) return;
+    idle.resolve(); idle = null;
+  }
+  function saveStarted() {
+    saves++;
+    begin();
+    for (const tell of savers) tell();
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true; saves--;
+      end();
+    };
+  }
   return Object.freeze({
     currentRelease() { return held; },
     // Calls `reread` whenever a save has ended that added a record (#2513).
@@ -28,11 +51,13 @@ function createGate() {
       if (held) return null;
       const { promise, resolve } = Promise.withResolvers();
       held = promise; stopSave = stop; finishing = !!stop && stopped;
+      const saved = stop ? saveStarted() : null;
       return (yielded = false, wrote = false) => {
         if (held !== promise) return;
         if (stop) stopped = yielded === true;
         held = stopSave = null; finishing = false;
         resolve();
+        saved?.();
         if (wrote) for (const reread of readers) reread();
       };
     },
@@ -43,16 +68,41 @@ function createGate() {
     // refresh has ended. Returns that refresh's own end.
     refreshStarted() {
       if (!refreshes++) quiet = Promise.withResolvers();
+      begin();
       if (stopSave && !finishing) stopSave();
       let ended = false;
       return () => {
         if (ended) return;
         ended = true;
         if (!--refreshes) { quiet.resolve(); quiet = null; }
+        end();
       };
     },
     // Resolves when no refresh runs any more; null when none runs now.
     afterRefresh() { return quiet && quiet.promise; },
+    // A save that has its own worker before it needs the archive session (retained-picture-store.js). Returns its end.
+    saveStarted,
+    saving() { return saves > 0; },
+    // `tell` runs at the start of every save: spare work gives up what it keeps for its next turn (page-answer.js).
+    onSave(tell) { savers.push(tell); },
+    // Spare work, which nobody waits for (page-answer.js), has its turn only while no refresh and no save runs. One that starts
+    // calls `stop` at once. Returns the work's own end, or null when it is not its turn; afterWork() then says when to ask again.
+    spare(stop) {
+      if (refreshes || saves || stopSpare) return null;
+      stopSpare = stop;
+      // Another application can share this gate while our worker is still finishing.
+      // Wake it on release. Retrying an already resolved promise would starve worker events.
+      return () => {
+        if (stopSpare !== stop) return;
+        stopSpare = null;
+        end();
+      };
+    },
+    afterWork() {
+      if (!refreshes && !saves && !stopSpare) return Promise.resolve();
+      idle ||= Promise.withResolvers();
+      return idle.promise;
+    },
   });
 }
 
