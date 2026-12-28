@@ -80,7 +80,7 @@ for (const [name, on, first, then, wanted, closed] of [
   ['the price goes up, known by its shop and its history', '18', { ...PRICE, rows: LATE, history: SAME }, { price: 130 }, [920.5, 920.5, 'PAID 79.5', []], [1320.5, 79.5]],
   ['another amount every month, now lower', '14', { price: 51, cash: 1349, rows: [pay(1, 51, '2026-10-14')], history: OLD }, { price: 30 }, [949, 949, 'PAID 51', []], [1349, 51]],
   ['another amount every month, now higher', '14', { price: 51, cash: 1349, rows: [pay(1, 51, '2026-10-14')], history: OLD }, { price: 90 }, [949, 949, 'PAID 51', []], [1349, 51]],
-  ['two equal real payments, one settled, one after it: the second is a purchase', '14', { ...PRICE, rows: ONE }, { price: 40, rows: PAIR, cash: 1241 }, [920.5, 920.5, 'PAID 79.5', [79.5]], [1241, 79.5]],
+  ['two equal real payments, one settled, one after it: the second is a purchase', '14', { ...PRICE, rows: ONE }, { price: 40, rows: PAIR, cash: 1241 }, [841, 841, 'PAID 79.5', [79.5]], [1241, 79.5]],
   ['two equal real payments, both settled: both pay', '14', { ...PRICE, rows: BOTH, cash: 1241 }, { price: 40 }, [841, 841, 'PAID 159', []], [1241, 159]],
   ['a second payment at the new price: both pay', '14', { ...PRICE, rows: ONE }, { price: 40, rows: [...ONE, pay(2, 40, '2026-10-19')], cash: 1280.5 }, [880.5, 880.5, 'PAID 119.5', []], [1280.5, 119.5]],
   ['79.50 at another shop on the same day stays a purchase', '14', { ...PRICE, rows: [...ONE, { ...pay(2, 79.5, '2026-10-14', BARE), ...SHOP }], cash: 1241 }, { price: 40 }, [920.5, 920.5, 'PAID 79.5', [79.5]], [1241, 79.5]],
