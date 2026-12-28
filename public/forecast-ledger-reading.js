@@ -1695,10 +1695,29 @@
     return proof && !provedPayerReceiptDisagrees(tx, proof) ? proof : null;
   }
 
-  // Close: no business day lies between the two dates (businessDaysAfter: Monday to Friday, no holiday calendar).
-  function transferSidesClose(a, b) {
+  // A day the Canadian banks settle nothing among themselves. One that falls on a weekend is kept on the next weekday. Family Day and
+  // BC Day are left out: they are provincial, and leaving a day out only keeps a transfer counted (the cautious side).
+  const BANK_HOLIDAYS = ['01-01', '07-01', '09-30', '11-11', '12-25', '12-26'];
+  function bankHoliday(date) {
+    const fixed = back => BANK_HOLIDAYS.includes(addDays(date, -back).slice(5));
+    const weekday = new Date(date + 'T12:00:00Z').getUTCDay(), [year, month, day] = date.split('-').map(Number);
+    if (fixed(0) || (weekday === 1 && (fixed(1) || fixed(2))) || (weekday === 2 && ['12-27', '12-28'].includes(date.slice(5)))) return true;
+    // Victoria Day (the Monday before May 25), Labour Day and Thanksgiving.
+    if (weekday === 1) return (month === 5 && day >= 18 && day <= 24) || (month === 9 && day <= 7) || (month === 10 && day >= 8 && day <= 14);
+    if (weekday !== 5 || month < 3 || month > 4) return false;
+    // Good Friday, two days before Easter Sunday (Gauss, valid 1900 to 2099).
+    const moon = (19 * (year % 19) + 24) % 30, week = (2 * (year % 4) + 4 * (year % 7) + 6 * moon + 5) % 7;
+    const late = moon + week - ((moon === 29 && week === 6) || (moon === 28 && week === 6 && year % 19 > 10) ? 7 : 0);
+    return addDays(year + '-03-22', late - 2) === date;
+  }
+
+  // Close: no business day lies between the two dates (businessDaysAfter: Monday to Friday), nor one `isHoliday` does not excuse.
+  function transferSidesClose(a, b, isHoliday = () => false) {
     const [first, second] = [a, b].sort();
-    return businessDaysAfter(first, addDays(second, -1)) === 0;
+    for (let day = addDays(first, 1); day < second; day = addDays(day, 1)) {
+      if (businessDaysAfter(addDays(day, -1), day) === 1 && !isHoliday(day)) return false;
+    }
+    return true;
   }
 
   // OD-044 (Amendments 3.3 and 3.11, manual 12.3): most line-of-credit payments carry no ledger note, but the bank gives both
@@ -1796,6 +1815,7 @@
     // The bank can date the two sides of one transfer a day apart, or Friday and Monday. Join them under the sending side's
     // date only when they are the only legs of that bank reference that close, both posted in the bank's own wording, in two
     // of the household's own cash accounts, for exactly opposite amounts. Anything less leaves both groups as they were.
+    // The same once more across a bank holiday (#2622): Thursday December 24 and Monday 28. Second, so that it undoes no pair above.
     if (!pendingEncumbranceOnly) {
       const byReference = new Map();
       groups.forEach((legs, key) => legs.forEach(leg => {
@@ -1803,8 +1823,8 @@
         list.push({ leg, key });
         byReference.set(leg.parsed.tfrReference, list);
       }));
-      const near = (a, b) => transferSidesClose(a.leg.date, b.leg.date);
-      byReference.forEach(entries => entries.forEach(source => {
+      for (const isHoliday of [undefined, bankHoliday]) byReference.forEach(entries => entries.forEach(source => {
+        const near = (a, b) => transferSidesClose(a.leg.date, b.leg.date, isHoliday);
         const others = entries.filter(entry => entry !== source && near(entry, source));
         const receipt = others[0];
         if (source.leg.parsed.tfrDirection !== 'TO' || others.length !== 1 || receipt.leg.parsed.tfrDirection !== 'FR'
@@ -1906,6 +1926,50 @@
     return { movements, byTxId, contradictedSources, pairedPendingSourceIds };
   }
 
+  // Debits out of Bills that pay a bill a second time (#2505, #2548): the reading names exactly one bill on them, another
+  // transaction is that bill's payment in full, and the money left no more than 15 days after the due date already paid (a later
+  // one is nearer the next due date). Known by the shop alone, only the same amount counts. Parts of one payment are its own
+  // transactions; a card charge never left Bills. In doubt it is no repeat: money into any of the household's cash accounts,
+  // dated since the bill was paid, that is exactly that amount (alone or in parts) and is neither a matched pay or bill nor one
+  // side of a transfer between its own accounts, may be that payment coming back. Each such credit answers for one.
+  function repeatBillPaymentIds(packet, plan) {
+    const out = new Set(), taken = new Set();
+    const rows = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
+    const paid = packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : [];
+    const cents = value => Math.round(Number(value) * 100);
+    const explained = new Set(paid.flatMap(entry => [entry?.transactionId, ...(entry?.transactionIds || [])]).map(String));
+    const moved = pairHouseholdInternalMovements(rows).byTxId;
+    const loose = rows.filter(row => row && row.accountRole === 'household-cash' && Number(row.amount) < 0
+      && !explained.has(String(row.id)) && !moved.has(String(row.id)));
+    for (const tx of rows) {
+      if (tx?.atlasAccountId !== 'chequing-a' || !(Number(tx.amount) > 0) || tx.id == null || tx.representedBill !== false
+          || tx.billNames?.length !== 1 || tx.billNameOnly === true || tx.pendingPostedDuplicate || tx.pendingPostedAmbiguous) continue;
+      const id = tx.billNames[0], bill = (plan?.bills || []).find(row => row?.id === id);
+      if (!bill) continue;
+      const first = paid.find(entry => {
+        if (entry?.id !== id || String(entry.transactionId) === String(tx.id)
+            || (entry.transactionIds || []).map(String).includes(String(tx.id))) return false;
+        // A part or a purchase standing as the payment is no full payment, unless this is the same amount again.
+        if (cents(entry.actual) < cents(bill.amount) && cents(entry.actual) !== cents(tx.amount)) return false;
+        const days = (Date.parse(tx.date) - Date.parse(entry.date)) / 86400000;
+        return days >= -15 && days <= 15;
+      });
+      if (!first) continue;
+      const since = [first.postedOn || first.date, tx.date].sort()[0];
+      // The credits not yet answering for another repeat that add up to this one, to the cent.
+      const target = cents(tx.amount), sums = new Map([[0, []]]);
+      for (const row of loose) {
+        const value = -cents(row.amount);
+        if (taken.has(row) || row.date < since || !(value > 0)) continue;
+        for (const [sum, used] of [...sums]) if (sum + value <= target && !sums.has(sum + value)) sums.set(sum + value, [...used, row]);
+      }
+      const back = sums.get(target);
+      if (back) back.forEach(row => taken.add(row));
+      else out.add(String(tx.id));
+    }
+    return out;
+  }
+
   // What one published household row counts itself: its Spent less the part another row counts (#1760, spentCountedElsewhere).
   // An Unknown Spent (null, withheld, lookback, not ready) stays as it is, never 0: only two known numbers are subtracted.
   function householdRowSpent(row) {
@@ -1985,7 +2049,7 @@
 
   return {
     otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
     ownerCategoryCreditShare, lineOfCreditPayments,
   };
 });

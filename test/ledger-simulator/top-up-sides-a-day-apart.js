@@ -3,9 +3,8 @@
 // the household's own accounts is not spending, so it must leave Budget and Surplus alone. Before the repair the pair was read only
 // when both sides carried one date: a pair a day apart stayed held for good, and it taught nothing, so every later top-up was
 // counted as spending until its second side arrived, and after it as well.
-// The bank posts nothing on a weekend, so the second side may also carry the next business day: Friday and Monday. The project has
-// no holiday calendar (Forecast.businessDaysAfter counts Monday to Friday), so a holiday Monday counts as a business day and a
-// Friday and Tuesday pair stays counted, the cautious side.
+// The bank posts nothing on a weekend or a bank holiday, so the second side may also carry the next business day: Friday and Monday,
+// or Friday October 9 and Tuesday October 13 across Thanksgiving (#2622). A Friday and Tuesday pair in an ordinary week stays counted.
 //
 // Invented household (switch-guard-lib): pay 1,400, Budget targets 300 + 100 = 400, no bills, no card activity. Hand arithmetic:
 //   neutral transfer:                       1,400 - 400 = 1,000, Budget 400
@@ -77,7 +76,10 @@ async function proveTopUpSidesADayApart() {
     ['sent on Friday, the weekend before the other side posts', [...spentBudget(), sent('2026-10-16')], counted(60), '2026-10-18'],
     ['only the sending side, proved by an earlier Friday and Monday pair',
       [...spentBudget(), sent('2026-09-11', 41), got('2026-09-14', 41), sent('2026-10-16')], NEUTRAL_SPENT, '2026-10-17'],
-    ['sent on Friday, received on Tuesday after a holiday Monday', [...spentBudget(), sent('2026-10-09'), got('2026-10-13')], counted(60)],
+    ['sent on Friday, received on Tuesday after a holiday Monday', [...spentBudget(), sent('2026-10-09'), got('2026-10-13')], NEUTRAL_SPENT],
+    ['the same, with a second receipt that could be the other side', [...spentBudget(), sent('2026-10-09'), got('2026-10-13'), got('2026-10-13', 60, 'AA101', 'savings')], counted(60)],
+    ['an outside e-transfer on Friday, the same amount received after the holiday Monday',
+      [...spentBudget(), row('2026-10-09', 60, 'chequing-a', 'SEND E-TFR ***abc'), got('2026-10-13')], counted(60)],
     ['sent on Friday, received on an ordinary Tuesday', [...spentBudget(), sent('2026-10-16'), got('2026-10-20')], counted(60), '2026-10-21'],
     ['sent on Thursday, dated Saturday on the other side', [...spentBudget(), sent('2026-10-15'), got('2026-10-17')], counted(60), '2026-10-20'],
     ['Friday and Monday with two receipts that could each be the other side',
