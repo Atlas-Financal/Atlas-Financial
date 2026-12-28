@@ -2815,17 +2815,27 @@ function postingDateRelation(scheduledDate, postingDate, rule, tx) {
   return weekendMonday ? 'weekend-next-business-day' : BANK_HOLIDAY_RELATION;
 }
 
+function legsMakeTheAmount(plan, list) {
+  const scheduled = scheduledOccurrence(plan, list[0].id, list[0].date);
+  const paid = list.reduce((sum, hit) => sum + Math.abs(Number(hit.observedAmount)), 0);
+  return scheduled.length === 1 && Math.abs(paid - Math.abs(Number(scheduled[0].amount))) <= BILL_SETTLE_ROUNDING;
+}
+
 // #2568: a date only a holiday opens gives way. An occurrence with a payment in full on a day of its own takes that one, and
 // the reopening day counts only when nothing else fits. A payment that is also another occurrence's by an incumbent reading,
-// and is the only payment that occurrence has, pays that one. A bill already read as paid is never un-paid by the new reading.
-function dropYieldingHolidayHits(eventHits) {
+// and is the only payment that occurrence has, or one of the legs that settle it, pays that one. A bill already read as paid
+// is never un-paid by the new reading.
+function dropYieldingHolidayHits(eventHits, plan) {
   for (const [key, list] of eventHits) {
     if (!list.some(hit => hit.postingDateRelation !== BANK_HOLIDAY_RELATION && !hit.tiedShort)) continue;
     eventHits.set(key, list.filter(hit => hit.postingDateRelation !== BANK_HOLIDAY_RELATION));
   }
   const needed = new Set();
   for (const list of eventHits.values()) {
-    if (list.length === 1 && list[0].postingDateRelation !== BANK_HOLIDAY_RELATION) needed.add(String(list[0].providerTransactionId));
+    if (list.some(hit => hit.postingDateRelation === BANK_HOLIDAY_RELATION)) continue;
+    if (list.length === 1 || list.every(hit => hit.tiedShort) || legsMakeTheAmount(plan, list)) {
+      for (const hit of list) needed.add(String(hit.providerTransactionId));
+    }
   }
   for (const [key, list] of eventHits) {
     const kept = list.filter(hit => hit.postingDateRelation !== BANK_HOLIDAY_RELATION || !needed.has(String(hit.providerTransactionId)));
@@ -6287,7 +6297,7 @@ function representedEventHitGroups(input) {
       }
     }
   }
-  dropYieldingHolidayHits(eventHits);
+  dropYieldingHolidayHits(eventHits, input.plan);
   for (const tx of input.transactions || []) {
     const inherited = tx && tx.pendingReplacementHit;
     if (!inherited || !inherited.id || !inherited.date || !hasPostedReceipt(tx)) continue;

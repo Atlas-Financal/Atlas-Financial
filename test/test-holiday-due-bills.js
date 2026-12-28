@@ -115,6 +115,14 @@ test('two bills of one payee, one paid on the due day and one on the reopening d
   const view = page(world('2026-12-18', '2026-12-31', twoBills(), [paid('2026-12-28'), paid('2026-12-29', 90)]), '2026-12-18');
   assert.deepEqual([view.surplus, view.paid], [890, ['second', 'water']]);
 });
+// The review's finding on #2693: a bill of 200 due December 29 settled by two legs from the same payee keeps both, though one is
+// the amount of the water bill due the 25th. 1,500 - 400 - 120 still held for water - 200 = 780.
+for (const more of [{}, { singleLegSettles: true }]) test('a payment in two legs keeps both beside a bill the holiday would reach' + (more.singleLegSettles ? ', one leg settling' : ''), () => {
+  const legs = bill('second', '2026-12-29', 200, { payee: 'Invented water co', rule: { ...RULE, settlesWhen: 'two-leg-sum', sameAccountSplitLegs: true, ...more } });
+  const view = page(world('2026-12-18', '2026-12-31', [bill('water', '2026-12-25'), legs], [paid('2026-12-29'), paid('2026-12-29', 80)]), '2026-12-18');
+  assert.deepEqual([view.surplus, view.paid], [780, ['second']]);
+});
+
 // ---------------------------------------------------------------- what must not change
 const read = (asOf, bills, rows) => page(world('2026-12-18', asOf, bills, rows), '2026-12-18');
 test('a bill that is really unpaid stays unpaid', () => assert.deepEqual(read('2026-12-31', [bill('water', '2026-12-25')], []).paid, []));
