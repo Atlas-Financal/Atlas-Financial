@@ -5299,7 +5299,8 @@ function addOwnNoteBillHits(input, rules, billIds, postedIdCount, eventHits) {
         || aboveRangeIdentityConflict(rule, tx, names) || !offDueBillDebit(tx, mapping, amount, plan)) continue;
       const near = scheduledEventsOnRange(plan, Forecast.addDays(tx.date, -OFF_DUE_BILL_DAYS), Forecast.addDays(tx.date, OFF_DUE_BILL_DAYS))
         .filter(occurrence => occurrence.id === rule.eventId && occurrence.date !== tx.date);
-      const early = near.length ? null : earlyNamedBillDate(input, rule, tx, amount, held);
+      // The kept copy of a reading has no longer bill history: it reads the answer that history gave (billPiecesAnswer), or it would differ and be refused.
+      const early = near.length ? null : storedBillPiece(input, rule, tx)?.date || earlyNamedBillDate(input, rule, tx, amount, held);
       const date = near.length === 1 ? near[0].date : early, key = rule.eventId + '@' + date;
       const scheduled = date && !held.has(key) && ownNoteHolds(input, rule, tx, date) ? scheduledOccurrence(plan, rule.eventId, date) : [];
       if (scheduled.length !== 1) continue;

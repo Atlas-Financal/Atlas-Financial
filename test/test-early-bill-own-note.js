@@ -23,10 +23,10 @@ driver.setMap({ schema: 'atlas-provider-account-map/v1', provider: 'lunchmoney',
   mappings: Object.entries(CASH).map(([id, n]) => ({ providerAccountId: String(n), canonical: { collection: 'cash', id }, atlasRole: 'household-cash' })) });
 const at = (day, hour) => new Date(Date.parse(day + 'T00:00:00Z') + (hour + 8) * 3600000);
 
-function household(bills) {
-  return () => ({ meta: { asOf: START, title: 'Invented household 2654' }, accounts: [], revolvingExtra: [], debts: [],
-    plan: { opening: { asOf: START, representedEvents: [] }, windowDays: 28, defaults: { targetBuffer: 0, extraDebtMonthly: 0 },
-      startingCash: { breakdown: Object.keys(CASH).map(id => ({ id, label: 'Invented ' + id, value: OPEN, evidenceDate: START, confidence: 'confirmed' })) },
+function household(bills, opened) {
+  return () => ({ meta: { asOf: opened, title: 'Invented household 2654' }, accounts: [], revolvingExtra: [], debts: [],
+    plan: { opening: { asOf: opened, representedEvents: [] }, windowDays: 28, defaults: { targetBuffer: 0, extraDebtMonthly: 0 },
+      startingCash: { breakdown: Object.keys(CASH).map(id => ({ id, label: 'Invented ' + id, value: OPEN, evidenceDate: opened, confidence: 'confirmed' })) },
       income: [{ id: 'payroll', label: 'Invented salary', frequency: 'biweekly', anchor: START, amount: 2000, confidence: 'confirmed' }],
       bills: bills.map(([id, label, amount, day]) => ({ id, label, amount, day, payee: label, frequency: 'monthly', confidence: 'confirmed', payingAccount: 'chequing-a' })),
       obligations: [], commitments: [], groups: [], funding: { options: [] },
@@ -52,12 +52,12 @@ const paid = (date, notes = null, more = {}) => row(++next, date, 180, HYDRO, 'U
 const two = n => String(n).padStart(2, '0');
 
 const RUN = ['2026-12-30', '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-15'];
-async function play(rows, { due = 20, history = true, days = RUN, bills = [['hydro', HYDRO, 180, due]], restart = false } = {}) {
+async function play(rows, { due = 20, history = true, days = RUN, bills = [['hydro', HYDRO, 180, due]], restart = false, opened = START } = {}) {
   const past = history ? bills.flatMap(([, label, amount, day], b) => ['2026-11', '2026-12'].map(m => `${m}-${two(m === '2026-11' ? Math.min(day, 30) : day)}`)
     .filter(d => d >= START && d < '2026-12-15').map((d, i) => row(200 + 10 * b + i, d, amount, label, 'Utilities'))) : [];
   const all = [...PAYDAYS.map((d, i) => row(100 + i, d, -2000, 'Invented Employer', 'Payroll')),
     row(300, '2026-12-22', 320, 'Invented Market', 'Groceries', { acct: 'chequing-b' }), ...past, ...rows];
-  const canonical = household(bills), out = {};
+  const canonical = household(bills, opened), out = {};
   for (const saver of ['refresh', 'timer']) {
     const session = driver.session(), pages = [], saves = [[], []];
     for (const day of days) {
@@ -93,6 +93,12 @@ const tests = {
   },
   async 'noted by the id of the bill'() { await check([paid(D(18), 'bill paid: hydro')], 1420, 1500, 2000); },
   async 'noted five days early in its own pay period'() { await check([paid(D(20), NOTE)], 1420, 1500, 2000, { due: 25 }); },
+  // The payment before it is older than the plan's opening: only the longer bill history has it, and the kept copy of a reading does not.
+  async 'noted three or five days early, the bill last paid before the opening'() {
+    for (const day of [20, 22]) for (const restart of [false, true]) {
+      await check([paid(D(day), NOTE)], 1420, 1500, 2000, { due: 25, opened: '2026-12-04', restart, days: [D(30), J('01'), J('14'), J('15'), J('16')] });
+    }
+  },
   async 'noted, a first payment with no earlier ones: the note is the proof'() { await check([paid(D(18), NOTE)], 1420, 1500, 2000, { history: false }); },
   async 'noted, after a restart before every reading'() { await check([paid(D(18), NOTE)], 1420, 1500, 2000, { restart: true, days: [D(30), J('01'), J('14'), J('15'), J('16')] }); },
   async 'noted, pending on December 30 and posted January 2'() {
