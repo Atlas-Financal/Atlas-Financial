@@ -59,10 +59,13 @@ async function proveSavingsBalanceCutoff() {
     'a same-day debit from Bills does not make Savings stock ambiguous');
   const categoryLinked = await read('2026-10-10', 960, 'savings', false);
   assert.equal(categoryLinked.savings.totals.unallocated, 0, 'a proved category-linked debit is not still available');
-  assert.equal(categoryLinked.savings.items.find(row => row.id === 'commitment:tools').saved, 360,
-    'the next goal cannot use cash the linked purchase already spent');
+  // OD-062: without the tag the 420 is not the trip's. 960 - 420 = 540 is there, the trip still needs 600, and nothing is left for the tools.
+  assert.equal(categoryLinked.savings.items.find(row => row.id === 'commitment:trip').saved, 540);
+  assert.equal(categoryLinked.savings.items.find(row => row.id === 'commitment:tools').saved, 0,
+    'the next goal cannot use cash the purchase already spent');
   const categoryIncluded = await read('2026-10-13', 540, 'savings', false);
-  assert.equal(categoryIncluded.savings.items.find(row => row.id === 'commitment:tools').saved, 360,
+  assert.equal(categoryIncluded.savings.items.find(row => row.id === 'commitment:trip').saved, 540, 'and it is not taken off again');
+  assert.equal(categoryIncluded.savings.items.find(row => row.id === 'commitment:tools').saved, 0,
     'a later bank reading already includes the withdrawal');
   const after = await read('2026-10-13', 540);
   assert.equal(after.savings.totals.balance, 540, 'the newer reading is unchanged');
