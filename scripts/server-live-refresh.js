@@ -351,7 +351,7 @@ if (!isMainThread) {
       forceRefresh: options.forceRefresh === true || afterSave?.options.forceRefresh === true } };
   }
   const noRoom = () => active.size >= MAX_ACTIVE_LIVE_REFRESHES || saves.finishingSave() !== null;
-  const root = path.resolve(__dirname, '..') + path.sep;
+  const root = path.resolve(__dirname, '..') + path.sep, libraries = path.join(root, 'node_modules') + path.sep;
   // Private process-local identity only. Never log a key, environment or input.
   const keySalt = crypto.randomBytes(32);
   const active = new Set();
@@ -366,7 +366,7 @@ if (!isMainThread) {
   let lastLive = null;
   let pageRefresh = null, pageRetry = null, pageDisplay = null, pageAdmission = null;
   // The newest dated view (evidenceDayDisplay). It stands on the signed-in page, dated, until another full picture is held. Only servePage reads
-  // it: what saves, exports, compares or answers the assistant reads the observation memory, which never holds it.
+  // it: what saves, exports, compares or answers the assistant reads the observation memory, which never holds it. One exception: laterDatedView.
   let datedView = null;
   // A signed login stays valid after its browser signs out: these logins get nothing from the kept dated view. The newest 1000, in memory only.
   const signedOut = new Set();
@@ -430,7 +430,9 @@ if (!isMainThread) {
 
   function financialDay() { return Forecast.financialDate(new Date(Date.now()).toISOString()); }
   function jobKey(canonical, env, metadata = { readable: true }) {
-    const runtime = Object.keys(require.cache).filter(file => file.startsWith(root))
+    // Without the libraries: no figure is made with one, the refresh worker loads none, and the server loads some only at a
+    // first use (the text reader of a sign-in or a speed report). Counted, that first use would look like a changed program.
+    const runtime = Object.keys(require.cache).filter(file => file.startsWith(root) && !file.startsWith(libraries))
       .sort().map(file => fileRevision(file, metadata));
     const files = [Observer.DEFAULT_IDENTITY, Observer.DEFAULT_MAP, Observer.LOCAL_MAP,
       env[Observer.MAP_PATH_ENV] && path.resolve(env[Observer.MAP_PATH_ENV]),
@@ -567,13 +569,23 @@ if (!isMainThread) {
     datedView = null; // superseded by this one, whether or not this one can be kept
     if (!accountId || result.check.credentialSource !== 'env') return;
     try {
-      datedView = { context: displayKey(canonical, env), householdAccountId: accountId, data: structuredClone(data) };
+      datedView = { context: displayKey(canonical, env), householdAccountId: accountId, data: structuredClone(data), epoch: observationEpoch };
     } catch (_) { /* No compatible context: only its own caller sees it. */ }
   }
   function heldDatedView(canonical, env, accountId = null) {
     try {
       return datedView && Credentials.envToken(env || process.env) && (!accountId || accountId === datedView.householdAccountId)
         && isDeepStrictEqual(datedView.context, displayKey(canonical, env)) ? datedView : null;
+    } catch (_) { return null; }
+  }
+  // For who waited for a reading that another one overtook: the dated view made meanwhile, when it shows a purchase of the same pay period
+  // that the overtaken reading has not seen. Its own figures would go out as today's without that purchase.
+  function laterDatedView(canonical, env, job, data, accountId) {
+    try {
+      const view = accountId && heldDatedView(canonical, env, accountId);
+      if (!view || !(view.epoch > job.observationEpoch)) return null;
+      const mine = ObservationMemory.periodPurchases(data), theirs = ObservationMemory.periodPurchases(view.data);
+      return theirs.start === mine.start && theirs.refs.some(ref => !mine.present.has(ref)) ? view : null;
     } catch (_) { return null; }
   }
   // Another household drops it for good.
@@ -592,6 +604,7 @@ if (!isMainThread) {
     // Nor does one with older balances replace the dated view the page keeps.
     const kept = heldDatedView(canonical, env, accountId);
     if (kept && Date.parse(data.liveOverlay.retainedRefresh.observedAt) < Date.parse(kept.data.liveOverlay.retainedRefresh.observedAt)) return null;
+    if (emptiedList(canonical, env, data, accountId)) return null;
     // Any supersession, same day or later, drops the superseded cohort from
     // memory (lead ruling 6788734379): a process never shows figures older
     // than ones it has already superseded. An outage after a supersession is
@@ -641,13 +654,20 @@ if (!isMainThread) {
         result.check?.checkedAt, result.check?.cashEvidenceAt);
     } catch (_) { return false; }
   }
+  // A list without one row, after a picture that had some, is no reading (Memory emptiedList), the page's kept dated view included.
+  // Nor is it while the saved picture has not been read since the start: that one may have rows.
+  function emptiedList(canonical, env, data, accountId) {
+    try { return observations.emptiedList(displayKey(canonical, env), accountId || null, data, heldDatedView(canonical, env, accountId)?.data,
+      ['loading', 'retry-scheduled', 'unavailable'].includes(retainedPictures.diagnosticState())); }
+    catch (_) { return false; }
+  }
   // TL s22 ruling 3: a complete reading that lost a purchase already observed in this pay period, with no linked
   // explanation (Memory lostPurchases), is not installed; the earlier picture keeps serving, dated.
   function lostObservedPurchase(canonical, env, result, accountId) {
     try {
       if (!Credentials.envToken(env || process.env) || !ObservationMemory.completeTransactionCohort(result?.data)) return false;
       const context = displayKey(canonical, env);
-      return observations.emptiedList(context, accountId || null, result.data)
+      return emptiedList(canonical, env, result.data, accountId)
         || observations.lostPurchases(context, accountId || null, result.data,
           result.check?.checkedAt, result.check?.cashEvidenceAt, planFingerprint(canonical)).length > 0;
     } catch (_) { return false; }
@@ -1066,10 +1086,11 @@ if (!isMainThread) {
             const retained = retainedDisplay(canonical, env, result.check?.householdAccountId || job.householdAccountId,
               failedAttempt(result.check, result.data.liveOverlay?.reason), false);
             if (retained) { job.displayCheck = retained.check; job.servedRetained = true; return finishJob(job, null, retained.data); }
-            if (heldRowDisplay(result)) return finishJob(job, null, result.data);
-            return finishJob(job, null, require('./live-plan').withoutCompleteRefresh(result.data));
+            if (!heldRowDisplay(result)) return finishJob(job, null, require('./live-plan').withoutCompleteRefresh(result.data));
           }
-          return finishJob(job, null, result.data);
+          const later = laterDatedView(canonical, env, job, result.data, result.check?.householdAccountId || job.householdAccountId);
+          if (later) { job.displayCheck = later.data.liveOverlay.retainedRefresh.attempt; job.servedRetained = true; }
+          return finishJob(job, null, later ? later.data : result.data);
         }
         if (result.check?.householdAccountId) {
           observations.observeBudget(result.check.householdAccountId);
@@ -1293,8 +1314,10 @@ if (!isMainThread) {
     const signal = options.signal;
     if (signal?.aborted) return Promise.reject(unavailable('live-refresh-cancelled'));
     const unavailableDisplay = code => {
+      // No reading may begin now, for example while a save runs. The assistant gets what the page shows meanwhile: the newest picture also
+      // when a card is on hold in it, with that hold and its date, not an earlier one that may be many days old.
       const retained = retainedDisplay(canonical, env, null, { source: null, qualified: false,
-        checkedAt: null, attemptedAt: new Date(Date.now()).toISOString(), reason: code });
+        checkedAt: null, attemptedAt: new Date(Date.now()).toISOString(), reason: code }, true, true, 'pending');
       if (!retained) return Promise.reject(unavailable(code));
       try { options.onCheck?.({ ...retained.check, retained: true }); } catch (_) { /* Closed response. */ }
       servedPath('retained');

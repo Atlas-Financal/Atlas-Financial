@@ -59,6 +59,9 @@ function cleanDiagnostic(value) {
   } catch (_) { return null; }
 }
 function diagnosticOf(error) { try { return cleanDiagnostic(error && error.diagnostic); } catch (_) { return null; } }
+// Did this save add a record, or was it cut short so that nobody can say? Then the page's list is read again (#2513).
+const mayHaveWritten = outcome => !outcome || outcome.wrote === true || [outcome.closing, outcome.opening]
+  .some(word => ['appended', YIELDED, 'history-capture-timeout', 'history-commit-uncertain'].includes(word));
 function samePeriod(row, period) { return row.period.start === period.start && row.period.end === period.end; }
 
 // Must a close wait (server-observation-memory closeGap)? 'lost': the reading lacks a purchase the ended period had shown.
@@ -70,7 +73,7 @@ function mustWait(closeWaits, rows) { return !!closeWaits && (closeWaits !== 'un
 async function captureOnce({ input, store, transferPeriods = [], closeWaits = false, olderCheck, now = () => new Date() }) {
   const History = require('./private-period-history');
   const result = { closing: 'history-capture-failed', opening: 'history-capture-failed' };
-  let rows, diagnostic = null;
+  let rows, diagnostic = null, wrote = false;
   try {
     rows = await store.read({ withRecords: true });
     // What an earlier period really took off is what its saved close says, as on the page.
@@ -83,6 +86,7 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
     if (exists(candidate.content.period)) return 'already-captured';
     try {
       const appended = await store.append({ enabled: true, candidate });
+      if (appended.status === 'appended') wrote = true;
       return appended.status;
     } catch (error) {
       diagnostic = diagnostic || diagnosticOf(error);
@@ -93,7 +97,9 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
   }
   const closed = rows.filter(row => row.kind === 'closing');
   const complete = content => content.sourceCompleteness?.status === 'complete';
-  const saves = content => !closed.some(row => samePeriod(row, content.period) && !(complete(content) && History.closeNotFinal(row)));
+  // One that lacks only its Surplus (#2561) may still have it filled in; the store decides whether this reading may.
+  const open = row => History.closeNotFinal(row) || row.surplusMissing === true;
+  const saves = content => !closed.some(row => samePeriod(row, content.period) && !(complete(content) && open(row)));
   const finalEnds = new Set(closed.filter(row => !History.closeNotFinal(row)).map(row => row.period.end));
   function noteFinal(outcome, content) {
     if ((outcome === 'appended' || outcome === 'duplicate') && !History.closeNotFinal(content)) finalEnds.add(content.period.end);
@@ -109,7 +115,7 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
     let listedOnly = null;
     if (olderCheck?.tracked && olderCheck.period.end < after.start
       && !earlier.some(period => period.end === olderCheck.period.end)) earlier.unshift(listedOnly = olderCheck.period);
-    const due = earlier.filter(period => !closed.some(row => samePeriod(row, period) && !History.closeNotFinal(row)));
+    const due = earlier.filter(period => !closed.some(row => samePeriod(row, period) && !open(row)));
     const missing = due.filter(period => !closed.some(row => samePeriod(row, period)));
     const inTurn = (list, every) => list.length ? [list[Math.floor(now().getTime() / every) % list.length]] : [];
     const protectedPeriod = due.find(period => olderCheck?.tracked && period.end === olderCheck.period.end);
@@ -178,7 +184,7 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
         continue;
       }
       const write = await store.append({ enabled: true, candidate: correction });
-      if (write.status === 'appended') result.closing = 'appended';
+      if (write.status === 'appended') { wrote = true; result.closing = 'appended'; }
     }
   } catch (error) {
     const c = code(error, 'history-capture-failed');
@@ -201,6 +207,8 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
   try { if (latest) await catchUp(latest); } catch (error) { result.closing = code(error, 'history-capture-failed'); }
   if (olderCheck) result.finalCloseEnds = [latest?.end, olderCheck.period.end].filter(end => finalEnds.has(end));
   if (diagnostic) result.diagnostic = diagnostic;
+  // An earlier period can be saved in a run whose own close is refused: then neither word says so.
+  if (wrote && result.closing !== 'appended' && result.opening !== 'appended') result.wrote = true;
   return result;
 }
 
@@ -319,7 +327,7 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
         let timer, settled = false;
         finish = outcome => {
           if (settled) return;
-          settled = true; running = false; clearTimeout(timer); release(outcome?.closing === YIELDED);
+          settled = true; running = false; clearTimeout(timer); release(outcome?.closing === YIELDED, mayHaveWritten(outcome));
           const ok = outcome && TERMINAL.has(outcome.closing) && TERMINAL.has(outcome.opening) && outcome.remaining !== true;
           if (ok && day) { doneDay = day; doneTransfers = transfers; }
           if (closeWaits?.known?.scope && Array.isArray(outcome?.finalCloseEnds)) {
@@ -356,4 +364,4 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
   return Object.freeze({ offer });
 }
 
-module.exports = { FLAG, RETRY_MS, YIELDED, code, known, mustWait, captureOnce, runWorker, cleanDiagnostic, inputFor, create };
+module.exports = { FLAG, RETRY_MS, YIELDED, code, known, mustWait, mayHaveWritten, captureOnce, runWorker, cleanDiagnostic, inputFor, create };

@@ -54,7 +54,7 @@ function liveSpendingEvidenceDate(overlay) {
 // Presentation of the original complete observation instant, never fetch/serve time.
 function formatCompleteRefreshTime(value) {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
-    ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(value))
+    ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short', ...oldTablesZone(value) }).format(new Date(value))
     : 'date/time unavailable';
 }
 
@@ -553,6 +553,38 @@ function watchStackableTables() {
   }).observe(document.body, { childList: true, subtree: true });
 }
 
+// Going Back, a browser may read this page anew but take its scripts from its own store without asking (#2512). They can be
+// trusted when a load that asked about every one of them had ended, for this page's release, before this load began. If not,
+// the page asks about each of them and is loaded once more before it reads or shows anything. What cuts that short (a slow
+// line, no connection, another tab at the same moment) leaves no note, so the next Back does it again. The asking has one
+// limit in all: past it, or after any failure, `goOn` starts this same page as it always has, with its timeout and Retry.
+function reloadsForItsScripts(goOn) {
+  try {
+    const release = / ([0-9a-f]{7})$/i.exec(document.querySelector('.running-build').textContent.trim())[1].toLowerCase();
+    const back = performance.getEntriesByType('navigation')[0].type === 'back_forward', began = Date.now() - performance.now();
+    const [asked, ended] = (localStorage.getItem('atlas-scripts-build') || '').split(' ');
+    if (back && asked === release && ended < began) return false;
+    localStorage.setItem('atlas-scripts-build', ''); // A store that keeps nothing throws here, and the page opens as it always has.
+    const note = () => localStorage.setItem('atlas-scripts-build', release + ' ' + Date.now());
+    if (!back) { addEventListener('load', note); return false; }
+    const stop = new AbortController();
+    let over = false, limit = null;
+    const done = renewed => {
+      if (over) return;
+      over = true;
+      clearTimeout(limit);
+      if (renewed) return location.reload();
+      stop.abort();
+      goOn();
+    };
+    limit = setTimeout(() => done(false), 5000); // From now, not from `load`: a file that never ends holds `load` back too.
+    const ask = script => fetch(script.src, { cache: 'no-cache', signal: stop.signal }).then(answer => { if (!answer.ok) throw answer; });
+    addEventListener('load', () => { if (!over) Promise.all([...document.scripts].filter(script => script.src).map(ask))
+      .then(() => { if (!over) { note(); done(true); } }).catch(() => done(false)); });
+    return true;
+  } catch { return false; } // Without a release, storage or timing the page opens as it always has.
+}
+
 // A resumed Budget document can keep earlier scripts even with no-store HTTP
 // responses. Compare its response-bound build label with the incumbent HTML;
 // never replace that label with the probe's identity or refresh financial data.
@@ -616,9 +648,23 @@ function watchBudgetRelease() {
 // becomes visible again and once a minute while it is open; the timer only reads the
 // clock. The day it compares is read from the clock, never from the served data.
 function householdDayNow() {
+  try { return householdDayOf(new Date()); } catch { return null; }
+}
+// British Columbia stays seven hours behind UTC and no longer goes back an hour in November. A phone whose time tables are older than that still
+// does (#2562), and tells so by New Year's midnight of 2027, which it puts at 11 p.m. the day before. On such a phone the seven hours are asked
+// for by name from November 1, 2026 on: this is laid over the household's zone. Every other phone keeps its own tables, and nothing is laid over.
+const phoneTablesTooOld = (() => {
   try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  } catch { return null; }
+    const hour = timeZone => new Intl.DateTimeFormat('en-CA', { timeZone, hour: 'numeric', hourCycle: 'h23' }).format(new Date('2027-01-01T07:00:00Z'));
+    return Number(hour('America/Vancouver')) === 23 && Number(hour('Etc/GMT+7')) === 0;
+  } catch { return false; }
+})();
+function oldTablesZone(value) {
+  return phoneTablesTooOld && new Date(value) >= Date.UTC(2026, 10, 1) ? { timeZone: 'Etc/GMT+7' } : null;
+}
+// The household's calendar day of an instant, 'YYYY-MM-DD'.
+function householdDayOf(value) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit', ...oldTablesZone(value) }).format(new Date(value));
 }
 // A page left open past the household day is OLD, not current. It must never reload or fetch by
 // itself (the period-close rule: no unattended read), so it marks itself dated instead: the
@@ -767,6 +813,8 @@ const App = (() => {
   }
 
   function boot(opts = {}) {
+    // The loading screen of the page itself stays up until the reload, or until the renewal is given up.
+    if (!opts.scriptsAsked && reloadsForItsScripts(() => boot({ ...opts, scriptsAsked: true }))) return;
     setupTheme();
     setupSpy();
     watchStackableTables();
@@ -945,17 +993,21 @@ const App = (() => {
         if (active === follow) cancelFollow();
       };
       const statusUnavailable = 'Refresh status could not be confirmed. This page has not been updated.';
+      // What the last status read found: null when it gave no answer. Only the deadline speaks of it; a failure is a failure (#2517).
+      let lastRead = null;
+      const atDeadline = () => (lastRead === null ? statusUnavailable
+        : (lastRead === 'lost' ? 'Connection lost.' : 'Refresh running in the background.') + ' This page has not been updated.');
       const later = () => {
         if (!current()) { finish(); return; }
         const remaining = deadline - Date.now();
-        if (remaining <= 0) { finish(statusUnavailable); return; }
+        if (remaining <= 0) { finish(atDeadline()); return; }
         active.timer = setTimeout(check, Math.min(delay, remaining));
         delay = Math.min(delay * 2, 4000);
       };
       async function check() {
         if (!current()) return;
         const remaining = deadline - Date.now();
-        if (remaining <= 0) { finish(statusUnavailable); return; }
+        if (remaining <= 0) { finish(atDeadline()); return; }
         const read = new AbortController();
         const abortRead = () => read.abort();
         controller.signal.addEventListener('abort', abortRead, { once: true });
@@ -968,6 +1020,7 @@ const App = (() => {
         }, Math.min(8000, remaining));
         const retryTimedOutRead = () => {
           if (!readTimedOut && Date.now() < deadline) return false;
+          lastRead = null;
           later();
           return true;
         };
@@ -979,6 +1032,7 @@ const App = (() => {
             // Fetch reports a connection failure before headers as TypeError.
             // Abort and all response/body decisions have their own paths.
             if (!read.signal.aborted && current() && error?.name === 'TypeError') {
+              lastRead = 'lost';
               later();
               return null;
             }
@@ -1024,6 +1078,7 @@ const App = (() => {
                 });
               }
             }
+            lastRead = 'running';
             later(); return;
           }
           const qualified = response.headers?.get('X-Atlas-Observation-Qualified');
@@ -1247,13 +1302,15 @@ const App = (() => {
       }).catch(err => {
         if (publicationStarted) publicationFailed = true;
         if (err.message === 'auth') return;
+        // A fetch or its body that the connection cut off rejects as TypeError; a server that answered badly does not (#2517).
+        const failed = err?.name === 'TypeError' || globalThis.navigator?.onLine === false ? 'Connection lost.' : 'Provider refresh failed.';
         // A manual refresh that brought nothing back takes nothing away: the figures already on the page stay, under the date they
         // already carry, beside a notice that says it failed. Never after a settlement outcome or a publication that had begun.
         if (forceRefresh && ordinary && DATA !== null && !publicationStarted) {
           controller.abort();
           restoreShell();
           notice.className = 'note-box';
-          notice.textContent = (cancelled ? 'Refresh cancelled.' : 'Provider refresh failed.')
+          notice.textContent = (cancelled ? 'Refresh cancelled.' : failed)
             + ' This page has not been updated. ' + formatSiteAsOfChip(DATA, PERIODS) + '. ';
           const again = document.createElement('button');
           again.type = 'button';
@@ -1271,7 +1328,7 @@ const App = (() => {
           ? 'Assignment outcome needs reconciliation. Figures remain unavailable. '
           : cancelled
           ? 'Loading cancelled. Figures remain unavailable. '
-          : forceRefresh ? 'Provider refresh failed. Figures remain unavailable. '
+          : forceRefresh ? failed + ' Figures remain unavailable. '
             : 'Current data could not be loaded. Figures remain unavailable. ';
         // The textContent reset wiped the loading copy of the
         // treatment; the terminated surface keeps the same branding
