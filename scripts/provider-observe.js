@@ -11096,14 +11096,20 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     return !(own && boughtUntil(own, row.date, false) >= cents) && [...linkedChargeRefs.keys()].some(key => boughtUntil(key, row.date, true) >= cents);
   };
   // #2624: the shop a posted credit comes from, by its payee or its bank text exactly as the purchase carries it. Only that ties a return to a
-  // purchase of an earlier period without a ledger group. A credit in the card bank's own words (cashback, reward, statement credit, payment)
-  // is from no shop, whatever else it carries. Forecast gets the ids of that shop's purchases on the account, never a name.
-  const shopTexts = row => [row.displayedPayee, row.originalMerchant, bankDescriptions.get(row.id)].map(Forecast.classifyCurrentPeriodTransaction.normalizeMerchantKey).filter(Boolean);
-  const shopPurchases = txs.filter(row => row && row.amount > 0 && row.atlasAccountId).map(row => ({ id: row.id, account: row.atlasAccountId, date: row.date, texts: shopTexts(row) }));
+  // purchase of an earlier period without a ledger group. A bank text that stands on purchases of several payees names no shop, and a credit in
+  // the card bank's own words (cashback, reward, statement credit, payment) is from none, whatever else it carries. Forecast gets the ids of that
+  // shop's purchases on the account, never a name.
+  // The name is normalised by the key the ledger reading already compares purchases with (spendDuplicateKey), its last part.
+  const shopText = text => (Forecast.classifyCurrentPeriodTransaction.spendDuplicateKey({ date: '-', account: '-', amount: 0, payee: text }) || '').split('|').pop();
+  const bankTexts = row => [row.originalMerchant, bankDescriptions.get(row.id)].map(shopText).filter(Boolean);
+  const shopPurchases = txs.filter(row => row && row.amount > 0 && row.atlasAccountId)
+    .map(row => ({ id: row.id, account: row.atlasAccountId, date: row.date, payee: shopText(row.displayedPayee), texts: bankTexts(row) }));
   const returnShopIds = row => {
-    const texts = shopTexts(row);
-    return !row.atlasAccountId || texts.some(text => /\b(CASH ?BACK|REWARDS?|STATEMENT CREDIT|PAYMENT|THANK YOU)\b/.test(text)) ? []
-      : shopPurchases.filter(buy => buy.account === row.atlasAccountId && buy.date <= row.date && buy.texts.some(text => texts.includes(text))).map(buy => buy.id);
+    const payee = shopText(row.displayedPayee), texts = bankTexts(row);
+    if (!row.atlasAccountId || [payee, ...texts].some(text => /\b(CASH ?BACK|REWARDS?|STATEMENT CREDIT|PAYMENT|THANK YOU)\b/.test(text))) return [];
+    const named = texts.filter(text => new Set(shopPurchases.filter(buy => buy.texts.includes(text)).map(buy => buy.payee)).size === 1);
+    return shopPurchases.filter(buy => buy.account === row.atlasAccountId && buy.date <= row.date && (payee && buy.payee === payee || buy.texts.some(text => named.includes(text))))
+      .map(buy => buy.id);
   };
   const unassignedCashIds = Forecast.classifyCurrentPeriodTransaction.postedUnassignedCashIds(opts.plan, {
     ...classifyPacket, observationAsOf: asOf, cardMinimumOwnership: minimumOwnership.status,

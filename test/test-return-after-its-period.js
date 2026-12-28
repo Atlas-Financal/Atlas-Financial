@@ -164,6 +164,10 @@ const tests = {
     await hand([bought(60), bought(100, '11', { payee: 'Invented Bistro' }), back()], [640, 740, 800]);
     const names = [{ payee: 'INVMKT CA*1A2B' }, { payee: 'INVMKT REFUND 9Z' }];
     await hand([bought(100, '10', names[0]), back(100, '22', names[1])], [700, 740, 800]);
+    // One bank text on purchases of two payees names no shop. On those of one payee it does.
+    const text = { bank: 'POINT OF SALE 12' };
+    await hand([bought(100, '10', text), bought(30, '11', { ...text, payee: 'Invented Bistro' }), back(100, '22', { ...text, payee: 'Invented Pub' })], [670, 740, 800]);
+    await hand([bought(100, '10', text), back(100, '22', { ...text, payee: 'Diner refund desk' })], [700, 740, 900]);
     // Grouped in the ledger it comes back, whatever the names.
     await hand([bought(100, '10', { ...names[0], group: true }), back(100, '22', { ...names[1], group: true })], [700, 740, 900]);
     // #2687 without the shop's name stays on the low side, as before: 740 - 28.35.
