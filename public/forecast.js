@@ -10374,12 +10374,12 @@
   // Monday to Friday by the household's America/Vancouver date: the repository holds no BC holiday
   // calendar, so a statutory holiday counts as a business day here (the earlier the hold, the more cautious).
   const MISSING_DEPOSIT_BUSINESS_DAYS = 2;
-  function businessDaysAfter(date, asOf) {
+  function businessDaysAfter(date, asOf, newYearOff) {
     if (!date || !asOf || asOf <= date) return 0;
     let count = 0;
     for (let i = 1, day = addDays(date, 1); day && day <= asOf && i <= 62; i += 1, day = addDays(day, 1)) {
       const weekday = new Date(day + 'T12:00:00Z').getUTCDay();
-      if (weekday !== 0 && weekday !== 6) count += 1;
+      if (weekday !== 0 && weekday !== 6 && !(newYearOff && day.endsWith('-01-01'))) count += 1;
     }
     return count;
   }
@@ -11591,18 +11591,18 @@
     const settlementAsOf = settlementOpeningDate(plan, asOf);
     const events = withChildBenefitWhereItLanded(plan, opts, represented, observed, (expandEvents(plan, span.start, span.end,
       Object.assign({}, opts || {}, { keepRepresented: true })) || []).slice());
-    // A second-pay deposit the observer proved but did not link to its payday (readSecondPay): received income in the period it
-    // landed. Only the rest of that payday's plan stays planned, in whichever period the payday is.
-    const packet = currentPeriodActualsPacket(opts), landed = new Map();
-    for (const stream of plan?.income || []) for (const tx of packet?.transactions || []) {
-      if (!stream || tx?.salaryDepositStream !== stream.id || tx.pending !== false || !(txInflowAmount(tx) > EPSILON)) continue;
-      const deposit = { id: stream.id + ':' + tx.id, label: stream.label, kind: 'income', date: tx.date,
-        amount: txInflowAmount(tx), confidence: stream.confidence }, payday = stream.id + '@' + tx.salaryDepositPayday;
-      landed.set(payday, (landed.get(payday) || 0) + (tx.salaryDepositCovered === true ? Infinity : deposit.amount));
-      events.push(deposit);
-      represented.add(deposit.id + '@' + tx.date);
-      observed.set(deposit.id + '@' + tx.date, { actual: -deposit.amount, postedOn: tx.date });
+    // Second-pay deposits count where readSecondPay puts them (its rules 6 to 8); only the rest of the plan stays planned, for three business days (#821 8046269845), or while two deposits compete for it. Early ones may be in the opening already.
+    const packet = currentPeriodActualsPacket(opts), landed = new Map(), landedEarly = new Map(), receipts = Object.entries(packet?.salarySourceReceipts || {}), read = packet?.transactionWindow, doubt = new Set();
+    for (const stream of plan?.income || []) for (const tx of packet?.transactions || []) { doubt.add(tx?.unprovenPayday);
+      if (!stream || tx?.salaryDepositStream !== stream.id || tx.salaryDepositUnproven || tx.pending !== false || !(txInflowAmount(tx) > EPSILON)) continue;
+      const deposit = { id: stream.id + ':' + tx.id, label: stream.label, kind: 'income', date: tx.salaryDepositAtPayday ? tx.salaryDepositPayday : tx.date,
+        amount: txInflowAmount(tx), confidence: stream.confidence }, payday = stream.id + '@' + tx.salaryDepositPayday, key = deposit.id + '@' + deposit.date;
+      landed.set(payday, (landed.get(payday) || 0) + (tx.salaryDepositCovered === true ? Infinity : tx.salaryDepositAtPayday ? deposit.amount : 0));
+      events.push(deposit); represented.add(key);
+      if (tx.date < deposit.date) landedEarly.set(key, [{ date: tx.date, amount: deposit.amount, pending: false, account: tx.atlasAccountId }]);
+      observed.set(key, { actual: -deposit.amount, postedOn: tx.date });
     }
+    for (const row of plan?.income || []) for (const [key, { actual, postedOn: date }] of receipts) if (row && key === row.id + '@' + date && !occurrences(row, date, date).length) events.push({ id: row.id, label: row.label, kind: 'income', date, amount: -actual, confidence: row.confidence });
     const seen = new Set();
     const buckets = {};
     for (let i = 0; i < (windows || []).length; i++) {
@@ -11618,7 +11618,7 @@
     for (const event of events || []) {
       if (!event || event.kind !== 'income' || !event.date) continue;
       if (event.date < span.start || event.date > span.end) continue;
-      const taken = landed.get(event.id + '@' + event.date);
+      const key = event.id + '@' + event.date, taken = read?.complete === true && !represented.has(key) && !doubt.has(key) && !packet.salarySourceReceipts?.[key] && incomeClassForEvent(plan, event) === 'amanda' && businessDaysAfter(read.startDate, event.date) >= 3 && businessDaysAfter(event.date, read.endDate, true) > 3 ? Infinity : landed.get(key);
       push(windowContainingDate(windows, event.date), calendarIncomeRowFromEvent(plan,
         taken ? { ...event, amount: roundCent(event.amount - taken) } : event, asOf, represented, observed, settlementAsOf, notRelied, opts));
     }
@@ -11675,8 +11675,8 @@
         if (tx.id != null && linkedIds.has(String(tx.id))) continue;
         if (isGenuineOtherIncomeTransaction(tx, plan, opts)) {
           if (tx.date >= span.start) actualCandidates.push(tx);
-          // An unassigned deposit is dated cash, never an early-pay leg.
-          if (!savingsDate(tx.unassignedPayrollPrior)) runUpCandidates.push(tx);
+          // An unassigned deposit is dated cash, never an early-pay leg. Nor is an expense the employer repaid.
+          if (!savingsDate(tx.unassignedPayrollPrior)) tx.repaidByEmployer || runUpCandidates.push(tx);
           else {
             unassignedPayrollDates.add((tx.unassignedSalaryStream || 'payroll') + '@' + tx.unassignedPayrollPrior);
             if (savingsDate(tx.unassignedSalaryNext)) unassignedPayrollDates.add('amanda@' + tx.unassignedSalaryNext);
@@ -11842,7 +11842,7 @@
       return !!(qualified && qualified.historicalReceipt === 'identity-matched');
     };
     // id@date of a held occurrence -> its held credits' dates and amounts.
-    const scheduledIncomeHeldLegs = new Map();
+    const scheduledIncomeHeldLegs = new Map(landedEarly);
     const scheduledIncomeHeldIds = (() => {
       const held = new Set();
       // An occurrence up to one run-up after the span can claim a credit in it.

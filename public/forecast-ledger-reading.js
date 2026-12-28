@@ -1926,6 +1926,50 @@
     return { movements, byTxId, contradictedSources, pairedPendingSourceIds };
   }
 
+  // Debits out of Bills that pay a bill a second time (#2505, #2548): the reading names exactly one bill on them, another
+  // transaction is that bill's payment in full, and the money left no more than 15 days after the due date already paid (a later
+  // one is nearer the next due date). Known by the shop alone, only the same amount counts. Parts of one payment are its own
+  // transactions; a card charge never left Bills. In doubt it is no repeat: money into any of the household's cash accounts,
+  // dated since the bill was paid, that is exactly that amount (alone or in parts) and is neither a matched pay or bill nor one
+  // side of a transfer between its own accounts, may be that payment coming back. Each such credit answers for one.
+  function repeatBillPaymentIds(packet, plan) {
+    const out = new Set(), taken = new Set();
+    const rows = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
+    const paid = packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : [];
+    const cents = value => Math.round(Number(value) * 100);
+    const explained = new Set(paid.flatMap(entry => [entry?.transactionId, ...(entry?.transactionIds || [])]).map(String));
+    const moved = pairHouseholdInternalMovements(rows).byTxId;
+    const loose = rows.filter(row => row && row.accountRole === 'household-cash' && Number(row.amount) < 0
+      && !explained.has(String(row.id)) && !moved.has(String(row.id)));
+    for (const tx of rows) {
+      if (tx?.atlasAccountId !== 'chequing-a' || !(Number(tx.amount) > 0) || tx.id == null || tx.representedBill !== false
+          || tx.billNames?.length !== 1 || tx.billNameOnly === true || tx.pendingPostedDuplicate || tx.pendingPostedAmbiguous) continue;
+      const id = tx.billNames[0], bill = (plan?.bills || []).find(row => row?.id === id);
+      if (!bill) continue;
+      const first = paid.find(entry => {
+        if (entry?.id !== id || String(entry.transactionId) === String(tx.id)
+            || (entry.transactionIds || []).map(String).includes(String(tx.id))) return false;
+        // A part or a purchase standing as the payment is no full payment, unless this is the same amount again.
+        if (cents(entry.actual) < cents(bill.amount) && cents(entry.actual) !== cents(tx.amount)) return false;
+        const days = (Date.parse(tx.date) - Date.parse(entry.date)) / 86400000;
+        return days >= -15 && days <= 15;
+      });
+      if (!first) continue;
+      const since = [first.postedOn || first.date, tx.date].sort()[0];
+      // The credits not yet answering for another repeat that add up to this one, to the cent.
+      const target = cents(tx.amount), sums = new Map([[0, []]]);
+      for (const row of loose) {
+        const value = -cents(row.amount);
+        if (taken.has(row) || row.date < since || !(value > 0)) continue;
+        for (const [sum, used] of [...sums]) if (sum + value <= target && !sums.has(sum + value)) sums.set(sum + value, [...used, row]);
+      }
+      const back = sums.get(target);
+      if (back) back.forEach(row => taken.add(row));
+      else out.add(String(tx.id));
+    }
+    return out;
+  }
+
   // What one published household row counts itself: its Spent less the part another row counts (#1760, spentCountedElsewhere).
   // An Unknown Spent (null, withheld, lookback, not ready) stays as it is, never 0: only two known numbers are subtracted.
   function householdRowSpent(row) {
@@ -2005,7 +2049,7 @@
 
   return {
     otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
     ownerCategoryCreditShare, lineOfCreditPayments, bankHoliday,
   };
 });
