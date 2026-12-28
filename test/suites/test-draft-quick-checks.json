@@ -1,0 +1,1 @@
+["A draft pull request runs only the quick checks: no required check can pass or be skipped without its parts, ready pull requests and the merge queue run everything, and a new push never cancels a merge-queue run"]

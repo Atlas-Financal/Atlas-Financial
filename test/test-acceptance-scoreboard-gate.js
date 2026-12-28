@@ -105,7 +105,7 @@ check('workflow: the advisory job runs the full gate privately and fails on its 
   assert.doesNotMatch(wf, /acceptance-scoreboard\.js[^\n]*--check/, 'the CI run is never partial');
   assert.match(wf, /--gate --json "\$\{report\}" --part "\$PART"/);
   assert.deepEqual([...wf.matchAll(/^      PART: '(\d+)'$/gm)].map(m => m[1]), ['1', '2', '3', '4']);
-  assert.equal((wf.match(/^    needs: \[escaping\]\n    if: \$\{\{ !cancelled\(\) \}\}$/gm) || []).length, 4);
+  assert.equal((wf.match(/^    needs: \[escaping\]\n    if: \$\{\{ !cancelled\(\) && github\.event_name == 'workflow_dispatch' \}\}$/gm) || []).length, 4);
   const summary = /node -e '([^']+)' "\$\{report\}"/.exec(wf)[1];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'board-summary-'));
   try {
@@ -130,7 +130,7 @@ check('workflow: the advisory job runs the full gate privately and fails on its 
     assert.equal(publish({ ...row, gate: [] }).status, 0);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   assert(wf.includes('needs: [board1, board2, board3, board4, escaping]'));
-  assert(wf.includes('if: ${{ always() }}'));
+  assert(wf.includes("if: ${{ always() && github.event_name == 'workflow_dispatch' }}"));
   const command = /node -e '([^']+)'/.exec(wf.split('  acceptance-scoreboard:\n')[1])[1];
   const results = { escaping: { result: 'success' } };
   const status = values => spawnSync(process.execPath, ['-e', command], {

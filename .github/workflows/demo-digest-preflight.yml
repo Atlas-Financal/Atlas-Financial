@@ -26,6 +26,12 @@ on:
 # Advisory only. Public Git reads need no token. No candidate checkout, npm
 # install, secrets, status publication, or merge_group job.
 permissions: {}
+
+# A newer push to the same PR supersedes the older run; a manual run stands alone.
+concurrency:
+  group: demo-digest-preflight-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+
 jobs:
   preflight:
     if: github.event_name == 'pull_request_target' || github.ref == 'refs/heads/main'

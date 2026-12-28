@@ -13,22 +13,27 @@
 const SAVE_LIMIT_MS = 480000;
 function createGate() {
   let held = null, stopSave = null, stopped = false, finishing = false, refreshes = 0, quiet = null;
+  const readers = [];
   return Object.freeze({
     currentRelease() { return held; },
+    // Calls `reread` whenever a save has ended that added a record (#2513).
+    onRecord(reread) { readers.push(reread); },
     // Returns a release function, or null when the session is already in use.
     // A save says how to stop it; a reader does not. A save can be stopped
     // once: the next one, whichever writer it is, runs to its end. Its release
-    // says whether it was stopped; anything else ends the count. The count
+    // says whether it was stopped; anything else ends the count. It also says
+    // whether the archive may hold a new record. The count
     // lives in this process only: after a restart a save can be stopped again.
     tryAcquire(stop = null) {
       if (held) return null;
       const { promise, resolve } = Promise.withResolvers();
       held = promise; stopSave = stop; finishing = !!stop && stopped;
-      return (yielded = false) => {
+      return (yielded = false, wrote = false) => {
         if (held !== promise) return;
         if (stop) stopped = yielded === true;
         held = stopSave = null; finishing = false;
         resolve();
+        if (wrote) for (const reread of readers) reread();
       };
     },
     // The end of a save that may not be stopped any more; null when none runs. No refresh starts before it.
