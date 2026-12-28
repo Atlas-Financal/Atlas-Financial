@@ -5015,6 +5015,75 @@ function offDueBankDescription(tx) {
   return name && !/^(?:PAYPAL(?:\s+MSP)?|STRIPE|SQUARE|SHOPIFY|AMAZON PAY)[\s*.-]*$/.test(name) ? name : null;
 }
 
+function addClearLinkedCashBillHits(input, rules, billIds, postedIdCount, eventHits) {
+  const { plan, transactions, accountMap, transactionWindow: window, preCollapseTransactions } = input;
+  // A pending debit, also as the stand-in of the pending pass, may still change or go: it settles nothing here.
+  if (input.pendingToo || !preCollapseTransactions || !postedWindowIsComplete(window)
+    || !realIsoDay(window.startDate) || !realIsoDay(window.endDate)) return;
+  const days = 25;
+  const claimed = new Set([...eventHits.values()].flatMap(hits => hits.flatMap(candidateTransactionIds)).map(String));
+  for (const rule of rules) {
+    if (!ordinaryBillRuleForOwnerWindow(rule, plan, billIds, accountMap)
+      || rule.postingDateRule || rules.filter(other => other.eventId === rule.eventId).length !== 1) continue;
+    const [link, secondLink] = ruleLunchMoneyRecurringIds(rule);
+    if (!link || secondLink || rule[RULE_SET_RECURRING_OWNERS]?.get(link)?.size !== 1) continue;
+    const linked = row => String(row.recurringId ?? '') === link || LM_FOUND_ITEM.get(row) === link;
+    const nearest = row => {
+      if (!realIsoDay(row.date)) return [];
+      const occurrences = scheduledEventsOnRange(plan, Forecast.addDays(row.date, -days), Forecast.addDays(row.date, days))
+        .filter(event => event.kind === 'bill' && event.id === rule.eventId);
+      const distance = event => Math.abs(Forecast.diffDays(row.date, event.date));
+      occurrences.sort((a, b) => distance(a) - distance(b));
+      return occurrences.length > 1 && distance(occurrences[0]) === distance(occurrences[1]) ? [] : occurrences;
+    };
+    for (const tx of transactions) {
+      if (String(tx.recurringId ?? '') !== link || !hasPostedReceipt(tx)
+        || tx.isGroup || tx.isLedgerGroup || tx.parentId != null || tx.splitIdentity) continue;
+      const id = String(tx.providerTransactionId);
+      const mapping = mappingFor(accountMap, tx.providerAccountId);
+      const amount = lunchMoneyDebitAmount(tx.amount);
+      if (postedIdCount.get(id) !== 1 || claimed.has(id) || mapping?.canonical?.id !== rule.atlasAccountId
+        || !ruleCurrencyQualified(tx, rule) || !offDueBillDebit(tx, mapping, amount, plan)
+        || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)
+        || lastBillVerification(tx.notes) === false
+        || (rulePayeePatterns(rule).length && !payeeMatchesRule(tx, rule))) continue;
+      const [due] = nearest(tx);
+      if (!due || due.date === tx.date || tx.date > window.endDate
+        || window.startDate > Forecast.addDays(due.date, -days)
+        || !(due.amount < 0) || !billDebitWithinRange(rule, amount, due.amount)
+        // Paid after payday with more than the plan: the excess belongs to the period it left in, which the existing path keeps.
+        || (amount > -due.amount && tx.date > due.date && paydayFromPlan(plan, tx.date) !== paydayFromPlan(plan, due.date))
+        || (plan.opening?.representedEvents || []).some(row => row.id === rule.eventId && row.date === due.date)) continue;
+      const key = rule.eventId + '@' + due.date;
+      if (eventHits.has(key) || rules.some(other => other !== rule && billIds.has(other.eventId)
+        && other.direction === 'debit' && payeeMatchesRule(tx, other))) continue;
+      const priorLinked = preCollapseTransactions.some(row => linked(row) && row.date < due.date
+        && hasPostedReceipt(row) && row.amount > 0 && nearest(row)[0]?.date < due.date);
+      if (sourceFrequency(plan, rule.eventId) === 'monthly' && !priorLinked) continue;
+      // The retained transaction window covers every date the new admission considers.
+      const rival = preCollapseTransactions.some(row => {
+        if (String(row.providerTransactionId) === id) return false;
+        const byPayee = payeeMatchesRule(row, rule);
+        if (row.amount < 0 && row.date >= tx.date && row.providerAccountId === tx.providerAccountId) {
+          const returned = /^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)(?:\s|$)/i.test(row.originalName || '');
+          if (linked(row) || byPayee || (returned && -row.amount === amount)) return true;
+        }
+        if (!(row.amount > 0) || !(linked(row) || byPayee)) return false; // Of any amount: two parts can have paid it already.
+        const [otherDue] = nearest(row);
+        return !otherDue || otherDue.date === due.date;
+      });
+      if (rival) continue;
+      eventHits.set(key, [{
+        id: rule.eventId, date: due.date, postingDate: tx.date, postingDateRelation: OFF_DUE_BILL_RELATION,
+        direction: 'debit', providerTransactionId: tx.providerTransactionId, providerAccountId: tx.providerAccountId,
+        payee: tx.payee, identity: ruleIdentityLabel(rule), identityEvidence: 'recurring', amountNotUsed: true,
+        observedAmount: amount, atlasAccountId: mapping.canonical.id, settlesWhen: null, sameAccountSplitLegs: false,
+      }]);
+      claimed.add(id);
+    }
+  }
+}
+
 // #1705, Rule 17 (Plan #6, ts 1795997037.271599). Add only bounded posted
 // claims to the incumbent occurrence graph. A prior receipt must already be
 // uniquely tied to this recurring bill. New claims cannot establish history.
@@ -6288,6 +6357,7 @@ function representedEventHitGroups(input) {
   addPostedBillChargeHits(input, rules, billIds, postedIdCount, eventHits);
   addFirstWordCardBillHits(input, rules, billIds, postedIdCount, eventHits);
   bindScheduleTrustSoleDebits(input, rules, postedIdCount, eventHits, nameOnlyByTx);
+  addClearLinkedCashBillHits(input, rules, billIds, postedIdCount, eventHits);
   const unique = [];
   const ambiguous = [];
   // Q2 (owner decision 6967081727): one near-amount-and-payday credit that qualifies for two or more
