@@ -124,7 +124,14 @@ Opening baselines and final closes cannot be replaced. A close that is not
 final (provisional, or dated on the period's own last day) keeps its row, and
 exactly one `complete-at-capture` close may be appended after it. That close
 must still hold any payday transfer the period already proves. The read side
-serves the complete one; until then it serves the row it has. No figure of a row
+serves the complete one; until then it serves the row it has.
+A final close that an older build saved as complete without its Surplus stays
+final (#2561). One later complete close may only fill in that Surplus: the store
+accepts it when it agrees with every figure and word the older row holds, and
+when no payday transfer is proved for the period yet. Both rows stay; the read
+side serves the older one, on its own day, with the Surplus added. A reading
+that differs in anything adds nothing and the Surplus stays blank. The metadata
+list marks such a row `surplusMissing: true`. No figure of a row
 saved as `provisional` is tagged stronger than estimated (a proved transfer
 excepted); a row saved as complete is served exactly as saved. A matching retry
 returns the existing revision. Identical financial/source content at a later
@@ -547,7 +554,8 @@ capture at rollover below.
   own rewrite of `public/*.js`, proved by the list that step leaves in the git
   directory (`atlas-public-build.json`: the commit, and per script the committed
   bytes it read and the bytes it wrote). Any other change, or a missing or
-  different list, refuses. The list is not signed: it does not stop someone who
+  different list, refuses. Contents are compared, not a file's executable bit,
+  which the host sets on two helper scripts. The list is not signed: it does not stop someone who
   can write in the git directory. With no `.git`, a Render runtime
   (`RENDER=true`) can supply its 40-hex `RENDER_GIT_COMMIT`. Capture records file
   hashes for both paths and refuses unavailable identity as
@@ -617,7 +625,8 @@ in Render); merging it activates nothing.
   aborted at once.
   In-process, it shares the one-session gate with
   the archive read and the capture-on-refresh writer; when the session is busy,
-  the tick skips. While an attempt runs (at most a few minutes) the page's
+  or a refresh runs, the tick skips and looks again every 30 seconds until its
+  window closes. While an attempt runs (at most a few minutes) the page's
   archive read skips too.
 - It logs fixed codes only:
   `{"type":"period-history-auto-capture","closing":<code>,"provider":<bool>}`.
@@ -675,10 +684,18 @@ browser's `/data.json` as `periodHistory` whenever the archive database is
 configured. Any `ATLAS_PERIOD_HISTORY_CAPTURE` value but exactly `on` blocks every
 write to the archive and the saved picture, but not this read. Exactly `hold`
 blocks this read too: every past period is then shown as unavailable.
+The server starts one such read as it starts to listen, before anything else
+needs the archive, so that the first page after a restart has them (#2557).
 `withHistory()` never throws and never waits on the store. It serves the last
 completed read, or nothing, and starts one background read when that read is
 older than ten minutes. A failed or slow read serves the page exactly as it
 would be without history.
+
+When a save has added a record, or was cut short so that nobody can say, the
+list is read again at once, so that the next page has the saved period (#2513).
+That read waits for a running refresh and for whoever already waits for the
+archive's one session. If it fails, the page stays as it was and the next page
+asks again.
 
 Only the fields Forecast reprints leave the archive: the period, kind, capture
 time, as-of, closing state, plan basis, the policy fingerprint, and the

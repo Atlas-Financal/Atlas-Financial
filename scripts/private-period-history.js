@@ -183,8 +183,9 @@ function fingerprintFiles(files) {
   return files.map(file => ({ path: file,
     sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, file))).digest('hex') }));
 }
+// Contents are compared, not the executable bit: the host sets that on two helper scripts, and it is no part of the engine (#2610).
 function runGit(args) {
-  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  return execFileSync('git', ['-c', 'core.fileMode=false', ...args], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 }
 // A local .git directory or worktree marker must resolve to this checkout.
 // Without that marker, only Render's runtime metadata names the commit.
@@ -724,6 +725,21 @@ function earlierEndedPeriods(plan, latest, rows) {
 function closeNotFinal(close) {
   return close.closingState === 'provisional' || (isDate(close.asOf) && close.asOf <= close.period.end);
 }
+// #2561: a final close an older build saved as complete without its Surplus. It stays final: one complete close may only fill in the
+// missing Surplus, and only when it agrees with everything the older record holds (keepsEverySavedFigure). Takes a record's content.
+function surplusMissing(content) {
+  return content.kind === 'closing' && content.closingState === 'complete-at-capture' && !closeNotFinal(content)
+    && !finite(content.publication?.closeStackSurplus?.amount) && paydayTransferAmount(content) === null;
+}
+// Left out: what says when a record was read and not what the period held, and the tag the hosted archive itself writes on a budget row.
+const READING_KEYS = new Set(['label', 'timelineOffset', 'budgetProgressAsOf', 'closeStackSurplus', 'trust', 'plannedTrust']);
+function keepsEverySavedFigure(older, later) {
+  // The archive keeps no unplanned income row; its total is compared like any other figure.
+  if (Array.isArray(older)) return Array.isArray(later) && later.filter(row => row?.otherIncome !== true).length === older.length
+    && older.every(own => later.some(row => keepsEverySavedFigure(own, row)));
+  if (!older || typeof older !== 'object') return older === later;
+  return !!later && typeof later === 'object' && Object.keys(older).every(key => READING_KEYS.has(key) || keepsEverySavedFigure(older[key], later[key]));
+}
 function captureClosing(input, { now = () => new Date() } = {}) {
   // Rollover seam (issue #818 slice 1): given an already-read private
   // observation, capture the latest closed period as a `closing` record.
@@ -870,7 +886,9 @@ function metadata(row) {
     baselineRevision: row.baselineRevision || null, engineCommit: row.content.engine.commit,
     // Status labels only; reason codes are fixed strings, never source data.
     sourceCompleteness: (({ status, reasons }) => ({ status, reasons }))(completeness(row)),
-    closingState: completeness(row).closingState };
+    closingState: completeness(row).closingState,
+    // Only on a record with that gap; every other record is listed as before.
+    ...(surplusMissing(row.content) ? { surplusMissing: true } : {}) };
 }
 // Storage-neutral append decision shared by every period-history backend.
 // Rows need only captureId, capturedAt, contentKey, revisionId and
@@ -944,7 +962,9 @@ function planAppend(rows, candidate) {
   // A payday transfer the period already proves must still be in it, dated no later.
   const closings = samePeriod.filter(row => row.content.kind === 'closing');
   const proved = samePeriod.filter(row => paydayTransferAmount(row.content) !== null).at(-1);
-  const completes = kind === 'closing' && closings.length === 1 && closeNotFinal(closings[0].content)
+  // An older final close without its Surplus is only filled in, never replaced (surplusMissing); a proved transfer already is its Surplus.
+  const completes = kind === 'closing' && closings.length === 1 && (closeNotFinal(closings[0].content)
+      || (surplusMissing(closings[0].content) && !proved && keepsEverySavedFigure(closings[0].content.publication, candidate.content.publication)))
     && candidate.content.closingState === 'complete-at-capture' && !closeNotFinal(candidate.content)
     && (!proved || (paydayTransferAmount(candidate.content) !== null
       && candidate.content.publication.paydayTransferDate <= proved.content.publication.paydayTransferDate));
@@ -1027,7 +1047,7 @@ function replayPublication(row) {
   if (digest(actual) !== digest(c.publication)) fail('history-replay-mismatch');
   return actual;
 }
-module.exports = { PAYDAY_TRANSFER_CORRECTION, paydayTransferAmount, paydayCorrection, paydayTransferProved, closeNotFinal, earlierEndedPeriods, SCHEMA, LEGACY_SCHEMA, REASONS, KINDS, capture, captureClosing, append, appendClosing,
+module.exports = { PAYDAY_TRANSFER_CORRECTION, paydayTransferAmount, paydayCorrection, paydayTransferProved, closeNotFinal, surplusMissing, earlierEndedPeriods, SCHEMA, LEGACY_SCHEMA, REASONS, KINDS, capture, captureClosing, append, appendClosing,
   read, metadata, completeness, sourceCompletenessFor, closingStateFor, replayPublication, isCapturedEngineCommit,
   // Record-contract helpers for other storage backends; no file access.
   contract: Object.freeze({ canonical, digest, safeJson, validateCandidate, planAppend, periodKey, validBankBalances, periodBankBalancesFor, exactCents }) };

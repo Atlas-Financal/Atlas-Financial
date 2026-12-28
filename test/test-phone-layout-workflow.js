@@ -8,7 +8,8 @@
  *   - the step runs exactly the three tests, once each, through the private
  *     CI output wrapper, and publishes one outcome record for each;
  *   - one failing test fails the step and does not stop the others;
- *   - the job runs on every pull request, with no condition that skips it.
+ *   - the job runs on every pull request that is not a draft, with no other
+ *     condition that skips it.
  * No browser is started here and nothing the stubs print is published.
  */
 const assert = require('node:assert/strict');
@@ -16,6 +17,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+
+const { IF_NOT_DRAFT, PR_TYPES } = require('./lib/workflow-graph');
 
 const ROOT = path.join(__dirname, '..');
 const TESTS = ['browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast'];
@@ -75,9 +78,10 @@ check('each listed test exists and fails, rather than skips, without Playwright'
   }
 });
 
-check('the job runs on every pull request, on its own, and cannot be skipped or forgiven', () => {
-  assert.match(active, /\non:\n[\s\S]*?\n  pull_request:\n/);
-  assert.doesNotMatch(active, /^\s+(if|paths|paths-ignore|continue-on-error):/m);
+check('the job runs on every pull request that is not a draft, on its own, and cannot be otherwise skipped or forgiven', () => {
+  assert.ok(active.includes(`\n  pull_request:\n    types: [${PR_TYPES.join(', ')}]\n`));
+  assert.deepEqual(active.match(/^\s+if:.*$/gm), [IF_NOT_DRAFT]);
+  assert.doesNotMatch(active, /^\s+(paths|paths-ignore|continue-on-error):/m);
   assert.match(active, /playwright@\d+\.\d+\.\d+ /, 'Playwright is pinned to an exact version');
   const scoreboard = fs.readFileSync(path.join(ROOT, '.github/workflows/acceptance-scoreboard.yml'), 'utf8');
   for (const name of TESTS) assert.ok(!scoreboard.includes(name), name + ' is not in the scoreboard job');

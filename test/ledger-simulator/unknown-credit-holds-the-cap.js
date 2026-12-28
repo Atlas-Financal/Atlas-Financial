@@ -91,13 +91,15 @@ async function proveUnknownCreditHoldsTheCap() {
     assert.deepEqual({ ...facts(listed), movable: movable(listed) }, { ...facts(ordinary), movable: movable(ordinary) }, 'arrived a day later');
     assert.equal(typeof movable(listed), 'number');
   }
-  // The other side never arrives: held to the end of the pay period, and the page still shows its figures.
+  // The other side never arrives: held to the end of the pay period, and the page still shows its figures. Changed expectation (#2509,
+  // owner, 2026-12-24, #821 8046269845, no. 2): on Wed Oct 21 the three business days for the Thu Oct 15 pay are over (Tue Oct 20), so the
+  // second pay that never came has left income and Surplus. By hand: 2,314.42 - 682.36 = 1,632.06. It was 3,614.42 and 2,932.06.
   const later = await read(DAY + 5, []);
   const never = await ignored([topUp(true)[1]], 1300, 'other side never arrives', DAY + 5, facts(later), later);
-  for (const text of ['income\\.total\\.amount">\\$3,614\\.42', 'bills\\.other">\\$78\\.90', 'surplus\\.terms\\.household">\\$481\\.39', 'surplus\\.amount">\\+\\$2,932\\.06']) {
+  for (const text of ['income\\.total\\.amount">\\$2,314\\.42', 'bills\\.other">\\$78\\.90', 'surplus\\.terms\\.household">\\$481\\.39', 'surplus\\.amount">\\+\\$1,632\\.06']) {
     assert.match(never.html, new RegExp('data-source="stackSummary\\.' + text), 'the page shows ' + text);
   }
-  assert.equal(never.recommendation.payPeriodViews.find(view => view.start === PERIOD).balanceAfterDeductions, 2932.06);
+  assert.equal(never.recommendation.payPeriodViews.find(view => view.start === PERIOD).balanceAfterDeductions, 1632.06);
 }
 
 module.exports = { proveUnknownCreditHoldsTheCap };

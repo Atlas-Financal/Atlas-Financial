@@ -156,6 +156,7 @@ function payload(asOf, txs) {
     ],
     categories: [
       { id: 11, name: 'Miscellaneous', is_income: false, exclude_from_totals: false },
+      { id: 12, name: 'Payroll', is_income: true, exclude_from_totals: false },
     ],
     transactions: txs || [],
   };
@@ -228,10 +229,17 @@ function recommendAudited(report) {
     preservePaydayPeriodOrigin: true,
   });
 }
+const SECOND_PAYER = identityDoc().rules.find(rule => rule.eventId === 'amandaSalary15').salaryReceiptPayeePatterns[0];
 function auditedTxs() {
   return [
     bellTx(88001, LEG_A),
     bellTx(88002, LEG_B),
+    // The second pay of Sep 15, from its payer, on its day. Read on Sep 21, four business days later, a pay that never came would be
+    // planned no more (#2509, owner, 2026-12-24, no. 2). The period income above holds it, so the fixture now shows it received.
+    {
+      id: 88098, account_id: 1001, date: '2026-09-15', amount: -AMANDA, currency: 'cad', is_pending: false, category_id: 12,
+      payee: SECOND_PAYER, original_name: SECOND_PAYER,
+    },
     {
       id: 88099, account_id: 1001, date: POSTED, amount: UNRELATED_PURCHASE,
       currency: 'cad', is_pending: false, payee: 'Dollarama', original_name: 'Dollarama',

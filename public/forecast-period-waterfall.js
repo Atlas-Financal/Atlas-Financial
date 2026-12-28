@@ -27,7 +27,7 @@
   debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, earlyReceiptCloseReason, earlyReceiptOpeningSeed,
   singleIdentityIncomeReceipt, earlyReceiptLegAccount, earlyReceiptLegMembership,
   earlyReceiptSeedOverlap, earlyReceiptSweptSeed, expandEvents, financialDate, finiteRecordedOpening, fundingSequence,
-  futurePayPeriodOtherSpend, futureTimelineDaleDepositMaps, heldOutflowCycleSpend, heldOutflowReader, heldRemainder, householdRowSpent,
+  futurePayPeriodOtherSpend, futureTimelineDaleDepositMaps, heldOutflowCycleSpend, heldOutflowReader, heldRemainder, householdRowSpent, repeatBillPaymentIds,
   historicalBillSettlementEvidence, historicalIncomeRowUnproven, historicalRemainingBills, historicalSettlementProven,
   historicalUnconfirmedBillsPublication, householdBudgetDigest, householdBudgetGlance, householdBudgetSupportingRows, householdCashLocationId,
   incomeAlreadyInPaydayOpening, invalidAdjustedRows, isPaydayBoundaryOpening, isPossibleReplacementPending,
@@ -921,18 +921,29 @@
       const c = v => Math.round(Number(v) * 100);
       const shopFolded = items.some(row => row.id === OTHER_SPENDING_ID) && items.some(row => row.id === SHOPPING_ROW_ID && row.hold === 0);
       const shopRow = shopFolded ? items.find(row => row.id === SHOPPING_ROW_ID) : null;
+      // A bill paid a second time left Bills: it comes off in full, never out of the room other rows have not used (#2505, #2548).
+      const repeatIds = repeatBillPaymentIds(packet, plan);
+      const repeatCents = row => (row?.recon || []).reduce((s, t) => s + (t.amount > 0 && repeatIds.has(String(t.id)) ? c(t.amount) : 0), 0);
       const parts = items.map(row => {
         const folded = row === shopRow;
         const own = householdRowSpent(row);
         const heldSpend = folded ? 0 : row.id === OTHER_SPENDING_ID && shopRow
           ? c(own) + c(householdRowSpent(shopRow)) : c(own);
         const plan = folded || !Number.isFinite(row.planned) ? 0 : c(row.planned);
-        return { row, hold: c(row.hold), heldSpend, plan, ok: !row.withheldReason && Number.isFinite(row.hold) && Number.isFinite(own)
+        const repeat = Math.max(0, Math.min(heldSpend, repeatCents(row) + (row.id === OTHER_SPENDING_ID && shopRow ? repeatCents(shopRow) : 0)));
+        return { row, hold: c(row.hold), heldSpend, plan, repeat: folded ? 0 : repeat, ok: !row.withheldReason && Number.isFinite(row.hold) && Number.isFinite(own)
           && Number.isFinite(row.spent) && (!folded || Number.isFinite(householdRowSpent(row))) };
       });
       if (parts.every(p => p.ok && Number.isSafeInteger(p.hold) && Number.isSafeInteger(p.heldSpend)
         && p.hold === Math.max(p.plan, p.heldSpend))) {
-        const over = parts.reduce((s, p) => s + Math.max(0, p.heldSpend - p.plan), 0);
+        for (const p of parts) {
+          if (!p.repeat) continue;
+          p.hold = Math.max(p.plan, p.heldSpend - p.repeat) + p.repeat;
+          p.row.hold = p.hold / 100;
+          p.row.repeatPaid = p.repeat / 100;
+          if (Number.isFinite(p.row.remaining)) p.row.remaining = Math.max(0, p.plan - (p.heldSpend - p.repeat)) / 100;
+        }
+        const over = parts.reduce((s, p) => s + Math.max(0, p.heldSpend - p.repeat - p.plan), 0);
         const room = parts.reduce((s, p) => s + Math.max(0, Math.min(p.hold, p.hold - p.heldSpend)), 0);
         let left = Math.min(over, room);
         pooledRelease = left;
@@ -1292,7 +1303,7 @@
     for (const row of coverage.payDownPaid) {
       if (!(row.date >= cycle.start && row.date <= through)) continue;
       const card = paid.get(row.account) || { account: row.account, accountLabel: row.accountLabel || null, cents: 0, ahead: 0, count: 0 };
-      card.cents += savingsCents(row.amount, true); card.ahead += savingsCents(row.ahead || 0, true); card.count += 1;
+      card.cents += savingsCents(row.amount, true) + savingsCents(row.weekly || 0, true); card.ahead += savingsCents(row.ahead || 0, true); card.count += 1;
       // A minimum the issuer read after this payment is still to be paid whole beside it.
       if (row.minimumReadAfter) beside.set(row.account, (beside.get(row.account) ?? savingsCents(row.minimumReadAfter)) + savingsCents(row.amount, true));
       paid.set(row.account, card);
@@ -1321,7 +1332,9 @@
     // A payment from Savings cost no period anything, so all of it counts; not while its card has a row To confirm: it may be coming back.
     const rows = (coverage?.payDownEarlyMinimum || []).filter(row => row.date < window.start && row.due >= window.start && row.due <= window.end
       && !(row.savings && coverage.unconfirmedCards?.some(card => card.cardId === row.account)));
-    if (!terms || !rows.length) return terms;
+    // A payment of this window that repaid older debt met this much of its minimum: an earlier period took it off as well.
+    const met = (coverage?.olderMetMinimum || []).filter(row => row.start === window.start);
+    if (!terms || !rows.length && !met.length) return terms;
     const cents = value => savingsCents(value, true) || 0, room = new Map(), earlyPaid = new Map();
     for (const row of rows) {
       const cycle = spendingCycle(plan, row.date);
@@ -1346,6 +1359,7 @@
       earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: cents(row.amount), counted,
         ...(row.settlesNothing ? { settlesNothing: true } : {}) }));
     }
+    for (const row of met) earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: 0, counted: cents(row.amount) }));
     terms.earlyPaid = earlyPaid;
     return terms;
   }

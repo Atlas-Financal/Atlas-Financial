@@ -26,6 +26,8 @@ Category labels are descriptive and non-blocking:
 `engine` · `published-figures` · `plan-page` · `authority-docs` · `security` ·
 `tests` · `infrastructure` · `evidence-only`
 
+One control label, set by hand: `full-tests` (see **Drafts**).
+
 ## Hard gates
 
 ### `merge-card-check`
@@ -421,6 +423,49 @@ must not become operational until GitHub itself is enforcing those checks.
 That grant does not apply to `figures-moved`, `owner-decision`, `blocked`,
 or any other owner-reserved stop.
 
+### Drafts
+
+GitHub gives this organization 20 machines at once. On 2026-12-27 about 40
+drafts each started the full suite on every push, 80 to 140 runs waited in
+line, and finished changes waited hours to merge. So a draft runs the quick
+checks only:
+
+| | Draft | Ready for review | Merge queue |
+|---|---|---|---|
+| Merge card, risk label, privacy guard, Savings pin check | yes | yes | yes |
+| Demo digest preflight (when `public/` changes), category labels | yes | yes | no |
+| `standard` shards, `refresh-isolation` parts, simulator parts, postgres proofs | no | yes | yes |
+| Phone layout, browser escaping | no | yes | no; one run on `main` after the merge |
+| Published figures review | no | yes | no |
+| Old-page acceptance boards (#2655) | no | no | no; by hand only |
+
+- **When the full run starts.** When the draft is marked ready for review, and
+  on every push after that. On a draft: add the label `full-tests`. It starts
+  the full run at once and on every later push, until it is removed. Adding any
+  other label by hand to a ready pull request also restarts the full run;
+  labels set by the workflows themselves do not.
+- **A draft is red on purpose.** `standard`, `refresh-isolation`, `test` and
+  `Ledger simulator gate` report red on a draft because their parts have not
+  run. GitHub counts a *skipped* required check as passed, so these four must
+  never skip: a skip could let a pull request into the queue untested in the
+  moment after it is marked ready.
+- **Do not re-run a draft's old run** after marking it ready: GitHub replays the
+  old event, which still says draft. The ready event has started its own run.
+- **A review needs the full run.** The conditions in `CLAUDE.md`, "When the review
+  is requested", are unchanged: a review candidate is ready for review or
+  carries `full-tests`.
+- **A newer push cancels the older runs of the same pull request**, never a
+  merge-queue run. The risk-label and privacy guards replace a run that has not
+  started and let a started one finish, because they publish a status on the
+  exact head.
+- **After a merge** the suites the queue ran are not repeated: the queue tested
+  the exact commit that became `main`, and `main` moves only through the queue.
+
+`test/test-draft-quick-checks.js` works out from the shipped workflow files which
+jobs start for each event and runs the required checks' own shells on the
+result. It fails if a required check could be green or skipped without all its
+parts, or if a part does not start on a ready pull request or in the queue.
+
 ### Merge queue
 
 Sprint rule 4 asks that what merges is green on exactly what lands. Before the
@@ -465,7 +510,7 @@ question. The reviewed head is the pull request head; the queue adds only
   only; in the queue the job's own check is the result.
 - `Ledger simulator gate` (`ledger-simulator.yml`, job `sample`) — runs the gate
   self-tests and checks the invented sample against the known-failure ledger
-  on both pull requests and merge groups ([OD-075](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7250592765)).
+  on both pull requests (red on a draft, see **Drafts**) and merge groups ([OD-075](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7250592765)).
 
 Trust limit, stated plainly: the trusted-definition (`pull_request_target`)
 runs of the privacy and risk-label gates judge the pull request head with the
