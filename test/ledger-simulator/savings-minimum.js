@@ -269,13 +269,13 @@ async function proveOpenAndSaved() {
 
 // A held card beside an unnamed payment from Savings: the refreshed picture is still accepted, and only the 40 from Bills is counted.
 function proveRefresh() {
-  const data = Live.fromObservation(reading([debit(60, PAID, 'savings'), debit(40, PAID), ...pay(60, PAID, { card: 'triangle' }),
+  const data = Live.fromObservation(reading([debit(60, PAID, 'savings'), debit(40, PAID), ...pay(60, PAID, { card: 'triangle', note: null }),
     { account: 'triangle', amount: 25, date: PAID, category: 'Groceries', payee: 'Invented grocer' }],
   { minimums: [...OWN, ['triangle', 70, '2026-10-28']] })).data;
   const recommend = input => Forecast.recommend(input.plan, Forecast.budgetAsOf(input), Forecast.budgetRecommendInputs(input));
   const scoped = recommend({ ...structuredClone(data), liveOverlay: { ...structuredClone(data.liveOverlay), scopedCardRefresh: true } });
   const { credit, surplus } = scoped.payPeriodViews.find(view => view.role === 'active').stackSummary;
-  assert.deepEqual([credit.unconfirmedPayments.map(row => row.amount), surplus.unassignedPayments], [[60, 40], 40]);
+  assert.deepEqual([credit.unconfirmedPayments.map(row => row.amount), surplus.unassignedPayments], [[60, 40, 60], 40]);
   assert.deepEqual(scopedCardAdmission(scoped, recommend(structuredClone(data))), { admit: true, clause: null });
 }
 

@@ -17,7 +17,7 @@
     isRevolvingCardAccount, isRevolvingCardFinanceCharge, isTdCardPaymentCredit,
     isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
     obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
-    savingsDate, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough,
+    savingsDate, savingsLinkTarget, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough,
     transactionPendingState, payingSidePayment, recommendationCardAnswers, representedEventEffectiveBy, cardStatementDateForDue,
 }) {
   // A Bills payment debit and its card-side credit post within this many
@@ -785,7 +785,21 @@
                 refundRows.push({ tx, account, cents: savingsCents(share.matched), original });
               }
             } else if (itemRefund || categoryRefund) {
-              if (tx.pending === false) refundRows.push({ tx, account, cents: -cents, goal: !!itemRefund });
+              if (tx.pending === false) {
+                // #2603: a goal's return carries its purchase, where its ledger group holds exactly one of that goal on this card,
+                // of the same pay period, and no more came back in the group than it cost. Any other shape reads as before.
+                const members = !itemRefund || tx.parentId == null || !nativeGroupIds.has(String(tx.parentId)) ? []
+                  : packet.transactions.filter(row => row && String(row.parentId) === String(tx.parentId) && cardId(row) === account);
+                const bought = members.filter(row => {
+                  const of = money(row) > 0 && classifyCurrentPeriodTransaction(row, plan, { packet });
+                  return !!of && of.kind === 'savings-item' && of.direction === 'charge' && of.occurrenceKey === cls.occurrenceKey;
+                });
+                const original = bought.length === 1 && purchases.get(bought[0].coverageRef);
+                const came = members.reduce((sum, row) => sum + (money(row) < 0 ? -money(row) : 0), 0);
+                refundRows.push({ tx, account, cents: -cents, goal: !!itemRefund,
+                  ...(original && !original.pending && original.date <= tx.date && periodOf(original.date) === periodOf(tx.date)
+                    && came <= money(bought[0]) ? { original } : {}) });
+              }
               // #2457: a pending native group credit proves no refund (a bare group flag is not proof): the identical standalone pending credit's purpose hold.
               else if (!itemRefund && tx.isLedgerGroup === true) issue('coverage-payment-or-credit-purpose-unconfirmed', tx.coverageRef);
             }
@@ -835,7 +849,27 @@
         && (!tdPaymentCreditOnly(card.tx) || (cash.tx.tdCardPaymentIdentity === true
           && (cash.tx.cardPaymentNoteDestination == null || cash.tx.cardPaymentNoteDestination === card.account)));
       // The receipt that proved whose payment a debit is (the walk above) is that debit's and no other's, and the debit has no other receipt.
-      const matches = (card, cash) => provedBy.has(card.tx.coverageRef) || walked.get(cash.tx)?.receipt ? provedBy.get(card.tx.coverageRef) === cash.tx : fits(card, cash);
+      // #2554: the payment that names the card wins its receipt. A debit nobody named is no candidate for a card's posted receipt
+      // when the debits whose own notes name that card are enough for every receipt they could answer. It stays one, as before,
+      // when that amount came back within two weeks, on a card or into the account it left, however the row reads (which payment
+      // returned is not known), and a named debit of a later pay period claims nothing, whatever its date.
+      const soon = (cash, tx) => Math.abs(diffDays(cash.tx.date, tx.date)) <= 14;
+      const cameBack = cash => [...legs.cardDebit, ...returnLegs].some(back => back.cents === cash.cents && soon(cash, back.tx))
+        || pool.some(tx => money(tx) === -cash.cents && tx.date >= cash.tx.date && soon(cash, tx) && mappedPayerId(tx) === cash.account);
+      const nameless = leg => !notePays(leg) && !cardPaymentNoteEvidence(leg.tx) && leg.tx.cardPaymentNoteDestination == null
+        && leg.tx.minimumCategoryDebt == null && leg.tx.cardMinimumOwned !== true;
+      const outnamed = (card, cash) => {
+        // Money onto the card only: a return keeps its own pairing.
+        if (!legs.cardCredit.includes(card) || legs.cashCredit.includes(cash) || card.tx.pending !== false || !nameless(cash) || cameBack(cash)) return false;
+        const names = c => notePays(c) === card.account
+          || (c.tx.pending === false && c.tx.cardPaymentNoteDestination === card.account && c.tx.cardPaymentNoteByAmount === false);
+        const named = [...legs.cashDebit, ...legs.reserveDebit].filter(c => names(c) && !walked.get(c.tx)?.receipt && fits(card, c)
+          && (periodOf(c.tx.date) === periodOf(cash.tx.date) || (periodOf(c.tx.date) < periodOf(cash.tx.date) && c.tx.date <= card.tx.date)));
+        return named.length > 0 && named.length >= legs.cardCredit.filter(r => r.account === card.account && r.tx.pending === false
+          && !provedBy.has(r.tx.coverageRef) && named.some(c => fits(r, c))).length;
+      };
+      const matches = (card, cash) => provedBy.has(card.tx.coverageRef) || walked.get(cash.tx)?.receipt ? provedBy.get(card.tx.coverageRef) === cash.tx
+        : fits(card, cash) && !outnamed(card, cash);
       // A qualified Bills note already names its card. Keep the existing
       // TD note path for other funding accounts; contradictory notes pay neither.
       const incumbentNotePays = leg => leg.tx.pending === false && leg.tx.tdCardPaymentIdentity === true
@@ -1523,6 +1557,11 @@
       // repayment for that purchase. Anything else is uncertain: the repayment allocates to no purchase.
       const tagLinks = Array.isArray(packet?.savingsLinks?.links) ? packet.savingsLinks.links.filter(link => link
         && link.type === 'tag' && link.status === 'linked' && savingsDate(link.effectiveFrom) && savingsDate(link.effectiveThrough)) : [];
+      // #2589: a goal no Savings pool names has no linked ledger entry. Its tag's own window, from the shared tag reader, stands.
+      for (const link of savingsLinkTarget.taggedEvidence(plan, packet.observationAsOf, packet)?.links || []) {
+        if (link.status === 'linked' && !tagLinks.some(known => known.occurrenceKey === link.occurrenceKey)
+          && savingsLinkTarget.unpooled(plan, packet.observationAsOf, [String(link.occurrenceKey).replace(/^goal:/, '')])) tagLinks.push(link);
+      }
       const goalTagOf = row => {
         const tx = byRef.get(row.ref);
         if (!tx || row.pending || tx.pending !== false || tx.savingsPostingEvidence !== 'posted') return null;
@@ -1545,10 +1584,16 @@
         const tagged = savingsPairs.length ? ordered.filter(row => !row.pending && !payDownOnly.has(row.accountId)
           && !row.audit.some(entry => entry.kind === 'confirmed-opening'))
           .map(row => ({ row, key: goalTagOf(row) })).filter(entry => entry.key) : [];
-        const fits = (pair, { row, key }) => row.accountId === pair.card.account
-          && roundedMatch(savingsCents(row.amount), pair.card.cents)
+        // #2603: what had come back of a goal purchase by the day of the payment.
+        const backBy = (row, day) => refundRows.reduce((sum, refund) => sum
+          + (refund.goal && refund.original === row && refund.tx.date <= day ? refund.cents : 0), 0);
+        const inReach = (pair, { row, key }) => row.accountId === pair.card.account
           && row.date <= pair.card.tx.date && row.date <= pair.cash.tx.date
           && inTagWindow(key, pair.card.tx.date) && inTagWindow(key, pair.cash.tx.date);
+        const fitsPrice = (pair, entry) => inReach(pair, entry) && roundedMatch(savingsCents(entry.row.amount), pair.card.cents);
+        // The price less the return counts only for a payment that no full price fits.
+        const fits = (pair, entry) => fitsPrice(pair, entry) || (inReach(pair, entry) && !tagged.some(other => fitsPrice(pair, other))
+          && roundedMatch(savingsCents(entry.row.amount) - backBy(entry.row, pair.card.tx.date), pair.card.cents));
         for (const pair of savingsPairs) {
           const rows = tagged.filter(entry => fits(pair, entry));
           if (rows.length === 1 && savingsPairs.filter(other => fits(other, rows[0])).length === 1) {
@@ -1578,8 +1623,10 @@
             || bought.some(row => savingsReserved.has(row))) continue;
           const paidCents = group.reduce((sum, pair) => sum + pair.card.cents, 0);
           const boughtCents = bought.reduce((sum, row) => sum + savingsCents(row.amount), 0);
+          const lastPaid = group.reduce((day, pair) => pair.card.tx.date > day ? pair.card.tx.date : day, '');
+          const backCents = bought.reduce((sum, row) => sum + backBy(row, lastPaid), 0);
           if (!Number.isSafeInteger(paidCents) || !Number.isSafeInteger(boughtCents)
-            || paidCents !== boughtCents) continue;
+            || (paidCents !== boughtCents && paidCents !== boughtCents - backCents)) continue;
           for (const pair of group) savingsMatches.set(pair, bought);
           for (const row of bought) { savingsReserved.add(row); savingsOpen.set(row, group.length); }
         }
@@ -1654,6 +1701,9 @@
               if (take > 0) {
                 refund.original.refunded = (savingsCents(refund.original.refunded) + take) / 100;
                 refund.original.audit.push({ kind: 'aggregate-refund', amount: take / 100 });
+                // A goal purchase's own return is no other hand on it (#2603): that much less is owed for it.
+                if (refund.goal) savingsOwed.set(refund.original,
+                  (savingsOwed.has(refund.original) ? savingsOwed.get(refund.original) : savingsCents(refund.original.amount)) - take);
                 refunded += take;
                 used.add(refund.tx.coverageRef);
                 acceptedRefunds.set(refund.tx.coverageRef, { account: refund.account, cents: take, originalDate: refund.original.date });
@@ -1814,7 +1864,7 @@
           // the charge base once. Keep gross purchases in the audit. Never
           // reassign a later credit, an unused share or a prior purchase.
           const refund = period.refunds.length === 1 && period.refunds[0];
-          const netGroup = refund && period.purchases.length === 1 && !cutoffMinimum
+          const netGroup = refund && !refund.goal && period.purchases.length === 1 && !cutoffMinimum
             && refunded > 0 && refunded < purchased && refund.original === period.purchases[0]
             && !refund.tx.annualFeeReversalOf && refund.tx.parentId != null
             && refund.original.date <= refund.tx.date && refunded === savingsCents(-refund.tx.amount)
@@ -2315,6 +2365,7 @@
             - Math.max(0, budgetRefund - olderStill) - given;
           // Only release the part still protected after ordinary allocations.
           // This is a reserve offset, never a second payment or cash receipt.
+          const stoodOn = new Map();
           for (const { record, payment, shareable, closeDebit } of sharedMinimums) {
             let sharedMinimum = shareable;
             // RF3 (v3.0 p.17): the same posted dollars also repay the card's purchases. This period's purchases
@@ -2349,6 +2400,31 @@
               if (!record.otherAmount) record.otherPurpose = null;
               sharedMinimum -= take;
               if (!sharedMinimum) break;
+            }
+            // #2708: other money has already filled this period's groceries. The minimum's cents stand on them, and as much of
+            // that other money goes on to the goal purchase it was short of.
+            const byOther = row => savingsCents(row.covered) - (stoodOn.get(row) || 0)
+              - row.audit.reduce((cents, entry) => cents + (entry.kind === 'minimum-overlap' ? savingsCents(entry.amount) : 0), 0);
+            for (const goal of period.purchases.filter(goalTagged)) {
+              for (const row of period.purchases.filter(ordinaryPurchase)) {
+                const take = Math.min(sharedMinimum, remainingCents(goal), byOther(row));
+                if (take <= 0) continue;
+                stoodOn.set(row, (stoodOn.get(row) || 0) + take);
+                goal.covered = (savingsCents(goal.covered) + take) / 100;
+                goal.audit.push({ kind: 'minimum-moved-on', amount: take / 100 });
+                // Where the minimum stands is read from the groceries, as for one set against them directly.
+                if (opts.closeFunding) closeDebit?.sharedPurchases.push({ ref: row.ref, cents: take });
+                const offsets = minimumPurchaseOffsets.get(payment) || [];
+                offsets.push({ id: byRef.get(row.ref)?.id, account, cents: take, met: minimums.every(minimum => minimum.counted >= minimum.cents) });
+                overlapped.set(row, (overlapped.get(row) || 0) + take);
+                minimumPurchaseOffsets.set(payment, offsets);
+                const part = record.allocations.find(p => p.purchaseRef === goal.ref);
+                if (part) part.amount = (savingsCents(part.amount) + take) / 100;
+                else record.allocations.push({ purchaseRef: goal.ref, amount: take / 100 });
+                record.otherAmount = (savingsCents(record.otherAmount) - take) / 100;
+                if (!record.otherAmount) record.otherPurpose = null;
+                sharedMinimum -= take;
+              }
             }
             // purchases and backfill describe the exclusive part of the
             // debit. This overlap is already included in minimumPayment.

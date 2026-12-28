@@ -1512,7 +1512,7 @@
       // The shared tag reader owns tag-only spending. Bills and reserves
       // have no published tag tally, so only native commitments enter here.
       const tagged = savingsLinkTarget.taggedEvidence(plan, packet.observationAsOf, packet);
-      // A goal with any tagged refund keeps its earlier behaviour: its charge and refund are offset together or not at all.
+      // Money straight from Savings for a goal with any tagged refund keeps its earlier behaviour: offset together or not at all.
       const refunded = new Set((tagged?.evidence || []).filter(item => item.direction === 'refund').map(item => item.occurrenceKey));
       for (const item of tagged?.evidence || []) {
         if ((item.state !== 'posted' && item.state !== 'pending')
@@ -1522,13 +1522,14 @@
         spending.set(item.transactionRef, member);
         // A goal no Savings pool names has no item-ledger link, so its settled
         // cash would never reach the after-reading liabilities. Posted tagged
-        // evidence with exact goal proof qualifies; pending never does.
-        if (item.state === 'posted' && item.direction === 'charge' && !refunded.has(item.occurrenceKey) && !settlement.has(item.transactionRef)
+        // evidence with exact goal proof qualifies; pending never does. A card's posted return comes in with its purchase (#2589).
+        if (item.state === 'posted' && !settlement.has(item.transactionRef)
             && savingsLinkTarget.unpooled(plan, packet.observationAsOf,
               [String(item.occurrenceKey).replace(/^goal:/, '')])) {
           // An unpooled goal's CARD purchase is kept apart: it counts only through a payment the card ledger proves came from Savings.
           const row = (packet.transactions || []).find(tx => tx && String(tx.id) === String(item.transactionRef));
-          (row && isRevolvingCardAccount(row) ? unpooledCard : settlement).set(item.transactionRef, member);
+          if (row && isRevolvingCardAccount(row)) unpooledCard.set(item.transactionRef, member);
+          else if (item.direction === 'charge' && !refunded.has(item.occurrenceKey)) settlement.set(item.transactionRef, member);
         }
       }
       byPlan.set(plan, { settlement, spending, unpooledCard });

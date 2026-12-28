@@ -899,7 +899,8 @@
           kind, pending: tx.pending === true, ...(replaced ? { replacedByPosted: true } : {}),
           // #1893 (Dale, #821 7287669800): a charge the exact savings tag attributes to its item's pot (#1804). The pot will
           // pay it, so no household-cash term deducts it; it is not "counted above", and it is no cash need on this card.
-          ...(kind === 'charge' && classification?.tagged === true ? { potFunded: true } : {}),
+          // A goal purchase's own return is kept apart with it (#2603).
+          ...((kind === 'charge' || kind === 'refund') && classification?.tagged === true ? { potFunded: true } : {}),
           ...(chargeCategoryUnconfirmed ? { chargeCategoryUnconfirmed,
             otherChargeCounted: primitives.otherChargeCounted?.(tx) === true } : {}) };
         if (role === 'current' && id !== 'heloc') { const held = householdRowFor(tx); if (held) householdRowOf.set(published, held); }
@@ -1158,10 +1159,11 @@
           spentCents += value;
           // Only a credit matched to a purchase in this period reaches
           // this branch. Reduce the counted cost as well as the target.
-          if (row.kind === 'refund') chargeCents += value;
+          if (row.kind === 'refund' && row.potFunded !== true) chargeCents += value;
           // A charge is a household purchase, a card-paid bill or a savings item (the classifier's spend / bill / savings-item):
           // each is already deducted above the Credit line (the Household budget hold, the bills, the item term), except a
           // savings-tagged charge its item's pot pays (#1804, #1893): nothing above deducts it, so it is kept apart.
+          if (row.kind === 'refund' && row.potFunded === true) potFundedCents += value;
           if (row.kind === 'charge') { if (row.potFunded === true) potFundedCents += value; else chargeCents += value; }
           if (row.kind === 'charge' && row.potFunded !== true && lookalikeTwins.has(row)) lookalikeCents += value;
         }
