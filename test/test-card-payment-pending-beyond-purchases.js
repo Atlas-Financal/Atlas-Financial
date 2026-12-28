@@ -76,8 +76,8 @@ function read(rows, opts = {}) {
     assert.equal(read([...before, ...beside, unnoted], LATER).surplus, hand, `no link, posted without a note, ${name}, pending copy beside it: ${beside.length}`);
   }
   assert.equal(read([bought(80)]).surplus, 850, 'the payment is gone again: back to 850');
-  // Nothing names the card: a pending payment takes nothing beyond the purchases before it posts.
-  assert.equal(read([bought(80), sent(105, {}, PENDING)]).surplus, 850, 'no note: as before');
+  // Nothing names the card: it comes off in full from its first pending day, as it does once posted (Amendment 3.3, from the first pending day by the #2528 ruling; #2518). 1,000 - 150 - 105 = 745.
+  for (const extra of [PENDING, {}]) assert.equal(read([bought(80), sent(105, {}, extra)]).surplus, 745, 'no note: comes off once, pending or posted');
 
   // Over the end of a period, through the real refresh and the real save, by both savers. By hand, Sep 18 to Oct 1: pay 3,100, bills 250,
   // minimums 82, groceries 820: 1,948. Next period 95. 40 sent on Oct 1 to a card that asks 12: 28 beyond it, 1,920; its 12 already paid:

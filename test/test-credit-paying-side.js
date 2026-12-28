@@ -634,7 +634,8 @@ test('unnoted pending payments, a pending payment from another account and unrel
   ];
   const page = await render(FIRST, rows);
   // The pending 20 from the other account names this card, so a zero is not proved. Nothing pays the minimum and the row prints $0 of 20.
-  checkPayment(page, { ...UNPAID, paidBack: null, trust: 'unavailable', reason: 'repayment-zero-unproved', repaid: [null, 'unavailable'] });
+  // The pending 20 from Bills names no card: only the heading counts it, and the minimum stays unpaid (Amendment 3.3, from the first pending day by the #2528 ruling; #2518).
+  checkPayment(page, { ...UNPAID, head: [20, 20], paidBack: null, trust: 'unavailable', reason: 'repayment-zero-unproved', repaid: [null, 'unavailable'] });
   assert.doesNotMatch(page.sheet('travelvisa'), /data-stack-unconfirmed-payments/);
 });
 

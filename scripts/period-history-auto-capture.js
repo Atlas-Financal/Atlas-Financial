@@ -164,7 +164,8 @@ async function runOnce({ canonical, env, period, windowStart, known, readShared,
     let candidate;
     try {
       const input = buildInput(canonical, check.evidence.payload, env);
-      candidate = History.captureClosing({ ...input, earlierCloses }, now ? { now } : {});
+      const pendingRows = known ? require('./server-observation-memory').pendingRowsIn(shared, known.scope) : [];
+      candidate = History.captureClosing({ ...input, earlierCloses, ...(pendingRows.length ? { pendingRows } : {}) }, now ? { now } : {});
     } catch (error) {
       const c = code(error, 'history-capture-failed');
       return { closing: ['history-closing-date-invalid', 'history-closing-period-unavailable'].includes(c) ? 'not-due' : c, provider: true };

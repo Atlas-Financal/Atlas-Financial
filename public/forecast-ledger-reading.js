@@ -53,8 +53,8 @@
     // stays neutral and unconfirmed in its held term, never Other spending. Existing bank transfer evidence only.
     if (cls?.kind !== 'held-outflow' || cls.cardMinimumUnknown === true
         || (includeTransfers !== true && ownAccountTransfer(tx, cls))
-        || tx.accountRole !== 'household-cash' || tx.pending !== false
-        || tx.savingsPostingEvidence !== 'posted' || tx.currency?.toLowerCase() !== 'cad'
+        || tx.accountRole !== 'household-cash' || (tx.pending !== false || tx.savingsPostingEvidence !== 'posted')
+          && tx.unidentifiedPending !== true || tx.currency?.toLowerCase() !== 'cad'
         || (cls.cardMinimumDisagreement === true && tx.outgoingETransferIdentity !== true
           && tx.cashWithdrawalIdentity !== true)) return null;
     const cents = savingsCents(cls.heldAmount ?? Number(tx.amount), true);
@@ -463,7 +463,7 @@
   }
 
   function unprovenTransferDebit(tx, cls, plan, classifyOpts, pairedToCard, remainingHelocHold) {
-    if (!tx || !cls || transactionPendingState(tx) !== 'posted') return null;
+    if (!tx || !cls || (transactionPendingState(tx) !== 'posted' && tx.unidentifiedPending !== true)) return null;
     if (tx.accountRole !== 'household-cash'
       || HOUSEHOLD_CHEQUING_IDS.indexOf(householdCashLocationId(tx)) === -1) return null;
     const amt = Number(tx.amount);

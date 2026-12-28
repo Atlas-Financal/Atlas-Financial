@@ -943,10 +943,10 @@
       const matches = ref && transactions.filter(tx => tx?.coverageRef === ref);
       if (matches?.length !== 1) continue;
       const [tx] = matches;
-      if (!tx.id || used.has(tx.id) || tx.pending !== false || tx.savingsPostingEvidence !== 'posted'
+      if (!tx.id || used.has(tx.id) || (tx.pending !== false || tx.savingsPostingEvidence !== 'posted') && tx.unidentifiedPending !== true
           || tx.atlasAccountId !== BILLS_ACCOUNT_ID || tx.date !== payment.date || tx.amount !== payment.amount) continue;
       if (!other.recon.some(row => row.reclassifiedCashDebit && row.id === tx.id && row.account === tx.atlasAccountId
-          && row.date === tx.date && row.pending === false && row.amount === tx.amount)) continue;
+          && row.date === tx.date && row.pending === tx.pending && row.amount === tx.amount)) continue;
       used.add(tx.id);
       included += stackCents(tx.amount);
     }

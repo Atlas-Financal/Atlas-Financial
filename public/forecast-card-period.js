@@ -248,7 +248,9 @@
       let debitSeen = false;
       const candidates = [];
       const identities = new Map();
-      for (const tx of packet.transactions) {
+      for (const row of packet.transactions) {
+        // #2518: a pending payment that names no card counts here as its posted copy (withPendingCardPayments).
+        const tx = row?.unidentifiedPending === true ? { ...row, pending: false, savingsPostingEvidence: 'posted' } : row;
         if (!tx || primitives.skipParent(tx, packet)) continue;
         const pending = tx.pending === true && tx.savingsPostingEvidence !== 'posted';
         const id = tx.id == null ? '' : String(tx.id).trim();
@@ -418,7 +420,9 @@
         && packet.syncEvidence.filter(row => row?.id === id).length === 1
         && packet.syncEvidence.some(row => row?.id === id && row.role === 'revolving-credit' && row.syncEvidence === 'proven'
           && !row.reason && Number.isSafeInteger(row.cardLagDays) && row.cardLagDays > 0);
-      for (const { tx, value, destination, reason } of inferDestinations(packet, start, end || through, assigned, unassigned, byCard, primitives)) {
+      // #2518: nothing identifies a marked pending payment, so no card is inferred for it.
+      const marked = unassigned.filter(({ tx }) => tx.unidentifiedPending === true), others = unassigned.filter(row => !marked.includes(row));
+      for (const { tx, value, destination, reason } of [...inferDestinations(packet, start, end || through, assigned, others, byCard, primitives), ...marked.map(({ tx, value, destination }) => ({ tx, value, reason: destination.reason }))]) {
         if (destination) {
           const bucket = byCard.get(destination.cardId);
           protectMinimum(tx, destination.cardId, value);
@@ -472,14 +476,16 @@
       }
       // Amendments 3.3(2), 3.8: a payment from Bills whose bank text or exact minimum category names one card is that card's, and comes off once,
       // inside the minimum Credit holds. The card's own ledger counts it, or it fits there beside all the card was paid since the statement.
+      // One still pending (#2518) is only left out of the unidentified, since that minimum holds it already: no card shows it and the minimum stays due.
+      const pendingInside = new Map();
       for (const [tx, entry] of partPayments) {
         const card = primitives.namedDestination?.(tx), own = card !== 'heloc' && byCard.get(card), value = primitives.money(tx), minimum = own && primitives.openMinimum?.(card, start, end || through);
         const paidSince = () => packet.transactions.reduce((sum, row) => (row?.date >= minimum.opens && row.date < start && primitives.money(row) > 0
           && [primitives.payingSidePayment(row)?.cardId, primitives.payingSidePayment(row)?.byAmountCard, primitives.namedDestination(row)].includes(card)
-          ? sum + primitives.money(row) : sum), own.cents + value);
+          ? sum + primitives.money(row) : sum), own.cents + value + (pendingInside.get(card) || 0));
         if (!minimum || tx.date < minimum.opens || !primitives.cardLedgerCounts(tx) && paidSince() > minimum.cents) { partPayments.delete(tx); continue; }
-        own.cents += value;
-        own.debits.push({ date: tx.date, cents: value, ref: tx.coverageRef, bills: true });
+        if (tx.unidentifiedPending === true) pendingInside.set(card, (pendingInside.get(card) || 0) + value);
+        else { own.cents += value; own.debits.push({ date: tx.date, cents: value, ref: tx.coverageRef, bills: true }); }
         unconfirmedPayments.splice(unconfirmedPayments.indexOf(entry), 1);
       }
       if (!payerObserved) globalGaps.add('paying-account-not-observed');

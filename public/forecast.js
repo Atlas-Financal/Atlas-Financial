@@ -11523,7 +11523,7 @@
   // The exported recommend(): opens the scope above around one recommend()
   // call and drops it when the outermost call returns or throws.
   function recommendWithIncomeTxFacts(plan, asOf, opts) {
-    const estimatedDisplay = (opts = withLateBillRest(plan, opts))?.retainedFigureTrust === 'estimated';
+    const estimatedDisplay = (opts = withLateBillRest(plan, withPendingCardPayments(plan, asOf, opts)))?.retainedFigureTrust === 'estimated';
     if (estimatedDisplay) {
       opts = { ...opts };
       delete opts.retainedFigureTrust;
@@ -13062,7 +13062,7 @@
       if (publication?.role === 'current' && publication.unconfirmedPayments?.length) {
         const byKey = new Map();
         for (const tx of currentPeriodActualsPacket(opts)?.transactions || []) {
-          if (tx?.pending !== false || tx.savingsPostingEvidence !== 'posted') continue;
+          if ((tx?.pending !== false || tx.savingsPostingEvidence !== 'posted') && tx?.unidentifiedPending !== true) continue; // #2518: or one marked as such
           for (const key of new Set([tx.coverageRef, tx.id == null ? null : String(tx.id)])) {
             if (typeof key === 'string' && key.trim()) byKey.set(key, byKey.has(key) ? null : tx);
           }
@@ -19067,7 +19067,7 @@
     prePaydayBillsAccountCash, paydayAllocation, STEP, recommendWeekly, estimateUnconfirmedOpeningPeriod,
     budgetPeriodProgress, budgetBillHasPostedActual, budgetBillPostedLink, periodBankCheck, recommend,
     unallocatedCash, compactSnapshot, publicationTotals, publishedSpendType, rollupSpending, planStatus, mission,
-    planPhases, nextMove, withLateBillRest,
+    planPhases, nextMove, withLateBillRest, withPendingCardPayments,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-recommend') : root.ForecastRecommend);
 

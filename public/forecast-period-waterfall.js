@@ -1695,7 +1695,7 @@
             })) budgetOpts.sharedCardRefresh = false;
         // Most cycles have no ambiguous category to partition. The full
         // payer publication is needed early only when such a debit exists.
-        if (input?.transactions?.some(tx => tx?.pending === false && tx.amount > 0
+        if (input?.transactions?.some(tx => (tx?.pending === false || tx?.unidentifiedPending === true) && tx.amount > 0
             && tx.accountRole === 'household-cash' && tx.date >= window.start && tx.date <= asOf
             && payingSidePayment(tx)?.cardId === null)) {
           budgetOpts.budgetPayerEvidence = periodCardCredit(plan, debts, asOf, window,

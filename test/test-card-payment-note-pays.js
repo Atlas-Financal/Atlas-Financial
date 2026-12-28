@@ -83,16 +83,18 @@ for (const [name, extra] of [['no note', {}], ['unknown card', { notes: 'card pa
     name + ': Surplus 1000 - 150 - 105 = 745, the unnamed 105 once (got ' + s.period.stackSummary.surplus.amount + ')');
   check(s.period.bills.find(b => b.id === 'travel').status === 'still due', name + ': the minimum is not marked paid');
 }
-// 5. A pending debit is never a payment by its note: the result is exactly
-// that of the same pending debit with no note.
+// 5. A pending debit is never a payment by its note: coverage and permissions are those of the same pending debit with no note. Surplus is not
+// (Amendment 3.3, from the first pending day by the #2528 ruling; #2518): the noted 105 repays the 80 bought on its card, 1000 - 150 - 25 = 825; the one nobody can name
+// comes off in full, once, 1000 - 150 - 105 = 745, and gives no permission to spend.
 {
   const noted = run(world([purchase, cashLeg(105, { notes: TRAVEL, is_pending: true })]));
   const plain = run(world([purchase, cashLeg(105, { is_pending: true })]));
   check(noted.coverage.payments.length === 0, 'a pending noted debit pays nothing');
   check(JSON.stringify(noted.coverage.issues) === JSON.stringify(plain.coverage.issues)
     && noted.coverage.reservedCash === plain.coverage.reservedCash
-    && noted.period.fromTodayFunding.availableNow === plain.period.fromTodayFunding.availableNow,
+    && (noted.period.fromTodayFunding.availableNow ?? null) === null && (plain.period.fromTodayFunding.availableNow ?? null) === null,
   'a pending noted debit reads exactly as the same debit without a note');
+  check(noted.period.stackSummary.surplus.amount === 825 && plain.period.stackSummary.surplus.amount === 745, 'only Surplus tells them apart');
 }
 // 6. OD-094: the already-qualified, explicit Bills note is the proof, including
 // when the bank's transfer description is generic. The issuer mirror cannot add another payment.

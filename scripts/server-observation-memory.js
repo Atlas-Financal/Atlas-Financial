@@ -542,13 +542,30 @@ function olderCloseGap({ older, current, known }, stored) {
   if (!check?.posted?.length) return undefined;
   return (stored && !stored.data) || postedLacks(older.period, check, current) ? 'lost' : false;
 }
+// #2518: what left a household account and was pending since `since`, by the reference its posted copy keeps through the bank's link, with when it was
+// last seen so. Forecast (withPendingCardPayments) reads it to know a payment that an ended period had already taken off.
+function pendingRowsOf(since, pictures) {
+  const rows = new Map(), add = row => { if (row.date >= since && !(rows.get(row.ref)?.at >= row.at)) rows.set(row.ref, row); };
+  for (const { data, checkedAt } of pictures) {
+    for (const row of data?.liveOverlay?.closedPeriods?.pendingRows || []) add(row);
+    for (const tx of data?.liveOverlay?.currentPeriodActuals?.transactions || []) {
+      if (tx?.pending === true && tx.savingsPostingEvidence === 'pending' && tx.amount > 0 && typeof tx.coverageRef === 'string' && typeof tx.date === 'string'
+        && tx.accountRole === 'household-cash') add({ ref: tx.coverageRef, date: tx.date, amount: tx.amount, at: checkedAt });
+    }
+  }
+  return [...rows.values()].sort((a, b) => a.ref.localeCompare(b.ref));
+}
+// The same for a save, which reads the bank on its own: from the picture the servers share.
+function pendingRowsIn(stored, scope) {
+  return stored?.data && inCloseScope(stored, scope) ? pendingRowsOf('', [stored]) : [];
+}
 // Kept with a picture: what the close of its period, and of the one before it, will be asked for, with all that the
 // `earlier` pictures say. `lost` has the time each purchase was first missing; one the open period has given up waiting for
 // (F1, LOST_PURCHASE_HOLD_MS) stays listed with that time, so no other server's picture makes it new again.
 function joinClosedPeriods(picture, earlier) {
   const own = purchasesIn(picture), { closedPeriods: kept, ...overlay } = picture.data.liveOverlay;
   if (!own) return;
-  const { lost: listed, missing: asked, lostPosted: keptPosted, purchaseChecks: checks, ...dated } = kept || {};
+  const { lost: listed, missing: asked, lostPosted: keptPosted, purchaseChecks: checks, pendingRows: _pending, ...dated } = kept || {};
   const lost = { ...listed }, lostPosted = new Map((keptPosted || []).map(row => [row[0], row]));
   for (const entry of earlier) {
     const theirs = purchasesIn(entry);
@@ -575,14 +592,15 @@ function joinClosedPeriods(picture, earlier) {
     const before = purchaseCheck(period, peers, mine);
     return advancePurchaseCheck(period, before, current, picture.data);
   }).filter(Boolean);
+  const pendingRows = pendingRowsOf((older || latest || own).start, [...peers, picture]);
   // A sent transfer gone from the list is missing for the page too: it keeps the period's last reading, or a dash.
   const sent = latest && own.asOf <= Forecast.addDays(latest.end, CLOSE_WAIT_DAYS)
     ? (purchaseChecks.find(check => check.end === latest.end)?.posted || [])
       .filter(row => row[3] && row[2] && !own.present.has(row[0])).map(row => row[0]) : [];
   if (sent.length) missing = { end: latest.end, ...missing, refs: [...new Set([...(missing?.refs || []), ...sent])].sort() };
-  picture.data.liveOverlay = { ...overlay, ...(missing || purchaseChecks.length || lostPosted.size || Object.keys({ ...dated, ...lost }).length
+  picture.data.liveOverlay = { ...overlay, ...(missing || purchaseChecks.length || lostPosted.size || pendingRows.length || Object.keys({ ...dated, ...lost }).length
     ? { closedPeriods: { ...dated, lost, ...(missing ? { missing } : {}),
-      ...(lostPosted.size ? { lostPosted: [...lostPosted.values()] } : {}), ...(purchaseChecks.length ? { purchaseChecks } : {}) } } : {}) };
+      ...(lostPosted.size ? { lostPosted: [...lostPosted.values()] } : {}), ...(purchaseChecks.length ? { purchaseChecks } : {}), ...(pendingRows.length ? { pendingRows } : {}) } } : {}) };
 }
 
 // LANE-B6: the pay period a reading belongs to (Forecast's own cycle at its budget as-of), or null when unknown.
@@ -1238,4 +1256,4 @@ function capturedPageInputs(payload) {
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
 }
 module.exports = { SCHEMA, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
-  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, joinClosedPeriods, create };
+  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, pendingRowsIn, joinClosedPeriods, create };
