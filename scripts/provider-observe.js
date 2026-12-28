@@ -1955,8 +1955,8 @@ function anyIdentityFieldMatches(fields, pattern, mode) {
 // so a household-debit rule (bill or subscription) whose payee patterns are
 // substring fragments reads them against the bank's original descriptor: a
 // displayed-payee rename can neither break nor forge that match. Exact-mode
-// patterns, and rules that gate a separate originalNamePatterns list, are
-// written against the displayed payee by construction and keep that reading.
+// patterns keep their displayed-payee reading. Exact-amount card debits may
+// also use the exact bank descriptor through the same identity check.
 function ruleReadsOriginalDescriptorFirst(rule) {
   return !!rule && rule.direction === 'debit'
     && rulePayeeMatchMode(rule) !== 'exact'
@@ -1970,34 +1970,37 @@ const IDENTITY_DESCRIPTOR = Symbol('atlas.identityDescriptor');
 // the incumbent displayed reading, so an unguarded sibling cannot take it
 // past that guarded rule's posted / currency / exact-payee gates. No stamp
 // (or no original descriptor) means the incumbent displayed reading.
-function stampIdentityDescriptors(transactions, rules) {
+function stampIdentityDescriptors(transactions, rules, accountMap) {
   const guards = [].concat(...(rules || []).map(ruleOriginalNamePatterns));
   for (const tx of transactions || []) {
     if (!tx || typeof tx !== 'object' || Object.hasOwn(tx, IDENTITY_DESCRIPTOR)) continue;
     const originals = identityOriginalNameFields(tx)
       .filter(value => value != null && String(value).trim() !== '');
     const guarded = originals.some(value => guards.some(pattern => payeeMatches(value, pattern)));
+    const revolving = accountMap && CREDIT_ROLES.has(atlasAccountRole(mappingFor(accountMap, tx.providerAccountId)));
     Object.defineProperty(tx, IDENTITY_DESCRIPTOR, {
-      value: originals.length && !guarded ? originals : null, enumerable: false });
+      value: originals.length && !guarded ? { originals, revolving } : null, enumerable: false });
   }
   return transactions;
 }
 
-function identityDescriptorFields(tx) {
-  const fields = tx && tx[IDENTITY_DESCRIPTOR];
-  return Array.isArray(fields) && fields.length ? fields : null;
+function identityDescriptorFields(tx, revolvingOnly = false) {
+  const descriptor = tx && tx[IDENTITY_DESCRIPTOR];
+  return descriptor && (!revolvingOnly || descriptor.revolving) ? descriptor.originals : null;
 }
 
 function payeeRuleEvidence(tx, rule) {
   if (!tx || !rule) return null;
   const originalFields = identityOriginalNameFields(tx);
   const descriptorFields = ruleReadsOriginalDescriptorFirst(rule) ? identityDescriptorFields(tx) : null;
-  const payeeFields = descriptorFields || identityPayeeFields(tx);
   const matchMode = rulePayeeMatchMode(rule);
-  if (!rulePayeePatterns(rule).some(pattern => anyIdentityFieldMatches(payeeFields, pattern, matchMode))) {
-    return null;
-  }
   const originalPatterns = ruleOriginalNamePatterns(rule);
+  const matches = fields => rulePayeePatterns(rule).some(pattern => anyIdentityFieldMatches(fields, pattern, matchMode));
+  const payeeMatch = matches(descriptorFields || identityPayeeFields(tx));
+  const bankExactMatch = !payeeMatch && matchMode === 'exact' && rule.direction === 'debit'
+    && rule.settlesWhen === SETTLES_WHEN_EXACT_SCHEDULED_AMOUNT && !originalPatterns.length
+    && matches(identityDescriptorFields(tx, true));
+  if (!payeeMatch && !bankExactMatch) return null;
   if (originalPatterns.length
       && !originalPatterns.some(pattern => anyIdentityFieldMatches(originalFields, pattern))) {
     return null;
@@ -2007,7 +2010,7 @@ function payeeRuleEvidence(tx, rule) {
     || anyIdentityFieldMatches(originalFields, pattern))) {
     return null;
   }
-  return descriptorFields || originalPatterns.length ? 'original-name' : 'payee';
+  return descriptorFields || bankExactMatch || originalPatterns.length ? 'original-name' : 'payee';
 }
 
 function payeeMatchesRule(tx, rule) {
@@ -7907,8 +7910,8 @@ function observeOnce(input, capture) {
   const collapsed = collapseByProviderTransactionId(normalized.transactions);
   const identityRules = stampRuleSetClaims(input.identityRules
     || ((input.identity && input.identity.rules) || []));
-  stampIdentityDescriptors(preCollapseTransactions, identityRules);
-  stampIdentityDescriptors(collapsed.transactions, identityRules);
+  stampIdentityDescriptors(preCollapseTransactions, identityRules, mapDoc);
+  stampIdentityDescriptors(collapsed.transactions, identityRules, mapDoc);
   const billPaymentPayees = input.billPaymentPayees
     || ((input.identity && input.identity.billPaymentPayees) || []);
   const settlementOpts = {

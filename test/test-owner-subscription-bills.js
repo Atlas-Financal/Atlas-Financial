@@ -327,7 +327,9 @@ console.log('\n=== dated subtraction uses yearly amount/12, not $50/month ===');
   ok(disney && disney.frequency === 'monthly' && disney.day === 28 && disney.firstDue === '2026-11-28'
     && disney.confidence === 'estimated' && disney.budgetCategory === 'subscriptions' && disney.payingAccount === 'chequing-a'
     && Number(disney.amount) > 0, 'disney-plus: monthly on the 28th from 2026-11-28, estimated, subscriptions, paid from Bills');
-  ok(!identityRules.some(r => r && r.eventId === 'disney-plus'), 'disney-plus has no settlement identity yet (B106)');
+  const disneyRules = identityRules.filter(r => r && r.eventId === 'disney-plus');
+  ok(disneyRules.length === 1 && disneyRules[0].lunchMoneyRecurringIds?.join() === '3736325' && !disneyRules[0].payeePattern && !disneyRules[0].payeePatterns
+    && disneyRules[0].atlasAccountId === 'chequing-a', 'disney-plus settles through its one Lunch Money item, never by a name');
   const disneyDated = Number(disney && disney.amount) || 0;
   ok(subs && near(subs.dated, independentDated + disneyDated),
     'subscriptions dated total is the owner bills, yearly as amount/12, plus the Disney+ row');
