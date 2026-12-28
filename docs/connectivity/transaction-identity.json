@@ -48,6 +48,7 @@
       "payeePatterns": ["TD MORTGAGE"],
       "atlasAccountId": "chequing-a",
       "direction": "debit",
+      "postingDateRule": "same-day-or-weekend-next-business-day",
       "note": "Explicit TD MORTGAGE alias on Chequing A (BILLS ACCOUNT), already documented on the mortgage obligation and posting observations. Amount similarity is not identity."
     },
     {

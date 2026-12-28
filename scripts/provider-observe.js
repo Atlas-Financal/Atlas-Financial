@@ -2923,6 +2923,16 @@ function scheduledDatesForPosting(postingDate, rule) {
     && postingDateRelation(date, posted, rule));
 }
 
+const BANK_REOPENING_RELATION = 'bank-holiday-next-business-day';
+
+function reopeningDueDates(posted) {
+  const closed = date => [0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay()) || Forecast.bankHoliday(date);
+  const dates = [];
+  if (!parseIsoDate(posted) || closed(posted)) return dates;
+  for (let due = Forecast.addDays(posted, -1); closed(due); due = Forecast.addDays(due, -1)) dates.push(due);
+  return dates;
+}
+
 function schedulePlan(plan) {
   return {
     income: (plan && plan.income) || [],
@@ -4056,7 +4066,9 @@ function billAmountRuleExempt(rule) {
   return !rule || rule.direction !== 'debit' || !!rule.settlesWhen || rule.transactionKind === 'transfer';
 }
 function billDebitWithinRange(rule, amount, scheduledAmount, recentPaid) {
-  if (billAmountRuleExempt(rule)) return true;
+  return billAmountRuleExempt(rule) || billAmountWithinRange(rule, amount, scheduledAmount, recentPaid);
+}
+function billAmountWithinRange(rule, amount, scheduledAmount, recentPaid) {
   const need = Math.abs(Number(scheduledAmount));
   if (!(Number.isFinite(need) && need > 0)) return true;
   if (!Number.isFinite(amount) || Math.abs(amount) > need * BILL_IDENTITY_AMOUNT_SHARE + IDENTITY_AMOUNT_EPSILON) return false;
@@ -5948,6 +5960,59 @@ function billHistoryTransactionsFor(payload, normalized) {
   return normalizeLunchMoneyPayload({ transactions: history.transactions, categories: payload.categories || [],
     tags: payload.tags || [] }, normalized.fetchedAt).transactions.filter(tx => hasPostedReceipt(tx));
 }
+
+function reopeningBudgetConflict(tx, rule, plan, accountMap) {
+  const bill = [...(plan.bills || []), ...(plan.obligations || [])].find(row => row?.id === rule.eventId);
+  const owned = bill?.budgetCategory;
+  const managed = accountMap?.categoryRows?.rows?.find(row => row.categoryIds.includes(Number(tx.categoryId)));
+  if (managed) return managed.rowId !== owned;
+  const group = tx.categoryGroupId == null ? null : groupRowIdsForPlan(plan).get(String(tx.categoryGroupId));
+  if (group) return group !== owned;
+  const label = normalizeCategoryName(tx.categoryLabel);
+  return !!label && (plan.budget?.categories || []).some(row => row?.id && row.id !== owned
+    && [row.id, row.label, ...(row.from || [])].some(alias => normalizeCategoryName(alias) === label));
+}
+
+// A visible credit can make a merchant-only debit doubtful. Leave both rows
+// for their ordinary classifications. Explicit bank returns keep their own proof.
+function reopeningHasPossibleReturn(tx, plan, transactions) {
+  const payee = normalizeItemName(tx.payee);
+  const periodStart = paydayFromPlan(plan, tx.date);
+  return !!payee && !!periodStart && transactions.some(credit => credit?.amount === -tx.amount
+    && credit.providerAccountId === tx.providerAccountId && credit.date > tx.date
+    && credit.currency === tx.currency && hasPostedReceipt(credit) && !credit.isIncome && !transactionIsTransfer(credit)
+    && normalizeItemName(credit.payee) === payee && paydayFromPlan(plan, credit.date) === periodStart);
+}
+
+// Make the fallback from the ordinary allocator's answer. A settled pair reserves all of its IDs at any amount;
+// candidates the classifier found insufficient do not reserve an ID merely by adding up to the plan.
+function reopeningSettlements(plan, candidates, ordinary, ambiguous, nameOnly, retained, opening) {
+  const reservedIds = new Set(ordinary.concat(ambiguous.flatMap(group => group.hits), nameOnly)
+    .flatMap(candidateTransactionIds).map(String));
+  for (const [id] of retained) reservedIds.add(id);
+  const keyOf = hit => hit.id + '@' + hit.date;
+  const reservedKeys = new Set([...opening, ...ordinary.concat(nameOnly).map(keyOf),
+    ...ambiguous.flatMap(group => group.hits.map(keyOf).concat(group.key))]);
+  const eligible = new Map(), claims = new Map();
+  for (const [key, hits] of candidates) {
+    if (reservedKeys.has(key)) continue;
+    const free = hits.filter(hit => !reservedIds.has(String(hit.providerTransactionId)));
+    eligible.set(key, free);
+    for (const hit of free) {
+      const id = String(hit.providerTransactionId);
+      claims.set(id, (claims.get(id) || 0) + 1);
+    }
+  }
+  const settlements = [];
+  for (const [key, hits] of eligible) {
+    if (!hits.length || hits.some(hit => claims.get(String(hit.providerTransactionId)) !== 1)) continue;
+    const [event] = scheduledOccurrence(plan, hits[0].id, hits[0].date);
+    const { unique } = classifyOccurrenceHits(key, hits, event?.amount);
+    if (unique) settlements.push(unique);
+  }
+  return settlements;
+}
+
 function representedEventHitGroups(input) {
   const diagnostic = input.salaryDiagnostic;
   const empty = { unique: [], ambiguous: [], postedBillReceipts: [], retainedBillOverlaps: [], nameOnlyBillPayments: [] };
@@ -5989,6 +6054,7 @@ function representedEventHitGroups(input) {
   function matchBillsAndIncome() {
   const receiptByHit = new WeakMap();
   const eventHits = new Map();
+  const reopeningHits = new Map();
   const nameOnlyByTx = new Map();
   const counterpartAmbiguous = new Map();
   const retainedBillHits = new Map();
@@ -6016,6 +6082,7 @@ function representedEventHitGroups(input) {
     if (!mapping || !mapping.canonical || !mapping.canonical.id) continue;
     const amount = lunchMoneyDebitAmount(tx.amount);
     const uniquePosted = postedIdCount.get(String(tx.providerTransactionId)) === 1;
+    let closedDates;
     const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
     const foundItem = LM_FOUND_ITEM.get(tx);
     const readRetainedRecurring = linkedTo && input.captureRetainedBillOverlaps === true && provedPayerReceiptClaims.has(tx)
@@ -6099,16 +6166,32 @@ function representedEventHitGroups(input) {
         if (near.length === 1) ownerCoverDate = near[0].date;
       }
       if (ownerCoverDate && !dates.includes(ownerCoverDate)) dates = [ownerCoverDate];
-      for (const scheduledDate of dates) {
+      let fallbackDates = [];
+      if (!subscription && !LM_MATCHED.has(tx) && uniquePosted && rule.direction === 'debit'
+        && rule.postingDateRule === WEEKEND_NEXT_BUSINESS_DAY && isBillOrObligationEvent(input.plan, rule.eventId)
+        && !overlap && !reuse && !rule.transactionKind && !tx.pendingReplacementHit && !tx.pendingPostedAmbiguous
+        && !tx.isGroup && !tx.isLedgerGroup && tx.parentId == null && !tx.splitIdentity && !billTieWithdrawn(tx)) {
+        closedDates ??= reopeningDueDates(tx.date);
+        fallbackDates = closedDates.filter(date => !dates.includes(date));
+      }
+      for (const scheduledDate of dates.concat(fallbackDates)) {
         if (reuse && scheduledDate !== carry.date) continue;
         const scheduled = scheduledOccurrence(input.plan, rule.eventId, scheduledDate);
         if (scheduled.length !== 1) continue;
         // A native Lunch Money group header is not itself a receipt: it cannot name an income occurrence as received.
         // Bills, card payments and transfers keep their own rules.
         if (tx.isLedgerGroup === true && rule.direction === 'credit' && scheduled[0].kind === 'income') continue;
-        const relation = subscription ? OFF_DUE_BILL_RELATION : markedPayday ? EARLY_PAYROLL_NOTE_RELATION
+        const ordinaryRelation = subscription ? OFF_DUE_BILL_RELATION : markedPayday ? EARLY_PAYROLL_NOTE_RELATION
           : (ownerCoverDate && scheduledDate === ownerCoverDate) ? OFF_DUE_BILL_RELATION
           : postingDateRelation(scheduledDate, tx.date, rule, tx);
+        const reopening = !ordinaryRelation && fallbackDates.includes(scheduledDate);
+        if (reopening) {
+          if (!offDueBillDebit(tx, mapping, amount, input.plan)) continue;
+          const tied = billSpecificLinkForRule(tx, rule) || billNoteNamesPlanBill(tx, rule, input.plan);
+          if (!tied && (reopeningBudgetConflict(tx, rule, input.plan, mapDoc)
+            || reopeningHasPossibleReturn(tx, input.plan, input.transactions))) continue;
+        }
+        const relation = reopening ? BANK_REOPENING_RELATION : ordinaryRelation;
         if (!relation || (rule.earlyPayrollNote === true && rule.eventId === 'payroll' && scheduledDate > tx.date
           && relation !== EARLY_PAYROLL_NOTE_RELATION && relation !== LM_MATCHED_RELATION)) continue;
         // The normal due-day matcher runs before the R46 fallback. Require the same affirmative identity
@@ -6137,6 +6220,7 @@ function representedEventHitGroups(input) {
         const admission = overlap ? undefined : { tx, plan: input.plan, mapping,
           native: uniquePosted && (rule.settlementFrom !== SETTLEMENT_FROM_LM_MATCHED || relation === LM_MATCHED_RELATION) };
         const recentPaid = billRecentPaidIfShort(input, rules, rule, tx, amount, scheduled[0].amount, scheduledDate);
+        if (reopening && !billPieceLinked(rule, tx) && !billAmountWithinRange(rule, amount, scheduled[0].amount, recentPaid)) continue;
         const tiedShort = admission && withKeptNo(input, NOT_TIED, rule.eventId, tx, scheduledDate, from => shortBillTie(rule, tx, amount, scheduled[0], recentPaid, from));
         if (!tiedShort && !billDebitAmountConsistent(rule, amount, scheduled[0].amount, admission, recentPaid)) continue;
         const onceOutsideWindow = onceNameOnly && Math.abs(Forecast.diffDays(tx.date, scheduledDate)) > OFF_DUE_BILL_DAYS;
@@ -6145,6 +6229,7 @@ function representedEventHitGroups(input) {
             !billCandidateConflicts(from, rules, billIds, rule, tx, amount, scheduledDate, scheduled[0].amount, recentPaid))) continue;
           if (labelNoteOnly || onceOutsideWindow
             || !(tiedShort || qualifyingBillPaymentHistory(input, rules, rule, tx, scheduled[0].amount, scheduledDate))) {
+            if (reopening) continue;
             // Owner rule 2 stands: this name-only debit does not settle the bill. It is remembered (below) as that
             // occurrence's name-only payment, so its dollars are counted once, not as the bill and again as spending.
             // Surplus may be low but never high: only a payment of at most the plan is remembered. Anything above the plan
@@ -6190,7 +6275,8 @@ function representedEventHitGroups(input) {
           retainedBillHits.set(id, candidates);
           continue;
         }
-        const list = eventHits.get(key) || [];
+        const byOccurrence = reopening ? reopeningHits : eventHits;
+        const list = byOccurrence.get(key) || [];
         // The stronger salary packet and its legacy same-day transfer are
         // one credit, not two compatible receipts for the same occurrence.
         const sameTx = list.find(hit => String(hit.providerTransactionId) === String(tx.providerTransactionId));
@@ -6233,7 +6319,7 @@ function representedEventHitGroups(input) {
           if (key) receiptByHit.set(hit, { receipt: key, id: hit.id, date: hit.date });
         }
         list.push(hit);
-        eventHits.set(key, list);
+        byOccurrence.set(key, list);
       }
     }
   }
@@ -6499,6 +6585,16 @@ function representedEventHitGroups(input) {
   for (const [id, mate] of returnsIn(uniqueOnce)) billReturns.set(id, mate);
   const surviving = billReturns.size
     ? uniqueOnce.filter(hit => !billReturns.has(hit.providerTransactionId)) : uniqueOnce;
+  if (reopeningHits.size) {
+    const fallback = reopeningSettlements(input.plan, reopeningHits, uniqueOnce, ambiguous,
+      nameOnlyBillPayments, retainedBillOverlaps, settledByOpening).filter(hit =>
+      !unsupportedAnnualFee(hit, candidateTransactionIds(hit).map(String), txById, input, rules, reopeningHits));
+    const returned = returnsIn(fallback);
+    for (const hit of fallback) {
+      if (!returned.has(hit.providerTransactionId)) surviving.push(hit);
+    }
+    for (const [id, mate] of returned) if (!billReturns.has(id)) billReturns.set(id, mate);
+  }
   // The claims that settled nothing (neither their payment nor their due date is settled by another one), where the window alone would not make them.
   const keysOf = hit => [hit.id + '@' + hit.date, ...candidateTransactionIds(hit).map(String)], settledBy = new Set(surviving.flatMap(keysOf));
   const openAnswers = [...eventHits.values()].flat().flatMap(hit => {
