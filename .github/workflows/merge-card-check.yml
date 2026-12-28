@@ -41,6 +41,13 @@ on:
         required: true
         type: string
 
+# A newer push or card edit supersedes the older run of the same pull request:
+# the newest run reads the live card and is never cancelled. Merge-queue and
+# manual runs each get their own group.
+concurrency:
+  group: merge-card-check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
   pull-requests: read
