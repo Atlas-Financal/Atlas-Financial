@@ -617,7 +617,7 @@
           const c = r && r.tx && typeof r.amount === 'number' && Number.isFinite(r.amount) ? Math.round(r.amount * 100) : 0;
           if (!c) continue;
           const had = householdRows.get(r.tx);
-          householdRows.set(r.tx, { row: had ? had.row : (r.cls && (r.cls.categoryId || r.cls.atlasRow)) || 'other', cents: (had ? had.cents : 0) + c });
+          householdRows.set(r.tx, { row: had ? had.row : (r.cls && (r.cls.categoryId || r.cls.atlasRow)) || 'other', cents: (had ? had.cents : 0) + c, late: r.cls?.lateReturn === true });
         }
       }
       return householdRows.get(tx) || null;
@@ -1622,7 +1622,8 @@
         for (const row of [].concat(src.posted || [], (src.pending || []).filter(r => r && r.replacedByPosted !== true))) {
           const held = householdRowOf.get(row);
           if (!held) continue;
-          const into = held.cents > 0 && row.kind === 'charge' && row.potFunded !== true ? buys : held.cents < 0 ? credits : null;
+          // #2687: a return of an earlier period's purchase gives back what that period took off. It takes nothing of what the other cards bought now.
+          const into = held.cents > 0 && row.kind === 'charge' && row.potFunded !== true ? buys : held.cents < 0 && !held.late ? credits : null;
           if (!into) continue;
           if (!into.has(held.row)) into.set(held.row, new Map());
           const per = into.get(held.row);

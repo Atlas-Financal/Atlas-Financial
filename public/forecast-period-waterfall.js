@@ -61,6 +61,8 @@
   const paydayScheduleUnavailable = late('paydayScheduleUnavailable');
   // Private handoff of the incumbent Budget walk, never a page calculation.
   const savingsClosingWalks = new WeakMap();
+  // Private: the Budget rows that return an earlier period's purchase (#2624). Never published.
+  const lateReturnRows = new WeakSet();
   const uncertainPayroll = row => row?.id === 'payroll'
     && row.notReliedUponReason === 'early-inbound-ambiguous' && row.actual == null;
 
@@ -349,6 +351,7 @@
           pendingAmountEstimated,
           cardPurchaseCoverage: amt > 0 && isRevolvingCardAccount(tx)
             ? cardCoverageAnnotation(tx, finished?.annotations ? finished : cardCoverage) : null });
+        if (cls.lateReturn === true) lateReturnRows.add(row);
         // Both facts count (Dale, 2026-11-30; #1760): the category decides the row, and an owner tag also counts the
         // purchase toward that person's allowance. The household counts it once (in the row that carries the plan,
         // else the allowance); the other row shows it in its Spent, listed apart and published as spentCountedElsewhere.
@@ -944,12 +947,13 @@
           if (Number.isFinite(p.row.remaining)) p.row.remaining = Math.max(0, p.plan - (p.heldSpend - p.repeat)) / 100;
         }
         const over = parts.reduce((s, p) => s + Math.max(0, p.heldSpend - p.repeat - p.plan), 0);
-        const room = parts.reduce((s, p) => s + Math.max(0, Math.min(p.hold, p.hold - p.heldSpend)), 0);
+        // #2624: a row that got more back than it spent lends that as well: the pot is all planned or all spent, no row stops at zero.
+        const room = parts.reduce((s, p) => s + Math.max(0, p.hold - p.heldSpend), 0);
         let left = Math.min(over, room);
         pooledRelease = left;
         for (const p of parts) {
           if (left <= 0) break;
-          const take = Math.min(left, Math.max(0, Math.min(p.hold, p.hold - p.heldSpend)));
+          const take = Math.min(left, Math.max(0, p.hold - p.heldSpend));
           if (take <= 0) continue;
           left -= take;
           p.row.hold = (p.hold - take) / 100;
@@ -1199,7 +1203,7 @@
         // A minimum paid from income is given back only against purchases this closed Budget counts, with no credit beside them.
         if (part.purchases?.some(link => {
           const items = budget.items.filter(item => (item.recon || []).some(row => row.id === link.ref));
-          return !link.ref || items.length !== 1 || items[0].withheldReason || items[0].recon.some(t => t.amount < 0
+          return !link.ref || items.length !== 1 || items[0].withheldReason || items[0].recon.some(t => t.amount < 0 && !lateReturnRows.has(t)
             || t.id === link.ref && (t.account !== part.account || t.pending !== false || t.date < window.start || t.date > window.end
               || savingsCents(t.amount) < link.cents));
         })) continue;
@@ -1236,12 +1240,12 @@
         const { item, row } = matches[0];
         if (!link.id || row.account !== link.account || row.pending !== false || row.date < window.start || row.date > window.end
             || !['resolved', 'awaiting-coverage'].includes(row.cardPurchaseCoverage?.status) || row.cardPurchaseCoverage.savingsFunded !== 0
-            || item.withheldReason || !justEnded && item.recon.some(t => t.amount < 0)) continue;
+            || item.withheldReason || !justEnded && item.recon.some(t => t.amount < 0 && !lateReturnRows.has(t))) continue;
         const applied = savingsCents(row.amount) - savingsCents(row.cardPurchaseCoverage.remaining, true);
         if (!Number.isSafeInteger(applied) || applied < link.cents) continue;
         // A refund on this card takes its part out of the Budget row already: only what the row still counts for the card is given back.
         const onCard = item.id + ' ' + link.account, counted = item.recon.reduce((sum, t) => sum
-          + (t.account === link.account && (t.amount < 0 || t.pending === false) ? savingsCents(t.amount, true) : 0), 0);
+          + (t.account === link.account && !lateReturnRows.has(t) && (t.amount < 0 || t.pending === false) ? savingsCents(t.amount, true) : 0), 0);
         const cents = justEnded ? Math.min(link.cents, counted - (used.get(onCard) || 0)) : link.cents;
         if (justEnded && !(cents > 0)) continue;
         used.set(onCard, (used.get(onCard) || 0) + cents);
@@ -1270,9 +1274,9 @@
     return early;
   }
 
-  // A completed period's purchases on one card, each once, as its Budget counts them.
+  // A completed period's purchases on one card, each once, as its Budget counts them. A return of an earlier period's purchase takes nothing off them (#2624).
   function cardPurchaseCents(budget, id) {
-    const counted = new Map((budget.items || []).flatMap(item => item.recon || []).filter(row => row.account === id).map(row => [row.id ?? row, row]));
+    const counted = new Map((budget.items || []).flatMap(item => item.recon || []).filter(row => row.account === id && !lateReturnRows.has(row)).map(row => [row.id ?? row, row]));
     return Math.max(0, [...counted.values()].reduce((sum, row) => sum + savingsCents(row.amount, true), 0));
   }
 

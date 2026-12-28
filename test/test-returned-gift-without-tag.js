@@ -17,17 +17,17 @@ const food = H.lm({ id: 1, date: '2026-10-10', amount: 600, category: 'Groceries
 const gift = (id, amount, more) => H.lm({ id, date: '2026-10-11', amount, category: 'Groceries', tagIds: [TAG], payee: 'INVENTED TOYS 0042', ...more });
 const back = (amount, more) => H.lm({ id: 9, date: '2026-10-13', amount: -amount, category: 'Groceries', payee: 'INV TOYS REFUND WEB', ...more });
 
-function world(rows, asOf, paydays, categoryLink) {
+function world(rows, asOf, paydays, categoryLink, base = [food]) {
   const w = H.baseWorld(asOf);
   w.commitments = [{ id: 'gifts', label: 'Invented gifts', date: DAY, amount: 900, confidence: 'confirmed', sinkingFund: true }];
   w.savingsPool = {};
   w.tags = [{ id: TAG, name: 'invented-gift-tag' }];
   w.links = [{ ...(categoryLink ? { categoryId: 106 } : { tagId: TAG }), goalRef: { kind: 'commitment', id: 'gifts' }, occurrenceDate: DAY, effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
-  w.transactions = [...paydays.map(pay), food, ...rows];
+  w.transactions = [...paydays.map(pay), ...base, ...rows];
   return w;
 }
-function surplus(rows, { finished, categoryLink } = {}) {
-  const w = world(rows, finished ? '2026-10-26' : '2026-10-14', finished ? ['2026-10-09', '2026-10-23'] : ['2026-10-09'], categoryLink);
+function surplus(rows, { finished, categoryLink, base } = {}) {
+  const w = world(rows, finished ? '2026-10-26' : '2026-10-14', finished ? ['2026-10-09', '2026-10-23'] : ['2026-10-09'], categoryLink, base);
   const { data, error } = H.dataOf(w);
   if (error) throw error;
   data.periodHistory = []; // the harness keeps the saves of the worlds before this one
@@ -64,6 +64,11 @@ for (const [label, rows, hand] of [
 is(saved([g]), 800, 'saved, the gift alone');
 is(saved([g, back(200)]), 800, 'saved, returned under another text');
 is(saved([g, back(100, { payee: 'INVENTED GROCER 12' })]), 900, 'saved, an ordinary return');
+// Returned a period later, and that period bought groceries too: 300 on September 28, the gift on October 1, nothing since. 1,400 finished.
+// The gift's return still changes nothing. An ordinary return of 100 comes back: 1,500 (#2624).
+const earlier = [{ ...food, amount: '300.0000', date: '2026-09-28' }, gift(2, 200, { date: '2026-10-01' })];
+for (const [label, more, hand] of [['the shop\'s own text', [back(200, { payee: 'INVENTED TOYS 0042' })], 1400], ['another text', [back(200)], 1400],
+  ['an ordinary one', [back(100, { payee: 'INVENTED GROCER 12' })], 1500], ['none', [], 1400]]) is(surplus(more, { finished: true, base: earlier }), hand, 'a period later, ' + label);
 // Only its category belongs to the goal, no tag: it was ordinary spending, so its return lowers it. 1,400 - 600 - 200 = 600, returned 800.
 const trip = more => H.lm({ id: 2, date: '2026-10-11', amount: 200, category: 'Trip', payee: 'INVENTED TOYS 0042', ...more });
 is(surplus([trip()], { categoryLink: true }), 600, 'a purchase only its category ties to the goal');

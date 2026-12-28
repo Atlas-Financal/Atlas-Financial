@@ -12598,14 +12598,14 @@
         const ownerCredit = !linked && !share ? ownerCategoryCreditShare(tx, packet, plan, opts, windowStart, through) : null;
         if (ownerCredit && ownerCredit.matched > 0) {
           addSupportingRow(tx, visibleCategories.has(ownerCredit.category)
-            ? Object.assign(spendResult(ownerCredit.category, 'category-refund'), { direction: 'refund' })
-            : confirmationResult('no-row-category-refund'), -ownerCredit.matched);
+            ? Object.assign(spendResult(ownerCredit.category, 'category-refund'), { direction: 'refund', lateReturn: ownerCredit.late })
+            : Object.assign(confirmationResult('no-row-category-refund'), { lateReturn: ownerCredit.late }), -ownerCredit.matched);
         } else if (refundCat && visibleCategories.has(refundCat)) {
-          addSupportingRow(tx, Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund' }), shown);
+          addSupportingRow(tx, Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund', lateReturn: share?.late }), shown);
         } else if (refundCat) {
           // A refund inherits its original bucket: here, the Other residual
           // (a calendar category with no row, or a named non-calendar one).
-          addSupportingRow(tx, confirmationResult('no-row-category-refund'), shown);
+          addSupportingRow(tx, Object.assign(confirmationResult('no-row-category-refund'), { lateReturn: share?.late }), shown);
         }
         continue;
       }
