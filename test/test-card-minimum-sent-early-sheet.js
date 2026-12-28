@@ -3,7 +3,7 @@
  * counts toward the minimum due now, so a payment now has less of the minimum left to meet. All of it still repays the card: what the
  * minimum no longer takes repays the earlier purchases (Amendments 3.8, 3.11). By hand, 100 bought before, E sent before (25 of it the
  * minimum of then, the rest early), M due now, N bought now, P sent now with the card named:
- *   earlier purchases to repay  100 - E - P, never below 0
+ *   earlier purchases to repay  100 - E, as they stood before P (#2577: Paid back takes P off, once)
  *   still owing                 the larger of 100 - E + N - P and M - P, never below 0; the sheet takes M whole here, as before
  *   Surplus                     850 - (M - early - N), never above 850: the payment changes nothing in it
  *
@@ -23,21 +23,21 @@ const monthly = world => (rows, options) => world(rows, { ...options, edit(input
 const CASES = [
   // what, sent before, minimum now, rows now, earlier purchases to repay, still owing, Surplus, one statement a month
   ['20 of the minimum sent early, nothing now', 45, 30, [], '$55', '$55', 840],
-  ['20 early, 20 now: 55 - 20', 45, 30, paid(20, NOW), '$35', '$35', 840],
-  ['20 early, 5 now: 55 - 5', 45, 30, paid(5, NOW), '$50', '$50', 840],
-  ['20 early, 10 and 10 now: 55 - 20', 45, 30, [...paid(10, FIRST), ...paid(10, NOW)], '$35', '$35', 840],
+  ['20 early, 20 now: 55 - 20', 45, 30, paid(20, NOW), '$55', '$35', 840],
+  ['20 early, 5 now: 55 - 5', 45, 30, paid(5, NOW), '$55', '$50', 840],
+  ['20 early, 10 and 10 now: 55 - 20', 45, 30, [...paid(10, FIRST), ...paid(10, NOW)], '$55', '$35', 840],
   ['20 early of 60, 55 now: 0 of the purchases, 60 - 55 of the minimum', 45, 60, paid(55, NOW), null, '$5', 810],
   ['20 early of 60, 60 now: nothing left', 45, 60, paid(60, NOW), null, '$0', 810],
-  ['20 early, 40 bought and 20 sent now: 55 + 40 - 20', 45, 30, [bought(40), ...paid(20, NOW)], '$35', '$75', 850],
-  ['70 early, 40 bought and 30 sent now: 5 + 40 - 30', 95, 30, [bought(40), ...paid(30, NOW)], null, '$15', 850],
-  ['nothing early, 20 now: 75 - 20', 25, 30, paid(20, NOW), '$55', '$55', 820],
+  ['20 early, 40 bought and 20 sent now: 55 + 40 - 20', 45, 30, [bought(40), ...paid(20, NOW)], '$55', '$75', 850],
+  ['70 early, 40 bought and 30 sent now: 5 + 40 - 30', 95, 30, [bought(40), ...paid(30, NOW)], '$5', '$15', 850],
+  ['nothing early, 20 now: 75 - 20', 25, 30, paid(20, NOW), '$75', '$55', 820],
   ['no minimum before, all 45 early, nothing now', 45, 30, [], '$55', '$55', 850, true],
-  ['no minimum before, all 45 early, 20 now: 55 - 20', 45, 30, paid(20, NOW), '$35', '$35', 850, true],
-  ['no minimum before, all 45 early, 30 now: 55 - 30', 45, 30, paid(30, NOW), '$25', '$25', 850, true],
-  ['no minimum before, 40 bought and 20 sent now: 55 + 40 - 20', 45, 30, [bought(40), ...paid(20, NOW)], '$35', '$75', 850, true],
-  // Two rules that stay: only a payment that names the card repays earlier purchases on the sheet, and never more than the minimum does.
-  ['20 early, 20 now that names no card', 45, 30, unnamed(paid(20, NOW)), '$55', '$55', 840],
-  ['20 early, 20 and 20 now: 55 less no more than the minimum, 30', 45, 30, [...paid(20, FIRST), ...paid(20, NOW)], '$25', '$25', 840],
+  ['no minimum before, all 45 early, 20 now: 55 - 20', 45, 30, paid(20, NOW), '$55', '$35', 850, true],
+  ['no minimum before, all 45 early, 30 now: 55 - 30', 45, 30, paid(30, NOW), '$55', '$25', 850, true],
+  ['no minimum before, 40 bought and 20 sent now: 55 + 40 - 20', 45, 30, [bought(40), ...paid(20, NOW)], '$55', '$75', 850, true],
+  // Every payment the sheet prints as Paid back comes off, whether its note names the card or not, and whatever the minimum is (#2577).
+  ['20 early, 20 now that names no card: 55 - 20', 45, 30, unnamed(paid(20, NOW)), '$55', '$35', 840],
+  ['20 early, 20 and 20 now, more than the minimum: 55 - 40', 45, 30, [...paid(20, FIRST), ...paid(20, NOW)], '$55', '$15', 840],
 ];
 
 (async () => {
