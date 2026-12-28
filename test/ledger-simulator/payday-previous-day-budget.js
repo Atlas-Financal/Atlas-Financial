@@ -169,7 +169,7 @@ async function provePaydayPreviousDayBudget() {
     const estimatedPanel = estimatedView.page.document.__root.querySelector('#stack-budget-today-evidence').innerHTML;
     assert.match(estimatedPanel, /\$90\.00/);
     assert.doesNotMatch(estimatedPanel, /\(not confirmed\)/i, '#2076: no estimate-derived label beside the figure');
-    assert.match(estimatedPanel, /Funding is unconfirmed\./);
+    assert.doesNotMatch(estimatedPanel, /confirm/i, 'no confirmation wording (Amendment 3.3)');
     const calculatedPanel = morningView.page.document.__root.querySelector('#stack-budget-today-evidence').innerHTML;
     assert.equal(morningView.current.periodBillLoadTrust, 'calculated');
     assert.match(calculatedPanel, /\$90\.00/);

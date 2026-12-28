@@ -125,23 +125,26 @@ async function proveSecondEarnerPayByPayer() {
   assert.equal((await read(6, [pending])).period(PERIOD).income, 3614.42, 'pending adds nothing');
   received(await read(7, [pending, pay(7, 1337.40)]), 7, 1337.4, 3651.82, 2969.46, '$1,337.40', 'pending then posted');
 
-  // The neighbouring period. Payday Fri Oct 23, landed Thu Oct 22: this period has it, the next has only the first earner.
+  // The neighbouring period. Changed expectations (#2509, tech lead, 2026-12-23, 8019363974: "the planned payday decides the period, also when the pay
+  // lands the evening before"; inside three business days it replaces the plan there). They were: counted in the period it lands.
+  // Payday Fri Oct 23, landed Thu Oct 22: the next period has it. This one has the first earner, 2,314.42 - 682.36 = 1,632.06.
   const early = await read(13, [pay(13, 1337.40)], 23);
-  assert.deepEqual([early.period(PERIOD).income, early.period(PERIOD).surplus], [3651.82, 2969.46], 'counted in the period it lands');
-  assert.equal(early.period(NEXT).income, 2314.42, 'the planned payday is not also counted');
-  // Payday Thu Oct 22, landed Fri Oct 23: the new period has it.
+  assert.deepEqual([early.period(PERIOD).income, early.period(PERIOD).surplus], [2314.42, 1632.06], 'not counted in the period it lands');
+  assert.equal(early.period(NEXT).income, 3651.82, 'counted with its planned payday');
+  // Payday Thu Oct 22, landed Fri Oct 23: the older period has it.
   const late = await read(14, [pay(14, 1337.40)], 22);
-  assert.equal(late.period(NEXT).income, 3651.82, 'late pay counted in the period it lands');
+  assert.deepEqual([late.period(PERIOD).income, late.period(NEXT).income], [3651.82, 2314.42], 'late pay counted with its planned payday');
   // Received at the source Oct 22 and moved into Bills on the Oct 23 payday.
   const across = await read(14, [atSource(13, 1337.40), ...moved(14, 1337.40)], 23);
   assert.deepEqual([across.pays, across.period(NEXT).income], [['2026-10-23:1337.4'], 3651.82], 'moved on payday');
   // Moved into Bills on Oct 22, the day before that payday. Forecast never counts a transfer by itself, so the page was held.
   // Changed expectation (job D follow-up, ruling 3). It was: counted with its payday, in the next period. "The second pay belongs
   // to the period in which it lands in BILLS. One carried in from the source account counts in the period the transfer reaches Bills."
+  // Changed back (#2509, tech lead, 2026-12-23): the planned payday decides the period. It was 3,651.82, 2,969.46 and 2,314.42.
   const before = await read(13, [atSource(12, 1337.40), ...moved(13, 1337.40)], 23);
   assert.deepEqual([before.asOf, before.plan, before.pays], [date(13), 'live', []], 'the page is on today');
   assert.deepEqual([before.period(PERIOD).income, before.period(PERIOD).surplus, before.period(NEXT).income],
-    [3651.82, 2969.46, 2314.42], 'once across the two periods');
+    [2314.42, 1632.06, 3651.82], 'once across the two periods');
   // The same deposit at the source on Oct 22, not moved yet: its payday's period has it. Changed expectation (2026-12-22), the rule
   // above. It was the plan there, 3,614.42: 2,314.42 + 1,337.40 = 3,651.82.
   const waiting = await read(13, [atSource(13, 1337.40)], 23);
