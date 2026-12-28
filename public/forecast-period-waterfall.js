@@ -1378,10 +1378,10 @@
       if (!now || !(term(now) > 0) || !Number.isFinite(now.balanceAfterDeductions)) return false;
       const closes = (history || []).map(record => record?.content).filter(content => content?.kind === 'closing'
         && content.period?.start <= day && content.period.end >= day).map(content => content.publication);
-      // The saved closes could not be read now: one that an earlier reading does not hold may exist all the same.
-      if (!closes.length && unread) return false;
       const moved = !closes.length && paydayTransferSurplus({ start: now.start, end: now.end, lookback: true }, plan, asOf, opts);
       if (moved) return moved.amount <= now.balanceAfterDeductions;
+      // The saved closes could not be read now: one that an earlier reading does not hold may exist all the same.
+      if (!closes.length && unread) return false;
       return closes.every(pub => pub?.predictedEndingBalanceTerms ? term(pub) >= term(now)
         : !!pub?.paydayTransferDate && Number.isFinite(pub.balanceAfterDeductions) && pub.balanceAfterDeductions <= now.balanceAfterDeductions);
     };

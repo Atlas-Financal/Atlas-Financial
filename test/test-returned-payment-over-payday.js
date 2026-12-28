@@ -172,6 +172,11 @@ const worlds = [
   check('closes of an earlier reading, without December', await surplus(first.during, NEXT, { ...unread, periodHistory: [] }), 900);
   check('closes of an earlier reading, December at 600', await surplus(first.during, NEXT,
     { ...unread, periodHistory: first.closes[0].map(History.served) }), 1200);
+  // The leftover moved to savings proves it without any close, read or not: 600 went without the money, 900 with it.
+  for (const [moved, january] of [[600, 1200], [900, 900]]) for (const periodHistory of [undefined, []]) {
+    check('closes not read, ' + moved + ' moved to savings', await surplus(observation(jan(5), [...first.rows, ...move(moved)]), NEXT,
+      { ...unread, periodHistory }), january);
+  }
   check('closes of an earlier reading, December at 900', await surplus(first.during, NEXT, { ...unread, ...shown }), 900);
 
   assert.deepEqual(wrong, []);
