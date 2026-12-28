@@ -47,10 +47,12 @@
     const out = [];
     if (pot && rows.some(row => row.adjusted)) {
       const planOf = row => (!row.folded && isCents(row.planned) ? Math.max(0, row.planned) : 0);
-      let left = rows.reduce((sum, row) => sum + Math.max(0, row.held - planOf(row)), 0);
+      // A bill paid a second time (row.repeat) is never lent unused room (#2505, #2548).
+      const drawn = row => row.held - (row.repeat || 0);
+      let left = rows.reduce((sum, row) => sum + Math.max(0, drawn(row) - planOf(row)), 0);
       for (const row of rows) {
-        const lent = Math.min(left, Math.max(0, planOf(row) - row.held));
-        const hold = Math.max(planOf(row), row.held) - lent;
+        const lent = Math.min(left, Math.max(0, planOf(row) - drawn(row)));
+        const hold = Math.max(planOf(row), drawn(row)) + (row.repeat || 0) - lent;
         left -= lent;
         reserve += hold;
         spent += row.spent;
