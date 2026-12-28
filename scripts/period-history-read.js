@@ -14,7 +14,7 @@
 // Only the fields Forecast reprints leave the archive.
 const SessionGate = require('./period-history-session-gate');
 const Forecast = require('../public/forecast');
-const { paydayCorrection, paydayTransferAmount } = require('./private-period-history');
+const { paydayCorrection, paydayTransferAmount, surplusMissing } = require('./private-period-history');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
 const URL_ENV = 'ATLAS_PERIOD_HISTORY_DATABASE_URL';
@@ -104,7 +104,15 @@ async function recordsFrom(store, list, { whole = false } = {}) {
     if (row) {
       // A complete close appended after a provisional one is the period's close.
       const prior = row.content.kind === 'closing' ? closes.get(row.content.period.start) : null;
-      if (prior && prior.content.period.end === row.content.period.end) out.splice(out.indexOf(prior), 1);
+      const follows = prior && prior.content.period.end === row.content.period.end;
+      // After a final close that lacked only its Surplus (#2561) it fills that in: what the older one saved, and its own day, stand.
+      if (follows && surplusMissing(prior.content)) {
+        const { closeStackSurplus, predictedEndingBalanceTerms } = row.content.publication;
+        prior.content.publication = { ...row.content.publication, ...prior.content.publication, closeStackSurplus, predictedEndingBalanceTerms,
+          ...(record.content.provenance?.fetchedAt ? { paydayTransferReadAt: record.content.provenance.fetchedAt } : {}) };
+        continue;
+      }
+      if (follows) out.splice(out.indexOf(prior), 1);
       out.push(row);
       if (row.content.kind === 'closing') {
         closes.set(row.content.period.start, row);

@@ -167,7 +167,7 @@
       }
       for (const { row, claim, debits: assigned } of groups) {
         if (claim.date <= cycle.end) continue;
-        const statement = obligationOccurrences(row, claim.date, claim.date)
+        const statement = obligationOccurrences(row, claim.date, claim.date, null, plan)
           .find(occ => occ.statement && occ.scheduledDate === claim.scheduledDate);
         const cents = savingsCents(statement?.amount);
         if (!(cents > 0)) continue;
@@ -183,7 +183,7 @@
   function cardMinimumPaidFrom(plan, debts, debtId, due) {
     if (!savingsDate(due)) return null;
     const opens = cardStatementDateForDue(debts, debtId, due);
-    const read = (plan?.obligations || []).filter(row => row?.debtId === debtId && row.effect === 'payment').flatMap(row => obligationOccurrences(row, due, due)
+    const read = (plan?.obligations || []).filter(row => row?.debtId === debtId && row.effect === 'payment').flatMap(row => obligationOccurrences(row, due, due, null, plan)
       .map(occ => statementPaymentsReflectedThrough(plan, row.id, occ.scheduledDate || occ.date) || '')).sort().pop();
     return opens && read >= opens ? addDays(read, 1) : opens;
   }
@@ -194,7 +194,7 @@
       // as sent, or the issuer's own reading of what is still owing, which reflects earlier payments already.
       openMinimum: (card, from, to) => {
         const [due, ...more] = (plan?.obligations || []).filter(row => row?.debtId === card && row.effect === 'payment')
-          .flatMap(row => obligationOccurrences(row, from, to).map(occ => ({ ...occ, row, on: occ.scheduledDate || occ.date })));
+          .flatMap(row => obligationOccurrences(row, from, to, null, plan).map(occ => ({ ...occ, row, on: occ.scheduledDate || occ.date })));
         return due?.confidence === 'confirmed' && !more.length && !statementPaymentsReflectedThrough(plan, due.row.id, due.on)
           && !due.row.sentPayments?.some(sent => sent?.scheduledDate === due.on)
           ? { cents: savingsCents(due.amount), opens: cardStatementDateForDue(debts, card, due.date) } : null;
@@ -306,7 +306,7 @@
         if (rows !== undefined) return rows;
         // A plan can have a statement without a usable coverage ledger. Distinguish
         // this from an ordinary minimum, for which Credit reads gross payer progress.
-        if (issuerRows.some(row => row.debtId === account && obligationOccurrences(row, start, end)
+        if (issuerRows.some(row => row.debtId === account && obligationOccurrences(row, start, end, null, plan)
           .some(occ => occ.amount > 0 && statementPaymentsReflectedThrough(plan, row.id, occ.scheduledDate || occ.date)))) return null;
         return undefined;
       };
@@ -1401,7 +1401,7 @@
       const previousPeriodStart = currentPeriodStart ? spendingCycle(plan, addDays(currentPeriodStart, -1))?.start || null : null;
       for (const row of minimumRows) {
         if (origin > currentEnd) continue;
-        for (const occurrence of obligationOccurrences(row, origin, currentEnd)) {
+        for (const occurrence of obligationOccurrences(row, origin, currentEnd, null, plan)) {
           const cents = savingsCents(occurrence.amount);
           if (cents == null) { issue('coverage-minimum-amount-unknown'); continue; }
           if (!cents) continue;
@@ -1768,7 +1768,7 @@
           // Sent before its statement closed, a payment settles nothing of it (D310 b): that minimum stays owing and is carried whole.
           const tooEarly = (m, tx) => !m.carriedFrom && !!m.from && tx.date < m.from;
           const nextMinimum = () => minimumRows.filter(row => row.debtId === account)
-            .flatMap(row => obligationOccurrences(row, addDays(start, 1), addDays(start, 120))
+            .flatMap(row => obligationOccurrences(row, addDays(start, 1), addDays(start, 120), null, plan)
               .map(occurrence => ({ key: row.id + '@' + (occurrence.scheduledDate || occurrence.date), id: row.id, confirmed: occurrence.confidence === 'confirmed',
                 scheduledDate: occurrence.scheduledDate || occurrence.date, date: occurrence.date, cents: savingsCents(occurrence.amount),
                 read: statementPaymentsReflectedThrough(plan, row.id, occurrence.scheduledDate || occurrence.date) })))
@@ -2290,6 +2290,14 @@
               remaining: Math.max(0, minimum.cents - minimum.covered)
             })));
           }
+          // #2519: a refund without a ledger group is on no purchase here, and it may stand on another Budget line than what was bought. The Budget
+          // took it off all the same (budgetRefund), so a paid minimum is given back only against what the purchases then still deduct. Older
+          // purchases that nothing else sent here repaid came off in their own period: a minimum that repays those stays given back.
+          const deducted = period.purchases.filter(ordinaryPurchase), olderStill = Math.max(0, olderDue - Math.max(0,
+            sortedPayments.reduce((sum, pair) => sum + effective.get(pair), 0) - minimums.reduce((sum, m) => sum + m.covered, 0)));
+          let given = 0;
+          const givable = () => deducted.reduce((sum, row) => sum + savingsCents(row.amount) - savingsCents(row.refunded), 0) + pendingBought
+            - Math.max(0, budgetRefund - olderStill) - given;
           // Only release the part still protected after ordinary allocations.
           // This is a reserve offset, never a second payment or cash receipt.
           for (const { record, payment, shareable, closeDebit } of sharedMinimums) {
@@ -2310,7 +2318,10 @@
               if (opts.closeFunding) closeDebit?.sharedPurchases.push({ ref: row.ref, cents: take });
               // Retain the allocation's purchase identity privately. Dates and amounts cannot establish it.
               const offsets = minimumPurchaseOffsets.get(payment) || [];
-              offsets.push({ id: byRef.get(row.ref)?.id, account, cents: take, met: minimums.every(minimum => minimum.counted >= minimum.cents) });
+              // The running period's funding reads the whole overlap (cardFunding in forecast.js); only a finished one gives a minimum back.
+              const own = !running && deducted.includes(row), back = own ? Math.max(0, Math.min(take, givable())) : take;
+              if (own) given += back;
+              if (back) offsets.push({ id: byRef.get(row.ref)?.id, account, cents: back, met: minimums.every(minimum => minimum.counted >= minimum.cents) });
               overlapped.set(row, (overlapped.get(row) || 0) + take);
               minimumPurchaseOffsets.set(payment, offsets);
               // Reclassify this part of the actual debit in the Bills
@@ -2336,10 +2347,11 @@
             const open = part.outsideCents;
             part.outsideCents = 0;
             part.purchases = [];
-            for (const row of period.purchases.filter(ordinaryPurchase)) {
-              const take = Math.min(open - part.outsideCents,
+            for (const row of deducted) {
+              const take = Math.min(open - part.outsideCents, givable(),
                 savingsCents(row.amount) - savingsCents(row.refunded) - (overlapped.get(row) || 0));
               if (!(take > 0)) continue;
+              given += take;
               overlapped.set(row, (overlapped.get(row) || 0) + take);
               part.outsideCents += take;
               part.purchases.push({ ref: byRef.get(row.ref)?.id, cents: take });
@@ -2524,7 +2536,7 @@
           payDownPaid.push({ account, accountLabel: label(account), date: tx.date, ref: tx.coverageRef, cents });
           if (!own.length) continue;
           used.add(own[0].p);
-          const due = obligationOccurrences(own[0].row, addDays(tx.date, 1), addDays(tx.date, 120))
+          const due = obligationOccurrences(own[0].row, addDays(tx.date, 1), addDays(tx.date, 120), null, plan)
             .find(row => (row.scheduledDate || row.date) === own[0].p.scheduledDate);
           if (due && periodOf(due.date) > periodOf(tx.date)) payDownEarly.push({ account, date: tx.date, ref: tx.coverageRef, due: due.date,
             cents: Math.min(cents, savingsCents(due.amount) || 0) });

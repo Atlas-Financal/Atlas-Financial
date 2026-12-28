@@ -61,8 +61,13 @@
       && tx.accountRole === 'household-cash' && (tx.atlasAccountId || tx.account || tx.accountId) === primitives.billsAccountId
       && typeof primitives.cardPaymentNote === 'function'
       && (!primitives.cardPaymentNote(tx) || tx.cardPaymentNoteByAmount === true));
+    // #2573: a note "(by amount)" only guesses the card. Where the bank's own words name another card the two stay in conflict, until a
+    // posted receipt on the card the bank names, which no other payment can claim, beats the guess. A note without "(by amount)" never is.
+    const guesses = out.filter(({ tx, value, destination }) => value > 0 && destination.reason === 'card-payment-destination-conflict'
+      && tx.cardPaymentNoteByAmount === true && !tx.payeeNamesTwoCards && tx.accountRole === 'household-cash'
+      && (tx.atlasAccountId || tx.account || tx.accountId) === primitives.billsAccountId && byCard.has(primitives.namedDestination?.(tx)));
     // A debit whose own row names a line may only be confirmed to that line; two names that disagree infer nothing.
-    const named = new Map(noteless.map(d => [d, typeof primitives.namedDestination === 'function' ? primitives.namedDestination(d.tx) : null]));
+    const named = new Map([...noteless, ...guesses].map(d => [d, typeof primitives.namedDestination === 'function' ? primitives.namedDestination(d.tx) : null]));
     const allowed = (d, cardId) => !named.get(d) || named.get(d) === cardId;
     const rows = Array.isArray(packet && packet.transactions) ? packet.transactions : [];
     const landings = [];
@@ -108,7 +113,7 @@
       const ref = originalSentReference(tx);
       return !(ref && landing.tx.bankTfrReceipt === true && ref !== landing.tx.tfrReference);
     });
-    const nearby = new Map([...assigned, ...noteless].map(d => [d, landings.filter(l => near(d, l))]));
+    const nearby = new Map([...assigned, ...noteless, ...guesses].map(d => [d, landings.filter(l => near(d, l))]));
     const reserved = new Set();
     function candidatesFor(debit) {
       const mine = nearby.get(debit).filter(l => !reserved.has(l)
@@ -167,6 +172,12 @@
       const suggested = debit.tx.cardPaymentNoteByAmount === true
         && debit.tx.cardPaymentNoteDestination === landing.cardId;
       debit.inferred = { cardId: landing.cardId, receipt: landing.tx.coverageRef, ...(suggested ? { reason: 'card-payment-by-amount' } : {}) };
+    }
+    for (const debit of guesses) {
+      const [landing, ...more] = candidatesFor(debit);
+      if (!landing || more.length || landing.duplicate || landing.pending || landing.tx.savingsPostingEvidence !== 'posted' || outsideClaim(landing)
+        || [...unresolved, ...guesses].some(other => other !== debit && candidatesFor(other).includes(landing))) continue;
+      debit.inferred = { cardId: landing.cardId, receipt: landing.tx.coverageRef };
     }
     return out.map(entry => ({ tx: entry.tx, value: entry.value, destination: entry.inferred, reason: entry.destination.reason }));
   }
@@ -2668,5 +2679,52 @@
     // The payments with no card stay on no row and count once in the heading, as in the current period (Amendment 3.1-3).
     return { ...view, stackSummary: { ...view.stackSummary, credit: publishCreditRows({ ...credit, lines }, cents(credit.unassignedConfirmed?.amount) || 0) } };
   }
-  return { payerCoverageRefOf, namesOneCard, publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
+  // #2386: the two links a plan can author between monthly payment rows of ONE card. Nothing is ever read from the card and the dates
+  // alone (#2307 7594141358 (a)), and a link that does not fit exactly is no link: the rows then stand as they do without it.
+  //   continuesRow: '<older row id>'                                    the row goes on where that ended row stopped
+  //   paysMinimum: { row: '<minimum row id>', paidIn: 'YYYY-MM', dueIn: 'YYYY-MM' }   the payment of month paidIn pays the
+  //     minimum due in month dueIn, and so on month by month from there
+  const cardRow = row => !!row && typeof row.id === 'string' && row.effect === 'payment' && !!row.debtId && !row.nonCash && row.frequency === 'monthly';
+  const monthNumber = value => (typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? Number(value.slice(0, 4)) * 12 + Number(value.slice(5)) - 1 : null);
+  // The older rows this one continues, nearest first. Each must be the one row with that id, continued by no other row, and ended before the next begins.
+  function continuedRows(plan, row) {
+    const out = [], rows = row?.continuesRow != null && plan?.obligations || [];
+    for (let at = row; cardRow(at) && at.continuesRow != null;) {
+      const older = rows.filter(other => other?.id === at.continuesRow), next = older[0];
+      if (older.length !== 1 || next === row || out.includes(next) || !cardRow(next) || next.debtId !== row.debtId
+          || rows.filter(other => other?.continuesRow === next.id).length !== 1 || !(next.lastDue < at.firstDue)) break;
+      out.push(next); at = next;
+    }
+    return out;
+  }
+  // Their statements, for the carry to the nearest strictly earlier minimum; an unreadable one keeps its place, as in the row itself.
+  function continuedStatements(plan, row, occurrences, statementRows) {
+    return continuedRows(plan, row).flatMap(older => {
+      const state = {}, records = statementRows(older, occurrences, state);
+      const unread = state.rowInvalid ? [older.lastDue] : Array.from(state.invalid.keys());
+      return records.concat(unread.map(scheduledDate => ({ scheduledDate, invalid: true })));
+    });
+  }
+  // True when a recurring payment linked to this minimum already takes the money of this very month out: it leaves once, with the
+  // payment's own amount. A payment below the minimum, two payments for one month or an unknown amount hold nothing. Nor does a payment
+  // of another pay period: once that period is over, this reader cannot see whether it was really sent, and the minimum may still be owed.
+  function minimumHeldByPayment(plan, row, occurrence, { occurrences, resolve, spendingCycle }) {
+    if (!cardRow(row) || !(cents(occurrence?.amount) > 0)) return false;
+    const links = (plan?.obligations || []).filter(other => other && other !== row && other.paysMinimum != null);
+    if (!links.length) return false;
+    const ids = [row, ...continuedRows(plan, row)].map(one => one.id), due = monthNumber(occurrence.scheduledDate.slice(0, 7));
+    const day = (n, d) => new Date(Date.UTC(Math.floor(n / 12), n % 12, d)).toISOString().slice(0, 10);
+    const inMonth = (one, n) => occurrences(one, day(n, 1), day(n + 1, 0));
+    const payments = links.flatMap(other => {
+      const link = other.paysMinimum, from = monthNumber(link.paidIn), first = monthNumber(link.dueIn);
+      if (!ids.includes(link.row) || !cardRow(other) || other.debtId !== row.debtId || other.statementOccurrences != null || other.continuesRow != null
+          || from === null || first === null || due < first) return [];
+      return inMonth(other, due - first + from).map(date => ({ date, cents: cents(resolve(other, date, date)[0]?.amount) }));
+    });
+    const period = spendingCycle(plan, occurrence.date)?.start;
+    return payments.length === 1 && payments[0].cents >= cents(occurrence.amount) && inMonth(row, due).length === 1
+      && !!period && spendingCycle(plan, payments[0].date)?.start === period;
+  }
+  const withoutHeldMinimums = (plan, row, dates, read) => dates.filter(occurrence => !minimumHeldByPayment(plan, row, occurrence, read));
+  return { continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
 });

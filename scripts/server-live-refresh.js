@@ -594,7 +594,9 @@ if (!isMainThread) {
     } catch (_) { return null; }
   }
   // Another household drops it for good.
+  let lastHousehold = null;
   function datedViewHousehold(accountId) {
+    lastHousehold = accountId;
     if (datedView && accountId !== datedView.householdAccountId) datedView = null;
   }
   function evidenceDayDisplay(canonical, env, result, accountId) {
@@ -609,6 +611,7 @@ if (!isMainThread) {
     // Nor does one with older balances replace the dated view the page keeps.
     const kept = heldDatedView(canonical, env, accountId);
     if (kept && Date.parse(data.liveOverlay.retainedRefresh.observedAt) < Date.parse(kept.data.liveOverlay.retainedRefresh.observedAt)) return null;
+    if (emptiedList(canonical, env, data, accountId)) return null;
     // Any supersession, same day or later, drops the superseded cohort from
     // memory (lead ruling 6788734379): a process never shows figures older
     // than ones it has already superseded. An outage after a supersession is
@@ -658,13 +661,20 @@ if (!isMainThread) {
         result.check?.checkedAt, result.check?.cashEvidenceAt);
     } catch (_) { return false; }
   }
+  // A list without one row, after a picture that had some, is no reading (Memory emptiedList), the page's kept dated view included.
+  // Nor is it while the saved picture has not been read since the start: that one may have rows.
+  function emptiedList(canonical, env, data, accountId) {
+    try { return observations.emptiedList(displayKey(canonical, env), accountId || null, data, heldDatedView(canonical, env, accountId)?.data,
+      ['loading', 'retry-scheduled', 'unavailable'].includes(retainedPictures.diagnosticState())); }
+    catch (_) { return false; }
+  }
   // TL s22 ruling 3: a complete reading that lost a purchase already observed in this pay period, with no linked
   // explanation (Memory lostPurchases), is not installed; the earlier picture keeps serving, dated.
   function lostObservedPurchase(canonical, env, result, accountId) {
     try {
       if (!Credentials.envToken(env || process.env) || !ObservationMemory.completeTransactionCohort(result?.data)) return false;
       const context = displayKey(canonical, env);
-      return observations.emptiedList(context, accountId || null, result.data)
+      return emptiedList(canonical, env, result.data, accountId)
         || observations.lostPurchases(context, accountId || null, result.data,
           result.check?.checkedAt, result.check?.cashEvidenceAt, planFingerprint(canonical)).length > 0;
     } catch (_) { return false; }
@@ -1087,8 +1097,16 @@ if (!isMainThread) {
         if (superseded) {
           if (!result?.data) return finishJob(job, unavailable('live-refresh-unavailable'));
           if (!completeDisplay) {
-            const dated = evidenceDayDisplay(canonical, env, result, result.check?.householdAccountId || job.householdAccountId);
-            if (dated) { job.displayCheck = dated.check; return finishJob(job, null, dated.data); }
+            const accountId = result.check?.householdAccountId || job.householdAccountId;
+            const dated = evidenceDayDisplay(canonical, env, result, accountId);
+            if (dated) {
+              // Kept for the next opening like any other, unless the one kept there was read later or the bank has named another household.
+              if (accountId === lastHousehold && !(Date.parse(datedView?.data.liveOverlay.retainedRefresh.attempt.checkedAt) >= Date.parse(dated.check.checkedAt))) {
+                keepDatedView(canonical, env, result, accountId, dated.data);
+              }
+              job.displayCheck = dated.check;
+              return finishJob(job, null, dated.data);
+            }
             const retained = retainedDisplay(canonical, env, result.check?.householdAccountId || job.householdAccountId,
               failedAttempt(result.check, result.data.liveOverlay?.reason), false);
             if (retained) { job.displayCheck = retained.check; job.servedRetained = true; return finishJob(job, null, retained.data); }
