@@ -23,6 +23,7 @@ const { suites } = require('./test');
 const { startLocalPg } = require('./fixtures/period-history-local-pg');
 
 const ROOT = path.join(__dirname, '..');
+const { IF_NOT_DRAFT } = require('./lib/workflow-graph');
 const WORKFLOW = fs.readFileSync(path.join(ROOT, '.github/workflows/postgres-proofs.yml'), 'utf8');
 const PROOFS = ['test-private-period-history-postgres-local.js',
   'test-private-period-history-store-contract.js', 'test-record-evidence-store.js', 'test-period-history-refresh-capture.js'];
@@ -102,7 +103,7 @@ const POLLUTED = { PGHOST: 'x', pgpassfile: 'x', NODE_OPTIONS: '--use-openssl-ca
     assert.match(WORKFLOW, /ATLAS_PG_INSTALL_ROOT: \/usr\/lib\/postgresql\n/);
     assert.doesNotMatch(WORKFLOW, /postgresql\/\d+\/bin/, 'no hard-coded PostgreSQL major');
     assert.doesNotMatch(WORKFLOW, /continue-on-error/);
-    assert.doesNotMatch(WORKFLOW, /\n    if:/, 'no job-level condition can skip the job');
+    assert.deepEqual(WORKFLOW.match(/^ +if:.*$/gm), [IF_NOT_DRAFT], 'only a draft skips the job');
     assert.doesNotMatch(WORKFLOW, /paths(-ignore)?:/, 'no path filter can skip the job on a pull request');
     const proofLines = runBlock(WORKFLOW).split('\n').filter(line => line.includes('ci-output.js'));
     assert.equal(proofLines.length, 1);

@@ -43,7 +43,9 @@ async function proveSecondEarnerNearAmountRule() {
     for (const amount of [1300, 1304.99, 1295.01, 1305, 1295]) is(bills('20', amount, payee), ['20:' + amount], amount + ' from ' + payee);
     for (const day of ['16', '19', '21', '23']) is(bills(day, 1300, payee), ['20:1300'], 'Oct ' + day + ' from ' + payee);
     is(bills('26', 1300, payee), [], 'four business days after, from ' + payee);
-    is([...bills('19', 1300, payee), ...bills('20', 1304)], [], 'two that qualify, the first from ' + payee);
+    // Changed expectation (#2509, owner, 2026-12-24, no. 4, as the tech lead reads it, 2026-12-27): the payer's own deposit beats a
+    // stranger's. It was [] from the payer too. Two from unknown senders still settle nothing.
+    is([...bills('19', 1300, payee), ...bills('20', 1304)], payee === PAYER ? ['20:1300'] : [], 'two that qualify, the first from ' + payee);
     is(bills('21', 1300, payee), [], 'one that fits Oct 20 and Oct 22, from ' + payee, 22);
     // A pay period starts on Oct 16, between the two paydays it fits.
     is(bills('16', 1300, payee), [], 'one that fits Oct 15 and Oct 20, from ' + payee, 20, 15);

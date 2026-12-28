@@ -240,14 +240,18 @@ check('a missing suite is a failure, never a successful empty execution', () => 
   assert(logs.some(text => /test-second.js is missing/.test(text)));
 });
 
+const { IF_NOT_DRAFT, PR_TYPES } = require('./lib/workflow-graph');
+const PR_TRIGGER = `  pull_request:\n    types: [${PR_TYPES.join(', ')}]\n`;
 const workflow = sourceText(fs.readFileSync(path.join(ROOT, '.github/workflows/test.yml'), 'utf8'));
 // This intentionally pins this small workflow's wiring. Execute its actual
 // aggregation shell below as well: a source-shape check alone cannot prove red.
 function workflowContract(src) {
   assert.match(src, /^name: tests$/m);
-  // Branch pushes are not a trigger: pull_request covers every PR (merge-ref)
-  // and push-to-main covers every merge, so no commit that can merge goes unrun.
-  assert.match(src, /^on:\n(?:  #.*\n)*  push:\n    branches: \[main\]\n  pull_request:\n/m);
+  // Pushes are not a trigger: pull_request covers every PR (merge-ref) and
+  // merge_group covers the exact commit that becomes main, so no commit that
+  // can merge goes unrun.
+  const triggers = src.split(/^on:\n/m)[1].split('\nconcurrency:')[0].replace(/^ *#.*\n?/gm, '').trim();
+  assert.equal(triggers, (PR_TRIGGER + '  merge_group:\n    types: [checks_requested]').trim());
   assert.doesNotMatch(src, /branches: \['\*\*'\]/);
   assert.match(src, /^concurrency:\n  group: tests-\$\{\{ github\.event\.pull_request\.number \|\| github\.run_id \}\}\n  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}\n/m);
   assert.match(src, /^permissions:\n  contents: read\n/m);
@@ -262,7 +266,9 @@ function workflowContract(src) {
   for (const [jobId, group] of [['standard-shard', 'standard'], ['refresh-isolation-part', 'refresh-isolation']]) {
     const job = jobs[jobId];
     assert.match(job, /^    runs-on: ubuntu-latest$/m);
-    assert.doesNotMatch(job, /^\s+(?:if|needs|ref):/m);
+    // The one condition: not on a draft (test-draft-quick-checks.js proves what it starts).
+    assert.deepEqual(job.match(/^\s+if:.*$/gm), [IF_NOT_DRAFT]);
+    assert.doesNotMatch(job, /^\s+(?:needs|ref):/m);
     assert.equal((job.match(/uses: actions\/checkout@v4/g) || []).length, 1);
     assert.match(job, /^          fetch-depth: 0$/m);
     assert.match(job, /uses: actions\/setup-node@v4\n        with:\n          node-version: '24\.22\.1'/);
@@ -383,8 +389,12 @@ check('workflow contract rejects omissions, skips, shallow history, changed refs
     ['run: bash scripts/ci-test.sh standard', 'run: bash scripts/ci-test.sh refresh-isolation'],
     ['run: bash scripts/ci-test.sh standard', 'run: node test/test.js --group standard'],
     ['run: bash scripts/ci-test.sh refresh-isolation', 'run: node test/test.js --group refresh-isolation'],
-    ['    branches: [main]\n  pull_request:\n', '    branches: [main]\n'],
-    ['    branches: [main]\n', '    branches: [\'**\']\n'],
+    [PR_TRIGGER, ''],
+    [PR_TRIGGER, '  push:\n    branches: [\'**\']\n' + PR_TRIGGER],
+    [PR_TRIGGER, PR_TRIGGER.replace(', ready_for_review', '')],
+    ['  merge_group:\n    types: [checks_requested]\n', ''],
+    [IF_NOT_DRAFT + '\n', ''],
+    [IF_NOT_DRAFT, '    if: ${{ !github.event.pull_request }}'],
     ['  cancel-in-progress: ${{ github.event_name == \'pull_request\' }}\n', '  cancel-in-progress: true\n'],
     ['  standard:\n', '  standard:\n    continue-on-error: true\n'],
     ['fetch-depth: 0', 'fetch-depth: 0\n          ref: main'],
