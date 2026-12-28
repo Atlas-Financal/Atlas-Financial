@@ -11095,6 +11095,16 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     const cents = Math.round(-row.amount * 100), own = linkedChargeKey(row);
     return !(own && boughtUntil(own, row.date, false) >= cents) && [...linkedChargeRefs.keys()].some(key => boughtUntil(key, row.date, true) >= cents);
   };
+  // #2624: the shop a posted credit comes from, by its payee or its bank text exactly as the purchase carries it. Only that ties a return to a
+  // purchase of an earlier period without a ledger group. A credit in the card bank's own words (cashback, reward, statement credit, payment)
+  // is from no shop, whatever else it carries. Forecast gets the ids of that shop's purchases on the account, never a name.
+  const shopTexts = row => [row.displayedPayee, row.originalMerchant, bankDescriptions.get(row.id)].map(Forecast.classifyCurrentPeriodTransaction.normalizeMerchantKey).filter(Boolean);
+  const shopPurchases = txs.filter(row => row && row.amount > 0 && row.atlasAccountId).map(row => ({ id: row.id, account: row.atlasAccountId, date: row.date, texts: shopTexts(row) }));
+  const returnShopIds = row => {
+    const texts = shopTexts(row);
+    return !row.atlasAccountId || texts.some(text => /\b(CASH ?BACK|REWARDS?|STATEMENT CREDIT|PAYMENT|THANK YOU)\b/.test(text)) ? []
+      : shopPurchases.filter(buy => buy.account === row.atlasAccountId && buy.date <= row.date && buy.texts.some(text => texts.includes(text))).map(buy => buy.id);
+  };
   const unassignedCashIds = Forecast.classifyCurrentPeriodTransaction.postedUnassignedCashIds(opts.plan, {
     ...classifyPacket, observationAsOf: asOf, cardMinimumOwnership: minimumOwnership.status,
   }, asOf);
@@ -11117,6 +11127,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && row.excludeFromTotals !== true && !['transfer', 'internal-movement', 'card-payment', 'income'].includes(cls.kind)
       ? linkedChargeRefs.get(linkedChargeKey(row)) : null;
     if (!hits.length && !unlinkedRefundRefs && possibleGoalReturn(row, cls)) row.possibleGoalReturn = true;
+    const shopIds = cls.kind === 'refund' && row.pending === false && row.parentId == null && row.isGroup !== true ? returnShopIds(row) : [];
+    if (shopIds.length) row.returnShopIds = shopIds;
     if (unlinkedRefundRefs) {
       row.linkedItemRefundUnresolved = true;
       savingsLinks.evidence.push({ transactionRef: row.id, date: row.date,

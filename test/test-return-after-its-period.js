@@ -5,6 +5,8 @@
  * Invented household, by hand. Pay 1,000 each period, planned 260 (groceries 200, restaurants 60), groceries 200 bought from Weekly.
  *   Dec 4 to 17, 100 of restaurants on card C: 1,000 - 200 - 100 = 700 saved.
  *   Dec 18 to 31, those 100 back: runs at 1,000 - 260 = 740, finished 1,000 - (200 - 100) = 900. Without the return 800.
+ * Its purchase is found by the shop: the return carries that shop's payee or bank text, on the same account and in the same category, and fits one of its
+ * purchases (or the ledger grouped the two). A cashback, a reward, a statement credit or another shop's credit brings nothing back.
  * The card: a payment sent before the return repaid the older purchase and takes nothing off. After it nothing is owed for it, so it comes off (3.11).
  * `node test/test-return-after-its-period.js [part of a name]` */
 const assert = require('node:assert/strict'), path = require('node:path');
@@ -45,7 +47,7 @@ function snapshot(rows, day, hour) {
   const moved = id => seen.filter(r => r.acct === id && !r.pending).reduce((sum, r) => sum + r.amount, 0);
   const stamp = { currency: 'cad', institution_name: 'Invented Bank', balance_last_update: when, last_fetch: when, plaid_last_successful_update: when, status: 'active' };
   const named = id => ({ name: 'Invented ' + id, display_name: 'Invented ' + id });
-  const entry = r => ({ id: r.id, date: r.date, amount: r.amount.toFixed(4), currency: 'cad', payee: r.payee, original_name: r.payee, notes: r.notes || null, category_id: CATS[r.cat],
+  const entry = r => ({ id: r.id, date: r.date, amount: r.amount.toFixed(4), currency: 'cad', payee: r.payee, original_name: r.bank || r.payee, notes: r.notes || null, category_id: CATS[r.cat],
     plaid_account_id: CASH[r.acct] || CARDS[r.acct], is_pending: r.pending === true, group_parent_id: r.group ? 700001 : null, status: 'reviewed', tag_ids: [], recurring_id: null, plaid_metadata: null });
   const grouped = seen.filter(r => r.group).map(entry);
   const parent = grouped.length > 1 ? [{ ...grouped[0], id: 700001, date: grouped.at(-1).date, amount: grouped.reduce((sum, r) => sum + Number(r.amount), 0).toFixed(4), payee: 'Invented group',
@@ -120,6 +122,15 @@ const tests = {
     await hand([bought(), back(100, '2027-01-01')], [700, 740, 800]);
     await hand([bought(), back()], [700, 740, 900], { restart: true });
   },
+  async 'two shops in one category: the return belongs to its own shop'() {
+    const bistro = { payee: 'Invented Bistro' };
+    await hand([bought(), bought(100, '11', bistro), back(100, '22', bistro)], [600, 740, 900]);
+    await hand([bought(40), bought(100, '11'), back()], [660, 740, 900]);
+    // 150 bought at the other shop now, on the same card and paid: 200 + 150 - 100 = 250 spent, 750.
+    await hand([bought(), ...sent(BILLS, 100, '15'), bought(150, '21', bistro), back(), ...sent(BILLS, 150)], [700, 740, 750]);
+    // The payee says the shop although the bank writes each entry another way.
+    await hand([bought(100, '10', { bank: 'INVDINER 0042' }), back(100, '22', { bank: 'INVDINER REFUND 9Z' })], [700, 740, 900]);
+  },
   // From here on right before the cure as well, and it has to stay so.
   async 'control: three ordinary periods, with and without the purchase'() {
     await hand([], [800, 740, 800]);
@@ -130,6 +141,33 @@ const tests = {
     await hand([back()], [800, 740, 800]);
     await hand([bought(60), back(100)], [740, 740, 800]);
     await hand([bought(), restaurant('mbna', '22', -100)], [700, 740, 800]);
+  },
+  async 'control: a cashback or a statement credit in the category of an older purchase is no return'() {
+    const credit = (amount, date = '22', category = 'Restaurants', payee = 'CASH BACK') => row('tdcc', date, -amount, payee, category);
+    await hand([bought(), credit(20)], [700, 740, 800]);
+    await hand([bought(), credit(25, '22', 'Restaurants', 'STATEMENT CREDIT')], [700, 740, 800]);
+    await hand([bought(), credit(20, '31')], [700, 740, 800]);
+    await hand([bought(), credit(20), credit(20, '26')], [700, 740, 800]);
+    await hand([bought(), credit(150)], [700, 740, 800]);
+    await hand([credit(20)], [800, 740, 800]);
+    // On the day of the purchase it lowers that period's own spending: 1,000 - 200 - 80 = 720.
+    await hand([bought(), credit(20, '10')], [720, 740, 800]);
+    // Filed under groceries, which this period did buy, it lowers those: 820, as before this change. By hand it is no return: 800.
+    await hand([bought(), credit(20, '22', 'Groceries')], [700, 740, 820]);
+  },
+  async 'control: a statement credit that carries the shop\'s name is no return'() {
+    await hand([bought(), back(100, '22', { bank: 'STATEMENT CREDIT' })], [700, 740, 800]);
+    await hand([bought(), back(100, '22', { payee: 'STATEMENT CREDIT INVENTED DINER' })], [700, 740, 800]);
+  },
+  async 'control: another shop, or a marketplace with another name each time'() {
+    await hand([bought(), back(100, '22', { payee: 'Invented Pub' })], [700, 740, 800]);
+    await hand([bought(60), bought(100, '11', { payee: 'Invented Bistro' }), back()], [640, 740, 800]);
+    const names = [{ payee: 'INVMKT CA*1A2B' }, { payee: 'INVMKT REFUND 9Z' }];
+    await hand([bought(100, '10', names[0]), back(100, '22', names[1])], [700, 740, 800]);
+    // Grouped in the ledger it comes back, whatever the names.
+    await hand([bought(100, '10', { ...names[0], group: true }), back(100, '22', { ...names[1], group: true })], [700, 740, 900]);
+    // #2687 without the shop's name stays on the low side, as before: 740 - 28.35.
+    await hand([bought(48), back(48, '22', { payee: 'Invented Pub' }), restaurant('mbna', '23', 28.35)], [752, 711.65, 800]);
   },
   async 'control: a repayment of the card filed under restaurants is no return'() {
     await hand([bought(), row(BILLS, '20', 100, 'TV123 TFR-TO C/C', 'Transfer', { notes: NOTE.tdcc }), row('tdcc', '20', -100, 'PAYMENT - THANK YOU', 'Restaurants')], [700, 740, 800]);

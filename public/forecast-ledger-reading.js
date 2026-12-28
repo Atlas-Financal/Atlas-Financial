@@ -1312,8 +1312,9 @@
     if (!category) return null;
     // #2624: a return of a purchase an earlier period already took off. The refund's date decides: it comes back whole in the period it arrives
     // in, once, as a late refund the ledger grouped with its purchase does, and changes no earlier period. Its purchase is found, not guessed:
-    // one posted purchase of an earlier spending cycle in the same category on the same account, of which no return has yet taken so much that
-    // this one no longer fits. What this cycle bought there on that account before it takes a return first. Without such a purchase: as before.
+    // one posted purchase of an earlier spending cycle at the same shop (returnShopIds, provider-observe.js), in the same category on the same
+    // account, of which no return has yet taken so much that this one no longer fits. What this cycle bought there takes it first. Without that
+    // evidence, as for a cashback or a statement credit, everything stays as before: too low in a doubt, never too high.
     const place = row => row.atlasAccountId || row.account;
     const spentIn = (row, cls) => cls.kind === 'spend' && cls.householdSpending === true && cls.categoryId === category
       && !cls.needsConfirmation && !classificationIncompleteHouseholdSpend(cls);
@@ -1333,9 +1334,9 @@
       const inOrder = (a, b) => a.row.date.localeCompare(b.row.date) || String(a.row.id).localeCompare(String(b.row.id));
       bought.sort(inOrder);
       for (const back of returns.sort(inOrder)) {
-        const own = bought.filter(buy => buy.start === back.start && buy.row.date <= back.row.date);
-        const earlier = own.reduce((sum, buy) => sum + buy.left, 0) >= back.left ? null
-          : bought.filter(buy => buy.start < back.start && buy.left >= back.left).pop();
+        const shop = back.row.returnShopIds, own = bought.filter(buy => buy.start === back.start && buy.row.date <= back.row.date && (!shop || shop.includes(buy.row.id)));
+        const earlier = !shop || own.reduce((sum, buy) => sum + buy.left, 0) >= back.left ? null
+          : bought.filter(buy => shop.includes(buy.row.id) && buy.start < back.start && buy.left >= back.left).pop();
         if (back.row === credit) return !!earlier;
         for (const buy of earlier ? [earlier] : own) { const take = Math.min(buy.left, back.left); buy.left -= take; back.left -= take; }
       }

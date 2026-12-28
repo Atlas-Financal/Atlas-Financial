@@ -12470,6 +12470,7 @@
     withMerchantKeyMemo(derivedTransactionFlags, tx, plan);
   classifyCurrentPeriodTransaction.derivedCardFlags = derivedCardFlags;
   classifyCurrentPeriodTransaction.spendDuplicateKey = spendDuplicateKey;
+  classifyCurrentPeriodTransaction.normalizeMerchantKey = normalizeMerchantKey;
   // #965: the classifier's own near-due hold test, read by the bill detail.
   classifyCurrentPeriodTransaction.nearDueBillCandidateHeld = nearDueBillCandidateHeld;
   classifyCurrentPeriodTransaction.cancelledServiceForTransaction = cancelledServiceForTransaction;
