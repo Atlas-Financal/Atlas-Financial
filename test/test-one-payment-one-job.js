@@ -75,7 +75,7 @@ CASES.push(
   // 20.00 of the 35.00 pay the rest, 15.00 repay what Travel bought in the period before (124.63).
   { what: '40.00 of 60.00 and 35.00 on payday: 894.50 - 20.00 - 30.00', days: [['2026-12-04', 84450, { travel: 0 }]],
     lines: [...without(T, C), pay('2026-11-30', 4000, 'travel'), pay('2026-12-04', 3500, 'travel')], records: stated({ 'travel 2026-12': [6000] }) },
-  { what: '30.00 on payday itself: 894.50 - 25.00 - 30.00', days: [['2026-12-04', 83950, { cashback: 0 }]], lines: [...without(T, C), pay('2026-12-04', 3000, 'cashback')], records: stated() },
+  { what: '30.00 on payday itself: 894.50 - 25.00, the 30.00 repay what is already counted (#2656, 46)', days: [['2026-12-04', 86950, { cashback: 0 }]], lines: [...without(T, C), pay('2026-12-04', 3000, 'cashback')], records: stated() },
   dec('a note naming the statement before: 929.91, then 894.50 - 55.00', [92991, { travel: 2500 }], [83950, { travel: 2500 }],
     [...without(T, C), pay('2026-11-30', 2500, 'travel', '2026-10-20')], { records: stated() }),
   // Emerald's 55.00 of Nov 9 was paid 15.00, so 40.00 is carried into the period from Nov 20.

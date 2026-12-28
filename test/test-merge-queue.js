@@ -6,7 +6,8 @@
  * leaves the queue waiting; a job that "passes" there without judging anything
  * would be a false green. This suite proves:
  *   - every required check named in docs/RISK_LABELS.md lives in a workflow
- *     that runs on merge_group, with no job-level condition that could skip it;
+ *     that runs on merge_group, with no job-level condition that could skip it
+ *     (its parts skip drafts only; test-draft-quick-checks.js runs that wiring);
  *   - the group-ref helper identifies exactly one PR on main or refuses;
  *   - the primary-risk gate re-evaluates the live card and labels in the queue,
  *     read-only, and fails closed on a mismatch, a moved head or a bad ref.
@@ -19,6 +20,8 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { parseMergeGroupRef, resolveMergeGroup } = require('../scripts/merge-group-ref.js');
+
+const { NOT_DRAFT, IF_NOT_DRAFT, PR_TYPES } = require('./lib/workflow-graph');
 
 const ROOT = path.join(__dirname, '..');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -118,8 +121,8 @@ for (const [context, [file, jobId]] of Object.entries(REQUIRED)) {
     const events = (src.split(/^on:$/m)[1] || '').split(/^[^\s#]/m)[0];
     const triggers = events.replace(/^[ \t]*#.*$/gm, '').split(/^(?=  [\w-]+:)/m)
       .map(block => block.trimEnd());
-    ok(triggers.includes('  pull_request:'),
-      'the simulator runs on pull requests without event filters');
+    ok(triggers.includes(`  pull_request:\n    types: [${PR_TYPES.join(', ')}]`),
+      'the simulator starts on every pull request event that can change what is tested, without a path filter');
     ok(triggers.includes('  merge_group:\n    types: [checks_requested]'),
       'the simulator runs on checks_requested merge groups without event filters');
   }
@@ -137,8 +140,9 @@ for (const [context, [file, jobId]] of Object.entries(REQUIRED)) {
       const shard = (src.split(new RegExp(`\\n  ${shardId}:\\n`))[1] || '').split(/\n  [A-Za-z0-9_-]+:\n/)[0];
       const expected = shardId === 'replay' ? ['    needs: [early1, early2, early3, early4, early5]']
         : shardId.startsWith('late') ? ['    needs: [replay]'] : [];
-      const condition = shardId === 'replay' ? ['    if: ${{ !cancelled() }}']
-        : shardId.startsWith('late') ? ["    if: ${{ !cancelled() && needs.replay.outputs.validated == 'true' }}"] : [];
+      const condition = shardId === 'replay' ? ['    if: ${{ !cancelled() && (' + NOT_DRAFT + ') }}']
+        : shardId.startsWith('late') ? ["    if: ${{ !cancelled() && needs.replay.outputs.validated == 'true' }}"]
+          : shardId === 'savings-consumer-guard' ? [] : [IF_NOT_DRAFT];
       ok(shard.length > 0 && JSON.stringify(shard.match(/^    if:.*$/gm) || []) === JSON.stringify(condition) &&
         JSON.stringify(shard.match(/^    needs:.*$/gm) || []) === JSON.stringify(expected),
         `aggregated job ${shardId} has only its required phase condition and predecessors`);

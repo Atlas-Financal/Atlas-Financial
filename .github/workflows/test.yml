@@ -6,21 +6,26 @@
 name: tests
 
 on:
-  # Pull requests run the suite on their merge-ref; main runs it on every merge.
-  # A branch push is not a separate trigger: it would repeat the same suite on
-  # the same commits for every PR push.
-  push:
-    branches: [main]
+  # A pull request that is ready for review runs the suite on its merge-ref. A
+  # DRAFT runs only the Savings pin check: the long jobs below are skipped, and
+  # the required `standard` and `refresh-isolation` checks then report RED,
+  # never skipped (GitHub counts a skipped required check as passed). Marking
+  # the draft ready, or the label `full-tests`, starts the whole suite
+  # (docs/RISK_LABELS.md, "Drafts").
+  # A push is not a trigger, on a branch or on main: the merge queue has already
+  # run this suite on the exact commit that becomes main, and main moves only
+  # through the queue.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   # Merge queue: the same jobs run on the exact commit the queue will land
   # (main plus the queued PR). That run, not a manual catch-up, is what keeps
   # sprint rule 4's "green on exactly what lands" (docs/RISK_LABELS.md).
   merge_group:
     types: [checks_requested]
 
-# A newer push to the same PR supersedes the run still in flight. Main and
-# merge-queue runs are never cancelled or replaced while queued (each gets its
-# own group): every merge must be tested to know which one broke main.
+# A newer push to the same PR supersedes the run still in flight. Merge-queue runs
+# are never cancelled or replaced while queued (each gets its own group): every
+# merge must be tested to know which one would break main.
 concurrency:
   group: tests-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -50,6 +55,7 @@ jobs:
   # test-ci-split.js proves it. The shard count here must equal SHARD_COUNT.
   standard-shard:
     name: standard shard ${{ matrix.shard }}/12
+    if: ${{ !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
     runs-on: ubuntu-latest
     # A truly hung shard fails on its own, with a reason, instead of waiting
     # for a hand cancel. The slowest shard takes about 17 minutes.
@@ -125,6 +131,7 @@ jobs:
   # in that suite.
   refresh-isolation-part:
     name: refresh-isolation part ${{ matrix.part }}/2
+    if: ${{ !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
     runs-on: ubuntu-latest
     strategy:
       # Every part runs to completion, so one red part never hides another.
