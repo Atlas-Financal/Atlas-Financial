@@ -1964,7 +1964,9 @@
               && confirmedCardPaymentNote(pair, account) && !names(pair));
             // An earlier payment reduces what is open; only the portion paid from counted purchases can release it.
             const m = minimums.length === 1 && !minimums[0].carriedFrom && !minimums[0].held && minimums[0].from
-              && minimums[0].covered < minimums[0].cents && savedEarly.get(minimums[0]) <= minimums[0].covered ? minimums[0] : null;
+              && minimums[0].covered < minimums[0].cents && savedEarly.get(minimums[0]) <= minimums[0].covered
+              // Money back on the card in this period that nobody can place may have cleared those purchases already: then the rest stays held, as before.
+              && !(minimums[0].covered > 0 && purposeUnconfirmed.some(leg => leg.account === account && leg.tx.date >= start)) ? minimums[0] : null;
             if (m) {
               const own = free.filter(pair => !tooEarly(m, pair.cash.tx)), first = billsPairs.reduce((sum, pair) => sum + (free.includes(pair) ? 0 : sent(pair)), 0);
               const open = Math.max(0, m.cents - m.covered - savingsIn), now = own.reduce((sum, pair) => sum + sent(pair), 0);
