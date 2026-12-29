@@ -249,3 +249,38 @@ html.stack-view .stack-root .stack-credit.is-open .stack-credit-line {
 html.stack-view .stack-credit.is-open .stack-credit-figure small {
   margin-inline-end: calc(var(--credit-chevron) - var(--credit-toggle));
 }
+
+/* Keep card dimensions and the solid colour beneath each highlight. */
+html.stack-view .stack-root .sc-card,
+html.stack-view .stack-root .stack-credit {
+  background-image:linear-gradient(122deg,#ffffff19,transparent 55%,#12131606);
+  box-shadow:inset 0 1px 1px #ffffff6b,0 -4px 10px -7px #0007,0 -16px 32px -21px #0009;
+}
+/* A held card keeps its own lifted shadow. */
+html.stack-view .stack-root .stack-slot.is-lifted > * { box-shadow:inset 0 1px 1px #ffffff6b,0 18px 40px rgba(0,0,0,.35); }
+/* .stack-waterfall is named because its own sheet loads later and sets the slab's background. */
+html.stack-view .stack-root .stack-waterfall .wf-slab {
+  background-image:radial-gradient(ellipse at 0% 120%,#dff06e12,transparent 68%);
+  box-shadow:inset 0 1px 1px #ffffff22;
+}
+html.stack-view .stack-root .stack-waterfall .wf-slab.neg {
+  background-image:radial-gradient(ellipse at 0% 120%,#ff847715,transparent 68%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html.stack-view .stack-root .sc-go,
+  html.stack-view .stack-root .stack-credit-go { transition:scale .18s; }
+  html.stack-view .stack-root summary:active .sc-go,
+  html.stack-view .stack-root .stack-credit-head:active .stack-credit-go { scale:.89; }
+  html.stack-view .stack-root .stack-credit-exp,
+  html.stack-view .stack-root .sc-chev,
+  html.stack-view .stack-root .stack-chev { transition-timing-function:cubic-bezier(.21,.82,.27,1.045); }
+  /* stack-shell.js (slideCard) moves an opening or closing card; its rows stay drawn while it closes. */
+  html.stack-view .sc-card.is-sliding { overflow:hidden; overflow:clip; }
+  html.stack-view .sc-card.is-sliding:not([open])::details-content { content-visibility:visible; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.stack-view .stack-root .stack-credit-exp,
+  html.stack-view .stack-root .stack-chev,
+  html.stack-view .stack-root .sc-chev,
+  html.stack-view .stack-root .stack-chip { transition:none; }
+}

@@ -575,6 +575,7 @@ try {
       const now = event.target.closest('[data-stack-now]');
       const key = chip ? chip.getAttribute('data-stack-period') : now ? currentKey() : null;
       if (!key) return;
+      const motion = key !== state.selectedPeriodKey && periodMotion(el);
       centre = true;
       // A pressed period chip is the household's choice and survives the swap from the cold shell to live data; the
       // "now" control goes back to following today.
@@ -583,7 +584,9 @@ try {
       renderAll();
       const pressed = el.querySelector(`[data-stack-period="${CSS.escape(key)}"]`);
       if (pressed) pressed.focus({ preventScroll: true });
+      if (pressed && motion) motion();
     });
+    el.addEventListener('click', slideCard);
     el.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || !event.target.closest('#' + CASH_EVIDENCE_ID)) return;
       event.preventDefault();
@@ -600,6 +603,66 @@ try {
   // stylesheets arrive; each of those re-centres too while the row is still the page's to place.
   let centre = true, userScrolled = false;
   function chipRow() { return document.querySelector('#stack-root [data-stack-chips]'); }
+  // The shell replaces its blocks on selection. Only animate the new DOM,
+  // never a copy of the preceding period or an interpolated money value.
+  const barFills = '.sc-bar i, .stack-credit-bar i';
+  const fillKey = fill => fill.closest('[data-stack-card]')?.dataset.stackCard || 'credit';
+  const mayMove = el => !!window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches && typeof el.animate === 'function';
+  function periodMotion(el) {
+    if (!mayMove(el)) return null;
+    const before = chipRow()?.scrollLeft;
+    const widths = new Map([...el.querySelectorAll(barFills)].map(fill => [fillKey(fill), fill.style.width]));
+    return () => {
+      const row = chipRow();
+      if (row && row.scrollTo && before != null && before !== row.scrollLeft) {
+        const left = row.scrollLeft;
+        row.classList.add('is-centring');
+        row.scrollLeft = before;
+        row.scrollTo({ left, behavior: 'smooth' });
+      }
+      for (const node of el.querySelectorAll('.wf-line .n, .wf-slab .n, .sc-f, .stack-credit-figure, .stack-period-range')) {
+        node.animate([{ opacity: .55, translate: '0 3px' }, { opacity: 1, translate: '0 0' }],
+          { duration: 215, easing: 'ease-out' });
+      }
+      for (const fill of el.querySelectorAll(barFills)) {
+        const old = widths.get(fillKey(fill));
+        if (old && fill.style.width && old !== fill.style.width)
+          fill.animate([{ width: old }, { width: fill.style.width }], { duration: 340, easing: 'ease-out' });
+      }
+    };
+  }
+  // Opening and closing a card. Not left to the stylesheet: that needs interpolate-size, which iPhone Safari lacks. The
+  // browser still opens and closes the card itself, at once; only its height and the fade of its rows are played
+  // afterwards, from what was on screen at the press, so a press in mid-movement turns round there. Nothing stays on the
+  // card when it ends, and nothing here runs before the first press.
+  const slides = new WeakMap();
+  function slideCard(event) {
+    const card = event.target.closest('.sc-card > summary')?.parentElement;
+    if (!card || event.defaultPrevented || !mayMove(card)) return;
+    const running = slides.get(card), rows = [...card.children].filter(node => node.tagName !== 'SUMMARY');
+    if (running?.waiting) return; // two presses within one frame: the first one's start is what is on screen
+    const from = card.getBoundingClientRect().height;
+    const shown = running && rows[0] ? Number(getComputedStyle(rows[0]).opacity) : card.open ? 1 : 0;
+    const slide = { waiting: true, stop: () => {} };
+    slides.set(card, slide);
+    requestAnimationFrame(() => {
+      slide.waiting = false;
+      running?.stop();
+      const to = card.getBoundingClientRect().height, end = card.open ? 1 : 0;
+      if (from === to) { slides.delete(card); return; }
+      const height = card.animate([{ height: from + 'px' }, { height: to + 'px' }],
+        { duration: 390, easing: 'cubic-bezier(.21,.82,.27,1.045)' });
+      const fades = rows.map(node => node.animate([{ opacity: shown }, { opacity: end, offset: .6 }, { opacity: end }], 390));
+      card.classList.add('is-sliding');
+      const done = () => {
+        if (slides.get(card) === slide) slides.delete(card);
+        card.classList.remove('is-sliding');
+        for (const fade of fades) fade.cancel();
+      };
+      height.onfinish = done;
+      slide.stop = () => { height.onfinish = null; height.cancel(); done(); };
+    });
+  }
   function centreNow() {
     const row = chipRow();
     const chip = row && row.querySelector('[aria-pressed="true"]');
@@ -610,7 +673,10 @@ try {
   }
   function settleCentre() {
     centreNow();
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(centreNow);
+    const row = chipRow();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => {
+      if (row === chipRow() && !row?.classList.contains('is-centring')) centreNow();
+    });
   }
   function autoCentre() { if (!userScrolled) settleCentre(); }
   // The first chip whose box starts inside the row, and where it starts: the anchor a re-render keeps in place.
