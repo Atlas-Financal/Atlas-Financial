@@ -16,7 +16,8 @@
  * represented-event candidates are not current-opening corrections.
  * A live current-state posted window stays 14 days unless that same GET
  * must reach either an unresolved once joint-cash posting date or the
- * previous Seaspan cycle start. The extension is capped at 120 days.
+ * previous Seaspan cycle start (at most 120 days back), a dated opening or
+ * a goal's tag start (as far back as that day, #2531).
  * It is settlement lookup plus the two-cycle Road Ahead window, not a
  * historical store. Pending coverage is unchanged.
  * Account timestamps stay distinct: balance_as_of, balance_last_update,
@@ -70,12 +71,11 @@ const SUPPORTED_LIVE_ROLES = {
 const REQUIRED_LIVE_CASH_IDS = Object.freeze(['chequing-a', 'chequing-b', 'savings']);
 const CURRENT_STATE_HISTORY_DAYS = 14;
 const RECONCILE_HISTORY_DAYS = 120;
-// The dated cash opening's gap proof (opening day + 1 through payday - 1)
-// needs the posted read to start on or before that first gap day. That is
-// a different requirement from the 120-day reconcile maximum above, so it
-// gets its own bound: one year. Past it the proof is withheld exactly as
-// before and the page says the opening is not recorded (#2206).
-const CASH_OPENING_HISTORY_DAYS = 366;
+// What a dated opening or a goal's tag start needs is not a number of days:
+// the read reaches back to that day, however long ago it is (#2206, #2531).
+// This is only the end for a date that cannot be meant, three years. Past it
+// the proof is withheld and the page says the opening is not recorded.
+const OPENING_HISTORY_DAYS = 1096;
 // The 200-day history read (owner decision #821, 2026-11-18): one separate,
 // bounded GET of posted history. It feeds the bill sheet's payment history;
 // the fixed-amount derivation names no bill from it (Rule 17, #1832: only a
@@ -1227,25 +1227,31 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
 // Lunch Money budgets (owner decision, #821, 2026-11-18: budget amounts come
 // from Lunch Money; lead rulings Q1-Q5). Two GET reads per observation:
 // /budgets/settings (period granularity, quantity, anchor) and /summary with
-// occurrences, over a window from BUDGET_READ_LOOKBACK_DAYS before today to
+// occurrences, over a window from budgetReadStart(today) to
 // BUDGET_READ_LOOKAHEAD_DAYS after. A non-aligned range still returns every
 // budget period it fully contains, each with its own dates and `budgeted`.
 // FOUNDATION: Forecast does not read the block yet (PR B), so a failed read
 // is recorded as unavailable and never fails the observation. Cancellation
 // still cancels.
-// 400 days covers a budget set any time in the past ~13 months, so one set
-// months ago stays inside the window and carries forward; a shorter window
-// would drop it and leave the row with no ledger budget. Only the small
-// per-period budget fields grow.
+// A budget set once carries forward for as long as nobody changes it, so its
+// month must stay inside the window: one that falls out leaves the row with no
+// ledger budget (#2531). 400 days back, and from February 6, 2027 on always
+// from January 2026: a budget the read holds then is never lost, and one it
+// does not hold never comes back. Only the small per-period budget fields grow.
 const BUDGET_READ_LOOKBACK_DAYS = 400;
+const BUDGET_READ_FROM = '2026-01-01';
 const BUDGET_READ_LOOKAHEAD_DAYS = 200;
+function budgetReadStart(day) {
+  const start = Forecast.addDays(day, -BUDGET_READ_LOOKBACK_DAYS);
+  return start > BUDGET_READ_FROM ? BUDGET_READ_FROM : start;
+}
 async function fetchBudgetEvidence(token, base, now, options) {
   try {
     const day = dateOnly(now);
     if (!day) return { status: 'unavailable', reason: 'budget-read-failed' };
     const settings = await httpsGetJson(new URL(`${base}/budgets/settings`), token, options);
     const url = new URL(`${base}/summary`);
-    const startDate = Forecast.addDays(day, -BUDGET_READ_LOOKBACK_DAYS);
+    const startDate = budgetReadStart(day);
     const endDate = Forecast.addDays(day, BUDGET_READ_LOOKAHEAD_DAYS);
     url.searchParams.set('start_date', startDate);
     url.searchParams.set('end_date', endDate);
@@ -7072,7 +7078,9 @@ function postedHistoryDaysForCarriedSettlement(opts) {
   // the read reaches back to each active link's start. Forecast counts a link
   // only when the read starts on or before it. A link is active until its
   // item leaves the card under Forecast's cutoff or its window ends,
-  // whichever is later. The cap below still bounds the read.
+  // whichever is later, so the read ends with it.
+  let needed = null;
+  const need = day => { if (day < ordinaryStart && (!needed || day < needed)) needed = day; };
   const savingsLinks = Array.isArray(opts && opts.savingsLinks) ? opts.savingsLinks : [];
   for (const link of savingsLinks) {
     if (!link || !parseIsoDate(link.effectiveFrom) || !parseIsoDate(link.effectiveThrough)
@@ -7081,35 +7089,18 @@ function postedHistoryDaysForCarriedSettlement(opts) {
     const cutoff = savingsOccurrenceCutoff(ref?.id + '@' + link.occurrenceDate, link.occurrenceDate,
       ref?.kind === 'commitment' && savingsCommitmentId(plan, ref.id));
     const shown = link.effectiveThrough >= asOf || asOf <= cutoff;
-    if (link.effectiveFrom > asOf || !shown || link.effectiveFrom >= ordinaryStart) continue;
-    if (!earliest || link.effectiveFrom < earliest) earliest = link.effectiveFrom;
+    if (link.effectiveFrom <= asOf && shown) need(link.effectiveFrom);
   }
+  // Card coverage needs the purchases from its confirmed opening day on.
   const coverageOpening = plan.cardPurchaseCoverage && plan.cardPurchaseCoverage.opening;
-  if (coverageOpening && coverageOpening.confirmed === true && parseIsoDate(coverageOpening.asOf)
-    && coverageOpening.asOf < ordinaryStart && (!earliest || coverageOpening.asOf < earliest)) {
-    earliest = coverageOpening.asOf;
-  }
+  if (coverageOpening && coverageOpening.confirmed === true && parseIsoDate(coverageOpening.asOf)) need(coverageOpening.asOf);
   // The dated cash opening: the payday-morning opening is rebuilt from the
   // day after that opening, so the read must start no later than that day
-  // (paydayGapCompleteFromEvidence). Sized separately, with its own bound.
+  // (paydayGapCompleteFromEvidence).
   const cashGapStart = cashOpeningFirstGapDay(plan, asOf);
-  let cashSpan = 0;
-  if (cashGapStart && cashGapStart < ordinaryStart) {
-    // When cash and card coverage share an opening, include that one day in
-    // the same bounded read. Cash only needs the day after it, but card
-    // coverage also needs purchases on the opening day.
-    const sharedOpening = coverageOpening?.confirmed === true && coverageOpening.asOf === plan.opening.asOf;
-    const start = sharedOpening ? coverageOpening.asOf : cashGapStart;
-    cashSpan = readSpanReaching(now, start, ordinary, CASH_OPENING_HISTORY_DAYS);
-  }
-  if (!earliest && !cashSpan) return ordinary;
-  let span = ordinary;
-  if (earliest) {
-    span = readSpanReaching(now, earliest, ordinary, RECONCILE_HISTORY_DAYS);
-  }
-  if (cashSpan > span) span = cashSpan;
-  if (span < ordinary) return ordinary;
-  return span;
+  if (cashGapStart) need(cashGapStart);
+  return Math.max(earliest ? readSpanReaching(now, earliest, ordinary, RECONCILE_HISTORY_DAYS) : ordinary,
+    needed ? readSpanReaching(now, needed, ordinary, OPENING_HISTORY_DAYS) : ordinary);
 }
 
 // First household-cash day the payday-opening proof needs: the day after the
@@ -11612,7 +11603,7 @@ const api = {
   DEFAULT_IDENTITY,
   CURRENT_STATE_HISTORY_DAYS,
   RECONCILE_HISTORY_DAYS,
-  CASH_OPENING_HISTORY_DAYS,
+  OPENING_HISTORY_DAYS,
   BILL_PAYMENT_PENDING_DAYS,
   PENDING_COVERAGE_BASIS,
   PENDING_COVERAGE_REQUIRED_EVIDENCE,
