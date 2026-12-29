@@ -1112,7 +1112,7 @@
         if (cancelledReceipts.has(card.posted[i])) cancelledReceipts.add(row);
         if (filedPayments.has(card.posted[i])) filedPayments.add(row); });
       allPending.forEach((row, i) => { if (lookalikeTwins.has(card.pending[i])) lookalikeTwins.add(row); });
-      const transactionOf = row => ({ date: row.date, name: row.displayName || row.payee,
+      const transactionOf = row => ({ date: row.date, name: row.displayName || row.payee, ...(row.displayName ? { itemNamed: true } : {}),
         amount: row.amount, kind: postedReturns.has(row) ? 'payment-return' : cancelledReceipts.has(row) ? 'payment' : row.kind,
         payment: row.kind === 'payment' || cancelledReceipts.has(row), pending: row.pending });
       const byDate = (a, b) => a.date.localeCompare(b.date) || (a.pending === b.pending ? 0 : a.pending ? 1 : -1);

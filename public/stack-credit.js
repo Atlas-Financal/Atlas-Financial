@@ -395,6 +395,11 @@
   function cardTransactionsHtml(line, tx, h) {
     const { esc: escape, txMoney, date: formatDate } = h;
     const paymentTitle = window.DisplayName && window.DisplayName.CARD_PAYMENT_TITLE;
+    // A published row has its final name; `itemNamed` says that an item text gave it.
+    const chargeName = t => {
+      const label = t.itemNamed === true || !window.DisplayName ? escape(t.name || '') : window.DisplayName.purchaseHtml({ displayedPayee: t.name, amount: t.amount }, '', escape);
+      return label;
+    };
     const heading = '<h4 class="stack-sheet-txh" aria-label="Card transactions">Transactions</h4>';
     const item = (t, payer = false) => {
       // Paying-side rows carry no ledger text. Card-side receipts still show their
@@ -404,7 +409,7 @@
       const paymentLabel = t.amount < 0 && !t.pending ? 'Card-side receipt' : 'Card-side entry';
       return `<li class="${payer ? 'is-sent' : t.payment ? 'is-pay' : ''}${t.pending ? ' is-pending' : ''}">`
         + `<span class="stack-sheet-txd">${escape(formatDate(t.date))}</span><span class="stack-sheet-txl">`
-        + `${t.pending ? PENDING_DOT : ''}${escape(payer ? 'Payment sent' : t.payment && paymentTitle ? paymentTitle : t.name || '')}`
+        + `${t.pending ? PENDING_DOT : ''}${payer || t.payment ? escape(payer ? 'Payment sent' : t.payment && paymentTitle ? paymentTitle : t.name || '') : chargeName(t)}`
         + (!payer && t.payment ? `<br><small>${paymentLabel}</small>` : '') + '</span>'
         + `<span class="stack-sheet-txa stack-n">${escape(shown)}</span></li>`;
     };

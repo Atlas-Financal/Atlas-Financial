@@ -535,7 +535,7 @@ console.log('5a. the one Transactions list escapes every name (hostile household
   ok(real.includes(ESCAPED) && !real.includes('<img src=x'), 'a hostile charge name prints escaped in the one list');
   ok(!/Card-side only evidence|Card-side evidence|Charges out|Payments in/.test(real), 'card-side evidence and the two old sections are not on the sheet');
   ok((real.match(/<ul class="stack-sheet-tx">/g) || []).length === 1, 'one list');
-  const raw = sheetOf(read('public/stack-credit.js').replace("${escape(payer ? 'Payment sent'", "${String(payer ? 'Payment sent'"), activity);
+  const raw = sheetOf(read('public/stack-credit.js').replace("!window.DisplayName ? escape(t.name || '')", "!window.DisplayName ? String(t.name || '')"), activity);
   ok(raw.includes('<img src=x'), 'MUTANT: a transaction name printed without escaping reaches the markup raw, which the check above rejects');
 }
 

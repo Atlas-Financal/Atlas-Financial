@@ -227,7 +227,7 @@
     const spendOf = row => F?.savingsLinkTarget?.displaySpend(row, asOf, overlay);
     const displayName = tx => {
       const payee = tx.displayedPayee || tx.originalMerchant || '';
-      const label = window.DisplayName ? window.DisplayName.displayName(tx, payee) : payee;
+      const label = window.DisplayName ? window.DisplayName.purchaseHtml(tx, payee, esc) : esc(payee);
       // OD-089: a sorted pending purchase is an ordinary line, never marked Pending.
       return label;
     };
@@ -377,11 +377,12 @@
 
   function budgetName(tx) {
     // A linked refund shows its signed amount and only its published payee.
-    if (tx.amount < 0) return typeof tx.displayedPayee === 'string' ? tx.displayedPayee.trim() : '';
-    const label = window.DisplayName.displayName(tx, '—');
+    if (tx.amount < 0) return typeof tx.displayedPayee === 'string' ? esc(tx.displayedPayee.trim()) : '';
+    const label = window.DisplayName.purchaseHtml(tx, '—', esc);
     return label;
   }
 
+  // `name` gives a line's name as markup, escaped.
   function transactionList(recon, name) {
     const rows = (Array.isArray(recon) ? recon : [])
       .filter(r => r && typeof r === 'object' && num(r.amount)
@@ -390,7 +391,7 @@
       .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : a.i - b.i));
     return rows.length ? '<ul class="stack-sheet-tx">' + rows.map(({ r }) => '<li>'
       + `<span class="stack-sheet-txd">${esc(date(r.date))}</span>`
-      + `<span class="stack-sheet-txl">${esc(name(r))}</span>`
+      + `<span class="stack-sheet-txl">${name(r)}</span>`
       + `<span class="stack-sheet-txa stack-n">${esc(txMoney(r.amount))}</span></li>`).join('') + '</ul>' : '';
   }
 
