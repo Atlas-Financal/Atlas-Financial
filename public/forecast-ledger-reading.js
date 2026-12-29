@@ -1279,6 +1279,8 @@
   // category, not income), listed on its own as before. Several such credits in one category share that room in date then id
   // order. The card side is unchanged (amendment 3.3(2): the card's Credit pair and walk still ignore the credit), so it counts
   // once. Returns null when the row is not such a credit (or is outside the window); otherwise { category, matched, excess }.
+  // The later returns of one reading (#2624), found once for all who ask.
+  const lateScans = new WeakMap();
   function ownerCategoryCreditShare(tx, packet, plan, opts, from, to, shares) {
     if (shares?.has(tx)) return shares.get(tx);
     if (!tx || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted' || tx.isGroup === true || tx.parentId != null) return null;
@@ -1313,40 +1315,43 @@
     // #2624: a return of a purchase an earlier period already took off. The refund's date decides: it comes back whole in the period it arrives
     // in, once, as a late refund the ledger grouped with its purchase does, and changes no earlier period. Its purchase is found, not guessed:
     // one posted purchase of an earlier spending cycle at the same shop (returnShopIds, provider-observe.js), in the same category on the same
-    // account, of which no return has yet taken so much that this one no longer fits. What this cycle bought there takes it first. Without that
-    // evidence, as for a cashback or a statement credit, everything stays as before: too low in a doubt, never too high.
-    const place = row => row.atlasAccountId || row.account;
-    const spentIn = (row, cls) => cls.kind === 'spend' && cls.householdSpending === true && cls.categoryId === category
-      && !cls.needsConfirmation && !classificationIncompleteHouseholdSpend(cls);
+    // account, with room for all of it. Without that evidence, as for a cashback or a statement credit, everything stays as before.
+    const spent = cls => cls.kind === 'spend' && cls.householdSpending === true && !cls.needsConfirmation && !classificationIncompleteHouseholdSpend(cls);
     const lateReturn = credit => {
-      const seen = new Set(), bought = [], returns = [];
-      for (const row of txs) {
-        if (!row || !place(credit) || place(row) !== place(credit) || !(row.date <= credit.date) || row.parentId != null || row.isGroup === true
-          || transactionPendingState(row) !== 'posted' || unposted.has(row) || row.pendingPostedAmbiguous === true || row.contradictoryEvidence === true
-          || row.currency && String(row.currency).toLowerCase() !== 'cad' || row.id != null && seen.has(String(row.id))) continue;
+      const known = lateScans.get(txs);
+      if (known && known.plan === plan && known.length === txs.length) return known.late.has(credit);
+      const late = new Set(), seen = new Set(), bought = [], returns = [];
+      for (const row of txs.some(row => row && row.returnShopIds) ? txs : []) {
+        if (!row || typeof row.date !== 'string' || row.parentId != null || row.isGroup === true || transactionPendingState(row) !== 'posted' || unposted.has(row)
+          || row.pendingPostedAmbiguous === true || row.contradictoryEvidence === true || row.currency && String(row.currency).toLowerCase() !== 'cad'
+          || row.id != null && seen.has(String(row.id))) continue;
         const cents = Math.round(Number(row.amount) * 100), cycle = spendingCycle(plan, row.date);
         if (!cents || !cycle) continue;
-        const cls = classifyCurrentPeriodTransaction(row, plan, classifyOpts);
-        if (cents > 0 ? !spentIn(row, cls) : creditCategory(row, cls) !== category) continue;
+        const cls = classifyCurrentPeriodTransaction(row, plan, classifyOpts), lineOf = cents > 0 ? spent(cls) && cls.categoryId : creditCategory(row, cls);
+        if (!lineOf) continue;
         if (row.id != null) seen.add(String(row.id));
-        (cents > 0 ? bought : returns).push({ row, start: cycle.start, left: Math.abs(cents) });
+        (cents > 0 ? bought : returns).push({ row, line: lineOf, place: row.atlasAccountId || row.account, start: cycle.start, left: Math.abs(cents) });
       }
       const inOrder = (a, b) => a.row.date.localeCompare(b.row.date) || String(a.row.id).localeCompare(String(b.row.id));
       bought.sort(inOrder);
+      // Every credit takes its room once, whatever account or category it came back to: first from what its own account bought in its cycle, then from
+      // an older purchase there, then from the other accounts in the same order. Only one back where it was bought, in that category, counts as late.
       for (const back of returns.sort(inOrder)) {
-        const shop = back.row.returnShopIds, own = bought.filter(buy => buy.start === back.start && buy.row.date <= back.row.date && (!shop || shop.includes(buy.row.id)));
-        const earlier = !shop || own.reduce((sum, buy) => sum + buy.left, 0) >= back.left ? null
-          : bought.filter(buy => shop.includes(buy.row.id) && buy.start < back.start && buy.left >= back.left).pop();
-        if (back.row === credit) return !!earlier;
-        for (const buy of earlier ? [earlier] : own) { const take = Math.min(buy.left, back.left); buy.left -= take; back.left -= take; }
+        const shop = back.row.returnShopIds, open = bought.filter(buy => buy.row.date <= back.row.date && (shop ? shop.includes(buy.row.id) : buy.line === back.line));
+        const now = open.filter(buy => buy.start === back.start), before = shop ? open.filter(buy => buy.start < back.start && buy.left >= back.left) : [];
+        const here = buy => buy.place === back.place, sameLine = buy => buy.line === back.line, holds = list => list.reduce((sum, buy) => sum + buy.left, 0) >= back.left;
+        const older = holds(now.filter(here)) ? null : before.filter(buy => here(buy) && sameLine(buy)).pop() || (holds(now) ? null : before.pop());
+        if (older && here(older) && sameLine(older)) late.add(back.row);
+        for (const buy of older ? [older] : [...now.filter(here), ...now, ...bought.filter(buy => buy.start === back.start && buy.row.date <= back.row.date && sameLine(buy))]) {
+          const take = Math.min(buy.left, back.left); buy.left -= take; back.left -= take;
+        }
       }
-      return false;
+      lateScans.set(txs, { plan, length: txs.length, late });
+      return late.has(credit);
     };
-    if (lateReturn(tx)) {
-      const late = { category, matched: roundCent(-Number(tx.amount)), excess: 0, late: true };
-      shares?.set(tx, late);
-      return late;
-    }
+    // It takes its place in this window's room below all the same, so every other credit there counts exactly what it did without it.
+    const lateShare = row => ({ category, matched: roundCent(-Number(row.amount)), excess: 0, late: true });
+    if (!shares && lateReturn(tx)) return lateShare(tx);
     let room = 0;
     const credits = [];
     for (const row of txs) {
@@ -1355,13 +1360,13 @@
       if (!isFinite(amount) || amount === 0) continue;
       const cls = classifyCurrentPeriodTransaction(row, plan, classifyOpts);
       if (amount > 0) {
-        if (spentIn(row, cls)) room += amount;
+        if (spent(cls) && cls.categoryId === category) room += amount;
       } else if (cls.kind === 'refund') {
         const linked = linkedCategoryRefund(row, cls, plan, classifyOpts);
         if (linked === category) {
           const share = groupedRefundShare(row, packet, plan, classifyOpts);
           room += share ? -share.matched : amount;
-        } else if (!linked && creditCategory(row, cls) === category && (row === tx || !lateReturn(row))) credits.push(row);
+        } else if (!linked && creditCategory(row, cls) === category) credits.push(row);
       }
     }
     room = Math.max(0, roundCent(room));
@@ -1372,7 +1377,7 @@
       if (shares) {
         // One scan already ordered every eligible credit in this category.
         // Preserve the first occurrence even for a repeated row reference.
-        if (!shares.has(row)) shares.set(row, { category, matched: roundCent(take), excess: roundCent(-Number(row.amount) - take) });
+        if (!shares.has(row)) shares.set(row, lateReturn(row) ? lateShare(row) : { category, matched: roundCent(take), excess: roundCent(-Number(row.amount) - take) });
       } else if (row === tx) return { category, matched: roundCent(take), excess: roundCent(-Number(tx.amount) - take) };
     }
     return shares?.get(tx) || null;

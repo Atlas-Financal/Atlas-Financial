@@ -11095,21 +11095,18 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     const cents = Math.round(-row.amount * 100), own = linkedChargeKey(row);
     return !(own && boughtUntil(own, row.date, false) >= cents) && [...linkedChargeRefs.keys()].some(key => boughtUntil(key, row.date, true) >= cents);
   };
-  // #2624: the shop a posted credit comes from, by its payee or its bank text exactly as the purchase carries it. Only that ties a return to a
-  // purchase of an earlier period without a ledger group. A bank text that stands on purchases of several payees names no shop, and a credit in
-  // the card bank's own words (cashback, reward, statement credit, payment) is from none, whatever else it carries. Forecast gets the ids of that
-  // shop's purchases on the account, never a name.
-  // The name is normalised by the key the ledger reading already compares purchases with (spendDuplicateKey), its last part.
+  // #2624: the shop a credit comes from, by its payee and its bank text exactly as the purchase carries them. Where both rows have one, both must
+  // agree: shops share a payment service's payee, and a bank its general text. Only that ties a return to a purchase of an earlier period without a
+  // ledger group. A credit in the card bank's own words (cashback, reward, statement credit, payment) is from no shop, whatever else it carries.
+  // Forecast gets the ids of that shop's purchases, never a name. The name is normalised by the key the ledger reading compares purchases with.
   const shopText = text => (Forecast.classifyCurrentPeriodTransaction.spendDuplicateKey({ date: '-', account: '-', amount: 0, payee: text }) || '').split('|').pop();
-  const bankTexts = row => [row.originalMerchant, bankDescriptions.get(row.id)].map(shopText).filter(Boolean);
-  const shopPurchases = txs.filter(row => row && row.amount > 0 && row.atlasAccountId)
-    .map(row => ({ id: row.id, account: row.atlasAccountId, date: row.date, payee: shopText(row.displayedPayee), texts: bankTexts(row) }));
+  const shopTexts = row => [row.displayedPayee, bankDescriptions.get(row.id) || row.originalMerchant].map(shopText);
+  const shopPurchases = txs.filter(row => row && row.amount > 0).map(row => ({ id: row.id, date: row.date, texts: shopTexts(row) }));
   const returnShopIds = row => {
-    const payee = shopText(row.displayedPayee), texts = bankTexts(row);
-    if (!row.atlasAccountId || [payee, ...texts].some(text => /\b(CASH ?BACK|REWARDS?|STATEMENT CREDIT|PAYMENT|THANK YOU)\b/.test(text))) return [];
-    const named = texts.filter(text => new Set(shopPurchases.filter(buy => buy.texts.includes(text)).map(buy => buy.payee)).size === 1);
-    return shopPurchases.filter(buy => buy.account === row.atlasAccountId && buy.date <= row.date && (payee && buy.payee === payee || buy.texts.some(text => named.includes(text))))
-      .map(buy => buy.id);
+    const texts = shopTexts(row);
+    if (texts.some(text => /\b(CASH ?BACK|REWARDS?|STATEMENT CREDIT|PAYMENT|THANK YOU)\b/.test(text))) return [];
+    return shopPurchases.filter(buy => buy.date <= row.date && buy.texts.some((text, i) => text && text === texts[i])
+      && buy.texts.every((text, i) => !text || !texts[i] || text === texts[i])).map(buy => buy.id);
   };
   const unassignedCashIds = Forecast.classifyCurrentPeriodTransaction.postedUnassignedCashIds(opts.plan, {
     ...classifyPacket, observationAsOf: asOf, cardMinimumOwnership: minimumOwnership.status,
@@ -11133,7 +11130,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && row.excludeFromTotals !== true && !['transfer', 'internal-movement', 'card-payment', 'income'].includes(cls.kind)
       ? linkedChargeRefs.get(linkedChargeKey(row)) : null;
     if (!hits.length && !unlinkedRefundRefs && possibleGoalReturn(row, cls)) row.possibleGoalReturn = true;
-    const shopIds = cls.kind === 'refund' && row.pending === false && row.parentId == null && row.isGroup !== true ? returnShopIds(row) : [];
+    const shopIds = row.pending === false && row.parentId == null && row.isGroup !== true && Forecast.classifyCurrentPeriodTransaction.identifiedCategoryRefund(row, cls,
+      opts.plan, { packet: classifyPacket, currentPeriodActuals: classifyPacket }) ? returnShopIds(row) : [];
     if (shopIds.length) row.returnShopIds = shopIds;
     if (unlinkedRefundRefs) {
       row.linkedItemRefundUnresolved = true;

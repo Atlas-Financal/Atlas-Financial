@@ -5,7 +5,7 @@
  * Invented household, by hand. Pay 1,000 each period, planned 260 (groceries 200, restaurants 60), groceries 200 bought from Weekly.
  *   Dec 4 to 17, 100 of restaurants on card C: 1,000 - 200 - 100 = 700 saved.
  *   Dec 18 to 31, those 100 back: runs at 1,000 - 260 = 740, finished 1,000 - (200 - 100) = 900. Without the return 800.
- * Its purchase is found by the shop: the return carries that shop's payee or bank text, on the same account and in the same category, and fits one of its
+ * Its purchase is found by the shop: the return carries the same payee and bank text, on the same account and in the same category, and fits one of its
  * purchases (or the ledger grouped the two). A cashback, a reward, a statement credit or another shop's credit brings nothing back.
  * The card: a payment sent before the return repaid the older purchase and takes nothing off. After it nothing is owed for it, so it comes off (3.11).
  * `node test/test-return-after-its-period.js [part of a name]` */
@@ -128,8 +128,19 @@ const tests = {
     await hand([bought(40), bought(100, '11'), back()], [660, 740, 900]);
     // 150 bought at the other shop now, on the same card and paid: 200 + 150 - 100 = 250 spent, 750.
     await hand([bought(), ...sent(BILLS, 100, '15'), bought(150, '21', bistro), back(), ...sent(BILLS, 150)], [700, 740, 750]);
-    // The payee says the shop although the bank writes each entry another way.
-    await hand([bought(100, '10', { bank: 'INVDINER 0042' }), back(100, '22', { bank: 'INVDINER REFUND 9Z' })], [700, 740, 900]);
+    // The shop's own points paid 20 of it: money back from the shop, so the household paid 80: 1,000 - 200 + 20.
+    await hand([bought(), back(20)], [700, 740, 820]);
+  },
+  async 'control: a purchase already refunded, to whatever account or category, does not come back again'() {
+    // 1,000 - 200 - 100 + 100 = 800 for the period of both; the later credit finds nothing left.
+    await hand([bought(), restaurant(WEEKLY, '14', -100), back()], [800, 740, 800]);
+    await hand([bought(), restaurant(WEEKLY, '14', -100), back()], [800, 740, 800], { restart: true });
+    await hand([bought(), groceries('tdcc', '14', -100, { payee: 'Invented Diner' }), back()], [800, 740, 800]);
+    // Refunded to Weekly this period, where 100 of restaurants from another card takes it off, and once more to the card: once. 300 - 100 = 200.
+    const other = restaurant('mbna', '19', 100, { payee: 'Invented Bistro' });
+    await hand([bought(), other, restaurant(WEEKLY, '21', -100), back()], [700, 740, 800]);
+    // The same shop credits the card twice beside another shop's purchase: once as well.
+    await hand([bought(), other, back(100, '21'), back()], [700, 740, 800]);
   },
   // From here on right before the cure as well, and it has to stay so.
   async 'control: three ordinary periods, with and without the purchase'() {
@@ -164,10 +175,11 @@ const tests = {
     await hand([bought(60), bought(100, '11', { payee: 'Invented Bistro' }), back()], [640, 740, 800]);
     const names = [{ payee: 'INVMKT CA*1A2B' }, { payee: 'INVMKT REFUND 9Z' }];
     await hand([bought(100, '10', names[0]), back(100, '22', names[1])], [700, 740, 800]);
-    // One bank text on purchases of two payees names no shop. On those of one payee it does.
-    const text = { bank: 'POINT OF SALE 12' };
-    await hand([bought(100, '10', text), bought(30, '11', { ...text, payee: 'Invented Bistro' }), back(100, '22', { ...text, payee: 'Invented Pub' })], [670, 740, 800]);
-    await hand([bought(100, '10', text), back(100, '22', { ...text, payee: 'Diner refund desk' })], [700, 740, 900]);
+    // Payee and bank text have to agree. A payment service has one payee for many shops, a bank one general text.
+    const service = bank => ({ payee: 'INVENTED PAY', bank: 'INVENTED PAY *' + bank }), text = { bank: 'POINT OF SALE 12' };
+    await hand([bought(100, '10', service('DINER')), back(100, '22', service('BISTRO'))], [700, 740, 800]);
+    await hand([bought(100, '10', service('DINER')), bought(100, '11', service('BISTRO')), back(100, '22', service('DINER'))], [600, 740, 900]);
+    await hand([bought(100, '10', text), back(100, '22', { ...text, payee: 'Invented Pub' })], [700, 740, 800]);
     // Grouped in the ledger it comes back, whatever the names.
     await hand([bought(100, '10', { ...names[0], group: true }), back(100, '22', { ...names[1], group: true })], [700, 740, 900]);
     // #2687 without the shop's name stays on the low side, as before: 740 - 28.35.
