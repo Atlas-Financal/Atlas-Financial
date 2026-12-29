@@ -1624,6 +1624,8 @@
         let downOpen = 0, downThrough = '';
         // What earlier periods took off for purchases nobody has repaid yet, by the cash itself: never more than that is left for a later payment to repay.
         let stillOpen = Infinity, interestLeft = 0;
+        // #2608: what Savings sent this card without an exact match, and what it repaid of the card's goal purchases with it, for Bills' payments only.
+        const giftRepaid = new Map(), savingsUsed = new Map();
         // Not on a pay-down card: all its cash is weighed by itself.
         const charged = test => payDownOnly.has(account) ? 0 : (chargedInterest.get(account) || []).reduce((sum, row) => sum + (row.start && test(row.start) ? row.cents : 0), 0);
         const downCounted = test => ordered.reduce((sum, row) => sum + (row.accountId === account && !row.pending && byRef.has(row.ref) && periodOf(row.date) && test(periodOf(row.date))
@@ -1841,7 +1843,25 @@
           const goalRepaid = own => sortedPayments.reduce((sum, pair) => { let left = effective.get(pair);
             for (const row of [].concat(savingsMatches.get(pair) || [])) { const cents = Math.min(left, remainingCents(row)); left -= cents; if (inPeriod(row) === own) sum += cents; }
             return sum; }, 0);
-          const goalOpen = Math.max(0, billed(goals) - goalRepaid(true) - givenBack(true)), olderDue = Math.max(0, olderOpen - goalRepaid(false)
+          // It repays them first, oldest first, whatever else stands on the card. The goal's own matching and figures do not read this.
+          const gifts = goals.length || !ordered.some(row => inPeriod(row) && goalTagged(row)) ? ordered.filter(row => row.accountId === account && !row.pending && goalTagOf(row)
+            && !savingsReserved.has(row) && !billCharges.includes(row) && !heldOnBills.includes(row) && (goals.includes(row) || periodOf(row.date) < start && state.queue.includes(row))) : [];
+          const giftLeft = row => Math.max(0, remainingCents(row) - (giftRepaid.get(row) || 0)), giftNow = { own: 0, older: 0 };
+          for (const pair of gifts.length ? sortedPayments : []) {
+            const { cash: { tx: cash }, card: { tx: credit } } = pair;
+            if (!savingsLegOf(cash) || savingsMatches.has(pair) || pair.scheduled || cash === credit || [...reversalTargets.values()].includes(pair) || cash.cardMinimumNamed === true
+              || cash.minimumCategoryDebt === account || cash.savingsPostingEvidence !== 'posted' || credit.savingsPostingEvidence !== 'posted') continue;
+            const paidFor = gifts.filter(row => row.date <= cash.date && row.date <= credit.date && inTagWindow(goalTagOf(row), cash.date) && inTagWindow(goalTagOf(row), credit.date));
+            // What Bills sent before it repaid the other purchases first, and only then a gift.
+            const before = sortedPayments.reduce((sum, other) => sum + (!savingsLegOf(other.cash.tx) && other.cash.tx.date < cash.date && other.cash.tx.cardMinimumNamed !== true ? effective.get(other) : 0), 0);
+            let left = Math.min(effective.get(pair), Math.max(0, olderOpen + purchased + billed(goals) - before - giftNow.own - giftNow.older));
+            for (const row of paidFor) {
+              const cents = Math.min(left, giftLeft(row));
+              left -= cents; giftRepaid.set(row, (giftRepaid.get(row) || 0) + cents); savingsUsed.set(pair, (savingsUsed.get(pair) || 0) + cents);
+              giftNow[inPeriod(row) ? 'own' : 'older'] += cents;
+            }
+          }
+          const goalOpen = Math.max(0, billed(goals) - goalRepaid(true) - giftNow.own - givenBack(true)), olderDue = Math.max(0, olderOpen - goalRepaid(false) - giftNow.older
             // What it gives back beyond this period's purchases leaves that much less of the older ones to repay.
             - Math.max(0, refundTaken - purchased - pendingBought));
           const goalShift = goalOpen - billed(goals.filter(row => !row.pending));
@@ -1851,8 +1871,8 @@
           // One from Savings that nothing names is no cash of Bills either. It settles nothing, and it is no doubt about what Bills paid.
           const savingsOwn = pair => savingsLegOf(pair.cash.tx) && !savingsMatches.has(pair);
           const savingsPart = pair => savingsOwn(pair) && confirmedCardPaymentNote(pair, account);
-          const savingsIn = sortedPayments.reduce((sum, pair) => sum + (savingsPart(pair) ? effective.get(pair) : 0), 0);
-          const unnamedIn = sortedPayments.reduce((sum, pair) => sum + (savingsOwn(pair) ? effective.get(pair) : 0), 0) - savingsIn;
+          const savingsIn = sortedPayments.reduce((sum, pair) => sum + (savingsPart(pair) ? effective.get(pair) - (savingsUsed.get(pair) || 0) : 0), 0);
+          const unnamedIn = sortedPayments.reduce((sum, pair) => sum + (savingsOwn(pair) ? effective.get(pair) - (savingsUsed.get(pair) || 0) : 0), 0) - savingsIn;
           // Every identified payment from Bills counts, whatever their number, sizes and order. One from Weekly takes nothing off.
           const billsPairs = sortedPayments.filter(pair => householdCashLocationId(pair.cash.tx) !== WEEKLY_ACCOUNT_ID && !savingsLegOf(pair.cash.tx));
           const estimated = period.estimated || [];
