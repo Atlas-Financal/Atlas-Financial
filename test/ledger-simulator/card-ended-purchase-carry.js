@@ -118,11 +118,13 @@ async function proveUnpaidCardPurchaseCarry() {
     [30, 85, 20, 65, 0], 'the confirmed minimum payment reduces the combined target exactly once');
   assert.equal(late.line.target.priorPurchaseRemaining, 35, 'Forecast: 55 less 20');
   assert.match(late.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*>\$55<\/dd>/, 'the sheet prints them before the 20, which Paid back takes off (#2577)');
-  // #2525: the same with money back on the card in this period that nobody can place. It may have cleared the 55 already (60 back: nothing is left to
+  // #2525: the same with money back on the card in this period, alone or grouped with its purchase. It may have cleared the 55 already (60 back: nothing is left to
   // repay, right 830), so the rest of the minimum stays held and Surplus stays 840, as before: never higher. Also where 20 back leave enough (right 850).
   const back = amount => ['card', -amount, NEXT, 'credit', { payee: 'Invented Shop', original_name: 'INVENTED SHOP', category_name: 'Groceries' }];
-  for (const [rows, right] of [[[], 850], [[back(60)], 840], [[back(20)], 840]]) {
-    const seen = await read(world, NEXT_LATE, [...history, ...rows, ...latePair], { secondMinimum: 30, statement: true });
+  const group = amount => [['card', 100 - amount, '2026-09-20', 'purchase', { id: 991000, is_group_parent: true }], ['card', 100, '2026-09-20', 'purchase', { id: 991001, group_parent_id: 991000 }],
+    ['card', -amount, NEXT, 'refund', { id: 991002, group_parent_id: 991000 }]];
+  for (const [rows, right, before = history] of [[[], 850], [[back(60)], 840], [[back(20)], 840], [group(60), 840, history.slice(1)], [group(45), 840, history.slice(1)]]) {
+    const seen = await read(world, NEXT_LATE, [...before, ...rows, ...latePair], { secondMinimum: 30, statement: true });
     assert.equal(seen.view.stackSummary.surplus.amount, right, 'part-paid minimum, back on the card: ' + JSON.stringify(rows.map(row => -row[1])));
   }
 
