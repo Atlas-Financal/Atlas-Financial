@@ -5775,6 +5775,23 @@ function addFirstWordCardBillHits(input, rules, billIds, postedIdCount, eventHit
   }
 }
 
+// A plan bill that says which Lunch Money recurring item it is (`lunchMoneyRecurringId`, the item's id) and has no rule of its own is
+// paid by a posted charge linked to that item, like a bill whose rule names it (#2722). This is that rule, for this observation only: the
+// id is the tie, never a name or an amount, and every condition of such a rule still holds (one posted debit in CAD, one occurrence,
+// its account, the amount bound, no rival). A bill with any rule keeps what that rule says. Nobody is paid by guessing: an id that
+// another bill or any rule names too, or a bill the plan lists twice, gives nothing.
+function planBillItemRules(identityRules, plan) {
+  const rules = Array.isArray(identityRules) ? identityRules.filter(rule => rule && typeof rule === 'object') : [];
+  const bills = Array.isArray(plan?.bills) ? plan.bills.filter(Boolean) : [], obligations = Array.isArray(plan?.obligations) ? plan.obligations : [];
+  const itemOf = row => (['string', 'number'].includes(typeof row?.lunchMoneyRecurringId) ? String(row.lunchMoneyRecurringId).trim() : '');
+  return bills.filter(bill => /^\d+$/.test(itemOf(bill)) && typeof bill.id === 'string' && bill.id && bill.frequency !== 'once'
+    && !rules.some(rule => rule.eventId === bill.id || ruleLunchMoneyRecurringIds(rule).includes(itemOf(bill)))
+    && [...bills, ...obligations].filter(row => row?.id === bill.id || itemOf(row) === itemOf(bill)).length === 1)
+    .map(bill => ({ eventId: bill.id, ...(bill.payingAccount ? { atlasAccountId: bill.payingAccount } : {}), direction: 'debit',
+      lunchMoneyRecurringIds: [itemOf(bill)], postingDateRule: COVER_EARLY_OR_DUE_ON_OR_BEFORE_POSTING, requiredCurrency: 'cad',
+      requiredPostingEvidence: 'posted' }));
+}
+
 // The generic issuer descriptor can repeat across cards. It can disqualify
 // an unsafe claim, never identify an occurrence. Keep every competing claim
 // in the graph until its normal ambiguity checks finish (Grok Bot, #2488).
@@ -7851,12 +7868,14 @@ function observeOnce(input, capture) {
   // bill with its one recurring-link rule (recurringItemBillsFrom). This observation's copy only; live-plan serves it.
   // The packet's recurring evidence still reads the owner's own rules, so the item stays listed as unnamed there.
   const ownerIdentityRules = input.identityRules || (input.identity && input.identity.rules) || [];
+  const itemRules = planBillItemRules(ownerIdentityRules, input.data && input.data.plan);
+  if (itemRules.length) input = { ...input, identityRules: ownerIdentityRules.concat(itemRules) };
   const recurringItemBills = recurringItemBillsFrom(input.payload && input.payload.recurringItems,
-    input.identityRules || (input.identity && input.identity.rules) || [], input.data && input.data.plan, mapDoc,
+    input.identityRules || ownerIdentityRules, input.data && input.data.plan, mapDoc,
     normalized.transactions, normalized.transactionWindow);
   if (recurringItemBills.length) {
     input = { ...input,
-      identityRules: ownerIdentityRules.concat(recurringItemBills.map(x => x.rule)),
+      identityRules: (input.identityRules || ownerIdentityRules).concat(recurringItemBills.map(x => x.rule)),
       data: { ...input.data, plan: { ...input.data.plan, bills: input.data.plan.bills.concat(recurringItemBills.map(x => x.bill)) } } };
   }
   const mapped = [];
