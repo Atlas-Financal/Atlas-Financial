@@ -1113,7 +1113,7 @@ async function liveParallelReads(tasks, outerSignal) {
 // of it: the bank's own text on both sides ends in the other account's last digits, with the direction before it, on one day, for exactly
 // opposite amounts, both posted, and no second row fits either side. An equal amount alone never ties anything.
 // Returns transaction id -> the id of its other side, for both rows. Whose accounts they are is asked where the pair is used.
-const BANK_MOVE_TEXT_RE = /^(?!.*E-?\s?(?:TFR|TRANSFER))(?:.*[^A-Z])?(TO|FR|FRM|FROM)\b[\s:.#*-]*([\dX*][\dX*\s-]*)$/i;
+const BANK_MOVE_TEXT_RE = /^(?!.*\bE-?\s?(?:TFR|TRANSFER))(?:.*[^A-Z])?(TO|FR|FRM|FROM)\b[\s:.#*-]*([\dX*][\dX*\s-]*)$/i;
 function bankNamedMoves(accounts, transactions) {
   const endings = new Map(), moves = new Map(), legs = [];
   for (const account of accounts || []) {
@@ -9799,14 +9799,15 @@ function restampCardMinimumOwnership(packet, join, plan, evidence) {
 
 // #2622: both rows of a move the bank names on each side (bankNamedMoves) get what a transfer with a reference has: one reference of their
 // own and the direction. Forecast's own pairing then decides, by the rules it has for every transfer. Where it does not join the two (a bill,
-// a card note, an account that is not the household's), both rows go back to what they were.
+// a card note, an account that is not the household's), both rows go back to what they were. A move out of the Bills account is left alone:
+// around a payday Forecast reads such a transfer as the finished period's Surplus, and this small move is not that.
 function stampBankNamedMoves(txs, moves, providerIdOf) {
   if (!moves?.size) return;
   const byProviderId = new Map(txs.map(row => [String(providerIdOf(row)), row]));
   const used = new Set(txs.map(row => row.tfrReference).filter(Boolean));
   for (const [id, otherId] of moves) {
     const debit = byProviderId.get(id), credit = byProviderId.get(otherId);
-    if (!debit || !credit || moves.get(otherId) !== id || !(debit.amount > 0) || debit.tfrReference || credit.tfrReference) continue;
+    if (!debit || !credit || moves.get(otherId) !== id || !(debit.amount > 0) || debit.atlasAccountId === 'chequing-a' || debit.tfrReference || credit.tfrReference) continue;
     // Steady from one reading to the next: made from the two rows, not from their place in the list.
     const start = parseInt(crypto.hash('sha256', id + '/' + otherId).slice(0, 8), 16);
     const reference = Array.from({ length: 1000 }, (_, i) => 'ZZ' + String((start + i) % 1000).padStart(3, '0')).find(code => !used.has(code));
