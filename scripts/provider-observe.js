@@ -6596,14 +6596,19 @@ function representedEventHitGroups(input) {
     }
     for (const [id, mate] of returned) if (!billReturns.has(id)) billReturns.set(id, mate);
   }
-  // A bill of a closed day that was paid when the bank opened again stands last, by due date, bill and payment, whichever path found it: a replay
-  // from the server's own copy finds it by another one, and the strict comparison of both readings (live-plan.js) would refuse the reading.
-  const reopened = hit => rules.some(rule => rule.eventId === hit.id && rule.direction === 'debit' && rule.postingDateRule === WEEKEND_NEXT_BUSINESS_DAY
-    && isBillOrObligationEvent(input.plan, hit.id) && reopeningDueDates(hit.postingDate).includes(hit.date)
-    && !postingDateRelation(hit.date, hit.postingDate, rule, txById.get(String(hit.providerTransactionId))));
-  const place = hit => [hit.date, hit.id, ...candidateTransactionIds(hit)].map(String).join(' ');
-  const last = surviving.filter(reopened).sort((a, b) => (place(a) < place(b) ? -1 : 1));
-  if (last.length) surviving.splice(0, surviving.length, ...surviving.filter(hit => !last.includes(hit)), ...last);
+  // One order for every settled or doubtful bill, whichever path found it: after the salaries, which keep the order they have, by the place of its
+  // payment in the reading, then its due date and its name; one without a payment stands last. A replay from the server's own copy can find a bill by
+  // another path, and the strict comparison of both readings (live-plan.js) would refuse the reading for the order alone (#2741).
+  const placeOf = new Map((input.transactions || []).map((tx, index) => [String(tx && tx.providerTransactionId), index]));
+  const place = hits => Math.min(Infinity, ...hits.flatMap(candidateTransactionIds).map(id => placeOf.get(String(id)) ?? Infinity));
+  const inOneOrder = (list, hitsOf) => {
+    const isBill = row => isBillOrObligationEvent(input.plan, row.id), bills = list.filter(isBill)
+      .map(row => ({ row, at: place(hitsOf(row)), name: row.date + ' ' + row.id }));
+    bills.sort((a, b) => (a.at !== b.at ? (a.at < b.at ? -1 : 1) : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    list.splice(0, list.length, ...list.filter(row => !isBill(row)), ...bills.map(({ row }) => row));
+  };
+  inOneOrder(surviving, hit => [hit]);
+  inOneOrder(ambiguous, group => group.hits || []);
   // The claims that settled nothing (neither their payment nor their due date is settled by another one), where the window alone would not make them.
   const keysOf = hit => [hit.id + '@' + hit.date, ...candidateTransactionIds(hit).map(String)], settledBy = new Set(surviving.flatMap(keysOf));
   const openAnswers = [...eventHits.values()].flat().flatMap(hit => {
