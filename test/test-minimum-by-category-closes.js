@@ -37,7 +37,7 @@ const back = (date, cents) => [{ acct: 'chequing-a', date, cents: -cents, cat: '
   { acct: 'triangle', date, cents, cat: 'Transfer', payee: 'PAYMENT REVERSED', from: at(date, 8) }];
 
 // The household lives the last evening, then `days` of the next period. What each save answers, and the close it wrote.
-async function live(rows, { days = ['2026-10-02', '2026-10-05'], own = ['triangle'], period = PERIOD, evening = LAST, due, emeraldDue, opening = 6000 } = {}) {
+async function live(rows, { days = ['2026-10-02', '2026-10-05'], own = ['triangle'], period = PERIOD, evening = LAST, due, emeraldDue, opening = 6000, restart = false } = {}) {
   H.OPEN['chequing-a'] = opening;
   const world = rowsFor({ drop: e => e.kind === 'cardpay' && own.includes(e.econ.card),
     rows: () => [{ acct: 'chequing-b', date: '2026-09-25', cents: 82000, from: at('2026-09-25', 8) }, ...rows] });
@@ -46,6 +46,7 @@ async function live(rows, { days = ['2026-10-02', '2026-10-05'], own = ['triangl
   const step = (day, hour) => [H.iso(at(day, hour)), H.snapshot(world, at(day, hour) - 600000)];
   for (const session of [pressed, timed]) await session.refresh(household(due, emeraldDue), ...step(evening, 21));
   for (const day of days) {
+    if (restart) for (const session of [pressed, timed]) session.restart();
     const r = await pressed.refresh(household(due, emeraldDue), ...step(day, 12));
     answers[0].push(r.cap.map(c => c.closing).join());
     const page = reading(r.data, driver.advise(r.data));
@@ -129,6 +130,13 @@ const tests = {
     assert.deepEqual([r.closes, r.pages, r.next], [[[1960], [1960]], [1948, 1960], [83, 83]]);
     const later = await live([sent(EARLY, 1200), got(EARLY, 1200), ...back('2026-10-06', 1200)], { days: ['2026-10-02', '2026-10-07'] });
     assert.deepEqual([later.closes, later.pages], [[[1948], [1948]], [1948, 1948]]);
+  },
+  async 'a minimum nobody paid rolls over, also when the server restarts before every reading'() {
+    // 1,948 + 12 = 1,960 is saved, the page shows the 12 held until then, and the next period holds it: 95 - 12 = 83.
+    for (const restart of [false, true]) {
+      const r = await live([], { days: ['2026-10-02', '2026-10-05', '2026-10-07'], restart });
+      assert.deepEqual([r.closes, r.pages, r.next], [[[1960], [1960]], [1948, 1960, 1960], [83, 83, 83]], 'restart ' + restart);
+    }
   },
   async 'a purchase sorted as a minimum payment by mistake pays no minimum and is not lost'() {
     // 40 of groceries more: 1,948 - 40 = 1,908.

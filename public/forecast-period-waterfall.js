@@ -1190,9 +1190,9 @@
         if (!part.outsideCents || part.early || part.debitDate < window.start || part.debitDate > window.end) continue;
         const matches = bills.filter(b => b.id === part.obligationId && (b.scheduledDate || b.date) === part.scheduledDate);
         const bill = matches[0];
-        // Part of it was sent before its statement and is still owing: what paid the rest is given back all the same.
+        // Part of it was sent before its statement and is still owing, or rolled over (OD-055): what paid the rest is given back all the same.
         const met = matches.length === 1 && (bill.status === 'PAID' ? bill.remaining === 0 : coverage.minimumCoverage.some(row => row.sentWhole
-          && row.obligationId === bill.id && row.scheduledDate === part.scheduledDate));
+          && row.obligationId === bill.id && row.scheduledDate === part.scheduledDate) || rolledOf(coverage, bill) > 0);
         if (!met || !bill.minimumCoverage?.paymentIds?.includes(payment.id)) continue;
         const minimum = parts.cardMinimums.find(row => row.debtId === part.account);
         if (!minimum) continue;

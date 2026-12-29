@@ -79,7 +79,8 @@ const tests = {
     await finished([M, restaurant('tdcc', '19', 150), groceries('tdcc', '27', -120), ...sent(WEEKLY, 42)], 628);
   },
   async 'more than the minimum from Weekly, and part from Weekly and part from Bills'() {
-    await finished([M, B, back(), ...sent(WEEKLY, 150)], 628);
+    // The 42 due Nov 30 was never paid and rolled on (OD-055, #2719): of the 150 it takes its 42 as well, 670 - 42 - 42 = 586.
+    await finished([M, B, back(), ...sent(WEEKLY, 150)], 586);
     await finished([M, B, back(), ...sent(WEEKLY, 20, '23'), ...sent(BILLS, 22)], 628);
   },
   async 'equal rows: two purchases, two returns'() {

@@ -25,6 +25,8 @@ const paid = (amount, date, card = CARD) => (card === LINE
   ? [['TO', BILLS, amount], ['FR', LINE, -amount]].map(([way, account, cents]) => row(date, account, cents, 'Transfer', { payee: 'EF' + date.slice(8) + '9 TFR-' + way + ' 7654321' }))
   : [row(date, BILLS, amount, 'Transfer', { payee: 'AB123 TFR-TO C/C', notes: 'card payment: ' + NAME[card] }), row(date, card, -amount, 'Transfer', { payee: 'PAYMENT - THANK YOU' })]);
 const bought = (amount, date = '2026-12-20') => row(date, CARD, amount);
+// The same payment out of Savings or the everyday account.
+const from = (account, rows) => rows.map(tx => (tx.account === BILLS ? { ...tx, account } : tx));
 const statement = (day, minimum) => ({ scheduledDate: day, dueDate: day, minimum, currency: 'cad', confidence: 'confirmed' });
 const minimum = (known, o = {}) => { const day = o.due || '2026-12-30', { due, ...rest } = o;
   return { id: 'minimum', label: 'Invented minimum', debtId: CARD, effect: 'payment', frequency: 'monthly', day: Number(day.slice(8)), firstDue: day, lastDue: day, amount: 37,
@@ -112,6 +114,7 @@ const next = known => minimum(known, { id: 'next', due: '2027-01-12', amount: 30
 const line = minimum(false, { debtId: LINE, confidence: 'confirmed' });
 const cashLine = { id: 'line', label: 'Invented line', debtId: LINE, effect: 'capitalise', nonCash: true, frequency: 'monthly', day: 30, firstDue: '2026-12-30', lastDue: '2026-12-30', amount: 37,
   cashPayment: 37, cashLabel: 'Invented minimum', cashDay: 30, cashFirstDue: '2026-12-30', cashLastDue: '2026-12-30', payingAccount: BILLS, confidence: 'confirmed' };
+const DEC = '2026-12-30', JAN = '2027-01-04', KEPT = [[776, 813], [813, 850], [813, 850]];
 const interest = row('2026-12-22', CARD, 5, 'Uncategorised', { payee: 'INTEREST CHARGES' });
 const MORE = [
   ...[true, false].flatMap(known => { const one = [minimum(known)], two = [minimum(known), minimum(known, { id: 'other', debtId: OTHER, amount: 20 })]; return [
@@ -128,8 +131,23 @@ const MORE = [
     ['a payment of unknown source on the card', one, paid(37, '2026-12-30').slice(1), known ? [WAITS, [813, 850], [813, 850]] : [WAITS, 850, 850]],
     // 37 of the 67 is paid: 30 is still owed.
     ['two of one card in one period, 37 paid late', [minimum(known), minimum(known, { id: 'first', due: '2026-12-22', amount: 30 })], paid(37, '2027-01-04'), [[783, 850], [783, 813], [820, 850]]],
+    // 37 left Bills for another card on Dec 30, 1,000 - 150 - 37 = 813, and this card's 37 is still owed. Until the period ends both are held: 776.
+    ['the payment names another card', one, paid(37, DEC, OTHER), KEPT],
+    ['the payment names another card, which shows nothing', one, paid(37, DEC, OTHER).slice(0, 1), KEPT],
+    ['the payment names another card, 37 bought on that one', one, [row('2026-12-20', OTHER, 37), ...paid(37, DEC, OTHER)], KEPT],
+    ['the payment names no card and no card shows it', one, [{ ...paid(37, DEC)[0], notes: undefined }], KEPT],
+    ['two cards roll, 37 names the other one with 20 due', two, paid(37, JAN, OTHER), [[793, 850], [776, 813], [813, 850]]],
+    ['two cards, 37 names the other one inside', two, paid(37, DEC, OTHER), KEPT],
+    // Savings takes nothing from Bills. The everyday account does: that is the period's own income (3.7).
+    ['Savings inside', one, from('savings', paid(37, DEC)), [850, 850, 850]],
+    ['Savings late', one, from('savings', paid(37, JAN)), [[813, 850], 850, 850]],
+    ['Savings 20 inside, 17 late', one, [...from('savings', paid(20, DEC)), ...paid(17, JAN)], [[833, 850], 833, 850]],
+    ['20 inside, Savings 17 late', one, [...paid(20, DEC), ...from('savings', paid(17, JAN))], [[813, 830], 850, 850]],
+    ['the everyday account late', one, from(WEEKLY, paid(37, JAN)), [[813, 850], 813, 850]],
     ['two of one card in one period, never paid', [minimum(known), minimum(known, { id: 'first', due: '2026-12-22', amount: 30 })], [], [[783, 850], [783, 850], [783, 850]]],
   ].map(([name, ...rest]) => [name + (known ? ', statement' : ', planned'), ...rest]); }),
+  // 80 bought in January holds the 37 that rolled there as well: 1,000 - 150 - 80 = 770, and nothing is left of it afterwards.
+  ['80 bought in the next period, planned', [minimum(false)], [row('2027-01-04', CARD, 80)], [[813, 850], 770, 850]],
   ['a new planned minimum, the old one paid', [minimum(false), next(false)], paid(37, '2027-01-04'), [[813, 850], [783, 813], [820, 850]]],
   ...[['', line], [', cash leg', cashLine]].flatMap(([form, own]) => [
     ['paid inside', paid(37, '2026-12-30', LINE), [813, 850, 850]],
@@ -137,6 +155,7 @@ const MORE = [
     ['dated by the bank on payday', paid(37, '2027-01-01', LINE), [[813, 850], 813, 850]],
     ['20 paid inside, 17 late', [...paid(20, '2026-12-30', LINE), ...paid(17, '2027-01-04', LINE)], [[813, 830], 833, 850]],
     ['a payment of unknown source on the line', paid(37, '2026-12-30', LINE).slice(1), [WAITS, 850, 850]],
+    ['Savings late', from('savings', paid(37, JAN, LINE)), [[813, 850], 850, 850]],
     ['a payment that names nobody', paid(37, '2026-12-30', LINE).slice(0, 1), [[776, ...WAITS.slice(1)], 850, 850]],
   ].map(([name, rows, want]) => ['line of credit' + form + ', ' + name, [own], rows, want])),
 ];
@@ -165,12 +184,40 @@ async function seenLate([name, seen, posts, december, january], [kind, one, card
   for (const day of ['2027-01-10', '2027-01-19']) got.push(await shown(at(day), day, PERIODS[1], await books[0].records()));
   assert.deepEqual(got, january, label + ', the next period');
 }
+// The statement shows up on Jan 6, after December was saved, and asks another amount. December stays; January holds and pays what is left of it.
+// [what it asks, rows, December, January while it runs, January finished]
+const LATER = [['45, never paid', 45, [], 850, 805, 850], ['45, paid Jan 10', 45, paid(45, '2027-01-10'), 850, 805, 805], ['30, never paid', 30, [], 850, 820, 850],
+  ['45, 37 paid inside', 45, paid(37, DEC), 813, 842, 850], ['45, 37 paid inside, 8 on Jan 10', 45, [...paid(37, DEC), ...paid(8, '2027-01-10')], 813, 842, 842],
+  ['30, 37 paid inside', 30, paid(37, DEC), 813, 850, 850], ['45, 20 paid inside, 25 on Jan 10', 45, [...paid(20, DEC), ...paid(25, '2027-01-10')], 830, 825, 825]];
+async function statementAfterTheSave([name, amount, rows, december, running, finished]) {
+  const world = day => ({ rows, minimums: [day < '2027-01-06' ? minimum(false) : { ...minimum(false), statementOccurrences: [statement(DEC, amount)] }] }), books = [archive(), archive()];
+  for (const day of ['2027-01-01', '2027-01-05', '2027-01-08']) await saveBoth(world(day), PERIODS[0], day, books);
+  const got = [await shown(world('2027-01-14'), '2027-01-14', PERIODS[1], await books[0].records())];
+  for (const day of ['2027-01-15', '2027-01-19']) await saveBoth(world(day), PERIODS[1], day, books);
+  for (const book of books) got.push(...await closes(book, PERIODS[0]), ...await closes(book, PERIODS[1]));
+  assert.deepEqual(got, [running, december, finished, december, finished], 'the statement after the save asks ' + name);
+}
+// Without any rule about minimums: pay and Budget, less what was bought, less what left for each card beyond what was bought on it and not repaid yet.
+function whatLeft(rows) {
+  const open = {};
+  return PERIODS.map(period => 850 - [CARD, OTHER, LINE].reduce((cost, card) => {
+    const inside = rows.filter(tx => tx.date >= period.start && tx.date <= period.end), sum = list => list.reduce((total, tx) => total + tx.amount, 0);
+    const spent = sum(inside.filter(tx => tx.account === card && !/PAYMENT|TFR/.test(tx.payee || '')));
+    const sent = sum(inside.filter(tx => [BILLS, WEEKLY].includes(tx.account) && (/7654321/.test(tx.payee) ? LINE : /Cash Back/.test(tx.notes) ? OTHER : CARD) === card));
+    const owed = (open[card] || 0) + spent;
+    open[card] = Math.max(0, owed - sent);
+    return cost + spent + Math.max(0, sent - owed);
+  }, 0));
+}
 async function run(only, part = [0, 1]) {
   const list = [...[true, false].flatMap(known => Object.entries(CASES).map(([name, [rows, want]]) => [name + (known ? ', statement' : ', planned'), [minimum(known)], rows, want])), ...MORE];
   const wrong = [];
   for (const [i, [name, minimums, rows, want]] of list.entries()) {
     if (only && !name.includes(only) || i % part[1] !== part[0]) continue;
     const got = await play({ rows, minimums });
+    // The sum over the periods on its own: what was saved takes off everything that really left, once. A period that waits has no figure.
+    const left = whatLeft(rows), sum = list => list.reduce((total, value) => total + value, 0), saved = got.map((row, n) => (row[2] === 'none' ? left[n] : row[2]));
+    if (sum(saved) !== sum(left)) wrong.push(name + '\n    saved in all ' + sum(saved) + ', what really left makes it ' + sum(left));
     if (JSON.stringify(got) !== JSON.stringify(want.map(all))) wrong.push(name + '\n    by hand ' + JSON.stringify(want.map(all)) + '\n    shown   ' + JSON.stringify(got));
   }
   if (!only && part[0] === 0) for (const own of [minimum(true), minimum(false), line]) assert.deepEqual(await proofGoneAfterTheSave(own), [850, 850], 'the proof is gone after the save');
@@ -178,9 +225,10 @@ async function run(only, part = [0, 1]) {
   for (const [i, kind] of kinds.entries()) for (const row of SEEN) if (!only && i % part[1] === part[0]) {
     try { await seenLate(row, kind); } catch (error) { wrong.push(error.message); }
   }
+  for (const [i, row] of LATER.entries()) if (!only && i % part[1] === part[0]) { try { await statementAfterTheSave(row); } catch (error) { wrong.push(error.message); } }
   assert.equal(wrong.length, 0, wrong.length + ' wrong:\n' + wrong.join('\n'));
   console.log('an unpaid minimum rolls over once, and its period is saved: all by hand');
 }
 module.exports.run = run;
-// Half of the cases; the other half is test-unpaid-minimum-rolls-over-2.js.
-if (require.main === module) run(process.argv[2], process.argv[2] ? undefined : [0, 2]).catch(error => { console.error(error.message); process.exitCode = 1; });
+// A third of the cases; the others are in test-unpaid-minimum-rolls-over-2.js and -3.js.
+if (require.main === module) run(process.argv[2], process.argv[2] ? undefined : [0, 3]).catch(error => { console.error(error.message); process.exitCode = 1; });
