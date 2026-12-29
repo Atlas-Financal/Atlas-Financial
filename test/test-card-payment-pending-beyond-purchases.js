@@ -82,7 +82,8 @@ function read(rows, opts = {}) {
   // Over the end of a period, through the real refresh and the real save, by both savers. By hand, Sep 18 to Oct 1: pay 3,100, bills 250,
   // minimums 82, groceries 820: 1,948. Next period 95. 40 sent on Oct 1 to a card that asks 12: 28 beyond it, 1,920; its 12 already paid:
   // all 40, 1,908. The last figure of each line is the one saved close; `by` is the first reading that has it: none while the bank still shows the payment as pending, and without a link
-  // to a posted copy not in the first 24 hours after it went (#2518, as for a sent e-transfer). Until then the page keeps the period as it was on Oct 1.
+  // to a posted copy not in the first 24 hours after it went (#2518, as for a sent e-transfer). Until then the page keeps the period as it was on Oct 1,
+  // also after a payment has only vanished, as it does for an e-transfer.
   driver.setMap(H.accountMap);
   const PERIOD = { start: '2026-09-18', end: '2026-10-01' }, groceries = { acct: 'chequing-b', date: '2026-09-25', cents: 82000, from: at('2026-09-25', 8) };
   const payment = extra => ({ acct: 'chequing-a', date: '2026-10-01', cents: 4000, cat: 'Transfer', payee: 'TR123 TFR-TO C/C', notes: 'card payment: Triangle Mastercard', ...extra });
@@ -92,11 +93,11 @@ function read(rows, opts = {}) {
   const over = [
     // name, saver, the minimum's own payment left out, rows, the period on Oct 1, 2, 3 and 8, the next one on Oct 3, saved, by
     ['minimum open, posts with its old date', 'refresh', unpaid, [waiting(), posts()], [1920, 1920, 1920, 1920], 95, 1920, '2026-10-03'],
-    ['minimum open, both copies a day apart without a link', 'refresh', unpaid, [waiting({ date: '2026-09-30', from: at('2026-09-30', 8), until: at('2026-10-06', 8) }),
+    ['minimum open, both copies a day apart without a link', 'refresh', unpaid, [waiting({ date: '2026-09-30', from: at('2026-09-30', 8) }),
       payment({ id: 9202, plaid: 'S9', from: at('2026-10-01', 8) })], [1920, 1920, 1920, 1920], 95, 1920, '2026-10-08'],
     ['minimum paid, posts in the next period', 'refresh', undefined, [waiting(), posts({ date: '2026-10-02' })], [1908, 1908, 1948, 1948], 95 - 40, 1948, '2026-10-03'],
     ['minimum paid, posts in the next period', 'timed', undefined, [waiting(), posts({ date: '2026-10-02' })], [1908, 1908, 1948, 1948], 95 - 40, 1948, '2026-10-03'],
-    ['minimum paid, gone again', 'timed', undefined, [waiting()], [1908, 1908, 1948, 1948], 95, 1948, '2026-10-08'],
+    ['minimum paid, gone again', 'timed', undefined, [waiting()], [1908, 1908, 1908, 1948], 95, 1948, '2026-10-08'],
   ];
   for (const [name, saver, drop, added, hands, next, close, by] of over) {
     const rows = rowsFor({ drop, rows: () => [groceries, ...added] }), shared = { rows: [], picture: null }, session = driver.session(shared);
