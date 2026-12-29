@@ -14,7 +14,7 @@ const ACCOUNT = 'id name display_name institution_name institution type subtype 
 const CATEGORY = 'id name display_name is_income exclude_from_totals exclude_from_budget is_group is_group_parent archived is_archived group_id'.split(' ');
 // Keep the recurring source identity already consumed by the observer. Dropping
 // it changes replay evidence and defeats exact-input Forecast reuse.
-const TRANSACTION = 'id account_id plaid_account_id manual_account_id date amount currency payee original_name originalName notes note external_id externalId pending_transaction_id pendingTransactionId plaid_id plaidId plaidTransactionId plaidPendingTransactionId is_group is_group_parent has_children parent_id group_parent_id recurring_id is_pending status kind mcc plaid_mcc category_id category_name categoryName is_income exclude_from_totals exclude_from_budget contradictoryEvidence confirmedSettlement atlasNamedMove'.split(' ');
+const TRANSACTION = 'id account_id plaid_account_id manual_account_id date amount currency payee original_name originalName notes note external_id externalId pending_transaction_id pendingTransactionId plaid_id plaidId plaidTransactionId plaidPendingTransactionId is_group is_group_parent has_children parent_id group_parent_id recurring_id is_pending status kind mcc plaid_mcc category_id category_name categoryName is_income exclude_from_totals exclude_from_budget contradictoryEvidence confirmedSettlement'.split(' ');
 const WINDOW = 'startDate endDate complete hasMore truncated'.split(' ');
 const PENDING = [...WINDOW, 'basis'];
 function pick(row, fields) {
@@ -182,6 +182,8 @@ function transaction(row, fetchedAt) {
   // A replay can use the observer's pending absence only on the exact reading
   // it came from. The same stamp on another evidence date never qualifies.
   if (out.is_pending === true && row.atlasPendingAbsentAt === fetchedAt) out.atlasPendingAbsentAt = fetchedAt;
+  // #2622: the other side of a move the bank names on both rows (provider-observe markBankNamedMoves). The account digits stay out.
+  if (typeof row.atlasNamedMove === 'string') out.atlasNamedMove = row.atlasNamedMove;
   if (Object.hasOwn(row, 'children')) {
     if (!Array.isArray(row.children)) throw new Error('observation-input-invalid');
     out.children = row.children.map(child => pick(child, CHILD_ACCOUNT));
