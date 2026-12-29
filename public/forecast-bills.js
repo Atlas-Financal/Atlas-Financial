@@ -458,8 +458,8 @@
         due: due / 100, status: row.status, paymentIds: row.paymentIds.slice(), trust: 'calculated' } };
   }
 
-  // The card ledger's carried lines (an unpaid remainder of the pay period just closed, rolled once into the
-  // current one) as events: one event per line, worth the carried amount, dated as-of (it is past due), estimated,
+  // The card ledger's carried lines (what is still unpaid of a minimum of an earlier pay period, rolled on at each close
+  // until it is paid, held in the current one only) as events: one event per line, worth the carried amount, dated as-of (it is past due), estimated,
   // labelled "carried from" its original date. Like any card minimum, what this period's payments put toward it is
   // the ledger's coverage of that line (coveredCardMinimum): the walks take only the uncovered remainder out
   // (withCoveredCardMinimums), and the Bills row keeps the carried amount planned with the paid part as actual, so

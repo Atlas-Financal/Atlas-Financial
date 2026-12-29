@@ -133,6 +133,7 @@ const tests = {
   },
   async 'a minimum nobody paid rolls over, also when the server restarts before every reading'() {
     // 1,948 + 12 = 1,960 is saved, the page shows the 12 held until then, and the next period holds it: 95 - 12 = 83.
+    await live([], { days: ['2026-10-02'] }); // the first reading of a process may be dropped (see above): not one of these
     for (const restart of [false, true]) {
       const r = await live([], { days: ['2026-10-02', '2026-10-05', '2026-10-07'], restart });
       assert.deepEqual([r.closes, r.pages, r.next], [[[1960], [1960]], [1948, 1960, 1960], [83, 83, 83]], 'restart ' + restart);
