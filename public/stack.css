@@ -271,11 +271,12 @@ html.stack-view .stack-root .stack-waterfall .wf-slab.neg {
   html.stack-view .stack-root .stack-credit-go { transition:scale .18s; }
   html.stack-view .stack-root summary:active .sc-go,
   html.stack-view .stack-root .stack-credit-head:active .stack-credit-go { scale:.89; }
-  html.stack-view .stack-root .stack-credit-exp,
   html.stack-view .stack-root .sc-chev,
   html.stack-view .stack-root .stack-chev { transition-timing-function:cubic-bezier(.21,.82,.27,1.045); }
   /* stack-shell.js (slideCard) moves an opening or closing card; its rows stay drawn while it closes. */
-  html.stack-view .sc-card.is-sliding { overflow:hidden; overflow:clip; }
+  html.stack-view .stack-root .stack-credit-exp { transition:none; }
+  html.stack-view .stack-root .stack-credit.is-sliding .stack-credit-exp { grid-template-rows:1fr; }
+  html.stack-view .stack-root .is-sliding { overflow:hidden; overflow:clip; }
   html.stack-view .sc-card.is-sliding:not([open])::details-content { content-visibility:visible; }
 }
 @media (prefers-reduced-motion: reduce) {

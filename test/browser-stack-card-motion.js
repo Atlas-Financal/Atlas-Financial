@@ -4,6 +4,7 @@
  *
  *   1. Opening and closing a card moves from the height on screen to the browser's own height, turns round where it is when
  *      pressed again, survives a redraw, a held card and the keyboard, and leaves no class, style or animation behind.
+ *      The large figure grows from its place and size on screen to its new one, and back; its text is final at once.
  *      The page never scrolls. With reduced motion nothing moves. The stylesheet does not rely on interpolate-size,
  *      which iPhone Safari lacks.
  *   2. A period change: from the first moment, and on every frame of the movement, each printed figure is the chosen
@@ -40,12 +41,17 @@ async function open(browser, { reduce = false, width = 390 } = {}) {
   await page.waitForSelector('#stack-root .sc-budget');
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate(() => {
-    window.card = () => document.querySelector('.sc-budget');
+    window.subject = '.sc-budget'; // the card under test: Credit takes the same movement
+    window.card = () => document.querySelector(subject);
+    window.head = () => card().querySelector('summary, .stack-credit-head');
+    window.isOpen = () => card().matches('[open], .is-open');
+    window.figure = () => { const r = document.createRange(), c = card().getBoundingClientRect(); r.selectNodeContents(card().querySelector('.sc-f, .stack-credit-figure'));
+      const l = r.getClientRects()[0]; return [l.left - c.left, l.top - c.top, l.height]; };
     window.height = () => card().getBoundingClientRect().height;
-    window.press = () => card().querySelector('summary').click();
+    window.press = () => head().click();
     window.frame = () => new Promise(resolve => requestAnimationFrame(resolve));
     window.rest = async () => { await frame(); await frame(); while (document.getAnimations().length) await frame(); await frame(); };
-    window.left = () => ({ cls: card().className, style: card().getAttribute('style'), moving: card().getAnimations({ subtree: true }).length });
+    window.left = () => ({ cls: card().className.replace(' is-open', ''), style: card().getAttribute('style'), moving: card().getAnimations({ subtree: true }).length });
     // Holds the movement at a moment, so that what is measured does not depend on the speed of the machine.
     window.holdAt = async ms => { await frame(); await frame(); for (const a of document.getAnimations()) { a.pause(); a.currentTime = ms; } };
     window.go = () => { for (const a of document.getAnimations()) a.play(); };
@@ -58,29 +64,32 @@ async function open(browser, { reduce = false, width = 390 } = {}) {
   try {
     console.log('1. Opening and closing a card');
     ok(!/interpolate-size/.test(fs.readFileSync(path.join(root, 'public/stack.css'), 'utf8')), 'the movement does not rely on interpolate-size');
-    {
+    for (const subject of ['.stack-credit', '.sc-budget']) {
       const { page, errors } = await open(browser);
+      await page.evaluate(subject => { window.subject = subject; }, subject);
+      console.log(`  ${subject}`);
       const r = await page.evaluate(async () => {
-        const out = { y0: scrollY, closed: height(), clean: left() };
+        const out = { figClosed: figure(), y0: scrollY, closed: height(), clean: left() };
         press();
-        out.openAtOnce = card().open;
-        out.text = card().querySelector('summary').innerText;
-        await holdAt(0); out.start = height();
-        await holdAt(100); out.mid = height(); out.midClass = card().className;
+        out.openAtOnce = isOpen();
+        out.text = head().innerText;
+        await holdAt(0); out.start = height(); out.figStart = figure();
+        await holdAt(100); out.mid = height(); out.figMid = figure(); out.midClass = card().className;
         go(); await rest();
-        out.opened = height(); out.afterOpen = left(); out.textAfter = card().querySelector('summary').innerText;
-        out.aria = card().querySelector('summary').getAttribute('aria-expanded');
-        press(); await holdAt(100); out.closing = height(); out.closedAtOnce = !card().open;
-        out.rows = card().querySelector('.sc-list').checkVisibility({ contentVisibilityAuto: true });
+        out.opened = height(); out.figOpen = figure(); out.afterOpen = left(); out.textAfter = head().innerText;
+        out.aria = head().getAttribute('aria-expanded');
+        press(); await holdAt(0); out.figBack = figure(); await holdAt(100); out.closing = height(); out.figClosing = figure(); out.closedAtOnce = !isOpen();
+        const list = card().querySelector('.sc-list, .stack-credit-list');
+        out.rows = list.checkVisibility({ contentVisibilityAuto: true }) && list.parentElement.getBoundingClientRect().height > 0;
         // Pressed again in mid-movement: it turns round from where it is.
-        press(); await holdAt(0); out.turned = height();
+        press(); await holdAt(0); out.turned = height(); out.figTurned = figure();
         go(); await rest(); out.reopened = height();
-        press(); await rest(); out.reclosed = height(); out.afterClose = left();
+        press(); await rest(); out.reclosed = height(); out.figReclosed = figure(); out.afterClose = left();
         // Two presses within one frame are no movement.
-        press(); press(); await frame(); await frame(); out.twice = { ...left(), height: height(), open: card().open };
+        press(); press(); await frame(); await frame(); out.twice = { ...left(), height: height(), open: isOpen() };
         // Many presses, faster than the movement.
         for (let i = 0; i < 9; i++) { press(); await frame(); await frame(); await frame(); }
-        await rest(); out.many = { ...left(), height: height(), open: card().open };
+        await rest(); out.many = { ...left(), height: height(), open: isOpen() };
         press(); await rest(); out.y1 = scrollY;
         return out;
       });
@@ -88,6 +97,11 @@ async function open(browser, { reduce = false, width = 390 } = {}) {
       ok(r.openAtOnce && r.closedAtOnce, 'the card itself opens and closes at the press, without waiting for the movement');
       ok(near(r.start, r.closed), 'the movement starts at the height that was on screen', JSON.stringify([r.closed, r.start]));
       ok(r.mid > r.closed + 40 && r.mid < r.opened - 5 && /is-sliding/.test(r.midClass), 'and passes through heights in between', JSON.stringify([r.closed, r.mid, r.opened]));
+      const at = (a, b, by = 1) => a.every((v, i) => near(v, b[i], by));
+      ok(at(r.figStart, r.figClosed) && at(r.figBack, r.figOpen) && at(r.figTurned, r.figClosing, 2) && at(r.figReclosed, r.figClosed),
+        'the figure starts where and as large as it was seen: opening, closing and turned round', JSON.stringify(r));
+      ok(r.figMid[2] > r.figClosed[2] + 2 && r.figMid[2] < r.figOpen[2] - 2 && r.figMid[1] + r.figMid[2] < r.mid - 38,
+        'it grows in between and is never cut off by the card below', JSON.stringify([r.figClosed, r.figMid, r.figOpen]));
       ok(r.text === r.textAfter, 'the head prints its final figures from the first moment');
       ok(r.aria === 'true', 'the head says it is expanded');
       ok(r.closing < r.opened - 40 && r.closing > r.closed + 5 && r.rows, 'closing moves too, with the rows still drawn', JSON.stringify([r.opened, r.closing, r.closed]));
@@ -98,6 +112,7 @@ async function open(browser, { reduce = false, width = 390 } = {}) {
       }
       ok(!r.twice.open && near(r.twice.height, r.closed) && r.many.open && near(r.many.height, r.opened), 'the end state is the last press');
       ok(r.y1 === r.y0, 'the page did not scroll');
+      if (subject === '.stack-credit') { assert.deepEqual(errors, []); await page.close(); continue; }
 
       const redraw = await page.evaluate(async () => {
         const out = {};
@@ -106,10 +121,13 @@ async function open(browser, { reduce = false, width = 390 } = {}) {
         StackBlocks.register('probe', () => {}); // a redraw of the whole page, as a refresh does
         out.replaced = card() !== old; out.open = card().open; out.fresh = left(); out.height = height();
         await rest(); out.after = height(); out.oldClean = !old.classList.contains('is-sliding');
+        // A redraw between the press and the first frame of the movement.
+        press(); const second = card(); StackBlocks.register('probe', () => {}); await rest(); out.oldClean = out.oldClean && !second.classList.contains('is-sliding') && left().moving === 0;
+        if (!card().open) { press(); await rest(); }
         press(); await rest(); out.closes = !card().open;
         return out;
       });
-      ok(redraw.replaced && redraw.open && near(redraw.height, r.opened) && redraw.fresh.moving === 0 && near(redraw.after, r.opened) && redraw.closes,
+      ok(redraw.replaced && redraw.open && near(redraw.height, r.opened) && redraw.fresh.moving === 0 && near(redraw.after, r.opened) && redraw.closes && redraw.oldClean,
         'a refresh in mid-movement draws the card open and at rest', JSON.stringify(redraw));
 
       await page.locator('.sc-budget > summary').focus();
@@ -183,7 +201,7 @@ async function open(browser, { reduce = false, width = 390 } = {}) {
         document.querySelector('[data-stack-now]').click(); await watch(now, 30);
         await rest();
         const row = document.querySelector('[data-stack-chips]').getBoundingClientRect(), chip = document.querySelector('[aria-pressed="true"]').getBoundingClientRect();
-        return { wrong, seen, moved, chip: chip.left >= row.left && chip.right <= row.right, left: document.querySelectorAll('.is-sliding').length };
+        return { wrong, seen, moved, chip: chip.left >= row.left && chip.right <= row.right, left: document.querySelectorAll('.is-sliding, .is-centring').length };
       }, { keys, truth });
       ok(new Set(keys.map(key => truth[key].replace(/@.*/, ''))).size === keys.length, `${width}px: each period prints its own figures (${keys.length} periods)`);
       ok(r.wrong.length === 0, `${width}px: on ${r.seen} looks during the movement every figure was the chosen period's`, JSON.stringify(r.wrong[0]));

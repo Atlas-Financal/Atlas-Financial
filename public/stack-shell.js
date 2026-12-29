@@ -586,7 +586,7 @@ try {
       if (pressed) pressed.focus({ preventScroll: true });
       if (pressed && motion) motion();
     });
-    el.addEventListener('click', slideCard);
+    el.addEventListener('click', slideCard, true); // before the Credit card's own listener changes it
     el.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || !event.target.closest('#' + CASH_EVIDENCE_ID)) return;
       event.preventDefault();
@@ -601,7 +601,7 @@ try {
   // the same chip at the same place, never the same raw offset (an offset shows other periods once the list grows).
   // Layout positions, not figures. Measured from the rendered boxes, so it holds before and after the fonts and
   // stylesheets arrive; each of those re-centres too while the row is still the page's to place.
-  let centre = true, userScrolled = false;
+  let centre = true, userScrolled = false, gliding = null;
   function chipRow() { return document.querySelector('#stack-root [data-stack-chips]'); }
   // The shell replaces its blocks on selection. Only animate the new DOM,
   // never a copy of the preceding period or an interpolated money value.
@@ -616,7 +616,7 @@ try {
       const row = chipRow();
       if (row && row.scrollTo && before != null && before !== row.scrollLeft) {
         const left = row.scrollLeft;
-        row.classList.add('is-centring');
+        gliding = row;
         row.scrollLeft = before;
         row.scrollTo({ left, behavior: 'smooth' });
       }
@@ -632,35 +632,63 @@ try {
     };
   }
   // Opening and closing a card. Not left to the stylesheet: that needs interpolate-size, which iPhone Safari lacks. The
-  // browser still opens and closes the card itself, at once; only its height and the fade of its rows are played
-  // afterwards, from what was on screen at the press, so a press in mid-movement turns round there. Nothing stays on the
-  // card when it ends, and nothing here runs before the first press.
+  // card itself still opens and closes at once, with its final text; only its height, the size and place of what its head
+  // shows and the fade of its rows are played afterwards, from what was on screen at the press, so a press in
+  // mid-movement turns round there. Nothing stays on the card when it ends, and nothing here runs before the first press.
   const slides = new WeakMap();
+  const isOpen = card => card.matches('[open], .is-open');
+  const HEAD_PARTS = '.sc-t, .sc-s, .sc-f, .sc-go, .sc-bar, .sc-payday-check, .stack-credit-title, .stack-credit-figure, .stack-credit-go, .stack-credit-bar';
+  // Where a part of the head stands on its card, as seen: a text by its first line, whose height says how large it is
+  // whatever moves it; a bar by its foot and the round button by its middle, never scaled.
+  function seen(card, node) {
+    const own = card.getBoundingClientRect(), box = node.getBoundingClientRect(), text = document.createRange();
+    if (node.matches('.sc-bar, .stack-credit-bar')) return { x: box.left - own.left, y: box.bottom - own.top, size: 1 };
+    if (node.matches('.sc-go, .stack-credit-go')) return { x: box.left + box.width / 2 - own.left, y: box.top + box.height / 2 - own.top, size: 1 };
+    text.selectNodeContents(node);
+    const line = text.getClientRects()[0];
+    return line && { x: line.left - own.left, y: line.top - own.top, size: line.height };
+  }
   function slideCard(event) {
-    const card = event.target.closest('.sc-card > summary')?.parentElement;
-    if (!card || event.defaultPrevented || !mayMove(card)) return;
-    const running = slides.get(card), rows = [...card.children].filter(node => node.tagName !== 'SUMMARY');
+    const card = event.target.closest('.sc-card > summary, .stack-credit-head')?.parentElement;
+    if (!card || !mayMove(card)) return;
+    const running = slides.get(card), rows = [...card.children].filter(node => node.matches('.stack-credit-exp, .sc-card > :not(summary)'));
     if (running?.waiting) return; // two presses within one frame: the first one's start is what is on screen
     const from = card.getBoundingClientRect().height;
-    const shown = running && rows[0] ? Number(getComputedStyle(rows[0]).opacity) : card.open ? 1 : 0;
+    const shown = running && rows[0] ? Number(getComputedStyle(rows[0]).opacity) : isOpen(card) ? 1 : 0;
+    const heads = [...card.querySelectorAll(HEAD_PARTS)].map(node => [node, seen(card, node)]);
     const slide = { waiting: true, stop: () => {} };
     slides.set(card, slide);
     requestAnimationFrame(() => {
       slide.waiting = false;
       running?.stop();
-      const to = card.getBoundingClientRect().height, end = card.open ? 1 : 0;
-      if (from === to) { slides.delete(card); return; }
-      const height = card.animate([{ height: from + 'px' }, { height: to + 'px' }],
-        { duration: 390, easing: 'cubic-bezier(.21,.82,.27,1.045)' });
-      const fades = rows.map(node => node.animate([{ opacity: shown }, { opacity: end, offset: .6 }, { opacity: end }], 390));
+      const to = card.getBoundingClientRect().height, end = isOpen(card) ? 1 : 0;
+      if (!card.isConnected || from === to) { slides.delete(card); return; }
+      const timing = { duration: 390, easing: 'cubic-bezier(.21,.82,.27,1.045)' };
+      // Every place is read before anything moves. The rows go with the lowest part of the head, the bar above them.
+      let lowest = 0, shift = 0;
+      const moves = [];
+      for (const [node, was] of heads) {
+        const now = seen(card, node);
+        if (!was || !now) continue;
+        const box = node.getBoundingClientRect(), own = card.getBoundingClientRect();
+        if (now.y > lowest && !node.matches('.sc-go, .stack-credit-go')) { lowest = now.y; shift = was.y - now.y; }
+        moves.push([node, { transformOrigin: `${now.x + own.left - box.left}px ${now.y + own.top - box.top}px`,
+          transform: `translate(${was.x - now.x}px, ${was.y - now.y}px) scale(${was.size / now.size})` }]);
+      }
+      for (const node of rows) moves.push([node, { transformOrigin: '0 0', transform: `translate(0, ${shift}px)` }]);
+      const height = card.animate([{ height: from + 'px' }, { height: to + 'px' }], timing);
+      const others = rows.map(node => node.animate([{ opacity: shown }, { opacity: end, offset: .6 }, { opacity: end }], 390));
+      for (const [node, start] of moves) {
+        others.push(node.animate([start, { transformOrigin: start.transformOrigin, transform: 'none' }], timing));
+      }
       card.classList.add('is-sliding');
-      const done = () => {
+      slide.stop = () => {
+        height.onfinish = null;
         if (slides.get(card) === slide) slides.delete(card);
         card.classList.remove('is-sliding');
-        for (const fade of fades) fade.cancel();
+        for (const move of [height, ...others]) move.cancel();
       };
-      height.onfinish = done;
-      slide.stop = () => { height.onfinish = null; height.cancel(); done(); };
+      height.onfinish = slide.stop;
     });
   }
   function centreNow() {
@@ -675,7 +703,9 @@ try {
     centreNow();
     const row = chipRow();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => {
-      if (row === chipRow() && !row?.classList.contains('is-centring')) centreNow();
+      // A row that is gliding to its place (periodMotion) is not set there a second time.
+      if (row && row === gliding) gliding = null;
+      else if (row === chipRow()) centreNow();
     });
   }
   function autoCentre() { if (!userScrolled) settleCentre(); }
@@ -725,6 +755,7 @@ try {
   }
   function drawAll(refreshCashEvidence) {
     const el = mount();
+    for (const card of el.querySelectorAll('.is-sliding')) slides.get(card)?.stop();
     const saved = state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null;
     el.querySelector('[data-stack-updated]').textContent = saved ? '' : lastUpdated(state.data);
     const overlay = state.data?.liveOverlay;
