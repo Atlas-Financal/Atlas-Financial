@@ -9,8 +9,8 @@
 // no address is mounted and the page is sent without its script. server.js holds the only hooks (create, mountAnswer
 // before the session gate, mountPage behind it, page).
 //
-// What leaves Atlas: the message id, who writes, the text, the id of the message whose question a tapped Yes or No answers
-// (null for everything typed), and for each picked thing only what the page shows of it (name,
+// What leaves Atlas: the message id, who writes, the text; with a tapped Yes or No the line of Money's it answers, word for
+// word, and the id of the message that line belonged to (both null for everything typed); and for each picked thing only what the page shows of it (name,
 // date, amount, budget row) with the page's own row reference. No reading, balance or session goes out, and nothing here can
 // ask for one: this module is handed the environment and the session's opaque name, never the data.
 //
@@ -101,15 +101,15 @@ function readPick(value) {
   return pick;
 }
 function readMessage(body) {
-  if (!record(body) || !onlyKeys(body, ['who', 'text', 'picks', 'nonce', 'answering'])) return null;
+  if (!record(body) || !onlyKeys(body, ['who', 'text', 'picks', 'nonce', 'line'])) return null;
   if (!Object.hasOwn(PEOPLE, body.who) || typeof body.nonce !== 'string' || !/^[0-9a-f]{32}$/.test(body.nonce)) return null;
   const text = plain(body.text);
   if (!text || text.length > MAX_TEXT) return null;
   if (!Array.isArray(body.picks) || body.picks.length > MAX_PICKS) return null;
-  const answering = body.answering ?? null;
-  if (answering !== null && (typeof answering !== 'string' || !MESSAGE_ID.test(answering))) return null;
+  const line = body.line ?? null; // Money's own line a tapped Yes or No stands under
+  if (line !== null && (typeof line !== 'string' || !MESSAGE_ID.test(line))) return null;
   const picks = body.picks.map(readPick);
-  return picks.includes(null) ? null : { who: body.who, text, picks, nonce: body.nonce, answering };
+  return picks.includes(null) ? null : { who: body.who, text, picks, nonce: body.nonce, line };
 }
 function readAnswer(body) {
   if (!record(body) || Object.keys(body).length !== 2 || typeof body.id !== 'string') return null;
@@ -129,14 +129,26 @@ function createConversation(clock) {
   const add = message => { list.push(message); version += 1; prune(); return message; };
   const id = () => 'msg-' + crypto.randomBytes(16).toString('hex');
   const shown = m => (m.who === 'money' ? { id: m.id, who: m.who, to: m.to, text: m.text, ago: clock() - m.at }
-    : { id: m.id, who: m.who, text: m.text, picks: m.picks.map(pick => pick.name), answering: m.answering, state: m.state, nonce: m.nonce, ago: clock() - m.at });
+    : { id: m.id, who: m.who, text: m.text, picks: m.picks.map(pick => pick.name), line: m.line, state: m.state, nonce: m.nonce, ago: clock() - m.at });
+  const lineOf = id => list.find(m => m.id === id && m.who === 'money');
   return {
-    say({ who, text, picks, nonce, answering }) {
+    // The one place that decides whether a tapped Yes or No still counts, for every phone: the line has to be here, it has to be
+    // Money's newest word on that message, and no other answer to it may be delivered or on its way. A failed one does not count.
+    // Nothing is awaited between this and say(), so of two answers at once exactly one passes.
+    outdated({ line, nonce }) {
+      if (line === null) return false;
+      prune();
+      const sent = list.find(m => m.nonce === nonce);
+      if (sent && sent.state !== 'failed') return false; // the same tap once more: say() hands back what became of it
+      const asked = lineOf(line);
+      return !asked || list.findLast(m => m.to === asked.to) !== asked || list.some(m => m !== sent && m.line === line && m.state !== 'failed');
+    },
+    say({ who, text, picks, nonce, line }) {
       prune();
       // The same message sent again (a phone that lost the reply): the one that is here, never a second one.
       const known = list.find(m => m.nonce === nonce);
       if (known) return { message: known, known: true };
-      return { message: add({ id: id(), who, text, picks, nonce, answering, state: 'sending', at: clock() }), known: false };
+      return { message: add({ id: id(), who, text, picks, nonce, line, asked: line && { to: lineOf(line).to, text: lineOf(line).text }, state: 'sending', at: clock() }), known: false };
     },
     settle(message, state) {
       if (message.state === 'answered') return;
@@ -170,7 +182,7 @@ async function send(settings, message) {
   const response = await globalThis.fetch(settings.url, {
     method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     headers: { authorization: 'Bearer ' + settings.key, 'content-type': 'application/json' },
-    body: JSON.stringify({ id: message.id, from: PEOPLE[message.who], text: message.text, answering: message.answering, selected: message.picks }),
+    body: JSON.stringify({ id: message.id, from: PEOPLE[message.who], text: message.text, answering: message.asked ? message.asked.to : null, question: message.asked ? message.asked.text : null, selected: message.picks }),
   });
   try { response.body?.cancel().catch(() => {}); } catch { /* nothing to read */ }
   return response.status === 200;
@@ -227,6 +239,7 @@ function create({ env, clock = Date.now } = {}) {
     app.post(MESSAGES_PATH, guard, (req, res) => withBody(req, res, async body => {
       const input = readMessage(body);
       if (!input) return refuse(res);
+      if (conversation.outdated(input)) return res.status(409).json({ status: 'outdated' });
       if (!allowSend(actor(req)) || !allowAll('all')) return res.status(429).json({ status: 'refused' });
       const { message, known } = conversation.say(input);
       if (!known || message.state === 'failed') {

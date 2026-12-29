@@ -107,7 +107,7 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
         await s.write('That was eating out');
         await page.locator('.money-dots').waitFor();
         await until(() => inbox.length === 1, 'the stand-in has it');
-        assert.deepEqual(inbox[0], { id: inbox[0].id, from: 'Dale', text: 'That was eating out', answering: null,
+        assert.deepEqual(inbox[0], { id: inbox[0].id, from: 'Dale', text: 'That was eating out', answering: null, question: null,
           selected: [{ kind: 'purchase', name: 'Synthetic market', date: 'Aug 19', amount: '$96.15', row: 'Groceries' }] });
         await until(async () => (await s.lines('it')).length === 2, 'the answer');
         assert.equal((await s.lines('it'))[1], reply({}), 'every character of it, as text');
@@ -119,7 +119,7 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
         await press(page.locator('#money-who'));
         await wait(1000); await press(page.locator('.money-yes'));
         await until(async () => (await s.lines('it')).length === 3, 'the second answer');
-        assert.deepEqual(inbox.slice(1).map(({ from, text, answering, selected }) => [from, text, answering, selected]), [['Amanda', 'Yes', inbox[0].id, []]], 'and it names its question');
+        assert.deepEqual(inbox.slice(1).map(({ from, text, answering, question, selected }) => [from, text, answering, question, selected]), [['Amanda', 'Yes', inbox[0].id, reply({}), []]], 'and it names its question');
         assert.equal(await page.locator('.money-yes').count(), 0, 'answered: no second yes to tap');
         assert.equal(await page.locator('.money-dots').count(), 0);
       });
@@ -273,10 +273,41 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await ask('Move that'); accept = 500; await chip('Yes').tap(); await again.waitFor();
       accept = 200; await s.write('no'); await until(() => inbox.at(-1).text === 'no', 'typed'); await until(async () => !(await again.count()), 'a typed no closes it too');
       await page.reload(); await page.locator('#money-bot').tap(); await page.locator('.money-note').first().waitFor(); assert.equal(await again.count(), 0, 'after a reload too');
+      await ask('Move those'); accept = 500; await chip('Yes').tap(); await until(async () => (await again.count()) === 1, 'the Yes can be sent again');
+      await s.write('no'); await until(() => inbox.at(-1).text === 'no', 'a typed No that fails too'); await until(async () => (await page.locator('.money-me').last().locator('.money-note button').count()) === 1, 'it can be sent again');
+      assert.equal(await again.count(), 1, 'and only it, not the older Yes'); accept = 200; await wait(1200); await again.tap(); await until(() => inbox.at(-1).text === 'no', 'sent'); await until(async () => !(await again.count()), 'delivered');
       await ask('Move this'); accept = 500; await s.write('yes'); await again.waitFor(); accept = 200;
       await post(inbox.findLast(m => m.text === 'Move this').id, 'Move something else? OK?'); await page.locator('.money-it p', { hasText: 'something else' }).waitFor({ timeout: 25000 });
       assert.equal(await again.count(), 0, 'a typed yes does not reach a question that came after it');
       await s.context.close();
+    });
+
+    await check('Money asks twice about one message: the phone that shows only the first sentence cannot say yes to the other one', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
+      await s.write('The bakery was a present'); await until(() => inbox.length === 1, 'sent');
+      const { id } = inbox[0], chips = text => page.locator('.money-it:has-text("' + text + '") + .money-quick');
+      await post(id, 'Move the bakery to Gifts. OK?'); await chips('Move the bakery').waitFor(); await wait(1000);
+      await post(id, 'I meant the whole 480 to Gifts. OK?'); // the page has not looked since
+      assert.equal(await page.locator('.money-it p', { hasText: '480' }).count(), 0, 'positive control: it still shows the first only');
+      await chips('Move the bakery').locator('.money-yes').tap();
+      await page.locator('.money-note', { hasText: 'This question has changed. Please look again.' }).waitFor();
+      await chips('480').waitFor({ timeout: 3000 }); assert.equal(await chips('Move the bakery').count(), 0);
+      assert.equal(inbox.length, 1, 'no yes has gone out'); assert.equal(await page.locator('.money-note button').count(), 0, 'and it cannot be sent again');
+      await wait(1000); await chips('480').locator('.money-yes').tap();
+      const sent = await sentAfter(2, 'the yes to what was read'); assert.deepEqual([sent.answering, sent.question], [id, 'I meant the whole 480 to Gifts. OK?']);
+      await s.context.close();
+    });
+
+    await check('two phones answer the same question: one answer goes out, and the other phone is shown it', async () => {
+      await anew(); const a = await open(phone); await a.page.locator('#money-bot').tap();
+      await a.write('The garage'); await until(() => inbox.length === 1, 'sent'); await post(inbox[0].id, 'Move the garage to Fuel. OK?');
+      const b = await open(desk), chip = (s, word) => s.page.locator('.money-it:has-text("Move the garage") + .money-quick button', { hasText: word });
+      await b.page.locator('#money-bot').click(); await chip(a, 'No').waitFor(); await chip(b, 'Yes').waitFor(); await wait(1000);
+      await chip(a, 'No').tap(); await sentAfter(2, 'the No');
+      await chip(b, 'Yes').click(); await b.page.locator('.money-note', { hasText: 'This question has changed.' }).waitFor();
+      await b.page.locator('.money-me p', { hasText: 'No' }).waitFor({ timeout: 3000 }); assert.equal(await b.page.locator('.money-yes').count(), 0);
+      assert.deepEqual(inbox.slice(1).map(m => m.text), ['No']);
+      await a.context.close(); await b.context.close();
     });
 
     await check('another device sees a message on its way fail; and after five minutes without an answer there is one plain line', async () => {
