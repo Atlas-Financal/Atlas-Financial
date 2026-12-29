@@ -26,7 +26,7 @@ const base = () => row(EVERYDAY, 82000, 'INVENTED MARKET', { cat: 'Groceries', p
 // [running page, the same reading after a restart, finished page, saved after a refresh, saved by the timer]
 async function play(make, masks = MASK) {
   next = 9101;
-  const all = rowsFor({ rows: () => [base(), ...make()] }), page = driver.session(), timer = driver.session();
+  const all = rowsFor({ rows: () => [base(), ...make()] }), page = driver.session(), timer = driver.session(), server = driver.session();
   const step = date => { const t = at(date, 12), shot = H.snapshot(all, t - 600000);
     for (const account of shot.accounts) { const id = Object.keys(H.ACCT).find(key => H.ACCT[key] === account.id); if (masks[id]) account.mask = masks[id]; }
     return [H.canonical(), H.iso(t), shot]; };
@@ -36,8 +36,9 @@ async function play(make, masks = MASK) {
   const first = await page.refresh(...step('2026-09-30'));
   assert.equal(first.data.liveOverlay.applied, true, 'the reading is accepted');
   assert.ok(page.mem.exportClear(), 'the server keeps the reading');
-  page.restart();
-  const kept = await page.refresh(...step('2026-09-30'), 'late503');
+  await server.refresh(...step('2026-09-30'));
+  server.restart();
+  const kept = await server.refresh(...step('2026-09-30'), 'late503');
   assert.ok(kept.data.liveOverlay.applied, 'the kept reading is shown when the bank does not answer');
   const finished = await page.refresh(...step('2026-10-02'));
   await timer.refresh(...step('2026-09-30'), 'ok', false);
