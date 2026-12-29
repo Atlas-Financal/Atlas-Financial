@@ -575,11 +575,12 @@ function joinClosedPeriods(picture, earlier) {
     const before = purchaseCheck(period, peers, mine);
     return advancePurchaseCheck(period, before, current, picture.data);
   }).filter(Boolean);
-  // A sent transfer gone from the list is missing for the page too: it keeps the period's last reading, or a dash.
-  const sent = latest && own.asOf <= Forecast.addDays(latest.end, CLOSE_WAIT_DAYS)
+  // A sent transfer or a posted purchase gone from the list is missing for the page too, as it is for the close (postedLacks): while the
+  // period is not saved, it keeps its last reading, or a dash.
+  const gone = latest && own.asOf <= Forecast.addDays(latest.end, CLOSE_WAIT_DAYS)
     ? (purchaseChecks.find(check => check.end === latest.end)?.posted || [])
-      .filter(row => row[3] && row[2] && !own.present.has(row[0])).map(row => row[0]) : [];
-  if (sent.length) missing = { end: latest.end, ...missing, refs: [...new Set([...(missing?.refs || []), ...sent])].sort() };
+      .filter(row => row[2] && !own.present.has(row[0])).map(row => row[0]) : [];
+  if (gone.length) missing = { end: latest.end, ...missing, refs: [...new Set([...(missing?.refs || []), ...gone])].sort() };
   picture.data.liveOverlay = { ...overlay, ...(missing || purchaseChecks.length || lostPosted.size || Object.keys({ ...dated, ...lost }).length
     ? { closedPeriods: { ...dated, lost, ...(missing ? { missing } : {}),
       ...(lostPosted.size ? { lostPosted: [...lostPosted.values()] } : {}), ...(purchaseChecks.length ? { purchaseChecks } : {}) } } : {}) };
@@ -1238,4 +1239,5 @@ function capturedPageInputs(payload) {
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
 }
 module.exports = { SCHEMA, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
-  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, joinClosedPeriods, create };
+  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, joinClosedPeriods, create,
+  CLOSE_WAIT_DAYS };

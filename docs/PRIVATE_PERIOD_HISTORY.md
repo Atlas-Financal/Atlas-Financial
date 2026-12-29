@@ -191,6 +191,11 @@ are not a planner input.
     one-to-one violations), and a missing
     current-period actuals packet. It keeps `cardCoverageUnconfirmed`,
     `currencyUnconfirmed`, and any non-CAD or currency-less actuals row.
+    A closing also stays unresolved while a card in use (a row in this period
+    or the one before) last answered on or before the period's last day
+    (#2492). That wait ends on the last day of the next period. There is none
+    for a card without a proven bank day, nor while a pending purchase of the
+    period could post outside it (`quietCard` in the module).
   - `publication:` covers what Forecast itself marked unavailable:
     `operatingPlanUnavailable`, card purchase coverage unavailable, absent
     budget progress, a non-CAD/absent progress currency, an actuals coverage

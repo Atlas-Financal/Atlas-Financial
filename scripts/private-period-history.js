@@ -424,9 +424,25 @@ function isDate(value) {
   try { date(value); return true; } catch (_) { return false; }
 }
 function finite(value) { return typeof value === 'number' && Number.isFinite(value); }
+// #2492: as with the chequing balances (history-closing-date-invalid), a card's bank answer must be dated after the period's last day:
+// one that stood still over it may hold purchases nobody has seen, and the period would be saved too high for good.
+// Only a card in use is waited for: with a row in this period or the one before, and a proven day of its last answer. One kept by hand has
+// no such day. The wait ends on the last day of the next period: a card silent that long is taken as no longer used, and the period is saved as it stands.
+// A wait must not lose what the period holds today. A pending purchase can post dated in the next period and leave this one, so while one is
+// listed the period is saved as before. Not for an older one on the silent card itself: it posted long ago, unseen, within CLOSE_WAIT_DAYS.
+function quietCard(packet, period, plan, fetchedDay) {
+  const until = Forecast.spendingCycle(plan, Forecast.addDays(period.end, 1))?.end, from = Forecast.spendingCycle(plan, Forecast.addDays(period.start, -1))?.start;
+  if (!until || !from || fetchedDay >= until || !Array.isArray(packet?.syncEvidence) || !Array.isArray(packet.transactions)) return false;
+  const quiet = new Set(packet.syncEvidence.filter(card => card?.role === 'revolving-credit' && card.syncEvidence === 'proven' && card.transactionSyncDay <= period.end
+    && packet.transactions.some(tx => tx?.atlasAccountId === card.id && tx.date >= from && tx.date <= period.end)).map(card => card.id));
+  const settledUnseen = Forecast.addDays(period.end, -ObservationMemory.CLOSE_WAIT_DAYS);
+  return quiet.size > 0 && !packet.transactions.some(tx => tx?.pending === true && tx.pendingPostedDuplicate !== true && tx.amount > 0
+    && tx.date >= period.start && tx.date <= period.end && tx.cardPaymentIdentity !== true && !pendingCloseTransfer(tx)
+    && !(quiet.has(tx.atlasAccountId) && tx.date <= settledUnseen));
+}
 // Declared evidence coverage at capture, never final household truth. Reads
 // only already-published observer/Forecast fields; computes no figure.
-function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCoverage, report, publication, kind }) {
+function sourceCompletenessFor({ period, plan, fetchedAt, transactionWindow, pendingCoverage, report, publication, kind }) {
   const reasons = new Set();
   const add = code => { if (!REASONS.includes(code)) fail('history-reason-invalid'); reasons.add(code); };
   const w = transactionWindow || {};
@@ -495,6 +511,7 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
   // A sent e-transfer that the bank still shows as pending can post or vanish: a close waits for it, under an old word (below).
   if (kind === 'closing' && Array.isArray(packet?.transactions) && packet.transactions.some(tx => pendingCloseTransfer(tx)
       && tx.date >= period.start && tx.date <= period.end)) add('evidence:reconciliation-unresolved');
+  if (kind === 'closing' && quietCard(packet, period, plan, fetchedDay)) add('evidence:reconciliation-unresolved');
 
   const pub = publication || {};
   if (pub.operatingPlanUnavailable === true) add('publication:operating-plan-unavailable');
@@ -626,7 +643,7 @@ function capture(input, { now = () => new Date() } = {}) {
   if (['plan-amendment', 'actual-correction'].includes(kind)
       && (typeof clean.reason !== 'string' || !clean.reason.trim())) fail('history-revision-reason-required');
   const stablePayload = { ...payload }; delete stablePayload.fetchedAt;
-  const sourceCompleteness = sourceCompletenessFor({ period, fetchedAt,
+  const sourceCompleteness = sourceCompletenessFor({ period, plan: refreshed.data.plan, fetchedAt,
     transactionWindow: normalized.transactionWindow, pendingCoverage: normalized.pendingCoverage,
     report: refreshed.report, publication, kind });
   const files = engineFiles();
