@@ -51,7 +51,12 @@ function carry(prior, data, budget) {
     reads.set(start, { start, end, list: [{ ...read, paid, ledger: [...ledger] }] });
   }
   // A server that began without its kept picture knows nothing of the periods before that one: its first whole read stands for them.
-  for (const { start, end, read } of budget?.older || []) if (!reads.has(start)) reads.set(start, { start, end, list: [read] });
+  // One kept before a read said what its period took off (`taken`, #2742) learns it from that first read, where both show the same cards.
+  for (const { start, end, read } of budget?.older || []) {
+    const own = reads.get(start)?.list.at(-1);
+    if (!own) reads.set(start, { start, end, list: [read] });
+    else if (!own.taken && read.taken && isDeepStrictEqual(own.credit, read.credit)) reads.set(start, { start, end, list: [{ ...own, taken: read.taken }] });
+  }
   return readings.size || reviews.size || reads.size ? { readings: newest(readings), reviews: newest(reviews), reads: newest(reads) } : null;
 }
 
