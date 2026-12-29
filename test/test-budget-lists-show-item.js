@@ -11,6 +11,9 @@
  *   3. apart from that text the packet, every figure and every row's class are the same;
  *   4. of the notes only the item text is ever published;
  *
+ *   5. Amazon and PayPal without an item: the plain shop name and an asterisk, in the Budget lists, posted and pending (on a card and in a
+ *      finished period: test/test-middleman-asterisk-on-card.js); an ordinary shop, a refund and a purchase with an item have none. The published names stay as the ledger has them.
+ *
  * The short list the page shows when the settlement evidence is unavailable is proved in
  * test/test-settlement-evidence-publication-gating.js (N2).
  * Invented data only. `node test/test-budget-lists-show-item.js` */
@@ -19,6 +22,7 @@ const H = require('./acceptance/harness');
 const F = require('../public/forecast');
 const { loadStackPage } = require('./lib/budget-page-harness');
 const { withInventedCards } = require('./lib/invented-card-evidence');
+const { MIDDLEMEN, checkMiddlemen } = require('./lib/middleman-lines');
 
 const OWN = ['Groceries', 'Restaurants', 'Fuel', 'Utilities', 'Internet', 'Trip', 'Gifts', 'Uncategorised', 'Transfer'];
 const MORE = ['Health', 'Shopping', 'Dale', 'Amanda', 'Household', 'Mortgage', 'Interest', 'Fees', 'Credit Card Payment', 'Business', 'Pets'];
@@ -83,7 +87,7 @@ async function table() {
 
 // The one thing that may differ: the item text, on a packet or list row, and the name a card's list prints from it.
 const without = value => JSON.stringify(value, function (key, v) {
-  return key === 'displayedNote' || key === 'displayName' || (key === 'name' && 'direction' in this) || (key === 'name' && 'kind' in this) ? undefined : v;
+  return key === 'displayedNote' || key === 'displayName' || key === 'itemNamed' || (key === 'name' && 'direction' in this) || (key === 'name' && 'kind' in this) ? undefined : v;
 });
 
 async function everywhere(people) {
@@ -132,8 +136,25 @@ async function everywhere(people) {
     + (people ? ', with' : ', without') + ' rows for the two people');
 }
 
+async function middlemen() {
+  for (const pending of [false, true]) {
+    const w = world(false);
+    w.transactions = [pay(), ...MIDDLEMEN.map(([payee, , notes], i) => H.lm({ id: 830000 + i, date: '2026-10-12', amount: 10 + i, account: 'chequing-b', pending, payee, originalName: payee, notes, category: 'Groceries' })),
+      H.lm({ id: 831000, date: '2026-10-13', amount: -3, account: 'chequing-b', payee: 'Amazon', originalName: 'Amazon', category: 'Groceries' })];
+    H.resetCaptures();
+    const { data, error } = H.dataOf(w);
+    assert.equal(error, null);
+    const page = await loadStackPage({ data }), ctx = page.context(), view = ctx.recommendation.payPeriodViews.find(v => v.role === 'active');
+    checkMiddlemen(page.sandbox.StackSheet.html(ctx, 'budget:groceries'), pending ? 'pending' : 'posted');
+    assert.deepEqual(Array.from(view.householdBudget.find(row => row.id === 'groceries').recon.filter(tx => tx.amount > 0), tx => tx.displayedPayee).sort(), MIDDLEMEN.map(([payee]) => payee).sort());
+    assert.doesNotMatch(JSON.stringify(ctx.recommendation), /(?:Amazon|PayPal)[ \u00a0]\*/, 'the asterisk is the page\'s alone');
+  }
+  console.log('PASS 5. Amazon and PayPal without an item have an asterisk, posted and pending');
+}
+
 (async () => {
   await table();
   await everywhere(false);
   await everywhere(true);
+  await middlemen();
 })().catch(error => { console.error(error); process.exitCode = 1; });

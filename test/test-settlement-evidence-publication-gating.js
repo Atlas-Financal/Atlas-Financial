@@ -492,6 +492,9 @@ test('N2 names a category purchase by what was bought (#2739)', async () => {
   assert.match(payee, /Invented grocer/);
   purchase.displayedNote = 'Garden Hose (receipt 2031-03-05)';
   assert.equal(await shown(), payee.replace('Invented grocer', 'Garden Hose'), 'the item text, and nothing else, differs');
+  delete purchase.displayedNote;
+  Object.assign(purchase, { displayedPayee: 'AMZN Mktp CA', originalMerchant: 'AMZN Mktp CA' });
+  assert.equal((await shown()).replace(/\u00a0/g, ' '), payee.replace('Invented grocer', 'Amazon *'), 'a middleman without an item');
 });
 
 test('N2 withholds category Spent when it would include a pending estimate', async () => {
