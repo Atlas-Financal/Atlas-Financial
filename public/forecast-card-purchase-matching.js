@@ -1937,8 +1937,8 @@
           downOpen = Math.min(downOlder + downNow, Math.max(0, toRepay));
           const billsIn = billsPairs.reduce((sum, pair) => sum + sent(pair) - ((everyday ? early.get(pair)?.gone : early.get(pair)?.cents) || 0), 0) + estimated.reduce((sum, leg) => sum + leg.cents, 0);
           // An estimated payment settles nothing of a minimum, but its money left all the same: as below, a finished period keeps the whole minimum and is saved.
-          // Not while the card's purchases may be what it repaid: the period would take the minimum beside them (one hold, 3.8).
-          let guessedLeft = chargeBase > 0 && billsIn < chargeBase + minimums.reduce((sum, m) => sum + m.cents, 0) ? 0 : estimated.reduce((sum, leg) => sum + leg.cents, 0);
+          // Not while the card's purchases may be what it repaid: the period would take the minimum beside them (one hold, 3.8). Nor for one still pending (#1982).
+          let guessedLeft = chargeBase > 0 && billsIn < chargeBase + minimums.reduce((sum, m) => sum + m.cents, 0) ? 0 : estimated.reduce((sum, leg) => sum + (leg.tx.pending === true ? 0 : leg.cents), 0);
           for (const m of minimums) { m.sentBefore = Math.min(m.cents, guessedLeft); guessedLeft -= m.sentBefore; }
           interestLeft += Math.max(0, charged(day => day === start) - savingsIn - unnamedIn);
           stillOpen = Math.max(0, olderDue + chargeBase - interest + charged(day => day === start) - estimated.reduce((sum, leg) => sum + leg.cents, 0)

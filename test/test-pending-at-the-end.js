@@ -124,7 +124,7 @@ tests['the card repays its purchases first'] = async () => {
 };
 // The minimum of 75 stays reserved, not paid, while its payment is pending (#1982), and the period waits with its save as it did: 850 - 75 = 775.
 tests['a minimum due in the period: right already, and it waits as before'] = async () => {
-  assert.deepEqual(await play([waiting(NAMED)], 75), still(775));
+  assert.deepEqual(await play([waiting(NAMED)], 75), still(775, 'no figure'));
   assert.deepEqual(await play([waiting(NONE), receipt(75)], 75), still(775, 'no figure'));
 };
 // Named while December waits, still pending or posted. From Bills: 850 - 75 all the same. From the everyday account a payment that names its card is not taken off

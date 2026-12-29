@@ -13,7 +13,7 @@
   cardCoverageHolderFor, cardMoneyCents, cardPaymentDestinationConflict, classificationIncompleteHouseholdSpend,
   classifyCurrentPeriodTransaction, competingTransferCardEvidence, confirmationResult, confirmedHouseholdAmount,
   currentPeriodActualsPacket, definiteNotedCard, emptyCategoryActuals, financialDate, hasExplicitFuelEvidence,
-  heldOutflowResult, householdCashLocationId, isAmandaAmazonTravelVisa, isCanadianTireMastercardPayment,
+  heldOutflowResult, householdCashLocationId, incomingCardReversalIdentity, isAmandaAmazonTravelVisa, isCanadianTireMastercardPayment,
   isCanadianTireMerchant, isConfirmedFuelMerchant, isConfirmedGroceryMerchant, isConvenienceStoreMerchant,
   isDaleGuiltFreeMerchant, isDogFoodMerchant, isHelocFinanceCharge, isLunchMoneyLinkedDogFood,
   isOwnerConfirmedFuelTransaction, isOwnerConfirmedNobleOccurrence, isOwnerConfirmedSpotifyTransaction,
@@ -1720,6 +1720,14 @@
     return true;
   }
 
+  // #2518: a card payment on its way out of a chequing account. One reading for Forecast (withPendingCardPayments) and for the save that waits for it
+  // (scripts/closing-pending-transfer.js). A sent e-transfer has its own.
+  function pendingCardPaymentOut(tx) {
+    return tx?.pending === true && tx.savingsPostingEvidence === 'pending' && !tx.pendingPostedDuplicate && tx.accountRole === 'household-cash' && tx.amount > 0
+      && HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(tx)) && tx.eTransferDescriptor !== true && tx.outgoingETransferIdentity !== true
+      && incomingCardReversalIdentity(tx) && !!payingSidePayment(tx);
+  }
+
   // OD-044 (Amendments 3.3 and 3.11, manual 12.3): most line-of-credit payments carry no ledger note, but the bank gives both
   // sides one reference. A Bills debit is the line's payment when that reference sits, on close dates, on exactly two rows: the
   // debit and a receipt on the line's own account for exactly the opposite amount. Any further row of that reference near either
@@ -2050,6 +2058,6 @@
   return {
     otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare, lineOfCreditPayments,
+    ownerCategoryCreditShare, lineOfCreditPayments, pendingCardPaymentOut,
   };
 });

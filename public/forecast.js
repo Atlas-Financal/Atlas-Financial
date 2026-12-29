@@ -466,7 +466,6 @@
     get paydayBoundaryAccountObservation() { return paydayBoundaryAccountObservation; },
     get paydayPeriodOrigin() { return paydayPeriodOrigin; },
     get payingSidePayment() { return payingSidePayment; },
-    get pendingCardPaymentOut() { return pendingCardPaymentOut; },
     get plannedDebt() { return plannedDebt; },
     get planSpendPaydayFunding() { return planSpendPaydayFunding; },
     get postedAccountMovements() { return postedAccountMovements; },
@@ -10972,14 +10971,6 @@
     return /^\s*[A-Z]{2}\d{3}\s+TFR-(?:TO|FR)\s+C\/C\s*$/i.test(txBankDescriptor(tx));
   }
 
-  // #2518: a card payment on its way out of a chequing account. One reading for Forecast (withPendingCardPayments) and for the save that waits for it
-  // (scripts/closing-pending-transfer.js). A sent e-transfer has its own.
-  function pendingCardPaymentOut(tx) {
-    return tx?.pending === true && tx.savingsPostingEvidence === 'pending' && !tx.pendingPostedDuplicate && tx.accountRole === 'household-cash' && tx.amount > 0
-      && HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(tx)) && tx.eTransferDescriptor !== true && tx.outgoingETransferIdentity !== true
-      && incomingCardReversalIdentity(tx) && !!payingSidePayment(tx);
-  }
-
   function competingTransferCardEvidence(tx) {
     // The paying-side credit reader already names the explicit card signals.
     // The matched payer receipt and owned minimum can also survive a rename.
@@ -12479,7 +12470,6 @@
     withMerchantKeyMemo(derivedTransactionFlags, tx, plan);
   classifyCurrentPeriodTransaction.derivedCardFlags = derivedCardFlags;
   classifyCurrentPeriodTransaction.spendDuplicateKey = spendDuplicateKey;
-  classifyCurrentPeriodTransaction.pendingCardPaymentOut = pendingCardPaymentOut;
   // #965: the classifier's own near-due hold test, read by the bill detail.
   classifyCurrentPeriodTransaction.nearDueBillCandidateHeld = nearDueBillCandidateHeld;
   classifyCurrentPeriodTransaction.cancelledServiceForTransaction = cancelledServiceForTransaction;
@@ -14090,10 +14080,10 @@
   const {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare, lineOfCreditPayments,
+    ownerCategoryCreditShare, lineOfCreditPayments, pendingCardPaymentOut,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
-  Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments });
+  Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments, pendingCardPaymentOut });
 
   const {
     OWNER_PAID_SOURCE, SAVINGS_LEDGER_SOURCE, budgetSavingsCashSeed, savingsCents,

@@ -50,7 +50,7 @@
   savingsPlannedRequirements, savingsPolicyBacking, savingsProjectedTopUp, savingsReliefIndex,
   savingsScheduleAgreesWithTopUp, savingsScheduleWithheld, savingsStillToFund, scheduledAmountState,
   scheduledInputState, seaspanPayroll, simulateModel, simulationCashFloor, skipSplitParent, spendingCycle,
-  payingSidePayment, pendingCardPaymentOut, staleCardBalanceList, statementOccurrenceIdentity, sumCategoryActuals, suppliedConfidence, thisPaydayDate,
+  payingSidePayment, staleCardBalanceList, statementOccurrenceIdentity, sumCategoryActuals, suppliedConfidence, thisPaydayDate,
   thisPaydayDueFrom, thisPaydayPaidFrom, thisPeriodGlanceFrom, trajectoryEventsStatus, trajectoryWeakerStatus,
   transactionCoverageStatus, transactionPendingState, utilisation, viewRange, withCardBalanceFreshness,
   withCoveredCardMinimums, withPendingBillCashHolds, billEventsToPay, withDalePayrollWalkAdjustment, withholdCommitmentCost,
@@ -3113,7 +3113,7 @@
     const minimumDue = (card, { start: from, end }) => (plan.obligations || []).filter(row => row?.debtId === card)
       .flatMap(row => obligationOccurrences(row, from, end, null, plan)).reduce((sum, due) => sum + cents(due.amount), 0);
     const unidentified = tx => {
-      if (!pendingCardPaymentOut(tx) || tx.pendingPostedAmbiguous || tx.representedBill || tx.isGroup || tx.contradictoryEvidence) return false;
+      if (!classifyCurrentPeriodTransaction.pendingCardPaymentOut(tx) || tx.pendingPostedAmbiguous || tx.representedBill || tx.isGroup || tx.contradictoryEvidence) return false;
       const { cardId, reason, byAmountCard } = payingSidePayment(tx), period = spendingCycle(plan, tx.date);
       if (!period || reason === 'card-payment-destination-conflict') return !!period; // a note that names two cards names none
       if (cardId !== null || byAmountCard) return false;
