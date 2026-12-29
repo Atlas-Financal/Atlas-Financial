@@ -118,6 +118,7 @@ function readAnswer(body) {
 }
 
 // ------------------------------------------------------------ the conversation, in memory
+const AGAIN = new Set(['failed', 'maybe']); // what may be sent once more, as the same message with the same id
 function createConversation(clock) {
   const run = crypto.randomBytes(8).toString('hex'); // another run is another conversation: the page then stops waiting
   let list = [], version = 0;
@@ -133,13 +134,14 @@ function createConversation(clock) {
   const lineOf = id => list.find(m => m.id === id && m.who === 'money');
   return {
     // The one place that decides whether a tapped Yes or No still counts, for every phone: the line has to be here, it has to be
-    // Money's newest word on that message, and no other answer to it may be delivered or on its way. A failed one does not count.
+    // Money's newest word on that message, and no other answer to it may be delivered, perhaps delivered or on its way. Only one
+    // that surely failed does not count.
     // Nothing is awaited between this and say(), so of two answers at once exactly one passes.
     outdated({ line, nonce }) {
       if (line === null) return false;
       prune();
       const sent = list.find(m => m.nonce === nonce);
-      if (sent && sent.state !== 'failed') return false; // the same tap once more: say() hands back what became of it
+      if (sent && !AGAIN.has(sent.state)) return false; // the same tap once more: say() hands back what became of it
       const asked = lineOf(line);
       return !asked || list.findLast(m => m.to === asked.to) !== asked || list.some(m => m !== sent && m.line === line && m.state !== 'failed');
     },
@@ -177,8 +179,14 @@ function createConversation(clock) {
 }
 
 // ------------------------------------------------------------ out: Money's webhook
-// True only for a 200. The address is https (readSettings), a redirect is not followed, the reply's body is never read.
+// 'sent' only for a 200. 'failed' only when Money surely does not have it: another HTTP answer, or no connection at all. Anything
+// else (no reply in time, a connection lost on the way) is 'maybe': Money can have it, and act on it.
+// The address is https (readSettings), a redirect is not followed, the reply's body is never read.
+const NO_CONNECTION = /^(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|UND_ERR_CONNECT_TIMEOUT|CERT_\w+|ERR_TLS_CERT_\w+|DEPTH_ZERO_\w+|SELF_SIGNED_\w+|UNABLE_TO_\w+)$/;
 async function send(settings, message) {
+  try { return await deliver(settings, message) ? 'sent' : 'failed'; } catch (error) { return NO_CONNECTION.test(error?.cause?.code) ? 'failed' : 'maybe'; }
+}
+async function deliver(settings, message) {
   const response = await globalThis.fetch(settings.url, {
     method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     headers: { authorization: 'Bearer ' + settings.key, 'content-type': 'application/json' },
@@ -242,12 +250,14 @@ function create({ env, clock = Date.now } = {}) {
       if (conversation.outdated(input)) return res.status(409).json({ status: 'outdated' });
       if (!allowSend(actor(req)) || !allowAll('all')) return res.status(429).json({ status: 'refused' });
       const { message, known } = conversation.say(input);
-      if (!known || message.state === 'failed') {
+      if (!known || AGAIN.has(message.state)) {
+        const before = message.state;
         conversation.settle(message, 'sending');
-        let accepted = false;
-        try { accepted = await send(settings, message); } catch { /* refused, too slow or out of reach: the same to the page */ }
-        if (!accepted) { try { console.log(JSON.stringify({ type: 'money-chat', outcome: 'not-delivered' })); } catch { /* diagnostics only */ } }
-        conversation.settle(message, accepted ? 'sent' : 'failed');
+        let state = await send(settings, message);
+        if (state !== 'sent') { try { console.log(JSON.stringify({ type: 'money-chat', outcome: 'not-delivered', surely: state === 'failed' })); } catch { /* diagnostics only */ } }
+        // A refusal of the second try says nothing about the first one.
+        if (state === 'failed' && before === 'maybe') state = 'maybe';
+        conversation.settle(message, state);
       }
       if (!res.destroyed) res.json({ message: conversation.shown(message) });
     }));

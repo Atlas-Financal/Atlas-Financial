@@ -225,11 +225,11 @@ const ui = { comp: false, box: false, used: false, answering: 0, set: false, uns
 let chat = [], picks = [];
 const WAIT_MS = 5 * 60 * 1000;
 const open = m => m.remote && (m.state === 'sending' || m.state === 'sent');
-const waiting = () => chat.some(m => open(m) && Date.now() - m.since < WAIT_MS);
+const waiting = () => chat.some(m => (open(m) || m.remote && m.state === 'maybe') && Date.now() - m.since < WAIT_MS);
 const busy = () => ui.answering > 0 || waiting();
 
 /* ---------------------------------------------------------------- what can be pointed at: what the page shows, read from the page */
-const TAPS = '.stack-sheet-tx > li, .sc-acct, #stack-root [data-stack-sheet], #stack-root .wf-card, #stack-root .wf-line, #stack-root .wf-slab, '
+const TAPS = '.stack-sheet-tx > li, .sc-acct, #stack-root [data-stack-sheet], #stack-root .wf-card, #stack-root .wf-line:not(:has(> .wf-toggle)), #stack-root .wf-line > .wf-toggle, #stack-root .wf-slab, '
   + '#stack-root [data-stack-card] > summary, #stack-root [data-stack-credit-toggle]';
 const KIND = { budget: 'budget row', bill: 'bill', mortgage: 'mortgage', savings: 'savings goal', card: 'credit card' };
 // The printed text of an element, without its decoration (aria-hidden marks and drawings).
@@ -257,7 +257,8 @@ function thing(node) {
       date: kind === 'bill' ? at('.sc-when') : '', amount: kind === 'bill' || kind === 'budget row' ? at('.sc-a') : '' });
     if (/^[a-z]+:[\w@:.-]{1,100}$/.test(ref)) out.ref = ref;
   } else if (node.matches('summary, [data-stack-credit-toggle]')) put('card', { name: at('.sc-t') || at('.stack-credit-title') });
-  else put('line', { name: at('.wf-name b') || at('.lab') || at('.sl') || at('.wf-name') });
+  // A line that opens into its cards is its own head: never the name of one of them.
+  else put('line', { name: node.matches('.wf-card') ? at('.wf-name b') || at('.wf-name') : at('.lab') || at('.sl') });
   if (!out.name) return null;
   const twins = out.kind === 'purchase' ? [...node.parentNode.children].filter(n => n === node || n.textContent === node.textContent).indexOf(node) : 0;
   out.key = [out.kind, out.ref || '', out.name, out.date || '', out.amount || '', out.row || '', twins].join('|');
@@ -344,11 +345,12 @@ const asksYes = m => !!m && m.who === 'money' && /\b(?:ok|okay|yes|confirm|shall
 // Money's questions that still wait for a yes or a no. A tapped answer closes the one it names. A typed yes or no
 // closes a question only when it is the only one: with two open, Money asks which one is meant. Any other message closes none.
 const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it)\b/i;
-function questions(upTo = chat) {
+function questions(upTo = chat, without = null) {
   let list = [];
   for (const m of upTo) {
+    if (m === without) continue;
     if (m.who === 'money') { if (m.to) list = list.filter(q => q.to !== m.to); if (m.to && !m.past && asksYes(m)) list.push(m); }
-    else if (m.remote && ['sending', 'sent', 'answered', 'gone'].includes(m.state)) list = m.line ? list.filter(q => q.id !== m.line) : list.length === 1 && SAYS.test(m.text) ? [] : list;
+    else if (m.remote && ['sending', 'sent', 'maybe', 'answered', 'gone'].includes(m.state)) list = m.line ? list.filter(q => q.id !== m.line) : list.length === 1 && SAYS.test(m.text) ? [] : list;
   }
   return list;
 }
@@ -356,14 +358,14 @@ function questions(upTo = chat) {
 // from Money about it since, and no other answer to it, whatever became of that one. A typed yes or no names no question, so
 // it goes stale with anything new from Money as well.
 function canAgain(m) {
-  if (m.state !== 'failed' && m.state !== 'busy') return false;
+  if (m.state !== 'failed' && m.state !== 'busy' && m.state !== 'maybe') return false;
   const typed = !m.line && SAYS.test(m.text);
   if (!m.line && !typed) return true;
   const isAnswer = x => x.who !== 'money' && x.remote && (x.line || SAYS.test(x.text));
   // A typed yes or no, whatever became of it, can only have meant this question when it was the one open question then.
-  const meantIt = x => { const were = questions(chat.slice(0, chat.indexOf(x))); return !x.line && isAnswer(x) && were.length === 1 && were[0].id === m.line; };
-  return !chat.slice(chat.indexOf(m) + 1).some(x => (typed ? x.to || isAnswer(x) : x.line === m.line || meantIt(x)))
-    && (typed || questions().some(q => q.id === m.line));
+  const meantIt = x => { const were = questions(chat.slice(0, chat.indexOf(x)), m); return !x.line && isAnswer(x) && were.length === 1 && were[0].id === m.line; };
+  return !chat.slice(chat.indexOf(m) + 1).some(x => (typed ? x.to || isAnswer(x) : x.line === m.line && x.state !== 'changed' || meantIt(x)))
+    && (typed || questions(chat, m).some(q => q.id === m.line));
 }
 function suggestions() {
   if (busy() || questions().length) return [];
@@ -380,7 +382,7 @@ function hint() {
 }
 setInterval(() => { if (!ui.comp || document.hidden || el.msg.value) return; hintAt++; el.msg.placeholder = hint(); }, 3400);
 
-const NOTE = { failed: 'Not delivered.', busy: 'Too many at once. Try again in a few minutes.', out: 'You are signed out. Reload the page and sign in.', refused: 'This could not be sent.', gone: 'No answer came. Please ask again.', changed: 'This question has changed. Please look again.' };
+const NOTE = { failed: 'Not delivered.', maybe: 'Maybe not delivered.', busy: 'Too many at once. Try again in a few minutes.', out: 'You are signed out. Reload the page and sign in.', refused: 'This could not be sent.', gone: 'No answer came. Please ask again.', changed: 'This question has changed. Please look again.' };
 const noteOf = m => (!m.remote || m.who === 'money' ? '' : NOTE[open(m) && Date.now() - m.since >= WAIT_MS ? 'gone' : m.state] || '');
 function draw(m, before) {
   const me = m.who !== 'money', last = me ? before.findLast(x => x.who !== 'money') : null;
@@ -594,7 +596,7 @@ document.addEventListener('click', e => {
   if (e.target.closest(LEAVE) || e.target.matches('[data-stack-sheet-scrim]')) return;
   const node = tapOf(e.target), t = thing(node), add = e.ctrlKey || e.metaKey || e.shiftKey;
   if (!t) { if (!sheetOpen()) closeComp(false); return; }
-  if (!add && !ui.used && isPicked(t.key) && t.kind !== 'purchase' && t.kind !== 'line') return;
+  if (!add && !ui.used && isPicked(t.key) && t.kind !== 'purchase' && (t.kind !== 'line' || node.matches('.wf-toggle, summary'))) return;
   e.preventDefault(); e.stopPropagation(); pick(node, add);
 }, true);
 document.addEventListener('pointerdown', e => {
