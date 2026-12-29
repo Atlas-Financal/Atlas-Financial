@@ -281,10 +281,19 @@ async function proveManualCardInterestCardOnly() {
   // Manual card 2 (triangle) with no minimum due in the active period.
   await verifyManualCard({
     cardId: 'triangle',
-    minimumDate: '2026-09-25',
+    minimumDate: '2026-10-20',
     expectedMin: 0,
     expectedClose: 1350,
     expectedSurplus: 850,
+    paymentPayee: null,
+  });
+  // The same card, its 25 due Sep 25 and never paid: it rolled into this period (OD-055, #2719), 1350 - 25 and 850 - 25.
+  await verifyManualCard({
+    cardId: 'triangle',
+    minimumDate: '2026-09-25',
+    expectedMin: 25,
+    expectedClose: 1325,
+    expectedSurplus: 825,
     paymentPayee: null,
   });
 }

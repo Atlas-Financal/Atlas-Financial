@@ -50,7 +50,8 @@ async function limitSheet(posted) {
   const over = new Map(await limitSheet(1020)), under = new Map(await limitSheet(980));
   assert.deepEqual([over.get('Over the limit by'), over.get('Still owing')], ['$20', '—'], 'unread payments: never $0');
   const observed = rowsOf((await Carry.read(base, Carry.NEXT, [], { cardBalance: 1020, limit: 1000 })).sheet);
-  assert.deepEqual(observed, [['Spent', '$0'], ['Paid back', '$0'], ['Over the limit by', '$20'], ['Still owing', '$20']]);
+  // Nobody paid the 25 minimum of September: it rolled over (OD-055, #2719). Owing is the larger of 25 and the 20 over, never both.
+  assert.deepEqual(observed, [['Minimum', '$25'], ['Paid back', '$0'], ['Over the limit by', '$20'], ['Still owing', '$25']]);
   assert.equal(under.has('Over the limit by'), false, 'a card under its limit has no such row');
   console.log('card sheet owes everything: ok');
 })().catch(error => { console.error(error); process.exitCode = 1; });

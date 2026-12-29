@@ -82,7 +82,8 @@ async function proveCardMatchProvenDate() {
   const held = period(charged);
   assert.equal(held.line.spent.amount, PURCHASE);
   // The 2.11 is counted in the hold and, under amendment 3.8, offsets the minimum: the deduction is 34.42 − 2.11.
-  assert.equal(cents(held.line.deduction.amount), cents(MINIMUM) - cents(PURCHASE),
+  // October's 34.42, due Oct 18, was never paid and rolled over (OD-055, #2719), less the 2.11 bought in its own period: twice 32.31.
+  assert.equal(cents(held.line.deduction.amount), 2 * (cents(MINIMUM) - cents(PURCHASE)),
     'precondition: the purchase already held in the household budget offsets the minimum (amendment 3.8)');
 
   // The exact-balance payment: a MATCH with a proven date, no overlay row.
@@ -107,8 +108,8 @@ async function proveCardMatchProvenDate() {
   assert.equal(refused.line.spent.amount, null);
   assert.ok(refused.line.spent.reasons.includes('account-date-evidence-unavailable'),
     'control: an unproven MATCH date is still refused');
-  // 3.8: the 2.11 is in the household budget with or without a balance date, so it is counted once here too: 34.42 − 2.11.
-  assert.equal(cents(refused.line.deduction.amount), cents(MINIMUM) - cents(PURCHASE),
+  // 3.8: the 2.11 is in the household budget with or without a balance date, so it is counted once here too: 34.42 − 2.11, and October's as above.
+  assert.equal(cents(refused.line.deduction.amount), 2 * (cents(MINIMUM) - cents(PURCHASE)),
     'control: the undated reading counts the purchase once too (amendment 3.8)');
   assert.ok(Number.isFinite(refused.bad), 'control: the undated reading still prints Balance After Deductions');
   assert.equal(cents(held.bad) - cents(refused.bad), 0,

@@ -220,12 +220,14 @@ async function proveExtra() {
       dueDate: '2026-10-26', minimum: 25, currency: 'cad', confidence: 'confirmed', dateConfidence: 'confirmed' }] });
     x.data.debts[0].statementCloseDay = close;
   } });
+  // September's planned 25 was never paid either and is held in this period (OD-055, #2719): nothing paid is 850 - 25 = 825. A payment that
+  // meets the newer statement whole settles it as well, because that statement holds what was past due.
   // The bank's own text on both rows, as the feed sends it.
   const banked = rows => rows.map(([account, amount, date, kind, row]) => [account, amount, date, kind, { ...row, original_name: row.payee }]);
   for (const [close, paidOn, asOf, paydays, amount, left, next] of [
-    [1, '2026-10-03', '2026-10-03', 1, 0, 850, 825], [1, '2026-10-03', '2026-10-03', 1, 40, 810, 850], [1, '2026-10-03', '2026-10-03', 1, 200, 650, 850],
+    [1, '2026-10-03', '2026-10-03', 1, 0, 825, 825], [1, '2026-10-03', '2026-10-03', 1, 40, 810, 850], [1, '2026-10-03', '2026-10-03', 1, 200, 650, 850],
     [1, '2026-10-03', '2026-10-03', 0, 200, 650, 850], // pay still expected
-    [5, '2026-10-09', '2026-10-09', 1, 0, 850, 825], [5, '2026-10-09', '2026-10-09', 1, 25, 825, 850], [5, '2026-10-09', '2026-10-09', 1, 200, 650, 850],
+    [5, '2026-10-09', '2026-10-09', 1, 0, 825, 825], [5, '2026-10-09', '2026-10-09', 1, 25, 825, 850], [5, '2026-10-09', '2026-10-09', 1, 200, 650, 850],
     // Read on Oct 20, inside the next period: 1,000 - 150, less the 25 only when it was not paid early.
     [5, '2026-10-09', '2026-10-20', 2, 0, 825], [5, '2026-10-09', '2026-10-20', 2, 25, 850], [5, '2026-10-09', '2026-10-20', 2, 200, 850],
   ]) {

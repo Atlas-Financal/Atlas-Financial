@@ -38,8 +38,10 @@ async function read(rows, edit) {
   assert.equal(raised.line.spent.amount, FEE, 'the fee is a card charge for Credit');
   assert.ok(raised.line.spent.reasons.includes('charge-category-unconfirmed'));
   assert.equal(raised.hold - noFee.hold, 0, 'the fee fits within the shared plan'); // 3.7
-  assert.equal(noFee.after - raised.after, 0, 'no extra deduction within the pot'); // 3.7 and 3.8
-  assert.equal(raised.line.deduction.amount, 0, 'Credit deducts none of it again');
+  // The fixture's minimum of 25, due Sep 25 and never paid, is held in this period (OD-055, #2719). One card, one hold (3.8): paying the 25
+  // also repays the fee of 12 the pot holds already, so 25 - 12 = 13 is left of it: 850 - 25 = 825 without the fee, 850 - 13 = 837 with it.
+  assert.deepEqual([noFee.after, raised.after], [825, 837], 'no extra deduction within the pot'); // 3.7 and 3.8
+  assert.equal(raised.line.deduction.amount, 25 - FEE, 'Credit deducts none of it again');
   assert.equal(raised.line.deduction.alreadyCounted, FEE);
 
   // Control: a planned Other hold already larger than the fee. The hold is the larger of planned and actual,
@@ -47,8 +49,8 @@ async function read(rows, edit) {
   const plannedNone = await read([], plannedOther);
   const fits = await read([fee], plannedOther);
   assert.equal(fits.hold, plannedNone.hold, 'a fee inside the planned Other hold changes no hold');
-  assert.equal(fits.after, plannedNone.after, 'and no balance after deductions');
-  assert.equal(fits.line.deduction.amount, 0);
+  assert.equal(fits.after - plannedNone.after, FEE, 'and only the rolled minimum makes room for it, as above');
+  assert.equal(fits.line.deduction.amount, 25 - FEE);
   assert.equal(fits.line.deduction.alreadyCounted, FEE, 'Credit still counts the fee as already held above it');
   console.log('Posted unmapped card fee: held once in Other spending, never deducted again through Credit');
 })().catch(e => { console.error(e); process.exit(1); });

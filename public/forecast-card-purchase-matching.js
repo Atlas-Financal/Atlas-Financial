@@ -16,7 +16,7 @@
     diffDays, financialDate, groupedRefundShare, householdBudgetSupportingRows, householdCashLocationId, ownerCategoryCreditShare,
     isRevolvingCardAccount, isRevolvingCardFinanceCharge, isTdCardPaymentCredit,
     isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
-    obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
+    obligationOccurrences, capitalisingCashMinimumOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
     savingsDate, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough,
     transactionPendingState, payingSidePayment, recommendationCardAnswers, representedEventEffectiveBy, cardStatementDateForDue,
 }) {
@@ -41,6 +41,49 @@
       && financialDate(observed[0].evidenceDate) === asOf && savingsCents(observed[0].value, true) === cents;
   }
   const txCents = tx => savingsCents(tx.amount, true);
+  // A transfer or card payment still pending out of Bills that names no other card: it can turn out to pay this one.
+  const mayStillPay = (tx, account) => tx.pending === true && tx.savingsPostingEvidence === 'pending' && householdCashLocationId(tx) === BILLS_ACCOUNT_ID && txCents(tx) > 0
+    && (tx.internalTransferIdentity === true && tx.tfrDirection === 'TO' || tx.cardPaymentIdentity === true || tx.payingSideCardPaymentKind === true)
+    && [payingSidePayment(tx)?.cardId, payingSidePayment(tx)?.byAmountCard].every(id => !id || id === account);
+  // The line of credit has no purchases to match: per pay period its minimum, less what Bills sent it. What a finished period
+  // left unpaid rolls over (OD-055, #2719).
+  function rolledLineMinimums(plan, rows, origin, asOf) {
+    const own = (plan.obligations || []).filter(row => row?.debtId === 'heloc' && (row.effect === 'payment' || row.nonCash));
+    const payments = rows.filter(tx => tx && householdCashLocationId(tx) === BILLS_ACCOUNT_ID && tx.pending === false && payingSidePayment(tx)?.cardId === 'heloc'), out = [];
+    if (own.length !== 1 || payments.some(tx => !Number.isSafeInteger(txCents(tx)))) return out;
+    let open = [], ahead = 0;
+    // Nobody can prove whether the minimum was paid: a payment out of Bills that names no card, or one on the line that Bills never sent.
+    const doubt = tx => mayStillPay(tx, 'heloc') || tx.pending === false && (householdCashLocationId(tx) === BILLS_ACCOUNT_ID
+      ? txCents(tx) > 0 && payingSidePayment(tx) && [payingSidePayment(tx).cardId, payingSidePayment(tx).byAmountCard].every(id => !id)
+      : tx.atlasAccountId === 'heloc' && txCents(tx) < 0 && !payments.some(sent => txCents(sent) === -txCents(tx) && Math.abs(diffDays(sent.date, tx.date)) <= 3));
+    for (let cycle = spendingCycle(plan, origin); cycle && cycle.start <= asOf; cycle = spendingCycle(plan, addDays(cycle.end, 1))) {
+      if (cycle.start < origin) continue;
+      let left = Math.max(0, payments.reduce((sum, tx) => sum + (tx.date >= cycle.start && tx.date <= cycle.end ? txCents(tx) : 0), 0));
+      const pay = cents => { const paid = Math.min(cents, left); left -= paid; return paid; };
+      const line = (m, due, covered, extra) => ({ obligationId: own[0].id, scheduledDate: m.scheduledDate, date: m.date, due: due / 100, covered: covered / 100,
+        status: covered >= due ? 'covered-by-payment' : covered > 0 ? 'partial' : 'to-confirm', paymentRefs: [], paymentIndexes: [], ...extra, trust: 'calculated' });
+      const next = [], due = (own[0].nonCash ? capitalisingCashMinimumOccurrences(own[0], cycle.start, cycle.end) : obligationOccurrences(own[0], cycle.start, cycle.end, null, plan))
+        .map(row => ({ scheduledDate: row.scheduledDate || row.date, date: row.date, cents: savingsCents(row.amount) })).filter(row => row.cents > 0);
+      const paidOn = due.map(m => pay(m.cents)); // the period's own minimum first
+      for (const m of open) {
+        const paid = pay(m.cents);
+        out.push(line(m, m.cents, paid, { carriedFrom: m.date, carriedInto: cycle.start, debtId: 'heloc' }));
+        if (paid < m.cents) next.push({ ...m, cents: m.cents - paid });
+      }
+      if (cycle.end < asOf) for (const [i, m] of due.entries()) {
+        const paid = paidOn[i];
+        if (paid === m.cents) out.push(line(m, m.cents, paid));
+        if (paid === m.cents || rows.some(tx => tx?.date >= cycle.start && tx.date <= cycle.end && doubt(tx))) continue;
+        out.push(line(m, m.cents, paid, { rolledOver: (m.cents - paid) / 100 }));
+        // Sent in a period that held no minimum, it came off there: it is no longer owed (3.11).
+        const early = Math.min(ahead, m.cents - paid); ahead -= early;
+        if (paid + early < m.cents) next.push({ ...m, cents: m.cents - paid - early });
+      }
+      ahead = due.length || open.length ? 0 : left;
+      open = next;
+    }
+    return out;
+  }
   function cardIdOf(tx) {
     const ids = [tx.atlasAccountId, tx.accountId, tx.account].filter(Boolean);
     return ids.length && ids.every(id => id === ids[0])
@@ -1596,6 +1639,8 @@
         ? plan.opening.representedEvents.filter(r => r?.id && savingsDate(r.date)
           && savingsDate(plan.opening.asOf) && plan.opening.asOf <= asOf
           && representedEventEffectiveBy(r, asOf)) : [];
+      // What can roll over of a minimum (OD-055): the issuer's amount, or the plan's while no statement is known (#2719).
+      const owedOf = m => m.issuerCents || (m.statement ? 0 : m.cents);
       const closedPayers = new Map();
       const payerSettled = (account, start, due) => {
         if (!closedPayers.has(start)) {
@@ -1613,13 +1658,14 @@
         // open. Gaps in the list are quiet periods within the proved window.
         if (currentPeriodStart && !state.periods.has(currentPeriodStart)
           && periodList.some(([start, p]) => start < currentPeriodStart
-            && (p.minimums?.some(m => m.issuerCents > 0)
+            && (p.minimums?.some(m => owedOf(m) > 0)
               || repaymentCarryCandidates && start === previousPeriodStart && p.purchases.length))) {
           state.periods.set(currentPeriodStart, { purchases: [], refunds: [], payments: [], reversals: [], carryOnly: true });
           periodList.push([currentPeriodStart, state.periods.get(currentPeriodStart)]);
         }
         const lastStart = periodList.length ? periodList[periodList.length - 1][0] : null;
         let previous, priorStart;
+        const planned = []; // unpaid minimums only the plan knows, still open
         // A pay-down card keeps no queue: what the periods took off for its purchases and bills, less what its payments repaid since.
         let downOpen = 0, downThrough = '';
         // What earlier periods took off for purchases nobody has repaid yet, by the cash itself: never more than that is left for a later payment to repay.
@@ -1715,23 +1761,55 @@
             const currentAmbiguous = ambiguousPaymentPeriods.has(paymentPeriodKey(account, start));
             // Payment eligibility is checked independently for each posted pair below.
             const statement = period.minimums.find(m => m.issuerCents > 0);
+            // A new statement holds what is past due as well: of an older planned one only what it asks beyond that stays, as below.
+            if (statement) for (const m of planned) m.cents = Math.max(0, m.cents - statement.issuerCents);
+            // The purchases and interest of the period before that nobody has repaid yet: a minimum holds them too (3.8).
+            let countedBefore = payDownOnly.has(account) ? 0 : state.queue.reduce((sum, row) => sum + (periodOf(row.date) === priorStart && ordinaryPurchase(row) ? Math.max(0, remainingCents(row)) : 0), 0)
+              + (chargedInterest.get(account) || []).reduce((sum, row) => sum + (row.start === priorStart ? row.cents : 0), 0);
+            // A statement of this card that has been paid since had the last word on what was only planned.
+            if (prior.some(m => m.issuerCents > 0 && !m.carriedFrom && m.covered >= m.issuerCents)) planned.length = 0;
+            // Nobody can prove yet whether that period's minimum was paid, so it waits: a payment still pending out of Bills, a row sorted as
+            // this minimum that left another account, or a payment on the card nobody knows the source of.
+            const onItsWay = sourceUnconfirmed.some(leg => leg.tx.account === account && periodOf(leg.tx.date) === priorStart) || byDay.some(tx => periodOf(tx.date) === priorStart && (mayStillPay(tx, account)
+              || tx.minimumCategoryDebt === account && txCents(tx) > 0 && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID));
             for (const m of prior) {
-              const due = m.issuerCents;
-              if (!(due > 0) || m.covered >= due || satisfied.has(m.id + '@' + m.scheduledDate)
-                  || represented.some(r => r.id === m.id && (r.date === m.scheduledDate || r.date === m.date))
+              // #2719, OD-055: a minimum known only from the plan rolls over as well, but only one nobody paid any of: what is missing to a
+              // planned amount is not owed (#2379, #821 7551918654). `rolled` says to the period it was due in what is not its cost.
+              const waits = onItsWay && !m.carriedFrom, due = owedOf(m), rolled = cents => { if (m.line && !waits) m.line.rolledOver = cents / 100; };
+              if (!(due > 0) || m.covered >= due || waits && !m.issuerCents) continue;
+              if (satisfied.has(m.id + '@' + m.scheduledDate) && !m.shared) {
+                const late = minimumPayments.filter(p => p.occurrenceKey === m.id + '@' + m.scheduledDate);
+                const sentLater = !m.covered && late.length && late.every(p => p.cashSentOn >= start);
+                if (sentLater) rolled(due);
+                // One payment never settles two: with another minimum of this card still open beside it, both are carried and it pays the oldest.
+                if (!sentLater || !m.issuerCents || prior.filter(p => owedOf(p) > p.covered).length < 2) continue;
+                m.shared = true;
+              }
+              // A payment the ledger ties to this minimum without settling it is a doubt about it: the period waits.
+              if (!m.covered && !m.issuerCents && minimumPayments.some(p => p.occurrenceKey === m.id + '@' + m.scheduledDate && p.cashSentOn < start)) continue;
+              if (represented.some(r => r.id === m.id && (r.date === m.scheduledDate || r.date === m.date))
                   || (billsNoteOnlyPeriods.has(priorKey) && (priorAmbiguous || unplaced))) continue;
               // Rule 17. Partial evidence must be attributable to this
               // statement. A generic transfer cannot establish a remainder.
               const knownPartial = m.covered > 0 && m.covered < due
                 && (m.payments || []).length && m.payments.every(part => part.confirmedNote);
               if (m.covered > 0 && !knownPartial) continue;
+              if (m.covered > 0 && !m.issuerCents) { rolled(Math.max(0, due - m.covered - (m.sentBefore || 0))); continue; }
               const missed = m.covered === 0 && !m.partPaid;
               // Zero in the purchase ledger alone does not prove nonpayment.
               // An unassigned posted debit may already have settled via #1982.
-              if (missed && (priorAmbiguous || prior.filter(p => p.issuerCents > 0 && !p.carriedFrom).length > 1
+              if (missed && (priorAmbiguous || prior.filter(p => owedOf(p) > 0 && !p.carriedFrom).length > 1 && previous.payments.length > 0
                   || (!m.carriedFrom && cardIssues.has(account))
-                  || (unplaced && !m.carriedFrom && payerSettled(account, priorStart, due)))) continue;
-              let open = due - m.covered;
+                  || ((unplaced || !m.issuerCents) && !m.carriedFrom && payerSettled(account, priorStart, due + prior.reduce((sum, p) => sum + (p.carriedFrom ? p.covered : 0), 0)))
+                  || (!m.issuerCents && !m.carriedFrom && previous.estimated?.length)
+                  || (!m.issuerCents && !(packet.coverageStart <= periodOf(m.date))))) continue;
+              // What an earlier period sent for it came off there and is given back already (3.11): that part is no longer owed.
+              const here = m.covered - (m.coveredEarly || 0), before = Math.min(due - here, Math.max(m.sentEarly || 0, m.coveredEarly || 0));
+              let open = due - here - before;
+              // What left before the statement closed settles nothing of it, but it left in that period: that much stays its cost.
+              rolled(open - Math.min(open, m.sentBefore || 0));
+              if (before && m.line) m.line.metBefore = before / 100;
+              if (!open || before && !m.issuerCents) continue;
               if (statement) {
                 // A later issuer total can overlap an outstanding minimum.
                 // Keep its origin unresolved, never declare it settled by
@@ -1750,13 +1828,20 @@
                 open -= overlap;
                 if (!open) continue;
               }
+              // One only the plan knows is kept beside this ledger (below), less the purchases and interest of its period still open on the card.
+              if (!m.issuerCents) {
+                const net = Math.min(open, countedBefore);
+                if (open > net) planned.push({ id: m.id, scheduledDate: m.scheduledDate, date: m.date, cents: open - net });
+                countedBefore -= net;
+                continue;
+              }
               // The evidence needed to settle a previously untouched
               // statement is stricter than the evidence needed to see it.
               const held = missed && (unidentifiedOut > 0 || currentAmbiguous
                 || destinationUnconfirmed.some(leg => periodOf(leg.tx.date) === start));
               period.minimums.push({ id: m.id, scheduledDate: m.scheduledDate, date: m.date, cents: open,
                 issuerCents: open, covered: 0, carriedFrom: m.date, carriedInto: start, partPaid: !missed,
-                held, missed, reflectedThrough: m.reflectedThrough, priorMinimums: m.priorMinimums });
+                held, missed, shared: m.shared, untouched: missed && !m.sentBefore && (!m.carriedFrom || m.untouched), reflectedThrough: m.reflectedThrough, priorMinimums: m.priorMinimums });
             }
           }
           previous = period;
@@ -1776,7 +1861,7 @@
             m.from = cardMinimumPaidFrom(plan, debtRows, account, m.date);
             for (const part of m.carriedFrom ? [] : earlyParts.get(m.id + '@' + m.scheduledDate) || []) {
               m.covered = Math.min(m.cents, m.covered + part.cents);
-              m.counted = m.before = m.covered;
+              m.counted = m.before = m.coveredEarly = m.covered;
               (m.payments = m.payments || []).push(part);
             }
           }
@@ -1789,10 +1874,13 @@
                 read: statementPaymentsReflectedThrough(plan, row.id, occurrence.scheduledDate || occurrence.date) })))
             .filter(occurrence => occurrence.cents != null && occurrence.cents > 0 && periodOf(occurrence.date) > start)
             .sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key))[0];
+          let beyondAll = 0;
           const sentAhead = (tx, next, cents, creditRef, confirmedNote) => {
+            beyondAll -= cents; // it went to the next minimum: it pays no older one
             if (!next.confirmed || !(tx.date >= (cardMinimumPaidFrom(plan, debtRows, account, next.date) || '~'))) return;
             earlyParts.set(next.key, [...earlyParts.get(next.key) || [], { creditRef, cents, confirmedNote }]);
             earlyDue.set(next.key, next);
+            if (earlyParts.get(next.key).reduce((sum, part) => sum + part.cents, 0) >= next.cents) planned.length = 0;
           };
           // What the next period no longer holds comes off here, where the money leaves, and repays no purchase.
           // `gone` of it is beyond what was already counted; the rest repaid purchases, which came off as purchases.
@@ -1975,6 +2063,19 @@
               }
             }
           }
+          // A minimum that rolled over holds purchases an earlier period counted: only what goes beyond them comes off here (OD-055, 3.8; #2719).
+          // What Bills sent beyond the rolled ones repaid those purchases itself.
+          for (const m of minimums) m.sentEarly = savedEarly.get(m);
+          const beyondRolled = Math.max(0, billsPairs.reduce((sum, pair) => sum + sent(pair), 0) - minimums.reduce((sum, m) => sum + (m.carriedFrom ? m.cents : 0), 0));
+          let countedOlder = everyday ? Math.max(0, Math.min(olderCounted, olderDue - weekly.older) - beyondRolled) : 0;
+          for (const m of minimums) if (m.untouched && !m.held && countedOlder > 0) {
+            const cents = Math.min(m.cents, countedOlder); countedOlder -= cents;
+            olderMet.push({ account, start, due: m.date, date: m.date, cents, rolled: true });
+          }
+          // What Bills sent beyond everything this ledger asks here has come off already: below it pays the minimums only the plan knows.
+          const ownLeft = minimums.reduce((sum, m) => sum + m.cents - savedEarly.get(m), 0);
+          beyondAll += Math.max(0, savingsIn - ownLeft) // Savings pays minimums before purchases, as below
+            + Math.max(0, billsPairs.reduce((sum, pair) => sum + sent(pair), 0) - olderDue - Math.max(chargeBase, ownLeft - savingsIn));
           const leftOf = m => m.cents - savedEarly.get(m), minimumLeft = minimums.reduce((sum, m) => sum + leftOf(m), 0);
           const cashTarget = olderDue + Math.max(chargeBase, minimumLeft - savingsIn);
           // OD-044. A qualified, unambiguous posted note already proves
@@ -2498,6 +2599,11 @@
           // of earlier part payments is not claimed toward it: the whole minimum stays due (the cautious side).
           const lastReturn = [...returnDays.filter(row => row.account === account && row.start === start).map(row => row.day),
             ...period.reversals.filter(pair => pair.untied).map(pair => pair.card.tx.date)].sort().pop();
+          // A minimum only the plan knows is no line of this ledger: the payments above settle what they settle without it. What is left of
+          // them pays it, oldest first; the rest is held while the period runs, and rolls on.
+          for (const m of planned) { const paid = Math.max(0, Math.min(m.cents, beyondAll)); m.cents -= paid; beyondAll -= paid; }
+          if (running) for (const m of planned) if (m.cents > 0) minimumCoverage.push({ obligationId: m.id, scheduledDate: m.scheduledDate, date: m.date, due: m.cents / 100, covered: 0,
+            status: 'to-confirm', paymentRefs: [], paymentIndexes: [], carriedFrom: m.date, carriedInto: start, debtId: account, trust: 'calculated' });
           for (const minimum of minimums) {
             if (lastReturn && minimum.covered < minimum.cents) {
               minimum.payments = (minimum.payments || []).filter(part => byRef.get(part.creditRef)?.date > lastReturn);
@@ -2506,7 +2612,7 @@
             // The card ledger's fact for the bill authority to consume (an
             // adapter point for the bill matcher; this ledger never sets a
             // bill row's status itself).
-            minimumCoverage.push({ obligationId: minimum.id, scheduledDate: minimum.scheduledDate,
+            minimumCoverage.push(minimum.line = { obligationId: minimum.id, scheduledDate: minimum.scheduledDate,
               date: minimum.date, due: minimum.cents / 100, covered: minimum.covered / 100,
               status: minimum.covered >= minimum.cents ? 'covered-by-payment' : minimum.covered > 0 ? 'partial' : 'to-confirm',
               paymentRefs: (minimum.payments || []).map(part => part.creditRef),
@@ -2525,6 +2631,7 @@
             uncoveredCarried: shortfall / 100, trust: 'calculated' });
         }
       }
+      minimumCoverage.push(...rolledLineMinimums(plan, rows, origin, asOf));
       // A minimum due after the running period says what was already sent for it, as its own period will.
       for (const [key, next] of earlyDue) {
         if (next.date <= currentEnd) continue;
@@ -3645,6 +3752,19 @@
       }
     }
     return copy;
+  };
+  // A saved close that took a minimum off did so for good, also when the proof of its payment is gone today: it does not roll over again
+  // (OD-055, #2719). Marked PAID is not enough, a payment after that period marks it too: what the close gave back must be less than it.
+  reconcileCardPurchases.withoutSavedPaid = (coverage, history) => {
+    const closes = (Array.isArray(history) ? history : []).map(record => record?.content).filter(content => content?.kind === 'closing');
+    const gaveBack = ({ predictedEndingBalanceTerms: terms }) => (Number.isFinite(terms?.balanceAfterDeductions) && Number.isFinite(terms.periodIncome)
+      ? Object.entries(terms).reduce((sum, [key, value]) => sum + (typeof value === 'number' && !['periodIncome', 'cardRepaymentAdjustment', 'balanceAfterDeductions'].includes(key)
+        ? savingsCents(value, true) : 0), savingsCents(terms.balanceAfterDeductions, true) - savingsCents(terms.periodIncome, true)) : Infinity);
+    const tookOff = line => line.carriedFrom && closes.some(({ period, publication }) => period?.start <= line.carriedFrom && period.end >= line.carriedFrom
+      && publication?.bills?.some(row => row.id === line.obligationId && row.date === line.carriedFrom && row.status === 'PAID' && row.remaining === 0)
+      && gaveBack(publication) < savingsCents(line.due));
+    if (closes.length && coverage?.minimumCoverage?.some(tookOff)) coverage.minimumCoverage = coverage.minimumCoverage.filter(line => !tookOff(line));
+    return coverage;
   };
   reconcileCardPurchases.payerEvidence = payerEvidence;
   reconcileCardPurchases.cardMinimumPaidFrom = cardMinimumPaidFrom;

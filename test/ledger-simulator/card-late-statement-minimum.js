@@ -117,7 +117,9 @@ async function proveLateStatementMinimum() {
 
   const twoPrior = await read(world, [purchase, ...pair()], { twoPrior: true });
   assert.equal(twoPrior.coverage.minimumCoverage.filter(row => !row.carriedFrom && row.date < payday).length, 2);
-  unsettled(twoPrior, 'one late receipt cannot settle either of two prior statements');
+  // By hand (OD-055, #2719): both of 25 roll over, one payment of 25 settles one of them, the oldest, and the other 25 is still due.
+  assert.deepEqual(Array.from(twoPrior.rows, row => row.remaining), [0, minimum], 'one late receipt settles one of two prior statements, never both');
+  assert.equal(twoPrior.coverage.payments.flatMap(payment => payment.minimumOccurrences).reduce((sum, row) => sum + row.amount, 0), minimum, 'and it is spent once');
   const twoPairs = await read(world, [purchase, ...pair(), ...pair(10)]);
   assert.equal(twoPairs.coverage.payments.length, 2, 'both pairs are accepted');
   // By hand: two named card payments on the same day, 10 + 25 = 35, meet the 25 minimum once (10 first, then 15 of the 25): the row is

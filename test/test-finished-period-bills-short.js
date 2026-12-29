@@ -127,12 +127,13 @@ const tests = {
       bought('cashback', '2026-12-18', 20), ...sent('cashback', '2026-12-19', 20, { from: 'savings' }), REFUND], 613);
   },
   async 'the running period stays as it was: it is not judged this way before it ends'() {
-    // Dec 30: card A's 11 is still held until the period is over, 495 - 11 = 484.
+    // Dec 30: card A's 11 is still held until the period is over, 495 - 11 = 484. The credit line's 35 of November was never paid and
+    // rolls on (OD-055, #2719), held here as well: 484 - 35 = 449. Card A's 11 of November went with the 300 from Savings.
     const r = await live([...EVERY, UNKNOWN, ...OTHERS, ...LINE, BOUGHT, ...sent('tdcc', '2026-12-28', 150)], { period: { ...DECEMBER, evening: '2026-12-29', day: '2026-12-30' } });
-    assert.deepEqual([r.closes, r.page, r.today], [['waits', 'waits'], 484, WITHHELD]);
-    // Dec 22: the cash still to go out in the week ahead holds that 11.
+    assert.deepEqual([r.closes, r.page, r.today], [['waits', 'waits'], 449, WITHHELD]);
+    // Dec 22: the cash still to go out in the week ahead holds that 11, and card C's 42 and the line's 35 of November, not paid yet: 88.
     const early = await live([...EVERY, bought('mbna', '2026-12-10', 1400), row('mbna', '2026-12-20', -25, 'Invented credit'), ...OTHERS], { period: { ...DECEMBER, evening: '2026-12-21', day: '2026-12-22' } });
-    assert.deepEqual([early.ahead, early.today], [11, WITHHELD]);
+    assert.deepEqual([early.ahead, early.today], [88, WITHHELD]);
   },
   async 'a refund on the card itself: only what the Budget still counts for that card is given back, never more'() {
     // 150 bought and 150 refunded: the minimum of 42 stays, 603. 120 refunded: 30 is left, the larger is 42, 603 again.

@@ -43,6 +43,10 @@ async function provePayDownInterestCardOnly() {
   const none = await read([]);
   assert.deepEqual([none.groceriesSpent, none.hold, none.card[0]], [0, 150, 0], 'control: nothing on the card, nothing in the Budget');
 
+  // The fixture's minimum of 25, due Sep 25 and never paid, rolled into this period (OD-055, #2719). One card, one hold (3.8): the larger of
+  // the interest and that 25. So 30 of interest takes 30 - 25 = 5 more, and 200 takes 175 more.
+  const HELD = 25;
+  assert.equal(none.card[2], HELD, 'control: the 25 nobody paid is held');
   // 1. Interest by the bank's own description, filed by the household under a Budget category: still card only.
   for (const [label, extra, amount] of [
     ['description "Interest charged", filed under Groceries', { category_name: 'Groceries', original_name: 'Interest charged' }, 30],
@@ -55,8 +59,8 @@ async function provePayDownInterestCardOnly() {
     assert.equal(got.hold, none.hold, label + ': the Budget hold does not move');
     assert.deepEqual([got.card[0], got.card[1], got.card[2]], [amount, amount, amount], label + ': counted once on the card (spent, target, deduction)');
     assert.equal(got.card[3], none.card[3] + amount, label + ': the card balance carries it');
-    assert.equal(none.close - got.close, amount, label + ': the planned close drops once, by the card repayment, not twice');
-    assert.equal(none.surplus - got.surplus, amount, label + ': Surplus drops once');
+    assert.equal(none.close - got.close, amount - HELD, label + ': the planned close drops once, by the card repayment, not twice');
+    assert.equal(none.surplus - got.surplus, amount - HELD, label + ': Surplus drops once');
   }
 
   // 2. Controls: the exclusion is the interest marker, not a blanket. A neutral-description purchase on the same card

@@ -2139,7 +2139,9 @@
     const unpaid = (progress?.bills?.actual?.evidence || []).reduce((sum, row) => sum + stackCents(row.unpaid || 0), 0);
     // What the credit line was paid above its minimum is in the Bills actual and held as its own row, which Surplus takes off once. Read so
     // for the period that just ended only: in an older one nothing proves what else was paid beyond a minimum.
-    const lineOver = (periodCardCreditByPeriod.get(view)?.justEnded && view.heldOutflowsToConfirm?.recon || []).reduce((sum, row) => sum
+    // Not while part of its minimum is unpaid: then the rest repaid one that rolled over from before (OD-055), which is no Bills row here.
+    const lineOpen = (progress?.bills?.actual?.evidence || []).some(row => row.unpaid > 0 && view.bills?.some(bill => bill.id === row.id && bill.stackBillDebtId === 'heloc'));
+    const lineOver = (!lineOpen && periodCardCreditByPeriod.get(view)?.justEnded && view.heldOutflowsToConfirm?.recon || []).reduce((sum, row) => sum
       + (row.includeReason === 'heloc-payment-above-minimum' && row.pending === false ? stackCents(row.amount) : 0), 0);
     if (progress?.source !== 'Forecast.budgetPeriodProgress' || progress.start !== view.start || progress.end !== view.end) return false;
     return [

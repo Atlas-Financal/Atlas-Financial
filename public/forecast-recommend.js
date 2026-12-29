@@ -2452,6 +2452,7 @@
         && !(packet.representedActuals || []).some(entry => entry?.id === row.id && [row.date, row.scheduledDate].includes(entry.date))
         && !couldBePaid(row, left);
     };
+    const MINIMUM_WAIT_DAYS = 3;
     const settledActual = (rows, direction) => {
       if (!readable || invalidEvidence || !Array.isArray(rows)) return unknown(actualReason || 'Actual evidence unavailable.');
       let amount = 0, missing = 0, known = 0, trust = 'calculated';
@@ -2494,9 +2495,12 @@
           const closed = cardMinimumPaidFrom(plan, opts?.debts || plan?.debts, obligation.debtId, scheduledDate);
           const from = closed && closed < period.start ? closed : period.start;
           const within = day => savingsDate(day) && day >= from && day <= through;
+          // What it also paid of a minimum that rolled over into this period (OD-055) is no row here: its own part decides.
+          const ownParts = payment => payment.minimumOccurrences.filter(part => !receiptCoverage.minimumCoverage?.some(item => item.carriedInto === period.start
+            && item.obligationId === part.obligationId && item.scheduledDate === part.scheduledDate));
           if (observedMinimums.status === 'ready' && records.length && paired.length
-              && paired.every(payment => payment.status === 'reconciled' && payment.minimumOccurrences.length === 1 && within(payment.sentOn || payment.date))
-              && roundCent(paired.reduce((sum, payment) => sum + payment.minimumOccurrences[0].amount, 0)) === row.planned
+              && paired.every(payment => payment.status === 'reconciled' && ownParts(payment).length === 1 && within(payment.sentOn || payment.date))
+              && roundCent(paired.reduce((sum, payment) => sum + ownParts(payment)[0].amount, 0)) === row.planned
               && records.every(paid => paid.minimumConfirmationSource === row.minimumConfirmationSource
                 && paid.cashInclusionStatus === 'included' && paid.issuerMinimumStatus === 'satisfied' && within(paid.cashSentOn))
               && roundCent(records.reduce((sum, paid) => sum + paid.cashPaid, 0)) === row.cashPaid)
@@ -2521,6 +2525,17 @@
               return { ...paid, cashPaid: part / 100 };
             }).filter(paid => paid.cashPaid > 0);
           if (left === 0) sends = parts;
+        }
+        // OD-055 (#2719): what was not paid of a minimum rolls over and is no cost of this period; the card ledger says how much. The rest is.
+        // A payment can show up late, so it waits as long as a close waits for a lost row: three days (docs/PRIVATE_PERIOD_HISTORY.md).
+        const occurrence = scheduledDate || row.kind === 'obligation' && row.cashMinimum === true && (row.scheduledDate || row.date);
+        const line = past && complete && period.end < addDays(asOf, -MINIMUM_WAIT_DAYS) && occurrence && finite(row.planned) && coverageRowCard.finishedCoverage(receiptCoverage ||= cardCoverageState(plan, asOf, opts), period.start)
+          .minimumCoverage?.find(item => finite(item.rolledOver) && !item.carriedFrom && item.obligationId === row.id && item.scheduledDate === occurrence && item.due === row.planned);
+        if (line) {
+          const unpaid = roundCent(line.rolledOver + (line.metBefore || 0));
+          amount = roundCent(amount + row.planned - unpaid); known++;
+          evidence.push({ id: row.id, date: row.date, scheduledDate: occurrence, actual: roundCent(row.planned - unpaid), unpaid });
+          continue;
         }
         const nativeMinimum = sends.length || obligation && (row.cashPaymentStatus === 'sent'
           || obligation.sentPayments != null && (!Array.isArray(obligation.sentPayments)

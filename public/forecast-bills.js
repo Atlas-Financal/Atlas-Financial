@@ -392,7 +392,9 @@
       const due = savingsCents(event.minimumAmount != null ? event.minimumAmount : -event.amount);
       const heloc = due > 0 ? helocPayingSideCoverage(plan, event, asOf, opts, holder) : null;
       if (!heloc) return null;
-      const covered = Math.min(heloc.paidCents, due);
+      // One that rolled over (OD-055, #2719) has only what the period's own minimum left of it: the ledger says how much.
+      const covered = Math.min(due, event.carriedRemainder ? savingsCents(event.carriedRemainder.covered) : heloc.paidCents);
+      if (!(covered > 0)) return null;
       return { due, covered, full: covered === due,
         evidence: { source: 'Forecast.periodPayerPayments', covered: covered / 100, paid: heloc.paidCents / 100,
           due: due / 100, status: covered === due ? 'covered-by-payment' : 'partial', paymentIds: [], trust: heloc.trust,
@@ -486,7 +488,7 @@
       const due = savingsCents(row.due), covered = savingsCents(row.covered);
       if (!(due > 0) || covered == null || covered < 0 || covered > due) continue;
       const obligation = (plan.obligations || []).find(o => o && o.id === row.obligationId);
-      if (!obligation || obligation.debtId === 'heloc') continue;
+      if (!obligation) continue;
       const id = row.obligationId + '#carried@' + row.carriedFrom;
       // The cash walk's cap is what the debt walk absorbed of the uncovered remainder, the rule expandEvents applies
       // to every obligation: a capped line is already its remainder, so coverage is not taken off it again.
@@ -498,8 +500,8 @@
         if (!(amount > 0)) continue;
       }
       out.push({ date, amount: -amount, kind: 'obligation', effect: 'payment', id,
-        label: (obligation.label || obligation.name || row.obligationId) + ' (carried from ' + row.carriedFrom + ')',
-        debtId: obligation.debtId, payingAccount: obligation.payingAccount, confidence: 'estimated',
+        label: (obligation.nonCash && obligation.cashLabel || obligation.label || obligation.name || row.obligationId) + ' (carried from ' + row.carriedFrom + ')',
+        debtId: obligation.debtId, payingAccount: obligation.payingAccount, confidence: 'estimated', ...(obligation.nonCash ? { cashMinimum: true } : {}),
         carriedRemainder: { obligationId: row.obligationId, from: row.carriedFrom, into: row.carriedInto, scheduledDate: row.scheduledDate, due: due / 100,
           covered: covered / 100, left: (due - covered) / 100, source: coverage.source || 'Forecast.visaPaymentReconciliation',
           trust: 'calculated' } });

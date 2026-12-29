@@ -124,8 +124,9 @@ const tests = {
     await never([sent(EARLY, 700), got(EARLY, 700)], 1948);
   },
   async 'a payment that came back in the period settles nothing; one that comes back after the save changes no record'() {
-    const r = await never([sent(EARLY, 1200), got(EARLY, 1200), ...back('2026-09-30', 1200)], 1948);
-    assert.deepEqual(r.closes, [[], []], 'the minimum is unpaid again: not known as paid');
+    // Unpaid again, the page still holds the 12 on Oct 2. It rolls to the next period (OD-055, #2719) once a payment had three days to show up: 1,948 + 12 = 1,960 and 95 - 12 = 83.
+    const r = await live([sent(EARLY, 1200), got(EARLY, 1200), ...back('2026-09-30', 1200)]);
+    assert.deepEqual([r.closes, r.pages, r.next], [[[1960], [1960]], [1948, 1960], [83, 83]]);
     const later = await live([sent(EARLY, 1200), got(EARLY, 1200), ...back('2026-10-06', 1200)], { days: ['2026-10-02', '2026-10-07'] });
     assert.deepEqual([later.closes, later.pages], [[[1948], [1948]], [1948, 1948]]);
   },

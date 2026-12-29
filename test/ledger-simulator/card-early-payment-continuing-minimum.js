@@ -80,8 +80,9 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   assert.deepEqual(deductions(covered.due), { creditDeduction: 0, surplusCredit: 0, billsCardMinimum: minimum,
     billsOther: 0, assignedBills: minimum, surplus: 850 }, 'paid early: not held again in the period it is due');
   // On a pay-down card the period the money left takes it: 850 - 25 = 825, then 850. The two periods together lose the 25 once, in full
-  // or in part (10 now: 840; the 15 still open: 835).
-  for (const [amount, now, later] of [[0, 850, 825], [minimum, 825, 850], [10, 840, 835]]) {
+  // or in part (the 15 still open: 835). September's planned 25 was never paid and is held now (OD-055, #2719) until the newer statement,
+  // which holds what was past due, is met whole: nothing paid 850 - 25 = 825, 10 paid 850 - 10 - 25 = 815, 25 paid 825.
+  for (const [amount, now, later] of [[0, 825, 825], [minimum, 825, 850], [10, 815, 835]]) {
     const x = await read(amount ? pay(amount, ASOF) : [], { payDownOnly: ['travelvisa'] });
     assert.deepEqual([x.active, x.due].map(v => v.stackSummary.surplus.amount), [now, later], 'pay-down card, ' + amount + ' paid early');
   }

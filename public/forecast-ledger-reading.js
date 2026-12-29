@@ -528,7 +528,9 @@
         const billParts = stackBillPartContext(plan);
         const bills = calendarBillSections(plan, observedAsOf, billOpts).bills;
         const minima = bills.filter(row => stackBillPartOf(row, billParts)?.debtId === 'heloc');
-        const coverage = minima.length === 1 ? minima[0].minimumCoverage : null;
+        // One that rolled over beside the period's own (OD-055): what was paid on both.
+        const coverage = minima.length === 1 ? minima[0].minimumCoverage : minima.some(row => row.carriedRemainder)
+          ? { source: 'Forecast.periodPayerPayments', covered: roundCent(minima.reduce((sum, row) => sum + (row.minimumCoverage?.covered || 0), 0)) } : null;
         let countedCents = coverage?.source === 'Forecast.periodPayerPayments' ? savingsCents(coverage.covered) : null;
         const payerEvidence = billOpts.cardCoverageReuse.helocPaid?.get(cycle.start);
         const holds = new Map();

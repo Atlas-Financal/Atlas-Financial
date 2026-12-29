@@ -268,8 +268,8 @@ function membersAgree(r, label) {
   const real = completedOf(engine(read2));
   ok(real.before.spent.amount === null && real.v.role === 'lookback', 'control: the completed period\'s Travel charges are withheld, so a swap would apply without the gate');
   ok(!real.line.activityObservedAt && real.line.stillToPayBack.amount === 5 && real.b.basis === 'minimums'
-    && real.b.rows.find(r => r.debtId === 'travelvisa').amount === 5 && real.b.stillToPayBack.amount === 5 && cents(real.b.total) === 2500,
-    'the completed row keeps Forecast\'s published 5 (25 − 20), the Credit line 5 over the 25 minimum', JSON.stringify([real.b.rows, real.b.total]));
+    && real.b.rows.find(r => r.debtId === 'travelvisa').amount === 5 && real.b.stillToPayBack.amount === 5 && cents(real.b.total) === 2000,
+    'the completed row keeps Forecast\'s published 5 (25 − 20); the period costs the 20 that was paid, the 5 is no cost of it (OD-055, #2719)', JSON.stringify([real.b.rows, real.b.total]));
   const publicationPath = 'public/' + PAGE_PUBLICATION_SCRIPT;
   const fsrc = readForecastPagePublicationSource();
   const ungated = fsrc.replace("&& (creditBreakdown ? creditBreakdown.basis === 'targets'", '&& (creditBreakdown ? true');

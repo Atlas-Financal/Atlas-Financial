@@ -1499,7 +1499,7 @@
     // A payment made before the statement closed cannot pay that statement's minimum (statementDateOf, as below; unknown: never).
     earlyPaidCards.set(result, new Map(Array.from(earlyPaid || [], ([id, parts]) => {
       const own = parts.filter(part => { const opens = typeof statementDateOf === 'function' ? statementDateOf(id, part.due) : null;
-        return typeof opens === 'string' && part.date >= opens; });
+        return part.rolled === true || typeof opens === 'string' && part.date >= opens; });
       return [id, { paid: own.reduce((sum, part) => sum + part.cents, 0), counted: own.reduce((sum, part) => sum + part.counted, 0) }];
     })));
     const billRows = minimumBillRows.get(minimums) || [];

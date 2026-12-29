@@ -1218,14 +1218,16 @@
       if (!links?.length || !occurrence || payment.reversed || payment.status !== 'reconciled') continue;
       const matched = bills.filter(row => row.id === occurrence.obligationId && (row.scheduledDate || row.date) === occurrence.scheduledDate);
       const bill = matched[0];
-      if (matched.length !== 1 || bill.status !== 'PAID') continue;
+      // What rolled over of it (OD-055) is given back on its own: here the part paid inside counts as the whole.
+      const left = matched.length === 1 ? rolledOf(coverage, bill) : 0;
+      if (matched.length !== 1 || bill.status !== 'PAID' && !left) continue;
       // Proven by the household's own record of the payment or, where only the bank shows it, by the card ledger: payments from the
       // first day that counts for it (its statement, or after its reading) are the whole minimum. Anything less gives nothing back.
       const recorded = bill.cashPaymentStatus === 'sent' && bill.issuerMinimumStatus === 'satisfied' && bill.cashInclusionStatus === 'included'
         && bill.cashSentDates?.length > 0 && bill.cashSentDates.every(date => date >= window.start && date <= window.end);
       const covered = bill.cashPaymentStatus == null && bill.remaining === 0 && bill.minimumCoverage?.status === 'covered-by-payment'
         && links.every(link => link.met);
-      const cash = recorded ? bill.cashPaid : covered ? bill.minimumCoverage.covered : 0;
+      const cash = recorded ? bill.cashPaid : covered ? bill.minimumCoverage.covered : left ? roundCent(bill.minimumCoverage?.covered + left / 100) : 0;
       const minimum = parts.cardMinimums.find(row => row.debtId === links[0].account);
       // A payment above the minimum meets it as well; never more than the minimum is given back.
       if (!minimum || !(cash >= minimum.amount) || bill.amount !== minimum.amount) continue;
@@ -1268,6 +1270,28 @@
       if (cents > 0) early.set(id, cents);
     }
     return early;
+  }
+
+  // What the card ledger says rolled over of the minimum this bill row holds (OD-055, #2719).
+  const rolledOf = (coverage, bill) => savingsCents((coverage?.minimumCoverage || []).find(line => line.rolledOver > 0 && !line.carriedFrom
+    && line.obligationId === bill.id && line.scheduledDate === (bill.scheduledDate || bill.date))?.rolledOver || 0);
+
+  // A payment that showed up only after the period before this one was saved with the minimum unpaid: that close stays (3.12), so per card
+  // this period takes what the close left out, less what repaid purchases the close had counted (#2719).
+  function minimumSeenLate(history, window, coverage, plan) {
+    const end = addDays(window.start, -1), late = new Map();
+    const closes = (Array.isArray(history) ? history : []).filter(record => record?.content?.kind === 'closing' && record.content.period?.end === end);
+    for (const bill of closes.length === 1 && coverage?.status === 'ready' ? closes[0].content.publication?.bills || [] : []) {
+      const card = bill.kind === 'obligation' && bill.status !== 'PAID' && bill.remaining > 0
+        && (plan.obligations || []).find(row => row?.id === bill.id && (row.effect === 'payment' || row.nonCash))?.debtId;
+      const line = card && coverage.minimumCoverage?.find(row => row.obligationId === bill.id && row.date === bill.date && !row.carriedFrom);
+      if (!line || !(line.covered > 0)) continue;
+      const repaid = (coverage.payments || []).filter(row => (row.sentOn || row.date) >= closes[0].content.period.start && (row.sentOn || row.date) <= end)
+        .flatMap(row => minimumPurchaseOffsets(row) || []).reduce((sum, part) => sum + (part.account === card && part.cents || 0), 0);
+      const cents = savingsCents(line.covered) - savingsCents(roundCent(bill.planned - bill.remaining)) - repaid;
+      if (cents > 0) late.set(card, (late.get(card) || 0) + cents);
+    }
+    return late;
   }
 
   // A completed period's purchases on one card, each once, as its Budget counts them.
@@ -1359,7 +1383,7 @@
       earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: cents(row.amount), counted,
         ...(row.settlesNothing ? { settlesNothing: true } : {}) }));
     }
-    for (const row of met) earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: 0, counted: cents(row.amount) }));
+    for (const row of met) earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: 0, counted: cents(row.amount), ...(row.rolled ? { rolled: true } : {}) }));
     terms.earlyPaid = earlyPaid;
     return terms;
   }
@@ -2296,6 +2320,10 @@
       const paidOverlap = lookback && cardCredit ? closedMinimumOffset(coverageRowCard.finishedCoverage(cardCoverage, window.start), window, budget, bills, billLoadParts, overlapByCard, offsetByCard, justEnded) : 0;
       // What an earlier period already took off for a minimum due here is given back in the finished period too (3.11): off once.
       const earlyByCard = lookback && cardCredit ? earlierMinimumCents(beyondTerms?.earlyPaid, billLoadParts?.cardMinimums, paidOverlap ? offsetByCard : new Map()) : new Map();
+      // So is what was not paid of one: it rolls over to the next period (OD-055, #2719).
+      for (const { part, row, debtId } of lookback && cardCredit && billLoadParts?.cardMinimums && billLoadParts.rows || []) {
+        if (part === 'cardMinimum') earlyByCard.set(debtId, (earlyByCard.get(debtId) || 0) + rolledOf(cardCoverage, row));
+      }
       const overlap = paidOverlap + [...earlyByCard.values()].reduce((sum, cents) => sum + cents, 0) - (lookback && cardCredit && billLoadParts?.cardMinimums
         ? closedCardInterest(cardCredit.credit?.lines, budget, { cardMinimums: billLoadParts.cardMinimums.map(row => ({ ...row,
           amount: row.amount - (earlyByCard.get(row.debtId) || 0) / 100 })) }, paidOverlap ? overlapByCard : new Map(), interestByCard) : 0);
@@ -2310,6 +2338,9 @@
         beyondMinimum = payDownCash(beyondMinimum, cardCoverage, budget.spendingCycle, asOf, id => cardPurchaseCents(budget, id)
           + billLoadParts.cardMinimums.filter(row => row.debtId === id).reduce((sum, row) => sum + savingsCents(row.amount, true), 0)
           - (paidOverlap ? offsetByCard.get(id) || 0 : 0) - (earlyByCard.get(id) || 0) + (interestByCard.get(id) || 0));
+      }
+      for (const [account, cents] of beyondMinimum && (role === 'active' || lookback) ? minimumSeenLate(opts.periodHistory || opts.earlierCloses, window, cardCoverage, plan) : []) {
+        beyondMinimum = { ...beyondMinimum, cents: beyondMinimum.cents + cents, rows: beyondMinimum.rows.concat({ account, amount: cents / 100, count: 1 }) };
       }
       // SEAM1 (Amendment 3.1-1): under a scoped refresh whose affected cards are named, the Credit
       // deduction stays supported unless a held card's own deduction is unknown. Cash claims built on it

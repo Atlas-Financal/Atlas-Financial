@@ -537,6 +537,9 @@ capture at rollover below.
   the one it replaces. If it cannot be read, the close waits the same three days
   at most. An archive that has never held a row is the one exception to the
   second reason.
+- A period with a card or line-of-credit minimum that nobody paid inside it waits the same three days, because the payment can show up late, and is
+  then saved once without the unpaid part, which rolls over (OD-055). A payment that shows up later still does not change the close; the next
+  period takes it.
 - An incomplete close is refused while its period is the latest ended one. At
   the next payday a period still without a close is saved as `provisional`,
   unless the read itself was cut short. A later complete reading then appends

@@ -55,7 +55,9 @@ async function proveUnknownCreditBesideEqualRows() {
 
   // An unknown credit of Oct 14 read in the next pay period, Oct 25 and 29, without the goal that falls due on Oct 21.
   const noGoal = w => { w.commitments = w.commitments.filter(item => item.id !== 'kite'); w.links = w.links.filter(link => link.goalRef.id !== 'kite'); };
-  for (const [day, cap] of [[16, 1580], [20, 1595]]) {
+  // The three minimums of Oct 18 (34.37 + 80.90 + 11.03) were never paid and are held here (OD-055, #2719). Less what was bought on the two
+  // cards, 117.84: the cap is 1,575 on Oct 25 instead of 1,580, as with a bill of 117.84 on that day, and stays 1,595 on Oct 29.
+  for (const [day, cap] of [[16, 1575], [20, 1595]]) {
     const before = facts(await read(day, [], 15, noGoal));
     assert.equal(before.cap, cap, 'hand value on day ' + day);
     for (const credit of [outside(5), outside(5, 1300), row('bills', -1337, 5, 'Payroll', 'Invented stranger')]) {

@@ -14780,7 +14780,7 @@
   }
   function cardCoverageState(plan, asOf, opts) {
     const packet = currentPeriodActualsPacket(opts) || {};
-    const coverage = recommendationCardPublication(plan, asOf, packet, opts?.debts, opts?.observedCash, opts?.cardLiveOverlay);
+    const coverage = reconcileCardPurchases.withoutSavedPaid(recommendationCardPublication(plan, asOf, packet, opts?.debts, opts?.observedCash, opts?.cardLiveOverlay), opts?.periodHistory || opts?.earlierCloses);
     const minimums = cardMinimumState(plan, asOf, opts);
     // Existing operating-cash gates also withhold permission when minimum
     // funding is unknown. Purchase reconciliation itself is left untouched.
