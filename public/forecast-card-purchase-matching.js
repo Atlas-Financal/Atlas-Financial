@@ -2150,8 +2150,8 @@
           const payDownEarlyPart = (pair, id, cents, due, mark) => { if (cents > 0 && payDownBills(pair, id))
             payDownEarly.push({ account: id, date: pair.cash.tx.date, ref: pair.cash.tx.coverageRef, due, cents, ...(mark ? mark(cents) : {}) }); };
           const payPlanned = cents => planned.reduce((paid, m) => { const part = Math.min(m.cents, cents - paid); m.cents -= part; beyondAll -= part; return paid + part; }, 0);
-          const statementAhead = () => { const next = nextMinimum(); return !!next && (plan.obligations || []).some(row => row?.id === next.id
-            && (row.statementOccurrences || []).some(item => item?.scheduledDate === next.scheduledDate && item.confidence === 'confirmed')); };
+          const statementAhead = () => { const next = nextMinimum(); return !!next && (plan.obligations || []).some(obligation => obligation?.id === next.id
+            && (obligation.statementOccurrences || []).some(item => item?.scheduledDate === next.scheduledDate && item.confidence === 'confirmed')); };
           // The part of a payment that meets this card's next minimum, due after this period.
           const meetNextMinimum = (cents, date) => {
             const next = nextMinimum();
