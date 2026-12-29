@@ -1894,8 +1894,10 @@
             .sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key))[0];
           let beyondAll = 0;
           const sentAhead = (tx, next, cents, creditRef, confirmedNote) => {
+            const from = cardMinimumPaidFrom(plan, debtRows, account, next.date);
+            if (from && tx.date < from) return; // sent before that statement closed, it settles nothing of it and pays an older one
             beyondAll -= cents; // it went to the next minimum: it pays no older one
-            if (!next.confirmed || !(tx.date >= (cardMinimumPaidFrom(plan, debtRows, account, next.date) || '~'))) return;
+            if (!next.confirmed || !from) return;
             earlyParts.set(next.key, [...earlyParts.get(next.key) || [], { creditRef, cents, confirmedNote }]);
             earlyDue.set(next.key, next);
             if (earlyParts.get(next.key).reduce((sum, part) => sum + part.cents, 0) >= next.cents) planned.length = 0;
@@ -2147,6 +2149,9 @@
           const payDownBills = (pair, id) => extraCounts(id) && billsCash(pair.cash.tx);
           const payDownEarlyPart = (pair, id, cents, due, mark) => { if (cents > 0 && payDownBills(pair, id))
             payDownEarly.push({ account: id, date: pair.cash.tx.date, ref: pair.cash.tx.coverageRef, due, cents, ...(mark ? mark(cents) : {}) }); };
+          const payPlanned = cents => planned.reduce((paid, m) => { const part = Math.min(m.cents, cents - paid); m.cents -= part; beyondAll -= part; return paid + part; }, 0);
+          const statementAhead = () => { const next = nextMinimum(); return !!next && (plan.obligations || []).some(row => row?.id === next.id
+            && (row.statementOccurrences || []).some(item => item?.scheduledDate === next.scheduledDate && item.confidence === 'confirmed')); };
           // The part of a payment that meets this card's next minimum, due after this period.
           const meetNextMinimum = (cents, date) => {
             const next = nextMinimum();
@@ -2350,7 +2355,9 @@
               if (meet) payDownEarly.push({ account, date: pair.cash.tx.date, ref: pair.cash.tx.coverageRef, due, cents: meet, savings: true });
               if (meet) sentAhead(pair.cash.tx, next, meet, pair.card.tx.coverageRef, confirmedNote);
             } else if ((!holdRemainder || receiptOnly(pair)) && payDownOnly.has(account) && left > 0 && !ahead && !minimums.some(m => !m.carriedFrom)) {
-              const { meet, due, next } = meetNextMinimum(beyond, pair.cash.tx.date);
+              // Paid late, a minimum only the plan knows comes first: what is left meets the next one, unless a statement for that one is known.
+              const older = confirmedNote && payDownBills(pair, account) && !statementAhead() ? payPlanned(beyond) : 0;
+              const { meet, due, next } = meetNextMinimum(beyond - older, pair.cash.tx.date);
               beyond -= meet;
               // Sent before that statement closed, it settles nothing of it: what it repaid of the purchases took nothing more off.
               payDownEarlyPart(pair, account, meet, due, pair.cash.tx.date >= (cardMinimumPaidFrom(plan, debtRows, account, due) || '~') ? null : cents => repaidOf(cents, pair));

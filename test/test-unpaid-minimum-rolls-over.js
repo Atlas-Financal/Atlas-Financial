@@ -32,14 +32,14 @@ const minimum = (known, o = {}) => { const day = o.due || '2026-12-30', { due, .
   return { id: 'minimum', label: 'Invented minimum', debtId: CARD, effect: 'payment', frequency: 'monthly', day: Number(day.slice(8)), firstDue: day, lastDue: day, amount: 37,
     payingAccount: BILLS, confidence: 'estimated', ...rest, ...(known ? { statementOccurrences: [statement(day, rest.amount || 37)] } : {}) }; };
 
-function observation(asOf, { rows = [], minimums }) {
+function observation(asOf, { rows = [], minimums, payDown = [], closeDay = 12 }) {
   const w = H.baseWorld(asOf);
   w.windowStart = '2026-12-04';
   w.income[0] = { ...w.income[0], anchor: PAYDAYS[0], amount: 1000 };
   w.budget[0].plannedPayday = 150; w.budget[1].plannedPayday = 0;
   w.debts = [CARD, OTHER].map((id, i) => {
     w.accounts.push({ id, label: 'Invented Card ' + (i + 1), providerId: 9101 + i, role: 'revolving-credit', collection: 'debts', value: 1000, held: true, balanceDate: asOf, raw: { credit_limit: 5000 } });
-    return { id, label: 'Invented Card ' + (i + 1), structure: 'Revolving', secured: false, balance: 1000, pending: 0, limit: 5000, rate: 0, evidenceDate: asOf, statementCloseDay: 12 };
+    return { id, label: 'Invented Card ' + (i + 1), structure: 'Revolving', secured: false, balance: 1000, pending: 0, limit: 5000, rate: 0, evidenceDate: asOf, statementCloseDay: closeDay };
   });
   if (minimums.some(m => m.debtId === LINE)) {
     w.accounts.push({ id: LINE, label: 'Invented line', providerId: 9111, role: 'heloc', collection: 'debts', value: 5000, held: true, balanceDate: asOf, raw: { credit_limit: 9000 } });
@@ -54,7 +54,7 @@ function observation(asOf, { rows = [], minimums }) {
     account.value += account.held ? tx.amount : -tx.amount;
   }
   w.planPatch = plan => { plan.opening = { asOf: PAYDAYS[0], representedEvents: [] };
-    plan.cardPurchaseCoverage = { rule: 'aggregate-per-card-per-pay-period', payDownOnly: [], ...require('./fixtures/card-coverage-opening')(w.windowStart) }; };
+    plan.cardPurchaseCoverage = { rule: 'aggregate-per-card-per-pay-period', payDownOnly: payDown, ...require('./fixtures/card-coverage-opening')(w.windowStart) }; };
   H.productionOpening(w);
   const payload = H.rawPayload(w);
   for (const tx of payload.transactions) if (/PAYMENT|TFR-TO/.test(tx.payee)) Object.assign(tx, { category_id: null, category_name: 'Credit Card Payment' });
@@ -165,6 +165,16 @@ const MORE = [
     ['a payment that names nobody', paid(37, DEC, LINE).slice(0, 1), [[776, ...WAITS.slice(1)], [813, 850], [813, 850]]],
   ].map(([name, rows, want]) => ['line of credit' + form + ', ' + name, [own], rows, want])),
 ];
+// A planned minimum of every month, paid one period late: once paid it is held in no later one, on a card for every day and on one that is only
+// paid down (#2488, comment 8196369549). The payment of Jan 4 is before the next statement closes on Jan 12, so it is the older one's.
+const everyMonth = (due, confidence = 'confirmed') => { const { lastDue, ...rest } = minimum(false, { due, confidence }); return [rest]; };
+for (const payDown of [[], [CARD]]) {
+  const kind = payDown.length ? 'a card being paid down, ' : 'an everyday card, ';
+  MORE.push([kind + 'paid one period late, the next on its day', everyMonth('2026-12-20'), [...paid(37, JAN), ...paid(37, '2027-01-20')], [[813, 850], 813, 813], { payDown }],
+    [kind + 'paid one period late, the next not yet', everyMonth('2026-12-20'), paid(37, JAN), [[813, 850], 813, [813, 850]], { payDown }]);
+}
+MORE.push(['a card being paid down, paid late after the next statement closed, that one only estimated', everyMonth('2026-12-30', 'estimated'), paid(37, '2027-01-13'),
+  [[813, 850], 813, 850], { payDown: [CARD], closeDay: 5 }]);
 module.exports = { observation, shown, saveBoth, archive, closes, play, all, minimum, statement, paid, bought, row, CASES, PERIODS, CARD, OTHER, LINE, plus };
 // December saved with the minimum paid; in January its proof is gone (the note was removed). The close took it off for good: 850, not 813.
 async function proofGoneAfterTheSave(own) {
@@ -218,9 +228,9 @@ function whatLeft(rows) {
 async function run(only, part = [0, 1]) {
   const list = [...[true, false].flatMap(known => Object.entries(CASES).map(([name, [rows, want]]) => [name + (known ? ', statement' : ', planned'), [minimum(known)], rows, want])), ...MORE];
   const wrong = [];
-  for (const [i, [name, minimums, rows, want]] of list.entries()) {
+  for (const [i, [name, minimums, rows, want, card]] of list.entries()) {
     if (only && !name.includes(only) || i % part[1] !== part[0]) continue;
-    const got = await play({ rows, minimums });
+    const got = await play({ rows, minimums, ...card });
     // The sum over the periods on its own: what was saved takes off everything that really left, once. A period that waits has no figure.
     const left = whatLeft(rows), sum = list => list.reduce((total, value) => total + value, 0), saved = got.map((row, n) => (row[2] === 'none' ? left[n] : row[2]));
     if (sum(saved) !== sum(left)) wrong.push(name + '\n    saved in all ' + sum(saved) + ', what really left makes it ' + sum(left));
@@ -230,6 +240,11 @@ async function run(only, part = [0, 1]) {
   const kinds = [['statement', minimum(true)], ['planned', minimum(false)], ['line of credit', line, LINE]];
   for (const [i, kind] of kinds.entries()) for (const row of SEEN) if (!only && i % part[1] === part[0]) {
     try { await seenLate(row, kind); } catch (error) { wrong.push(error.message); }
+  }
+  // And in the period after that: Jan 29 to Feb 11 is 850 again.
+  if (!only && part[0] === 0) for (const payDown of [[], [CARD]]) {
+    const world = { rows: [...paid(37, JAN), ...paid(37, '2027-01-20')], minimums: everyMonth('2026-12-20'), payDown };
+    assert.equal(await shown(world, '2027-02-05', { start: '2027-01-29' }), 850, 'paid late, two periods on, paid down: ' + payDown);
   }
   for (const [i, row] of LATER.entries()) if (!only && i % part[1] === part[0]) { try { await statementAfterTheSave(row); } catch (error) { wrong.push(error.message); } }
   assert.equal(wrong.length, 0, wrong.length + ' wrong:\n' + wrong.join('\n'));
