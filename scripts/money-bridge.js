@@ -6,10 +6,11 @@
 //   page  the signed-in page asks for the conversation (MESSAGES_PATH).
 //
 // Three settings, from the environment only (NAMES). If one is missing, or one cannot be used, the feature does not exist:
-// no address is mounted and the page is sent without its script. server.js holds the only hooks (create, mountAnswer
+// no address is mounted, the page is sent without its script, and the script itself is not found. server.js holds the only hooks (create, mountAnswer
 // before the session gate, mountPage behind it, page).
 //
-// What leaves Atlas: the message id, who writes, the text, and for each picked thing only what the page shows of it (name,
+// What leaves Atlas: the message id, who writes, the text, the id of the message whose question a tapped Yes or No answers
+// (null for everything typed), and for each picked thing only what the page shows of it (name,
 // date, amount, budget row) with the page's own row reference. No reading, balance or session goes out, and nothing here can
 // ask for one: this module is handed the environment and the session's opaque name, never the data.
 //
@@ -26,6 +27,7 @@ const NAMES = Object.freeze({ url: 'MONEY_WEBHOOK_URL', key: 'MONEY_WEBHOOK_KEY'
 const ANSWER_PATH = '/money/answer';
 const MESSAGES_PATH = '/money/messages';
 const SCRIPT_LINE = /<script src="\/money-bot\.js"><\/script>\r?\n/;
+const FILES = ['/money-bot.js', '/money-bot.css'];
 const ON_MARK = '<meta name="atlas-money" content="on">';
 
 const MAX_MESSAGES = 60;
@@ -42,6 +44,7 @@ const PEOPLE = Object.freeze({ dale: 'Dale', amanda: 'Amanda' });
 // The printed fields a picked thing may carry, each with its longest length.
 const PICK_FIELDS = Object.freeze({ name: 80, date: 40, amount: 40, row: 80 });
 const PICK_KINDS = new Set(['purchase', 'budget row', 'bill', 'mortgage', 'savings goal', 'credit card', 'card', 'line']);
+const MESSAGE_ID = /^msg-[0-9a-f]{32}$/;
 const PICK_REF = /^(?:bill|mortgage|budget|savings|card):[\w@:.-]{1,100}$/;
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -99,13 +102,15 @@ function readPick(value) {
   return pick;
 }
 function readMessage(body) {
-  if (!record(body) || !onlyKeys(body, ['who', 'text', 'picks', 'nonce'])) return null;
+  if (!record(body) || !onlyKeys(body, ['who', 'text', 'picks', 'nonce', 'answering'])) return null;
   if (!Object.hasOwn(PEOPLE, body.who) || typeof body.nonce !== 'string' || !/^[0-9a-f]{32}$/.test(body.nonce)) return null;
   const text = plain(body.text);
   if (!text || text.length > MAX_TEXT) return null;
   if (!Array.isArray(body.picks) || body.picks.length > MAX_PICKS) return null;
+  const answering = body.answering ?? null;
+  if (answering !== null && (typeof answering !== 'string' || !MESSAGE_ID.test(answering))) return null;
   const picks = body.picks.map(readPick);
-  return picks.includes(null) ? null : { who: body.who, text, picks, nonce: body.nonce };
+  return picks.includes(null) ? null : { who: body.who, text, picks, nonce: body.nonce, answering };
 }
 function readAnswer(body) {
   if (!record(body) || Object.keys(body).length !== 2 || typeof body.id !== 'string') return null;
@@ -125,14 +130,14 @@ function createConversation(clock) {
   const add = message => { list.push(message); version += 1; prune(); return message; };
   const id = () => 'msg-' + crypto.randomBytes(16).toString('hex');
   const shown = m => (m.who === 'money' ? { id: m.id, who: m.who, to: m.to, text: m.text, ago: clock() - m.at }
-    : { id: m.id, who: m.who, text: m.text, picks: m.picks.map(pick => pick.name), state: m.state, nonce: m.nonce, ago: clock() - m.at });
+    : { id: m.id, who: m.who, text: m.text, picks: m.picks.map(pick => pick.name), answering: m.answering, state: m.state, nonce: m.nonce, ago: clock() - m.at });
   return {
-    say({ who, text, picks, nonce }) {
+    say({ who, text, picks, nonce, answering }) {
       prune();
       // The same message sent again (a phone that lost the reply): the one that is here, never a second one.
       const known = list.find(m => m.nonce === nonce);
       if (known) return { message: known, known: true };
-      return { message: add({ id: id(), who, text, picks, nonce, state: 'sending', at: clock() }), known: false };
+      return { message: add({ id: id(), who, text, picks, nonce, answering, state: 'sending', at: clock() }), known: false };
     },
     settle(message, state) {
       if (message.state === 'answered') return;
@@ -166,7 +171,7 @@ async function send(settings, message) {
   const response = await globalThis.fetch(settings.url, {
     method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     headers: { authorization: 'Bearer ' + settings.key, 'content-type': 'application/json' },
-    body: JSON.stringify({ id: message.id, from: PEOPLE[message.who], text: message.text, selected: message.picks }),
+    body: JSON.stringify({ id: message.id, from: PEOPLE[message.who], text: message.text, answering: message.answering, selected: message.picks }),
   });
   try { response.body?.cancel().catch(() => {}); } catch { /* nothing to read */ }
   return response.status === 200;
@@ -189,7 +194,7 @@ function create({ env, clock = Date.now } = {}) {
   function mountAnswer(app) {
     if (!on) return;
     const expected = digest(settings.reply);
-    const allow = rateCap({ limit: 60, windowMs: WINDOW_MS, clock });
+    const allow = rateCap({ limit: 600, windowMs: WINDOW_MS, clock });
     app.post(ANSWER_PATH, (req, res, next) => {
       if (!rightKey(req, expected)) return next();
       if (!allow('money')) return refuse(res);
@@ -204,7 +209,7 @@ function create({ env, clock = Date.now } = {}) {
   // Behind the session gate. The same-origin rule is the one of scripts/settlement-evidence-http.js: a header of our own
   // (another site's page cannot add it without a CORS grant, and Atlas gives none), the browser's Sec-Fetch-Site, JSON only.
   function mountPage(app, { sessionActor, exclude }) {
-    if (!on) return;
+    if (!on) { app.get(FILES, (_req, res) => res.status(404).type('text/plain').send('Not found')); return; }
     const allowSend = rateCap({ limit: 30, windowMs: WINDOW_MS, clock }), allowAll = rateCap({ limit: 60, windowMs: WINDOW_MS, clock });
     const allowRead = rateCap({ limit: 600, windowMs: WINDOW_MS, clock });
     const actor = req => sessionActor(req) || 'session-legacy';

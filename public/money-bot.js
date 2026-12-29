@@ -218,11 +218,13 @@ el.bot = h('button', { id: 'money-bot', type: 'button', 'data-mood': 'idle' }, h
 el.stage = h('div', { id: 'money-stage' }, el.perch, el.comp, el.bot);
 el.live = h('div', { id: 'money-live', role: 'status', 'aria-live': 'polite' });
 
-/* state: chat holds { who, text, picks, remote, state, nonce, id, since, node } */
+/* state: chat holds { who, text, picks, remote, state, nonce, id, since, node }, a message of ours also answering (the message whose
+ * question a tapped Yes or No answers) and going (this page is delivering it), an answer of Money's also to (the message it answers) */
 const ui = { comp: false, box: false, used: false, answering: 0, set: false, unseen: false, signedOut: false };
 let chat = [], picks = [];
 const WAIT_MS = 5 * 60 * 1000;
-const waiting = () => chat.some(m => m.remote && (m.state === 'sending' || m.state === 'sent') && Date.now() - m.since < WAIT_MS);
+const open = m => m.remote && (m.state === 'sending' || m.state === 'sent');
+const waiting = () => chat.some(m => open(m) && Date.now() - m.since < WAIT_MS);
 const busy = () => ui.answering > 0 || waiting();
 
 /* ---------------------------------------------------------------- what can be pointed at: what the page shows, read from the page */
@@ -306,9 +308,19 @@ let redraw = 0;
 const watch = new MutationObserver(() => { cancelAnimationFrame(redraw); redraw = requestAnimationFrame(() => { if (ui.comp) mark(); }); });
 
 const asksYes = m => !!m && m.who === 'money' && /\b(?:ok|okay|yes|confirm|shall i|should i|go ahead|correct|right)\b[^?]*\?\s*$/i.test(m.text);
+// Money's questions that still wait for a yes or a no. A tapped answer closes the one it names. A typed yes or no
+// closes a question only when it is the only one: with two open, Money asks which one is meant. Any other message closes none.
+const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it)\b/i;
+function questions() {
+  let list = [];
+  for (const m of chat) {
+    if (m.who === 'money') { if (m.to) list = list.filter(q => q.to !== m.to); if (m.to && asksYes(m)) list.push(m); }
+    else if (m.remote && ['sending', 'sent', 'answered', 'gone'].includes(m.state)) list = m.answering ? list.filter(q => q.to !== m.answering) : list.length === 1 && SAYS.test(m.text) ? [] : list;
+  }
+  return list;
+}
 function suggestions() {
-  if (busy()) return [];
-  if (asksYes(chat.at(-1))) return ['Yes', 'No'];
+  if (busy() || questions().length) return [];
   const kinds = new Set(ui.used ? [] : picks.map(p => p.kind));
   if (kinds.size !== 1) return [];
   return { 'budget row': ['How much is left?', 'What did we spend here?'], bill: ['Is it paid?'], mortgage: ['Is it paid?'],
@@ -322,7 +334,8 @@ function hint() {
 }
 setInterval(() => { if (!ui.comp || document.hidden || el.msg.value) return; hintAt++; el.msg.placeholder = hint(); }, 3400);
 
-const NOTE = { failed: 'Not delivered.', busy: 'Too many at once. Try again in a few minutes.', out: 'You are signed out. Reload the page and sign in.', refused: 'This could not be sent.' };
+const NOTE = { failed: 'Not delivered.', busy: 'Too many at once. Try again in a few minutes.', out: 'You are signed out. Reload the page and sign in.', refused: 'This could not be sent.', gone: 'No answer came. Please ask again.' };
+const noteOf = m => (!m.remote || m.who === 'money' ? '' : NOTE[open(m) && Date.now() - m.since >= WAIT_MS ? 'gone' : m.state] || '');
 function draw(m, before) {
   const me = m.who !== 'money', last = me ? before.findLast(x => x.who !== 'money') : null;
   const about = m.picks && m.picks.length ? m.picks.join(', ') : '';
@@ -333,12 +346,12 @@ function draw(m, before) {
   return node;
 }
 function drawNote(m) {
-  const note = m.remote && m.who !== 'money' ? NOTE[m.state] || '' : '';
+  const note = noteOf(m);
   if (m.note === note) return;
   m.note = note;
   m.node.querySelector('.money-note')?.remove();
   if (note) m.node.append(h('div', { class: 'money-note' }, h('span', {}, note),
-    (m.state === 'failed' || m.state === 'busy') && h('button', { type: 'button', on: () => { m.state = 'sending'; m.since = Date.now(); deliver(m); drawComp(); } }, 'Send again')));
+    (m.state === 'failed' || m.state === 'busy') && h('button', { type: 'button', on: () => { m.state = 'sending'; m.going = true; m.since = Date.now(); deliver(m); drawComp(); } }, 'Send again')));
 }
 function drawComp(jump) {
   if (!ui.comp) return Bot.mood();
@@ -349,8 +362,10 @@ function drawComp(jump) {
   log.querySelectorAll('.money-wait, .money-quick').forEach(e => e.remove());
   log.querySelectorAll('.money-line').forEach(e => { if (!chat.some(m => m.node === e)) e.remove(); });
   chat.forEach((m, i) => { if (!m.node?.isConnected) { log.append(draw(m, chat.slice(0, i))); if (!jump) m.node.classList.add('money-new'); } drawNote(m); });
+  for (const q of questions()) q.node.after(h('li', { class: 'money-quick', role: 'group', 'aria-label': 'Answer to: ' + q.text.slice(0, 80) },
+    ['Yes', 'No'].map(t => h('button', { type: 'button', class: t === 'Yes' ? 'money-yes' : '', on: () => say(t, q.to) }, t))));
   if (busy()) log.append(h('li', { class: 'money-line money-it money-wait', 'aria-hidden': 'true' }, h('span', { class: 'money-dots' }, h('i'), h('i'), h('i'))));
-  const quick = suggestions().map(t => h('button', { type: 'button', class: t === 'Yes' ? 'money-yes' : '', on: () => say(t) }, t));
+  const quick = suggestions().map(t => h('button', { type: 'button', on: () => say(t) }, t));
   if (box && quick.length) log.append(h('li', { class: 'money-quick', role: 'group', 'aria-label': 'Suggestions' }, quick));
   el.hints.hidden = box || !quick.length; el.hints.replaceChildren(...(box ? [] : quick));
   // With the keyboard up every line counts: the message already names what was picked.
@@ -403,16 +418,17 @@ function quickAnswer(text, about) {
       savedClose: !!document.querySelector('#stack-root [data-saved-close]'), stale: root.hasAttribute('data-page-day-passed') });
   } catch { return null; }
 }
-function say(text) {
+function say(text, answering = null) {
   text = text.trim(); if (!text) return;
-  const about = ui.used ? [] : picks, m = { who: mine.who, text, picks: about.map(p => p.name) };
-  const answer = quickAnswer(text, about.length ? about : picks);
-  chat.push(m); ui.box = true; ui.used = true;
+  // A tapped yes or no is about its question and nothing else: what is pointed at waits for the next message.
+  const about = ui.used || answering ? [] : picks, m = { who: mine.who, text, picks: about.map(p => p.name), answering };
+  const answer = answering ? null : quickAnswer(text, about.length ? about : picks);
+  chat.push(m); ui.box = true; if (!answering) ui.used = true;
   if (answer) {
     ui.answering++;
     setTimeout(() => { ui.answering--; arrive({ who: 'money', text: answer }); }, 450);
   } else {
-    m.remote = true; m.state = 'sending'; m.since = Date.now();
+    m.remote = m.going = true; m.state = 'sending'; m.since = Date.now();
     m.nonce = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
     // Only the printed fields and the page's own row reference; the key is this page's.
     m.about = about.map(({ key, ...shown }) => shown);
@@ -442,7 +458,7 @@ function deliver(m) {
   line = line.then(async () => {
     let state = 'failed';
     try {
-      const r = await talk({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ who: m.who, text: m.text, picks: m.about || [], nonce: m.nonce }) });
+      const r = await talk({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ who: m.who, text: m.text, picks: m.about || [], nonce: m.nonce, answering: m.answering || null }) });
       if (r.type === 'opaqueredirect' || r.status === 401) state = 'out';
       else if (r.status === 429) state = 'busy';
       else if (r.status === 400 || r.status === 403 || r.status === 404) state = 'refused';
@@ -450,6 +466,7 @@ function deliver(m) {
     } catch { /* no connection: not delivered */ }
     // An answer that came while this was on its way has already closed it.
     if (m.state === 'sending') m.state = state;
+    m.going = false;
     drawComp(); plan();
   });
 }
@@ -465,8 +482,8 @@ async function ask(soon) {
     if (r.type === 'opaqueredirect' || r.status === 401) ui.signedOut = true;
     else if (r.status === 200) take(await r.json());
   } catch { /* the next time */ }
-  asking = false; plan();
-  if (el.comp.querySelector('.money-wait') && !busy()) drawComp();
+  asking = false; plan(); Bot.mood();
+  if (el.comp.querySelector('.money-wait') && !busy() || chat.some(m => m.node && noteOf(m) !== m.note)) drawComp();
 }
 function take({ mark: now, messages }) {
   const first = !seenMark, another = !first && now.split('.')[0] !== seenMark.split('.')[0];
@@ -474,16 +491,17 @@ function take({ mark: now, messages }) {
   const fresh = [];
   for (const m of messages) {
     const have = chat.find(x => x.id === m.id || (m.nonce && x.nonce === m.nonce));
-    if (have) { have.id = m.id; if (m.state && have.state !== 'sending') have.state = m.state; if (m.state === 'answered') have.state = 'answered'; continue; }
-    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? {} : { remote: true, state: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
+    if (have) { have.id = m.id; if (m.state && (!have.going || m.state === 'answered')) have.state = m.state; continue; }
+    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { answering: m.answering, remote: true, state: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
   }
-  // The server began anew and no longer knows what was asked: stop waiting, say nothing, go on.
-  if (another) for (const m of chat) if (m.remote && m.state === 'sent' && !messages.some(x => x.id === m.id)) m.state = 'gone';
+  // The server began anew and no longer knows what was asked: no answer to it can come.
+  if (another) for (const m of chat) if (open(m) && !m.going && !messages.some(x => x.id === m.id)) m.state = 'gone';
   if (first && fresh.length) {
     chat = [...fresh, ...chat]; ui.unseen = !ui.comp && !!fresh.findLast(m => m.who === 'money') && fresh.findLast(m => m.who === 'money').id !== mine.seen;
     if (ui.comp) { ui.box = true; seen(); }
     el.log.replaceChildren(); drawComp(true);
   } else {
+    if (!chat.length && fresh.length) ui.box = true; // begun on the other phone while this bar stood open
     for (const m of fresh) if (m.who === 'money') arrive(m); else { chat.push(m); trim(); }
     drawComp();
   }
@@ -644,5 +662,5 @@ const safely = () => { try { begin(); } catch (error) { el.stage.remove(); conso
 const sheet = h('link', { rel: 'stylesheet', href: '/money-bot.css' });
 sheet.addEventListener('load', () => { styled = true; safely(); });
 document.head.append(sheet);
-App.register(safely); // after each time the page drew its data; begin() runs once
+App.register(() => setTimeout(safely)); // once the page has drawn its data (its own hooks run after this one); begin() runs once
 })();

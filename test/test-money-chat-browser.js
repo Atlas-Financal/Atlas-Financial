@@ -28,12 +28,13 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const until = async (test, label, ms = 15000) => { const end = Date.now() + ms; while (!(await test())) { if (Date.now() > end) throw new Error('deadline: ' + label); await wait(50); } };
 
 const real = globalThis.fetch, inbox = [];
-let base, standBase, reply = () => null, accept = 200;
+let base, standBase, reply = () => null, accept = 200, slow = null;
 globalThis.fetch = (url, options) => { assert.equal(String(url), URL_OUT); return real(standBase, options); };
 const stand = http.createServer((req, res) => {
   let body = '';
-  req.on('data', c => { body += c; }).on('end', () => {
+  req.on('data', c => { body += c; }).on('end', async () => {
     const m = JSON.parse(body); inbox.push(m);
+    if (slow) await slow;
     res.writeHead(accept); res.end();
     const text = accept === 200 && reply(m);
     if (text) setTimeout(() => real(base + '/money/answer', { method: 'POST', headers: { authorization: 'Bearer ' + ENV.MONEY_REPLY_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ id: m.id, text }) }), 1200);
@@ -106,7 +107,7 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
         await s.write('That was eating out');
         await page.locator('.money-dots').waitFor();
         await until(() => inbox.length === 1, 'the stand-in has it');
-        assert.deepEqual(inbox[0], { id: inbox[0].id, from: 'Dale', text: 'That was eating out',
+        assert.deepEqual(inbox[0], { id: inbox[0].id, from: 'Dale', text: 'That was eating out', answering: null,
           selected: [{ kind: 'purchase', name: 'Synthetic market', date: 'Aug 19', amount: '$96.15', row: 'Groceries' }] });
         await until(async () => (await s.lines('it')).length === 2, 'the answer');
         assert.equal((await s.lines('it'))[1], reply({}), 'every character of it, as text');
@@ -118,7 +119,8 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
         await press(page.locator('#money-who'));
         await press(page.locator('.money-yes'));
         await until(async () => (await s.lines('it')).length === 3, 'the second answer');
-        assert.deepEqual(inbox.slice(1).map(({ from, text, selected }) => [from, text, selected]), [['Amanda', 'Yes', []]]);
+        assert.deepEqual(inbox.slice(1).map(({ from, text, answering, selected }) => [from, text, answering, selected]), [['Amanda', 'Yes', inbox[0].id, []]], 'and it names its question');
+        assert.equal(await page.locator('.money-yes').count(), 0, 'answered: no second yes to tap');
         assert.equal(await page.locator('.money-dots').count(), 0);
       });
 
@@ -138,7 +140,7 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
         await until(async () => !(await page.locator('.money-dots').count()), 'answers');
       });
 
-      await check(name + ': not delivered is said, and sent again on a tap; after a restart the page says nothing wrong and goes on', async () => {
+      await check(name + ': not delivered is said, and sent again on a tap; after a restart one plain line, and the page goes on', async () => {
         accept = 500; reply = () => 'Here I am.';
         await s.write('Anyone there?');
         await page.locator('.money-note', { hasText: 'Not delivered.' }).waitFor();
@@ -153,7 +155,7 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
         const shown = (await s.lines('me')).length, port = server.address().port;
         await stop(server); server = await listen(app(ENV), port);
         await until(async () => !(await page.locator('.money-dots').count()), 'it stops waiting');
-        assert.equal(await page.locator('.money-note').count(), 0, 'and says nothing');
+        assert.deepEqual(await page.locator('.money-note').allTextContents(), ['No answer came. Please ask again.']);
         assert.equal((await s.lines('me')).length, shown, 'what was said is still there');
         reply = () => 'Back again.';
         await s.write('Hello again');
@@ -196,6 +198,41 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
         await s.context.close();
       });
     }
+
+    await check('two open questions: each keeps its own Yes and No; a typed yes answers neither by itself', async () => {
+      reply = m => (/^Move/.test(m.text) ? m.text + '. OK?' : null);
+      const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
+      const asked = async text => { await s.write(text); await page.locator('.money-it p', { hasText: text + '. OK?' }).waitFor(); return inbox.findLast(m => m.text === text).id; };
+      const one = await asked('Move the first'), two = await asked('Move the second');
+      const under = text => page.locator('.money-it:has-text("' + text + '. OK?") + .money-quick');
+      assert.deepEqual([await under('Move the first').count(), await under('Move the second').count()], [1, 1]);
+      await s.write('yes'); await until(() => inbox.at(-1).text === 'yes', 'typed'); assert.equal(inbox.at(-1).answering, null);
+      assert.equal(await page.locator('.money-yes').count(), 2, 'both are still open');
+      await under('Move the first').locator('.money-yes').tap(); await until(() => inbox.at(-1).text === 'Yes', 'tapped');
+      assert.equal(inbox.at(-1).answering, one); assert.equal(await under('Move the first').count(), 0);
+      await under('Move the second').locator('button', { hasText: 'No' }).tap(); await until(() => inbox.at(-1).text === 'No', 'tapped');
+      assert.equal(inbox.at(-1).answering, two); assert.equal(await page.locator('.money-yes').count(), 0);
+      await page.reload(); await page.locator('#money-bot').tap(); await page.locator('.money-it p').first().waitFor();
+      assert.equal(await page.locator('.money-yes').count(), 0, 'after a reload too');
+      await s.context.close();
+    });
+
+    await check('another device sees a message on its way fail; and after five minutes without an answer there is one plain line', async () => {
+      const at = server.address().port; await stop(server); server = await listen(app(ENV), at);
+      let release; const held = new Promise(resolve => { release = resolve; }); slow = held; reply = () => null;
+      const a = await open(phone); await a.page.locator('#money-bot').tap(); await a.write('On its way');
+      await until(() => inbox.at(-1).text === 'On its way', 'on its way'); const b = await open(desk);
+      await b.page.locator('#money-bot').click(); await b.page.locator('.money-me p', { hasText: 'On its way' }).waitFor(); await b.page.locator('.money-dots').waitFor();
+      accept = 500; release(); slow = null;
+      await b.page.locator('.money-note', { hasText: 'Not delivered.' }).waitFor(); assert.equal(await b.page.locator('.money-dots').count(), 0);
+      accept = 200; await b.write('A long wait'); await b.page.locator('.money-dots').waitFor(); await until(() => inbox.at(-1).text === 'A long wait', 'sent'); await wait(300);
+      await b.page.evaluate(() => { const now = Date.now; Date.now = () => now() + 5 * 60000 + 1000; });
+      await b.page.locator('.money-note', { hasText: 'No answer came. Please ask again.' }).waitFor(); assert.equal(await b.page.locator('.money-dots').count(), 0);
+      await real(base + '/money/answer', { method: 'POST', headers: { authorization: 'Bearer ' + ENV.MONEY_REPLY_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ id: inbox.at(-1).id, text: 'Late, but here.' }) });
+      await b.page.reload(); await b.page.locator('#money-bot').click(); await b.page.locator('.money-it p', { hasText: 'Late, but here.' }).waitFor();
+      assert.equal(await b.page.locator('.money-note', { hasText: 'No answer' }).count(), 0);
+      await a.context.close(); await b.context.close();
+    });
 
     await check('while the bar is open a long press picks and does not lift a card; closed, it lifts one as before', async () => {
       const s = await open(phone), { page } = s, cdp = await s.context.newCDPSession(page);

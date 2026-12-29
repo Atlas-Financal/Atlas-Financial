@@ -104,7 +104,7 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
     assert.equal(inbox[0].headers.authorization, 'Bearer ' + WEBHOOK_KEY);
     assert.equal(inbox[0].headers['content-type'], 'application/json');
     assert.ok(!('cookie' in inbox[0].headers) && !('referer' in inbox[0].headers) && !('origin' in inbox[0].headers), 'no session data goes along');
-    assert.deepEqual(JSON.parse(inbox[0].body), { id: first.id, from: 'Amanda', text: 'Is the invented bakery groceries? ' + CANARY, selected: picks });
+    assert.deepEqual(JSON.parse(inbox[0].body), { id: first.id, from: 'Amanda', text: 'Is the invented bakery groceries? ' + CANARY, answering: null, selected: picks });
     assert.equal(asked[0].options.redirect, 'manual');
     assert.ok(asked[0].options.signal instanceof AbortSignal && Bridge.SEND_TIMEOUT_MS <= 10000);
   });
@@ -120,6 +120,14 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
     assert.equal((await read(base, cookie, got.mark)).status, 204, 'nothing new: an empty reply');
     assert.equal((await answer(base, { id: first.id, text })).status, 200, 'the same answer twice is taken once');
     assert.equal((await (await read(base, cookie)).json()).messages.length, 2);
+  });
+
+  await check('a tapped yes names the question it answers, a typed one names none, and the other devices see which', async () => {
+    const own = await serve(ENV), c = await signIn(own), about = async body => (await (await post(own, c, message(body))).json()).message;
+    const asked = await about({ text: 'one' });
+    const yes = await about({ text: 'Yes', answering: asked.id }), typed = await about({ text: 'yes', answering: null });
+    assert.deepEqual(inbox.slice(-2).map(m => JSON.parse(m.body)).map(({ id, text, answering }) => [id, text, answering]), [[yes.id, 'Yes', asked.id], [typed.id, 'yes', null]]);
+    assert.deepEqual((await (await read(own, c)).json()).messages.map(m => m.answering), [null, asked.id, null]);
   });
 
   await check('without the right key the answer address is an unknown address: same status, headers and body, signed in or not', async () => {
@@ -178,7 +186,7 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
       'too long a text': message({ text: 'x'.repeat(Bridge.MAX_TEXT + 1) }), 'a fifth field': { ...message(), balance: 5 }, 'no nonce': { who: 'dale', text: 'x', picks: [] },
       'picks that are no list': message({ picks: pick }), 'too many picks': message({ picks: Array(Bridge.MAX_PICKS + 1).fill(pick) }), 'a pick with more': message({ picks: [{ ...pick, balance: '$5' }] }),
       'a pick of another kind': message({ picks: [{ ...pick, kind: 'account' }] }), 'a pick without a name': message({ picks: [{ kind: 'purchase' }] }), 'too long a name': message({ picks: [{ ...pick, name: 'x'.repeat(81) }] }),
-      'a made-up reference': message({ picks: [{ ...pick, ref: 'https://example.test' }] }), 'broken JSON': '{', 'too large a body': JSON.stringify(message()) + ' '.repeat(20000) })) {
+      'an answer to nothing real': message({ answering: 'all of them' }), 'an answer to two': message({ answering: [first.id, first.id] }), 'a made-up reference': message({ picks: [{ ...pick, ref: 'https://example.test' }] }), 'broken JSON': '{', 'too large a body': JSON.stringify(message()) + ' '.repeat(20000) })) {
       const r = await face(await post(base, cookie, body));
       assert.equal(r.status, 400, name); assert.equal(r.body, '{"status":"refused"}', name);
     }
@@ -226,8 +234,8 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
     const { id } = (await (await post(own, null, message())).json()).message;
     for (let i = 0; i < Bridge.MAX_ANSWERS_EACH; i++) assert.equal((await answer(own, { id, text: 'part ' + i })).status, 200);
     assert.equal((await answer(own, { id, text: 'one more' })).status, 400);
-    for (let i = 0; i < 54; i++) await answer(own, { id, text: 'part 0' });
-    assert.equal((await answer(own, { id, text: 'part 0' })).status, 400, 'the sixty-first in ten minutes is refused like anything else');
+    for (let i = 0; i < 594; i++) assert.equal((await answer(own, { id, text: 'part 0' })).status, 200, 'repeats do not use the limit up');
+    assert.equal((await answer(own, { id, text: 'part 0' })).status, 400, 'the six hundred and first in ten minutes is refused like anything else');
     now += 11 * 60000;
     assert.equal((await answer(own, { id, text: 'part 0' })).status, 200);
   });
@@ -263,6 +271,7 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
         assert.deepEqual(await face(await answer(off, { id: first.id, text: 'x' }, { headers: { cookie: c } })), unknown);
         assert.deepEqual(await face(await post(off, c, message())), unknown);
         assert.equal((await read(off, c)).status, 404);
+        for (const file of ['/money-bot.js', '/money-bot.css']) assert.deepEqual(await face(await real(off + file, { headers: { cookie: c } })), await face(await real(off + '/no-such-file.js', { headers: { cookie: c } })), file);
       }
     }
   });
