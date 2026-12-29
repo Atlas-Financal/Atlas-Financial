@@ -24,7 +24,8 @@
   "public/stack-waterfall.js",
   "public/stack-cards.js",
   "public/stack-credit.js",
-  "public/stack-sheet.js"
+  "public/stack-sheet.js",
+  "public/money-bot.js"
  ],
- "html": "7cff30443dc3bfeffbb57fd0861b6cdc69e308a34d79b1929c582c1e10540733"
+ "html": "aa3539c7eb6aa45e4407a0d09d29919346f0f122ba17cc228b9f992fc0d0433b"
 }

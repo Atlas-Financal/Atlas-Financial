@@ -1,0 +1,303 @@
+'use strict';
+// The chat with Money, server side (scripts/money-bridge.js on the real server.js). `node test/test-money-bridge.js`
+//
+// Failure it detects: a message leaving without a signed-in session, to a second address, over a followed redirect, or with
+// more than the closed fields; an answer taken without the right key, for a message Atlas does not know, or in any other
+// shape; the answer address told apart from an unknown one without the key; a key or a word of a message in a log line, a
+// response or an error; the conversation growing without bound; anything at all of the feature when a setting is missing.
+// Release decision: any failure blocks.
+//
+// Money is played by a local stand-in. The address in the settings is https on a name that does not exist; the process's own
+// fetch is wrapped so that exactly that address reaches the stand-in, with every option the bridge chose left as it is.
+// Keys are made here, for this run. Invented data only.
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const zlib = require('node:zlib');
+const express = require('express');
+const Bridge = require('../scripts/money-bridge.js');
+const { createApplication } = require('../server.js');
+
+const key = label => label + '-' + crypto.randomBytes(24).toString('base64url');
+const PASS = key('page'), WEBHOOK_KEY = key('out'), REPLY_KEY = key('back');
+const URL_OUT = 'https://money.example.test/hooks/' + key('path');
+const ENV = { SITE_PASSWORD: PASS, SESSION_SECRET: key('session'), MONEY_WEBHOOK_URL: URL_OUT, MONEY_WEBHOOK_KEY: WEBHOOK_KEY, MONEY_REPLY_KEY: REPLY_KEY };
+const SECRETS = [PASS, ENV.SESSION_SECRET, URL_OUT, WEBHOOK_KEY, REPLY_KEY];
+const CANARY = 'CANARY-words-' + crypto.randomBytes(6).toString('hex');
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+  + "font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const DATA = async () => ({ meta: { asOf: '2026-10-14' }, plan: { opening: { asOf: '2026-10-14' } }, balanceCanary: 'CANARY-balance' });
+
+let passed = 0;
+const say = console.log.bind(console);
+async function check(name, fn) { await fn(); passed += 1; say('  ok ' + name); }
+// Every line this process writes, whatever writes it.
+const written = [];
+for (const stream of [process.stdout, process.stderr]) {
+  const write = stream.write.bind(stream);
+  stream.write = (chunk, ...rest) => { written.push(String(chunk)); return write(chunk, ...rest); };
+}
+for (const name of ['log', 'info', 'warn', 'error']) { const real = console[name].bind(console); console[name] = (...a) => { written.push(a.map(String).join(' ')); if (name === 'error') real(...a); }; }
+
+// ------------------------------------------------------------ the stand-in for Money
+const inbox = [], touched = [];
+let behave = (_req, res) => res.end('accepted');
+const stand = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', c => { body += c; }).on('end', () => {
+    touched.push(req.url);
+    if (req.url === '/run') inbox.push({ method: req.method, headers: req.headers, body });
+    behave(req, res);
+  });
+});
+const real = globalThis.fetch, asked = [];
+let standBase;
+globalThis.fetch = (url, options) => {
+  asked.push({ url: String(url), options });
+  assert.equal(String(url), URL_OUT, 'the bridge asks for its own address and no other');
+  return real(standBase + '/run', options);
+};
+const listen = app => new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+const addressOf = server => 'http://127.0.0.1:' + server.address().port;
+const servers = [];
+async function serve(env, clock) {
+  const app = clock ? express() : createApplication({ env, baseSource: DATA });
+  if (clock) { // the bridge alone, on a clock of the test's own
+    const bridge = Bridge.create({ env, clock });
+    bridge.mountAnswer(app);
+    bridge.mountPage(app, { sessionActor: req => req.get('x-test-actor') || 'session-a', exclude() {} });
+  }
+  const server = await listen(app); servers.push(server);
+  return addressOf(server);
+}
+async function signIn(base) {
+  const r = await real(base + '/login', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'password=' + encodeURIComponent(PASS) });
+  return r.headers.get('set-cookie').split(';')[0];
+}
+const nonce = () => crypto.randomBytes(16).toString('hex');
+const message = (over = {}) => ({ who: 'dale', text: 'Is the invented bakery groceries? ' + CANARY, picks: [], nonce: nonce(), ...over });
+const PAGE = { 'x-atlas-money': 'same-origin', 'content-type': 'application/json' };
+const post = (base, cookie, body, headers = {}) => real(base + Bridge.MESSAGES_PATH, { method: 'POST', redirect: 'manual', headers: { ...PAGE, ...(cookie ? { cookie } : {}), ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+const read = async (base, cookie, seen = '', headers = {}) => real(base + Bridge.MESSAGES_PATH + (seen ? '?seen=' + seen : ''), { redirect: 'manual', headers: { 'x-atlas-money': 'same-origin', ...(cookie ? { cookie } : {}), ...headers } });
+const answer = (base, body, { bearer = REPLY_KEY, headers = {}, method = 'POST' } = {}) => real(base + Bridge.ANSWER_PATH, { method, redirect: 'manual',
+  headers: { 'content-type': 'application/json', ...(bearer ? { authorization: 'Bearer ' + bearer } : {}), ...headers }, body: method === 'GET' ? undefined : typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body) });
+// Everything a caller can see of a response.
+const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.headers].filter(([k]) => k !== 'date')), body: await r.text() });
+
+(async () => {
+  say('=== the chat with Money: server side ===');
+  await new Promise(resolve => stand.listen(0, '127.0.0.1', resolve)); standBase = addressOf(stand);
+  const base = await serve(ENV), cookie = await signIn(base);
+  let first;
+
+  await check('a signed-in page\'s message reaches Money once, with the key in the header and only the closed fields in the body', async () => {
+    const picks = [{ kind: 'purchase', name: 'Invented Bakery', date: 'Oct 12', amount: '$18.40', row: 'Eating out' }, { kind: 'budget row', name: 'Groceries', amount: '$309 / $450', ref: 'budget:groceries' }];
+    const r = await post(base, cookie, message({ who: 'amanda', picks }));
+    assert.equal(r.status, 200);
+    first = (await r.json()).message;
+    assert.match(first.id, /^msg-[0-9a-f]{32}$/);
+    assert.equal(first.state, 'sent');
+    assert.equal(inbox.length, 1);
+    assert.equal(inbox[0].method, 'POST');
+    assert.equal(inbox[0].headers.authorization, 'Bearer ' + WEBHOOK_KEY);
+    assert.equal(inbox[0].headers['content-type'], 'application/json');
+    assert.ok(!('cookie' in inbox[0].headers) && !('referer' in inbox[0].headers) && !('origin' in inbox[0].headers), 'no session data goes along');
+    assert.deepEqual(JSON.parse(inbox[0].body), { id: first.id, from: 'Amanda', text: 'Is the invented bakery groceries? ' + CANARY, selected: picks });
+    assert.equal(asked[0].options.redirect, 'manual');
+    assert.ok(asked[0].options.signal instanceof AbortSignal && Bridge.SEND_TIMEOUT_MS <= 10000);
+  });
+
+  await check('Money\'s answer to that message is shown to the page as it came, markup and all, as plain JSON text', async () => {
+    const text = 'Yes.\n<img src=x onerror=alert(1)> https://example.test OK?';
+    const r = await answer(base, { id: first.id, text });
+    assert.equal(r.status, 200); assert.deepEqual(await r.json(), { status: 'ok' });
+    const got = await (await read(base, cookie)).json();
+    assert.deepEqual(got.messages.map(m => [m.who, m.state, m.to]), [['amanda', 'answered', undefined], ['money', undefined, first.id]]);
+    assert.equal(got.messages[1].text, text);
+    assert.deepEqual(got.messages[0].picks, ['Invented Bakery', 'Groceries']);
+    assert.equal((await read(base, cookie, got.mark)).status, 204, 'nothing new: an empty reply');
+    assert.equal((await answer(base, { id: first.id, text })).status, 200, 'the same answer twice is taken once');
+    assert.equal((await (await read(base, cookie)).json()).messages.length, 2);
+  });
+
+  await check('without the right key the answer address is an unknown address: same status, headers and body, signed in or not', async () => {
+    const good = { id: first.id, text: CANARY };
+    for (const session of [null, cookie]) {
+      const extra = session ? { cookie: session } : {};
+      const unknown = method => real(base + '/money/nothing-here', { method, redirect: 'manual', headers: { 'content-type': 'application/json', ...extra }, body: method === 'GET' ? undefined : JSON.stringify(good) }).then(face);
+      const plain = await unknown('POST');
+      assert.equal(plain.status, session ? 404 : 302);
+      for (const bearer of ['', 'x', REPLY_KEY + 'x', REPLY_KEY.slice(0, -1), WEBHOOK_KEY, PASS]) {
+        assert.deepEqual(await face(await answer(base, good, { bearer, headers: extra })), plain, 'a wrong or missing key');
+      }
+      assert.deepEqual(await face(await answer(base, good, { bearer: '', headers: { ...extra, authorization: 'Basic ' + REPLY_KEY } })), plain, 'another scheme');
+      assert.deepEqual(await face(await answer(base, good, { bearer: '', headers: { ...extra, authorization: REPLY_KEY } })), plain, 'no scheme');
+      // Another method is an unknown address even with the right key.
+      for (const method of ['GET', 'PUT', 'DELETE', 'PATCH']) assert.deepEqual(await face(await answer(base, good, { method, headers: extra })), await unknown(method), method);
+    }
+    // Not even the ninth wrong key changes the answer, for the wrong or for the right one: nobody can lock Money out.
+    for (let i = 0; i < 12; i++) assert.equal((await answer(base, good, { bearer: 'wrong' })).status, 302);
+    assert.equal((await answer(base, { id: first.id, text: 'still here' })).status, 200);
+  });
+
+  await check('with the right key everything but an answer to a known message gets one short refusal and leaves no trace', async () => {
+    const before = await (await read(base, cookie)).json();
+    const bad = { 'an unknown id': { id: 'msg-' + '0'.repeat(32), text: CANARY }, 'an id of Money\'s own': { id: before.messages[1].id, text: CANARY },
+      'no id': { text: CANARY }, 'no text': { id: first.id }, 'empty text': { id: first.id, text: ' \n ' }, 'text that is no text': { id: first.id, text: { html: CANARY } },
+      'a list': [{ id: first.id, text: CANARY }], 'a third field': { id: first.id, text: CANARY, who: 'dale' }, 'an id that is no text': { id: [first.id], text: CANARY },
+      'too long a text': { id: first.id, text: 'x'.repeat(Bridge.MAX_ANSWER + 1) }, 'too large a body': { id: first.id, text: 'x'.repeat(40000) },
+      'broken JSON': '{"id":"' + first.id + '","text":"' + CANARY, 'a bare word': '"' + CANARY + '"', 'nothing': '', 'a prototype': '{"__proto__":{"id":"' + first.id + '"},"text":"' + CANARY + '"}' };
+    for (const [name, body] of Object.entries(bad)) {
+      const r = await face(await answer(base, body));
+      assert.equal(r.status, 400, name); assert.equal(r.body, '{"status":"refused"}', name);
+    }
+    for (const type of ['text/plain', 'application/x-www-form-urlencoded', 'text/html']) {
+      const r = await face(await answer(base, type.includes('form') ? 'id=' + first.id + '&text=' + CANARY : JSON.stringify({ id: first.id, text: CANARY }), { headers: { 'content-type': type } }));
+      assert.equal(r.status, 400, type); assert.equal(r.body, '{"status":"refused"}');
+    }
+    const packed = await answer(base, zlib.gzipSync(JSON.stringify({ id: first.id, text: CANARY })), { headers: { 'content-encoding': 'gzip' } });
+    assert.equal(packed.status, 415, 'a packed body meets the server\'s own refusal, as at any address');
+    const after = await (await read(base, cookie)).json();
+    assert.equal(after.mark, before.mark, 'nothing changed');
+  });
+
+  await check('the page\'s addresses need the session, the page\'s own header and this site; a body has to be the closed shape', async () => {
+    const sent = inbox.length;
+    for (const who of [null, 'hfd_session=forged.' + CANARY]) {
+      assert.equal((await post(base, who, message())).headers.get('location'), '/login');
+      assert.equal((await read(base, who)).headers.get('location'), '/login');
+    }
+    for (const headers of [{ 'x-atlas-money': '' }, { 'x-atlas-money': 'other' }, { 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }]) {
+      assert.equal((await post(base, cookie, message(), headers)).status, 403);
+      assert.equal((await read(base, cookie, '', headers)).status, 403);
+    }
+    const pick = { kind: 'purchase', name: 'Invented Bakery' };
+    for (const [name, body] of Object.entries({ 'another writer': message({ who: 'money' }), 'an inherited name': message({ who: 'constructor' }), 'no text': message({ text: '  ' }),
+      'too long a text': message({ text: 'x'.repeat(Bridge.MAX_TEXT + 1) }), 'a fifth field': { ...message(), balance: 5 }, 'no nonce': { who: 'dale', text: 'x', picks: [] },
+      'picks that are no list': message({ picks: pick }), 'too many picks': message({ picks: Array(Bridge.MAX_PICKS + 1).fill(pick) }), 'a pick with more': message({ picks: [{ ...pick, balance: '$5' }] }),
+      'a pick of another kind': message({ picks: [{ ...pick, kind: 'account' }] }), 'a pick without a name': message({ picks: [{ kind: 'purchase' }] }), 'too long a name': message({ picks: [{ ...pick, name: 'x'.repeat(81) }] }),
+      'a made-up reference': message({ picks: [{ ...pick, ref: 'https://example.test' }] }), 'broken JSON': '{', 'too large a body': JSON.stringify(message()) + ' '.repeat(20000) })) {
+      const r = await face(await post(base, cookie, body));
+      assert.equal(r.status, 400, name); assert.equal(r.body, '{"status":"refused"}', name);
+    }
+    assert.equal((await post(base, cookie, JSON.stringify(message()), { 'content-type': 'text/plain' })).status, 400);
+    assert.equal(inbox.length, sent, 'none of them left the server');
+    for (const method of ['PUT', 'DELETE']) assert.equal((await real(base + Bridge.MESSAGES_PATH, { method, headers: { cookie, ...PAGE }, body: '{}' })).status, 404);
+  });
+
+  await check('a redirect is not followed; a refusal, a silence and a broken line are the same to the page; the same message can be sent again', async () => {
+    const m = message(), tries = [];
+    const go = async () => { const r = await post(base, cookie, m); tries.push((await r.json()).message); return tries.at(-1).state; };
+    behave = (_req, res) => { res.writeHead(307, { location: standBase + '/elsewhere' }); res.end(); };
+    assert.equal(await go(), 'failed');
+    assert.ok(!touched.includes('/elsewhere'), 'the redirect was not followed');
+    for (const status of [201, 202, 204, 401, 500]) { behave = (_req, res) => { res.writeHead(status); res.end(); }; assert.equal(await go(), 'failed', String(status)); }
+    behave = (req) => req.socket.destroy();
+    assert.equal(await go(), 'failed');
+    const timeout = AbortSignal.timeout; let asked;
+    AbortSignal.timeout = ms => { asked = ms; return timeout.call(AbortSignal, 120); };
+    behave = () => {}; // accepts and never replies
+    try { assert.equal(await go(), 'failed'); } finally { AbortSignal.timeout = timeout; }
+    assert.equal(asked, Bridge.SEND_TIMEOUT_MS);
+    // A reply that never ends is not waited for: only its status counts.
+    behave = (_req, res) => { res.writeHead(200); res.write(CANARY); };
+    assert.equal(await go(), 'sent');
+    const count = inbox.length;
+    assert.equal(await go(), 'sent'); assert.equal(inbox.length, count, 'a delivered message is not sent a second time');
+    assert.equal(new Set(tries.map(t => t.id)).size, 1, 'one message, one id');
+    behave = (_req, res) => res.end('accepted');
+  });
+
+  await check('an answer that overtakes the webhook\'s own reply counts', async () => {
+    behave = async (_req, res) => { const { id } = JSON.parse(inbox.at(-1).body); assert.equal((await answer(base, { id, text: 'Quick.' })).status, 200); res.writeHead(500); res.end(); };
+    assert.equal((await (await post(base, cookie, message())).json()).message.state, 'answered');
+    behave = (_req, res) => res.end('accepted');
+  });
+
+  await check('limits: messages per session, answers in all, answers to one message', async () => {
+    let now = 1e12; const own = await serve(ENV, () => now);
+    const states = [];
+    for (let i = 0; i < 31; i++) states.push((await post(own, null, message())).status);
+    assert.deepEqual([states.slice(0, 30).every(s => s === 200), states[30]], [true, 429]);
+    assert.equal((await post(own, null, message(), { 'x-test-actor': 'session-b' })).status, 200, 'another session still writes');
+    now += 11 * 60000;
+    const { id } = (await (await post(own, null, message())).json()).message;
+    for (let i = 0; i < Bridge.MAX_ANSWERS_EACH; i++) assert.equal((await answer(own, { id, text: 'part ' + i })).status, 200);
+    assert.equal((await answer(own, { id, text: 'one more' })).status, 400);
+    for (let i = 0; i < 54; i++) await answer(own, { id, text: 'part 0' });
+    assert.equal((await answer(own, { id, text: 'part 0' })).status, 400, 'the sixty-first in ten minutes is refused like anything else');
+    now += 11 * 60000;
+    assert.equal((await answer(own, { id, text: 'part 0' })).status, 200);
+  });
+
+  await check('the conversation is bounded in number and in age, and a new server knows nothing of it', async () => {
+    let now = 1e12; const own = await serve(ENV, () => now);
+    const ids = [];
+    for (let i = 0; i < 70; i++) { if (i % 25 === 0) now += 11 * 60000; ids.push((await (await post(own, null, message())).json()).message.id); }
+    const all = await (await read(own, null)).json();
+    assert.equal(all.messages.length, Bridge.MAX_MESSAGES);
+    assert.equal((await answer(own, { id: ids[0], text: 'late' })).status, 400, 'what was dropped is unknown');
+    now += Bridge.MAX_AGE_MS + 1;
+    assert.equal((await answer(own, { id: ids[69], text: 'late' })).status, 400);
+    assert.deepEqual((await (await read(own, null)).json()).messages, []);
+    const next = await (await read(await serve(ENV, () => now), null)).json();
+    assert.deepEqual(next.messages, []);
+    assert.notEqual(next.mark.split('.')[0], all.mark.split('.')[0], 'and the page can tell that it began anew');
+  });
+
+  await check('the page gets the script and its mark with the settings, and today\'s page without them; the CSP is unchanged', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8').replace(/\r\n/g, '\n');
+    const get = async (b, c, p = '/') => { const r = await real(b + p, { headers: { cookie: c } }); assert.equal(r.headers.get('content-security-policy'), CSP); return r; };
+    const on = await (await get(base, cookie)).text();
+    assert.ok(on.includes('<script src="/money-bot.js"></script>') && on.includes(Bridge.ON_MARK) && !SECRETS.some(s => on.includes(s)));
+    for (const name of Object.values(Bridge.NAMES)) {
+      for (const gone of [undefined, '']) {
+        const env = { ...ENV, [name]: gone }; if (gone === undefined) delete env[name];
+        const off = await serve(env), c = await signIn(off);
+        const html = (await (await get(off, c)).text()).replace(/\r\n/g, '\n');
+        assert.ok(!/money/i.test(html), 'nothing of it in the page');
+        assert.equal(html.replace(/(class="running-build"[^>]*>)[^<]*/, '$1'), source.replace('<script src="/money-bot.js"></script>\n', '').replace(/(class="running-build"[^>]*>)[^<]*/, '$1'));
+        const unknown = await face(await real(off + '/money/nothing-here', { method: 'POST', redirect: 'manual', headers: { cookie: c, 'content-type': 'application/json' }, body: '{}' }));
+        assert.deepEqual(await face(await answer(off, { id: first.id, text: 'x' }, { headers: { cookie: c } })), unknown);
+        assert.deepEqual(await face(await post(off, c, message())), unknown);
+        assert.equal((await read(off, c)).status, 404);
+      }
+    }
+  });
+
+  await check('settings that cannot be used switch it off, with one line that names no value', async () => {
+    const start = written.length;
+    const bad = [{ MONEY_WEBHOOK_URL: 'http://money.example.test/run' }, { MONEY_WEBHOOK_URL: 'https://me:' + CANARY + '@money.example.test/' }, { MONEY_WEBHOOK_URL: CANARY }, { MONEY_WEBHOOK_URL: ' ' + URL_OUT },
+      { MONEY_REPLY_KEY: REPLY_KEY.slice(0, 31) }, { MONEY_REPLY_KEY: 'a'.repeat(40) }, { MONEY_REPLY_KEY: WEBHOOK_KEY }, { MONEY_REPLY_KEY: ENV.SESSION_SECRET }, { MONEY_WEBHOOK_KEY: PASS }, { MONEY_WEBHOOK_KEY: 'line\nbreak-0123456789' }];
+    for (const over of bad) assert.equal(Bridge.create({ env: { ...ENV, ...over } }).on, false, Object.keys(over)[0]);
+    assert.deepEqual(new Set(written.slice(start).map(l => l.trim())), new Set(['money chat is off: its settings are not usable']));
+    assert.equal(Bridge.create({ env: ENV }).on, true);
+    const quiet = written.length; Bridge.create({ env: {} }); assert.equal(written.length, quiet, 'and nothing at all when it is simply not set up');
+  });
+
+  await check('the bridge is handed no reading: it takes the settings and a session name, and needs no other module of Atlas', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'money-bridge.js'), 'utf8');
+    assert.deepEqual([...source.matchAll(/require\('([^']+)'\)/g)].map(m => m[1]).sort(), ['./client-timing.js', 'express', 'node:crypto']);
+    assert.ok(!/process\.env|writeFile|appendFile|data\.json/.test(source));
+    const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    assert.deepEqual(server.match(/moneyBridge\.\w+\([^\n]*/g), ['moneyBridge.mountAnswer(app);', 'moneyBridge.mountPage(app, { sessionActor, exclude: RequestTiming.exclude });',
+      "moneyBridge.page(fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8'))"]);
+    assert.ok(!inbox.some(m => m.body.includes('CANARY-balance')));
+  });
+
+  await check('no key, no address and no word of a message was written to any log line; a page that keeps asking writes none', async () => {
+    const lines = written.length;
+    for (let i = 0; i < 3; i++) await read(base, cookie);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(written.length, lines);
+    const all = written.join('\n');
+    for (const secret of [...SECRETS, CANARY, 'Invented Bakery', first.id]) assert.ok(!all.includes(secret), 'found in a log line');
+    assert.ok(written.some(l => l.includes('{"type":"money-chat","outcome":"not-delivered"}')), 'positive control: the log was being read');
+  });
+
+  say(`ALL MONEY BRIDGE CHECKS PASSED (${passed})`);
+})().catch(error => { process.exitCode = 1; console.error(error); }).finally(() => {
+  for (const s of [...servers, stand]) { s.close(); s.closeAllConnections(); }
+});

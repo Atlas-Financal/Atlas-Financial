@@ -1,0 +1,241 @@
+'use strict';
+// The chat with Money in real Chromium, on the real server, at 390 px with touch and on a desktop. Money is a local stand-in
+// that accepts, waits and posts its answer. `node test/test-money-chat-browser.js` (skips when Playwright is absent).
+//
+// Failure it detects: the figure or its bar covering more than half of the screen; a quick question leaving the browser; more
+// than the shown fields going out; an answer drawn as markup or with a link; a question the page asks too often, or while
+// hidden; a page that says something wrong after a failure or a restart; a figure of the page changed by any of it; the page
+// not working when this script is missing or throws; anything of it on a page whose server is not set up for it.
+// Release decision: any failure blocks. Invented data only (test/fixtures/budget-surface-data.js); keys made for the run.
+let chromium;
+try { require.resolve('playwright'); ({ chromium } = require('playwright')); }
+catch (_) { console.log('money chat browser: skipped (Playwright not installed)'); process.exit(0); }
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const http = require('node:http');
+const { createApplication } = require('../server.js');
+const fx = require('./fixtures/budget-surface-data');
+
+const key = () => crypto.randomBytes(24).toString('base64url');
+const PASS = key(), URL_OUT = 'https://money.example.test/run';
+const ENV = { SITE_PASSWORD: PASS, SESSION_SECRET: key(), MONEY_WEBHOOK_URL: URL_OUT, MONEY_WEBHOOK_KEY: key(), MONEY_REPLY_KEY: key() };
+const PLAIN = { SITE_PASSWORD: PASS, SESSION_SECRET: key() };
+const say = console.log.bind(console);
+console.log = () => {}; // the server's own timing lines
+let passed = 0;
+async function check(name, fn) { await fn(); passed += 1; say('  ok ' + name); }
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const until = async (test, label, ms = 15000) => { const end = Date.now() + ms; while (!(await test())) { if (Date.now() > end) throw new Error('deadline: ' + label); await wait(50); } };
+
+const real = globalThis.fetch, inbox = [];
+let base, standBase, reply = () => null, accept = 200;
+globalThis.fetch = (url, options) => { assert.equal(String(url), URL_OUT); return real(standBase, options); };
+const stand = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', c => { body += c; }).on('end', () => {
+    const m = JSON.parse(body); inbox.push(m);
+    res.writeHead(accept); res.end();
+    const text = accept === 200 && reply(m);
+    if (text) setTimeout(() => real(base + '/money/answer', { method: 'POST', headers: { authorization: 'Bearer ' + ENV.MONEY_REPLY_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ id: m.id, text }) }), 1200);
+  });
+});
+const listen = (server, port = 0) => new Promise(resolve => { const s = server.listen(port, '127.0.0.1', () => resolve(s)); });
+const addressOf = s => 'http://127.0.0.1:' + s.address().port;
+const app = env => createApplication({ env, baseSource: async () => fx.served({ mortgageObligation: true }) });
+const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnections(); });
+
+(async () => {
+  say('=== the chat with Money: real Chromium ===');
+  await listen(stand); standBase = addressOf(stand);
+  let server = await listen(app(ENV)); base = addressOf(server);
+  const bare = await listen(app(PLAIN));
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox'] });
+  async function open(options, at = base, before = async () => {}) {
+    const context = await browser.newContext(options), page = await context.newPage();
+    const errors = [], asks = [], external = [], files = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('dialog', d => { errors.push('dialog'); d.dismiss(); });
+    context.on('request', r => { const u = new URL(r.url()); if (u.origin !== at) external.push(u.href); if (u.pathname === '/money/messages' && r.method() === 'GET') asks.push(Date.now()); if (u.pathname.startsWith('/money-bot')) files.push(u.pathname); });
+    await context.request.post(at + '/login', { form: { password: PASS } });
+    await before(context, page);
+    await page.goto(at + '/');
+    await page.locator('#stack-root [data-stack-card="budget"]').waitFor();
+    const press = locator => (options.hasTouch ? locator.tap() : locator.click());
+    const lines = who => page.locator(who === 'me' ? '.money-me p' : '.money-it p').allTextContents();
+    const figures = () => page.$$eval('#stack-root [data-stack-pile]', els => els.map(e => e.textContent).join('\n'));
+    const write = async text => { await page.fill('#money-msg', text); await page.press('#money-msg', 'Enter'); };
+    const half = async () => { const box = await page.locator('#money-comp').boundingBox(); assert.ok(box.height <= options.viewport.height / 2 + 1, 'at most half of the height: ' + box.height); assert.ok(box.x >= 0 && box.x + box.width <= options.viewport.width); };
+    return { context, page, errors, asks, external, files, press, lines, figures, write, half };
+  }
+  const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' }, desk = { viewport: { width: 1280, height: 860 }, reducedMotion: 'reduce' };
+  try {
+    for (const [name, options] of [['390 px, touch', phone], ['a desktop', desk]]) {
+      inbox.length = 0; accept = 200;
+      const port = server.address().port; await stop(server); server = await listen(app(ENV), port); // each begins with no conversation
+      const s = await open(options), { page, press } = s, bot = page.locator('#money-bot');
+      await bot.waitFor();
+      const before = await s.figures();
+
+      await check(name + ': the figure stands bottom right, a tap opens the bar, and a second tap closes it', async () => {
+        const at = await bot.boundingBox();
+        assert.ok(at.width === 60 && at.x + at.width >= options.viewport.width - 13 && at.y + at.height >= options.viewport.height - 13, JSON.stringify(at));
+        assert.ok(!(await page.locator('#money-comp').isVisible()));
+        await press(bot); await page.locator('#money-comp').waitFor(); await s.half();
+        assert.ok(!(await page.locator('#money-log').isVisible()), 'no box before the first message');
+        await press(bot); await page.locator('#money-comp').waitFor({ state: 'hidden' });
+        await press(bot);
+      });
+
+      await check(name + ': a question about a figure is answered at once and stays in the browser', async () => {
+        await s.write('How much is left for fuel?');
+        await until(async () => (await s.lines('it')).length === 1, 'quick answer', 2000);
+        assert.deepEqual([await s.lines('me'), await s.lines('it')], [['How much is left for fuel?'], ['Fuel has $85.80 left of $160.']]);
+        assert.equal(inbox.length, 0);
+        await s.half();
+      });
+
+      await check(name + ': a tap picks a row, a second one opens it, a purchase is picked in its sheet, and only what it shows goes to Money', async () => {
+        reply = m => (m.text === 'Yes' ? 'Done. It is in Eating out now.' : 'I can move <b>Synthetic market</b>, $96.15, to Eating out.\n<img src=x onerror="document.title=1"> https://example.test/\nOK?');
+        await press(page.locator('[data-stack-card="budget"] .sc-go'));
+        const row = page.locator('[data-stack-sheet="budget:groceries"]');
+        await press(row); assert.ok(await row.evaluate(e => e.classList.contains('money-picked')));
+        assert.equal(await page.locator('.stack-sheet').count(), 0, 'the first tap does not open');
+        await press(row); await page.locator('.stack-sheet').waitFor();
+        await press(page.locator('.stack-sheet-tx > li', { hasText: 'Synthetic market' }));
+        assert.deepEqual(await page.locator('.money-pk > span').allTextContents(), ['Synthetic market']);
+        await s.write('That was eating out');
+        await page.locator('.money-dots').waitFor();
+        await until(() => inbox.length === 1, 'the stand-in has it');
+        assert.deepEqual(inbox[0], { id: inbox[0].id, from: 'Dale', text: 'That was eating out',
+          selected: [{ kind: 'purchase', name: 'Synthetic market', date: 'Aug 19', amount: '$96.15', row: 'Groceries' }] });
+        await until(async () => (await s.lines('it')).length === 2, 'the answer');
+        assert.equal((await s.lines('it'))[1], reply({}), 'every character of it, as text');
+        assert.equal(await page.locator('#money-stage img, #money-stage a, #money-stage b').count(), 0);
+        await s.half();
+      });
+
+      await check(name + ': a yes is the next message, from whoever writes', async () => {
+        await press(page.locator('#money-who'));
+        await press(page.locator('.money-yes'));
+        await until(async () => (await s.lines('it')).length === 3, 'the second answer');
+        assert.deepEqual(inbox.slice(1).map(({ from, text, selected }) => [from, text, selected]), [['Amanda', 'Yes', []]]);
+        assert.equal(await page.locator('.money-dots').count(), 0);
+      });
+
+      await check(name + ': a card and a line of the summary go by name alone, never with a balance', async () => {
+        await page.keyboard.press('Escape');
+        assert.ok(!(await page.locator('#money-comp').isVisible()) && await page.locator('.stack-sheet').isVisible(), 'Escape closes the bar first');
+        await page.keyboard.press('Escape'); assert.equal(await page.locator('.stack-sheet').count(), 0);
+        await press(bot);
+        for (const sel of ['[data-stack-card="billsacct"] .sc-t', '#stack-root .wf-slab .sl']) {
+          await page.locator(sel).evaluate(e => e.scrollIntoView({ block: 'start' }));
+          await press(page.locator(sel));
+          await s.write('Look at this ' + sel.length);
+          await until(() => inbox.at(-1).text === 'Look at this ' + sel.length, 'sent');
+          assert.equal(inbox.at(-1).selected.length, 1); assert.deepEqual(Object.keys(inbox.at(-1).selected[0]), ['kind', 'name']);
+          assert.ok(!/\d/.test(JSON.stringify(inbox.at(-1).selected)), JSON.stringify(inbox.at(-1).selected));
+        }
+        await until(async () => !(await page.locator('.money-dots').count()), 'answers');
+      });
+
+      await check(name + ': not delivered is said, and sent again on a tap; after a restart the page says nothing wrong and goes on', async () => {
+        accept = 500; reply = () => 'Here I am.';
+        await s.write('Anyone there?');
+        await page.locator('.money-note', { hasText: 'Not delivered.' }).waitFor();
+        accept = 200; const sent = inbox.length, answers = (await s.lines('it')).length;
+        await press(page.locator('.money-note button'));
+        await until(async () => (await s.lines('it')).length === answers + 1, 'the answer to the second try');
+        assert.equal(inbox.length, sent + 1); assert.equal(inbox.at(-1).id, inbox.at(-2).id, 'the same message');
+        assert.equal(await page.locator('.money-note').count(), 0);
+        reply = () => null;
+        await s.write('This one stays open');
+        await until(() => inbox.at(-1).text === 'This one stays open', 'sent'); await page.locator('.money-dots').waitFor();
+        const shown = (await s.lines('me')).length, port = server.address().port;
+        await stop(server); server = await listen(app(ENV), port);
+        await until(async () => !(await page.locator('.money-dots').count()), 'it stops waiting');
+        assert.equal(await page.locator('.money-note').count(), 0, 'and says nothing');
+        assert.equal((await s.lines('me')).length, shown, 'what was said is still there');
+        reply = () => 'Back again.';
+        await s.write('Hello again');
+        await until(async () => (await s.lines('it')).at(-1) === 'Back again.', 'it goes on');
+      });
+
+      await check(name + ': the page asks every few seconds only while an answer is awaited, and not at all while hidden', async () => {
+        reply = () => null; await wait(300);
+        let from = s.asks.length; await wait(4000);
+        assert.ok(s.asks.length - from <= 1, 'nothing awaited: ' + (s.asks.length - from));
+        await s.write('A slow one'); from = s.asks.length; await wait(7000);
+        assert.ok(s.asks.length - from >= 1 && s.asks.length - from <= 3, 'awaited: ' + (s.asks.length - from));
+        const hide = on => page.evaluate(v => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => v }); document.dispatchEvent(new Event('visibilitychange')); }, on);
+        await hide(true); await wait(200); from = s.asks.length; await wait(7000);
+        assert.equal(s.asks.length, from, 'hidden');
+        await hide(false); await until(() => s.asks.length > from, 'and again when it is shown', 3000);
+        await real(base + '/money/answer', { method: 'POST', headers: { authorization: 'Bearer ' + ENV.MONEY_REPLY_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ id: inbox.at(-1).id, text: 'At last.' }) });
+        await until(async () => (await s.lines('it')).at(-1) === 'At last.', 'the late answer');
+      });
+
+      await check(name + ': settings and a reload: name, corner and writer stay on the device, the conversation comes from the server', async () => {
+        await press(page.locator('#money-gear')); await page.locator('#money-set').waitFor();
+        await page.fill('.money-opt input', 'Penny'); await press(page.locator('[data-side="left"]')); await press(page.locator('.money-x'));
+        assert.ok((await bot.boundingBox()).x < 20);
+        const kept = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.includes('money'))));
+        assert.deepEqual(Object.keys(kept), ['atlas.money.v1']);
+        const { seen, ...rest } = JSON.parse(kept['atlas.money.v1']);
+        assert.deepEqual(rest, { name: 'Penny', side: 'left', anim: null, who: 'amanda' }); assert.match(seen, /^msg-[0-9a-f]{32}$/);
+        await page.reload(); await bot.waitFor();
+        assert.ok((await bot.boundingBox()).x < 20);
+        await press(bot);
+        await until(async () => (await s.lines('it')).at(-1) === 'At last.', 'the conversation');
+        assert.equal(await page.locator('#money-msg').getAttribute('aria-label'), 'Message to Penny');
+      });
+
+      await check(name + ': no figure of the page moved, no error, nothing asked of another address', async () => {
+        await page.keyboard.press('Escape');
+        assert.equal(await s.figures(), before);
+        assert.deepEqual(s.errors, []); assert.deepEqual(s.external, []);
+        await s.context.close();
+      });
+    }
+
+    await check('while the bar is open a long press picks and does not lift a card; closed, it lifts one as before', async () => {
+      const s = await open(phone), { page } = s, cdp = await s.context.newCDPSession(page);
+      const hold = async sel => {
+        await page.locator(sel).evaluate(e => e.scrollIntoView({ block: 'start' })); await wait(100);
+        const b = await page.locator(sel).boundingBox(), at = [{ x: b.x + 60, y: b.y + 20 }];
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at }); await wait(650);
+        const lifted = await page.locator('.stack-slot.is-lifted').count();
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await wait(150);
+        return lifted;
+      };
+      await page.locator('#money-bot').waitFor();
+      assert.equal(await hold('[data-stack-card="bills"] > summary'), 1);
+      await page.locator('#money-bot').tap();
+      assert.equal(await hold('[data-stack-card="bills"] > summary'), 0);
+      assert.deepEqual(await page.locator('.money-pk > span').allTextContents(), ['Bills']);
+      await s.context.close();
+    });
+
+    await check('the page works as before when the script is missing, throws, or loses its stylesheet', async () => {
+      const plain = await open(phone, addressOf(bare)), usual = await plain.figures();
+      for (const [name, file, answer] of [['missing', '**/money-bot.js', { status: 404, body: '' }], ['throwing', '**/money-bot.js', { contentType: 'text/javascript', body: 'throw new Error("broken on purpose")' }], ['no stylesheet', '**/money-bot.css', { status: 404, body: '' }]]) {
+        const s = await open(phone, base, context => context.route(file, route => route.fulfill(answer)));
+        assert.equal(await s.figures(), usual, name);
+        assert.equal(await s.page.locator('#money-stage').count(), 0, name);
+        await s.page.locator('[data-stack-card="budget"] .sc-go').tap(); await s.page.locator('[data-stack-sheet="budget:groceries"]').tap();
+        await s.page.locator('.stack-sheet').waitFor();
+        await s.context.close();
+      }
+      await plain.context.close();
+    });
+
+    await check('a server without the settings: no figure in the corner, no file of it asked for, no address', async () => {
+      const s = await open(desk, addressOf(bare)); await wait(600);
+      assert.equal(await s.page.locator('[id^="money"]').count(), 0);
+      assert.deepEqual([s.files, s.asks, s.errors], [[], [], []]);
+      await s.context.close();
+    });
+    say(`ALL MONEY CHAT BROWSER CHECKS PASSED (${passed})`);
+  } finally {
+    await browser.close(); await Promise.all([server, bare, stand].map(stop));
+  }
+})().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
