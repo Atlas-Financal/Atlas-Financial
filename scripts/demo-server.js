@@ -193,8 +193,7 @@ function start(environment) {
   const budget = template.replace('</head>',
     '<style>[data-manual-refresh], [data-stack-refresh] { display: none !important; }</style>\n</head>')
     .replace('<body>', '<body>\n' + BANNER)
-    .replace('<script src="/client-timing.js"></script>', '')
-    .replace('<script src="/money-bot.js"></script>', '');
+    .replace('<script src="/client-timing.js"></script>', '');
   const assetRoutes = new Map(ASSETS.map(name => {
     const type = path.extname(name);
     const body = readApprovedFile('public/' + name);
