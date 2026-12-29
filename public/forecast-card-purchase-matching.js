@@ -54,6 +54,9 @@
     const elsewhere = tx => tx?.atlasAccountId === 'heloc' && tx.pending === false && txCents(tx) < 0
       && !payments.some(sent => txCents(sent) === -txCents(tx) && Math.abs(diffDays(sent.date, tx.date)) <= 3);
     if (own.length !== 1 || payments.some(tx => !Number.isSafeInteger(txCents(tx)))) return out;
+    // Of those, one whose own bank reference shows the other account it left.
+    const knownSource = tx => elsewhere(tx) && !!tx.tfrReference && rows.some(from => from && householdCashLocationId(from) && householdCashLocationId(from) !== BILLS_ACCOUNT_ID
+      && from.pending === false && from.tfrDirection === 'TO' && from.tfrReference === tx.tfrReference && txCents(from) === -txCents(tx));
     let open = [], ahead = 0;
     // Nobody can prove whether the minimum was paid: a payment out of Bills that names no card, or one on the line that Bills never sent.
     const doubt = tx => mayStillPay(tx, 'heloc') || tx.pending === false && (householdCashLocationId(tx) === BILLS_ACCOUNT_ID
@@ -68,10 +71,11 @@
       const next = [], due = (own[0].nonCash ? capitalisingCashMinimumOccurrences(own[0], cycle.start, cycle.end) : obligationOccurrences(own[0], cycle.start, cycle.end, null, plan))
         .map(row => ({ scheduledDate: row.scheduledDate || row.date, date: row.date, cents: savingsCents(row.amount) })).filter(row => row.cents > 0);
       const paidOn = due.map(m => pay(m.cents)); // the period's own minimum first
-      // What came from elsewhere beyond that pays a rolled one: Bills no longer owes that part.
-      let aside = rows.reduce((sum, tx) => sum + (elsewhere(tx) && tx.date >= cycle.start && tx.date <= cycle.end ? -txCents(tx) : 0), 0) - due.reduce((sum, m, i) => sum + m.cents - paidOn[i], 0);
+      // What another account sent pays the rest of it, then a rolled one: Bills no longer owes that part. From nobody knows where, it pays nothing.
+      let aside = rows.reduce((sum, tx) => sum + (tx?.date >= cycle.start && tx.date <= cycle.end && knownSource(tx) ? -txCents(tx) : 0), 0);
+      const fromAside = due.map((m, i) => { const cents = Math.min(m.cents - paidOn[i], aside); aside -= cents; return cents; });
       for (const was of open) {
-        const gone = Math.max(0, Math.min(was.cents, aside)), m = { ...was, cents: was.cents - gone };
+        const gone = Math.min(was.cents, aside), m = { ...was, cents: was.cents - gone };
         aside -= gone;
         if (!m.cents) continue;
         const paid = pay(m.cents);
@@ -81,11 +85,14 @@
       if (cycle.end < asOf) for (const [i, m] of due.entries()) {
         const paid = paidOn[i];
         if (paid === m.cents) out.push(line(m, m.cents, paid));
-        if (paid === m.cents || rows.some(tx => tx?.date >= cycle.start && tx.date <= cycle.end && doubt(tx))) continue;
-        out.push(line(m, m.cents, paid, { rolledOver: (m.cents - paid) / 100 }));
+        if (paid === m.cents) continue;
+        // In doubt this period waits, and the next one holds what nobody proved paid, unless a pending payment out of Bills already names the line.
+        const inside = rows.filter(tx => tx?.date >= cycle.start && tx.date <= cycle.end), waits = inside.some(doubt);
+        if (!waits) out.push(line(m, m.cents, paid, { rolledOver: (m.cents - paid) / 100 }));
+        if (waits && inside.some(tx => mayStillPay(tx, 'heloc') && payingSidePayment(tx)?.cardId === 'heloc')) continue;
         // Sent in a period that held no minimum, it came off there: it is no longer owed (3.11).
-        const early = Math.min(ahead, m.cents - paid); ahead -= early;
-        if (paid + early < m.cents) next.push({ ...m, cents: m.cents - paid - early });
+        const early = Math.min(ahead, m.cents - paid - fromAside[i]); ahead -= early;
+        if (paid + fromAside[i] + early < m.cents) next.push({ ...m, cents: m.cents - paid - fromAside[i] - early });
       }
       ahead = due.length || open.length ? 0 : left;
       open = next;
@@ -1784,8 +1791,10 @@
             for (const m of prior) {
               // #2719, OD-055: a minimum known only from the plan rolls over as well, but only one nobody paid any of: what is missing to a
               // planned amount is not owed (#2379, #821 7551918654). `rolled` says to the period it was due in what is not its cost.
-              const waits = onItsWay && !m.carriedFrom, due = owedOf(m), rolled = cents => { if (m.line && !waits) m.line.rolledOver = cents / 100; };
-              if (!(due > 0) || m.covered >= due || waits && !m.issuerCents) continue;
+              const waits = (onItsWay || !m.issuerCents && previous.estimated?.length > 0) && !m.carriedFrom, due = owedOf(m), rolled = cents => { if (m.line && !waits) m.line.rolledOver = cents / 100; };
+              // One only the plan knows is held on in doubt too, as a statement's is, unless a pending payment out of Bills already names this card.
+              if (!(due > 0) || m.covered >= due || waits && !m.issuerCents && byDay.some(tx => periodOf(tx.date) === priorStart && mayStillPay(tx, account)
+                && payingSidePayment(tx)?.cardId === account)) continue;
               if (satisfied.has(m.id + '@' + m.scheduledDate) && !m.shared) {
                 const late = minimumPayments.filter(p => p.occurrenceKey === m.id + '@' + m.scheduledDate);
                 const sentLater = !m.covered && late.length && late.every(p => p.cashSentOn >= start);
@@ -1810,7 +1819,7 @@
               if (missed && (priorAmbiguous || prior.filter(p => owedOf(p) > 0 && !p.carriedFrom).length > 1 && previous.payments.length > 0
                   || (!m.carriedFrom && cardIssues.has(account))
                   || ((unplaced || !m.issuerCents) && !m.carriedFrom && payerSettled(account, priorStart, due + prior.reduce((sum, p) => sum + (p.carriedFrom ? p.covered : 0), 0)))
-                  || (!m.issuerCents && !m.carriedFrom && previous.estimated?.length)
+                  || (!m.issuerCents && !m.carriedFrom && previous.estimated?.length && previous.estimated.reduce((sum, leg) => sum + leg.cents, 0) >= due)
                   || (!m.issuerCents && !(packet.coverageStart <= periodOf(m.date))))) continue;
               // What an earlier period sent for it came off there and is given back already (3.11): that part is no longer owed.
               const here = m.covered - (m.coveredEarly || 0), before = Math.min(due - here, Math.max(m.sentEarly || 0, m.coveredEarly || 0));

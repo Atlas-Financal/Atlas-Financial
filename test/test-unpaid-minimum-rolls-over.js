@@ -114,7 +114,7 @@ const next = known => minimum(known, { id: 'next', due: '2027-01-12', amount: 30
 const line = minimum(false, { debtId: LINE, confidence: 'confirmed' });
 const cashLine = { id: 'line', label: 'Invented line', debtId: LINE, effect: 'capitalise', nonCash: true, frequency: 'monthly', day: 30, firstDue: '2026-12-30', lastDue: '2026-12-30', amount: 37,
   cashPayment: 37, cashLabel: 'Invented minimum', cashDay: 30, cashFirstDue: '2026-12-30', cashLastDue: '2026-12-30', payingAccount: BILLS, confidence: 'confirmed' };
-const DEC = '2026-12-30', JAN = '2027-01-04', KEPT = [[776, 813], [813, 850], [813, 850]];
+const DEC = '2026-12-30', JAN = '2027-01-04', KEPT = [[776, 813], [813, 850], [813, 850]], DOUBT = [WAITS, [813, 850], [813, 850]];
 const interest = row('2026-12-22', CARD, 5, 'Uncategorised', { payee: 'INTEREST CHARGES' });
 const MORE = [
   ...[true, false].flatMap(known => { const one = [minimum(known)], two = [minimum(known), minimum(known, { id: 'other', debtId: OTHER, amount: 20 })]; return [
@@ -127,8 +127,12 @@ const MORE = [
     ['paid and returned inside', one, [...paid(37, '2026-12-28'), ...paid(-37, '2026-12-30')], [[813, 850], [813, 850], [813, 850]]],
     ['a new minimum: both paid at once', [minimum(known), next(known)], paid(67, '2027-01-08'), [[813, 850], 783, 850]],
     ['a new minimum: both paid', [minimum(known), next(known)], [...paid(37, '2027-01-04'), ...paid(30, '2027-01-12')], [[813, 850], 783, 850]],
-    // The card shows a payment and nobody knows where it came from: December waits. A statement's rest is held on, as before; a planned one is not.
-    ['a payment of unknown source on the card', one, paid(37, '2026-12-30').slice(1), known ? [WAITS, [813, 850], [813, 850]] : [WAITS, 850, 850]],
+    // The card shows a payment and nobody knows where it came from: December waits, and January holds the 37 nobody proved paid, 850 - 37 = 813.
+    ['a payment of unknown source on the card', one, paid(37, DEC).slice(1), DOUBT],
+    ['a smaller payment of unknown source on the card', one, paid(20, DEC).slice(1), DOUBT],
+    ['a payment of unknown source, 37 from Bills late', one, [...paid(37, DEC).slice(1), ...paid(37, JAN)], [WAITS, 813, 850]],
+    ['a payment of unknown source, 17 bought', one, [bought(17), ...paid(37, DEC).slice(1)], [WAITS, [830, 850], [830, 850]]],
+    ['the note names another card, this one shows the payment', one, [paid(37, DEC, OTHER)[0], paid(37, DEC)[1]], [[776, ...WAITS.slice(1)], [813, 850], [813, 850]]],
     // 37 of the 67 is paid: 30 is still owed.
     ['two of one card in one period, 37 paid late', [minimum(known), minimum(known, { id: 'first', due: '2026-12-22', amount: 30 })], paid(37, '2027-01-04'), [[783, 850], [783, 813], [820, 850]]],
     // 37 left Bills for another card on Dec 30, 1,000 - 150 - 37 = 813, and this card's 37 is still owed. Until the period ends both are held: 776.
@@ -154,9 +158,11 @@ const MORE = [
     ['never paid', [], [[813, 850], [813, 850], [813, 850]]],
     ['dated by the bank on payday', paid(37, '2027-01-01', LINE), [[813, 850], 813, 850]],
     ['20 paid inside, 17 late', [...paid(20, '2026-12-30', LINE), ...paid(17, '2027-01-04', LINE)], [[813, 830], 833, 850]],
-    ['a payment of unknown source on the line', paid(37, '2026-12-30', LINE).slice(1), [WAITS, 850, 850]],
+    ['a payment of unknown source on the line', paid(37, DEC, LINE).slice(1), DOUBT],
+    ['a payment of unknown source on the line in January', paid(37, JAN, LINE).slice(1), [[813, 850], [813, 850], [813, 850]]],
+    ['Savings inside', from('savings', paid(37, DEC, LINE)), [WAITS, 850, 850]],
     ['Savings late', from('savings', paid(37, JAN, LINE)), [[813, 850], 850, 850]],
-    ['a payment that names nobody', paid(37, '2026-12-30', LINE).slice(0, 1), [[776, ...WAITS.slice(1)], 850, 850]],
+    ['a payment that names nobody', paid(37, DEC, LINE).slice(0, 1), [[776, ...WAITS.slice(1)], [813, 850], [813, 850]]],
   ].map(([name, rows, want]) => ['line of credit' + form + ', ' + name, [own], rows, want])),
 ];
 module.exports = { observation, shown, saveBoth, archive, closes, play, all, minimum, statement, paid, bought, row, CASES, PERIODS, CARD, OTHER, LINE, plus };
