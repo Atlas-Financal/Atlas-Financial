@@ -10,7 +10,7 @@
     CARD_PAYMENT_SOURCE_ESTIMATE_BASIS, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
     CARD_PURCHASE_TWIN_ESTIMATE_REASON, CARD_ROWS_ESTIMATE_BASIS, CARD_STRICT_ESTIMATE_REASONS, DESIGNATED_RESERVE_ID,
     HOUSEHOLD_CHEQUING_IDS, TRANSFER_CATEGORY_LABELS, WEEKLY_ACCOUNT_ID, actualsCoverageState,
-    addDays, cardMinimumState, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
+    addDays, bankHoliday, businessDaysAfter, cardMinimumState, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
     CardPeriodMovement, cardMoneyCents, expectedCreditLineMinimumCents, incomingCardReversalIdentity, provenInternalMovementForTx,
     classifyCurrentPeriodTransaction, coverageEvidenceComplete, coverageRowFor, definiteNotedCard,
     diffDays, financialDate, groupedRefundShare, householdBudgetSupportingRows, householdCashLocationId, ownerCategoryCreditShare,
@@ -24,6 +24,28 @@
   // calendar days of each other. Pairing also needs equal cents, both legs'
   // payment identity and mutual uniqueness; it is never amount alone.
   const CARD_PAYMENT_PAIR_DAYS = 3;
+  // #2737: over a weekend or a bank holiday the card shows a payment later than that. It is still the same payment up to
+  // CARD_RECEIPT_BANK_DAYS bank days after the money left, and never more than CARD_RECEIPT_REACH_DAYS days: Thursday December 24
+  // to Tuesday 29 is one bank day. Asked only second, for two sides that have no other partner, so it undoes no pair above.
+  const CARD_RECEIPT_BANK_DAYS = 3, CARD_RECEIPT_REACH_DAYS = 7;
+  function lateCardReceipt(sent, shown) {
+    const days = diffDays(sent, shown);
+    if (!(days > CARD_PAYMENT_PAIR_DAYS && days <= CARD_RECEIPT_REACH_DAYS)) return false;
+    let open = 0;
+    for (let i = 1; i <= days; i++) if (businessDaysAfter(addDays(sent, i - 1), addDays(sent, i)) === 1 && !bankHoliday(addDays(sent, i))) open++;
+    return open <= CARD_RECEIPT_BANK_DAYS;
+  }
+  // The late pairs of `receipts` and `debits`: the receipt has no partner by `near`, and within the longer reach each is the other's
+  // only one, whatever is posted or pending. Two equal ones that could change places pair with nothing, as before.
+  function lateReceiptPairs(receipts, debits, fits, near) {
+    const reach = (receipt, debit) => fits(receipt, debit) && (near(receipt, debit) || lateCardReceipt(debit.tx.date, receipt.tx.date)), pairs = new Map();
+    for (const receipt of receipts) {
+      const own = debits.filter(debit => reach(receipt, debit));
+      if (own.length === 1 && !near(receipt, own[0]) && receipt.tx.pending === false && own[0].tx.pending === false
+          && receipts.filter(other => reach(other, own[0])).length === 1) pairs.set(receipt, own[0]);
+    }
+    return pairs;
+  }
   // An issuer return is tied to a payment posted at most one pay period before it. An older one is never guessed at.
   const PAYMENT_RETURN_REACH_DAYS = 14;
 
@@ -214,6 +236,7 @@
       // and the minimum Forecast expects per credit line over a window: the plan's own scheduled occurrences (a card's
       // payment rows, the HELOC's cash leg), read from the plan, never from a settled row, so this reading cannot loop.
       cardPaymentNote: tx => !!cardPaymentNoteEvidence(tx),
+      lateCardReceipt,
       // SEAM1-r2 W16 (Amendments 3.1-3, 3.2): the one card the debit's own ledger note names, never one chosen by amount.
       cardPaymentNoteCard: tx => {
         const noted = cardPaymentNoteEvidence(tx);
@@ -816,7 +839,9 @@
       // near candidate; anything else stays a payment leg and pairs as usual.
       {
         const twinOf = leg => payDown.filter(p => p.card.account === leg.account && near(p.card, leg));
-        legs.cardCredit = legs.cardCredit.filter(leg => !(payDownOnly.has(leg.account) && twinOf(leg).length === 1
+        const late = lateReceiptPairs(legs.cardCredit.filter(leg => payDownOnly.has(leg.account)), payDown.map(p => p.card),
+          (leg, debit) => leg.account === debit.account && leg.cents === debit.cents, near);
+        legs.cardCredit = legs.cardCredit.filter(leg => !late.has(leg) && !(payDownOnly.has(leg.account) && twinOf(leg).length === 1
           && legs.cardCredit.filter(other => other.account === leg.account && near(other, twinOf(leg)[0].card)).length === 1));
       }
       // A card leg and a cash leg can pair when they are near, and a TD
@@ -830,10 +855,15 @@
         const noted = definiteNotedCard(cash.tx);
         return !!(noted && noted !== card.account);
       };
-      const fits = (card, cash) => near(card, cash)
+      const sameMoney = (card, cash) => card.cents === cash.cents
         && !notedElsewhere(cash, card) && !cardPaymentDestinationConflict(cash.tx)
         && (!tdPaymentCreditOnly(card.tx) || (cash.tx.tdCardPaymentIdentity === true
           && (cash.tx.cardPaymentNoteDestination == null || cash.tx.cardPaymentNoteDestination === card.account)));
+      // Only a debit whose own note names this card, whatever else left that day: it paid this card, also if the receipt is another one's.
+      // One from Bills without a note, or noted "(by amount)", is the payer walk's to place (OD-044).
+      const latePairs = lateReceiptPairs(legs.cardCredit.filter(leg => !provedBy.has(leg.tx.coverageRef)),
+        [...legs.cashDebit, ...legs.reserveDebit].filter(leg => definiteNotedCard(leg.tx) && cardPaymentNoteEvidence(leg.tx)?.byAmount !== true), sameMoney, near);
+      const fits = (card, cash) => sameMoney(card, cash) && (near(card, cash) || latePairs.get(card) === cash);
       // The receipt that proved whose payment a debit is (the walk above) is that debit's and no other's, and the debit has no other receipt.
       const matches = (card, cash) => provedBy.has(card.tx.coverageRef) || walked.get(cash.tx)?.receipt ? provedBy.get(card.tx.coverageRef) === cash.tx : fits(card, cash);
       // A qualified Bills note already names its card. Keep the existing

@@ -103,27 +103,27 @@
       && landing.tx.date <= primitives.addDays(debit.tx.date, INFER_WINDOW_DAYS);
     // Posting windows cross payday. Debits outside this view do not
     // contribute activity here, but still compete for the same receipt.
-    const outsideClaim = landing => rows.some(tx => {
+    const outsideClaim = (landing, reach = near) => rows.some(tx => {
       if (!tx || !primitives.date(tx.date) || (tx.date >= start && tx.date <= end)
           || !['household-cash', 'household-reserve'].includes(tx.accountRole)
           || primitives.skipParent?.(tx, packet) || primitives.replacedPending?.(tx)) return false;
       const owner = primitives.payingSidePayment(tx);
       if (!owner || (owner.cardId && owner.cardId !== landing.cardId)
-          || !near({ tx, value: primitives.money(tx) }, landing)) return false;
+          || !reach({ tx, value: primitives.money(tx) }, landing)) return false;
       const ref = originalSentReference(tx);
       return !(ref && landing.tx.bankTfrReceipt === true && ref !== landing.tx.tfrReference);
     });
     const nearby = new Map([...assigned, ...noteless, ...guesses].map(d => [d, landings.filter(l => near(d, l))]));
     const reserved = new Set();
+    const agrees = (debit, receipt) => (!receipt.tfrCounterpartyAccountId || receipt.tfrCounterpartyAccountId === debit.atlasAccountId)
+      && (!originalSentReference(debit) || receipt.bankTfrReceipt !== true || originalSentReference(debit) === receipt.tfrReference);
     function candidatesFor(debit) {
       const mine = nearby.get(debit).filter(l => !reserved.has(l)
         && (debit.cardId ? l.cardId === debit.cardId : allowed(debit, l.cardId)));
       if (new Set(mine.map(l => l.cardId)).size > 1) return mine; // OD-044: competing lines stay held.
       // A bank reference on both legs can narrow competing equal receipts.
       const sent = originalSentReference(debit.tx);
-      const compatible = mine.filter(({ tx }) =>
-        (!tx.tfrCounterpartyAccountId || tx.tfrCounterpartyAccountId === debit.tx.atlasAccountId)
-        && (!sent || tx.bankTfrReceipt !== true || sent === tx.tfrReference));
+      const compatible = mine.filter(({ tx }) => agrees(debit.tx, tx));
       const referenced = compatible.filter(({ tx }) => sent && tx.bankTfrReceipt === true && sent === tx.tfrReference);
       return referenced.length ? referenced : compatible;
     }
@@ -172,6 +172,18 @@
       const suggested = debit.tx.cardPaymentNoteByAmount === true
         && debit.tx.cardPaymentNoteDestination === landing.cardId;
       debit.inferred = { cardId: landing.cardId, receipt: landing.tx.coverageRef, ...(suggested ? { reason: 'card-payment-by-amount' } : {}) };
+    }
+    // #2737: the card can show the payment later than that over a weekend or a bank holiday (lateCardReceipt). Second, for a debit with no
+    // candidate above, and only when this debit and this receipt are each other's only ones within that longer reach.
+    const within = (debit, landing) => near(debit, landing) || (landing.cents === -debit.value && primitives.lateCardReceipt(debit.tx.date, landing.tx.date));
+    for (const debit of noteless) {
+      const [landing, ...more] = nearby.get(debit).length ? [] : landings.filter(l => within(debit, l));
+      if (!landing || more.length || !allowed(debit, landing.cardId) || landing.duplicate || landing.pending || landing.tx.savingsPostingEvidence !== 'posted'
+        || !agrees(debit.tx, landing.tx) || outsideClaim(landing, within)
+        // Whoever could claim it, from any account.
+        || [...assigned, ...out].some(other => other !== debit && within(other, landing) && (!other.cardId || other.cardId === landing.cardId))) continue;
+      debit.inferred = { cardId: landing.cardId, receipt: landing.tx.coverageRef,
+        ...(debit.tx.cardPaymentNoteByAmount === true && debit.tx.cardPaymentNoteDestination === landing.cardId ? { reason: 'card-payment-by-amount' } : {}) };
     }
     for (const debit of guesses) {
       const [landing, ...more] = candidatesFor(debit);
