@@ -719,9 +719,8 @@ async function checkRefreshAndReplay(multi = false, knownRed = null) {
     assert.equal(available(reports(clear)), 500 - 25 - 150, 'cash less the minimum and the grocery reserve');
 
     for (const [name, input, issue] of [
-      ['ambiguous copies', fixture(twin, 590), 'coverage-replacement-ambiguous'],
       ['unreadable units', fixture([purchase(60, { currency: 'usd' })], 591), 'coverage-currency-or-amount-unconfirmed'],
-      ['unpaired payment', fixture([...clearRows, ['weekly', 20, null, 'cash']], 592), 'coverage-payment-destination-unconfirmed'],
+      ['ambiguous copies', fixture(twin, 592), 'coverage-replacement-ambiguous'],
     ]) {
       const current = reports(Live.fromObservation(input).data);
       assert.equal(current.cardPurchaseCoverage.status, 'unavailable', name);
@@ -786,6 +785,7 @@ async function checkRefreshAndReplay(multi = false, knownRed = null) {
 
     for (const [rows, cash, basis, shouldBeExact, surplus] of [
       [[...clearRows, ['bills', 20, null, 'cash']], 440, 'card-payment-destination-unconfirmed', true, 830], // 1,000 - 150 - the unnamed 20
+      [[...clearRows, ['weekly', 20, null, 'cash']], 460, 'card-payment-destination-unconfirmed', true, 830], // the same from Weekly (Amendment 3.3; #2518): it held the page before
       [twin, 430, undefined, false, 850], // in doubt, not an estimate of the coverage: 113 is inside the 150 planned
       [clearRows, 5, 'card-bills-backing-shortfall', false, 850],
     ]) {

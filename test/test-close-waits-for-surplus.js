@@ -45,8 +45,10 @@ function snapshot(rows, day, hour) {
       plaid_account_id: CASH[r.acct]?.[0] || CARDS[r.acct], is_pending: !!r.pending, group_parent_id: null, status: 'reviewed', tag_ids: [], recurring_id: null, plaid_metadata: null })) };
 }
 const NOVEMBER = { start: '2026-11-20', end: '2026-12-03' }, DECEMBER = { start: '2026-12-04', end: '2026-12-17' };
-// 25 leaves for another card; the bank's words don't name it. Until that card shows it, nobody can say which card it paid.
+// 25 leaves the everyday account for another card; the bank's words don't name it.
 const unnamed = date => row('chequing-b', date, 25, 'CB999 TFR-TO C/C'), shown = date => row('cashback', date, -25, 'PAYMENT - THANK YOU');
+// A pending credit of 25 on another card that nobody explained: what the period has left can't be said while it is there.
+const doubt = date => row('cashback', date, -25, 'Invented credit', 'Transfer', { pending: true });
 const session = shared => driver.session(shared);
 const refresh = (s, rows, day, capture = true) => s.refresh(canonical(), at(day, 12).toISOString(), snapshot(rows, day, 12), 'ok', capture);
 const timed = (s, rows, day, period) => s.timed(canonical(), at(day, 13).toISOString(), snapshot(rows, day, 13), period);
@@ -67,18 +69,24 @@ async function live(period, days) {
 }
 
 const tests = {
-  async 'a payment to another card that shows days later: the period waits, then is saved with its figure'() {
+  // From the everyday account as from Bills it comes off in full, once, whichever card it paid (Amendment 3.3; #2518): 680 - 25 = 655 and 740 - 25 = 715, saved
+  // on the first day. That the card shows it later changes nothing.
+  async 'a payment to another card that shows days later: saved at once, and the same after'() {
     const first = [...household, unnamed('2026-12-08')], then = [...first, shown('2026-12-08')];
     const r = await live(DECEMBER, [['2026-12-28', first], ['2026-12-29', then]]);
-    assert.deepEqual(r.out, [['2026-12-28', null, [], []], ['2026-12-29', 655, [655], [655]]]);
+    assert.deepEqual(r.out, [['2026-12-28', 655, [655], [655]], ['2026-12-29', 655, [655], [655]]]);
   },
   async 'the same on the first day after the period'() {
     const first = [...household, unnamed('2026-12-01')], then = [...first, shown('2026-12-01')];
     const r = await live(NOVEMBER, [['2026-12-04', first], ['2026-12-05', then]]);
-    assert.deepEqual(r.out, [['2026-12-04', null, [], []], ['2026-12-05', 715, [715], [715]]]);
+    assert.deepEqual(r.out, [['2026-12-04', 715, [715], [715]], ['2026-12-05', 715, [715], [715]]]);
+  },
+  async 'a pending credit nobody explained, weeks after the period: it waits, then is saved with its figure'() {
+    const r = await live(DECEMBER, [['2026-12-28', [...household, doubt('2026-12-08')]], ['2026-12-29', household]]);
+    assert.deepEqual(r.out, [['2026-12-28', null, [], []], ['2026-12-29', 680, [680], [680]]]);
   },
   async 'a pending credit nobody explained on another card, gone the next day'() {
-    const r = await live(NOVEMBER, [['2026-12-04', [...household, row('cashback', '2026-12-01', -25, 'Invented credit', 'Transfer', { pending: true })]], ['2026-12-05', household]]);
+    const r = await live(NOVEMBER, [['2026-12-04', [...household, doubt('2026-12-01')]], ['2026-12-05', household]]);
     assert.deepEqual(r.out, [['2026-12-04', null, [], []], ['2026-12-05', 740, [740], [740]]]);
   },
   async 'only an unknown Surplus holds it: a doubt about the next period does not'() {
@@ -86,7 +94,7 @@ const tests = {
     assert.deepEqual(r.out, [['2026-12-28', 680, [680], [680]]]);
   },
   async 'still in doubt after the next payday: saved as provisional, never final, and its figure completes it'() {
-    const first = [...household, unnamed('2026-12-01')], s = session(), state = () => s.rows.map(r => JSON.parse(r.record).content)
+    const first = [...household, doubt('2026-12-01')], s = session(), state = () => s.rows.map(r => JSON.parse(r.record).content)
       .filter(c => c.kind === 'closing' && c.period.start === NOVEMBER.start).map(c => [c.closingState, c.publication.closeStackSurplus?.amount ?? 'no figure']);
     // An archive knows the periods since its first record, so this one opens it in that period.
     for (const day of ['2026-11-25', '2026-12-04']) await refresh(s, first, day);
@@ -94,8 +102,8 @@ const tests = {
     for (const day of ['2026-12-18', '2026-12-19']) await refresh(s, first, day);
     assert.deepEqual(state(), [['provisional', 'no figure']]);
     const kept = JSON.stringify(s.rows);
-    for (const day of ['2026-12-21', '2026-12-22', '2026-12-23']) await refresh(s, [...first, shown('2026-12-01')], day);
-    assert.deepEqual(state(), [['provisional', 'no figure'], ['complete-at-capture', 715]]);
+    for (const day of ['2026-12-21', '2026-12-22', '2026-12-23']) await refresh(s, household, day);
+    assert.deepEqual(state(), [['provisional', 'no figure'], ['complete-at-capture', 740]]);
     assert.equal(JSON.stringify(s.rows.slice(0, JSON.parse(kept).length)), kept);
   },
 };

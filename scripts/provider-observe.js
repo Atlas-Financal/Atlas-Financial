@@ -10490,10 +10490,6 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       emittedRow.savingsItemMarkersAbsent = true;
     }
     const explicitCardKind = kindHint === 'payment' && String(tx.kind).toLowerCase() === 'card-payment';
-    // #2518: whether the note of a payment still pending names its card for certain; read only where its period has ended (withPendingCardPayments).
-    if (amount > 0 && emittedRow.savingsPostingEvidence === 'pending' && typeof flags.cardPaymentNoteByAmount === 'boolean' && Forecast.payingSidePayment(emittedRow)?.cardId) {
-      emittedRow.pendingNoteByAmount = flags.cardPaymentNoteByAmount;
-    }
     if (amount !== 0 && emittedRow.savingsPostingEvidence === 'posted' && (flags.cardPaymentNoteDestination || explicitCardKind)) {
       const payment = Forecast.payingSidePayment(emittedRow);
       // #2573: a guess the bank's own words contradict says that it is a guess, so that a posted receipt can beat it.

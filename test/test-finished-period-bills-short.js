@@ -175,11 +175,10 @@ const tests = {
     await waits([...OTHERS, ...LINE]);
     await waits([...OTHERS, ...LINE, BOUGHT, ...sent('tdcc', '2026-12-29', 20)]);
   },
-  async 'money sent to a card nobody can name: from Bills it comes off, from the everyday account the period waits'() {
-    // 603 - 27 = 576. The second is a question of its own beside the one about Bills.
+  async 'money sent to a card nobody can name: it comes off, from Bills and from the everyday account'() {
+    // 603 - 27 = 576, in full and once, whichever account it left (Amendment 3.3; #2518).
     const unnamed = from => [...FOUR, row(from, '2026-12-28', 27, 'CB999 TFR-TO C/C')];
-    await saved(unnamed('chequing-a'), 576);
-    assert.deepEqual((await live([...EVERY, UNKNOWN, ...unnamed('chequing-b')])).closes, ['waits', 'waits']);
+    for (const from of ['chequing-a', 'chequing-b']) await saved(unnamed(from), 576);
   },
   async 'the period before, saved late: the minimum is inside the 300 bought'() {
     // 1,000 - 200 - 120 - 300 = 380, the 25 is not taken off beside it. 10 bought: 1,000 - 200 - 120 - 25 = 655.

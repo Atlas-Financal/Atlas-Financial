@@ -2441,7 +2441,9 @@
     const reads = finishedReads(view, opts), sum = read => read.rows.reduce((total, row) => total + row[1], 0);
     if (!reads.length || !Array.isArray(credit?.lines)) return credit;
     const now = reads.reduce((kept, read) => (sum(read) < sum(kept) ? kept : read)).credit;
-    const then = reads.flatMap(read => read.paid || []).filter(row => Date.parse(row.at) <= Date.parse(view.capturedClose.capturedAt)).pop()?.back;
+    const backs = reads.flatMap(read => read.paid || []), last = backs.findLastIndex(row => Date.parse(row.at) <= Date.parse(view.capturedClose.capturedAt));
+    // A close that is final was not saved while a card payment was pending (#2518): the first read without it is what it was saved with.
+    const then = (backs[last]?.waits && view.capturedClose.closingState !== 'provisional' && backs.slice(last).find(row => !row.waits) || backs[last])?.back;
     const today = new Map(now.rows.map(row => [row[0], row])), saved = new Map(then?.rows);
     // `early`: what an earlier period had already paid of the minimum. A read from before that was kept has the minimum in its total.
     const asked = ([id, , bought, early]) => Math.max(stackCents(bought), early === undefined ? 0 : (own.get(id) || 0) - stackCents(early));

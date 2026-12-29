@@ -1322,11 +1322,11 @@
       // a debit out of Weekly (below).
       for (const leg of [...legs.cashDebit, ...legs.cashCredit, ...legs.reserveDebit]) {
         if (!leg.paired && leg.tx.date >= origin && leg.tx.pending === false) {
-          // Only a debit out of Bills or Savings degrades. A Weekly debit's cash
-          // was already counted against the household hold through the
-          // Bills-to-Weekly funding, so ignoring it is not proven cautious.
+          // A debit out of Bills or Savings degrades. One out of Weekly did not while it was ignored: its cash was already counted
+          // against the household hold through the Bills-to-Weekly funding. Since Amendment 3.3 Surplus takes it off in full, once, so an
+          // ordinary one degrades as well (#2518): without that an ended period with one had no figure and was never saved.
           const location = householdCashLocationId(leg.tx);
-          const fromBillsOrSavings = location === BILLS_ACCOUNT_ID || location === DESIGNATED_RESERVE_ID
+          const fromBillsOrSavings = location === BILLS_ACCOUNT_ID || location === DESIGNATED_RESERVE_ID || location === WEEKLY_ACCOUNT_ID
             || leg.tx.accountRole === 'household-reserve';
           if (legs.cashCredit.includes(leg) && location === BILLS_ACCOUNT_ID && leg.tx.accountRole === 'household-cash') returnUnconfirmed.push(leg);
           else if (legs.cashCredit.includes(leg) || !fromBillsOrSavings) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
@@ -1372,8 +1372,8 @@
         if (period) (period.estimated ||= []).push(leg);
       }
       // One still pending whose note names its card has left Bills too (OD-089): what goes beyond the purchases comes off from the first day,
-      // as when it posts. It pays no minimum before that (OD-088). Only while its period is still running: a finished one is read and saved
-      // from what has posted. An equal posted payment that names no other card (its note may come later), that day or up to HOLD_CHARGE_WINDOW_DAYS (3) later, may be its copy:
+      // as when it posts. It pays no minimum before that (OD-088). Also once its period has ended: that one is not saved as final while the
+      // payment is pending (#2518). An equal posted payment that names no other card (its note may come later), that day or up to HOLD_CHARGE_WINDOW_DAYS (3) later, may be its copy:
       // each holds one pending payment back, so one payment never counts twice (3.3: low is allowed, high is not).
       const byDay = [...rows].sort((a, b) => a.date.localeCompare(b.date)), copies = new Set();
       const goesTo = (tx, card) => { const payer = payingSidePayment(tx); return [payer?.cardId, payer?.byAmountCard].includes(card); };
@@ -1382,7 +1382,7 @@
         if (!aggregate || tx.pending !== true || tx.savingsPostingEvidence !== 'pending' || !billsCash(tx) || !(money(tx) > 0) || !unit(tx) || tx.contradictoryEvidence === true
           || tx.pendingPostedDuplicate === true || tx.pendingPostedAmbiguous === true || tx.supersededByPostedId != null) continue;
         const card = cardPaymentNoteEvidence(tx)?.destination;
-        if (!card || periodOf(tx.date) !== pendingPurchaseCycleStart || !goesTo(tx, card) || !debtRows.some(row => row.id === card) || !isRevolvingCardAccount({ account: card })) continue;
+        if (!card || !goesTo(tx, card) || !debtRows.some(row => row.id === card) || !isRevolvingCardAccount({ account: card })) continue;
         const copy = byDay.find(row => !copies.has(row) && row.pending === false && row.savingsPostingEvidence === 'posted' && billsCash(row)
           && money(row) === money(tx) && row.date >= tx.date && diffDays(tx.date, row.date) <= 3 && mayPay(row, card));
         const period = copy ? null : bucket(card, tx.date);

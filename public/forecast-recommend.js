@@ -50,7 +50,7 @@
   savingsPlannedRequirements, savingsPolicyBacking, savingsProjectedTopUp, savingsReliefIndex,
   savingsScheduleAgreesWithTopUp, savingsScheduleWithheld, savingsStillToFund, scheduledAmountState,
   scheduledInputState, seaspanPayroll, simulateModel, simulationCashFloor, skipSplitParent, spendingCycle,
-  incomingCardReversalIdentity, payingSidePayment, staleCardBalanceList, statementOccurrenceIdentity, sumCategoryActuals, suppliedConfidence, thisPaydayDate,
+  payingSidePayment, pendingCardPaymentOut, staleCardBalanceList, statementOccurrenceIdentity, sumCategoryActuals, suppliedConfidence, thisPaydayDate,
   thisPaydayDueFrom, thisPaydayPaidFrom, thisPeriodGlanceFrom, trajectoryEventsStatus, trajectoryWeakerStatus,
   transactionCoverageStatus, transactionPendingState, utilisation, viewRange, withCardBalanceFreshness,
   withCoveredCardMinimums, withPendingBillCashHolds, billEventsToPay, withDalePayrollWalkAdjustment, withholdCommitmentCost,
@@ -3101,63 +3101,31 @@
     if (movementHold) withholdBudgetPeriodFunding(periods, opts.paydayViewAsOf || asOf, reserves.reason);
   }
 
-  // #2518: a card payment that has left a household account and is still pending belongs to the period it left in, once.
-  // One that nothing identifies is only marked: it comes off in full with the posted payments no evidence identifies (Amendment 3.3; from the
-  // first pending day, #2528), credits no card,
-  // releases no minimum, and every other figure is read as before. One from Bills that names its card counts already while its period runs, and is
-  // read as its posted copy will be once that has ended. Not where that card has a minimum due in the period: the minimum stays reserved for it until it
-  // posts (#1982), which is the same money.
-  // A sent e-transfer has its own rule, and a pending purchase counts already.
-  function withPendingCardPayments(plan, asOf, opts) {
-    const packet = currentPeriodActualsPacket(opts), rows = packet?.transactions, start = spendingCycle(plan, opts?.paydayViewAsOf || asOf)?.start;
-    if (!Array.isArray(rows) || !start) return opts;
-    const cents = value => savingsCents(value, true) || 0, history = opts.periodHistory || opts.earlierCloses;
-    const payment = tx => tx?.accountRole === 'household-cash' && tx.amount > 0 && tx.eTransferDescriptor !== true && tx.outgoingETransferIdentity !== true
-      && incomingCardReversalIdentity(tx) && !!payingSidePayment(tx);
-    const onCards = ({ start: from, end }) => rows.filter(row => row?.accountRole === 'revolving-credit' && row.pending === false && row.date >= from && row.date <= end);
+  // #2518: a card payment that nothing identifies and that is still pending comes off the period it left in, once and in full, with the posted payments no
+  // evidence identifies (Amendment 3.3; from the first pending day, #2528). It is only marked for that: it stays pending, credits no card, releases no
+  // minimum, and every other figure is read as before. That period is not saved as final before the bank has decided (closing-pending-transfer.js), so
+  // where it posts in the next period or vanishes, nothing was taken twice.
+  // One that names its card counts by OD-089 (forecast-card-purchase-matching.js), a sent e-transfer has its own rule, and a pending purchase counts already.
+  function withPendingCardPayments(plan, opts) {
+    const packet = currentPeriodActualsPacket(opts), rows = packet?.transactions;
+    if (!Array.isArray(rows)) return opts;
+    const cents = value => savingsCents(value, true) || 0;
     const minimumDue = (card, { start: from, end }) => (plan.obligations || []).filter(row => row?.debtId === card)
       .flatMap(row => obligationOccurrences(row, from, end, null, plan)).reduce((sum, due) => sum + cents(due.amount), 0);
-    const asPosted = tx => {
-      if (tx?.pending !== true || tx.savingsPostingEvidence !== 'pending' || tx.pendingPostedDuplicate || tx.pendingPostedAmbiguous
-        || tx.representedBill || tx.isGroup || tx.contradictoryEvidence || !payment(tx)) return tx;
+    const unidentified = tx => {
+      if (!pendingCardPaymentOut(tx) || tx.pendingPostedAmbiguous || tx.representedBill || tx.isGroup || tx.contradictoryEvidence) return false;
       const { cardId, reason, byAmountCard } = payingSidePayment(tx), period = spendingCycle(plan, tx.date);
-      if (!period) return tx;
-      if (reason === 'card-payment-destination-conflict') return { ...tx, unidentifiedPending: true };
-      const { cardPaymentNoteDestination, pendingNoteByAmount, ...plain } = tx, unidentified = { ...plain, unidentifiedPending: true };
-      const bills = (tx.atlasAccountId || tx.account || tx.accountId) === BILLS_ACCOUNT_ID, posted = { ...tx, pending: false, savingsPostingEvidence: 'posted',
-        ...(typeof pendingNoteByAmount === 'boolean' ? { cardPaymentNoteByAmount: pendingNoteByAmount } : {}) };
-      if (cardId === null && !byAmountCard) {
-        // Its receipt posted on one card (OD-044): nothing to add while that card's purchases or minimum of the period, which count already, cover all it received.
-        const cards = onCards(period), received = cards.filter(row => cents(row.amount) === -cents(tx.amount)).map(row => row.atlasAccountId), [card] = received;
-        if (received.length !== 1) return unidentified;
-        const total = sign => cards.reduce((sum, row) => (row.atlasAccountId === card && Math.sign(row.amount) === sign ? sum + Math.abs(cents(row.amount)) : sum), 0);
-        const due = minimumDue(card, period);
-        if (total(-1) <= Math.max(total(1), due)) return tx;
-        return bills && tx.date < start && !due ? posted : unidentified;
-      }
-      if (tx.date >= start || !bills || minimumDue(cardId || byAmountCard, period)) return tx;
-      // A note that names its card by amount only is a guess: nothing identifies it either.
-      return pendingNoteByAmount === true ? unidentified : posted;
+      if (!period || reason === 'card-payment-destination-conflict') return !!period; // a note that names two cards names none
+      if (cardId !== null || byAmountCard) return false;
+      // Its receipt posted on one card (OD-044): nothing to add while that card's purchases or minimum of the period, which count already, cover all it received.
+      const cards = rows.filter(row => row?.accountRole === 'revolving-credit' && row.pending === false && row.date >= period.start && row.date <= period.end);
+      const received = cards.filter(row => cents(row.amount) === -cents(tx.amount)).map(row => row.atlasAccountId), [card] = received;
+      if (received.length !== 1) return true;
+      const total = sign => cards.reduce((sum, row) => (row.atlasAccountId === card && Math.sign(row.amount) === sign ? sum + Math.abs(cents(row.amount)) : sum), 0);
+      return total(-1) > Math.max(total(1), minimumDue(card, period));
     };
-    // One the bank links to a payment that a saved close took off while it was pending stays in that period where it posts later: same reference and
-    // amount, a close read no later than the row was last seen pending, and a close that took every card payment of its period beyond the minimums,
-    // this one with them (an older build saved without the pending ones). Without that proof it counts where it posts: too low, never too high.
-    const held = new Map((opts.closedPeriods?.pendingRows || []).map(row => [row.ref, row]));
-    const takenOn = tx => {
-      const was = tx?.pending === false && held.get(tx.coverageRef);
-      if (!was || cents(was.amount) !== cents(tx.amount) || !payment(tx)) return null;
-      const closes = (Array.isArray(history) ? history : []).map(record => record?.content).filter(close => close?.kind === 'closing'
-        && close.period?.start <= was.date && close.period.end >= was.date && close.period.end < tx.date);
-      const { period, publication: pub } = closes.length === 1 ? closes[0] : {};
-      if (!pub || !(Date.parse(pub.budgetCloseReadAt ?? pub.paydayTransferReadAt) <= Date.parse(was.at))) return null;
-      const sent = rows.reduce((sum, row) => (row !== tx && row?.date >= period.start && row.date <= period.end && payment(row) ? sum + cents(row.amount) : sum), cents(tx.amount));
-      return cents(pub.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum) >= sent ? was.date : null;
-    };
-    const read = rows.map(tx => {
-      const date = held.size && takenOn(tx);
-      return date ? { ...tx, date } : asPosted(tx);
-    });
-    return read.some((tx, i) => tx !== rows[i]) ? { ...opts, currentPeriodActuals: { ...packet, transactions: read } } : opts;
+    const marked = new Set(rows.filter(unidentified));
+    return marked.size ? { ...opts, currentPeriodActuals: { ...packet, transactions: rows.map(tx => (marked.has(tx) ? { ...tx, unidentifiedPending: true } : tx)) } } : opts;
   }
 
   // A bill stays in its own due period (Operating Manual, month end), which took for it what its saved close says, or the plan while nothing is

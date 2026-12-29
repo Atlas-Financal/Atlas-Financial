@@ -597,7 +597,6 @@ function capture(input, { now = () => new Date() } = {}) {
     forecastOptions.periods = clean.periods;
     // Only for what an earlier period already took off; a capture never reprints a saved figure (so not periodHistory).
     if (clean.earlierCloses) forecastOptions.earlierCloses = clean.earlierCloses;
-    if (clean.pendingRows?.length) forecastOptions.closedPeriods = { pendingRows: clean.pendingRows }; // #2518: and what was pending when it closed
     step = 'forecast';
     advice = Forecast.recommend(refreshed.data.plan, asOf, forecastOptions);
   } catch (error) { captureFailed(kind, step, error); }

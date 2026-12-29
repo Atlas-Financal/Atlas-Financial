@@ -36,6 +36,9 @@ const cashLeg = (amount, extra = {}, account = 'bills') => [account, amount, nul
 // under Credit Card Payment), as the aggregate-rule tests pair it.
 const cardCredit = (account, amount) => [account, -amount, null, 'credit'];
 const TRAVEL = 'card payment: Travel Visa ...9999';
+// Bills sends Weekly 150.
+const REFILL = [['bills', 150, null, 'cash', { payee: 'CD456 TFR-TO 0000', original_name: 'CD456 TFR-TO 0000', ...transfer }],
+  ['weekly', -150, null, 'cash', { payee: 'CD456 TFR-FR 0000', original_name: 'CD456 TFR-FR 0000', ...transfer }]];
 const codes = s => (s.coverage.issues || []).map(i => i.code);
 
 // Money-left figures, which must never exceed the truth, and the reserve,
@@ -153,6 +156,14 @@ console.log('3. Same class, other shapes');
   const later = run(world([purchase, cashLeg(105)], { minimumDate: '2026-09-28' }));
   degradedShape(later, 'minimum due later');
   atMostTruth(later, run(world([purchase, cashLeg(105, { notes: TRAVEL })], { minimumDate: '2026-09-28' })), 'minimum later vs truth');
+  // One out of Weekly was withheld while it was ignored. Since Amendment 3.3 Surplus takes it off in full, once, so it is the same estimate (#2518):
+  // 1,000 - 150 - 105 = 745, nothing permitted, and never above the truth, also where Bills had sent Weekly the money.
+  for (const [name, sent] of [['a Weekly debit', []], ['a Weekly debit after a transfer from Bills', REFILL]]) {
+    const unnamed = run(world([purchase, ...sent, cashLeg(105, {}, 'weekly')]));
+    degradedShape(unnamed, name, { from: 'chequing-b' });
+    atMostTruth(unnamed, run(world([purchase, ...sent, cashLeg(105, { notes: TRAVEL }, 'weekly')])), name + ' vs truth');
+    atMostTruth(unnamed, run(world([purchase, ...sent, cashLeg(105, {}, 'weekly'), cardCredit('card', 105)])), name + ' vs truth by its receipt');
+  }
   const fromSavings = run(world([purchase, cashLeg(105, {}, 'savings')], { reserveSavings: true, savingsOpening: 300 }));
   degradedShape(fromSavings, 'a Savings debit to an unknown card', { from: 'savings', cashFigures: false, surplus: 850 }); // nothing left Bills: 1,000 - 150
   const savingsResolved = run(world([purchase, cashLeg(105, { notes: TRAVEL }, 'savings')], { reserveSavings: true, savingsOpening: 300 }));
@@ -182,12 +193,6 @@ console.log('4. Still withheld, exactly as before');
   const other = run(world([purchase, cashLeg(105), ['card', 30, null, 'purchase', { is_pending: null }]]));
   check(other.coverage.status === 'unavailable' && codes(other).includes('coverage-payment-destination-unconfirmed')
     && codes(other).length > 1 && other.coverage.trust === undefined, 'beside another card issue: withheld, both listed');
-  // A debit out of Weekly: its cash was already counted against the household
-  // hold through the Bills-to-Weekly funding, so ignoring it is not proven
-  // cautious. It withholds as before.
-  const weekly = run(world([purchase, cashLeg(105, {}, 'weekly')]));
-  check(weekly.coverage.status === 'unavailable' && weekly.coverage.trust === undefined
-    && codes(weekly).includes('coverage-payment-destination-unconfirmed'), 'an unpaired Weekly debit still withholds');
   // A pending debit is not a payment yet: as before, it adds nothing.
   const pending = run(world([purchase, cashLeg(105, { is_pending: true })]));
   check(!codes(pending).includes('coverage-payment-destination-unconfirmed') && pending.coverage.trust === undefined,

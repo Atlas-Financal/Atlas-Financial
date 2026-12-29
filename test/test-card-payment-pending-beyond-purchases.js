@@ -81,7 +81,8 @@ function read(rows, opts = {}) {
 
   // Over the end of a period, through the real refresh and the real save, by both savers. By hand, Sep 18 to Oct 1: pay 3,100, bills 250,
   // minimums 82, groceries 820: 1,948. Next period 95. 40 sent on Oct 1 to a card that asks 12: 28 beyond it, 1,920; its 12 already paid:
-  // all 40, 1,908. The last figure of each line is the one saved close; `by` is the first reading that has it.
+  // all 40, 1,908. The last figure of each line is the one saved close; `by` is the first reading that has it: none while the bank still shows the payment as pending, and without a link
+  // to a posted copy not in the first 24 hours after it went (#2518, as for a sent e-transfer). Until then the page keeps the period as it was on Oct 1.
   driver.setMap(H.accountMap);
   const PERIOD = { start: '2026-09-18', end: '2026-10-01' }, groceries = { acct: 'chequing-b', date: '2026-09-25', cents: 82000, from: at('2026-09-25', 8) };
   const payment = extra => ({ acct: 'chequing-a', date: '2026-10-01', cents: 4000, cat: 'Transfer', payee: 'TR123 TFR-TO C/C', notes: 'card payment: Triangle Mastercard', ...extra });
@@ -89,25 +90,25 @@ function read(rows, opts = {}) {
   const posts = extra => payment({ id: 9202, plaid: 'S2', pplaid: 'P2', from: ends, ...extra });
   const unpaid = event => event.kind === 'cardpay' && event.econ.card === 'triangle' && event.econ.due < H.day('2026-10-01');
   const over = [
-    // name, saver, the minimum's own payment left out, rows, the period on Oct 1, 2 and 3, the next one on Oct 3, saved, by
-    ['minimum open, posts with its old date', 'refresh', unpaid, [waiting(), posts()], [1920, 1920, 1920], 95, 1920, '2026-10-03'],
+    // name, saver, the minimum's own payment left out, rows, the period on Oct 1, 2, 3 and 8, the next one on Oct 3, saved, by
+    ['minimum open, posts with its old date', 'refresh', unpaid, [waiting(), posts()], [1920, 1920, 1920, 1920], 95, 1920, '2026-10-03'],
     ['minimum open, both copies a day apart without a link', 'refresh', unpaid, [waiting({ date: '2026-09-30', from: at('2026-09-30', 8), until: at('2026-10-06', 8) }),
-      payment({ id: 9202, plaid: 'S9', from: at('2026-10-01', 8) })], [1920, 1920, 1920], 95, 1920, '2026-10-02'],
-    ['minimum paid, posts in the next period', 'refresh', undefined, [waiting(), posts({ date: '2026-10-02' })], [1908, 1948, 1948], 95 - 40, 1948, '2026-10-02'],
-    ['minimum paid, posts in the next period', 'timed', undefined, [waiting(), posts({ date: '2026-10-02' })], [1908, 1948, 1948], 95 - 40, 1948, '2026-10-02'],
-    ['minimum paid, gone again', 'timed', undefined, [waiting()], [1908, 1948, 1948], 95, 1948, '2026-10-02'],
+      payment({ id: 9202, plaid: 'S9', from: at('2026-10-01', 8) })], [1920, 1920, 1920, 1920], 95, 1920, '2026-10-08'],
+    ['minimum paid, posts in the next period', 'refresh', undefined, [waiting(), posts({ date: '2026-10-02' })], [1908, 1908, 1948, 1948], 95 - 40, 1948, '2026-10-03'],
+    ['minimum paid, posts in the next period', 'timed', undefined, [waiting(), posts({ date: '2026-10-02' })], [1908, 1908, 1948, 1948], 95 - 40, 1948, '2026-10-03'],
+    ['minimum paid, gone again', 'timed', undefined, [waiting()], [1908, 1908, 1948, 1948], 95, 1948, '2026-10-08'],
   ];
   for (const [name, saver, drop, added, hands, next, close, by] of over) {
     const rows = rowsFor({ drop, rows: () => [groceries, ...added] }), shared = { rows: [], picture: null }, session = driver.session(shared);
     const closes = () => shared.rows.map(row => (typeof row.record === 'string' ? JSON.parse(row.record) : row.record).content).filter(content => content.kind === 'closing');
     session.saving = saver === 'refresh';
-    for (const [date, hour, hand] of [['2026-09-29', 12, null], ['2026-10-01', 21, hands[0]], ['2026-10-02', 7.5, hands[1]], ['2026-10-03', 12, hands[2]]]) {
+    for (const [date, hour, hand] of [['2026-09-29', 12, null], ['2026-10-01', 21, hands[0]], ['2026-10-02', 7.5, hands[1]], ['2026-10-03', 12, hands[2]], ['2026-10-08', 12, hands[3]]]) {
       const snapshot = H.snapshot(rows, at(date, hour) - 600000), label = `${name}, ${saver} saver, ${date}`;
       const result = await session.refresh(H.canonical(), H.iso(at(date, hour)), snapshot, 'ok');
       if (hand === null) continue;
       const page = reading(result.data, driver.advise(result.data));
       assert.equal(page.period(PERIOD.start).surplus, hand, label + ': the period it left in');
-      if (date === '2026-10-03') assert.equal(page.surplus, next, label + ': the next period');
+      if (date >= '2026-10-03') assert.equal(page.surplus, next, label + ': the next period');
       if (saver === 'timed') await session.timed(H.canonical(), H.iso(at(date, hour) + 60000), snapshot, PERIOD);
       assert.deepEqual(closes().map(content => content.publication.closeStackSurplus.amount), date >= by ? [close] : [], label + ': the saved close');
     }

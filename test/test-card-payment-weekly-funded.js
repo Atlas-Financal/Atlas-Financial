@@ -4,7 +4,8 @@
 // Bills gets no fictitious debit; the non-household share of a Weekly payment
 // comes off the Bills-to-Weekly money already counted against the household
 // hold, so it is not released twice (Codex P1, #849). An unpaired Weekly debit
-// and a payment reversal back to Weekly still withhold.
+// is an estimate that permits nothing (Amendment 3.3; #2518); a payment reversal
+// back to Weekly still withholds.
 // Invented numbers only; every expected figure is written from the rule by hand.
 //
 // World (test/fixtures/card-coverage-aggregate-world.js): Bills 500, Travel
@@ -109,13 +110,14 @@ for (const [name, rows] of orders([purchase, ...xfer(150), ...pay('weekly', 105)
   figures(go(rows), null, 300, 'transfer then Weekly payment without a card reading, ' + name);
   blankReason(go(rows), 'transfer then Weekly payment without a card reading, ' + name);
 }
-// 4. An unpaired Weekly debit (no card credit) still holds, as today.
+// 4. An unpaired Weekly debit (no card credit) comes off Surplus once, 1,000 - 150 - 105 = 745, and permits nothing (Amendment 3.3; #2518).
+// The 80 purchase stays reserved as if unpaid, so the Bills end is never above the paired one of 1: 325.
 for (const [name, rows] of orders([purchase, ['weekly', 105, null, 'cash']])) {
   const s = go(rows);
-  check(s.coverage.status === 'unavailable' && s.period.fromTodayFunding.availableNow === null,
-    'unpaired Weekly debit, ' + name + ': withheld');
-  check(issues(s).includes('coverage-payment-destination-unconfirmed'),
-    'unpaired Weekly debit, ' + name + ': ' + JSON.stringify(issues(s)));
+  check(s.coverage.status === 'ready' && s.coverage.trust === 'estimated' && issues(s).length === 0 && s.coverage.reservedCash === 80,
+    'unpaired Weekly debit, ' + name + ': an estimate, the purchase still reserved ' + JSON.stringify(issues(s)));
+  check(s.period.stackSummary.surplus.amount === 745 && s.period.fromTodayFunding.availableNow === null && s.period.billsAccountPeriodBalance.amount <= 325,
+    'unpaired Weekly debit, ' + name + ': Surplus 745, available now withheld, Bills end at most 325');
 }
 // 5. A payment reversal back to Weekly has no funding reconciliation and still
 // withholds; the same reversal back to Bills is a control (the 80 purchase is

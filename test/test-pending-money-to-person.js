@@ -87,7 +87,8 @@ const CASES = { // rows; Dec 16; page, timer, refresh on Dec 18; the same on Dec
   both: [[person('15', PENDING), person('17')], [1465, 1265, W, W, 1265, W, W, 1265]], bothin: [[person('15', PENDING), person('17')].map(r => ({ ...r, cat: 'Groceries' })), [1465, 1265, W, W, 1265, W, W, 1265]],
   drops: [[person('15', { ...PENDING, gone: day('17') })], [1465, 1665, 1665, W, 1665, 1665, W, 1665]],
   own: [[row('chequing-a', day('15'), 200, 'AB987 TFR-TO ACCT', 'Transfer', PENDING)], all(1665)],
-  cardp: [[bought('travelvisa', day('09'), 60), row('chequing-a', day('15'), 60, 'TV125 TFR-TO C/C', 'Transfer', { ...PENDING, notes: 'card payment: Travel Visa' })], all(1605)],
+  // A card payment waits by the same rule (#2518). It repays the 60 bought, so the page has 1,665 - 60 all along.
+  cardp: [[bought('travelvisa', day('09'), 60), row('chequing-a', day('15'), 60, 'TV125 TFR-TO C/C', 'Transfer', { ...PENDING, notes: 'card payment: Travel Visa' })], [1605, 1605, W, W, 1605, W, W, 1605]],
 };
 (async () => {
   await driver.ready;

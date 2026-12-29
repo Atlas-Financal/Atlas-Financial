@@ -1,7 +1,8 @@
 'use strict';
-/* #2518. Money that has left a household account and that the bank still shows as pending when a pay period ends: it comes off that period once, on the
- * running page, on the finished page and in both saves, as its posted copy does; a payment the bank links to it is not taken off again when it posts in
- * the next period. No new wait: a pending purchase is saved at once today too, and a sent e-transfer still waits (#2590). A saved figure never changes.
+/* #2518. A card payment that has left a household account and that the bank still shows as pending when a pay period ends. The page takes it off that
+ * period, and nothing saves the period as final before the bank has decided: the same wait as for a sent e-transfer (#2590), with the same end.
+ * Posted inside the period it comes off there, with the bank's amount; posted in the next one it comes off there only; gone, it comes off nowhere.
+ * A pending purchase does not wait, as before. A saved figure never changes.
  * Through the real refresh and the timed save, each into its own archive in memory. Everything invented, by hand: pay 1,000 a period, Budget 100,
  * groceries 150 in December. December 18 to 31: 1,000 - 150 = 850, with 75 pending 775. January 1 to 14: 1,000 - 100 = 900 while it runs, 1,000 at its end.
  * `node test/test-pending-at-the-end.js [part of a name]` */
@@ -42,7 +43,7 @@ function snapshot(rows, day, hour) {
 }
 const DECEMBER = { start: '2026-12-18', end: '2026-12-31' }, JANUARY = { start: '2027-01-01', end: '2027-01-14' }, POSTS = '2027-01-04';
 const closes = (s, period) => s.rows.map(r => JSON.parse(r.record).content).filter(c => c.kind === 'closing' && c.period.start === period.start)
-  .map(c => c.publication.closeStackSurplus?.amount ?? 'no figure').join() || 'waits';
+  .map(c => (c.closingState === 'provisional' ? 'not final: ' : '') + (c.publication.closeStackSurplus?.amount ?? 'no figure')).join() || 'waits';
 // December on its last day; then on each day December and January on the page, and December in both saves; the servers restart after January 4. Last, January's saves.
 // While the money is pending no other figure goes blank: the savings plan stays readable. Once an unnamed payment has posted it waits, as before.
 function shownBy(data) {
@@ -57,7 +58,7 @@ async function play(rows, minimum) {
   const view = (data, period) => shownBy(data).payPeriodViews.find(v => v.start === period.start), shown = (data, period) => view(data, period)?.stackSummary?.surplus?.amount ?? null;
   for (const s of [timer, visit]) await s.refresh(...step('2026-12-19', 12));
   for (const s of [timer, visit]) { const { data } = await s.refresh(...step(DECEMBER.end, 12), 'ok', false); out.running = shown(data, DECEMBER); assert.equal(view(data, DECEMBER).balanceAfterDeductions, out.running); }
-  for (const day of ['2027-01-01', POSTS, '2027-01-08']) {
+  for (const day of ['2027-01-01', POSTS, '2027-01-05', '2027-01-08']) {
     await timer.timed(...step(day, 0), DECEMBER);
     await timer.refresh(...step(day, 11), 'ok', false);
     const { data } = await visit.refresh(...step(day, 12));
@@ -75,71 +76,104 @@ const KINDS = { 'a payment that names no card': ['chequing-a', 'TV125 TFR-TO C/C
   'a purchase on a card': ['travelvisa', 'Invented Shop', 'Groceries'] };
 const of = (kind, date, more, amount = 75) => { const [acct, payee, cat, own] = KINDS[kind]; return row(acct, date, amount, payee, cat, { ...own, ...more }); };
 const waiting = (kind, more, amount) => of(kind, '2026-12-30', { pending: true, ...more }, amount), HELD = { plaid: 'h', gone: POSTS }, LINKED = { plaid: 'p', pplaid: 'h', from: POSTS };
-// What every kind reads. [December, January] on the page and December in both saves, by hand.
-const same = (december, january = 900, end = 1000) => ({ running: december, '01-01': [december, january, String(december), String(december)], [POSTS.slice(5)]: [december, january, String(december), String(december)],
-  '01-08': [december, january, String(december), String(december)], january: [String(end), String(end)], december: [String(december), String(december)] });
-// `days`: the same with other figures on the page from January 4 or 8, or in January's saves.
+// What is read: [December, January] on the page and December in both saves (timed, then after a refresh), by hand.
+const reads = (running, days, december, january = 1000) => ({ running, ...days, january: Array(2).fill(String(january)), december });
+// Nothing holds December: saved on January 1.
+const same = (december, january = 900) => reads(december, Object.fromEntries(['01-01', '01-04', '01-05', '01-08'].map(day => [day, [december, january, String(december), String(december)]])), Array(2).fill(String(december)));
+// December waits with `pending` on the page until January 4, and is `after` from then on. With the bank's link both save on January 4. Without one the money
+// has only vanished, and as for an e-transfer that counts after 24 hours: the refresh on January 5 and the timer on its next run in this test, January 8.
+const LINK = ['01-04', '01-04'], ALONE = ['01-08', '01-05'];
+const waits = (pending, after, since, january = 900, end = 1000) => reads(pending, { '01-01': [pending, 900, 'waits', 'waits'],
+  ...Object.fromEntries(['01-04', '01-05', '01-08'].map(day => [day, [after, january, ...since.map(from => (day >= from ? String(after) : 'waits'))]])) }, Array(2).fill(String(after)), end);
+// Pending all the time: after the next payday the refresh saves what is known, not as final, and the timer nothing. As for an e-transfer.
+const still = (december, saved = december) => reads(december, Object.fromEntries(['01-01', '01-04', '01-05', '01-08'].map(day => [day, [december, 900, 'waits', 'waits']])), ['waits', 'not final: ' + saved]);
 const but = (want, days) => ({ ...structuredClone(want), ...days }), saved = (december, january) => [december, january, '775', '775'];
 
 const tests = { async 'nothing pending'() { assert.deepEqual(await play([]), same(850)); } };
 for (const kind of Object.keys(KINDS)) {
-  tests[kind + ': still pending'] = async () => assert.deepEqual(await play([waiting(kind)]), same(775));
-  tests[kind + ': posts with its December day'] = async () => assert.deepEqual(await play([waiting(kind, { gone: POSTS }), of(kind, '2026-12-30', { from: POSTS })]), same(775));
-}
-for (const kind of ['a payment that names no card', 'a payment from the everyday account that names no card', 'a payment that names its card']) {
-  tests[kind + ': posts in January, linked by the bank: not taken off again'] = async () => assert.deepEqual(await play([waiting(kind, HELD), of(kind, POSTS, LINKED)]), same(775));
-  // Without a link nothing proves that it is the same money (rule 17), so January takes it as well: 1,000 - 100 - 75 = 825, then 925. Too low, never too high.
-  tests[kind + ': posts in January without a link'] = async () => assert.deepEqual(await play([waiting(kind, { gone: POSTS }), of(kind, POSTS, { from: POSTS })]),
-    // Once posted, one from the everyday account that nobody named leaves an ended period without a figure, as before this change.
-    but(same(775), { '01-04': saved(775, 825), '01-08': saved(775, 825), january: Array(2).fill(KINDS[kind][0] === 'chequing-b' ? 'waits' : '925') }));
-  tests[kind + ': gone for good: the saved figure stays, too low'] = async () => assert.deepEqual(await play([waiting(kind, { gone: POSTS })]), same(775));
-  // The bank's posted copy costs more: December was saved with 75, and the page keeps what was saved.
-  tests[kind + ': posts at 80'] = async () => assert.deepEqual(await play([waiting(kind, HELD), of(kind, '2026-12-30', LINKED, 80)]), same(775));
-  tests[kind + ': its pending copy still listed beside the posted one'] = async () => assert.deepEqual(await play([waiting(kind, { ...HELD, gone: '2027-01-06' }), of(kind, '2026-12-30', LINKED)]), same(775));
+  const payment = kind.startsWith('a payment');
+  tests[kind + ': still pending'] = async () => assert.deepEqual(await play([waiting(kind)]), payment ? still(775) : same(775));
+  tests[kind + ': posts with its December day'] = async () => assert.deepEqual(await play([waiting(kind, { gone: POSTS }), of(kind, '2026-12-30', { from: POSTS })]), payment ? waits(775, 775, ALONE) : same(775));
+  if (!payment) continue;
+  tests[kind + ': posts with its December day, linked by the bank'] = async () => assert.deepEqual(await play([waiting(kind, HELD), of(kind, '2026-12-30', LINKED)]), waits(775, 775, LINK));
+  // December 850 and January 1,000 - 100 - 75 = 825 while it runs, 1,000 - 75 = 925 at its end: together 1,775.
+  tests[kind + ': posts in January, linked by the bank'] = async () => assert.deepEqual(await play([waiting(kind, HELD), of(kind, POSTS, LINKED)]), waits(775, 850, LINK, 825, 925));
+  tests[kind + ': posts in January without a link'] = async () => assert.deepEqual(await play([waiting(kind, { gone: POSTS }), of(kind, POSTS, { from: POSTS })]), waits(775, 850, ALONE, 825, 925));
+  tests[kind + ': gone for good'] = async () => assert.deepEqual(await play([waiting(kind, { gone: POSTS })]), waits(775, 850, ALONE));
+  // The bank's posted copy costs more: 850 - 80 = 770.
+  tests[kind + ': posts at 80'] = async () => assert.deepEqual(await play([waiting(kind, HELD), of(kind, '2026-12-30', LINKED, 80)]), waits(775, 770, LINK));
+  tests[kind + ': its pending copy still listed beside the posted one'] = async () => assert.deepEqual(await play([waiting(kind, { ...HELD, gone: '2027-01-06' }), of(kind, '2026-12-30', LINKED)]), waits(775, 775, LINK));
 }
 const receipt = (amount, more) => row('travelvisa', '2026-12-30', -amount, 'PAYMENT - THANK YOU', 'Transfer', more);
-const NONE = 'a payment that names no card', NAMED = 'a payment that names its card';
+const NONE = 'a payment that names no card', NAMED = 'a payment that names its card', bought = amount => row('travelvisa', '2026-12-22', amount, 'Invented Shop', 'Groceries');
 tests['two of the same amount, and one beside a posted one: both left'] = async () => {
-  assert.deepEqual(await play([waiting(NONE), waiting(NONE)]), same(700));
-  assert.deepEqual(await play([waiting(NONE), of(NONE, '2026-12-29')]), same(700));
+  assert.deepEqual(await play([waiting(NONE), waiting(NONE)]), still(700));
+  assert.deepEqual(await play([waiting(NONE), of(NONE, '2026-12-29')]), still(700));
 };
-// 60 bought on the card and 75 paid to it: 15 more than was bought, so 850 - 60 - 15 = 775. With the receipt of an unnamed 60 there: 850 - 60 = 790.
-// Its receipt posted before it did. 75 with nothing bought: 850 - 75. 75 beside 60 bought and no minimum: 850 - 60 - 75 = 715 while the period runs (nothing is
-// credited to a card before it posts), and once that has ended what its posted copy gives, 775. Two cards with such a receipt identify nothing.
+// Its receipt posted before it did. 75 with nothing bought: 850 - 75. 75 beside 60 bought and no minimum: 850 - 60 - 75 = 715 while it is pending, because
+// nothing is credited to a card before it posts; once it has, 15 more than was bought: 850 - 60 - 15 = 775.
 tests['its receipt posted first'] = async () => {
-  const bought = row('travelvisa', '2026-12-22', 60, 'Invented Shop', 'Groceries');
-  assert.deepEqual(await play([waiting(NONE), receipt(75)]), same(775));
-  assert.deepEqual(await play([bought, waiting(NONE), receipt(75)]), { ...same(775), running: 715 });
+  assert.deepEqual(await play([waiting(NONE), receipt(75)]), still(775));
+  assert.deepEqual(await play([bought(60), waiting(NONE), receipt(75)]), still(715));
+  assert.deepEqual(await play([bought(60), waiting(NONE, HELD), of(NONE, '2026-12-30', LINKED), receipt(75)]), waits(715, 775, LINK));
 };
+// 60 bought on the card and 75 paid to it: 775 again. With the receipt of an unnamed 60 there: 850 - 60 = 790.
 tests['the card repays its purchases first'] = async () => {
-  const bought = row('travelvisa', '2026-12-22', 60, 'Invented Shop', 'Groceries');
-  assert.deepEqual(await play([bought, waiting(NAMED)]), same(775));
-  assert.deepEqual(await play([bought, waiting(NONE, {}, 60), receipt(60)]), same(790));
+  assert.deepEqual(await play([bought(60), waiting(NAMED)]), still(775));
+  assert.deepEqual(await play([bought(60), waiting(NONE, {}, 60), receipt(60)]), still(790));
 };
 // The minimum of 75 stays reserved, not paid, while its payment is pending (#1982), and the period waits with its save as it did: 850 - 75 = 775.
 tests['a minimum due in the period: right already, and it waits as before'] = async () => {
-  const waits = { ...same(775), '01-01': [775, 900, 'waits', 'waits'], '01-04': [775, 900, 'waits', 'waits'], '01-08': [775, 900, 'waits', 'waits'], december: ['waits', 'no figure'] };
-  assert.deepEqual(await play([waiting(NAMED)], 75), waits);
-  assert.deepEqual(await play([waiting(NONE), receipt(75)], 75), waits);
+  assert.deepEqual(await play([waiting(NAMED)], 75), still(775));
+  assert.deepEqual(await play([waiting(NONE), receipt(75)], 75), still(775, 'no figure'));
 };
-// Named only after the save, still pending or posted: December keeps what was saved. Named on December 31 beside 75 bought on that card, it paid purchases
-// that count already, so the running figure rises from 850 - 75 - 75 = 700 to 775.
+// Named while December waits, still pending or posted. From Bills: 850 - 75 all the same. From the everyday account a payment that names its card is not taken off
+// beside the purchases, posted or pending, as before this change: 850. Named on December 31 beside 75 bought on that card, it paid purchases that count
+// already, so the running figure rises from 850 - 75 - 75 = 700 to 775.
 tests['named later'] = async () => {
-  const NOTE = { notes: 'card payment: Travel Visa' }, bought = row('travelvisa', '2026-12-22', 75, 'Invented Shop', 'Groceries');
-  for (const kind of [NONE, 'a payment from the everyday account that names no card']) {
-    assert.deepEqual(await play([waiting(kind, { gone: POSTS }), waiting(kind, { from: POSTS, ...NOTE })]), same(775));
-    assert.deepEqual(await play([waiting(kind, { gone: POSTS }), of(kind, '2026-12-30', { from: POSTS, ...NOTE })]), same(775));
-    assert.deepEqual(await play([bought, waiting(kind)]), same(700));
-    assert.deepEqual(await play([bought, waiting(kind, { gone: DECEMBER.end }), waiting(kind, { from: DECEMBER.end, ...NOTE })]), same(775));
+  const NOTE = { notes: 'card payment: Travel Visa' };
+  for (const [kind, named] of [[NONE, 775], ['a payment from the everyday account that names no card', 850]]) {
+    // Under a new id it is another row to the bank, and the refresh of January 15 waits once more, as for an e-transfer.
+    const pending = waits(775, named, ['never', 'never']);
+    assert.deepEqual(await play([waiting(kind, { gone: POSTS }), waiting(kind, { from: POSTS, ...NOTE })]), { ...pending, december: ['waits', 'waits'] });
+    assert.deepEqual(await play([waiting(kind, { gone: POSTS }), of(kind, '2026-12-30', { from: POSTS, ...NOTE })]), waits(775, named, ALONE));
+    assert.deepEqual(await play([bought(75), waiting(kind)]), still(700));
+    assert.deepEqual(await play([bought(75), waiting(kind, { gone: DECEMBER.end }), waiting(kind, { from: DECEMBER.end, ...NOTE })]), still(775));
   }
 };
-// Saved without it, as an older build did or because the bank listed it later: nothing took it off yet, so January does where it posts. 900 - 75 = 825.
-tests['a December saved without the payment: January takes it, linked or not'] = async () => assert.deepEqual(
+// The bank listed it only after December was saved with 850. The saved figure stays, and January takes the payment where it posts: 900 - 75 = 825.
+tests['a December saved without the payment: January takes it'] = async () => assert.deepEqual(
   await play([waiting(NONE, { plaid: 'h', from: '2027-01-02', gone: '2027-01-06' }), of(NONE, '2027-01-06', { plaid: 'p', pplaid: 'h', from: '2027-01-06' })]),
   { ...same(850), '01-08': [850, 825, '850', '850'], january: ['925', '925'] });
 // A purchase is as it was: once the bank dates it in January, the finished page gives it back and January has it, while the saved figure stays.
 for (const kind of ['a purchase from the everyday account', 'a purchase on a card']) tests[kind + ': posts in January, as before'] = async () => assert.deepEqual(
   await play([waiting(kind, HELD), of(kind, POSTS, LINKED)]), but(same(775), { '01-08': saved(850, 900), january: ['925', '925'] }));
+// What was paid back on the finished December (Credit heading): 20 posted to a card and the 75 pending are 95. It stays 95 where the 75 posts in December, and is
+// 20 from the day it moved to January or vanished, also after the save and the restart.
+tests['paid back on the finished period follows the payment'] = async () => {
+  const { loadStackPage } = require('./lib/budget-page-harness');
+  const heading = async data => { const page = await loadStackPage({ data, periods: [] }); page.selectPeriod(DECEMBER.start); return Number(/paid back \/ spent this pay period<\/span>(?:<[^>]+>|\s)*\$([\d,]+)/.exec(page.blockHtml('credit'))?.[1]); };
+  const before = [row('chequing-a', '2026-12-22', 20, 'TV123 TFR-TO C/C', 'Transfer', { notes: 'card payment: Travel Visa' }), { ...receipt(20), date: '2026-12-22' }];
+  for (const [name, after, ...rows] of [['December', 95, waiting(NONE, HELD), of(NONE, '2026-12-30', LINKED)], ['January', 20, waiting(NONE, HELD), of(NONE, POSTS, LINKED)], ['gone', 20, waiting(NONE, { gone: POSTS })],
+    ['January, named', 20, waiting(NAMED, HELD), of(NAMED, POSTS, LINKED)]]) {
+    const all = [...EVERY, ...before, ...rows], s = driver.session(), step = (day, hour) => [canonical(), at(day, hour).toISOString(), snapshot(all, day, hour)], got = [];
+    for (const day of ['2026-12-19', DECEMBER.end]) await s.refresh(...step(day, 12), 'ok', false);
+    for (const day of ['2027-01-01', POSTS, '2027-01-05', '2027-01-08']) { got.push(await heading((await s.refresh(...step(day, 12))).data)); if (day === POSTS) s.restart(); }
+    assert.deepEqual(got, [95, after, after, after], name);
+    assert.equal(closes(s, DECEMBER), name === 'December' ? '755' : '830', name); // 850 - 20 = 830, and 830 - 75 = 755
+  }
+};
+// The bank balance still holds a pending payment, so what may be moved on January 1 is 75 less than without it, the same as once it has posted.
+tests['nothing pending may be moved'] = async () => {
+  const movable = async rows => {
+    const s = driver.session(), step = day => [canonical(), at(day, 12).toISOString(), snapshot([...EVERY, ...rows], day, 12)];
+    await s.refresh(...step(DECEMBER.end), 'ok', false);
+    return driver.advise((await s.refresh(...step('2027-01-01'), 'ok', false)).data).paydayAllocation.movable;
+  };
+  const free = await movable([]);
+  assert.ok(free > 75);
+  assert.deepEqual([await movable([waiting(NAMED)]), await movable([of(NAMED, '2026-12-30')]), await movable([waiting(NONE)])], [free - 75, free - 75, free - 75]);
+};
 
 (async () => {
   await driver.ready;

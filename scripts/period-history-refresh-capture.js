@@ -237,17 +237,16 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
   let store = null;
   try {
     // Before the archive is opened: the role allows one session.
-    let olderCheck, pendingRows;
+    let olderCheck;
     if (closeWaits?.known) {
       const memory = require('./server-observation-memory');
       const stored = await (readShared || require('./retained-picture-store').readShared)(env);
       const older = memory.olderCloseGap(closeWaits, stored);
-      pendingRows = memory.pendingRowsIn(stored, closeWaits.known.scope);
       if (closeWaits.older) olderCheck = { period: closeWaits.older.period, tracked: older !== undefined, wait: older };
       closeWaits = memory.closeGap(closeWaits.known, closeWaits.current, stored);
     }
     let input;
-    try { input = { ...buildInput(canonical, payload, env), priorPostedBillReceipts, ...(pendingRows?.length ? { pendingRows } : {}) }; }
+    try { input = { ...buildInput(canonical, payload, env), priorPostedBillReceipts }; }
     catch (_) { return { closing: 'history-capture-input-invalid', opening: 'history-capture-input-invalid' }; }
     const openStore = open || (() => require('./private-period-history-postgres').openPeriodHistoryPostgres({ env }));
     try { store = await openStore(); }

@@ -158,7 +158,8 @@ const worlds = [
     { direct: 120, budget: 120, income: 1250, minimum: 84.80, read: '2026-12-24' }],
   ['older', [row('2026-12-15', A, 60), ...weekly(), ...bills()], 750, { direct: 150 }],
   ['older Bills alone', [row('2026-12-15', A, 60), ...bills()], 810, { direct: 150 }],
-  ['pending', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-22', true)], 810],
+  // Repaid or not, the 60 bought counts once: 1000 - 90 - 60 - 40 = 810 on the page. Neither saves while the bank still shows a card payment as pending (#2518).
+  ['pending', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-22', true)], [810, 810, 'history-closing-incomplete', 'history-closing-incomplete']],
   ['posted January', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-22', true)], 810,
     { posted: [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2027-01-02')] }],
   ['refund', [...group(9201, purchase(60), row('2026-12-29', A, -20)), ...weekly(), ...bills()], [750, 770, 770, 770]],

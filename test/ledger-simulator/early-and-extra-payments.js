@@ -41,8 +41,9 @@ function reading(rows, day, instant) {
 }
 
 async function bothPeriods(rows, edit) {
-  const at = OPENED + 'T07:01:00Z';
-  const saved = structuredClone(Pg.project(History.captureClosing(reading(rows, OPENED, at), { now: () => new Date(at) })));
+  // No close is saved while a card payment is pending (#2518): that one is taken from the reading that has it posted.
+  const [day, at] = rows.some(row => row.pending) ? ['2026-10-24', '2026-10-24T18:00:00Z'] : [OPENED, OPENED + 'T07:01:00Z'];
+  const saved = structuredClone(Pg.project(History.captureClosing(reading(rows, day, at), { now: () => new Date(at) })));
   if (edit) edit(saved.content.publication);
   const data = { ...Live.fromObservation(reading(rows, '2026-10-24', '2026-10-24T18:00:00Z')).data, periodHistory: [saved] };
   const page = await loadStackPage({ data });
@@ -80,10 +81,8 @@ async function proveEarly() {
     ['30 before and 30 after the payday: each period its own 30', [...paid('2026-10-21', 30), ...paid('2026-10-24', 30)], 1370, 970],
     ['30 before, the rest unpaid: the new period still holds 30', paid('2026-10-21', 30), 1370, 970],
     ['paid after the payday', paid('2026-10-24'), 1400, 940],
-    // #2518: it had left while the old period ran, so that one is saved without it, 1,400 - 60 = 1,340. Nothing here links the posted row to it, so the new
-    // period takes it as well, 1,000 - 60 = 940: too low, never too high. (With the bank's link: test-pending-at-the-end.js.)
-    ['pending at the payday, posted after with nothing that links it', paid('2026-10-21', 60, { pending: true,
-      after: { pending: false, date: '2026-10-24' } }), 1340, 940],
+    ['pending at the payday, posted after: the period it posts in', paid('2026-10-21', 60, { pending: true,
+      after: { pending: false, date: '2026-10-24' } }), 1400, 940],
     ['unnamed at the close, named after: once', paid('2026-10-21', 60, { note: false, receipt: false, after: { notes: NOTE } }), 1340, 1000],
     ['returned in the same period: no payment', [...paid('2026-10-21'), ...returned('2026-10-22')], 1400, 940],
     ['with 100 extra in one payment', paid('2026-10-21', 100), 1300, 1000],
