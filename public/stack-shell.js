@@ -575,6 +575,7 @@ try {
       const now = event.target.closest('[data-stack-now]');
       const key = chip ? chip.getAttribute('data-stack-period') : now ? currentKey() : null;
       if (!key) return;
+      const motion = key !== state.selectedPeriodKey && periodMotion(el);
       centre = true;
       // A pressed period chip is the household's choice and survives the swap from the cold shell to live data; the
       // "now" control goes back to following today.
@@ -583,7 +584,9 @@ try {
       renderAll();
       const pressed = el.querySelector(`[data-stack-period="${CSS.escape(key)}"]`);
       if (pressed) pressed.focus({ preventScroll: true });
+      if (pressed && motion) motion();
     });
+    el.addEventListener('click', slideCard, true); // before the Credit card's own listener changes it
     el.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || !event.target.closest('#' + CASH_EVIDENCE_ID)) return;
       event.preventDefault();
@@ -598,8 +601,96 @@ try {
   // the same chip at the same place, never the same raw offset (an offset shows other periods once the list grows).
   // Layout positions, not figures. Measured from the rendered boxes, so it holds before and after the fonts and
   // stylesheets arrive; each of those re-centres too while the row is still the page's to place.
-  let centre = true, userScrolled = false;
+  let centre = true, userScrolled = false, gliding = null;
   function chipRow() { return document.querySelector('#stack-root [data-stack-chips]'); }
+  // The shell replaces its blocks on selection. Only animate the new DOM,
+  // never a copy of the preceding period or an interpolated money value.
+  const barFills = '.sc-bar i, .stack-credit-bar i';
+  const fillKey = fill => fill.closest('[data-stack-card]')?.dataset.stackCard || 'credit';
+  const mayMove = el => !!window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches && typeof el.animate === 'function';
+  function periodMotion(el) {
+    if (!mayMove(el)) return null;
+    const before = chipRow()?.scrollLeft;
+    const widths = new Map([...el.querySelectorAll(barFills)].map(fill => [fillKey(fill), fill.style.width]));
+    return () => {
+      const row = chipRow();
+      if (row && row.scrollTo && before != null && before !== row.scrollLeft) {
+        const left = row.scrollLeft;
+        gliding = row;
+        row.scrollLeft = before;
+        row.scrollTo({ left, behavior: 'smooth' });
+      }
+      for (const node of el.querySelectorAll('.wf-line .n, .wf-slab .n, .sc-f, .stack-credit-figure, .stack-period-range')) {
+        node.animate([{ opacity: .55, translate: '0 3px' }, { opacity: 1, translate: '0 0' }],
+          { duration: 215, easing: 'ease-out' });
+      }
+      for (const fill of el.querySelectorAll(barFills)) {
+        const old = widths.get(fillKey(fill));
+        if (old && fill.style.width && old !== fill.style.width)
+          fill.animate([{ width: old }, { width: fill.style.width }], { duration: 340, easing: 'ease-out' });
+      }
+    };
+  }
+  // Opening and closing a card. Not left to the stylesheet: that needs interpolate-size, which iPhone Safari lacks. The
+  // card itself still opens and closes at once, with its final text; only its height, the size and place of what its head
+  // shows and the fade of its rows are played afterwards, from what was on screen at the press, so a press in
+  // mid-movement turns round there. Nothing stays on the card when it ends, and nothing here runs before the first press.
+  const slides = new WeakMap();
+  const isOpen = card => card.matches('[open], .is-open');
+  const HEAD_PARTS = '.sc-t, .sc-s, .sc-f, .sc-go, .sc-bar, .sc-payday-check, .stack-credit-title, .stack-credit-figure, .stack-credit-go, .stack-credit-bar';
+  // Where a part of the head stands on its card, as seen: a text by its first line, whose height says how large it is
+  // whatever moves it; a bar by its foot and the round button by its middle, never scaled.
+  function seen(card, node) {
+    const own = card.getBoundingClientRect(), box = node.getBoundingClientRect(), text = document.createRange();
+    if (node.matches('.sc-bar, .stack-credit-bar')) return { x: box.left - own.left, y: box.bottom - own.top, size: 1 };
+    if (node.matches('.sc-go, .stack-credit-go')) return { x: box.left + box.width / 2 - own.left, y: box.top + box.height / 2 - own.top, size: 1 };
+    text.selectNodeContents(node);
+    const line = text.getClientRects()[0];
+    return line && { x: line.left - own.left, y: line.top - own.top, size: line.height };
+  }
+  function slideCard(event) {
+    const card = event.target.closest('.sc-card > summary, .stack-credit-head')?.parentElement;
+    if (!card || !mayMove(card)) return;
+    const running = slides.get(card), rows = [...card.children].filter(node => node.matches('.stack-credit-exp, .sc-card > :not(summary)'));
+    if (running?.waiting) return; // two presses within one frame: the first one's start is what is on screen
+    const from = card.getBoundingClientRect().height;
+    const shown = running && rows[0] ? Number(getComputedStyle(rows[0]).opacity) : isOpen(card) ? 1 : 0;
+    const heads = [...card.querySelectorAll(HEAD_PARTS)].map(node => [node, seen(card, node)]);
+    const slide = { waiting: true, stop: () => {} };
+    slides.set(card, slide);
+    requestAnimationFrame(() => {
+      slide.waiting = false;
+      running?.stop();
+      const to = card.getBoundingClientRect().height, end = isOpen(card) ? 1 : 0;
+      if (!card.isConnected || from === to) { slides.delete(card); return; }
+      const timing = { duration: 390, easing: 'cubic-bezier(.21,.82,.27,1.045)' };
+      // Every place is read before anything moves. The rows go with the lowest part of the head, the bar above them.
+      let lowest = 0, shift = 0;
+      const moves = [];
+      for (const [node, was] of heads) {
+        const now = seen(card, node);
+        if (!was || !now) continue;
+        const box = node.getBoundingClientRect(), own = card.getBoundingClientRect();
+        if (now.y > lowest && !node.matches('.sc-go, .stack-credit-go')) { lowest = now.y; shift = was.y - now.y; }
+        moves.push([node, { transformOrigin: `${now.x + own.left - box.left}px ${now.y + own.top - box.top}px`,
+          transform: `translate(${was.x - now.x}px, ${was.y - now.y}px) scale(${was.size / now.size})` }]);
+      }
+      for (const node of rows) moves.push([node, { transformOrigin: '0 0', transform: `translate(0, ${shift}px)` }]);
+      const height = card.animate([{ height: from + 'px' }, { height: to + 'px' }], timing);
+      const others = rows.map(node => node.animate([{ opacity: shown }, { opacity: end, offset: .6 }, { opacity: end }], 390));
+      for (const [node, start] of moves) {
+        others.push(node.animate([start, { transformOrigin: start.transformOrigin, transform: 'none' }], timing));
+      }
+      card.classList.add('is-sliding');
+      slide.stop = () => {
+        height.onfinish = null;
+        if (slides.get(card) === slide) slides.delete(card);
+        card.classList.remove('is-sliding');
+        for (const move of [height, ...others]) move.cancel();
+      };
+      height.onfinish = slide.stop;
+    });
+  }
   function centreNow() {
     const row = chipRow();
     const chip = row && row.querySelector('[aria-pressed="true"]');
@@ -610,7 +701,12 @@ try {
   }
   function settleCentre() {
     centreNow();
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(centreNow);
+    const row = chipRow();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => {
+      // A row that is gliding to its place (periodMotion) is not set there a second time.
+      if (row && row === gliding) gliding = null;
+      else if (row === chipRow()) centreNow();
+    });
   }
   function autoCentre() { if (!userScrolled) settleCentre(); }
   // The first chip whose box starts inside the row, and where it starts: the anchor a re-render keeps in place.
@@ -659,6 +755,7 @@ try {
   }
   function drawAll(refreshCashEvidence) {
     const el = mount();
+    for (const card of el.querySelectorAll('.is-sliding')) slides.get(card)?.stop();
     const saved = state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null;
     el.querySelector('[data-stack-updated]').textContent = saved ? '' : lastUpdated(state.data);
     const overlay = state.data?.liveOverlay;
