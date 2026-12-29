@@ -6596,6 +6596,10 @@ function representedEventHitGroups(input) {
     }
     for (const [id, mate] of returned) if (!billReturns.has(id)) billReturns.set(id, mate);
   }
+  // One fixed order, whichever path found a hit: a replay from the server's own copy can find it by another path, and the strict comparison of
+  // the two readings (live-plan.js) then refuses the reading. Due date, then bill, then payment.
+  const place = hit => [hit.date, hit.id, ...candidateTransactionIds(hit)].map(String).join(' ');
+  surviving.sort((a, b) => (place(a) < place(b) ? -1 : place(a) > place(b) ? 1 : 0));
   // The claims that settled nothing (neither their payment nor their due date is settled by another one), where the window alone would not make them.
   const keysOf = hit => [hit.id + '@' + hit.date, ...candidateTransactionIds(hit).map(String)], settledBy = new Set(surviving.flatMap(keysOf));
   const openAnswers = [...eventHits.values()].flat().flatMap(hit => {

@@ -96,7 +96,11 @@ function captureInput(w) {
     identity: H.identityOf(w), periods: [] };
 }
 
+// Every household below goes through the server's own check too, at the end of this file.
+const households = [];
+
 function everywhere(start, asOf, bills, rows, surplus, ids, previous = [], following, settledClose = true, running = [surplus, ids]) {
+  for (const day of [asOf, F.addDays(start, 14)]) households.push([start, day, bills, rows, previous]);
   H.resetCaptures();
   assert.deepEqual(page(world(start, asOf, bills, rows, previous), start), running, 'running');
   const next = F.addDays(start, 14);
@@ -348,4 +352,41 @@ test('a later equal unlinked credit leaves the reopened bill due once the credit
   const creditDay = '2026-12-30';
   // The unlinked credit does not erase the spending or prove this bill was paid.
   everywhere(CHRISTMAS, creditDay, [closed], [paid(REOPEN), paid(creditDay, -120)], 860, []);
+});
+
+// The server works each reading out again from its own copy and keeps it only when both are the same, also in their order (live-plan.js). A bill that
+// a closed day moved is found by another path in the copy, so it must not matter which path found it, nor what other bill was paid off its day.
+const phone = bill('phone', '2026-12-05', 70, { postingDateRule: undefined, payeePattern: 'Invented phone', lunchMoneyRecurringIds: ['7009'],
+  linkedFrom: '2026-10-09', requiredPostingEvidence: 'posted' }, { payee: 'Invented phone' });
+const phonePaid = date => paid(date, 70, { payee: phone.payee, raw: { recurring_id: 7009 } });
+
+test('the server keeps the reading of every household above, with a linked bill paid off its day beside it', async t => {
+  let input;
+  const { existsSync, readFileSync } = fs;
+  t.mock.method(fs, 'existsSync', file => file === Observer.DEFAULT_IDENTITY || existsSync(file));
+  t.mock.method(fs, 'readFileSync', (file, ...args) => file === Observer.DEFAULT_IDENTITY ? JSON.stringify(input.identity) : readFileSync(file, ...args));
+  t.mock.method(Observer, 'loadLiveAccountMap', () => input.accountMap);
+  t.mock.method(Observer, 'resolveLiveCredential', async () => ({ token: 'invented-test-token' }));
+  t.mock.method(Observer, 'fetchLunchMoneyLive', async () => structuredClone({ ...input.payload, provider: 'lunchmoney', accounts: input.payload.plaid_accounts }));
+  const env = { ATLAS_LIVE_OVERLAY: 'live' };
+  const refused = [];
+  let beside = 0;
+  for (const [start, asOf, bills, rows, previous] of households) for (const order of ['as listed', 'turned round']) {
+    const due = F.addDays(start, 4), paidOn = F.addDays(start, 1), before = F.addDays(due, -30);
+    const w = world(start, asOf, [...bills, { ...phone, day: Number(due.slice(-2)) }], [...rows, phonePaid(paidOn)],
+      [...(previous.length ? previous : bills.map(row => previousPayment(row, start))), phonePaid(before)]);
+    w.windowStart = F.addDays(before, -10);
+    w.transactions.push(H.lm({ id: 639000, ...phonePaid(before) }));
+    if (order === 'turned round') w.transactions.reverse();
+    input = captureInput(w);
+    let kept;
+    const fresh = await Live.applyForServer(input.data, env, { onObservation(value) { kept = value; } });
+    const ids = fresh.liveOverlay.currentPeriodActuals.representedActuals.map(row => row.id);
+    if (ids.includes('phone') && bills.some(row => ids.includes(row.id))) beside += 1;
+    if (!kept.qualified || !kept.evidence) { refused.push([asOf, order, ids.join()]); continue; }
+    const restarted = await Live.applyForServer(input.data, env, { evidence: JSON.parse(JSON.stringify(kept.evidence)) });
+    assert.deepEqual(restarted, fresh, asOf + ' after a restart, rows ' + order);
+  }
+  assert.deepEqual(refused, [], 'readings the server refuses');
+  assert.ok(beside > 20, 'most households hold both kinds of payment: ' + beside);
 });
