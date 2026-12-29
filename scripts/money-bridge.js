@@ -6,7 +6,7 @@
 //   page  the signed-in page asks for the conversation (MESSAGES_PATH).
 //
 // Three settings, from the environment only (NAMES). If one is missing, or one cannot be used, the feature does not exist:
-// no address is mounted, the page is sent without its script, and the script itself is not found. server.js holds the only hooks (create, mountAnswer
+// no address is mounted and the page is sent without its script. server.js holds the only hooks (create, mountAnswer
 // before the session gate, mountPage behind it, page).
 //
 // What leaves Atlas: the message id, who writes, the text, the id of the message whose question a tapped Yes or No answers
@@ -27,7 +27,6 @@ const NAMES = Object.freeze({ url: 'MONEY_WEBHOOK_URL', key: 'MONEY_WEBHOOK_KEY'
 const ANSWER_PATH = '/money/answer';
 const MESSAGES_PATH = '/money/messages';
 const SCRIPT_LINE = /<script src="\/money-bot\.js"><\/script>\r?\n/;
-const FILES = ['/money-bot.js', '/money-bot.css'];
 const ON_MARK = '<meta name="atlas-money" content="on">';
 
 const MAX_MESSAGES = 60;
@@ -209,7 +208,7 @@ function create({ env, clock = Date.now } = {}) {
   // Behind the session gate. The same-origin rule is the one of scripts/settlement-evidence-http.js: a header of our own
   // (another site's page cannot add it without a CORS grant, and Atlas gives none), the browser's Sec-Fetch-Site, JSON only.
   function mountPage(app, { sessionActor, exclude }) {
-    if (!on) { app.get(FILES, (_req, res) => res.status(404).type('text/plain').send('Not found')); return; }
+    if (!on) return;
     const allowSend = rateCap({ limit: 30, windowMs: WINDOW_MS, clock }), allowAll = rateCap({ limit: 60, windowMs: WINDOW_MS, clock });
     const allowRead = rateCap({ limit: 600, windowMs: WINDOW_MS, clock });
     const actor = req => sessionActor(req) || 'session-legacy';

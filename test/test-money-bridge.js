@@ -271,7 +271,6 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
         assert.deepEqual(await face(await answer(off, { id: first.id, text: 'x' }, { headers: { cookie: c } })), unknown);
         assert.deepEqual(await face(await post(off, c, message())), unknown);
         assert.equal((await read(off, c)).status, 404);
-        for (const file of ['/money-bot.js', '/money-bot.css']) assert.deepEqual(await face(await real(off + file, { headers: { cookie: c } })), await face(await real(off + '/no-such-file.js', { headers: { cookie: c } })), file);
       }
     }
   });
