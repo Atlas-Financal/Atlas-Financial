@@ -18,16 +18,27 @@ const newest = map => [...map.values()].sort((a, b) => (a.start < b.start ? -1 :
 // On payday the page already shows the new period while the bank's evidence may still be dated the day before.
 const shownPeriod = data => Forecast.spendingCycle(data.plan, data.liveOverlay.paydayViewAsOf || Forecast.budgetAsOf(data));
 
+// The last reading of the period while it was open: its Surplus for `readings`, and what every card had been paid back.
 function lastReading(data, start) {
   try {
     const asOf = Forecast.budgetAsOf(data), period = Forecast.spendingCycle(data.plan, asOf);
     if (!period || period.start >= start) return null;
-    const surplus = Forecast.recommend(data.plan, asOf, Forecast.budgetRecommendInputs(data))
-      .payPeriodViews.find(view => view.role === 'active' && view.start === period.start)?.stackSummary?.surplus;
+    const { surplus, credit } = Forecast.recommend(data.plan, asOf, Forecast.budgetRecommendInputs(data))
+      .payPeriodViews.find(view => view.role === 'active' && view.start === period.start)?.stackSummary || {};
     const amount = surplus?.amount, budget = surplus?.terms?.household;
-    return Number.isFinite(amount) && Number.isFinite(budget)
-      ? { start: period.start, end: period.end, amount, budget, asOf, unnamed: Math.round((surplus.unassignedPayments || 0) * 100) } : null;
+    return { start: period.start, at: data.liveOverlay.fetchedAt, back: { paid: credit?.totals?.rowTotals?.paid ?? null,
+      rows: (credit?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid]) },
+    surplus: Number.isFinite(amount) && Number.isFinite(budget)
+      ? { start: period.start, end: period.end, amount, budget, asOf, unnamed: Math.round((surplus.unassignedPayments || 0) * 100) } : null };
   } catch (_) { return null; }
+}
+
+// The timer saves just after midnight, before the first read of the finished period. What a card had been paid back before payday, and still
+// had in that read, it had at the save too: that stays, whatever the ledger does later (#2742). Of any other card, and of the total beside
+// one, nothing is known for the moment of the save.
+function unchanged(before, after) {
+  const was = new Map(before.rows), rows = after.rows.map(([id, cents]) => [id, was.get(id) === cents ? cents : null]);
+  return { paid: before.paid === after.paid && rows.every(([, cents]) => cents !== null) ? after.paid : null, rows };
 }
 
 // `prior`: the clear picture being replaced (same household). `budget`: the memory's previous-period proof after this read.
@@ -36,27 +47,22 @@ function carry(prior, data, budget) {
   if (!period) return null;
   const kept = prior?.data.liveOverlay?.closedPeriods;
   const readings = starting(kept?.readings), reviews = starting(kept?.reviews), reads = starting(kept?.reads);
-  const reading = prior && lastReading(prior.data, period.start);
-  if (reading) readings.set(reading.start, reading);
+  const last = prior && lastReading(prior.data, period.start);
+  if (last?.surplus) readings.set(last.start, last.surplus);
   const held = budget && reviews.get(budget.start);
   // The proof that made a correction may also withdraw it. A proof begun later (after a restart) cannot.
   if (budget?.review) reviews.set(budget.start, budget.review);
   else if (held && held.originalReadAt === budget.base.checkedAt) reviews.delete(budget.start);
   if (budget?.whole) {
     const { start, end, whole: { ledger, read } } = budget, own = reads.get(start)?.list.at(-1);
-    const known = own?.base === read.base ? own.paid : [], { at, asOf, credit } = read;
-    const back = { paid: credit.paid, rows: credit.rows.map(([id, cents]) => [id, cents]) };
+    const { at, asOf, credit } = read, back = { paid: credit.paid, rows: credit.rows.map(([id, cents]) => [id, cents]) };
+    const known = own?.base === read.base ? own.paid : last?.start === start && last.back.rows.length ? [{ at: last.at, back: unchanged(last.back, back) }] : [];
     const paid = known.length && (asOf > Forecast.addDays(end, 3) || isDeepStrictEqual(known.at(-1).back, back)) ? known : [...known, { at, back }].slice(-20);
     for (const [day, row] of reads) reads.set(day, { ...row, list: row.list.map(({ ledger: purchases, ...item }) => item) });
     reads.set(start, { start, end, list: [{ ...read, paid, ledger: [...ledger] }] });
   }
   // A server that began without its kept picture knows nothing of the periods before that one: its first whole read stands for them.
-  // One kept before a read said what its period took off (`taken`, #2742) learns it from that first read, where both show the same cards.
-  for (const { start, end, read } of budget?.older || []) {
-    const own = reads.get(start)?.list.at(-1);
-    if (!own) reads.set(start, { start, end, list: [read] });
-    else if (!own.taken && read.taken && isDeepStrictEqual(own.credit, read.credit)) reads.set(start, { start, end, list: [{ ...own, taken: read.taken }] });
-  }
+  for (const { start, end, read } of budget?.older || []) if (!reads.has(start)) reads.set(start, { start, end, list: [read] });
   return readings.size || reviews.size || reads.size ? { readings: newest(readings), reviews: newest(reviews), reads: newest(reads) } : null;
 }
 

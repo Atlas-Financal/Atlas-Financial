@@ -216,7 +216,7 @@
       if (!spentRows.length || !spentRows.every(item => item.reconMatchesSpent === true && !item.withheldReason && !item.projected
         && Number.isFinite(item.spent))) return null;
       const drawn = CardPeriodMovement.creditDisplayView(view)?.stackSummary?.credit;
-      return { unnamed: unidentifiedPaymentCents(drawn), taken: takenBeside(view, view.budgetHold, view.stackSummary?.surplus),
+      return { unnamed: unidentifiedPaymentCents(drawn),
         rows: spentRows.map(({ id, label, spent, recon }) => ({ id, label, spent, entries: (recon || []).filter(reconRowCounted).map(({ id, amount }) => ({ id, amount })) })),
         credit: { paid: drawn?.totals?.rowTotals?.paid ?? null, rows: (drawn?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid, line.creditRow.total > (line.minimum?.amount || 0) ? line.creditRow.total : line.spent?.amount || 0, bought(line),
           line.id !== 'heloc' && line.minimumPaidBefore || 0]) } };
@@ -232,14 +232,6 @@
     return { start: period.start, end: period.end, cards, balances,
       ...(budget?.length || transferred.length || whole ? { previousBudget: { start: prior.start, end: prior.end, budget: budget || [], whole, older,
         ...(transferred.length ? { transfer: { date: actual.asOf, total: actual.amount, pairs: transferred } } : {}) } } : {}) };
-  }
-  // What a finished period took off its income for bills, and beside bills and Budget, in cents: the card payments nobody had named and
-  // what was paid beyond the purchases. A purchase that comes in late changes neither. Null where Surplus is no sum of the period.
-  function takenBeside(view, budget, surplus) {
-    const parts = [view.incomeTotal, view.periodBillLoad, budget, surplus?.amount];
-    if (!parts.every(isStackFigure) || (surplus.basis || 'period-formula') !== 'period-formula') return null;
-    const [income, load, spent, left] = parts.map(stackCents);
-    return [load, income - load - spent - left];
   }
   // Stock and period activity have separate clocks. Use the latest dated
   // balance for display only, after deductions and totals have been decided.
@@ -796,7 +788,7 @@
           surplus.reason = 'Income counts verified deposits only; the overdue payroll counts as $0 until it is received.';
         }
       }
-      const income = stackIncome(stackIncomeView, opts, plan);
+      const income = stackIncome(stackIncomeView, opts);
       const estimate = cardCredit?.displayPlan;
       if (estimate && surplus.paymentHold && surplus.amount === null && !actual && !overduePayroll
           && view.role === 'active' && !view.capturedClose && !view.operatingPlanUnavailable
@@ -905,7 +897,7 @@
       // and every other period keeps its Credit exactly as before.
       const creditShown = view.role === 'active' && !view.capturedClose && credit && Array.isArray(credit.lines)
         && typeof CardPeriodMovement.publishCreditRows === 'function' ? CardPeriodMovement.publishCreditRows(credit, unidentifiedPaymentCents(credit, true))
-        : view.capturedClose ? closedCredit(view, credit, opts, plan) : credit;
+        : view.capturedClose ? closedCredit(view, credit, opts, plan) : view.lookback ? finishedCredit(view, credit, opts) : credit;
       view.stackSummary = Object.assign(view.stackSummary || {},
         dated ? { savingsAtBalance: dated } : {},
         closedBudget ? { closedBudget } : {},
@@ -2435,10 +2427,22 @@
     const now = new Map(read.rows), change = [...rows].reduce((sum, [id, cents]) => sum + (now.get(id) || 0) - cents, 0);
     return new Map([...rows].map(([id, cents]) => [id, exact === true || change === 0 || now.get(id) > cents ? now.get(id) || 0 : cents]));
   }
+  // #2507. A period that ended and is not saved yet: its own reading has no purchases (current-period-not-observed). The server has followed
+  // them since it ended, pending ones included, and the saved close prints the same read (closedCredit). Nothing repaid is a real $0 only
+  // where that read has no payment to the card and none without a card. Display only; a figure Forecast withholds for anything else stays.
+  function finishedCredit(view, credit, opts) {
+    const read = finishedReads(view, opts).at(-1), rows = new Map((read?.credit?.rows || []).map(row => [row[0], row]));
+    if (!rows.size || !Array.isArray(credit?.lines)) return credit;
+    return { ...credit, lines: credit.lines.map(line => {
+      const [, paid, bought] = rows.get(line?.id) || [], reasons = line?.spent?.reasons;
+      if (!isStackFigure(bought) || line.id === 'heloc' || line.spent?.amount !== null || !reasons?.includes('current-period-not-observed')) return line;
+      return { ...line, spent: { amount: bought, trust: 'estimated', reasons: reasons.filter(reason => reason !== 'current-period-not-observed') },
+        ...(paid === 0 && read.unnamed === 0 && unprovedZeroOnly(line.paidBack) ? { paidBack: { amount: 0, trust: 'estimated', reasons: [] } } : {}) };
+    }) };
+  }
   // A saved close keeps no card figure. What each card bought is the latest read's, with the Budget it belongs to. What it was paid back is
-  // as the close was saved: a payment named since changes nothing. Where no read is that old (the timer saves before anybody looks):
-  // the read's own, if that read took off the period exactly what the close did (takenBeside, #2742), since a payment named in between
-  // would have changed that; otherwise $0 if nothing is paid today, else a dash.
+  // as the close was saved: a payment named since changes nothing. Where no read is that old: $0 if nothing is paid today, else a dash.
+  // (The timer saves before anybody looks. closed-period-display.js then has the reading from before payday, where it proves this.)
   // Its minimums are what its own bill rows asked for, never today's plan, and a dash where they do not say.
   function closedCredit(view, live, opts, plan) {
     const own = new Map(), known = !!savedHouseholdBills(view, plan, own).listed && view.bills?.length > 0;
@@ -2446,14 +2450,12 @@
       lines: live.lines.map(line => line && closedMinimum(line, known ? own.get(line.id) || 0 : null, view.periodBillLoadTrust)) };
     const reads = finishedReads(view, opts), sum = read => read.rows.reduce((total, row) => total + row[1], 0);
     if (!reads.length || !Array.isArray(credit?.lines)) return credit;
-    const read = reads.reduce((kept, one) => (sum(one) < sum(kept) ? kept : one)), now = read.credit;
-    const taken = takenBeside(view, view.budgetRevision?.originalBudget ?? view.budgetHold, view.closeStackSurplus);
-    const same = !!taken && Array.isArray(read.taken) && taken.every((cents, i) => cents === read.taken[i]);
+    const now = reads.reduce((kept, read) => (sum(read) < sum(kept) ? kept : read)).credit;
     const then = reads.flatMap(read => read.paid || []).filter(row => Date.parse(row.at) <= Date.parse(view.capturedClose.capturedAt)).pop()?.back;
     const today = new Map(now.rows.map(row => [row[0], row])), saved = new Map(then?.rows);
     // `early`: what an earlier period had already paid of the minimum. A read from before that was kept has the minimum in its total.
     const asked = ([id, , bought, early]) => Math.max(stackCents(bought), early === undefined ? 0 : (own.get(id) || 0) - stackCents(early));
-    const paid = (was, is) => (then ? was ?? null : same ? is ?? null : is === 0 ? 0 : null), total = known ? now.rows.reduce((sum, row) => sum + asked(row), 0) / 100 : null;
+    const paid = (was, is) => (then ? was ?? null : is === 0 ? 0 : null), total = known ? now.rows.reduce((sum, row) => sum + asked(row), 0) / 100 : null;
     return { ...credit, totals: { ...credit.totals, rowTotals: { paid: paid(then?.paid, now.paid), total } },
       lines: credit.lines.map(line => {
         const row = today.get(line?.id), back = paid(saved.get(line?.id), row?.[1]), spent = row && known ? asked(row) / 100 : null;
@@ -2758,24 +2760,24 @@
       && record.content.period?.start === view.start && record.content.period?.end === view.end) : [];
     return own.length === 1 ? own[0].content.publication || null : null;
   }
-  // Whose income a saved close holds, as the record has it: each planned pay by its own id and name, everything else in its saved other
-  // income. Nothing where the plan no longer knows a saved pay, or where the three do not add up to the saved total to the cent.
-  function savedIncomeLines(saved, plan) {
-    const trust = saved?.incomeTrust, streams = new Map((plan?.income || []).map(stream => [stream?.id, stream]));
+  // Whose income a saved close holds, as the record has it: each planned pay by its own saved id and name, everything else in its saved
+  // other income. Today's plan is not asked, so a pay renamed, re-classed or taken out of it since changes nothing here. Nothing where
+  // the three do not add up to the saved total to the cent.
+  function savedIncomeLines(saved) {
+    const trust = saved?.incomeTrust;
     if (!Array.isArray(saved?.income) || !isStackFigure(saved.incomeTotal) || !isStackFigure(saved.otherIncome?.amount)
         || !['calculated', 'estimated'].includes(trust)) return null;
     const cents = { dale: 0, amanda: 0, other: stackCents(saved.otherIncome.amount) };
     for (const row of saved.income) {
       if (row?.otherIncome === true) continue; // in the saved other income already
-      if (!row || !streams.has(row.id)) return null;
-      const { incomeClass, group, ...stream } = streams.get(row.id);
-      cents[STACK_INCOME_LINE[incomeClassOfStream({ ...stream, ...row })]] += stackCents(calendarIncomeContribution(row));
+      if (!row?.id) return null;
+      cents[STACK_INCOME_LINE[incomeClassOfStream({ id: row.id, label: row.label })]] += stackCents(calendarIncomeContribution(row));
     }
     if (cents.dale + cents.amanda + cents.other !== stackCents(saved.incomeTotal)) return null;
     const line = value => ({ amount: value / 100, trust });
     return { dale: line(cents.dale), amanda: line(cents.amanda), other: line(cents.other), total: line(stackCents(saved.incomeTotal)) };
   }
-  function stackIncome(view, opts, plan) {
+  function stackIncome(view, opts) {
     const total = view.incomeTotal;
     const withheld = reason => ({ dale: { amount: null, trust: 'unavailable', reason },
       amanda: { amount: null, trust: 'unavailable', reason }, other: { amount: null, trust: 'unavailable', reason },
@@ -2788,7 +2790,7 @@
     // record alone (savedIncomeLines, #2742), never allocated by today's classification: the class on the view's rows is
     // borrowed from today's plan. Where the record does not say, the lines are withheld with a reason beside its saved total.
     if (view.capturedClose) {
-      const own = savedIncomeLines(savedCloseOf(view, opts), plan);
+      const own = savedIncomeLines(savedCloseOf(view, opts));
       if (own) return own;
       const reason = 'A saved pay period keeps its income total, not whose income it was, so the split is not published.';
       const line = { amount: null, trust: 'unavailable', reason };

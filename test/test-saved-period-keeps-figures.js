@@ -5,19 +5,22 @@
  * By hand, the period Sep 18 to Oct 1. Pay 2,400 (Dale) and 700 (Amanda), 45 from a buyer: 3,145. Bills 250. Groceries 820 and 30 on a card
  * without a minimum. Minimums 12, 10 and 60 on others, paid. Credit: paid back 82, to pay 30 + 82 = 112.
  *   Surplus 3,145 - 250 - 850 - 82 = 1,963.
- * A payment of 40 that names no card when the period is saved comes off. Its name afterwards changes nothing there, and what was paid
- * back then is not known: a dash. Nothing here rewrites a record: it is read again at the end.
+ * What a card had been paid back is shown only where it is proved for the moment of the save: the same on the last evening and in the first
+ * read after it. Otherwise a dash. Once shown it stays, whatever the ledger does later. Nothing here rewrites a record: it is read again.
  * `node test/test-saved-period-keeps-figures.js` */
 const { test, before, after } = require('node:test'), assert = require('node:assert/strict'), path = require('node:path');
 const { H, at, rowsFor, identity } = require('./lib/refresh-household/scenario');
 const driver = require('./lib/refresh-household/driver')(path.join(__dirname, '..'), { identity });
 const { loadStackPage, stripMarkup } = require('./lib/budget-page-harness');
-const { carry } = require('../scripts/closed-period-display');
 driver.setMap(H.accountMap);
-before(() => driver.ready);
+before(async () => {
+  await driver.ready;
+  // A process's first refresh has no reading of the bank yet.
+  await driver.session().refresh(H.canonical(), H.iso(at('2026-10-01', 9)), H.snapshot(rowsFor({ rows: () => [] }), at('2026-10-01', 8)), 'ok', false);
+});
 after(() => driver.close());
 
-const P = '2026-09-18', END = '2026-10-01', SAVE = ['2026-10-02', 0.1], FIRST = ['2026-10-02', 7.5];
+const P = '2026-09-18', END = '2026-10-01', EVE = ['2026-10-01', 20], SAVE = ['2026-10-02', 0.1], FIRST = ['2026-10-02', 7.5];
 const row = (acct, date, cents, more = {}) => ({ acct, date, cents, from: at(date, 8), ...more });
 const ROWS = [row('chequing-b', '2026-09-25', 82000), row('tdcc', '2026-09-22', 3000),
   row('chequing-a', '2026-09-24', -4500, { cat: 'Payroll', payee: 'Invented Buyer' })];
@@ -34,42 +37,70 @@ async function shown(data, start = P) {
   const sheet = (kind, id) => { const bill = (view.bills || []).find(item => item.id === id); return bill && page.sandbox.StackSheet.html(ctx, `${kind}:${id}@${bill.date}`); };
   return { saved: !!view.capturedClose, view, sheet, lines: Object.fromEntries(LINES.map(name => [name, line(name)])) };
 }
-// Reads [date, hour, 'restart' | 'forget'], after the timed save unless `save` is false.
+// Reads [date, hour, 'restart'], with the timed save at its own time unless `save` is false.
 async function play(reads, { rows = ROWS, save = true } = {}) {
   const shared = { rows: [], picture: null }, session = driver.session(shared), all = rowsFor({ rows: () => rows }), out = [];
   const snapshot = (date, hour) => H.snapshot(all, at(date, hour) - 60000);
-  if (save) assert.equal(await session.timed(canonical(), H.iso(at(...SAVE)), snapshot(...SAVE), { start: P, end: END }), 'appended');
-  const record = JSON.stringify(shared.rows[0]);
+  let record;
   for (const [date, hour, restart] of reads) {
-    if (restart === 'forget') shared.picture = null;
+    if (save && !record && at(date, hour) > at(...SAVE)) {
+      assert.equal(await session.timed(canonical(), H.iso(at(...SAVE)), snapshot(...SAVE), { start: P, end: END }), 'appended');
+      record = JSON.stringify(shared.rows.find(item => item.content?.period?.start === P && item.content.kind === 'closing') || shared.rows[0]);
+    }
     if (restart) session.restart();
     const { data } = await session.refresh(canonical(), H.iso(at(date, hour)), snapshot(date, hour), 'ok', save);
     out.push({ at: date, data, ...await shown(data) });
   }
-  if (save) assert.equal(JSON.stringify(shared.rows[0]), record, 'the record is as it was saved');
+  if (save) assert.ok(shared.rows.some(item => JSON.stringify(item) === record), 'the record is as it was saved');
   return out;
 }
 
 test('income and Credit read the same before the save, after it, after a restart and months later', async () => {
-  const open = (await play([['2026-10-01', 20], FIRST], { save: false })).at(-1);
-  // The finished cards of a period that is not saved yet count no purchase in what there was to pay; that is as it was.
-  assert.deepEqual([open.saved, open.lines], [false, { ...HAND, credit: '$82 / $82' }], 'not saved yet');
-  for (const x of await play([FIRST, ['2026-10-03', 12], ['2026-10-05', 12, 'restart'], ['2026-10-16', 12], ['2026-11-01', 12], ['2027-01-20', 12]])) {
-    assert.deepEqual([x.saved, x.lines], [true, HAND], x.at);
+  const [open, over] = await play([EVE, FIRST], { save: false });
+  assert.deepEqual([open.saved, open.lines, over.saved, over.lines], [false, HAND, false, HAND], 'the last evening, and finished but not saved yet');
+  for (const x of await play([EVE, FIRST, ['2026-10-03', 12], ['2026-10-05', 12, 'restart'], ['2026-10-16', 12], ['2026-11-01', 12], ['2027-01-20', 12]])) {
+    assert.deepEqual([x.saved, x.lines], [x.at !== EVE[0], HAND], x.at);
   }
 });
 
-test('a card payment that got its name after the save: a dash for what was paid back, everything else as saved', async () => {
-  const pay = more => row('chequing-a', '2026-09-28', 4000, { id: 9201, cat: 'Transfer', payee: 'AB123 TFR-TO C/C', ...more });
-  const rows = [...ROWS, pay({ until: at('2026-10-02', 3) }), pay({ notes: 'card payment: Travel Visa', from: at('2026-10-02', 3) }),
-    row('travelvisa', '2026-09-28', -4000, { cat: 'Transfer', payee: 'PAYMENT - THANK YOU', from: at('2026-10-02', 3) }), row('travelvisa', '2026-09-26', 5000)];
-  // 50 bought on that card as well: 1,963 - 50 - 40 = 1,873, and 162 to pay.
-  for (const x of await play([FIRST, ['2026-10-05', 12, 'restart']], { rows })) assert.deepEqual(x.lines, { ...HAND, credit: '— / $162', surplus: '+$1,873' }, x.at);
+test('nobody read the period before payday: what was paid back at the save is not known, and stays a dash', async () => {
+  for (const x of await play([FIRST, ['2026-10-05', 12, 'restart']])) assert.deepEqual(x.lines, { ...HAND, credit: '— / $112' }, x.at);
+});
+
+const CARD = 'card payment: Travel Visa';
+const sent = (id, cents, more) => row('chequing-a', '2026-09-28', cents, { id, cat: 'Transfer', payee: 'AB123 TFR-TO C/C', ...more });
+const received = (cents, from) => row('travelvisa', '2026-09-28', -cents, { cat: 'Transfer', payee: 'PAYMENT - THANK YOU', from });
+const bought = row('travelvisa', '2026-09-26', 5000);
+const cards = x => Object.fromEntries(x.view.stackSummary.credit.lines.filter(line => line.creditRow).map(line => [line.id, line.creditRow.paid]));
+
+// 50 bought on that card as well: 1,963 - 50 = 1,913, and 162 to pay.
+test('a card payment that first appears after the saved period was looked at changes nothing in it', async () => {
+  for (const cents of [4000, 2500]) {
+    const late = at('2026-10-03', 8), rows = [...ROWS, bought, sent(9201, cents, { notes: CARD, from: late }), received(cents, late)];
+    for (const x of await play([EVE, FIRST, ['2026-10-04', 12], ['2026-10-05', 12, 'restart'], ['2026-10-20', 12]], { rows })) {
+      assert.equal(x.lines.credit, '$82 / $162', x.at);
+      assert.equal(cards(x).travelvisa, 0, x.at + ': that card had been paid nothing');
+    }
+  }
+});
+
+test('a payment that got its card between the save and the first look: a dash there, also when others take its place in the sum', async () => {
+  const at3 = at('2026-10-02', 3);
+  for (const [cents, others] of [[4000, []], [4000, [1500, 2500]], [2500, [1100, 1400]]]) {
+    const rows = [...ROWS, bought, sent(9201, cents, { until: at3 }), sent(9201, cents, { notes: CARD, from: at3 }), received(cents, at3),
+      ...others.map((part, i) => sent(9210 + i, part, { from: at3 }))];
+    for (const x of (await play([EVE, FIRST, ['2026-10-05', 12, 'restart']], { rows })).slice(1)) {
+      assert.deepEqual(x.lines, { ...HAND, credit: '— / $162', surplus: `+$${(1913 - cents / 100).toLocaleString('en-US')}` }, x.at);
+      // While a payment has no card, the page shows the payments of the two minimums as not known to be theirs, so those changed too.
+      const { travelvisa, cashback, tdcc, heloc } = cards(x);
+      assert.deepEqual([travelvisa, cashback, tdcc, heloc], [null, 0, 0, 60], x.at + ': no card gets a payment it was not seen with');
+    }
+  }
 });
 
 test('a purchase that comes in after the save takes nothing from the Credit line', async () => {
   const late = row('chequing-b', '2026-09-30', 8000, { from: at('2026-10-02', 3) });
-  for (const x of await play([FIRST, ['2026-10-05', 12]], { rows: [...ROWS, late] })) assert.deepEqual(x.lines, { ...HAND, surplus: '+$1,883' }, x.at);
+  for (const x of await play([EVE, FIRST, ['2026-10-05', 12]], { rows: [...ROWS, late] })) assert.deepEqual(x.lines, x.at === EVE[0] ? HAND : { ...HAND, surplus: '+$1,883' }, x.at);
 });
 
 test('income comes from the record alone, and a record that does not say keeps its dash', async () => {
@@ -81,9 +112,10 @@ test('income comes from the record alone, and a record that does not say keeps i
   };
   assert.deepEqual(split(() => {}), [2400, 700, 45, 3145]);
   assert.deepEqual(split((_, plan) => { for (const stream of plan.income) stream.incomeClass = 'other'; }), [2400, 700, 45, 3145], 'a class given since moves nothing');
+  assert.deepEqual(split((_, plan) => { plan.income = plan.income.filter(stream => stream.id !== 'clinic'); }), [2400, 700, 45, 3145], 'a pay taken out of the plan since');
+  assert.deepEqual(split((_, plan) => { for (const stream of plan.income) stream.label = 'Renamed'; }), [2400, 700, 45, 3145], 'renamed since');
   for (const [what, edit] of [['no other income', saved => { delete saved.otherIncome; }], ['its other income unknown', saved => { saved.otherIncome = { amount: null }; }],
-    ['no income rows', saved => { delete saved.income; }], ['rows that do not add up', saved => { saved.income[0].actual = -2399.99; }],
-    ['a pay the plan no longer knows', (_, plan) => { plan.income = plan.income.filter(stream => stream.id !== 'clinic'); }]]) {
+    ['no income rows', saved => { delete saved.income; }], ['rows that do not add up', saved => { saved.income[0].actual = -2399.99; }]]) {
     assert.deepEqual(split(edit), [null, null, null, 3145], what);
   }
 });
@@ -108,14 +140,4 @@ test('a bill saved as paid keeps its tick, and no other bill gets one', async ()
   assert.equal(marks(bill => { bill.actual = null; }), false, 'marked paid without a payment');
   assert.equal(marks(bill => { bill.status = 'still due'; }), false, 'a part of it');
   assert.equal(marks(bill => { Object.assign(bill, { status: 'planned', settlement: 'unverified', actual: null }); }), false, 'not paid');
-});
-
-test('a reading kept by the version before learns what it lacks from the first reading of a new server', () => {
-  const overlay = { paydayViewAsOf: '2026-10-20' }, data = { plan: H.canonical().plan, liveOverlay: overlay, meta: { asOf: '2026-10-20' } };
-  const read = (more = {}) => ({ at: 'then', rows: [], credit: { paid: 82, rows: [['mbna', 10, 0, 0]] }, ...more });
-  const learned = (kept, fresh) => carry({ data: { ...data, liveOverlay: { ...overlay, closedPeriods: { reads: [{ start: P, end: END, list: [kept] }] } } } }, data,
-    { start: '2026-10-02', end: '2026-10-15', base: {}, older: [{ start: P, end: END, read: fresh }] }).reads.find(item => item.start === P).list[0];
-  assert.deepEqual(learned(read(), read({ at: 'now', taken: [1, 2] })), read({ taken: [1, 2] }));
-  assert.deepEqual(learned(read(), read({ at: 'now', taken: [1, 2], credit: { paid: 90, rows: [] } })), read(), 'other card figures: not the same reading');
-  assert.deepEqual(learned(read({ taken: [3, 4] }), read({ at: 'now', taken: [1, 2] })), read({ taken: [3, 4] }), 'what a reading said itself stands');
 });
