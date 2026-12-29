@@ -390,3 +390,17 @@ test('the server keeps the reading of every household above, with a linked bill 
   assert.deepEqual(refused, [], 'readings the server refuses');
   assert.ok(beside > 20, 'most households hold both kinds of payment: ' + beside);
 });
+
+test('only the bill of a closed day gets a place of its own: salary and every other bill stay where they were', () => {
+  const start = NEW_YEAR, due = '2027-01-05', bills = [bill('water', NEW_YEAR), { ...phone, day: 5 }];
+  const settled = rows => {
+    const w = world(start, '2027-01-12', bills, rows);
+    w.windowStart = '2026-11-20';
+    w.transactions.push(H.lm({ id: 639000, ...phonePaid('2026-12-05') }));
+    return H.dataOf(w).data.liveOverlay.currentPeriodActuals.representedActuals.map(row => row.id);
+  };
+  const before = settled([phonePaid('2027-01-02')]);
+  assert.ok(before.includes('payroll') && before.includes('phone'));
+  assert.deepEqual(settled([phonePaid('2027-01-02'), paid(reopeningMonday)]), [...before, 'water']);
+  assert.deepEqual(settled([paid(reopeningMonday), phonePaid(due)]), [...settled([phonePaid(due)]), 'water']);
+});
