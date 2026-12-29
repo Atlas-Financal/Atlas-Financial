@@ -117,7 +117,7 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
 
       await check(name + ': a yes is the next message, from whoever writes', async () => {
         await press(page.locator('#money-who'));
-        await press(page.locator('.money-yes'));
+        await wait(1000); await press(page.locator('.money-yes'));
         await until(async () => (await s.lines('it')).length === 3, 'the second answer');
         assert.deepEqual(inbox.slice(1).map(({ from, text, answering, selected }) => [from, text, answering, selected]), [['Amanda', 'Yes', inbox[0].id, []]], 'and it names its question');
         assert.equal(await page.locator('.money-yes').count(), 0, 'answered: no second yes to tap');
@@ -145,7 +145,7 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
         await s.write('Anyone there?');
         await page.locator('.money-note', { hasText: 'Not delivered.' }).waitFor();
         accept = 200; const sent = inbox.length, answers = (await s.lines('it')).length;
-        await press(page.locator('.money-note button'));
+        await wait(1000); await press(page.locator('.money-note button'));
         await until(async () => (await s.lines('it')).length === answers + 1, 'the answer to the second try');
         assert.equal(inbox.length, sent + 1); assert.equal(inbox.at(-1).id, inbox.at(-2).id, 'the same message');
         assert.equal(await page.locator('.money-note').count(), 0);
@@ -208,12 +208,74 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       assert.deepEqual([await under('Move the first').count(), await under('Move the second').count()], [1, 1]);
       await s.write('yes'); await until(() => inbox.at(-1).text === 'yes', 'typed'); assert.equal(inbox.at(-1).answering, null);
       assert.equal(await page.locator('.money-yes').count(), 2, 'both are still open');
-      await under('Move the first').locator('.money-yes').tap(); await until(() => inbox.at(-1).text === 'Yes', 'tapped');
+      await wait(1000); await under('Move the first').locator('.money-yes').tap(); await until(() => inbox.at(-1).text === 'Yes', 'tapped');
       assert.equal(inbox.at(-1).answering, one); assert.equal(await under('Move the first').count(), 0);
-      await under('Move the second').locator('button', { hasText: 'No' }).tap(); await until(() => inbox.at(-1).text === 'No', 'tapped');
+      await wait(1000); await under('Move the second').locator('button', { hasText: 'No' }).tap(); await until(() => inbox.at(-1).text === 'No', 'tapped');
       assert.equal(inbox.at(-1).answering, two); assert.equal(await page.locator('.money-yes').count(), 0);
       await page.reload(); await page.locator('#money-bot').tap(); await page.locator('.money-it p').first().waitFor();
       assert.equal(await page.locator('.money-yes').count(), 0, 'after a reload too');
+      await s.context.close();
+    });
+
+    const post = (id, text) => real(base + '/money/answer', { method: 'POST', headers: { authorization: 'Bearer ' + ENV.MONEY_REPLY_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ id, text }) });
+    const middle = async locator => { const b = await locator.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+    const anew = async () => { const at = server.address().port; await stop(server); server = await listen(app(ENV), at); inbox.length = 0; accept = 200; reply = () => null; };
+    const sentAfter = async (count, label) => { await until(() => inbox.length === count, label); return inbox.at(-1); };
+
+    await check('a question that slips under the finger is not answered: a Yes counts only after it has stood still', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
+      for (const text of ['The first', 'The second', 'The third']) await s.write(text);
+      await until(() => inbox.length === 3, 'three messages, one after the other');
+      const [one, two] = inbox.map(m => m.id), yes = text => page.locator('.money-it:has-text("' + text + '") + .money-quick .money-yes');
+      await post(one, 'Move the bakery to Eating out. OK?'); await yes('Move the bakery').waitFor(); await wait(1200);
+      const at = await middle(yes('Move the bakery'));
+      await post(two, 'Move the garage to Fuel. OK?'); await yes('Move the garage').waitFor();
+      const now = await middle(yes('Move the garage'));
+      await page.touchscreen.tap(at.x, at.y); // the finger lands where the first Yes was
+      assert.ok(Math.abs(now.x - at.x) < 4 && Math.abs(now.y - at.y) < 4, 'positive control: the second Yes stands in the place of the first');
+      await wait(400); assert.equal(inbox.length, 3, 'nothing was sent');
+      assert.equal(await page.locator('.money-note').count(), 0, 'and nothing is said about it');
+      await wait(900); await page.touchscreen.tap(at.x, at.y);
+      const sent = await sentAfter(4, 'once it has stood there it counts'); assert.deepEqual([sent.text, sent.answering], ['Yes', two]);
+      await yes('Move the bakery').evaluate(e => e.scrollIntoView({ block: 'center' })); await yes('Move the bakery').tap(); await wait(300);
+      assert.equal(inbox.length, 4, 'just scrolled there: not yet');
+      await yes('Move the bakery').focus(); await page.keyboard.press('Enter'); await wait(200); assert.equal(inbox.length, 4, 'Enter waits the same time');
+      await wait(900); await page.keyboard.press('Enter');
+      const typed = await sentAfter(5, 'then Enter counts'); assert.deepEqual([typed.text, typed.answering], ['Yes', one]);
+      await s.context.close();
+    });
+
+    await check('a press that begins too early, or on a button that moves before it ends, does not count', async () => {
+      await anew(); const s = await open(desk), { page } = s; await page.locator('#money-bot').click();
+      await s.write('The first'); await s.write('The second'); await until(() => inbox.length === 2, 'sent');
+      const no = page.locator('.money-it:has-text("Move the bakery") + .money-quick button', { hasText: 'No' });
+      await post(inbox[0].id, 'Move the bakery to Eating out. OK?'); await no.waitFor();
+      let at = await middle(no); await page.mouse.move(at.x, at.y); await page.mouse.down(); await wait(1200); await page.mouse.up(); await wait(300);
+      assert.equal(inbox.length, 2, 'it began before its time');
+      at = await middle(no); await page.mouse.move(at.x, at.y); await page.mouse.down(); await wait(100);
+      await no.evaluate(e => { e.style.transform = 'translateY(-6px)'; }); await wait(200); await page.mouse.up(); await wait(300);
+      assert.equal(inbox.length, 2, 'it moved under the press');
+      await wait(1000); await no.click(); assert.equal((await sentAfter(3, 'an ordinary click')).text, 'No');
+      await s.context.close();
+    });
+
+    await check('an undelivered Yes cannot follow a No to the same question', async () => {
+      await anew(); const s = await open(phone), { page } = s, again = page.locator('.money-note button'); await page.locator('#money-bot').tap();
+      const ask = async text => { await s.write(text); await until(() => inbox.at(-1)?.text === text, 'sent'); const { id } = inbox.at(-1); await post(id, text + '? OK?'); await page.locator('.money-it p', { hasText: text + '? OK?' }).waitFor(); await wait(1200); return id; };
+      const chip = word => page.locator('.money-quick button', { hasText: word }).last();
+      const one = await ask('Move it'); accept = 500;
+      await chip('Yes').tap(); await again.waitFor(); await wait(1200);
+      await chip('No').tap(); await until(async () => (await page.locator('.money-note').count()) === 2, 'the No is not delivered either');
+      assert.equal(await again.count(), 1, 'only the last word can still go out');
+      accept = 200; const count = inbox.length; await wait(1200); await again.tap();
+      const sent = await sentAfter(count + 1, 'the No'); assert.deepEqual([sent.text, sent.answering], ['No', one]);
+      await wait(300); assert.equal(await again.count(), 0); assert.equal(await page.locator('.money-yes').count(), 0);
+      await ask('Move that'); accept = 500; await chip('Yes').tap(); await again.waitFor();
+      accept = 200; await s.write('no'); await until(() => inbox.at(-1).text === 'no', 'typed'); await until(async () => !(await again.count()), 'a typed no closes it too');
+      await page.reload(); await page.locator('#money-bot').tap(); await page.locator('.money-note').first().waitFor(); assert.equal(await again.count(), 0, 'after a reload too');
+      await ask('Move this'); accept = 500; await s.write('yes'); await again.waitFor(); accept = 200;
+      await post(inbox.findLast(m => m.text === 'Move this').id, 'Move something else? OK?'); await page.locator('.money-it p', { hasText: 'something else' }).waitFor({ timeout: 25000 });
+      assert.equal(await again.count(), 0, 'a typed yes does not reach a question that came after it');
       await s.context.close();
     });
 

@@ -280,6 +280,7 @@ function openComp(type) {
     folding?.cancel(); folding = null;
     ui.comp = true; ui.box = chat.length > 0; root.classList.add('money-picking'); el.comp.hidden = false;
     watch.observe(document.getElementById('stack-root'), { childList: true, subtree: true });
+    looking = setInterval(look, LOOK_MS);
     drawComp(true); mark(); Bot.place(); seen(); ask(true);
     if (moving()) el.comp.animate(fold(), { duration: 440, direction: 'reverse', easing: 'cubic-bezier(.8,0,.8,.2)' });
   }
@@ -298,7 +299,7 @@ function closeComp(focus = true) {
   const move = moving() ? el.comp.animate(fold(), { duration: 440, easing: EASE }) : null;
   const done = () => { if (folding === move && !ui.comp) { folding = null; el.comp.hidden = true; } };
   if (move) { folding = move; move.onfinish = done; setTimeout(done, 480); } else el.comp.hidden = true;
-  ui.comp = false; ui.used = false; picks = []; watch.disconnect(); root.classList.remove('money-picking');
+  clearInterval(looking); ui.comp = false; ui.used = false; picks = []; watch.disconnect(); root.classList.remove('money-picking');
   document.querySelectorAll('.money-hov').forEach(e => e.classList.remove('money-hov'));
   root.style.removeProperty('--money-pad'); mark(); Bot.place(); Bot.mood(); plan();
   if (focus) el.bot.focus({ preventScroll: true });
@@ -307,6 +308,36 @@ function closeComp(focus = true) {
 let redraw = 0;
 const watch = new MutationObserver(() => { cancelAnimationFrame(redraw); redraw = requestAnimationFrame(() => { if (ui.comp) mark(); }); });
 
+/* A tap that Money may act on counts only on a button that has stood still in view for STILL_MS. An answer can arrive just before the
+ * finger lands and put another question's Yes in that very place: a new button, a moved one and one scrolled by anybody begin anew.
+ * The press has to begin and to end on it; Enter on a focused button waits the same time. A tap that comes too early does nothing. */
+const STILL_MS = 700, LOOK_MS = 100;
+const still = new Map(); // button -> { at, since }: where it was seen last, and since when it has been there
+let looking = 0, looked = 0, press = null;
+function spot(b) {
+  const r = b.getBoundingClientRect(), box = el.log.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  if (document.hidden || !r.width || r.top < box.top - 1 || r.bottom > box.bottom + 1) return null;
+  return b.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+}
+const sameSpot = (a, b) => !!a && !!b && Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1;
+function look() {
+  const now = performance.now(), blind = now - looked > 4 * LOOK_MS; looked = now;
+  for (const [b, was] of still) {
+    if (!b.isConnected) { still.delete(b); continue; }
+    const at = spot(b);
+    if (blind || !sameSpot(at, was.at)) still.set(b, { at, since: now });
+  }
+}
+const steady = b => { const was = still.get(b), now = performance.now(); return !!was && now - looked <= 4 * LOOK_MS && now - was.since >= STILL_MS && sameSpot(spot(b), was.at); };
+function carefully(b, act) {
+  still.set(b, { at: null, since: performance.now() });
+  b.addEventListener('pointerdown', () => { press = { b, ok: steady(b) }; });
+  b.addEventListener('click', e => {
+    const p = press; press = null;
+    if (steady(b) && !(e.detail > 0 && p && (p.b !== b || !p.ok))) act();
+  });
+  return b;
+}
 const asksYes = m => !!m && m.who === 'money' && /\b(?:ok|okay|yes|confirm|shall i|should i|go ahead|correct|right)\b[^?]*\?\s*$/i.test(m.text);
 // Money's questions that still wait for a yes or a no. A tapped answer closes the one it names. A typed yes or no
 // closes a question only when it is the only one: with two open, Money asks which one is meant. Any other message closes none.
@@ -318,6 +349,17 @@ function questions() {
     else if (m.remote && ['sending', 'sent', 'answered', 'gone'].includes(m.state)) list = m.answering ? list.filter(q => q.to !== m.answering) : list.length === 1 && SAYS.test(m.text) ? [] : list;
   }
   return list;
+}
+// May this undelivered message still be sent? An answer only while it is the last word on a question that is as it was: nothing
+// from Money about it since, and no other answer to it, whatever became of that one. A typed yes or no names no question, so
+// it goes stale with anything new from Money as well.
+function canAgain(m) {
+  if (m.state !== 'failed' && m.state !== 'busy') return false;
+  const typed = !m.answering && SAYS.test(m.text);
+  if (!m.answering && !typed) return true;
+  const isAnswer = x => x.who !== 'money' && x.remote && (x.answering || SAYS.test(x.text));
+  return !chat.slice(chat.indexOf(m) + 1).some(x => (typed ? x.to || isAnswer(x) : x.to === m.answering || x.answering === m.answering))
+    && (typed || questions().some(q => q.to === m.answering));
 }
 function suggestions() {
   if (busy() || questions().length) return [];
@@ -345,13 +387,14 @@ function draw(m, before) {
   m.node = node; m.note = null;
   return node;
 }
+const signOf = m => noteOf(m) + (canAgain(m) ? '+' : '');
 function drawNote(m) {
-  const note = noteOf(m);
-  if (m.note === note) return;
-  m.note = note;
+  const note = noteOf(m), sign = signOf(m);
+  if (m.note === sign) return;
+  m.note = sign;
   m.node.querySelector('.money-note')?.remove();
   if (note) m.node.append(h('div', { class: 'money-note' }, h('span', {}, note),
-    (m.state === 'failed' || m.state === 'busy') && h('button', { type: 'button', on: () => { m.state = 'sending'; m.going = true; m.since = Date.now(); deliver(m); drawComp(); } }, 'Send again')));
+    canAgain(m) && carefully(h('button', { type: 'button' }, 'Send again'), () => { if (!canAgain(m)) return; m.state = 'sending'; m.going = true; m.since = Date.now(); deliver(m); drawComp(); })));
 }
 function drawComp(jump) {
   if (!ui.comp) return Bot.mood();
@@ -359,11 +402,17 @@ function drawComp(jump) {
   el.comp.setAttribute('aria-label', mine.name);
   el.handle.hidden = !chat.length; el.handle.setAttribute('aria-expanded', String(box)); el.handle.setAttribute('aria-label', box ? 'Hide the conversation' : 'Show the conversation');
   log.hidden = !box; log.setAttribute('aria-label', 'Conversation with ' + mine.name);
-  log.querySelectorAll('.money-wait, .money-quick').forEach(e => e.remove());
+  const asked = questions();
+  // The buttons of a question stay the same ones as long as it is open, so that a redraw does not take one from under a finger.
+  log.querySelectorAll('.money-wait, .money-quick').forEach(e => { if (!asked.some(q => q.chips === e)) e.remove(); });
   log.querySelectorAll('.money-line').forEach(e => { if (!chat.some(m => m.node === e)) e.remove(); });
   chat.forEach((m, i) => { if (!m.node?.isConnected) { log.append(draw(m, chat.slice(0, i))); if (!jump) m.node.classList.add('money-new'); } drawNote(m); });
-  for (const q of questions()) q.node.after(h('li', { class: 'money-quick', role: 'group', 'aria-label': 'Answer to: ' + q.text.slice(0, 80) },
-    ['Yes', 'No'].map(t => h('button', { type: 'button', class: t === 'Yes' ? 'money-yes' : '', on: () => say(t, q.to) }, t))));
+  for (const q of asked) {
+    q.chips ||= h('li', { class: 'money-quick', role: 'group', 'aria-label': 'Answer to: ' + q.text.slice(0, 80) }, ['Yes', 'No'].map(t =>
+      carefully(h('button', { type: 'button', class: t === 'Yes' ? 'money-yes' : '' }, t), () => { if (questions().includes(q)) say(t, q.to); })));
+    for (const b of q.chips.children) if (!still.has(b)) still.set(b, { at: null, since: performance.now() });
+    if (q.node.nextSibling !== q.chips) q.node.after(q.chips);
+  }
   if (busy()) log.append(h('li', { class: 'money-line money-it money-wait', 'aria-hidden': 'true' }, h('span', { class: 'money-dots' }, h('i'), h('i'), h('i'))));
   const quick = suggestions().map(t => h('button', { type: 'button', on: () => say(t) }, t));
   if (box && quick.length) log.append(h('li', { class: 'money-quick', role: 'group', 'aria-label': 'Suggestions' }, quick));
@@ -375,15 +424,20 @@ function drawComp(jump) {
   el.who.dataset.who = mine.who; el.whoMark.textContent = PEOPLE[mine.who][0];
   el.who.setAttribute('aria-label', PEOPLE[mine.who] + ' is writing. Switch to ' + (mine.who === 'dale' ? 'Amanda' : 'Dale'));
   el.msg.placeholder = hint(); el.msg.setAttribute('aria-label', 'Message to ' + mine.name); ready();
-  log.scrollTop = log.scrollHeight;
+  toEnd();
   const h1 = tall(); pad();
   if (!jump && h0 && Math.abs(h1 - h0) > 1 && moving()) {
     el.comp.animate([{ height: h0 + 'px' }, { height: h1 + 'px' }], { duration: 300, easing: EASE });
-    const t = performance.now(), follow = () => { log.scrollTop = log.scrollHeight; if (performance.now() - t < 330) requestAnimationFrame(follow); };
+    const t = performance.now(), follow = () => { toEnd(); if (performance.now() - t < 330) requestAnimationFrame(follow); };
     if (box) follow();
   }
   Bot.mood();
 }
+// To the newest line, but never while a finger is on the conversation: then as soon as it has gone.
+let finger = false, missed = false;
+function toEnd() { if (finger) missed = true; else el.log.scrollTop = el.log.scrollHeight; }
+el.log.addEventListener('pointerdown', () => { finger = true; });
+for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => { if (finger && missed) setTimeout(toEnd, 60); finger = missed = false; }, true);
 // How tall the bar is once every movement has ended: never more than half of what is visible.
 const tall = () => Math.min(el.stage.offsetHeight / 2, [...el.comp.children].reduce((t, e) => t + (e === el.log ? (e.hidden ? 0 : e.scrollHeight) : e.offsetHeight), 0));
 const pad = () => { if (ui.comp) root.style.setProperty('--money-pad', tall() + 44 + 'px'); };
@@ -483,7 +537,7 @@ async function ask(soon) {
     else if (r.status === 200) take(await r.json());
   } catch { /* the next time */ }
   asking = false; plan(); Bot.mood();
-  if (el.comp.querySelector('.money-wait') && !busy() || chat.some(m => m.node && noteOf(m) !== m.note)) drawComp();
+  if (el.comp.querySelector('.money-wait') && !busy() || chat.some(m => m.node && signOf(m) !== m.note)) drawComp();
 }
 function take({ mark: now, messages }) {
   const first = !seenMark, another = !first && now.split('.')[0] !== seenMark.split('.')[0];
