@@ -358,7 +358,7 @@
     const labels = [];
     for (const r of item.alsoCounted) if (r && typeof r.countedInLabel === 'string' && !labels.includes(r.countedInLabel)) labels.push(r.countedInLabel);
     return labels.map(label => {
-      const list = transactionList(item.alsoCounted.filter(r => r && r.countedInLabel === label), budgetPayee);
+      const list = transactionList(item.alsoCounted.filter(r => r && r.countedInLabel === label), budgetName);
       return list ? '<h3 class="stack-sheet-txh">' + esc('Also counted in ' + label) + '</h3>' + list : '';
     }).join('');
   }
@@ -369,18 +369,17 @@
   // shows a list that disagrees with the figure) and Spent is proven for this exact period: not a saved close (its
   // recon is borrowed from today's recomputed row), nothing withheld, not a projected period. Otherwise nothing, with
   // no explanation. Newest first (display order of rows Forecast already assigned, not categorisation); name, date
-  // and amount as published. The category sheet uses the ledger payee, then the original bank text.
+  // and amount as published. A purchase is named by DisplayName: what was bought, else the ledger payee, else the bank text.
   function budgetTransactionsHtml(item, v) {
     if (!v || v.capturedClose || item.reconMatchesSpent !== true || item.withheldReason || item.projected === true) return '';
-    return transactionList(item.recon, budgetPayee);
+    return transactionList(item.recon, budgetName);
   }
 
-  function budgetPayee(tx) {
-    const payee = typeof tx.displayedPayee === 'string' ? tx.displayedPayee.trim() : '';
+  function budgetName(tx) {
     // A linked refund shows its signed amount and only its published payee.
-    if (tx.amount < 0) return payee;
-    const original = typeof tx.originalMerchant === 'string' ? tx.originalMerchant.trim() : '';
-    return payee || original || '—';
+    if (tx.amount < 0) return typeof tx.displayedPayee === 'string' ? tx.displayedPayee.trim() : '';
+    const label = window.DisplayName.displayName(tx, '—');
+    return label;
   }
 
   function transactionList(recon, name) {

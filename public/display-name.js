@@ -2,9 +2,9 @@
 /* The one place that decides what name a purchase is shown under.
  *
  * Display only. A transaction whose sanitized row carries `displayedNote`
- * (the bounded text of a Lunch Money note line that starts "item:", built by
- * displayedItemNote in scripts/provider-observe.js) is shown by that item text
- * instead of the bank payee. Every other row is shown exactly as before.
+ * (the bounded text of a Lunch Money note line that starts "item:" or "PayPal:",
+ * built by displayedItemNote in scripts/provider-observe.js) is shown by that item
+ * text instead of the bank payee. Every other row is shown exactly as before.
  *
  * Never an input to matching. Bill and subscription matching, classifiers and
  * Forecast keep reading `displayedPayee` / `originalMerchant`; this function
@@ -27,9 +27,11 @@
   }
   // The item text alone, or '' when the row has none.
   // CORE1-r4 R11 (N1): the item label only, cut at the first " (" that begins an owner-decision note ("(owner decision ...").
+  // #2739: a "(receipt ...)" or "(PayPal receipt ...)" that ends it is left out too. displayedItemNote cuts the same two.
   const label = text => {
     const decision = text.search(/ \((?=\s*owner[\s-]+decision\b)/i);
-    return decision >= 0 ? text.slice(0, decision).trim() : text;
+    return (decision >= 0 ? text.slice(0, decision) : text)
+      .replace(/(?:\s*\(\s*(?:paypal\s+)?receipt\b[^()]*\)?)+\s*$/i, '').trim();
   };
   function itemName(tx) {
     return tx && typeof tx === 'object' ? cap(label(clean(tx.displayedNote))) : '';

@@ -483,6 +483,17 @@ test('N2 whitelist carries only independent Budget-page facts through configured
     'retained view cannot be recomputed');
 });
 
+test('N2 names a category purchase by what was bought (#2739)', async () => {
+  const x = independentFactsInput();
+  const purchase = x.opts.currentPeriodActuals.transactions.find(tx => tx.id === 'food-1');
+  const shown = async () => textOf(rawBlock(await loadStackPage({
+    data: independentFactsServed(x, UNAVAILABLE('pin-unavailable')), periods: periods() }), 'waterfall'));
+  const payee = await shown();
+  assert.match(payee, /Invented grocer/);
+  purchase.displayedNote = 'Garden Hose (receipt 2031-03-05)';
+  assert.equal(await shown(), payee.replace('Invented grocer', 'Garden Hose'), 'the item text, and nothing else, differs');
+});
+
 test('N2 withholds category Spent when it would include a pending estimate', async () => {
   const x = independentFactsInput();
   const pending = x.opts.currentPeriodActuals.transactions.find(tx => tx.id === 'food-1');

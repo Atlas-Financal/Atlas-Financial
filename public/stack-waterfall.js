@@ -334,6 +334,11 @@
   function settlementFactsHtml(facts) {
     const price = amount => escape(exactMoney(amount));
     const date = day => '<time datetime="' + escape(day) + '">' + escape(day) + '</time>';
+    // #2739: what was bought, else the payee, as in the category's own sheet.
+    const purchaseName = tx => {
+      const label = globalThis.DisplayName.displayName(tx, tx.payee);
+      return label;
+    };
     const categories = facts.categories.length ? '<h3>Budget categories</h3>'
       + facts.categories.map(category => '<details data-settlement-independent-category><summary>'
         + escape(category.label) + (category.spent == null ? '' : ' · Spent ' + price(category.spent))
@@ -341,7 +346,7 @@
         // CORE1-r4 R10b (L3, owner decision): newest first; one day keeps its order.
         + category.transactions.map((tx, i) => ({ tx, i, d: String(tx && tx.date || '') }))
           .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : a.i - b.i)).map(entry => entry.tx)
-          .map(tx => '<p>' + date(tx.date) + ' ' + escape(tx.payee)
+          .map(tx => '<p>' + date(tx.date) + ' ' + escape(purchaseName(tx))
           + ' ' + price(tx.amount) + '</p>').join('') + '</details>').join('') : '';
     return '<section class="stack-waterfall"><p>Settlement evidence unavailable.</p>'
       + '<p>Available items for ' + escape(globalThis.StackBlocks.rangeLabel(facts)) + '</p>'
