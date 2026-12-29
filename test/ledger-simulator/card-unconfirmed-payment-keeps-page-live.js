@@ -88,10 +88,7 @@ async function proveCardUnconfirmedPaymentKeepsPageLive() {
     // -6,370.05, 2.11 low: such a credit leaves the card's spending unread.
     ['an unknown credit purpose beside it', [debit(2, BIG), { ...receipt(5, 'card', 3000), payee: 'REFUND SOMETHING', label: 'Refund' }], -637005],
     // 1,632.06 - 8,000.07: the receipt of 8,000.00 does not match the debit.
-    ['an unknown payment source beside it', [debit(2, BIG + 7), receipt(5, 'card', BIG)], -636801],
-    // 1,632.06 - 8,000.00 - 10.00: the Weekly-account debit is unidentified too.
-    ['a Weekly-account debit', [debit(2, BIG), { id: 6, key: 'weekly', cents: 1000, label: 'Payment, Transfer',
-      payee: 'ZZ123 TFR-TO C/C', when: START, sync: START }], -637794]]) {
+    ['an unknown payment source beside it', [debit(2, BIG + 7), receipt(5, 'card', BIG)], -636801]]) {
     const r = await read(rows);
     assert.equal(r.coverage.status, 'unavailable', `#2250 ${name}: still withheld`);
     assert.ok(r.codes.includes('coverage-bills-backing-unconfirmed'), `#2250 ${name}: the backing refusal stays`);
@@ -100,6 +97,17 @@ async function proveCardUnconfirmedPaymentKeepsPageLive() {
     assert.equal(r.surplus.trust, 'estimated', `D224 ${name}: Surplus is an estimate`);
     assert.deepEqual(r.permission, noPermission, `D224 ${name}: no spending permission`);
   }
+  // #2518: an unidentified debit on the Weekly account is the same estimate as one on Bills (Amendment 3.3), so it no longer holds the
+  // card coverage. 1,632.06 - 8,000.00 - 10.00 = -6,377.94, as before, and still no spending permission.
+  const weeklyDebit = await read([debit(2, BIG), { id: 6, key: 'weekly', cents: 1000, label: 'Payment, Transfer',
+    payee: 'ZZ123 TFR-TO C/C', when: START, sync: START }]);
+  assert.equal(weeklyDebit.coverage.status, 'ready', '#2518 a Weekly-account debit: coverage is published');
+  assert.equal(weeklyDebit.coverage.trust, 'estimated', '#2518 a Weekly-account debit: coverage is an estimate');
+  assert.deepEqual(weeklyDebit.codes, [], '#2518 a Weekly-account debit: no issue code remains');
+  assert.equal(weeklyDebit.unavailable, false, '#2518 a Weekly-account debit: no card hold');
+  assert.equal(cents(weeklyDebit.surplus && weeklyDebit.surplus.amount), -637794, 'D224 a Weekly-account debit: Surplus');
+  assert.equal(weeklyDebit.surplus.trust, 'estimated', 'D224 a Weekly-account debit: Surplus is an estimate');
+  assert.deepEqual(weeklyDebit.permission, noPermission, 'D224 a Weekly-account debit: no spending permission');
   // Still a real gap: a credit into Weekly from an unknown card. The card coverage is refused, and with no earlier
   // reliable picture an unidentified credit leaves Surplus withheld (R43).
   // Named limit, not the rule: amendment 3.3 says one unsorted item does not withhold Surplus. When a credit into Weekly
