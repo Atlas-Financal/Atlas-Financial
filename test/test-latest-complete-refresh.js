@@ -87,7 +87,6 @@ eq(JSON.stringify(unsafeAttempt.liveOverlay.retainedRefresh).includes('SYNTHETIC
 const BLOCKS = ['timeline', 'waterfall', 'cards', 'credit', 'sheet'];
 const everything = stack => stack.document.__root.innerHTML + BLOCKS.map(b => stack.blockHtml(b)).join('');
 const updatedLine = stack => stack.document.__root.querySelector('[data-stack-updated]').textContent;
-const cashControls = stack => stack.document.__root.querySelector('[data-stack-cash-info]').innerHTML;
 const renderStack = async data => {
   const stack = await loadStackPage({ data });
   eq([stack.status(), stack.errors.length], ['rendered', 0], 'the Stack page renders (it is not blank and did not fall back)');
@@ -133,14 +132,12 @@ async function pageProof() {
     eq(updatedLine(syncStack), 'Aug 18, 11:30 a.m.', label + ': with the sync instant known, the line carries its date and hour');
     eq(updatedLine(noSyncRetained), 'Aug 20, 11 a.m.', label + ': without it, the retained cohort\'s own complete-observation instant dates the view, so a dated view is never shown without a line');
     eq(syncAll, noSyncAll, label + ': only the Last updated line differs; every other byte the Stack prints is unchanged');
-    yes(cashControls(syncStack).includes('Cash forecast, dated balance and bills'), label + ': the dated balance disclosure stays');
     yes(!syncAll.includes('Available to fund now'), label + ': retained funding not claimed as now');
   }
   const heldStack = await renderStack(dated);
   const heldAll = everything(heldStack);
   yes(!NO_BANNER.test(heldAll), 'actual Budget path shows the retained state with no banner');
   eq(updatedLine(heldStack), 'Aug 20, 11 a.m.','original household date and hour shown: the small Last updated line dates the retained figures');
-  yes(cashControls(heldStack).includes('Cash forecast, dated balance and bills'), 'Budget balance disclosure dated');
   yes(!heldAll.includes('Available to fund now'), 'retained funding not claimed as now');
   const chip = heldStack.sandbox.formatSiteAsOfChip(dated, null);
   yes(chip.includes('latest complete refresh') && chip.includes('Aug 20, 2026') && !chip.includes('live Lunch Money overlay'), 'site chip dates retained data rather than live chrome');

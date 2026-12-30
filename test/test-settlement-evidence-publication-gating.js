@@ -466,12 +466,7 @@ test('N2 whitelist carries only independent Budget-page facts through configured
   assert.doesNotMatch(budget, /Left|Over|Reserve|data-progress|data-stack-sheet/);
   assert.equal(textOf(rawBlock(held, 'credit')), '');
   assert.equal(held.context(), null, 'no full recommendation leaked into the ordinary Stack blocks');
-  const cashControl = page => page.document.__root.querySelector('[data-stack-cash-info]');
-  assert.equal(cashControl(held).hidden, true);
-  assert.equal(cashControl(held).innerHTML, '');
   restageWith(partial, UNAVAILABLE('pin-unavailable'));
-  assert.equal(cashControl(partial).hidden, true);
-  assert.equal(cashControl(partial).innerHTML, '', 'the prior cash disclosure is removed, not merely hidden');
   assert.deepEqual(blocksOf(partial), blocksOf(held));
   restageWith(partial, QUALIFIED());
   assertPublished(partial, 'qualified again in the same tab');

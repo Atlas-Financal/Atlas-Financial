@@ -1,9 +1,8 @@
 {
  "mode": "module",
  "reason": "registers callbacks the capture never invokes, not modelled by the state matrix",
- "sha256": "47df7eb2e6efc8de767795bc98f472254d34ea72df2320a91211e7787bfc6715",
+ "sha256": "06916332589b174380cf31af08b703bad12061df103659c2e68dbf91d40e8711",
  "deferred": [
-  "document-listener:atlas-page-dated",
   "document-listener:input",
   "document-listener:submit",
   "listener:error",
