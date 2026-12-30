@@ -162,6 +162,18 @@ const until = async (test, label, ms = 8000) => { const end = Date.now() + ms; w
       await page.touchscreen.tap(b.x - 2, b.y + 18); await until(async () => !(await s.on(sheet)), 'closed from its margin');
       await done(s);
     });
+    await check('the top holds the refresh with its time and, at the far right, Now; no info button and no panel behind it', async () => {
+      const s = await open(), { page } = s;
+      const controls = () => page.locator('.stack-top button').evaluateAll(list => list.filter(b => b.getClientRects().length).map(b => b.getAttribute('aria-label') || b.textContent.trim()));
+      assert.deepEqual(await controls(), ['Refresh']);
+      await page.locator('[data-stack-period]').nth(3).tap(); await page.locator('[data-stack-now]').waitFor(); assert.deepEqual(await controls(), ['Refresh', 'Now']);
+      const right = sel => page.locator(sel).first().evaluate(e => Math.round(e.getBoundingClientRect().right));
+      assert.equal(await right('[data-stack-now]'), await right('.stack-wf-block'), 'in line with the card below it');
+      assert.equal(await page.locator('[data-stack-cash-info], [data-budget-cash-how], .stack-cash-evidence').count(), 0);
+      assert.doesNotMatch(await page.locator('#stack-root').textContent(), /Back to overview|Money available|Cash until payday/);
+      await done(s);
+    });
+
     await check('a finger on the writing bar does not move the page behind it', async () => {
       const s = await open(), { page } = s, y = () => page.evaluate(() => Math.round(scrollY));
       await page.evaluate(() => window.scrollTo({ top: 120, behavior: 'instant' })); await page.locator('#money-bot').tap(); await wait(200);

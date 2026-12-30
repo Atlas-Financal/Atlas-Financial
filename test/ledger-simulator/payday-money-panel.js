@@ -6,6 +6,8 @@ const path = require('node:path');
 const { loadStackPage } = require('../lib/budget-page-harness');
 const { bankReading, serve, IDENTITY, IDENTITY_RULES, YESTERDAY, PAYDAY } = require('./payday-previous-day-budget');
 
+// The panel that printed this is gone from the page (Dale, 2026-12-29). What Forecast publishes for it stays: the bills still
+// to pay, from the running period while the bank is a day behind, else from the payday allocation.
 async function provePaydayMoneyPanel() {
   // The old bill has a matching posted debit on all three reads. The only
   // bill in the new period is due on payday and has no matching debit.
@@ -25,10 +27,11 @@ async function provePaydayMoneyPanel() {
       assert.equal(observation.qualified, true);
       const page = await loadStackPage({ data });
       assert.equal(page.status(), 'rendered');
-      const panel = page.document.__root.querySelector('#stack-budget-today-evidence').innerHTML;
-      const headline = panel.match(/<h3>Bills & required minimums<\/h3><span class="instruction-amount">(\$[\d,.]+)/);
-      assert.equal(headline?.[1], expected,
-        `#1870: the money panel on ${requestDay} with bank stock dated ${evidenceDay} shows the active bill requirement`);
+      const { currentPeriodAction: action, payPeriodViews: views, paydayAllocation } = page.context().recommendation;
+      const running = views.find(row => row.timelineRole === 'current' && row.start === action.periodStart);
+      const required = action.scheduledActionsOnly === true ? running.remainingBills : paydayAllocation.obligations.wanted;
+      assert.equal('$' + required.toFixed(2), expected,
+        `#1870: ${requestDay} with bank stock dated ${evidenceDay} publishes the active bill requirement`);
     }
   } finally {
     fs.readFileSync = originalRead;
@@ -38,7 +41,7 @@ async function provePaydayMoneyPanel() {
 module.exports = { provePaydayMoneyPanel };
 
 if (require.main === module) {
-  provePaydayMoneyPanel().then(() => console.log('PASS payday money panel (#1870)'), error => {
+  provePaydayMoneyPanel().then(() => console.log('PASS payday bill requirement (#1870)'), error => {
     console.error(error);
     process.exitCode = 1;
   });
