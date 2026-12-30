@@ -187,8 +187,8 @@ test('A1+A2 store seam: identical identity decisions on vs off + monotonic integ
     if (name === 'slow-restore') {
       // Attestation arrives while slow worker is still validating (stashed-pending-restore -> stashed-applied).
       store.attestRestore(CONTEXT, '731001', () => true);
-      const deadline = Date.now() + 3000;
-      while (Date.now() < deadline && !observations.readClearDisplay(CONTEXT)) {
+      // Until the store says how the restore ended, however slow the machine is; its own validation limit bounds that.
+      while (!lines.some(line => line.type === 'retained-picture')) {
         await new Promise(resolve => setTimeout(resolve, 20));
       }
     } else if (name === 'wrong-household') {

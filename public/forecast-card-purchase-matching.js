@@ -1501,6 +1501,13 @@
       // this walk changes none of them any more (it writes only `covered` and `refunded` on its own rows).
       const sorted = new Map(), sortOf = row => sorted.get(row.ref)
         || sorted.set(row.ref, classifyCurrentPeriodTransaction(byRef.get(row.ref) || {}, plan, { packet })).get(row.ref);
+      // Every card asks for the credits of the same period: one scan of the rows shares them all out.
+      const creditShares = new Map();
+      const creditSharesOf = (start, running) => {
+        const key = start + (running ? '|running' : '');
+        if (!creditShares.has(key)) creditShares.set(key, new Map());
+        return creditShares.get(key);
+      };
       const ordinaryPurchase = row => byRef.get(row.ref)?.pending === false && byRef.get(row.ref).savingsPostingEvidence === 'posted' && inBudget(row);
       const inBudget = row => {
         const tx = byRef.get(row.ref);
@@ -1833,7 +1840,7 @@
             && inBudget(row) && !period.purchases.some(posted => mayBeCopy(posted, row))).reduce((sum, row) => sum + savingsCents(row.amount), 0);
           // A refund without a ledger group that the Budget takes off its category makes these purchases cost Bills that much less, here too.
           const refundTaken = purposeUnconfirmed.filter(leg => leg.account === account).reduce((sum, leg) => sum + (savingsCents(ownerCategoryCreditShare(
-            leg.tx, packet, plan, {}, start, running ? asOf : spendingCycle(plan, start).end)?.matched) || 0), 0);
+            leg.tx, packet, plan, {}, start, running ? asOf : spendingCycle(plan, start).end, creditSharesOf(start, running))?.matched) || 0), 0);
           const budgetRefund = purchased > 0 ? Math.min(refundTaken, purchased + pendingBought) : 0;
           // One with a group, or of a goal, takes its own cents off what it gave back, before a payment or after it (a pay-down card: downCleared below).
           const givenBack = goal => (everyday ? [...period.refunds, ...goalReturns.filter(leg => leg.account === account && periodOf(leg.tx.date) === start)] : [])

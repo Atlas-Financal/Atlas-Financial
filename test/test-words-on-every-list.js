@@ -7,7 +7,7 @@
  *   2. a card's list: the item of the note, also for a purchase that pays a bill;
  *   3. money back in a category says who sent it, by its note or else by the payee;
  *   4. a transfer between own accounts and a paid bill are no payments to a card: they are neither in the heading's paid side, which is
- *      the sum of what stands below it, nor under "Unassigned payments", where an e-transfer is called so and only a debit that nothing
+ *      the sum of what stands below it, nor under "Unknown card", where an e-transfer is called so and only a debit that nothing
  *      names otherwise is a "Card payment". What Surplus reads of them stays.
  * `node test/test-words-on-every-list.js` */
 const assert = require('node:assert/strict');
@@ -55,7 +55,7 @@ function added() {
 
   const bills = new Map([...page.blockHtml('cards').matchAll(/<li class="sc-row sc-acct[^>]*>.*?<b class="sc-n">(.*?)<\/b>.*?<span class="sc-a[^>]*>([^<]*)</g)].map(m => [m[2], text(m[1])]));
   assert.deepEqual(['$15', '$16', '$17', '$18', '$85', '$51', '+$53', '$54', '$1,300'].map(amount => bills.get(amount)),
-    ['Garden Hose', 'Corner Books', 'PayPal *', 'Invented Grocer', 'Fibre for the cabin', 'To Weekly', 'From Savings', 'Transfer', 'Invented mortgage']);
+    ['Garden Hose', 'Corner Books', 'PayPal *', 'Invented Grocer', 'Fibre for the cabin', 'To Weekly', 'From Savings', 'Transfer *', 'Invented mortgage']);
   console.log('PASS 1. the Bills account');
 
   const lines = sheet => new Map([...page.sandbox.StackSheet.html(ctx, sheet).matchAll(/stack-sheet-txl">(.*?)<\/span><span class="stack-sheet-txa[^>]*>([^<]*)</g)].map(m => [m[2], text(m[1])]));
@@ -69,7 +69,7 @@ function added() {
   console.log('PASS 3. money back');
 
   const unassigned = page.blockHtml('credit').split('data-stack-unconfirmed-payments')[1].match(/<p>.*?<\/p>/g).map(line => line.replace(/<[^>]*>/g, ''));
-  assert.deepEqual(unassigned.sort(), ['Oct 4 \u00b7 Card payment $63', 'Oct 4 \u00b7 E-transfer $61']);
+  assert.deepEqual(unassigned.sort(), ['Oct 4 \u00b7 Card payment\u00a0* $63', 'Oct 4 \u00b7 E-transfer $61']);
   const credit = ctx.recommendation.payPeriodViews.find(v => v.role === 'active').stackSummary.credit, cents = v => Math.round(v * 100);
   const rowsPaid = credit.lines.reduce((sum, line) => sum + cents(line.creditRow.paid), 0);
   assert.equal(cents(credit.totals.rowTotals.paid), rowsPaid + 12400, 'the heading: the rows, and the two that may be for a card');

@@ -56,9 +56,10 @@ function claimProcessWarmUp() { if (processWarmUpStarted) return false; processW
 function createApplication(options = {}) {
 const environment = options.env || process.env;
 const baseSource = options.baseSource;
-// #818: captured period history for the browser's /data.json only. Read whenever the archive is configured, also
+// #818: captured period history for the browser's /data.json and the assistant's packet (#2810). Read whenever the archive is configured, also
 // while ATLAS_PERIOD_HISTORY_CAPTURE holds every write; attach() never throws or waits on the store.
-const periodHistoryRead = require('./scripts/period-history-read.js').create({ env: environment });
+const periodHistoryRead = require('./scripts/period-history-read.js').create({ env: environment,
+  onFirstRead() { pageAnswer.prepare(); } }); // an answer made without the saved periods is none to this page's question
 const preactivationOnly = options[PREACTIVATION_BOOT] === true;
 if (preactivationOnly && Object.hasOwn(options, 'settlement')) throw new TypeError('sealed preactivation rejects settlement dependencies');
 
@@ -258,6 +259,9 @@ function assistantHttpGuard(req, res) {
   return false;
 }
 async function buildCurrentAssistantPacket(req, res) {
+  // One heavy job at a time (#2805): during a save the last packet answers, dated, and no reading begins.
+  const kept = await PacketWorker.duringSave();
+  if (kept) return kept;
   // Capture the serve lifecycle result so the packet can publish its bounded
   // source-check receipt (metadata.sourceCheck). attemptedAt is the serve
   // COMPLETION time — when this read's serve settled — never the provider
@@ -265,9 +269,11 @@ async function buildCurrentAssistantPacket(req, res) {
   // off/fixture modes no check ever fires and the receipt projects its
   // explicit unavailable form.
   let capturedCheck = null;
-  const served = await servedAtlasData(req, res, {
+  // The saved pay periods, as the page gets them (#2810): both say the same Surplus. It starts no reading of the archive, which a save
+  // may want now.
+  const served = periodHistoryRead.withHistory(await servedAtlasData(req, res, {
     onCheck(check) { capturedCheck = check; },
-  });
+  }), { deferRefresh: true });
   const packet = await PacketWorker.build({
     data: served,
     env: environment,
@@ -481,6 +487,7 @@ app.get('/assistant/current', async (req, res) => {
     res.json(await buildCurrentAssistantPacket(req, res));
   } catch (err) {
     console.error('assistant packet could not be built:', err.message);
+    if (err.code === 'live-refresh-busy' && !res.destroyed) res.set('Retry-After', '60');
     if (!res.destroyed) res.status(err.code?.startsWith('live-refresh-') ? 503 : 500).json({ error: 'assistant unavailable' });
   }
 });

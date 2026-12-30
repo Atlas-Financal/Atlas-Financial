@@ -118,7 +118,7 @@ async function open(browser, { width = 390, theme = 'light', force = false } = {
   return { page, errors };
 }
 // Spent 150 + 250 = 400; the pending $12.50 is listed and not yet spent.
-const SHEET = /^Credit · .*Blue Visa Spent \$400 Paid back \$400 Still owing \$0 Transactions Aug 19 Pending Cafe \$12\.50 Aug 18 Payment - thank you Card-side receipt \+\$400 Aug 14 Hardware Shop \$250 Aug 11 Corner Grocer \$150$/;
+const SHEET = /^Credit · .*Blue Visa Spent \$400 Paid back \$400 Still owing \$0 Transactions Aug 19 Pending Cafe \$12\.50 Aug 18 Payment - thank you \+\$400 Aug 14 Hardware Shop \$250 Aug 11 Corner Grocer \$150$/;
 const settle = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g, ' ').trim());
 

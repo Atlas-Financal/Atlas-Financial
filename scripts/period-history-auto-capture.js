@@ -183,7 +183,7 @@ async function runOnce({ canonical, env, period, windowStart, known, readShared,
       const accountId = check.householdAccountId ?? known.scope?.accountId;
       const local = known.scope?.accountId && known.scope.accountId !== accountId ? { end: period.end, refs: [], unseen: true } : known;
       const purchaseKnowledge = { ...local, period, ...(known.scope ? { scope: { ...known.scope, accountId } } : {}) };
-      const waits = check.data ? Memory.closeGap(purchaseKnowledge, Memory.closeReading(check.data), shared) : 'unseen';
+      const waits = check.data ? Memory.closeGap(purchaseKnowledge, Memory.closeReading(check.data, check.purchaseSeals), shared) : 'unseen';
       if (Capture.mustWait(waits, rows)) {
         return { closing: 'history-closing-incomplete', provider: true };
       }

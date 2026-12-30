@@ -4,6 +4,7 @@
 // contains totals, not identities. Never try to infer membership from a
 // difference between totals. Only anonymous category figures leave here.
 const { isDeepStrictEqual } = require('node:util');
+const SplitPurchase = require('./split-purchase');
 
 function indexBy(items, key) {
   const out = new Map();
@@ -159,9 +160,22 @@ function purchaseKey(account, date, merchant, amount) {
 // it, the last one before it came; then the last that counted it, the first where one came later, and its reference. Those of the first read stay in the sums, later ones are out of them (finishedReads).
 // What each card bought follows the same purchases: its posted rows, its holds, and the ones that are only missing.
 // A row without a bank record of its own stays in its category's figure and is not followed.
+// A purchase that was split goes on as its parts, and parts as the purchase when the split is undone (`there`: split-purchase.js replaced):
+// the same money, counted by the close or not as the purchase was.
+function regrouped(prior, there) {
+  const gone = prior && there ? [...there].filter(([ref]) => prior.has(ref)) : [];
+  if (!gone.length) return prior;
+  const out = new Map(prior);
+  for (const [ref, place] of gone) {
+    const { gone: since, ...row } = prior.get(ref);
+    out.delete(ref);
+    for (const [other, , cents] of place) if (!prior.has(other)) out.set(other, { ...row, cents });
+  }
+  return out;
+}
 const HOLD_WAIT_MS = 3 * 24 * 60 * 60 * 1000;
-function wholeRead(previous, next) {
-  const byId = indexBy(next.transactions, tx => tx.id), prior = previous?.ledger, ledger = new Map(), sums = new Map(), fresh = new Set();
+function wholeRead(previous, next, there) {
+  const byId = indexBy(next.transactions, tx => tx.id), prior = regrouped(previous?.ledger, there), ledger = new Map(), sums = new Map(), fresh = new Set();
   const labels = new Map((previous?.read.rows || []).concat((next.whole?.rows || []).map(row => [row.id, 0, row.label])).map(([id, , label]) => [id, label]));
   for (const { id, spent, entries } of next.whole?.rows || []) {
     let rest = Math.round(spent * 100);
@@ -223,7 +237,8 @@ function wholeInputs({ whole, transactions, byRef, checkedAt, asOf }) {
 function follow(budget, saved) {
   if (!budget.latest || saved?.householdAccountId !== budget.householdAccountId || !isDeepStrictEqual(saved.context, budget.context)) return null;
   const theirs = followed(saved, budget);
-  return theirs && theirs.read.base !== budget.whole?.read.base ? wholeRead(theirs, budget.latest) : null;
+  return theirs && theirs.read.base !== budget.whole?.read.base
+    ? wholeRead(theirs, budget.latest, SplitPurchase.replaced(budget.latest.purchaseSeals, [saved.purchaseSeals].filter(Boolean))) : null;
 }
 
 function advance(previous, display, activity, payload, kept) {
@@ -233,11 +248,13 @@ function advance(previous, display, activity, payload, kept) {
   const same = previous?.householdAccountId === householdAccountId && isDeepStrictEqual(previous.context, context);
   const next = read(data, activity, payload);
   if (!next) return same ? previous : null;
+  const there = SplitPurchase.replaced(display.purchaseSeals, [kept?.purchaseSeals].filter(Boolean));
+  const inputs = () => ({ ...wholeInputs(next), ...(display.purchaseSeals ? { purchaseSeals: display.purchaseSeals } : {}) });
   if (!same || previous.start !== next.start || previous.end !== next.end) {
     const { start, end, budget, balances, asOf } = next, known = followed(kept, next);
     return { context, householdAccountId, start, end, checkedAt,
       base: { start, end, budget, balances, asOf, checkedAt, transfer: next.transfer, proof: pendingProof(budget, payload, start) },
-      seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map(), whole: wholeRead(known, next), latest: known ? null : wholeInputs(next),
+      seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map(), whole: wholeRead(known, next, there), latest: known ? null : inputs(),
       older: next.older.map(row => ({ start: row.start, end: row.end, read: wholeRead(null, { ...next, whole: row.whole }).read })) };
   }
   if (!(Date.parse(checkedAt) > Date.parse(previous.checkedAt))) return previous;
@@ -315,7 +332,7 @@ function advance(previous, display, activity, payload, kept) {
   const seen = new Set(previous.seen);
   for (const ref of next.byRef.keys()) if (!lateHolds.has(ref)) seen.add(ref);
   return { ...previous, seen, purchases: purchaseKeys(next, previous.purchases, lateHolds), verified, review, checkedAt,
-    whole: wholeRead(previous.whole, next), latest: previous.latest ? wholeInputs(next) : null };
+    whole: wholeRead(previous.whole, next, there), latest: previous.latest ? inputs() : null };
 }
 
 module.exports = { advance, follow };

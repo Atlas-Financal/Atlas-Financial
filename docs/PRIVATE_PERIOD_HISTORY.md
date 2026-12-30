@@ -453,6 +453,9 @@ public output.
   process already holds is never replaced. It carries no evidence, so it never
   replays and is never fresh: it is dated display, shown with its own "Last
   updated" date.
+  The page shows it only while the pay period it was read in still runs and in
+  the first four days of the next one (#2811); an older one stays in memory and
+  is not shown.
 - **Identity**: it is never loaded or written in demo mode, and the demo server refuses to start with either key present. The saved text is stamped `source: live` and carries the account map and category mapping it was computed under; at boot it is installed only if those equal this process's own. Even then it is not served until a current read confirms the same household account; a different account drops it for good. Anything that cannot be confirmed is ignored (memory-only).
 - **Failure**: switch off, no URL, no table, the database down, the one archive
   session busy, or a missing, corrupt, foreign or oversized row all leave the
@@ -686,6 +689,12 @@ write to the archive and the saved picture, but not this read. Exactly `hold`
 blocks this read too: every past period is then shown as unavailable.
 The server starts one such read as it starts to listen, before anything else
 needs the archive, so that the first page after a restart has them (#2557).
+If that read fails, for instance because the server that goes away still holds
+the one connection, it asks again by itself, four times a minute for five
+minutes and then every other minute, until the records were read once (#2797).
+Until then a page has a dash for the running Surplus, which could be too high
+without them, and an open page keeps its last complete picture. Both ask again
+while somebody is there and take the first reading that has the records.
 `withHistory()` never throws and never waits on the store. It serves the last
 completed read, or nothing, and starts one background read when that read is
 older than ten minutes. A failed or slow read serves the page exactly as it

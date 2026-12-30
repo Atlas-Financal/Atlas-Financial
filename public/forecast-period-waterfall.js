@@ -465,7 +465,7 @@
     }
     // LEDGER A item 3: posted refunds the ledger does not link to a purchase.
     // Display only: never in a category, Other spending, the hold or any total.
-    const unlinkedRefundRows = [];
+    const unlinkedRefundRows = [], creditShares = new Map();
     if (actualsReady && windowStart && packet && Array.isArray(packet.transactions)) {
       const classifyOpts = Object.assign({}, opts, { packet, currentPeriodActuals: packet });
       for (const tx of packet.transactions) {
@@ -483,7 +483,7 @@
         }
         // CORE1-r4 R23 (M1): the part of an unlinked merchant credit that now nets in its category is not listed again; any
         // excess over the category's posted spend lists on its own.
-        const ownerCredit = !share ? ownerCategoryCreditShare(tx, packet, plan, opts, windowStart, through) : null;
+        const ownerCredit = !share ? ownerCategoryCreditShare(tx, packet, plan, opts, windowStart, through, creditShares) : null;
         if (ownerCredit && ownerCredit.matched > 0) {
           if (ownerCredit.excess > 0) {
             unlinkedRefundRows.push(reconTxFrom({ ...tx, amount: -ownerCredit.excess }, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));

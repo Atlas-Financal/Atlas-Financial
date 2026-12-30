@@ -107,6 +107,11 @@
       deduction: line.deduction, activityObservedAt: observedAt };
     // Yesterday's spending may stand; what was paid is today's to say, whichever other card is unread. No payment seen counts as
     // an estimated zero, as on any line. Only a paying account nobody read today (the payer gap) leaves yesterday's payment.
+    if (line.activity && shown.activity) {
+      // The payments from other own accounts are today's too: they do not wait for the card.
+      if (line.activity.otherAccounts) shown.activity.otherAccounts = line.activity.otherAccounts;
+      else delete shown.activity.otherAccounts;
+    }
     const unproved = unprovedZeroOnly(line.paidBack);
     const paidToday = unproved ? 0 : heldCents(line.paidBack);
     const own = keys => { for (const key of keys) { if (Object.hasOwn(line, key)) shown[key] = line[key]; else delete shown[key]; } };
@@ -912,7 +917,7 @@
         categoryOverage ? { categoryOverage } : {},
         cashAssessmentByPeriod.has(view) ? { cashAssessment: cashAssessmentByPeriod.get(view) } : {},
         { income, bills, surplus, savings,
-          billsAccount: stackBillsAccount(view), credit: creditShown, creditBreakdown });
+          billsAccount: stackBillsAccount(view, creditShown, opts), credit: creditShown, creditBreakdown });
       // TICKFAM4 item 6: a pending household-cash debit dated after the as-of that matches no bill is spending of this view's cycle (forecast-recommend
       // deductLinkedPendingBillAhead stamped it): the Surplus is lower by it, shown as its own term. Only ever lowers.
       if (Number(view.pendingSpendHeldAhead) > 0 && view.stackSummary.surplus && Number.isFinite(view.stackSummary.surplus.amount)) {
@@ -2746,7 +2751,7 @@
   //                 the packet or period coverage is unreadable.
   const BILLS_READING_ISSUES = new Set(['bills-cash-unavailable', 'cash-observation-misaligned', 'operating-plan-unavailable',
     'posted-window-incomplete']);
-  function stackBillsAccount(view) {
+  function stackBillsAccount(view, credit, opts) {
     const pub = view && view.billsAccountPeriodBalance;
     if (view.role !== 'active' || !pub || pub.source !== 'Forecast.billsAccountPeriodBalance'
       || pub.accountId !== BILLS_ACCOUNT_ID) return null;
@@ -2774,11 +2779,15 @@
     const ledger = billsAccountTransactionsByPublication.get(pub);
     const ready = !!ledger && ledger.status === 'ready' && Array.isArray(ledger.transactions);
     const reason = ready ? null : (ledger && ledger.reason) || 'Bills account transactions are unavailable.';
+    // A payment without a name reads the card that Credit counts it to, and no other (#2806).
+    const counted = ready && typeof CardPeriodMovement?.countedCards === 'function' ? CardPeriodMovement.countedCards(credit) : null;
+    const cardOf = new Map(counted?.size ? (currentPeriodActualsPacket(opts)?.transactions || []).filter(tx => tx && counted.get(tx.coverageRef))
+      .map(tx => [String(tx.id), counted.get(tx.coverageRef)]) : []);
     return {
       status: ready ? 'ready' : 'unavailable',
       reason,
       now: selectedReading,
-      transactions: ready ? ledger.transactions.map(row => ({ ...row })) : null,
+      transactions: ready ? ledger.transactions.map(row => ({ ...row, ...(row.unnamed && row.direction === 'out' && cardOf.has(row.id) ? { cardId: cardOf.get(row.id) } : {}) })) : null,
     };
   }
   // Receipt-only identity for the Other income list (display only). The projection is a list of {id, name?, note?} built by the

@@ -474,6 +474,18 @@ if (!isMainThread) {
     return ObservationMemory.planWithheld(data)
       && Forecast.incomeReconciliationState(data.plan, data.meta?.asOf).issues.length > 0;
   }
+  // A picture restored at boot can be weeks old: only one without a hold is kept (#2811). It is shown while the pay period it was read in
+  // still runs, and in the first days of the next one: a bank that delivers late over a payday and a long weekend (Friday to Monday) must
+  // not empty the page. After that it is as if nothing were kept, for every answer: it is not shown, and it is not preferred to a newer
+  // reading either. Only retainedDisplay asks this. The slot keeps the picture for the guards that compare a reading with it, and for the saves.
+  const LATE_BANK_DAYS = 4;
+  function outOfPeriod(picture) {
+    if (!observations.wasRestored(picture)) return false;
+    const start = day => Forecast.paydayPeriodOrigin(picture.data.plan, day), today = financialDay();
+    const read = start(picture.data.meta.asOf), running = start(today);
+    if (!read || !running) return true;
+    return read !== running && (today >= Forecast.addDays(running, LATE_BANK_DAYS) || read !== start(Forecast.addDays(running, -1)));
+  }
   function retainedDisplay(canonical, env, accountId, attempt, persist = true, preferClear = true, page = false) {
     try {
       // Lead ruling: the normal production provider environment is assumed
@@ -489,11 +501,13 @@ if (!isMainThread) {
       // shown instead (under the banner), if this process still holds it.
       // Precedence checks (preferClear false) read the newest held cohort.
       const newest = observations.readDisplay(context);
+      if (newest && outOfPeriod(newest)) return null;
       const holds = page ? ObservationMemory.displayHoldCodes(newest?.data) : [];
       const scoped = holds.length === 1 && holds[0] === 'card-purchase-coverage-unconfirmed'
         && newest?.data.liveOverlay.scopedCardRefresh === true;
-      const clear = preferClear && newest && ObservationMemory.displayWithheld(newest.data)
+      let clear = preferClear && newest && ObservationMemory.displayWithheld(newest.data)
         ? observations.readClearDisplay(context) : null;
+      if (clear && outOfPeriod(clear)) clear = null;
       const admitted = !holds.length || scoped || !clear;
       let current = false;
       const age = page ? Date.now() - Date.parse(newest?.checkedAt) : NaN;
@@ -529,7 +543,7 @@ if (!isMainThread) {
       const estimated = !ObservationMemory.planWithheld(retained.data)
         && (attempt?.incomeHold === true || unresolvedIncomeHold(newest?.data));
       const display = current ? retained.data : require('./live-plan').withLatestCompleteRefresh(retained, receipt, estimated);
-      const withCards = observations.withLastKnownCardActivity(context, retained.householdAccountId, retained.checkedAt, display);
+      const withCards = observations.withLastKnownCardActivity(context, retained.householdAccountId, retained.checkedAt, display, retained.purchaseSeals);
       const data = observations.withLastKnownSavingsDisplay(context, retained.householdAccountId, retained.checkedAt, withCards);
       // Keep the slot reason on the controller result, never in the response data.
       const pageSlot = page ? {
@@ -682,7 +696,7 @@ if (!isMainThread) {
       const context = displayKey(canonical, env);
       return emptiedList(canonical, env, result.data, accountId)
         || observations.lostPurchases(context, accountId || null, result.data,
-          result.check?.checkedAt, result.check?.cashEvidenceAt, planFingerprint(canonical)).length > 0;
+          result.check?.checkedAt, result.check?.cashEvidenceAt, planFingerprint(canonical), result.check?.purchaseSeals).length > 0;
     } catch (_) { return false; }
   }
   // True only for a failed provider check attempted within the retry gap. A
@@ -1064,7 +1078,7 @@ if (!isMainThread) {
   function noteSessionDelivery(job, canonical, env, result) {
     try {
       observations.noteDelivery(displayKey(canonical, env), job.householdAccountId, result.data,
-        result.check.checkedAt, result.check.cashEvidenceAt);
+        result.check.checkedAt, result.check.cashEvidenceAt, result.check.purchaseSeals);
     } catch (_) { /* No compatible context: nothing is held for it either. */ }
   }
   // Every worker result, and every reused replay result, passes through the
@@ -1141,11 +1155,12 @@ if (!isMainThread) {
             try {
               const accountId = result.check.householdAccountId;
               // Asked before the new picture replaces the one that saw the ended period's last purchases.
-              closeWaits = completeDisplay && observations.closeWaits(displayKey(canonical, env), accountId || null, result.data);
+              closeWaits = completeDisplay && observations.closeWaits(displayKey(canonical, env), accountId || null, result.data, result.check.purchaseSeals);
               observations.publish(job.context, result.check.evidence, completeDisplay && accountId && result.check.credentialSource === 'env' ? {
                 context: displayKey(canonical, env), householdAccountId: accountId, lastBudgetAccountId: accountId, credentialSource: 'env',
                 checkedAt: result.check.checkedAt, planFingerprint: planFingerprint(canonical), data: result.data,
                 ...(typeof result.check.cashEvidenceAt === 'string' ? { cashEvidenceAt: result.check.cashEvidenceAt } : {}),
+                ...(result.check.purchaseSeals ? { purchaseSeals: result.check.purchaseSeals } : {}),
               } : undefined, completeDisplay && accountId ? {
                 context: metadata.billContext, householdAccountId: accountId,
               } : undefined, result.cardActivity, result.savingsDisplay, prepared);
@@ -1320,7 +1335,7 @@ if (!isMainThread) {
           try {
             const context = displayKey(canonical, env);
             const data = observations.withLastKnownCardActivity(context, cardHousehold,
-              result.check.checkedAt, result.data);
+              result.check.checkedAt, result.data, result.check.purchaseSeals);
             return finishJob(job, null, observations.withLastKnownSavingsDisplay(context, cardHousehold,
               result.check.checkedAt, data, result.savingsDisplay));
           } catch (_) { /* Incompatible or unreadable display context. */ }
@@ -1514,6 +1529,10 @@ if (!isMainThread) {
   function pageViews(canonical, env) {
     return [true, 'pending'].map(slot => retainedDisplay(canonical, env, null, null, false, true, slot)?.data);
   }
+  // The page without any picture is worked out at every status poll, and its few words need a whole recommendation. That one is kept while
+  // there is no picture: its evaluation compares the complete input each time (plan, day, options, saved periods), so another question is
+  // asked anew, and hands out copies. The document itself is built afresh for each poll. Dropped with the first picture.
+  let noPictureEvaluation = null;
   function servePage(canonical, env, options = {}) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return serve(canonical, env, options);
@@ -1599,6 +1618,7 @@ if (!isMainThread) {
         });
     }
     if (pageRefresh) options.onBackgroundRefresh?.();
+    if (picture || dated) noPictureEvaluation = null;
     if (picture) {
       options.onCheck?.(picture.current ? picture.check : { ...picture.check, retained: true });
       options.onServedPath?.(picture.current ? 'replay' : 'retained');
@@ -1620,7 +1640,8 @@ if (!isMainThread) {
     // A pending persisted picture cannot be served before the provider has
     // confirmed its household, even on cold boot. Render an unavailable shell.
     options.onServedPath?.('canonical');
-    const data = Live.withoutCompleteRefresh(Live.failedOverlay(canonical, retry?.reason || 'current-observation-unavailable', { quiet: true }));
+    const data = Live.withoutCompleteRefresh(Live.failedOverlay(canonical, retry?.reason || 'current-observation-unavailable', { quiet: true,
+      operatingEvaluation: noPictureEvaluation ||= require('./operating-answer').createRefreshEvaluation() }));
     logPageSlot('none', 'no-compatible-picture', null, env);
     return data;
   }

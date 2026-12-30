@@ -246,17 +246,18 @@
     if (!held && !credit.postedSent?.unassigned
       && !(credit.unconfirmedPayments || []).some(payment => isAmount(payment?.amount))) return '';
     const row = (name, detail, path, amount) =>
-      `<li class="wf-card" data-row="payment-evidence"><span class="wf-name"><b>${escape(name)}</b><small>${escape(detail)}</small></span>`
+      `<li class="wf-card" data-row="payment-evidence"><span class="wf-name"><b>${name}</b><small>${escape(detail)}</small></span>`
       + `<span class="wf-amt wf-card-figures"><span class="n" data-source="${path}">${escape(repaymentMoney(amount))}</span></span></li>`;
     const sent = !held ? '' : credit.lines.map((line, i) => {
       if (!sentOnly(line)) return '';
-      return row(line.label, 'Payment sent', 'stackSummary.credit.lines.' + i + '.confirmedPaymentSent.amount', line.confirmedPaymentSent.amount);
+      return row(escape(line.label), 'Payment sent', 'stackSummary.credit.lines.' + i + '.confirmedPaymentSent.amount', line.confirmedPaymentSent.amount);
     }).join('');
     const unmatched = (credit.unconfirmedPayments || []).map((payment, i) => {
       if (!payment || !isAmount(payment.amount) || payment.ownMove === true) return '';
       const name = payment.amount < 0 ? 'Reversal' : payment.name || 'Card payment'; // as the Credit card names it
       const day = new Date(payment.date + 'T12:00:00Z');
-      return row(name, Number.isFinite(day.getTime()) ? dueFormat.format(day) : '',
+      const label = globalThis.DisplayName?.wordsHtml(name, escape) ?? escape(name);
+      return row(label, Number.isFinite(day.getTime()) ? dueFormat.format(day) : '',
         'stackSummary.credit.unconfirmedPayments.' + i + '.amount', payment.amount);
     }).join('');
     return sent + unmatched;

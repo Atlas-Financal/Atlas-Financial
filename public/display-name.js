@@ -62,16 +62,39 @@
   const MIDDLEMEN = [['Amazon', /^(?:amazon|amzn)(?:\.(?:ca|com))?(?: (?:mktp|marketplace|apps|ca|us|canada))*(?: ?\* ?(?=[a-z]*\d)[a-z0-9]+(?: [a-z][a-z .'-]* [a-z]{2})?)?(?: ?_[a-z])?$/i],
     ['PayPal', /^paypal(?: ?\*? ?msp)?(?: ?\*? ?\d+)?$/i]];
   const middleman = name => (MIDDLEMEN.find(([, spelling]) => spelling.test(name)) || [null])[0];
-  // The name of a purchase line, as markup (`escape` is the caller's): displayName, and an asterisk behind a middleman without an item.
   // The asterisk is decoration; its meaning is only in the hidden name for a screen reader.
+  const starred = (word, meaning) => '<span role="img" aria-label="' + word + ', ' + meaning + '">' + word + '<span aria-hidden="true">\u00a0*</span></span>';
+  // The plain words for a line that Forecast could only give a label (#2806 line 12; owner: an asterisk for the unknown, no explainer).
+  // Forecast's labels stay as they are, so a period saved with one reads the same as today's. `paidTo`: the card, where the ledger says it.
+  // Only for a label that Forecast marks as its own (`unnamed`, `reclassifiedCashDebit`): a payee that is spelled the same is a name.
+  // Null for any other text.
+  function wordsHtml(label, escape, { incoming = false, paidTo = '' } = {}) {
+    if (label === 'Card payment') return paidTo ? escape('Payment to ' + paidTo) : starred(label, 'card not known');
+    if (label === 'Transfer') return starred(label, 'account not known');
+    if (label === 'Transaction') return incoming ? 'Unknown deposit' : 'Unknown payment';
+    if (label === 'Unassigned cash debit') return 'Unknown payment';
+    if (label === 'Card transaction') return incoming ? 'Unknown credit' : 'Unknown purchase';
+    return null;
+  }
+  // Who pays a bill, in the words of the page: 'Bills account', and through whom where the merchant is paid by another account.
+  function payerWords(label) {
+    const m = /^BILLS ACCOUNT \(Chequing A\)(?: funding; merchant payment via (.+))?$/.exec(label || '');
+    return m ? 'Bills account' + (m[1] ? ', through ' + m[1] : '') : label || '';
+  }
+  // The name of a purchase line, as markup (`escape` is the caller's): displayName, and an asterisk behind a middleman without an item.
+  // An unassigned debit reads the bank's own text where the row has it.
   function purchaseHtml(tx, fallback, escape) {
-    const name = displayName(tx, fallback), shop = !itemName(tx) && Number(tx?.amount) > 0 ? middleman(name) : null;
-    return shop ? '<span role="img" aria-label="' + shop + ', item not known">' + shop + '<span aria-hidden="true">\u00a0*</span></span>' : escape(name);
+    if (itemName(tx)) return escape(displayName(tx, fallback));
+    const own = tx?.unnamed === true || tx?.reclassifiedCashDebit === true && tx.displayedPayee === 'Unassigned cash debit';
+    const name = own && clean(tx.originalMerchant) || displayName(tx, fallback);
+    const shop = Number(tx?.amount) > 0 ? middleman(name) : null;
+    if (shop) return starred(shop, 'item not known');
+    return own ? wordsHtml(name, escape, { incoming: Number(tx.amount) < 0 }) ?? escape(name) : escape(name);
   }
   // The one title for a card-side payment credit (money paid onto a card) wherever a
   // card's rows are listed (owner decision, Dale, 2026-11-29: every card, every
   // place). Renderers apply it only to a row Forecast already published as a
   // payment on a card; it never decides which rows are payments.
   const CARD_PAYMENT_TITLE = 'Payment - thank you';
-  return { displayName, itemName, purchaseHtml, MAX_CHARS, CARD_PAYMENT_TITLE };
+  return { displayName, itemName, purchaseHtml, wordsHtml, payerWords, MAX_CHARS, CARD_PAYMENT_TITLE };
 });

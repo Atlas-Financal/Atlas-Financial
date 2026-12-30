@@ -137,8 +137,8 @@ function timedRecommend(...args) {
 
 // One live read uses this for its primary and projected-source replay overlays.
 // Keep at most one successful result, owned by that operation, with the complete
-// Forecast input (including newly loaded periods). No cross-request cache or
-// option normalization: differing inputs always ask Forecast again.
+// Forecast input (including newly loaded periods). No option normalization: differing inputs always ask Forecast again. The page without
+// a picture keeps one over its status polls (server-live-refresh.js servePage), under the same comparison.
 function createRefreshEvaluation() {
   let entry = null;
   function evaluate(plan, asOf, options) {

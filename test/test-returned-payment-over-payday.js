@@ -9,6 +9,7 @@ const Refresh = require('../scripts/period-history-refresh-capture');
 const Auto = require('../scripts/period-history-auto-capture');
 const Pg = require('../scripts/private-period-history-postgres');
 const History = require('../scripts/period-history-read');
+const Forecast = require('../public/forecast');
 const { loadStackPage } = require('./lib/budget-page-harness');
 
 const START = '2026-12-18', END = '2026-12-31', NEXT = '2027-01-01', NEXT_END = '2027-01-14', AFTER = '2027-01-15';
@@ -165,9 +166,12 @@ const worlds = [
   const ordinary = await save(kept, START, END);
   check('saved before the card took it back', [ordinary.amounts, (await save(observation(AFTER, later), NEXT, NEXT_END, ordinary.closes)).amounts],
     [[600, 600], [1200, 1200]]);
-  // Closes that cannot be read, as after a restart, prove nothing: never more than the page showed before.
-  check('closes not read', await surplus(first.during, NEXT, { periodHistory: undefined,
-    periodHistoryStatus: { status: 'unavailable', reason: 'history-not-loaded' } }), 900);
+  // Closes that cannot be read, as after a restart, prove nothing: Forecast says never more than before, and the page has no figure until they
+  // are read (#2797).
+  const unread = { periodHistory: undefined, periodHistoryStatus: { status: 'unavailable', reason: 'history-not-loaded' } };
+  const alone = { ...Live.fromObservation(first.during).data, ...unread };
+  check('closes not read', [Forecast.recommend(alone.plan, Forecast.budgetAsOf(alone), Forecast.budgetRecommendInputs(alone))
+    .payPeriodViews.find(view => view.start === NEXT).stackSummary.surplus.amount, await surplus(first.during, NEXT, unread)], [900, null]);
 
   assert.deepEqual(wrong, []);
   console.log('ok: a card payment given back over a payday, ' + worlds.length + ' households through the page and both writers');

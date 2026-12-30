@@ -34,13 +34,16 @@ const MAIN_MONEY = require('./fixtures/benchmark-money-fields-38dc949bb.json');
 //  8. #2743 (2026-12-29, over main 45a261e29), cards and history: the five later periods publish their Surplus, where Bills' cash is
 //     the only doubt. Diffed field by field: only that amount, its trust (estimated) and its reason moved, and each amount is the
 //     sum of the income and deduction terms main already published for it.
+//  9. #2806 (2026-12-30), budget: two rows of the Bills account list say that their label is Forecast's own word (`unnamed`). No figure:
+//     `unmarked` is the digest from before, and the recommendation without the two display marks must still give it.
 // Non-money additions (no figure): displayedPayee on each ledger row (cards and history data: stripping it reproduces
 // main's data digest exactly), the payroll payee as the Bills transaction label, income item names, Savings totals
 // fields (null), cashAssessment, creditRow, creditDisplay and the other Credit reasons, holdAffectedCards, eventsToPay.
 const snapshots = {
   budget: {
     data: 'ab30361210938fc7fd200bc1533d4cc5e67548e2c2094fb649680cfdfc7070da',
-    forecast: '07c6ef389cb52badd1f8e4347835315f60b991187ed2a72facdcf035fc5f6e7a',
+    forecast: 'c2f5d5b92baf333f4133e3354eb8d8b5ebe545aeab28dd465e3f32183327c930',
+    unmarked: '07c6ef389cb52badd1f8e4347835315f60b991187ed2a72facdcf035fc5f6e7a',
   },
   cards: {
     data: '73ec9b7e6e4123154c79167ac7899446f958b063c4f922543b543061b9f5ae6c',
@@ -117,6 +120,8 @@ async function main() {
     const { data, forecast } = await runCase(name);
     assert.equal(digest(data), snapshots[name].data, name + ' full refresh publication changed');
     assert.equal(digest(forecast), snapshots[name].forecast, name + ' full Forecast recommendation changed');
+    const unmarked = JSON.parse(JSON.stringify(forecast, (key, item) => (key === 'unnamed' || key === 'cardId' ? undefined : item)));
+    assert.equal(digest(unmarked), snapshots[name].unmarked || snapshots[name].forecast, name + ': the display marks move nothing else');
     // Cards and history: the only change to the publication since main is the displayed payee on each ledger row.
     if (snapshots[name].priorData) assert.equal(digest(stripPayee(data)), snapshots[name].priorData,
       name + ' publication differs from main by more than displayedPayee');
