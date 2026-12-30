@@ -1388,7 +1388,7 @@
       }
       const counted = row.savings ? cents(row.amount) : Math.min(cents(row.amount) - cents(row.repaid || 0), room.get(cycle.start));
       if (!row.savings) room.set(cycle.start, room.get(cycle.start) - counted);
-      earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: cents(row.amount), counted,
+      earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: cents(row.amount), counted, ref: row.ref, untaken: row.savings ? 0 : Math.max(0, cents(row.amount) - cents(row.repaid || 0) - counted),
         ...(row.settlesNothing ? { settlesNothing: true } : {}) }));
     }
     for (const row of met) earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: 0, counted: cents(row.amount) }));
@@ -2358,6 +2358,12 @@
       if (rule) {
         const late = lateListedCents(window, plan, asOf, debts, opts, period => calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts,
           { ...opts, periodWindows: completedPayPeriodWindows(plan, asOf, 6).filter(past => past.start === period.start) }).calendarPeriods[0]);
+        // A close of an older build may not have taken an early payment of a minimum due here: then the minimum still stands. Its card term says so.
+        const listedLate = new Set((currentPeriodActualsPacket(opts)?.transactions || []).filter(tx => tx.firstListedAt).map(tx => tx.coverageRef));
+        for (const [id, rows] of beyondTerms?.earlyPaid || []) {
+          const untaken = rows.reduce((sum, row) => sum + (listedLate.has(row.ref) ? 0 : row.untaken || 0), 0);
+          if (untaken > 0) late.set(id, (late.get(id) || 0) + untaken);
+        }
         for (const [id, cents] of late) { rule.cents += cents; rule.adjustment += cents; rule.byCard.set(id, (rule.byCard.get(id) || 0) + cents); }
         // Each card's own line says its part. One whose figure is withheld stays withheld.
         const lines = (cardCredit?.credit?.lines || []).map(line => {
