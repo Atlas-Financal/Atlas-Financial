@@ -318,7 +318,7 @@ function displayHoldCodes(data) {
   if (planWithheld(data)) codes.push('operating-plan-unavailable');
   const limits = data?.refreshTrust?.coverageLimits;
   if (data?.liveOverlay?.applied === true && Array.isArray(limits)
-    && limits.some(limit => limit?.id === 'card-purchase-coverage-unconfirmed')) codes.push('card-purchase-coverage-unconfirmed');
+    && limits.some(limit => limit?.id === 'card-purchase-coverage-unconfirmed' && limit.pairOnly !== true)) codes.push('card-purchase-coverage-unconfirmed');
   return codes;
 }
 

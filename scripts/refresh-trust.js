@@ -187,6 +187,9 @@ function coverageLimitsFrom(parts) {
   const coverage = parts.coverage;
   if (parts.cardPurchaseCoverage?.status === 'unavailable') {
     add('card-purchase-coverage-unconfirmed', parts.cardPurchaseCoverage.reason);
+    // Which of two equal payments a receipt belongs to changes no figure: each debit says itself which card it paid (forecast-card-rule.js).
+    const held = parts.cardPurchaseCoverage.holdAffectedCards;
+    if (Array.isArray(held) && held.length && held.every(card => card.pairOnly === true)) out.at(-1).pairOnly = true;
   }
   if (coverage && coverage.reason) add('forecast-coverage', coverage.reason);
   if (coverage && coverage.status === 'stale') {
