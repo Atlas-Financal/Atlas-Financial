@@ -19,10 +19,13 @@ function activity(data) {
 const context = 'invented-ledger-simulator';
 
 // The budget read now records its own query bounds beside its rows (raw.request, scripts/provider-observe.js). They are not provider
-// evidence, so the digest that ties the frozen historical captures to their rows reads the input without them.
+// evidence, so the digest that ties the frozen historical captures to their rows reads the input without them. The empty list of planned
+// bills was first captured with the words "no more pages" (`has_more: false`), which this list does not carry and a reading now refuses
+// (#2793). It is as empty as it was: the digest, and nothing else, reads it with that word.
 function withoutRequestBounds(input) {
-  const { request, ...lunchMoneyBudgets } = input.payload.lunchMoneyBudgets || {};
-  return request ? { ...input, payload: { ...input.payload, lunchMoneyBudgets } } : input;
+  const { request, ...lunchMoneyBudgets } = input.payload.lunchMoneyBudgets || {}, list = input.payload.recurringItems;
+  const recurringItems = list?.read?.itemCount === 0 ? { ...list, read: { ...list.read, complete: false, unexpectedPaginationEvidence: true } } : list;
+  return { ...input, payload: { ...input.payload, ...(list ? { recurringItems } : {}), ...(request ? { lunchMoneyBudgets } : {}) } };
 }
 
 async function observation(seed, day, events, fault, input = world(seed, day, events)) {

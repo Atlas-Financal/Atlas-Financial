@@ -79,14 +79,14 @@ async function provider({ accountId = null } = {}) {
       if (mode === 'failure') return send(503, { error: 'SYNTHETIC-PRIVATE-ERROR', token: 'SYNTHETIC-CREDENTIAL-CANARY' });
       if (mode === 'optionalFailure' && url.pathname === '/v2/tags') return send(503, { error: 'SYNTHETIC-OPTIONAL-ERROR' });
       if (url.pathname === '/v2/me') return send(200, { id: 1, ...(accountId == null ? {} : { account_id: accountId }) });
+      if (mode === 'noList' && url.pathname === '/v2/recurring_items') return send(503, { error: 'SYNTHETIC-LIST-ERROR' });
       if (mode === 'laterFailure') return send(503, { error: 'SYNTHETIC-LATER-LEG-ERROR' });
       if (url.pathname === '/v2/plaid_accounts') return send(200, { plaid_accounts: payload.accounts });
       if (url.pathname === '/v2/manual_accounts') return send(200, { manual_accounts: [] });
       if (url.pathname === '/v2/categories') return send(200, { categories: mode === 'malformed' ? {} : payload.categories });
       if (url.pathname === '/v2/tags') return send(200, { tags: payload.tags });
-      if (url.pathname === '/v2/recurring_items' && Array.isArray(payload.recurringItems)) {
-        return send(200, { recurring_items: payload.recurringItems });
-      }
+      // Lunch Money always answers this list; without planned bills it is empty.
+      if (url.pathname === '/v2/recurring_items') return send(200, { recurring_items: payload.recurringItems || [] });
       if (url.pathname === '/v2/budgets/settings') return send(200, { budget_period_granularity: 'month', budget_period_quantity: 1, budget_period_anchor_date: '2026-01-01' });
       if (url.pathname === '/v2/summary') return send(200, { aligned: false, categories: [] });
       if (url.pathname === '/v2/transactions') {

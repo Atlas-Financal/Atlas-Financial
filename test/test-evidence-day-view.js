@@ -30,11 +30,17 @@ const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expecte
 const quiet = async fn => { const e = console.error, l = console.log; console.error = console.log = () => {};
   try { return await fn(); } finally { console.error = e; console.log = l; } };
 // The financial basis Forecast reads; request-time provenance is excluded.
+// The list of planned bills is asked for up to 31 days after the day of asking. That date is the question's, not the evidence's.
+const notAsked = data => {
+  const copy = structuredClone(data), list = copy.liveOverlay.currentPeriodActuals?.lunchMoneyRecurring;
+  if (list?.window) list.window.endDate = null;
+  return copy;
+};
 const basis = data => {
-  const actuals = structuredClone(data.liveOverlay.currentPeriodActuals);
+  const actuals = notAsked(data).liveOverlay.currentPeriodActuals;
   return { meta: data.meta, plan: data.plan, debts: data.debts, actuals,
     recommend: F.recommend(data.plan, data.meta.asOf, { debts: data.debts, extraFacilities: data.revolvingExtra,
-      currentPeriodActuals: data.liveOverlay.currentPeriodActuals, operatingPlan: data.liveOverlay.operatingPlan }) };
+      currentPeriodActuals: actuals, operatingPlan: data.liveOverlay.operatingPlan }) };
 };
 
 const DAY = '2026-08-19', NEXT = Fixture.AS_OF; // evidence day, and the fixture's own next day
@@ -112,7 +118,7 @@ const lastSync = mutate => {
       delete d.liveOverlay.retainedRefresh.attempt; delete d.refreshTrust; return d; };
     for (const at of [LATER + 'T07:00:30.000Z', '2026-08-23T23:00:00.000Z']) {
       const later = await serve(fresh(), lastSync(), at, { preferObservation: true });
-      eq(strip(later.data), strip(cold.data), 'same evidence, different request time and process: identical document ' + at);
+      eq(notAsked(strip(later.data)), notAsked(strip(cold.data)), 'same evidence, different request time and process: identical document ' + at);
       eq(later.data.liveOverlay.retainedRefresh.attempt.checkedAt, at, 'the attempt receipt records the real check time');
     }
 

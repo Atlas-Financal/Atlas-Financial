@@ -39,6 +39,7 @@ function stubTransport(windowPages, pendingRows) {
       let body = {};
       if (u.pathname.endsWith('/categories')) body = { categories: [] };
       else if (u.pathname.endsWith('/tags')) body = { tags: [] };
+      else if (u.pathname.endsWith('/recurring_items')) body = { recurring_items: [] };
       else if (u.searchParams.get('is_pending') === 'true') {
         body = { has_more: false, transactions: pendingRows };
       } else if (u.pathname.endsWith('/transactions')) {
