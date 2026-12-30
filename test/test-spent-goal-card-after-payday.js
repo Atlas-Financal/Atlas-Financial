@@ -39,17 +39,17 @@ async function seen(due, spent, days, goalOf) {
 
 (async () => {
   await driver.ready;
-  const days = ['2026-12-29', '2027-01-02', '2027-01-16'], before = ['Spent $300 spent of $300', '$300', '$300'], after = ['$300 spent of $300', '$300', '$300'];
+  const days = ['2026-12-29', '2027-01-02', '2027-01-16'], before = ['Due Dec 30, 2026 Spent $300 spent of $300', '$300', '$300'], after = ['$300 spent of $300', '$300', '$300'];
   assert.deepEqual(await seen('2026-12-30', 300, days), { [days[0]]: before, [days[1]]: after, [days[2]]: after }, 'its day is over, wholly spent');
   assert.deepEqual((await seen('2026-12-30', 320.5, ['2027-01-02']))['2027-01-02'], ['$320.50 spent of $300', '$300', '$320.50'], 'more than its Goal');
   // The Goal has its cents, as on the sheet and on the card before payday, and none when there are none: 300.50, 299.99, 300 (above).
   for (const [amount, text] of [[300.5, '$300.50'], [299.99, '$299.99']]) {
     assert.deepEqual(await seen('2026-12-30', amount, days.slice(0, 2), amount),
-      { [days[0]]: ['Spent ' + text + ' spent of ' + text, text, text], [days[1]]: [text + ' spent of ' + text, text, text] }, 'a Goal of ' + text);
+      { [days[0]]: ['Due Dec 30, 2026 Spent ' + text + ' spent of ' + text, text, text], [days[1]]: [text + ' spent of ' + text, text, text] }, 'a Goal of ' + text);
   }
   // As before: its day is over and it is not wholly spent; its day is still to come.
   assert.deepEqual((await seen('2026-12-30', 120, ['2027-01-02']))['2027-01-02'], ['—', '$300', '$120'], 'not wholly spent');
-  assert.deepEqual((await seen('2027-02-20', 300, ['2027-01-02']))['2027-01-02'], before, 'still open, wholly spent');
-  assert.deepEqual((await seen('2027-02-20', 120, ['2027-01-02']))['2027-01-02'], ['✓ Funded $120 spent of $300', '$300', '$120'], 'still open');
+  assert.deepEqual((await seen('2027-02-20', 300, ['2027-01-02']))['2027-01-02'], ['Due Feb 20, 2027 Spent $300 spent of $300', '$300', '$300'], 'still open, wholly spent');
+  assert.deepEqual((await seen('2027-02-20', 120, ['2027-01-02']))['2027-01-02'], ['Due Feb 20, 2027 ✓ Funded $120 spent of $300', '$300', '$120'], 'still open');
   console.log('11 readings on phone and computer passed');
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => driver.close());

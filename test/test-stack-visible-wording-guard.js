@@ -185,7 +185,7 @@ test('Visible wording and Credit descriptor mutations fail at the affected surfa
     ['stack-waterfall.js', "'Other income', cell('other')", "'Other income estimated', cell('other')", /waterfall: only approved visible wording/],
     ['stack-cards.js', "return strip('savings', 'Savings', balanceLabel, known ? saved : null, known ? needed : null,", "return strip('savings', 'Savings calculated', balanceLabel, known ? saved : null, known ? needed : null,", /cards: only approved visible wording/],
     ['stack-sheet.js', "return head('Budget', item.label || '')", "return head('Budget', item.label + ' pending')", /budget sheet: only approved visible wording/],
-    ['stack-sheet.js', "return head('Savings', item.label)", "return head('Savings', item.label) + '<span>to</span><span>confirm</span>'", /savings sheet: only approved visible wording/],
+    ['stack-sheet.js', "return head('Savings', item.label, dueText(item))", "return head('Savings', item.label, dueText(item)) + '<span>to</span><span>confirm</span>'", /savings sheet: only approved visible wording/],
     ['stack-cards.js', "return strip('savings', 'Savings', balanceLabel, known ? saved : null, known ? needed : null,", "return strip('savings', 'Savings Pending', balanceLabel, known ? saved : null, known ? needed : null,", /cards: only approved visible wording/],
     ['stack-waterfall.js', '${due}</span></span></li>`;', 'Minimum ${due}</span></span></li>`;', /waterfall Credit descriptors/],
     ['stack-credit.js', '<b>${esc(line.label)}</b>', '<b>${esc(line.label)} Target</b>', /Stack Credit descriptors/],

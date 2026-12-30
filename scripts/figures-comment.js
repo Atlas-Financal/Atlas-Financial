@@ -63,6 +63,7 @@ const FIELD_CLASSES = Object.freeze([
   ['budget-period-stack-savings-unallocated', 'Budget', 'period.*.stackSavingsUnallocated', 'money'],
   ['budget-period-stack-savings-goal-needed', 'Budget', 'period.*.stackSavingsGoal.*.needed', 'money'],
   ['budget-period-stack-savings-goal-saved', 'Budget', 'period.*.stackSavingsGoal.*.saved', 'money'],
+  ['budget-period-stack-savings-goal-due-date', 'Budget', 'period.*.stackSavingsGoal.*.dueOn', 'tag'],
   ['budget-period-bill-load', 'Budget', 'period.*.periodBillLoad', 'money'],
   ['budget-period-after-bills', 'Budget', 'period.*.afterBills', 'money'],
   ['budget-period-hold', 'Budget', 'period.*.budgetHold', 'money'],
