@@ -355,15 +355,23 @@
     const paidClass = 'stack-credit-x' + (covered && !useCombined ? ' is-good' : '');
     // The bar shows the ratio its heading prints (OD-052): the sum of the rows where the heading is that sum.
     const [barPaid, barTotal] = t.rowTotals ? [t.rowTotals.paid, t.rowTotals.total] : [applied, target];
+    // The amounts switch on a tap to what is left on the rows, Forecast's own figure (totals.rowsLeft), or to a dash where it has none.
+    const subtotal = !t.rowTotals && headPaid == null && headSpent == null && subNote && !quietOnly;
+    const [part, whole] = t.rowTotals ? [t.rowTotals.paid, t.rowTotals.total] : headPaid != null || headSpent != null ? [headPaid, headSpent]
+      : subtotal ? [subPaid, subTarget] : [null, observed ? observed.charged : pair ? pair.spent.amount : null];
+    const amounts = figure => (window.StackBlocks.headAmounts ? window.StackBlocks.headAmounts('credit', figure,
+      { name: 'Credit', part, whole, still: num(t.rowsLeft) ? t.rowsLeft : null, did: 'paid back' }) : figure);
+    // The button that opens the card lies over the whole head, under the one on the amounts: a button cannot hold another.
     return `<section class="stack-credit${open ? ' is-open' : ''}" data-stack-credit>`
-      + `<button class="stack-credit-head" type="button" data-stack-credit-toggle aria-expanded="${open}">`
+      + `<div class="stack-credit-head"><button class="stack-credit-toggle" type="button" data-stack-credit-toggle aria-expanded="${open}"`
+      + ' aria-label="Credit paid back / spent this pay period"></button>'
       + '<span class="stack-credit-hd"><span class="stack-credit-title">Credit</span>'
       + '<span class="stack-credit-sr">paid back / spent this pay period</span>'
-      + (t.rowTotals ? rowTotalsHtml(t.rowTotals) : headPaid != null || headSpent != null
+      + amounts(t.rowTotals ? rowTotalsHtml(t.rowTotals) : headPaid != null || headSpent != null
         ? `<span class="stack-credit-figure stack-n" data-stack-credit-total>${headPaid != null ? `<span class="${paidClass}">${esc(pairMoney(headPaid, headSpent))}</span>` : dash}`
           + (headSpent != null ? `<i> / ${esc(pairMoney(headSpent, headPaid))}</i>` : `<i> / ${dash}</i>`) + combinedNote + unassignedNote + '</span>'
-        : subNote && !quietOnly
-          ? `<span class="stack-credit-figure stack-n" data-stack-credit-total data-stack-credit-partial><span class="stack-credit-x">${esc(pairMoney(subPaid, subTarget))}</span><i> / ${esc(pairMoney(subTarget, subPaid))}</i> <small>Subtotal</small></span>` + unassignedNote
+        : subtotal
+          ? `<span class="stack-credit-figure stack-n" data-stack-credit-total data-stack-credit-partial><span class="stack-credit-x">${esc(pairMoney(subPaid, subTarget))}</span><i> / ${esc(pairMoney(subTarget, subPaid))}</i> <small>Subtotal</small></span>`
           : observed ? '<span class="stack-credit-figure stack-n" data-stack-credit-total data-stack-credit-observed>'
             + dash + '<i> / ' + esc(pairMoney(observed.charged))
             + '</i><small>charges · subtotal</small>' + unassignedNote + '</span>'
@@ -371,7 +379,7 @@
             + dash + '<i> / ' + esc(pairMoney(pair.spent.amount))
             + '</i><small>' + esc(pair.label) + ' · subtotal</small>' + unassignedNote + '</span>'
           : '<span class="stack-credit-figure stack-n" data-stack-credit-total data-unpublished>— / —</span>')
-      + '</span><span class="stack-credit-go">' + CHEV + '</span></button>'
+      + (subtotal ? unassignedNote : '') + '</span><span class="stack-credit-go">' + CHEV + '</span></div>'
       // A bar with no ratio to draw (a side withheld, or nothing to pay back) is an empty track, never a guessed fill.
       + (bar(barPaid, barTotal, 'stack-credit-bar')
         || '<span class="stack-credit-bar" aria-hidden="true"><i style="width:0%"></i></span>')
@@ -519,18 +527,30 @@
     const ownLeft = owing({ amount: spentCents != null && paidCents != null && !partSpent ? Math.max(0, spentCents - paidCents) / 100 : null });
     const loan = line.id === 'heloc';
     const onlyMinimum = loan || (minimumOnlyRow(line) && amountOf(line.minimum) > 0);
+    // #2806 (6): a statement payment sent before this period opened has
+    // already repaid the card; it belongs to the earlier period. For an
+    // active row, use the minimum still open at the start of this period
+    // (the row's own total on a minimum-only card), and its own payment
+    // reading, never the occurrence's cumulative minimumPaid. The same
+    // remaining minimum is the floor for a card with current purchases.
+    // A saved or finished period keeps its existing renderer.
+    const earlyMinimum = !loan && line.state !== 'not-a-spend-card' && !line.cardActivityHold && view?.role === 'active' && !view.capturedClose
+      && num(line.minimumPaidBefore) && line.minimumPaidBefore > 0 && amountOf(line.minimum) != null && num(line.creditRow?.total)
+      ? { ...line.minimum, amount: onlyMinimum ? line.creditRow.total
+        : Math.max(0, Math.round((amountOf(line.minimum) - line.minimumPaidBefore) * 100) / 100) } : null;
+    const sheetMinimum = earlyMinimum || line.minimum;
     // A payment that names this card and is still pending counts here as on the row: paid back, and off what is still owing.
     const waiting = loan ? null : line.paidFromAnyAccount ? line.paidFromAnyAccount : line.creditDisplay?.paid === 'paidBack' && line.paidBack?.reasons?.includes('includes-pending') ? line.paidBack : null;
-    const due = amountOf(line.minimum), rest = amountOf(line.minimumRemainder), sent = waiting && amountOf(repaidFigure(waiting));
+    const due = amountOf(sheetMinimum), rest = amountOf(line.minimumRemainder), sent = waiting && amountOf(repaidFigure(waiting));
     const minimumLeft = [due, rest, sent].every(num) ? { ...line.minimumRemainder, amount: Math.min(rest, Math.max(0, Math.round((due - sent) * 100) / 100)) } : line.minimumRemainder;
-    const paidPrinted = !onlyMinimum ? payment : repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (waiting || line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]))) || line.minimumPaid);
+    const paidPrinted = !onlyMinimum || earlyMinimum ? payment : repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (waiting || line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]))) || line.minimumPaid);
     // #2577: the lines give the total. Earlier purchases are printed as they stood before this period's payments, Paid back takes them
     // off once, and what is left is the larger of all purchases and the minimum (amendment 3.8) less that. Read only beside a total
     // Forecast knows, never above it, and never below what is still open of the minimum or over the limit. No published figure changes.
     const inCents = figure => (num(amountOf(figure)) ? Math.round(amountOf(figure) * 100) : null);
     const before = !loan && line.cardActivityHold !== true && !partSpent && wholeTotal != null ? positive(line.target?.priorPurchaseRepayment) : null;
-    // Beside a minimum, Paid back can be what an earlier period sent toward it: that is already off the earlier purchases.
-    const repaidCents = onlyMinimum && !waiting && !line.confirmedPaymentTotal ? null : inCents(paidPrinted), dueCents = inCents(line.minimum) || 0;
+    // Outside the active early-minimum projection, Paid back can include an earlier payment already off the earlier purchases.
+    const repaidCents = onlyMinimum && !earlyMinimum && !waiting && !line.confirmedPaymentTotal ? null : inCents(paidPrinted), dueCents = inCents(sheetMinimum) || 0;
     const bought = before && spentCents != null && repaidCents != null ? inCents(before) + spentCents : null;
     const lineLeft = bought == null ? null : Math.max(0, Math.max(bought, dueCents) - repaidCents, inCents(minimumLeft) || 0, inCents(over) || 0);
     const byLines = lineLeft != null && lineLeft <= inCents(whole);
@@ -549,7 +569,7 @@
     const overShown = over && amountOf(over) == null ? { ...over, trust: 'estimated' } : over;
     const extra = (opening ? item('Earlier purchases to repay', opening) : '') + (over ? item('Over the limit by', overShown) : '');
     const rows = onlyMinimum
-      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', paidPrinted) + extra + item('Still owing', sheetLeft)
+      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : sheetMinimum) + item('Paid back', paidPrinted) + extra + item('Still owing', sheetLeft)
       : (!line.observedCharges ? item('Spent', spentShown(line)) + item('Paid back', payment)
         : item('Charges', line.observedCharges) + item('Paid back', payment))
         + extra + item('Still owing', sheetLeft);

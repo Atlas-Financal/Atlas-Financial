@@ -32,7 +32,7 @@ async function run(browser) {
   data.plan.bills[0].label = NAME;
   for (const width of [393, 360]) {
     const page = await open(browser, width);
-    await page.locator('[data-stack-card="bills"] summary').click();
+    await page.locator('[data-stack-card="bills"] summary .sc-go').click();
     const g = await page.evaluate(name => {
       const row = [...document.querySelectorAll('[data-stack-card="bills"] .sc-bill')].find(li => li.textContent.includes(name));
       if (!row) return null;

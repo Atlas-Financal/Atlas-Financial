@@ -120,18 +120,30 @@ async function proveUnpaidCardPurchaseCarry() {
 
   const cleared = await read(world, NEXT_LATE, [...history, ...paid(55, NEXT_LATE)], { secondMinimum: 60 });
   assert.ok(cleared.line.stillToPayBack.amount > 0, 'other minimum remains after clearing the earlier purchases');
-  assert.doesNotMatch(cleared.sheet, /Earlier purchases to repay/, 'cleared carry is no longer claimed');
+  assert.match(cleared.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*>\$55<\/dd>/, '45 = 25 old minimum + 20 next minimum; 55 = 40 next minimum + 15 backfill: print the 55 opening earlier purchases before Paid back takes them off');
 
   // Still owing on the sheet is the larger of the unpaid purchases and what is left of the minimum, never both (amendment 3.8), each after
   // the payments. Forecast's own remainder of the combined target (minimum on top) is unchanged beside it: 60, 65 and 55.
   // 55 paid: 55 - 55 = 0 of the purchases, 60 - 55 = 5 of the minimum. 20 paid: 55 - 20 = 35, and 30 - 20 = 10. 60 paid: 0 and 0.
   const owes = reading => /<dt>Still owing<\/dt><dd[^>]*>([^<]*)</.exec(reading.sheet)[1];
-  assert.deepEqual([cleared.line.stillToPayBack.amount, owes(cleared)], [60, '$5'], 'the purchases are repaid: the rest of the minimum');
+  assert.deepEqual([cleared.line.stillToPayBack.amount, owes(cleared)], [60, '$0'], '45 = 25 old minimum + 20 next minimum; 55 = 40 next minimum + 15 backfill: 55 earlier purchases and 40 remaining minimum are both covered');
   const minimumMet = await read(world, NEXT_LATE, [...history, ...paid(60, NEXT_LATE)], { secondMinimum: 60 });
   assert.equal(owes(late), '$35', '55 less the 20 payment, once');
   assert.equal(minimumMet.line.stillToPayBack.amount, 55, 'Forecast: 115 less 60');
   assert.equal(owes(minimumMet), '$0', 'both are covered by the one payment');
   assert.equal(owes(next), '$55', 'nothing paid yet and no minimum: the earlier purchases');
+
+  // Same purchases and payments, but the next statement closes October 1.
+  // The September 30 payment is before that close: it allocates 25 to the old minimum and 20 to purchases, nothing to the next minimum.
+  const beforeNextStatement = (rows, options) => world(rows, { ...options, edit(candidate) {
+    options.edit(candidate);
+    candidate.data.debts.find(debt => debt.id === 'travelvisa').statementCloseDay = 1;
+  } });
+  const stillFive = await read(beforeNextStatement, NEXT_LATE, [...history, ...paid(55, NEXT_LATE)], { secondMinimum: 60 });
+  assert.deepEqual([stillFive.line.minimumPaidBefore || 0, stillFive.line.creditRow.paid, stillFive.line.creditRow.total, owes(stillFive),
+    JSON.parse(JSON.stringify(stillFive.coverage.payments.map(payment => payment.minimumOccurrences.map(occurrence => [occurrence.scheduledDate, occurrence.amount]))))],
+  [0, 55, 60, '$5', [[['2026-09-25', 25]], [['2026-10-11', 55]]]],
+  'with no earlier payment allocated to the next minimum, 55 clears the 55 purchases but leaves 60 - 55 = 5 of the minimum');
 
   const backfill = await read(world, NEXT_LATE, [...history, ...latePair]);
   assert.deepEqual([backfill.line.target.amount, backfill.line.paidBack.amount,

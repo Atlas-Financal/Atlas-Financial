@@ -33,7 +33,7 @@ async function open(browser, width) {
   await page.goto('http://stack.test/');
   const card = page.locator('[data-stack-card="savings"]');
   await card.waitFor();
-  await card.locator('summary').click();
+  await card.locator('summary .sc-go').click();
   await page.evaluate(() => document.fonts.ready);
   return { page, card, errors };
 }

@@ -40,8 +40,17 @@ async function press({ force, polls = [], navigator }) {
     return answer(200, {}, async () => null)();
   };
   for (const fn of page.document.created.find(el => 'data-manual-refresh' in el.attributes).listeners.click) fn({ preventDefault() {} });
+  const started = now;
   const first = polls.length ? 'Refresh running in the background. ' : 'Refreshing… ';
-  for (let i = 0; i < 400 && (noticeOf(page).textContent === first || i < 5); i++) await wait(5);
+  for (let i = 0; i < 400; i++) {
+    // A transport notice can be an interim quiet state: the existing job is still listened to.
+    const text = noticeOf(page).textContent;
+    const listening = polls.length && (text.startsWith('Connection lost.') || text.startsWith('Refresh status could not be confirmed.'))
+      && now - started < 245000 && polls.some(poll => poll === dropped || poll === stalled)
+      && !(polls.at(-1) !== dropped && polls.at(-1) !== stalled && !text.startsWith('Connection lost.'));
+    if (i >= 5 && text !== first && !listening && noticeOf(page).className === 'note-box') break;
+    await wait(5);
+  }
   const words = noticeOf(page).textContent, ended = reads;
   assert.equal(noticeOf(page).className, 'note-box', 'a sentence beside the figures, not the full page');
   assert.equal(page.document.__root.querySelector('[data-stack-said]').textContent, 'Not updated \u00b7', 'the top line says it to everyone');

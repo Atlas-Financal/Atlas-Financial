@@ -7,9 +7,11 @@ html.stack-view .stack-credit {
   background: var(--stack-cards); color: var(--stack-on); padding: 20px 22px 22px;
 }
 html.stack-view .stack-credit-head {
-  display: grid; grid-template-columns: minmax(0, 1fr) 42px; gap: 12px; align-items: center; width: 100%;
-  border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 42px; gap: 12px; align-items: center; width: 100%;
 }
+/* The button that opens the card is the whole head; what the head shows lets the tap through to it. */
+html.stack-view .stack-credit-toggle { position: absolute; inset: 0; width: 100%; height: 100%; }
+html.stack-view .stack-credit-hd, html.stack-view .stack-credit-go { pointer-events: none; }
 html.stack-view .stack-credit.is-open .stack-credit-head { align-items: start; }
 html.stack-view .stack-credit-hd {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "t f" "s f"; align-items: center; column-gap: 10px;
