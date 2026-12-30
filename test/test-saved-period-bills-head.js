@@ -171,7 +171,7 @@ const lines = view => {
     return at.length === 2 ? text('<' + at[1].replace(key === 'surplus' ? '</div>' : '\0', ' ').split(/<\/li>|<\/div>|<ul/)[0]) : null; };
   return Object.fromEntries(['total', 'bills', 'budget', 'mortgage', 'credit', 'surplus'].map(key => [key, of(key)]));
 };
-const figures = { total: '= Total income $200', bills: '\u2212 Bills $167.50', budget: '\u2212 Budget $12.34',
+const figures = { total: '= Total income $200', bills: '\u2212 Bills $168', budget: '\u2212 Budget $12',
   mortgage: '\u2212 Mortgage $1,100', credit: '\u2212 Credit \u2014' };
 const { surplus: plain, ...saved } = lines(after);
 same(saved, figures, 'H7 the saved lines');
@@ -187,7 +187,7 @@ same([lines(shorter).mortgage, lines(shorter).bills], ['\u2212 Mortgage $1,090',
 
 // H8.
 const unsorted = lines(replay(record, plan => { plan.obligations.shift(); }));
-same([unsorted.bills, unsorted.mortgage, unsorted.credit], ['\u2212 Bills and debt payments $1,362.50', null, null], 'H8 one line with the saved load');
+same([unsorted.bills, unsorted.mortgage, unsorted.credit], ['\u2212 Bills and debt payments $1,363', null, null], 'H8 one line with the saved load');
 
 // H9.
 const credit = (() => {

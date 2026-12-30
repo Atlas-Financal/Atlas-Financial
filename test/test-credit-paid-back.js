@@ -20,6 +20,7 @@
  * Invented data only; every expected figure is worked by hand. `node test/test-credit-paid-back.js`
  */
 const { CORE_ENGINE_PATHS, CORE_ENGINE_PATHS_BEFORE_MATCHER, PAGE_PUBLICATION_SCRIPT } = require('./lib/engine-scripts');
+const { whole } = require('./lib/whole-dollars');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
@@ -266,12 +267,13 @@ const pairsOf = rows => NAMES.map(name => { const own = rows.filter(row => row.r
 const dropPairs = pairsOf(dropRows), cardPairs = pairsOf(cardRows);
 const headingOf = pairs => ['paid', 'total'].map((_, side) => pairs.reduce((sum, pair) => sum + cents(Number(pair.split(' / ')[side].replace(/[$,]/g, ''))), 0));
 ok(dropRows.length === 6 && dropPairs[0] === '$100 / $236' && dropPairs[2] === '$0 / $0' && dropPairs[5] === '$0 / $0'
-  && ['$114.20 / $114.20', '$250 / $114.20'].includes(dropPairs[1])
-  && ['$0 / $0', '$0 / $51.30'].includes(dropPairs[3]) && ['$0 / $0', '$0 / $44'].includes(dropPairs[4]) && !/Already counted above/.test(text(live.wf)) && !/data-row="already-counted"/.test(live.wf)
+  && ['$114 / $114', '$250 / $114'].includes(dropPairs[1])
+  && ['$0 / $0', '$0 / $51'].includes(dropPairs[3]) && ['$0 / $0', '$0 / $44'].includes(dropPairs[4]) && !/Already counted above/.test(text(live.wf)) && !/data-row="already-counted"/.test(live.wf)
   && !/\$344\b/.test(live.wf) && !/\$136\b/.test(dropRows[0]),
-  'the dropdown prints paid / total: Travel $100 / $236, Cash Back over $114.20, Emerald and HELOC $0 / $0; no still-to-pay-back figure and no "Already counted above" row', JSON.stringify(dropRows));
-ok(cardRows.length === 6 && cardPairs.every(Boolean) && JSON.stringify(cardPairs) === JSON.stringify(dropPairs),
-  'the Credit card rows print the same six pairs as the dropdown', JSON.stringify(cardRows));
+  'the dropdown prints paid / total: Travel $100 / $236, Cash Back over $114 (whole dollars), Emerald and HELOC $0 / $0; no still-to-pay-back figure and no "Already counted above" row', JSON.stringify(dropRows));
+ok(cardRows.length === 6 && cardPairs.every(Boolean) && JSON.stringify(cardPairs.map(pair => pair.split(' / ').map(side => '$' + whole(Number(side.replace(/[$,]/g, '')))).join(' / '))) === JSON.stringify(dropPairs)
+  && cardPairs[1].endsWith('/ $114.20'),
+  'the Credit card rows print the same six pairs as the dropdown, with their cents', JSON.stringify(cardRows));
 // Three figures of these rows are known reds (test/test-credit-paid-beyond-purchases.js): Cash Back's 250, Triangle's 51.30 and Amazon's 44.
 // The check above takes today's figure or the right one, nothing else.
 const rowHtml = id => (live.card.match(new RegExp('<li><button class="stack-credit-line" type="button" data-stack-sheet="card:' + id + '">[\\s\\S]*?</li>')) || [''])[0];

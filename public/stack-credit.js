@@ -31,7 +31,7 @@
   const paidMoney = r => progressMoney(r.x, r.sentOnly || r.exactPayment || hidesShortfall(r.x, r.target));
   // SEAM1-r6 (TL ruling 2; display only): the Credit head pair and its unassigned note use the ONE Credit pair format the
   // waterfall's Credit line uses (StackBlocks.creditPairMoney), so both surfaces print the same pair in the same form.
-  const pairMoney = v => window.StackBlocks.creditPairMoney(v);
+  const pairMoney = (v, beside) => window.StackBlocks.creditPairMoney(v, beside);
 
   // A figure whose published trust is unknown or unavailable is no amount, even with a number printed beside it: a dash, never $0.
   const UNKNOWN_TRUST = ['unknown', 'unavailable'];
@@ -266,7 +266,7 @@
   }
   // CORE1-r4 R29 (C8): a current-period row prints Forecast's one published pair (line.creditRow) and nothing else: no "Minimum",
   // no single figure. A null side is a dash (a held card, or the paid side of an unproved bank-side payment); every other side is a
-  // figure, $0 included. A figure with cents prints them, as the head and the dropdown do (3.8).
+  // figure, $0 included. A figure with cents prints them here, inside the card; its head and the top card print whole dollars.
   function creditRowHtml(line, view) {
     const row = line.creditRow;
     const r = Object.assign(readLine(line, view), { x: row.paid, target: row.total, targetOff: row.total === null,
@@ -274,10 +274,10 @@
       repaidCurrent: false, minimumDivisor: false, rowTotal: true });
     return figureHtml(r, true);
   }
-  // CORE1-r4 R29 (C8, clarification 3): the head is the sum of the rows (Forecast's rowTotals), in cents where fractional.
+  // CORE1-r4 R29 (C8, clarification 3): the head is the sum of the rows (Forecast's rowTotals), in whole dollars.
   const rowTotalsHtml = rt => '<span class="stack-credit-figure stack-n" data-stack-credit-total>'
-    + (rt.paid !== null ? '<span class="stack-credit-x">' + esc(pairMoney(rt.paid)) + '</span>' : dash)
-    + '<i> / ' + (rt.total !== null ? esc(pairMoney(rt.total)) : dash) + '</i></span>';
+    + (rt.paid !== null ? '<span class="stack-credit-x">' + esc(pairMoney(rt.paid, rt.total)) + '</span>' : dash)
+    + '<i> / ' + (rt.total !== null ? esc(pairMoney(rt.total, rt.paid)) : dash) + '</i></span>';
   function lineHtml(line, view, ctx) {
     const r = Object.assign(readLine(line, view), { held: line.cardActivityHold === true || !!view.capturedClose }); // CORE1-r4 R18 (N2); a saved close keeps no card figure: a dash
     // The HELOC prints its own Paid back over its supported minimum like every other line: a proved $0 with no minimum due
@@ -357,10 +357,10 @@
       + '<span class="stack-credit-hd"><span class="stack-credit-title">Credit</span>'
       + '<span class="stack-credit-sr">paid back / spent this pay period</span>'
       + (t.rowTotals ? rowTotalsHtml(t.rowTotals) : headPaid != null || headSpent != null
-        ? `<span class="stack-credit-figure stack-n" data-stack-credit-total>${headPaid != null ? `<span class="${paidClass}">${esc(pairMoney(headPaid))}</span>` : dash}`
-          + (headSpent != null ? `<i> / ${esc(pairMoney(headSpent))}</i>` : `<i> / ${dash}</i>`) + combinedNote + unassignedNote + '</span>'
+        ? `<span class="stack-credit-figure stack-n" data-stack-credit-total>${headPaid != null ? `<span class="${paidClass}">${esc(pairMoney(headPaid, headSpent))}</span>` : dash}`
+          + (headSpent != null ? `<i> / ${esc(pairMoney(headSpent, headPaid))}</i>` : `<i> / ${dash}</i>`) + combinedNote + unassignedNote + '</span>'
         : subNote && !quietOnly
-          ? `<span class="stack-credit-figure stack-n" data-stack-credit-total data-stack-credit-partial><span class="stack-credit-x">${esc(pairMoney(subPaid))}</span><i> / ${esc(pairMoney(subTarget))}</i> <small>Subtotal</small></span>` + unassignedNote
+          ? `<span class="stack-credit-figure stack-n" data-stack-credit-total data-stack-credit-partial><span class="stack-credit-x">${esc(pairMoney(subPaid, subTarget))}</span><i> / ${esc(pairMoney(subTarget, subPaid))}</i> <small>Subtotal</small></span>` + unassignedNote
           : observed ? '<span class="stack-credit-figure stack-n" data-stack-credit-total data-stack-credit-observed>'
             + dash + '<i> / ' + esc(pairMoney(observed.charged))
             + '</i><small>charges · subtotal</small>' + unassignedNote + '</span>'

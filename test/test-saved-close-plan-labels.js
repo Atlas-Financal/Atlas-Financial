@@ -27,6 +27,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { loadStackPage, loadHeldStackPage, stripMarkup } = require('./lib/budget-page-harness');
+const { whole } = require('./lib/whole-dollars');
 const F = require('../public/forecast');
 const History = require('../scripts/private-period-history');
 const Pg = require('../scripts/private-period-history-postgres');
@@ -135,20 +136,23 @@ test('the held page prints its saved figures beside the archived category plans'
   assert.equal(page.selectedKey(), START);
   const html = page.blockHtml('waterfall');
   const text = stripMarkup(html);
-  assert.match(text, /Income \$200\.00/);
-  assert.match(text, /Total bills this period \$30\.00/);
-  assert.match(text, /Paid bills this period \$0\.00/);
-  assert.match(text, /Household budget \$12\.34/);
-  assert.match(text, /Groceries Planned \$40\.00 Spent \$12\.34/);
-  assert.doesNotMatch(text, /\$80\.00|Historical original plan unavailable|Actual and plan unknown/);
+  assert.match(text, /Income \$200\b/);
+  assert.match(text, /Total bills this period \$30\b/);
+  assert.match(text, /Paid bills this period \$0\b/);
+  assert.match(text, /Household budget \$12\b/);
+  assert.match(text, /Groceries Planned \$40 Spent \$12\b/);
+  assert.doesNotMatch(text, /\$80\b|Historical original plan unavailable|Actual and plan unknown/);
   assert.doesNotMatch(html, /data-budget-(?:actual|planned)-amount=/);
   const savedNumbers = new Set();
   function collect(value) {
-    if (typeof value === 'number') savedNumbers.add(Math.abs(value).toFixed(2));
+    // The view prints whole dollars, a bill of its list keeps its cents (Dale, 2026-12-29).
+    if (typeof value === 'number') savedNumbers.add(Math.abs(value).toFixed(2)).add(String(whole(Math.abs(value))));
     else if (value && typeof value === 'object') Object.values(value).forEach(collect);
   }
   collect(saved);
-  for (const token of text.match(/\$[\d,]+\.\d\d/g) || []) {
+  const printed = text.match(/\$[\d,]+(?:\.\d\d)?/g) || [];
+  assert.ok(printed.length > 5, 'positive control: the view prints amounts');
+  for (const token of printed) {
     assert.ok(savedNumbers.has(token.replace(/[$,]/g, '')), 'the printed amount comes from the close');
   }
 });

@@ -10,6 +10,7 @@
 const assert = require('node:assert/strict');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
 const { loadStackPage, stripMarkup } = require('./lib/budget-page-harness');
+const { whole } = require('./lib/whole-dollars');
 const { withSimulatorCardEvidence } = require('./lib/invented-card-evidence');
 const F = require('../public/forecast'), Live = require('../scripts/live-plan');
 
@@ -42,8 +43,8 @@ async function read(rows) {
     ['cents', [sent(40.25, VISA), receipt(40.25), sent(29.4)], 40.25, 29.4]]) {
     const got = await read(rows), paid = Math.round((onRows + unnamed) * 100) / 100;
     same(got.rows, onRows, label + ', on the rows');
-    same(got.stack, [paid, 85], label + ', Credit card heading');
-    same(got.list, [paid, 85], label + ', Credit line of the income list');
+    same(got.stack, [whole(paid), 85], label + ', Credit card heading');
+    same(got.list, [whole(paid), 85], label + ', Credit line of the income list');
     same(got.taken, unnamed, label + ', taken off Surplus once, the same figure');
   }
   console.log(`\nAll Credit heading checks passed (${checks}).`);

@@ -17,6 +17,7 @@ const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 const Assistant = require('../../scripts/assistant-packet');
 const { loadStackPage } = require('../lib/budget-page-harness');
+const { wholeCents: whole } = require('../lib/whole-dollars');
 
 const DAY = '2026-09-20';
 const PERIOD = ['2026-09-18', '2026-10-01'];
@@ -71,8 +72,8 @@ function dollarsToCents(value, label) {
 }
 
 // Text parsing is deliberately separate from the production money formatters.
-// Read the digits as printed. A renderer that drops cents cannot pass using
-// a correct publication behind the displayed number.
+// Read the digits as printed: a wrong amount cannot pass using a correct
+// publication behind the displayed number.
 function printedCents(value, label) {
   assert.equal(typeof value, 'string', label + ': an amount was rendered');
   const match = /^([+−-]?)\$([\d,]+)(?:\.(\d{2}))?$/.exec(value.trim());
@@ -107,13 +108,13 @@ function reconcileWaterfall(html, surplus, creditTotals, creditHtml) {
       assert.equal(pairs.length, 1, 'one printed Credit line');
       assert.ok(pairs[0], 'the Credit line is a pair of amounts');
       const [paid, total] = pairs[0].slice(1).map(cell => printedCents(cell, term));
-      assert.deepEqual([paid, total], [dollarsToCents(creditTotals.rowTotals.paid, term), dollarsToCents(creditTotals.rowTotals.total, term)],
-        'printed Credit pair equals its published totals');
+      const published = [dollarsToCents(creditTotals.rowTotals.paid, term), dollarsToCents(creditTotals.rowTotals.total, term)];
+      assert.deepEqual([paid, total], published.map(whole), 'printed Credit pair equals its published totals, in whole dollars');
       const cards = [...creditHtml.matchAll(/data-stack-sheet="card:[^"]+"[^>]*>([\s\S]*?)<\/button>/g)]
         .map(([, card]) => card.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().match(/(\S+) \/ (\S+)$/));
       assert.ok(cards.length > 0 && cards.every(Boolean), 'every Credit row prints a pair');
-      assert.deepEqual([1, 2].map(side => cards.reduce((sum, card) => sum + printedCents(card[side], term), 0)), [paid, total],
-        'the Credit rows add up to the Credit line');
+      assert.deepEqual([1, 2].map(side => cards.reduce((sum, card) => sum + printedCents(card[side], term), 0)), published,
+        'the Credit rows, which keep their cents, add up to the totals behind the Credit line');
       return dollarsToCents(value, term);
     }
     const source = WATERFALL_DEDUCTIONS[term];
@@ -122,14 +123,16 @@ function reconcileWaterfall(html, surplus, creditTotals, creditHtml) {
     const rows = deductions.filter(row => row.includes(cell));
     assert.equal(rows.length, 1, 'one printed deduction for ' + term);
     const amount = printedCents(rows[0].split(cell)[1].split('<')[0], term);
-    assert.equal(amount, dollarsToCents(value, term), 'printed ' + term + ' equals its published amount');
-    return amount;
+    assert.equal(amount, whole(dollarsToCents(value, term)), 'printed ' + term + ' equals its published amount, in whole dollars');
+    return dollarsToCents(value, term);
   });
   assert.equal(deductions.length, terms.length, 'there are no deductions without a published term');
   const income = readAmount(html, /data-source="stackSummary\.income\.total\.amount">([^<]+)</, 'Stack total income');
   const shown = readAmount(html, /data-source="stackSummary\.surplus\.amount">([^<]+)</, 'Stack surplus');
-  assert.equal(income - printed.reduce((sum, amount) => sum + amount, 0), shown,
-    'the printed deductions reconcile to the printed surplus');
+  // The amounts behind the printed lines reconcile to the cent; whole dollars can miss each other by one.
+  const [earned, left] = [dollarsToCents(surplus.terms.income, 'income'), dollarsToCents(surplus.amount, 'surplus')];
+  assert.equal(earned - printed.reduce((sum, amount) => sum + amount, 0), left, 'the deductions reconcile to the surplus');
+  assert.deepEqual([income, shown], [whole(earned), whole(left)], 'and both are printed, in whole dollars');
 }
 
 // A cell of the card sheet: its amount in cents, or 'dash' when the page prints that it is not available.
@@ -283,7 +286,8 @@ function agree(record, e) {
   const all = (scope, expected, row, fields) => {
     for (const key of fields) assert.equal(row[key], expected, scope + '.' + key);
   };
-  all('deficit', e.deficit, deficit, ['page', 'published', 'assistant', 'assistantStack', 'assistantPanel']);
+  assert.equal(deficit.page, whole(e.deficit), 'deficit.page, in whole dollars');
+  all('deficit', e.deficit, deficit, ['published', 'assistant', 'assistantStack', 'assistantPanel']);
   all('deficit', e.deduction, deficit, ['creditByStack', 'creditByPacket']);
   // The row keeps one name; its sign, and the page's negative style, say when the figure is below zero.
   assert.equal(deficit.slab, 'Surplus after deductions', 'deficit.slab');

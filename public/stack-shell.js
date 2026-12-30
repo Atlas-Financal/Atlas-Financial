@@ -121,10 +121,13 @@ try {
       return (value < 0 ? '\u2212' : signed ? '+' : '') + text;
     },
     // SEAM1-r6 (TL ruling 2; display only): the ONE format of the Credit paid back / spent pair and its unassigned note, used
-    // by both the Credit head and the waterfall's Credit line so the two surfaces print the same pair in the same form. A
-    // repayment figure prints its cents whenever it is itself fractional (the waterfall's existing rule), whole otherwise.
-    creditPairMoney(value) {
-      return this.money(value, { cents: typeof value === 'number' && !Number.isInteger(value) });
+    // by both the Credit head and the waterfall's Credit line so the two surfaces print the same pair in the same form: whole
+    // dollars, as every head and every line of the top card (owner, Dale, 2026-12-29: "clean up the view and get rid of the cents").
+    // `beside` is the other side of the pair: where the two differ but would print the same dollar, both print their cents, so a
+    // pair never looks complete when it is not ($41.70 / $42).
+    creditPairMoney(value, beside) {
+      const alike = typeof beside === 'number' && this.money(value) === this.money(beside);
+      return this.money(value, { cents: alike && this.money(value, { cents: true }) !== this.money(beside, { cents: true }) });
     },
     // A credit line's name (owner decision, Dale, 2026-11-20; Grok Bot, rule 17: the ledger is the one home for
     // names): the name its Lunch Money account shows (debt.ledgerName, which the live overlay attaches by provider
@@ -392,7 +395,8 @@ try {
       const estimate = view.role === 'active' && !view.capturedClose && !view.lookback
         && published?.amount === null && Number.isFinite(published.planningEstimate?.amount);
       const surplus = estimate ? published.planningEstimate : published;
-      const amount = estimate ? surplus.amount : surplusOf(view), neg = amount != null && amount < 0;
+      const amount = estimate ? surplus.amount : surplusOf(view);
+      const printed = amount == null ? '' : StackBlocks.money(amount, { signed: true }), neg = printed.startsWith('\u2212'); // $0 has no sign and no colour
       const risk = !hideCash && !view.lookback && !view.capturedClose
         && ['shortfall', 'temporary'].includes(view.stackSummary?.cashAssessment?.status);
       const warning = risk ? '<span class="stack-chip-gap" role="img" aria-label="Cash shortfall">!</span>' : '';
@@ -403,8 +407,8 @@ try {
       const value = amount == null
         ? '<span class="stack-chip-value" data-stack-chip-amount role="img" aria-label="not available">\u2014</span>'
         // CORE1-r3: one Surplus figure, one home. The chip prints the published figure in the Surplus row's own format
-        // (stack-waterfall.js exactMoney: cents when fractional), so the selected chip reads exactly what the row reads.
-        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(surplus && surplus.trust, view)}" data-stack-chip-amount>${esc(StackBlocks.money(amount, { signed: true, cents: true }))}</span>`;
+        // (stack-waterfall.js exactMoney: whole dollars), so the selected chip reads exactly what the row reads.
+        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(surplus && surplus.trust, view)}" data-stack-chip-amount>${esc(printed)}</span>`;
       return `<button class="stack-chip${neg ? ' is-neg' : ''}${current ? ' is-now' : ''}" type="button"`
         + ` data-stack-period="${esc(key)}" aria-pressed="${key === state.selectedPeriodKey}"`
         + `${current ? ' aria-current="date"' : ''}>`

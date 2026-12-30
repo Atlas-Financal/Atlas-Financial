@@ -7,6 +7,7 @@
  * All fixtures and expectations use invented figures.
  */
 const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
+const { whole } = require('./lib/whole-dollars');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -121,22 +122,22 @@ function agree(p, label, hand, expectedDropdownIds = Object.keys(hand), unnamed 
   for (const [id, t] of p.tiles) {
     const d = p.drop.get(id);
     ok(!t.minimumOnly && Number.isFinite(cents(t.paid)) && Number.isFinite(cents(t.target)), `${label}: ${id}'s row is a pair of amounts, $0 when nothing is known`, JSON.stringify(t));
-    // The stack prints whole dollars where the dropdown prints cents, so a side is the dropdown's amount, exactly or rounded to the dollar.
-    const same = (tile, row) => cents(tile) === cents(row) || cents(tile) === cents(Math.round(row));
+    // The dropdown, the head and the Credit line print whole dollars (Dale, 2026-12-29); the card's own row keeps the cents.
+    const same = (tile, row) => cents(whole(tile)) === cents(row);
     ok(d && same(t.paid, d.paid) && same(t.target, d.target), `${label}: ${id} reads the same in the stack and the dropdown`, JSON.stringify([t, d]));
     const [paid, total] = hand[id] || [];
-    ok(cents(d.paid) === cents(paid) && cents(d.target) === cents(total), `${label}: ${id} reads its hand figures`, JSON.stringify([d, hand[id]]));
+    ok(cents(t.paid) === cents(paid) && cents(t.target) === cents(total), `${label}: ${id} reads its hand figures`, JSON.stringify([t, hand[id]]));
     // The published facts behind it. Paid is what Forecast publishes as paid back, $0 where it publishes none (amendment 3.6); a payment given
     // to the card by its amount counts up to the card's total. The total is never below the card's minimum, nor below its spending (3.8).
     const fig = p.lineFig && p.lineFig.get(id);
-    if (fig) ok(cents(d.paid) === (fig.byAmount ? Math.min(cents(fig.paidBack), cents(d.target)) : cents(fig.paidBack || 0)),
+    if (fig) ok(cents(t.paid) === (fig.byAmount ? Math.min(cents(fig.paidBack), cents(t.target)) : cents(fig.paidBack || 0)),
       `${label}: ${id}'s paid side is the published paid back`, JSON.stringify([fig, d]));
-    if (fig) ok(cents(d.target) === Math.max(cents(fig.target || 0), cents(fig.spent || 0)), `${label}: ${id}'s total is the larger of its spending and its minimum`, JSON.stringify([fig, t]));
+    if (fig) ok(cents(t.target) === Math.max(cents(fig.target || 0), cents(fig.spent || 0)), `${label}: ${id}'s total is the larger of its spending and its minimum`, JSON.stringify([fig, t]));
   }
   // `unnamed`: what no card is known for stands once in the paid side of the head and the line, on no row (Amendment 3.1-3).
   for (const [side, at, head, line] of [['paid', 0, p.headPaid, p.linePaid], ['target', 1, p.headTarget, p.lineCredit]]) {
     const sum = Object.values(hand).reduce((total, pair) => total + cents(pair[at]), 0);
-    ok(sum === [...p.drop.values()].reduce((total, t) => total + cents(t[side]), 0) && [head, line].every(shown => cents(shown) === sum + (side === 'paid' ? cents(unnamed) : 0)), `${label}: the rows' ${side} figures add up to the head and to the Credit line`, JSON.stringify([sum, head, line]));
+    ok(sum === [...p.tiles.values()].reduce((total, t) => total + cents(t[side]), 0) && [head, line].every(shown => cents(shown) === cents(whole((sum + (side === 'paid' ? cents(unnamed) : 0)) / 100))), `${label}: the rows' ${side} figures add up to the head and to the Credit line`, JSON.stringify([sum, head, line]));
   }
 }
 
@@ -196,10 +197,10 @@ console.log('2. A current pay period: the rows, the head, the dropdown and the C
   const p = current();
   // By hand: Travel was paid 100.00 and spent 236.00 (minimum 60.00), so $100 / $236. Cash Back was paid 250.00, given to it by the amount,
   // on 114.20 spent with no minimum due, so 114.20 of it counts: $114.20 / $114.20. Together 214.20 / 350.20.
-  ok(p.tiles.get('travelvisa').paid === 100 && p.tiles.get('travelvisa').target === 236 && p.drop.get('cashback').paid === 114.2 && p.drop.get('cashback').target === 114.2 && !/is-good/.test(p.card),
-    'the rows read $100 / $236 and $114.20 / $114.20, none green', JSON.stringify([...p.tiles]));
-  ok(!p.descriptors && p.linePaid === 214.2 && p.lineCredit === 350.2 && p.headPaid === 214.2 && p.headTarget === 350.2,
-    'no caption in the dropdown; the Credit line and the head read $214.20 / $350.20', JSON.stringify([p.line, p.head]));
+  ok(p.tiles.get('travelvisa').paid === 100 && p.tiles.get('travelvisa').target === 236 && p.drop.get('cashback').paid === 114 && p.drop.get('cashback').target === 114 && p.tiles.get('cashback').paid === 114.2 && p.tiles.get('cashback').target === 114.2 && !/is-good/.test(p.card),
+    'the rows read $100 / $236 and $114.20 / $114.20 (in the dropdown $114 / $114), none green', JSON.stringify([...p.tiles]));
+  ok(!p.descriptors && p.linePaid === 214 && p.lineCredit === 350 && p.headPaid === 214 && p.headTarget === 350,
+    'no caption in the dropdown; the Credit line and the head read $214 / $350', JSON.stringify([p.line, p.head]));
   agree(p, 'current', CURRENT_HAND);
   // What is left, by hand: Travel 236 - 100 = 136.00, Cash Back 0. Two cards of this week have no feed, so Forecast publishes no breakdown for
   // the whole; once both answer with a zero balance dated today it does: 136.00.

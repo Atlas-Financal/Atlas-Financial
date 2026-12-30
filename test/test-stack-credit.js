@@ -844,8 +844,8 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
 // A small published target stays visible on the heading, its card and the detail sheet.
 {
   const { fns, win } = load();
-  // Under half a dollar every surface prints the cents, never $0. From half a dollar the row rounds to the dollar; the head pair keeps its cents.
-  for (const [amount, inHead, shown] of [[0.01, '$0.01', '$0.01'], [0.37, '$0.37', '$0.37'], [0.49, '$0.49', '$0.49'], [0.50, '$0.50', '$1']]) {
+  // Under half a dollar every surface prints the cents, never $0. From half a dollar the row and the head round to the dollar.
+  for (const [amount, inHead, inSheet, shown] of [[0.01, '$0.01', '$0.01', '$0.01'], [0.37, '$0.37', '$0.37', '$0.37'], [0.49, '$0.49', '$0.49', '$0.49'], [0.50, '$1', '$0.50', '$1']]) {
     const totals = { ...TOTALS.complete, paidBack: fig(0), target: fig(amount), currentRepaid: fig(0), currentSpent: fig(amount) };
     const ctx = context(totals);
     const line = { ...LINES[0], label: 'Invented card', paid: fig(0), paidBack: fig(0), spent: fig(amount), currentPurchaseRepayment: fig(0), minimum: fig(amount), minimumPaid: fig(0), postedPaymentSent: fig(0), target: fig(amount),
@@ -857,7 +857,7 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
     assert.ok(card.includes(`$0 / ${inHead} Invented card $0 / ${shown}`), card);
     const sheet = text(win.StackSheet.html(ctx, 'card:travelvisa'));
     // Nothing is paid, so what is owed is what was spent, in cents on every row of the sheet.
-    assert.ok(sheet.includes(`Spent ${inHead} Paid back $0.00 Still owing ${inHead} Transactions`) && !/Target/.test(sheet), sheet);
+    assert.ok(sheet.includes(`Spent ${inSheet} Paid back $0.00 Still owing ${inSheet} Transactions`) && !/Target/.test(sheet), sheet);
     checks += 2;
   }
 }
@@ -875,7 +875,7 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   const rows = el.innerHTML.split('<li>').slice(1).map(text);
   assert.deepEqual(rows, ['Invented card $39.76 / $40'], 'a short proved repayment prints in cents over the spent figure: ' + JSON.stringify(rows));
   assert.ok(!/is-good/.test(el.innerHTML.split('<li>')[1]), 'and is not green: it has not reached what was spent');
-  assert.match(text(el.innerHTML), /^Credit paid back \/ spent this pay period \$39\.76 \/ \$40 /, 'the head prints the same cents');
+  assert.match(text(el.innerHTML), /^Credit paid back \/ spent this pay period \$39\.76 \/ \$40 /, 'the head prints the same cents, for the two round to one dollar');
   assert.match(text(win.StackSheet.html(ctx, 'card:travelvisa')), /Paid back \$39\.76(?![\d.])/, 'the sheet prints the same amount');
   checks += 4;
   console.log('  PASS  a short proved repayment prints in cents (39.76 of 40), never rounded up, plain, on the row, head and sheet');

@@ -290,7 +290,7 @@
       reserveFigure = view.stackSummary.budgetEstimate.amount;
     }
     var reserve = isNum(reserveFigure) && !(noHistory && reserveFigure === 0 && reserveSource === 'budgetHold')
-      ? root.StackBlocks.money(reserveFigure, { cents: true }) : null;
+      ? money(reserveFigure) : null;
     var reserveRow = !showReserve ? '' : '<li class="sc-row" data-row="budget-reserve"><span class="sc-n">' + 'Budget' + '</span>' +
       '<span class="sc-a" data-source="' + reserveSource + '">' +
       (reserve == null ? DASH : esc(reserve)) + '</span></li>';
@@ -552,8 +552,7 @@
     var ba = get(view, ['stackSummary', 'billsAccount']);
     if (!ba || typeof ba !== 'object' || !ba.now) return '';
     var amount = ba.now.amount;
-    var now = isNum(amount) && amount !== 0 && amount > -0.5 && amount < 0.5
-      ? root.StackBlocks.money(amount, { cents: true }) : money(amount);
+    var now = money(amount);
     var sub = now == null ? '' : 'Bank reading ' + day(ba.now.asOf);
     var body;
     if (ba.status !== 'ready' || !Array.isArray(ba.transactions)) {

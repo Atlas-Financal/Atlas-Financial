@@ -2,6 +2,7 @@
 
 // Offline ledger re-sorts. All receipts, identities and balances are invented.
 const assert = require('node:assert/strict');
+const { whole: inDollars } = require('./lib/whole-dollars');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
@@ -382,7 +383,8 @@ function waterfall(view, html) {
   const s = view.stackSummary,
     t = s.surplus.terms;
   const surplus = cell(html, 'stackSummary.surplus.amount');
-  assert.equal(surplus, s.surplus.amount);
+  // Printed in whole dollars (Dale, 2026-12-29); the published terms below add up to the cent.
+  assert.equal(surplus, s.surplus.amount === null ? null : inDollars(s.surplus.amount));
   if (!t) {
     assert.equal(s.surplus.amount, null);
     return;
@@ -400,18 +402,15 @@ function waterfall(view, html) {
   // Since D3c the Credit line prints the planned-repayment totals, not the deduction, so the Credit term is
   // no longer a printed cell: it still enters the arithmetic from its published value (asserted finite here),
   // and the printed check covers the remaining terms and the Surplus itself.
-  const printed = terms.map(([key, raw]) => {
+  terms.forEach(([key, raw]) => {
     assert.ok(Number.isFinite(raw), key);
-    if (key === 'stackSummary.surplus.terms.credit') return cents(raw);
-    const value = cell(html, key);
-    assert.equal(cents(value), cents(raw), key);
-    return cents(value);
+    if (key === 'stackSummary.surplus.terms.credit') return;
+    assert.equal(cell(html, key), inDollars(raw), key);
   });
   // #1980: a card hold keeps the terms (printed above) but publishes no surplus amount: nothing to subtract to.
   if (s.surplus.amount === null) return;
   const subtract = ([income, ...outflows]) => income - outflows.reduce((a, b) => a + b, 0);
   assert.equal(cents(s.surplus.amount), subtract(terms.map(([, raw]) => cents(raw))), 'waterfall cents');
-  assert.equal(cents(surplus), subtract(printed), 'printed amounts add up to the cent');
 }
 function cardTile(html, line) {
   const card = capture(
@@ -550,7 +549,7 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false, held = null) {
     const printed = plain(capture(box.innerHTML, /data-stack-credit-total>([\s\S]*?)<\/i><\/span>/, 'R29 Credit header'));
     const pairOf = /^(\$[\d,]+(?:\.\d\d)?|\u2014) \/ (\$[\d,]+(?:\.\d\d)?|\u2014)$/.exec(printed);
     const amount = s => (s === '\u2014' ? null : Number(s.replace(/[$,]/g, '')));
-    assert.ok(pairOf && amount(pairOf[1]) === rowTotals.paid && amount(pairOf[2]) === rowTotals.total,
+    assert.ok(pairOf && ['paid', 'total'].every((side, i) => { const v = rowTotals[side], close = rowTotals.paid !== null && rowTotals.total !== null && cents(rowTotals.paid) !== cents(rowTotals.total) && inDollars(rowTotals.paid) === inDollars(rowTotals.total); return amount(pairOf[i + 1]) === (v === null ? null : close ? v : inDollars(v)); }),
       'R29: the Credit header prints the sum of the rows, ' + printed);
   }
   if (currentRepaid.amount === null && currentSpent.amount === null) {
@@ -580,11 +579,12 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false, held = null) {
     assert.ok(r.s.credit.lines.some((l) => l.deduction.amount === null), 'withheld breakdown only with a withheld line deduction (stackCreditBreakdown: adjusts with no safe creditCents)');
   }
   // R29 (TL 2026-12-19 09:35 PT): where Forecast publishes rowTotals the waterfall's Credit line prints that pair (display only).
-  // HAND VALUE p0: $25 / $80. Otherwise the tile's paid cell prints the capped total exactly, cents included when it is fractional
+  // HAND VALUE p0: $25 / $80. Otherwise the tile's paid cell prints the capped total; whole dollars, with cents where the two sides differ but round alike
   // (#2151 repair): rounding it to whole currency could print a partial total as the full due figure.
   if (rowTotals) {
     const wfLine = capture(html, /(<li class="wf-line wf-credit[\s\S]*?<\/button>)/, 'waterfall Credit line');
-    const shownAt = (v) => (v === null ? '\u2014' : '$' + (Number.isInteger(v) ? v.toLocaleString('en-US') : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })));
+    const alike = rowTotals.paid !== null && rowTotals.total !== null && cents(rowTotals.paid) !== cents(rowTotals.total) && inDollars(rowTotals.paid) === inDollars(rowTotals.total);
+    const shownAt = (v) => (v === null ? '\u2014' : '$' + (alike && !Number.isInteger(v) ? v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : inDollars(v).toLocaleString('en-US')));
     assert.equal(plain(wfLine).replace(/\s+/g, ' '), '\u2212Credit' + shownAt(rowTotals.paid) + ' / ' + shownAt(rowTotals.total), 'R29: the waterfall Credit line prints rowTotals');
   } else assert.equal(cell(html, 'stackSummary.credit.totals.minimumsPaidCapped.amount'),
     r.s.credit.totals.minimumsPaidCapped.amount);

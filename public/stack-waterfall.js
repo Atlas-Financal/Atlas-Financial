@@ -44,14 +44,14 @@
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const isAmount = v => typeof v === 'number' && Number.isFinite(v);
   const money = (value, options) => globalThis.StackBlocks.money(value, options);
-  const exactMoney = (value, signed) => money(value, { signed, cents: true });
-  // A repayment figure prints its cents whenever it is itself fractional: the ratio is the only paid
-  // signal on the row, so a partial payment must never round to the planned figure ($24.63 paid of $25
-  // planned printed "$25 / $25") and a fully paid sub-dollar minimum must never round to $0 ($0.37 paid
-  // of $0.37 printed "$0 / $0.37"). A genuinely covered minimum keeps exact equality: two whole figures
-  // print whole, two equal fractional figures print the same cents.
-  // SEAM1-r6 (TL ruling 2): the one shared Credit pair format (StackBlocks.creditPairMoney), same rule as before.
-  const repaymentMoney = v => globalThis.StackBlocks.creditPairMoney(v);
+  // Every amount of this block, whole dollars (owner, Dale, 2026-12-29: "clean up the view and get rid of the cents"). The
+  // published figure keeps its cents. The rounded lines can miss the rounded Surplus by a dollar; no line is adjusted to fit.
+  const exactMoney = (value, signed) => money(value, { signed });
+  // A single dated payment or purchase, to compare with the bank: to the cent.
+  const bankMoney = value => money(value, { cents: true });
+  // SEAM1-r6 (TL ruling 2): the one shared Credit pair format (StackBlocks.creditPairMoney), whole dollars too, with cents only
+  // where the two sides differ but round to the same dollar. The other side goes along with each side of a pair.
+  const repaymentMoney = (v, beside) => globalThis.StackBlocks.creditPairMoney(v, beside);
 
   // The one place each printed row names its published source.
   const LINE_SOURCES = Object.freeze({
@@ -164,7 +164,7 @@
     if (key === 'savingsItem' && view.stackSummary?.surplus?.deductions) return 'stackSummary.surplus.deductions.savingsItemSpendingTrust';
     return TRUST_SOURCES[key];
   }
-  // Print equation terms and the dated snapshot to the cent.
+  // The equation terms and the dated snapshot.
   function amountCell(view, key, { signed = false } = {}) {
     // A fixed internal path from the table above (the keys are literals in this file; a key not in it prints no source).
     const source = lineSource(view, key);
@@ -258,16 +258,16 @@
     return sent + unmatched;
   }
 
-  const NO_ACTIVITY = () => '<span class="n" data-unpublished="true">' + escape(repaymentMoney(0)) + '</span>';
-  // CORE1-r4 R29 (C8): one side of Forecast's published row pair: the figure (cents where fractional), or a dash for a null side.
-  const ROW_SIDE = v => (isAmount(v) ? '<span class="n">' + escape(repaymentMoney(v)) + '</span>' : '<span data-unpublished="true">' + DASH + '</span>');
+  const NO_ACTIVITY = beside => '<span class="n" data-unpublished="true">' + escape(repaymentMoney(0, beside)) + '</span>';
+  // CORE1-r4 R29 (C8): one side of Forecast's published row pair: the figure, or a dash for a null side.
+  const ROW_SIDE = (v, beside) => (isAmount(v) ? '<span class="n">' + escape(repaymentMoney(v, beside)) + '</span>' : '<span data-unpublished="true">' + DASH + '</span>');
   function creditRows(ctx, view) {
     const lines = view.stackSummary?.credit?.lines;
     if (!Array.isArray(lines)) {
       const minimums = view.stackSummary?.bills?.cardMinimums;
       return Array.isArray(minimums) ? minimums.filter(item => item && item.amount !== 0).map(item =>
         `<li class="wf-card" data-row="card" data-debt-id="${escape(item.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, item.debtId))}</b></span>`
-        + `<span class="wf-amt wf-card-figures"><span class="wf-card-ratio">${NO_ACTIVITY()} <i aria-hidden="true"> / </i> ${isAmount(item.amount) ? ROW_SIDE(item.amount) : NO_ACTIVITY()}</span></span></li>`).join('') : '';
+        + `<span class="wf-amt wf-card-figures"><span class="wf-card-ratio">${NO_ACTIVITY(item.amount)} <i aria-hidden="true"> / </i> ${isAmount(item.amount) ? ROW_SIDE(item.amount, 0) : NO_ACTIVITY()}</span></span></li>`).join('') : '';
     }
     return lines.map((line, index) => {
       if (!line) return '';
@@ -277,7 +277,7 @@
         const b = typeof globalThis !== 'undefined' ? globalThis.StackBlocks : null;
         const name = b && typeof b.cardName === 'function' ? b.cardName(ctx && ctx.data, line.id, line.label) : (line.label || cardLabel(ctx, line.id));
         return `<li class="wf-card" data-row="card" data-debt-id="${escape(line.id)}"><span class="wf-name"><b>${escape(name)}</b></span>`
-          + `<span class="wf-amt wf-card-figures"><span class="wf-card-ratio">${ROW_SIDE(line.creditRow.paid)} <i aria-hidden="true"> / </i> ${ROW_SIDE(line.creditRow.total)}</span></span></li>`;
+          + `<span class="wf-amt wf-card-figures"><span class="wf-card-ratio">${ROW_SIDE(line.creditRow.paid, line.creditRow.total)} <i aria-hidden="true"> / </i> ${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}</span></span></li>`;
       }
       const spent = line.observedCharges?.amount ?? line.spent?.amount;
       const openMinimum = line.minimumCovered?.value !== true && (line.minimum?.amount > 0
@@ -291,26 +291,27 @@
       if (current && sentOnly(line)
           && !isAmount(readPath(view, lineSource(view, 'credit'))) && !openMinimum) return '';
       const path = 'stackSummary.credit.lines.' + index;
-      const figure = field => {
-        const value = line[field]?.amount;
+      const figure = (field, other) => {
+        const value = line[field]?.amount, beside = line[other]?.amount;
         // CORE1-r4 R18 (N2, owner amendment 3.6): no known activity on this side prints $0 (still marked unpublished); a held card keeps its dash.
         if (!isAmount(value) && line.cardActivityHold === true) return `<span data-source="${path}.${field}.amount" data-unpublished="true">${DASH}</span>`;
-        if (!isAmount(value)) return `<span class="n" data-source="${path}.${field}.amount" data-unpublished="true">${escape(repaymentMoney(0))}</span>`;
-        return `<span class="n${est(view, path + '.' + field + '.trust')}" data-source="${path}.${field}.amount">${escape(repaymentMoney(value))}</span>`;
+        if (!isAmount(value)) return `<span class="n" data-source="${path}.${field}.amount" data-unpublished="true">${escape(repaymentMoney(0, beside))}</span>`;
+        return `<span class="n${est(view, path + '.' + field + '.trust')}" data-source="${path}.${field}.amount">${escape(repaymentMoney(value, beside))}</span>`;
       };
       // CR1: confirmedPaymentSent is NEVER the paid-back figure on this row either; the
       // row keeps the pair (paid dash when allocation is unconfirmed, proved charges due).
       const purchase = showActivity && line.id !== 'heloc';
       // SEAM1-r4 (Manual p.5, p.17; TL3): the same displayed payment as the Credit row.
       // CORE1-r4 R5 (RC1-RC5): the field the Credit row prints (Forecast's creditDisplay keys), so this line reads as the row.
-      const paid = figure(purchase ? (line.creditDisplay?.paid || (line.confirmedPaymentTotal ? 'confirmedPaymentTotal'
-        : line.paymentAboveSpending ? 'paymentAboveSpending' : 'currentPurchaseRepayment')) : 'minimumPaid');
+      const paidField = purchase ? (line.creditDisplay?.paid || (line.confirmedPaymentTotal ? 'confirmedPaymentTotal'
+        : line.paymentAboveSpending ? 'paymentAboveSpending' : 'currentPurchaseRepayment')) : 'minimumPaid';
       // CR1/SCR1 HELOC: a proved-$0 target (supported trust, no reasons) is the $0 minimum
       // divisor when line.minimum is the no-minimum-due null; a missing minimum stays a dash.
       const helocProvedZero = line.id === 'heloc' && !isAmount(line.minimum?.amount) && line.target?.amount === 0
         && ['calculated', 'verified', 'estimated'].includes(line.target?.trust) && !(line.target?.reasons || []).length;
-      const due = line.observedCharges ? figure('observedCharges')
-        : figure(purchase ? (line.creditDisplay?.spent === 'displaySpent' ? 'displaySpent' : 'spent') : helocProvedZero ? 'target' : 'minimum');
+      const dueField = line.observedCharges ? 'observedCharges'
+        : purchase ? (line.creditDisplay?.spent === 'displaySpent' ? 'displaySpent' : 'spent') : helocProvedZero ? 'target' : 'minimum';
+      const paid = figure(paidField, dueField), due = figure(dueField, paidField);
       // CR1/SCR2: the same card name as the Credit stack (StackBlocks.cardName ledger name,
       // else Forecast's label) so the Income dropdown and the Credit card read identically.
       const blocks = typeof globalThis !== 'undefined' ? globalThis.StackBlocks : null;
@@ -332,7 +333,7 @@
   }
 
   function settlementFactsHtml(facts) {
-    const price = amount => escape(exactMoney(amount));
+    const price = amount => escape(exactMoney(amount)), exact = amount => escape(bankMoney(amount));
     const date = day => '<time datetime="' + escape(day) + '">' + escape(day) + '</time>';
     const categories = facts.categories.length ? '<h3>Budget categories</h3>'
       + facts.categories.map(category => '<details data-settlement-independent-category><summary>'
@@ -342,11 +343,11 @@
         + category.transactions.map((tx, i) => ({ tx, i, d: String(tx && tx.date || '') }))
           .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : a.i - b.i)).map(entry => entry.tx)
           .map(tx => '<p>' + date(tx.date) + ' ' + escape(tx.payee)
-          + ' ' + price(tx.amount) + '</p>').join('') + '</details>').join('') : '';
+          + ' ' + exact(tx.amount) + '</p>').join('') + '</details>').join('') : '';
     return '<section class="stack-waterfall"><p>Settlement evidence unavailable.</p>'
       + '<p>Available items for ' + escape(globalThis.StackBlocks.rangeLabel(facts)) + '</p>'
       + facts.receipts.map(receipt => '<p data-settlement-independent-receipt>' + escape(receipt.label)
-        + ' received ' + date(receipt.postedOn) + ': ' + price(receipt.amount) + '</p>').join('')
+        + ' received ' + date(receipt.postedOn) + ': ' + exact(receipt.amount) + '</p>').join('')
       + categories + '</section>';
   }
 
@@ -412,7 +413,7 @@
     const closeState = view.capturedClose?.closingState;
     // CORE1-r4 R30 (M1, words only): no close-status words ("Provisional close", "Close status unknown"); the saved figures stay.
     const statusNote = '';
-    const deficit = amount !== null && amount < 0;
+    const deficit = amount !== null && exactMoney(amount).startsWith('\u2212'); // as it is printed: $0 is no deficit
     // CORE1-r4 R30 (M1): the slab is always named "Surplus after deductions"; the signed amount says whether it is negative.
     const word = 'Surplus after deductions';
     // A payday sweep is the amount that moved, not the sum of the lines above it, and says so.
@@ -447,8 +448,8 @@
         && line.target.reasons?.includes('new-charges-unavailable')));
     // Keep the known deduction when no supported activity pair exists.
     const currentPair = isAmount(paid) || (isAmount(spent) && !unknownZero);
-    const totalFigure = (key, value) => isAmount(value)
-      ? '<span class="n" data-source="stackSummary.credit.totals.' + key + '.amount">' + escape(repaymentMoney(value)) + '</span>' : DASH;
+    const totalFigure = (key, value, beside) => isAmount(value)
+      ? '<span class="n" data-source="stackSummary.credit.totals.' + key + '.amount">' + escape(repaymentMoney(value, beside)) + '</span>' : DASH;
     const deduction = readPath(view, lineSource(view, 'credit'));
     const detailLabel = isAmount(deduction) ? 'Credit deduction: ' + escape(exactMoney(deduction)) : 'Credit deduction unavailable';
     // CORE1-r4 R27 (L5): the combined-only parent pair also carries the published deduction label.
@@ -473,19 +474,19 @@
     // CORE1-r4 R29 (C8, clarification 3): the Credit line is the sum of its rows (Forecast's rowTotals), nothing else, in the current
     // period and in a finished one, saved or not (ruling of 2026-12-21). An upcoming period keeps its planned deduction.
     const rowTotals = view.role === 'active' || view.role === 'lookback' ? view.stackSummary?.credit?.totals?.rowTotals : null;
-    const displayAmount = rowTotals ? '<span class="wf-of">' + ROW_SIDE(rowTotals.paid) + ' / ' + ROW_SIDE(rowTotals.total) + '</span>'
+    const displayAmount = rowTotals ? '<span class="wf-of">' + ROW_SIDE(rowTotals.paid, rowTotals.total) + ' / ' + ROW_SIDE(rowTotals.total, rowTotals.paid) + '</span>'
       : useCombined
-      ? '<span class="wf-of">' + totalFigure('combinedRepaid', combPaid)
-        + ' / ' + totalFigure('combinedSpent', combSpent)
+      ? '<span class="wf-of">' + totalFigure('combinedRepaid', combPaid, combSpent)
+        + ' / ' + totalFigure('combinedSpent', combSpent, combPaid)
         + ((totals?.combinedSpent?.partial || totals?.combinedRepaid?.partial) ? '<br><small>Subtotal</small>' : '')
         + (unassignedAmount != null && isAmount(combPaid) ? '<br><small>' + escape(repaymentMoney(unassignedAmount)) + ' unassigned</small>' : '')
         + '</span>'
       : currentPair
-      ? '<span class="wf-of">' + totalFigure(usePaidBack ? 'currentPaidBack' : 'currentRepaid', paid)
-        + ' / ' + totalFigure('currentSpent', unknownZero ? null : spent) + '</span>'
+      ? '<span class="wf-of">' + totalFigure(usePaidBack ? 'currentPaidBack' : 'currentRepaid', paid, unknownZero ? null : spent)
+        + ' / ' + totalFigure('currentSpent', unknownZero ? null : spent, paid) + '</span>'
         + (unassignedAmount != null && isAmount(combPaid) ? '<span class="wf-of"><br><small>' + escape(repaymentMoney(unassignedAmount)) + ' unassigned</small></span>' : '')
-      : pair ? '<span class="wf-of"><span class="n">' + (pair[0] == null ? DASH : escape(repaymentMoney(pair[0])))
-      + ' / ' + escape(repaymentMoney(pair[1])) + '</span><br><small>' + (subtotal ? 'Subtotal' : observed ? 'charges · subtotal' : 'subtotal') + '</small></span>'
+      : pair ? '<span class="wf-of"><span class="n">' + (pair[0] == null ? DASH : escape(repaymentMoney(pair[0], pair[1])))
+      + ' / ' + escape(repaymentMoney(pair[1], pair[0])) + '</span><br><small>' + (subtotal ? 'Subtotal' : observed ? 'charges · subtotal' : 'subtotal') + '</small></span>'
       : cell('credit');
     const credit = `<li class="wf-line wf-credit ${open ? 'open' : ''}" data-row="credit">
       <button type="button" class="wf-toggle"${description} data-wf-toggle="credit" aria-expanded="${open}"${cards ? '' : ' disabled'}>
@@ -561,7 +562,7 @@
   // The held-plan close is a Forecast view of its own. Keep the archived
   // Balance After Deductions distinct from the timeline's Stack surplus.
   function savedCloseHtml(view, Forecast) {
-    const dollars = value => isAmount(value) ? money2(value) : 'Unavailable';
+    const dollars = value => isAmount(value) ? exactMoney(value) : 'Unavailable'; // the bills of the list keep their cents (savedBillRows)
     const known = (value, trust) => isAmount(value) && ['calculated', 'estimated'].includes(trust);
     const row = (label, value, attributes = '') => '<li class="wf-line"><span class="lab">'
       + escape(label) + '</span><span class="n"' + attributes + '>' + escape(value) + '</span></li>';
@@ -636,7 +637,7 @@
     const afterBills = view.afterBills ?? view.afterRemainingBills;
     return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(view.start)}" data-saved-close>
       <p class="wf-asof" data-budget-captured-close${close.planChangedSinceEarlierCapture ? ' data-budget-captured-plan-changed' : ''}>${escape(note)}</p>
-      <div class="wf-slab${amount < 0 ? ' neg' : ''}" data-budget-period-result data-budget-result-trust="${trust}">
+      <div class="wf-slab${balance.startsWith('\u2212') ? ' neg' : ''}" data-budget-period-result data-budget-result-trust="${trust}">
         <div class="sl">Balance After Deductions</div>
         ${balance ? '' : '<span class="wf-dash" role="img" aria-label="not available">—</span>'}<span class="n" data-budget-result-amount>${escape(balance)}</span>
       </div>
