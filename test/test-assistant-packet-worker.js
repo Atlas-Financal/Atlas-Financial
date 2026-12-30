@@ -249,10 +249,12 @@ if (!isMainThread) {
     assert.equal(live.size, 0);
     assert.equal(starts(), count, 'the packet was not finished beside the save');
     const own = JSON.parse(first), { retainedRefresh } = older.metadata.freshness;
-    assert.deepEqual([older.metadata.generatedAt, older.metadata.sourceCheck], [own.metadata.generatedAt, own.metadata.sourceCheck]);
+    assert.equal(older.metadata.generatedAt, own.metadata.generatedAt);
+    assert.deepEqual([older.metadata.sourceCheck.qualified, older.metadata.sourceCheck.reason], [false, 'refresh-not-started']);
+    assert.equal(retainedRefresh.observedAt, own.metadata.sourceCheck.evidenceCheckedAt, 'when its rows were read');
     assert.deepEqual([older.metadata.freshness.confidence, retainedRefresh.asOf, retainedRefresh.attempt.reason],
       ['dated-opening', own.metadata.effectiveAsOf, 'live-refresh-busy']);
-    const { freshness: told, ...rest } = older.metadata, { freshness: was, ...before } = own.metadata;
+    const { freshness: told, sourceCheck: check, ...rest } = older.metadata, { freshness: was, sourceCheck: checked, ...before } = own.metadata;
     assert.deepEqual({ ...older, metadata: rest }, { ...own, metadata: before }, 'no figure moves');
     // The same inputs as the last packet need no work, so they never wait.
     assert.equal(JSON.stringify(await build(a)), first);
@@ -271,6 +273,71 @@ if (!isMainThread) {
     again();
     assert.equal(await soon, null, 'the save ended in time: the question goes on');
     await assert.rejects((async () => { const run = gate.saveStarted(); try { await createBuilder({ gate, waitMs: 50 }).duringSave(); } finally { run(); } })(), busy);
+  });
+  // #2805, the review of #2807: the bound came while a packet was worked out on the server's own thread, the job was given up twice, and
+  // the error ended the whole server. Whatever happens in a turn, it is given back once, and whoever comes next has theirs.
+  test('a turn is given back exactly once, whatever happens in it', async t => {
+    const { createBuilder } = require('../scripts/assistant-packet-worker');
+    const Gate = require('../scripts/period-history-session-gate');
+    const inputs = [215, 240, 290].map(spendingCash => opts(Fixture.served({ spendingCash })));
+    const calculate = Assistant.buildPacket, expected = inputs.map(input => JSON.stringify(calculate(input)));
+    const pressure = () => 420 * 1024 ** 2, room = () => 260 * 1024 ** 2;
+    let slow = 0, broken = false;
+    t.mock.method(Assistant, 'buildPacket', input => {
+      for (const end = performance.now() + slow; performance.now() < end;);
+      if (broken) throw new Error('private canary');
+      return calculate(input);
+    });
+    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const told = result => (result.status === 'fulfilled' ? 'answered' : result.reason.code === 'live-refresh-busy' ? 'busy'
+      : result.reason.message === unavailable.message ? 'refused' : String(result.reason));
+    async function round(name, { answers, options, during, spare }) {
+      const gate = Gate.create();
+      let given = 0;
+      const watched = { ...gate, ask(stop) { const back = gate.ask(stop); if (!back) return null; given++; return () => { given--; back(); }; } };
+      if (spare) gate.spare(spare);
+      const build = createBuilder({ gate: watched, ...options });
+      const asked = inputs.map(input => build(input));
+      const results = (await Promise.allSettled([...asked, during?.(gate)])).slice(0, 3).map(told);
+      await pause(50);
+      assert.ok(results.every(result => answers.includes(result)), name + ': ' + results);
+      assert.equal(given, 0, name + ': as many given back as taken');
+      slow = 0; broken = false;
+      // The next save, the next refresh, the next spare work and the next question.
+      const save = gate.tryAcquire(() => {});
+      assert.ok(save, name); save();
+      gate.refreshStarted()();
+      const other = gate.spare(() => {});
+      assert.ok(other, name + ': the turn is free'); other();
+      assert.equal(JSON.stringify(await build(inputs[1])), expected[1], name + ': the next question');
+      assert.equal(given, 0, name);
+      return results;
+    }
+    slow = 300;
+    await round('the bound comes during a packet of its own thread', { answers: ['answered', 'busy'], options: { rss: pressure, waitMs: 450 } });
+    slow = 300;
+    await round('behind a refresh that ends just before the bound', { answers: ['answered', 'busy'], options: { rss: pressure, waitMs: 450 },
+      during: async gate => { const end = gate.refreshStarted(); await pause(250); end(); } });
+    broken = true; slow = 300;
+    assert.ok((await round('it throws', { answers: ['refused', 'busy'], options: { rss: pressure, waitMs: 450 } })).includes('refused'));
+    let reads = 0;
+    await round('the memory cannot be read', { answers: ['refused', 'answered'],
+      options: { rss: () => { if (++reads <= 2) throw new Error('private canary'); return room(); } } });
+    await round('the work that gives way throws', { answers: ['answered'], options: {}, spare: () => { throw new Error('private canary'); } });
+    await round('no worker starts', { answers: ['answered', 'busy'], options: { workerFile: 'invalid', waitMs: 40 } });
+    // Workers of this file that die: with an error, without a word, or not at all.
+    for (const questionsMarkdown of ['crash', 'silent', 'hang']) {
+      const gate = Gate.create(), build = createBuilder({ gate, workerFile: __filename, timeoutMs: 3000, waitMs: 200 });
+      slow = 100;
+      const results = (await Promise.allSettled([build({ ...inputs[0], questionsMarkdown }), build(inputs[1]), build(inputs[2])])).map(told);
+      assert.equal(results[0], 'answered', questionsMarkdown + ': on the own thread');
+      assert.ok(results.every(result => ['answered', 'busy'].includes(result)), questionsMarkdown + ': ' + results);
+      slow = 0;
+      await pause(50);
+      const other = gate.spare(() => {});
+      assert.ok(other, questionsMarkdown); other();
+      assert.equal(JSON.stringify(await build(inputs[1])), expected[1]);
+    }
   });
   test('exit, crash, timeout and startup failure use the captured input and free the slot', async t => {
     const { createBuilder } = require('../scripts/assistant-packet-worker');

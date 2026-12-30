@@ -47,10 +47,11 @@ threads.Worker = class extends RealWorker {
   }
 };
 // This test holds a whole household, bank and server. Above 384 MB a packet is worked out on the server's own thread instead of a worker,
-// which test-assistant-packet-worker.js covers; here it is always a worker.
-process.memoryUsage.rss = () => 260 * 1024 ** 2;
+// which test-assistant-packet-worker.js covers; here it is a worker unless a case says otherwise.
+let used = 260;
+process.memoryUsage.rss = () => used * 1024 ** 2;
 const Packet = require('../scripts/assistant-packet'), buildPacket = Packet.buildPacket;
-Packet.buildPacket = (...args) => { packetBegins(); return buildPacket(...args); };
+Packet.buildPacket = (...args) => { packetBegins(); packets.whenBegun?.(); packets.whenBegun = null; return buildPacket(...args); };
 // The bound on waiting, 45 seconds, is half a second in the two cases that wait it out.
 const timer = setTimeout;
 let bound = 45000;
@@ -82,6 +83,7 @@ async function bench(run) {
     async refresh(day, balance) { w.set(day, balance); let page = await get('/data.json?refresh=force', { cookie });
       await helpers.until(async () => { page = await get('/data.json?refresh=status', { cookie }); return page.state !== 'running'; }, 'the refresh ends'); return page.body; },
     async page() { const { body } = await get('/data.json', { cookie }); return [cash(body), body.meta.asOf, !!body.liveOverlay.retainedRefresh]; },
+    leave: signal => fetch(base + '/assistant/current', { signal, headers: { authorization: 'Bearer ' + helpers.TOKEN } }),
     ask: () => get('/assistant/current', { authorization: 'Bearer ' + helpers.TOKEN }), gate,
     async assistant() { const { status, body } = await get('/assistant/current', { authorization: 'Bearer ' + helpers.TOKEN }); assert.equal(status, 200); return body; },
     // A save that was stopped once: it runs to its end now, and no refresh begins.
@@ -192,6 +194,24 @@ const CASES = {
     w.bank.release();
     for (const packet of await Promise.all(both)) assert.deepEqual(told(packet).slice(0, 2), [LATE, 'live']);
     assert.deepEqual([packets.begun, packets.beside], [1, 0]);
+  },
+  // Whoever asked has gone, with the packet in a worker and on the server's own thread: the next question, refresh and save have their turn.
+  async 'the one who asked has gone'(w) {
+    let balance = 800;
+    for (const memory of [260, 420]) {
+      used = memory;
+      w.set(LATE, balance += 5);
+      const client = new AbortController();
+      packets.whenBegun = () => client.abort();
+      await assert.rejects(w.leave(client.signal), { name: 'AbortError' });
+      used = 260;
+      await helpers.until(async () => { await w.gate.afterWork(); return true; }, 'the turn comes back');
+      const end = w.gate.tryAcquire(() => {});
+      assert.ok(end, 'the next save'); end();
+      const page = await w.refresh(LATE, balance += 5);
+      assert.equal(page.plan.startingCash.breakdown.find(row => row.id === 'chequing-a').value, balance, 'the next refresh');
+      assert.deepEqual(told(await w.assistant()).slice(0, 2), [LATE, 'live'], 'the next question');
+    }
   },
   // No packet yet, as after every new version: a save that lasts gets "busy, try again", never silence.
   async 'right after a restart'(w) {

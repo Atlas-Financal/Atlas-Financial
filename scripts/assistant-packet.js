@@ -2174,12 +2174,14 @@ function finishPacket(packet, { now, version, sourceCheck, retainedRefresh }) {
   return packet;
 }
 
-// An earlier finished packet as the answer of now: nothing in it moves, its own time stays, and it is no longer called live.
+// An earlier finished packet as the answer of now: no figure in it moves and its own time stays. It is no longer called live, and the check
+// of now is the one that was not begun.
 function datePacket(packet, attempt) {
-  const { freshness, effectiveAsOf, generatedAt } = packet.metadata, before = freshness.retainedRefresh;
+  const { metadata } = packet, { freshness, effectiveAsOf, generatedAt } = metadata, before = freshness.retainedRefresh;
   freshness.confidence = 'dated-opening';
   freshness.retainedRefresh = retainedRefreshMetadata({ schema: 'atlas-latest-complete-refresh/v1',
-    observedAt: packet.metadata.sourceCheck.evidenceCheckedAt || generatedAt, asOf: effectiveAsOf, ...before, attempt });
+    observedAt: metadata.sourceCheck.evidenceCheckedAt || generatedAt, asOf: effectiveAsOf, ...before, attempt });
+  metadata.sourceCheck = projectSourceCheck({ check: { ...attempt, retained: true }, attemptedAt: attempt.attemptedAt });
   return packet;
 }
 

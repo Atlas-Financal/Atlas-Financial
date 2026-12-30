@@ -118,25 +118,27 @@ function createBuilder({ workerFile = __filename, timeoutMs = 60000, rss = proce
   const same = (one, input) => one.print !== null && one.print === input.print
     && one.periodsText === input.periodsText && one.questionsText === input.questionsText;
 
+  // Once: a job that is no longer in the queue has had its answer. False then.
   function drop(job) {
+    const at = jobs.indexOf(job);
+    if (at < 0) return false;
     clearTimeout(job.timer);
-    jobs.splice(jobs.indexOf(job), 1);
+    jobs.splice(at, 1);
     buffered -= job.size - job.input.bytes.length;
     release(job.input.bytes);
+    return true;
+  }
+
+  function refuse(job, error) {
+    if (drop(job)) job.reject(error);
   }
 
   function finish(job, packet) {
-    drop(job);
-    if (packet?.schema !== Assistant.SCHEMA) return job.reject(unavailable());
+    if (packet?.schema !== Assistant.SCHEMA) return refuse(job, unavailable());
+    if (!drop(job)) return;
     const { print, periodsText, questionsText } = job.input;
     last = { print, periodsText, questionsText, packet, reading: job.reading };
     job.resolve(last);
-  }
-
-  // It waited long enough for its turn.
-  function late(job) {
-    drop(job);
-    job.reject(occupied());
   }
 
   // Not its turn: a refresh or a save runs. Look again when the last of them has ended.
@@ -146,84 +148,106 @@ function createBuilder({ workerFile = __filename, timeoutMs = 60000, rss = proce
     void gate.afterWork().then(() => { waiting = false; pump(); });
   }
 
-  function runInline(job, done) {
+  // One turn for the first job of the queue. It is given back exactly once, whatever happens in it. Everything that runs later (a worker's
+  // event, a timer, an immediate) goes through `turn.on`: an error there refuses the question and never reaches the process (#2805).
+  function pump(allowPressureRetry = true) {
+    if (busy || !jobs.length) return;
+    busy = true;
+    const turn = { job: jobs[0], worker: null, timer: null, stopped: false, over: false, release: null,
+      back(retry = true) {
+        if (turn.over) return;
+        turn.over = true;
+        clearTimeout(turn.timer);
+        turn.job.running = false;
+        busy = false;
+        try { turn.release?.(); }
+        finally { setImmediate(pump, retry); }
+      },
+      fail() {
+        void turn.worker?.terminate().catch(() => {});
+        try { refuse(turn.job, unavailable()); }
+        finally { turn.back(); }
+      },
+      on: run => (...args) => {
+        if (turn.over) return;
+        try { run(...args); } catch { try { turn.fail(); } catch { /* Refused as far as possible. */ } }
+      } };
+    turn.on(() => {
+      turn.release = gate.ask(() => {
+        turn.stopped = true;
+        void turn.worker?.terminate().catch(() => {});
+      });
+      if (!turn.release) {
+        turn.over = true;
+        busy = false;
+        return later();
+      }
+      turn.job.running = true; // from here on its waiting time is over
+      if (rss() + workerReserve + turn.job.size <= limit) return inWorker(turn);
+      // One turn lets equal readers join and transient pressure clear.
+      // Persistent pressure takes the synchronous path without polling RSS.
+      return allowPressureRetry ? turn.back(false) : inline(turn);
+    })();
+  }
+
+  function inline(turn) {
     let packet;
-    try { packet = calculate(job.input); }
+    try { packet = calculate(turn.job.input); }
     catch { packet = null; }
     // Give other routes a turn before attaching the waiting readers' receipts
     // or starting another distinct calculation on the main thread.
-    setImmediate(() => {
-      finish(job, packet);
-      done();
-      busy = false;
-      setImmediate(pump);
-    });
+    setImmediate(turn.on(() => {
+      finish(turn.job, packet);
+      turn.back();
+    }));
   }
 
-  function pump(allowPressureRetry = true) {
-    if (busy || !jobs.length) return;
-    let job = jobs[0], worker = null, stopped = false;
-    const done = gate.ask(() => {
-      stopped = true;
-      void worker?.terminate().catch(() => {});
-    });
-    if (!done) return later();
-    busy = true;
-    if (rss() + workerReserve + job.size > limit) {
-      // One turn lets equal readers join and transient pressure clear.
-      // Persistent pressure takes the synchronous path without polling RSS.
-      if (!allowPressureRetry) return runInline(job, done);
-      setImmediate(() => { done(); busy = false; pump(false); });
-      return;
-    }
-    job.running = true;
+  function inWorker(turn) {
     try {
-      worker = new Worker(workerFile, {
-        workerData: job.input, env: {}, execArgv: [],
+      turn.worker = new Worker(workerFile, {
+        workerData: turn.job.input, env: {}, execArgv: [],
         resourceLimits: { maxOldGenerationSizeMb: 96, maxYoungGenerationSizeMb: 8 },
       });
     } catch {
-      return runInline(job, done);
+      return inline(turn);
     }
+    const { worker } = turn;
     let result, failed = false, second = false;
-    const expire = () => {
+    const expire = turn.on(() => {
       failed = true;
       void worker.terminate().catch(() => {});
-    };
-    let timer = setTimeout(expire, timeoutMs);
-    worker.on('message', packet => {
+    });
+    turn.timer = setTimeout(expire, timeoutMs);
+    worker.on('message', turn.on(packet => {
       if (failed) return;
       result = packet;
       if (workerFile !== __filename || second || packet?.schema !== Assistant.SCHEMA) return;
-      if (jobs.length === 1 || stopped
+      if (jobs.length === 1 || turn.stopped
         || rss() + jobs[1].size + 32 * MiB > limit) {
         try { worker.postMessage(null); } catch { expire(); }
         return;
       }
-      clearTimeout(timer);
-      finish(job, packet);
+      clearTimeout(turn.timer);
+      finish(turn.job, packet);
       result = undefined;
-      job = jobs[0];
-      job.running = true;
+      turn.job = jobs[0];
+      turn.job.running = true;
       second = true;
-      timer = setTimeout(expire, timeoutMs);
-      try { worker.postMessage(job.input); } catch { expire(); }
-    });
-    worker.once('error', () => { failed = true; });
-    worker.once('exit', code => {
-      clearTimeout(timer);
+      turn.timer = setTimeout(expire, timeoutMs);
+      try { worker.postMessage(turn.job.input); } catch { expire(); }
+    }));
+    worker.on('error', () => { failed = true; });
+    worker.once('exit', turn.on(code => {
+      clearTimeout(turn.timer);
       // A clean null is the calculator's error signal. A missing response,
       // failed worker or deadline only says the worker could not do the job.
       const answered = !failed && code === 0 && result !== undefined;
-      if (!answered && !stopped) return runInline(job, done);
-      job.running = false;
-      if (answered) finish(job, result);
+      if (!answered && !turn.stopped) return inline(turn);
+      if (answered) finish(turn.job, result);
       // A refresh or a save took its turn. It starts again after it, if its readers have time left.
-      else if (performance.now() >= job.waitUntil) late(job);
-      done();
-      busy = false;
-      pump();
-    });
+      else if (performance.now() >= turn.job.waitUntil) refuse(turn.job, occupied());
+      turn.back();
+    }));
   }
 
   function enqueue(input) {
@@ -245,8 +269,9 @@ function createBuilder({ workerFile = __filename, timeoutMs = 60000, rss = proce
       throw unavailable();
     }
     const { promise, resolve, reject } = Promise.withResolvers();
+    promise.catch(() => {}); // a refusal is for those who asked
     const job = { input, size, promise, resolve, reject, reading: gate.readings(), waitUntil: performance.now() + waitMs };
-    job.timer = setTimeout(() => { if (!job.running) late(job); }, waitMs);
+    job.timer = setTimeout(() => { if (!job.running) refuse(job, occupied()); }, waitMs);
     jobs.push(job);
     buffered += size - bytes.length;
     pump();
