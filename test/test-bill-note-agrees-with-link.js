@@ -5,7 +5,8 @@
  * Through the real refresh path and both real saves, in an invented household (test/lib/refresh-household), the period Sep 18 to Oct 1.
  * By hand: pay 3,100, card minimums 82, bills 250 + power 60 (Bills account) + stream 30 (charged to a card) = 340, Budget 790, nothing bought.
  *   Sep 25, power and stream due Sep 22 and paid Sep 24:   3,100 - 82 - 340 - 790 = 1,888.   Finished: 3,100 - 82 - 340 = 2,678, and saved.
- *   Another bill's name: both stay due, and the 60 that left Bills comes off as well: 1,828. Nothing is saved. */
+ *   Held, as before: both stay due, the finished period keeps its running figure and neither save writes it. 1,888; where the note is the one
+ *   name of a bill that a rule knows, two bills claim the 60 and it comes off as well: 1,828. */
 const assert = require('node:assert/strict'), path = require('node:path');
 const { H, at, rowsFor, identity: base, reading } = require('./lib/refresh-household/scenario');
 const identity = structuredClone(base);
@@ -33,7 +34,7 @@ async function play(note, link = true) {
   for (const [day, hour] of [['2026-09-25', 12], ['2026-10-03', 12]]) {
     const r = await session.refresh(household(), H.iso(at(day, hour)), shot(day, hour), 'ok');
     const advice = driver.advise(r.data), view = advice.payPeriodViews.find(row => row.start === P.start), bills = ['power', 'stream'].map(id => view.bills.find(row => row.id === id));
-    out.push({ surplus: reading(r.data, advice).period(P.start).surplus, paid: bills.map(row => row.stackBillPaid === true), left: bills.map(row => cents(row.remaining)),
+    out.push({ surplus: reading(r.data, advice).period(P.start).surplus, paid: bills.map(row => row.status === 'PAID'), left: bills.map(row => cents(row.remaining)),
       named: (view.stackSummary.billsAccount?.transactions || []).find(row => row.date === '2026-09-24' && row.amount === 60)?.label });
   }
   // The timed save, in an archive of its own, over what a server that last read on September 25 holds.
@@ -45,7 +46,7 @@ async function play(note, link = true) {
 }
 const SETTLED = [['the link alone', () => null], ['the name of the bill in the plan', bill => 'bill paid: Invented ' + bill], ['the same as an item note', bill => 'item: Invented ' + bill],
   ['a name nobody knows', bill => 'bill paid: ' + bill + ' west coast'], ['its name in capitals after another line', bill => 'autopay\nbill paid: INVENTED ' + bill.toUpperCase()]];
-const HELD = [['the name of another bill', () => 'bill paid: Invented Gym Club'], ['its own name and another bill', bill => 'bill paid: Invented ' + bill + '\nitem: Invented Gym Club'],
+const HELD = [['the name of another bill', () => 'bill paid: Invented Gym Club', 1828], ['its own name and another bill', bill => 'bill paid: Invented ' + bill + '\nitem: Invented Gym Club'],
   ['the name of the other late bill, that no rule knows', bill => 'bill paid: Invented ' + (bill === 'power' ? 'stream' : 'power')], ['the name of a card minimum', () => 'bill paid: MBNA minimum']];
 const tests = [
   ...SETTLED.map(([name, note]) => ['paid: ' + name, async () => {
@@ -54,10 +55,10 @@ const tests = [
     assert.deepEqual([r.finished.surplus, r.finished.paid, r.finished.left], [2678, [true, true], [0, 0]], 'finished');
     assert.deepEqual([r.timed, r.saved], ['appended', [1, 1]], 'both saves');
   }]),
-  ...HELD.map(([name, note]) => ['held: ' + name, async () => {
+  ...HELD.map(([name, note, hand = 1888]) => ['held: ' + name, async () => {
     const r = await play(note);
-    assert.deepEqual([r.running.surplus, r.running.paid, r.running.left], [1828, [false, false], [60, 30]], 'running');
-    assert.deepEqual([r.finished.surplus, r.finished.paid], [1828, [false, false]], 'finished');
+    assert.deepEqual([r.running.surplus, r.running.paid, r.running.left], [hand, [false, false], [60, 30]], 'running');
+    assert.deepEqual([r.finished.surplus, r.finished.paid], [hand, [false, false]], 'finished');
     assert.deepEqual([r.timed, r.saved], ['history-closing-incomplete', [0, 0]], 'nothing saved');
   }]),
   ['held: a name nobody knows, and no link', async () => {
