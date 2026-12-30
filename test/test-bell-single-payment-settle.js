@@ -15,8 +15,10 @@
  * is written or printed here. Provider transaction ids are synthetic.
  *
  * The observer checks below still distinguish the repaired settlement from its
- * unproven control. Under no rollover, neither can charge its old occurrence
- * against the subsequent pay period. */
+ * unproven control. Since #2722 the rule also names the two Lunch Money items of
+ * the bill, one for each part of it (test-bill-two-parts-two-items.js).
+ * Under no rollover, neither can charge its old occurrence against the
+ * subsequent pay period. */
 const fs = require('fs');
 const path = require('path');
 const O = require('../scripts/provider-observe.js');
@@ -50,16 +52,16 @@ const bell = (id, date, amount, extra) => Object.assign({
 }, extra || {});
 const NOV18 = bell(9401, '2026-11-18', NOV_PAID);
 
-function payload(transactions) {
+function payload(transactions, day = '2026-11-21') {
   const p = clone(fixture);
-  p.fetchedAt = '2026-11-21T14:00:00.000Z';
-  p.transactionWindow = Object.assign({}, p.transactionWindow, { startDate: '2026-07-24', endDate: '2026-11-21' });
+  p.fetchedAt = day + 'T14:00:00.000Z';
+  p.transactionWindow = Object.assign({}, p.transactionWindow, { startDate: '2026-07-24', endDate: day });
   p.accounts = p.accounts.map(a => Object.assign({}, a,
-    { updated_at: '2026-11-21T13:55:00.000Z', balance_last_update: '2026-11-21T13:55:00.000Z' }));
+    { updated_at: day + 'T13:55:00.000Z', balance_last_update: day + 'T13:55:00.000Z' }));
   p.transactions = transactions;
   return p;
 }
-const observe = (transactions, rules) => O.observe({ provider: 'lunchmoney', payload: payload(transactions),
+const observe = (transactions, rules, day) => O.observe({ provider: 'lunchmoney', payload: payload(transactions, day),
   accountMap, data, identity: rules || identity });
 const bellKeys = report => (report.representedEventCandidates || [])
   .filter(c => /^bell/.test(c.id))
@@ -70,14 +72,25 @@ const withoutFlag = () => {
   return rules;
 };
 
-console.log('=== the rules: only the standing chequing-a Bell rule opts in; item 3722147 stays unlinked ===');
+console.log('=== the rules: only the standing chequing-a Bell rule opts in, and it names both of its items ===');
 const flagged = identity.rules.filter(rule => rule.singleLegSettles === true);
 ok(flagged.length === 1 && flagged[0].eventId === 'bell' && flagged[0].atlasAccountId === 'chequing-a'
   && flagged[0].settlesWhen === 'two-leg-sum' && flagged[0].sameAccountSplitLegs === true,
   'singleLegSettles is on the standing chequing-a two-leg bell rule only', J(flagged.map(r => r.eventId)));
-ok(!identity.rules.some(rule => (rule.lunchMoneyRecurringIds || []).includes(String(BELL_ITEM))
-  || (/^bell/.test(String(rule.eventId)) && rule.recurringLinkOf)),
-  'no rule names Lunch Money item 3722147, so its schedule and amount stay the plan\'s');
+// #2722: the bill is charged in two parts on two days, one Lunch Money item each. The rule names both, as parts only.
+const PART_ITEMS = [String(BELL_ITEM), '3833236'];
+ok(J(identity.rules.filter(rule => (rule.lunchMoneyRecurringIds || []).some(id => PART_ITEMS.includes(id)))
+  .map(rule => [rule.eventId, rule.atlasAccountId, rule.lunchMoneyRecurringIds, rule.linkedFrom])) === J([['bell', 'chequing-a', PART_ITEMS, undefined]]),
+  'only the standing chequing-a rule names the two items, and it records no start month');
+{
+  const item = (recurringId, anchorDate) => ({ recurringId, anchorDate, startDate: '2026-11-01', endDate: null, granularity: 'month', quantity: 1,
+    currency: 'cad', accountRole: 'household-cash', expectedDates: [], foundTransactionLocalIds: [] });
+  const items = [item(PART_ITEMS[0], '2026-11-05'), item(PART_ITEMS[1], '2026-11-25')];
+  for (const [name, read] of [['both items', items], ['the first alone', items.slice(0, 1)], ['the second alone', items.slice(1)]]) {
+    const review = O.recurringBillScheduleReview({ status: 'read', items: read }, identity.rules, data.plan, '2027-01-10', {});
+    ok(![...review.schedules, ...review.fallbacks].some(row => row.billId === 'bell'), 'the bill keeps the plan\'s day and amount, read with ' + name, J(review.schedules));
+  }
+}
 const bellRow = data.plan.bills.find(bill => bill.id === 'bell');
 ok(bellRow && bellRow.amount > 0 && bellRow.day === 15 && bellRow.firstDue === '2026-10-15'
   && bellRow.payingAccount === 'chequing-a' && bellRow.frequency === 'monthly',
@@ -100,16 +113,24 @@ ok(J(bellKeys(observe([bell(9402, '2026-11-18', NOV_PAID, { payee: 'BELLMOBILITY
 console.log('\n=== controls (each must settle nothing new) ===');
 ok(bellKeys(observe([NOV18], withoutFlag())).length === 0,
   'without singleLegSettles (main before this change) the single payment settles nothing');
-ok(bellKeys(observe([bell(9403, '2026-11-18', NOV_PAID, { account_id: CHEQUING_B })])).length === 0,
-  'the same payment on Chequing B (not Bills) does not settle Bell');
-ok(bellKeys(observe([bell(9404, '2026-11-18', NOV_PAID, { payee: 'Shoppers Drug Mart', original_name: 'SHOPPERS DRUG MART' })])).length === 0,
-  'an unrelated payee carrying the Bell recurring link does not settle Bell (the link alone is not identity)');
+ok(bellKeys(observe([bell(9403, '2026-11-18', NOV_PAID, { account_id: CHEQUING_B, recurring_id: null })])).length === 0,
+  'the same payment on Chequing B (not Bills) without its link does not settle Bell');
+ok(J(bellKeys(observe([bell(9403, '2026-11-18', NOV_PAID, { account_id: CHEQUING_B })]))) === J(['bell@2026-11-15<-9403']),
+  'with its link it does: a linked bill payment counts from either household account (Dale, #821 7168507103)');
+ok(bellKeys(observe([bell(9404, '2026-11-18', NOV_PAID, { payee: 'Shoppers Drug Mart', original_name: 'SHOPPERS DRUG MART', recurring_id: null })])).length === 0,
+  'an unrelated payee does not settle Bell');
+ok(J(bellKeys(observe([bell(9404, '2026-11-18', NOV_PAID, { payee: 'Bell', original_name: 'BELL CANADA' })]))) === J(['bell@2026-11-15<-9404']),
+  'the Lunch Money link is the identity, whatever name the ledger shows, as for every linked bill');
 ok(bellKeys(observe([bell(9405, '2026-11-18', NOV_PAID, { is_pending: true })])).length === 0,
   'a pending Bell payment does not settle');
 ok(bellKeys(observe([bell(9406, '2026-11-18', -NOV_PAID)])).length === 0,
   'a Bell credit (refund) does not settle');
-ok(bellKeys(observe([bell(9407, '2026-11-18', 60), bell(9408, '2026-11-19', 61.47)])).length === 0,
-  'two Bills Bell payments on two dates for one occurrence settle nothing (fail closed)');
+ok(bellKeys(observe([bell(9407, '2026-11-18', 60, { recurring_id: null }), bell(9408, '2026-11-19', 61.47, { recurring_id: null })])).length === 0,
+  'two unlinked Bills Bell payments on two dates for one occurrence settle nothing (fail closed)');
+for (const [first, second] of [['2026-11-18', '2026-11-26'], ['2026-11-26', '2026-11-18']]) {
+  ok(J(bellKeys(observe([bell(9407, first, 60), bell(9408, second, 21.47, { recurring_id: Number(PART_ITEMS[1]) })], null, '2026-12-01')).map(key => key.split('<-')[0])) === J(['bell@2026-11-15']),
+    'the two linked parts on ' + first + ' and ' + second + ' are that month\'s one bill (#2722)');
+}
 ok(J(bellKeys(observe([bell(9409, '2026-11-18', 60), bell(9410, '2026-11-18', 61.47)]))) === J(['bell@2026-11-15<-9409+9410']),
   'the proven same-day two-leg pair still settles one occurrence with both legs');
 ok(J(bellKeys(observe([NOV18, bell(9411, '2026-11-18', 20)]))) === J(['bell@2026-11-15<-9401+9411']),
