@@ -1164,7 +1164,8 @@
     const d2 = !isStackFigure(bills?.other) ? coreD2BillPartsByPeriod?.get(view) || null : null;
     const minimumParts = Array.isArray(bills?.cardMinimums) ? bills.cardMinimums : d2 ? d2.cardMinimums : null;
     const sourceLines = own ? own.lines : currentLines;
-    let payDownShared = 0, creditCents = own ? cents(own.totals?.deduction?.amount) : cents(credit?.totals?.deduction?.amount);
+    const ruled = periodCardCreditByPeriod.get(view)?.ruled && !planOnly ? periodCardCreditByPeriod.get(view).creditCents : null;
+    let payDownShared = 0, creditCents = ruled ?? (own ? cents(own.totals?.deduction?.amount) : cents(credit?.totals?.deduction?.amount));
     if (creditCents === null && Array.isArray(sourceLines)) {
       const deds = sourceLines.map(line => cents(line?.deduction?.amount));
       if (deds.every(Number.isSafeInteger)) creditCents = deds.reduce((a, b) => a + b, 0);
@@ -1215,7 +1216,7 @@
     const savingsItem = base ? cents(Number.isFinite(base.savingsItemSpending) ? base.savingsItemSpending : 0) : entry.itemSpendCents;
     // CORE1-r4 R3 (C1T): a withheld income term stays withheld (no Surplus amount), whatever the view's plan income says.
     // Amendment 3.11: a plan-only reading takes every payment no note names in full above, so those are not taken here again.
-    const extraCents = Math.max(0, payDownExtraCents(view, credit, result?.cardPurchaseCoverage, planOnly ? new Set(txs.filter(t => t.cardPaymentIdentity === true
+    const extraCents = ruled !== null ? 0 : Math.max(0, payDownExtraCents(view, credit, result?.cardPurchaseCoverage, planOnly ? new Set(txs.filter(t => t.cardPaymentIdentity === true
       && !(typeof t.cardPaymentNoteDestination === 'string' && t.cardPaymentNoteDestination && t.cardPaymentNoteByAmount === false)).map(t => t.coverageRef)) : null) - payDownShared)
       // An everyday card's proven excess (above its minimum, purchases and interest) is the same cash; Balance already takes it.
       + (planOnly ? 0 : periodCardCreditByPeriod.get(view)?.spendingExcessCents || 0);

@@ -2285,7 +2285,7 @@
       // period keeps its published remainder (its card evidence is history the targets do not read).
       // A completed period still publishes its lines (the Credit tile reads them), without the adjustment.
       const beyondTerms = planUnavailable ? null : withEarlyPaid(cardTargetBeyondMinimum(cardCoverage, window, asOf), cardCoverage, window, plan, opts.periodHistory || opts.earlierCloses, asOf, opts);
-      const cardCredit = !planUnavailable
+      let cardCredit = !planUnavailable
         ? periodCardCredit(plan, debts, asOf, window, budgetOpts, billLoadParts && billLoadParts.cardMinimums, periodBillLoadTrust, beyondTerms, budget.otherCardCharges,
           cardCoverage.unconfirmedCards || [], displayMinimums) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
@@ -2295,7 +2295,7 @@
       const paidOverlap = lookback && cardCredit ? closedMinimumOffset(coverageRowCard.finishedCoverage(cardCoverage, window.start), window, budget, bills, billLoadParts, overlapByCard, offsetByCard, justEnded) : 0;
       // What an earlier period already took off for a minimum due here is given back in the finished period too (3.11): off once.
       const earlyByCard = lookback && cardCredit ? earlierMinimumCents(beyondTerms?.earlyPaid, billLoadParts?.cardMinimums, paidOverlap ? offsetByCard : new Map()) : new Map();
-      const overlap = paidOverlap + [...earlyByCard.values()].reduce((sum, cents) => sum + cents, 0) - (lookback && cardCredit && billLoadParts?.cardMinimums
+      let overlap = paidOverlap + [...earlyByCard.values()].reduce((sum, cents) => sum + cents, 0) - (lookback && cardCredit && billLoadParts?.cardMinimums
         ? closedCardInterest(cardCredit.credit?.lines, budget, { cardMinimums: billLoadParts.cardMinimums.map(row => ({ ...row,
           amount: row.amount - (earlyByCard.get(row.debtId) || 0) / 100 })) }, paidOverlap ? overlapByCard : new Map(), interestByCard) : 0);
       if (cardAdjusts) {
@@ -2316,8 +2316,21 @@
       const scopedAdjustmentKnown = scopedRefresh && affectedScopeKnown && !scopedCards.length && cardAdjusts
         && cardCoverage.holdAffectedCards.every(card => Number.isFinite(
           cardCredit.credit?.lines?.find(line => line?.id === card.cardId)?.deduction?.amount));
-      const cardAdjustmentCents = !lookback && scopedRefresh && !scopedAdjustmentKnown ? null
+      let cardAdjustmentCents = !lookback && scopedRefresh && !scopedAdjustmentKnown ? null
         : cardAdjusts ? cardCredit.adjustmentCents : overlap ? -overlap : 0;
+      // The one card rule (forecast-card-rule.js) says what the cards and the line of credit take off this period, and what is still held.
+      const rule = !scopedRefresh && billLoadParts?.cardMinimums && beyondMinimum && cardAdjustmentCents !== null && (role === 'active' || lookback)
+        ? lookup.cardRuleTerm(lookup.cardRuleBooks(plan, asOf, debts, opts), window.start,
+          billLoadParts.cardMinimums.reduce((sum, card) => sum + savingsCents(card.amount, true), 0), heldSpend?.unexplainedPosted) : null;
+      if (rule) {
+        beyondMinimum = { ...beyondMinimum, cents: lookback ? Math.max(0, rule.adjustment) : 0, rows: [], spendingCardExcess: 0 };
+        overlap = lookback ? Math.max(0, -rule.adjustment) : 0;
+        if (lookback) cardAdjustmentCents = overlap ? -overlap : 0;
+        else {
+          cardAdjustmentCents = rule.adjustment;
+          cardCredit = { ...cardCredit, adjustmentCents: rule.adjustment, creditCents: rule.cents, ruled: true };
+        }
+      }
       const remainderWith = adjustment => afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null
         && budget.hold != null && adjustment != null
         ? roundCent(afterBills - budget.hold - itemSpend.cents / 100 - heldSpend.cents / 100 - beyondMinimum.cents / 100

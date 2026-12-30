@@ -78,9 +78,28 @@
   }
 
   // The events, from what Forecast already identified: the Budget's and Bills' own rows, each payment's proved card, each charge's kind.
+  // One reading is walked once, whatever asks for it.
+  const walked = new WeakMap();
   function cardRuleBooks(plan, asOf, debts, opts = {}) {
-    const packet = currentPeriodActualsPacket(opts), txs = packet?.transactions;
-    if (!Array.isArray(txs) || !Array.isArray(debts)) return null;
+    const packet = currentPeriodActualsPacket(opts);
+    if (!packet || !Array.isArray(debts)) return null;
+    const mine = walked.get(packet) || [], same = mine.find(one => one.plan === plan && one.asOf === asOf && one.debts === debts);
+    if (same) return same.books;
+    const books = readBooks(plan, asOf, debts, opts, packet);
+    walked.set(packet, [...mine, { plan, asOf, debts, books }]);
+    return books;
+  }
+  // One period's answer beside what its waterfall already took: `minimums` in the bills, `held` as unexplained cash.
+  function cardRuleTerm(books, start, minimumCents, heldRows) {
+    const period = books?.find(one => one.start === start);
+    if (!period) return null;
+    const held = (heldRows || []).filter(row => period.paymentIds.has(row.id)).reduce((sum, row) => sum + row.cents, 0);
+    const cents = period.off - period.unnamed + period.held - held;
+    return { cents, adjustment: cents - minimumCents, cards: period.cards };
+  }
+  function readBooks(plan, asOf, debts, opts, packet) {
+    const txs = packet.transactions;
+    if (!Array.isArray(txs)) return null;
     const known = [packet.transactionWindow?.startDate, plan?.cardPurchaseCoverage?.opening?.asOf].filter(savingsDate).sort().at(-1);
     const payDown = new Set((plan?.cardPurchaseCoverage?.payDownOnly || []).map(String)), cents = value => savingsCents(value, true) || 0;
     const isCard = id => debts.some(debt => String(debt?.id) === String(id)), kind = id => (id === 'heloc' ? 'heloc' : payDown.has(id) ? 'payDown' : 'everyday');
@@ -149,5 +168,5 @@
       })).sort((a, b) => a.due.localeCompare(b.due));
     return walkCards(periods, minimums);
   }
-  return { cardRuleBooks, walkCards, CARD_RULE_QUESTIONS: QUESTIONS };
+  return { cardRuleBooks, cardRuleTerm, walkCards, CARD_RULE_QUESTIONS: QUESTIONS };
 });
