@@ -54,6 +54,9 @@ const LIVE_MAP_SCHEMA = 'atlas-provider-account-map/v1';
 const RECEIPT_SCHEMA = 'atlas-observation-receipt/v1';
 const RECONCILIATION_RECEIPT_SCHEMA = 'atlas-obligation-reconciliation-receipt/v1';
 const REQUEST_TIMEOUT_MS = 8000;
+// The ledger's budgets over about 600 days and the payments of 200 days can take longer to begin. Every reading needs both, so a slow answer
+// is waited for: this long without a byte, inside the deadline of the whole refresh.
+const LONG_REQUEST_TIMEOUT_MS = 20000;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const CASH_ROLES = new Set(['household-cash']);
 const CREDIT_ROLES = new Set(['revolving-credit']);
@@ -788,7 +791,7 @@ function httpsGetJson(url, token, options) {
       });
     });
     if (typeof req.setTimeout === 'function') {
-      req.setTimeout(REQUEST_TIMEOUT_MS, () => {
+      req.setTimeout((options && options.silenceMs) || REQUEST_TIMEOUT_MS, () => {
         if (typeof req.destroy === 'function') req.destroy();
         done(new Error('Lunch Money request timeout.'));
       });
@@ -1240,8 +1243,11 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
 // occurrences, over a window from BUDGET_READ_LOOKBACK_DAYS before today to
 // BUDGET_READ_LOOKAHEAD_DAYS after. A non-aligned range still returns every
 // budget period it fully contains, each with its own dates and `budgeted`.
-// FOUNDATION: Forecast does not read the block yet (PR B), so a failed read
-// is recorded as unavailable and never fails the observation. Cancellation
+// Forecast takes a line's target from it (withLunchMoneyBudgets), so it is a
+// needed source like the rows: without the whole answer the fetch fails, and the
+// last complete picture stays. Before, the plan's own target stood in, and
+// Surplus was too high wherever the ledger's budget is the larger one. A ledger
+// with no budget set answers with none; that is a good answer. Cancellation
 // still cancels.
 // 400 days covers a budget set any time in the past ~13 months, so one set
 // months ago stays inside the window and carries forward; a shorter window
@@ -1250,28 +1256,34 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
 const BUDGET_READ_LOOKBACK_DAYS = 400;
 const BUDGET_READ_LOOKAHEAD_DAYS = 200;
 async function fetchBudgetEvidence(token, base, now, options) {
+  let settings, summary, request;
   try {
     const day = dateOnly(now);
-    if (!day) return { status: 'unavailable', reason: 'budget-read-failed' };
-    const settings = await httpsGetJson(new URL(`${base}/budgets/settings`), token, options);
+    if (!day) fail('No day to ask for.');
+    settings = await httpsGetJson(new URL(`${base}/budgets/settings`), token, options);
     const url = new URL(`${base}/summary`);
     const startDate = Forecast.addDays(day, -BUDGET_READ_LOOKBACK_DAYS);
     const endDate = Forecast.addDays(day, BUDGET_READ_LOOKAHEAD_DAYS);
     url.searchParams.set('start_date', startDate);
     url.searchParams.set('end_date', endDate);
     url.searchParams.set('include_occurrences', 'true');
-    const summary = await httpsGetJson(url, token, options);
+    summary = await httpsGetJson(url, token, { ...options, silenceMs: LONG_REQUEST_TIMEOUT_MS });
     // The exact query bounds, so a month no occurrence row names can be told from a month outside the read.
-    return { status: 'read', settings, summary, request: { start_date: startDate, end_date: endDate } };
+    request = { start_date: startDate, end_date: endDate };
   } catch (err) {
     if (options && options.signal && options.signal.aborted) throw err;
-    return { status: 'unavailable', reason: 'budget-read-failed' };
+    throw new Error(`Lunch Money budgets request failed. ${err.message}`);
   }
+  if (typeof (settings && settings.budget_period_granularity) !== 'string' || !Array.isArray(summary && summary.categories)) {
+    fail('Lunch Money budgets request failed. The answer is not whole.');
+  }
+  return { status: 'read', settings, summary, request };
 }
 
 // The fixed-amount history read: GET /v2/transactions over AMOUNT_HISTORY_DAYS,
-// paged. It feeds only derivedAmountFixedBills and billPaymentHistory (the bill sheet). Any failure is recorded as an
-// incomplete window, so no bill is marked fixed and the bill sheet says Unavailable; it never fails the refresh.
+// paged. A bill can be proved paid by its earlier payments alone, so it is a needed source like the rows: without the
+// whole history the fetch fails, and the last complete picture stays. Before, such a bill stayed due, and a finished
+// period was saved too low by its amount.
 async function fetchAmountHistory(token, now, base, options) {
   const url = lunchMoneyTransactionsUrl(now, AMOUNT_HISTORY_DAYS, base);
   const window = { startDate: url.startDate, endDate: url.endDate };
@@ -1279,12 +1291,13 @@ async function fetchAmountHistory(token, now, base, options) {
     // Coverage diagnostics describe the observation window only; the history
     // overlaps it, so its rows are never counted a second time.
     const { onCoverageDiagnostic, ...quiet } = options || {};
-    const page = await fetchLunchMoneyTransactionsPaged(url, token, quiet);
-    return { transactions: onePerBankTransaction(page.transactions || []), transactionWindow: { ...window,
-      complete: page.complete === true, hasMore: page.hasMore, truncated: page.truncated === true } };
+    const page = await fetchLunchMoneyTransactionsPaged(url, token, { ...quiet, silenceMs: LONG_REQUEST_TIMEOUT_MS });
+    if (page.complete !== true) fail('The answer is not whole.');
+    return { transactions: onePerBankTransaction(page.transactions), transactionWindow: { ...window,
+      complete: true, hasMore: page.hasMore, truncated: page.truncated === true } };
   } catch (err) {
     if (options && options.signal && options.signal.aborted) throw err;
-    return { transactions: [], transactionWindow: { ...window, complete: false, truncated: false } };
+    throw new Error(`Lunch Money payment history request failed. ${err.message}`);
   }
 }
 
@@ -6073,8 +6086,7 @@ function representedEventHitGroups(input) {
     // take the original path, as do every carry and separate receipt lane.
     const known = !carry && !readRetainedRecurring && !LM_MATCHED.has(tx)
       && noteItemNames(tx.notes).length !== 1 && identityReadings?.get(tx);
-    for (const rule of rules) {
-      if (known && rule.earlyPayrollNote !== true && known.get(rule) === null) continue;
+    for (const rule of known ? rules.filter(rule => rule.earlyPayrollNote === true || known.get(rule) !== null) : rules) {
       // E2: an opted-in card rule is let through only for its narrow LM case.
       if (cardMinimumNeedsConfirmation(input.plan, rule.eventId, mapDoc) && !lmMatchedCardMinimum(tx, rule)) continue;
       if (!ruleAccountAccepts(rule, mapping.canonical.id, tx, input.plan)) continue;
@@ -11175,7 +11187,14 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   };
   // The evidence loop below skips a split parent whose children are present
   // and a pending row replaced by its posted successor; so do both sides here.
-  const isSplitParent = row => row.isGroup === true && txs.some(child => child && child !== row && child.parentId === row.id);
+  // The loop below may put a redacted copy in a row's place, never with another parent: where each parent's children stand is read once.
+  const childPlaces = new Map();
+  txs.forEach((child, place) => {
+    if (!child) return;
+    if (!childPlaces.has(child.parentId)) childPlaces.set(child.parentId, []);
+    childPlaces.get(child.parentId).push(place);
+  });
+  const isSplitParent = row => row.isGroup === true && (childPlaces.get(row.id) || []).some(place => txs[place] !== row);
   // Also replaced: a held row Forecast's own hold/posted pairing resolved (pendingHoldReleases: one candidate each side,
   // the bank's identical description, an exactly equal amount) whose posted successor names it back, and the successor
   // is itself linked to an item. The posted row counts; the lingering pending twin contributes nothing. A successor

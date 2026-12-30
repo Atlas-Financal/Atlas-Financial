@@ -24,7 +24,7 @@
   personalSpendOwner, provedPayerReceiptDisagrees, provedPayerReceiptMatches, provenInternalMovementForTx,
   reconcileCardPurchases, roundCent, skipSplitParent, spendDuplicateKey, spendResult, spendingCycle,
   stackBillPartContext, stackBillPartOf, transactionPendingState, txHasMerchantIdentity,
-  txMatchesRepresentedBill, txMerchantExact,
+  txMatchesRepresentedBill, txMerchantExact, withPacketReads,
   } = lookup;
   // Four helpers come from the Savings and Bills modules, which load after this one (Savings needs two of these
   // readers when it loads). Each is looked up on its first call, then reused.
@@ -62,8 +62,10 @@
   }
 
   function postedUnassignedCashIds(plan, packet, asOf) {
+    return plan ? withPacketReads(plan, packet, () => unassignedCashIds(plan, packet, asOf)) : new Set();
+  }
+  function unassignedCashIds(plan, packet, asOf) {
     const refs = new Set();
-    if (!plan) return refs;
     const heldOf = heldOutflowReader(plan, packet, {}, asOf);
     const duplicates = pendingPostedDuplicateIdSet(packet);
     for (const tx of packet.transactions) {
