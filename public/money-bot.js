@@ -359,6 +359,14 @@ const asksYes = m => !!m && m.who === 'money' && /(?:^|\s)OK\?$/.test(m.text.tri
 const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it|wait|hold on|not that one|dont|don['\u2019]t)\b/i;
 // What Money has or may have. The server's word counts beside this page's: a second try that got nowhere takes nothing back.
 const CLOSES = new Set(['sending', 'sent', 'held', 'maybe', 'answered', 'gone']);
+// The question that a typed yes or no answers: the only one open here, and the last thing Money said. Not a no while a yes is under
+// way, which is meant to stop that one. The server has the last word (scripts/money-bridge.js).
+const PLAIN = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|do it|go ahead|please do|no|nope|nah)[\s.!]*$/i;
+function meant(text) {
+  if (!PLAIN.test(text)) return null;
+  const open = questions(), q = open[0];
+  return open.length === 1 && chat.findLast(m => m.who === 'money') === q && !(/^n/i.test(text) && chat.some(m => m.remote && m.decides && ['sending', 'sent', 'maybe'].includes(m.state))) ? q : null;
+}
 function questions(upTo = chat, without = null) {
   let list = [];
   for (const m of upTo) {
@@ -535,7 +543,8 @@ function quickAnswer(text, about) {
 }
 function say(text, question = null) {
   text = text.trim(); if (!text) return;
-  // A tapped yes or no is about its question and nothing else: what is pointed at waits for the next message.
+  question ||= meant(text);
+  // A yes or no is about its question and nothing else: what is pointed at waits for the next message.
   const about = ui.used || question ? [] : picks, m = { who: mine.who, text, picks: about.map(p => p.name), line: question && question.id };
   const answer = question ? null : quickAnswer(text, about.length ? about : picks);
   chat.push(m); ui.box = true; atEnd = true; if (!question) ui.used = true;
@@ -547,6 +556,7 @@ function say(text, question = null) {
     m.nonce = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
     // Only the printed fields and the page's own row reference; the key is this page's.
     m.about = about.map(({ key, ...shown }) => shown);
+    if (!question && PLAIN.test(text) && !/^n/i.test(text)) m.saw = questions(chat, m).map(q => q.id);
     deliver(m);
   }
   drawComp();
@@ -588,6 +598,12 @@ const talk = options => fetch('/money/messages' + (options.seen ? '?seen=' + opt
 let line = Promise.resolve(); // one after the other, in the order they were written
 function deliver(m) {
   line = line.then(async () => {
+    // A typed yes that names no question here: one that came in unseen, in the last seconds, must not be the one it confirms.
+    if (m.saw) {
+      const saw = m.saw; m.saw = null;
+      await Promise.race([refresh(), new Promise(done => setTimeout(done, 4000))]);
+      if (questions(chat, m).some(q => !saw.includes(q.id))) { m.state = 'changed'; m.going = false; drawComp(); return plan(); }
+    }
     let state = null; // this page does not know: the message or only its reply was lost on the way
     try {
       const r = await talk({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ who: m.who, text: m.text, picks: m.about || [], nonce: m.nonce, line: m.line || null }) });
@@ -595,7 +611,7 @@ function deliver(m) {
       else if (r.status === 429) state = 'busy';
       else if (r.status === 409) state = 'changed';
       else if (r.status === 400 || r.status === 403 || r.status === 404) state = 'refused';
-      else if (r.ok) { const { message } = await r.json(); m.id = message.id; m.decides = message.decides; m.known = state = message.state; }
+      else if (r.ok) { const { message } = await r.json(); m.id = message.id; m.decides = message.decides; m.line = message.line || null; m.known = state = message.state; }
     } catch { /* no connection, or it broke */ }
     // An answer that came while this was on its way has already closed it.
     if (m.state !== 'answered' && (state || m.state !== 'sent')) m.state = state || 'maybe';
@@ -639,7 +655,7 @@ function take({ mark: now, messages }) {
   const fresh = [];
   for (const m of messages) {
     const have = chat.find(x => x.id === m.id || (m.nonce && x.nonce === m.nonce));
-    if (have) { have.id = m.id; if (m.who !== 'money') { have.decides = m.decides; have.known = m.state; } if (m.state && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
+    if (have) { have.id = m.id; if (m.who !== 'money') { have.decides = m.decides; have.line = m.line || null; have.known = m.state; } if (m.state && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
     fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { line: m.line, decides: m.decides, remote: true, state: m.state, known: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
   }
   // The server began anew and no longer knows what was asked: no answer to it can come.

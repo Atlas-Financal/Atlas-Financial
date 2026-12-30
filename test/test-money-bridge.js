@@ -244,9 +244,28 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
     const a = (await say({ text: 'The bakery' })).message; await answer(own, { id: a.id, text: 'Move the bakery. OK?' }); const yesA = (await say({ text: 'Yes', line: (await list()).at(-1).id })).message;
     const b = (await say({ text: 'Wait, first the garage' })).message; assert.equal(b.state, 'sent'); await answer(own, { id: b.id, text: 'Move the garage. OK?' }); const askedB = (await list()).at(-1).id;
     await answer(own, { id: yesA.id, text: 'The bakery is moved.' }); // twenty minutes late
-    assert.equal((await say({ text: 'yes' })).message.decides, true, 'the question to B is still open'); await answer(own, { id: (await list()).at(-1).id, text: 'Which one?' });
     const yesB = (await say({ text: 'Yes', line: askedB })).message; assert.equal(yesB.state, 'sent'); assert.deepEqual((({ answering, question }) => [answering, question])(JSON.parse(inbox.at(-1).body)), [b.id, 'Move the garage. OK?']);
     await answer(own, { id: yesA.id, text: 'And its note too.' }); assert.equal((await list()).find(m => m.id === yesB.id).state, 'sent', 'only its own answer settles it');
+  });
+
+  await check('a typed yes or no is the answer to the one open question, like a tap: the first counts, the second is refused, and the question is over', async () => {
+    const fresh = async () => { const own = await serve(ENV, () => 1e12), say = body => post(own, null, message(body)), json = async body => (await (await say(body)).json()).message, list = async () => (await (await read(own, null)).json()).messages, told = () => JSON.parse(inbox.at(-1).body);
+      const ask = async (text, reply) => { const { id } = await json({ text }); await answer(own, { id, text: reply || text + '? OK?' }); return (await list()).at(-1).id; }; return { own, say, json, list, told, ask, done: (m, text = 'Done.') => answer(own, { id: m.id, text }) }; };
+    for (const [typed, reply] of [['yes', 'Done.'], ['no', 'OK, left it alone.'], ['Ok.', 'Done.']]) {
+      const { say, json, told, ask, done } = await fresh(), line = await ask('Move it'), first = await json({ text: typed });
+      assert.deepEqual([first.line, first.decides, told().answering !== null, told().question], [line, true, true, 'Move it? OK?'], typed + ': Money is told which question');
+      let n = inbox.length; assert.equal((await say({ text: 'Yes', line })).status, 409); assert.equal((await say({ text: 'yes' })).status, 409, 'typed on the second phone'); await done(first, reply); assert.equal((await say({ text: 'Yes', line })).status, 409); assert.equal(inbox.length, n);
+      assert.equal((await json({ text: 'ok' })).decides, false, 'nothing is open any more'); assert.equal((await json({ text: 'And this' })).state, 'sent', 'so nothing waits');
+    }
+    { const { say, json, told, ask } = await fresh(), line = await ask('Move it'); await json({ text: 'Yes', line }); const n = inbox.length; assert.equal((await say({ text: 'yes' })).status, 409, 'tapped, then typed'); assert.equal(inbox.length, n);
+      assert.equal((await json({ text: 'no' })).state, 'sent', 'a typed no still overtakes'); assert.equal(told().answering, null); }
+    { const { json, told, ask, done } = await fresh(), one = await ask('Move one'), two = await ask('Move two'), typed = await json({ text: 'yes' }); assert.deepEqual([typed.line, told().answering], [null, null], 'two are open: Money asks which one'); await done(typed, 'Which one?');
+      const first = await json({ text: 'Yes', line: one }); assert.equal(first.state, 'sent'); await done(first); assert.equal((await json({ text: 'Yes', line: two })).state, 'sent', 'and both can still be answered'); }
+    { const { say, json, told, ask, done } = await fresh(), line = await ask('Move it to Gifts'); await done(await json({ text: 'To Fuel instead' }), 'It is in Fuel now.'); const n = inbox.length + 1, ok = await json({ text: 'ok' });
+      assert.deepEqual([inbox.length, ok.line, told().answering, told().question], [n, null, null, null], 'an ok to what Money said since does not confirm the older question'); await done(ok); assert.equal((await say({ text: 'Yes', line })).status, 409, 'which is over, as on the page'); }
+    { const { say, json, ask } = await fresh(), line = await ask('Move it'); assert.equal((await json({ text: 'No, leave it where it is' })).state, 'sent'); assert.equal((await say({ text: 'Yes', line })).status, 409, 'a no with more words closes it too'); }
+    { const { own, json, ask, done } = await fresh(), line = await ask('Move it'), yes = message({ text: 'yes' }); behave = (_req, res) => { res.writeHead(404); res.end(); }; assert.equal((await (await post(own, null, yes)).json()).message.state, 'failed'); behave = (_req, res) => res.end('accepted');
+      const no = await json({ text: 'No', line }); assert.equal(no.state, 'sent', 'a typed yes that surely failed leaves it open'); assert.equal((await post(own, null, yes)).status, 409, 'and cannot follow the No'); await done(no); }
   });
 
   await check('a delivered yes without an answer can be asked again after a minute: the same message, the same id, once', async () => {

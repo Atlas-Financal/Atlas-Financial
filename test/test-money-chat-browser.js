@@ -473,6 +473,21 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       accept = 200; await s.context.close();
     });
 
+    await check('a typed yes or no answers the question in sight, once for both phones, and never one that has not been seen', async () => {
+      await anew(); const a = await open(phone), b = await open(phone); for (const s of [a, b]) await s.page.locator('#money-bot').tap();
+      const chips = s => s.page.locator('.money-yes'), changed = s => s.page.locator('.money-note', { hasText: 'This question has changed.' }), wake = s => s.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      const heard = (s, text) => s.page.locator('.money-it p', { hasText: text }).waitFor(), sent = async (n, text) => { await until(() => inbox.length === n, text); return inbox.at(-1); };
+      await a.write('The bakery'); const one = (await sent(1, 'asked')).id; await post(one, 'Move the bakery. OK?'); await heard(a, 'Move the bakery'); await wait(2100); await wake(b); await heard(b, 'Move the bakery'); await wait(1200);
+      await a.write('yes'); const yes = await sent(2, 'typed'); assert.deepEqual([yes.text, yes.answering, yes.question], ['yes', one, 'Move the bakery. OK?']); assert.equal(await chips(a).count(), 0);
+      await chips(b).tap(); await changed(b).waitFor(); assert.equal(await chips(b).count(), 0); assert.equal(inbox.length, 2, 'the tap on the other phone comes second');
+      await post(yes.id, 'The bakery is moved.'); await heard(a, 'is moved');
+      // Money asks again. The first phone shows it, the second has not looked since.
+      await a.write('The garage'); const two = (await sent(3, 'asked')).id; await heard(b, 'is moved'); await wait(2100); await wake(b); await b.page.locator('.money-me p', { hasText: 'The garage' }).waitFor(); await b.page.evaluate(() => { const real = window.fetch; window.fetch = (u, o) => (window.blind && (!o || o.method !== 'POST') && String(u).startsWith('/money') ? Promise.resolve(new Response(null, { status: 204 })) : real(u, o)); window.blind = true; });
+      await post(two, 'Move the garage. OK?'); await heard(a, 'Move the garage'); await b.page.fill('#money-msg', 'ok'); await b.page.evaluate(() => { window.blind = false; }); await b.page.press('#money-msg', 'Enter');
+      await changed(b).nth(1).waitFor(); await heard(b, 'Move the garage'); assert.equal(inbox.length, 3, 'an ok to something else confirms nothing'); assert.equal(await chips(b).count(), 1, 'now it is in sight'); await wait(1200);
+      await b.write('no'); const no = await sent(4, 'typed no'); assert.deepEqual([no.text, no.answering], ['no', two]); await a.context.close(); await b.context.close();
+    });
+
     await check('the figure never rests on an amount or an arrow, on the page and in a drawer, on a small phone too', async () => {
       for (const [side, viewport] of [['right', phone.viewport], ['right', { width: 375, height: 553 }], ['left', phone.viewport]]) {
         const s = await open({ ...phone, viewport }), { page } = s, bot = page.locator('#money-bot'); await bot.waitFor();
