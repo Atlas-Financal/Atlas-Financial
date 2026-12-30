@@ -1267,6 +1267,10 @@ minimum-first walk). The part above the minimum in that card's pay period, or
 the whole payment when no minimum is due there, also left household cash:
 Balance After Deductions and the planned close deduct it once as their own
 named term (`manualCardPaymentBeyondMinimum`), never as To confirm.
+A payment that left in a saved period, but that Lunch Money listed only after the
+last save was read (`firstListedAt`, from the row's `created_at`), is in no
+record. The running period takes it off, once, under the same term
+(`lateListedCents`, `public/forecast-period-waterfall.js`); the record stays.
 `reconcileCardPurchases` is its one authority (`payDownBeyondMinimum`, the
 same allocation that settles the minimum). One source per card per period:
 MBNA is not counted in a pay period whose manual account holds a posted

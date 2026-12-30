@@ -128,12 +128,12 @@ expect('card charge, Savings payment on the balance date',
 expect('card charge, Savings payment before the balance date',
   world(500, '2026-10-13', [cardCharge(500), ...savingsCardPayment(500, '2026-10-12')], { card: true }),
   { trip: [100, 100], gift: [400, 200], stock: 500 });
-// A Savings credit in the same category cannot offset a card purchase
-// made on a different account without a native purchase link.
+// RE-POINT (OD-062 "minus tagged refunds", #2511): the 500 back in Savings carries the trip's own tag, so the trip has spent nothing and
+// needs its 600 again; 1,000 - 500 + 500 pays for it and leaves 400 for the gift. It read 100, as if the 500 had not come back.
 expect('card charge paid from Savings, then refunded into Savings',
   world(1000, '2026-10-10', [cardCharge(500), ...savingsCardPayment(500, '2026-10-12'),
     { date: '2026-10-13', amount: -500, account: 'savings' }], { card: true }),
-  { trip: [100, 100], gift: [400, 200], stock: 1000 });
+  { trip: [600, 600], gift: [400, 200], stock: 1000 });
 // Without the aggregate card ledger nothing attributes the payment: the
 // allocation is withheld, never published as a full gift.
 {
