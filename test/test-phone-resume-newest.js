@@ -76,4 +76,50 @@ async function prove(candidate) {
   assert.deepEqual(page.errors, []);
   console.log('PASS phone resume: no unattended read, one status on pickup, newest reading in place, no rollback');
 }
-(async () => { await prove(fresh); await prove(retained); process.exit(0); })().catch(error => { console.error(error); process.exit(1); });
+// The real provider conversion used by browser-open-page-over-payday, with only invented inputs.
+// Expected by hand: October 9–22 ends on the 22nd, the 23rd starts a distinct period,
+// and the refused refresh cannot move the October 22 balance date into October 23.
+async function proveFailedPayday() {
+  const H = require('./acceptance/harness'), Live = require('../scripts/live-plan');
+  const day = '2026-10-22', payday = '2026-10-23', evening = '2026-10-23T05:30:00Z', morning = '2026-10-23T15:00:00Z';
+  const w = H.baseWorld(day);
+  w.budget[0].plannedPayday = 300;
+  w.transactions = [
+    H.lm({ date:'2026-10-09', amount:-1400, account:'chequing-a', category:'Payroll', payee:'Invented employer' }),
+    H.lm({ date:'2026-10-15', amount:45.5, account:'chequing-a', category:'Groceries', payee:'Invented Market' })
+  ];
+  H.productionOpening(w);
+  const payload = H.rawPayload(w); payload.fetchedAt = evening;
+  for (const account of payload.plaid_accounts) account.balance_last_update = evening;
+  const { data: end } = Live.fromObservation({ payload, data:H.canonicalOf(w,H.planOf(w)), accountMap:H.accountMapOf(w), identity:H.identityOf(w), periods:[] });
+  const refused = { ...end, liveOverlay: { ...end.liveOverlay, retainedRefresh: { observedAt:end.liveOverlay.observedAt || evening, asOf:day,
+    attempt:{source:'provider',qualified:false,checkedAt:null,attemptedAt:morning,reason:'live-observation-unavailable'} } } };
+  let now=Date.parse(evening), clocks=[], routes=[];
+  class Clock extends Date { constructor(...args){super(...(args.length?args:[now]));} static now(){return now;} }
+  const page = await loadStackPage({data:end,globals:{
+    Date:Clock, setInterval(fn){clocks.push(fn);return null;},
+    fetch(url){
+      if(!String(url).startsWith('/data.json'))return read(null);
+      routes.push(String(url));
+      return read(routes.length===1?end:refused);
+    }
+  }});
+  assert.equal(page.selectedKey(),'2026-10-09');
+  const doc=page.document;
+  // This recording DOM normally ignores removals; implement the root attribute removal this test observes.
+  doc.documentElement.removeAttribute=function(name){delete this.attributes[name];};
+  doc.hidden=true; doc.visibilityState='hidden';
+  now=Date.parse(morning); clocks.forEach(fn=>fn());
+  assert.equal(doc.documentElement.getAttribute('data-page-day-passed'),day);
+  doc.hidden=false; doc.visibilityState='visible';
+  for(const fn of doc.listeners.visibilitychange||[])fn({});
+  for(let i=0;i<60&&page.selectedKey()!==payday;i++) await pause(10);
+  assert.equal(page.selectedKey(),payday,'the retained failed attempt advances only the calendar');
+  assert.equal(doc.documentElement.getAttribute('data-page-day-passed'),null,'a correctly rolled calendar must not be labeled yesterday');
+  assert.equal(vm.runInContext('App',page.sandbox).data.meta.asOf,day,'the bank balance date does not advance');
+  assert.match(doc.__root.querySelector('[data-stack-updated]').textContent,/Oct 22/,'the displayed reading is still dated');
+  assert.deepEqual(routes,['/data.json','/data.json?refresh=status']);
+  assert.deepEqual(page.errors,[]);
+  console.log('PASS phone resume: refused payday reading rolls calendar, does not promote bank evidence');
+}
+(async () => { await prove(fresh); await prove(retained); await proveFailedPayday(); process.exit(0); })().catch(error => { console.error(error); process.exit(1); });

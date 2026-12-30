@@ -111,7 +111,7 @@ async function run(browser) {
       const after = await s.look(); ok(right(after), 'back at the tab the new period stands there by its name', JSON.stringify(after));
       ok(s.asked.join() === 'open,status', 'with one passive status read of the other device’s result, no refresh started', s.asked.join());
       ok(await s.page.inputValue('#money-msg') === 'half a mess', 'what was half typed is still there');
-      const asked = s.asked.length; await s.away(); await s.page.clock.runFor(2000); await s.back(); await s.page.clock.runFor(120000); await s.page.waitForTimeout(150);
+      const asked = s.asked.length; await s.away(); await s.page.clock.setFixedTime(new Date(Date.parse(MORNING) + 2000)); await s.back(); await s.page.clock.runFor(120000); await s.page.waitForTimeout(150);
       ok(s.asked.length === asked + 1 && s.asked.at(-1) === 'status' && right(await s.look()), 'another pickup checks status once; the minute timer does not start a read or mark it');
       await s.page.clock.setFixedTime(new Date('2026-10-25T15:00:00Z')); await s.page.clock.runFor(61000); await s.page.waitForTimeout(150); const later = await s.look();
       await s.page.evaluate(() => App.rerender()); ok(later.old === NEW && later.current === NEW && (await s.look()).old === NEW, 'two days on it is old again, counted from the reading it has, also after it is drawn again', JSON.stringify(later));

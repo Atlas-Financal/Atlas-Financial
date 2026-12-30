@@ -758,18 +758,23 @@ let periodDrawn = () => {};
 function watchHouseholdDay(currentEvidenceDay, comeBack) {
   let loadedDay = householdDayNow();
   if (!loadedDay) return;
-  let marked = false, drawn = null, lastBack = -Infinity;
+  let marked = false, drawn = null, drawnEnd = null, lastBack = -Infinity;
   // A newer reading in the open page is what a reload would have brought: it is a page of today again (#2721). Not while the
   // period it shows as the running one is over.
   periodDrawn = (end, data) => {
     const day = householdDayNow(), first = !drawn;
     if (!day || !end || data === drawn) return;
+    // The calendar may roll after a failed payday refresh even when the bank's old reading does not.
+    // Its own evidence date still stands in the rendered figures. Only clear the old-page marker
+    // when the newly drawn running period actually spans today, not for a redraw inside yesterday's period.
+    const rolled = drawnEnd && day > drawnEnd && day <= end;
     drawn = data;
+    drawnEnd = end;
     if (first || day > end) return;
     const evidence = shownCurrentDay(data);
     // A passive status can carry another old reading: drawing it does not turn its balance date into today.
     const valid = evidence && day <= currentThrough(evidence, extendableCurrentDay(data, typeof Forecast !== 'undefined' ? Forecast : null));
-    if (!valid) return;
+    if (!valid && !rolled) return;
     loadedDay = day;
     if (!marked) return;
     marked = false;
