@@ -554,8 +554,9 @@ manifest conflicts came from the catch-up merges the queue removes. When two
 pull requests change the same lines, git reports a conflict in the source and in
 the records, and the right record is neither side's, so resolve it on the pull
 request branch like this: merge `main`, resolve the source, take `main`'s copy of
-the records
-(`git checkout origin/main -- test/fixtures/savings-consumer-manifest`), run
+the generated records
+(`git checkout origin/main -- test/fixtures/savings-consumer-manifest/guard`; `manifest.json`
+beside it is edited by hand, so merge that one), run
 `node scripts/savings-guard-pins.js` to see this pull request's own entries
 against the combined source, review them, then run it with `--write` and paste
 the printed diff into the merge card as usual.
