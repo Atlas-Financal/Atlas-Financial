@@ -5,7 +5,7 @@
 //   rows     [reference, day, cents, own seal, whole seal] of each listed row. The own seal binds account, day, currency, ledger id and
 //            amount. The whole seal, on a part, is the own seal that the split purchase must have had: the id the parts name, their one
 //            account, day and currency, and their sum. So two seals are equal only for a split that is proved to the cent.
-//   earlier  the same of rows that earlier pictures knew and this reading no longer lists.
+//   gone     the same of rows that earlier pictures knew and this reading no longer lists.
 const crypto = require('node:crypto');
 const DAYS = 62; // the open pay period and the two before it, the oldest one a save still asks for
 
@@ -36,10 +36,10 @@ function read(payload) {
     const whole = sealOf(first, parent, parts.reduce((sum, part) => sum + part.amount, 0));
     for (const part of parts) part.whole = whole;
   }
-  return { rows: rows.filter(row => row.own).map(row => [row.ref, row.date, row.amount, row.own, ...(row.whole ? [row.whole] : [])]), earlier: [] };
+  return { rows: rows.filter(row => row.own).map(row => [row.ref, row.date, row.amount, row.own, ...(row.whole ? [row.whole] : [])]), gone: [] };
 }
 
-const all = seals => (seals ? [...seals.rows, ...(seals.earlier || [])] : []);
+const all = seals => (seals ? [...seals.rows, ...(seals.gone || [])] : []);
 
 // What stands today in the place of each row that earlier readings (`before`) knew and this one (`now`) does not list:
 // Map(reference -> the rows in its place). Nothing for a row that is simply gone.
@@ -51,7 +51,7 @@ function replaced(now, before) {
     own.set(row[3], [row]);
     if (row[4]) parts.set(row[4], [...(parts.get(row[4]) || []), row]);
   }
-  const known = [...before.flatMap(all), ...now.earlier];
+  const known = [...before.flatMap(all), ...now.gone];
   // The split purchase itself back under its bank reference: a hold that was split and then posted whole.
   for (const row of known) if (listed.has(row[0])) originals.set(row[3], [listed.get(row[0])]);
   for (const [ref, , , mine, whole] of known) {
@@ -66,10 +66,10 @@ function replaced(now, before) {
 function follow(now, before) {
   if (!now) return now;
   const listed = new Set(now.rows.map(row => row[0])), last = now.rows.reduce((day, row) => (row[1] > day ? row[1] : day), ''), kept = new Map();
-  for (const row of [...now.earlier, ...before.flatMap(all)]) {
+  for (const row of [...now.gone, ...before.flatMap(all)]) {
     if (!listed.has(row[0]) && last && row[1] >= dayBefore(last, DAYS)) kept.set(row[0] + row[3] + (row[4] || ''), row);
   }
-  return { rows: now.rows, earlier: [...kept.values()] };
+  return { rows: now.rows, gone: [...kept.values()] };
 }
 
 module.exports = { read, replaced, follow };
