@@ -268,6 +268,19 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await s.context.close();
     });
 
+    await check('a held-up page neither restarts the waiting nor lets it run unseen, and a tap that is too early says so and is not sent later', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap(); await s.write('The first'); await s.write('The second'); await until(() => inbox.length === 2, 'sent');
+      const [one, two] = inbox.map(m => m.id), yes = text => page.locator('.money-it:has-text("' + text + '") + .money-quick .money-yes'), early = page.locator('.money-early');
+      await post(one, 'Move the bakery. OK?'); await yes('Move the bakery').waitFor(); await wait(1500);
+      // The page puts the second question in and is held up before anybody can see it.
+      await page.evaluate(() => new MutationObserver((_, o) => { if (!document.getElementById('money-log').textContent.includes('Move the garage')) return; o.disconnect(); for (const end = Date.now() + 1500; Date.now() < end;); }).observe(document.getElementById('money-log'), { childList: true, subtree: true }));
+      await post(two, 'Move the garage. OK?'); await yes('Move the garage').waitFor(); const at = await middle(yes('Move the garage')); await page.touchscreen.tap(at.x, at.y); const box = await yes('Move the garage').boundingBox();
+      assert.equal(inbox.length, 2, 'not seen for long enough'); assert.equal(await early.count(), 1, 'the button shows it'); assert.equal(await page.locator('#money-live').textContent().then(async t => t || (await wait(80), page.locator('#money-live').textContent())), 'Just moved. Tap again.');
+      await early.waitFor({ state: 'detached' }); await wait(900); assert.equal(inbox.length, 2, 'and it is not sent by itself'); assert.deepEqual(await yes('Move the garage').boundingBox(), box, 'nothing moved for it');
+      await page.evaluate(() => { for (const end = Date.now() + 1500; Date.now() < end;); }); await page.touchscreen.tap(at.x, at.y);
+      const sent = await sentAfter(3, 'the page was held up, the button stood still: it counts at once'); assert.deepEqual([sent.text, sent.answering], ['Yes', two]); await s.context.close();
+    });
+
     await check('a press that begins too early, or on a button that moves before it ends, does not count', async () => {
       await anew(); const s = await open(desk), { page } = s; await page.locator('#money-bot').click();
       await s.write('The first'); await s.write('The second'); await until(() => inbox.length === 2, 'sent');

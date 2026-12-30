@@ -293,6 +293,7 @@ function openComp(type) {
     folding?.cancel(); folding = null;
     ui.comp = true; atEnd = true; ui.box = chat.length > 0; root.classList.add('money-picking'); el.comp.hidden = false;
     watch.observe(document.getElementById('stack-root'), { childList: true, subtree: true });
+    for (const b of still.keys()) stand(b); // whatever stood here before the bar was closed
     looking = setInterval(look, LOOK_MS);
     drawComp(true); mark(); Bot.place(); seen(); ask(true);
     if (moving()) el.comp.animate(fold(), { duration: 440, direction: 'reverse', easing: 'cubic-bezier(.8,0,.8,.2)' });
@@ -323,11 +324,17 @@ const watch = new MutationObserver(() => { cancelAnimationFrame(redraw); redraw 
 
 /* A tap that Money may act on counts only on a button that has stood still in view for STILL_MS. An answer can arrive just before the
  * finger lands and put another question's Yes in that very place: a new button, a moved one and one scrolled by anybody begin anew.
- * The press has to begin and to end on it; Enter on a focused button waits the same time. A tap that comes too early does nothing. */
+ * The time runs from the last change, counted from when the screen has shown it; how often a busy phone gets to look does not matter.
+ * The press has to begin and to end on it; Enter on a focused button waits the same time. A tap that comes too early is never sent
+ * later by itself, for it may have been meant for what stood there before: the button says so, and a second tap counts. */
 const STILL_MS = 700, LOOK_MS = 100;
-const GAP_MS = 7 * LOOK_MS; // a slow phone looks less often; after a longer gap nobody can say what was on the screen
-const still = new Map(); // button -> { at, since }: where it was seen last, and since when it has been there
-let looking = 0, looked = 0, press = null;
+const still = new Map(); // button -> { at, since }: where it was seen last, and since when it has been shown there
+let looking = 0, press = null;
+// Two frames on, the one with the change in it has been drawn. A page that is held up draws none, so the time does not run either.
+function stand(b, at = null) {
+  const now = { at, since: Infinity }; still.set(b, now);
+  if (at) requestAnimationFrame(() => requestAnimationFrame(() => { now.since = performance.now(); }));
+}
 function spot(b) {
   const r = b.getBoundingClientRect(), box = el.log.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
   if (document.hidden || !r.width || r.top < box.top - 1 || r.bottom > box.bottom + 1) return null;
@@ -335,20 +342,29 @@ function spot(b) {
 }
 const sameSpot = (a, b) => !!a && !!b && Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1;
 function look() {
-  const now = performance.now(), blind = now - looked > GAP_MS; looked = now;
   for (const [b, was] of still) {
     if (!b.isConnected) { still.delete(b); continue; }
     const at = spot(b);
-    if (blind || !sameSpot(at, was.at)) still.set(b, { at, since: now });
+    if (!sameSpot(at, was.at)) stand(b, at);
   }
 }
-const steady = b => { const was = still.get(b), now = performance.now(); return !!was && now - looked <= GAP_MS && now - was.since >= STILL_MS && sameSpot(spot(b), was.at); };
+document.addEventListener('visibilitychange', look);
+// By the time of the finger, not of the moment the page gets to it.
+const steady = (b, e) => { const was = still.get(b); return !!was && Math.min(e.timeStamp, performance.now()) - was.since >= STILL_MS && sameSpot(spot(b), was.at); };
+// Too early: seen on the button until its time is over. One that stands half out of sight is brought into it.
+function early(b) {
+  const r = b.getBoundingClientRect(), box = el.log.getBoundingClientRect(), t = performance.now();
+  if (el.log.contains(b)) el.log.scrollTop += r.bottom > box.bottom ? r.bottom - box.bottom + 8 : r.top < box.top ? r.top - box.top - 8 : 0;
+  look(); b.classList.add('money-early'); el.live.textContent = ''; setTimeout(() => { el.live.textContent = 'Just moved. Tap again.'; }, 40);
+  const over = () => { const was = still.get(b), now = performance.now(); if (b.isConnected && now - t < 3000 && !(was && now - was.since >= STILL_MS)) return setTimeout(over, LOOK_MS); b.classList.remove('money-early'); };
+  setTimeout(over, STILL_MS);
+}
 function carefully(b, act) {
-  still.set(b, { at: null, since: performance.now() });
-  b.addEventListener('pointerdown', () => { press = { b, ok: steady(b) }; });
+  stand(b);
+  b.addEventListener('pointerdown', e => { press = { b, ok: steady(b, e) }; });
   b.addEventListener('click', e => {
     const p = press; press = null;
-    if (steady(b) && !(e.detail > 0 && p && (p.b !== b || !p.ok))) act();
+    if (steady(b, e) && !(e.detail > 0 && p && (p.b !== b || !p.ok))) act(); else early(b);
   });
   return b;
 }
@@ -445,7 +461,7 @@ function drawComp(jump) {
   for (const q of asked) {
     q.chips ||= h('li', { class: 'money-quick', role: 'group', 'aria-label': 'Answer to: ' + q.text.slice(0, 80) }, ['Yes', 'No'].map(t =>
       carefully(h('button', { type: 'button', class: t === 'Yes' ? 'money-yes' : '' }, t), () => { if (questions().includes(q)) say(t, q); })));
-    for (const b of q.chips.children) if (!still.has(b)) still.set(b, { at: null, since: performance.now() });
+    for (const b of q.chips.children) if (!still.has(b)) stand(b);
     if (q.node.nextSibling !== q.chips) q.node.after(q.chips);
   }
   if (busy()) log.append(h('li', { class: 'money-line money-it money-wait', 'aria-hidden': 'true' }, h('span', { class: 'money-dots' }, h('i'), h('i'), h('i'))));
@@ -470,7 +486,7 @@ function drawComp(jump) {
     const t = performance.now(), follow = () => { toEnd(); if (performance.now() - t < 330) requestAnimationFrame(follow); };
     if (box) follow();
   }
-  Bot.mood();
+  look(); Bot.mood();
 }
 // To the newest line, but never while a finger is on the conversation: then as soon as it has gone.
 let finger = false, missed = false;
@@ -482,7 +498,7 @@ const nearEnd = () => el.log.scrollHeight - el.log.scrollTop - el.log.clientHeig
 // from before that has been taken in (logBox) says nothing about the reader, and who was at the end is kept there.
 let logBox = '';
 const boxNow = () => el.log.clientWidth + 'x' + el.log.clientHeight;
-el.log.addEventListener('scroll', () => { if (boxNow() === logBox) atEnd = nearEnd(); }, { passive: true });
+el.log.addEventListener('scroll', () => { look(); if (boxNow() === logBox) atEnd = nearEnd(); }, { passive: true });
 new ResizeObserver(() => { logBox = boxNow(); if (!ui.comp) return; if (nearEnd()) atEnd = true; else toEnd(); }).observe(el.log);
 el.log.addEventListener('pointerdown', () => { finger = true; });
 for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => { if (finger && missed) setTimeout(toEnd, 60); finger = missed = false; }, true);
