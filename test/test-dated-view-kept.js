@@ -221,7 +221,8 @@ const CASES = {
     web = start();
     const restarted = await web.open(at(SUN, '21:00:00'), { actor: 'one' });
     assert.ok(blank(restarted.first), 'after a restart nothing is kept');
-    assert.ok(dashes(await buttons(restarted.first)), 'and every button has a dash');
+    assert.equal(restarted.first.liveOverlay.pictureLoading, true);
+    assert.deepEqual(await buttons(restarted.first), [], 'the first refresh is pending, so no period buttons are shown');
     dated(restarted.last, FRI, 1200, 'the first refresh after it makes the view again');
     dated((await web.open(at(SUN, '21:01:00'))).first, FRI, 1200, 'and it stays');
     const early = await web.open(at(MON, '12:00:00'));
@@ -263,7 +264,12 @@ const CASES = {
     web = start();
     for (const time of ['19:00:00', '19:01:00']) {
       const cold = await web.open(at(LATER, time), { actor: 'one' });
-      for (const data of [cold.first, cold.last]) { assert.ok(blank(data)); assert.ok(dashes(await buttons(data)), time + ': ' + (await buttons(data)).join(', ')); }
+      for (const data of [cold.first, cold.last]) {
+        assert.ok(blank(data));
+        const list = await buttons(data);
+        if (data.liveOverlay.pictureLoading) assert.deepEqual(list, [], time + ': no periods while loading');
+        else assert.ok(dashes(list), time + ': ' + list.join(', '));
+      }
     }
   },
   // The saved picture of before is loaded only after the dated view was made. It may stand in the memory, but the page does not go back to it.
@@ -353,14 +359,17 @@ const CASES = {
     const web = start();
     mock.mode('failure');
     const down = await web.open(at(DAY, '18:00:00'));
-    for (const data of [down.first, down.last]) {
-      assert.ok(blank(data));
-      const page = await loadStackPage({ data }), list = await buttons(data);
-      assert.ok(dashes(list), 'buttons: ' + list.join(', '));
-      const later = data.plan && require('../public/forecast').recommend(data.plan, data.meta.asOf, {}).payPeriodViews.filter(view => view.role === 'future')[0];
-      page.selectPeriod(later.start);
-      assert.match(page.blockHtml('waterfall').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /Surplus after deductions \u2014/, 'and in its own line');
-    }
+    assert.ok(blank(down.first));
+    assert.equal(down.first.liveOverlay.pictureLoading, true, 'the first response is still loading');
+    const loading = await loadStackPage({ data: down.first });
+    assert.equal(loading.periodKeys().length, 0, 'no plan dates while the first reading is pending');
+    const data = down.last;
+    assert.ok(blank(data));
+    const page = await loadStackPage({ data }), unavailable = await buttons(data);
+    assert.ok(dashes(unavailable), 'buttons: ' + unavailable.join(', '));
+    const later = data.plan && require('../public/forecast').recommend(data.plan, data.meta.asOf, {}).payPeriodViews.filter(view => view.role === 'future')[0];
+    page.selectPeriod(later.start);
+    assert.match(page.blockHtml('waterfall').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /Surplus after deductions \u2014/, 'and in its own line');
     mock.mode('ok'); mock.payload(bank(at(DAY, '17:55:00'), 1200));
     const list = await buttons((await web.open(at(DAY, '18:10:00'))).last);
     assert.ok(figures(list), 'with a picture the buttons have figures: ' + list.join(', '));

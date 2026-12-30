@@ -1296,7 +1296,8 @@ const App = (() => {
         }
         refresh.disabled = false;
         restoreShell();
-        if (backgroundRefresh) showRefreshNotice(d?.liveOverlay?.retainedRefresh
+        if (d?.liveOverlay?.pictureLoading === true) notice.textContent = 'Loading';
+        else if (backgroundRefresh) showRefreshNotice(d?.liveOverlay?.retainedRefresh
           ? 'Updating. Showing the last complete refresh.' : 'Updating. Current data is not available yet.');
         else notice.remove();
       }).catch(err => {

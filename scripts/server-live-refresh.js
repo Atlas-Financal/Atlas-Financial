@@ -484,8 +484,7 @@ if (!isMainThread) {
       // Precedence checks (preferClear false) read the newest held cohort.
       const newest = observations.readDisplay(context);
       const holds = page ? ObservationMemory.displayHoldCodes(newest?.data) : [];
-      const scoped = holds.length === 1 && holds[0] === 'card-purchase-coverage-unconfirmed'
-        && newest?.data.liveOverlay.scopedCardRefresh === true;
+      const scoped = page && ObservationMemory.scopedCardHold(newest?.data);
       const clear = preferClear && newest && ObservationMemory.displayWithheld(newest.data)
         ? observations.readClearDisplay(context) : null;
       const admitted = !holds.length || scoped || !clear;
@@ -1078,8 +1077,7 @@ if (!isMainThread) {
         const completeDisplay = result?.check?.qualified === true && !olderThanHeld
           && ObservationMemory.completeTransactionCohort(result?.data);
         const displayHolds = completeDisplay && result?.data ? ObservationMemory.displayHoldCodes(result.data) : [];
-        const scopedCardRefresh = displayHolds.length === 1 && displayHolds[0] === 'card-purchase-coverage-unconfirmed'
-          && result.data.liveOverlay.scopedCardRefresh === true;
+        const scopedCardRefresh = completeDisplay && ObservationMemory.scopedCardHold(result.data);
         // #1715: a held-row cohort is shown only in place of the blank. It is
         // never replay evidence or a period-capture offer, so the next ordinary
         // load asks the provider again and a clean ledger is picked up.
@@ -1608,9 +1606,10 @@ if (!isMainThread) {
       return Live.withLatestCompleteRefresh({ data: dated.data, checkedAt: observedAt }, attempt);
     }
     // A pending persisted picture cannot be served before the provider has
-    // confirmed its household, even on cold boot. Render an unavailable shell.
+    // confirmed its household, even on cold boot. The dated plan is not a picture to show while waiting.
     options.onServedPath?.('canonical');
     const data = Live.withoutCompleteRefresh(Live.failedOverlay(canonical, retry?.reason || 'current-observation-unavailable', { quiet: true }));
+    if (pageRefresh) data.liveOverlay.pictureLoading = true;
     logPageSlot('none', 'no-compatible-picture', null, env);
     return data;
   }

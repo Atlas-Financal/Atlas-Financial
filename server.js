@@ -34,6 +34,7 @@ const SettlementEvidenceServing = require('./scripts/settlement-evidence-serving
 // shared consumer path never reads settlement configuration or storage.
 const settlementEvidenceServing = SettlementEvidenceServing.createSettlementEvidenceServing();
 const Assistant = require('./scripts/assistant-packet.js');
+const PacketWorker = require('./scripts/assistant-packet-worker.js');
 const RunningBuild = require('./scripts/running-build.js');
 const PageAnswer = require('./scripts/page-answer.js');
 const AssistantMcp = require('./scripts/assistant-mcp.js');
@@ -267,7 +268,7 @@ async function buildCurrentAssistantPacket(req, res) {
   const served = await servedAtlasData(req, res, {
     onCheck(check) { capturedCheck = check; },
   });
-  const packet = Assistant.buildPacket({
+  const packet = await PacketWorker.build({
     data: served,
     env: environment,
     now: new Date().toISOString(),

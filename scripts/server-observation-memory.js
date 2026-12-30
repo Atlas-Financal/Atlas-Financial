@@ -1025,12 +1025,26 @@ function create() {
     exportClear() {
       return slot?.clearDisplay && !unconfirmed(slot.clearDisplay) ? structuredClone(slot.clearDisplay) : null;
     },
+    exportRetained() {
+      const newest = slot?.display;
+      if (!newest || unconfirmed(newest) || !scopedCardHold(newest.data)) return this.exportClear();
+      // The page shows this complete cohort with the card hold, including any earlier dated lines it can still show.
+      const { context, householdAccountId, checkedAt } = newest;
+      const withCards = this.withLastKnownCardActivity(context, householdAccountId, checkedAt, newest.data);
+      const data = this.withLastKnownSavingsDisplay(context, householdAccountId, checkedAt, withCards);
+      const clear = slot.clearDisplay;
+      const clearFallback = eligible(clear, context, householdAccountId) && clear.lastBudgetAccountId === householdAccountId
+        ? clear : undefined;
+      return structuredClone({ ...newest, data, ...(clearFallback ? { clearFallback } : {}) });
+    },
     restoreClear(saved) {
       if (slot?.display || slot?.clearDisplay || !saved || typeof saved !== 'object') return false;
+      const { clearFallback, ...display } = structuredClone(saved);
+      const clearDisplay = displayWithheld(display.data) ? clearFallback || null : display;
       slot = { context: null, evidence: null, postedBills: null, sourceHouseholdAccountId: null,
-        display: structuredClone(saved), clearDisplay: structuredClone(saved), cardActivity: null, savingsItemOpenings: null };
+        display, clearDisplay, cardActivity: null, savingsItemOpenings: null };
       pending = { display: slot.display, clear: slot.clearDisplay, accountId: saved.householdAccountId };
-      noteSavings(saved);
+      if (clearDisplay) noteSavings(clearDisplay);
       return true;
     },
     // What the saved picture knows of finished periods and this process, begun without it, does not (closed-period-display.js). Returns
@@ -1238,4 +1252,4 @@ function capturedPageInputs(payload) {
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
 }
 module.exports = { SCHEMA, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
-  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, joinClosedPeriods, create };
+  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, scopedCardHold, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, joinClosedPeriods, create };

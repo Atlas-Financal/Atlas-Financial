@@ -507,7 +507,7 @@ try {
 
   const savedShown = () => (state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null);
   function drawTime(el) {
-    const line = el.querySelector('[data-stack-updated]'), text = savedShown() ? '' : lastUpdated(state.data);
+    const line = el.querySelector('[data-stack-updated]'), text = savedShown() || state.data?.liveOverlay?.pictureLoading === true ? '' : lastUpdated(state.data);
     if (line && line.textContent !== text) line.textContent = text;
   }
   // "Now" is there only while it has something to do: another period is shown, or the current one is scrolled out of its row.
@@ -679,6 +679,17 @@ try {
   }
   function drawAll() {
     const el = mount();
+    const pictureLoading = state.data?.liveOverlay?.pictureLoading === true;
+    el.querySelector('[data-stack-pile]').style.display = pictureLoading ? 'none' : '';
+    if (pictureLoading) {
+      el.querySelector('[data-stack-cash-info]').hidden = true;
+      el.querySelector('#' + CASH_EVIDENCE_ID).hidden = true;
+      el.querySelector('[data-stack-now]').hidden = true;
+      drawTime(el);
+      el.querySelector('[data-stack-refresh-status]').textContent = '';
+      el.querySelector('[data-stack-payday-marker]').textContent = '';
+      return;
+    }
     for (const card of el.querySelectorAll('.is-sliding')) slides.get(card)?.stop();
     const saved = savedShown();
     drawTime(el);
@@ -1127,6 +1138,15 @@ try {
   }
   function prepare(d, periods, unchangedFrom) {
     const wasFollowingNow = !!state.selectedPeriodKey && state.selectedPeriodKey === currentKey();
+    if (d?.liveOverlay?.pictureLoading === true) {
+      lastForecast = null;
+      state.data = d;
+      state.periods = periods;
+      state.recommendation = state.savedBudgetClose = state.heldPaydayKey = state.settlementFacts = null;
+      state.selectedPeriodKey = null;
+      state.ready = true;
+      return;
+    }
     // Never publish a retained picture that cannot be dated (#1439).
     // Withhold the picture, not the shell: Refresh can replace it in this tab.
     if (d?.liveOverlay?.retainedRefresh && !updatedInstant(d)) {
