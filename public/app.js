@@ -802,7 +802,12 @@ function watchHouseholdDay(currentEvidenceDay, comeBack) {
     comeBack();
   };
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') back(); });
+    document.addEventListener('visibilitychange', () => {
+      // A real hidden-to-visible transition is another pickup, not another event in the same pickup.
+      // Reset the burst guard while going away; the following focus/pageshow still coalesce with the return.
+      if (document.visibilityState === 'hidden') lastBack = -Infinity;
+      else if (document.visibilityState === 'visible') back();
+    });
   }
   if (typeof addEventListener === 'function') {
     addEventListener('pageshow', event => { if (event.persisted) back(); });

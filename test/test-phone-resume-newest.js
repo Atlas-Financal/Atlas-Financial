@@ -79,7 +79,7 @@ async function prove(candidate) {
 // The real provider conversion used by browser-open-page-over-payday, with only invented inputs.
 // Expected by hand: October 9–22 ends on the 22nd, the 23rd starts a distinct period,
 // and the refused refresh cannot move the October 22 balance date into October 23.
-async function proveFailedPayday() {
+async function proveFailedPayday(mode='ordinary') {
   const H = require('./acceptance/harness'), Live = require('../scripts/live-plan');
   const day = '2026-10-22', payday = '2026-10-23', evening = '2026-10-23T05:30:00Z', morning = '2026-10-23T15:00:00Z';
   const w = H.baseWorld(day);
@@ -101,6 +101,8 @@ async function proveFailedPayday() {
     fetch(url){
       if(!String(url).startsWith('/data.json'))return read(null);
       routes.push(String(url));
+      if(mode!=='ordinary'&&routes.length===2)
+        return read(end).then(response=>({...response,headers:new Headers({'X-Atlas-Refresh-State':'running'})}));
       return read(routes.length===1?end:refused);
     }
   }});
@@ -111,15 +113,34 @@ async function proveFailedPayday() {
   doc.hidden=true; doc.visibilityState='hidden';
   now=Date.parse(morning); clocks.forEach(fn=>fn());
   assert.equal(doc.documentElement.getAttribute('data-page-day-passed'),day);
-  doc.hidden=false; doc.visibilityState='visible';
-  for(const fn of doc.listeners.visibilitychange||[])fn({});
+  const turn = hidden => {
+    doc.hidden=hidden; doc.visibilityState=hidden?'hidden':'visible';
+    for(const fn of doc.listeners.visibilitychange||[])fn({});
+  };
+  turn(false);
+  if(mode!=='ordinary'){
+    for(let i=0;i<60&&routes.length<2;i++) await pause(10);
+    assert.equal(routes.length,2,'first pickup is following a server job');
+    await pause(30); // let the status response establish the follower's original deadline
+    turn(true);
+    // Preserve the browser case's fixed wall clock for a distinct return, and also test expiry of the original
+    // 245-second follow deadline with its own clock move. Neither path starts a provider job.
+    if(mode==='deadline') now+=246000;
+    const notice=doc.created.find(el=>'data-boot-notice' in el.attributes);
+    const words=mode==='deadline'?'Refresh status could not be confirmed':'Refresh withheld';
+    for(let i=0;i<150&&!notice.textContent.startsWith(words)&&!(mode==='deadline'&&notice.textContent.startsWith('Refresh running in the background. This page has not been updated.'));i++) await pause(10);
+    assert.match(notice.textContent,mode==='deadline'?/^(Refresh status could not be confirmed|Refresh running in the background\. This page has not been updated\.)/:/^Refresh withheld/);
+    assert.equal(page.selectedKey(),'2026-10-09','while away, failed follow keeps the old page');
+    assert.equal(routes.length,mode==='deadline'?2:3);
+    turn(false); // fixed wall clock deliberately has not moved since the last visibility transition
+  }
   for(let i=0;i<60&&page.selectedKey()!==payday;i++) await pause(10);
   assert.equal(page.selectedKey(),payday,'the retained failed attempt advances only the calendar');
   assert.equal(doc.documentElement.getAttribute('data-page-day-passed'),null,'a correctly rolled calendar must not be labeled yesterday');
   assert.equal(vm.runInContext('App',page.sandbox).data.meta.asOf,day,'the bank balance date does not advance');
   assert.match(doc.__root.querySelector('[data-stack-updated]').textContent,/Oct 22/,'the displayed reading is still dated');
-  assert.deepEqual(routes,['/data.json','/data.json?refresh=status']);
+  assert.deepEqual(routes,['/data.json', ...Array(mode==='ordinary'?1:mode==='deadline'?2:3).fill('/data.json?refresh=status')]);
   assert.deepEqual(page.errors,[]);
-  console.log('PASS phone resume: refused payday reading rolls calendar, does not promote bank evidence');
+  console.log('PASS phone resume: '+mode+' refused payday reading rolls calendar, does not promote bank evidence');
 }
-(async () => { await prove(fresh); await prove(retained); await proveFailedPayday(); process.exit(0); })().catch(error => { console.error(error); process.exit(1); });
+(async () => { await prove(fresh); await prove(retained); await proveFailedPayday(); await proveFailedPayday('nobody'); await proveFailedPayday('deadline'); process.exit(0); })().catch(error => { console.error(error); process.exit(1); });
