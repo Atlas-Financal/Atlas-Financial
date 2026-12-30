@@ -29,11 +29,11 @@ const WAS = '+$900', EARLIER = '+$1,050', RIGHT = '+$1,020';
 const COLD = 'Updating. Current data is not available yet.', DATED = 'Updating. Showing the last complete refresh.';
 const until = async ready => { while (!(await ready())) await new Promise(resolve => setTimeout(resolve, 10)); };
 
-// The store of the one picture. It outlives the servers.
+// The store of the one picture. It outlives the servers; what a server that is gone had still sent is not taken.
 async function shelf() {
-  const it = { record: null, reads: 0, writes: 0 };
+  const it = { record: null, reads: 0, writes: 0, server: 0 };
   const server = http.createServer(async (req, res) => {
-    if (req.method === 'POST') { let body = ''; for await (const part of req) body += part; it.record = JSON.parse(body).record; it.writes++; }
+    if (req.method === 'POST') { let body = ''; for await (const part of req) body += part; if (req.url === '/' + it.server) { it.record = JSON.parse(body).record; it.writes++; } }
     else it.reads++;
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ record: it.record }));
@@ -48,7 +48,7 @@ async function started(input, store, { saving = true } = {}) {
   const { fetchedAt, accounts, categories, tags, transactions } = input.payload;
   bank.payload({ accounts, categories, tags: tags || [], transactions });
   const site = await atlas(bank, { canonical: input.data, preload: path.join(__dirname, 'fixtures', 'invented-picture-store-preload.js'), env: {
-    ATLAS_LIVE_OVERLAY_NOW: fetchedAt, ATLAS_SYNTHETIC_OBSERVATION_IDENTITY: JSON.stringify(input.identity), ATLAS_INVENTED_STORE: store.base,
+    ATLAS_LIVE_OVERLAY_NOW: fetchedAt, ATLAS_SYNTHETIC_OBSERVATION_IDENTITY: JSON.stringify(input.identity), ATLAS_INVENTED_STORE: store.base + '/' + ++store.server,
     ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify({ ...input.accountMap, scope: 'live' }),
     ...(saving ? { [Pictures.FLAG]: 'on', [Pictures.URL_ENV]: 'postgresql://invented' } : {}) } });
   const ask = url => fetch(site.base + url, { headers: { cookie: site.cookie } });
@@ -75,10 +75,10 @@ async function opened(server) {
   it.looked = async () => { const from = it.looks; await until(() => it.looks >= from + 30); };
   return it;
 }
-// One server's complete reading of `input`, kept; then that server is gone.
+// One server's complete reading of `input`, the only one kept; then that server is gone.
 async function keptFrom(input, store) {
+  Object.assign(store, { record: null, writes: 0 });
   const server = await started(input, store);
-  store.writes = 0;
   try { await (await server.ask('/data.json')).arrayBuffer(); await until(() => store.writes > 0); } finally { await server.close(); }
 }
 // The bank has said whose household it is, and nothing else yet: from here on the server may show a kept picture.
