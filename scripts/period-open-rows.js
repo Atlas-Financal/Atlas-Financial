@@ -30,7 +30,8 @@ const inside = (date, period) => date >= period.start && date <= period.end;
 // posting the bank has linked (cardPendingExcess) is decided.
 function openRows(packet) {
   return (Array.isArray(packet?.transactions) ? packet.transactions : []).filter(tx => tx?.pending === true && tx.isGroup !== true
-    && tx.cardPendingExcess !== true && Number(tx.amount) !== 0 && typeof tx.date === 'string');
+    && tx.cardPendingExcess !== true && Number(tx.amount) !== 0 && typeof tx.date === 'string'
+    && !Forecast.provedPostedPaymentSuccessor(tx, packet));
 }
 const openIn = (packet, period) => openRows(packet).filter(tx => inside(tx.date, period));
 
@@ -60,8 +61,11 @@ function withoutPayeeSeals(data) {
 }
 
 // Every row the bank still lists as pending, whatever its date or amount: none of these has posted.
-const pendingRefs = data => new Set(data.liveOverlay.currentPeriodActuals.transactions
-  .filter(tx => tx?.pending === true && tx.cardPendingExcess !== true && typeof tx.coverageRef === 'string').map(tx => tx.coverageRef));
+const pendingRefs = data => {
+  const packet = data.liveOverlay.currentPeriodActuals;
+  return new Set(packet.transactions.filter(tx => tx?.pending === true && tx.cardPendingExcess !== true
+    && typeof tx.coverageRef === 'string' && !Forecast.provedPostedPaymentSuccessor(tx, packet)).map(tx => tx.coverageRef));
+};
 // A list as this version writes it; any other says nothing.
 const readable = list => Array.isArray(list?.rows) && (list.final === true || (!!list.ends && typeof list.ends === 'object'));
 
@@ -197,7 +201,17 @@ function judge(list, reading, period) {
   const waitsForMissing = gone.some(row => !past(row)), silent = !list?.final && ends.some(item => !item.seen && !item.since); // nothing since the period's end
   // A tracked reference can still be pending after the bank moves its date; it is not a missing row.
   const stillListed = pending.length > 0 || (!list?.final && (list?.rows || []).some(row => !row.done && reading.pending?.has(row.ref)));
-  return { waits: pending.length > 0 || unseen || waitsForMissing, stillListed, waitsForMissing, unseen, silent,
+  // A display-only answer: while this period waits for a debit of household
+  // operating cash, recompute that same period with the undecided debit held. No row identity leaves the list.
+  const cashDebit = row => row.amount > 0 && ['chequing-a', 'chequing-b'].includes(row.account);
+  // Internal only: the same decided/missing/listed rows that determine the
+  // save, with their existing amount, deduplicated by their own native ref.
+  const waitingCashRows = list?.final ? [] : [...new Map([
+    ...gone.filter(row => !past(row)), ...(list?.rows || []).filter(row => !row.done && reading.pending?.has(row.ref)),
+    ...pending,
+  ].filter(cashDebit).map(row => [row.ref, row])).values()];
+  const waitsCashDebit = waitingCashRows.length > 0;
+  return { waits: pending.length > 0 || unseen || waitsForMissing, stillListed, waitsForMissing, unseen, silent, waitsCashDebit, waitingCashRows,
     overdue: !list?.final && (pending.length > 0 || waitsForMissing || silent) && Forecast.financialDate(reading.checkedAt) > Forecast.addDays(period.end, OVERDUE_DAYS),
     without: gone.filter(past).map(row => row.ref) };
 }

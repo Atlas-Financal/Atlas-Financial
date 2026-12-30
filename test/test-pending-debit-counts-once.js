@@ -57,7 +57,12 @@ async function play(rows, { unpaid = false, restart = false, next = true, spent 
     if (restart && date === KNOWN) { refreshed.restart(); timed.restart(); }
     await timed.timed(...step(date, 0.1), FIRST);
     await timed.refresh(...step(date, 12), 'ok', false); // the timer's server is read by day too
-    const page = surplus(await press(date), FIRST);
+    const data = await press(date), page = surplus(data, FIRST);
+    if (date === KNOWN) {
+      const actual = driver.advise(data).payPeriodViews.find(view => view.role === 'active')?.stackSummary?.surplus;
+      const withoutWaiting = driver.advise(data, { closedPeriods: null }).payPeriodViews.find(view => view.role === 'active')?.stackSummary?.surplus;
+      out.currentUnchanged = JSON.stringify(actual) === JSON.stringify(withoutWaiting);
+    }
     if (date === NEXT.start) Object.assign(out, { payday: page, savedOnPayday: [saved(timed, FIRST), saved(refreshed, FIRST)] });
     if (date === KNOWN) out.known = page;
     out.end = page;
@@ -109,7 +114,12 @@ const both = value => [value, value], WAIT = both('waits');
     for (const kind of ['loan', 'income', 'person']) {
       if (kind !== 'loan' && /linked|at once/.test(way) || kind === 'income' && way === 'still pending') continue; // one rule reads all three
       const want = next === N && way !== 'vanishes' ? first : RIGHT[way];
-      await check(`${kind}: ${way}`, rows(KINDS[kind]), kind === 'person' && way === 'posts at 230, no link' ? { ...want, known: 1518 } : want);
+      // An unlinked changed loan amount is not proof that the old hold was replaced.
+      // Its vanished overlap with the old planned deductions is unknown: only that waiting Surplus is a dash.
+      // The settled end and both saved values are still 1,718; today's period is independent.
+      const expected = way === 'posts at 230, no link' && kind === 'loan' ? { ...want, known: null, currentUnchanged: true }
+        : kind === 'person' && way === 'posts at 230, no link' ? { ...want, known: 1518 } : want;
+      await check(`${kind}: ${way}`, rows(KINDS[kind]), expected);
     }
   }
   for (const kind of ['loan', 'person']) {

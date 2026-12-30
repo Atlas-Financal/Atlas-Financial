@@ -12,7 +12,7 @@
     billsAccountTransactionsByPublication, calendarIncomeContribution, currentPeriodActualsPacket, historicalIncomeRowUnproven,
     expandEvents, financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
     householdInternalMovements, householdRowSpent, independentCardPlan, closeCardHold, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff, skipSplitParent,
-    billAssignedAmount, stackBillPartContext, stackBillPartOf,
+    billAssignedAmount, stackBillPartContext, stackBillPartOf, provedPostedPaymentSuccessor,
   } = lookup;
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
   // reshaped by Dale to Income − Bills − Budget − Mortgage − Credit). The one
@@ -2472,18 +2472,29 @@
   function lastDaySurplus(view, surplus, opts) {
     // A purchase the period had shown is missing from today's ledger: a total worked out without it would be too high.
     const lacking = opts?.closedPeriods?.missing?.end === view.end && opts.closedPeriods.missing.refs?.length > 0;
+    const waitingPayment = opts?.closedPeriods?.waitingPaymentFigures?.find(row => row?.end === view.end);
     if (!(view.timelineRole === 'past' || view.lookback === true) || view.savedHistoryUnavailable
         || (view.capturedClose && !(view.capturedClose.closingState === 'provisional' && surplus?.amount === null))
-        || (!lacking && (surplus?.terms || (surplus?.basis && surplus.basis !== 'last-recorded-snapshot' && !(surplus.asOf <= view.end))))) return surplus;
+        || (!waitingPayment && !lacking && (surplus?.terms || (surplus?.basis && surplus.basis !== 'last-recorded-snapshot' && !(surplus.asOf <= view.end))))) return surplus;
     const own = (opts?.closedPeriods?.readings || []).find(item => item?.start === view.start && item.end === view.end
       && isStackFigure(item.amount) && (item.asOf === view.end || !(item.asOf < (surplus?.asOf ?? surplus?.recordedBalance?.asOf))));
+    if (waitingPayment) {
+      // The server has freshly computed this period from the current read
+      // plus its private, still-undecided cash holds. A cached figure is
+      // never a substitute, and a saved close already took precedence above.
+      const { reason, capturedAt, recordedBalance, snapshotBudget, basis, asOf, ...rest } = surplus || {};
+      return isStackFigure(waitingPayment.amount) && waitingPayment.terms
+        ? { ...rest, amount: waitingPayment.amount, terms: waitingPayment.terms, trust: 'estimated', basis: 'period-formula' }
+        : { amount: null, terms: null, trust: 'unavailable', projected: surplus?.projected === true, reason: STACK_SURPLUS_UNAVAILABLE };
+    }
     // With no such reading, the archive's last row of the period, where it says what Budget it set aside.
     const archived = own || surplus?.basis !== 'last-recorded-snapshot' ? null : periodRecordedSnapshotByPeriod.get(view);
     const reads = finishedReads(view, opts);
     // Money that was still pending at that reading (#2781). While it is, or is waited for (`lacking`), it stays off. Then it has posted in
     // this period, and comes off below with what is beyond the Budget, or it has not, and does not stay in this period.
     const settled = !lacking && reads.length && Array.isArray(own?.open) && isStackFigure(own.decided?.amount) && isStackFigure(own.decided.budget)
-      && !(currentPeriodActualsPacket(opts)?.transactions || []).some(tx => tx?.pending === true && own.open.includes(tx.coverageRef));
+      && !(currentPeriodActualsPacket(opts)?.transactions || []).some(tx => tx?.pending === true && own.open.includes(tx.coverageRef)
+        && !provedPostedPaymentSuccessor(tx, currentPeriodActualsPacket(opts)));
     const row = own ? { ...own, ...(settled ? own.decided : {}) } : isStackFigure(archived?.budget) ? archived : null;
     if (!row && !lacking) return surplus;
     // Purchases that reached the ledger after that reading can exceed the Budget it set aside: what is beyond it comes off (amendment
