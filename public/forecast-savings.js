@@ -1527,7 +1527,7 @@
   // relief adapter. Route only the spending side of a posted, exactly tagged cash payment whose pool-to-chequing movement is
   // separately proved. The transfer and debit must be unique within the link window; neither a tag alone nor a matching amount
   // on an unproved movement releases household cash. A partial or ambiguous route remains in the household until it is proved.
-  function savingsRoutedNativeTagSpending(plan, packet, tagged, spending, publication) {
+  function savingsRoutedNativeTagSpending(plan, packet, tagged, spending, publication, settlement, unpooledCard) {
     const links = new Map((tagged?.links || []).filter(link => link.status === 'linked' && link.history === 'complete'
       && /^(yearly-bill|budget-reserve):/.test(link.goalKey || '')).map(link => [link.occurrenceKey, link]));
     if (!links.size || !Array.isArray(packet.transactions)) return;
@@ -1545,9 +1545,20 @@
     const inside = (link, date) => savingsDate(date) && date >= link.effectiveFrom
       && date <= link.effectiveThrough && date <= packet.observationAsOf;
     const moveKey = move => move.sourceTransactionId;
-    const fits = (move, account, link) => poolAccounts.has(move.sourceAccountId)
-      && move.destinationAccountId === account
+    const holdsMove = (move, link) => poolAccounts.has(move.sourceAccountId)
       && inside(link, move.sourceDate || move.date) && inside(link, move.destinationDate || move.date);
+    // A rival's relief needs no route proof. A move whose two bank dates
+    // straddle that occurrence's window may still have funded it. The native
+    // admission below continues to require both dates and an exact amount.
+    const overlapsMove = (move, link) => poolAccounts.has(move.sourceAccountId)
+      && (inside(link, move.sourceDate || move.date) || inside(link, move.destinationDate || move.date));
+    // The incumbent maps already relieve goal charges independently of where
+    // or when a card is repaid. Such an occurrence is a rival for every move
+    // in its linked window, even if the charge was not in the destination
+    // account. These maps are read before adding any new native relief.
+    const relievedOccurrences = new Set([spending, settlement, unpooledCard]
+      .flatMap(map => [...(map?.values() || [])]).filter(member => member?.direction === 'charge')
+      .map(member => member.occurrenceKey));
     // The observer omits tagged group headers from spending evidence when
     // children are present. Its separate possible-claim refs count rivalry,
     // not consumption; an unrecognized or invalid claim fails closed.
@@ -1573,14 +1584,18 @@
           && String(child.parentId) === String(row.id))] : [row];
         const accounts = new Set(participants.filter(member => member?.accountRole === 'household-cash'
           && savingsCents(member.amount, true) > 0).map(householdCashLocationId).filter(account => HOUSEHOLD_CHEQUING_IDS.includes(account)));
-        if (!accounts.size) continue;
         for (const ref of item.linkRefs || []) {
           const link = allLinks.get(ref);
           if (!link || !inside(link, row.date)) continue;
           // An unresolved link cannot prove uniqueness. Keep it separate from
           // all known occurrences; it may still prevent a guessed release.
           const occurrence = link.occurrenceKey || `unresolved:${ref}:${item.transactionRef}`;
-          for (const move of movements) if ([...accounts].some(account => fits(move, account, link))) {
+          // Direct reserve purchases are outside household spending already;
+          // treat those too as rival relief, not as another native route.
+          const relievedAnywhere = relievedOccurrences.has(occurrence) || participants.some(member =>
+            member?.accountRole === 'household-reserve' && savingsCents(member.amount, true) > 0);
+          for (const move of movements) if (relievedAnywhere ? overlapsMove(move, link)
+              : holdsMove(move, link) && accounts.has(move.destinationAccountId)) {
             const key = moveKey(move);
             if (!key) continue;
             if (!claims.has(key)) claims.set(key, new Map());
@@ -1664,7 +1679,7 @@
           (row && isRevolvingCardAccount(row) ? unpooledCard : settlement).set(item.transactionRef, member);
         }
       }
-      savingsRoutedNativeTagSpending(plan, packet, tagged, spending, links);
+      savingsRoutedNativeTagSpending(plan, packet, tagged, spending, links, settlement, unpooledCard);
       byPlan.set(plan, { settlement, spending, unpooledCard });
     }
     const membership = byPlan.get(plan);

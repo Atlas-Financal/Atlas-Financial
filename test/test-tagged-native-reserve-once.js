@@ -78,3 +78,64 @@ test('parts pending competing claimant',()=>{const c={goals:goals.slice(0,2),row
  const w=world(c,NEXT),ended=H.dataOf(w);assert.equal(ended.error,null);const finished=view(ended.data,NEXT);assert.equal(finished.amount,950,'finished reserves the pending cash too');
  const refresh=H.capturedRecords().find(r=>r.content.kind==='closing'&&r.content.period.start===START);const saved=refresh?.content.publication.closeStackSurplus?.amount;assert.equal(saved,950,'refresh');
  const input={data:H.canonicalOf(w,H.planOf(w)),payload:H.rawPayload(w,{captureCash:true}),accountMap:H.accountMapOf(w,{captureCash:true}),identity:H.identityOf(w),periods:[]};const timer=Pg.project(History.captureClosing(input,{now:()=>new Date(Date.parse(input.payload.fetchedAt)+60000)}));const timed=timer.content.publication.closeStackSurplus?.amount;assert.equal(timed,950,'timer');console.log('pending close',JSON.stringify({finished,saved,timed}));});
+
+// JOB49: another already relieved occurrence is a rival even on a card, with
+// a repayment after both links' windows or in parts rather than one 600 debit.
+function cardRepayment(date,amount,ref){return [{date,amount,account:'chequing-a',payee:ref+' TFR-TO C/C',category:111,notes:'card payment: Invented card'},
+ {date,amount:-amount,account:'travelvisa',providerAccountId:9004,payee:'PAYMENT - THANK YOU',category:111}];}
+for(const [name,other,repay,want] of [
+ ['repayment after both windows',{...goals[1],kind:'commitment',date:'2027-01-18',through:'2027-01-19'},cardRepayment('2027-01-21',600,'AB329'),1250],
+ ['repayment in parts inside windows',{...goals[1],kind:'commitment',date:'2027-01-14'},[...cardRepayment('2027-01-16',300,'AB329'),...cardRepayment('2027-01-17',300,'AB330')],650],
+]) test('JOB49 card '+name,()=>{
+ const g={...goals[0],kind:'yearly-bill'},c={card:true,goals:[g,other],rows:[charge(g),...move('2027-01-15'),{...charge(other),account:'travelvisa',providerAccountId:9004},...repay]};
+ H.resetCaptures();const {data,packet,error}=H.dataOf(world(c,END));assert.equal(error,null);
+ const native=packet.transactions.find(r=>r.amount===600&&r.date===g.date), card=packet.transactions.find(r=>r.amount===600&&r.date===other.date);
+ const nativeClass=F.classifyCurrentPeriodTransaction(native,data.plan,{packet}),cardClass=F.classifyCurrentPeriodTransaction(card,data.plan,{packet});
+ console.log('JOB49',name,JSON.stringify({nativeClass,cardClass,surplus:view(data,END)}));
+ assert.equal(nativeClass.householdSpending,true,'other relieved occurrence blocks native release');
+ assert.equal(view(data,END).amount,want,'running');
+ const w=world(c,NEXT),ended=H.dataOf(w);assert.equal(ended.error,null);assert.equal(view(ended.data,NEXT).amount,want,'finished');
+ const refresh=H.capturedRecords().find(r=>r.content.kind==='closing'&&r.content.period.start===START);assert.equal(refresh?.content.publication.closeStackSurplus?.amount,want,'refresh');
+ const input={data:H.canonicalOf(w,H.planOf(w)),payload:H.rawPayload(w,{captureCash:true}),accountMap:H.accountMapOf(w,{captureCash:true}),identity:H.identityOf(w),periods:[]};const timer=Pg.project(History.captureClosing(input,{now:()=>new Date(Date.parse(input.payload.fetchedAt)+60000)}));assert.equal(timer.content.publication.closeStackSurplus?.amount,want,'timer');
+});
+
+test('JOB49 insurance alone still releases one move',()=>{
+ const g={...goals[0],kind:'yearly-bill'},c={goals:[g],rows:[charge(g),...move('2027-01-15')]};
+ H.resetCaptures();const r=H.dataOf(world(c,END));assert.equal(r.error,null);assert.equal(view(r.data,END).amount,1600,'running');
+ const w=world(c,NEXT),ended=H.dataOf(w);assert.equal(ended.error,null);assert.equal(view(ended.data,NEXT).amount,1850,'finished');
+ const refresh=H.capturedRecords().find(r=>r.content.kind==='closing'&&r.content.period.start===START);assert.equal(refresh?.content.publication.closeStackSurplus?.amount,1850,'refresh');
+ const input={data:H.canonicalOf(w,H.planOf(w)),payload:H.rawPayload(w,{captureCash:true}),accountMap:H.accountMapOf(w,{captureCash:true}),identity:H.identityOf(w),periods:[]};const timer=Pg.project(History.captureClosing(input,{now:()=>new Date(Date.parse(input.payload.fetchedAt)+60000)}));assert.equal(timer.content.publication.closeStackSurplus?.amount,1850,'timer');
+});
+
+// Other independently relieved cash occurrences need not live in Bills: a
+// separate Savings debit or Weekly commitment also defeats inferred routing.
+for(const [name,account] of [['Weekly commitment','chequing-b'],['direct reserve payment','savings']]) test('JOB49 '+name+' rival',()=>{
+ const g={...goals[0],kind:'yearly-bill'},other={...goals[1],kind:'commitment'},c={goals:[g,other],rows:[charge(g),...move('2027-01-15'),{...charge(other),account,amount:300}]};
+ H.resetCaptures();const r=H.dataOf(world(c,END));assert.equal(r.error,null);assert.equal(view(r.data,END).amount,1250,'running');
+ const w=world(c,NEXT),ended=H.dataOf(w);assert.equal(ended.error,null);assert.equal(view(ended.data,NEXT).amount,1250,'finished');
+ const refresh=H.capturedRecords().find(r=>r.content.kind==='closing'&&r.content.period.start===START);assert.equal(refresh?.content.publication.closeStackSurplus?.amount,1250,'refresh');
+ const input={data:H.canonicalOf(w,H.planOf(w)),payload:H.rawPayload(w,{captureCash:true}),accountMap:H.accountMapOf(w,{captureCash:true}),identity:H.identityOf(w),periods:[]};const timer=Pg.project(History.captureClosing(input,{now:()=>new Date(Date.parse(input.payload.fetchedAt)+60000)}));assert.equal(timer.content.publication.closeStackSurplus?.amount,1250,'timer');
+});
+
+// The move's source is dated inside the rival window; the bank posts its
+// corresponding destination leg a day later. Do not require the rival's
+// window to contain both legs as the actual native admission does.
+test('JOB49 rival window contains only move source day',()=>{
+ const g={...goals[0],kind:'yearly-bill'},other={...goals[1],kind:'commitment',date:'2027-01-14',through:'2027-01-15'};
+ const [out,incoming]=move('2027-01-15');const c={goals:[g,other],rows:[charge(g),out,{...incoming,date:'2027-01-16'},{...charge(other),account:'chequing-b',amount:300}]};
+ H.resetCaptures();const r=H.dataOf(world(c,END));assert.equal(r.error,null);console.log('source-day rival',JSON.stringify(view(r.data,END)));
+ assert.equal(view(r.data,END).amount,1250,'running');
+ const w=world(c,NEXT),ended=H.dataOf(w);assert.equal(ended.error,null);assert.equal(view(ended.data,NEXT).amount,1250,'finished');
+ const refresh=H.capturedRecords().find(r=>r.content.kind==='closing'&&r.content.period.start===START);assert.equal(refresh?.content.publication.closeStackSurplus?.amount,1250,'refresh');
+ const input={data:H.canonicalOf(w,H.planOf(w)),payload:H.rawPayload(w,{captureCash:true}),accountMap:H.accountMapOf(w,{captureCash:true}),identity:H.identityOf(w),periods:[]};const timer=Pg.project(History.captureClosing(input,{now:()=>new Date(Date.parse(input.payload.fetchedAt)+60000)}));assert.equal(timer.content.publication.closeStackSurplus?.amount,1250,'timer');
+});
+
+// The broad rival test must never become a broad native admission. A unique
+// equal-amount movement straddling the native window does not free the bill.
+test('JOB49 native admission still requires both bank days',()=>{
+ const g={...goals[0],kind:'yearly-bill',through:'2027-01-15'},[out,incoming]=move('2027-01-15');const c={goals:[g],rows:[charge(g),out,{...incoming,date:'2027-01-16'}]};
+ H.resetCaptures();const r=H.dataOf(world(c,END));assert.equal(r.error,null);assert.equal(view(r.data,END).amount,1250,'running');
+ const w=world(c,NEXT),ended=H.dataOf(w);assert.equal(ended.error,null);assert.equal(view(ended.data,NEXT).amount,1250,'finished');
+ const refresh=H.capturedRecords().find(r=>r.content.kind==='closing'&&r.content.period.start===START);assert.equal(refresh?.content.publication.closeStackSurplus?.amount,1250,'refresh');
+ const input={data:H.canonicalOf(w,H.planOf(w)),payload:H.rawPayload(w,{captureCash:true}),accountMap:H.accountMapOf(w,{captureCash:true}),identity:H.identityOf(w),periods:[]};const timer=Pg.project(History.captureClosing(input,{now:()=>new Date(Date.parse(input.payload.fetchedAt)+60000)}));assert.equal(timer.content.publication.closeStackSurplus?.amount,1250,'timer');
+});
