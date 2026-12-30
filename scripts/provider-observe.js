@@ -2153,7 +2153,23 @@ function exactBillVerifiedTag(tags) {
   return Array.isArray(tags) && tags.some(tag => tag?.name === 'bill verified');
 }
 // On a row it could not link the ledger agent's line may name the bill: "bill verified - <item name>" or "bill verified (<item name>)".
-function billVerifiedNoteNames(notes) {
+// Several matching passes read the same text for each candidate. These
+// private arrays are read-only, and no note survives its observation.
+let parsedNotes = null;
+function noteReader(parse) {
+  return notes => {
+    if (!parsedNotes || typeof notes !== 'string') return parse(notes);
+    let cache = parsedNotes.get(parse);
+    if (!cache) parsedNotes.set(parse, cache = new Map());
+    let names = cache.get(notes);
+    if (!names) cache.set(notes, names = parse(notes));
+    return names;
+  };
+}
+const billVerifiedNoteNames = noteReader(readVerifiedNames);
+const noteItemNames = noteReader(readItemNames);
+const billPaidNoteNames = noteReader(readPaidNames);
+function readVerifiedNames(notes) {
   return billVerifiedMarker(notes) ? notes.split(/\r\n|\r|\n/).map(line => /^bill verified(?: - (.+)| \((.+)\))$/.exec(line))
     .filter(Boolean).map(m => normalizeItemName(m[1] || m[2])) : [];
 }
@@ -2166,7 +2182,7 @@ function billNoteNamesPlanBill(tx, rule, plan) {
   if (!bill) return false;
   return [bill.id, bill.label].filter(v => typeof v === 'string' && v.trim()).map(normalizeItemName).includes(names[0]);
 }
-function noteItemNames(notes) {
+function readItemNames(notes) {
   if (typeof notes !== 'string') return [];
   const items = notes.split(';').map(part => part.trim())
     .filter(part => part.slice(0, ITEM_NOTE_PREFIX.length).toLowerCase() === ITEM_NOTE_PREFIX)
@@ -2184,7 +2200,7 @@ function noteItemNames(notes) {
 // leading space, as Grok Bot's "bill verified" line is), then the name, compared as the "item:" note's names are. Only
 // the boolean leaves this file, never the note.
 const BILL_PAID_LINE = /^bill paid:(.+)$/;
-function billPaidNoteNames(notes) {
+function readPaidNames(notes) {
   if (typeof notes !== 'string') return [];
   const names = [];
   for (const line of notes.split(/\r\n|\r|\n/)) {
@@ -5052,6 +5068,11 @@ function addOffDueBillHits(input, rules, billIds, postedIdCount, eventHits) {
     }
   }
 
+  // Without a prior receipt the only possible paths below are a row
+  // link or an explicit bill-paid tie. LM_FOUND_ITEM rows are excluded
+  // unconditionally. Keep the input order and run all incumbent gates.
+  const explicit = [...byId].filter(([, tx]) => tx.recurringId
+    || billPaidNoteNames(tx.notes || tx.note).length === 1);
   const scheduleByPosting = new Map();
   const offDueHits = new Map();
   const nativeKeys = new Set();
@@ -5076,7 +5097,7 @@ function addOffDueBillHits(input, rules, billIds, postedIdCount, eventHits) {
       }
     }
 
-    for (const [id, tx] of byId) {
+    for (const [id, tx] of history.length ? byId : explicit) {
       if (claimed.has(id) || LM_FOUND_ITEM.has(tx) || LM_MATCHED.has(tx)
         || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)) continue;
       // A row link may stand on its own corroborating evidence only
@@ -5212,9 +5233,12 @@ function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits)
   const ownerHits = new Map();
   const keysByDebit = new Map();
   for (const rule of eligibleRules) {
-    for (const [id, tx] of byId) {
-      const tier = transactionIdentityEvidence(tx, rule);
-      if (!tier || claimed.has(id)) continue;
+    // Use the incumbent matcher in observation order, after the same
+    // unique posted ID and window gates. No eligible row means no scan.
+    if (!byId.size) continue;
+    for (const [tx, tier] of passIdentities(billPass.window, rule)) {
+      const id = String(tx.providerTransactionId);
+      if (byId.get(id) !== tx || claimed.has(id)) continue;
       if (tx.pendingReplacementHit || tx.pendingPostedAmbiguous) continue;
       const mapping = mappingFor(accountMap, tx.providerAccountId);
       if (!mapping?.canonical || !ruleAccountAccepts(rule, mapping.canonical.id, tx, plan) || !(rule.atlasAccountId || billPieceLinked(rule, tx))) continue;
@@ -6041,7 +6065,12 @@ function representedEventHitGroups(input) {
     const prior = priorReceipts.get(receipt);
     const carry = prior && !tx.pendingReplacementHit
       && !rules.some(rule => ruleMatchesTransactionIdentity(tx, rule)) ? prior : null;
+    // Only skip a known negative from this observation. Unknown rows still
+    // take the original path, as do every carry and separate receipt lane.
+    const known = !carry && !readRetainedRecurring && !LM_MATCHED.has(tx)
+      && noteItemNames(tx.notes).length !== 1 && identityReadings?.get(tx);
     for (const rule of rules) {
+      if (known && rule.earlyPayrollNote !== true && known.get(rule) === null) continue;
       // E2: an opted-in card rule is let through only for its narrow LM case.
       if (cardMinimumNeedsConfirmation(input.plan, rule.eventId, mapDoc) && !lmMatchedCardMinimum(tx, rule)) continue;
       if (!ruleAccountAccepts(rule, mapping.canonical.id, tx, input.plan)) continue;
@@ -6053,7 +6082,7 @@ function representedEventHitGroups(input) {
         && transactionIdentityEvidence(tx, rule, false, true) === 'recurring';
       // A dated payroll note is its own authority, never a fabricated recurring link. Do not
       // use a marked credit with a competing provider/item identity, or let a malformed note settle by resemblance.
-      const markedPayday = !linkedTo && !foundItem && !LM_FOUND_AMBIGUOUS.has(tx)
+      const markedPayday = rule.earlyPayrollNote === true && !linkedTo && !foundItem && !LM_FOUND_AMBIGUOUS.has(tx)
         && !noteItemNames(tx.notes).length && !provedPayerReceiptClaims.has(tx)
         && !identityEvidenceExcluded(tx, rule)
         ? earlyPayrollNoteDate(input, rule, tx, mapping, uniquePosted) : undefined;
@@ -7814,9 +7843,10 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
 // null capture the execution — and every output — is exactly the shipped
 // behaviour.
 function observeCore(input, capture) {
-  const outer = [ruleLists, schedules, identityReadings];
+  const outer = [ruleLists, schedules, identityReadings, parsedNotes];
+  parsedNotes = new Map();
   ruleLists = new WeakMap(); schedules = []; identityReadings = new WeakMap(); lastStamped = null;
-  try { return observeOnce(input, capture); } finally { [ruleLists, schedules, identityReadings] = outer; lastStamped = null; }
+  try { return observeOnce(input, capture); } finally { [ruleLists, schedules, identityReadings, parsedNotes] = outer; lastStamped = null; }
 }
 function observeOnce(input, capture) {
   provedPayerReceiptClaims = new WeakSet();
@@ -8207,9 +8237,12 @@ function observeOnce(input, capture) {
   // The fixed-amount derivation, for live-plan to apply to the served plan.
   // Internal to the report; present only when the history read was asked for.
   if (amountHistory !== undefined) {
-    assembled.derivedAmountFixed = derivedAmountFixedBills(amountHistory, {
+    // Read the live history once, with the observation's own day. Never share
+    // it with replay, which sees only the two separately projected records.
+    Object.assign(assembled, historyProjections(amountHistory, {
+      asOf: assembled.currentPeriodActuals && assembled.currentPeriodActuals.observationAsOf,
       plan: input.data && input.data.plan, debts: input.data && input.data.debts, accountMap: mapDoc, identityRules,
-      categories: input.payload.categories, tags: input.payload.tags, fetchedAt: normalized.fetchedAt });
+      categories: input.payload.categories, tags: input.payload.tags, fetchedAt: normalized.fetchedAt }));
   } else if (input.payload && input.payload.amountFixedDerivation !== undefined) {
     // A replay from observation memory carries the live derivation's outcome
     // (ObservationMemory.sourceInputs keeps only that record, never the rows).
@@ -8218,14 +8251,7 @@ function observeOnce(input, capture) {
   }
   // The bill sheet's payment history (Dale, 2026-11-18), from the same read and
   // identification; a replay carries the live series through its clean record.
-  if (amountHistory !== undefined) {
-    // Anchored on this observation's own as-of, never the request clock: the same
-    // evidence publishes the same series whenever it is read.
-    assembled.billPaymentHistory = billPaymentHistory(amountHistory, {
-      asOf: assembled.currentPeriodActuals && assembled.currentPeriodActuals.observationAsOf,
-      plan: input.data && input.data.plan, debts: input.data && input.data.debts, accountMap: mapDoc, identityRules,
-      categories: input.payload.categories, tags: input.payload.tags, fetchedAt: normalized.fetchedAt });
-  } else if (input.payload && input.payload.billPaymentHistory !== undefined) {
+  if (amountHistory === undefined && input.payload && input.payload.billPaymentHistory !== undefined) {
     assembled.billPaymentHistory = ObservationMemory.billPaymentHistory(input.payload.billPaymentHistory);
   }
   if (capture) {
@@ -9039,6 +9065,7 @@ const {
   applyRecurringObligationSchedule,
   applyRecurringSchedule,
   billPaymentHistory,
+  historyProjections,
   derivedAmountFixedBills,
   linkedBillMisfitIds,
   nearDueBillCandidateIds,

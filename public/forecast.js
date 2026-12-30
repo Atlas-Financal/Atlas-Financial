@@ -31,6 +31,16 @@
     get reconcileCardPurchases() { return (...args) => reconcileCardPurchases(...args); },
     // The card answers of the recommend in progress; none outside one.
     recommendationCardAnswers() { return recommendationReads ? recommendationReads.cardAnswers : null; },
+    recommendationDuplicateReads(packet) {
+      const scope = recommendationReads;
+      return scope && scope.packet === packet ? scope.duplicateReads : null;
+    },
+    // Bills can reuse its last payer reading only within this plain-data
+    // recommendation, for the same original plan and observation.
+    recommendationPayerReads(plan, packet) {
+      const scope = recommendationReads;
+      return scope && scope.plan === plan && scope.packet === packet ? scope.payerReads : null;
+    },
     get actualsCoverageState() { return actualsCoverageState; },
     get additionalCashRequiredPacket() { return additionalCashRequiredPacket; },
     get aggregateCommitmentCost() { return aggregateCommitmentCost; },
@@ -11514,7 +11524,7 @@
     for (const tx of packet.transactions) {
       if (tx && typeof tx === 'object') classifications.set(tx, null);
     }
-    return { plan, packet, classifications, cardAnswers: [] };
+    return { plan, packet, classifications, cardAnswers: [], payerReads: { last: null }, duplicateReads: { index: null } };
   }
   // The exported recommend(): opens the scope above around one recommend()
   // call and drops it when the outermost call returns or throws.

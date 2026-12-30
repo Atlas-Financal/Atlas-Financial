@@ -23,7 +23,7 @@ const { IF_NOT_DRAFT, PR_TYPES } = require('./lib/workflow-graph');
 
 const ROOT = path.join(__dirname, '..');
 const PARTS = {
-  layout: ['browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast'],
+  layout: ['browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast', 'browser-answer-aside'],
   chat: ['test-money-chat-browser'],
 };
 const TESTS = Object.values(PARTS).flat();
