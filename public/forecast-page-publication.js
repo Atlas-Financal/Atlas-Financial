@@ -2519,6 +2519,43 @@
     return { ...line, minimum: figure(cents || null), minimumPaid: figure(paid), minimumRemainder: figure(paid === null ? null : cents - paid),
       minimumCovered: { ...figure(paid), value: paid === null ? 'unknown' : paid === cents } };
   }
+  // What a finished period's categories come to beside its record (`before`), from a whole read that saw purchases come late or stop being
+  // spending (scripts/previous-budget-evidence.js, `off` and `steps`): what the close had counted stays, and only that.
+  function sinceClose(read, closeReadAt, budget, before) {
+    const close = Date.parse(closeReadAt), rows = new Map(read.rows.map(([id, cents]) => [id, cents])), off = read.off || [], steps = read.steps || [];
+    const saved = id => { const row = budget.find(item => item?.id === id && !item.informational); return !row ? 0 : row.spent === row.hold && !row.projected ? stackCents(row.spent) : NaN; };
+    const at = (time, id) => new Map(steps.findLast(step => Date.parse(step[1]) <= Date.parse(time))?.[2] || steps[0]?.[2]).get(id) || 0;
+    // Did a purchase come, or stop being one (`by` below 0), before the close? The reads around it say so. For a close between them the record's own
+    // amount does: what it lacks of the read after it is what changed in between. Where both can be, or neither, the one that spends more.
+    const moves = [...(read.came || []).map(into => [into, into[3]]), ...off.flatMap(([out, into]) => [[out, -out[3]], ...(into ? [[into, into[3]]] : [])])];
+    const beforeClose = (move, by) => {
+      const [last, first, id] = move, others = moves.filter(([other]) => other !== move && other[0] === last && other[1] === first && other[2] === id);
+      if (close >= Date.parse(first) || !(close > Date.parse(last))) return close >= Date.parse(first);
+      let sums = new Set([0]);
+      if (others.length < 13) for (const [, cents] of others) sums = new Set([...sums, ...[...sums].map(sum => sum + cents)]);
+      const since = at(first, id) - saved(id), before = sums.has(since);
+      return before === sums.has(since - by) ? by > 0 : before;
+    };
+    const kept = new Map();
+    for (const [out, into, inSums] of off) {
+      const [, first, id, cents] = out, counted = !beforeClose(out, -cents) && (!into || beforeClose(into, into[3]));
+      if (counted !== inSums) rows.set(id, (rows.get(id) || 0) + (counted ? cents : -cents));
+      if (counted) kept.set(id, (kept.get(id) || []).concat([[Date.parse(first), cents]]));
+    }
+    // The close can have counted what no read here ever did: it came and stopped between two of them. The first read after the close is then short
+    // of the record, and so is every later one, unless just that amount came back since (a hold, posted).
+    const next = steps.findIndex(step => Date.parse(step[0]) >= close), from = next < 0 ? steps.length - 1 : next - 1;
+    if (from < 0) return [...rows];
+    const then = [...rows.keys()].map(id => [id, (new Map(steps[from][2]).get(id) || 0) + (kept.get(id) || []).reduce((sum, [time, cents]) => sum + (time <= Date.parse(steps[from][1]) ? cents : 0), 0)]);
+    const shown = laterSpending(before, { rows: then }, read.base === closeReadAt);
+    for (const [id, cents] of then) {
+      const short = (shown.get(id) || 0) - cents, sums = new Set([0]);
+      if (!(short > 0)) continue;
+      for (const [last, , category, amount] of read.came || []) if (category === id && Date.parse(last) >= close) for (const sum of [...sums]) if (sum + amount <= short) sums.add(sum + amount);
+      if (!sums.has(short)) rows.set(id, rows.get(id) + short);
+    }
+    return [...rows];
+  }
   // Apply a proved difference only to this read of the closed Budget.
   // The archive, bank balances, live period and cash walk remain unchanged.
   function revisedBudget(view, saved, opts, asOf) {
@@ -2552,11 +2589,8 @@
     // All of a category the record has no row for is late: too much at most, where the record's Budget held some of it without a row.
     const labels = new Map(reads.flatMap(read => read.rows.map(([id, , label]) => [id, label || id])));
     for (const id of labels.keys()) if (!counted.some(row => row.id === id)) before.set(id, 0);
-    // What stopped being spending before the close was read is not in the record, and nothing that came late.
-    const inClose = read => { const rows = new Map(read.rows.map(([id, cents]) => [id, cents]));
-      for (const [id, cents, since] of read.off || []) if (Date.parse(since) <= Date.parse(closeReadAt)) rows.set(id, (rows.get(id) || 0) - cents);
-      return { ...read, rows: [...rows] }; };
-    const whole = reads.filter(read => read.asOf <= asOf).map(inClose);
+    // A read from before the close says nothing of what came after it.
+    const whole = reads.filter(read => read.asOf <= asOf && !(Date.parse(read.at) < Date.parse(closeReadAt))).map(read => (read.steps || read.off ? { ...read, rows: sinceClose(read, closeReadAt, view.householdBudget, before) } : read));
     for (const [id, cents] of whole.reduce((rows, read) => laterSpending(rows, read, read.base === closeReadAt), before)) {
       if (cents === before.get(id)) continue;
       const old = counted.find(row => row.id === id) || { id, label: labels.get(id), planned: null, trust: 'unavailable', spent: 0, hold: 0 };

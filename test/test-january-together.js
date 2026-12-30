@@ -153,9 +153,6 @@ for (const saver of ['the refresh', 'the timer']) for (const [name, known, resta
   ['the older version read it, this one saves it', '2026-10-05', true, 1948, 1918],
   ['the same without a new start', '2026-10-05', false, 1948, 1918],
   ['the older version had saved it', '2026-10-07', true, 1898, 1868]]) {
-  // Filed otherwise while one version runs, and the timer saves before the server has read it: no telling whether the close had it. It then reads
-  // 50 too low on the page, as before.
-  if (!restart && saver === 'the timer') continue;
   tests[`page and record say the same: ${name}, ${saver}`] = async () => {
     const session = driver.session(), rows = rowsFor({ rows: () => [row('chequing-b', '2026-09-25', 82000), row('chequing-b', '2026-09-30', 3000, { from: at('2026-10-08', 8) }),
       ...[['chequing-b', 5000, 'PTS TO: 0045612' + ENDS.savings], ['savings', -5000, 'PTS FRM: 0045612' + ENDS['chequing-b']]]
