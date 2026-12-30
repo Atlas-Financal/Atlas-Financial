@@ -85,7 +85,7 @@ async function household(rows, run) {
   const at = day => { feed.day(day); feed.starts.length = 0; };
   try {
     return await run({ feed, store, restart() { server = Atlas.server(feed.base, store); },
-      async read(day, more) { at(day); const { data } = await server.read(day, { canonical: canonical(day), ...more }); return shown(data, day); },
+      async read(day, more) { at(day); const { data } = await server.read(day, { canonical: canonical(day), ...more }); return data ? shown(data, day) : () => 'no picture'; },
       async server(day, evidence) { at(day); clock.set(day + 'T22:00:00.000Z'); let check = null;
         const data = await Live.applyForServer(canonical(day), { ...Helpers.environment(feed.base), ATLAS_LIVE_OVERLAY_NOW: day + 'T22:00:00.000Z', ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify(ACCOUNT_MAP) },
           { ...(evidence ? { evidence } : {}), onObservation: value => { check = value; } });
@@ -148,8 +148,14 @@ check('the kept copy: same picture, no history needed, an older copy still reads
 
 // 3. What cannot be seen is not guessed, and what is not the benefit is not taken for it: the planned day stays open, as today.
 const OPEN = '1600 / 1200 / 12-20 plan';
-check('the 200-day read is cut short', is => household([benefit('2026-12-11')], async h => { h.feed.cut(true);
-  is('Dec 18 to 31 on Jan 2', (await h.read('2027-01-02'))(DEC18), '1600 /  / 12-20 plan'); is('Dec 18 to 31, saved', saved(h.store, DEC18), 'not saved'); }));
+// Without that read there is no reading (#2798), exactly as without the rows: the picture of Dec 23 stays, or none on a first start. Nothing is
+// saved, and the next whole reading is right. Before, a first start showed 1,600 with the benefit still planned, and called that current.
+check('the 200-day read is cut short', is => household([benefit('2026-12-11')], async h => {
+  const seen = async stop => { stop(true); const view = await h.read('2027-01-02'); stop(false); return view(DEC18); };
+  is('a first start', await seen(h.feed.cut), 'no picture'); is('a first start without the rows', await seen(h.feed.fail), 'no picture');
+  h.restart(); await h.read('2026-12-23');
+  is('Dec 18 to 31 on Jan 2 as without the rows', await seen(h.feed.cut), await seen(h.feed.fail)); is('Dec 18 to 31, saved', saved(h.store, DEC18), 'not saved');
+  is('Dec 18 to 31 on Jan 3', (await h.read('2027-01-03'))(DEC18), OVER); is('Dec 18 to 31, saved on Jan 3', saved(h.store, DEC18), OVER + FINAL); }));
 // An earlier reading's own picture of the period stays up, still open and with the benefit planned; nothing is saved.
 for (const [name, rows] of [['another amount', [benefit('2026-12-11', { amount: 190 })]], ['another account', [benefit('2026-12-11', { account: 'bills' })]],
   ['pending', [benefit('2026-12-11', { pending: true })]], ['the month before', [benefit('2026-11-30')]]])
