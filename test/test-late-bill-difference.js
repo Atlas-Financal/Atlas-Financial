@@ -20,8 +20,7 @@ const Auto = require('../scripts/period-history-auto-capture');
 const Capture = require('../scripts/period-history-refresh-capture');
 const Forecast = require('../public/forecast');
 const Live = require('../scripts/live-plan');
-const { project } = require('../scripts/private-period-history-postgres');
-const { memoryArchive } = require('./ledger-simulator/previous-day-period-close');
+const { memoryArchive, projected } = require('./ledger-simulator/previous-day-period-close');
 
 const [FIRST, NEXT, AFTER] = ['2026-10-09', '2026-10-23', '2026-11-06'], PAYEE = 'Invented hydro', LATE = '2026-10-26';
 const PERIODS = { [FIRST]: { start: FIRST, end: '2026-10-22' }, [NEXT]: { start: NEXT, end: '2026-11-05' } };
@@ -49,7 +48,7 @@ function input(rows, day, { due = 14, planned = 120, known = true, spent = 200 }
 // An archive that gives a saved close back, as the hosted one does.
 function archive() {
   const store = memoryArchive(), list = store.read;
-  return Object.assign(store, { read: async ({ revisionId } = {}) => revisionId ? project(store.rows.find(row => row.revisionId === revisionId)) : list() });
+  return Object.assign(store, { read: async ({ revisionId } = {}) => revisionId ? projected(store.rows.find(row => row.revisionId === revisionId)) : list() });
 }
 // The server's own read of that feed, over loopback: the check it hands to the writers, with the copy it keeps (none when the copy reads otherwise).
 const IDENTITY = path.join(__dirname, '..', 'docs', 'connectivity', 'transaction-identity.json'), readFile = fs.readFileSync;
@@ -88,7 +87,7 @@ async function save(x, start, stores = [archive(), archive()]) {
 function page(rows, day, saved = [], world = {}, starts = [FIRST, NEXT], served = false) {
   const x = input(rows, day, world), { data } = Live.fromObservation(x);
   const advice = Forecast.recommend(data.plan, day, { debts: data.debts, currentPeriodActuals: data.liveOverlay.currentPeriodActuals,
-    periods: [], periodHistory: JSON.parse(JSON.stringify(served ? saved : saved.map(project))) });
+    periods: [], periodHistory: JSON.parse(JSON.stringify(served ? saved : saved.map(projected))) });
   return starts.map(start => { const view = advice.payPeriodViews.find(row => row.start === start); return view.stackSummary.surplus.amount ?? view.balanceAfterDeductions; });
 }
 const OPEN = '2026-11-02', OVER = '2026-11-09';
@@ -185,7 +184,7 @@ test('a second payment linked to the bill, or the whole of it, after its period 
       assert.deepEqual(page(rows, day, [], { due }), rebuilt, what + ' without it, read on ' + day);
     }
     // A close first saved after the next period had ended is not shown while this one can still be rebuilt, so it takes nothing here.
-    const record = project(close);
+    const record = projected(close);
     assert.deepEqual(page(rows, OVER, [{ ...record, content: { ...record.content, asOf: OVER } }], { due }, undefined, true), rebuilt, what + ' beside a save that waits');
   }
 });

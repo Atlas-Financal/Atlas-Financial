@@ -23,6 +23,7 @@ function older(capture, start = capture.content.period.start, end = capture.cont
   const c = structuredClone(capture), p = c.content.publication;
   delete p.closeStackSurplus; delete p.paydayTransferDate; delete p.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum;
   if (end !== c.content.period.end) { Object.assign(c.content.period, { start, end }); Object.assign(p, { start, end }); c.content.cutoff.end = end; delete c.content.periodBankBalances; }
+  c.content.engine.commit = 'f'.repeat(40); // a copy has no receipt for its engine commit, so it gets one no invented id is a piece of
   c.captureId = History.contract.digest({ schema: c.schema, capturedAt: c.capturedAt, content: c.content });
   return c;
 }
