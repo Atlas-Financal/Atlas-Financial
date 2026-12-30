@@ -184,21 +184,22 @@ try {
     }
     return { inputs, key: [text.length, a >>> 0, b >>> 0].join('-') };
   };
-  // The bank reading in `d` as of the last day of the period that ended last, while its list of purchases is not from after that day: what was
-  // bought since may be missing. Null once it is. A balance can keep an old date beside a newer list, and one account can lag behind the
+  // The bank reading in `d` as of the last day of a finished period, while its list of purchases is not from after that day: what was bought since
+  // may be missing. Null once it is. `start`: that period's first day; without it, the period that ended last. A balance can keep an old date beside a newer list, and one account can lag behind the
   // others, so the bank's own last answer for each account decides: the two chequing accounts and every card used in that period or the one
   // before. Without any such day, the reading's own day does. The server puts this question ahead of time as well.
-  StackBlocks.asItRan = (forecast, d) => {
+  StackBlocks.asItRan = (forecast, d, start = null) => {
     const live = d?.liveOverlay, packet = live?.currentPeriodActuals, asOf = d?.meta?.asOf;
     if (live?.applied !== true || !d.plan || !asOf || !packet) return null;
-    const cycle = day => (day ? forecast.spendingCycle(d.plan, day) : null), before = start => (start ? forecast.addDays(start, -1) : null);
-    const end = before(live.paydayViewAsOf || cycle(asOf)?.start), ended = cycle(end), from = cycle(before(ended?.start))?.start || ended?.start;
-    if (!ended) return null;
+    const cycle = day => (day ? forecast.spendingCycle(d.plan, day) : null), before = day => (day ? forecast.addDays(day, -1) : null);
+    const last = before(live.paydayViewAsOf || cycle(asOf)?.start), ended = cycle(start || last), end = ended?.end;
+    if (!ended || end > last) return null;
+    const from = cycle(before(ended.start))?.start || ended.start;
     const rows = Array.isArray(packet.syncEvidence) ? packet.syncEvidence : [], proven = row => row?.syncEvidence === 'proven';
     const chequing = rows.filter(row => ['chequing-a', 'chequing-b'].includes(row?.id) && proven(row));
     const cards = rows.filter(row => row?.role === 'revolving-credit' && proven(row)
       && packet.transactions?.some(tx => tx?.atlasAccountId === row.id && tx.date >= from && tx.date <= end));
-    const unread = chequing.length ? [...chequing, ...cards].some(row => row.transactionSyncDay <= end) : asOf === end;
+    const unread = [...chequing, ...cards].some(row => row.transactionSyncDay <= end) || (!chequing.length && asOf === end);
     if (!unread) return null;
     // A reading of the new period is dated back whole: a list that says it was read later would leave some of its rows out.
     const window = packet.transactionWindow, dated = asOf === end ? packet : { ...packet, observationAsOf: end, coverageThrough: end,
@@ -1118,19 +1119,21 @@ try {
     if (settlement.kind === 'unavailable' || !d?.plan || typeof Forecast === 'undefined') {
       lastForecast = state.recommendation = null;
     } else state.recommendation = liveRecommendation(d, periods, unchangedFrom, read);
-    // The period that ended last keeps the figure and every line it had while it ran, its Budget still set aside, until the bank's list is from
-    // after its last day (#2560; asItRan). Only a saved Surplus or a posted payday transfer is final before that. After it the period is worked
-    // out from the reading. Where that gives no figure, or a row saved while it ran, it keeps the running one all the same.
-    const late = state.recommendation ? StackBlocks.asItRan(Forecast, d) : null;
-    const payday = d?.liveOverlay?.paydayViewAsOf || (late && Forecast.addDays(late.meta.asOf, 1));
-    if (payday && state.recommendation) {
-      const list = state.recommendation.payPeriodViews, ended = list.findIndex(v => Forecast.addDays(v.end, 1) === payday), finished = list[ended];
-      const blank = finished && (surplusOf(finished) === null || finished.stackSummary.surplus.basis === 'last-recorded-snapshot');
-      const open = late && finished && !finished.capturedClose && !provedSurplus(finished);
+    // A finished period keeps the figure and every line it had while it ran, its Budget still set aside, until the bank's list is from after its
+    // last day (#2560; asItRan), however many paydays pass meanwhile. Only a saved Surplus or a posted payday transfer is final before that. After
+    // it the period is worked out from the reading. Where that gives the one that ended last no figure, or a row saved while it ran, it keeps the
+    // running one all the same.
+    const periodViews = state.recommendation?.payPeriodViews || [], payday = d?.liveOverlay?.paydayViewAsOf;
+    const running = payday || periodViews.find(v => v.role === 'active')?.start;
+    for (const [i, finished] of periodViews.entries()) {
+      if (!running || !(finished?.end < running)) continue;
+      const late = StackBlocks.asItRan(Forecast, d, finished.start), last = Forecast.addDays(finished.end, 1) === running;
+      const blank = last && (late || payday) && (surplusOf(finished) === null || finished.stackSummary.surplus.basis === 'last-recorded-snapshot');
+      const open = late && !finished.capturedClose && !provedSurplus(finished);
       const ran = blank || open ? read(late || { ...d, liveOverlay: { ...d.liveOverlay, paydayViewAsOf: undefined } })
         .payPeriodViews.find(v => v.start === finished.start && surplusOf(v) !== null) : null;
       // With the Budget let go a period never has less than with it set aside: one dated back that says so is not shown.
-      if (ran && (blank || late.meta.asOf === d.meta.asOf || surplusOf(ran) <= surplusOf(finished))) list[ended] = endedPeriod(ran, finished);
+      if (ran && (blank || late.meta.asOf === d.meta.asOf || surplusOf(ran) <= surplusOf(finished))) periodViews[i] = endedPeriod(ran, finished);
     }
     state.settlementFacts = settlement.kind === 'unavailable' && typeof Forecast !== 'undefined'
       && typeof Forecast.budgetSettlementIndependentFacts === 'function'

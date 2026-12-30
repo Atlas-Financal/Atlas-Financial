@@ -38,7 +38,7 @@ const canonical = () => ({ meta: { asOf: START, title: 'Invented household' }, a
 const row = (acct, date, amount, payee = 'Invented Shop', cat = 'Groceries', more) => ({ acct, date, amount, payee, cat, hour: 6, ...more });
 const NOVEMBER = ['2026-11-21', '2026-11-22', '2026-11-28'], DECEMBER = ['2026-12-21', '2026-12-22', '2026-12-28'];
 const EVERY = [...['2026-11-06', '2026-11-20', '2026-12-04', '2026-12-18'].map(day => row('chequing-a', day, -3200, 'Invented Employer', 'Payroll')),
-  row('chequing-a', JAN, -3200, 'Invented Employer', 'Payroll', { hour: 2 }),
+  ...[JAN, '2027-01-15'].map(day => row('chequing-a', day, -3200, 'Invented Employer', 'Payroll', { hour: 2 })),
   ...[NOVEMBER, DECEMBER].flatMap(([hydro, home, card]) => [row('chequing-a', hydro, 364.10, 'Invented Hydro Co', 'Utilities'),
     row('chequing-a', home, 1100, 'Invented Lender', 'Mortgage'), row('chequing-a', card, 12.40, 'TV124 TFR-TO C/C', 'Transfer', { notes: 'card payment: Travel Visa' }),
     row('travelvisa', card, -12.40, 'PAYMENT - THANK YOU', 'Credit Card Payment')]),
@@ -48,11 +48,12 @@ const at = (day, hour) => Date.parse(day + 'T00:00:00Z') + (hour + 8) * 3600000;
 const LAST_DAY = at('2026-12-31', 10), LAST_NIGHT = at('2026-12-31', 22), AFTER = at(JAN, 3);
 // `list`: when the bank last handed over an account's purchases; `balance`: the balance's own time. One time, or one per account.
 function snapshot(rows, { list, balance = list }) {
-  const of = (time, id) => (typeof time === 'object' ? time[id] ?? time.other : time), iso = time => new Date(time).toISOString(), when = item => at(item.date, item.hour);
+  // An account given as null has no such time at all; its rows are there all the same.
+  const none = id => typeof list === 'object' && list[id] === null, of = (time, id) => (typeof time === 'object' ? time[id] ?? time.other : time), iso = time => new Date(time).toISOString(), when = item => at(item.date, item.hour);
   const seen = rows.map((item, i) => ({ ...item, id: 500001 + i })).filter(item => when(item) <= of(list, item.acct));
   const moved = id => rows.filter(item => item.acct === id && when(item) <= of(balance, id)).reduce((sum, item) => sum + item.amount, 0);
   const account = (id, n, more) => ({ id: n, name: 'Invented ' + id, display_name: 'Invented ' + id, currency: 'cad', institution_name: 'Invented Bank',
-    balance_last_update: iso(of(balance, id)), last_fetch: iso(of(list, id)), plaid_last_successful_update: iso(of(list, id)), status: 'active', ...more });
+    balance_last_update: iso(of(balance, id)), ...(none(id) ? {} : { last_fetch: iso(of(list, id)), plaid_last_successful_update: iso(of(list, id)) }), status: 'active', ...more });
   return { tags: [], recurring: [],
     categories: Object.entries(CATEGORIES).map(([name, id]) => ({ id, name, is_income: name === 'Payroll', exclude_from_totals: /Transfer|Payment/.test(name),
       exclude_from_budget: false, archived: false, is_group: false })),
@@ -78,6 +79,7 @@ async function household(rows, ran = '+$923.50') {
   const session = driver.session(), all = [...EVERY, ...rows];
   const open = (day, hour, clock, mode = 'ok') => session.refresh(canonical(), new Date(at(day, hour)).toISOString(), snapshot(all, clock), mode);
   await open('2026-12-20', 12, { list: at('2026-12-20', 10) });
+  open.rows = all;
   assert.deepEqual((await shown((await open('2026-12-31', 11, { list: LAST_DAY })).data)).finished[0], ran);
   return { session, open, async see(...reading) { return shown((await open(...reading)).data); } };
 }
@@ -121,6 +123,26 @@ tests['a card used in the period whose own list is still of the last day'] = asy
   const { see } = await household([row('travelvisa', '2026-12-22', 30), evening(60, 'travelvisa')], '+$935.90');
   const lags = { travelvisa: LAST_DAY, other: AFTER };
   assert.deepEqual((await see(JAN, 5, { list: lags, balance: LAST_DAY })).finished, ['+$935.90', '$800', '+$935.90']);
+};
+// Dot (#2560, comment 8204650384): the card has not reported since December 31, and nothing is saved. A second payday does not end the wait.
+//   used in the period, 30 on December 22 and the unseen 60: true 1,723.50 - 598.45 - 30 - 60 = 1,035.05; let go too early 1,095.05
+//   used only in the period before, 30 on December 10:       true 1,065.05; let go too early 1,125.05
+for (const [when, used, close] of [['in the period', '2026-12-22', ['+$1,035.05', '$688.45', '+$1,035.05']], ['only in the period before', '2026-12-10', CLOSE]])
+  tests['a second payday passes while a card used ' + when + ' is silent'] = async () => {
+    const { session, open } = await household([row('cashback', used, 30), evening(60, 'cashback')]);
+    const see = async (day, hour, clock) => shown((await session.refresh(canonical(), new Date(at(day, hour)).toISOString(), snapshot(open.rows, clock), 'ok', false)).data);
+    for (const [day, hour] of [[JAN, 5], ['2027-01-04', 9], ['2027-01-14', 9], ['2027-01-15', 5], ['2027-01-16', 9], ['2027-01-20', 9]]) {
+      const now = at(day, hour - 2), { finished } = await see(day, hour, { list: { cashback: LAST_DAY, other: now }, balance: now });
+      assert.deepEqual(finished, RAN, day);
+    }
+    assert.deepEqual((await see('2027-01-21', 9, { list: at('2027-01-21', 7) })).finished, close, 'the card has reported');
+    assert.deepEqual(saved(session), []);
+  };
+tests['a silent card holds it also where no chequing account says when it reported'] = async () => {
+  const { session, open } = await household([row('cashback', '2026-12-22', 30), evening(60, 'cashback')]);
+  const without = { 'chequing-a': null, 'chequing-b': null, cashback: LAST_DAY, other: AFTER };
+  const { data } = await session.refresh(canonical(), new Date(at(JAN, 5)).toISOString(), snapshot(open.rows, { list: without, balance: AFTER }), 'ok', false);
+  assert.deepEqual((await shown(data)).finished, RAN);
 };
 tests['a card nobody used does not hold it'] = async () => {
   const { see } = await household([evening()]);
