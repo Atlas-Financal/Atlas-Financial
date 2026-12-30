@@ -13,7 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { casePart, digest, judge, validateLedger, loadLedger, loadCaseList, keyOf } = require('./gate');
+const { casePart, digest, judge, validateLedger, validateCaseList, loadLedger, loadCaseList, keyOf } = require('./gate');
 const { discoverGateCases } = require('./gate-cases');
 const { effect } = require('./signature');
 
@@ -559,6 +559,22 @@ test('an expired, over-long or missing approval stops the gate before any case r
     [{ approval: { ...approval, owner: ' ' } }, /approval owner/],
     [{ approval: undefined }, /missing keys \[approval\]/],
   ]) stopsBeforeVerdict(aside(redCase(), { setAside: [asideEntry(over)] }), message);
+});
+
+test('two cases by name may run to March 31, 2027 (#2534), and nothing else gets more than 14 days', () => {
+  const names = ['savings-remaining-goal-less-spent', 'unpooled-share-stays-funded'];
+  const check = (name, expiresOn, now, approvedOn = '2026-12-30') => () => validateCaseList({ schema: 1, note: 'x', entries: [
+    asideEntry({ case: name, approval: { ...asideEntry().approval, approvedOn, expiresOn } })] }, [...names, 'red'], { now: new Date(now) });
+  for (const name of names) {
+    assert.doesNotThrow(check(name, '2027-03-31', '2027-01-07T12:00:00Z'));
+    assert.doesNotThrow(check(name, '2027-03-31', '2027-03-30T23:59:59Z'));
+    assert.throws(check(name, '2027-03-31', '2027-03-31T00:00:00Z'), /exception expired/);
+    for (const other of ['2027-01-14', '2027-03-30', '2027-04-01']) assert.throws(check(name, other, '2027-01-07T12:00:00Z'), /within 14 days/);
+    assert.doesNotThrow(check(name, '2027-01-13', '2027-01-07T12:00:00Z'));
+  }
+  assert.throws(check('red', '2027-03-31', '2027-01-07T12:00:00Z'), /within 14 days/);
+  const approval = { ...asideEntry().approval, approvedOn: '2026-12-30', expiresOn: '2027-03-31' };
+  assert.throws(() => validateLedger(ledger([entry(brokenA, { approval })]), { now: new Date('2027-01-07T12:00:00Z') }), /within 14 days/);
 });
 
 test('a missing or malformed case list stops the gate before any case runs', () => {

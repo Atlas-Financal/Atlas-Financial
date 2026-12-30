@@ -69,8 +69,16 @@ function clockDay(now) {
   return utcDay(now.toISOString().slice(0, 10), 'ledger clock');
 }
 
+// The owner's decision on #2534: these two cases, by name, may stay set aside until this one day. They describe a Savings goal without
+// its own Savings account, which the household does not have. Every other exception keeps the 14 days.
+const LONGER_CASES = new Map([
+  ['savings-remaining-goal-less-spent', '2027-03-31'],
+  ['unpooled-share-stays-funded', '2027-03-31'],
+]);
+
 // What every exception of either list needs: the item that clears it, and a dated approval of at most 14 days.
-function checkException(e, where, today) {
+// `longer`: the one later expiry date a case of LONGER_CASES may name.
+function checkException(e, where, today, longer) {
   exactKeys(e.clearedBy, ['status', 'ref'], where + ' clearedBy');
   if (!STATUSES.includes(e.clearedBy.status)) fail(where + ': clearedBy status must be one of ' + STATUSES.join(', '));
   if (!text(e.clearedBy.ref)) fail(where + ': clearedBy ref must name the issue, PR or backlog item');
@@ -80,7 +88,7 @@ function checkException(e, where, today) {
   const approved = utcDay(e.approval.approvedOn, where + ' approval date');
   const expires = utcDay(e.approval.expiresOn, where + ' expiry date');
   if (approved > today) fail(where + ': approval date is in the future');
-  if (expires <= approved || expires - approved > 14 * DAY_MS) fail(where + ': expiry must be after approval and within 14 days');
+  if (expires <= approved || (expires - approved > 14 * DAY_MS && e.approval.expiresOn !== longer)) fail(where + ': expiry must be after approval and within 14 days');
   if (today >= expires) fail(where + ': exception expired on ' + e.approval.expiresOn + ' UTC');
 }
 
@@ -148,7 +156,7 @@ function validateCaseList(list, registered, { now = new Date() } = {}) {
     for (const k of ['shown', 'wanted'])
       if (typeof e[k] !== 'string' || !e[k].trim()) fail(where + ': ' + k + ' must be a non-empty string');
     if (!text(e.reason) || /[\r\n]/.test(e.reason)) fail(where + ': reason must be one non-empty line');
-    checkException(e, where, today);
+    checkException(e, where, today, LONGER_CASES.get(e.case));
   });
   return list.entries;
 }
