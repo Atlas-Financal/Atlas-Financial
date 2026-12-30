@@ -1,0 +1,1 @@
+Permanent draft mailbox for Dot coordination. Never merge, mark ready, add labels, close or request full tests. Public invented examples only. Lead jobs begin DOT and end (tech lead session).
