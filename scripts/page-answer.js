@@ -35,10 +35,11 @@ function joined(text, parts) {
 }
 const digest = text => crypto.createHash('sha256').update(text).digest('hex');
 
-function pageQuestion() {
-  const host = { window: {} };
+// The page's own rules, for whoever has to follow them without a page (also assistant-packet.js).
+function pageRules() {
+  const host = { window: {}, Forecast: require('../public/forecast') };
   require('node:vm').runInNewContext(fs.readFileSync(path.join(PUBLIC, 'stack-shell.js'), 'utf8'), host);
-  return host.window.StackBlocks.question;
+  return host.window.StackBlocks;
 }
 // What the page gets for the saved periods file: its contents, or nothing.
 function periodsIn(file) {
@@ -69,7 +70,7 @@ function apartFromClock(data, inputs) {
 // In a worker: the refresh's own, once it is over, or one started for this. `held`: what the server has already.
 function answer({ documents, held = [], periodsFile = PERIODS }, port) {
   const Forecast = require('../public/forecast');
-  const question = pageQuestion(), periods = periodsIn(periodsFile), done = new Set(held);
+  const question = pageRules().question, periods = periodsIn(periodsFile), done = new Set(held);
   for (const text of documents) {
     for (const data of readings(Forecast, JSON.parse(text))) {
       const { key, inputs } = question(Forecast, data, periods);
@@ -88,7 +89,7 @@ if (!isMainThread && workerData?.kind === KIND) parentPort.on('message', message
 // `views`: the documents the page may be given next.
 function create({ build, views = () => [], periodsFile = PERIODS, gate = SessionGate.shared }) {
   const Forecast = require('../public/forecast');
-  const question = pageQuestion(), periods = periodsIn(periodsFile);
+  const question = pageRules().question, periods = periodsIn(periodsFile);
   let held = [], asked = null, wanted = false, waiting = false, cancel = null;
   let requests = 0, quiet = null;
   // The phone never reports when it finishes calculating. Give it a quiet interval
@@ -231,4 +232,4 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
   return Object.freeze({ body, prepare, refreshed, requestStarted });
 }
 
-module.exports = { create, answer, UNREAD };
+module.exports = { create, answer, pageRules, UNREAD };
