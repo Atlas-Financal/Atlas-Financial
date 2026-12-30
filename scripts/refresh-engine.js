@@ -5,8 +5,9 @@
 // It keeps the program only. No reading, answer or household row is handed from one piece of work to the next: each is worked out in full
 // from what it is given. It is lent again only with the same settings, and only while every file it has ever read is unchanged.
 // It ends when anything goes wrong in it, when its work is stopped, and when a save to the archive begins, which needs the memory.
-const EVENTS = ['message', 'messageerror', 'error', 'exit', 'online'];
-function create({ gate, current }) {
+// ATLAS_CALCULATOR_STAYS=off: every worker ends with its refresh, as before.
+const EVENTS = ['message', 'messageerror', 'error', 'online']; // whoever listens for the exit stops listening itself
+function create({ gate, current, stays = () => process.env.ATLAS_CALCULATOR_STAYS !== 'off' }) {
   let idle = null, lent = null;
   const quiet = worker => { for (const name of EVENTS) worker.removeAllListeners(name); };
   function stop(worker) {
@@ -17,23 +18,26 @@ function create({ gate, current }) {
   function end() {
     const had = idle;
     idle = null;
-    if (had) stop(had.worker);
+    if (!had) return;
+    had.worker.off('exit', had.gone);
+    stop(had.worker);
   }
   // `reads`: every file the worker has read since it began, each at the revision it had then (server-live-refresh.js recordDiskReads).
   function keep(worker, settings, reads) {
     quiet(worker);
-    if (idle || worker.threadId === -1 || !Array.isArray(reads) || gate.archiveSaving()) return stop(worker);
-    const mine = idle = { worker, settings, reads };
+    if (idle || !stays() || worker.threadId === -1 || !Array.isArray(reads) || gate.archiveSaving()) return stop(worker);
     const gone = () => { if (idle === mine) idle = null; };
+    const mine = idle = { worker, settings, reads, gone };
     worker.on('error', gone);
     worker.on('exit', gone);
-    worker.unref();
+    worker.unref?.();
   }
   // Null: none waits, or this one may not be used. `settings` left out: the work reads no setting.
   function take(settings) {
     const had = idle;
     idle = null;
     if (!had) return null;
+    had.worker.off('exit', had.gone);
     if (had.worker.threadId === -1 || (settings !== undefined && settings !== had.settings) || !current(had.reads)) {
       stop(had.worker);
       return null;
@@ -54,22 +58,24 @@ function create({ gate, current }) {
       const { worker } = loan;
       const finish = (answer, reads) => {
         clearTimeout(timer);
+        worker.off('exit', failed);
         if (answer) loan.giveBack(reads); else loan.stop();
         resolve(answer);
       };
-      const timer = setTimeout(() => finish(null), limitMs);
+      const failed = () => finish(null);
+      const timer = setTimeout(failed, limitMs);
       timer.unref();
-      loan.stopped = () => finish(null);
-      worker.on('error', () => finish(null));
-      worker.on('exit', () => finish(null));
+      loan.stopped = failed;
+      worker.on('error', failed);
+      worker.on('exit', failed);
       worker.on('message', value => { if (done(value)) finish(value, value.reads); });
-      worker.unref();
+      worker.unref?.();
       worker.postMessage(message);
     });
   }
   // A refresh does not wait for work that nobody waits for.
   function interrupt() { lent?.stopped?.(); }
   gate.onSave(kind => { if (kind !== 'picture') end(); });
-  return Object.freeze({ keep, take, ask, interrupt, end });
+  return Object.freeze({ stays, keep, take, ask, interrupt, end });
 }
 module.exports = { create };

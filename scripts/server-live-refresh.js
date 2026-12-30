@@ -948,29 +948,37 @@ if (!isMainThread) {
     try { job.eluAtResolve = performance.eventLoopUtilization(); } catch (_) { job.eluAtResolve = null; }
     if (!job.worker) return emitTiming(job);
     const terminate = () => job.worker.terminate().catch(() => {});
-    if (error || job.acquire || !job.unchangedFrom && !job.reads) {
+    if (error || job.acquire || !engine.stays() || !job.unchangedFrom && !job.reads) {
       try { job.worker.postMessage({ abort: true }); } catch (_) { /* Already exited. */ }
       // Give cooperative transports their existing grace, then stop synchronous work.
       if (error) setTimeout(terminate, 50).unref();
-      else terminate();
-      if (over) over({});
+      else if (!over) terminate();
+      else if (job.unchangedFrom) { terminate(); over({ unchangedFrom: job.unchangedFrom, at: job.check.checkedAt }); }
+      else {
+        // A save or another refresh starts as if this worker were gone, and ends it.
+        active.delete(job.worker);
+        job.ended();
+        emitTiming(job);
+        over({ worker: job.worker });
+      }
       return;
     }
     // To everyone else this refresh ends here. Its worker stays loaded for the next one.
+    job.worker.off('exit', job.exited);
     if (job.unchangedFrom) {
       // It still waits to hear whether its own fetch must be worked out. It must not: it is free when it has said that it stopped.
       const { worker, settings } = job;
-      for (const name of ['message', 'error', 'exit']) worker.removeAllListeners(name);
+      for (const name of ['message', 'error']) worker.removeAllListeners(name);
       worker.on('error', terminate);
       worker.on('message', message => { if (message?.type !== StageTiming.MESSAGE) engine.keep(worker, settings, job.reads); });
-      worker.unref();
+      worker.unref?.();
       worker.postMessage({ enough: true });
     } else engine.keep(job.worker, job.settings, job.reads);
     active.delete(job.worker);
     job.ended();
     emitTiming(job);
     askFigures();
-    over?.(job.unchangedFrom ? { unchangedFrom: job.unchangedFrom, at: job.check.checkedAt } : {});
+    if (over) over(job.unchangedFrom ? { unchangedFrom: job.unchangedFrom, at: job.check.checkedAt } : {});
   }
   function invalidate() {
     lastLive = null;
@@ -1037,7 +1045,7 @@ if (!isMainThread) {
       engine.end(); // never two that wait, and none beside a private acquisition
       const worker = job.worker = loan?.worker || new Worker(__filename, { workerData: data, env });
       active.add(worker);
-      if (loan) { job.online = performance.now(); worker.ref(); worker.postMessage({ job: data }); }
+      if (loan) { job.online = performance.now(); worker.ref?.(); worker.postMessage({ job: data }); }
       worker.once('online', () => { if (!job.settled) job.online = performance.now(); });
       worker.on('message', result => {
         if (job.settled) return;
@@ -1101,7 +1109,7 @@ if (!isMainThread) {
         if (!job.settled && !job.evidence) replayHeld = true;
         finishJob(job, unavailable('live-refresh-unavailable'));
       });
-      worker.on('exit', () => {
+      worker.on('exit', job.exited = () => {
         active.delete(worker);
         ended();
         if (!job.settled) {

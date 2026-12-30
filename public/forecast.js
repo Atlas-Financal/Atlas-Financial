@@ -2904,8 +2904,9 @@
   // search, so it matches by identity. test/test-weekly-search-held-income.js
   // varies weeklyVariable alone and checks the expansion and the hold set
   // are unchanged.
-  // The searches of one allocation share a holder: they differ in the costs each leaves out (`disabled`). expandEvents reads that list only
-  // for bills, commitments and lump sums, never for an income event, and nothing else here reads it, so it does not reach the hold set.
+  // The searches of one allocation share a holder. They differ in `disabled`,
+  // which expandEvents reads for bills, commitments and lump sums only, never
+  // for an income event.
   const HELD_OTHER_INCOME_PROBE_ONLY = new Set(
     ['plannedFlows', 'injections', 'disabled', 'cardCoverageReuse', 'heldOtherIncomeReuse', 'weeklyVariable']);
   function heldOtherIncomeInputsMatch(a, b) {
@@ -10076,8 +10077,7 @@
   // evidence: a savings credit, debit, or internal-transfer savings leg
   // must not change the reconstructed payday-morning opening. Completeness
   // of the household-cash gap is a separate fail-closed question.
-  // `once`: an empty object that the movements of one gap share, for the plan's own reserve accounts.
-  function gapMovementAffectsSpendableOpening(mov, plan, once) {
+  function gapMovementAffectsSpendableOpening(mov, plan, once) { // `once`: shared by the movements of one gap
     if (!gapMovementAffectsJointCash(mov)) return false;
     const id = gapMovementAccountId(mov);
     if (isRecognizedHouseholdReserve(plan, id, once)) return false;

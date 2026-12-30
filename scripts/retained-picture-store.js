@@ -225,10 +225,12 @@ function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS
       worker = loan?.worker || new Worker(workerFile, { workerData: asked, env: {}, execArgv: [] });
     } catch (_) { try { report?.('unavailable'); } catch (__) { /* Diagnostics only. */ } resolve(null); return; }
     let settled = false;
+    const exited = () => finish(null, 'unavailable');
     const finish = (result, why, reads) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (loan) worker.off('exit', exited);
       if (why) { try { report?.(why); } catch (_) { /* Diagnostics only. */ } }
       if (onTiming) {
         try {
@@ -256,7 +258,7 @@ function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS
       if (loan) finish(msg.checked, undefined, msg.reads); else finish(msg);
     });
     worker.once('error', () => finish(null, 'unavailable'));
-    worker.once('exit', () => finish(null, 'unavailable'));
+    worker.once('exit', exited);
     if (loan) { worker.unref(); worker.postMessage({ picture: asked }); }
   });
 }

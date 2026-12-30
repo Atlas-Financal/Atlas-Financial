@@ -166,23 +166,26 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
   const giveUp = () => { if (asked) { asked = null; wanted = true; } };
   gate.onSave?.(giveUp);
   // A page's refresh is over. With an unchanged reading the answer that is held already serves the new one too, and nothing is calculated.
-  function refreshed({ unchangedFrom = null, at = null }) {
+  // `worker`: that refresh's own, where no calculator stays loaded. It is lent, and ended here.
+  function refreshed({ worker = null, unchangedFrom = null, at = null }) {
     turn++;
     if (!unchangedFrom) { unchanged = []; complete = false; asked = null; }
     else unchanged = [...(unchanged.includes(unchangedFrom) ? unchanged : [unchangedFrom]), at].slice(-50);
-    if (!complete || !held.some(entry => unchanged.includes(entry.at))) prepare();
+    if (!complete || !held.some(entry => unchanged.includes(entry.at))) prepare(worker);
   }
   // Works out what is missing, once neither a refresh nor a save needs the processor and the memory.
-  function prepare() {
-    let worker = null, loan = null, timer = null, over = false, batch = null;
-    if (requests || quiet) { wanted = true; return; }
+  function prepare(lent = null) {
+    let worker = lent, loan = null, timer = null, over = false, batch = null;
+    if (requests || quiet) { wanted = true; lent?.terminate(); return; }
     const stop = () => { wanted = true; end(); };
     const free = cancel ? null : gate.spare(stop);
+    const failedWorker = () => end(true);
     const end = (failed, reads = null) => {
       if (over) return;
       over = true;
       batch = null;
       clearTimeout(timer);
+      worker?.off?.('exit', failedWorker);
       if (!loan) worker?.terminate();
       else if (reads) loan.giveBack(reads);
       else loan.stop();
@@ -190,18 +193,28 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
       if (failed) { asked = null; wanted = false; } // the page calculates; the next refresh or opening asks again
       if (wanted || asked) later();
     };
-    if (!free) { wanted = true; return later(); }
+    if (!free) { wanted = true; lent?.terminate(); return later(); }
     cancel = stop; wanted = false;
+    function watch() {
+      worker.once('error', failedWorker);
+      worker.once('exit', failedWorker);
+    }
+    // A lent worker is already running. Observe its exit before yielding even once.
+    if (lent) {
+      if (lent.threadId === -1) return end(true);
+      watch();
+    }
     // After what is going on now: the finished refresh is published first.
     setImmediate(() => {
       if (over) return;
       try {
         const documents = [...new Set([...views().filter(answerable).map(data => JSON.stringify(data)), ...(asked ? [asked] : [])])];
         if (!documents.length) return end();
-        loan = lend();
-        worker = loan?.worker || new Worker(__filename, { workerData: { kind: KIND } });
-        worker.once('error', () => end(true));
-        worker.once('exit', () => end(true));
+        if (!worker) {
+          loan = lend();
+          worker = loan?.worker || new Worker(__filename, { workerData: { kind: KIND } });
+          watch();
+        }
         batch = held;
         worker.on('message', message => {
           if (over) return;
