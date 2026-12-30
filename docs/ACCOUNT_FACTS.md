@@ -327,9 +327,12 @@ Current evidenced active services:
   payment also settles that month's standing occurrence (rule flag
   `singleLegSettles`; e.g. the Nov 18 payment, Lunch Money recurring item
   3722147, settles November's `bell`). The observed debit is the actual;
-  the plan amount stays $160. A pending leg alone, three legs, a provider
-  id seen on two rows, a different account, or two posting dates do not
-  settle. The September once keeps its two-leg-only rule. The September once is not
+  the plan amount stays $160. The bill is charged in two parts on two days,
+  each under its own Lunch Money recurring item; the rule names both items
+  (#2722), so linked parts are the bill on any two dates. Once an earlier
+  month was paid in parts, one linked part alone leaves the rest of the plan
+  held. A pending leg alone, a provider id seen on two rows, and unlinked
+  legs on a different account or on two posting dates do not settle. The September once keeps its two-leg-only rule. The September once is not
   reused, and one payment's transaction ids cannot settle both September
   and a standing occurrence. The Travel Visa single-debit rule remains.
   A BILLS subset that is not an accepted pair or one posted payment does

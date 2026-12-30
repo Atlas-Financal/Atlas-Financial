@@ -575,15 +575,21 @@ try {
       const now = event.target.closest('[data-stack-now]');
       const key = chip ? chip.getAttribute('data-stack-period') : now ? currentKey() : null;
       if (!key) return;
+      const motion = key !== state.selectedPeriodKey && periodMotion(el);
       centre = true;
       // A pressed period chip is the household's choice and survives the swap from the cold shell to live data; the
       // "now" control goes back to following today.
       state.chose = !!chip;
+      returnTo = null;
+      // Kept for a reload unless the page opens there by itself: the current period is a choice too while a saved close is shown.
+      visit({ period: key !== currentKey() || state.savedBudgetClose ? key : undefined });
       if (key !== state.selectedPeriodKey) state.selectedPeriodKey = key;
       renderAll();
       const pressed = el.querySelector(`[data-stack-period="${CSS.escape(key)}"]`);
       if (pressed) pressed.focus({ preventScroll: true });
+      if (pressed && motion) motion();
     });
+    el.addEventListener('click', slideCard, true); // before the Credit card's own listener changes it
     el.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || !event.target.closest('#' + CASH_EVIDENCE_ID)) return;
       event.preventDefault();
@@ -598,8 +604,96 @@ try {
   // the same chip at the same place, never the same raw offset (an offset shows other periods once the list grows).
   // Layout positions, not figures. Measured from the rendered boxes, so it holds before and after the fonts and
   // stylesheets arrive; each of those re-centres too while the row is still the page's to place.
-  let centre = true, userScrolled = false;
+  let centre = true, userScrolled = false, gliding = null;
   function chipRow() { return document.querySelector('#stack-root [data-stack-chips]'); }
+  // The shell replaces its blocks on selection. Only animate the new DOM,
+  // never a copy of the preceding period or an interpolated money value.
+  const barFills = '.sc-bar i, .stack-credit-bar i';
+  const fillKey = fill => fill.closest('[data-stack-card]')?.dataset.stackCard || 'credit';
+  const mayMove = el => !!window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches && typeof el.animate === 'function';
+  function periodMotion(el) {
+    if (!mayMove(el)) return null;
+    const before = chipRow()?.scrollLeft;
+    const widths = new Map([...el.querySelectorAll(barFills)].map(fill => [fillKey(fill), fill.style.width]));
+    return () => {
+      const row = chipRow();
+      if (row && row.scrollTo && before != null && before !== row.scrollLeft) {
+        const left = row.scrollLeft;
+        gliding = row;
+        row.scrollLeft = before;
+        row.scrollTo({ left, behavior: 'smooth' });
+      }
+      for (const node of el.querySelectorAll('.wf-line .n, .wf-slab .n, .sc-f, .stack-credit-figure, .stack-period-range')) {
+        node.animate([{ opacity: .55, translate: '0 3px' }, { opacity: 1, translate: '0 0' }],
+          { duration: 215, easing: 'ease-out' });
+      }
+      for (const fill of el.querySelectorAll(barFills)) {
+        const old = widths.get(fillKey(fill));
+        if (old && fill.style.width && old !== fill.style.width)
+          fill.animate([{ width: old }, { width: fill.style.width }], { duration: 340, easing: 'ease-out' });
+      }
+    };
+  }
+  // Opening and closing a card. Not left to the stylesheet: that needs interpolate-size, which iPhone Safari lacks. The
+  // card itself still opens and closes at once, with its final text; only its height, the size and place of what its head
+  // shows and the fade of its rows are played afterwards, from what was on screen at the press, so a press in
+  // mid-movement turns round there. Nothing stays on the card when it ends, and nothing here runs before the first press.
+  const slides = new WeakMap();
+  const isOpen = card => card.matches('[open], .is-open');
+  const HEAD_PARTS = '.sc-t, .sc-s, .sc-f, .sc-go, .sc-bar, .sc-payday-check, .stack-credit-title, .stack-credit-figure, .stack-credit-go, .stack-credit-bar';
+  // Where a part of the head stands on its card, as seen: a text by its first line, whose height says how large it is
+  // whatever moves it; a bar by its foot and the round button by its middle, never scaled.
+  function seen(card, node) {
+    const own = card.getBoundingClientRect(), box = node.getBoundingClientRect(), text = document.createRange();
+    if (node.matches('.sc-bar, .stack-credit-bar')) return { x: box.left - own.left, y: box.bottom - own.top, size: 1 };
+    if (node.matches('.sc-go, .stack-credit-go')) return { x: box.left + box.width / 2 - own.left, y: box.top + box.height / 2 - own.top, size: 1 };
+    text.selectNodeContents(node);
+    const line = text.getClientRects()[0];
+    return line && { x: line.left - own.left, y: line.top - own.top, size: line.height };
+  }
+  function slideCard(event) {
+    const card = event.target.closest('.sc-card > summary, .stack-credit-head')?.parentElement;
+    if (!card || !mayMove(card)) return;
+    const running = slides.get(card), rows = [...card.children].filter(node => node.matches('.stack-credit-exp, .sc-card > :not(summary)'));
+    if (running?.waiting) return; // two presses within one frame: the first one's start is what is on screen
+    const from = card.getBoundingClientRect().height;
+    const shown = running && rows[0] ? Number(getComputedStyle(rows[0]).opacity) : isOpen(card) ? 1 : 0;
+    const heads = [...card.querySelectorAll(HEAD_PARTS)].map(node => [node, seen(card, node)]);
+    const slide = { waiting: true, stop: () => {} };
+    slides.set(card, slide);
+    requestAnimationFrame(() => {
+      slide.waiting = false;
+      running?.stop();
+      const to = card.getBoundingClientRect().height, end = isOpen(card) ? 1 : 0;
+      if (!card.isConnected || from === to) { slides.delete(card); return; }
+      const timing = { duration: 390, easing: 'cubic-bezier(.21,.82,.27,1.045)' };
+      // Every place is read before anything moves. The rows go with the lowest part of the head, the bar above them.
+      let lowest = 0, shift = 0;
+      const moves = [];
+      for (const [node, was] of heads) {
+        const now = seen(card, node);
+        if (!was || !now) continue;
+        const box = node.getBoundingClientRect(), own = card.getBoundingClientRect();
+        if (now.y > lowest && !node.matches('.sc-go, .stack-credit-go')) { lowest = now.y; shift = was.y - now.y; }
+        moves.push([node, { transformOrigin: `${now.x + own.left - box.left}px ${now.y + own.top - box.top}px`,
+          transform: `translate(${was.x - now.x}px, ${was.y - now.y}px) scale(${was.size / now.size})` }]);
+      }
+      for (const node of rows) moves.push([node, { transformOrigin: '0 0', transform: `translate(0, ${shift}px)` }]);
+      const height = card.animate([{ height: from + 'px' }, { height: to + 'px' }], timing);
+      const others = rows.map(node => node.animate([{ opacity: shown }, { opacity: end, offset: .6 }, { opacity: end }], 390));
+      for (const [node, start] of moves) {
+        others.push(node.animate([start, { transformOrigin: start.transformOrigin, transform: 'none' }], timing));
+      }
+      card.classList.add('is-sliding');
+      slide.stop = () => {
+        height.onfinish = null;
+        if (slides.get(card) === slide) slides.delete(card);
+        card.classList.remove('is-sliding');
+        for (const move of [height, ...others]) move.cancel();
+      };
+      height.onfinish = slide.stop;
+    });
+  }
   function centreNow() {
     const row = chipRow();
     const chip = row && row.querySelector('[aria-pressed="true"]');
@@ -610,7 +704,12 @@ try {
   }
   function settleCentre() {
     centreNow();
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(centreNow);
+    const row = chipRow();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => {
+      // A row that is gliding to its place (periodMotion) is not set there a second time.
+      if (row && row === gliding) gliding = null;
+      else if (row === chipRow()) centreNow();
+    });
   }
   function autoCentre() { if (!userScrolled) settleCentre(); }
   // The first chip whose box starts inside the row, and where it starts: the anchor a re-render keeps in place.
@@ -659,6 +758,7 @@ try {
   }
   function drawAll(refreshCashEvidence) {
     const el = mount();
+    for (const card of el.querySelectorAll('.is-sliding')) slides.get(card)?.stop();
     const saved = state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null;
     el.querySelector('[data-stack-updated]').textContent = saved ? '' : lastUpdated(state.data);
     const overlay = state.data?.liveOverlay;
@@ -1052,6 +1152,76 @@ try {
     return answer;
   }
 
+  // What a reload must not lose, kept for this tab only and gone when it closes: the chosen pay period (its first day, for the
+  // day it was chosen on) and a message to Money that is not sent yet. No figure, and nothing of a message once it is sent.
+  const VISIT_KEY = 'atlas.stackVisit.v1';
+  const today = () => (typeof householdDayNow === 'function' ? householdDayNow() : null);
+  function visited() {
+    try {
+      const kept = JSON.parse(window.sessionStorage.getItem(VISIT_KEY)) || {}, out = {};
+      if (/^\d{4}-\d\d-\d\d$/.test(kept.period) && kept.day && kept.day === today()) { out.period = kept.period; out.day = kept.day; }
+      if (typeof kept.draft === 'string' && kept.draft) out.draft = kept.draft.slice(0, 2000);
+      return out;
+    } catch (error) { return {}; }
+  }
+  function visit(change) {
+    const { period, draft } = { ...visited(), ...change };
+    try {
+      if (!period && !draft) window.sessionStorage.removeItem(VISIT_KEY);
+      else window.sessionStorage.setItem(VISIT_KEY, JSON.stringify({ period, day: period && today(), draft }));
+    } catch (error) { /* this page only */ }
+  }
+  let returnTo = visited().period || null;
+
+  // Back closes what lies over the page, the uppermost first, and leaves the page only when nothing does. Each layer is one
+  // step in the browser's history, pushed as it opens and taken back when it is closed by hand. The chat (money-bot.js) is
+  // read by its marks on the page and closed the way Escape closes it: its settings, its bar, then the sheet.
+  function backCloses() {
+    if (typeof MutationObserver !== 'function' || !window.history?.pushState || typeof KeyboardEvent !== 'function') return;
+    const page = document.documentElement, steps = window.history;
+    const settings = () => document.getElementById('money-set');
+    const layers = () => page.classList.contains('stack-sheet-open') + page.classList.contains('money-picking') + (settings()?.hidden === false);
+    const depth = () => steps.state?.atlasLayers || 0;
+    let leaving = false, settingsSeen = false;
+    function follow() {
+      if (!settingsSeen && settings()) { settingsSeen = true; new MutationObserver(follow).observe(settings(), { attributes: true, attributeFilter: ['hidden'] }); }
+      if (leaving) return;
+      const open = layers();
+      if (open > depth()) {
+        // The page keeps its place itself: the browser must not put it back where it was when the layer opened.
+        steps.scrollRestoration = 'manual';
+        while (depth() < open) steps.pushState({ ...steps.state, atlasLayers: depth() + 1 }, '');
+      } else if (open < depth()) { leaving = true; steps.go(open - depth()); }
+      else if (!open) steps.scrollRestoration = 'auto';
+    }
+    window.addEventListener('popstate', () => {
+      if (leaving) leaving = false;
+      else for (let left = 3; left && layers() > depth(); left--) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      follow();
+    });
+    new MutationObserver(follow).observe(page, { attributes: true, attributeFilter: ['class'] });
+    follow();
+  }
+
+  // The unsent message is put back once the chat has set its field on the page.
+  function keepDraft() {
+    if (typeof MutationObserver !== 'function') return;
+    const isField = event => event.target?.id === 'money-msg';
+    document.addEventListener('input', event => { if (isField(event)) visit({ draft: event.target.value.trim() ? event.target.value : undefined }); });
+    document.addEventListener('submit', event => { if (event.target?.id === 'money-bar') visit({ draft: undefined }); }, true);
+    const { draft } = visited();
+    if (!draft) return;
+    const wait = new MutationObserver(() => {
+      const field = document.getElementById('money-msg');
+      if (!field) return;
+      wait.disconnect();
+      if (field.value) return;
+      field.value = draft;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    wait.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  }
+
   function render(d, periods, history, unchangedFrom) {
     if (failed) return;
     try { prepare(d, periods, unchangedFrom); } catch (error) { fallBack(error); return; }
@@ -1128,6 +1298,12 @@ try {
     } else if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)) {
       state.selectedPeriodKey = state.heldPaydayKey || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
     }
+    // After a reload on the same day the page comes back to the period the household had chosen.
+    if (returnTo && views().some(v => keyOf(v) === returnTo)) {
+      state.selectedPeriodKey = returnTo;
+      state.chose = returnTo !== currentKey(); // back on the current period the page follows today again
+      returnTo = null;
+    }
     state.ready = true;
   }
 
@@ -1149,6 +1325,8 @@ try {
     }
   }
   try { applyChrome(); } catch (error) { fallBack(error); return; }
+  // Neither may cost the page: without them it is the page as it was.
+  for (const extra of [backCloses, keepDraft]) try { extra(); } catch (error) { console.error('stack: ' + extra.name, error); }
   // Web fonts widen the chips when they arrive (and a cold iOS Safari load lays out late): re-centre then too, while the
   // row is still the page's to place.
   if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') document.fonts.ready.then(autoCentre);
