@@ -169,26 +169,28 @@
       const nameless = (movement?.unconfirmedPayments || []).map(row => ({ date: row.date, cents: cents(row.amount), savings: !!row.fromSavings }));
       const sent = txs.filter(tx => tx.amount > 0 && (tx.pending === false || !ended && tx.pending === true && tx.pendingPostedDuplicate !== true) && tx.date >= cycle.start && tx.date <= cycle.end && !isCard(accountOf(tx))
         && ['household-cash', 'household-reserve'].includes(tx.accountRole) && tx.representedBill !== true).sort((a, b) => a.date.localeCompare(b.date));
-      const cameBack = [], credits = new Set();
-      // One that came back in the same period never left: each credit takes the last payment of its amount from that account to that card with it.
+      const cameBack = [], credits = new Set(), less = new Map(), bounced = new Map(), open = tx => cents(tx.amount) - (less.get(tx) || 0) - (bounced.get(tx) || 0);
       const cardOf = tx => payingSidePayment(tx)?.cardId || (isCard(tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null), pays = tx => tx.cardPaymentIdentity === true || !!cardOf(tx);
+      const add = (map, tx, value) => map.set(tx, (map.get(tx) || 0) + value);
+      // Money that came back in the same period never left: each credit takes back the last payment of its amount from that account to that card,
+      // or that much of the last larger one.
       for (const back of txs.filter(tx => tx.amount < 0 && tx.pending === false && tx.date >= cycle.start && tx.date <= cycle.end && ['household-cash', 'household-reserve'].includes(tx.accountRole) && pays(tx))) {
-        const at = sent.findLastIndex(tx => tx.amount === -back.amount && accountOf(tx) === accountOf(back) && tx.date <= back.date && pays(tx)
-          && (!cardOf(back) || !cardOf(tx) || cardOf(tx) === cardOf(back)));
-        if (at >= 0) { cameBack.push(sent.splice(at, 1)[0]); credits.add(back); }
+        const value = -cents(back.amount), could = sent.filter(tx => accountOf(tx) === accountOf(back) && tx.date <= back.date && pays(tx) && open(tx) >= value
+          && (!cardOf(back) || !cardOf(tx) || cardOf(tx) === cardOf(back))), one = could.findLast(tx => open(tx) === value) || could.at(-1);
+        if (one) { add(less, one, value); cameBack.push({ card: cardOf(one), cents: value, date: one.date }); credits.add(back); }
       }
-      const bounced = new Set();
       for (const card of movement?.cards || []) for (const row of card.posted || []) {
         if (!(row.amount > 0) || !CardPeriodMovement.returnedPayment(row)) continue;
-        const same = tx => cents(tx.amount) === cents(row.amount) && tx.date <= row.date && cardOf(tx) === card.id, back = cameBack.findIndex(same);
+        const value = cents(row.amount), back = cameBack.findIndex(one => one.cents === value && one.card === card.id && one.date <= row.date);
         if (back >= 0) { cameBack.splice(back, 1); continue; }
-        const kept = sent.findLast(tx => same(tx) && !bounced.has(tx));
-        if (!kept) continue;
+        const one = sent.findLast(tx => tx.date <= row.date && cardOf(tx) === card.id && open(tx) === value);
+        if (!one) continue;
         // The bank's own credit may not say whose payment it gives back: beside the card's return, amount and account do.
-        const credit = txs.find(tx => tx.amount === -kept.amount && accountOf(tx) === accountOf(kept) && tx.pending === false && !tx.isIncome && !tx.representedBill && !credits.has(tx)
-          && tx.internalTransferIdentity !== true && tx.externalCashDeposit !== true && tx.date >= kept.date && tx.date <= cycle.end && !cardOf(tx)
+        const credit = txs.find(tx => cents(tx.amount) === -value && accountOf(tx) === accountOf(one) && tx.pending === false && !tx.isIncome && !tx.representedBill && !credits.has(tx)
+          && tx.internalTransferIdentity !== true && tx.externalCashDeposit !== true && tx.date >= one.date && tx.date <= cycle.end && !cardOf(tx)
           && (!tx.categoryLabel || TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))));
-        if (credit) { credits.add(credit); sent.splice(sent.indexOf(kept), 1); } else bounced.add(kept);
+        if (credit) credits.add(credit);
+        add(credit ? less : bounced, one, value);
       }
       // A pending payment and its posted copy without a link between them are one payment.
       const posted = sent.filter(tx => tx.pending === false && (pays(tx) || nameless.some(row => row.date === tx.date && row.cents === cents(tx.amount))));
@@ -205,8 +207,10 @@
         const at = found ? -1 : nameless.findIndex(row => row.date === tx.date && row.cents === cents(tx.amount) && row.savings === savings);
         if (!found && at < 0) continue;
         if (at >= 0) nameless.splice(at, 1);
-        payments.push({ id: tx.id, card: found, bounced: bounced.has(tx), date: tx.date, cents: cents(tx.amount), savings, weekly: !savings && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID, payDown: payDown.has(found),
-          statement: tx.cardMinimumStatement || null, olderStatement: tx.cardMinimumOlderStatement === true, namesMinimum: tx.cardMinimumNamed === true });
+        const payment = { id: tx.id, card: found, date: tx.date, cents: open(tx), savings, weekly: !savings && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID, payDown: payDown.has(found),
+          statement: tx.cardMinimumStatement || null, olderStatement: tx.cardMinimumOlderStatement === true, namesMinimum: tx.cardMinimumNamed === true };
+        if (payment.cents > 0) payments.push(payment);
+        if (bounced.get(tx)) payments.push({ ...payment, cents: bounced.get(tx), bounced: true });
       }
       return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments, unclear, over };
     });
