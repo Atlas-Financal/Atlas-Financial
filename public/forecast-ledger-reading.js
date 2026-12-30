@@ -24,7 +24,7 @@
   personalSpendOwner, provedPayerReceiptDisagrees, provedPayerReceiptMatches, provenInternalMovementForTx,
   reconcileCardPurchases, roundCent, skipSplitParent, spendDuplicateKey, spendResult, spendingCycle,
   stackBillPartContext, stackBillPartOf, transactionPendingState, txHasMerchantIdentity,
-  txMatchesRepresentedBill, txMerchantExact,
+  txMatchesRepresentedBill, txMerchantExact, withPacketReads,
   } = lookup;
   // Four helpers come from the Savings and Bills modules, which load after this one (Savings needs two of these
   // readers when it loads). Each is looked up on its first call, then reused.
@@ -62,8 +62,10 @@
   }
 
   function postedUnassignedCashIds(plan, packet, asOf) {
+    return plan ? withPacketReads(plan, packet, () => unassignedCashIds(plan, packet, asOf)) : new Set();
+  }
+  function unassignedCashIds(plan, packet, asOf) {
     const refs = new Set();
-    if (!plan) return refs;
     const heldOf = heldOutflowReader(plan, packet, {}, asOf);
     const duplicates = pendingPostedDuplicateIdSet(packet);
     for (const tx of packet.transactions) {
@@ -1292,6 +1294,13 @@
       ? asCharge.categoryId || 'uncategorised' : null;
   }
 
+  function creditWindowRows(packet, txs, from, to) {
+    const { unposted } = budgetGroupPosting(packet);
+    const inWindow = row => !!row && typeof row.date === 'string' && (!from || row.date >= from) && (!to || row.date <= to)
+      && transactionPendingState(row) === 'posted' && !unposted.has(row) && !skipSplitParent(row, packet);
+    return { inWindow, rows: txs.filter(inWindow) };
+  }
+
   // CORE1-r4 R23 (M1, owner rule via the coordinator): a POSTED merchant credit (a price adjustment or refund) identified as a
   // refund of one named Budget category (identifiedCategoryRefund) nets against that category's spent even when the ledger links
   // it to no purchase, and even on a card with no purchase from that merchant in the period. This narrows lead option A ("an
@@ -1306,9 +1315,10 @@
     if (!tx || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted' || tx.isGroup === true || tx.parentId != null) return null;
     const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
     const classifyOpts = Object.assign({}, opts || {}, { packet, currentPeriodActuals: packet });
-    const { unposted } = budgetGroupPosting(packet);
-    const inWindow = row => !!row && typeof row.date === 'string' && (!from || row.date >= from) && (!to || row.date <= to)
-      && transactionPendingState(row) === 'posted' && !unposted.has(row) && !skipSplitParent(row, packet);
+    // Every caller's shares belong to one window of one packet, so its rows are picked out once for all credits.
+    const picked = shares?.window || creditWindowRows(packet, txs, from, to);
+    if (shares) shares.window = picked;
+    const { inWindow, rows } = picked;
     // CORE1-r4 R24 (M1b, VERC-S13): never a card payment, never a Savings-linked refund. Card payment: any evidence the card
     // detector already reads (the TD "PAYMENT - THANK YOU" credit flag, a card-payment identity, note destination or pair, a
     // proved payer receipt, a card-payment kind hint), whatever the row's category. Savings: a recorded Savings link naming the
@@ -1334,8 +1344,7 @@
     if (!category) return null;
     let room = 0;
     const credits = [];
-    for (const row of txs) {
-      if (!inWindow(row)) continue;
+    for (const row of rows) {
       const amount = Number(row.amount);
       if (!isFinite(amount) || amount === 0) continue;
       const cls = classifyCurrentPeriodTransaction(row, plan, classifyOpts);
