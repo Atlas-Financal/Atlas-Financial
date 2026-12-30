@@ -1209,6 +1209,42 @@
                 "confidence": "estimated",
                 "sinkingFund": true,
                 "note": "Owner-requested savings item (Dale, 2026-11-21, lead session: \"Want to add those items to savings\"). Both boys, one item. 2027 season, distinct from the 2026 burrards-team-fees and fusion-household rows. Planning amount set by the owner (Dale, 2026-11-21, lead session): an equal share per boy; tagged estimated until the 2027 fee is known."
+            },
+            {
+                "id": "legends-fast-break-2027",
+                "date": "2027-06-14",
+                "label": "Legends Fast Break",
+                "amount": 3500,
+                "when": "Jun 2027",
+                "tripWindow": "Jun 14–15, 2027",
+                "budgetCategory": "travel",
+                "confidence": "estimated",
+                "sinkingFund": true,
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session). Planning amount and dates set by the owner; tagged estimated until the costs are known."
+            },
+            {
+                "id": "northwest-summer-open-2027",
+                "date": "2027-06-19",
+                "label": "Northwest Summer Open",
+                "amount": 1500,
+                "when": "Jun 2027",
+                "tripWindow": "Jun 19–20, 2027",
+                "budgetCategory": "travel",
+                "confidence": "estimated",
+                "sinkingFund": true,
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session). Planning amount and dates set by the owner; tagged estimated until the costs are known."
+            },
+            {
+                "id": "cascade-summer-shootout-2027",
+                "date": "2027-07-26",
+                "label": "Cascade Summer Shootout",
+                "amount": 1500,
+                "when": "Jul 2027",
+                "tripWindow": "Jul 26–27, 2027",
+                "budgetCategory": "travel",
+                "confidence": "estimated",
+                "sinkingFund": true,
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session). Planning amount and dates set by the owner; tagged estimated until the costs are known."
             }
         ],
         "groups": [
