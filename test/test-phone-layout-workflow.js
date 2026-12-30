@@ -5,8 +5,9 @@
  * prefix in test/test.js); nothing ran them until .github/workflows/phone-layout.yml.
  * This suite runs that job's own step, taken from the workflow file, with a stub
  * in place of each browser test, and proves:
- *   - the step runs exactly the three tests, once each, through the private
+ *   - each part of the job runs exactly its tests, once each, through the private
  *     CI output wrapper, and publishes one outcome record for each;
+ *   - a missing Playwright, and a test that ends without opening a browser, fail;
  *   - one failing test fails the step and does not stop the others;
  *   - the job runs on every pull request that is not a draft, with no other
  *     condition that skips it.
@@ -21,7 +22,13 @@ const { spawnSync } = require('node:child_process');
 const { IF_NOT_DRAFT, PR_TYPES } = require('./lib/workflow-graph');
 
 const ROOT = path.join(__dirname, '..');
-const TESTS = ['browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast'];
+const PARTS = {
+  layout: ['browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast'],
+  chat: ['test-money-chat-browser'],
+};
+const TESTS = Object.values(PARTS).flat();
+// What stands in for each browser test: it opens the invented Playwright's browser, as the real ones do.
+const OPENS = "require('playwright').chromium.launch();\n";
 const CANARY = 'STUB-CANARY-TEXT';
 const workflow = fs.readFileSync(path.join(ROOT, '.github/workflows/phone-layout.yml'), 'utf8').replace(/\r\n/g, '\n');
 const active = workflow.split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
@@ -32,7 +39,7 @@ function check(label, fn) {
   catch (error) { failures++; console.error(`  FAIL  ${label}: ${error.message}`); }
 }
 
-function runStep(failing = null) {
+function runStep(part, { failing = null, body = OPENS, playwright = true } = {}) {
   const step = workflow.split('- name: Run the phone layout browser tests\n')[1];
   assert(step, 'the browser step is present');
   const script = step.split('        run: |\n')[1].split('\n').map(line => line.replace(/^ {10}/, '')).join('\n');
@@ -40,38 +47,56 @@ function runStep(failing = null) {
   try {
     fs.mkdirSync(path.join(dir, 'scripts'));
     fs.mkdirSync(path.join(dir, 'test'));
-    fs.copyFileSync(path.join(ROOT, 'scripts/ci-output.js'), path.join(dir, 'scripts/ci-output.js'));
+    for (const name of ['ci-output', 'run-browser-suite']) fs.copyFileSync(path.join(ROOT, 'scripts', name + '.js'), path.join(dir, 'scripts', name + '.js'));
+    if (playwright) {
+      fs.mkdirSync(path.join(dir, 'node_modules/playwright'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'node_modules/playwright/index.js'), 'module.exports = { chromium: { launch: async () => ({}), launchPersistentContext: async () => ({}) } };\n');
+    }
     for (const name of TESTS) fs.writeFileSync(path.join(dir, 'test', name + '.js'),
       `require('fs').appendFileSync('ran.txt', ${JSON.stringify(name + '\n')});\n`
-      + `console.log(${JSON.stringify(CANARY)});\nprocess.exitCode = ${name === failing ? 1 : 0};\n`);
+      + body + `console.log(${JSON.stringify(CANARY)});\nprocess.exitCode = ${name === failing ? 1 : 0};\n`);
     const result = spawnSync('bash', ['-e', '-c', script],
-      { cwd: dir, encoding: 'utf8', env: { ...process.env, ATLAS_CI_DIAGNOSTICS_DIR: path.join(dir, 'private') } });
+      { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_PATH: '', PART: part, ATLAS_CI_DIAGNOSTICS_DIR: path.join(dir, 'private') } });
     const records = result.stdout.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
     return { status: result.status, output: result.stdout + result.stderr, records,
-      ran: fs.readFileSync(path.join(dir, 'ran.txt'), 'utf8').trim().split('\n') };
+      ran: fs.existsSync(path.join(dir, 'ran.txt')) ? fs.readFileSync(path.join(dir, 'ran.txt'), 'utf8').trim().split('\n') : [] };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-check('the step runs the three tests once each and publishes a record for each', () => {
-  const run = runStep();
-  assert.equal(run.status, 0, run.output);
-  assert.deepEqual(run.ran, TESTS);
-  assert.deepEqual(run.records.map(r => [r.identity, r.status, r.executed]), TESTS.map(name => [name, 'pass', true]));
-  assert.ok(run.output.includes('phone layout tests run: 3 of 3'));
-  assert.ok(!run.output.includes(CANARY), 'what a test prints stays private');
+check('each part runs its tests once each and publishes a record for each', () => {
+  assert.deepEqual(/^ {8}part: \[(.+)\]$/m.exec(active)[1].split(', '), Object.keys(PARTS), 'the job starts exactly these parts');
+  assert.match(active, /^ {6}fail-fast: false$/m, 'a red part does not stop the others');
+  for (const [part, tests] of Object.entries(PARTS)) {
+    const run = runStep(part);
+    assert.equal(run.status, 0, run.output);
+    assert.deepEqual(run.ran, tests);
+    assert.deepEqual(run.records.map(r => [r.identity, r.status, r.executed]), tests.map(name => [name, 'pass', true]));
+    assert.ok(run.output.includes(`phone layout tests run: ${tests.length} of ${tests.length}`));
+    assert.ok(!run.output.includes(CANARY), 'what a test prints stays private');
+  }
+  assert.notEqual(runStep('nothing').status, 0, 'a part without a list is no pass');
+});
+
+check('no Playwright, or a test that skips itself or ends without a browser, is a failure', () => {
+  for (const [part, tests] of Object.entries(PARTS)) for (const how of [{ playwright: false }, { body: 'process.exit(0);\n' }, { body: '' }]) {
+    const run = runStep(part, how);
+    assert.notEqual(run.status, 0, part);
+    assert.deepEqual(run.records.map(r => [r.identity, r.status]), tests.map(name => [name, 'fail']));
+  }
 });
 
 check('any one failing test fails the step, and the others still run', () => {
-  for (const failing of TESTS) {
-    const run = runStep(failing);
+  for (const [part, tests] of Object.entries(PARTS)) for (const failing of tests) {
+    const run = runStep(part, { failing });
     assert.notEqual(run.status, 0, failing);
-    assert.deepEqual(run.ran, TESTS, failing);
+    assert.deepEqual(run.ran, tests, failing);
     assert.deepEqual(run.records.filter(r => r.status === 'fail').map(r => r.identity), [failing]);
   }
 });
 
-check('each listed test exists and fails, rather than skips, without Playwright', () => {
-  for (const name of TESTS) {
+check('each listed test exists, and one that is not registered for npm test fails by itself without Playwright', () => {
+  for (const name of TESTS) assert.ok(fs.existsSync(path.join(ROOT, 'test', name + '.js')), name);
+  for (const name of PARTS.layout) {
     const source = fs.readFileSync(path.join(ROOT, 'test', name + '.js'), 'utf8');
     assert.match(source, /^const \{ chromium \} = require\('playwright'\);$/m, name);
     assert.doesNotMatch(source, /\bSKIP\b/, name);
