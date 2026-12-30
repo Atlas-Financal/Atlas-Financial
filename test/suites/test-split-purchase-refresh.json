@@ -1,0 +1,1 @@
+["#2801: a purchase split in Lunch Money, or a split undone, goes through the refresh when the parts add up to it; anything less stays refused, and a silent card never counts it twice"]
