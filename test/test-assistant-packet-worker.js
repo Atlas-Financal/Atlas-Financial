@@ -68,8 +68,11 @@ if (!isMainThread) {
     answers[0].metadata.freshness.retainedRefresh.attempt.reason = 'changed';
     answers[0].current.pending = null;
     assert.equal(JSON.stringify(answers[2]), expected[2]);
-    await build(inputs[0]);
-    assert.equal(starts(), 2, 'no answer survives to serve a later read');
+    // #2805: until then every question in a row worked out its own packet, beside whatever else ran.
+    assert.equal(JSON.stringify(await build(inputs[0])), expected[0], 'a later question with the same inputs, with its own receipt');
+    assert.equal(starts(), 1, 'worked out once');
+    await build(opts(Fixture.served({ spendingCash: 233 })));
+    assert.equal(starts(), 2, 'another reading is worked out');
   });
 
   test('a third reading is not rejected by the old RSS or waiter cutoff', async t => {
@@ -156,7 +159,7 @@ if (!isMainThread) {
       return calculate(input);
     });
     const build = createBuilder({ rss: () => (pressure ? 490 : 260) * 1024 ** 2 });
-    for (const [size, distinct] of [[1, 1], [3, 2], [5, 3]]) {
+    for (const [size, distinct] of [[1, 1], [3, 1], [5, 2]]) {
       calculations = 0;
       const answers = await Promise.all(inputs.slice(0, size).map(input => build(input)));
       assert.deepEqual(answers.map(packet => JSON.stringify(packet)), expected.slice(0, size));
@@ -166,7 +169,7 @@ if (!isMainThread) {
     pressure = false;
     assert.equal(JSON.stringify(await build(inputs[0])), expected[0]);
     assert.equal(starts(), 1);
-    assert.equal(calculations, 3);
+    assert.equal(calculations, 2);
   });
 
   test('one worker handles an overlapping pair and retires before a later read', async () => {
@@ -179,8 +182,8 @@ if (!isMainThread) {
       const expected = JSON.stringify([a, b].map(v => Assistant.buildPacket(v)));
       assert.ok(JSON.stringify(await Promise.all([build(a), build(b)])) === expected);
       assert.equal(seen.size, 1);
-      const failure = assert.rejects(build({ ...a, data: null }), unavailable);
-      assert.ok(JSON.stringify(await build(b)) === JSON.stringify(Assistant.buildPacket(b)));
+      const failure = assert.rejects(build({ ...a, data: null }), unavailable), c = opts(Fixture.served({ spendingCash: 413 }));
+      assert.ok(JSON.stringify(await build(c)) === JSON.stringify(Assistant.buildPacket(c)));
       await failure;
       assert.equal(seen.size, 3, 'failed worker retires before retrying the queue');
       const first = build(a);
@@ -209,6 +212,65 @@ if (!isMainThread) {
     await assert.rejects(build(a), unavailable);
     const fresh = opts(Fixture.served({ spendingCash: 301 }));
     assert.equal(JSON.stringify(await build(fresh)), JSON.stringify(Assistant.buildPacket(fresh)));
+  });
+  // #2805. By hand: what a packet may stand beside is nothing, so a job that begins ends its worker, and it begins again afterwards.
+  test('a packet waits for a refresh or a save, gives way to one, and never waits for ever', async t => {
+    const { createBuilder } = require('../scripts/assistant-packet-worker');
+    const gate = require('../scripts/period-history-session-gate').create();
+    const a = opts(Fixture.served()), b = opts(Fixture.served({ spendingCash: 301 })), later = '2026-08-20T19:00:00.000Z';
+    const [first, second] = [a, b].map(input => JSON.stringify(Assistant.buildPacket(input)));
+    const starts = observeBuilds(t), live = new Set();
+    const observe = worker => { live.add(worker); worker.once('exit', () => live.delete(worker)); };
+    process.on('worker', observe);
+    t.after(() => process.removeListener('worker', observe));
+    const build = createBuilder({ gate, waitMs: 400 }), patient = createBuilder({ gate });
+    const busy = { code: 'live-refresh-busy', message: /Try again in a minute/ };
+    for (const begin of [() => gate.refreshStarted(), () => gate.tryAcquire(() => {}), () => gate.saveStarted()]) {
+      const end = begin(), none = createBuilder({ gate, waitMs: 50 });
+      await assert.rejects(none(a), busy, 'no packet yet: said so');
+      const waits = patient({ ...a, now: later });
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.equal(live.size, 0, 'none is begun');
+      end();
+      assert.equal((await waits).metadata.generatedAt, later);
+    }
+    // Spare work gives its turn to somebody who waits, and has it again afterwards.
+    let gave = 0;
+    gate.spare(() => { gave++; });
+    assert.equal(JSON.stringify(await build(a)), first);
+    assert.equal(gave, 1);
+    await gate.afterWork();
+    // One that begins in the middle: the worker ends, the job waits its bound, and the last packet answers with its own time.
+    const count = starts(), pending = build({ ...b, now: later });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(live.size, 1);
+    const end = gate.tryAcquire(() => {});
+    const older = await pending;
+    assert.equal(live.size, 0);
+    assert.equal(starts(), count, 'the packet was not finished beside the save');
+    const own = JSON.parse(first), { retainedRefresh } = older.metadata.freshness;
+    assert.deepEqual([older.metadata.generatedAt, older.metadata.sourceCheck], [own.metadata.generatedAt, own.metadata.sourceCheck]);
+    assert.deepEqual([older.metadata.freshness.confidence, retainedRefresh.asOf, retainedRefresh.attempt.reason],
+      ['dated-opening', own.metadata.effectiveAsOf, 'live-refresh-busy']);
+    const { freshness: told, ...rest } = older.metadata, { freshness: was, ...before } = own.metadata;
+    assert.deepEqual({ ...older, metadata: rest }, { ...own, metadata: before }, 'no figure moves');
+    // The same inputs as the last packet need no work, so they never wait.
+    assert.equal(JSON.stringify(await build(a)), first);
+    end();
+    assert.equal(JSON.stringify(await build(b)), second);
+    // During a save a question of the newest reading is answered at once; after another refresh it waits its bound first.
+    const save = gate.saveStarted();
+    assert.equal((await build.duringSave()).metadata.effectiveAsOf, own.metadata.effectiveAsOf);
+    save();
+    assert.equal(await build.duringSave(), null);
+    gate.refreshStarted()();
+    const again = gate.saveStarted(), asked = performance.now();
+    assert.ok(await build.duringSave());
+    assert.ok(performance.now() - asked > 350);
+    const soon = build.duringSave();
+    again();
+    assert.equal(await soon, null, 'the save ended in time: the question goes on');
+    await assert.rejects((async () => { const run = gate.saveStarted(); try { await createBuilder({ gate, waitMs: 50 }).duringSave(); } finally { run(); } })(), busy);
   });
   test('exit, crash, timeout and startup failure use the captured input and free the slot', async t => {
     const { createBuilder } = require('../scripts/assistant-packet-worker');
