@@ -41,10 +41,11 @@
   const est = (trust, v) => (window.StackBlocks.estClass ? window.StackBlocks.estClass(trust, v) : '');
 
   // The kicker names the kind and the selected pay period's range ("Bill · Nov 13 – 26"), the shell's one range label.
-  function head(kicker, title) {
-    const v = view(), range = v && window.StackBlocks.rangeLabel ? window.StackBlocks.rangeLabel(v) : '';
+  // A Savings item does not belong to one pay period: only its kind (Dale, December 30, 2026).
+  function head(kicker, title, under = '') {
+    const v = view(), range = kicker !== 'Savings' && v && window.StackBlocks.rangeLabel ? window.StackBlocks.rangeLabel(v) : '';
     return '<div class="stack-sheet-grab" aria-hidden="true"></div><div class="stack-sheet-head"><div>'
-      + `<small class="stack-sheet-kicker">${esc(range ? `${kicker} \u00b7 ${range}` : kicker)}</small><h3 id="stack-sheet-title">${esc(title)}</h3></div>`
+      + `<small class="stack-sheet-kicker">${esc(range ? `${kicker} \u00b7 ${range}` : kicker)}</small><h3 id="stack-sheet-title">${esc(title)}</h3>${under ? `<small class="stack-sheet-due">${esc(under)}</small>` : ''}</div>`
       + '<button class="stack-sheet-close" type="button" data-stack-sheet-close aria-label="Close">'
       + '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
       + '</button></div>';
@@ -65,6 +66,11 @@
   // amount is still the schedule (amountBasis 'schedule': a pending payment, no actual posted) shows the check with a
   // dash, never the scheduled amount, which beside the check would read as the amount paid (Atlas on #1453). The page
   // joins nothing across periods and reads the basis only to withhold.
+  const dueDay = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  // The day by which an open Savings item has to be funded (Dale, December 30, 2026): the date the plan holds, under the item's name in its row
+  // and in its sheet. A finished or paid item has none, and an item without a date says nothing.
+  const dueText = item => (item && !item.completed && !item.ownerPaid && !item.linkedPaid && /^\d{4}-\d{2}-\d{2}$/.test(item.dueOn || '')
+    ? 'Due ' + dueDay.format(new Date(`${item.dueOn}T12:00:00Z`)) : '');
   const plain = (value, cls = '') => (value ? `<p class="stack-sheet-plain${cls}">${esc(value)}</p>` : '');
   const DASH = '<span role="img" aria-label="not available">\u2014</span>';
   const CHECK = '<span class="stack-sheet-check" role="img" aria-label="Paid">\u2713</span>';
@@ -275,7 +281,7 @@
     const members = spend?.status === 'known' ? '' : item.memberDetails.map(member =>
       `<h4>${esc(member.label)}</h4>${spendHtml(spendOf(member))}`).join('');
     const paid = item.ownerPaid || item.linkedPaid;
-    return head('Savings', item.label)
+    return head('Savings', item.label, dueText(item))
       + (savings.balanceDates ? plain('From bank balance · ' + savings.balanceDates.map(date).join(' / ')) : '')
       + (paid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
         + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
@@ -561,6 +567,7 @@
   window.StackSheet = { html: (context, key) => { const saved = ctx; ctx = context; const item = find(key); ctx = saved; return item ? item.html : null; },
     savingsRowLine: (context, item) => { const saved = ctx; ctx = context; try { return savingsRowLine(item); } finally { ctx = saved; } },
     savingsRowFacts: (context, item) => { const saved = ctx; ctx = context; try { return savingsRowFacts(item); } finally { ctx = saved; } },
+    dueText,
     partialBillAmounts,
     close: () => close(false),
     billHeadline: (context, bill) => {

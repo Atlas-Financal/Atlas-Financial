@@ -36,7 +36,7 @@ const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expecte
 const quiet = async fn => { const e = console.error, l = console.log; console.error = console.log = () => {};
   try { return await fn(); } finally { console.error = e; console.log = l; } };
 const text = h => (h || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-const sheetText = h => text(h).replace(/^Savings · \S+ \d+ – \d+ /, '');
+const sheetText = h => text(h).replace(/^Savings /, '');
 const savingsCard = cards => {
   const at = cards.lastIndexOf('<details', cards.indexOf('data-stack-card="savings"'));
   return cards.slice(at, cards.indexOf('</details>', at) + '</details>'.length);

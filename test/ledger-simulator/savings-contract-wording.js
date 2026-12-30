@@ -28,7 +28,7 @@ async function proveSavingsWording() {
   assert.deepEqual([...open.row.matchAll(/sc-badge[^>]*>([^<]*)</g)].map(m => m[1]), ['Over goal'], 'the one badge states the overspend, never Completed or Funded');
   // By hand: net funding 0 (nothing left to fund), so Funded = min(goal 251.85, 0 + spent 265) = 251.85 (savings-row-matches-sheet, case 6).
   assert.deepEqual(open.terms, { Goal: '$251.85', Funded: '$251.85', Spent: '$265', Remaining: '$0' });
-  assert.equal(walk(open.sheet).text, 'Savings · Oct 9 – 22 | Invented loom | Over goal | Goal | $251.85 | Funded | $251.85 | Spent | $265 | Remaining | $0'
+  assert.equal(walk(open.sheet).text, 'Savings | Invented loom | Over goal | Goal | $251.85 | Funded | $251.85 | Spent | $265 | Remaining | $0'
     + ' | Oct 10 | Invented shop | $260 | Oct 10 | Invented extra | $5');
   assert.equal(full.text, 'Invented kite | ✓ | Funded | $0 spent of $251.85');
   const next = page.context().recommendation.payPeriodViews.find(view => view.timelineRole === 'next');

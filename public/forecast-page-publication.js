@@ -1716,7 +1716,10 @@
       // A separately published unpooled share can still be shown when there is no current tally.
       const displayFunded = groupDisplay || retainedMember || isSavingsFigure(grossDisplay?.amount)
         ? grossDisplay : itemFunding?.fundedNet;
-      if (role === 'next') return [{ key: row.key, members: memberKeys, itemFunding: { funded: displayFunded }, ...goalOnly,
+      // The day the item has to be funded by (owner, December 30, 2026): its first date still open. A finished or closed one has none.
+      const dueOn = ownerPaid || tallyOnly ? null : memberKeys.filter(key => !finishedKeys.has(key)).map(key => allItems.find(item => item?.key === key)?.date)
+        .filter(savingsDate).sort()[0] || null;
+      if (role === 'next') return [{ key: row.key, members: memberKeys, ...(dueOn ? { dueOn } : {}), itemFunding: { funded: displayFunded }, ...goalOnly,
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: displaySpend.status, amount: displaySpend.amount,
           ...(displaySpend.retainedAsOf ? { retainedAsOf: displaySpend.retainedAsOf } : {}),
@@ -1744,7 +1747,7 @@
       // An open goal can show the same Spent and Goal as its sheet even when a pending part rules out the badge.
       // Keep that caption separate from spentGoal and never pair the whole tally with a narrower open Goal.
       const openSpentGoal = role === 'current' && !ownerPaid && !tallyOnly && fundingBasis && reachedGoal;
-      return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
+      return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid, ...(dueOn ? { dueOn } : {}),
         ...(atBalance && fundingBasis?.funded && memberKeys.every(key => backed.has(key))
           ? { fundedEitherOrder: true } : {}),
         ...(tallyOnly ? { tallyOnly: true } : {}),
