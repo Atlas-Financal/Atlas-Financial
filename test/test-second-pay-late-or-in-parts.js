@@ -186,7 +186,7 @@ const CASES = [
 
 (async () => {
   let failed = 0, checks = 0, played = 0;
-  for (const [name, spec, want] of CASES) {
+  for (const [name, spec, want] of require('./lib/case-share').share(CASES)) {
     if (process.argv[2] && !name.includes(process.argv[2])) continue;
     const wrong = [], { start, spent = [shop(addDays(start, 3), 150)] } = spec, next = addDays(start, 14);
     for (const day of await T.play({ ...spec, rows: [...spent, ...spec.rows], days: [addDays(start, 4), ...Object.keys(want)] })) { // one earlier reading, as the app has

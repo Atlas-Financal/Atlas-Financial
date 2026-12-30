@@ -20,6 +20,7 @@
  * Invented data only; every expected figure is worked by hand. `node test/test-credit-paid-back.js`
  */
 const { CORE_ENGINE_PATHS, CORE_ENGINE_PATHS_BEFORE_MATCHER, PAGE_PUBLICATION_SCRIPT } = require('./lib/engine-scripts');
+const { whole } = require('./lib/whole-dollars');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
@@ -266,12 +267,13 @@ const pairsOf = rows => NAMES.map(name => { const own = rows.filter(row => row.r
 const dropPairs = pairsOf(dropRows), cardPairs = pairsOf(cardRows);
 const headingOf = pairs => ['paid', 'total'].map((_, side) => pairs.reduce((sum, pair) => sum + cents(Number(pair.split(' / ')[side].replace(/[$,]/g, ''))), 0));
 ok(dropRows.length === 6 && dropPairs[0] === '$100 / $236' && dropPairs[2] === '$0 / $0' && dropPairs[5] === '$0 / $0'
-  && ['$114.20 / $114.20', '$250 / $114.20'].includes(dropPairs[1])
-  && ['$0 / $0', '$0 / $51.30'].includes(dropPairs[3]) && ['$0 / $0', '$0 / $44'].includes(dropPairs[4]) && !/Already counted above/.test(text(live.wf)) && !/data-row="already-counted"/.test(live.wf)
+  && ['$114 / $114', '$250 / $114'].includes(dropPairs[1])
+  && ['$0 / $0', '$0 / $51'].includes(dropPairs[3]) && ['$0 / $0', '$0 / $44'].includes(dropPairs[4]) && !/Already counted above/.test(text(live.wf)) && !/data-row="already-counted"/.test(live.wf)
   && !/\$344\b/.test(live.wf) && !/\$136\b/.test(dropRows[0]),
-  'the dropdown prints paid / total: Travel $100 / $236, Cash Back over $114.20, Emerald and HELOC $0 / $0; no still-to-pay-back figure and no "Already counted above" row', JSON.stringify(dropRows));
-ok(cardRows.length === 6 && cardPairs.every(Boolean) && JSON.stringify(cardPairs) === JSON.stringify(dropPairs),
-  'the Credit card rows print the same six pairs as the dropdown', JSON.stringify(cardRows));
+  'the dropdown prints paid / total: Travel $100 / $236, Cash Back over $114 (whole dollars), Emerald and HELOC $0 / $0; no still-to-pay-back figure and no "Already counted above" row', JSON.stringify(dropRows));
+ok(cardRows.length === 6 && cardPairs.every(Boolean) && JSON.stringify(cardPairs.map(pair => pair.split(' / ').map(side => '$' + whole(Number(side.replace(/[$,]/g, '')))).join(' / '))) === JSON.stringify(dropPairs)
+  && cardPairs[1].endsWith('/ $114.20'),
+  'the Credit card rows print the same six pairs as the dropdown, with their cents', JSON.stringify(cardRows));
 // Three figures of these rows are known reds (test/test-credit-paid-beyond-purchases.js): Cash Back's 250, Triangle's 51.30 and Amazon's 44.
 // The check above takes today's figure or the right one, nothing else.
 const rowHtml = id => (live.card.match(new RegExp('<li><button class="stack-credit-line" type="button" data-stack-sheet="card:' + id + '">[\\s\\S]*?</li>')) || [''])[0];
@@ -281,16 +283,18 @@ ok(!/stack-est|≈|estimated/i.test(live.card + live.wf), 'no estimate styling o
 // Main (with #1617) printed the same card rows and an "Already counted above −$344" row: the same page scripts on main's engine and page.
 const mainPage = render(show, oldAdvice);
 const creditLine = html => (/<li class="wf-line wf-credit[\s\S]*?<\/button>/.exec(html) || [''])[0];
-// The heading adds the rows. The cards' own deduction is unchanged (6.25).
-const headingCents = html => pairOf(text(creditLine(html))).split(' / ').map(v => cents(Number(v.replace(/[$,]/g, ''))));
-ok(JSON.stringify(headingCents(live.wf)) === JSON.stringify(headingOf(dropPairs)) && headingOf(dropPairs)[0] > 0
+// The heading of the Credit card adds the rows. The cards' own deduction is unchanged (6.25), and the Credit line prints what Surplus takes off.
+const heading = html => pairOf(text((/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span>/.exec(html) || [, ''])[1]));
+require('./lib/credit-line').assertCreditLine(live.wf, view);
+const headingCents = html => heading(html).split(' / ').map(v => cents(Number(v.replace(/[$,]/g, ''))));
+ok(JSON.stringify(headingCents(live.card)) === JSON.stringify(headingOf(dropPairs)) && headingOf(dropPairs)[0] > 0
   && [625, 14205].includes(cents(view.stackSummary.credit.totals.deduction.amount)), // 6.25 today, 142.05 right
-  'the Credit line is the sum of the six rows, and the published deduction is 6.25, or 142.05 with the excess', text(creditLine(live.wf)));
+  'the Credit heading is the sum of the six rows, and the published deduction is 6.25, or 142.05 with the excess', text(creditLine(live.wf)));
 ok(/Already counted above −\$344/.test(text(mainPage.wf)) && /\$136\b/.test(text(mainPage.wf)),
   'control: main\'s dropdown printed Travel\'s 136 and "Already counted above −$344", the row this change removes', text(mainPage.wf).slice(0, 240));
 ok(dropRows.every(row => pairOf(row) && !/—/.test(row)), 'every row prints an amount on both sides, with nothing else after it', JSON.stringify(dropRows));
 
-console.log('2a. Through recommend and the real page: beyond-minimum netting, the deduction, the Credit line as the sum of the rows, and no counted row');
+console.log('2a. Through recommend and the real page: beyond-minimum netting, the deduction, the Credit heading as the sum of the rows, and no counted row');
 // The invented card-coverage world (fixtures/card-coverage-aggregate-world): a manual pay-down-only card, 200.00 over its
 // limit, with its 25.00 minimum due and a posted 60.00 payment from the bills account (35.00 beyond the minimum). By hand:
 // target max(25.00, new charges withheld, 200.00) = 200.00; nothing counted above (its charges are not seen); due 200.00;
@@ -339,8 +343,8 @@ let overAdvice;
   const pg = render(read, overAdvice, OVER.world), mpg = render(show, oldOver, OVER.world);
   ok(!/Already counted above|Not yet known|At least|As of|Paid back \/ Target|Left/i.test(text(pg.wf))
     && items(pg.wf).filter(row => /^Invented mbna \$60 \/ \$25$/.test(row)).length === 1
-    && items(pg.wf).filter(row => /\$0 \/ \$0$/.test(row)).length === items(pg.wf).length - 1 && /^− Credit \$60 \/ \$25$/.test(text(creditLine(pg.wf))),
-    'the page: no caption and no remainder in the dropdown; the card paid 60.00 over its 25.00 minimum (its purchases are not seen), every other row $0 / $0, and the Credit line their sum, $60 / $25',
+    && items(pg.wf).filter(row => /\$0 \/ \$0$/.test(row)).length === items(pg.wf).length - 1 && heading(pg.card) === '$60 / $25' && text(creditLine(pg.wf)) === '− Credit $200',
+    'the page: no caption and no remainder in the dropdown; the card paid 60.00 over its 25.00 minimum (its purchases are not seen), every other row $0 / $0, the Credit heading their sum, $60 / $25, and the Credit line the 200 taken off',
     JSON.stringify(items(pg.wf)));
 }
 

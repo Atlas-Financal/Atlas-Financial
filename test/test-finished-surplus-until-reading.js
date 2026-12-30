@@ -64,13 +64,20 @@ function snapshot(rows, { list, balance = list }) {
       group_parent_id: null, status: 'reviewed', tag_ids: [], recurring_id: null, plaid_metadata: null })) };
 }
 const words = html => String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-// The finished period as the page prints it: its button, its Budget line and its Surplus line; and the running period's button.
+// The finished period's Surplus, Budget and Surplus again, to the cent, and the running period's button. The page prints whole dollars (owner,
+// December 29, 2026), so its button, its Budget line and its Surplus line are held against the same figures, rounded.
+const dollars = (value, sign, digits) => (value < 0 ? '\u2212' : sign) + '$' + Math.abs(value).toLocaleString('en-CA', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const cents = (value, sign = '') => dollars(value, sign, Number.isInteger(value) ? 0 : 2), whole = (value, sign = '') => dollars(Math.sign(value) * Math.round(Math.abs(value)), sign, 0);
 async function shown(data) {
   const page = await loadStackPage({ data: JSON.parse(JSON.stringify(data)) });
   const buttons = Object.fromEntries([...page.blockHtml('timeline').matchAll(/data-stack-period="([\d-]+)"[\s\S]*?data-stack-chip-amount[^>]*>([^<]*)</g)].map(m => [m[1], m[2]]));
   page.selectPeriod(DEC.start);
-  const text = words(page.blockHtml('waterfall'));
-  return { finished: [buttons[DEC.start], text.match(/Budget (\$[\d,.]+)/)?.[1], text.match(/Surplus after deductions (\S+)/)?.[1]], running: buttons[JAN], page };
+  const text = words(page.blockHtml('waterfall')), view = page.context().recommendation.payPeriodViews.find(item => item.start === DEC.start);
+  const { amount, terms } = view.stackSummary.surplus, budget = terms?.household ?? view.budgetHold;
+  const printed = [buttons[DEC.start], text.match(/Budget (\$[\d,.]+)/)?.[1], text.match(/Surplus after deductions (\S+)/)?.[1]];
+  if (Number.isFinite(amount)) assert.deepEqual([printed[0], printed[2]], [whole(amount, '+'), whole(amount, '+')], 'the button and the Surplus line');
+  if (printed[1]) assert.equal(printed[1], whole(budget), 'the Budget line');
+  return { finished: Number.isFinite(amount) ? [cents(amount, '+'), printed[1] && cents(budget), cents(amount, '+')] : printed, running: buttons[JAN], page };
 }
 const saved = session => session.rows.map(item => JSON.parse(item.record).content).filter(item => item.kind === 'closing' && item.period.start === DEC.start)
   .map(item => item.publication.closeStackSurplus.amount);
@@ -171,7 +178,7 @@ tests['a payday transfer that has posted is final before the reading'] = async (
 };
 // #2557: the figure of an older reading is not the period's last word. Its tag says so, with the day of that reading; the page prints no note, its lines stay.
 tests['a bank reading from before the last day is no final figure, and keeps every line'] = async () => {
-  const LINES = /Bills \$1,464\.10 .*Budget \$800 .*Credit \$12\.40 .*Surplus after deductions \+\$923\.50$/;
+  const LINES = /Bills \$1,464 .*Budget \$800 .*Credit \$12 .*Surplus after deductions \+\$924$/;
   for (const read of ['2026-12-30', '2026-12-31']) for (const mode of ['ok', 'late503']) {
     const session = driver.session(), all = [...EVERY, evening()], old = { list: at(read, 10) };
     const look = async (day, hour, clock, how = 'ok') => {

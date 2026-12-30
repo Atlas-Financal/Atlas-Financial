@@ -14,7 +14,8 @@ const F = require('../public/forecast.js');
 const Pictures = require('../scripts/retained-picture-store');
 
 const NAME = 'Invented gift giver', NOTE = 'Invented gift', REFUND = 'Invented refund shop';
-const leaks = text => [NAME, NOTE, REFUND, 'otherIncomeReceipts'].filter(s => text.includes(s));
+// The refund is a line of the Budget list: its own row says who sent it (refundName), and nothing else may.
+const leaks = text => [NAME, NOTE, REFUND, 'otherIncomeReceipts'].filter(s => text.split('"refundName":"' + REFUND + '"').join('').includes(s));
 
 (async () => {
   const payload = { ...Fixture.payload(), tags: [] };

@@ -10,8 +10,8 @@
  *      formatted, digit for digit (independent formatter here), including each
  *      per-card minimum row once Credit is opened;
  *   2. no money appears on the block outside a sourced cell, except the Credit
- *      pairs (each card's paid / held, and their sum), which must be exactly
- *      Forecast's published pair;
+ *      pairs (each card's paid / held, and their sum on a closed period without
+ *      its Credit term), which must be exactly Forecast's published pair;
  *   3. an unpublished value prints nothing for its row (F8), never $0: a saved
  *      close's withheld lines, a withheld bills split, a withheld surplus;
  *   4. the slab is always named Surplus after deductions; a true minus and the
@@ -38,28 +38,21 @@ const ok = (cond, label, detail = '') => {
 const FILE = path.join(__dirname, '..', 'public', 'stack-waterfall.js');
 // 6. Registration: a shell registry present before the file loads receives it.
 const registered = [];
-// The block prints through the shell's one money format, so the stub carries the real shell's money and creditPairMoney.
+// The block prints through the shell's one money format, so the stub carries the real shell's money and pairMoney.
 const shellMoney = (() => {
   const sandbox = { window: {}, location: { search: '' }, URLSearchParams, Intl, Map, Number, String, Object, Array, JSON, Math, console };
   require('node:vm').runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-shell.js'), 'utf8'), sandbox);
   return sandbox.window.StackBlocks;
 })();
-globalThis.StackBlocks = { register: (name, fn) => registered.push([name, fn]), money: shellMoney.money, creditPairMoney: shellMoney.creditPairMoney };
+globalThis.StackBlocks = { register: (name, fn) => registered.push([name, fn]), money: shellMoney.money, pairMoney: shellMoney.pairMoney };
 const W = require(FILE);
 
-// Independent of the block and the shell: the equation uses exact cents,
-// while the Credit details keep their whole-dollar display.
+// Independent of the block and the shell: whole dollars, half away from zero, in the equation as in the Credit details (Dale, 2026-12-29).
 const dollars = v => Math.floor(Math.abs(v) + 0.5);
 const group = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const fmt = v => (v < 0 && dollars(v) ? '−' : '') + '$' + group(dollars(v));
-const fmtExact = (v, signed = false) => {
-  const [whole, cents] = Math.abs(v).toFixed(2).split('.');
-  const sign = v < 0 ? '−' : signed && v > 0 ? '+' : '';
-  return sign + '$' + group(whole) + (cents === '00' ? '' : '.' + cents);
-};
-const equationSources = new Set(Object.values(W.LINE_SOURCES));
-const fmtCell = (source, v) => equationSources.has(source) || source.startsWith('stackSummary.surplus.deductions.')
-  ? fmtExact(v, source === W.LINE_SOURCES.surplus) : fmt(v);
+const fmtSigned = v => (v > 0 && dollars(v) ? '+' : '') + fmt(v);
+const fmtCell = (source, v) => (source === W.LINE_SOURCES.surplus ? fmtSigned(v) : fmt(v));
 const readPath = (obj, p) => p.split('.').reduce((n, k) => (n && typeof n === 'object' ? n[k] : undefined), obj);
 const unescape = s => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 const cells = html => [...html.matchAll(/<span class="n" data-source="([^"]+)"( data-unpublished="true")?>([^<]*)<\/span>/g)]
@@ -69,7 +62,7 @@ const MONEY = /[−+]?\$[\d,]+(?:\.\d+)?/g;
 // The Credit pairs name no source, so each is checked here against what Forecast publishes, then taken out of the money count.
 // A card holds one amount, the larger of its purchases and its minimum (rule 3.8). With no Credit lines published nothing is known
 // to be paid and nothing to be bought, so the pair is $0 / the minimum; an unknown side is a dash, and nothing known at all is $0.
-const pairText = pair => pair.map(v => (typeof v === 'number' ? fmtExact(v) : '\u2014')).join(' / ');
+const pairText = pair => pair.map(v => (typeof v === 'number' ? fmt(v) : '\u2014')).join(' / ');
 const plain = html => unescape(html.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 function creditPairs(html, view) {
   const summary = view.stackSummary || {}, lines = summary.credit && summary.credit.lines, wrong = [];
@@ -84,13 +77,10 @@ function creditPairs(html, view) {
     if (!pair || shown !== pairText(pair)) wrong.push([id, shown, pair]);
     return '';
   }).replace(/<span class="wf-of">(?:(?!data-source=|<\/button>)[\s\S])*?<\/button>/g, head => {
-    const totals = summary.credit && summary.credit.totals && summary.credit.totals.rowTotals, shown = plain(head);
-    if (!totals || shown !== pairText([totals.paid, totals.total])) wrong.push(['head', shown, totals]);
+    const totals = summary.credit && summary.credit.totals && summary.credit.totals.rowTotals, shown = plain(head), surplus = summary.surplus || {};
+    const closed = (view.capturedClose || view.role === 'lookback') && typeof (surplus.deductions || surplus.terms || {}).credit !== 'number';
+    if (!closed || !totals || shown !== pairText([totals.paid, totals.total])) wrong.push(['head', shown, totals]);
     return '</button>';
-  }).replace(/ (?:title|aria-description)="Credit deduction: ([^"]*)"/g, (attr, shown) => {
-    const surplus = summary.surplus || {}, held = (surplus.deductions || surplus.terms || {}).credit;
-    if (typeof held !== 'number' || unescape(shown) !== fmtExact(held)) wrong.push(['title', shown, held]);
-    return '';
   });
   return { rest, wrong, count, expected: published.size };
 }
@@ -129,7 +119,7 @@ function proveSourced(html, view, label) {
   const blankWrong = cs.filter(c => c.unpublished && (c.text !== '' || typeof readPath(view, c.source) === 'number'));
   ok(blankWrong.length === 0, `${label}: a blank cell is exactly an unpublished value`, JSON.stringify(blankWrong));
   const credit = creditPairs(html, view);
-  ok(credit.wrong.length === 0 && credit.count === credit.expected, `${label}: every card row and the Credit head print Forecast's published pair`,
+  ok(credit.wrong.length === 0 && credit.count === credit.expected, `${label}: every card row, and a closed period's Credit line, print Forecast's published pair`,
     JSON.stringify([credit.wrong, credit.count, credit.expected]));
   const printed = (credit.rest.match(MONEY) || []).length;
   ok(printed === published.length, `${label}: no other money is printed outside a sourced cell`, `${printed} amounts, ${published.length} sourced`);
@@ -145,10 +135,10 @@ console.log('1–2. Every amount is a named published value');
   ok(closed.length === 9 && closed.every(x => !x.unpublished) && closed.filter(x => /cardMinimums/.test(x.source)).length === 0,
     'nine lines, all published, and no card-minimum cell (the Bills minimum is never a Credit figure): three income lines, total, bills, budget, mortgage, credit, surplus',
     closed.map(x => x.source).join(', '));
-  ok(/data-source="stackSummary.income.total.amount">\$3,000\.50</.test(c.innerHTML)
-    && /data-source="stackSummary.surplus.terms.credit">\$35\.25</.test(c.innerHTML)
-    && /data-source="stackSummary.surplus.amount">\+\$865\.25</.test(c.innerHTML),
-    'the Total, the Credit deduction and the Surplus print their full published amounts');
+  ok(/data-source="stackSummary.income.total.amount">\$3,001</.test(c.innerHTML)
+    && /data-source="stackSummary.surplus.terms.credit">\$35</.test(c.innerHTML)
+    && /data-source="stackSummary.surplus.amount">\+\$865</.test(c.innerHTML),
+    'the Total, the Credit deduction and the Surplus print their published amounts in whole dollars');
   ok(/<ul class="wf-cards" hidden>/.test(c.innerHTML), 'Credit starts closed');
   c.clickCredit();
   const open = proveSourced(c.innerHTML, view, 'Credit open');
@@ -158,7 +148,7 @@ console.log('1–2. Every amount is a named published value');
     'each card row is named by its debt label, else its id');
   const cardRows = [...c.innerHTML.matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)].map(m => m[1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
   // Nothing bought, nothing paid: each card holds its minimum, 25 and 10.25, which is the 35.25 the Credit line takes off.
-  ok(cardRows.join('|') === 'Invented card A $0 / $25|triangle $0 / $10.25' && !/<small/.test(c.innerHTML),
+  ok(cardRows.join('|') === 'Invented card A $0 / $25|triangle $0 / $10' && !/<small/.test(c.innerHTML),
     'each card row is its name, $0 paid and the minimum it holds, no descriptor word (owner, 2026-12-02)', cardRows.join('|'));
   ok(/aria-expanded="true"/.test(c.innerHTML) && !/<ul class="wf-cards" hidden>/.test(c.innerHTML), 'the toggle reports itself open');
   c.clickCredit();
@@ -218,7 +208,7 @@ console.log('4. Always Surplus after deductions; the published sign sets the min
   neg.stackSummary.surplus.amount = -120.4;
   const html = W.html(ctxOf([neg]), {});
   ok(/Surplus after deductions/.test(html) && !/Deficit/.test(html) && /class="wf-slab neg"/.test(html)
-    && /data-source="stackSummary.surplus.amount">−\$120\.40</.test(html), 'a negative surplus keeps the name Surplus after deductions, with the negative style and −$120.40');
+    && /data-source="stackSummary.surplus.amount">−\$120</.test(html), 'a negative surplus keeps the name Surplus after deductions, with the negative style and −$120');
   const zero = fullView();
   zero.stackSummary.surplus.amount = 0;
   ok(/Surplus after deductions/.test(W.html(ctxOf([zero]), {})) && !/wf-slab neg/.test(W.html(ctxOf([zero]), {})) && /data-source="stackSummary.surplus.amount">\$0</.test(W.html(ctxOf([zero]), {})),
@@ -320,7 +310,7 @@ console.log('10. The Mortgage line opens the mortgage sheet (owner, Dale, 2026-1
   ok(!!mort && typeof view.stackSummary.bills.mortgage === 'number' && view.stackSummary.bills.mortgage > 0
     && view.stackSummary.bills.mortgage === mort.amount
     && line.includes(`data-stack-sheet="mortgage:${mort.id}@${mort.date}"`)
-    && line.includes(`data-source="stackSummary.bills.mortgage">${fmtExact(mort.amount)}<`),
+    && line.includes(`data-source="stackSummary.bills.mortgage">${fmt(mort.amount)}<`),
   'the fixture\'s real mortgage obligation: the current period\'s line opens its own row and prints that row\'s published amount',
   JSON.stringify({ published: view && view.stackSummary.bills.mortgage, row: mort && [mort.id, mort.date, mort.amount] }));
 }
@@ -622,7 +612,7 @@ async function proveOverduePayroll() {
       const cell = sourced.get(late && key === 'total' ? 'stackSummary.surplus.terms.income' : W.LINE_SOURCES[key]);
       assert.ok(cell, label + ' ' + key);
       assert.equal(cell.unpublished, amount == null, label + ' ' + key);
-      assert.equal(cell.text, amount == null ? '' : fmtExact(amount / 100, key === 'surplus'), label + ' ' + key);
+      assert.equal(cell.text, amount == null ? '' : (key === 'surplus' ? fmtSigned : fmt)(amount / 100), label + ' ' + key);
     }
     assert.equal(/class="wf-slab neg"/.test(markup), surplusCents < 0, label + ' negative style');
     if (incomeCents == null) assert.match(markup, /Surplus after deductions<\/div>[^\n]*class="wf-dash"[^>]*>\u2014<\/span>/u, label);

@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const Forecast = require('../public/forecast');
 const Period = require('../public/forecast-card-period');
+const { assertCreditLine } = require('./lib/credit-line');
 const { fixture } = require('./fixtures/card-posted-period-movement-data');
 const { loadStackPage } = require('./lib/budget-page-harness');
 
@@ -48,9 +49,9 @@ async function read(asOf, rows, byCategory) {
   const lines = ['triangle', 'mbna', 'cashback', 'travelvisa'].map(id => credit.lines.find(l => l.id === id));
   const text = html => String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   const list = page.sandbox.StackWaterfall.html(ctx, { creditOpen: true });
+  assertCreditLine(list, view); // the line is what Surplus takes off; the pair is the heading of the Credit card
   return { rows: lines.map(l => l.creditRow.paid + '/' + l.creditRow.total), heading: credit.totals.rowTotals.paid,
     head: text((/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span>/.exec(page.blockHtml('credit')) || [])[1]),
-    list: text((list.match(/<li class="wf-line wf-credit[\s\S]*?<\/button>/) || [''])[0]),
     money: JSON.stringify([view.stackSummary.surplus, lines.map(l => [l.deduction, l.minimumCovered, l.stillToPayBack])]) };
 }
 
@@ -70,7 +71,6 @@ for (const [name, extra, heading] of CASES) {
       assert.deepEqual(page.rows, ROWS, asOf);
       assert.equal(page.heading, heading, asOf);
       assert.equal(page.head, `$${heading} / $120`, asOf);
-      assert.ok(page.list.includes(`$${heading} / $120`), asOf + ' ' + page.list);
     }
   });
 }
@@ -98,7 +98,6 @@ test('a payment named only by its minimum category: the unnamed one beside it do
       const page = await read(asOf, [byCategory(), ...extra], true);
       assert.equal(page.rows[0], '25/25', asOf);
       assert.equal(page.head, `$${heading} / $130`, asOf);
-      assert.ok(page.list.includes(`$${heading} / $130`), asOf + ' ' + page.list);
     }
   }
 });

@@ -7,6 +7,7 @@
 const assert = require('node:assert/strict');
 const { loadStackPage } = require('../lib/budget-page-harness');
 const Live = require('../../scripts/live-plan');
+const { assertCreditLine } = require('../lib/credit-line');
 
 function loadWorld() {
   const registry = require.resolve('../../docs/connectivity/transaction-identity.json');
@@ -115,7 +116,10 @@ async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum
   const tile = text(html.match(/<li class="wf-line wf-credit[\s\S]*?<\/button>/)[0]);
   const line = id => view.stackSummary.credit.lines.find(row => row.id === id);
   const surplus = text(html.match(/<div class="wf-slab" data-row="surplus">[\s\S]*?<\/section>/)?.[0] || '');
-  return { view, views: ctx.recommendation.payPeriodViews, line, rowOf, tile, surplus };
+  // The line is what Surplus takes off for Credit; the pair, paid / total over the cards, is the heading of the Credit card.
+  assertCreditLine(html, view);
+  const head = text((/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span>/.exec(page.blockHtml('credit')) || [])[1] || '');
+  return { view, views: ctx.recommendation.payPeriodViews, line, rowOf, tile, head, surplus };
 }
 
 async function proveCreditDropdownPlannedRepayment() {
@@ -130,8 +134,9 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(before.view.stackSummary.credit.totals.minimumsDue.amount, 20);
   assert.equal(before.view.stackSummary.credit.totals.minimumsPaidCapped.amount, 0);
   assert.match(before.rowOf('travelvisa'), /Invented travelvisa \$0 \/ \$100$/, 'C8: uncapped payment over the larger of purchases and minimum');
-  assert.match(before.tile, /^− Credit \$0 \/ \$100$/, 'C8: uncapped payment over the larger of purchases and minimum');
+  assert.match(before.head, /^\$0 \/ \$100$/, 'C8: uncapped payment over the larger of purchases and minimum');
   assert.equal(before.view.stackSummary.surplus.amount, 850, '3.8: the hold already covers the minimum');
+  assert.equal(before.tile, '− Credit $0', 'case 1: nothing more is taken off, 1,000 − 150 − 0 = 850');
 
   // C8. The confirmed payment changes the display while minimumPaid stays capped.
   const after = await read(world, [purchase, ...postedPayment(100)]);
@@ -139,8 +144,9 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(after.line('travelvisa').minimumCovered.value, true);
   assert.equal(after.view.stackSummary.credit.totals.minimumsPaidCapped.amount, 20);
   assert.match(after.rowOf('travelvisa'), /Invented travelvisa \$100 \/ \$100$/, 'C8: uncapped payment over the larger of purchases and minimum');
-  assert.match(after.tile, /^− Credit \$100 \/ \$100$/, 'C8: uncapped payment over the larger of purchases and minimum');
+  assert.match(after.head, /^\$100 \/ \$100$/, 'C8: uncapped payment over the larger of purchases and minimum');
   assert.equal(after.view.stackSummary.surplus.amount, 850, 'case 1: Surplus 1,000 − 150 = 850 after the payment');
+  assert.equal(after.tile, '− Credit $0');
   assert.equal(after.view.stackSummary.surplus.amount - before.view.stackSummary.surplus.amount, 0,
     '3.8: no second release after the payment');
 
@@ -156,8 +162,9 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(two.view.stackSummary.credit.totals.minimumsPaidCapped.amount, 20);
   assert.match(two.rowOf('travelvisa'), /Invented travelvisa \$20 \/ \$100$/, 'C8: uncapped payment over the larger of purchases and minimum');
   assert.match(two.rowOf('mbna'), /Invented mbna \$0 \/ \$35$/, 'case 2: card B reads $0 / $35');
-  assert.match(two.tile, /^− Credit \$20 \/ \$135$/, 'C8: uncapped payment over the larger of purchases and minimum');
+  assert.match(two.head, /^\$20 \/ \$135$/, 'C8: uncapped payment over the larger of purchases and minimum');
   assert.equal(two.view.stackSummary.surplus.amount, 815, 'case 2: Surplus 1,000 − 150 − 35 = 815');
+  assert.equal(two.tile, '− Credit $35', 'case 2: the line is card B alone');
 
   // Case 3: a pending payment of the full 20 with a note shows as paid on the row and the line from the day the bank shows it
   // (OD-056, OD-089): 20 of 20. The minimum itself stays unpaid until it posts (OD-088), and Surplus does not move.
@@ -167,15 +174,16 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(pending.line('travelvisa').minimumPaid.amount, 0, 'case 3: a pending payment pays nothing toward the minimum');
   assert.equal(pending.line('travelvisa').minimumCovered.value, false);
   assert.match(pending.rowOf('travelvisa'), /Invented travelvisa \$20 \/ \$20$/, 'case 3: the row reads $20 / $20');
-  assert.match(pending.tile, /^− Credit \$20 \/ \$20$/, 'case 3: the tile line reads $20 / $20');
+  assert.match(pending.head, /^\$20 \/ \$20$/, 'case 3: the heading reads $20 / $20');
   assert.equal(pending.view.stackSummary.surplus.amount, 830, 'case 3: no Surplus rise from a pending payment');
+  assert.equal(pending.tile, '− Credit $20', 'case 3: the 20 is taken off, paid or not: 1,000 − 150 − 20 = 830');
 
   // Case 4: a 50 payment lands on the card with no paying-side debit paired to it: it cancels nothing.
   const unpaired = await read(world, [unpairedReceipt(50)]);
   assert.equal(unpaired.line('travelvisa').minimumPaid.amount, 0, 'case 4: an unpaired receipt pays nothing toward the minimum');
   assert.equal(unpaired.line('travelvisa').minimumCovered.value, false);
   assert.match(unpaired.rowOf('travelvisa'), /Invented travelvisa \$0 \/ \$20$/, 'case 4: the row stays $0 / $20');
-  assert.match(unpaired.tile, /^− Credit \$0 \/ \$20$/, 'case 4: the tile line stays $0 / $20');
+  assert.match(unpaired.head, /^\$0 \/ \$20$/, 'case 4: the heading stays $0 / $20');
 
   // Case 5: a partial posted paired payment of 12 against the 20 minimum: paid-so-far 12 of 20,
   // the remaining 8 still stands as owed (minimumCovered false, the minimum still counts in full).
@@ -183,7 +191,7 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(partial.line('travelvisa').minimumPaid.amount, 12, 'case 5: the paid-so-far figure is the posted 12, under the cap');
   assert.equal(partial.line('travelvisa').minimumCovered.value, false);
   assert.match(partial.rowOf('travelvisa'), /Invented travelvisa \$12 \/ \$20$/, 'case 5: the row is $12 / $20');
-  assert.match(partial.tile, /^− Credit \$12 \/ \$20$/, 'case 5: the tile line is $12 / $20');
+  assert.match(partial.head, /^\$12 \/ \$20$/, 'case 5: the heading is $12 / $20');
 
   // The issuer's remaining minimum already reflects the first payment.
   // Only the second payment satisfies this minimum.
@@ -197,7 +205,7 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(issuer.line('travelvisa').minimumPaid.amount, 16, 'the payment already reflected does not fill the paid numerator');
   // C8, H18: both posted payments count on the display, only the later one against the statement.
   assert.match(issuer.rowOf('travelvisa'), /\$33 \/ \$24$/);
-  assert.match(issuer.tile, /\$33 \/ \$24$/);
+  assert.match(issuer.head, /^\$33 \/ \$24$/);
   const withPending = await read(world, [...preCutoff, ...postCutoff, pendingPayment(8)], issuerOpts);
   assert.equal(withPending.line('travelvisa').minimumPaid.amount, 16, 'pending does not restore already reflected dollars to the posted numerator');
   assert.equal(withPending.line('travelvisa').minimumCovered.value, false,
@@ -206,11 +214,11 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(withPosted.line('travelvisa').minimumCovered.value, true,
     'a posted and paired replacement covers the remainder');
 
-  // Case 6 (control): a second card with no minimum due this period contributes 0 to the tile line
+  // Case 6 (control): a second card with no minimum due this period contributes 0 to the heading
   // and shows a zero pair.
   const control = await read(world, [], { twoCards: true });
   assert.equal(control.view.stackSummary.credit.totals.minimumsDue.amount, 20, 'case 6: the tile sum is card A\'s 20 alone');
-  assert.match(control.tile, /^− Credit \$0 \/ \$20$/, 'case 6: the tile line is $0 / $20');
+  assert.match(control.head, /^\$0 \/ \$20$/, 'case 6: the heading is $0 / $20');
   const mbnaRow = control.rowOf('mbna');
   assert.match(mbnaRow, /\$0 \/ \$0$/, '3.6: no minimum and no activity');
 
@@ -242,7 +250,7 @@ async function proveCreditDropdownPlannedRepayment() {
     // what is left of the minimum (3.8, D348): $0 / $20 with nothing paid, $0 / $8 after 12, $0 / $0 when the confirmed 34 covers it.
     const left = '$0 / $' + (20 - paid);
     assert.ok(result.rowOf('travelvisa').endsWith(' ' + left), 'the row reads ' + left + ': ' + result.rowOf('travelvisa'));
-    assert.equal(result.tile, '− Credit ' + left);
+    assert.equal(result.head, left);
   }
   // Control (hand): the same unconfirmed record of 34 with no bank rows proves nothing, so the whole minimum stays held: 20 - 0 = 20.
   const recordOnly = await read(world, [], { asOf: '2026-10-06', earlyPayment: 34, confirmed: false });

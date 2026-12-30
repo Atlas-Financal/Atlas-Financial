@@ -331,13 +331,13 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
     // Surplus is a planning figure: a number when income, bills and budget are known (amendment 3.3 item 1). By hand: the 2027 pay of 3,873.43,
     // no bills, less the Budget of 450 + 160 + 120 = 730: 3,143.43. The old year's cash is in none of its terms (checked below).
     assert.equal(roundCent(jan1.net - budgetHold), 3143.43);
-    assert.deepEqual(chip(rolledPage, JAN1_PAYDAY), { current: true, pressed: true, amount: '+$3,143.43' });
+    assert.deepEqual(chip(rolledPage, JAN1_PAYDAY), { current: true, pressed: true, amount: '+$3,143' });
     // The reading is of the period's last day: what is bought after it is not in it, so its Budget of 730 stays set aside until a reading from
     // after that day (tech lead, Dec 27, 2026, #2488 comment 8124784625; the ruling of Dec 23 gave 4,173.43 here). By hand: the pay of 4,173.43,
     // no bill: 4,173.43 - 730 = 3,443.43.
     assert.equal(priorPay, 4173.43);
-    assert.equal(priorOldChip.amount, '+$3,443.43');
-    assert.deepEqual(chip(rolledPage, OLD_PAYDAY), { current: false, pressed: false, amount: '+$3,443.43' });
+    assert.equal(priorOldChip.amount, '+$3,443');
+    assert.deepEqual(chip(rolledPage, OLD_PAYDAY), { current: false, pressed: false, amount: '+$3,443' });
     // The yardstick for the new period is the ordinary payday morning: the same reading of Dec 31 served normally on Jan 1.
 
     const views = rolledPage.context().recommendation.payPeriodViews;
@@ -393,7 +393,7 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
 
     // The same with purchases in the old period: 212.40 is inside the Budget of 730, 3,443.43; 912.40 is over it and comes off exactly once,
     // 4,173.43 - 912.40 = 3,261.03. Both while the period ran and after it (3,961.03 before for the first: 8124784625).
-    for (const [SPENT, shown] of [[212.40, '+$3,443.43'], [912.40, '+$3,261.03']]) {
+    for (const [SPENT, shown] of [[212.40, '+$3,443'], [912.40, '+$3,261']]) {
     delete require.cache[refreshPath];
     const spending = require(refreshPath);
     now = BEFORE_MIDNIGHT;
@@ -406,7 +406,7 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
     assert.equal(spentHeld.liveOverlay.retainedRefresh?.attempt?.reason, 'current-plan-withheld');
     const spentRolled = await render(spentHeld);
     assert.equal(chip(spentRolled, OLD_PAYDAY).amount, shown, 'the purchase comes off once');
-    assert.equal(chip(spentRolled, JAN1_PAYDAY).amount, '+$3,143.43', 'and not off the new period');
+    assert.equal(chip(spentRolled, JAN1_PAYDAY).amount, '+$3,143', 'and not off the new period');
     }
 
     // Controls: an attempt before midnight or without attemptedAt cannot roll.

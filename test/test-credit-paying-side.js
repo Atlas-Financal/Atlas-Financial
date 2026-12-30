@@ -113,9 +113,7 @@ function checkPrinted(page, { rows, head }) {
   }
   assert.deepEqual([totals.rowTotals.paid, totals.rowTotals.total], head, 'the published head');
   assert.equal(printedHead(page.card), pairText(head), 'the printed head');
-  // The Credit line itself, up to the first card listed under it.
-  const creditLine = '<li' + dropdown.split('<li').find(part => part.includes('data-row="credit"'));
-  assert.equal(pairIn(creditLine, 'the Credit line'), pairText(head), 'the Credit line of the dropdown');
+  assert.match(require('./lib/credit-line').lineText(dropdown), /^\u2212 Credit (?:\$[\d,.]+|\u2014)$/, 'the Credit line is one amount');
 }
 
 const sumOf = (credit, key) => credit.lines.reduce((sum, line) =>
@@ -435,18 +433,21 @@ test('an unnoted card transfer stays unassigned, and an unpaired account transfe
 });
 
 // Two rules keep a transfer between the household's own accounts away from the cards: the walk skips a proved pair, and the published
-// list drops a payment with no card evidence of its own. Either one is enough. With both removed the outgoing 250 is counted.
+// list drops a payment with no card evidence of its own. Either one is enough. With both removed the outgoing 250 is listed, and the
+// page still leaves a move between own accounts out of the heading. With that mark removed as well the 250 is counted.
 test('removing the household exclusion lets the outgoing transfer count as unassigned', async () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const exclusion = ['forecast-card-period.js', 'if (primitives.unnotedHouseholdMovement?.(tx)) continue;'];
   const evidence = ['forecast.js', 'if (!competingTransferCardEvidence(tx)) return false;'];
+  const mark = ['forecast-card-period.js', "...(kind === 'own-move' ? { ownMove: true } : kind ? { name: 'E-transfer' } : {}), "];
   const without = async removed => {
-    const files = new Map(removed.map(([name, line]) => {
-      const file = path.join(__dirname, '..', 'public', name), source = fs.readFileSync(file, 'utf8');
+    const files = new Map();
+    for (const [name, line] of removed) {
+      const file = path.join(__dirname, '..', 'public', name), source = files.get(file) ?? fs.readFileSync(file, 'utf8');
       assert.equal(source.split(line).length, 2, name + ' carries the line to remove exactly once');
-      return [file, source.replace(line, '')];
-    }));
+      files.set(file, source.replace(line, ''));
+    }
     const read = fs.readFileSync;
     fs.readFileSync = function (target, ...rest) {
       return files.get(path.resolve(String(target))) ?? read.call(this, target, ...rest);
@@ -459,7 +460,10 @@ test('removing the household exclusion lets the outgoing transfer count as unass
   };
   assertTransferRepayment(await without([exclusion]));
   assertTransferRepayment(await without([evidence]));
-  const page = await without([exclusion, evidence]);
+  const listed = await without([exclusion, evidence]);
+  assert.deepEqual(Array.from(listed.credit.unconfirmedPayments, row => [row.amount, row.ownMove]), [[250, true]]);
+  checkPrinted(listed, { ...NAMED_43, head: [43, 20] });
+  const page = await without([exclusion, evidence, mark]);
   assert.throws(() => assertTransferRepayment(page), assert.AssertionError);
   // The outgoing leg becomes an unassigned payment. The incoming leg names no card, so it still does not blank Credit.
   assert.deepEqual(Array.from(page.credit.unconfirmedPayments, row => row.amount), [250]);

@@ -7,6 +7,7 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const Case = require('./ledger-simulator/payday-previous-day-budget');
 const { loadStackPage } = require('./lib/budget-page-harness');
+const { whole } = require('./lib/whole-dollars');
 const Fixture = require('./fixtures/budget-surface-data');
 const Live = require('../scripts/live-plan');
 const Memory = require('../scripts/server-observation-memory');
@@ -31,15 +32,17 @@ function addsUp(view) {
   assert.deepEqual([cents(income.total.amount), cents(bills.other), cents(creditBreakdown.total)], [surplus.terms.income, surplus.terms.bills, surplus.terms.credit].map(cents));
   assert.equal(view.bills.reduce((sum, row) => sum + cents(row.amount), 0), cents(bills.other), 'the bills under the line');
 }
-// The same on the page itself: the printed lines added by hand give the printed Surplus, in the box and on the button.
+// The same on the page itself: the printed lines give the printed Surplus, in the box and on the button. They are whole dollars (Dale,
+// 2026-12-29), so together they can miss it by one for each line; to the cent they are checked above (addsUp).
 function printed(page) {
   page.selectPeriod(ENDED);
   const html = page.blockHtml('waterfall'), number = text => Math.round(Number(text.replace('\u2212', '-').replace(/[+$,]/g, '')) * 100);
   const at = Object.fromEntries([...html.matchAll(/data-source="([^"]+)">([^<]+)</g)].map(match => [match[1].split('.').slice(1).join('.') || match[1], number(match[2])]));
   const button = new RegExp('data-stack-period="' + ENDED + '"[\\s\\S]*?data-stack-chip-amount[^>]*>([^<]*)<').exec(page.blockHtml('timeline'))[1];
   const total = at['income.total.amount'], pays = ['dale', 'amanda', 'other'].reduce((sum, who) => sum + (at['income.' + who + '.amount'] || 0), 0);
-  assert.equal(pays, total, 'the pays give the total');
-  assert.equal(at['surplus.amount'], total - at['bills.other'] - at['surplus.terms.household'] - (at['bills.mortgage'] || 0) - (at['surplus.terms.credit'] || 0), 'the printed lines give the printed Surplus');
+  assert.ok(Math.abs(pays - total) <= 100, 'the pays give the total');
+  const lines = total - at['bills.other'] - at['surplus.terms.household'] - (at['bills.mortgage'] || 0) - (at['surplus.terms.credit'] || 0);
+  assert.ok(Math.abs(at['surplus.amount'] - lines) <= 200, 'the printed lines give the printed Surplus');
   assert.equal(number(button), at['surplus.amount'], 'the button');
   return [total, at['bills.other'], at['surplus.terms.household'], at['surplus.amount']].map(cents => cents / 100);
 }
@@ -69,7 +72,7 @@ const CASES = {
       assert.equal(page.selectedKey(), RUNNING);
       assert.deepEqual([held(view(ENDED)), figures(view(ENDED))], [[], HAND]);
       addsUp(view(ENDED));
-      assert.deepEqual(printed(page), [2600, 70, 1844.49, 685.51]);
+      assert.deepEqual(printed(page), [2600, 70, 1844.49, 685.51].map(whole));
       assert.deepEqual([view(ENDED).unconfirmedBills, view(ENDED).remainingBills], [70, 0], 'the bill nobody has seen paid');
     }
   },
@@ -82,7 +85,7 @@ const CASES = {
         ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify({ ...Fixture.map, scope: 'live' }) };
       const { page, view } = await open(await Live.applyForServer(plan, env, { evidence: { schema: Memory.SCHEMA, payload: Memory.sourceInputs(payload) } }));
       assert.equal(view(ENDED).role === 'active', ran);
-      assert.deepEqual(printed(page), [4050, 70, 1844.49, 2135.51], day);
+      assert.deepEqual(printed(page), [4050, 70, 1844.49, 2135.51].map(whole), day);
       if (!ran) assert.deepEqual(held(view(ENDED)), []);
       addsUp(view(ENDED));
     }

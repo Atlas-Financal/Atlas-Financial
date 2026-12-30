@@ -33,7 +33,10 @@ test('Stack keeps the successful or retained date and the same amounts', async (
     return { line: page.document.__root.querySelector('[data-stack-updated]').textContent, html: page.blockHtml('waterfall') };
   }
   const synced = await show(retained);
-  eq(synced.line, 'Aug 20, 10:30 a.m.', 'the successful sync appears in the household zone');
+  eq(synced.line, 'Aug 20, 11 a.m.', 'the time of the reading, in the household zone');
+  const old = structuredClone(served);
+  old.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt = '2026-08-19T17:30:00.000Z';
+  eq((await show(old)).line, 'Aug 19, 10:30 a.m.', 'a bank sync of an earlier day dates the page instead');
   for (const doc of [noSync, invalidSync]) {
     const fallback = await show(doc);
     yes(/^Aug 20, /.test(fallback.line), 'the page uses the retained observation date');
@@ -41,6 +44,6 @@ test('Stack keeps the successful or retained date and the same amounts', async (
   }
   yes(/^Aug 20, /.test((await show(unapplied)).line), 'an unapplied overlay uses the retained observation date');
   const live = await show(served);
-  eq(live.line, synced.line, 'the supported sync prints the same in a current and retained view');
+  eq(live.line, synced.line, 'the same reading prints the same in a current and retained view');
   console.log('PASS Stack dated refresh: ' + checks + ' checks');
 });

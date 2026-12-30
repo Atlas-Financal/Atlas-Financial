@@ -3,6 +3,7 @@
 // a better reading comes. Real controller and refresh worker, real server and page, an invented household and bank.
 // `node test/test-dated-view-kept.js [name of one case]`
 const assert = require('node:assert/strict');
+const { printed: inDollars } = require('./lib/whole-dollars');
 const Fixture = require('./fixtures/budget-surface-data');
 const helpers = require('./test-server-observation-memory');
 const { loadStackPage } = require('./lib/budget-page-harness');
@@ -69,6 +70,9 @@ const dated = (data, day, amount, what) => {
 const on = today => (today ? { globals: { Date: class extends Date { constructor(...args) { super(...(args.length ? args : [today + 'T19:00:00.000Z'])); } } } } : {});
 const buttons = async (data, today) => [...(await loadStackPage({ data, ...on(today) })).blockHtml('timeline')
   .matchAll(/data-stack-period="([\d-]+)"[\s\S]*?data-stack-chip-amount[^>]*>([^<]*)</g)].map(m => m[1] + ' ' + m[2]);
+// The Surplus Forecast publishes for one period on that page, to the cent; the button prints it in whole dollars.
+const surplusOf = async (data, start, today) => (await loadStackPage({ data, ...on(today) })).context().recommendation.payPeriodViews
+  .find(view => view.start === start).stackSummary.surplus.amount;
 const figures = list => list.length > 2 && list.some(text => /\d$/.test(text)), dashes = list => list.length > 2 && list.every(text => text.endsWith(' \u2014'));
 
 const CASES = {
@@ -185,8 +189,15 @@ const CASES = {
   async 'the last day of the old period'({ start, mock }) {
     const web = start(), of = async data => (await buttons(data)).find(row => row.startsWith('2026-08-14'));
     mock.payload(bank(at('2026-08-27', '17:55:00'), 1200));
-    const ran = await of((await web.open(at('2026-08-27', '18:00:00'), { actor: 'one', force: true })).last);
+    const running = (await web.open(at('2026-08-27', '18:00:00'), { actor: 'one', force: true })).last;
+    const ran = await of(running), amount = await surplusOf(running, '2026-08-14');
     assert.match(ran, /\d$/);
+    assert.equal(typeof amount, 'number');
+    // The figure that period showed while it ran: published to the cent, and printed on its button.
+    const same = async (data, why) => {
+      assert.equal(await surplusOf(data, '2026-08-14'), amount, why + ', to the cent');
+      assert.equal(await of(data), ran, why);
+    };
     const payday = (await web.open(at('2026-08-28', '18:00:00'))).last, after = (await web.open(at('2026-08-29', '18:00:00'))).last;
     assert.deepEqual([payday.liveOverlay.paydayViewAsOf, payday.liveOverlay.retainedRefresh], ['2026-08-28', undefined], 'the payday itself');
     dated(after, '2026-08-27', 1200, 'the day after payday');
@@ -198,10 +209,12 @@ const CASES = {
     const cold = (await start().open(at('2026-08-28', '18:00:00'))).last;
     assert.equal(cold.liveOverlay.paydayViewAsOf, '2026-08-28');
     for (const [what, data] of [['the payday', payday], ['the payday, a new server', cold], ['the day after', after]]) {
-      assert.equal(await of(data), ran, what);
-      assert.equal(await of({ ...data, periodHistory: [first] }), ran, what + ', with the opening row');
-      assert.equal(await of({ ...data, periodHistory: [first, sameDay] }), ran, what + ', with a row of the reading\'s own day');
-      assert.equal(await of({ ...data, periodHistory: [first, saved('closing', '2026-08-28', 777.77)] }), '2026-08-14 +$777.77', what + ', with its close');
+      await same(data, what);
+      await same({ ...data, periodHistory: [first] }, what + ', with the opening row');
+      await same({ ...data, periodHistory: [first, sameDay] }, what + ', with a row of the reading\'s own day');
+      const closed = { ...data, periodHistory: [first, saved('closing', '2026-08-28', 777.77)] };
+      assert.equal(await surplusOf(closed, '2026-08-14'), 777.77, what + ', its close to the cent');
+      assert.equal(await of(closed), '2026-08-14 ' + inDollars(777.77, true), what + ', with its close');
     }
   },
   // Friday's balances stand until Monday. Sunday is the first day they are two days old.
@@ -407,11 +420,13 @@ const CASES = {
     const close = { ...saved.content, revisionId: 'close' }, correction = { ...kept[0], revisionId: 'correction' };
     const empty = Live.withoutCompleteRefresh(Live.failedOverlay(later.data, 'provider-unavailable', { quiet: true })), full = Live.fromObservation(later).data;
     const text = (page, start) => { page.selectPeriod(start); return page.blockHtml('waterfall').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '); };
-    for (const [rows, printed] of [[[close], '+$87.65'], [[close, correction], '+$55.50']]) {
+    for (const [rows, amount] of [[[close], 87.65], [[close, correction], 55.5]]) {
+      const printed = inDollars(amount, true);
       const periodHistory = await Read.earlierCloses(store, rows), ordinary = { ...full, periodHistory }, without = { ...empty, periodHistory };
       delete ordinary.liveOverlay.currentPeriodActuals; // only the saved rows speak, not a reading that is newer than they are
       const own = list => list.find(row => row.startsWith(START));
       const today = PAYDAY; // the period has just ended
+      assert.deepEqual([await surplusOf(ordinary, START), await surplusOf(without, START, today)], [amount, amount], 'both pages, to the cent');
       assert.equal(own(await buttons(ordinary)), START + ' ' + printed, 'the ordinary page');
       const list = await buttons(without, today);
       assert.equal(own(list), START + ' ' + printed, 'without a picture: ' + list.join(', '));

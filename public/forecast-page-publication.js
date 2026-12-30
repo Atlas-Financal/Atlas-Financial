@@ -366,8 +366,8 @@
     }
     for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
       if (!view || typeof view !== 'object') continue;
-      const bills = stackBills(view);
-      publishStackBillParts(view, bills);
+      const bills = stackBills(view, asOf, opts);
+      publishStackBillParts(view, bills, asOf, opts);
       stackBillsPaid(view, bills);
       // The view's one card-target publication (desk ruling (E)): built in the period loop; a view composed after it (a
       // saved close) gets its lines here, from its own bills split, for display only (its remainder is the saved one).
@@ -872,7 +872,7 @@
       const closedBudget = savedBudgetFigures(view, opts);
       const budgetRows = budgetListRows(view);
       const categoryOverage = currentBudgetOverage(view, surplus, budgetRows);
-      const unsortedShown = withUnsortedPostedCash(view, budgetRows); // CORE1-r4 R14 (B2b)
+      const unsortedShown = withUnsortedPostedCash(view, budgetRows, surplus); // CORE1-r4 R14 (B2b)
       // Show only the category estimate. It is never the cash hold, a
       // transfer, a saved term or a substitute for a confirmed deduction.
       let budgetEstimate = null;
@@ -905,7 +905,7 @@
       // and every other period keeps its Credit exactly as before.
       const creditShown = view.role === 'active' && !view.capturedClose && credit && Array.isArray(credit.lines)
         && typeof CardPeriodMovement.publishCreditRows === 'function' ? CardPeriodMovement.publishCreditRows(credit, unidentifiedPaymentCents(credit, true))
-        : view.capturedClose ? closedCredit(view, credit, opts, plan) : credit;
+        : view.capturedClose ? CardPeriodMovement.cardPaymentsOnly(closedCredit(view, credit, opts, plan)) : credit;
       view.stackSummary = Object.assign(view.stackSummary || {},
         dated ? { savingsAtBalance: dated } : {},
         closedBudget ? { closedBudget } : {},
@@ -921,6 +921,11 @@
         const held = Number(view.pendingSpendHeldAhead), shown = view.stackSummary.surplus;
         shown.amount = Math.round((shown.amount - held) * 100) / 100;
         if (shown.terms) shown.terms = { ...shown.terms, pendingSpendAhead: held };
+      }
+      // For the page's Credit line alone: where Surplus also takes off card payments no card is known for, all it takes off for Credit.
+      const taken = view.stackSummary.surplus;
+      if (Number.isFinite(taken?.terms?.credit) && taken.unassignedPayments > 0) {
+        view.stackSummary.surplusCredit = { amount: (stackCents(taken.terms.credit) + stackCents(taken.unassignedPayments)) / 100 };
       }
     }
     return result;
@@ -1918,7 +1923,7 @@
     return evidence === 'posted-differs' && row.displayAmountBasis === 'posted-actual' && typeof row.actual === 'number'
       && Number.isFinite(row.actual) && Math.round(Math.abs(row.actual) * 100) === cents;
   }
-  function publishStackBillParts(view, bills) {
+  function publishStackBillParts(view, bills, asOf, opts) {
     const rows = Array.isArray(view.bills) ? view.bills : [];
     for (const row of rows) if (row && typeof row === 'object') for (const key of STACK_BILL_MARKS) delete row[key];
     const parts = periodBillLoadPartsByPeriod.get(view);
@@ -1927,25 +1932,33 @@
         || (parts.localBillsOnly && (view.role !== 'active' || view.capturedClose || view.operatingPlanUnavailable))) return;
     const own = new Set(rows);
     if (!parts.rows.every(mark => own.has(mark.row))) return;
-    for (const mark of parts.rows) markStackBillPart(mark);
+    for (const mark of parts.rows) markStackBillPart(mark, asOf, opts);
   }
-  function markStackBillPart(mark) {
+  // A bill the bank took in pieces from more than one account, all posted, together exactly the plan: paid, as one posted payment
+  // of the plan is. Never one paid from a single account, such as a card's early payment, which keeps its own rule. Only the check: the counted amount is the plan either way, and its trust stays the plan's.
+  function paidFromTwoAccounts(row, cents, asOf, opts) {
+    return row.status === 'PAID' && row.settlement === 'represented' && row.displayAmountBasis === 'unconfirmed-actual'
+      && row.settlementBasis == null && cents === stackBillPlannedCents(row) && stackCents(Math.abs(row.actual)) === cents
+      && lookup.budgetBillPostedLink(row, asOf, opts, 'several') !== null; // the module that owns it loads later
+  }
+  function markStackBillPart(mark, asOf, opts) {
     mark.row.stackBillPart = mark.part;
     if (mark.cents == null) return;
     mark.row.stackBillAmount = mark.cents / 100;
     if (mark.part === 'cardMinimum') mark.row.stackBillDebtId = mark.debtId;
-    const evidence = stackBillPaymentEvidence(mark.row, mark.cents);
+    const seen = stackBillPaymentEvidence(mark.row, mark.cents);
+    const pieces = seen === 'pending' && paidFromTwoAccounts(mark.row, mark.cents, asOf, opts), evidence = pieces ? 'posted-equal' : seen;
     mark.row.stackBillPaymentEvidence = evidence;
     mark.row.stackBillPaid = stackBillPaidEvidence(evidence) || stackBillPostedOffPlanPaid(mark.row, evidence, mark.cents);
     // A tied pending payment is never more certain than estimated, nor than the plan it is counted at.
     const plan = billScheduleDisplayTrust(mark.row);
     const trust = evidence === 'pending-tied' || evidence === 'sorted-pending' || evidence === 'pending-category'
       ? (plan == null || plan === 'calculated' ? 'estimated' : plan)
-      : mark.row.stackBillPaid ? mark.row.displayAmountTrust : billScheduleDisplayTrust(mark.row);
+      : mark.row.stackBillPaid && !pieces ? mark.row.displayAmountTrust : billScheduleDisplayTrust(mark.row);
     // Never more certain than the row's own word: no word stays no word.
     if (trust != null) mark.row.stackBillAmountTrust = trust;
   }
-  function minimumGapBillRows(view, parts) {
+  function minimumGapBillRows(view, parts, asOf, opts) {
     const marks = new Map(parts.rows.filter(mark => mark.part === 'other').map(mark => [mark.row, mark]));
     const rows = [];
     for (const source of view.bills || []) {
@@ -1953,7 +1966,7 @@
       if (!mark) continue;
       // The Budget renderer gets its own copy. Canonical row marks also feed the assistant.
       const row = { ...source };
-      markStackBillPart({ ...mark, row });
+      markStackBillPart({ ...mark, row }, asOf, opts);
       rows.push(row);
     }
     return rows;
@@ -2002,7 +2015,7 @@
     const paidTrust = incomplete ? 'estimated' : trust;
     Object.assign(bills, { paid: cents / 100, paidTrust });
   }
-  function stackBills(view) {
+  function stackBills(view, asOf, opts) {
     const parts = periodBillLoadPartsByPeriod.get(view);
     const total = view.periodBillLoad;
     const { mortgage, cardMinimums, other } = parts || {};
@@ -2011,7 +2024,7 @@
         + stackCents(other) === stackCents(total);
     if (!sums) return { mortgage: null, cardMinimums: null, other: null, trust: 'unavailable',
       ...(parts?.minimumGapDisplay && !view.capturedClose && !view.operatingPlanUnavailable
-        ? { minimumGapDisplay: { ...parts.minimumGapDisplay, rows: minimumGapBillRows(view, parts) } } : {}),
+        ? { minimumGapDisplay: { ...parts.minimumGapDisplay, rows: minimumGapBillRows(view, parts, asOf, opts) } } : {}),
       reason: !parts && isStackFigure(total) && view.operatingPlanUnavailable !== true ? STACK_BILLS_UNSPLIT : STACK_BILLS_UNAVAILABLE };
     return {
       mortgage,
@@ -2308,7 +2321,10 @@
   // per debit, in Other spending (the ledger payee, else "Transfer"; its date and amount). Display only: Other's hold grows by
   // exactly the residual (reserved in full, never absorbed by a target's room), so the rows' holds sum to the folded term. Only
   // where Stack folds it (a figure hold, no captured close, the held total a figure) and the debits sum to the residual exactly.
-  function withUnsortedPostedCash(view, displayRows) {
+  // A finished period whose Budget term is not folded prints the hold itself at the top (stack-waterfall.js). Its list and head hold the
+  // same, one Budget total on the page: the debit, a move to the line of credit or between two own accounts, is no spending of it.
+  function withUnsortedPostedCash(view, displayRows, surplus) {
+    if (view.role !== 'active' && !isStackFigure(surplus?.terms?.household) && !isStackFigure(surplus?.budgetReserve)) return null;
     const held = view.heldOutflowsToConfirm;
     const refs = held?.unexplainedPostedRefs;
     if (!Array.isArray(refs) || !refs.length || view.capturedClose || !isStackFigure(view.budgetHold)
@@ -2749,10 +2765,15 @@
   // The final, uniquely joined current counted receipts: the observer's candidate list intersected, through the same selection and
   // join the published list uses, with the current period's Other income line (its list published). Only these entries may be
   // delivered; a held, unmatched, duplicated or uncounted candidate is dropped before anything is served.
-  function otherIncomeReceiptScope(result, list) {
+  // `finished`: the same selection for the periods that are over and not read from a saved close. Their list carries the receipt's id
+  // (stackIncome), and the page alone puts the name to it: no name of theirs is an input to Forecast.
+  function otherIncomeReceiptScope(result, list, finished = false) {
+    const views = (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : []).filter(Boolean);
+    if (finished) return views.filter(view => view.lookback === true && !view.capturedClose).flatMap(view => receiptScopeOf(view, list));
+    return receiptScopeOf(views.find(view => view.timelineRole === 'current' || view.role === 'active'), list);
+  }
+  function receiptScopeOf(view, list) {
     const projection = receiptProjection(list);
-    const view = (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])
-      .find(candidate => candidate && (candidate.timelineRole === 'current' || candidate.role === 'active'));
     const other = view && view.stackSummary && view.stackSummary.income && view.stackSummary.income.other;
     if (!other || !Array.isArray(other.items)) return [];
     const rows = (Array.isArray(view.income) ? view.income : []).filter(row => incomeLineOf(row) === 'other');
@@ -2844,6 +2865,7 @@
           date: typeof row.date === 'string' ? row.date : null,
           ...(name ? { name } : {}),
           ...(note ? { note } : {}),
+          ...(!name && !note && !held && view.lookback === true && receiptTxId(row) ? { receiptId: receiptTxId(row) } : {}),
           counted: held ? null : roundCent(calendarIncomeContribution(row)),
           ...(held ? { toConfirm: true } : {}),
         };
@@ -3045,7 +3067,8 @@
     // Or a posted payment of another amount that the Bills figures count as it was paid (stackBillPostedOffPlanPaid), which
     // the Bills card checks, so the sheet checks it too. A pending payment that pays its bill (OD-089) reads as a posted one.
     const pendingPaid = row.stackBillPaid === true && row.stackBillPaymentEvidence === 'sorted-pending';
-    const paidConfirmed = pendingPaid || row.paidState === 'paid' && basis === 'posted-actual' && amount !== null
+    const pieces = basis === 'unconfirmed-actual' && row.stackBillPaid === true && row.stackBillPaymentEvidence === 'posted-equal'; // paidFromTwoAccounts
+    const paidConfirmed = pendingPaid || pieces || row.paidState === 'paid' && basis === 'posted-actual' && amount !== null
       && (Math.round(amount * 100) === stackBillPlannedCents(row) || row.billPaymentVerified === true
         || (row.stackBillPaid === true && row.stackBillPaymentEvidence === 'posted-differs'));
     return { date: row.date, amount, amountBasis: actual ? basis : 'schedule', trust, paidState: row.paidState,

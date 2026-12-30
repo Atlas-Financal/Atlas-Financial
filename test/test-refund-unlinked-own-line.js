@@ -56,7 +56,7 @@ test('A standalone refund nets into its category and raises Surplus', async () =
   ok(s.category('restaurants') && near(s.category('restaurants').spent, 35), 'Restaurants spent nets to 60 - 25 = 35',
     String(s.category('restaurants') && s.category('restaurants').spent));
   assertRefundCategory(s, 'restaurants', {
-    spent: 35, headline: '$35', transactions: [['', '−$25'], ['Invented diner', '$60']],
+    spent: 35, headline: '$35', transactions: [['Invented diner', '−$25'], ['Invented diner', '$60']],
   });
   const other = (s.period.householdBudget || []).find(b => b && b.otherSpending);
   ok(!other || !(other.recon || []).some(t => t.amount === -25), 'the refund is not in Other spending');
@@ -81,7 +81,7 @@ test('A standalone refund larger than the category spending never pushes Spent b
   ok(surplus(big) === surplus(exact) && surplus(big) <= surplus(none), 'Surplus is the same as the exact-refund world and not above the no-spending world',
     JSON.stringify([surplus(big), surplus(exact), surplus(none)]));
   // The sheet lists the 20 purchase and only the 20 of the refund that undoes it (the lines sum to the printed 0).
-  assertRefundCategory(big, 'restaurants', { spent: 0, headline: '$0', transactions: [['', '−$20'], ['Invented diner', '$20']] });
+  assertRefundCategory(big, 'restaurants', { spent: 0, headline: '$0', transactions: [['Invented diner', '−$20'], ['Invented diner', '$20']] });
 });
 
 test('A ledger-linked refund with a proved original nets as before', async () => {
@@ -89,13 +89,13 @@ test('A ledger-linked refund with a proved original nets as before', async () =>
   ok(s.category('restaurants') && near(s.category('restaurants').spent, 35), 'Restaurants spent 60 − 25 = 35',
     String(s.category('restaurants') && s.category('restaurants').spent));
   assertRefundCategory(s, 'restaurants', {
-    spent: 35, headline: '$35', transactions: [['', '−$25'], ['Invented diner', '$60']],
+    spent: 35, headline: '$35', transactions: [['Invented diner', '−$25'], ['Invented diner', '$60']],
   });
   ok(!s.period.unlinkedRefunds, 'nothing is listed as unlinked');
 
   const cents = await run(linkedPair(60.49, 25.19));
   assertRefundCategory(cents, 'restaurants', {
-    spent: 35.30, headline: '$35', transactions: [['', '−$25.19'], ['Invented diner', '$60.49']],
+    spent: 35.30, headline: '$35', transactions: [['Invented diner', '−$25.19'], ['Invented diner', '$60.49']],
   });
 });
 
@@ -138,10 +138,10 @@ test('Two standalone refunds each net into their own category; the same figures 
   ok(near(s.category('restaurants').spent, 35) && near(s.category('groceries').spent, 33), 'each category nets its own refund: 35 and 33');
   const linked = await run([...linkedPair(60, 25), ...linkedPair(40, 7, 'Groceries')]);
   assertRefundCategory(linked, 'restaurants', {
-    spent: 35, headline: '$35', transactions: [['', '−$25'], ['Invented diner', '$60']],
+    spent: 35, headline: '$35', transactions: [['Invented diner', '−$25'], ['Invented diner', '$60']],
   });
   assertRefundCategory(linked, 'groceries', {
-    spent: 33, headline: '$33', transactions: [['', '−$7'], ['Invented diner', '$40']],
+    spent: 33, headline: '$33', transactions: [['Invented diner', '−$7'], ['Invented diner', '$40']],
   });
   const hold = p => (p.householdBudget || []).reduce((sum, b) => sum + (Number(b && b.hold) || 0), 0);
   ok(hold(s.period) === hold(linked.period), 'netted standalone and linked refunds give the same household hold',

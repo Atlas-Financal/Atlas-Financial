@@ -7,7 +7,7 @@
  * line on every row, and with other notes.
  *
  *   1. the table of the issue, on a category with a Budget row and on one without;
- *   2. every purchase on every Budget list shows its item text, every refund what it showed without one;
+ *   2. every purchase and every refund on every Budget list shows its item text, a refund without one who sent it;
  *   3. apart from that text the packet, every figure and every row's class are the same;
  *   4. of the notes only the item text is ever published;
  *
@@ -87,7 +87,8 @@ async function table() {
 
 // The one thing that may differ: the item text, on a packet or list row, and the name a card's list prints from it.
 const without = value => JSON.stringify(value, function (key, v) {
-  return key === 'displayedNote' || key === 'displayName' || key === 'itemNamed' || (key === 'name' && 'direction' in this) || (key === 'name' && 'kind' in this) ? undefined : v;
+  return key === 'displayedNote' || key === 'displayName' || key === 'itemNamed' || key === 'refundName' || (key === 'name' && 'direction' in this) || (key === 'name' && 'kind' in this)
+    || (key === 'label' && 'direction' in this) ? undefined : v;
 });
 
 async function everywhere(people) {
@@ -110,7 +111,7 @@ async function everywhere(people) {
   };
   const plain = await build(() => null);
   const item = await build(i => (i % 2 ? 'item: ' : 'PayPal: ') + 'Thing ' + i + ' (receipt 2031-03-05)\nHIDDENLINE');
-  const other = await build(i => ['HIDDEN ' + i, 'gift item: HIDDEN ' + i, 'HIDDENLINE\nitem: HIDDEN', 'paid with PayPal: HIDDEN'][i % 4]);
+  const other = await build(i => ['HIDDEN ' + i, 'gift item: HIDDEN ' + i, 'HIDDENLINE\nitems: HIDDEN', 'paid with PayPal: HIDDEN'][i % 4]);
 
   const purchases = item.lines.filter(line => !line.amount.startsWith('−'));
   assert.ok(purchases.length > 50 && new Set(purchases.map(line => line.row)).size === (people ? 6 : 4), 'every Budget list is read');
@@ -120,7 +121,9 @@ async function everywhere(people) {
   }
   const refunds = lines => lines.filter(line => line.amount.startsWith('−'));
   assert.ok(refunds(item.lines).length > 5);
-  assert.deepEqual(refunds(item.lines), refunds(plain.lines));
+  // Money back says who sent it: the item text of its note, else the payee.
+  const numbers = (lines, word) => refunds(lines).map(line => { assert.match(line.name, new RegExp('^' + word + ' \\d+$'), line.row); return line.name.slice(word.length); });
+  assert.deepEqual(numbers(item.lines, 'Thing'), numbers(plain.lines, 'Shop'));
   assert.deepEqual(item.lines.map(line => [line.row, line.amount]), plain.lines.map(line => [line.row, line.amount]));
 
   assert.equal(without(item.packet), without(plain.packet), 'the packet differs in the item text only');

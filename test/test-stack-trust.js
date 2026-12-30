@@ -126,7 +126,7 @@ console.log('2. waterfall, an actual period with mixed trust');
 {
   const { fns } = load();
   const html = waterfall(fns, context(view('actual')));
-  ok(estSources(html) === '' && allSources(html).split(',').length === 14,
+  ok(estSources(html) === '' && allSources(html).split(',').length === 13,
     'Amanda, Total income, Budget and the Surplus (published estimated) draw like every other row', estSources(html));
 }
 
@@ -134,7 +134,7 @@ console.log('3. waterfall, a projected period');
 {
   const { fns } = load();
   const html = waterfall(fns, context(view('projected')));
-  ok(estSources(html) === '' && allSources(html).split(',').length === 14, 'no printed figure is drawn differently in a projected period', estSources(html));
+  ok(estSources(html) === '' && allSources(html).split(',').length === 13, 'no printed figure is drawn differently in a projected period', estSources(html));
 }
 
 console.log('4. credit card and its sheet (the design\'s "X / minimum"): estimated fields draw plain');
