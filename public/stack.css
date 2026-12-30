@@ -41,7 +41,12 @@ html.stack-view .stack-root .stack-sheet-close:focus-visible { outline-color: va
  * for a screen reader only. */
 html.stack-view .stack-top { margin: 0 -8px -8px; position: relative; display: flex; align-items: center; min-height: 44px; }
 html.stack-view .stack-top h1 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-html.stack-view .stack-updated { flex: 1; min-width: 0; margin-left: -4px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+html.stack-view .stack-updated { flex: 1; min-width: 0; margin-left: -4px; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Large text in Safari makes the page narrower than any phone: the dates of the period stay in one piece. */
+@media (max-width: 339px) {
+  html.stack-view .stack-period-head { flex-wrap: wrap; }
+  html.stack-view .stack-period-range { white-space: nowrap; }
+}
 html.stack-view [data-boot-notice][data-force-refresh].is-loading {
   font-size: 1rem; color: #f4f3ef; text-shadow: 0 1px 4px #070a17, 0 1px 8px #070a17;
 }
@@ -200,6 +205,10 @@ html.stack-view .stack-retry p { margin: 0 0 20px; font-size: 15px; line-height:
 html.stack-view .stack-retry button { font: inherit; font-weight: 700; padding: 12px 28px; border-radius: 999px; border: 0;
   background: var(--stack-ink); color: var(--stack-bg); cursor: pointer; }
 html.stack-view .stack-retry button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+/* A finger on the chat's writing bar (money-bot.css draws it) does not take the page behind it along. Sideways stays: a long
+ * message is moved in its field. */
+html.stack-view #money-stage #money-bar, html.stack-view #money-stage #money-bar * { touch-action: pan-x pinch-zoom; }
 
 /* The page column, the cash-details panel and its info button. These rules were in the previous page's stylesheets
  * (budget-blend.css, budget-polish.css, budget-surface.css) and are what the Stack page used from them; moved here when
