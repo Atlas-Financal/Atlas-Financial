@@ -1552,6 +1552,15 @@
     // of a movement, so equal amounts are NOT required to establish rivalry.
     // Equality is required only when finally admitting the one native debit.
     const allLinks = new Map([...(tagged?.links || []), ...(publication?.links || [])].map(link => [link.ref, link]));
+    // The exact native tag may prove the occurrence without a confirmed pool
+    // anchor. An unresolved legacy publication must not discard that proof.
+    // Keep the configured (possibly wider) rival window, and do not override
+    // a conflicting resolved occurrence or accept an unproved tag identity.
+    for (const tag of tagged?.links || []) {
+      const link = allLinks.get(tag.ref);
+      if (tag.status === 'linked' && tag.history === 'complete' && tag.occurrenceKey
+          && link?.status !== 'linked') allLinks.set(tag.ref, { ...link, occurrenceKey: tag.occurrenceKey });
+    }
     const poolAccounts = new Set(config.pools.map(pool => pool.accountId));
     const claims = new Map();
     const inside = (link, date) => savingsDate(date) && date >= link.effectiveFrom

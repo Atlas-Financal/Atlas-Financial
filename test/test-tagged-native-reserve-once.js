@@ -37,13 +37,21 @@ for (const kind of ['yearly-bill','budget-reserve']) {
   {name:kind+' existing no move',goals:only,rows:[charge(g)],extra:600},
   {name:kind+' existing move day after',goals:only,rows:[charge(g),...move('2027-01-15')],extra:0});
 }
+// JOB54: an exact tag proves the native identity independently of an
+// unconfirmed anchor. A genuinely unresolved tag never supplies that proof.
+const anchorBill={...goals[0],kind:'yearly-bill'};
+cases.push(
+ {name:'JOB54 confirmed tag despite unconfirmed anchor',unconfirmedAnchor:true,goals:[anchorBill],rows:[charge(anchorBill),...move('2027-01-15')],extra:0},
+ {name:'JOB54 unresolved tag and unconfirmed anchor',unconfirmedAnchor:true,unresolvedTag:true,goals:[anchorBill],rows:[charge(anchorBill),...move('2027-01-15')],extra:600},
+ {name:'JOB54 two payments one move despite unconfirmed anchor',unconfirmedAnchor:true,goals:[anchorBill],rows:[charge(anchorBill),...move('2027-01-15'),{...charge(anchorBill),date:'2027-01-16'}],extra:1200},
+);
 function world(c,day){const w=H.baseWorld(day);w.income=[{...w.income[0],anchor:START,amount:2000}];w.savingsPool={};w.accounts.find(a=>a.id==='savings').value=5000;w.accounts.find(a=>a.id==='chequing-a').value=5000;
  w.budget=[{...w.budget[0],plannedPayday:400},...c.goals.filter(g=>!g.kind||g.kind==='budget-reserve').map(g=>({id:g.id,label:'Invented '+g.id,class:'reserve',plannedAmount:600,planningDate:g.date,confidence:'confirmed',from:[]}))];
  w.bills=c.goals.filter(g=>g.kind==='yearly-bill').map(g=>({id:g.id,label:'Invented '+g.id,amount:600,frequency:'yearly',month:1,day:Number(g.date.slice(-2)),firstDue:g.date,jointCash:false,confidence:'confirmed'}));
  w.commitments=c.goals.filter(g=>['commitment','group'].includes(g.kind)).map(g=>({id:g.kind==='group'?g.id+'-member':g.id,label:'Invented '+g.id,date:g.date,amount:600,confidence:'confirmed',sinkingFund:true,...(g.kind==='group'?{group:g.id}: {})}));
  w.groups=c.goals.filter(g=>g.kind==='group').map(g=>({id:g.id,label:'Invented '+g.id}));
- w.tags=c.goals.map(g=>({id:g.tag,name:'Invented '+g.id}));w.links=c.goals.map(g=>({tagId:g.tag,goalRef:{kind:g.kind||'budget-reserve',id:g.id},occurrenceDate:g.date,effectiveFrom:g.from,effectiveThrough:g.through}));
- w.planPatch=p=>{p.savingsEarmarks.pools[0].goalRefs=c.goals.map(g=>({kind:g.kind||'budget-reserve',id:g.id}));};
+ w.tags=c.goals.map(g=>({id:g.tag,name:'Invented '+g.id}));w.links=c.goals.map(g=>({tagId:g.tag,goalRef:{kind:g.kind||'budget-reserve',id:g.id},occurrenceDate:c.unresolvedTag?'2027-01-10':g.date,effectiveFrom:g.from,effectiveThrough:g.through}));
+ w.planPatch=p=>{p.savingsEarmarks.pools[0].goalRefs=c.goals.map(g=>({kind:g.kind||'budget-reserve',id:g.id}));if(c.unconfirmedAnchor)p.savingsEarmarks.history=[];};
  w.windowStart='2026-12-25';
  const salary=date=>({date,amount:-2000,account:'chequing-a',payee:'Invented employer',category:'Payroll'});
  w.transactions=[salary('2026-12-25'),salary(START),{date:START,amount:150,account:'chequing-b',payee:'Invented groceries',category:'Groceries'},...c.rows,salary(NEXT)].filter(row=>row.date<=day).map((row,i)=>H.lm({id:960000+i,...row}));
