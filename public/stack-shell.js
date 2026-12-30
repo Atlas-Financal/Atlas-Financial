@@ -168,7 +168,8 @@ try {
   }
   StackBlocks.rangeLabel = rangeLabel; // the sheets' kicker reads the same range
   const state = { ready: false, data: null, periods: null, recommendation: null,
-    selectedPeriodKey: null, chose: false, settlementFacts: null, savedBudgetClose: null, heldPaydayKey: null, undatedRefresh: false, undatedFollowedNow: false };
+    selectedPeriodKey: null, chose: false, settlementFacts: null, savedBudgetClose: null, heldPaydayKey: null, undatedRefresh: false, undatedFollowedNow: false,
+    arrivedOn: null }; // the household's day on which `data` came onto this page
   // The page's one question to Forecast, and a fingerprint of everything in it: the plan, the day, the readings and the saved periods.
   // The server puts the same question ahead of time and names its answer by it (scripts/page-answer.js).
   StackBlocks.question = (forecast, d, periods, settlementEvidence = null) => {
@@ -227,11 +228,11 @@ try {
     ? state.recommendation.payPeriodViews.filter(v => v && typeof v.start === 'string') : []);
   const keyOf = view => view.start;
   const currentKey = (list = views()) => state.heldPaydayKey || list.find(v => v.role === 'active')?.start;
-  // #2721. The period the household's day (app.js) is in. On a page left open over midnight on payday that is the next one, and only the labels
-  // move to it: every figure stays the one of the reading, and so does the period that is shown.
+  // #2721. On a page left open over midnight on payday the labels go over to the period the household's day (app.js) is in. Only they do: every
+  // figure stays the one of the reading, and so does the period that is shown.
   function todayKey(list = views()) {
-    const key = currentKey(list), day = typeof householdDayNow === 'function' ? householdDayNow() : null;
-    const over = day && list.some(v => keyOf(v) === key && v.end < day);
+    const key = currentKey(list), day = today();
+    const over = day && state.arrivedOn && day > state.arrivedOn && list.some(v => keyOf(v) === key && v.end < day);
     return (over && list.find(v => v.start <= day && day <= v.end)?.start) || key;
   }
   // A completed period whose saved close could not be read (Forecast's savedHistoryUnavailable marker, and no saved
@@ -339,8 +340,8 @@ try {
     return { ...only(ran, key => !ofRunning(key)), openingKnown: false, role: 'past', timelineRole: 'past', householdBudget: spent(ran.householdBudget),
       ...only(over, key => ENDED_KEYS.includes(key)), bills, stackSummary: stacks };
   }
-  // #2557. What a finished period shows before a reading from after its last day is not its last word: it says the day of its reading and is tagged
-  // no stronger than estimated, as a figure kept from a last reading does (stack-waterfall.js), and its lines stay.
+  // #2557. What a finished period shows before a reading from after its last day is not its last word: it is tagged no stronger than estimated,
+  // with the day of its reading. The page prints no note of it (the owner wants none there), and its lines stay.
   function untilRead(view, day) {
     const surplus = view.stackSummary?.surplus;
     return surplusOf(view) === null || surplus.basis === 'last-recorded-snapshot' ? view
@@ -621,7 +622,7 @@ try {
       state.chose = !!chip;
       returnTo = null;
       // Kept for a reload unless the page opens there by itself: the current period is a choice too while a saved close is shown.
-      visit({ period: key !== todayKey() || state.savedBudgetClose ? key : undefined });
+      visit({ period: key !== currentKey() || state.savedBudgetClose ? key : undefined });
       if (key !== state.selectedPeriodKey) state.selectedPeriodKey = key;
       renderAll();
       const pressed = el.querySelector(`[data-stack-period="${CSS.escape(key)}"]`);
@@ -1326,6 +1327,7 @@ try {
       && d?.liveOverlay?.applied === true;
     state.undatedRefresh = state.undatedFollowedNow = false;
     d = onPayday(d);
+    if (d !== state.data) state.arrivedOn = today();
     state.data = d;
     state.periods = periods;
     // The same settlement gate the current page applies first (plan.js planSettlementOutcome, ATLAS-080):
