@@ -56,11 +56,13 @@ test('one payment, two parts and a lower bill read as before', () => {
   assert.deepEqual(read([paid(ONE, 60, 'note')]), [740, 940], 'a lower bill is paid, nothing left');
 });
 
-test('no tie on the second payment, or money back: as before', () => {
+test('no tie on the second payment: as before; one of them given back: paid once', () => {
   assert.deepEqual(read([paid(ONE, 120, 'note'), paid(TWO, 120)]), [680, 760], 'no tie');
   assert.deepEqual(read([paid(ONE, 120), paid(TWO, 120)]), [680, 760], 'no tie on either');
   const back = { account: 'chequing-a', amount: -120, date: '2026-10-31', category: 'Utilities', payee: PAYEE };
-  assert.deepEqual(read([paid(ONE, 120, 'note'), paid(TWO, 120, 'note'), back]), [680, 760], 'one of them returned');
+  // RE-POINT (one rule for money that comes back): the second 120 came off once and comes back once, as with one payment: 1,000 - 120 = 880 once over.
+  // It read 760, 120 too low.
+  assert.deepEqual(read([paid(ONE, 120, 'note'), paid(TWO, 120, 'note'), back]), [680, 880], 'one of them returned');
 });
 
 test('a tied second payment counts while it is still pending, as it will once posted', () => {

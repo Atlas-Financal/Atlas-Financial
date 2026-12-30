@@ -14,8 +14,9 @@ const CODE = 'coverage-payment-or-credit-purpose-unconfirmed';
 const purchase = ['card', 80, null, 'purchase'];
 const secondPurchase = ['card2', 40, null, 'purchase'];
 // A refund-category credit (a merchant-style credit). `group` flips only the group flag (and the row id a group parent carries).
+// RE-POINT (#1706): a pending one comes from another store, because the purchase's own shop would say what the credit is.
 const credit = (account, { group = false, pending = false } = {}) => [account, -30, null, 'refund',
-  { ...(pending ? { is_pending: true } : {}), ...(group ? { id: 880201, is_group_parent: true } : {}) }];
+  { ...(pending ? { is_pending: true, payee: 'Another Store', original_name: 'ANOTHER STORE' } : {}), ...(group ? { id: 880201, is_group_parent: true } : {}) }];
 // A native group that proves its refund: a parent, the original purchase and the refund inside it.
 const provedGroup = (pending = false) => [
   ['card', 50, null, 'purchase', { id: 991000, is_group_parent: true }],

@@ -596,6 +596,8 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
     providerTransactionId: String(raw.id),
     providerAccountId: accountId != null ? String(accountId) : null,
     date: raw.date || null,
+    // When Lunch Money first listed the row. Internal; the served row carries it only after its pay period (firstListedAt).
+    ...(typeof raw.created_at === 'string' && Number.isFinite(Date.parse(raw.created_at)) ? { createdAt: new Date(raw.created_at).toISOString() } : {}),
     amount: lunchMoneyDebitAmount(raw.amount),
     currency: typeof raw.currency === 'string' ? raw.currency.trim().toLowerCase() : null,
     payee: raw.payee || null,
@@ -606,7 +608,13 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
     // A4a: bare tag IDs (tags: [501]) resolve through resolveRawTags too.
     ...(opts?.savingsLinks ? { tagIds: [...new Set([...(Array.isArray(raw.tag_ids) ? raw.tag_ids : []),
       ...(Array.isArray(raw.tags) ? (resolveRawTags({ tags: raw.tags }, null) || []).map(tag => tag && tag.id) : [])]
-      .filter(id => isTrustworthyTransactionId(id)).map(String))] } : {}),
+      .filter(id => isTrustworthyTransactionId(id)).map(String))],
+      // #2536: the tag ids of each member a group line carries inside it; null when they were not sent, or when the member's
+      // category is income or kept out of totals or Budget, so it is no purchase or return.
+      ...((raw.is_group_parent === true || raw.is_group === true) && Array.isArray(raw.children) ? { groupChildTagIds: raw.children.map(child => {
+        const own = child && categoriesById?.get(String(child.category_id));
+        return Array.isArray(child?.tag_ids) && !own?.isIncome && !own?.excludeFromTotals && !own?.excludeFromBudget ? child.tag_ids.map(String) : null;
+      }) } : {}) } : {}),
     externalId: raw.external_id || raw.externalId || null,
     pendingTransactionId: raw.pending_transaction_id || raw.pendingTransactionId || null,
     plaidId: raw.plaid_id || raw.plaidId || null,
@@ -7344,6 +7352,20 @@ function withEarlierBenefitDeposits(payload, plan, accountMap) {
   return early.length ? { ...payload, transactions: early.concat(payload.transactions) } : payload;
 }
 
+// A group in the ledger ties money back to its purchase, also to one from before the read's first day. Of a group with money back in the read, the
+// header and the posted members from before that day join the reading from the 200-day history of the same refresh, as above: the running and the
+// finished period then judge the same return by the same rows. An incomplete history adds nothing.
+function withEarlierGroupMembers(payload) {
+  const start = payload?.transactionWindow?.startDate, { transactions, transactionWindow: window } = payload?.amountHistory || {};
+  if (!start || !Array.isArray(payload.transactions) || !Array.isArray(transactions) || window?.complete !== true || window.truncated === true || window.hasMore === true) return payload;
+  const back = raw => Number(raw?.amount) < 0 && raw.is_pending !== true, read = new Set(payload.transactions.map(raw => String(raw?.id)));
+  const groups = new Set(payload.transactions.flatMap(raw => (raw?.group_parent_id != null && back(raw) ? [String(raw.group_parent_id)]
+    : raw?.is_group_parent === true && Array.isArray(raw.children) && raw.children.some(back) ? [String(raw.id)] : [])));
+  const early = groups.size ? transactions.filter(raw => raw?.date < start && raw.is_pending === false && !read.has(String(raw.id))
+    && (groups.has(String(raw.id)) || raw.group_parent_id != null && groups.has(String(raw.group_parent_id)))) : [];
+  return early.length ? { ...payload, transactions: early.concat(payload.transactions) } : payload;
+}
+
 function postedHistoryDaysForCarriedSettlement(opts) {
   const now = opts && opts.now;
   const ordinary = CURRENT_STATE_HISTORY_DAYS;
@@ -9404,6 +9426,14 @@ function linkAnnualFeeCredits(packet, source, localId, plan) {
   }
 }
 
+// Money that left a cash account in a pay period, or came back to it, and that the ledger listed only after that period had ended: the time it was listed.
+// The period may have been saved without it. Every other row keeps its shape.
+function firstListedAt(tx, amount, mapping, plan) {
+  if (!tx.createdAt || tx.pending !== false || !amount || atlasAccountRole(mapping) !== 'household-cash') return {};
+  const day = Forecast.financialDate(tx.createdAt), end = day > tx.date && Forecast.spendingCycle(plan, tx.date)?.end;
+  return end && day > end ? { firstListedAt: tx.createdAt } : {};
+}
+
 function cardCoverageReference(tx, excess = false) {
   if (!tx || !tx.providerAccountId || !tx.providerTransactionId) return null;
   const native = plaidPendingTransactionIdOf(tx) || plaidTransactionIdOf(tx);
@@ -10697,6 +10727,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       coverageRef: cardCoverageReference(tx),
       date: tx.date,
       amount,
+      ...firstListedAt(tx, amount, mapping, opts.plan),
       currency: tx.currency || null,
       coverageCurrencyConflict: tx.coverageCurrencyConflict === true,
       pending: tx.pending === true,
@@ -11396,6 +11427,48 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       held.supersededByPostedId = pair.postedId; posted.supersedesPendingId = pair.pendingId;
     }
   }
+  // #2536: a goal tag on a Lunch Money group speaks for the purchases and returns in it (OD-062: Atlas only reads the tag). The group counts
+  // for a goal when the tag is on the group or on ALL its members (tech lead's ruling, December 27, 2026), and no member names another goal.
+  // The list gives a group as its members' rows, which take the tag, or as one posted line that stands for them. Income, transfers and the
+  // like never take it. Any other group is read as before: a member's own tag counts for that member's row alone.
+  // Neither does a member paid to one of the plan's bills: the group hides that it is that bill, and a bill is no goal's.
+  const taggedGroupLines = new Set(), plainName = text => typeof text === 'string' ? text.trim().replace(/\s+/g, ' ').toUpperCase() : '';
+  const billNames = new Set([].concat(opts.plan?.bills || [], opts.plan?.obligations || []).flatMap(bill => [plainName(bill?.payee), plainName(bill?.label)]).filter(Boolean));
+  const paidToBill = (...names) => names.some(name => billNames.has(plainName(name)));
+  // Nor does what the from-pay tag marks (#2755), or the one for every item (#2836): that tag wins over every goal link, and so over the group's.
+  const payTags = [fromPayLink?.fromPayTagId, linkBlock?.paidByUsTagId].filter(id => id != null).map(String), childPaidFromPay = ids => (ids || []).some(id => payTags.includes(String(id)));
+  const goalMovement = row => {
+    if (paidFromPay.has(row.id) || childPaidFromPay(providerRowOfEmitted.get(row)?.tagIds) || paidToBill(row.displayedPayee, row.originalMerchant)) return false;
+    const cls = Forecast.classifyCurrentPeriodTransaction(row, opts.plan, { packet: classifyPacket, currentPeriodActuals: classifyPacket });
+    return row.isIncome !== true && row.currency === 'cad' && !row.excludeFromTotals && !row.excludeFromBudget && !row.representedBill
+      && cls.kind !== 'unmapped' && cls.kind !== 'external' && (row.amount > 0 ? cls.householdSpending || cls.kind === 'savings-paid'
+        : row.amount < 0 && cls.kind === 'refund' && cls.reason === 'refund' && !row.kindHint);
+  };
+  if (savingsLinks) for (const group of txs) {
+    const source = group?.isLedgerGroup === true ? providerRowOfEmitted.get(group) : null;
+    if (!source || paidFromPay.has(group.id) || (source.groupChildTagIds || []).some(childPaidFromPay)) continue;
+    const tagLinks = ids => privateLinks.filter(link => Object.hasOwn(link, 'tagId') && ids.includes(String(link.tagId)));
+    const goals = links => new Set(links.map(link => String(link.tagId)));
+    const inWindow = (links, date) => links.filter(link => savingsLinkDate(date) && date >= link.effectiveFrom && date <= link.effectiveThrough && date <= asOf);
+    const onGroup = tagLinks(source.tagIds || []), members = txs.filter(row => row && row !== group && row.parentId === group.id);
+    if (!members.length) {
+      const own = (source.groupChildTagIds || []).map(ids => ids && tagLinks(ids));
+      if (group.pending || !own.length || own.includes(null) || !onGroup.length && own.some(links => !links.length)) continue;
+      const links = onGroup.length ? onGroup : own[0];
+      if (goals([...links, ...own.flat()]).size !== 1) continue;
+      if (group.amount > 0) {
+        if (!onGroup.length) linkHits.set(group.id, [...(linkHits.get(group.id) || []), ...inWindow(links, group.date)]);
+        taggedGroupLines.add(group.id);
+      }
+      if (group.amount === 0) linkHits.delete(group.id); // bought and wholly returned: nothing moved
+      continue;
+    }
+    const tagged = row => (linkHits.get(row.id) || []).filter(link => Object.hasOwn(link, 'tagId'));
+    if (!onGroup.length || !completeGroupParent(group) || goals([...onGroup, ...members.flatMap(tagged)]).size !== 1) continue;
+    const taking = members.filter(goalMovement);
+    if (taking.reduce((sum, row) => sum + Math.round(row.amount * 100), 0) < 0) continue; // more came back than was bought
+    for (const row of taking) if (!tagged(row).length) linkHits.set(row.id, [...(linkHits.get(row.id) || []), ...inWindow(onGroup, row.date)]);
+  }
   // An inbound row with no item link of its own that shares its account and
   // merchant with a linked charge may be that charge's refund (a refund
   // posted without the purchase's tag or category). Atlas cannot tell which
@@ -11445,7 +11518,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // A return often carries another bank text than its purchase, or comes back on another account. What a goal tag marks was paid by Savings
   // and never was in the Budget (Amendment 3.5), so its return must not lower a category there. A posted credit that nothing ties to an
   // ordinary purchase of the same shop, and that some shop's tagged purchases before it could cover, may be such a return: it stays out of
-  // the Budget (ownerCategoryCreditShare). The mark says nothing about the goal: neither its Spent nor its funding reads it.
+  // the Budget (moneyBackReading). The mark says nothing about the goal: neither its Spent nor its funding reads it.
   // Where the rows of each shop stand, so that a question about one shop looks at its rows only. The loop below can give a row another
   // shop text, or none: its place is then added under the new one, and each row found here is judged as it stands when it is asked about.
   const shopPlaces = new Map();
@@ -11461,6 +11534,39 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (!linkedChargeRefs.size || !(row.amount < 0) || cls.kind !== 'refund' || row.pending !== false || row.parentId != null || row.isGroup === true) return false;
     const cents = Math.round(-row.amount * 100), own = linkedChargeKey(row);
     return !(own && boughtUntil(own, row.date, false) >= cents) && [...linkedChargeRefs.keys()].some(key => boughtUntil(key, row.date, true) >= cents);
+  };
+  // The one rule for money that comes back (moneyBackReading, public/forecast-ledger-reading.js) needs to know which earlier purchases were made at the
+  // shop a credit comes from. That is read here, where the names still are; Forecast gets the ids of those purchases, never a name. The same shop: the
+  // same payee or, failing that, the same bank text, without store numbers, codes and words such as "refund". Where one payee stands before two different
+  // names in the bank texts (a payment service), those are two shops. A credit in the bank's own words, a transfer, or money from a person is from no shop.
+  // "Thank you" is the bank's own only when the text says nothing else: a shop may end its refund with it, and a card payment says "payment" as well.
+  const PLAIN_WORDS = new Set(['POINT', 'SALE', 'PURCHASE', 'CARD', 'TRANSACTION', 'VISA', 'MASTERCARD', 'DEBIT', 'CREDIT', 'INTERAC', 'RETAIL', 'POS', 'REFUND', 'REFUNDS', 'RETURN', 'RETURNS',
+    'RETURNED', 'ONLINE', 'WEB', 'THE']);
+  const NO_SHOP = /\b(E ?-?(?:TRANSFER|TFR|TRF)S?|TFR|TRANSFERS?|DEPOSIT|PAYROLL|SALARY|WAGES|PAYOUT|NSF|STATEMENT CREDIT|CASH ?BACK)\b/, BANK_WORD = /\b(REWARDS?|REDEMPTION|PAYMENTS?|INTEREST)\b|^[^\p{L}\p{N}]*THANK YOU[^\p{L}\p{N}]*$/u;
+  const filedPayment = Forecast.classifyCurrentPeriodTransaction.filedAsPayment;
+  const shopWords = text => text.replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter(word => word.length > 2 && !/\d/.test(word) && !PLAIN_WORDS.has(word));
+  const shopOf = row => {
+    const texts = [row.displayedPayee, bankDescriptions.get(row.id) || row.originalMerchant].map(text => typeof text === 'string' ? text.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase() : '');
+    return { texts, payee: shopWords(texts[0]), bank: shopWords(texts[1]) };
+  };
+  const sameWords = (a, b) => a.length > 0 && a.join(' ') === b.join(' '), within = (a, b) => a.length > 0 && a.every(word => b.includes(word));
+  const sameShop = (a, b) => {
+    if (sameWords(a.payee, b.payee)) {
+      const beyond = shop => within(shop.payee, shop.bank) ? shop.bank.filter(word => !shop.payee.includes(word)) : [], [mine, other] = [beyond(a), beyond(b)];
+      return !mine.length || !other.length || mine.some(word => other.includes(word));
+    }
+    return sameWords(a.bank, b.bank) && (!a.payee.length || !b.payee.length || within(a.payee, b.payee) || within(b.payee, a.payee));
+  };
+  const shopPurchases = txs.filter(row => row && row.amount > 0 && row.pending === false && row.id != null && !row.provedPayerReceipt && !isSplitParent(row) && !filedPayment(row)).map(row => ({ row, shop: shopOf(row),
+    tagged: (linkHits.get(row.id) || []).some(link => Object.hasOwn(link, 'tagId')) }));
+  // { never } for a credit no shop gave back, or the purchases before it at its shop.
+  const moneyBackShop = row => {
+    const shop = shopOf(row), word = shop.texts.map(text => BANK_WORD.exec(text)?.[0]).find(Boolean);
+    if (shop.texts.some(text => NO_SHOP.test(text))) return { never: true, from: [] };
+    if (filedPayment(row)) return { never: false, from: [] };
+    // A shop may have such a word in its own name: then its purchases carry it too.
+    const from = shopPurchases.filter(buy => buy.row.date <= row.date && sameShop(buy.shop, shop) && (!word || buy.shop.texts.some(text => text.includes(word))));
+    return { never: !!word && !from.length, from };
   };
   const unassignedCashIds = Forecast.classifyCurrentPeriodTransaction.postedUnassignedCashIds(opts.plan, {
     ...classifyPacket, observationAsOf: asOf, cardMinimumOwnership: minimumOwnership.status,
@@ -11484,6 +11590,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && !isSplitParent(row) && !isReplacedPending(row) && row.amount < 0 && !row.kindHint && row.isIncome !== true
       && row.excludeFromTotals !== true && !['transfer', 'internal-movement', 'card-payment', 'income'].includes(cls.kind)
       ? linkedChargeRefs.get(linkedChargeKey(row)) : null;
+    const back = row.amount < 0 && cls.kind === 'refund' && row.isIncome !== true && !row.kindHint && row.isGroup !== true ? moneyBackShop(row) : null;
+    if (back?.never && row.pending === false) row.moneyBackNever = true;
+    if (back?.from.length) row.moneyBackFrom = back.from.map(buy => buy.row.id);
     if (!hits.length && !unlinkedRefundRefs && possibleGoalReturn(row, cls)) row.possibleGoalReturn = true;
     if (unlinkedRefundRefs) {
       row.linkedItemRefundUnresolved = true;
@@ -11514,7 +11623,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       const refund = row.amount < 0 && cls.kind === 'refund' && cls.reason === 'refund' && !row.kindHint;
       let postingReason = null;
       if (!(row.amount > 0 || refund) || row.isIncome === true || row.currency !== 'cad' || row.excludeFromTotals
-          || row.excludeFromBudget || row.isGroup || txs.some(child => child.parentId === row.id)
+          || row.excludeFromBudget || row.isGroup && !taggedGroupLines.has(row.id) || txs.some(child => child.parentId === row.id)
           || row.representedBill || !(cls.householdSpending || cls.kind === 'savings-paid' || refund) || ['unmapped', 'external'].includes(cls.kind))
         postingReason = 'nonconsumption';
       else if (row.pendingPostedAmbiguous || row.pendingPostedDuplicate && row.pending === true) postingReason = 'replacement-unresolved';
@@ -11605,12 +11714,14 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         && (unassignedCashIds.has(row.id) || (cls.kind === 'spend' && cls.householdSpending === true) || ['bill', 'savings-item'].includes(cls.kind))) {
         redacted.displayedNote = displayedNote;
       }
-      // Money back that Budget lists in a category says who sent it: its item text, else the ledger's payee. Display only, in a
+      // Money back that Budget lists, in a category or as the return of one purchase (moneyBackExpected), says who sent it: its item
+      // text, else the ledger's payee. Display only, in a
       // field no classifier reads. A group header without its members stays without a name (#2459, below).
       const refundName = cls.kind === 'refund' && Number(row.amount) < 0
         && !(row.isGroup === true && !groupParentsWithMemberRows.has(String(row.id)))
-        && Forecast.classifyCurrentPeriodTransaction.identifiedCategoryRefund(row, cls, opts.plan,
-          { packet: classifyPacket, currentPeriodActuals: classifyPacket })
+        && (Forecast.classifyCurrentPeriodTransaction.moneyBackExpected(row, classifyPacket, opts.plan)
+          || Forecast.classifyCurrentPeriodTransaction.identifiedCategoryRefund(row, cls, opts.plan,
+          { packet: classifyPacket, currentPeriodActuals: classifyPacket }))
         ? displayedNote || boundedDisplayText(typeof displayedPayee === 'string' ? displayedPayee.replace(/\s+/g, ' ').trim() : '') : '';
       if (refundName) redacted.refundName = refundName;
       // Only the exact authorized ledger note may supply this closed label.
@@ -12015,6 +12126,7 @@ const api = {
   historyDaysFromArgs,
   postedHistoryDaysForCarriedSettlement,
   withEarlierBenefitDeposits,
+  withEarlierGroupMembers,
   resolveMapPath,
   lunchMoneyApiBase,
   loadLiveAccountMap,

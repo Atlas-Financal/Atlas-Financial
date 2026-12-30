@@ -350,8 +350,9 @@ test('a matched card repayment cannot also pay a closed-day bill', () => {
 
 test('a later equal unlinked credit leaves the reopened bill due once the credit is observed', () => {
   const creditDay = '2026-12-30';
-  // The unlinked credit does not erase the spending or prove this bill was paid.
-  everywhere(CHRISTMAS, creditDay, [closed], [paid(REOPEN), paid(creditDay, -120)], 860, []);
+  // 1500 - 400 groceries - 120 paid + 120 back - 120 still due, as if nothing had been paid. One purchase has the credit's payee, account and
+  // category, so it gives that payment back (#2785, the owner's answer of Dec 5). Before that rule the credit counted nothing: 860. The bill stays due.
+  everywhere(CHRISTMAS, creditDay, [closed], [paid(REOPEN), paid(creditDay, -120)], 980, []);
 });
 
 // The server works each reading out again from its own copy and keeps it only when both are the same, also in their order (live-plan.js). A bill that
