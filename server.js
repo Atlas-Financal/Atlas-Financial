@@ -56,7 +56,7 @@ function claimProcessWarmUp() { if (processWarmUpStarted) return false; processW
 function createApplication(options = {}) {
 const environment = options.env || process.env;
 const baseSource = options.baseSource;
-// #818: captured period history for the browser's /data.json only. Read whenever the archive is configured, also
+// #818: captured period history for the browser's /data.json and the assistant's packet (#2810). Read whenever the archive is configured, also
 // while ATLAS_PERIOD_HISTORY_CAPTURE holds every write; attach() never throws or waits on the store.
 const periodHistoryRead = require('./scripts/period-history-read.js').create({ env: environment,
   onFirstRead() { pageAnswer.prepare(); } }); // an answer made without the saved periods is none to this page's question
@@ -269,9 +269,11 @@ async function buildCurrentAssistantPacket(req, res) {
   // off/fixture modes no check ever fires and the receipt projects its
   // explicit unavailable form.
   let capturedCheck = null;
-  const served = await servedAtlasData(req, res, {
+  // The saved pay periods, as the page gets them (#2810): both say the same Surplus. It starts no reading of the archive, which a save
+  // may want now.
+  const served = periodHistoryRead.withHistory(await servedAtlasData(req, res, {
     onCheck(check) { capturedCheck = check; },
-  });
+  }), { deferRefresh: true });
   const packet = await PacketWorker.build({
     data: served,
     env: environment,

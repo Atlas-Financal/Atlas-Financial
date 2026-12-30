@@ -323,6 +323,28 @@ function applyCardEstimate(packet, advice) {
   return packet;
 }
 
+// The server has figures, but has not read the saved pay periods since it started (#2810). What a bill cost beyond what its saved period
+// took then comes off nowhere, so the running period could end too high. The page has a dash for it then, by the same rule
+// (public/stack-shell.js periodsMissing); the packet says that the figure is not available, and why. Every other figure is the page's.
+const PERIODS_MISSING = 'saved-periods-not-read';
+function periodsMissing(data) {
+  return data.periodHistoryStatus?.status === 'unavailable' && require('./page-answer').pageRules().periodsMissing(data) === true;
+}
+function withholdRunningTotals(packet) {
+  packet.metadata.savedPeriods = { status: 'unavailable', reason: PERIODS_MISSING };
+  const { forecast, actuals, uncertainty } = packet, reason = PERIODS_MISSING;
+  if (forecast?.predictedEndingBalance && forecast.predictedEndingBalance.status !== 'unavailable') {
+    forecast.predictedEndingBalance = { ...unavailable(reason), source: 'Forecast.calendarPeriodWaterfalls' };
+  }
+  for (const period of forecast?.payPeriodTotals?.periods || []) {
+    if (period.offset !== 0) continue;
+    for (const key of ['balanceAfterDeductions', 'stackSurplus']) if (period[key].status !== 'unavailable') period[key] = unavailable(reason);
+  }
+  for (const part of [forecast?.currentPeriodAction, actuals?.exclusionsCoverageConfidence, uncertainty?.incompleteCategoryCoverage]) {
+    if (part?.categoryRemainingClaim === 'precise') part.categoryRemainingClaim = 'classified-incomplete';
+  }
+}
+
 function operatingPlanNote(data, advice) {
   const overlay = data && data.liveOverlay;
   return (advice && advice.operatingPlanNote)
@@ -2150,6 +2172,7 @@ function buildPacket(opts) {
     uncertainty: uncertaintyBlock(data, periods, questionsMarkdown, advice),
   };
   applyCardEstimate(packet, advice);
+  if (periodsMissing(data)) withholdRunningTotals(packet);
   return finishPacket(packet, {
     now: opts.now || new Date().toISOString(),
     version: versionIdentifier(opts.env || process.env),
