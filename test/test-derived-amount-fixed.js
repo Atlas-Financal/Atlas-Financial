@@ -159,7 +159,7 @@ console.log('6. The fetch: one bounded GET, only when asked, and a failure fixes
     seen.push({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams) });
     const p = url.pathname.replace(/^\/v2/, '');
     const body = { '/me': { account_id: 1 }, '/plaid_accounts': { plaid_accounts: [] }, '/manual_accounts': { manual_accounts: [] },
-      '/categories': { categories: [] }, '/tags': { tags: [] }, '/recurring_items': { recurring_items: [] } }[p];
+      '/categories': { categories: [] }, '/tags': { tags: [] }, '/recurring_items': { recurring_items: [] } }[p] || require('./lib/ledger-without-budgets').budgetsAnswer(p);
     if (p === '/transactions') {
       const long = url.searchParams.get('start_date') === '2026-03-28';
       if (long && txStatus !== 200) { res.writeHead(txStatus); res.end('{}'); return; }
@@ -189,11 +189,11 @@ console.log('6. The fetch: one bounded GET, only when asked, and a failure fixes
   const notAsked = await run(200, {});
   ok(!Object.hasOwn(notAsked, 'amountHistory') && !seen.some(r => r.query.start_date === '2026-03-28'),
     'not asked: no 200-day read and no amountHistory (every other caller is unchanged)');
-  const failed = await run(503, { amountHistory: true });
-  ok(failed.amountHistory && failed.amountHistory.transactionWindow.complete === false && Array.isArray(failed.transactions),
-    'the 200-day read fails: the refresh still returns, with the history marked incomplete (nothing will be fixed)');
-  ok(O.derivedAmountFixedBills(failed.amountHistory, { plan: { bills: [HYDRO] }, accountMap: { mappings: [] }, identityRules: [] }).billIds.length === 0,
-    'and the derivation over that failed read fixes no bill');
+  const failed = await run(503, { amountHistory: true }).then(() => null, error => error);
+  ok(failed && Live.sanitizeLiveFailureReason(failed.message) === 'provider-unavailable',
+    'the 200-day read fails: so does the refresh, like a failed read of the rows (test-past-payments-must-be-read.js)', failed && failed.message);
+  ok(O.derivedAmountFixedBills({ transactions: [], transactionWindow: { ...asked.amountHistory.transactionWindow, complete: false } }, { plan: { bills: [HYDRO] }, accountMap: { mappings: [] }, identityRules: [] }).billIds.length === 0,
+    'and the derivation over an unread history fixes no bill');
 
   if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }
   console.log('\nAll derived amountFixed checks passed.');
