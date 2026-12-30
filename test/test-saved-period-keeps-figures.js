@@ -100,6 +100,26 @@ test('a payment that got its card between the save and the first look: a dash th
   }
 });
 
+// 60 bought on September 22 and repaid on September 24, on a card without a minimum: 60 of 60 on it, beside the 82 of 112. The bank was
+// read on the 23rd and then not before October 5, four days after the period: that reading saves it, and it knows what the card had been paid.
+test('repaid between two readings, the second one days after the period: what the reading that saved it knew is shown', async () => {
+  const rows = [...ROWS, row('cashback', '2026-09-22', 6000), row('chequing-a', '2026-09-24', 6000, { id: 9301, cat: 'Transfer', payee: 'AB123 TFR-TO C/C', notes: 'card payment: TD Cash Back Visa' }),
+    row('cashback', '2026-09-24', -6000, { cat: 'Transfer', payee: 'PAYMENT - THANK YOU' })];
+  // 30 more to that card, dated in the period and first seen later: nothing of it was in the save.
+  const later = [row('chequing-a', '2026-09-30', 3000, { id: 9302, cat: 'Transfer', payee: 'AB124 TFR-TO C/C', notes: 'card payment: TD Cash Back Visa', from: at('2026-10-07', 8) }),
+    row('cashback', '2026-09-30', -3000, { cat: 'Transfer', payee: 'PAYMENT - THANK YOU', from: at('2026-10-07', 8) })];
+  const all = rowsFor({ rows: () => [...rows, ...later] }), session = driver.session();
+  for (const [date, hour] of [['2026-09-23', 12], ['2026-10-05', 12], ['2026-10-06', 12], ['2026-10-08', 12], ['2026-10-16', 12]]) {
+    const { data } = await session.refresh(canonical(), H.iso(at(date, hour)), H.snapshot(all, at(date, hour) - 60000));
+    const x = await shown(data);
+    if (date === '2026-09-23') continue;
+    assert.deepEqual([x.saved, cards(x).cashback, x.lines.credit], [true, 60, '$142 / $172'], date); // 82 + 60 of 112 + 60
+  }
+  // Saved by the timer on the night after the period, from a reading of its own: what the card had been paid by then the server did not see.
+  const [x] = (await play([['2026-09-23', 12], ['2026-10-05', 12]], { rows })).slice(1);
+  assert.deepEqual([x.saved, cards(x).cashback, x.lines.credit], [true, null, '— / $172']);
+});
+
 test('a purchase that comes in after the save takes nothing from the Credit line', async () => {
   const late = row('chequing-b', '2026-09-30', 8000, { from: at('2026-10-02', 3) });
   for (const x of await play([EVE, FIRST, ['2026-10-05', 12]], { rows: [...ROWS, late] })) assert.deepEqual(x.lines, x.at === EVE[0] ? OPEN : { ...HAND, surplus: '+$1,883' }, x.at);

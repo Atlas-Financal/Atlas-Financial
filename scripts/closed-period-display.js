@@ -59,8 +59,9 @@ function carry(prior, data, budget) {
   if (budget?.whole) {
     const { start, end, whole: { ledger, read } } = budget, own = reads.get(start)?.list.at(-1);
     const { at, asOf, credit } = read, back = { paid: credit.paid, rows: credit.rows.map(([id, cents]) => [id, cents]) };
-    const known = own?.base === read.base ? own.paid : last?.start === start && last.back.rows.length ? [{ at: last.at, back: unchanged(last.back, back) }] : [];
-    const paid = known.length && (asOf > Forecast.addDays(end, 3) || isDeepStrictEqual(known.at(-1).back, back)) ? known : [...known, { at, back }].slice(-20);
+    const goes = own?.base === read.base, known = goes ? own.paid : last?.start === start && last.back.rows.length ? [{ at: last.at, back: unchanged(last.back, back) }] : [];
+    // The first read after the end stands whatever its day: it may be the one that saves the period. A later one only while a close can still wait.
+    const paid = known.length && (goes && asOf > Forecast.addDays(end, 3) || isDeepStrictEqual(known.at(-1).back, back)) ? known : [...known, { at, back }].slice(-20);
     for (const [day, row] of reads) reads.set(day, { ...row, list: row.list.map(({ ledger: purchases, ...item }) => item) });
     reads.set(start, { start, end, list: [{ ...read, paid, ledger: [...ledger] }] });
   }
