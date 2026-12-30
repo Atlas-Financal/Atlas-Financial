@@ -2,7 +2,7 @@
 // #2721: a Budget page left open over a payday. In real Chromium with the real public/ files, on a phone and wide, over the
 // payday border of October 22 to 23, 2026 in Vancouver (midnight there is 07:00Z). Both readings are what the server's own
 // refresh (Live.fromObservation) makes of one invented ledger before and after that midnight; the page gets them as the
-// server hands them out: the old one, "a refresh is running", then the new one.
+// server hands them out: the old one, a passive status read of the last result or an existing job, then the new one.
 //
 // Failure it detects: the ended period keeps standing there, or the new one stands there without its name; a page that
 // reads by itself while nobody is there; an open list or a half-typed message lost to the change; a page that takes itself
@@ -60,7 +60,10 @@ async function open(browser, viewport) {
           headers: state({ 'X-Atlas-Refresh-State': 'running' }) });
       }
       if (site.running-- > 0) return route.fulfill({ json: OLD, headers: state({ 'X-Atlas-Refresh-State': 'running' }) });
-      if (site.refresh === 'bad') { site.failed = true; return route.fulfill({ json: FAILED, headers: state({ 'X-Atlas-Observation-Qualified': 'false' }) }); }
+      if (site.refresh === 'bad') {
+        if (site.failed && site.down) return site.down === 'line' ? route.abort('connectionreset') : route.fulfill({ status: 503, json: { error: 'data unavailable' } });
+        site.failed = true; return route.fulfill({ json: FAILED, headers: state({ 'X-Atlas-Observation-Qualified': 'false' }) });
+      }
       return route.fulfill({ json: FRESH, headers: state({ 'X-Atlas-Observation-Qualified': 'true' }) });
     }
     if (['/periods.json', '/balance-history.json', '/running-build.json'].includes(u.pathname)) return route.fulfill({ json: null });
@@ -106,10 +109,10 @@ async function run(browser) {
       ok(asleep.name === null, 'and the ended period is no longer called the running one', JSON.stringify(asleep));
       await s.back(); await s.until(async () => (await s.look()).chosen === NEW, 'the new period');
       const after = await s.look(); ok(right(after), 'back at the tab the new period stands there by its name', JSON.stringify(after));
-      ok(s.asked.filter(how => how !== 'status').join() === 'open,open', 'with one ordinary read, as if the page had been opened', s.asked.join());
+      ok(s.asked.join() === 'open,status', 'with one passive status read of the other device’s result, no refresh started', s.asked.join());
       ok(await s.page.inputValue('#money-msg') === 'half a mess', 'what was half typed is still there');
-      const asked = s.asked.length; await s.away(); await s.back(); await s.page.clock.runFor(120000); await s.page.waitForTimeout(150);
-      ok(s.asked.length === asked && right(await s.look()), 'and from then on it is a page of today: nothing more is read, nothing is marked');
+      const asked = s.asked.length; await s.away(); await s.page.clock.runFor(2000); await s.back(); await s.page.clock.runFor(120000); await s.page.waitForTimeout(150);
+      ok(s.asked.length === asked + 1 && s.asked.at(-1) === 'status' && right(await s.look()), 'another pickup checks status once; the minute timer does not start a read or mark it');
       await s.page.clock.setFixedTime(new Date('2026-10-25T15:00:00Z')); await s.page.clock.runFor(61000); await s.page.waitForTimeout(150); const later = await s.look();
       await s.page.evaluate(() => App.rerender()); ok(later.old === NEW && later.current === NEW && (await s.look()).old === NEW, 'two days on it is old again, counted from the reading it has, also after it is drawn again', JSON.stringify(later));
       await s.done();
@@ -155,13 +158,14 @@ async function run(browser) {
     }
 
     console.log(name + ': 7. and when the second read fails as well, or nobody is there for it any more, the page says so');
-    for (const [how, reads] of [['server', 2], ['line', 2], ['nobody', 1]]) {
-      const s = await open(browser, viewport); s.refresh = 'bad'; s.down = how; await s.away(); await s.night(); await s.back();
-      if (how === 'nobody') { await s.until(async () => s.asked.includes('open') && s.asked.filter(a => a === 'open').length === 2, 'the first read'); await s.away(); }
+    for (const [how, reads] of [['server', 3], ['line', 3], ['nobody', 2]]) {
+      const s = await open(browser, viewport); s.refresh = 'bad'; s.down = how; s.running = 1; // another device's job is running
+      await s.away(); await s.night(); await s.back();
+      if (how === 'nobody') { await s.until(async () => s.asked.includes('status'), 'the first status'); await s.away(); }
       await s.until(async () => (await s.look()).says, 'what the refresh said'); const after = await s.look();
       ok(/^Refresh withheld\. This page has not been updated\./.test(after.says) && after.old === LAST_DAY && after.chosen === ENDED && after.name === null, how + ': nothing came, and it is said', JSON.stringify(after));
-      ok(s.asked.slice(1).filter(a => a === 'open').length === reads, how + ': ' + reads + ' read(s)', s.asked.join());
-      if (how === 'nobody') { s.down = null; await s.back(); await s.until(async () => (await s.look()).chosen === NEW, 'back again'); const later = await s.look(); ok(right(later) && later.says === null, 'whoever comes back later gets the right period, and the old sentence is gone', JSON.stringify(later)); }
+      ok(s.asked.slice(1).length === reads && s.asked.slice(1).every(a => a === 'status'), how + ': ' + reads + ' passive read(s), no provider refresh', s.asked.join());
+      if (how === 'nobody') { s.down = null; await s.page.clock.runFor(2000); await s.back(); await s.until(async () => (await s.look()).chosen === NEW, 'back again'); const later = await s.look(); ok(right(later) && later.says === null, 'whoever comes back later gets the right period, and the old sentence is gone', JSON.stringify(later)); }
       await s.done();
     }
   }

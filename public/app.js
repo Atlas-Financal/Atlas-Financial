@@ -661,10 +661,9 @@ function watchBudgetRelease() {
 // figures are dated in) must not keep saying "Now" for yesterday's evidence. It never
 // reloads, and while nobody is there it never fetches (no unattended read): when the day
 // changes it marks itself dated instead (the chip reads "As of <the day it loaded>") and
-// shows a notice with a Reload button. Only when its pay period has ended and a person
-// comes back to it does it ask once more, in place (#2721). The check runs when the tab
-// becomes visible again and once a minute while it is open; the timer only reads the
-// clock. The day it compares is read from the clock, never from the served data.
+// shows a notice with a Reload button. On return it checks the newest reading the
+// server already holds, in place (#2806 line 9); it never starts a refresh. The
+// minute timer only reads the clock. The compared day is read from the clock.
 function householdDayNow() {
   try { return householdDayOf(new Date()); } catch { return null; }
 }
@@ -759,12 +758,11 @@ let periodDrawn = () => {};
 function watchHouseholdDay(currentEvidenceDay, comeBack) {
   let loadedDay = householdDayNow();
   if (!loadedDay) return;
-  let marked = false, lastDay = null, drawn = null;
+  let marked = false, drawn = null, lastBack = -Infinity;
   // A newer reading in the open page is what a reload would have brought: it is a page of today again (#2721). Not while the
   // period it shows as the running one is over.
   periodDrawn = (end, data) => {
     const day = householdDayNow(), first = !drawn;
-    if (end) lastDay = end;
     if (!day || !end || data === drawn) return;
     drawn = data;
     if (first || day > end) return;
@@ -783,11 +781,16 @@ function watchHouseholdDay(currentEvidenceDay, comeBack) {
     marked = true;
     markPageDated(loadedDay);
   };
-  // Somebody has come back to the page after its pay period ended: it asks once, as if it had been opened (#2721). The timer
-  // below never does; nobody may be there.
+  // A person's return checks the server's existing reading, also inside a pay period when another device has refreshed.
+  // A phone can emit visibilitychange, pageshow and focus together; only one status read belongs to that return.
+  // The timer below only checks the clock.
   const back = () => {
     check();
-    if (marked && lastDay && householdDayNow() > lastDay && typeof comeBack === 'function') comeBack();
+    if (document.hidden || document.visibilityState === 'hidden' || typeof comeBack !== 'function') return;
+    const now = Date.now();
+    if (now >= lastBack && now - lastBack < 1000) return;
+    lastBack = now;
+    comeBack();
   };
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') back(); });
@@ -1047,32 +1050,32 @@ const App = (() => {
       periodsTimer = null;
       if (!(periodsOwed || periodsMissing(DATA)) || publicationFailed) return;
       periodsTimer = setTimeout(async () => {
-        if (!document.hidden) await comeBack(null, '/data.json?refresh=status');
+        if (!document.hidden) await comeBack();
         awaitPeriods();
       }, ASK_PERIODS_MS);
       periodsTimer?.unref?.(); // a harness without a browser ends all the same
     }
-    // Somebody is back at a page whose pay period has ended (#2721). It asks for what a reload would show and puts it in place, so an
-    // open list and a half-typed message stay. A refresh this starts on the server is followed like any other; if that brings
-    // nothing, and somebody is still there, the page asks once more, for the server then dates the old reading by the attempt and the
-    // calendar rolls. If that fails too, the page says what the refresh said.
+    // Somebody is back at the page (#2806 line 9). It only asks for the authenticated status, never a new provider observation.
+    // The existing background installation leaves open lists and half-typed messages in place. A running job is followed, not started.
     let comingBack = false;
-    async function comeBack(message = null, ask = '/data.json') {
+    async function comeBack(message = null) {
       if (comingBack || loading || follow || !DATA || publicationFailed) return;
       comingBack = true;
       const previous = DATA, still = () => DATA === previous && !loading && !follow && !publicationFailed;
       const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 60000);
       const nothing = () => { if (message && still()) showRefreshNotice(message); };
       try {
-        const response = await fetch(ask, { credentials: 'same-origin', signal: controller.signal });
+        const response = await fetch('/data.json?refresh=status', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
         if (!response.ok) { nothing(); return; }
         const running = response.headers?.get('X-Atlas-Refresh-State') === 'running';
         let data = await response.json();
         const overlay = data?.liveOverlay, kept = overlay?.retainedRefresh;
         if (still() && overlay?.applied === true && overlay.operatingPlan !== 'unavailable' && !weaker(previous, data)
-          && !(data.meta?.asOf < previous.meta?.asOf) && (!kept || kept.attempt?.attemptedAt)
-          && mayReplace(previous, data) && !(ask !== '/data.json' && readAt(data) < readAt(previous))) {
-          if (ask !== '/data.json') data = await window.AtlasAnswerAside?.(data, PERIODS, controller.signal) || data;
+          && !(data.meta?.asOf < previous.meta?.asOf) && (!kept || Number.isFinite(Date.parse(kept.observedAt)))
+          && mayReplace(previous, data)
+          && (!Number.isFinite(readAt(previous)) || Number.isFinite(readAt(data)) && readAt(data) >= readAt(previous))
+          && JSON.stringify(data) !== JSON.stringify(previous)) {
+          data = await window.AtlasAnswerAside?.(data, PERIODS, controller.signal) || data;
           await SettlementSave.publishBackground(() => {
             if (!still()) return;
             periodsOwed = false;
