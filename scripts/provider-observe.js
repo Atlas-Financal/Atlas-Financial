@@ -6063,8 +6063,7 @@ function representedEventHitGroups(input) {
     // take the original path, as do every carry and separate receipt lane.
     const known = !carry && !readRetainedRecurring && !LM_MATCHED.has(tx)
       && noteItemNames(tx.notes).length !== 1 && identityReadings?.get(tx);
-    for (const rule of rules) {
-      if (known && rule.earlyPayrollNote !== true && known.get(rule) === null) continue;
+    for (const rule of known ? rules.filter(rule => rule.earlyPayrollNote === true || known.get(rule) !== null) : rules) {
       // E2: an opted-in card rule is let through only for its narrow LM case.
       if (cardMinimumNeedsConfirmation(input.plan, rule.eventId, mapDoc) && !lmMatchedCardMinimum(tx, rule)) continue;
       if (!ruleAccountAccepts(rule, mapping.canonical.id, tx, input.plan)) continue;
