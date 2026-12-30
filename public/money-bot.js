@@ -506,8 +506,24 @@ function say(text, question = null) {
   }
   drawComp();
 }
+// Money has answered a yes, so the ledger can have changed: what was picked is let go, and the page refreshes once, by its own
+// button. Never twice within two minutes: a change in between is shown by the refresh after them.
+const AGAIN_MS = 2 * 60 * 1000;
+let refreshed = -Infinity, refreshing = 0;
+function pressRefresh() {
+  clearTimeout(refreshing);
+  const left = refreshed + AGAIN_MS - Date.now(), button = document.querySelector('[data-manual-refresh]');
+  if (!button) return;
+  if (left > 0 || button.disabled || document.hidden) { refreshing = setTimeout(pressRefresh, Math.max(left, 5000)); return; }
+  refreshed = Date.now(); button.click();
+}
+function afterYes(m) {
+  const yes = m.to && chat.find(x => x.id === m.to);
+  if (!yes || !yes.decides || /^n/i.test(yes.text)) return;
+  picks = []; mark(); clearTimeout(refreshing); refreshing = setTimeout(pressRefresh, 1500); // the answer can be read first
+}
 function arrive(m) {
-  chat.push(m); trim();
+  chat.push(m); trim(); afterYes(m);
   el.live.textContent = ''; setTimeout(() => { el.live.textContent = mine.name + ': ' + m.text; }, 40);
   if (ui.comp) seen(); else if (m.id) ui.unseen = true;
   drawComp();
@@ -596,7 +612,7 @@ function pick(node, add) {
 }
 const ours = target => target instanceof Element && !!target.closest('#money-stage, #money-set');
 // The page's own controls keep working while the bar is open.
-const LEAVE = '.stack-sheet-close, .stack-chip, .stack-now, .stack-refresh, [data-stack-cash-info], .stack-cash-evidence, .sc-go, [data-stack-move], [data-boot-notice], '
+const LEAVE = '[data-manual-refresh], .stack-sheet-close, .stack-chip, .stack-now, .stack-refresh, [data-stack-cash-info], .stack-cash-evidence, .sc-go, [data-stack-move], [data-boot-notice], '
   + '.page-day-notice, .app-release-notice, .stack-retry, .sc-completed > summary, .stack-credit-issues, a[href]';
 let held = false, hold = 0, from = null, inside = false;
 document.addEventListener('click', e => {

@@ -377,6 +377,21 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       Date.now = clock; await anew(); await s.context.close();
     });
 
+    await check('after the answer to a Yes the page refreshes once by its own button and lets go of what was picked; nothing else refreshes it', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
+      await page.evaluate(() => { window.pressed = 0; addEventListener('click', e => { if (e.target.closest?.('[data-manual-refresh]')) { window.pressed++; e.stopImmediatePropagation(); e.preventDefault(); } }, true); });
+      const pressed = () => page.evaluate(() => window.pressed), told = async (text, answer) => { await until(() => inbox.at(-1).text === text, text); await post(inbox.at(-1).id, answer); await page.locator('.money-it p', { hasText: answer }).last().waitFor(); };
+      const ask = async (n, word) => { await s.write('Change ' + n); await told('Change ' + n, 'Move number ' + n + '. OK?'); await wait(1200); await page.locator('.money-quick button', { hasText: word }).last().tap(); await until(() => inbox.at(-1).text === word, word); };
+      await page.locator('[data-stack-card="budget"] .sc-go').tap(); await page.locator('[data-stack-sheet="budget:fuel"]').tap();
+      await s.write('Just a question'); await told('Just a question', 'Just an answer.'); await ask(1, 'No'); await told('No', 'Nothing was changed.'); await wait(2500);
+      assert.equal(await pressed(), 0, 'an answer and a No change nothing');
+      await page.locator('[data-stack-sheet="budget:fuel"]').tap(); await ask(2, 'Yes'); await told('Yes', 'Done, moved.'); await until(async () => (await pressed()) === 1, 'refreshed', 5000);
+      assert.deepEqual([await page.locator('.money-picked').count(), await page.locator('.money-pk').count()], [0, 0]); assert.ok(await page.locator('#money-comp').isVisible(), 'the chat stays open');
+      await ask(3, 'Yes'); await told('Yes', 'Done as well.'); await wait(2500); assert.equal(await pressed(), 1, 'not twice within two minutes');
+      await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 121000; }); await ask(4, 'Yes'); await told('Yes', 'Done again.'); await until(async () => (await pressed()) === 2, 'and again after them', 5000);
+      await s.context.close();
+    });
+
     await check('another device sees a message on its way fail; and after five minutes without an answer there is one plain line', async () => {
       const at = server.address().port; await stop(server); server = await listen(app(ENV), at);
       let release; const held = new Promise(resolve => { release = resolve; }); slow = held; reply = () => null;
