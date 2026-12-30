@@ -170,7 +170,7 @@
       && (fromSavings(tx) || tx.cardMinimumOwned === true) && isCard(tx.minimumCategoryDebt)
       && [tx.cardPaymentDestination, tx.cardPaymentNoteDestination].every(id => !id || id === tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null);
     // The bank's own words name the card of a posted payment from Bills, where neither the note nor the category names another.
-    const wordsCard = tx => (tx.pending === false && householdCashLocationId(tx) === BILLS_ACCOUNT_ID && isCard(tx.cardPaymentDestination) && [tx.minimumCategoryDebt, tx.cardPaymentNoteDestination].every(id => !id || id === tx.cardPaymentDestination)
+    const wordsCard = tx => (tx.pending === false && !tx.cardPaymentWordsUnclear && householdCashLocationId(tx) === BILLS_ACCOUNT_ID && isCard(tx.cardPaymentDestination) && [tx.minimumCategoryDebt, tx.cardPaymentNoteDestination].every(id => !id || id === tx.cardPaymentDestination)
       && payingSidePayment(tx)?.reason !== 'card-payment-destination-conflict' ? tx.cardPaymentDestination : null);
     const records = (plan.obligations || []).filter(row => row?.effect === 'payment' && isCard(row.debtId)).flatMap(row => (Array.isArray(row.sentPayments) ? row.sentPayments : [])
       .filter(one => one?.confirmed === true && one.pending === false && one.intent === 'minimum' && savingsDate(one.postedOn) && cents(one.amount) > 0)
