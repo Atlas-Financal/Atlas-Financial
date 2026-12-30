@@ -105,7 +105,7 @@ async function acquire(w, livePending, pendingHasMore = false, acquiredAt) {
     '/v2/manual_accounts': { manual_accounts: [] },
     '/v2/categories': { categories: input.categories },
     '/v2/tags': { tags: input.tags },
-    '/v2/recurring_items': { recurring_items: [], has_more: false },
+    '/v2/recurring_items': { recurring_items: [] },
     '/v2/budgets/settings': {},
     '/v2/summary': {},
   };

@@ -44,6 +44,7 @@ async function stub(payload) {
     if (p === '/v2/manual_accounts') return send({ manual_accounts: [] });
     if (p === '/v2/categories') return send({ categories: payload.categories });
     if (p === '/v2/tags') return send({ tags: [] });
+    if (p === '/v2/recurring_items') return send({ recurring_items: [] });
     if (p === '/v2/budgets/settings') return send({ budget_period_granularity: 'month', budget_period_quantity: 1, budget_period_anchor_date: '2026-01-01' });
     if (p === '/v2/summary') return send({ aligned: false, categories: [] });
     if (p === '/v2/transactions') {
