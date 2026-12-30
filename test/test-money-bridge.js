@@ -158,7 +158,7 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
       assert.deepEqual(pair.map(r => r.status).sort(), [200, 409]); assert.equal(count(), n + 1, 'exactly one');
     }
     // A failed answer blocks nothing; once another has been taken, the failed one cannot follow it.
-    const f = await ask(), lost = message({ text: 'Yes', line: f.line }); behave = (_req, res) => { res.writeHead(500); res.end(); };
+    const f = await ask(), lost = message({ text: 'Yes', line: f.line }); behave = (_req, res) => { res.writeHead(404); res.end(); };
     assert.deepEqual(await state(await post(own, c, lost)), [200, 'failed']); behave = (_req, res) => res.end('accepted');
     const no = { text: 'No', line: f.line }; assert.deepEqual(await state(await say(no)), [200, 'sent']); n = count();
     assert.deepEqual(await state(await post(own, c, lost)), outdated, 'Send again'); assert.equal(count(), n);
@@ -169,6 +169,21 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
     assert.deepEqual(await state(await post(own2, c2, same)), [200, 'sent']); assert.equal(count(), n);
     for (let i = 0; i < 40; i++) assert.equal((await post(own2, c2, message({ text: 'Yes', line }))).status, 409);
     assert.equal((await post(own2, c2, message({ text: 'A plain one' }))).status, 200, 'refusals spend nothing of the allowance');
+  });
+
+  await check('an answer that Money may have closes its question for every other one, and only the same one can be sent again', async () => {
+    const own = await serve(ENV), c = await signIn(own), say = body => post(own, c, message(body)), state = async r => [r.status, r.status === 200 ? (await r.json()).message.state : ''];
+    const { id } = (await (await say({ text: 'A' })).json()).message; await answer(own, { id, text: 'The bakery to Gifts. OK?' });
+    const line = (await (await read(own, c)).json()).messages.at(-1).id, yes = message({ text: 'Yes', line }), timeout = AbortSignal.timeout;
+    AbortSignal.timeout = () => timeout.call(AbortSignal, 120); behave = (_req, res) => { setTimeout(() => res.end('accepted'), 400); }; // Money has it at once and replies too late
+    try { assert.deepEqual(await state(await post(own, c, yes)), [200, 'maybe']); } finally { AbortSignal.timeout = timeout; }
+    behave = (_req, res) => res.end('accepted'); const n = inbox.length;
+    assert.equal((await say({ text: 'No', line, who: 'amanda' })).status, 409); assert.equal((await say({ text: 'Yes', line })).status, 409); assert.equal(inbox.length, n, 'no second answer went out');
+    assert.deepEqual(await state(await post(own, c, yes)), [200, 'sent']); assert.equal(JSON.parse(inbox.at(-1).body).id, JSON.parse(inbox.at(-2).body).id, 'the same message, the same id');
+    const next = (await (await say({ text: 'B' })).json()).message.id; await answer(own, { id: next, text: 'One. OK?' });
+    const old = message({ text: 'Yes', line: (await (await read(own, c)).json()).messages.at(-1).id }); behave = req => req.socket.destroy();
+    assert.deepEqual(await state(await post(own, c, old)), [200, 'maybe']); behave = (_req, res) => res.end('accepted');
+    await answer(own, { id: next, text: 'I meant two. OK?' }); assert.equal((await post(own, c, old)).status, 409, 'not after Money has written something newer');
   });
 
   await check('without the right key the answer address is an unknown address: same status, headers and body, signed in or not', async () => {
@@ -236,19 +251,20 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
     for (const method of ['PUT', 'DELETE']) assert.equal((await real(base + Bridge.MESSAGES_PATH, { method, headers: { cookie, ...PAGE }, body: '{}' })).status, 404);
   });
 
-  await check('a redirect is not followed; a refusal, a silence and a broken line are the same to the page; the same message can be sent again', async () => {
+  await check('a redirect is not followed; a refusal is a failure, a silence or a broken line only a maybe; the same message can be sent again', async () => {
     const m = message(), tries = [];
     const go = async () => { const r = await post(base, cookie, m); tries.push((await r.json()).message); return tries.at(-1).state; };
-    behave = (_req, res) => { res.writeHead(307, { location: standBase + '/elsewhere' }); res.end(); };
-    assert.equal(await go(), 'failed');
-    assert.ok(!touched.includes('/elsewhere'), 'the redirect was not followed');
-    for (const status of [201, 202, 204, 401, 500]) { behave = (_req, res) => { res.writeHead(status); res.end(); }; assert.equal(await go(), 'failed', String(status)); }
+    for (const status of [401, 403, 404]) { behave = (_req, res) => { res.writeHead(status); res.end(); }; assert.equal(await go(), 'failed', String(status)); }
+    const fetchNow = globalThis.fetch, gone = await listen(express()), nobody = addressOf(gone); await new Promise(resolve => gone.close(resolve)); // nobody there at all
+    globalThis.fetch = (_url, options) => real(nobody, options); assert.equal(await go(), 'failed'); globalThis.fetch = fetchNow;
     behave = (req) => req.socket.destroy();
-    assert.equal(await go(), 'failed');
+    assert.equal(await go(), 'maybe', 'the line broke after the message had gone');
+    behave = (_req, res) => { res.writeHead(404); res.end(); };
+    assert.equal(await go(), 'maybe', 'a refused second try does not take the first one back');
     const timeout = AbortSignal.timeout; let asked;
     AbortSignal.timeout = ms => { asked = ms; return timeout.call(AbortSignal, 120); };
     behave = () => {}; // accepts and never replies
-    try { assert.equal(await go(), 'failed'); } finally { AbortSignal.timeout = timeout; }
+    try { assert.equal(await go(), 'maybe'); } finally { AbortSignal.timeout = timeout; }
     assert.equal(asked, Bridge.SEND_TIMEOUT_MS);
     // A reply that never ends is not waited for: only its status counts.
     behave = (_req, res) => { res.writeHead(200); res.write(CANARY); };
@@ -259,8 +275,17 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
     behave = (_req, res) => res.end('accepted');
   });
 
+  await check('only a reply that turns the message away is a failure: a redirect (not followed), a 202 and an error behind the address leave it open', async () => {
+    for (const status of [201, 202, 204, 301, 307, 400, 408, 429, 500, 502, 503, 504]) {
+      behave = (_req, res) => { res.writeHead(status, { location: standBase + '/elsewhere' }); res.end(); };
+      assert.equal((await (await post(base, cookie, message())).json()).message.state, 'maybe', String(status));
+    }
+    assert.ok(!touched.includes('/elsewhere'), 'no redirect was followed');
+    behave = (_req, res) => res.end('accepted');
+  });
+
   await check('an answer that overtakes the webhook\'s own reply counts', async () => {
-    behave = async (_req, res) => { const { id } = JSON.parse(inbox.at(-1).body); assert.equal((await answer(base, { id, text: 'Quick.' })).status, 200); res.writeHead(500); res.end(); };
+    behave = async (_req, res) => { const { id } = JSON.parse(inbox.at(-1).body); assert.equal((await answer(base, { id, text: 'Quick.' })).status, 200); res.writeHead(404); res.end(); };
     assert.equal((await (await post(base, cookie, message())).json()).message.state, 'answered');
     behave = (_req, res) => res.end('accepted');
   });
@@ -343,7 +368,7 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
     assert.equal(written.length, lines);
     const all = written.join('\n');
     for (const secret of [...SECRETS, CANARY, 'Invented Bakery', first.id]) assert.ok(!all.includes(secret), 'found in a log line');
-    assert.ok(written.some(l => l.includes('{"type":"money-chat","outcome":"not-delivered"}')), 'positive control: the log was being read');
+    assert.ok(written.some(l => l.includes('{"type":"money-chat","outcome":"not-delivered","surely":')), 'positive control: the log was being read');
   });
 
   say(`ALL MONEY BRIDGE CHECKS PASSED (${passed})`);
