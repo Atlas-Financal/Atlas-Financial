@@ -90,9 +90,9 @@ async function provePageSaysNothingNew() {
   assert.deepEqual(minus(without, beside), ['cards: $500 now'], 'gone beside the unknown 80: only the old balance');
   assert.deepEqual(minus(beside, without).sort(), [
     // The bank balance and the bank row itself, as for any posted row.
-    'cards: $580 now', 'cards: Transaction', 'cards: Sep 20', 'cards: +$80',
+    'cards: $580 now', 'cards: Unknown deposit', 'cards: Sep 20', 'cards: +$80',
     // The page's own existing rows for an unmatched reversal (stack-waterfall.js, stack-credit.js): shown before this change too.
-    'waterfall: Reversal Sep 20', 'waterfall: −$80', 'credit: Unassigned payments', 'credit: Sep 20 · Reversal −$80'].sort(), 'new beside the unknown 80: nothing else, and no explanation');
+    'waterfall: Reversal Sep 20', 'waterfall: −$80', 'credit: Unknown card', 'credit: Sep 20 · Reversal −$80'].sort(), 'new beside the unknown 80: nothing else, and no explanation');
   assert(!beside.some(line => /identified yet/.test(line)), 'the assistant\'s reason never reaches the page');
 }
 
