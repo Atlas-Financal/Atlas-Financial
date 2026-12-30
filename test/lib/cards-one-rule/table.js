@@ -3,12 +3,12 @@
 // Figures by hand: [before, running, finished and saved, next running, next finished]. Written before anything was played,
 // but for 'payer e': 640 at first, 700 after Atlas showed 700 and the sum was gone over again (RULE.md, sentence 5). Mark 'Q' = an open question decides it;
 // the figures are those of the recommended answer (the other one stands beside it where it differs).
-module.exports = h => { const { P, D, C, NOTE_D } = h.cards, B = 'chequing-a', W = 'chequing-b', S = 'savings', trip = { tag: h.TRIP };
+module.exports = h => { const { P, D, C, LOC, NOTE_D } = h.cards, B = 'chequing-a', W = 'chequing-b', S = 'savings', trip = { tag: h.TRIP };
 const day = d => d.length === 2 ? '2026-12-' + d : d, J = d => '2027-01-' + d, row = (acct, d, amount, payee, cat, more) => ({ acct, date: day(d), amount, payee, cat, ...more });
 const buy = (card, d, n, more) => row(card, d, n, 'Invented Market', 'Groceries', more), gift = (card, d, n) => row(card, d, n, 'Invented Toy Shop', 'Hobby', trip);
-const note = card => card === D ? NOTE_D : 'card payment: ' + (card === P ? 'Triangle Mastercard' : card);
-const pay = (from, card, n, d, { shown = d, text = '', debit = {} } = {}) => { const cat = card !== D ? 'Credit Card Payment' : 'Transfer', plain = cat !== 'Transfer';
-  return [row(from, d, n, plain ? card === P ? 'CAN TIRE MC' : 'Invented card payment' : 'TV123 TFR-TO C/C', cat, { notes: note(card) + text, ...debit }), ...(shown ? [row(card, shown, -n, 'PAYMENT - THANK YOU', cat, debit)] : [])]; };
+const note = card => card === D ? NOTE_D : 'card payment: ' + (card === P ? 'Triangle Mastercard' : card === LOC ? 'HELOC' : card);
+const pay = (from, card, n, d, { shown = d, text = '', debit = {} } = {}) => { const loan = card === LOC, cat = card !== D && !loan ? 'Credit Card Payment' : 'Transfer', plain = cat !== 'Transfer';
+  return [row(from, d, n, loan ? 'HL125 TFR-TO INVENTED-LOC' : plain ? card === P ? 'CAN TIRE MC' : 'Invented card payment' : 'TV123 TFR-TO C/C', cat, { notes: note(card) + text, ...debit }), ...(shown ? [row(card, shown, -n, loan ? 'HL125 TFR-FR INVENTED-LOC' : 'PAYMENT - THANK YOU', cat, debit)] : [])]; };
 const interest = (card, d, n) => row(card, d, n, 'INTEREST CHARGES', null);
 const min = (card, amount = 40, d = 30) => ({ plan: [200, 0], minimums: [[card, d, amount]] }), free = { plan: [200, 0] };
 const bill = (card, d, amount) => ({ id: card === P ? 'power' : 'stream', label: card === P ? 'Invented Power' : 'Invented Streaming', payee: card === P ? 'Invented Power' : 'Invented Streaming', amount, day: d, frequency: 'monthly', confidence: 'confirmed', payingAccount: card });
@@ -27,6 +27,13 @@ t(2588, 'a. 40 due Jan 5, paid Dec 31', [...pay(B, D, 40, '07'), ...pay(B, D, 40
 t(2588, 'b. the same, 10 more on Jan 2', [...pay(B, D, 40, '07'), ...pay(B, D, 40, '31'), ...pay(B, D, 10, J('02'))], [760, 760, 760, 790, 790], min(D, 40, 5));
 t(2588, 'c. a card being paid down', [...pay(B, P, 40, '07'), ...pay(B, P, 40, '31')], [760, 760, 760, 800, 800], min(P, 40, 5));
 t(2588, 'd. as a., first seen Jan 5, December saved without it', [...pay(B, D, 40, '07'), ...pay(B, D, 40, '31', { debit: { from: J('05') } })], [760, 800, 800, 760, 760], min(D, 40, 5));
+// the line of credit: the same rule as a card that is being paid down
+t(2588, 'e. the line of credit: 40 due Jan 5, paid Dec 31', [...pay(B, LOC, 40, '07'), ...pay(B, LOC, 40, '31')], [760, 760, 760, 800, 800], min(LOC, 40, 5));
+t(2588, 'f. the same, 100 paid', [...pay(B, LOC, 40, '07'), ...pay(B, LOC, 100, '31')], [760, 700, 700, 800, 800], min(LOC, 40, 5));
+t(2588, 'g. nothing due, 100 paid', pay(B, LOC, 100, '28'), [800, 700, 700, 800, 800]);
+t(2719, 'g. the line of credit, 40 due Dec 30, never paid', [], [800, 760, 800, 760, 800], min(LOC));
+t(2719, 'h. the same, paid Jan 4', pay(B, LOC, 40, J('04')), [800, 760, 800, 760, 760], min(LOC));
+t(2719, 'i. the same, paid Dec 28', pay(B, LOC, 40, '28'), [800, 760, 760, 800, 800], min(LOC));
 // 2738, 2605
 t(2738, 'a. a bill of 18 on the card, only the 40 paid', [billed(D, '19', 18), ...pay(B, D, 40, '28')], [800, 760, 760, 800, 800], { ...min(D), bills: [bill(D, 19, 18)] });
 t(2605, 'a. last period\'s bill of 100 charged now, 160 paid, 60 due', [billed(P, '19', 100), ...pay(B, P, 160, '28')], [700, 740, 740, 800, 800], { ...min(P, 60), bills: [bill(P, 17, 100)] });
@@ -64,6 +71,9 @@ t(2556, 'a. the 40 paid, the note has a name nobody knows, with receipt', [row(B
 t(2496, 'a. 100 bought, the 40 paid', [buy(D, '19', 100), ...pay(B, D, 40, '28')], [800, 700, 700, 800, 800], min(D));
 t('row', 'a. 80 bought, 100 paid, on the card the same day', [buy(D, '19', 80), ...pay(B, D, 100, '22')], [800, 700, 700, 800, 800], { ...free, card: D });
 t('row', 'b. the same, on the card a day later', [buy(D, '19', 80), ...pay(B, D, 100, '22', { shown: '23' })], [800, 700, 700, 800, 800], { ...free, card: D });
+// "80 of 80" where the list says 100 (ATTACK.md, 3): the Credit row is 100 / 80 in all four.
+t('row', 'c. 100 sent the day before the 80 is bought, on the card that day', [...pay(B, D, 100, '22', { shown: '23' }), buy(D, '23', 80)], [800, 700, 700, 800, 800], { ...free, card: D });
+t('row', 'd. 20 bought last period, 80 the day after 100 is sent', [buy(D, '10', 20), ...pay(B, D, 100, '22', { shown: '23' }), buy(D, '23', 80)], [780, 720, 720, 800, 800], { ...free, card: D });
 // Weekly and Savings pay
 t('payer', 'a. 60 bought, Weekly pays 60, then Bills 100', [buy(D, '19', 60), ...pay(W, D, 60, '24'), ...pay(B, D, 100, '28')], [800, 640, 640, 800, 800]);
 t('payer', 'b. 60 bought, Bills pays 100, then Weekly 60', [buy(D, '19', 60), ...pay(B, D, 100, '24'), ...pay(W, D, 60, '28')], [800, 640, 640, 800, 800], free, 'Q'); // question 1 answered yes; no: 700

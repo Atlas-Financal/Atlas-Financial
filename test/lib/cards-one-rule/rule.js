@@ -61,5 +61,5 @@ function figures(x, sw = {}, ask = QUESTIONS) {
 }
 module.exports = figures;
 if (require.main === module) { const h = require('./household.js'), T = require('./table.js')(h), { D, P: Q, C, NOTE_D } = h.cards; let ok = 0;
-  for (const x of T) { x.cardOf = n => n.includes(NOTE_D) ? D : /Triangle/.test(n) ? Q : n.includes(C) ? C : null; const f = figures(x); if (JSON.stringify(f) === JSON.stringify(x.hand)) ok++; else console.log(x.issue, x.name, 'hand', x.hand.join(' '), 'rule', f.join(' ')); }
+  for (const x of T) { x.cardOf = n => n.includes(NOTE_D) ? D : /Triangle/.test(n) ? Q : /HELOC/.test(n) ? h.cards.LOC : n.includes(C) ? C : null; const f = figures(x); if (JSON.stringify(f) === JSON.stringify(x.hand)) ok++; else console.log(x.issue, x.name, 'hand', x.hand.join(' '), 'rule', f.join(' ')); }
   console.log(ok, 'of', T.length, 'as by hand'); process.exit(0); }
