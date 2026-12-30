@@ -33,7 +33,9 @@ const carried = packet => packet.forecast.payPeriodTotals.periods;
 const running = packet => carried(packet).find(period => period.offset === 0);
 
 // Every Surplus and Balance after deductions of the packet against the page's for the same period.
-async function same(packet, data, label) {
+// `gaps`: how many periods both leave without a figure.
+async function same(packet, data, label, gaps = null) {
+  let left = 0;
   const { inputs } = pageRules().question(Forecast, data, null), views = Forecast.recommend(data.plan, data.meta.asOf, inputs).payPeriodViews;
   const page = await loadStackPage({ data: structuredClone(data) }), written = new Map([...page.blockHtml('timeline')
     .matchAll(/data-stack-period="([^"]*)"[\s\S]*?data-stack-chip-amount[^>]*>([^<]*)</g)].map(match => [match[1], match[2]]));
@@ -42,13 +44,15 @@ async function same(packet, data, label) {
     const view = views.find(one => one.start === period.periodStart), chip = written.get(period.periodStart), at = `${label}, ${period.periodStart}`;
     assert.equal(period.periodEnd, view.end, at);
     if (chip === DASH) {
-      assert.deepEqual([period.stackSurplus, period.balanceAfterDeductions], Array(2).fill({ status: 'unavailable', reason: MISSING }), at + ': a dash');
+      left++;
+      assert.deepEqual([period.stackSurplus, period.balanceAfterDeductions].map(row => [row.status, 'amount' in row]), Array(2).fill(['unavailable', false]), at + ': a dash');
       continue;
     }
     assert.equal(period.stackSurplus.amount, view.stackSummary.surplus.amount, at + ': to the cent');
     assert.equal(period.balanceAfterDeductions.amount, view.balanceAfterDeductions, at);
     assert.equal(chip, '+$' + Math.round(period.stackSurplus.amount).toLocaleString('en-CA'), at + ': as the page writes it');
   }
+  if (gaps !== null) assert.equal(left, gaps, label + ': periods without a figure');
 }
 const packetOf = data => Packet.buildPacket({ data, env: {}, now: data.liveOverlay.fetchedAt, periods: null, questionsMarkdown: '' });
 let book, saved;
@@ -114,6 +118,21 @@ const CASES = {
       const packet = packetOf(data);
       assert.equal(running(packet).stackSurplus.amount, amount);
       await same(packet, data, 'as the page');
+    }
+  },
+  // Every refresh failed since this reading: the page's calendar goes on, and gives a dash to what the reading cannot say.
+  async 'a reading that was kept, also over paydays'() {
+    const history = { periodHistory: await rows(saved) }, missing = { periodHistoryStatus: { status: 'unavailable', reason: 'history-not-loaded' } };
+    for (const [day, tried, withPeriods, without] of [
+      ['2026-10-28', '2026-10-29', 0, 1], ['2026-10-28', '2026-11-06', 0, 1], ['2026-10-28', '2026-11-21', 1, 2], ['2026-10-28', '2026-12-05', 2, 3],
+      ['2026-11-05', '2026-11-05', 0, 1], ['2026-11-05', '2026-11-06', 0, 2], ['2026-11-05', '2026-11-10', 0, 2], ['2026-11-05', '2026-11-21', 1, 2],
+      ['2026-11-06', '2026-11-21', 0, 1]]) {
+      const kept = Live.withLatestCompleteRefresh({ data: live(day), checkedAt: day + 'T20:00:00.000Z' }, { source: null, qualified: false,
+        checkedAt: null, attemptedAt: tried + 'T21:00:00.000Z', reason: 'current-observation-unavailable' });
+      for (const [archived, gaps] of [[history, withPeriods], [missing, without]]) {
+        const data = { ...kept, ...archived };
+        await same(packetOf(data), data, `reading of ${day}, tried ${tried}, ${archived === history ? 'saved periods read' : 'not read'}`, gaps);
+      }
     }
   },
   async 'the real server, the archive is there'() {

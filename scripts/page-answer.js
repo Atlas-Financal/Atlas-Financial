@@ -37,7 +37,7 @@ const digest = text => crypto.createHash('sha256').update(text).digest('hex');
 
 // The page's own rules, for whoever has to follow them without a page (also assistant-packet.js).
 function pageRules() {
-  const host = { window: {} };
+  const host = { window: {}, Forecast: require('../public/forecast') };
   require('node:vm').runInNewContext(fs.readFileSync(path.join(PUBLIC, 'stack-shell.js'), 'utf8'), host);
   return host.window.StackBlocks;
 }
