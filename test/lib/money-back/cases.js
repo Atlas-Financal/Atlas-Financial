@@ -33,6 +33,9 @@ c('same period, two partial, same day', [diner(C, '19', 100), diner(C, '22', -40
 c('same period, two equal, same day', [diner(C, '19', 100), diner(C, '22', -30), diner(C, '22', -30)], { finished: 760 });
 asks([2], { running: 700, finished: 700 }, 'same period, filed under another line', [grocer(C, '19', 100), grocer(C, '22', -100, { cat: 'Restaurants' })], {});
 asks([2], { running: 700, finished: 700 }, 'same period, no category', [diner(C, '19', 100), diner(C, '22', -100, none)], {});
+c('a refund that ends in thank you', [diner(C, '19', 100), diner(C, '22', -100, { bank: 'INVENTED DINER REFUND THANK YOU' })], {});
+c('the same, the payee is the bank text', [diner(C, '19', 100), diner(C, '22', -100, { payee: 'INVENTED DINER REFUND THANK YOU' })], {});
+c('the same, line without a plan row', [hobby(C, '19', 100), hobby(C, '22', -100, { bank: 'INVENTED HOBBIES REFUND THANK YOU' })], {});
 c('same period, line without a plan row', [hobby(C, '19', 100), hobby(C, '22', -100)], {});
 c('same period, back to another card', [diner(C, '19', 100), diner(M, '22', -100)], {});
 c('same period, back to Bills', [diner(C, '19', 100), diner(B, '22', -100)], {});
@@ -97,6 +100,10 @@ cases.noReturn = list = [];
 c('statement credit filed under a line', [diner(C, '19', 100), row(C, '22', -20, 'STATEMENT CREDIT', 'Restaurants')], { running: 700, finished: 700 });
 c('cash back without a category', [diner(C, '19', 100), row(C, '22', -20, 'CASH BACK', null)], { running: 700, finished: 700 });
 c('cash back filed under groceries', [row(C, '22', -20, 'CASH BACK REWARD', 'Groceries')], {});
+// A payment to the card is no shop's, whatever line it is filed under. A bare "thank you" names no purchase it could give back, so it gives back nothing
+// (the paper, sentences 3 and 12): Surplus is not higher for it.
+for (const text of ['PAYMENT - THANK YOU', 'PAYMENT RECEIVED THANK YOU', 'THANK YOU', 'Thank you!']) c(`"${text}" filed under restaurants`, [diner(C, '19', 100), row(C, '22', -100, text, 'Restaurants')], { running: 700, finished: 700 });
+c('from the shop, but the posted text says thank you alone', [diner(C, '19', 100), diner(C, '22', -100, { bank: 'THANK YOU' })], { running: 700, finished: 700 });
 c('a card payment that bounced', [diner(C, '10', 100), ...bounce('20', '23')], { before: 700 });
 c('a payment of old debt that bounced', bounce('20', '23'), {});
 c('bounced, for a purchase of the same period', [diner(C, '19', 100), ...bounce('20', '23')], { running: 700, finished: 700 });

@@ -11161,9 +11161,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // shop a credit comes from. That is read here, where the names still are; Forecast gets the ids of those purchases, never a name. The same shop: the
   // same payee or, failing that, the same bank text, without store numbers, codes and words such as "refund". Where one payee stands before two different
   // names in the bank texts (a payment service), those are two shops. A credit in the bank's own words, a transfer, or money from a person is from no shop.
+  // "Thank you" is the bank's own only when the text says nothing else: a shop may end its refund with it, and a card payment says "payment" as well.
   const PLAIN_WORDS = new Set(['POINT', 'SALE', 'PURCHASE', 'CARD', 'TRANSACTION', 'VISA', 'MASTERCARD', 'DEBIT', 'CREDIT', 'INTERAC', 'RETAIL', 'POS', 'REFUND', 'REFUNDS', 'RETURN', 'RETURNS',
     'RETURNED', 'ONLINE', 'WEB', 'THE']);
-  const NO_SHOP = /\b(E ?-?(?:TRANSFER|TFR|TRF)S?|TFR|TRANSFERS?|DEPOSIT|PAYROLL|SALARY|WAGES|PAYOUT|NSF|STATEMENT CREDIT|CASH ?BACK)\b/, BANK_WORD = /\b(REWARDS?|REDEMPTION|PAYMENTS?|THANK YOU|INTEREST)\b/;
+  const NO_SHOP = /\b(E ?-?(?:TRANSFER|TFR|TRF)S?|TFR|TRANSFERS?|DEPOSIT|PAYROLL|SALARY|WAGES|PAYOUT|NSF|STATEMENT CREDIT|CASH ?BACK)\b/, BANK_WORD = /\b(REWARDS?|REDEMPTION|PAYMENTS?|INTEREST)\b|^[^\p{L}\p{N}]*THANK YOU[^\p{L}\p{N}]*$/u;
   // What the ledger files as a payment or a transfer is neither a purchase nor its return, whatever name it carries.
   const filedPayment = row => /^(payments?|transfers?|payments?, transfers?|credit card payments?|cc payments?)$/i.test(String(row.categoryLabel || '').trim());
   const shopWords = text => text.replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter(word => word.length > 2 && !/\d/.test(word) && !PLAIN_WORDS.has(word));
