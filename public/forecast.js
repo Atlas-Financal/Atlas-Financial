@@ -13407,9 +13407,9 @@
         || tx.contradictoryEvidence === true) {
         return { status: 'unavailable', transactions: null, reason: 'A Bills account transaction amount or currency is untrusted.' };
       }
-      const pending = tx.pending === true;
       // `unnamed`: the label is a word of Forecast's own, never a name from the bank or the ledger.
       const own = typeof tx.displayedPayee === 'string' && tx.displayedPayee.trim() || typeof tx.originalMerchant === 'string' && tx.originalMerchant.trim();
+      const pending = tx.pending === true;
       const label = own || billsAccountKindLabel(tx, representedNames);
       const { displayedNote, refundName } = reconTxFrom(tx, null, { displayIdentityOnly: true });
       rows.push({

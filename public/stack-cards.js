@@ -572,7 +572,7 @@
     // The one naming rule of a purchase line (public/display-name.js), as in Budget. Money in is no purchase.
     // Forecast's own words (`unnamed`) in plain ones; the card is the one Credit counts the payment to (`cardId`).
     var card = item.cardId && (get(estView, ['stackSummary', 'credit', 'lines']) || []).filter(function (line) { return line && line.id === item.cardId; })[0];
-    var to = card ? root.StackBlocks.cardName(buildCtx.data, card.id, card.label) : '', own = item.unnamed === true || !item.label;
+    var to = !card ? '' : typeof root.StackBlocks.cardName === 'function' ? root.StackBlocks.cardName(buildCtx.data, card.id, card.label) : card.label, own = item.unnamed === true || !item.label;
     var label = root.DisplayName && own && !root.DisplayName.itemName(item) ? root.DisplayName.wordsHtml(printed, esc, { incoming: incoming, paidTo: to }) : null;
     if (label === null) label = !incoming && root.DisplayName ? root.DisplayName.purchaseHtml({ displayedPayee: printed, displayedNote: item.displayedNote, amount: item.amount }, '', esc) : esc(printed);
     return '<li class="sc-row sc-acct' + (pending ? ' sc-pending' : '') + '"><span><b class="sc-n">' +

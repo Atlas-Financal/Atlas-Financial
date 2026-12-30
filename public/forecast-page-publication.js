@@ -2699,7 +2699,7 @@
     const ready = !!ledger && ledger.status === 'ready' && Array.isArray(ledger.transactions);
     const reason = ready ? null : (ledger && ledger.reason) || 'Bills account transactions are unavailable.';
     // A payment without a name reads the card that Credit counts it to, and no other (#2806).
-    const counted = ready && CardPeriodMovement.countedCards(credit);
+    const counted = ready && typeof CardPeriodMovement?.countedCards === 'function' ? CardPeriodMovement.countedCards(credit) : null;
     const cardOf = new Map(counted?.size ? (currentPeriodActualsPacket(opts)?.transactions || []).filter(tx => tx && counted.get(tx.coverageRef))
       .map(tx => [String(tx.id), counted.get(tx.coverageRef)]) : []);
     return {
