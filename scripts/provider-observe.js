@@ -8407,6 +8407,10 @@ function stripRawTransactionMetadata(tx) {
 
 function transactionLooksSanitized(tx) {
   if (!tx || typeof tx !== 'object') return false;
+  if (Object.hasOwn(tx, 'lateListedSecondPay') && (tx.lateListedSecondPay !== true || tx.pending !== false
+      || tx.accountRole !== 'household-cash' || tx.savingsPostingEvidence !== 'posted' || !(tx.amount < 0)
+      || typeof tx.firstListedAt !== 'string' || !Number.isFinite(Date.parse(tx.firstListedAt))
+      || new Date(tx.firstListedAt).toISOString() !== tx.firstListedAt)) return false;
   if (Object.hasOwn(tx, 'tfrCounterpartyAccountId')
       && (typeof tx.tfrCounterpartyAccountId !== 'string'
         || !/^[a-z][a-z0-9-]{0,63}$/.test(tx.tfrCounterpartyAccountId))) return false;
@@ -8458,9 +8462,16 @@ function currentPeriodActualsLooksSanitized(packet) {
     if (!receipts || typeof receipts !== 'object' || Array.isArray(receipts)) return false;
     for (const [key, receipt] of Object.entries(receipts)) {
       const parts = /^([a-zA-Z][a-zA-Z0-9_-]*)@(\d{4}-\d{2}-\d{2})$/.exec(key);
-      if (!parts || dateOnly(parts[2]) !== parts[2] || !receipt || Object.keys(receipt).length !== 2
+      if (!parts || dateOnly(parts[2]) !== parts[2] || !receipt || Object.keys(receipt).some(field => !['actual', 'postedOn', 'lateListedParts'].includes(field))
         || !Number.isFinite(receipt.actual) || receipt.actual >= 0 || typeof receipt.postedOn !== 'string'
         || !/^\d{4}-\d{2}-\d{2}$/.test(receipt.postedOn) || dateOnly(receipt.postedOn) !== receipt.postedOn) return false;
+      if (Object.hasOwn(receipt, 'lateListedParts')) {
+        const late = receipt.lateListedParts;
+        if (!Array.isArray(late) || !late.length || late.some(part => !part || Object.keys(part).length !== 2
+          || !Number.isFinite(part.amount) || part.amount <= 0 || typeof part.listedAt !== 'string'
+          || !Number.isFinite(Date.parse(part.listedAt)) || new Date(part.listedAt).toISOString() !== part.listedAt)
+          || Math.round(late.reduce((sum, part) => sum + part.amount, 0) * 100) > Math.round(-receipt.actual * 100)) return false;
+      }
     }
   }
   const txs = packet.transactions;
@@ -9174,9 +9185,10 @@ function linkAnnualFeeCredits(packet, source, localId, plan) {
 
 // Money that left a cash account in a pay period, or came back to it, and that the ledger listed only after that period had ended: the time it was listed.
 // The period may have been saved without it. Every other row keeps its shape.
-function firstListedAt(tx, amount, mapping, plan) {
+function firstListedAt(tx, amount, mapping, plan, assignedDate) {
   if (!tx.createdAt || tx.pending !== false || !amount || atlasAccountRole(mapping) !== 'household-cash') return {};
-  const day = Forecast.financialDate(tx.createdAt), end = day > tx.date && Forecast.spendingCycle(plan, tx.date)?.end;
+  const date = parseIsoDate(assignedDate) && assignedDate < tx.date ? assignedDate : tx.date;
+  const day = Forecast.financialDate(tx.createdAt), end = day >= tx.date && Forecast.spendingCycle(plan, date)?.end;
   return end && day > end ? { firstListedAt: tx.createdAt } : {};
 }
 
@@ -10429,12 +10441,15 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // A note withdrawal still decides. The exact tag qualifies only on a proved posted debit.
     const billVerified = tx.pending !== true && (lastBillVerification(tx.notes || tx.note)
       ?? (savingsPostingEvidence === 'posted' && amount > 0 && exactBillVerifiedTag(derivedInput.tags)));
+    const { lateListingPayerProved, ...payrollEvidence } = opts.unassignedPayroll?.get(tx) || {};
+    const listing = firstListedAt(tx, amount, mapping, opts.plan, payrollEvidence.salaryDepositAtPayday ? payrollEvidence.salaryDepositPayday : undefined);
     const emittedRow = {
       id: localId,
       coverageRef: cardCoverageReference(tx),
       date: tx.date,
       amount,
-      ...firstListedAt(tx, amount, mapping, opts.plan),
+      ...listing,
+      ...(listing.firstListedAt && amount < 0 && savingsPostingEvidence === 'posted' && lateListingPayerProved === true && payrollEvidence.salaryDepositAtPayday ? { lateListedSecondPay: true } : {}),
       currency: tx.currency || null,
       coverageCurrencyConflict: tx.coverageCurrencyConflict === true,
       pending: tx.pending === true,
@@ -10485,7 +10500,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       ...(amount > 0 && MinimumCategory.namesStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumNamed: true } : {}),
       // The note speaks of the minimum in other words: no statement to settle, but not a note that names only the card.
       ...(amount > 0 && flags.cardPaymentNoteDestination && /\bminimum\b/i.test(tx.notes || '') && !MinimumCategory.namesStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumMentioned: true } : {}),
-      ...opts.unassignedPayroll?.get(tx),
+      ...payrollEvidence,
       outgoingETransferIdentity,
       ...(eTransferDescriptor ? { eTransferDescriptor: true } : {}),
       ...(flags.tdCardPaymentIdentity === true ? { tdCardPaymentIdentity: true } : {}),
@@ -10743,6 +10758,20 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       row.transactionId = localIds[0];
       if (localIds.length > 1) row.transactionIds = localIds;
       for (const localId of localIds) linkedLocalIds.add(localId);
+      // A second pay linked to an earlier scheduled payday may be posted in the next period. Preserve its first listing relative to that payday.
+      if (amt < 0 && ['amandaSalary15', 'amandaSalaryMonthEnd'].includes(candidate.id)) {
+        for (const rawId of candidateTransactionIds(candidate)) {
+          const tx = collapsed.find(row => String(row.providerTransactionId) === String(rawId));
+          const emitted = txs.find(row => row.id === existingLocalId(rawId));
+          if (tx && emitted) {
+            const listing = firstListedAt(tx, emitted.amount, mappingFor(mapDoc, tx.providerAccountId), opts.plan, candidate.date);
+            Object.assign(emitted, listing);
+            if (listing.firstListedAt && emitted.amount < 0 && emitted.pending === false && emitted.savingsPostingEvidence === 'posted'
+                && emitted.accountRole === 'household-cash' && (candidate.lateListingPayerProved === true
+                || candidate.settlesWhen === 'salary-receipt-and-paired-transfer')) emitted.lateListedSecondPay = true;
+          }
+        }
+      }
       if (candidate[RECURRING_VERIFIED_BILL] === true && localIds.length === 1) recurringVerifiedLocalIds.add(localIds[0]);
       // H2-6 (Grok Bot, Plan #6, 2026-11-23; desk adoption): a closed provenance label, set only when this tie is
       // the provider's own matched occurrence: the candidate's relation is Lunch Money's unique, qualified match for
