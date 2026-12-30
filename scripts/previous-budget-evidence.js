@@ -156,7 +156,7 @@ function purchaseKey(account, date, merchant, amount) {
 // under a new id, or when three days brought no posting.
 // So does one the close had counted that is no spending any more: a payment or a bill piece named since changes nothing (amendment 3.3).
 // Only the page knows the close: `stopped` lists each such row with the first read that did not count it and, unless the first read of all had
-// it, the last one before it came. Those of the first read stay in the sums, later ones are out of them (finishedReads).
+// it, the last one before it came; of money back also the last that counted it and the first. Those of the first read stay in the sums, later ones are out of them (finishedReads).
 // What each card bought follows the same purchases: its posted rows, its holds, and the ones that are only missing.
 // A row without a bank record of its own stays in its category's figure and is not followed.
 const HOLD_WAIT_MS = 3 * 24 * 60 * 60 * 1000;
@@ -172,7 +172,7 @@ function wholeRead(previous, next) {
       const key = purchaseKey(tx.atlasAccountId, tx.date, tx.eTransferDescriptor === true ? null : tx.originalMerchant, tx.amount), cents = Math.round(amount * 100), hold = tx.savingsPostingEvidence === 'pending';
       rest -= cents;
       const was = prior?.get(ref), atStart = prior ? was?.atStart === true : true;
-      ledger.set(ref, { id, account: tx.atlasAccountId, cents, hold, atStart, ...(atStart ? {} : { after: was ? was.after ?? previous.read.base : previous.read.at }), ...(hold ? { key } : {}) });
+      ledger.set(ref, { id, account: tx.atlasAccountId, cents, hold, atStart, ...(atStart ? {} : was ? { after: was.after ?? previous.read.base, ...(was.came ? { came: was.came } : {}) } : { after: previous.read.at, came: next.checkedAt }), ...(hold ? { key } : {}) });
       if (!hold && !prior?.has(ref)) fresh.add(key);
     }
     sums.set(id, rest);
@@ -181,7 +181,7 @@ function wholeRead(previous, next) {
   for (const [ref, row] of prior || []) {
     if (ledger.has(ref) || !next.byRef.has(ref) && (row.cents < 0 || row.hold && fresh.delete(row.key))) continue;
     const gone = row.gone ?? next.checkedAt, kept = !next.byRef.has(ref) || row.stopped ? row
-      : { ...row, stopped: next.checkedAt, ...(row.atStart ? {} : { after: row.after ?? previous.read.base }) };
+      : { ...row, stopped: next.checkedAt, last: previous.read.at, ...(row.atStart ? {} : { after: row.after ?? previous.read.base }) };
     if (!row.hold) ledger.set(ref, kept);
     else if (Date.parse(next.checkedAt) - Date.parse(gone) < HOLD_WAIT_MS) ledger.set(ref, { ...kept, gone });
   }
@@ -195,7 +195,7 @@ function wholeRead(previous, next) {
   // Money beside the Budget (forecast-page-publication.js keepBesideBudget) that a read no longer has stays, except where a later purchase explains it: the payment repaid that one.
   const spent = rows => rows.reduce((total, [, cents]) => total + cents, 0), was = previous?.read, now = next.whole.beside;
   const beside = Number.isSafeInteger(was?.beside) ? Math.max(now ?? was.beside, was.beside - Math.max(0, spent([...sums]) - spent(was.rows))) : now;
-  const stopped = [...ledger.values()].filter(row => row.stopped).map(row => [row.id, row.cents, row.stopped, ...(row.atStart ? [] : [row.after])]);
+  const stopped = [...ledger.values()].filter(row => row.stopped).map(row => [row.id, row.cents, row.stopped, row.atStart ? null : row.after, ...(row.cents < 0 && !row.atStart ? [row.last, row.came || null] : [])]);
   return { ledger, read: { base: previous?.read.base ?? next.checkedAt, at: next.checkedAt, asOf: next.asOf, unnamed: Math.max(previous?.read.unnamed || 0, next.whole.unnamed), ...(Number.isSafeInteger(beside) ? { beside } : {}),
     ...(next.whole.ownMoves > 0 ? { ownMoves: next.whole.ownMoves } : {}), ...(stopped.length ? { stopped } : {}), rows: [...sums].map(([id, cents]) => [id, cents, labels.get(id) || id]),
     credit: { paid: next.whole.credit.paid, rows: next.whole.credit.rows.map(([id, paid, total, , early]) => [id, paid, Math.max(total, cards.get(id) / 100, (own.get(id) || 0) / 100), early]) } } };

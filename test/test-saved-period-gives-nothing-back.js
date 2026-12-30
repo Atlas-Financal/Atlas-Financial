@@ -52,8 +52,17 @@ const FIRST = ['2027-01-01', 12], SAVE = ['2027-01-02', 1], EARLY = ['2026-12-28
   ['it came after the first read, and stopped after the save', { seen: EVENING, off: NEXT, read: ['2027-01-01', 19], record: 1180 }],
   ['it came after the save and stopped later: nothing of it was in the record', { seen: ['2027-01-03', 18], off: ['2027-01-05', 9], record: 1280 }],
   ['the older version read the period, this one reads and saves it', { seen: EARLY, off: EARLY, known: ['2027-01-01', 18], read: ['2027-01-01', 19], record: 1280 }],
+  // 100 come back for the groceries instead, first seen on the evening of January 1, and are filed as a transfer on January 4: 1,280 + 100 = 1,380.
+  ['money back that a read had before the save and after it, filed otherwise later', { back: ['2027-01-04', 9], read: ['2027-01-01', 19], record: 1380 }],
+  // Filed so before any read after the save. The refresh saved from a read of the server, which had it. The timer reads for itself: no read of the
+  // server proves that its save had it, so the page is 100 too low, as before. Never too high.
+  ['money back filed otherwise before the first read after the save', { back: NEXT, record: 1380, lessByTimer: 100 }],
   ['the older version saved it', { seen: EARLY, off: EARLY, known: ['2027-01-03', 0], record: 1180 }],
 ];
+function moneyBack(filed) {
+  const own = { id: 8300, acct: 'chequing-b', date: '2026-12-29', cents: -10000, payee: 'Invented Grocer' };
+  return [{ ...own, cat: 'Groceries', from: at(...EVENING), until: filed }, { ...own, cat: 'Transfer', from: filed }];
+}
 (async () => {
   await driver.ready;
   const log = console.log; console.log = console.error = () => {};
@@ -68,7 +77,7 @@ const FIRST = ['2027-01-01', 12], SAVE = ['2027-01-02', 1], EARLY = ['2026-12-28
         ...['2026-11-24', '2026-12-24'].map(date => row('chequing-a', date, 12000, { cat: 'Utilities', payee: 'Invented Waste Collection', raw: { recurring_id: 7001 } })),
         row('chequing-b', '2026-12-20', 54000), row('travelvisa', '2026-12-22', 6000), ...toCard(6000, '2026-12-31'),
         row('chequing-b', '2026-12-29', 3000, { cat: null, payee: 'Invented late shop', from: at('2027-01-05', 8) })].map((item, i) => ({ id: 7000 + i, cat: 'Groceries', payee: 'Invented Grocer', ...item }))
-        .concat(side(8100, 'chequing-b', 10000, 'PTS TO: 0045612' + MASK.savings, at(...play.seen)), side(8101, 'savings', -10000, 'PTS FRM: 0045612' + MASK['chequing-b'], at(...play.off)));
+        .concat(play.back ? moneyBack(at(...play.back)) : [side(8100, 'chequing-b', 10000, 'PTS TO: 0045612' + MASK.savings, at(...play.seen)), side(8101, 'savings', -10000, 'PTS FRM: 0045612' + MASK['chequing-b'], at(...play.off))]);
       const read = time => { const own = bank(rows, time - 60000); if (play.known && time < at(...play.known)) for (const account of own.accounts) delete account.mask; return own; };
       const look = async (when, save) => { const time = at(...when), { data } = await session.refresh(december(), H.iso(time), read(time), 'ok', save); return data; };
       await look(FIRST, false);
@@ -79,7 +88,7 @@ const FIRST = ['2027-01-01', 12], SAVE = ['2027-01-02', 1], EARLY = ['2026-12-28
       for (const [when, late] of [[['2027-01-03', 12], 0], [['2027-01-06', 12], 30]]) {
         const { view } = await shown(await look(when, true), B);
         assert.deepEqual(closes(session, B), [play.record], when[0] + ', the record');
-        assert.equal(view.stackSummary.surplus.amount, play.record - late, when[0] + ', the page');
+        assert.equal(view.stackSummary.surplus.amount, play.record - (saver === 'the timer' && play.lessByTimer || 0) - late, when[0] + ', the page');
       }
       log('ok - ' + title);
     } catch (error) { failed++; log('NOT OK - ' + title + '\n  ' + String(error.message).replace(/\n/g, '\n  ')); }

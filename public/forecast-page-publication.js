@@ -2472,11 +2472,12 @@
     const kept = (opts?.closedPeriods?.reads || []).find(item => item?.start === view.start && item.end === view.end);
     // A purchase that stopped being spending counts where the close may have had it: it came before the close was read, and no read had
     // missed it by then. Without a close it never does. In doubt it counts, so the period reads too low by it, not too high.
+    // Money back that came later the other way round: only where one read had it before the close and one still had it after.
     const close = view.capturedClose ? Date.parse(view.budgetCloseReadAt ?? view.paydayTransferReadAt) : Infinity;
     const asClosed = read => { const rows = new Map(read.rows.map(row => [row[0], row]));
-      for (const [id, cents, stopped, after] of read.stopped) {
-        const counts = !(Date.parse(stopped) <= close) && (after === undefined || cents > 0 && !(Date.parse(after) >= close));
-        if (counts !== (after === undefined)) rows.set(id, [id, (rows.get(id)?.[1] || 0) + (counts ? cents : -cents), rows.get(id)?.[2] || id]);
+      for (const [id, cents, stopped, after, last, came] of read.stopped) {
+        const counts = !(Date.parse(stopped) <= close) && (after === null || (cents < 0 ? Date.parse(came) <= close && close <= Date.parse(last) : !(Date.parse(after) >= close)));
+        if (counts !== (after === null)) rows.set(id, [id, (rows.get(id)?.[1] || 0) + (counts ? cents : -cents), rows.get(id)?.[2] || id]);
       }
       return { ...read, rows: [...rows.values()] }; };
     return (Array.isArray(kept?.list) ? kept.list : []).filter(read => Array.isArray(read?.rows) && read.asOf > view.end)
