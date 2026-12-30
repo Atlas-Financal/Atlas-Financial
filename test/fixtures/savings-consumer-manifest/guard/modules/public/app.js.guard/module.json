@@ -7,6 +7,7 @@
   "media-listener",
   "mutation-observer",
   "timeout",
+  "window-listener:focus",
   "window-listener:pageshow",
   "window-listener:scroll"
  ],
