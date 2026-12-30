@@ -128,6 +128,10 @@
       ? 'Payment category “' + conflict.name + '” removed' : 'Payment category removed';
     return '';
   }
+  function payerText(bill) {
+    const label = window.DisplayName?.payerWords(bill.payerLabel) ?? (bill.payerLabel || '');
+    return label;
+  }
   function billHtml(bill, kicker, v) {
     const activeBill = kicker === 'Bill' && v.role === 'active' && !v.capturedClose
       && bill.partlyPaidRemainder !== true && !(bill.excess > 0)
@@ -141,7 +145,7 @@
       observed = { linkedPosting: true, planned: bill.stackBillAmount, plannedTrust: bill.stackBillAmountTrust, amount: bill.actual,
         trust: bill.actualTrust, date: posted.length === 1 && posted[0].amount === bill.actual ? posted[0].date : null };
     }
-    const pending = pendingBillEvidence(bill);
+    const pending = pendingBillEvidence(bill), payer = payerText(bill);
     const paid = !observed && !showBillSchedule(bill) && bill.paidState === 'paid';
     // This occurrence's entry, found by identity (a statement may have moved its date; a coinciding date never borrows
     // another occurrence). Only a history that publishes no identity at all falls back to the date. The entry is shown
@@ -178,7 +182,7 @@
       + (partial ? '<dl>' + row('Paid', partial.paid) + row('Left', partial.left) + '</dl>'
         : observed ? plain('Planned')
           + `<div class="stack-sheet-big stack-n${est(observed.plannedTrust, v)}">${amountHtml(observed.planned)}</div>`
-          + '<dl>' + row(observed.linkedPosting ? 'Posted payment' : 'Unassigned payment', txMoney(observed.amount) + (date(observed.date) ? ' · ' + date(observed.date) : ''), est(observed.trust, v)) + '</dl>'
+          + '<dl>' + row(observed.linkedPosting ? 'Posted payment' : 'Payment\u00a0*', txMoney(observed.amount) + (date(observed.date) ? ' · ' + date(observed.date) : ''), est(observed.trust, v)) + '</dl>'
           : (showBillSchedule(bill) && entry?.amountBasis === 'schedule' && headAmount !== null ? plain('Planned') : '')
           + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry?.trust, v)}">${amountHtml(headAmount)}</div>`)
       + (pending && !paid && headAmount === null && num(bill.planned) ? plain('Planned ' + money(bill.planned)) : '')
@@ -186,9 +190,9 @@
         ? plain(billConflictText(bill.paymentConflict))
         : '') // CORE1-r4 R30 (M1): no "Payment not observed" or "Payment pending" sentence
       + ''
-      + (partial ? dates + plain(bill.payerLabel || '')
+      + (partial ? dates + plain(payer)
         : paidAtFirstEvidence(bill) || (paid && (v.capturedClose || entry?.paidConfirmed === true)) ? CHECK
-        : paid ? '' : dates + plain(bill.payerLabel || ''))
+        : paid ? '' : dates + plain(payer))
       + (paidAtFirstEvidence(bill) && !v.capturedClose && num(bill.actual) && bill.actual > 0
           && num(headAmount) && bill.actual !== headAmount
         ? '<dl>' + row('Charge', txMoney(bill.actual)) + '</dl>' : '')

@@ -198,20 +198,20 @@ test('card-side entries do not claim an included payment is excluded', async () 
     checkPublished(paired, NAMED_43);
     const sheet = paired.sheet(issuer.atlasAccountId);
     // Card-side evidence is internal and no longer listed on the sheet (owner, 2026-12-10; #2005).
-    assert.doesNotMatch(sheet, /Card-side receipt/);
+    assert.doesNotMatch(sheet, /Card-side|is-pay/);
     assert.doesNotMatch(sheet, /Excluded from Paid back/,
       'the receipt for a counted payment must not claim that payment is excluded');
     // Where a card's own rows are still listed (a line saved before the payer list) the receipt keeps its evidence label.
-    assert.match(paired.legacySheet(issuer.atlasAccountId), /Card-side receipt/);
+    assert.match(paired.legacySheet(issuer.atlasAccountId), /is-pay/);
     assert.doesNotMatch(paired.legacySheet(issuer.atlasAccountId), /Excluded from Paid back/,
       'the receipt for a counted payment must not claim that payment is excluded');
 
     const issuerOnly = await render(THIRD, [issuer]);
     checkPayment(issuerOnly, RECEIPT_ONLY);
-    assert.doesNotMatch(issuerOnly.sheet(issuer.atlasAccountId), /Card-side receipt/);
+    assert.doesNotMatch(issuerOnly.sheet(issuer.atlasAccountId), /Card-side|is-pay/);
     assert.doesNotMatch(issuerOnly.sheet(issuer.atlasAccountId), /Excluded from Paid back/,
       'a card-side receipt alone cannot establish the paying-side result');
-    assert.match(issuerOnly.legacySheet(issuer.atlasAccountId), /Card-side receipt/);
+    assert.match(issuerOnly.legacySheet(issuer.atlasAccountId), /is-pay/);
     assert.doesNotMatch(issuerOnly.legacySheet(issuer.atlasAccountId), /Excluded from Paid back/,
       'a card-side receipt alone cannot establish the paying-side result');
   }
@@ -221,16 +221,16 @@ test('card-side entries do not claim an included payment is excluded', async () 
   const path = require('node:path');
   const file = path.join(__dirname, '..', 'public', 'stack-credit.js');
   const original = fs.readFileSync(file, 'utf8');
-  const from = '${paymentLabel}</small>';
+  const from = ': chargeName(t)}</span>`';
   assert.equal(original.split(from).length, 2, 'the display mutation has one target');
-  const mutant = original.replace(from, '${paymentLabel} · Excluded from Paid back</small>');
+  const mutant = original.replace(from, () => ': chargeName(t)} · Excluded from Paid back</span>`');
   const read = fs.readFileSync;
   fs.readFileSync = function (target, ...rest) {
     return path.resolve(String(target)) === file ? mutant : read.call(this, target, ...rest);
   };
   try {
     await assert.rejects(verify(), /must not claim that payment is excluded/,
-      'restoring the old subtitle must fail the Stack-page assertion');
+      'such a word on a row must fail the Stack-page assertion');
   } finally {
     fs.readFileSync = read;
   }
@@ -285,7 +285,7 @@ test('the quiet destination rule never hides unsettled payment evidence', async 
     assert.equal(rows.length, 1, label + ': the row remains unassigned');
     assert.notEqual(rows[0].silentDestination, true, label + ': the row must not be quiet');
     const shown = unconfirmedText(page);
-    assert.match(shown, /Unassigned payments/, label + ': the card still shows the notice');
+    assert.match(shown, /Unknown card/, label + ': the card still shows the notice');
     assert.notEqual(page.credit.lines.find(line => line.id === 'travelvisa').minimumCovered.value, true,
       label + ': no minimum is cleared');
   }
@@ -314,7 +314,7 @@ test('the notice, inference and pending payment use the Bills identity supplied 
   };
   try {
     const other = await render(FIRST, [payment()]);
-    assert.match(unconfirmedText(other), /Card payment \$43\b/,
+    assert.match(unconfirmedText(other), /Card payment\s\* \$43\b/,
       'the former Bills account is not silently accepted when the supplied identity changes');
     assert.equal(paidBack(other), 0);
     // Neither payment counts. Each could still be this card's, so what was paid back is not known, never the 20 or the 43 and never a
@@ -836,8 +836,8 @@ test('a named reversal on a manual-statement card cannot fall back to an estimat
 test('an unassigned payment is named plainly, with its amount, and never explained', async () => {
   const disputed = { provedPayerReceipt: { debtId: 'cashback', role: 'payer' } };
   for (const [label, rows, flags, reason, name, amount] of [
-    ['two destinations', [payment(EXACT, { cardPaymentDestination: 'cashback' })], {}, 'card-payment-destination-conflict', 'Card payment', 43],
-    ['no destination', [payment()], disputed, null, 'Card payment', 43],
+    ['two destinations', [payment(EXACT, { cardPaymentDestination: 'cashback' })], {}, 'card-payment-destination-conflict', 'Card payment\\s\\*', 43],
+    ['no destination', [payment()], disputed, null, 'Card payment\\s\\*', 43],
     ['a reversal', [payment(undefined, { amount: -43 })], {}, null, 'Reversal', -43],
   ]) {
     const page = await render(FIRST, rows, packet => Object.assign(packet.transactions[0], flags));
@@ -846,7 +846,7 @@ test('an unassigned payment is named plainly, with its amount, and never explain
     if (reason) assert.equal(row.reason, reason, label + ': the reason is still published');
     else assert.notEqual(row.reason, 'card-payment-destination-conflict', label);
     const printed = (amount < 0 ? '[−-]' : '') + '\\$43';
-    assert.match(unconfirmedText(page), new RegExp('^Unassigned payments \\w+ \\d+ · ' + name + ' ' + printed + '$'), label + ': the Credit card');
+    assert.match(unconfirmedText(page), new RegExp('^Unknown card \\w+ \\d+ · ' + name + ' ' + printed + '$'), label + ': the Credit card');
     const drop = (page.openWaterfall().match(/<li[^>]*data-row="payment-evidence"[\s\S]*?<\/li>/g) || []).map(plain);
     assert.equal(drop.length, 1, label + ': one dropdown row');
     assert.match(drop[0], new RegExp('^' + name + ' \\w+ \\d+ ' + printed + '$'), label + ': the Credit dropdown');
@@ -873,7 +873,7 @@ for (const [source, field] of [['payee', 'cardPaymentDestination'], ['category',
     assert.equal(unconfirmedPayments[0].date, FIRST);
     assert.equal(unconfirmedPayments[0].amount, 43);
     const shown = unconfirmedText(page);
-    assert.match(shown, /· Card payment \$43\b/);
+    assert.match(shown, /· Card payment\s\* \$43\b/);
     assert.match(shown, /\$43(?:\.00)?\b/);
     const due = lines.find(item => item.id === 'travelvisa');
     assert.ok(due.paidBack.reasons.includes('card-payment-destination-conflict'));

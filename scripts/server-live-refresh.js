@@ -529,7 +529,7 @@ if (!isMainThread) {
       const estimated = !ObservationMemory.planWithheld(retained.data)
         && (attempt?.incomeHold === true || unresolvedIncomeHold(newest?.data));
       const display = current ? retained.data : require('./live-plan').withLatestCompleteRefresh(retained, receipt, estimated);
-      const withCards = observations.withLastKnownCardActivity(context, retained.householdAccountId, retained.checkedAt, display);
+      const withCards = observations.withLastKnownCardActivity(context, retained.householdAccountId, retained.checkedAt, display, retained.purchaseSeals);
       const data = observations.withLastKnownSavingsDisplay(context, retained.householdAccountId, retained.checkedAt, withCards);
       // Keep the slot reason on the controller result, never in the response data.
       const pageSlot = page ? {
@@ -682,7 +682,7 @@ if (!isMainThread) {
       const context = displayKey(canonical, env);
       return emptiedList(canonical, env, result.data, accountId)
         || observations.lostPurchases(context, accountId || null, result.data,
-          result.check?.checkedAt, result.check?.cashEvidenceAt, planFingerprint(canonical)).length > 0;
+          result.check?.checkedAt, result.check?.cashEvidenceAt, planFingerprint(canonical), result.check?.purchaseSeals).length > 0;
     } catch (_) { return false; }
   }
   // True only for a failed provider check attempted within the retry gap. A
@@ -1064,7 +1064,7 @@ if (!isMainThread) {
   function noteSessionDelivery(job, canonical, env, result) {
     try {
       observations.noteDelivery(displayKey(canonical, env), job.householdAccountId, result.data,
-        result.check.checkedAt, result.check.cashEvidenceAt);
+        result.check.checkedAt, result.check.cashEvidenceAt, result.check.purchaseSeals);
     } catch (_) { /* No compatible context: nothing is held for it either. */ }
   }
   // Every worker result, and every reused replay result, passes through the
@@ -1141,11 +1141,12 @@ if (!isMainThread) {
             try {
               const accountId = result.check.householdAccountId;
               // Asked before the new picture replaces the one that saw the ended period's last purchases.
-              closeWaits = completeDisplay && observations.closeWaits(displayKey(canonical, env), accountId || null, result.data);
+              closeWaits = completeDisplay && observations.closeWaits(displayKey(canonical, env), accountId || null, result.data, result.check.purchaseSeals);
               observations.publish(job.context, result.check.evidence, completeDisplay && accountId && result.check.credentialSource === 'env' ? {
                 context: displayKey(canonical, env), householdAccountId: accountId, lastBudgetAccountId: accountId, credentialSource: 'env',
                 checkedAt: result.check.checkedAt, planFingerprint: planFingerprint(canonical), data: result.data,
                 ...(typeof result.check.cashEvidenceAt === 'string' ? { cashEvidenceAt: result.check.cashEvidenceAt } : {}),
+                ...(result.check.purchaseSeals ? { purchaseSeals: result.check.purchaseSeals } : {}),
               } : undefined, completeDisplay && accountId ? {
                 context: metadata.billContext, householdAccountId: accountId,
               } : undefined, result.cardActivity, result.savingsDisplay, prepared);
@@ -1320,7 +1321,7 @@ if (!isMainThread) {
           try {
             const context = displayKey(canonical, env);
             const data = observations.withLastKnownCardActivity(context, cardHousehold,
-              result.check.checkedAt, result.data);
+              result.check.checkedAt, result.data, result.check.purchaseSeals);
             return finishJob(job, null, observations.withLastKnownSavingsDisplay(context, cardHousehold,
               result.check.checkedAt, data, result.savingsDisplay));
           } catch (_) { /* Incompatible or unreadable display context. */ }

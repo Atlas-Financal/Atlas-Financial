@@ -83,8 +83,8 @@ async function proveUnassignedCashInOtherSpending() {
     assert.ok(!period.heldOutflowsToConfirm?.recon.some(r => names.includes(r.displayedPayee)));
     const details = page.sandbox.StackSheet.html(page.context(), 'budget:other-spending');
     assert.ok(details);
-    for (const name of shown) assert.ok(details.includes(name), 'real sheet renders the closed label or the item text');
-    if (shown !== names) assert.ok(!details.includes('Unassigned cash debit'), 'the item text replaces the closed label');
+    for (const name of shown) assert.ok(details.includes(name === 'Unassigned cash debit' ? 'Unknown payment' : name), 'real sheet renders plain words (#2806) or the item text');
+    assert.ok(!details.includes('Unassigned cash debit') && (shown === names || !details.includes('Unknown payment')), 'the item text replaces the closed label');
     assert.doesNotMatch(details, /SAMPLE RAW|MTG SAMPLE RAW|Sample ATM payee|Sample ledger payee|Sample mortgage payee|sample private note/);
     if (txs.includes(groceries)) {
       const grocer = period.householdBudget.find(r => r.id === 'groceries');
