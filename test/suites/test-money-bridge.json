@@ -1,0 +1,1 @@
+["The chat with Money, server side: a message leaves only from a signed-in session, to one https address, over no redirect, with closed fields; an answer needs its own key and a known message, and without the key its address is an unknown address; no key or word in any log line; bounded in number and age; absent without its three settings; the CSP is unchanged"]
