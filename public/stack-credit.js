@@ -515,18 +515,30 @@
     const ownLeft = owing({ amount: spentCents != null && paidCents != null && !partSpent ? Math.max(0, spentCents - paidCents) / 100 : null });
     const loan = line.id === 'heloc';
     const onlyMinimum = loan || (minimumOnlyRow(line) && amountOf(line.minimum) > 0);
+    // #2806 (6): a statement payment sent before this period opened has
+    // already repaid the card; it belongs to the earlier period. For an
+    // active row, use the minimum still open at the start of this period
+    // (the row's own total on a minimum-only card), and its own payment
+    // reading, never the occurrence's cumulative minimumPaid. The same
+    // remaining minimum is the floor for a card with current purchases.
+    // A saved or finished period keeps its existing renderer.
+    const earlyMinimum = !loan && line.state !== 'not-a-spend-card' && !line.cardActivityHold && view?.role === 'active' && !view.capturedClose
+      && num(line.minimumPaidBefore) && line.minimumPaidBefore > 0 && amountOf(line.minimum) != null && num(line.creditRow?.total)
+      ? { ...line.minimum, amount: onlyMinimum ? line.creditRow.total
+        : Math.max(0, Math.round((amountOf(line.minimum) - line.minimumPaidBefore) * 100) / 100) } : null;
+    const sheetMinimum = earlyMinimum || line.minimum;
     // A payment that names this card and is still pending counts here as on the row: paid back, and off what is still owing.
     const waiting = loan ? null : line.paidFromAnyAccount ? line.paidFromAnyAccount : line.creditDisplay?.paid === 'paidBack' && line.paidBack?.reasons?.includes('includes-pending') ? line.paidBack : null;
-    const due = amountOf(line.minimum), rest = amountOf(line.minimumRemainder), sent = waiting && amountOf(repaidFigure(waiting));
+    const due = amountOf(sheetMinimum), rest = amountOf(line.minimumRemainder), sent = waiting && amountOf(repaidFigure(waiting));
     const minimumLeft = [due, rest, sent].every(num) ? { ...line.minimumRemainder, amount: Math.min(rest, Math.max(0, Math.round((due - sent) * 100) / 100)) } : line.minimumRemainder;
-    const paidPrinted = !onlyMinimum ? payment : repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (waiting || line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]))) || line.minimumPaid);
+    const paidPrinted = !onlyMinimum || earlyMinimum ? payment : repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (waiting || line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]))) || line.minimumPaid);
     // #2577: the lines give the total. Earlier purchases are printed as they stood before this period's payments, Paid back takes them
     // off once, and what is left is the larger of all purchases and the minimum (amendment 3.8) less that. Read only beside a total
     // Forecast knows, never above it, and never below what is still open of the minimum or over the limit. No published figure changes.
     const inCents = figure => (num(amountOf(figure)) ? Math.round(amountOf(figure) * 100) : null);
     const before = !loan && line.cardActivityHold !== true && !partSpent && wholeTotal != null ? positive(line.target?.priorPurchaseRepayment) : null;
-    // Beside a minimum, Paid back can be what an earlier period sent toward it: that is already off the earlier purchases.
-    const repaidCents = onlyMinimum && !waiting && !line.confirmedPaymentTotal ? null : inCents(paidPrinted), dueCents = inCents(line.minimum) || 0;
+    // Outside the active early-minimum projection, Paid back can include an earlier payment already off the earlier purchases.
+    const repaidCents = onlyMinimum && !earlyMinimum && !waiting && !line.confirmedPaymentTotal ? null : inCents(paidPrinted), dueCents = inCents(sheetMinimum) || 0;
     const bought = before && spentCents != null && repaidCents != null ? inCents(before) + spentCents : null;
     const lineLeft = bought == null ? null : Math.max(0, Math.max(bought, dueCents) - repaidCents, inCents(minimumLeft) || 0, inCents(over) || 0);
     const byLines = lineLeft != null && lineLeft <= inCents(whole);
@@ -542,7 +554,7 @@
     const tx = Array.isArray(line.transactions) ? line.transactions : [];
     const extra = (opening ? item('Earlier purchases to repay', opening) : '') + (over ? item('Over the limit by', over) : '');
     const rows = onlyMinimum
-      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', paidPrinted) + extra + item('Still owing', sheetLeft)
+      ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : sheetMinimum) + item('Paid back', paidPrinted) + extra + item('Still owing', sheetLeft)
       : (!line.observedCharges ? item('Spent', spentShown(line)) + item('Paid back', payment)
         : item('Charges', line.observedCharges) + item('Paid back', payment))
         + extra + item('Still owing', sheetLeft);
