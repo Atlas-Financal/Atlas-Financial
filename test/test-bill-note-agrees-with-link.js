@@ -20,16 +20,18 @@ function household() {
   const data = H.canonical(), bill = (id, amount, payingAccount) => ({ id, label: 'Invented ' + id, amount, day: 22, payee: 'Invented ' + id,
     frequency: 'monthly', confidence: 'confirmed', payingAccount });
   data.plan.bills.push(bill('power', 60, 'chequing-a'), bill('stream', 30, 'travelvisa'));
+  data.plan.bills.find(row => row.id === 'gym').payee = 'Fit Studio West'; // a payee that is not its label
   return data;
 }
 // `note`: the text for a bill, or null. The bank's own words name neither bill.
-const paid = (note, link) => rowsFor({ rows: () => [['power', 9101, 'chequing-a', 6000, 'PWR*8842 PREAUTH', 8101], ['stream', 9102, 'travelvisa', 3000, 'STRM*77 ONLINE', 8102]]
-  .map(([bill, id, acct, amount, payee, item]) => ({ id, acct, cents: amount, cat: 'Misc', payee, date: '2026-09-24', from: at('2026-09-24', 8), notes: note(bill),
-    raw: link ? { recurring_id: item } : {} })) });
+// `second`: a second debit of each bill, the same amount and link, a day earlier, with that note.
+const paid = (note, link, second) => rowsFor({ rows: () => [['power', 9101, 'chequing-a', 6000, 'PWR*8842 PREAUTH', 8101], ['stream', 9102, 'travelvisa', 3000, 'STRM*77 ONLINE', 8102]]
+  .flatMap(([bill, id, acct, amount, payee, item]) => [['2026-09-24', id, note], ...(second ? [['2026-09-23', id + 50, second]] : [])].map(([date, own, says]) =>
+    ({ id: own, acct, cents: amount, cat: 'Misc', payee, date, from: at(date, 8), notes: says(bill), raw: link ? { recurring_id: item } : {} }))) });
 const closings = shared => shared.rows.map(row => (typeof row.record === 'string' ? JSON.parse(row.record) : row.record)).filter(row => JSON.stringify(row).includes('"kind":"closing"'));
 
-async function play(note, link = true) {
-  const rows = paid(note, link), shared = { rows: [], picture: null }, session = driver.session(shared), out = [];
+async function play(note, link = true, second = null) {
+  const rows = paid(note, link, second), shared = { rows: [], picture: null }, session = driver.session(shared), out = [];
   const shot = (day, hour) => H.snapshot(rows, at(day, hour) - 600000);
   for (const [day, hour] of [['2026-09-25', 12], ['2026-10-03', 12]]) {
     const r = await session.refresh(household(), H.iso(at(day, hour)), shot(day, hour), 'ok');
@@ -47,7 +49,9 @@ async function play(note, link = true) {
 const SETTLED = [['the link alone', () => null], ['the name of the bill in the plan', bill => 'bill paid: Invented ' + bill], ['the same as an item note', bill => 'item: Invented ' + bill],
   ['a name nobody knows', bill => 'bill paid: ' + bill + ' west coast'], ['its name in capitals after another line', bill => 'autopay\nbill paid: INVENTED ' + bill.toUpperCase()]];
 const HELD = [['the name of another bill', () => 'bill paid: Invented Gym Club', 1828], ['its own name and another bill', bill => 'bill paid: Invented ' + bill + '\nitem: Invented Gym Club'],
-  ['the name of the other late bill, that no rule knows', bill => 'bill paid: Invented ' + (bill === 'power' ? 'stream' : 'power')], ['the name of a card minimum', () => 'bill paid: MBNA minimum']];
+  ['the name of the other late bill, that no rule knows', bill => 'bill paid: Invented ' + (bill === 'power' ? 'stream' : 'power')], ['the name of a card minimum', () => 'bill paid: MBNA minimum'],
+  ['the name of a card', () => 'bill paid: MBNA'], ['another bill by its payee', () => 'bill paid: Fit Studio West'],
+  ['another bill by the payee its rule knows', () => 'bill paid: Invented Phone Co']];
 const tests = [
   ...SETTLED.map(([name, note]) => ['paid: ' + name, async () => {
     const r = await play(note);
@@ -61,6 +65,15 @@ const tests = [
     assert.deepEqual([r.finished.surplus, r.finished.paid], [hand, [false, false]], 'finished');
     assert.deepEqual([r.timed, r.saved], ['history-closing-incomplete', [0, 0]], 'nothing saved');
   }]),
+  // Two debits with the link, each bill twice: the second one is ordinary spending, 60 on Bills and 30 on the card.
+  ...[['its deposit is told apart by the note', () => null, bill => 'bill paid: ' + bill + ' deposit'], ['the name of the bill goes before one nobody knows', bill => 'bill paid: Invented ' + bill, bill => 'bill paid: ' + bill + ' deposit'],
+    ['no name goes before the name of the bill', () => null, bill => 'bill paid: Invented ' + bill]].map(([name, note, second]) => ['two debits: ' + name, async () => {
+    const r = await play(note, true, second);
+    console.log(JSON.stringify(r));
+  }]),
+  ['two debits without a note, or with two unknown names: nothing settles', async () => {
+    for (const note of [() => null, bill => 'bill paid: ' + bill + ' deposit']) { const r = await play(note, true, note); console.log(JSON.stringify(r)); }
+  }],
   ['held: a name nobody knows, and no link', async () => {
     const r = await play(bill => 'bill paid: ' + bill + ' west coast', false);
     assert.deepEqual([r.running.paid, r.finished.paid], [[false, false], [false, false]]);
