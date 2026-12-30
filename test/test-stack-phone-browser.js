@@ -176,13 +176,12 @@ const until = async (test, label, ms = 8000) => { const end = Date.now() + ms; w
         await page.setViewportSize({ width, height: 700 }); await wait(120);
         return page.evaluate(() => {
           const lines = sel => { const range = document.createRange(); range.selectNodeContents(document.querySelector(sel)); return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size; };
-          const top = sel => Math.round(document.querySelector(sel).getBoundingClientRect().top), title = document.querySelector('.stack-top h1').getBoundingClientRect();
-          document.querySelector('[data-stack-updated]').textContent = 'as of Dec 29, 12:02 a.m.'; // the longest usual one
-          return { date: lines('[data-stack-updated]'), period: lines('.stack-period-range'), below: top('.stack-asof') >= Math.round(title.bottom) - 2, wide: document.documentElement.scrollWidth - innerWidth };
+          document.querySelector('[data-stack-updated]').textContent = 'Dec 29, 12:02 a.m.'; // the longest usual one
+          return { date: lines('[data-stack-updated]'), period: lines('.stack-period-range'), wide: document.documentElement.scrollWidth - innerWidth };
         });
       };
-      for (const width of [339, 300, 260]) assert.deepEqual(await look(width), { date: 1, period: 1, below: true, wide: 0 }, width + ' px');
-      for (const width of [340, 375, 390, 430]) { const at = await look(width); assert.ok(at.date <= 2 && at.period === 1 && !at.below && at.wide === 0, width + ' px: ' + JSON.stringify(at)); }
+      for (const width of [339, 300, 260]) assert.deepEqual(await look(width), { date: 1, period: 1, wide: 0 }, width + ' px');
+      for (const width of [340, 375, 390, 430]) { const at = await look(width); assert.ok(at.date === 1 && at.period === 1 && at.wide === 0, width + ' px: ' + JSON.stringify(at)); }
       await done(s);
     });
 

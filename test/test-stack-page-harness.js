@@ -190,7 +190,7 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â
   assert.equal(displayed(retained, '[data-stack-refresh-status]'), '');
   assert.equal(displayed(qualified, '[data-stack-refresh-status]'), '');
   assert.equal(displayed(retained, '[data-stack-updated]'), displayed(qualified, '[data-stack-updated]'));
-  assert.match(displayed(retained, '[data-stack-updated]'), /^as of Aug 20/);
+  assert.match(displayed(retained, '[data-stack-updated]'), /^Aug 20/);
 
   console.log(`test-stack-page-harness: ${checks} checks passed`);
 })().catch(error => { console.error(error); process.exit(1); });

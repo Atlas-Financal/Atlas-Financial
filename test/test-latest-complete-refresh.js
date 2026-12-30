@@ -105,7 +105,7 @@ async function pageProof() {
   yes(Memory.completeTransactionCohort(oldSynced), 'age-neutral whole cohort remains retainable');
   const oldStack = await renderStack(oldSynced), oldSyncAll = everything(oldStack);
   // The Stack prints the household-zone date and hour of the successful sync (18:30 UTC is 11:30 in Vancouver in August).
-  eq(updatedLine(oldStack), 'as of Aug 18, 11:30 a.m.', 'the Stack footer shows the original successful-sync date and hour in the household timezone');
+  eq(updatedLine(oldStack), 'Aug 18, 11:30 a.m.', 'the Stack footer shows the original successful-sync date and hour in the household timezone');
   yes(!/data-account-sync-caution|data-budget-spent-incomplete|Incomplete/.test(oldSyncAll), 'sync age creates no caution or Incomplete tag');
   // The year and zone live in the shared formatter the page uses for the same instant (app.js).
   const oldYear = oldStack.sandbox.formatCompleteRefreshTime('2025-08-18T18:30:00.000Z');
@@ -118,7 +118,7 @@ async function pageProof() {
   const oldSyncedDated = Live.withLatestCompleteRefresh({ data: oldSynced, checkedAt }, failure);
   eq(oldSyncedDated.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt, '2025-08-18T18:30:00.000Z', 'later failed attempt cannot retime the retained sync metadata');
   const retainedStack = await renderStack(oldSyncedDated);
-  eq(updatedLine(retainedStack), 'as of Aug 18, 11:30 a.m.', 'retained Budget preserves the same Last updated line');
+  eq(updatedLine(retainedStack), 'Aug 18, 11:30 a.m.', 'retained Budget preserves the same Last updated line');
   // OD-3 (#821, owner 2026-11-11) and OD-025 (Dale, 2026-11-19): a retained view carries no banner and no reason line; the
   // small Last updated line alone dates it. Against the same cohort without sync metadata only that line changes: every
   // figure the Stack prints (trust, approximate markers, Unavailable labels) is identical.
@@ -130,8 +130,8 @@ async function pageProof() {
     const [syncStack, noSyncRetained] = [await renderStack(withSync), await renderStack(withoutSync)];
     const [syncAll, noSyncAll] = [everything(syncStack), everything(noSyncRetained)];
     yes(!NO_BANNER.test(syncAll) && !NO_BANNER.test(noSyncAll), label + ': no banner and no reason line either way (OD-025)');
-    eq(updatedLine(syncStack), 'as of Aug 18, 11:30 a.m.', label + ': with the sync instant known, the line carries its date and hour');
-    eq(updatedLine(noSyncRetained), 'as of Aug 20, 11 a.m.', label + ': without it, the retained cohort\'s own complete-observation instant dates the view, so a dated view is never shown without a line');
+    eq(updatedLine(syncStack), 'Aug 18, 11:30 a.m.', label + ': with the sync instant known, the line carries its date and hour');
+    eq(updatedLine(noSyncRetained), 'Aug 20, 11 a.m.', label + ': without it, the retained cohort\'s own complete-observation instant dates the view, so a dated view is never shown without a line');
     eq(syncAll, noSyncAll, label + ': only the Last updated line differs; every other byte the Stack prints is unchanged');
     yes(cashControls(syncStack).includes('Cash forecast, dated balance and bills'), label + ': the dated balance disclosure stays');
     yes(!syncAll.includes('Available to fund now'), label + ': retained funding not claimed as now');
@@ -139,7 +139,7 @@ async function pageProof() {
   const heldStack = await renderStack(dated);
   const heldAll = everything(heldStack);
   yes(!NO_BANNER.test(heldAll), 'actual Budget path shows the retained state with no banner');
-  eq(updatedLine(heldStack), 'as of Aug 20, 11 a.m.','original household date and hour shown: the small Last updated line dates the retained figures');
+  eq(updatedLine(heldStack), 'Aug 20, 11 a.m.','original household date and hour shown: the small Last updated line dates the retained figures');
   yes(cashControls(heldStack).includes('Cash forecast, dated balance and bills'), 'Budget balance disclosure dated');
   yes(!heldAll.includes('Available to fund now'), 'retained funding not claimed as now');
   const chip = heldStack.sandbox.formatSiteAsOfChip(dated, null);
@@ -584,7 +584,7 @@ async function controllerProof() {
       eq(mock.calls.length, beforeReload, 'reload does not mask failure with a newly minted source check');
       eq(reload.data.liveOverlay.retainedRefresh.attempt, forced.data.liveOverlay.retainedRefresh.attempt, 'reload keeps true attempt receipt');
       const activeStack = await renderStack(reload.data);
-      yes(!NO_BANNER.test(everything(activeStack)) && updatedLine(activeStack).startsWith('as of Aug 20, 11 a.m.'),
+      yes(!NO_BANNER.test(everything(activeStack)) && updatedLine(activeStack).startsWith('Aug 20, 11 a.m.'),
         'served packet reaches the actual Stack page dated by its Last updated line (no banner)');
       eq(F.scheduledAmountState(reload.data.plan, Fixture.AS_OF, '2026-11-18').status,
         F.scheduledAmountState(first.data.plan, Fixture.AS_OF, '2026-11-18').status, 'served fallback does not strengthen Unknown gate');
