@@ -58,7 +58,10 @@ async function proveReturnedBillExactBankName(){
     const r=await read(rows);
     assert.equal(r.pairs.length,0,label+': no proved return');
     assert.equal(r.paid,false,label+': no settlement');
-    assert.ok(r.surplus<=620,label+': no released spending; hand upper limit 620, got '+r.surplus);
+    // A credit that calls itself a refund from the same company is an ordinary refund (#2511, #2843): 90 out, 90 back, the bill still due.
+    // 1,400 - 600 - 90 = 710. No other row here may release anything.
+    if (label==='other credit purpose') assert.equal(r.surplus,710,label+': 1,400 - 600 - 90 = 710, got '+r.surplus);
+    else assert.ok(r.surplus<=620,label+': no released spending; hand upper limit 620, got '+r.surplus);
   }
   const rival=bill('net',90,14,{payee:'Invented power company',rule:{lunchMoneyItemNames:['Invented net'],payeePattern:'Invented power company'}});
   const r=await read([out(),back()],{bills:[planBill,rival]});
