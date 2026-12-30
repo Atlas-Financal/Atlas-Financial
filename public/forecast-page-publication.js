@@ -931,9 +931,12 @@
         view.stackSummary.surplusCredit = { amount: (stackCents(taken.terms.credit) + stackCents(taken.unassignedPayments)) / 100 };
       }
       if (view.capturedClose && taken?.basis === 'period-formula' && opts?.periodHistoryStatus?.status !== 'unavailable') {
-        const { held, credit: cents } = savedLinesTaken(savedCloseOf(view, opts), plan);
+        const { held, credit: cents, savingsItem } = savedLinesTaken(savedCloseOf(view, opts), plan);
         if (held > 0 && isStackFigure(view.budgetHold)) view.stackSummary.surplusBudget = { amount: (stackCents(view.budgetHold) + held) / 100 };
-        if (cents !== null) view.stackSummary.surplusCredit = { amount: cents / 100 };
+        if (cents !== null) {
+          view.stackSummary.surplusCredit = { amount: cents / 100 };
+          if (savingsItem > 0) view.stackSummary.surplusSavingsItem = { amount: savingsItem / 100, trust: taken.trust };
+        }
       }
     }
     return result;
@@ -2468,9 +2471,16 @@
     if (!isStackFigure(row?.budget))
       return { amount: null, terms: null, trust: 'unavailable', projected: surplus?.projected === true, reason: STACK_SURPLUS_UNAVAILABLE,
         ...(surplus?.deductions ? { deductions: surplus.deductions } : {}) };
-    const { reason, capturedAt, recordedBalance, ...rest } = surplus;
-    return { ...rest, terms: null, amount: (stackCents(row.amount) - Math.max(beside, Math.max(0, spent - stackCents(row.budget)) + unnamed)) / 100,
-      trust: 'estimated', basis: 'last-recorded-snapshot', asOf: row.asOf };
+    const { reason, capturedAt, recordedBalance, snapshotBudget, ...rest } = surplus;
+    const extraBudget = Math.max(0, spent - stackCents(row.budget));
+    // #2806: the actual retained reading names the folded Budget. Where
+    // the later Budget + unnamed-payment proof wins, its own Budget plus
+    // the admitted extra is exactly the Budget deduction alongside this
+    // dated surplus. A combined beside-payment adjustment or an archive
+    // baseline alone cannot establish the split. No surplus amount moves.
+    const budget = own && beside <= extraBudget + unnamed ? (stackCents(row.budget) + extraBudget) / 100 : null;
+    return { ...rest, terms: null, amount: (stackCents(row.amount) - Math.max(beside, extraBudget + unnamed)) / 100,
+      ...(budget === null ? {} : { snapshotBudget: budget }), trust: 'estimated', basis: 'last-recorded-snapshot', asOf: row.asOf };
   }
   // The whole reads of a finished period kept since it ended, oldest first (scripts/closed-period-display.js).
   function finishedReads(view, opts) {
@@ -2543,7 +2553,10 @@
     return { ...credit, totals: { ...credit.totals, rowTotals: { paid: paid(then?.paid, now.paid), total } },
       lines: credit.lines.map(line => {
         const row = today.get(line?.id), back = paid(saved.get(line?.id), row?.[1]), spent = row && known ? asked(row) / 100 : null;
-        return line ? { ...line, creditRow: { paid: back, total: spent, held: back === null || spent === null, exact: false } } : line;
+        // The selected close's drawer can name the same total: purchases
+        // or the greater amount of its own minimum, never today's card.
+        const closedSheet = line?.id === 'heloc' || row && known && asked(row) > stackCents(row[2]) ? 'minimum' : 'spent';
+        return line ? { ...line, closedSheet, creditRow: { paid: back, total: spent, held: back === null || spent === null, exact: false } } : line;
       }) };
   }
   // A card's line with its close's own minimum, in cents: 0 when none was due, null when not known. Paid back counts up to it.
@@ -2872,11 +2885,19 @@
     if (terms?.closes !== true || surplus?.basis !== 'period-formula') return none;
     const held = stackCents(terms.heldOutflowSpending || 0), beyond = stackCents(terms.manualCardPaymentBeyondMinimum || 0);
     const { total, mortgage } = savedHouseholdBills(saved, plan, minimums), most = [...minimums.values()].reduce((sum, cents) => sum + cents, beyond);
-    if (terms.savingsItemSpending || !savedIncomeLines(saved) || !same(terms.periodIncome, saved.incomeTotal) || !same(terms.householdBudgetHold, saved.budgetHold)
+    const savings = terms.savingsItemSpending ?? 0;
+    if (!isStackFigure(savings) || savings < 0 || !savedIncomeLines(saved) || !same(terms.periodIncome, saved.incomeTotal) || !same(terms.householdBudgetHold, saved.budgetHold)
         || !same(terms.balanceAfterDeductions, surplus.amount) || !same(terms.assignedBills, saved.periodBillLoad) || !isStackFigure(total) || !isStackFigure(mortgage)
         || stackCents(total) + stackCents(mortgage) + most - beyond !== stackCents(terms.assignedBills)) return { held, credit: null };
-    const credit = stackCents(terms.periodIncome) - stackCents(total) - stackCents(mortgage) - stackCents(terms.householdBudgetHold) - held - stackCents(surplus.amount);
-    return { held, credit: credit >= beyond && credit <= most ? credit : null };
+    // A positive Savings-item term is already in the existing archive
+    // schema. Do not permit it to masquerade as Credit. Require the whole
+    // saved equation to agree, not just the record's closes flag; an extra
+    // charge inserted without updating its saved balance is no proof.
+    const savingsItem = stackCents(savings);
+    if (savingsItem && (stackCents(terms.periodIncome) - stackCents(terms.assignedBills) - stackCents(terms.householdBudgetHold) - held
+        - savingsItem - beyond - stackCents(terms.cardRepaymentAdjustment || 0) !== stackCents(terms.balanceAfterDeductions))) return { held, credit: null };
+    const credit = stackCents(terms.periodIncome) - stackCents(total) - stackCents(mortgage) - stackCents(terms.householdBudgetHold) - held - savingsItem - stackCents(surplus.amount);
+    return { held, credit: credit >= beyond && credit <= most ? credit : null, savingsItem };
   }
   // Whose income a saved close holds, as the record has it: each planned pay by its own saved id and name, everything else in its saved
   // other income. Today's plan is not asked, so a pay renamed, re-classed or taken out of it since changes nothing here. Nothing where
