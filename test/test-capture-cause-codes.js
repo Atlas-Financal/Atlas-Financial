@@ -81,7 +81,7 @@ test('every other statement: its own words, and never the text of the error', ()
       let reading = false, readings = 0;
       Live.fromObservation = (...args) => { readings++; reading = true; try { return read(...args); } finally { reading = false; } };
       owner[name] = (...args) => {
-        if (reading || (stage === 'closing' && readings < 2 && owner !== Observer)) return real(...args);
+        if (reading || (stage === 'closing' && readings < 1 && owner !== Observer)) return real(...args);
         throw error;
       };
       let result;

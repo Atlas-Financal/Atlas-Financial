@@ -148,7 +148,34 @@ function canonical(value) {
     .map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
   return JSON.stringify(value);
 }
-function digest(value) { return crypto.createHash('sha256').update(canonical(value)).digest('hex'); }
+// The fingerprint of `canonical(value)`, byte for byte, taken piece by piece: written out as one text, a year's reading with its evidence
+// needed more memory than the host has (#2530). A piece is a whole value or a whole key, so no character is ever cut in two.
+function digest(value) {
+  if (!value || typeof value !== 'object') return crypto.createHash('sha256').update(canonical(value)).digest('hex');
+  const hash = crypto.createHash('sha256');
+  let text = '';
+  const put = piece => { text += piece; if (text.length >= 65536) { hash.update(text); text = ''; } };
+  const walk = item => {
+    if (Array.isArray(item)) {
+      put('[');
+      for (let i = 0; i < item.length; i++) {
+        if (i) put(',');
+        if (item[i] && typeof item[i] === 'object') walk(item[i]);
+        else put(canonical(item[i]) ?? ''); // as join() writes a missing one
+      }
+      put(']');
+    } else {
+      put('{');
+      Object.keys(item).sort().forEach((key, i) => {
+        put((i ? ',' : '') + JSON.stringify(key) + ':');
+        if (item[key] && typeof item[key] === 'object') walk(item[key]); else put(String(canonical(item[key])));
+      });
+      put('}');
+    }
+  };
+  walk(value);
+  return hash.update(text).digest('hex');
+}
 function date(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)
       || !Number.isFinite(Date.parse(value + 'T00:00:00Z'))
@@ -547,7 +574,9 @@ function periodsSourceValid(periods) {
   return !!periods && typeof periods === 'object' && Array.isArray(periods.monthly);
 }
 
-function capture(input, { now = () => new Date() } = {}) {
+// `ended`: captureClosing's period, from the calendar alone. The one reading below then also says whether that is the period to save;
+// if it names another one the answer is null, and nothing is captured.
+function capture(input, { now = () => new Date() } = {}, ended = null) {
   // Caller supplies already-read evidence; never accept a credential/environment.
   const clean = safeJson(input);
   if (clean && Object.hasOwn(clean, 'capturedAt')) fail('history-capture-clock-owned');
@@ -591,6 +620,9 @@ function capture(input, { now = () => new Date() } = {}) {
     if (refreshed.data && refreshed.data.liveOverlay) delete refreshed.data.liveOverlay.billPaymentHistory;
     step = 'financial-date';
     asOf = date(Operating.asOfFrom(refreshed.data, {}));
+  } catch (error) { captureFailed(ended && !['payload', 'evidence'].includes(step) ? 'closing-period' : kind, step, error); }
+  if (ended && closedBefore(refreshed.data.plan, asOf, ended).start !== ended.start) return null;
+  try {
     step = 'forecast-options';
     forecastOptions = Operating.recommendOpts(refreshed.data, {});
     // Retain the caller's existing monthly source; never borrow today's file on replay.
@@ -669,43 +701,48 @@ function dayBefore(day) {
 function addDays(day, count) {
   return new Date(Date.parse(day + 'T00:00:00Z') + count * 86400000).toISOString().slice(0, 10);
 }
-function latestClosedPeriod(clean) {
-  // Read-only pipeline head, mirroring capture(): derive the observation
-  // as-of, take the Forecast cycle containing it, and walk back one cycle.
-  // The named period is the most recent one that has fully ended;
-  // earlierEndedPeriods names the ones before it.
-  const payload = capturePayload(clean.payload);
-  let refreshed, asOf, priorCycle, step = 'account-map';
+// The pay period that ended before the one the bank was read in. The candidate close is judged fresh against its own closing day, as
+// capture() does. Null when the pay calendar does not name one.
+function endedBeforeRead(clean) {
+  let step = 'account-map';
   try {
     Observer.assertLiveMap(clean.accountMap, { data: clean.data });
     step = 'pay-cycle';
-    // The candidate close (the cycle ending before the fetch day's cycle) is
-    // judged fresh against its own closing day, as capture() does; capture()
-    // then re-checks against the exact selected period.
-    const fetchDay = Forecast.financialDate(payload.fetchedAt);
+    const fetchDay = Forecast.financialDate(clean.payload.fetchedAt);
     const fetchCycle = fetchDay ? Forecast.spendingCycle(clean.data.plan, fetchDay) : null;
-    priorCycle = fetchCycle && fetchCycle.start ? Forecast.spendingCycle(clean.data.plan, dayBefore(fetchCycle.start)) : null;
-    step = 'reading';
-    refreshed = Live.fromObservation({ data: clean.data, payload, accountMap: clean.accountMap,
-      identity: clean.identity, periods: clean.periods,
-      priorPostedBillReceipts: clean.priorPostedBillReceipts,
-      ...(priorCycle && priorCycle.end ? { closingDay: date(priorCycle.end) } : {}) },
-    { previousDayClosing: true, periodCapture: true });
-    step = 'financial-date';
-    asOf = date(Operating.asOfFrom(refreshed.data, {}));
-  } catch (error) { captureFailed('closing-period', step, error); }
+    return fetchCycle && fetchCycle.start ? Forecast.spendingCycle(clean.data.plan, dayBefore(fetchCycle.start)) : null;
+  } catch (error) { return captureFailed('closing-period', step, error); }
+}
+// The most recent period that has fully ended at a reading's own day: the Forecast cycle containing that day, walked back one cycle.
+// earlierEndedPeriods names the ones before it.
+function closedBefore(plan, asOf, ended) {
   // At the first post-rollover read the bank can still be dated inside the
   // period being closed. That is not evidence of how it ended: refuse, and let
   // a later reading of the same day, or the next day, save it.
-  if (priorCycle && asOf <= priorCycle.end) fail('history-closing-date-invalid');
-  const current = Forecast.spendingCycle(refreshed.data.plan, asOf);
+  if (ended && asOf <= ended.end) fail('history-closing-date-invalid');
+  const current = Forecast.spendingCycle(plan, asOf);
   if (!current || !current.start) fail('history-closing-period-unavailable');
-  const previous = Forecast.spendingCycle(refreshed.data.plan, dayBefore(current.start));
+  const previous = Forecast.spendingCycle(plan, dayBefore(current.start));
   if (!previous || !previous.start || !previous.end
       || previous.start >= current.start || previous.end >= current.start) {
     fail('history-closing-period-unavailable');
   }
   return { start: date(previous.start), end: date(previous.end) };
+}
+function latestClosedPeriod(clean, ended) {
+  // Read-only pipeline head, mirroring capture(): derive the observation as-of and the period that ended before it.
+  const payload = capturePayload(clean.payload);
+  let refreshed, asOf, step = 'reading';
+  try {
+    refreshed = Live.fromObservation({ data: clean.data, payload, accountMap: clean.accountMap,
+      identity: clean.identity, periods: clean.periods,
+      priorPostedBillReceipts: clean.priorPostedBillReceipts,
+      ...(ended && ended.end ? { closingDay: date(ended.end) } : {}) },
+    { previousDayClosing: true, periodCapture: true });
+    step = 'financial-date';
+    asOf = date(Operating.asOfFrom(refreshed.data, {}));
+  } catch (error) { captureFailed('closing-period', step, error); }
+  return closedBefore(refreshed.data.plan, asOf, ended);
 }
 // The ended periods before `latest`, newest first, back to the earliest period the archive already knows: one from
 // before the archive began is not invented. Forecast publishes six completed periods, so five can be earlier.
@@ -753,8 +790,11 @@ function captureClosing(input, { now = () => new Date() } = {}) {
   if (!clean || !clean.data?.plan || !clean.payload || !clean.accountMap || !clean.identity
       || !periodsSourceValid(clean.periods)) fail('history-capture-input-invalid');
   if (Object.hasOwn(clean, 'kind') || Object.hasOwn(clean, 'periodStart')) fail('history-closing-selection-invalid');
-  const period = latestClosedPeriod(clean);
-  return capture({ ...clean, kind: 'closing', periodStart: period.start }, { now });
+  // One reading does both, naming the period and saving it (#2530): a reading dated after the ended period lies in the period it was
+  // fetched in, so the calendar already names the only period it can close. Should it ever name another one, that one is captured.
+  const ended = endedBeforeRead(clean);
+  const candidate = ended && capture({ ...clean, kind: 'closing', periodStart: ended.start }, { now }, ended);
+  return candidate || capture({ ...clean, kind: 'closing', periodStart: latestClosedPeriod(clean, ended).start }, { now });
 }
 function appendClosing({ destination, enabled = false, input, now } = {}) {
   // Idempotent rollover append: a trigger may observe the same rollover
