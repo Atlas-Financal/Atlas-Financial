@@ -606,6 +606,7 @@ app.post('/client-timing', (req, res) => {
 moneyBridge.mountPage(app, { sessionActor, exclude: RequestTiming.exclude });
 
 // ---------------------------------------------------------------- data
+const FOLLOW_MS = 5000;
 app.get('/data.json', async (req, res) => {
   // Only this session-authenticated browser route may prefer process memory.
   // Assistant/current and MCP retain the incumbent live-read preference.
@@ -613,6 +614,14 @@ app.get('/data.json', async (req, res) => {
     return res.status(400).json({ error: 'invalid refresh option' });
   }
   try {
+    // A page that shows figures and follows a refresh reads nothing of the picture it has already. It is told when the refresh is over, or
+    // after a while that it still runs: under the page's own limit for one read (public/app.js, 8 s).
+    if (req.query.refresh === 'status' && req.get('X-Atlas-Follow') === 'figures' && !baseSource
+      && LivePlan.overlayModeFromEnv(environment) === 'live' && await ServerLiveRefresh.pageRefreshRuns(FOLLOW_MS)) {
+      if (!res.destroyed) res.set({ 'X-Atlas-Refresh-State': 'running', 'X-Atlas-Follow': 'held' }).json({});
+      return;
+    }
+    if (res.destroyed) return;
     // Dated openings stay on disk. An explicit overlay (ATLAS_LIVE_OVERLAY=
     // fixture|live) may replace posted/pending for today's live plan only.
     // Production read-only Lunch Money uses live mode plus owner-supplied
@@ -723,7 +732,7 @@ const budgetHtml = moneyBridge.page(fs.readFileSync(path.join(__dirname, 'public
   .replace('Running build unavailable', RunningBuild.label(__dirname, runningBuildSha));
 const runningBuild = budgetHtml.match(/class="running-build"[^>]*>([^<]*)</)?.[1] || 'Running build unavailable';
 // Forecast's answer goes to the page with the data, so the phone does not work it out again. No refresh and no save waits for it.
-const pageAnswer = PageAnswer.create({ build: runningBuild, views: () => ServerLiveRefresh.pageViews(loadCanonicalData(), environment)
+const pageAnswer = PageAnswer.create({ build: runningBuild, lend: ServerLiveRefresh.lendEngine, views: () => ServerLiveRefresh.pageViews(loadCanonicalData(), environment)
   .map(view => periodHistoryRead.withHistory(view, { deferRefresh: true })) });
 app.get(['/', '/index.html'], (_req, res) => res.type('html').end(budgetHtml));
 // Switched-off legacy pages (owner decisions: #787 6709716878, the household

@@ -175,23 +175,16 @@ function refreshAnswer(data, Forecast) {
     || (nothing(answered[key]) && nothing(asked[key])) || isDeepStrictEqual(answered[key], asked[key])) ? advice : null;
 }
 
-if (!isMainThread) {
-  // Record from before the planner modules load, so a file read at module
-  // load is witnessed too. Settlement acquisitions are never reused.
-  const recordReads = !workerData.acquire
-    ? recordDiskReads(require('node:path').resolve(__dirname, '..') + require('node:path').sep) : null;
+// One refresh, in a worker. The worker may do several, one after another (refresh-engine.js): everything a refresh finds out lives in here.
+let controller = null; // of the refresh this worker is on
+function work(workerData, recordReads) {
   const Live = require('./live-plan');
-  const controller = new AbortController();
+  const { signal } = controller = new AbortController();
   let check = { qualified: false, checkedAt: null, evidence: null };
-  // Once the refresh is over, the same worker, warm and loaded, can be asked for the page's answer (page-answer.js).
-  parentPort.on('message', message => {
-    if (message?.documents) require('./page-answer').answer(message, parentPort);
-    else if (message?.abort) controller.abort();
-  });
   if (workerData.acquire) {
     // Private acquisition job: the result is an acquisition for the
     // private waiter only. It is never a served response.
-    StageTiming.run(() => Live.acquireSettlementForServer(workerData.canonical, process.env, { signal: controller.signal,
+    StageTiming.run(() => Live.acquireSettlementForServer(workerData.canonical, process.env, { signal,
       evidence: workerData.evidence, onObservation: value => { check = value; } }),
     stages => parentPort.postMessage({ type: StageTiming.MESSAGE, stages }))
       .then(acquisition => parentPort.postMessage({ acquisition, check }))
@@ -206,7 +199,7 @@ if (!isMainThread) {
       return true;
     }
     StageTiming.run(async () => {
-      let data = await Live.applyForServer(workerData.canonical, process.env, { signal: controller.signal,
+      let data = await Live.applyForServer(workerData.canonical, process.env, { signal,
         async beforeLiveEvaluation(inputs) {
           try { liveKey = liveInputKey(workerData.liveContext, inputs); } catch (_) { liveKey = null; }
           // Opt-in diagnosis only. Never log inputs, identifiers, or hashes.
@@ -229,9 +222,9 @@ if (!isMainThread) {
           }
           if (!liveKey || liveKey !== workerData.previousKey) return;
           // The parent checks the disk witness at publication. On a miss
-          // continue with this very fetch. A hit ends the job and its worker.
-          await new Promise(resolve => {
-            parentPort.once('message', message => { if (message?.compute) resolve(); });
+          // continue with this very fetch. A hit ends the job.
+          await new Promise((resolve, reject) => {
+            parentPort.once('message', message => { if (message?.compute) resolve(); else reject(unavailable('live-refresh-cancelled')); });
             parentPort.postMessage({ type: 'unchanged', liveKey, fetchedAt: inputs.payload.fetchedAt,
               lastFetch: inputs.payload.accounts.map(account => account.last_fetch) });
           });
@@ -327,6 +320,22 @@ if (!isMainThread) {
       })
       .catch(() => parentPort.postMessage({ error: 'live-refresh-unavailable' }));
   }
+}
+if (!isMainThread) {
+  // Record from before the planner modules load, so a file read at module
+  // load is witnessed too. Settlement acquisitions are never reused.
+  const recordReads = !workerData.acquire
+    ? recordDiskReads(require('node:path').resolve(__dirname, '..') + require('node:path').sep) : null;
+  const reads = () => { try { return recordReads(); } catch (_) { return null; } };
+  // Between two refreshes the same worker, warm and loaded, answers what else has to be asked of Forecast (refresh-engine.js).
+  parentPort.on('message', message => {
+    if (message?.job) work(message.job, recordReads);
+    else if (message?.documents) require('./page-answer').answer(message, parentPort, reads);
+    else if (message?.picture) require('./retained-picture-store').answer(message.picture, parentPort, reads);
+    else if (message?.figures) parentPort.postMessage({ figures: require('./server-observation-memory').figuresFor(message.figures), reads: reads() });
+    else if (message?.abort) controller?.abort();
+  });
+  work(workerData, recordReads);
 } else {
   const crypto = require('node:crypto');
   const { isDeepStrictEqual } = require('node:util');
@@ -340,7 +349,14 @@ if (!isMainThread) {
   const RetainedPictures = require('./retained-picture-store');
   // Persisted last good picture (#821 7315017025). Inert unless ATLAS_PERIOD_HISTORY_CAPTURE=on and the period-history
   // database is configured; every failure leaves the memory-only behaviour.
-  const retainedPictures = RetainedPictures.create({ observations });
+  // The picture to save is checked by the calculator that stays loaded, when the refresh that made it is over; the saved one is read, and
+  // any picture without that calculator is checked, in a worker of its own.
+  const retainedPictures = RetainedPictures.create({ observations, lend: async operation => {
+    if (operation !== 'encode') return null;
+    await saves.afterRefresh();
+    await figuresAsked;
+    return engine.take();
+  } });
   const PAGE_SLOT_MILESTONES = Object.freeze(['before-first-non-empty', 'first-non-empty', 'subsequent']);
   let seenNonEmptyPageSlot = false;
   // Off unless ATLAS_PERIOD_HISTORY_CAPTURE=on; offer() never throws or waits.
@@ -348,6 +364,15 @@ if (!isMainThread) {
     onFinalCloses: (scope, ends) => observations.finishCloseChecks(scope, ends),
   });
   const saves = require('./period-history-session-gate').shared;
+  const engine = require('./refresh-engine').create({ gate: saves, current: readsCurrent });
+  // The two figures the memory keeps of the reading just published, asked once the page has it.
+  let figuresAsked = null;
+  function askFigures() {
+    const waiting = observations.waiting();
+    if (!waiting || figuresAsked) return;
+    figuresAsked = engine.ask({ figures: waiting.question }, message => Object.hasOwn(message, 'figures'), LIVE_REFRESH_TIMEOUT_MS)
+      .then(answer => { if (answer) waiting.settle(answer.figures); }).finally(() => { figuresAsked = null; });
+  }
   // A save that was stopped once runs to its end before any refresh begins (period-history-session-gate.js, at most
   // SAVE_LIMIT_MS). What is asked for meanwhile gets the last good picture, dated, and the refresh starts by itself then.
   let afterSave = null;
@@ -923,18 +948,29 @@ if (!isMainThread) {
     try { job.eluAtResolve = performance.eventLoopUtilization(); } catch (_) { job.eluAtResolve = null; }
     if (!job.worker) return emitTiming(job);
     const terminate = () => job.worker.terminate().catch(() => {});
-    try { job.worker.postMessage({ abort: true }); } catch (_) { /* Already exited. */ }
-    // Give cooperative transports their existing grace, then stop synchronous work.
-    if (error) setTimeout(terminate, 50).unref();
-    else if (!over) terminate();
-    else if (job.unchangedFrom) { terminate(); over({ unchangedFrom: job.unchangedFrom, at: job.check.checkedAt }); }
-    else {
-      // To everyone else this refresh ends here: a save or another refresh starts as if the worker were gone, and ends it.
-      active.delete(job.worker);
-      job.ended();
-      emitTiming(job);
-      over({ worker: job.worker });
+    if (error || job.acquire || !job.unchangedFrom && !job.reads) {
+      try { job.worker.postMessage({ abort: true }); } catch (_) { /* Already exited. */ }
+      // Give cooperative transports their existing grace, then stop synchronous work.
+      if (error) setTimeout(terminate, 50).unref();
+      else terminate();
+      if (over) over({});
+      return;
     }
+    // To everyone else this refresh ends here. Its worker stays loaded for the next one.
+    if (job.unchangedFrom) {
+      // It still waits to hear whether its own fetch must be worked out. It must not: it is free when it has said that it stopped.
+      const { worker, settings } = job;
+      for (const name of ['message', 'error', 'exit']) worker.removeAllListeners(name);
+      worker.on('error', terminate);
+      worker.on('message', message => { if (message?.type !== StageTiming.MESSAGE) engine.keep(worker, settings, job.reads); });
+      worker.unref();
+      worker.postMessage({ enough: true });
+    } else engine.keep(job.worker, job.settings, job.reads);
+    active.delete(job.worker);
+    job.ended();
+    emitTiming(job);
+    askFigures();
+    over?.(job.unchangedFrom ? { unchangedFrom: job.unchangedFrom, at: job.check.checkedAt } : {});
   }
   function invalidate() {
     lastLive = null;
@@ -990,12 +1026,18 @@ if (!isMainThread) {
     }
     const ended = job.ended = saves.refreshStarted(); // a running save gives way, once, until this worker has exited
     try {
-      const worker = job.worker = new Worker(__filename, { workerData: { canonical, evidence: job.evidence,
+      const data = { canonical, evidence: job.evidence,
         liveContext: job.liveContext, previousKey: job.previous?.liveKey, previousComparison: job.previous?.comparison,
         priorPostedBillReceipts: job.priorPostedBillReceipts,
         ...(job.provedPayerReceipts ? { provedPayerReceipts: job.provedPayerReceipts } : {}),
-        acquire: job.acquire === true }, env });
+        acquire: job.acquire === true };
+      const settings = job.settings = JSON.stringify(Object.entries(env).sort(([a], [b]) => (a < b ? -1 : 1)));
+      engine.interrupt();
+      const loan = job.acquire ? null : engine.take(settings);
+      engine.end(); // never two that wait, and none beside a private acquisition
+      const worker = job.worker = loan?.worker || new Worker(__filename, { workerData: data, env });
       active.add(worker);
+      if (loan) { job.online = performance.now(); worker.ref(); worker.postMessage({ job: data }); }
       worker.once('online', () => { if (!job.settled) job.online = performance.now(); });
       worker.on('message', result => {
         if (job.settled) return;
@@ -1038,6 +1080,7 @@ if (!isMainThread) {
             // transaction times intact. Re-enter every live publication
             // check, including lost purchases and period capture.
             job.unchangedFrom = previous.check.checkedAt;
+            job.reads = previous.liveReads;
             if (job.stages) job.stages.workerComplete = true;
             previous.check.checkedAt = previous.check.evidence.payload.fetchedAt = at;
             // A previous-day reading keeps the bank's own time: only the check moved.
@@ -1049,6 +1092,7 @@ if (!isMainThread) {
         }
         // Never copy this temporary worker evidence into lastLive, replay
         // memory, a saved record or a request. A clock-only hit bypasses it.
+        job.reads = (job.evidence ? result?.reads : result?.liveReads) || null;
         const prepared = result?.displayReading;
         if (prepared) delete result.displayReading;
         publishResult(job, canonical, env, result, prepared);
@@ -1533,6 +1577,15 @@ if (!isMainThread) {
   // there is no picture: its evaluation compares the complete input each time (plan, day, options, saved periods), so another question is
   // asked anew, and hands out copies. The document itself is built afresh for each poll. Dropped with the first picture.
   let noPictureEvaluation = null;
+  // Does the page's refresh still run? Answered as soon as it has ended, or after `limitMs`: a page that waits for its figures hears at once.
+  async function pageRefreshRuns(limitMs) {
+    const request = pageRefresh;
+    if (!request) return false;
+    let timer;
+    await Promise.race([request.over.promise, new Promise(resolve => { timer = setTimeout(resolve, limitMs); })]);
+    clearTimeout(timer);
+    return pageRefresh !== null;
+  }
   function servePage(canonical, env, options = {}) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return serve(canonical, env, options);
@@ -1574,7 +1627,7 @@ if (!isMainThread) {
     if (!options.refreshStatusOnly && !pageRefresh && !activeWrites && (options.forceRefresh
       || (!picture?.current && !recentFailedProviderCheck(picture?.check) && (!retry || Date.now() >= retry.until)))) {
       const started = { canonical, env, generation, day: financialDay() };
-      const request = { actor: options.browserActor, at: Date.now() };
+      const request = { actor: options.browserActor, at: Date.now(), over: Promise.withResolvers() };
       let receipt = null;
       pageDisplay = null;
       pageAdmission = null;
@@ -1615,6 +1668,7 @@ if (!isMainThread) {
         .finally(() => {
           rememberAdmission();
           if (pageRefresh === request) pageRefresh = null;
+          request.over.resolve();
         });
     }
     if (pageRefresh) options.onBackgroundRefresh?.();
@@ -1814,6 +1868,6 @@ if (!isMainThread) {
       if (fresh) startJob(job, input, workerEnv);
     });
   }
-  module.exports = { serve, servePage, pageViews, displayKey, closeKnown, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
+  module.exports = { serve, servePage, pageViews, pageRefreshRuns, lendEngine: () => engine.take(), displayKey, closeKnown, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
     FAILED_CHECK_RETRY_GAP_MS, PAGE_SLOT_MILESTONES };
 }

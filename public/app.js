@@ -1137,9 +1137,12 @@ const App = (() => {
           return true;
         };
         let installOutcome = null;
+        // The cold shell takes the picture of a running answer (below). Any other page asks only to hear when the refresh is over.
+        const cold = DATA?.liveOverlay?.applied === false && DATA.liveOverlay.operatingPlan === 'unavailable';
         try {
           const response = await fetch('/data.json?refresh=status', {
             credentials: 'same-origin', cache: 'no-store', signal: read.signal,
+            ...(cold ? {} : { headers: { 'X-Atlas-Follow': 'figures' } }),
           }).catch(error => {
             // Fetch reports a connection failure before headers as TypeError.
             // Abort and all response/body decisions have their own paths.
@@ -1191,6 +1194,7 @@ const App = (() => {
               }
             }
             lastRead = 'running';
+            if (response.headers.get('X-Atlas-Follow') === 'held') delay = 250; // the server did the waiting
             later(); return;
           }
           const qualified = response.headers?.get('X-Atlas-Observation-Qualified');
