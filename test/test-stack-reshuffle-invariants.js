@@ -615,7 +615,7 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false, held = null) {
     if (held !== null) assert.equal(cents(line.target.amount), 2500, id + ' line target is the minimum');
     if (held === 'duplicate') {
       // Known limit, left until after the switch: the Surplus is withheld.
-      assert.equal(d.amount, 25, id + ' the open minimum: a doubled row covers none of it');
+      assert.equal(d.amount, 0, id + ' nothing comes off a doubled row');
       assert.equal(r.s.surplus.amount, null, id + ' Surplus withheld on a doubled row');
     }
     if (d.amount !== null) {

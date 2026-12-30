@@ -84,7 +84,7 @@ const cases = [
   ['the receipt lands on the guessed card', [sent(PLAIN, guess), receipt(TRAVEL)], 750],
   ['60 bought on the card that got it', [bought(MBNA, 60), sent(PLAIN, guess), receipt(MBNA)], 1000 - 90 - 60 - 40, { spent: 90 }],
   ['60 bought on the guessed card', [bought(TRAVEL, 60), sent(PLAIN, guess), receipt(MBNA)], 1000 - 150 - 100, { spent: 90 }],
-  ['the guessed card still owes its minimum', [sent(PLAIN, guess), receipt(MBNA)], HELD(1000 - 150 - 100 - 60), { minimum: TRAVEL }],
+  ['the guessed card still owes its minimum', [sent(PLAIN, guess), receipt(MBNA)], [690, 750, 750, 750], { minimum: TRAVEL }], // running, its 60 is held; ended, it goes on into the next period (OD-055)
   // The bank's own words name the card that got it, and the guess another: the receipt settles it.
   ['bank words', [sent(WORDS, guess), receipt(MBNA)], 750],
   ['bank words, the receipt a day before', [sent(WORDS, guess), receipt(MBNA, '2026-12-21')], 750],
@@ -92,7 +92,7 @@ const cases = [
   ['bank words, 60 bought on that card', [bought(MBNA, 60), sent(WORDS, guess), receipt(MBNA)], 810, { spent: 90 }],
   ['bank words, 60 bought on the guessed card', [bought(TRAVEL, 60), sent(WORDS, guess), receipt(MBNA)], 750, { spent: 90 }],
   ['bank words, the minimum of that card', [sent(WORDS, guess), receipt(MBNA)], 750, { minimum: MBNA }],
-  ['bank words, the minimum of the guessed card', [sent(WORDS, guess), receipt(MBNA)], HELD(690), { minimum: TRAVEL }],
+  ['bank words, the minimum of the guessed card', [sent(WORDS, guess), receipt(MBNA)], [690, 750, 750, 750], { minimum: TRAVEL }],
   ['bank words, returned', [sent(WORDS, guess), receipt(MBNA), row('2026-12-28', MBNA, 100, 'PAYMENT REVERSAL'),
     row('2026-12-28', BILLS, -100, 'MBNA PAYMENT REVERSAL')], 850],
   ['bank words of the third card', [sent('CAN TIRE MC', guess), receipt(TRIANGLE)], 750],

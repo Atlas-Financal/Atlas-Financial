@@ -19,13 +19,13 @@ const after = text => text.replace(/^[^>]*>\s*/, '');
   const published = JSON.stringify(view);
 
   const past = await render(data, date(0));
-  assert.match(past.head, /Credit \$25$/, 'the Credit line is what is taken off');
+  assert.match(past.head, /Credit \$20$/, 'the Credit line is what is taken off: the 20 that left, the other 5 go on into the next period (OD-055)');
   assert.match(after(past.row), / \$20 \/ \$25$/);
   assert.match(after(past.card), / \$20 \/ \$25$/, 'the Credit card says the same as its row');
   assert.match(past.sheet, /Paid back \$20 /, 'and so does the sheet');
 
   const now = await render(await read(5, 20), date(0));
-  assert.equal(past.head.replace(/^\D*Credit/, 'Credit'), now.head.replace(/^\D*Credit/, 'Credit'), 'the same line as when it was current');
+  assert.match(now.head, /Credit \$25$/, 'while it was current it still held the 5 as well');
 
   // The finished period's record is what it was: only the drawing changed, and its Surplus is still a dash.
   page.selectPeriod(date(0));

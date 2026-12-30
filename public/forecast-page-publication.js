@@ -949,7 +949,7 @@
     // One the card rule put on its card is no payment without a card, whatever the card's own page still asks.
     const rows = (credit?.unconfirmedPayments || []).filter(p => !named?.has(CardPeriodMovement.payerCoverageRefOf(p)));
     const known = named ? sum((credit?.unconfirmedPayments || []).filter(p => !rows.includes(p))) : 0;
-    const gross = (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(rows)) - known - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings)));
+    const gross = Math.max(0, (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(credit?.unconfirmedPayments || [])) - known) - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings)));
     if (!(gross > 0) || !view?.lookback || view.capturedClose) return gross;
     // The debit may have come off already. Follow the payer's unique bank
     // reference to the exact transaction.
