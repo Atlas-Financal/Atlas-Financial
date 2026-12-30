@@ -221,10 +221,11 @@
         && ['household-cash', 'household-reserve'].includes(tx.accountRole) && tx.representedBill !== true && !tx.helocRecurringBillOverlap).sort((a, b) => a.date.localeCompare(b.date));
       const cameBack = [], credits = new Set(), less = new Map(), bounced = new Map(), open = tx => cents(tx.amount) - (less.get(tx) || 0) - (bounced.get(tx) || 0);
       const cardOf = tx => payingSidePayment(tx)?.cardId || (isCard(tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null), pays = tx => tx.cardPaymentIdentity === true || !!payingSidePayment(tx) || !!cardOf(tx);
+      const disputedRow = tx => tx.parentId != null || tx.isGroup === true || tx.contradictoryEvidence === true; // evidence that contradicts itself gives nothing back
       const add = (map, tx, value) => map.set(tx, (map.get(tx) || 0) + value);
       // Money that came back in the same period never left: each credit takes back the last payment of its amount from that account to that card,
       // or that much of the last larger one.
-      for (const back of txs.filter(tx => tx.amount < 0 && tx.pending === false && tx.date >= cycle.start && tx.date <= cycle.end && ['household-cash', 'household-reserve'].includes(tx.accountRole) && pays(tx))) {
+      for (const back of txs.filter(tx => tx.amount < 0 && tx.pending === false && tx.date >= cycle.start && tx.date <= cycle.end && ['household-cash', 'household-reserve'].includes(tx.accountRole) && pays(tx) && !disputedRow(tx))) {
         const value = -cents(back.amount), could = sent.filter(tx => accountOf(tx) === accountOf(back) && tx.date <= back.date && pays(tx) && open(tx) >= value
           && (!cardOf(back) || !cardOf(tx) || cardOf(tx) === cardOf(back))), one = could.findLast(tx => open(tx) === value) || could.at(-1);
         if (one) { add(less, one, value); cameBack.push({ card: cardOf(one), cents: value, date: one.date }); credits.add(back); }
@@ -235,7 +236,7 @@
         if (back >= 0) { cameBack.splice(back, 1); continue; }
         const could = sent.filter(tx => tx.date <= row.date && (cardOf(tx) === card.id || !cardOf(tx) && pays(tx)) && open(tx) >= value).reverse();
         // The bank's own credit may not say whose payment it gives back: beside the card's return, amount and account do.
-        const creditOf = one => txs.find(tx => cents(tx.amount) === -value && accountOf(tx) === accountOf(one) && tx.pending === false && !tx.isIncome && !tx.representedBill && !credits.has(tx)
+        const creditOf = one => txs.find(tx => cents(tx.amount) === -value && accountOf(tx) === accountOf(one) && tx.pending === false && !disputedRow(tx) && !tx.isIncome && !tx.representedBill && !credits.has(tx)
           && tx.internalTransferIdentity !== true && tx.externalCashDeposit !== true && tx.date >= one.date && tx.date <= cycle.end && !cardOf(tx)
           && (pays(tx) || !tx.categoryLabel || TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))));
         const one = could.find(tx => cardOf(tx) && open(tx) === value) || could.find(creditOf), credit = one && creditOf(one);
