@@ -1,0 +1,55 @@
+'use strict';
+/* One bare invented household for what a finished pay period is saved with (#2781): pay 2,000 on the first day of each period and nothing else,
+ * no Budget, bills or minimums. Two servers read the same bank through the real refresh; one saves after each refresh, the other by its timer
+ * only. Each has its own archive (test/lib/refresh-household). Periods Dec 4 to 17, Dec 18 to 31, Jan 1 to 14. */
+process.env.REFRESH_HOUSEHOLD_START = '2026-12-04';
+const path = require('node:path');
+const { H, at, rowsFor } = require('./refresh-household/scenario');
+const { addDays } = require('../../public/forecast');
+
+const identity = { schema: H.identity.schema, billPaymentPayees: [], rules: [{ eventId: 'payroll', payeePattern: 'Invented Employer', atlasAccountId: 'chequing-a', direction: 'credit' }] };
+const driver = require('./refresh-household/driver')(path.join(__dirname, '..', '..'), { identity });
+driver.setMap(H.accountMap);
+const PERIODS = [['2026-12-04', '2026-12-17'], ['2026-12-18', '2026-12-31'], ['2027-01-01', '2027-01-14']].map(([start, end]) => ({ start, end }));
+const DEC = PERIODS[1], JAN = PERIODS[2];
+const canonical = () => {
+  const data = H.canonical(), plan = data.plan;
+  plan.income = [{ ...plan.income[0], amount: 2000 }];
+  for (const category of plan.budget.categories) category.plannedPayday = 0;
+  Object.assign(plan, { bills: [], obligations: [] });
+  return data;
+};
+const row = (acct, date, dollars, more = {}) => ({ acct, date, cents: Math.round(dollars * 100), from: at(date, 8), ...more });
+const PAY = ['2026-12-04', '2026-12-18', '2027-01-01', '2027-01-15'].map(date => row('chequing-a', date, -2000, { cat: 'Payroll', payee: 'Invented Employer', from: at(date, 0) }));
+const saved = session => PERIODS.map(period => {
+  const record = session.rows.map(item => JSON.parse(item.record).content).filter(item => item.kind === 'closing' && item.period.start === period.start).at(-1);
+  return record ? { amount: record.publication.closeStackSurplus?.amount ?? null, final: record.closingState === 'complete-at-capture' } : null;
+});
+
+/* Plays `rows` over `days`. Each day the household's page is refreshed at noon (`visits`: which days; the timer's server too), and just after midnight the
+ * timer tries the period that ended last. Returns for both savers what December and January are saved with, the day December was first saved,
+ * the page's own December figure per day, what the timer's log said, and the notes of both logs per day. `restart`: days on which both servers start anew. */
+async function play(rows, { days, visits = () => true, timerVisits = visits, restart = [], synced } = {}) {
+  const all = rowsFor({ rows: () => [...PAY, ...rows], drop: () => true }), refreshed = driver.session(), timed = driver.session();
+  const step = (date, hour) => { const now = at(date, hour); return [canonical(), H.iso(now), H.snapshot(all, synced ? Math.min(now - 60000, synced(date, hour)) : now - 60000)]; };
+  const page = {}, first = {}, said = {}, notes = { refresh: {}, timer: {} };
+  const note = (saver, session, date) => { if (!first[saver] && saved(session)[1]?.final) first[saver] = date; };
+  for (const date of days) {
+    if (restart.includes(date)) { refreshed.restart(); timed.restart(); }
+    const ended = PERIODS.filter(period => period.end < date).at(-1);
+    if (ended) { said[date] = await timed.timed(...step(date, 0.1), ended); notes.timer[date] = timed.notes.at(-1); }
+    note('timer', timed, date);
+    if (timerVisits(date)) await timed.refresh(...step(date, 12), 'ok', false);
+    if (visits(date)) {
+      const { data, cap } = await refreshed.refresh(...step(date, 12), 'ok', true);
+      notes.refresh[date] = cap.at(-1)?.note || null;
+      page[date] = driver.advise(data).payPeriodViews.find(view => view.start === DEC.start)?.stackSummary?.surplus?.amount ?? null;
+    }
+    note('refresh', refreshed, date);
+  }
+  return { refresh: saved(refreshed), timer: saved(timed), first, page, said, notes };
+}
+const span = (from, to) => { const out = []; for (let day = from; day <= to; day = addDays(day, 1)) out.push(day); return out; };
+// A first throwaway reading loads the engine.
+const ready = async () => { await driver.ready; await driver.session().refresh(canonical(), H.iso(at('2026-12-05', 9)), H.snapshot(rowsFor({ rows: () => PAY, drop: () => true }), at('2026-12-05', 8)), 'ok', false); };
+module.exports = { H, at, row, play, span, ready, close: () => driver.close(), DEC, JAN, addDays };

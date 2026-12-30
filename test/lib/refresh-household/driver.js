@@ -62,7 +62,7 @@ module.exports=function createDriver(root,{identity}){
   const env=()=>({ATLAS_LIVE_OVERLAY:'live',ATLAS_PERIOD_HISTORY_CAPTURE:'on',ATLAS_PERIOD_HISTORY_DATABASE_URL:'invented-local-double',ATLAS_LUNCHMONEY_API_BASE:process.env.ATLAS_LUNCHMONEY_API_BASE,ATLAS_PROVIDER_ACCOUNT_MAP_JSON:process.env.ATLAS_PROVIDER_ACCOUNT_MAP_JSON});
   // One household archive across restarts. Two sessions over one `shared` are two servers; `shared.down`: its picture cannot be read.
   function session(shared={rows:[],picture:null}){
-    const rows=shared.rows;let mem,ctrl,hread,capt=[],pend=[],savePending=[],saving=true;
+    const rows=shared.rows,notes=[];let mem,ctrl,hread,capt=[],pend=[],savePending=[],saving=true;
     const client={async query(sql,v=[]){ if(['BEGIN','ROLLBACK','COMMIT'].includes(sql))return{command:sql,rows:[]};
       if(sql.includes('advisory_xact_lock'))return{command:'SELECT',rows:[{locked:true}]};
       if(sql.startsWith('SELECT sequence'))return{command:'SELECT',rows:structuredClone(rows)};
@@ -96,9 +96,11 @@ module.exports=function createDriver(root,{identity}){
     // The timed save: its own reading in its own window, over what the server holds. Real rule, real reading, same archive.
     async function timed(canonical,t,st,period){ now=RealDate.parse(t);state=st;mode='ok';process.env.ATLAS_LIVE_OVERLAY='live';process.env.ATLAS_LIVE_OVERLAY_NOW=t;
       const known=mem.closeKnown(ctrl.displayKey(canonical,env()),period.end);
-      return (await Auto.runOnce({canonical,env:{...env(),ATLAS_LIVE_OVERLAY_NOW:t},period,windowStart:t,known,readShared,now:()=>new Date(now+60000),
-        openStore:async()=>({...await open(),onLoss:()=>()=>{},claimWindow:async()=>true})})).closing;}
-    return {refresh,timed,set saving(on){saving=on;},restart:boot,rows,get mem(){return mem;},open};
+      const said=await Auto.runOnce({canonical,env:{...env(),ATLAS_LIVE_OVERLAY_NOW:t},period,windowStart:t,known,readShared,now:()=>new Date(now+60000),
+        openStore:async()=>({...await open(),onLoss:()=>()=>{},claimWindow:async()=>true})});
+      // As the timer's owner does (period-history-auto-capture.js create): the open rows its reading saw go back to the server.
+      if(said.openRows)mem.noteTimedOpen(said.openRows.scope,said.openRows.list); notes.push(said.note||null); return said.closing;}
+    return {refresh,timed,notes,set saving(on){saving=on;},restart:boot,rows,get mem(){return mem;},open};
   }
   function advise(data,opts={}){return F.recommend(data.plan,F.budgetAsOf(data),F.budgetRecommendInputs(data,{periods:{monthly:[]},...opts}));}
   return {root,F,Live,Observer,Memory,session,advise,setNow(t){now=RealDate.parse(t);},ready:listening,close:()=>server.close(),setMap(m){process.env.ATLAS_PROVIDER_ACCOUNT_MAP_JSON=JSON.stringify(m);}};
