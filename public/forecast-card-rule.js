@@ -43,12 +43,12 @@
         // On another card than the purchase: the credit repays what that card is owed, the purchase's own card stays owed whole.
         if (row.boughtOn && row.boughtOn !== row.card) { const bought = book(row.boughtOn); bought.away += lower(bought, row.cents - own); }
       }
-      // Savings buys the goals: its money repays them first, whichever payment left first.
+      // Savings buys the goals: its money repays them first, whichever payment left first, and one that names no card may have repaid any of them.
       const goalPart = new Map();
-      for (const pay of period.payments) if (pay.savings && pay.card) {
-        const card = book(pay.card), part = Math.min(pay.cents, card.goal);
+      for (const pay of period.payments) if (pay.savings) for (const card of pay.card ? [book(pay.card)] : cards.values()) {
+        const part = Math.min(pay.cents - (goalPart.get(pay) || 0), card.goal);
         card.goal -= part;
-        goalPart.set(pay, part);
+        goalPart.set(pay, (goalPart.get(pay) || 0) + part);
       }
       for (const pay of period.payments) {
         let left = pay.cents - (goalPart.get(pay) || 0);
