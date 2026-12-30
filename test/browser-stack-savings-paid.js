@@ -85,4 +85,4 @@ async function run() {
   });
 }
 
-run().finally(H.closeBrowser).catch(error => { console.error(error); process.exitCode = 1; });
+run().finally(H.closeBrowser).then(() => console.log('PASS paid and completed Savings rows')).catch(error => { console.error(error); process.exitCode = 1; });

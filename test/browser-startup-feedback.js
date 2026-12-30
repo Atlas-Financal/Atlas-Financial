@@ -177,4 +177,5 @@ async function interrupted() {
     await browser.close();
     console.log('Proof artifacts: ' + out);
   }
+  console.log('PASS startup feedback');
 })().catch(error => { console.error(error.message); process.exitCode = 1; });

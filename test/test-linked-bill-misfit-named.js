@@ -32,6 +32,7 @@
 //
 //   node test/test-linked-bill-misfit-named.js
 const H = require('./acceptance/harness.js');
+const { readLivePage } = require('./lib/live-page-reading');
 const F = require('../public/forecast.js');
 
 const WATER_LINK = '7001';
@@ -247,48 +248,30 @@ function hasBrowser() {
   if (!hasBrowser() || process.env.ATLAS_SKIP_BROWSER === '1') {
     console.log('  SKIP  rendered-page cases: Playwright Chromium is not available here');
   } else {
-    await report('page: the misfit row prints one neutral line naming the bill and the check', () =>
-      H.withBudget(MISFITS[0].world(), async p => {
-        const s = await H.snap(p);
-        H.expect(H.occurrences(s.household, "Linked to Invented water but doesn't fit (account)") === 1,
-          'one neutral line on the row');
-        H.expect(await p.page.locator('[data-tx-linked-misfit="water"]').evaluate(e => e.className) === 'household-budget-tx-note',
-          'the line uses the neutral note style, not the alert style');
-        // Grok condition 2: both bills read To confirm while the misfit stands.
+    // Today's page names no misfit in words (the calculation half above keeps the naming). What it must show: the payment once, as money
+    // spent, neither bill as paid by it, and the Surplus that follows, by hand: the payment is inside the Budget pot while it has room.
+    const misfits = [...MISFITS.map(c => [c.name, c.world(), c.insidePot || REMAINDER]), ['links that name different bills', crossLinked(), REMAINDER],
+      ['a renamed category', renamedCategory(), REMAINDER], ['a removed category with its last name', removedCategory({ id: '9302', name: 'Invented natural gas' }), REMAINDER],
+      ['a removed category without a name', removedCategory('9302'), REMAINDER]];
+    for (const [name, w, surplus] of misfits) {
+      await report(`page: ${name}: the payment is listed once, no bill is paid by it, and the Surplus follows`, () => H.withBudget(w, async p => {
+        const s = await readLivePage(p);
+        const listed = surplus === REMAINDER ? '$63.21' : '$500';
+        H.expect(s.household.split(' \u00b7 ').filter(line => line.startsWith('Oct ') && line.split(' | ')[0].endsWith(listed)).length === 1, `listed once (${s.household})`);
         for (const label of ['Invented water', 'Invented power']) {
-          H.expectMatch(H.bill(s, label), /To confirm/, `${label} reads To confirm`);
+          H.expect(H.bill(s, label) !== '', `${label} is on the page`);
           H.expectNoMatch(H.bill(s, label), /\bPaid\b/, `${label} is not Paid`);
         }
+        H.expect(s.surplus === H.money(surplus), `the Surplus shows ${H.money(surplus)} (got ${s.surplus || 'nothing'})`);
       }));
-    await report('page: the cross-linked payment names both bills in the same note', () =>
-      H.withBudget(crossLinked(), async p => {
-        const s = await H.snap(p);
-        H.expect(H.occurrences(s.household, "Linked to Invented water and Invented power but doesn't fit (links disagree)") === 1,
-          'one note naming both bills');
-      }));
-    await report('page: the renamed category is named in the same note', () =>
-      H.withBudget(renamedCategory(), async p => {
-        const s = await H.snap(p);
-        H.expect(H.occurrences(s.household, "Linked to Invented power but doesn't fit (category \u201cInvented utilities renamed\u201d)") === 1,
-          'one note naming the category');
-      }));
-    await report('page: a removed category names the last confirmed name, else reads plainly removed', async () => {
-      await H.withBudget(removedCategory({ id: '9302', name: 'Invented natural gas' }), async p => {
-        const s = await H.snap(p);
-        H.expect(H.occurrences(s.household, "Linked to Invented power but doesn't fit (category \u201cInvented natural gas\u201d removed)") === 1,
-          'one note naming the removed category');
-      });
-      await H.withBudget(removedCategory('9302'), async p => {
-        const s = await H.snap(p);
-        H.expect(H.occurrences(s.household, "Linked to Invented power but doesn't fit (category removed)") === 1,
-          'one plain removed note');
-      });
-    });
-    await report('page: control: a fitting row prints no misfit line', () =>
-      H.withBudget(world(), async p => {
-        const s = await H.snap(p);
-        H.expectExcludes(s.all, "but doesn't fit", 'no misfit line');
-      }));
+    }
+    await report('page: control: a fitting row pays its bill and is no spending', () => H.withBudget(world(), async p => {
+      const s = await readLivePage(p);
+      H.expectMatch(H.bill(s, 'Invented water'), /\bPaid\b/, 'water is Paid');
+      H.expectNoMatch(H.bill(s, 'Invented power'), /\bPaid\b/, 'power is not');
+      H.expectExcludes(s.household, '$63.21', 'the payment is not also spending');
+      H.expect(s.surplus === H.money(REMAINDER), `the Surplus shows ${H.money(REMAINDER)} (got ${s.surplus || 'nothing'})`);
+    }));
     await H.closeBrowser();
   }
   console.log(failures ? `\n${failures} failure(s)` : '\nall cases pass');
