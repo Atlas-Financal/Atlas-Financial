@@ -101,7 +101,9 @@
     if (view.capturedClose && key === 'mortgage' && savedSplit(view)) return 'stackSummary.bills.atClose.mortgage';
     const minimumGap = minimumGapSource(view, key);
     if (minimumGap) return minimumGap + '.amount';
+    if (key === 'savingsItem' && view.capturedClose && isAmount(view.stackSummary?.surplusSavingsItem?.amount)) return 'stackSummary.surplusSavingsItem.amount';
     if (key === 'budget') {
+      if (view.stackSummary?.surplus?.basis === 'last-recorded-snapshot' && isAmount(view.stackSummary.surplus.snapshotBudget)) return 'stackSummary.surplus.snapshotBudget';
       if (isAmount(readPath(view, LINE_SOURCES.budget))) return LINE_SOURCES.budget;
       if (isAmount(readPath(view, BUDGET_RESERVE_SOURCE))) return BUDGET_RESERVE_SOURCE;
       return isAmount(view.stackSummary?.surplusBudget?.amount) ? 'stackSummary.surplusBudget.amount' : 'budgetHold';
@@ -162,7 +164,8 @@
     if (view.capturedClose && (key === 'bills' || (key === 'mortgage' && savedSplit(view)))) return 'stackSummary.bills.atClose.trust';
     if (minimumGap) return minimumGap + '.trust';
     if (key === 'credit' && view.stackSummary?.creditBreakdown) return 'stackSummary.creditBreakdown.trust';
-    if (key === 'budget' && isAmount(readPath(view, LINE_SOURCES.budget))) return 'stackSummary.surplus.trust';
+    if (key === 'budget' && (isAmount(readPath(view, LINE_SOURCES.budget)) || isAmount(view.stackSummary?.surplus?.snapshotBudget))) return 'stackSummary.surplus.trust';
+    if (key === 'savingsItem' && view.capturedClose && isAmount(view.stackSummary?.surplusSavingsItem?.amount)) return 'stackSummary.surplusSavingsItem.trust';
     if (key === 'savingsItem' && view.stackSummary?.surplus?.deductions) return 'stackSummary.surplus.deductions.savingsItemSpendingTrust';
     return TRUST_SOURCES[key];
   }
@@ -397,13 +400,15 @@
   <span class="n" data-source="stackSummary.surplus.recordedBalance.amount">${escape(exactMoney(recorded.amount))}</span>
   <span class="wf-asof">As of ${escape(date)}</span></div>`;
     }
-    // A last recorded snapshot is the period's one figure. Today's rebuild never sits beside it: every row reads a dash, so
-    // nothing printed for that period adds up to something else (CLAUDE.md: a contradiction between two figures is a stop).
+    // A last recorded snapshot carries only its own figure and the Budget
+    // deduction when Forecast proves it from the same retained reading.
+    // The rest of today's rebuild never sits beside it.
     const snapshot = amount !== null && surplus.basis === 'last-recorded-snapshot';
     const view = snapshot ? { start: selected.start, stackSummary: { surplus: { ...surplus, deductions: undefined } } } : selected;
     const cell = key => {
       const missing = (view.capturedClose || key === 'credit') && !isAmount(readPath(view, lineSource(view, key)));
-      return amountCell(view, key) + (snapshot || missing ? DASH : '');
+      const knownSnapshotBudget = snapshot && key === 'budget' && isAmount(view.stackSummary.surplus.snapshotBudget);
+      return amountCell(view, key) + (snapshot && !knownSnapshotBudget || missing ? DASH : '');
     };
     const budgetToConfirm = !snapshot && view.budgetHold == null && !isAmount(surplus?.budgetReserve)
       && view.budgetHoldStatus === 'to-confirm';

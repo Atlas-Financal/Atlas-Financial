@@ -101,9 +101,17 @@
     const keyed = list.some(e => typeof e.occurrence === 'string');
     const match = keyed ? list.find(e => e.occurrence === identity) : list.find(e => e.date === bill.date);
     const entry = match && match.paidState === bill.paidState && match.date === bill.date ? match : null;
-    const amount = paidAtFirstEvidence(bill) && num(bill.stackBillAmount) ? bill.stackBillAmount
+    // A captured row's own movement is precisely what the Bills card
+    // prints, not a new match. The history list keeps only the latest copy
+    // of an occurrence; it may no longer describe this saved copy at all.
+    // A schedule on a paid occurrence is not a recorded posted amount.
+    const captured = !!view()?.capturedClose;
+    const savedAmount = captured && num(bill.movement)
+      && ['calculated', 'estimated'].includes(bill.displayAmountTrust)
+      && !(paid && bill.displayAmountBasis === 'schedule') ? (bill.movement < 0 ? -bill.movement : bill.movement) : null;
+    const amount = captured ? savedAmount : paidAtFirstEvidence(bill) && num(bill.stackBillAmount) ? bill.stackBillAmount
       : pendingBillEvidence(bill) && !bill.stackBillPaid && entry?.amountBasis === 'schedule' ? null : shownAmount(entry, paid);
-    return { list, identity, keyed, match, entry, amount };
+    return { list, identity, keyed, match, entry, amount, trust: captured ? (savedAmount === null ? null : bill.displayAmountTrust) : entry?.trust };
   }
   // Active fixed bills. Forecast already proved the posting and the
   // balance still due; never substitute today's proof into a saved close:
@@ -147,12 +155,16 @@
     }
     const pending = pendingBillEvidence(bill), payer = payerText(bill);
     const paid = !observed && !showBillSchedule(bill) && bill.paidState === 'paid';
+    // #2742: a saved mortgage's headline reads its own captured proof,
+    // just like a historical row. A PAID status alone does not prove the
+    // whole payment; today's history cannot supply this older tick.
+    const savedMortgage = kicker === 'Mortgage' && !!v.capturedClose;
     // This occurrence's entry, found by identity (a statement may have moved its date; a coinciding date never borrows
     // another occurrence). Only a history that publishes no identity at all falls back to the date. The entry is shown
     // only when it describes this same copy of the occurrence: the row's own date and paid state. A saved close's copy
     // (its old date, or its unpaid state) never shows the current copy's amount; the headline is a dash instead
     // (Atlas on #1455 and #1456).
-    const { list, identity, keyed, match, entry, amount: headAmount } = billHeadline(bill);
+    const { list, identity, keyed, match, entry, amount: headAmount, trust: headlineTrust } = billHeadline(bill);
     const asOf = ctx && ctx.data && ctx.data.meta && typeof ctx.data.meta.asOf === 'string' ? ctx.data.meta.asOf : null;
     const earlier = asOf ? list.filter(e => e !== match && (!keyed || e.occurrence !== identity) && e.date < bill.date && e.date <= asOf) : [];
     const linked = (kicker === 'Bill' || kicker === 'Mortgage') && v.role === 'active' && !v.capturedClose && entry?.paidConfirmed === true
@@ -184,14 +196,15 @@
           + `<div class="stack-sheet-big stack-n${est(observed.plannedTrust, v)}">${amountHtml(observed.planned)}</div>`
           + '<dl>' + row(observed.linkedPosting ? 'Posted payment' : 'Payment\u00a0*', txMoney(observed.amount) + (date(observed.date) ? ' · ' + date(observed.date) : ''), est(observed.trust, v)) + '</dl>'
           : (showBillSchedule(bill) && entry?.amountBasis === 'schedule' && headAmount !== null ? plain('Planned') : '')
-          + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry?.trust, v)}">${amountHtml(headAmount)}</div>`)
+          + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(headlineTrust, v)}">${amountHtml(headAmount)}</div>`)
       + (pending && !paid && headAmount === null && num(bill.planned) ? plain('Planned ' + money(bill.planned)) : '')
       + (!paid && v.role === 'active' && !v.capturedClose && bill.paymentConflict
         ? plain(billConflictText(bill.paymentConflict))
         : '') // CORE1-r4 R30 (M1): no "Payment not observed" or "Payment pending" sentence
       + ''
       + (partial ? dates + plain(payer)
-        : paidAtFirstEvidence(bill) || (paid && (v.capturedClose || entry?.paidConfirmed === true)) ? CHECK
+        : (savedMortgage ? paid && bill.savedBillPaymentProven === true
+          : paidAtFirstEvidence(bill) || (paid && (v.capturedClose || entry?.paidConfirmed === true))) ? CHECK
         : paid ? '' : dates + plain(payer))
       + (paidAtFirstEvidence(bill) && !v.capturedClose && num(bill.actual) && bill.actual > 0
           && num(headAmount) && bill.actual !== headAmount
@@ -566,7 +579,7 @@
     billHeadline: (context, bill) => {
       if (!bill || typeof bill !== 'object' || bill.id == null) return null;
       const saved = ctx; ctx = context;
-      try { const h = billHeadline(bill); return { amount: h.amount, trust: h.entry ? h.entry.trust : null }; } finally { ctx = saved; }
+      try { const h = billHeadline(bill); return { amount: h.amount, trust: h.trust ?? null }; } finally { ctx = saved; }
     } };
 
   window.StackBlocks.register('sheet', (el, context) => {
