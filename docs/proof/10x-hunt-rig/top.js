@@ -1,0 +1,4 @@
+const p=JSON.parse(require('fs').readFileSync(process.argv[2])),n=+process.argv[3]||25;const by=new Map(p.nodes.map(x=>[x.id,x])),self=new Map();p.samples.forEach((s,i)=>self.set(s,(self.get(s)||0)+p.timeDeltas[i]));
+const par=new Map();for(const x of p.nodes)for(const c of x.children||[])par.set(c,x.id);const key=x=>x.callFrame.functionName+' '+x.callFrame.url.split('/').pop()+':'+(x.callFrame.lineNumber+1);
+const S={},T={};let tot=0;for(const [id,t] of self){tot+=t;const x=by.get(id);S[key(x)]=(S[key(x)]||0)+t;const seen=new Set();for(let i=id;i!=null;i=par.get(i)){const k=key(by.get(i));if(!seen.has(k)){seen.add(k);T[k]=(T[k]||0)+t;}}}
+const show=o=>Object.entries(o).sort((a,b)=>b[1]-a[1]).slice(0,n).map(([k,v])=>(v/1000|0)+'ms '+(100*v/tot).toFixed(1)+'% '+k).join('\n');console.log('total',tot/1000|0,'ms\nSELF\n'+show(S)+'\nTOTAL\n'+show(T));

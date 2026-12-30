@@ -1,0 +1,11 @@
+const {startBank}=require('./bank'),{startSite}=require('./site');const [,,root,size='normal',lat='150']=process.argv;
+(async()=>{const world=(process.env.LAB_WORLDS||'/tmp/10wh')+'/w-'+size,bank=await startBank(world,{latency:+lat});const site=await startSite({root,world,bank});const f=n=>Math.round(n);
+ const o={size,rowsServed:bank.rows,upMs:f(site.up),upCpu:f(site.upCpu)};await site.login();
+ let r=await site.refresh();o.first={ms:f(r.ms),cpu:f(r.cpu),adm:r.admission,q:r.qualified};
+ r=await site.refresh();o.second={ms:f(r.ms),cpu:f(r.cpu),adm:r.admission};
+ r=await site.refresh();o.unchanged={ms:f(r.ms),cpu:f(r.cpu),adm:r.admission};
+ bank.extraRows.push({id:999001,acct:'chequing-b',date:'2026-12-12',cents:4321,cat:'Groceries',payee:'Invented new shop',from:0});bank.set(Date.parse('2026-12-12T19:00:00Z')+site.since()-5000);
+ r=await site.refresh();o.changed={ms:f(r.ms),cpu:f(r.cpu),adm:r.admission};
+ const p=await site.get('/data.json');o.page={ms:f(p.ms),wire:p.body.length,plain:JSON.stringify(site.json(p)).length};o.peakMB=site.peak();o.bankHits=bank.hits;
+ o.stages=site.logs.filter(l=>l[1].includes('live-refresh-stages')).map(l=>{const x=JSON.parse(l[1]);return [x.providerAcquireMs,x.normalizeMs,x.overlayMs,x.forecastMs,x.sourceReplayMs,x.publicationMs].map(n=>n==null?n:f(n)).join('/');});
+ console.log(JSON.stringify(o));if(process.env.LOGS)for(const l of site.logs)console.log(l[0],l[1].slice(0,600));await site.stop();bank.close();process.exit(0);})().catch(e=>{console.error(e);process.exit(1);});
