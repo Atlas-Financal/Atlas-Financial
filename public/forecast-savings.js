@@ -1523,6 +1523,41 @@
       && !(plan.bills || []).some(b => b && b.id === id)
       && !(plan.budget?.categories || []).some(c => c && c.id === id) ? id : null;
   }
+  // #1798: a native yearly bill or reserve already publishes its own tag tally, but unlike a commitment it has no item-ledger
+  // relief adapter. Route only the spending side of a posted, exactly tagged cash payment whose pool-to-chequing movement is
+  // separately proved. The transfer and debit must be unique within the link window; neither a tag alone nor a matching amount
+  // on an unproved movement releases household cash. A partial or ambiguous route remains in the household until it is proved.
+  function savingsRoutedNativeTagSpending(plan, packet, tagged, spending) {
+    const links = new Map((tagged?.links || []).filter(link => link.status === 'linked' && link.history === 'complete'
+      && /^(yearly-bill|budget-reserve):/.test(link.goalKey || '')).map(link => [link.occurrenceKey, link]));
+    if (!links.size || !Array.isArray(packet.transactions)) return;
+    const config = savingsEarmarksState(plan, packet.observationAsOf);
+    if (config.status !== 'ready') return;
+    const txs = packet.transactions, opts = { currentPeriodActuals: packet };
+    const movements = householdInternalMovements(plan, opts);
+    const refunded = new Set((tagged?.evidence || []).filter(item => item.direction === 'refund').map(item => item.occurrenceKey));
+    for (const item of tagged?.evidence || []) {
+      const link = links.get(item.occurrenceKey);
+      if (!link || item.state !== 'posted' || item.direction !== 'charge' || refunded.has(item.occurrenceKey)) continue;
+      const [kind, id] = [link.goalKey.slice(0, link.goalKey.indexOf(':')), link.goalKey.slice(link.goalKey.indexOf(':') + 1)];
+      // A scheduled joint-cash bill has its own owner and must not be relieved here.
+      if (kind === 'yearly-bill' && !(plan.bills || []).some(bill => bill?.id === id && bill.jointCash === false)) continue;
+      const pools = new Set(config.pools.filter(pool => (pool.goalRefs || []).some(ref => ref.kind === kind && ref.id === id))
+        .map(pool => pool.accountId));
+      const rows = txs.filter(tx => String(tx?.id) === String(item.transactionRef));
+      const tx = rows[0], account = householdCashLocationId(tx), cents = savingsCents(tx?.amount, true);
+      if (rows.length !== 1 || tx.pending !== false || tx.savingsPostingEvidence !== 'posted' || tx.accountRole !== 'household-cash'
+          || !HOUSEHOLD_CHEQUING_IDS.includes(account) || !(cents > 0) || tx.isGroup || tx.parentId != null) continue;
+      const inWindow = date => date >= link.effectiveFrom && date <= link.effectiveThrough && date <= packet.observationAsOf;
+      const matched = movements.filter(move => pools.has(move.sourceAccountId) && move.destinationAccountId === account
+        && savingsCents(move.amount) === cents && inWindow(move.sourceDate || move.date) && inWindow(move.destinationDate || move.date));
+      if (matched.length !== 1) continue;
+      const possibleDebits = txs.filter(row => row && householdCashLocationId(row) === account && savingsCents(row.amount, true) === cents
+        && inWindow(row.date) && !provenInternalMovementForTx(row, opts));
+      if (possibleDebits.length !== 1 || possibleDebits[0] !== tx) continue;
+      spending.set(item.transactionRef, { occurrenceKey: item.occurrenceKey, direction: item.direction, date: item.date, tagged: true });
+    }
+  }
   // One membership reading per (packet, plan): the publication at the
   // packet's own observation date, so every classifier caller agrees.
   const savingsItemMembershipCache = new WeakMap();
@@ -1546,8 +1581,8 @@
           spending.set(item.transactionRef, member);
         }
       }
-      // The shared tag reader owns tag-only spending. Bills and reserves
-      // have no published tag tally, so only native commitments enter here.
+      // The shared tag reader owns tag-only spending. Native commitments keep their existing rule; yearly bills and reserves
+      // enter the spending map only through the independently proved route below.
       const tagged = savingsLinkTarget.taggedEvidence(plan, packet.observationAsOf, packet);
       // A goal with any tagged refund keeps its earlier behaviour: its charge and refund are offset together or not at all.
       const refunded = new Set((tagged?.evidence || []).filter(item => item.direction === 'refund').map(item => item.occurrenceKey));
@@ -1568,6 +1603,7 @@
           (row && isRevolvingCardAccount(row) ? unpooledCard : settlement).set(item.transactionRef, member);
         }
       }
+      savingsRoutedNativeTagSpending(plan, packet, tagged, spending);
       byPlan.set(plan, { settlement, spending, unpooledCard });
     }
     const membership = byPlan.get(plan);
