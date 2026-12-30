@@ -34,9 +34,30 @@ function openRows(packet) {
 }
 const openIn = (packet, period) => openRows(packet).filter(tx => inside(tx.date, period));
 
-// The open rows of a reading, for the list.
-const listed = data => openRows(data.liveOverlay.currentPeriodActuals).map(tx => ({ ref: typeof tx.coverageRef === 'string' ? tx.coverageRef : null,
-  account: tx.atlasAccountId || tx.account || null, date: tx.date, amount: Number(tx.amount) }));
+// Only an opaque seal of the bank-written payee, never the payee text.
+const payeeSealOf = tx => tx?.originalDescriptionKnown === true && typeof tx.bankPayeeSeal === 'string' && /^[0-9a-f]{64}$/.test(tx.bankPayeeSeal) ? tx.bankPayeeSeal : null;
+const bankRow = tx => ({ ref: typeof tx.coverageRef === 'string' ? tx.coverageRef : null,
+  account: tx.atlasAccountId || tx.account || null, date: tx.date, amount: Number(tx.amount),
+  ...(payeeSealOf(tx) ? { payeeSeal: payeeSealOf(tx) } : {}) });
+// The open rows of a reading, for the list. Posted debits can consume a
+// possible-successor step as well, but never prove that another ref settled.
+const listed = data => openRows(data.liveOverlay.currentPeriodActuals).map(bankRow);
+const posted = data => data.liveOverlay.currentPeriodActuals.transactions
+  .filter(tx => tx?.pending === false && tx.savingsPostingEvidence === 'posted' && tx.isGroup !== true
+    && Number(tx.amount) > 0 && typeof tx.date === 'string' && payeeSealOf(tx)).map(bankRow);
+
+// Keep the seal solely on the internal normalized reading and private wait
+// list. The page does not need it; never change the retained picture in place.
+function withoutPayeeSeals(data) {
+  const packet = data?.liveOverlay?.currentPeriodActuals;
+  if (!Array.isArray(packet?.transactions) || !packet.transactions.some(tx => tx && Object.hasOwn(tx, 'bankPayeeSeal'))) return data;
+  return { ...data, liveOverlay: { ...data.liveOverlay, currentPeriodActuals: { ...packet,
+    transactions: packet.transactions.map(tx => {
+      if (!tx || !Object.hasOwn(tx, 'bankPayeeSeal')) return tx;
+      const { bankPayeeSeal, ...row } = tx;
+      return row;
+    }) } } };
+}
 
 // Every row the bank still lists as pending, whatever its date or amount: none of these has posted.
 const pendingRefs = data => new Set(data.liveOverlay.currentPeriodActuals.transactions
@@ -48,8 +69,10 @@ const readable = list => Array.isArray(list?.rows) && (list.final === true || (!
 const counted = (since, ...days) => [...new Set(days.flat())].filter(day => day > since).sort().slice(0, LIMIT_DAYS);
 const least = values => values.reduce((a, b) => (a < b ? a : b));
 const separateRefs = row => Array.isArray(row.separate) ? row.separate.filter(ref => typeof ref === 'string') : [];
+const successorRefs = row => Array.isArray(row.successors) ? row.successors.filter(ref => typeof ref === 'string') : [];
+const knownSeal = row => typeof row.payeeSeal === 'string' && /^[0-9a-f]{64}$/.test(row.payeeSeal);
 const sameDebitSide = (a, b) => a.account != null && a.account === b.account
-  && a.amount > 0 && b.amount > 0 && a.ref !== b.ref;
+  && a.amount > 0 && b.amount > 0 && a.ref !== b.ref && knownSeal(a) && a.payeeSeal === b.payeeSeal;
 
 // One row as two servers know it: what was seen last stands, and days that either has counted are counted.
 function joinRow(a, b) {
@@ -60,6 +83,13 @@ function joinRow(a, b) {
   // either paid the other. Preserve that observation through a restart/join.
   const separate = [...new Set([...separateRefs(older), ...separateRefs(newer)])].sort();
   if (separate.length) row.separate = separate;
+  const successors = [...new Set([...successorRefs(older), ...successorRefs(newer)])].sort();
+  if (successors.length) row.successors = successors;
+  // Absence/done observations carry no new payee evidence; an actual pending
+  // read with an unknown seal explicitly removes that qualification.
+  const seal = Object.hasOwn(newer, 'payeeSeal') ? newer.payeeSeal : older.payeeSeal;
+  if (typeof seal === 'string') row.payeeSeal = seal;
+  else if (Object.hasOwn(newer, 'payeeSeal')) row.payeeSeal = null;
   if (older.possible === true || newer.possible === true) row.possible = true;
   if (done.length) row.done = least(done);
   else if (gone.length) Object.assign(row, { gone: least(gone.map(item => item.gone)), since: least(gone.map(item => item.since)) },
@@ -87,20 +117,25 @@ function join(left, right) {
  * in the list changes nothing, but a row that only the other server knew is judged by it too. */
 function advance(list, reading, period) {
   if (list?.final || !reading?.rows) return list || null;
-  const at = reading.checkedAt, rows = new Map((list?.rows || []).map(row => [row.ref, row]));
+  const at = reading.checkedAt;
+  // Older possible rows were admitted without an exact payee. They cannot
+  // extend the original five-day rule after upgrade. An actual current
+  // in-period pending row below is still read normally.
+  const rows = new Map((list?.rows || []).filter(row => row.possible !== true || knownSeal(row)).map(row => [row.ref, row]));
+  const priorRefs = new Set(rows.keys());
   const open = reading.rows.filter(row => row.ref && inside(row.date, period)), here = new Set(open.map(row => row.ref));
-  const outside = reading.rows.filter(row => row.ref && !inside(row.date, period));
-  const observed = new Set(reading.rows.map(row => row.ref));
+  const observed = new Map(reading.rows.filter(row => row.ref).map(row => [row.ref, row]));
+  const all = [...reading.rows, ...(reading.posted || [])].filter(row => row.ref);
   const learn = row => rows.set(row.ref, rows.has(row.ref) ? joinRow(rows.get(row.ref), row) : row);
   const seenTogether = row => {
-    const separate = outside.filter(other => sameDebitSide(row, other)).map(other => other.ref).sort();
+    const separate = all.filter(other => sameDebitSide(row, other)).map(other => other.ref).sort();
     return separate.length ? { ...row, separate } : row;
   };
-  for (const row of open) learn({ ...seenTogether(row), listed: at });
+  for (const row of open) learn({ ...seenTogether({ ...row, payeeSeal: row.payeeSeal || null }), listed: at });
   for (const { ref, account, date, amount } of [...rows.values()]) if (!here.has(ref) && reading.pending?.has(ref)) {
     here.add(ref);
     const row = { ref, account, date, amount };
-    learn({ ...(observed.has(ref) ? seenTogether(row) : row), listed: at });
+    learn({ ...(observed.has(ref) ? seenTogether({ ...row, payeeSeal: observed.get(ref).payeeSeal || null }) : row), listed: at });
   }
   const next = { end: period.end, first: list?.first < at ? list.first : at, at: list?.at > at ? list.at : at, ...(list?.read ? { read: true } : {}), ends: { ...list?.ends } };
   const today = Forecast.financialDate(at);
@@ -116,9 +151,22 @@ function advance(list, reading, period) {
     const delivered = account => reading.synced.has(account)
       ? reading.synced.get(account) === undefined ? today : reading.synced.get(account) : null;
     const missing = [...rows.values()].filter(row => !row.done && row.listed < at && !here.has(row.ref)
-      && !reading.present.has(row.ref) && delivered(row.account) && !(row.days?.length >= LIMIT_DAYS));
-    for (const row of outside) {
-      if (rows.has(row.ref) || !missing.some(old => sameDebitSide(old, row) && !separateRefs(old).includes(row.ref))) continue;
+      && !reading.present.has(row.ref) && delivered(row.account) && !(row.days?.length >= LIMIT_DAYS)
+      && row.possible !== true && !successorRefs(row).length && knownSeal(row)
+      && (!row.gone || today <= Forecast.addDays(Forecast.financialDate(row.gone), LIMIT_DAYS)));
+    for (const old of missing) {
+      // One chance at a unique new ref, never another generation. A
+      // newly observed posted candidate consumes that chance but remains
+      // posted in its own date; it does NOT settle the missing ref.
+      // Multiple distinct same-read candidates are ambiguous, so consume
+      // the chance without adopting one or prolonging the original wait.
+      const candidates = [...new Map(all.filter(row => !priorRefs.has(row.ref) && sameDebitSide(old, row)
+        && !separateRefs(old).includes(row.ref)).map(row => [row.ref, row])).values()];
+      if (!candidates.length) continue;
+      learn({ ...old, successors: candidates.map(row => row.ref).sort() });
+      if (candidates.length !== 1) continue;
+      const row = observed.get(candidates[0].ref);
+      if (!row || !sameDebitSide(old, row)) continue; // posted, or no qualified pending match
       here.add(row.ref);
       learn({ ...seenTogether(row), listed: at, possible: true });
     }
@@ -162,4 +210,4 @@ const finish = list => (list.final ? list : { end: list.end, final: true,
 // The two things the log says of it, as fixed codes.
 const NOTES = Object.freeze({ overdue: 'history-closing-row-still-undecided', without: 'history-closing-saved-without-missing-row' });
 
-module.exports = { LIMIT_DAYS, OVERDUE_DAYS, ENDED_PERIODS, KEPT_PERIODS, NOTES, openRows, openIn, listed, pendingRefs, readable, join, advance, judge, undecided, finish };
+module.exports = { LIMIT_DAYS, OVERDUE_DAYS, ENDED_PERIODS, KEPT_PERIODS, NOTES, openRows, openIn, listed, posted, withoutPayeeSeals, pendingRefs, readable, join, advance, judge, undecided, finish };

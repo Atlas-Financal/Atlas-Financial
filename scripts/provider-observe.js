@@ -8617,6 +8617,8 @@ function stripRawTransactionMetadata(tx) {
 
 function transactionLooksSanitized(tx) {
   if (!tx || typeof tx !== 'object') return false;
+  if (Object.hasOwn(tx, 'bankPayeeSeal') && (tx.originalDescriptionKnown !== true
+      || typeof tx.bankPayeeSeal !== 'string' || !/^[0-9a-f]{64}$/.test(tx.bankPayeeSeal))) return false;
   if (Object.hasOwn(tx, 'tfrCounterpartyAccountId')
       && (typeof tx.tfrCounterpartyAccountId !== 'string'
         || !/^[a-z][a-z0-9-]{0,63}$/.test(tx.tfrCounterpartyAccountId))) return false;
@@ -10678,6 +10680,11 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // #1711: originalMerchant falls back to the payee. Forecast pairs a card hold with its posted charge only on
       // the bank's own original description, so it must know the description is the bank's (Grok Bot, rank 3).
       ...(sanitizedMerchantIdentity(tx.originalName) ? { originalDescriptionKnown: true } : {}),
+      // Private close-wait evidence only: compare the bank's own untouched
+      // description, never the edited payee or a normalized/fallback name.
+      ...(typeof tx.originalName === 'string' && tx.originalName.trim() ? {
+        bankPayeeSeal: crypto.hash('sha256', 'atlas-open-row-bank-payee/v1:' + tx.originalName),
+      } : {}),
       isIncome: tx.isIncome === true,
       excludeFromTotals: tx.excludeFromTotals === true,
       excludeFromBudget: tx.excludeFromBudget === true,

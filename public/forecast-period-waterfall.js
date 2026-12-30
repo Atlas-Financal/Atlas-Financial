@@ -2319,7 +2319,11 @@
             { ...opts, collectFinishedPendingPayments: true }).finishedPendingPayments || [];
           const named = pending.filter(tx => {
             const note = tx.cardPaymentNoteDestination, payer = payingSidePayment(tx);
-            return householdCashLocationId(tx) === BILLS_ACCOUNT_ID && note && (debts || []).some(debt => debt.id === note)
+            // The collector already proves an own household-chequing payer. A card
+            // named by its ledger note stays named from Weekly too; it is not an
+            // unidentified extra payment. The existing Bills excess ledger below
+            // still decides what (if anything) a named payment adds to the page.
+            return note && (debts || []).some(debt => debt.id === note)
               && isRevolvingCardAccount({ account: note }) && [payer?.cardId, payer?.byAmountCard].includes(note);
           });
           const namedSet = new Set(named);

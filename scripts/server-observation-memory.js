@@ -495,7 +495,7 @@ function closeReading(data, seals) {
   }
   return { start: reading.start, asOf: reading.asOf, present: reading.present, checkedAt, synced, ...(seals ? { purchaseSeals: seals } : {}),
     windowStart: whole ? window.startDate : null, listStart: listed ? window.startDate : null,
-    rows: OpenRows.listed(data), pending: OpenRows.pendingRefs(data) };
+    rows: OpenRows.listed(data), posted: OpenRows.posted(data), pending: OpenRows.pendingRefs(data) };
 }
 
 function wholeForClose(period, current) {

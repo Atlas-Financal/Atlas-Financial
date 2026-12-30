@@ -2758,7 +2758,8 @@
         household: (stackCents(view.budgetHold) + stackCents(unexplained)) / 100,
         mortgage, credit: (creditCents - offset) / 100,
         ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}) },
-      trust: historicalUnproved || lagged || planTerms ? 'estimated' : view.balanceAfterDeductionsTrust || 'calculated',
+      trust: lagged || planTerms ? 'estimated' : view.balanceAfterDeductionsTrust || 'calculated',
+      ...(historicalUnproved ? { trust: 'estimated' } : {}),
       projected,
     };
   }

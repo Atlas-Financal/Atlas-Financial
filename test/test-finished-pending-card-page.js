@@ -28,6 +28,8 @@ const cases = [
   { name: 'disappears', rows: [payment(D+'31',true,{plaid:'p3',until:pendingUntil})], first:775, next:850 },
   { name: 'two independent pending', rows: [payment(D+'31',true,{plaid:'p4'}),payment(D+'31',true,{plaid:'p5'})], first:700,next:700 },
   { name: 'named overlap', rows: [row(D+'30',6000,'travelvisa','Invented card purchase'),payment(D+'31',true,{plaid:'p6',...named})], first:775,next:775,canonical:790 },
+  { name: 'named Weekly repayment of a counted purchase', rows: [row(D+'30',6000,'travelvisa','Invented card purchase'),
+    row(D+'31',6000,'chequing-b','Invented card co','Credit Card Payment',{pending:true,plaid:'p-weekly',...named})], first:790,next:790,canonical:790 },
   { name: 'linked twin', rows: [payment(D+'31',true,{plaid:'p8'}),payment(D+'31',false,{plaid:'z8',pplaid:'p8',from:pendingUntil})], first:775,next:775,finish:775 },
   { name: 'own transfer', rows: [row(D+'31',7500,'chequing-a','AB321 TFR-TO ACCT','Transfer',{pending:true}), row(D+'31',-7500,'chequing-b','AB321 TFR-FR ACCT','Transfer',{pending:true})], first:850,next:850 },
   { name: 'control', rows: [], first:850,next:850,finish:850 },
@@ -81,5 +83,5 @@ const records = s => s.rows.map(r => JSON.parse(r.record).content);
     if (c.finish!==undefined) assert.deepEqual(closing.map(r=>r.publication.closeStackSurplus.amount),[c.finish],saver+' '+c.name+' final');
     else assert.equal(closing.length,0,saver+' '+c.name+' no premature final');
   }
-  driver.close(); console.log('PASS finished pending page, 11 histories × 2 savers, canonical and retained reading unchanged');
+  driver.close(); console.log('PASS finished pending page, 12 histories × 2 savers, canonical and retained reading unchanged');
 })().catch(error=>{console.error(error.stack);driver.close();process.exitCode=1;});

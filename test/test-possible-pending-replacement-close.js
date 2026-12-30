@@ -70,9 +70,10 @@ it('pending split parts keep existing same-period money once',async()=>{
 
 it('private open list: joined/restarted uncertainty, exact days, stale read cannot invent a loss',()=>{
   const Open=require('../scripts/period-open-rows'), period={ start:'2026-12-18',end:DAY };
-  const old={ref:'old',account:'a',date:DAY,amount:100};
-  const knownOther={ref:'other',account:'a',date:'2027-01-01',amount:90};
-  const maybe={ref:'new',account:'a',date:MOVE,amount:130};
+  const seal='a'.repeat(64);
+  const old={ref:'old',account:'a',date:DAY,amount:100,payeeSeal:seal};
+  const knownOther={ref:'other',account:'a',date:'2027-01-01',amount:90,payeeSeal:seal};
+  const maybe={ref:'new',account:'a',date:MOVE,amount:130,payeeSeal:seal};
   const reading=(date,rows,hour='20')=>({ checkedAt:date+'T'+hour+':00:00Z',listStart:period.start,
     synced:new Map([['a',date]]),present:new Set(rows.map(row=>row.ref)),rows,pending:new Set(rows.map(row=>row.ref)) });
   const before=Open.advance(null,reading(DAY,[old]),period);
@@ -82,9 +83,19 @@ it('private open list: joined/restarted uncertainty, exact days, stale read cann
   assert.equal(list.rows.find(row=>row.ref==='other'),undefined,'coexisting ref stays outside');
   assert.equal(list.rows.find(row=>row.ref==='old').done,undefined,'old ref is unproved, not settled');
   assert.equal(list.rows.find(row=>row.ref==='new').possible,true,'possible distinct wait only');
+  assert.deepEqual(list.rows.find(row=>row.ref==='old').successors,['new'],'old gets one observation cohort');
+  const later={ref:'later',account:'a',date:'2027-01-04',amount:10,payeeSeal:seal};
+  const different={ref:'different',account:'a',date:MOVE,amount:130,payeeSeal:'b'.repeat(64)};
+  const unknown={ref:'unknown',account:'a',date:MOVE,amount:130};
+  const independent=Open.advance(restarted,reading(MOVE,[knownOther,different,unknown]),period);
+  assert.equal(independent.rows.find(row=>row.ref==='different'||row.ref==='unknown'),undefined,'different/unknown bank payee cannot follow');
+  const legacy=Open.advance({ ...before, rows:[{...old,payeeSeal:undefined},{...maybe,payeeSeal:undefined,possible:true,listed:DAY+'T20:00:00Z'}] },
+    reading(MOVE,[maybe]),period);
+  assert.equal(legacy.rows.find(row=>row.ref==='new'),undefined,'legacy unknown possible row cannot stretch old wait');
   // A still-listed replacement prevents the old row's fifth-day release.
   const gone='2027-01-04'; for(const day of span('2027-01-03',addDays(gone,LIMIT_DAYS-1))){
-    const r=reading(day,day<gone?[knownOther,maybe]:[knownOther]); list=Open.advance(list,r,period);
+    const r=reading(day,day<gone?[knownOther,maybe]:[knownOther,later]); list=Open.advance(list,r,period);
+    assert.equal(list.rows.find(row=>row.ref==='later'),undefined,'one step, never a chain');
     assert.equal(Open.judge(list,r,period).waitsForMissing,true,day);
   }
   const fifth=reading(addDays(gone,LIMIT_DAYS),[knownOther]); list=Open.advance(list,fifth,period);
@@ -96,3 +107,48 @@ it('private open list: joined/restarted uncertainty, exact days, stale read cann
   const stale=Open.advance(newer,reading(MOVE,[maybe,knownOther],'10'),period);
   assert.equal(stale.rows.find(row=>row.ref==='new'),undefined,'no earlier loss inferred');
 });
+
+it('posted same bank payee consumes the one step, not proof of the old ref',()=>{
+  const Open=require('../scripts/period-open-rows'), period={start:'2026-12-18',end:DAY},seal='c'.repeat(64);
+  const old={ref:'old',account:'a',date:DAY,amount:100,payeeSeal:seal}, posted={ref:'posted',account:'a',date:DAY,amount:100,payeeSeal:seal};
+  const next={ref:'next',account:'a',date:'2027-01-02',amount:10,payeeSeal:seal};
+  const read=(date,rows,postedRows=[])=>({checkedAt:date+'T20:00:00Z',listStart:period.start,synced:new Map([['a',date]]),
+    present:new Set([...rows,...postedRows].map(x=>x.ref)),pending:new Set(rows.map(x=>x.ref)),rows,posted:postedRows});
+  const a=Open.advance(null,read(DAY,[old]),period), b=Open.advance(a,read('2027-01-01',[],[posted]),period);
+  assert.deepEqual(b.rows[0].successors,['posted']); assert.equal(b.rows[0].done,undefined);
+  const c=Open.advance(b,read(MOVE,[next],[posted]),period);
+  assert.equal(c.rows.find(row=>row.ref==='next'),undefined);
+});
+
+it('one uniquely eligible step: simultaneous pending and posted candidates are ambiguous',()=>{
+  const Open=require('../scripts/period-open-rows'), period={start:'2026-12-18',end:DAY},seal='d'.repeat(64);
+  const old={ref:'old',account:'a',date:DAY,amount:100,payeeSeal:seal};
+  const pending={ref:'new',account:'a',date:MOVE,amount:130,payeeSeal:seal};
+  const posted={ref:'posted',account:'a',date:DAY,amount:100,payeeSeal:seal};
+  const newer={ref:'future',account:'a',date:'2027-01-03',amount:10,payeeSeal:seal};
+  const read=(date,rows,posts=[])=>({checkedAt:date+'T20:00:00Z',listStart:period.start,synced:new Map([['a',date]]),
+    present:new Set([...rows,...posts].map(x=>x.ref)),pending:new Set(rows.map(x=>x.ref)),rows,posted:posts});
+  const a=Open.advance(null,read(DAY,[old]),period);
+  const still=Open.advance(a,read('2027-01-01',[old,pending],[posted]),period);
+  assert.ok(Open.judge(still,read('2027-01-01',[old,pending],[posted]),period).waits,'actual original still pending');
+  assert.equal(still.rows[0].successors,undefined,'no chance consumed while the original remains listed');
+  const b=Open.advance(a,read(MOVE,[pending],[posted]),period);
+  assert.deepEqual(b.rows[0].successors,['new','posted']); assert.equal(b.rows[0].done,undefined);
+  assert.equal(b.rows.find(x=>x.ref==='new'),undefined,'ambiguous: no pending successor assigned');
+  const c=Open.advance(b,read('2027-01-03',[pending,newer],[posted]),period);
+  assert.equal(c.rows.find(x=>x.ref==='future'),undefined,'one chance consumed; no later chain');
+});
+for(const [kind,frequency,linked] of [['posts',3,false],['vanish',1,false],['vanish',3,false],['vanish',7,false],['vanish',10,false],['vanish',1,true]]) {
+  it('desk '+kind+' every '+frequency+(linked?' linked':' unlinked'),async()=>{
+    const from='2027-01-01', rows=[held({until:at(from,5)})];
+    if(kind==='posts') rows.push(food('chequing-b',DAY,100,{id:9802,plaid:'desk-old-post',from:at(from,8)}));
+    const ds=span(from,'2027-01-28');
+    for(let i=0;i<ds.length;i+=frequency) {
+      const day=ds[i], when=ds[i+2]||'2027-01-30', id=9900+i*2, ref='desk-repeat'+i;
+      rows.push(food('chequing-b',day,10,{id,pending:true,plaid:ref,from:at(day,8),until:at(when,8)}),
+        food('chequing-b',day,10,{id:id+1,plaid:'desk-posted'+i,from:at(when,8),...(linked?{pplaid:ref}:{})}));
+    }
+    const got=await run(rows,'2027-01-28',kind==='posts'?1600:1700,'2027-01-06','2027-01-09',{restart:[]});
+    if(kind==='posts') for(const saver of ['refresh','timer']) assert.deepEqual(got[saver][2],{amount:1650,final:true},saver+' January');
+  });
+}

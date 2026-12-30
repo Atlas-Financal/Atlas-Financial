@@ -170,8 +170,9 @@ const worlds = [
   ['older Bills alone', [row('2026-12-15', A, 60), ...bills()], 810, { direct: 150 }],
   // Pay 1,000, direct groceries 90 + card purchase 60, Bills paid 100:
   // 60 repays the purchase and 40 is beyond it, so canonical 810. The separate
-  // 60 Weekly debit is still pending: finished page 750, neither saver settles it.
-  ['pending', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-22', true)], [810, 750, 'history-closing-incomplete', 'history-closing-incomplete']],
+  // 60 Weekly debit names its card as well. It isn't an unidentified extra:
+  // the finished page remains 810, neither saver settles the pending payment.
+  ['pending', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-22', true)], [810, 810, 'history-closing-incomplete', 'history-closing-incomplete']],
   ['posted January', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-22', true)], 810,
     { posted: [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2027-01-02')] }],
   ['refund', [...group(9201, purchase(60), row('2026-12-29', A, -20)), ...weekly(), ...bills()], [750, 770, 770, 770]],
@@ -237,7 +238,7 @@ if (require.main === module) (async () => {
     const { actual, finishedCanonical, pendingReserve, records } = await figures(rows, options, period);
     console.log(name, JSON.stringify(actual));
     if (name === 'pending') {
-      assert.deepEqual([finishedCanonical, pendingReserve], [810, 60], 'page-only reserve leaves canonical Surplus unchanged');
+      assert.deepEqual([finishedCanonical, pendingReserve], [810, undefined], 'named Weekly pending is not an extra unidentified payment');
       assert.ok(records.every(list => list.every(record => record.content.kind !== 'closing' || record.content.closingState !== 'complete-at-capture')), 'neither saver finalizes while the debit is pending');
     }
     const wanted = Array.isArray(expected) ? expected : Array(4).fill(expected);
