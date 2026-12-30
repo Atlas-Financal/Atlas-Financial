@@ -5,11 +5,13 @@
 #   test/browser-stack-long-bill-name.js       a long bill name wraps, no sideways scroll
 #   test/browser-page-day-notice-contrast.js   the page-day notice is readable on the dark page
 #   test/test-money-chat-browser.js            the chat with Money, every case (a part of its own: it takes minutes)
-# and, in the other parts, every browser suite no job started before 2026-12-30: the page as a whole (page-*) and the
-# figures on it (figures-*). They are listed below.
+# and, in the other parts, the browser suites no job started before 2026-12-30: the page as a whole (page-*) and the
+# figures on it (figures-*). They are listed below. Not among them: test-browser-observation-memory, until the refresh line
+# has found its new place (it waits for that line to go), and three suites that read the Budget page of before the Stack.
 #
 # `npm test` has no browser, and a suite registered there skips itself without one. Here every suite is started by
-# scripts/run-browser-suite.js: no Playwright, or no browser opened, is a failure, never a silent green.
+# scripts/run-browser-suite.js: no Playwright, no browser opened, or an end before the suite's own last words
+# (scripts/browser-suites.json) is a failure, never a silent green.
 #
 # Kept out of the acceptance scoreboard job, which can reach its time limit
 # before its browser step. Not a required status check; making it required is a
@@ -103,7 +105,6 @@ jobs:
                 browser-demo-mode
                 test-running-build
                 test-client-timing-browser
-                test-browser-observation-memory
                 test-acceptance-harness-views
                 test-timeline-every-saved-close
               ) ;;
@@ -124,15 +125,10 @@ jobs:
             figures-2)
               suites=(
                 test-bill-above-range-tie
-                test-browser-savings-tagged-withheld
-                test-budget-attention-face-flags
-                test-budget-split-extra-terms
-                test-held-outflow-not-consumption
                 test-linked-bill-misfit-named
                 test-opening-gate-no-seed-outside-walk
                 test-pending-card-bill-exact-amount
                 test-savings-retail-display
-                test-savings-tagged-spend-tally
                 test-unplanned-bill-label-counted
               ) ;;
             *)

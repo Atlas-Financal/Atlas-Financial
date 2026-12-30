@@ -83,6 +83,8 @@ const measureWaterfall = page => page.evaluate(() => {
     const measured = l.length > 0 && a.length > 0;
     return { label: words.map(w => w.textContent).join('').trim(), card: li.classList.contains('wf-card'), measured,
       lines: measured ? new Set(l.map(x => Math.round(x.top))).size : 0,
+      // The amount in a row of its own, wholly under the name.
+      under: measured && Math.min(...a.map(x => x.top)) >= Math.max(...l.map(x => x.bottom)) - 1,
       gap: measured ? Math.min(...a.map(x => x.left)) - Math.max(...l.map(x => x.right)) : null,
       over: measured ? Math.max(...a.map(x => x.right)) - box.right : null };
   }).filter(Boolean);
@@ -210,10 +212,11 @@ const slabInk = (page, amount) => page.evaluate(value => {
       const { page, errors } = await open(browser, 320);
       await openWaterfallCredit(page);
       const rows = await measureWaterfall(page);
-      const bad = rows.filter(r => !r.measured || r.lines !== 1 || r.gap < 8 || r.over > 0.5);
+      // A Credit card's figures go under its name when both do not fit (stack-waterfall.css, 2026-12-01); no other row may.
+      const bad = rows.filter(r => !r.measured || r.lines !== 1 || (r.gap < 8 && !(r.card && r.under)) || r.over > 0.5);
       const cards = rows.filter(r => r.card).length;
       ok(rows.length >= 9 && cards >= 1 && bad.length === 0,
-        `every waterfall label is one line, 8px or more from its amount, nothing past the edge (${rows.length} rows, ${cards} card)`,
+        `every waterfall label is one line, 8px or more from its amount or a card's amount under it, nothing past the edge (${rows.length} rows, ${cards} card)`,
         JSON.stringify(bad));
       ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'no horizontal page scroll at 320');
       ok(errors.length === 0, 'no page errors', errors.join('; '));
@@ -226,7 +229,7 @@ const slabInk = (page, amount) => page.evaluate(value => {
       await openWaterfallCredit(page);
       // Forecast still dates the fixture's card-minimum row, but the dropdown prints no date, check, caption or second line:
       // each card row is the name and its paid / total, the name clear of the figure.
-      const rows = await page.$$eval('.stack-waterfall .wf-card', els => els.map(el => {
+      const rows = await page.$$eval('.stack-waterfall [data-row="credit"] .wf-card', els => els.map(el => {
         const b = el.querySelector('b'), a = el.querySelector('.wf-amt');
         const br = b.getBoundingClientRect(), ar = a.getBoundingClientRect();
         return { text: el.innerText.replace(/\s+/g, ' ').trim(), extras: el.querySelectorAll('.wf-due, .wf-check, .wf-card-detail, small').length,

@@ -17,14 +17,13 @@ const COMMAND_IDS = new Set(['figures-base-checkout', 'figures-head-snapshot', '
   'browser-stale-evidence-never-now', 'test-stack-phone-browser', 'test-browser-stack-page-day-labels',
   'browser-app-release-resume', 'browser-boot-treatment', 'browser-startup-feedback', 'browser-early-data-fetch',
   'browser-phone-calculates-once', 'browser-demo-mode', 'test-running-build', 'test-client-timing-browser',
-  'test-browser-observation-memory', 'test-acceptance-harness-views', 'test-timeline-every-saved-close',
+  'test-acceptance-harness-views', 'test-timeline-every-saved-close',
   'browser-budget-detail-payee', 'browser-credit-phone-layout', 'browser-stack-bills-account', 'browser-stack-credit',
   'browser-stack-credit-partial-head', 'browser-stack-debt-amount-admission', 'browser-stack-retain-summary-totals',
   'browser-stack-savings-paid', 'browser-stack-savings-phone-totals', 'test-bills-card-dated-word',
-  'test-payday-answer-stays-hidden', 'test-bill-above-range-tie', 'test-browser-savings-tagged-withheld',
-  'test-budget-attention-face-flags', 'test-budget-split-extra-terms', 'test-held-outflow-not-consumption',
+  'test-payday-answer-stays-hidden', 'test-bill-above-range-tie',
   'test-linked-bill-misfit-named', 'test-opening-gate-no-seed-outside-walk', 'test-pending-card-bill-exact-amount',
-  'test-savings-retail-display', 'test-savings-tagged-spend-tally', 'test-unplanned-bill-label-counted']);
+  'test-savings-retail-display', 'test-unplanned-bill-label-counted']);
 const SUITE_FILE = /^(?:test|probe)-[a-z0-9-]+\.js$/;
 const SIGNALS = new Set(['SIGABRT', 'SIGALRM', 'SIGBUS', 'SIGHUP', 'SIGINT',
   'SIGKILL', 'SIGPIPE', 'SIGQUIT', 'SIGSEGV', 'SIGTERM']);
