@@ -2034,8 +2034,7 @@ A configured secret lives in exactly one of:
   validates transient incoming access tokens; it stores no OAuth token.
   The chat with Money has three settings here: `MONEY_WEBHOOK_URL`,
   `MONEY_WEBHOOK_KEY` and `MONEY_REPLY_KEY`. Dale sets both keys himself.
-  Outside the host's settings they are kept only in Money's vault. The address
-  is treated like a key: it is never written down in the repository.
+  The address is treated like a key: it is never written down in the repository.
   Unattended canonical writes remain not authorised;
 - **local development** — an environment variable in the developer's own shell.
   That is how `SITE_PASSWORD`, `SESSION_SECRET` and `ATLAS_ASSISTANT_TOKEN`
@@ -2113,8 +2112,8 @@ runs in Grok, so this is what Grok receives.
 The three settings live only where **Where a secret may live** says. If one is
 missing, the chat does not exist.
 
-The conversation is held in the server's memory only. It is never saved, and it
-is gone after a restart.
+Atlas holds the conversation in the server's memory only. Atlas never saves it,
+and it is gone after a restart. An unsent draft stays in the browser tab.
 
 **The page and the Atlas server change nothing in Lunch Money through this
 chat.** Money makes the change itself, after a clear yes from Dale or Amanda in
