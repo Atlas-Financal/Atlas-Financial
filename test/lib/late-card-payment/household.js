@@ -10,7 +10,7 @@ const path = require('node:path'), ROOT = path.join(__dirname, '..', '..', '..')
 const BILLS = 'chequing-a', WEEKLY = 'chequing-b', SAVINGS = 'savings', KEPT = 'savings-dont-touch', CARD = 'cashback', CARD2 = 'travelvisa', PAY_DOWN = 'triangle', LOC = 'heloc';
 const ID = { [BILLS]: 1001, [WEEKLY]: 1002, [SAVINGS]: 1003, [KEPT]: 1004, [CARD]: 2002, [CARD2]: 2005, [PAY_DOWN]: 2006, [LOC]: 2007 };
 const CASH = [BILLS, WEEKLY, SAVINGS, KEPT], CARDS = [CARD, CARD2, PAY_DOWN], isCash = id => CASH.includes(id);
-const NAMES = { [CARD]: 'TD Cash Back Visa', [CARD2]: 'TD Travel Visa', [PAY_DOWN]: 'Triangle Mastercard', [LOC]: 'HELOC' };
+const NAMES = { [CARD]: 'TD Cash Back Visa', [CARD2]: 'Travel Visa', [PAY_DOWN]: 'Triangle Mastercard', [LOC]: 'HELOC' };
 const CATS = { Groceries: 501, Payroll: 507, Transfer: 508 }, START = '2026-11-06';
 const OPEN = { [BILLS]: 5000, [WEEKLY]: 3000, [SAVINGS]: 3000, [KEPT]: 700, [LOC]: 9000 };
 const PERIODS = [{ start: '2026-12-04', end: '2026-12-17' }, { start: '2026-12-18', end: '2026-12-31' }, { start: '2027-01-01', end: '2027-01-14' }, { start: '2027-01-15', end: '2027-01-28' }];
@@ -77,4 +77,19 @@ async function play(rows, o = {}) {
   await save('2027-01-29', 3);
   return { ending, ended, running: last[1], finished: one([...saved(2), later[1], end[1]]), after: [end[2], one(saved(3))], arrived: arrived[1] };
 }
-module.exports = { play, driver, pay, buy, BILLS, WEEKLY, SAVINGS, CARD, CARD2, PAY_DOWN, LOC };
+// A saved period further back than Forecast reads again (six): December, saved, and a row of it that is listed only on April 2. The page on April 5
+// and the saved figure of March 26 to April 8, in both savers.
+async function far(rows) {
+  const FOOD = every('2027-02-01', 6, { acct: WEEKLY, amount: 200, payee: 'Invented Grocer', cat: 'Groceries' }), PAYS = every('2027-02-12', 6, { acct: BILLS, amount: -1000, payee: 'Invented Employer', cat: 'Payroll' });
+  const all = [...ALWAYS, ...FOOD, ...PAYS, ...rows], step = (day, hour) => [household(), at(day, hour).toISOString(), snapshot(all, day, hour)], start = i => every('2026-12-18', 9, {})[i].date, last = i => new Date(Date.parse(start(i + 1)) - 864e5).toISOString().slice(0, 10);
+  const pressed = driver.session(), timed = driver.session(), figure = (data, from) => driver.advise(data).payPeriodViews.find(v => v.start === from)?.stackSummary?.surplus?.amount ?? null;
+  for (let i = 0; i < 7; i++) { // seven periods, each saved on its payday
+    for (const s of [pressed, timed]) await s.refresh(...step(last(i), 12), 'ok', false);
+    await pressed.refresh(...step(start(i + 1), 1)); await timed.timed(...step(start(i + 1), 0), { start: start(i), end: last(i) });
+  }
+  const page = await pressed.refresh(...step('2027-04-05', 12), 'ok', false).then(({ data }) => figure(data, start(7)), error => String(error.message));
+  for (const s of [pressed, timed]) await s.refresh(...step(last(7), 12), 'ok', false);
+  await pressed.refresh(...step(start(8), 1)); await timed.timed(...step(start(8), 0), { start: start(7), end: last(7) });
+  return [page, ...[pressed, timed].map(s => s.rows.map(r => JSON.parse(r.record).content).filter(c => c.kind === 'closing' && c.period.start === start(7)).at(-1)?.publication.closeStackSurplus?.amount ?? 'not saved')];
+}
+module.exports = { play, far, driver, pay, buy, BILLS, WEEKLY, SAVINGS, CARD, CARD2, PAY_DOWN, LOC };

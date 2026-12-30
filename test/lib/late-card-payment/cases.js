@@ -71,4 +71,29 @@ const transfers = [
   ['700 moved, 40 late: 100 stayed behind', [...moved(700, '2027-01-01'), ...four], [800, 700, 800, 800, quiet]],
   ['760 moved, 40 paid in time', [...moved(760, '2027-01-01'), ...pay(CARD, 40, '2026-12-28')], [760, 760, 800, 800, quiet]],
 ];
-module.exports = { transfers, rows, kinds, attacks };
+// What the review of the first version found, and its neighbours. Two cards: the minimum of one is paid early and in time, another payment is late.
+const early = [...pay(CARD2, 40, '2026-12-05'), ...pay(CARD2, 40, '2026-12-31')], minimum = due([CARD2, 5, 40]), other = pay(CARD, 40, '2026-12-30', late);
+const pays25 = [...pay(PAY_DOWN, 25, '2026-12-08'), ...pay(PAY_DOWN, 25, '2026-12-16')], open30 = due([PAY_DOWN, 10, 25], [CARD2, 10, 30]);
+const reviewed = [
+  ['the minimum of one card early, as much late to another', [...early, ...other], [760, 760, 760, 760, quiet], minimum],
+  ['the same, 25 late', [...early, ...pay(CARD, 25, '2026-12-30', late)], [760, 760, 775, 775, quiet], minimum],
+  ['the same, nothing late', early, [760, 760, 800, 800, quiet], minimum],
+  ['the early one goes to a card being paid down', [...pay(PAY_DOWN, 40, '2026-12-05'), ...pay(PAY_DOWN, 40, '2026-12-31'), ...other], [760, 760, 760, 760, quiet], due([PAY_DOWN, 5, 40])],
+  ['both are late: the minimum of 40 and the 40', [...pay(CARD2, 40, '2026-12-05'), ...pay(CARD2, 40, '2026-12-31', late), ...other], [800, 800, 720, 720, quiet], minimum],
+  ['the late one goes to the line of credit', [...early, ...pay(LOC, 40, '2026-12-30', late)], [760, 760, 760, 760, quiet], minimum],
+  ['two are late, to two cards', [...early, ...other, ...pay(PAY_DOWN, 40, '2026-12-29', late)], [760, 760, 720, 720, quiet], minimum],
+  // December 4 to 17 has no figure: its minimum of 30 was never paid (#2719). January is judged against itself: 745 without the late 100.
+  ['a period without a figure, nothing late', pays25, [800, 800, 745, null, null], open30],
+  ['a period without a figure, 100 late', [...pays25, ...pay(CARD, 100, '2026-12-30', late)], [800, 800, 645, null, null], open30],
+  ['held as December 18, listed again as December 17', [...pay(CARD, 100, '2026-12-18', { until: '2027-01-04' }, { receipt: { until: null } }), { ...pay(CARD, 100, '2026-12-17', { id: 910001, from: '2027-01-04' })[0] }], [700, 700, 800, 800, quiet]],
+  ['the same, on the card too', [...pay(CARD, 100, '2026-12-18', { until: '2027-01-04' }, { receipt: { until: '2027-01-04' } }), ...pay(CARD, 100, '2026-12-17', { from: '2027-01-04' })], [700, 700, 800, 800, quiet]],
+  ['two real payments, one on each side of the payday, one late', [...pay(CARD, 100, '2026-12-18'), ...pay(CARD, 100, '2026-12-17', { from: '2027-01-04' })], [700, 700, 700, 700, quiet]],
+  // Before the payment is listed its return stands alone on the card: December's last day is not judged.
+  ['late, and its return listed in time', [...pay(CARD, 100, '2026-12-30', late), { ...pay(CARD, -100, '2026-12-31', {}, { receipt: null })[0] }, { acct: CARD, date: '2026-12-31', amount: 100, payee: 'PAYMENT REVERSAL', cat: 'Transfer' }], [null, 800, 800, 800, quiet]],
+];
+// A row of December that is listed only in April: too far back to be read again. Nothing breaks, and nothing comes off, as before.
+const farBack = [
+  ['a purchase from Bills', [...moved(800, '2027-01-01'), { ...buy(BILLS, 40, '2026-12-20', { from: '2027-04-02' }) }], [800, 800, 800]],
+  ['a card payment', [...moved(800, '2027-01-01'), ...pay(CARD, 40, '2026-12-20', { from: '2027-04-02' })], [800, 800, 800]],
+];
+module.exports = { transfers, rows, kinds, attacks, reviewed, farBack };
