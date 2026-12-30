@@ -46,15 +46,17 @@ function periodsIn(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return null; }
 }
 // Every reading the page may ask of one document (stack-shell.js prepare): the document's own; on a payday the finished period's too;
-// and for an older picture whose last try fell in a later pay period, the plan alone, and the reading as that period's first day has it.
-function readings(Forecast, data) {
+// for an older picture whose last try fell in a later pay period, the plan alone, and the reading as that period's first day has it; and while
+// an account's own list is still of the finished period, that period as it ran (stack-shell.js asItRan).
+function readings(Forecast, data, asItRan) {
   const overlay = data.liveOverlay, seenOn = paydayViewAsOf => ({ ...data, liveOverlay: { ...overlay, paydayViewAsOf } });
   if (overlay.paydayViewAsOf) return [data, seenOn(undefined)];
   const tried = overlay.retainedRefresh?.attempt?.attemptedAt, day = tried ? Forecast.financialDate(tried) : null;
   const shown = Forecast.spendingCycle(data.plan, data.meta.asOf), now = day && Forecast.spendingCycle(data.plan, day);
-  if (!shown || !now || now.start < shown.nextPayday) return [data];
+  const ran = asItRan(Forecast, data), all = ran ? [data, ran] : [data];
+  if (!shown || !now || now.start < shown.nextPayday) return all;
   const { liveOverlay, ...rest } = data, planOnly = { ...rest, meta: { ...data.meta, asOf: day } };
-  return now.start === shown.nextPayday && data.meta.asOf === shown.end ? [seenOn(now.start), data, planOnly] : [data, planOnly];
+  return now.start === shown.nextPayday && data.meta.asOf === shown.end ? [seenOn(now.start), data, planOnly] : [...all, planOnly];
 }
 // The time of the bank reading in a question, and a digest of everything else in it. That time stands in two places: as the read time,
 // and beside what this same reading saw of the periods already finished.
@@ -70,9 +72,9 @@ function apartFromClock(data, inputs) {
 // In a worker: the refresh's own, once it is over, or one started for this. `held`: what the server has already.
 function answer({ documents, held = [], periodsFile = PERIODS }, port) {
   const Forecast = require('../public/forecast');
-  const question = pageRules().question, periods = periodsIn(periodsFile), done = new Set(held);
+  const { question, asItRan } = pageRules(), periods = periodsIn(periodsFile), done = new Set(held);
   for (const text of documents) {
-    for (const data of readings(Forecast, JSON.parse(text))) {
+    for (const data of readings(Forecast, JSON.parse(text), asItRan)) {
       const { key, inputs } = question(Forecast, data, periods);
       if (done.has(key)) continue;
       done.add(key);
@@ -89,7 +91,7 @@ if (!isMainThread && workerData?.kind === KIND) parentPort.on('message', message
 // `views`: the documents the page may be given next.
 function create({ build, views = () => [], periodsFile = PERIODS, gate = SessionGate.shared }) {
   const Forecast = require('../public/forecast');
-  const question = pageRules().question, periods = periodsIn(periodsFile);
+  const { question, asItRan } = pageRules(), periods = periodsIn(periodsFile);
   let held = [], asked = null, wanted = false, waiting = false, cancel = null;
   let requests = 0, quiet = null;
   // The phone never reports when it finishes calculating. Give it a quiet interval
@@ -135,7 +137,7 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
   function keysOf(data, text) {
     const id = digest(text), before = known.find(one => one.id === id);
     if (before && (before.turn === turn || before.keys.every(byKey))) return before.keys;
-    const keys = readings(Forecast, data).map(reading => {
+    const keys = readings(Forecast, data, asItRan).map(reading => {
       const { key, inputs } = question(Forecast, reading, periods);
       if (!byKey(key)) sameReading(reading, inputs, key);
       return key;

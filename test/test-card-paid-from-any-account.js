@@ -45,14 +45,13 @@ async function read(more, days) {
   const days = ['2026-09-26', '2026-10-05'], noted = 'card payment: Travel Visa';
   const without = await read([], days), other = paid('other', '2026-09-23', 8000, noted), all = await read(other, days);
   for (const day of days) {
-    const spent = day === days[0] ? '$500' : '$0'; // a finished period has no reading of what was bought
-    assert.deepEqual([without[day].row, without[day].paidBack, without[day].sent], ['$300 / ' + spent, '$300', ['+$300']], day);
-    assert.deepEqual([all[day].row, all[day].paidBack, all[day].sent], ['$380 / ' + spent, '$380', ['+$80', '+$300']], day);
+    // Finished and not saved yet, it still shows the 500 that was bought (#2507): 500 - 300 = 200 owing, 500 - 380 = 120 with the 80.
+    assert.deepEqual([without[day].row, without[day].paidBack, without[day].owing, without[day].sent], ['$300 / $500', '$300', '$200', ['+$300']], day);
+    assert.deepEqual([all[day].row, all[day].paidBack, all[day].owing, all[day].sent], ['$380 / $500', '$380', '$120', ['+$80', '+$300']], day);
     const paidOf = head => Number(head.split(' / ')[0].replace(/[$,]/g, ''));
     assert.equal(paidOf(all[day].head), paidOf(without[day].head) + 80, day + ': the heading');
     assert.equal(all[day].rest, without[day].rest, day + ': nothing Surplus, a bill or a hold reads has moved');
   }
-  assert.deepEqual([without[days[0]].owing, all[days[0]].owing], ['$200', '$120']);
   console.log('PASS paid back from any own account');
   // No note, or one that names the card by its amount only: not on the card. A return beside it: unknown which one, so neither.
   for (const more of [paid('other', '2026-09-23', 8000, null), paid('other', '2026-09-23', 8000, noted + ' (by amount)'),

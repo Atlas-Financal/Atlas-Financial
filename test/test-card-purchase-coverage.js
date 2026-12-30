@@ -152,8 +152,8 @@ const history=O.postedHistoryDaysForCarriedSettlement({now:'2026-09-20T18:00:00Z
  plan:{cardPurchaseCoverage:{opening:{confirmed:true,asOf:'2026-07-22'}}}});
 assert.equal(history,60,'confirmed opening extends bounded history by independently counted days');
 assert.equal(O.postedHistoryDaysForCarriedSettlement({now:'2026-09-20T18:00:00Z',
- plan:{cardPurchaseCoverage:{opening:{confirmed:true,asOf:'2026-01-01'}}}}),120,
- 'the existing observation cap is retained; ledger rejects incomplete cutover coverage');
+ plan:{cardPurchaseCoverage:{opening:{confirmed:true,asOf:'2026-01-01'}}}}),262,
+ 'an older confirmed opening is read as well, however old (#2531): January 1 to September 20 is 262 days');
 
 // B1: independent supplied-cent totals must reconcile the published Today funding parts and the saved-close
 // evidence line, before/after partial/full purchase backfill.

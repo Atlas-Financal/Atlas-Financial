@@ -189,6 +189,17 @@ async function page(data, { build = BUILD, saved = PERIODS } = {}) {
     ok(own.status === 'rendered' && own.runs >= 1 && shown.runs === 0, 'after a payday the page does not calculate either: ' + own.runs + ' and ' + shown.runs);
     same(shown.seen, own.seen, 'and shows the same');
   }
+  // The everyday account's own list is still of the period that ended (#2560): the page also asks how that period stood while it ran.
+  {
+    const lagging = copy(data), packet = lagging.liveOverlay.currentPeriodActuals, before = F.addDays(cycle.start, -1);
+    packet.syncEvidence = ['chequing-a', 'chequing-b'].map(id => ({ id, role: 'household-cash', syncEvidence: 'proven',
+      transactionSyncDay: id === 'chequing-b' ? before : data.meta.asOf }));
+    const server = serverFor([lagging]);
+    server.prepare();
+    const own = await page(lagging), current = await page(data), shown = await page(await server.answered(lagging));
+    ok(own.status === 'rendered' && own.runs === current.runs + 1 && shown.runs === 0, 'nor while one account lags: ' + own.runs + ' and ' + shown.runs);
+    same(shown.seen, own.seen, 'and shows the same');
+  }
 
   // A document without figures has nothing to answer; an ordinary opening without an answer starts one for the next opening.
   same(answers.send({ ...data, liveOverlay: { applied: false } }).forecastAnswers, undefined, 'a page without figures gets none');

@@ -1,7 +1,8 @@
 'use strict';
 
 // What the page may show for a pay period that has ended, kept with the last clear picture (and saved with it):
-//   readings  the period's Surplus as last read while it was open, with the day of that reading, for a period with no saved close;
+//   readings  the period's Surplus as last read while it was open, with the day of that reading, for a period with no saved close, and
+//             what it took off besides its Budget and bills (`beside`; `held` of it is in the household term), in cents;
 //   reviews   the corrections to a saved close that were already proved (previous-budget-evidence.js);
 //   reads     what the whole bank reads showed of it since then, one reading per period, so that a purchase that came in late (amendment
 //             3.12) stays counted after a restart and when it drops out of the bank read. With what the cards had been paid back while a
@@ -18,16 +19,29 @@ const newest = map => [...map.values()].sort((a, b) => (a.start < b.start ? -1 :
 // On payday the page already shows the new period while the bank's evidence may still be dated the day before.
 const shownPeriod = data => Forecast.spendingCycle(data.plan, data.liveOverlay.paydayViewAsOf || Forecast.budgetAsOf(data));
 
+// The last reading of the period while it was open: its Surplus for `readings`, and what every card had been paid back.
 function lastReading(data, start) {
   try {
     const asOf = Forecast.budgetAsOf(data), period = Forecast.spendingCycle(data.plan, asOf);
     if (!period || period.start >= start) return null;
-    const surplus = Forecast.recommend(data.plan, asOf, Forecast.budgetRecommendInputs(data))
-      .payPeriodViews.find(view => view.role === 'active' && view.start === period.start)?.stackSummary?.surplus;
+    const view = Forecast.recommend(data.plan, asOf, Forecast.budgetRecommendInputs(data))
+      .payPeriodViews.find(row => row.role === 'active' && row.start === period.start), { surplus, credit } = view?.stackSummary || {};
     const amount = surplus?.amount, budget = surplus?.terms?.household;
-    return Number.isFinite(amount) && Number.isFinite(budget)
-      ? { start: period.start, end: period.end, amount, budget, asOf, unnamed: Math.round((surplus.unassignedPayments || 0) * 100) } : null;
+    const cents = value => Math.round((value || 0) * 100), unnamed = cents(surplus?.unassignedPayments), held = cents(budget) - cents(view?.budgetHold);
+    return { start: period.start, at: data.liveOverlay.fetchedAt, back: { paid: credit?.totals?.rowTotals?.paid ?? null,
+      rows: (credit?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid]) },
+    surplus: Number.isFinite(amount) && Number.isFinite(budget)
+      ? { start: period.start, end: period.end, amount, budget, asOf, unnamed,
+        ...(Number.isFinite(surplus.terms.credit) && Number.isFinite(view.budgetHold) && held >= 0 ? { beside: cents(surplus.terms.credit) + unnamed + held, held } : {}) } : null };
   } catch (_) { return null; }
+}
+
+// The timer saves just after midnight, before the first read of the finished period. What a card had been paid back before payday, and still
+// had in that read, it had at the save too: that stays, whatever the ledger does later (#2742). Of any other card, and of the total beside
+// one, nothing is known for the moment of the save.
+function unchanged(before, after) {
+  const was = new Map(before.rows), rows = after.rows.map(([id, cents]) => [id, was.get(id) === cents ? cents : null]);
+  return { paid: before.paid === after.paid && rows.every(([, cents]) => cents !== null) ? after.paid : null, rows };
 }
 
 // `prior`: the clear picture being replaced (same household). `budget`: the memory's previous-period proof after this read.
@@ -36,17 +50,18 @@ function carry(prior, data, budget) {
   if (!period) return null;
   const kept = prior?.data.liveOverlay?.closedPeriods;
   const readings = starting(kept?.readings), reviews = starting(kept?.reviews), reads = starting(kept?.reads);
-  const reading = prior && lastReading(prior.data, period.start);
-  if (reading) readings.set(reading.start, reading);
+  const last = prior && lastReading(prior.data, period.start);
+  if (last?.surplus) readings.set(last.start, last.surplus);
   const held = budget && reviews.get(budget.start);
   // The proof that made a correction may also withdraw it. A proof begun later (after a restart) cannot.
   if (budget?.review) reviews.set(budget.start, budget.review);
   else if (held && held.originalReadAt === budget.base.checkedAt) reviews.delete(budget.start);
   if (budget?.whole) {
     const { start, end, whole: { ledger, read } } = budget, own = reads.get(start)?.list.at(-1);
-    const known = own?.base === read.base ? own.paid : [], { at, asOf, credit } = read;
-    const back = { paid: credit.paid, rows: credit.rows.map(([id, cents]) => [id, cents]) };
-    const paid = known.length && (asOf > Forecast.addDays(end, 3) || isDeepStrictEqual(known.at(-1).back, back)) ? known : [...known, { at, back }].slice(-20);
+    const { at, asOf, credit } = read, back = { paid: credit.paid, rows: credit.rows.map(([id, cents]) => [id, cents]) };
+    const goes = own?.base === read.base, known = goes ? own.paid : last?.start === start && last.back.rows.length ? [{ at: last.at, back: unchanged(last.back, back) }] : [];
+    // The first read after the end stands whatever its day: it may be the one that saves the period. A later one only while a close can still wait.
+    const paid = known.length && (goes && asOf > Forecast.addDays(end, 3) || isDeepStrictEqual(known.at(-1).back, back)) ? known : [...known, { at, back }].slice(-20);
     for (const [day, row] of reads) reads.set(day, { ...row, list: row.list.map(({ ledger: purchases, ...item }) => item) });
     reads.set(start, { start, end, list: [{ ...read, paid, ledger: [...ledger] }] });
   }
