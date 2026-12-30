@@ -1,8 +1,9 @@
 'use strict';
 // 53 households worked out by hand by another model (claude-sonnet-5-6) from the owner decisions and CLAUDE.md, without the rule and without table.js (attack.json).
 // It had seen the four recommended answers of RULE.md. `node attack.js` holds them against rule.js; `cases(h)` gives them to play.js as rows of the bench.
-// SETTLED: the five whose first reading a written owner decision overrules, with the figures that then hold. Nothing else was changed.
+// SETTLED: those whose first reading a written decision overrules, with the figures that then hold. Nothing else was changed.
 const SETTLED = {
+  S30: [[740, 800, 800, 778, 778], 'decided December 30: interest on the line of credit counts when it is paid; the charge of 22 has not left the account'],
   S02: [[800, 760, 800, 760, 800], 'OD-055 and the ruling of December 28 on #2719: an unpaid minimum rolls over, planned or billed'],
   S19: [[720, 800, 840, 800, 800], '#2785: a return undoes what its purchase took off, on the day it posts; the purchase cost 40 in the end, not 80'],
   S23: [[800, 740, 740, 800, 800], 'Amendment 3.5: a purchase tagged for a goal comes off nowhere, so repaying the card for it is no extra'],

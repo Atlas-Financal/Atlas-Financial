@@ -5,6 +5,9 @@
 const P = [['2026-12-04', '2026-12-17'], ['2026-12-18', '2026-12-31'], ['2027-01-01', '2027-01-14']], SAVED = 0; // the first reading after the period's end saves it; what is seen later counts in the running one
 // The four questions for the owner (RULE.md), each answered here and nowhere else. `true` is what is recommended, but for the fourth.
 const QUESTIONS = { weeklyBeyondComesOff: true, namedMinimumRepaysOlder: true, payDownCardIsLikeAnyCard: true, partPaidPlannedMinimumRolls: false };
+// When does interest lower Surplus? On the line of credit when it is paid (decided December 30: the charge has not left the account). On cards when it is
+// charged, as Atlas does and the tech lead ruled (D125); the same sentence would say when it is paid. Asked, not decided. { payDown, everyday }
+const INTEREST_WHEN_PAID = { loan: true, payDown: false, everyday: false };
 const add = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10), full = d => d.length === 2 ? '2026-12-' + d : d;
 const per = d => d < P[0][0] ? -1 : P.findIndex(([, e]) => d <= e);
 const closeOf = due => { const m = due.slice(0, 8) + '08'; return add(m, 7) <= due ? m : (() => { const d = new Date(due.slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 8) + '08'; })(); };
@@ -12,6 +15,7 @@ function figures(x, sw = {}, ask = QUESTIONS) {
   const [base, extraPlan] = x.options.plan;
   // Per card: what earlier periods counted and is still owed, the same of this one, what is owed though a return landed elsewhere, goal purchases, minimums.
   const cards = {}, card = id => cards[id] ||= { old: 0, now: 0, away: 0, goal: 0, mins: [] };
+  const interestWhenPaid = id => sw.interest?.[kindOf(id)] ?? INTEREST_WHEN_PAID[kindOf(id)], kindOf = id => id === 'heloc' ? 'loan' : id === 'triangle' ? 'payDown' : 'everyday';
   const isCard = id => !['chequing-a', 'chequing-b', 'savings'].includes(id), off = [0, 0, 0], spent = [200, 200, 200], bills = [0, 0, 0]; let goalByCash = 0, cash = 0, givenBack = 0;
   for (const [id, day, amount, statement] of x.options.minimums || []) for (const mo of sw.jan && day < 28 ? ['2027-01'] : ['2026-12', '2027-01']) { const due = mo + '-' + String(day).padStart(2, '0'); card(id).mins.push({ due, close: closeOf(due), left: amount, amount, planned: !statement }); }
   for (const b of x.options.bills || []) { const p = per('2026-12-' + String(b.day).padStart(2, '0')); bills[p] += b.amount; }
@@ -33,7 +37,7 @@ function figures(x, sw = {}, ask = QUESTIONS) {
     const mine = ev.filter(r => { const q = per(r.date); return q === p || q < p && r.from && per(full(r.from)) === p && add(P[q][1], 1 + SAVED) < full(r.from); }).filter(r => !(r.from && per(r.date) === p && add(P[p][1], 1 + SAVED) < full(r.from)));
     // Everything the card was charged in the period stands before its payments; a return takes it off again.
     for (const r of mine) { if (!isCard(r.acct) || /THANK/.test(r.payee)) continue; const c = card(r.acct);
-      if (r.amount > 0) { if (r.tag) c.goal += r.amount; else if (/Streaming|Power/.test(r.payee)) { /* on its list below, from billAt */ } else if (/INTEREST/.test(r.payee)) { c.now += r.amount; off[p] += r.amount; } else { c.now += r.amount; spent[p] += r.amount; } } }
+      if (r.amount > 0) { if (r.tag) c.goal += r.amount; else if (/Streaming|Power/.test(r.payee)) { /* on its list below, from billAt */ } else if (/INTEREST/.test(r.payee)) { if (interestWhenPaid(r.acct)) continue; c.now += r.amount; off[p] += r.amount; } else { c.now += r.amount; spent[p] += r.amount; } } }
     for (const r of ev) if (isCard(r.acct) && /Streaming|Power/.test(r.payee) && r.amount > 0 && billAt(r) === p) card(r.acct).now += r.amount;
     for (const r of mine) if (r.amount < 0 && r.group && isCard(r.acct)) { const n = -r.amount, b = ev.find(o => o.group === r.group && o.amount > 0), c = card(b.acct); let left = n;
       if (b.tag) { c.goal = Math.max(0, c.goal - n); continue; } // a present that comes back lowers its goal, never the Budget (#2785)
