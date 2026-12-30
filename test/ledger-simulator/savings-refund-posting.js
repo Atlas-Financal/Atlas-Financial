@@ -55,7 +55,7 @@ function refundWorld(state) {
 async function proveSavingsRefundPosting() {
   // A dated 1,000 less a later 500 purchase leaves 500. After the 200 refund
   // settles, 700 is available, limited to the separate goal's 600 target.
-  for (const [state, saved] of [['absent', 500], ['pending', 500], ['unlinked', 500], ['posted', 600], ['posted-untagged', 600]]) {
+  for (const [state, saved] of [['absent', 500], ['pending', 500], ['unlinked', 600], ['posted', 600], ['posted-untagged', 600]]) {
     const { data, error } = H.dataOf(refundWorld(state));
     assert.equal(error, null);
     const asOf = F.budgetAsOf(data);
@@ -86,9 +86,9 @@ async function proveSavingsRefundPosting() {
   }
 
   // The served Stack uses the actual observer's group IDs and the actual
-  // Savings card. With a fixed dated stock, the separately tagged unlinked
-  // refund must not reopen need or raise Funded. The native group does both.
-  for (const [state, funded, spent] of [['absent', 150, 500], ['unlinked', 150, 500], ['posted', 350, 300], ['posted-untagged', 350, 300]]) {
+  // Savings card. A return with the goal's own tag comes off its Spent and
+  // reopens its need, grouped or not (OD-062 "minus tagged refunds", #2511).
+  for (const [state, funded, spent] of [['absent', 150, 500], ['unlinked', 350, 300], ['posted', 350, 300], ['posted-untagged', 350, 300]]) {
     const w = refundWorld(state);
     w.commitments[0].sinkingFund = true;
     w.commitments[0].amount = 650;
@@ -100,13 +100,13 @@ async function proveSavingsRefundPosting() {
     const savings = current.stackSummary.savings;
     const key = 'commitment:trip';
     const row = savings.items.find(item => item.id === key);
-    assert.equal(row.saved, funded, state + ': Funded is not increased by an unlinked refund');
+    assert.equal(row.saved, funded, state + ': Funded');
     assert.equal(savings.details.find(item => item.key === key).commitmentCost.taggedSpend.amount,
-      spent, state + ': only the grouped refund reduces item spend');
+      spent, state + ': Spent, less what came back');
     const card = page.blockHtml('cards');
     const item = card.match(/<li[^>]*data-stack-sheet="savings:commitment:trip"[\s\S]*?<\/li>/)?.[0];
     // The share is the whole claim (goal less Spent), so Forecast's published flag badges the row: Funded, with Spent of the Goal beneath
-    // (the same Spent the sheet prints). The sheet still shows the current Funded share, which the unlinked refund does not raise.
+    // (the same Spent the sheet prints). The sheet still shows the current Funded share.
     const sheetText = page.sandbox.StackSheet.html(page.context(), 'savings:commitment:trip');
     assert.ok(sheetText.includes('$' + spent) && sheetText.includes('$' + funded), state + ': the opened sheet displays the Spent and the Funded');
     assert.ok(item && /sc-badge/.test(item) && item.includes('$' + spent + ' spent of $650'),

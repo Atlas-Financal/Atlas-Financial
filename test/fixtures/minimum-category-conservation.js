@@ -259,3 +259,11 @@ module.exports = function minimumCategoryExpectation(report, input, historicalOb
   }
   return expected;
 };
+
+// Money that comes back (#2488): a served credit names the ids of the earlier purchases at its shop, or says that no shop gave it back. Row marks
+// newer than the immutable base, no figure of it. They are taken out of a copy; every other field is still compared in full.
+module.exports.withoutMoneyBackMarks = report => {
+  const copy = JSON.parse(JSON.stringify(report));
+  for (const row of copy.currentPeriodActuals?.transactions || []) { delete row.moneyBackFrom; delete row.moneyBackNever; }
+  return copy;
+};
