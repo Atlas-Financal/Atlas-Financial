@@ -25,6 +25,14 @@ const SHORTCUTS = {
   'a rule known not to fit is not tried': ['scripts/provider-observe.js',
     'known ? rules.filter(rule => rule.earlyPayrollNote === true || known.get(rule) !== null) : rules', 'rules'],
   'the payers of a period are read once': ['public/forecast-bills.js', 'reads?.push(answer);', ''],
+  'a pay period reads its own days': ['public/forecast-card-period.js',
+    'if (primitives.date(tx.date) && (tx.date < start || tx.date > through)) continue;', ''],
+  'what a shop sold is looked up among its rows': ['scripts/provider-observe.js',
+    '[...shopPlaces.get(key) || []].map(place => txs[place]).reduce(', 'txs.reduce('],
+  'a receipt is compared on its own account': ['public/forecast.js', 'if (candidate?.account !== account) continue;', ''],
+  'the income already matched is listed once': ['public/forecast.js',
+    'recommendationReads?.packet === packet ? recommendationReads.plans.get(plan)?.incomeIds : null', 'null'],
+  'a card note is read once': ['public/forecast.js', 'noteReads = new Map();', 'noteReads = null;'],
 };
 // Where the work is counted: [file, text, counter, only if]
 const COUNTED = [
@@ -32,6 +40,11 @@ const COUNTED = [
   ['public/forecast-ledger-reading.js', 'function creditWindowRows(packet, txs, from, to) {', 'creditScans'],
   ['public/forecast.js', 'function cardPeriodMovements(plan, debts, asOf, window, opts, captureHelocPayerDebits) {', 'payerReadings', 'opts?.currentPeriodActuals'],
   ['scripts/provider-observe.js', '      // E2: an opted-in card rule is let through only for its narrow LM case.', 'rulesTried'],
+  ['public/forecast.js', 'function payingSidePayment(tx) {', 'payersAsked'],
+  ['scripts/provider-observe.js', 'const linkedChargeKey = row => {', 'shopsRead'],
+  ['public/forecast.js', 'function provedPayerReceiptMatches(tx) {', 'receiptsCompared'],
+  ['public/forecast.js', 'function overlayChildBenefitPairing(plan, opts, alreadyRepresented, onlyId) {', 'incomeLists'],
+  ['public/forecast.js', 'function cardNoteMentionScan(raw, names) {', 'notesRead'],
 ];
 
 async function refreshes(off) {
@@ -63,7 +76,12 @@ async function refreshes(off) {
   rows.push(plain(700001, { cents: -1500 }), plain(700002, { cents: -700, acct: 'travelvisa' }), plain(700003, { tag: 801, cat: 'Misc' }),
     plain(700004, { raw: { group_parent_id: 700006 } }), plain(700005, { cents: 900, raw: { group_parent_id: 700006 } }),
     plain(700006, { cents: 4900, nobal: true, raw: { is_group_parent: true, plaid_account_id: null, children: [700004, 700005].map(id => (
-      { id, plaid_account_id: H.ACCT['chequing-b'], manual_account_id: null, group_parent_id: 700006 })) } }));
+      { id, plaid_account_id: H.ACCT['chequing-b'], manual_account_id: null, group_parent_id: 700006 })) } }),
+    // Goal purchases of several shops, money back that one of them could cover, money back of an ordinary shop, and card payments with notes.
+    ...[1, 2, 3, 4, 5, 6].map(n => plain(700010 + n, { tag: 801 + n % 2, cat: 'Misc', date: '2026-10-1' + n, cents: 3000 + 500 * n, payee: 'Invented goal shop ' + n })),
+    ...[1, 2, 3, 4, 5, 6].map(n => plain(700020 + n, { cents: -900 * n, date: '2026-10-2' + n, payee: n % 2 ? 'Invented return ' + n : 'Invented Groceries 2' })),
+    ...['Travel Visa', 'Travel Visa - from Bills', 'TD Cash Back Visa (by amount)', 'HELOC', 'Travel Visa - not the MBNA', 'nobody'].map((card, n) => plain(700030 + n,
+      { acct: 'chequing-a', cat: 'Transfer', date: '2026-10-1' + n, cents: 5100 + n, payee: 'TV1' + n + '0 TFR-TO C/C', notes: 'card payment: ' + card })));
   let count = 0;
   // In the running period by day, on the payday before the bank's first delivery, and in the new period with the last one finished.
   // Then the same day again in this same process with an owner setting, a rule and a plan option changed: no answer may outlive its reading.
@@ -84,10 +102,17 @@ async function refreshes(off) {
     answers.push([got.data, got.check, got.adm, driver.advise(got.data)]);
   }
   driver.close();
+  // Receipts proved earlier, against rows of the same and of other accounts, amounts and references.
+  const pick = G.rng(7), one = list => list[Math.floor(pick() * list.length)], proofs = [], receipts = [];
+  const ref = n => 'pc-' + String(n).repeat(24), account = () => one(['chequing-a', 'chequing-b', 'savings', 'nowhere']);
+  for (let n = 0; n < 40; n++) proofs.push(one([null, { coverageRef: ref(n % 9), account: account(), amountCents: one([5100, 5200]), cardId: one(['travelvisa', 'mbna', 'heloc']), trust: 'calculated' }]));
+  for (let n = 0; n < 400; n++) receipts.push(driver.F.carriedPayerReceipt({ coverageRef: ref(n % 9), accountRole: 'household-cash', atlasAccountId: account(),
+    amount: one([51, 52]), currency: 'cad', categoryLabel: one(['Transfer', 'Groceries']), notes: one([null, 'card payment: Travel Visa']) }, proofs));
+  assert.ok(receipts.filter(Boolean).length > 5 && receipts.includes(null), 'receipts that carry and receipts that do not');
   const [first, , , ...changed] = answers.map(([data, , , advice]) => JSON.stringify([data, advice]));
   assert.equal(changed.pop(), first, 'the first question again gets the first answer');
   assert.equal(new Set([first, ...changed]).size, 4, 'each changed setting shows');
-  return { answers: JSON.stringify(answers), work, rows: count };
+  return { answers: JSON.stringify([answers, receipts]), work, rows: count };
 }
 
 if (process.argv[2] === '--child') {
@@ -105,14 +130,16 @@ if (process.argv[2] === '--child') {
     return { ...JSON.parse(out.split('\nWORK ')[1]), answers: fs.readFileSync(file, 'utf8') };
   };
   // What one refresh may cost here: each limit is passed when a shortcut it counts is taken out (the two searches for parents and children are only compared).
-  const within = ({ work, rows }) => Object.entries({ classified: 85 * rows, creditScans: 2000, payerReadings: 450, rulesTried: 4 * rows })
+  const within = ({ work, rows }) => Object.entries({ classified: 85 * rows, creditScans: 2000, payerReadings: 450, rulesTried: 4 * rows,
+    payersAsked: 100 * rows, shopsRead: 4 * rows, receiptsCompared: 150 * rows, incomeLists: 6 * rows, notesRead: 1000 })
     .filter(([name, limit]) => work[name] > limit).map(([name]) => name);
   try {
     const now = run([]);
     assert.deepEqual(within(now), [], 'the work of a refresh stays small: ' + JSON.stringify(now.work) + ' for ' + now.rows + ' rows');
     const whole = run(Object.keys(SHORTCUTS));
     assert.ok(now.answers === whole.answers, 'the same text with and without the shortcuts');
-    assert.deepEqual(within(whole).sort(), ['classified', 'creditScans', 'payerReadings', 'rulesTried'], 'and the limits see them missing: ' + JSON.stringify(whole.work));
+    assert.deepEqual(within(whole).sort(), ['classified', 'creditScans', 'incomeLists', 'notesRead', 'payerReadings', 'payersAsked',
+      'receiptsCompared', 'rulesTried', 'shopsRead'], 'and the limits see them missing: ' + JSON.stringify(whole.work));
     if (process.argv.includes('--each')) for (const label of Object.keys(SHORTCUTS)) {
       const without = run([label]);
       assert.ok(without.answers === now.answers, label);
