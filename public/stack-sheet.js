@@ -392,7 +392,7 @@
     return rows.length ? '<ul class="stack-sheet-tx">' + rows.map(({ r }) => '<li>'
       + `<span class="stack-sheet-txd">${esc(date(r.date))}</span>`
       + `<span class="stack-sheet-txl">${name(r)}</span>`
-      + `<span class="stack-sheet-txa stack-n">${esc(txMoney(r.amount))}</span></li>`).join('') + '</ul>' : '';
+      + `<span class="stack-sheet-txa stack-n">${esc(txMoney(r.amount))}${r.fromPay === true ? '*' : ''}</span></li>`).join('') + '</ul>' : '';
   }
 
   // A credit line, from the credit block's reading of Forecast.stackCreditLines.
