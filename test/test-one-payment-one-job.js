@@ -114,7 +114,7 @@ const money = value => (Number.isFinite(value) ? (value / 100).toFixed(2) : Stri
 (async () => {
   let failures = 0, checks = 0;
   const feed = await World.provider(), only = process.argv[2];
-  for (const { what, days, lines, records, due, total, closes } of CASES) { let sum = 0; for (const [day, hand, left] of days) {
+  for (const { what, days, lines, records, due, total, closes } of require('./lib/case-share').share(CASES, row => row.what)) { let sum = 0; for (const [day, hand, left] of days) {
     if (only && !(what + ' ' + day).includes(only)) continue;
     J.LINES.splice(0, J.LINES.length, ...lines.filter(l => !(l.what === 'buy' && l.d === day && /-0[46]$/.test(day))));
     J.MINIMUMS.cashback.day = due || CASHBACK_DUE;
