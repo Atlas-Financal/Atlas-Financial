@@ -80,6 +80,7 @@ const NOT_SUITES = Object.freeze({
   'test-settlement-evidence-confirmation.js': 'long case list, executed only through test-settlement-evidence-confirmation-part-<n>.js (test/lib/case-share.js)',
   'test-second-pay-late-or-in-parts.js': 'long case list, executed only through test-second-pay-late-or-in-parts-part-<n>.js (test/lib/case-share.js)',
   'test-one-payment-one-job.js': 'long case list, executed only through test-one-payment-one-job-part-<n>.js (test/lib/case-share.js)',
+  'test-page-waits-for-saved-periods.js': 'long case list, executed only through test-page-waits-for-saved-periods-part-<n>.js (test/lib/case-share.js)',
   'refresh-concurrent-edit-preload.js': 'preload helper required by the b81 refresh/opening and payday-persist suites (#885), not a standalone suite',
   // Needs something `npm test` deliberately does not have.
   'test-local.js': 'needs TEST_PASSWORD and a running server (see header of this file)',
@@ -227,6 +228,8 @@ const SHARD_LANES = 4;
 const DEFAULT_SHARD_SECONDS = 2;
 const SHARD_SECONDS = Object.freeze({
   'test-figures-coverage-part-7.js': 125,
+  'test-page-waits-for-saved-periods-part-1.js': 120,
+  'test-page-waits-for-saved-periods-part-2.js': 120,
   'test-figures-coverage-part-2.js': 115,
   'test-figures-coverage-part-6.js': 115,
   'test-figures-coverage-part-1.js': 110,
@@ -253,6 +256,7 @@ const SHARD_SECONDS = Object.freeze({
   'test-late-purchase-new-server-part-1.js': 75,
   'test-late-purchase-new-server-part-2.js': 75,
   'test-settlement-evidence-confirmation-part-1.js': 75,
+  'test-page-waits-for-saved-periods-part-3.js': 170,
   'test-production-live-overlay.js': 74,
   'test-figures-coverage-part-3.js': 70,
   'test-unnamed-card-payment-once.js': 70,

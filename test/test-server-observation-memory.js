@@ -248,7 +248,7 @@ if (require.main === module) (async () => {
   const EXPECTED_CLOSED_PERIODS = {
     readings: [], reviews: [],
     reads: [{ start: '2026-07-31', end: '2026-08-13', list: [{
-      base: CLOCK, at: CLOCK, asOf: '2026-08-20', unnamed: 0, beside: 0,
+      base: CLOCK, totals: [[CLOCK, CLOCK, [['groceries', 0], ['fuel', 0], ['restaurants', 0]]]], at: CLOCK, asOf: '2026-08-20', unnamed: 0, beside: 0,
       rows: [['groceries', 0, 'Groceries'], ['fuel', 0, 'Fuel'], ['restaurants', 0, 'Eating out']],
       credit: { paid: 0, rows: ['travelvisa', 'cashback', 'tdcc', 'triangle', 'mbna', 'heloc'].map(id => [id, 0, 0, 0]) },
       paid: [{ at: CLOCK, back: { paid: 0, rows: ['travelvisa', 'cashback', 'tdcc', 'triangle', 'mbna', 'heloc'].map(id => [id, 0]) } }],

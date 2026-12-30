@@ -87,9 +87,10 @@ function chips(page) {
 // The vocabulary of the served Stack page for the invented household (labels the page prints around figures). TL ruling 2026-12-18: the
 // standard is the page the owner walks, and the candidate is pinned at WIP-31, so this is the pinned page's own vocabulary, frozen as it is
 // (checked against WIP-31 in REPORT-SWITCH2f). A new word on the page fails the case until a person adds it here.
+// #2806 line 12 (word list approved December 30, 2026): "Unknown payment" stands where "Transaction" and "Unassigned cash debit" stood.
 const ALLOWED_WORDS = new Set(('a account after amanda\u2019s amazon aug back bank bills budget cash credit d dale\u2019s dec deductions eating '
-  + 'due emerald groceries heloc income jul mastercard mortgage nov now oct other out paid pay period power reading salary sep spending '
-  + 'spent surplus this total travel triangle transaction transfer').split(' '));
+  + 'due emerald groceries heloc income jul mastercard mortgage nov now oct other out paid pay payment period power reading salary sep spending '
+  + 'spent surplus this total travel triangle transfer unknown').split(' '));
 
 const cents = n => Math.round(n * 100);
 

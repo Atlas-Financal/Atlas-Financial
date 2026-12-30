@@ -107,6 +107,11 @@
       deduction: line.deduction, activityObservedAt: observedAt };
     // Yesterday's spending may stand; what was paid is today's to say, whichever other card is unread. No payment seen counts as
     // an estimated zero, as on any line. Only a paying account nobody read today (the payer gap) leaves yesterday's payment.
+    if (line.activity && shown.activity) {
+      // The payments from other own accounts are today's too: they do not wait for the card.
+      if (line.activity.otherAccounts) shown.activity.otherAccounts = line.activity.otherAccounts;
+      else delete shown.activity.otherAccounts;
+    }
     const unproved = unprovedZeroOnly(line.paidBack);
     const paidToday = unproved ? 0 : heldCents(line.paidBack);
     const own = keys => { for (const key of keys) { if (Object.hasOwn(line, key)) shown[key] = line[key]; else delete shown[key]; } };
@@ -912,7 +917,7 @@
         categoryOverage ? { categoryOverage } : {},
         cashAssessmentByPeriod.has(view) ? { cashAssessment: cashAssessmentByPeriod.get(view) } : {},
         { income, bills, surplus, savings,
-          billsAccount: stackBillsAccount(view), credit: creditShown, creditBreakdown });
+          billsAccount: stackBillsAccount(view, creditShown, opts), credit: creditShown, creditBreakdown });
       // TICKFAM4 item 6: a pending household-cash debit dated after the as-of that matches no bill is spending of this view's cycle (forecast-recommend
       // deductLinkedPendingBillAhead stamped it): the Surplus is lower by it, shown as its own term. Only ever lowers.
       if (Number(view.pendingSpendHeldAhead) > 0 && view.stackSummary.surplus && Number.isFinite(view.stackSummary.surplus.amount)) {
@@ -924,6 +929,11 @@
       const taken = view.stackSummary.surplus;
       if (Number.isFinite(taken?.terms?.credit) && taken.unassignedPayments > 0) {
         view.stackSummary.surplusCredit = { amount: (stackCents(taken.terms.credit) + stackCents(taken.unassignedPayments)) / 100 };
+      }
+      if (view.capturedClose && taken?.basis === 'period-formula' && opts?.periodHistoryStatus?.status !== 'unavailable') {
+        const { held, credit: cents } = savedLinesTaken(savedCloseOf(view, opts), plan);
+        if (held > 0 && isStackFigure(view.budgetHold)) view.stackSummary.surplusBudget = { amount: (stackCents(view.budgetHold) + held) / 100 };
+        if (cents !== null) view.stackSummary.surplusCredit = { amount: cents / 100 };
       }
     }
     return result;
@@ -2456,7 +2466,7 @@
     // 3.12). So does a card payment nobody named that the reading did not hold yet, once.
     const sum = rows => rows.reduce((total, cents) => total + cents, 0);
     const spent = Math.max(sum((view.householdBudget || []).map(item => (Number.isFinite(item?.spent) ? stackCents(item.spent) : 0))),
-      sum([...reads.reduce(laterSpending, new Map(reads.flatMap(read => read.rows.map(([id]) => [id, 0])))).values()]));
+      sum([...reads.reduce((rows, read) => laterSpending(rows, read), new Map(reads.flatMap(read => read.rows.map(([id]) => [id, 0])))).values()]));
     const unnamed = Number.isSafeInteger(row?.unnamed) ? Math.max(0, ...reads.map(read => read.unnamed - row.unnamed)) : 0;
     // #2523. So does a payment on a card or the line of credit that a later read has and the reading had not. One already in the reading, or
     // one that repays purchases of the period, takes nothing more.
@@ -2474,22 +2484,39 @@
     const kept = (opts?.closedPeriods?.reads || []).find(item => item?.start === view.start && item.end === view.end);
     // A purchase that stopped being spending counts where the close may have had it: it came before the close was read, and no read had
     // missed it by then. Without a close it never does. In doubt it counts, so the period reads too low by it, not too high.
+    // Money back that came later the other way round: only where one read had it before the close and one still had it after.
     const close = view.capturedClose ? Date.parse(view.budgetCloseReadAt ?? view.paydayTransferReadAt) : Infinity;
-    const asClosed = read => { const rows = new Map(read.rows.map(row => [row[0], row]));
-      for (const [id, cents, stopped, after] of read.stopped) {
-        const counts = !(Date.parse(stopped) <= close) && (after === undefined || cents > 0 && !(Date.parse(after) >= close));
-        if (counts !== (after === undefined)) rows.set(id, [id, (rows.get(id)?.[1] || 0) + (counts ? cents : -cents), rows.get(id)?.[2] || id]);
+    const asClosed = read => { const rows = new Map(read.rows.map(row => [row[0], row])), still = [], steps = read.totals || [];
+      // The amounts of the first read after the close: those before the first change that a read after it saw.
+      const after = steps.findIndex(([last]) => Date.parse(last) >= close), step = steps[after < 0 ? steps.length - 1 : Math.max(0, after - 1)];
+      const then = close < Infinity && step ? new Map(step[2]) : null;
+      for (const [id, cents, stopped, after, last, came, ref] of read.stopped || []) {
+        const counts = !(Date.parse(stopped) <= close) && (after === null || (cents < 0 ? Date.parse(came) <= close && close <= Date.parse(last) : !(Date.parse(after) >= close)));
+        if (counts !== (after === null)) {
+          rows.set(id, [id, (rows.get(id)?.[1] || 0) + (counts ? cents : -cents), rows.get(id)?.[2] || id]);
+          if (then && (!counts || Date.parse(stopped) <= Date.parse(step[1]))) then.set(id, (then.get(id) || 0) + (counts ? cents : -cents));
+        }
+        if (counts) still.push(ref);
       }
-      return { ...read, rows: [...rows.values()] }; };
+      return { ...read, rows: [...rows.values()], still, ...(then ? { then: [...then] } : {}) }; };
     return (Array.isArray(kept?.list) ? kept.list : []).filter(read => Array.isArray(read?.rows) && read.asOf > view.end)
-      .map(read => (read.stopped ? asClosed(read) : read));
+      .map(asClosed);
   }
   // Spending by category after a whole read. A read that began with the close itself followed every purchase since ("exact"). Any other has
   // totals only: a purchase that changed category takes its money along, and otherwise no category falls, because a purchase missing from
   // a read, or a payment named since, gives nothing back. A category the read does not have has nothing left in it.
-  function laterSpending(rows, read, exact) {
-    const now = new Map(read.rows), change = [...rows].reduce((sum, [id, cents]) => sum + (now.get(id) || 0) - cents, 0);
-    return new Map([...rows].map(([id, cents]) => [id, exact === true || change === 0 || now.get(id) > cents ? now.get(id) || 0 : cents]));
+  // `record`: the close's own amounts. What the close had more than the first read after it (`then`, finishedReads) is no change since, and stays: the
+  // late rest of a bill (withLateBillRest), which is Other spending in the close and in no category of a read, and a purchase that came or stopped
+  // being spending between the reads around the close. So later purchases come off the record, not out of that gap. It can only read lower for it.
+  // `rest`: what today's rows say of a bill's late rest, for one that came after the close. It counts once.
+  function laterSpending(rows, read, record = null, exact = false, rest = 0) {
+    const now = new Map(read.rows), then = record && read.then ? new Map(read.then) : null, other = 'other-spending';
+    const at = then && !exact ? laterSpending(record, { rows: read.then }) : record;
+    const more = id => (then ? Math.max(0, (at.get(id) || 0) - (then.get(id) || 0)) : 0);
+    for (const id of then ? record.keys() : []) if (more(id)) now.set(id, (now.get(id) || 0) + more(id));
+    if (rest > more(other)) now.set(other, (now.get(other) || 0) + rest - more(other));
+    const change = [...rows].reduce((sum, [id, cents]) => sum + (now.get(id) || 0) - cents, 0);
+    return new Map([...rows].map(([id, cents]) => [id, exact || change === 0 || now.get(id) > cents ? now.get(id) || 0 : cents]));
   }
   // #2507. A period that ended and is not saved yet: its own reading has no purchases (current-period-not-observed). The server has followed
   // them since it ended, pending ones included, and the saved close prints the same read (closedCredit). Nothing repaid is a real $0 only
@@ -2566,11 +2593,18 @@
     const counted = view.householdBudget.filter(row => row && !row.informational), late = [];
     const before = new Map(counted.filter(row => Number.isFinite(row.spent) && row.spent === row.hold && !row.projected)
       .map(row => [row.id, Math.round((changes.get(row.id) ?? row.spent) * 100)]));
+    const record = new Map(counted.filter(row => Number.isFinite(row.spent)).map(row => [row.id, Math.round(row.spent * 100)]));
+    // The rest of bills of earlier periods, paid in this one, as far as the read does not count it: a payment above the plan it knows itself
+    // (`beyond`), and one that only got its bill's name after the close is still in it.
+    const still = new Set(reads.flatMap(read => read.still || []));
+    const rest = Math.max(0, (currentPeriodActualsPacket(opts)?.transactions || []).filter(tx => tx?.beyondLateBill && tx.date >= view.start && tx.date <= view.end && !still.has(tx.coverageRef))
+      .reduce((sum, tx) => sum + stackCents(tx.amount), 0) - (reads.at(-1)?.beyond || 0));
     // All of a category the record has no row for is late: too much at most, where the record's Budget held some of it without a row.
     const labels = new Map(reads.flatMap(read => read.rows.map(([id, , label]) => [id, label || id])));
-    for (const id of labels.keys()) if (!counted.some(row => row.id === id)) before.set(id, 0);
+    if (rest && !labels.has('other-spending')) labels.set('other-spending', 'Other spending');
+    for (const id of labels.keys()) if (!counted.some(row => row.id === id)) { before.set(id, 0); record.set(id, 0); }
     const whole = reads.filter(read => read.asOf <= asOf);
-    for (const [id, cents] of whole.reduce((rows, read) => laterSpending(rows, read, read.base === closeReadAt), before)) {
+    for (const [id, cents] of whole.reduce((rows, read) => laterSpending(rows, read, record, read.base === closeReadAt, rest), before)) {
       if (cents === before.get(id)) continue;
       const old = counted.find(row => row.id === id) || { id, label: labels.get(id), planned: null, trust: 'unavailable', spent: 0, hold: 0 };
       if (!counted.includes(old)) late.push(old);
@@ -2725,7 +2759,7 @@
   //                 the packet or period coverage is unreadable.
   const BILLS_READING_ISSUES = new Set(['bills-cash-unavailable', 'cash-observation-misaligned', 'operating-plan-unavailable',
     'posted-window-incomplete']);
-  function stackBillsAccount(view) {
+  function stackBillsAccount(view, credit, opts) {
     const pub = view && view.billsAccountPeriodBalance;
     if (view.role !== 'active' || !pub || pub.source !== 'Forecast.billsAccountPeriodBalance'
       || pub.accountId !== BILLS_ACCOUNT_ID) return null;
@@ -2753,11 +2787,15 @@
     const ledger = billsAccountTransactionsByPublication.get(pub);
     const ready = !!ledger && ledger.status === 'ready' && Array.isArray(ledger.transactions);
     const reason = ready ? null : (ledger && ledger.reason) || 'Bills account transactions are unavailable.';
+    // A payment without a name reads the card that Credit counts it to, and no other (#2806).
+    const counted = ready && typeof CardPeriodMovement?.countedCards === 'function' ? CardPeriodMovement.countedCards(credit) : null;
+    const cardOf = new Map(counted?.size ? (currentPeriodActualsPacket(opts)?.transactions || []).filter(tx => tx && counted.get(tx.coverageRef))
+      .map(tx => [String(tx.id), counted.get(tx.coverageRef)]) : []);
     return {
       status: ready ? 'ready' : 'unavailable',
       reason,
       now: selectedReading,
-      transactions: ready ? ledger.transactions.map(row => ({ ...row })) : null,
+      transactions: ready ? ledger.transactions.map(row => ({ ...row, ...(row.unnamed && row.direction === 'out' && cardOf.has(row.id) ? { cardId: cardOf.get(row.id) } : {}) })) : null,
     };
   }
   // Receipt-only identity for the Other income list (display only). The projection is a list of {id, name?, note?} built by the
@@ -2828,6 +2866,22 @@
       record?.capturedAt === view.capturedClose.capturedAt && record.content?.kind === 'closing'
       && record.content.period?.start === view.start && record.content.period?.end === view.end) : [];
     return own.length === 1 ? own[0].content.publication || null : null;
+  }
+  // What a saved close took off, for the page's Budget and Credit lines (#2806). Budget: its hold and the posted money held beside it. Credit is
+  // the one line a record does not keep. It is what its other lines leave of the Surplus it saved, where every one of them is there and
+  // stands the same in each place the record has it, and where it can be Credit: at least what the cards were paid beyond their minimums, at
+  // most the minimums as well (one that repaid purchases came off with them). Otherwise nothing, and the line keeps its pair. Display only.
+  function savedLinesTaken(saved, plan) {
+    const terms = saved?.predictedEndingBalanceTerms, surplus = saved?.closeStackSurplus, minimums = new Map(), none = { held: 0, credit: null };
+    const same = (...values) => values.every(value => isStackFigure(value) && stackCents(value) === stackCents(values[0]));
+    if (terms?.closes !== true || surplus?.basis !== 'period-formula') return none;
+    const held = stackCents(terms.heldOutflowSpending || 0), beyond = stackCents(terms.manualCardPaymentBeyondMinimum || 0);
+    const { total, mortgage } = savedHouseholdBills(saved, plan, minimums), most = [...minimums.values()].reduce((sum, cents) => sum + cents, beyond);
+    if (terms.savingsItemSpending || !savedIncomeLines(saved) || !same(terms.periodIncome, saved.incomeTotal) || !same(terms.householdBudgetHold, saved.budgetHold)
+        || !same(terms.balanceAfterDeductions, surplus.amount) || !same(terms.assignedBills, saved.periodBillLoad) || !isStackFigure(total) || !isStackFigure(mortgage)
+        || stackCents(total) + stackCents(mortgage) + most - beyond !== stackCents(terms.assignedBills)) return { held, credit: null };
+    const credit = stackCents(terms.periodIncome) - stackCents(total) - stackCents(mortgage) - stackCents(terms.householdBudgetHold) - held - stackCents(surplus.amount);
+    return { held, credit: credit >= beyond && credit <= most ? credit : null };
   }
   // Whose income a saved close holds, as the record has it: each planned pay by its own saved id and name, everything else in its saved
   // other income. Today's plan is not asked, so a pay renamed, re-classed or taken out of it since changes nothing here. Nothing where

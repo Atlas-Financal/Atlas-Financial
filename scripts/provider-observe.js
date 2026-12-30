@@ -6261,8 +6261,7 @@ function representedEventHitGroups(input) {
     // take the original path, as do every carry and separate receipt lane.
     const known = !carry && !readRetainedRecurring && !LM_MATCHED.has(tx)
       && noteItemNames(tx.notes).length !== 1 && identityReadings?.get(tx);
-    for (const rule of rules) {
-      if (known && rule.earlyPayrollNote !== true && known.get(rule) === null) continue;
+    for (const rule of known ? rules.filter(rule => rule.earlyPayrollNote === true || known.get(rule) !== null) : rules) {
       // E2: an opted-in card rule is let through only for its narrow LM case.
       if (cardMinimumNeedsConfirmation(input.plan, rule.eventId, mapDoc) && !lmMatchedCardMinimum(tx, rule)) continue;
       if (!ruleAccountAccepts(rule, mapping.canonical.id, tx, input.plan)) continue;
@@ -8067,7 +8066,7 @@ function observeCore(input, capture) {
   const outer = [ruleLists, schedules, identityReadings, parsedNotes];
   parsedNotes = new Map();
   ruleLists = new WeakMap(); schedules = []; identityReadings = new WeakMap(); lastStamped = null;
-  try { return observeOnce(input, capture); } finally { [ruleLists, schedules, identityReadings, parsedNotes] = outer; lastStamped = null; }
+  try { return Forecast.withCardNoteReads(() => observeOnce(input, capture)); } finally { [ruleLists, schedules, identityReadings, parsedNotes] = outer; lastStamped = null; }
 }
 function observeOnce(input, capture) {
   provedPayerReceiptClaims = new WeakSet();
@@ -11372,7 +11371,14 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   };
   // The evidence loop below skips a split parent whose children are present
   // and a pending row replaced by its posted successor; so do both sides here.
-  const isSplitParent = row => row.isGroup === true && txs.some(child => child && child !== row && child.parentId === row.id);
+  // The loop below may put a redacted copy in a row's place, never with another parent: where each parent's children stand is read once.
+  const childPlaces = new Map();
+  txs.forEach((child, place) => {
+    if (!child) return;
+    if (!childPlaces.has(child.parentId)) childPlaces.set(child.parentId, []);
+    childPlaces.get(child.parentId).push(place);
+  });
+  const isSplitParent = row => row.isGroup === true && (childPlaces.get(row.id) || []).some(place => txs[place] !== row);
   // Also replaced: a held row Forecast's own hold/posted pairing resolved (pendingHoldReleases: one candidate each side,
   // the bank's identical description, an exactly equal amount) whose posted successor names it back, and the successor
   // is itself linked to an item. The posted row counts; the lingering pending twin contributes nothing. A successor
@@ -11402,7 +11408,15 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // and never was in the Budget (Amendment 3.5), so its return must not lower a category there. A posted credit that nothing ties to an
   // ordinary purchase of the same shop, and that some shop's tagged purchases before it could cover, may be such a return: it stays out of
   // the Budget (ownerCategoryCreditShare). The mark says nothing about the goal: neither its Spent nor its funding reads it.
-  const boughtUntil = (key, day, tagged) => txs.reduce((sum, row) => sum + (row && row.amount > 0 && row.date <= day && !row.provedPayerReceipt
+  // Where the rows of each shop stand, so that a question about one shop looks at its rows only. The loop below can give a row another
+  // shop text, or none: its place is then added under the new one, and each row found here is judged as it stands when it is asked about.
+  const shopPlaces = new Map();
+  const noteShop = (row, place) => {
+    const key = linkedChargeRefs.size ? linkedChargeKey(row) : null;
+    if (key) shopPlaces.set(key, (shopPlaces.get(key) || new Set()).add(place));
+  };
+  txs.forEach(noteShop);
+  const boughtUntil = (key, day, tagged) => [...shopPlaces.get(key) || []].map(place => txs[place]).reduce((sum, row) => sum + (row && row.amount > 0 && row.date <= day && !row.provedPayerReceipt
     && (linkHits.get(row.id) || []).some(link => Object.hasOwn(link, 'tagId')) === tagged && !isSplitParent(row) && !isReplacedPending(row)
     && linkedChargeKey(row) === key ? Math.round(row.amount * 100) : 0), 0);
   const possibleGoalReturn = (row, cls) => {
@@ -11568,6 +11582,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       }
       txs[index] = redacted;
       row = redacted;
+      noteShop(row, index);
     }
     delete row.bankDescription;
     // Only a refund Forecast links to one named household category (#1234), the only refund the page lists

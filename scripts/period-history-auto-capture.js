@@ -169,7 +169,7 @@ async function runOnce({ canonical, env, period, windowStart, known, readShared,
       const accountId = check.householdAccountId ?? known.scope?.accountId;
       const local = known.scope?.accountId && known.scope.accountId !== accountId ? { end: period.end, refs: [], unseen: true } : known;
       knowledge = { ...local, period, ...(known.scope ? { scope: { ...known.scope, accountId } } : {}) };
-      try { reading = check.data ? Memory.closeReading(check.data) : null; open = reading && Memory.openJudged(knowledge, reading, shared, knowledge.scope); } catch (_) { open = null; }
+      try { reading = check.data ? Memory.closeReading(check.data, check.purchaseSeals) : null; open = reading && Memory.openJudged(knowledge, reading, shared, knowledge.scope); } catch (_) { open = null; }
     }
     const answer = (closing, saved = false) => ({ closing, provider: true, ...(open?.list && knowledge.scope ? { openRows: { scope: knowledge.scope, list: saved ? OpenRows.finish(open.list) : open.list } } : {}),
       ...(open?.overdue ? { note: OpenRows.NOTES.overdue } : saved && open?.without.length ? { note: OpenRows.NOTES.without } : {}) });

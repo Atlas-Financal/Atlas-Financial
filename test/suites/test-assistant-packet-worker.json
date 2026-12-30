@@ -1,1 +1,1 @@
-["Overlapping assistant reads share one calculation, isolate receipts, distinguish refreshes and recover after failures"]
+["Overlapping assistant reads share one calculation, isolate receipts, distinguish refreshes and recover after failures; none is worked out beside a refresh or a save, none waits for ever, and a turn is given back exactly once whatever happens in it"]

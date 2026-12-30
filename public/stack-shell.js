@@ -219,6 +219,23 @@ try {
       transactions: packet.transactions?.filter(tx => tx?.date <= end), ...(window?.endDate > end ? { transactionWindow: { ...window, endDate: end } } : {}) };
     return { ...d, meta: { ...d.meta, asOf: end }, liveOverlay: { ...live, paydayViewAsOf: undefined, currentPeriodActuals: dated } };
   };
+  // Figures without the saved pay periods: the server has not been able to read them since it started (scripts/period-history-read.js).
+  StackBlocks.periodsMissing = d => d?.liveOverlay?.applied === true && d.periodHistoryStatus?.status === 'unavailable'
+    && d.periodHistoryStatus.reason !== 'history-held' && !d.periodHistory;
+  const instant = value => (typeof value === 'string' && value.includes('T') && Number.isFinite(Date.parse(value))
+    && typeof Forecast !== 'undefined' && Forecast.financialDate(value) ? value : null);
+  // The household's day of an instant, right also on a phone with old time tables (app.js, #2562).
+  const dayOf = value => (typeof householdDayOf === 'function' ? householdDayOf(value) : Forecast.financialDate(value));
+  // A period between a kept reading's own and the calendar's was never observed (calendarPeriodRecommendation).
+  const skipped = (view, held) => view.start > held.priorStart && view.start < held.cycle.start;
+  // Of the running and the coming periods of a reading, those the page gives no Surplus for although Forecast has one, and whether that is
+  // for want of the saved periods. The assistant's packet asks it, so that it never says a figure the page leaves out (assistant-packet.js).
+  StackBlocks.unshown = (data, list) => {
+    const d = onPayday(data), missing = StackBlocks.periodsMissing(d), held = heldPayday(d, list);
+    const running = d?.liveOverlay?.paydayViewAsOf || list.find(view => view.role === 'active')?.start;
+    return list.filter(view => (missing && view.start <= running) || (held && skipped(view, held)))
+      .map(view => ({ start: view.start, periodsMissing: missing && view.start <= running }));
+  };
   // The reorderable stacks' order rule (below), readable by tests without a page.
   StackBlocks.orderOf = (defaults, saved) => orderOf(defaults, saved);
   if (typeof window !== 'undefined') window.StackBlocks = StackBlocks;
@@ -276,6 +293,19 @@ try {
       return kept ? { ...identity, stackSummary: { surplus: kept } } : identity;
     }) });
   }
+  // The server has figures but has not read the saved periods since it started (#2797). What a bill cost beyond what its saved period took
+  // then comes off nowhere, so the running period's Surplus could be too high: it has a dash like the finished ones beside it, until the
+  // saved periods are there. An archive that is on hold, or that there is none of, is no such wait.
+  const SURPLUS_LINES = ['terms', 'deductions', 'budgetReserve', 'unassignedPayments', 'basis', 'incomeBasis', 'projected'];
+  function withholdRunning(data, recommendation) {
+    if (!StackBlocks.periodsMissing(data) || !Array.isArray(recommendation?.payPeriodViews)) return recommendation;
+    return { ...recommendation, payPeriodViews: recommendation.payPeriodViews.map(view => {
+      if (view?.role !== 'active' || view.capturedClose || !view.stackSummary?.surplus) return view;
+      // Its lines stay; the figure, and an estimate that would stand in for it, do not.
+      const lines = Object.fromEntries(Object.entries(view.stackSummary.surplus).filter(([key]) => SURPLUS_LINES.includes(key)));
+      return { ...view, stackSummary: { ...view.stackSummary, surplus: { ...lines, amount: null, trust: 'unavailable' } } };
+    }) };
+  }
   // The server holds no picture at all: what Forecast has then is the plan alone, run on from its old opening date. No period shows a
   // figure from it. A finished period with a saved close shows that close, as Forecast itself reads it on an ordinary page: asked again for today,
   // without an overlay. Every other period has a dash: a row saved while it ran is older than its last reading.
@@ -305,10 +335,6 @@ try {
   // complete observation (retainedRefresh.observedAt), never a failed attempt's time. The bank's last successful sync stands there
   // instead when it is of an earlier day: this line alone says that the bank's figures are older than the reading (OD-3, OD-025).
   // Formatted by app.js formatCompleteRefreshTime. Dates only: no banner (owner, 2026-11-20).
-  const instant = value => (typeof value === 'string' && value.includes('T') && Number.isFinite(Date.parse(value))
-    && typeof Forecast !== 'undefined' && Forecast.financialDate(value) ? value : null);
-  // The household's day of an instant, right also on a phone with old time tables (app.js, #2562).
-  const dayOf = value => (typeof householdDayOf === 'function' ? householdDayOf(value) : Forecast.financialDate(value));
   // A refused check does not move the bank evidence date, and it does not stop the calendar: the pay period rolls on
   // the household's own payday schedule, however many paydays the old evidence is behind (owner, OD-092). The server's
   // attempt time only locates the calendar's current period (Forecast.spendingCycle); it cannot promote the old
@@ -400,7 +426,7 @@ try {
     for (const v of recommendation.payPeriodViews) {
       if (v.start === held.cycle.start) continue;
       if (v.start === held.priorStart) rows.push(untilRead(endedPeriod(v), data.meta.asOf));
-      else if (v.start > held.priorStart && v.start < held.cycle.start) rows.push({ ...identity(v), role: 'past', timelineRole: 'past' });
+      else if (skipped(v, held)) rows.push({ ...identity(v), role: 'past', timelineRole: 'past' });
       else rows.push(v);
     }
     rows.push(withoutOldBalances(view));
@@ -1287,6 +1313,8 @@ try {
     const running = payday || periodViews.find(v => v.role === 'active')?.start;
     for (const [i, finished] of periodViews.entries()) {
       if (!running || !(finished?.end < running)) continue;
+      // Without the saved periods its figure while it ran is no better than the one today's plan gives: a dash (#2797, withholdUnavailableHistory).
+      if (StackBlocks.periodsMissing(d) && historyUnavailable(finished)) continue;
       const late = StackBlocks.asItRan(Forecast, d, finished.start), last = Forecast.addDays(finished.end, 1) === running;
       const blank = last && (late || payday) && (surplusOf(finished) === null || finished.stackSummary.surplus.basis === 'last-recorded-snapshot');
       const open = late && !finished.capturedClose && !provedSurplus(finished);
@@ -1300,7 +1328,7 @@ try {
       && typeof Forecast.budgetSettlementIndependentFacts === 'function'
       ? Forecast.budgetSettlementIndependentFacts(d, settlement, periods) : null;
     if (computeTimer) AtlasClientTiming.computeEnd(computeTimer);
-    state.recommendation = withholdPlanOnly(d, withholdUnavailableHistory(state.recommendation), periods);
+    state.recommendation = withholdRunning(d, withholdPlanOnly(d, withholdUnavailableHistory(state.recommendation), periods));
     state.savedBudgetClose = settlement.kind === 'unavailable' ? null
       : Forecast.savedBudgetCloseDisplay(d, state.recommendation);
     const list = views();

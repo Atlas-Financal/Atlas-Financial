@@ -1,8 +1,8 @@
 'use strict';
 /* The Credit line of the top card prints the one amount Surplus takes off for Credit (owner decision, 2026-12-29): income less the printed
- * lines is the printed Surplus, to the cent, in the running period, a coming one and a finished one, also beside a card payment no card is
- * known for. A running period that publishes no such amount has a dash there, never the pair. A saved close, and a finished period whose
- * Surplus is the payday transfer, publish none by their nature and keep the pair "paid / total". The pair also stays on the Credit card and
+ * lines is the printed Surplus, to the cent, in the running period, a coming one, a finished one and a saved one (#2806), also beside a card
+ * payment no card is known for. A running period that publishes no such amount has a dash there, never the pair. A saved close whose record
+ * does not say, and a finished period whose Surplus is the payday transfer, keep the pair "paid / total". The pair also stays on the Credit card and
  * in the rows under the line, which hold nothing else.
  *
  * The real refresh and the real page, in an invented household (test/lib/refresh-household). `node test/test-credit-line-is-taken-off.js` */
@@ -56,8 +56,8 @@ function adds(page, start, name) {
     row('chequing-a', '2026-10-06', 10000, 'QZ201 TFR-TO C/C', 'Transfer', 'card payment: Travel Visa'), row('travelvisa', '2026-10-06', -10000, 'PAYMENT - THANK YOU', 'Transfer')];
   const unnamed = row('chequing-a', '2026-10-06', 6300, 'QZ202 TFR-TO C/C', 'Transfer');
   const sweep = [row('chequing-a', '2026-10-16', 30000, 'SV301 TFR-TO INVENTED-SAV', 'Transfer'), row('savings', '2026-10-16', -30000, 'SV301 TFR-FR INVENTED-BILLS', 'Transfer')];
-  const pages = async (more, days, capture) => {
-    const session = driver.session(), rows = rowsFor({ rows: () => [...bought, ...more] });
+  const pages = async (more, days, capture, own = bought) => {
+    const session = driver.session(), rows = rowsFor({ rows: () => [...own, ...more] });
     let data;
     for (const day of ['2026-10-02', ...days]) ({ data } = await session.refresh(H.canonical(), H.iso(at(day, 12)), H.snapshot(rows, at(day, 12) - 600000), 'ok', capture === true));
     assert.equal(data.liveOverlay.applied, true);
@@ -80,7 +80,49 @@ function adds(page, start, name) {
   assert.ok(swept.heading.includes(swept.lines.credit), 'the same pair as the Credit card: ' + swept.heading);
   console.log('PASS finished periods');
 
-  // Withheld while running: a dash although the pair is known. A saved close keeps no term of its own: the pair, a dash for a side not known.
+  // Saved: the same amount as before the save, from the record's own minimums and what the cards were paid beyond them. By hand: minimums of 25, 20
+  // and 15 are 60. Bought 312.45 on a card without a minimum in the period, and sent to it 100; 313, so 0.55 too much; 100, and 63 to no card known.
+  // Read on the period's last day too: a period nobody read then waits for five more days of the bank (#2781).
+  const DAYS = ['2026-10-07', '2026-10-15', '2026-10-20'], to = (date, sum, ref) => [row('chequing-a', date, sum, ref + ' TFR-TO C/C', 'Transfer', 'card payment: Triangle Mastercard'), row('triangle', date, -sum, 'PAYMENT - THANK YOU', 'Transfer')];
+  const other = [row('triangle', '2026-10-04', 21345, 'Invented Grocer', 'Groceries'), row('triangle', '2026-10-05', 9900, 'Invented Trips', 'Travel'), ...to('2026-10-06', 10000, 'QZ204')];
+  assert.equal(adds(await pages([], ['2026-10-07', '2026-10-20'], true, other), RUN, 'not read at its end').view.capturedClose, undefined, 'not saved yet');
+  let saved;
+  for (const [name, rows, byHand] of [['saved', [], 60], ['saved, more sent than bought', to('2026-10-07', 21300, 'QZ205'), 60.55], ['saved, a payment without a card', [unnamed], 123]]) {
+    const before = adds(await pages(rows, DAYS, false, other), RUN, name + ', before it'), page = await pages(rows, DAYS, true, other), after = adds(page, RUN, name);
+    assert.equal(after.view.capturedClose.source, 'period-history');
+    assert.deepEqual([after.lines.credit, after.lines.surplus], [before.lines.credit, before.lines.surplus], name + ': as before the save');
+    assert.equal(after.view.stackSummary.surplusCredit.amount, byHand, name + ': by hand');
+    saved ||= page;
+  }
+  // Paid 100 to the card with the minimum of 25, for the 312.45 bought on it: the 25 repay purchases the Budget has, so 35 come off, not 60. The
+  // record has the minimums in full; 35 is what its other lines leave of its Surplus: 2,400 - 155 - 1,300 - 312.45 - 597.55.
+  const before = adds(await pages([], DAYS), RUN, 'a minimum that repaid purchases, before the save'), coveredPage = await pages([], DAYS, true);
+  const covered = adds(coveredPage, RUN, 'saved, a minimum that repaid purchases');
+  assert.deepEqual([covered.lines.credit, covered.view.stackSummary.surplusCredit.amount, covered.lines.surplus], [before.lines.credit, 35, before.lines.surplus]);
+  const lineOf = async (page, edit) => {
+    const data = structuredClone(page.context().data), close = data.periodHistory.find(item => item.content.kind === 'closing' && item.content.period.start === RUN).content.publication;
+    edit(close, close.predictedEndingBalanceTerms);
+    const own = await loadStackPage({ data, periods: [] });
+    own.selectPeriod(RUN);
+    return printed(own.blockHtml('waterfall')).credit;
+  };
+  // A line that is missing, or wrong in one of the places the record has it: the pair, as before. So is one whose rest cannot be Credit.
+  for (const page of [saved, coveredPage]) for (const [name, edit] of [
+    ['no terms', close => { delete close.predictedEndingBalanceTerms; }], ['terms that do not close', (_, terms) => { terms.closes = false; }],
+    ['no other income', close => { delete close.otherIncome; }], ['savings items, which have no line here', (_, terms) => { terms.savingsItemSpending = 10; }],
+    ['another Surplus', close => { close.closeStackSurplus.amount += 10; }], ['another Budget', close => { close.budgetHold += 10; }], ['another Budget in the terms', (_, terms) => { terms.householdBudgetHold += 10; }],
+    ['other bills in the terms', (_, terms) => { terms.assignedBills += 10; }], ['another income', close => { close.incomeTotal += 10; }], ['another income in the terms', (_, terms) => { terms.periodIncome += 10; }],
+    ['another Budget in both places, by more than the minimums', (close, terms) => { close.budgetHold += 100; terms.householdBudgetHold += 100; }],
+    ['less Budget in both places', (close, terms) => { close.budgetHold -= 100; terms.householdBudgetHold -= 100; }]]) {
+    assert.match(await lineOf(page, edit), / \/ /, name);
+  }
+  // What stays unseen: the same small mistake in both places. It stands in Credit, inside the bounds, and the lines still add up.
+  assert.equal(await lineOf(coveredPage, (close, terms) => { close.budgetHold += 10; terms.householdBudgetHold += 10; }), '$25');
+  // Its bills cannot be told apart: one line for all of them, the card minimums in it, and no Credit line beside it.
+  for (const edit of [close => { close.bills = close.bills.filter(bill => bill.id !== 'tdcc-min'); }, close => { close.periodBillLoad += 10; }]) assert.equal(await lineOf(saved, edit), undefined);
+  console.log('PASS saved periods');
+
+  // Withheld while running: a dash although the pair is known. A saved close without the amount: the pair, a dash for a side not known.
   const view = structuredClone(now.view), line = v => printed(running.sandbox.StackWaterfall.html({ data: { debts: [] }, recommendation: { payPeriodViews: [v] }, selectedPeriodKey: v.start }, {})).credit;
   assert.ok(view.stackSummary.credit.totals.rowTotals.total > 0);
   view.stackSummary.surplus = { amount: null, terms: null, trust: 'unavailable', projected: false };

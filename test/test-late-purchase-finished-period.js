@@ -210,13 +210,13 @@ Object.assign(tests, {
     assert.deepEqual([paid.length, paid.at(-1)], [20, { at: '49', back: { paid: 1, rows: [] } }]);
   },
   async 'the page of a saved period prints Credit with its amounts and its lines add up to the Surplus, also after a restart'() {
-    // Two cards, 50 and 80, beside the minimums of 82. Bought on them: Budget 820 + 130 = 950, Credit 82 / 212, 3,100 - 250 - 950 - 82 = 1,818.
-    // Sent to them with nothing bought: Budget 820, Credit 212 / 82, 3,100 - 250 - 820 - 212 = 1,818.
+    // Two cards, 50 and 80, beside the minimums of 82. Bought on them: Budget 820 + 130 = 950, Credit 82, 3,100 - 250 - 950 - 82 = 1,818.
+    // Sent to them with nothing bought: Budget 820, Credit 212, 3,100 - 250 - 820 - 212 = 1,818.
     const two = [['travelvisa', 'Travel Visa', 5000], ['cashback', 'TD Cash Back Visa', 8000]], day = '2026-09-29', from = at(day, 8);
     const bought = two.map(([acct, , cents]) => ({ acct, date: '2026-09-24', cents, from: at('2026-09-24', 8) }));
     const sent = two.flatMap(([acct, name, cents]) => [{ acct: 'chequing-a', date: day, cents, cat: 'Transfer', payee: 'AB123 TFR-TO C/C', notes: 'card payment: ' + name, from },
       { acct, date: day, cents: -cents, cat: 'Transfer', payee: 'PAYMENT - THANK YOU', from }]);
-    for (const [rows, budget, credit] of [[bought, 950, [82, 212]], [sent, 820, [212, 82]]]) {
+    for (const [rows, budget, credit] of [[bought, 950, [82]], [sent, 820, [212]]]) {
       for (const x of await play({ rows: () => [base, ...rows], reads: [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-16', 12]] })) {
         const page = await loadStackPage({ data: x.data, periods: [] }); page.selectPeriod(P);
         const line = name => (stripMarkup(page.blockHtml('waterfall').split(`data-row="${name}"`)[1].split('data-row=')[0]).match(/\$[\d,.]+/g) || []).map(text => Number(text.replace(/[$,]/g, '')));
