@@ -166,7 +166,8 @@ function readSecondPay(input, rules) {
   };
   // One receipt for a payday's deposits at the source, dated by the last of them.
   const sourceReceipt = (list, event) => ({ ...secondPayHit(list.reduce((left, row) => (row.tx.date > left.tx.date ? row : left)), event),
-    observedAmount: -Math.round(total(list) * 100) / 100 });
+    observedAmount: -Math.round(total(list) * 100) / 100,
+    sourceParts: list.map(row => ({ amount: Math.abs(row.amount), date: row.tx.date, listedAt: row.tx.createdAt })) });
   const payProvenAtSource = (row, payday) => wholeDeposit(row.tx, payday) && bankSaysPay(row.tx, row.rule) === true
     && idCount.get(String(row.tx.providerTransactionId)) === 1 && !reversed(row);
   // Taken back: the same amount out of the same account later, by the payer or named a refund or reversal. A move is neither.
@@ -241,7 +242,7 @@ function readSecondPay(input, rules) {
       read.receipts.push(sourceReceipt(before, event)); continue;
     }
     if (pay && depositedBeforeRead(pay, payday)) { read.receipts.push({ ...secondPayHit(pay, event), postingDate: dayBefore }); continue; }
-    if (pay && period(pay.tx.date) !== period(event.date)) read.landed.set(pay.tx, { event, whole: true, covered: true, atPayday: true });
+    if (pay && period(pay.tx.date) !== period(event.date)) read.landed.set(pay.tx, { event, whole: true, covered: true, atPayday: true, lateListingPayerProved: lateListingPayerProved(pay) });
     else for (const row of fits) read.hits.push(secondPayHit(row, event));
     if (pay && !pay.salaryEvidence) presumed.add(pay.tx);
     // Nobody has paid this payday: after the wait what could be its pay counts nowhere until its sender is proven.
@@ -251,7 +252,7 @@ function readSecondPay(input, rules) {
     }
     const covered = !REST_STAYS_PLANNED || total(proven) >= planned - IDENTITY_AMOUNT_EPSILON
       || proven.length === 1 && !stillThere.length && settles(total(proven));
-    if (!fits.length) for (const row of proven) read.landed.set(row.tx, { event, whole: false, covered, atPayday: true });
+    if (!fits.length) for (const row of proven) read.landed.set(row.tx, { event, whole: false, covered, atPayday: true, lateListingPayerProved: lateListingPayerProved(row) });
     // Known at the source and not proven in Bills: income only. A later move into Bills that proves nothing changes nothing:
     // the deposit at the source still stands. One already carried into Bills is never read again here.
     const source = expected.length || (!proven.length && !fits.length) ? known : [];
@@ -294,8 +295,16 @@ function readSecondPay(input, rules) {
   }
 }
 
-function secondPayHit({ tx, amount, rule, mapping }, event) {
+// A lone plausible amount can still identify an ordinary payday under its existing rule. Releasing it
+// after the archive cutoff takes a positive bank-payer identity or a referenced move from the mapped pay source.
+function lateListingPayerProved(row) {
+  return (row.tx.isIncome === true && bankSaysPay(row.tx, row.rule) === true)
+    || (row.fromSalarySource === true && row.sharedReference === true);
+}
+function secondPayHit(row, event) {
+  const { tx, amount, rule, mapping } = row;
   return {
+    ...(lateListingPayerProved(row) ? { lateListingPayerProved: true } : {}),
     id: rule.eventId,
     date: event.date,
     postingDate: tx.date,
@@ -347,8 +356,9 @@ function wholeDeposit(tx, payday) {
 // it is that payday's whole pay, and whether nothing of the plan is left. An expense repaid by the employer carries one word of its own.
 function nearPaydaySalaryHits(input, rules) {
   const { hits, landed } = readSecondPay(input, rules);
-  return Object.assign(hits, { landed: new Map([...landed].map(([tx, { event, whole, covered, atPayday, unproven, repaid }]) => [tx, repaid ? { repaidByEmployer: true } :
-    { salaryDepositStream: event.id, salaryDepositPayday: event.date, 
+  return Object.assign(hits, { landed: new Map([...landed].map(([tx, { event, whole, covered, atPayday, unproven, repaid, lateListingPayerProved }]) => [tx, repaid ? { repaidByEmployer: true } :
+    { salaryDepositStream: event.id, salaryDepositPayday: event.date,
+      ...(lateListingPayerProved ? { lateListingPayerProved: true } : {}),
       ...(unproven ? { salaryDepositUnproven: true, unprovenSecondPay: true } : {}), ...(atPayday ? { salaryDepositAtPayday: true } : {}), ...(whole ? { salaryDepositWhole: true } : {}), ...(covered ? { salaryDepositCovered: true } : {}) }])) });
 }
 
@@ -492,7 +502,14 @@ function salarySourceReceipts(input, rules) {
     const sameOccurrence = hits.filter(other => other.id === hit.id && other.date === hit.date);
     const rawRows = input.transactions.filter(tx => tx?.providerTransactionId != null && String(tx.providerTransactionId) === id);
     if (sameReceipt.length !== 1 || sameOccurrence.length !== 1 || rawRows.length !== 1) continue;
-    receipts[hit.id + '@' + hit.date] = { actual: hit.observedAmount, postedOn: hit.postingDate };
+    // Use the payer's own qualified receipt pieces, never a later move assumed to carry a deposit before the read.
+    const parts = hit.sourceParts || (rawRows[0].date === hit.postingDate ? [{ amount: -hit.observedAmount, date: rawRows[0].date, listedAt: rawRows[0].createdAt }] : []);
+    const end = Forecast.spendingCycle(input.plan, hit.date)?.end;
+    const lateListedParts = parts.filter(part => end && typeof part.listedAt === 'string' && Number.isFinite(Date.parse(part.listedAt))
+      && Forecast.financialDate(part.listedAt) > end && Forecast.financialDate(part.listedAt) >= part.date
+      && Number.isFinite(part.amount) && part.amount > 0).map(({ amount, listedAt }) => ({ amount, listedAt }));
+    receipts[hit.id + '@' + hit.date] = { actual: hit.observedAmount, postedOn: hit.postingDate,
+      ...(lateListedParts.length && Math.round(lateListedParts.reduce((sum, part) => sum + part.amount, 0) * 100) <= Math.round(-hit.observedAmount * 100) ? { lateListedParts } : {}) };
   }
   return receipts;
 }
