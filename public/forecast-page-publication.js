@@ -221,7 +221,8 @@
         credit: { paid: drawn?.totals?.rowTotals?.paid ?? null, rows: (drawn?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid, line.creditRow.total > (line.minimum?.amount || 0) ? line.creditRow.total : line.spent?.amount || 0, bought(line),
           line.id !== 'heloc' && line.minimumPaidBefore || 0]) } };
     };
-    const whole = wholeOf(prior);
+    const whole = wholeOf(prior), ended = prior?.stackSummary?.surplus;
+    if (whole && Number.isFinite(ended?.amount) && (ended.basis ?? 'period-formula') === 'period-formula') whole.total = Math.round(ended.amount * 100);
     // The finished periods before it, for a server that begins without its kept picture (closed-period-display.js).
     const older = (views || []).filter(row => row.end < prior?.start && !row.capturedClose)
       .map(row => ({ start: row.start, end: row.end, whole: wholeOf(row) })).filter(row => row.whole);
@@ -2496,7 +2497,13 @@
     const labels = new Map(reads.flatMap(read => read.rows.map(([id, , label]) => [id, label || id])));
     for (const id of labels.keys()) if (!counted.some(row => row.id === id)) before.set(id, 0);
     const whole = reads.filter(read => read.asOf <= asOf);
-    for (const [id, cents] of whole.reduce((rows, read) => laterSpending(rows, read, read.base === closeReadAt), before)) {
+    // A read that began with the close itself, or saw the very Budget the close saved (the timed save has a reading of its own), knows every
+    // change since, and what else of the Surplus moved with it (#2718).
+    const saw = new Map(counted.map(row => [row.id, Number.isFinite(row.spent) ? stackCents(row.spent) : null]));
+    const exact = read => read.base === closeReadAt || (!!read.base && Array.isArray(read.first) && read.first.length > 0
+      && read.first.every(([id, cents]) => (saw.has(id) ? saw.get(id) === cents : cents === 0)) && [...saw].every(([id, cents]) => cents === 0 || read.first.some(row => row[0] === id)));
+    const beside = whole.length && whole.every(exact) && Number.isSafeInteger(whole.at(-1).beside) ? whole.at(-1).beside : 0;
+    for (const [id, cents] of whole.reduce((rows, read) => laterSpending(rows, read, exact(read)), before)) {
       if (cents === before.get(id)) continue;
       const old = counted.find(row => row.id === id) || { id, label: labels.get(id), planned: null, trust: 'unavailable', spent: 0, hold: 0 };
       if (!counted.includes(old)) late.push(old);
@@ -2512,7 +2519,7 @@
       ? { ...row, spent: changes.get(row.id), hold: changes.get(row.id) } : row);
     view.budgetHold = budget / 100;
     if (saved.basis !== 'period-formula') return saved;
-    return { ...saved, amount: (Math.round(saved.amount * 100) - delta) / 100, asOf: latest };
+    return { ...saved, amount: (Math.round(saved.amount * 100) - delta + beside) / 100, asOf: latest };
   }
 
   // CORE1-r4 R43 (TL item 2): the posted held cash, in dollars, when the held term is Unavailable because the card-minimum owner cannot

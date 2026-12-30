@@ -35,7 +35,7 @@ function transferEvidence(transfer, byId, byRef) {
     ? { entries, date: transfer.date, total: transfer.total } : null;
 }
 
-function read(data, activity, payload) {
+function readOf(data, activity, payload) {
   const period = activity?.previousBudget, packet = data.liveOverlay?.currentPeriodActuals;
   const window = packet?.transactionWindow;
   if (!period || window?.complete !== true || window.truncated || window.hasMore
@@ -191,6 +191,63 @@ function wholeRead(previous, next) {
     credit: { paid: next.whole.credit.paid, rows: next.whole.credit.rows.map(([id, paid, total, , early]) => [id, paid, Math.max(total, cards.get(id) / 100, (own.get(id) || 0) / 100), early]) } } };
 }
 
+// A saved period keeps the number it was saved with: only a new or changed row of it may correct it, never a new version of the app (#2718).
+// The first read after a start (`kept`: the picture before it) may be a new version's. What today's rules make of the rows that picture had is
+// no change: each row they count differently stays as it was (`held`) until it changes itself. After that every change counts whole: `beside`
+// is what the period's Surplus moved by, over and above its Budget (a purchase returned, and its card payment now beyond what the card needs).
+const FACTS = ['date', 'amount', 'currency', 'atlasAccountId', 'savingsPostingEvidence', 'categoryLabel', 'isIncome', 'excludeFromTotals', 'excludeFromBudget'];
+const factsOf = (transactions, { start, end }) => new Map((transactions || []).filter(tx => tx.coverageRef && tx.date >= start && tx.date <= end)
+  .map(tx => [tx.coverageRef, JSON.stringify(FACTS.map(key => tx[key] ?? null))]));
+const sumOf = rows => rows.reduce((sum, row) => sum + row[1], 0);
+// Every row's part of a category, and what a category has without a row of its own.
+function partsOf({ ledger, read }) {
+  const parts = new Map([...ledger].map(([ref, { id, cents }]) => [ref, { id, cents }])), rest = new Map(read.bare || read.rows);
+  for (const { id, cents } of parts.values()) rest.set(id, (rest.get(id) || 0) - cents);
+  for (const [id, cents] of rest) if (cents) parts.set('rest:' + id, { id, cents });
+  for (const [id, , total, early] of read.credit.rows) parts.set('card:' + id, { card: [total, early] });
+  return parts;
+}
+function wholeOf(previous, next, kept) {
+  const now = wholeRead(previous, next);
+  if (!now || now === previous) return now;
+  const raw = whole => whole.rows.reduce((sum, row) => sum + Math.round(row.spent * 100), 0), { rows } = now.read;
+  const read = { ...now.read, total: next.whole.total ?? null, raw: raw(next.whole), first: previous ? previous.read.first : rows.map(([id, cents]) => [id, cents]),
+    ...(previous?.read.beside ? { beside: previous.read.beside } : {}) };
+  if (!previous) return { ...now, read };
+  let held = new Map(previous.read.held), before = previous.read, bare = before.bare || before.rows;
+  // A picture newer than its own list (the bank had not synced) cannot tell a changed row from a changed rule: then every change is a row's.
+  if (kept && kept.data.liveOverlay?.fetchedAt === previous.read.at) {
+    const was = factsOf(kept.data.liveOverlay.currentPeriodActuals?.transactions, next), is = next.facts || factsOf(next.transactions, next);
+    const still = was.size > 0 && isDeepStrictEqual(was, is) && ![...previous.ledger.values()].some(row => row.hold);
+    // With a changed row, or a hold that can post, today's rules are asked about the picture's own rows, as fresh from the bank as this read's.
+    const { closedPeriods, ...liveOverlay } = kept.data.liveOverlay, data = { ...kept.data, liveOverlay };
+    let then = null;
+    try { then = still ? next : readOf(data, require('../public/forecast').cardActivityForDisplay(data), { fetchedAt: previous.read.at }); } catch (_) { /* As before. */ }
+    const ruled = then?.whole && then.start === next.start ? wholeRead(previous, { ...then, checkedAt: previous.read.at }) : null;
+    if (ruled && ruled !== previous) {
+      const old = partsOf(previous), by = partsOf(ruled);
+      for (const [key, row] of held) if (!key.startsWith('card:')) row.keep ? old.set(key, row.keep) : old.delete(key);
+      held = new Map([...new Set([...old.keys(), ...by.keys()])].filter(key => !isDeepStrictEqual(old.get(key), by.get(key)))
+        .map(key => [key, { keep: old.get(key), by: by.get(key) }]));
+      bare = ruled.read.rows;
+      before = { ...before, total: then.whole.total ?? null, raw: raw(then.whole) };
+    }
+  }
+  const parts = partsOf(now), shown = new Map(rows.map(([id, cents]) => [id, cents]));
+  held = new Map([...held].filter(([key, row]) => isDeepStrictEqual(parts.get(key), row.by)));
+  for (const { keep, by } of held.values()) for (const [part, sign] of [[keep, 1], [by, -1]])
+    if (part?.id) shown.set(part.id, (shown.get(part.id) || 0) + sign * part.cents);
+  if (held.size) {
+    const labels = new Map(previous.read.rows.concat(rows).map(([id, , label]) => [id, label]));
+    Object.assign(read, { bare: rows, held: [...held], rows: [...shown].map(([id, cents]) => [id, cents, labels.get(id) || id]),
+      credit: { ...read.credit, rows: read.credit.rows.map(([id, paid, ...own]) => [id, paid, ...(held.get('card:' + id)?.keep?.card || own)]) } });
+  }
+  const moved = sumOf(read.rows) - sumOf(previous.read.rows), ruledMove = sumOf(rows) - sumOf(bare);
+  const known = [read.total, before.total, before.raw].every(Number.isSafeInteger) && ruledMove === read.raw - before.raw;
+  if ((moved || ruledMove) && known) read.beside = (read.beside || 0) + read.total - before.total + moved;
+  return { ...now, read };
+}
+
 // The purchases of the same period in the clear picture before this read (`kept`): after a restart their list goes on.
 function followed(kept, { start, end }) {
   const read = kept?.data.liveOverlay?.closedPeriods?.reads?.find(row => row.start === start && row.end === end)?.list.at(-1);
@@ -198,9 +255,9 @@ function followed(kept, { start, end }) {
 }
 
 // What wholeRead takes from a bank read, and no more. A server that began without the saved picture holds it until it meets that one.
-function wholeInputs({ whole, transactions, byRef, checkedAt, asOf }) {
+function wholeInputs({ start, end, whole, transactions, byRef, checkedAt, asOf }) {
   const used = new Set((whole?.rows || []).flatMap(row => row.entries.map(entry => entry.id)));
-  return { whole, checkedAt, asOf, byRef: new Set(byRef.keys()), transactions: transactions.filter(tx => used.has(tx.id))
+  return { start, end, facts: factsOf(transactions, { start, end }), whole, checkedAt, asOf, byRef: new Set(byRef.keys()), transactions: transactions.filter(tx => used.has(tx.id))
     .map(({ id, coverageRef, atlasAccountId, date, originalMerchant, amount, savingsPostingEvidence }) =>
       ({ id, coverageRef, atlasAccountId, date, originalMerchant, amount, savingsPostingEvidence })) };
 }
@@ -209,7 +266,7 @@ function wholeInputs({ whole, transactions, byRef, checkedAt, asOf }) {
 function follow(budget, saved) {
   if (!budget.latest || saved?.householdAccountId !== budget.householdAccountId || !isDeepStrictEqual(saved.context, budget.context)) return null;
   const theirs = followed(saved, budget);
-  return theirs && theirs.read.base !== budget.whole?.read.base ? wholeRead(theirs, budget.latest) : null;
+  return theirs && theirs.read.base !== budget.whole?.read.base ? wholeOf(theirs, budget.latest, saved) : null;
 }
 
 function advance(previous, display, activity, payload, kept) {
@@ -217,14 +274,14 @@ function advance(previous, display, activity, payload, kept) {
   if (!householdAccountId || display.credentialSource !== 'env' || display.lastBudgetAccountId !== householdAccountId
       || data.liveOverlay?.fetchedAt !== checkedAt || checkedAt !== payload.fetchedAt) return null;
   const same = previous?.householdAccountId === householdAccountId && isDeepStrictEqual(previous.context, context);
-  const next = read(data, activity, payload);
+  const next = readOf(data, activity, payload);
   if (!next) return same ? previous : null;
   if (!same || previous.start !== next.start || previous.end !== next.end) {
     const { start, end, budget, balances, asOf } = next, known = followed(kept, next);
     return { context, householdAccountId, start, end, checkedAt,
       base: { start, end, budget, balances, asOf, checkedAt, transfer: next.transfer, proof: pendingProof(budget, payload, start) },
-      seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map(), whole: wholeRead(known, next), latest: known ? null : wholeInputs(next),
-      older: next.older.map(row => ({ start: row.start, end: row.end, read: wholeRead(null, { ...next, whole: row.whole }).read })) };
+      seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map(), whole: wholeOf(known, next, kept), latest: known ? null : wholeInputs(next),
+      older: next.older.map(row => ({ start: row.start, end: row.end, read: wholeOf(null, { ...next, whole: row.whole }).read })) };
   }
   if (!(Date.parse(checkedAt) > Date.parse(previous.checkedAt))) return previous;
   const { base } = previous;
@@ -301,7 +358,7 @@ function advance(previous, display, activity, payload, kept) {
   const seen = new Set(previous.seen);
   for (const ref of next.byRef.keys()) if (!lateHolds.has(ref)) seen.add(ref);
   return { ...previous, seen, purchases: purchaseKeys(next, previous.purchases, lateHolds), verified, review, checkedAt,
-    whole: wholeRead(previous.whole, next), latest: previous.latest ? wholeInputs(next) : null };
+    whole: wholeOf(previous.whole, next), latest: previous.latest ? wholeInputs(next) : null };
 }
 
 module.exports = { advance, follow };

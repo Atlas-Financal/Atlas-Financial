@@ -248,6 +248,8 @@ if (require.main === module) (async () => {
       credit: { paid: 0, rows: ['travelvisa', 'cashback', 'tdcc', 'triangle', 'mbna', 'heloc'].map(id => [id, 0, 0, 0]) },
       paid: [{ at: CLOCK, back: { paid: 0, rows: ['travelvisa', 'cashback', 'tdcc', 'triangle', 'mbna', 'heloc'].map(id => [id, 0]) } }],
       ledger: [],
+      // #2718: the Budget this list began with, what the ledger's rows made today, and no Surplus: nothing is known of that period's pay.
+      first: [['groceries', 0], ['fuel', 0], ['restaurants', 0]], raw: 0, total: null,
     }] }],
   };
   // Everything except that block is compared exactly as before; the block is compared on its own.
