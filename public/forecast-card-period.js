@@ -185,8 +185,9 @@
   // The card activity and gross payer figure retain the real debit and date.
   // Bills and Credit alone share this narrower view for minimum coverage.
   const minimumPayerFigures = new WeakMap();
-  const helocOutsidePayments = new WeakMap();
-  const helocOutsidePaid = posted => helocOutsidePayments.get(posted) || 0;
+  // Of what the line was paid: the part from the outside account, and the part from Savings.
+  const helocPayerShares = new WeakMap();
+  const helocPayers = posted => helocPayerShares.get(posted) || { outside: 0, savings: 0 };
   const minimumPayerFigure = posted => minimumPayerFigures.get(posted) || posted;
   // CORE1-r2 fix 3 (tech lead: Amendment 3.1-1 over #2384). A doubtful paying-side debit (one that may be a repayment but
   // is not attributed) is a doubt about that debit only. The cards its own evidence names (its card note, its payee or
@@ -348,9 +349,8 @@
           bucket.gaps.add('payment-direction-unresolved');
         } else {
           bucket.cents += value;
-          if (destination.cardId === 'heloc' && primitives.helocCashPayer?.(tx) === false) {
-            bucket.outside = (bucket.outside || 0) + value;
-          }
+          if (destination.cardId === 'heloc' && tx.accountRole === 'household-external') bucket.outside = (bucket.outside || 0) + value;
+          if (destination.cardId === 'heloc' && fromSavings(tx)) bucket.savings = (bucket.savings || 0) + value;
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
           if (destination.trust === 'estimated') bucket.reasons.add(destination.reason || 'card-payment-by-amount');
           bucket.debits?.push({ date: tx.date, cents: value, ref: tx.coverageRef,
@@ -534,8 +534,8 @@
       const pending = inFlight.get(id);
       const postedFigure = paid(id), pendingFigure = paid(id, pending);
       const posted = byCard.get(id);
-      if (id === 'heloc' && postedFigure.amount !== null && posted.outside > 0) {
-        helocOutsidePayments.set(postedFigure, posted.outside);
+      if (id === 'heloc' && postedFigure.amount !== null && (posted.outside || posted.savings)) {
+        helocPayerShares.set(postedFigure, { outside: posted.outside || 0, savings: posted.savings || 0 });
       }
       if (posted.later && postedFigure.amount != null) {
         // Keep an independent payment on this card. If every candidate
@@ -2781,5 +2781,5 @@
       && !!period && spendingCycle(plan, payments[0].date)?.start === period;
   }
   const withoutHeldMinimums = (plan, row, dates, read) => dates.filter(occurrence => !minimumHeldByPayment(plan, row, occurrence, read));
-  return { continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards, helocOutsidePaid };
+  return { continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards, helocPayers };
 });

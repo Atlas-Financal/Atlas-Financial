@@ -1745,10 +1745,11 @@
   }
 
   // OD-044 (Amendments 3.3 and 3.11, manual 12.3): most line-of-credit payments carry no ledger note, but the bank gives both
-  // sides one reference. An own-account debit is the line's payment when that reference sits, on close dates, on exactly two rows: the
-  // debit and a receipt on the line's own account for exactly the opposite amount. Any further row of that reference near either
-  // side, any other name on the debit (a note always wins), or the same amount leaving the line again within RETURN_DAYS ties
-  // it to nothing. A posted debit needs a posted receipt; a pending one may show as pending, and releases nothing.
+  // sides one reference. A debit of an own chequing account, not of Savings, is the line's payment when that reference sits, on close
+  // dates, on exactly two rows: the debit and a receipt on the line's own account for exactly the opposite amount. Any further row of
+  // that reference near either side, any other name on the debit (a note always wins), or the same amount leaving the line again
+  // within RETURN_DAYS ties it to nothing. A posted debit needs a posted receipt; a pending one may show as pending, and releases
+  // nothing.
   const RETURN_DAYS = 3;
   function lineOfCreditPayments(transactions, withdrawn = new Set()) {
     const rows = (transactions || []).filter(Boolean), legs = [];
@@ -1783,8 +1784,7 @@
     // A bare "credit card payment" category or kind says it is a payment and names no card, so it competes with nothing.
     const named = tx => ({ ...tx, categoryLabel: null, kindHint: null, kind: null, payingSideCardPaymentKind: false });
     const eligible = ({ tx, clean, cents, posted }) => clean && cents > 0
-      && ['household-cash', 'household-reserve', 'household-external'].includes(tx.accountRole)
-      && (tx.accountRole !== 'household-external' || posted)
+      && (HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(tx)) || (tx.accountRole === 'household-external' && posted))
       && !tx.representedBill && !tx.nearDueBillCandidate && !tx.linkedBillMisfit && !tx.billReturnMate
       && !tx.outgoingETransferIdentity && !isTdCardPaymentIdentity(tx);
     const returned = (debit, receipt, explicitOnly) => legs.some(leg => leg.line && leg.clean && leg.posted
@@ -1794,26 +1794,30 @@
     const near = leg => leg.reference
       ? references.get(leg.reference).filter(other => other !== leg && transferSidesClose(leg.date, other.date)) : [];
     const unpairedDebits = legs.filter(leg => eligible(leg) && leg.posted && transfer(leg.tx) && !near(leg).length
-      && (!leg.reference || leg.to)
-      && (!competingTransferCardEvidence(named(leg.tx)) || lineNote(leg.tx)));
+      && (!leg.reference || leg.to) && !competingTransferCardEvidence(named(leg.tx)));
     const unpairedReceipts = legs.filter(leg => leg.line && leg.posted && leg.clean && leg.cents < 0
       && (!leg.reference || !leg.to)
       && (transfer(leg.tx) || leg.tx.bankTfrReceipt === true) && !near(leg).length);
     const sameAmount = (debit, receipt) => debit.cents === -receipt.cents && transferSidesClose(debit.date, receipt.date);
     // A missing reference can use a unique amount and date match. Two supplied references must agree.
     const compatible = (debit, receipt) => !(debit.reference && receipt.reference) && sameAmount(debit, receipt);
+    const tiedReceipt = debit => {
+      const [receipt, second] = near(debit);
+      return receipt?.line && receipt.clean && receipt.posted && !receipt.to && !second
+        && receipt.tx.bankTfrReceipt === true && near(receipt).length === 1 && sameAmount(debit, receipt) ? receipt : null;
+    };
+    // A debit the ledger notes for the line stands by its note, whatever its category, account or reference. A receipt that could be
+    // its own is offered to no other debit; only one the bank's reference ties to its own receipt leaves the rest alone.
+    const notedDebits = legs.filter(leg => !leg.line && leg.cents > 0 && lineNote(leg.tx) && !tiedReceipt(leg));
     for (const debit of legs.filter(eligible)) {
       const { tx } = debit;
-      if (lineNote(tx)) {
-        const [receipt, second] = debit.reference ? near(debit) : [];
-        const tied = receipt?.line && receipt.clean && receipt.posted && !receipt.to && !second
-          && receipt.tx.bankTfrReceipt === true && near(receipt).length === 1 && sameAmount(debit, receipt);
-        if (returned(debit, tied ? receipt : null, !tied)) withdrawn.add(tx.id);
-      }
+      // A note always wins (OD-044): only the bank's own words of a reversal take a noted payment back.
+      if (lineNote(tx) && returned(debit, tiedReceipt(debit), true)) withdrawn.add(tx.id);
       if (competingTransferCardEvidence(named(tx))) continue;
       if (unpairedDebits.includes(debit)) {
         const receipts = unpairedReceipts.filter(leg => compatible(debit, leg));
         if (receipts.length === 1 && unpairedDebits.filter(leg => compatible(leg, receipts[0])).length === 1
+          && !notedDebits.some(leg => sameAmount(leg, receipts[0]))
           && !returned(debit, receipts[0], false)) payments.set(tx.id, receipts[0].tx.atlasAccountId);
         continue;
       }

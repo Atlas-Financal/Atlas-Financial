@@ -196,6 +196,9 @@ function ownPayerCases() {
   const weekly = row(DAY, 70, 'chequing-b', 'AB123' + TO_LINE);
   const plainOutside = row(DAY, 70, 'outside', 'Invented payment out', { providerAccountId: 9010 });
   const plainReceipt = row(DAY, -70, LINE, 'Invented payment received');
+  const plainBills = row(DAY, 70, 'chequing-a', 'Invented transfer out');
+  const filedElsewhere = { ...NOTED, category: 'Groceries' };
+  const fromSavings = (extra = {}) => row(DAY, 70, 'savings', 'AB123' + TO_LINE, extra);
   // Income 1400 less the 400 Budget leaves 1000. An open 70 minimum or a 70
   // cash debit leaves 930. External payments meet the minimum without using that cash.
   const settled = (surplus, paid = 70) => ({ surplus, paid, minimumPaid: 70 });
@@ -222,6 +225,24 @@ function ownPayerCases() {
     ['two unreferenced receipts for one debit', [plainOutside, plainReceipt, { ...plainReceipt, id: 590005 }], held],
     ['returned outside payment with a note', [outside(70, DAY, 'AB123', NOTED), landed(),
       row('2026-10-14', 70, LINE, 'PAYMENT REVERSED')], held],
+    // The receipt belongs to the debit whose note names the line, whatever its category or reference. The other 70 left Bills for
+    // something unknown: 1400 - 400 - 70 = 930, and the line was paid 70, not 140.
+    ['the receipt of a noted debit filed as Groceries is offered to nobody else', [row(DAY, 70, 'outside', 'Invented payment out',
+      { providerAccountId: 9010, ...filedElsewhere }), plainReceipt, plainBills], settled(930), { open: true }],
+    ['the same with a reference on the noted debit and another on the receipt', [outside(70, DAY, 'AB123', filedElsewhere),
+      landed(70, DAY, 'AB124'), plainBills], settled(930), { open: true }],
+    // A note always wins (OD-044): money drawn from the line again is no return of a noted payment. Bills paid the 70 once.
+    ['a noted payment from Bills beside a draw of the same amount', [sent(70, DAY, 'AB123', NOTED), landed(), ...drawn(DAY)], settled(930)],
+    // Savings is not in this change: a debit without a note meets nothing, a noted one is read as cash that met the minimum.
+    ['Savings pays 70, no note', [fromSavings(), landed()], held],
+    ['Savings pays 70, noted', [fromSavings(NOTED), landed()], settled(930)],
+    // The 70 left Bills in this period, only by way of an empty Savings account: it is not free money, 1400 - 400 - 70 = 930.
+    ['Bills fills an empty Savings account, and Savings pays 70, noted', [...toSavings, fromSavings(NOTED), landed()], settled(930)],
+    // 1400 - 400 - the held 70 - 140 that left the household's cash = 790.
+    ['a debit from Bills and one from Weekly under one receipt', [sent(), row(DAY, 70, 'chequing-b', 'AB123' + TO_LINE), landed()],
+      { surplus: 790, paid: 0, minimumPaid: 0 }],
+    ['a note for another card wins over the receipt on the line', [row(DAY, 70, 'chequing-b', 'AB123' + TO_LINE, { notes: 'card payment: Travel Visa' }),
+      landed()], held],
   ];
 }
 
@@ -262,7 +283,7 @@ async function checkFinishedOwnPayers() {
     const data = Live.fromObservation(input).data;
     const page = await L.loadStackPage({ data });
     const view = page.context().recommendation.payPeriodViews.find(row => row.start === PERIOD);
-    const settled = expected.minimumPaid === 70;
+    const settled = expected.minimumPaid === 70 && !when?.open; // open: a debit nobody can place keeps the period from being saved
     assert.equal(view.bills.find(row => row.id === 'invented-line-minimum')?.remaining, 70 - expected.minimumPaid, name);
     assert.equal(view.balanceAfterDeductions, expected.surplus, name + ' finished Balance After Deductions');
     if (settled) assert.equal(L.money(L.waterfallRows(page, PERIOD).surplus), expected.surplus, name + ' finished Surplus');
@@ -302,6 +323,9 @@ async function checkAcrossPaydays() {
   assert.deepEqual([old.stackSummary.surplus.amount, current.stackSummary.surplus.amount,
     current.bills.find(bill => bill.id === 'invented-line-minimum')?.actual], [985, 1000, 705.65]);
   await checkSaveAndRestart(captureInput(oct), { start: PERIOD, end: '2026-10-22' }, 985, 'cash left in the earlier period');
+  // Sent on the last day of the period, received on payday: 1400 - 400 - 70 = 930.
+  await checkSaveAndRestart(captureInput(household([sent(70, '2026-10-22'), landed(70, NEXT)], '2026-10-24', '2026-10-20')),
+    { start: PERIOD, end: '2026-10-22' }, 930, 'the receipt on payday');
   const ended = household([...rows, L.payroll('2026-11-06')], '2026-11-07', '2026-10-27', 655.25);
   await checkSaveAndRestart(captureInput(ended), { start: NEXT, end: '2026-11-05' }, 1000, 'both payments meet the later minimum');
 }

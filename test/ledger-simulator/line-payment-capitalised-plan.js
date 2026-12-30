@@ -67,6 +67,10 @@ const CASES = [
   ['the outside debit still pending', [outside({ pending: true }), landed()], 344.75, 0, 655.25, 1000, 655.25],
   ['returned the next day', [outside(), landed(), row('2027-06-30', SENT, LINE, 'AB126 TFR-TO 1234567')], 344.75, 0, 655.25, 1000, 655.25],
   ['nothing paid', [], 344.75, 0, 655.25, 1000, 655.25],
+  // The entry is monthly: a payment after payday lies between the minimums of June 23 and July 23 and settles neither, noted or not.
+  // This period keeps its minimum open and is not saved (the readings of July 6 and 15 see the payment).
+  ['paid only after payday, noted', [outside(NOTE, '2027-07-05'), landed(SENT, '2027-07-05')], 344.75, 0, 655.25, 1000, 655.25],
+  ['paid only after payday, by its receipt', [outside(null, '2027-07-05'), landed(SENT, '2027-07-05')], 344.75, 0, 655.25, 1000, 655.25],
 ];
 
 // The page shows whole dollars (the household's decision of December 29); the exact figure is asserted beside it.

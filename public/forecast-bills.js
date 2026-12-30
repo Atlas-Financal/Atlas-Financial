@@ -392,10 +392,12 @@
       const paid = holder.helocPaid.get(source.start)?.paid;
       if (!paid || !['calculated', 'estimated'].includes(paid.trust)
         || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')) continue;
-      const amount = savingsCents(paid.amount);
+      const payers = CardPeriodMovement.helocPayers(paid);
+      // A payment out of Savings meets the minimum of its own cycle only.
+      const amount = savingsCents(paid.amount) - (source === cycle ? 0 : payers.savings);
       if (!(amount > 0)) continue;
       paidCents += amount;
-      outsideCents += source === cycle ? CardPeriodMovement.helocOutsidePaid(paid) : amount;
+      outsideCents += source === cycle ? payers.outside : amount;
       if (paid.trust === 'estimated') trust = 'estimated';
       for (const reason of paid.reasons) reasons.add(reason);
     }

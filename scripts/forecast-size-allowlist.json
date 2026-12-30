@@ -55,6 +55,11 @@
    "kind": "lines",
    "count": 10,
    "reason": "Faster refresh (#2772): wiring only. Forecast.js owns the scope of one recommend(), and hands the bills and ledger-reading modules the payer and duplicate reads kept in it."
+  },
+  {
+   "kind": "lines",
+   "count": 1,
+   "reason": "A line-of-credit payment from any own chequing account (#2808): wiring only. The period split passes on the covered minimum it is given to the card-period module."
   }
  ]
 }
