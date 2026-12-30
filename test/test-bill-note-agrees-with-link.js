@@ -41,8 +41,8 @@ async function play(note, link = true) {
   const own = { rows: [], picture: null }, other = driver.session(own);
   await other.refresh(household(), H.iso(at('2026-09-25', 12)), shot('2026-09-25', 12), 'ok', false);
   const timed = await other.timed(household(), H.iso(at('2026-10-02', 4.5)), shot('2026-10-02', 4.5), P);
-  const surplus = list => { const [close] = closings(list); return close ? cents((close.content || close).publication?.view?.stackSummary?.surplus?.amount ?? NaN) : null; };
-  return { running: out[0], finished: out[1], timed, saved: [closings(shared).length, closings(own).length], figure: [surplus(shared), surplus(own)] };
+  const right = list => closings(list).every(row => JSON.stringify(row).includes('"amount":2678,'));
+  return { running: out[0], finished: out[1], timed, saved: [closings(shared).length, closings(own).length], right: right(shared) && right(own) };
 }
 const SETTLED = [['the link alone', () => null], ['the name of the bill in the plan', bill => 'bill paid: Invented ' + bill], ['the same as an item note', bill => 'item: Invented ' + bill],
   ['a name nobody knows', bill => 'bill paid: ' + bill + ' west coast'], ['its name in capitals after another line', bill => 'autopay\nbill paid: INVENTED ' + bill.toUpperCase()]];
@@ -53,7 +53,7 @@ const tests = [
     const r = await play(note);
     assert.deepEqual([r.running.surplus, r.running.paid, r.running.left, r.running.named], [1888, [true, true], [0, 0], 'Invented power'], 'running');
     assert.deepEqual([r.finished.surplus, r.finished.paid, r.finished.left], [2678, [true, true], [0, 0]], 'finished');
-    assert.deepEqual([r.timed, r.saved], ['appended', [1, 1]], 'both saves');
+    assert.deepEqual([r.timed, r.saved, r.right], ['appended', [1, 1], true], 'both saves');
   }]),
   ...HELD.map(([name, note, hand = 1888]) => ['held: ' + name, async () => {
     const r = await play(note);
