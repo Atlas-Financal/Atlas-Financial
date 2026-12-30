@@ -239,11 +239,12 @@ if (require.main === module) (async () => {
   // reads) as the whole read of the pay period that just ended (2026-07-31..2026-08-13), taken at the check (CLOCK, as of 2026-08-20).
   // For this invented household that period has no spending: the first ledger row is dated 2026-08-14. So every category row (the three
   // plan.budget.categories, with their labels) and every card row of the roster in public/forecast-card-period.js (travelvisa, cashback, tdcc,
-  // triangle, mbna, then heloc) is 0, nothing was paid, no purchase is listed, and there is no earlier reading or review.
+  // triangle, mbna, then heloc) is 0, nothing was paid, no purchase is listed, and there is no earlier reading or review. Nor was a minimum due or
+  // cash held, so its Surplus takes nothing off besides Budget and bills (`beside`, #2523).
   const EXPECTED_CLOSED_PERIODS = {
     readings: [], reviews: [],
     reads: [{ start: '2026-07-31', end: '2026-08-13', list: [{
-      base: CLOCK, at: CLOCK, asOf: '2026-08-20', unnamed: 0,
+      base: CLOCK, at: CLOCK, asOf: '2026-08-20', unnamed: 0, beside: 0,
       rows: [['groceries', 0, 'Groceries'], ['fuel', 0, 'Fuel'], ['restaurants', 0, 'Eating out']],
       credit: { paid: 0, rows: ['travelvisa', 'cashback', 'tdcc', 'triangle', 'mbna', 'heloc'].map(id => [id, 0, 0, 0]) },
       paid: [{ at: CLOCK, back: { paid: 0, rows: ['travelvisa', 'cashback', 'tdcc', 'triangle', 'mbna', 'heloc'].map(id => [id, 0]) } }],
