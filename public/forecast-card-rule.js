@@ -61,10 +61,10 @@
         if (pay.bounced) { if (!pay.savings) line.off += left; continue; } // the card sent it back and the bank has not returned it: gone, and it paid nothing
         if (!pay.savings) line.paidBack += left;
         // What was sent before a statement closed pays none of its minimum (3.8), nor does what is marked for a later one.
-        const due = open.filter(row => row.card === pay.card && row.left > 0 && row.due <= period.end 
-          && !(row.close && pay.date <= row.close) && !(pay.statement && pay.statement > (row.close || row.due)));
+        const may = row => row.card === pay.card && row.left > 0 && !(row.close && pay.date <= row.close) && !(pay.statement && pay.statement > (row.close || row.due));
+        const due = open.filter(row => may(row) && row.due <= period.end);
         const named = pay.statement && open.filter(row => row.card === pay.card && row.close === pay.statement);
-        const meets = named && (named.length || pay.olderStatement) ? named.filter(row => row.left > 0) : due.length ? due : open.filter(row => row.card === pay.card && row.left > 0 && row.close && row.close <= pay.date).slice(0, 1);
+        const meets = named && (named.length || pay.olderStatement) ? named.filter(row => row.left > 0) : due.length ? due : open.filter(row => may(row) && row.close).slice(0, 1);
         const older = pay.olderStatement && !meets.length; // a newer statement has followed the one it names, and that one's minimum is met
         const take = key => { const part = Math.min(left, card[key]); card[key] -= part; left -= part; return part; };
         const repays = ask.payDownCardIsLikeAnyCard || !pay.payDown;
