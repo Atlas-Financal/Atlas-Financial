@@ -1331,23 +1331,31 @@
   function lateListedCents(window, plan, asOf, debts, opts, ended) {
     const packet = currentPeriodActualsPacket(opts), history = opts.periodHistory || opts.earlierCloses;
     const listed = (packet?.transactions || []).filter(tx => tx.firstListedAt && tx.amount > 0 && tx.date < window.start);
-    if (!listed.length || !Array.isArray(history)) return 0;
+    const taken = new Map();
+    if (!listed.length || !Array.isArray(history)) return taken;
     const closes = history.map(record => record?.content).filter(content => content?.kind === 'closing' && content.publication && content.period?.end < window.start);
     const last = closes.find(content => addDays(content.period.end, 1) === window.start)?.publication;
     const readAt = Date.parse(last?.budgetCloseReadAt ?? last?.paydayTransferReadAt);
     const bookOf = (reading, period) => lookup.cardRuleBooks(plan, asOf, debts, reading)?.find(one => one.start === period.start);
-    return closes.reduce((total, { period, publication: pub }) => {
-      const all = bookOf(opts, period), late = listed.filter(tx => tx.date >= period.start && tx.date <= period.end && Date.parse(tx.firstListedAt) > readAt && all?.paymentIds.has(tx.id));
-      if (!late.length) return total;
+    for (const { period, publication: pub } of closes) {
+      const all = bookOf(opts, period), late = listed.filter(tx => tx.date >= period.start && tx.date <= period.end && Date.parse(tx.firstListedAt) > readAt && all?.paymentCards.has(tx.id));
+      if (!late.length) continue;
       // A payday transfer is that period's Surplus, also before a record of it is saved.
       const saved = (pub.paydayTransferDate ? pub.balanceAfterDeductions : paydayTransferSurplus({ start: period.start, end: period.end, lookback: true }, plan, asOf, opts)?.amount)
         ?? (pub.closeStackSurplus?.basis === 'period-formula' ? pub.closeStackSurplus.amount : null);
       const today = ended(period)?.balanceAfterDeductions;
-      if (!Number.isFinite(saved) || !Number.isFinite(today)) return total;
+      if (!Number.isFinite(saved) || !Number.isFinite(today)) continue;
       const without = bookOf({ ...opts, currentPeriodActuals: { ...packet, transactions: packet.transactions.filter(tx => !late.includes(tx)) } }, period);
       const amount = late.reduce((cents, tx) => cents + savingsCents(tx.amount, true), 0);
-      return total + Math.max(0, Math.min(amount, all.off - (without?.off || 0), Math.round((saved - today) * 100) + all.unnamed));
-    }, 0);
+      let left = Math.max(0, Math.min(amount, all.off - (without?.off || 0), Math.round((saved - today) * 100) + all.unnamed));
+      for (const [id, line] of all.cards) {
+        const part = Math.min(left, Math.max(0, line.off - (without?.cards.get(id)?.off || 0)));
+        if (part) taken.set(id, (taken.get(id) || 0) + part);
+        left -= part;
+      }
+      if (left) taken.set('', (taken.get('') || 0) + left); // a payment that names no card
+    }
+    return taken;
   }
   // The minimums due in this window that a pay-down card's earlier Bills payments met: `cents`, and `counted`, the part the period
   // the money left really took off. A period with a saved close took what that close says (its card term, plus what its Surplus
@@ -2350,8 +2358,12 @@
       if (rule) {
         const late = lateListedCents(window, plan, asOf, debts, opts, period => calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts,
           { ...opts, periodWindows: completedPayPeriodWindows(plan, asOf, 6).filter(past => past.start === period.start) }).calendarPeriods[0]);
-        rule.cents += late;
-        rule.adjustment += late;
+        for (const [id, cents] of late) { rule.cents += cents; rule.adjustment += cents; rule.byCard.set(id, (rule.byCard.get(id) || 0) + cents); }
+        // Each card's own line says its part. One whose figure is withheld stays withheld.
+        const lines = (cardCredit?.credit?.lines || []).map(line => (Number.isFinite(line.deduction?.amount)
+          ? { ...line, deduction: { ...line.deduction, amount: (rule.byCard.get(String(line.id)) || 0) / 100 } } : line));
+        if (cardCredit?.credit) cardCredit = { ...cardCredit, credit: { ...cardCredit.credit, lines, totals: { ...cardCredit.credit.totals,
+          ...(Number.isFinite(cardCredit.credit.totals?.deduction?.amount) ? { deduction: { ...cardCredit.credit.totals.deduction, amount: rule.cents / 100 } } : {}) } } };
         beyondMinimum = { ...beyondMinimum, cents: lookback ? Math.max(0, rule.adjustment) : 0, rows: [], spendingCardExcess: 0 };
         overlap = lookback ? Math.max(0, -rule.adjustment) : 0;
         if (lookback) cardAdjustmentCents = overlap ? -overlap : 0;

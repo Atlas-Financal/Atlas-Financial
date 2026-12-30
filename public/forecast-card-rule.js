@@ -8,7 +8,7 @@
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastCardRule = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastCardRule({
-  BILLS_ACCOUNT_ID, CardPeriodMovement, addDays, billAssignedAmount, calendarBillSections, calendarHouseholdBudget, cardPeriodMovements, cardStatementDateForDue,
+  BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, addDays, billAssignedAmount, calendarBillSections, calendarHouseholdBudget, cardPeriodMovements, cardStatementDateForDue,
   classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, isRevolvingCardAccount, obligationOccurrences, payingSidePayment, savingsCents,
   savingsDate, spendingCycle, statementPaymentsReflectedThrough,
 }) {
@@ -47,6 +47,7 @@
         let left = pay.cents;
         if (!pay.card) { if (!pay.savings) unnamed += left; continue; }
         const card = book(pay.card), line = of(pay.card);
+        if (pay.bounced) { if (!pay.savings) line.off += left; continue; } // the card sent it back and the bank has not returned it: gone, and it paid nothing
         if (!pay.savings) line.paidBack += left;
         const due = open.filter(row => row.card === pay.card && row.left > 0 && row.due <= period.end);
         const named = pay.statement && open.filter(row => row.card === pay.card && row.close === pay.statement);
@@ -74,7 +75,7 @@
       if (period.ended && !ask.partPaidPlannedMinimumRolls) for (const row of open) if (row.planned && row.left < row.cents && row.due <= period.end) row.left = 0;
       for (const [id, card] of cards) Object.assign(of(id), { owed: card.old + card.now });
       const sum = key => [...out.values()].reduce((total, line) => total + line[key], 0);
-      return { start: period.start, end: period.end, ended: period.ended, paymentIds: new Set(period.payments.map(pay => pay.id)), cards: out, unnamed, off: sum('off') + unnamed, held: sum('held') };
+      return { start: period.start, end: period.end, ended: period.ended, paymentCards: new Map(period.payments.map(pay => [pay.id, pay.card])), cards: out, unnamed, off: sum('off') + unnamed, held: sum('held') };
     });
   }
 
@@ -99,9 +100,10 @@
   function cardRuleTerm(books, start, minimumCents, heldRows) {
     const period = books?.find(one => one.start === start);
     if (!period) return null;
-    const held = (heldRows || []).filter(row => period.paymentIds.has(row.id)).reduce((sum, row) => sum + row.cents, 0);
-    const cents = period.off - period.unnamed + period.held - held;
-    return { cents, adjustment: cents - minimumCents, cards: period.cards };
+    const byCard = new Map([...period.cards].map(([id, line]) => [id, line.off + line.held]));
+    for (const row of heldRows || []) if (period.paymentCards.has(row.id)) { const id = period.paymentCards.get(row.id); byCard.set(id, (byCard.get(id) || 0) - row.cents); }
+    const cents = [...byCard.values()].reduce((sum, value) => sum + value, 0);
+    return { cents, adjustment: cents - minimumCents, byCard };
   }
   function readBooks(plan, asOf, debts, opts, packet) {
     const txs = packet.transactions;
@@ -114,6 +116,7 @@
     if (!cycles.length) return null;
     // A charge on a card that neither the Budget nor Bills counts (nobody can say what it is): the household owes it, so it comes off when it is charged.
     const bought = (row, tx) => ['charge', 'movement-unconfirmed'].includes(row.kind) && !!tx && !CardPeriodMovement.returnedPayment(row);
+    const fromSavings = tx => tx.accountRole === 'household-reserve' || accountOf(tx) === DESIGNATED_RESERVE_ID;
     const accountOf = tx => tx.atlasAccountId || tx.account, byId = new Map(txs.map(tx => [tx.id, tx])), sectionOf = new Map(), chargedAt = new Map();
     const posting = entry => (entry?.transactionIds || [entry?.transactionId]).map(id => byId.get(id)).find(tx => tx && isCard(accountOf(tx)));
     for (const cycle of cycles) {
@@ -133,7 +136,7 @@
     const billTx = new Set([...chargedAt.values()].flat().map(row => row.tx).filter(Boolean));
     // The minimum's own category names the card when nothing else on the row does and nothing disagrees.
     const categoryCard = tx => (tx.pending === false && packet.cardMinimumOwnership === 'available' && !tx.cardMinimumUnknown && !tx.cardMinimumDisagreement
-      && (tx.accountRole === 'household-reserve' || tx.cardMinimumOwned === true) && isCard(tx.minimumCategoryDebt)
+      && (fromSavings(tx) || tx.cardMinimumOwned === true) && isCard(tx.minimumCategoryDebt)
       && [tx.cardPaymentDestination, tx.cardPaymentNoteDestination].every(id => !id || id === tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null);
     const periods = cycles.map(cycle => {
       const ended = cycle.end < asOf, role = ended ? 'lookback' : 'active';
@@ -158,21 +161,31 @@
       const nameless = (movement?.unconfirmedPayments || []).map(row => ({ date: row.date, cents: cents(row.amount), savings: !!row.fromSavings }));
       const sent = txs.filter(tx => tx.amount > 0 && (tx.pending === false || !ended && tx.pending === true && tx.pendingPostedDuplicate !== true) && tx.date >= cycle.start && tx.date <= cycle.end && !isCard(accountOf(tx))
         && ['household-cash', 'household-reserve'].includes(tx.accountRole) && tx.representedBill !== true).sort((a, b) => a.date.localeCompare(b.date));
-      // One that came back in the same period never left: each credit takes the last payment of its amount from that account with it.
-      for (const back of txs.filter(tx => tx.amount < 0 && tx.pending === false && tx.date >= cycle.start && tx.date <= cycle.end && ['household-cash', 'household-reserve'].includes(tx.accountRole)
-        && (tx.cardPaymentIdentity === true || payingSidePayment(tx)?.cardId))) {
-        const at = sent.findLastIndex(tx => tx.amount === -back.amount && accountOf(tx) === accountOf(back) && tx.date <= back.date && (tx.cardPaymentIdentity === true || payingSidePayment(tx)?.cardId));
-        if (at >= 0) sent.splice(at, 1);
+      const cameBack = [];
+      // One that came back in the same period never left: each credit takes the last payment of its amount from that account to that card with it.
+      const cardOf = tx => payingSidePayment(tx)?.cardId || (isCard(tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null), pays = tx => tx.cardPaymentIdentity === true || !!cardOf(tx);
+      for (const back of txs.filter(tx => tx.amount < 0 && tx.pending === false && tx.date >= cycle.start && tx.date <= cycle.end && ['household-cash', 'household-reserve'].includes(tx.accountRole) && pays(tx))) {
+        const at = sent.findLastIndex(tx => tx.amount === -back.amount && accountOf(tx) === accountOf(back) && tx.date <= back.date && pays(tx)
+          && (!cardOf(back) || !cardOf(tx) || cardOf(tx) === cardOf(back)));
+        if (at >= 0) cameBack.push(sent.splice(at, 1)[0]);
+      }
+      const bounced = new Set();
+      for (const card of movement?.cards || []) for (const row of card.posted || []) {
+        if (!(row.amount > 0) || !CardPeriodMovement.returnedPayment(row)) continue;
+        const same = tx => cents(tx.amount) === cents(row.amount) && tx.date <= row.date && cardOf(tx) === card.id, back = cameBack.findIndex(same);
+        if (back >= 0) { cameBack.splice(back, 1); continue; }
+        const kept = sent.findLast(tx => same(tx) && !bounced.has(tx));
+        if (kept) bounced.add(kept);
       }
       const named = new Map(sent.map(tx => [tx, payingSidePayment(tx)?.cardId || null]));
       for (const [tx, id] of named) if (id) claim(tx, id);
       const payments = [];
       for (const [tx, id] of named) {
-        const savings = tx.accountRole === 'household-reserve', found = id || (savings ? null : claim(tx, null)) || categoryCard(tx);
+        const savings = fromSavings(tx), found = id || (savings ? null : claim(tx, null)) || categoryCard(tx);
         const at = found ? -1 : nameless.findIndex(row => row.date === tx.date && row.cents === cents(tx.amount) && row.savings === savings);
         if (!found && at < 0) continue;
         if (at >= 0) nameless.splice(at, 1);
-        payments.push({ id: tx.id, card: found, date: tx.date, cents: cents(tx.amount), savings, weekly: !savings && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID, payDown: payDown.has(found),
+        payments.push({ id: tx.id, card: found, bounced: bounced.has(tx), date: tx.date, cents: cents(tx.amount), savings, weekly: !savings && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID, payDown: payDown.has(found),
           statement: tx.cardMinimumStatement || null, olderStatement: tx.cardMinimumOlderStatement === true, namesMinimum: tx.cardMinimumNamed === true });
       }
       return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments };
