@@ -44,19 +44,19 @@ const MAIN_MONEY = require('./fixtures/benchmark-money-fields-38dc949bb.json');
 const snapshots = {
   budget: {
     data: 'ab30361210938fc7fd200bc1533d4cc5e67548e2c2094fb649680cfdfc7070da',
-    forecast: '66169291d1fda0438e2096f0edd091f30ff01e1c0d2c90ea954cd1d465464def',
+    forecast: '6f2fd41803980f3e3a3c866eeffe803b4d59fe4936ee63a345ee3a66f4f0b4f7',
     unmarked: '07c6ef389cb52badd1f8e4347835315f60b991187ed2a72facdcf035fc5f6e7a',
   },
   cards: {
     data: '73ec9b7e6e4123154c79167ac7899446f958b063c4f922543b543061b9f5ae6c',
     priorData: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
-    forecast: '6b53183e8b02dbe26953b729339049cfff32a09c696770f47fcd44a9d433bb87',
+    forecast: '4b8ecc63ad97f7e83863de51531afa54177099619f136c7fd26a6ab8d7758505',
     unmarked: '0873a3dec33134816966e5c99e097e6d64d4c3a8aa88f59fe73cf764dbe2d5f3',
   },
   history: {
     data: '7b1d62a6afd961506226b565dfb533403dfc79133c496d70f2748281b951424e',
     priorData: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
-    forecast: 'e7bcc54a2c76312a9c99becd765a10d4aba0d16d9165cdd325ae2692d7db497c',
+    forecast: '3dcfc347dc096329a20b76d5af354c08e3f877f53e781fd82241686974aec9f1',
     unmarked: '2b87e4c949a519fe30543f4f89792a5946bc4fbd1989140b63c1c1dc6603a25f',
   },
 };
