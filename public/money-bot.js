@@ -229,7 +229,7 @@ const waiting = () => chat.some(m => (open(m) || m.remote && m.state === 'maybe'
 const busy = () => ui.answering > 0 || waiting();
 
 /* ---------------------------------------------------------------- what can be pointed at: what the page shows, read from the page */
-const TAPS = '.stack-sheet-tx > li, .sc-acct, #stack-root [data-stack-sheet], #stack-root .wf-card, #stack-root .wf-line, #stack-root .wf-slab, '
+const TAPS = '.stack-sheet-tx > li, .sc-acct, #stack-root [data-stack-sheet], #stack-root .wf-card, #stack-root .wf-line:not(:has(> .wf-toggle)), #stack-root .wf-line > .wf-toggle, #stack-root .wf-slab, '
   + '#stack-root [data-stack-card] > summary, #stack-root [data-stack-credit-toggle]';
 const KIND = { budget: 'budget row', bill: 'bill', mortgage: 'mortgage', savings: 'savings goal', card: 'credit card' };
 // The printed text of an element, without its decoration (aria-hidden marks and drawings).
@@ -257,7 +257,8 @@ function thing(node) {
       date: kind === 'bill' ? at('.sc-when') : '', amount: kind === 'bill' || kind === 'budget row' ? at('.sc-a') : '' });
     if (/^[a-z]+:[\w@:.-]{1,100}$/.test(ref)) out.ref = ref;
   } else if (node.matches('summary, [data-stack-credit-toggle]')) put('card', { name: at('.sc-t') || at('.stack-credit-title') });
-  else put('line', { name: at('.wf-name b') || at('.lab') || at('.sl') || at('.wf-name') });
+  // A line that opens into its cards is its own head: never the name of one of them.
+  else put('line', { name: node.matches('.wf-card') ? at('.wf-name b') || at('.wf-name') : at('.lab') || at('.sl') });
   if (!out.name) return null;
   const twins = out.kind === 'purchase' ? [...node.parentNode.children].filter(n => n === node || n.textContent === node.textContent).indexOf(node) : 0;
   out.key = [out.kind, out.ref || '', out.name, out.date || '', out.amount || '', out.row || '', twins].join('|');
@@ -340,7 +341,8 @@ function carefully(b, act) {
   });
   return b;
 }
-const asksYes = m => !!m && m.who === 'money' && /\b(?:ok|okay|yes|confirm|shall i|should i|go ahead|correct|right)\b[^?]*\?\s*$/i.test(m.text);
+// Only Money's fixed question, the last word of its line. "What would you like me to do?" is no yes or no.
+const asksYes = m => !!m && m.who === 'money' && /(?:^|\s)OK\?$/.test(m.text.trim());
 // Money's questions that still wait for a yes or a no. A tapped answer closes the one it names. A typed yes or no
 // closes a question only when it is the only one: with two open, Money asks which one is meant. Any other message closes none.
 const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it)\b/i;
@@ -595,7 +597,7 @@ document.addEventListener('click', e => {
   if (e.target.closest(LEAVE) || e.target.matches('[data-stack-sheet-scrim]')) return;
   const node = tapOf(e.target), t = thing(node), add = e.ctrlKey || e.metaKey || e.shiftKey;
   if (!t) { if (!sheetOpen()) closeComp(false); return; }
-  if (!add && !ui.used && isPicked(t.key) && t.kind !== 'purchase' && t.kind !== 'line') return;
+  if (!add && !ui.used && isPicked(t.key) && t.kind !== 'purchase' && (t.kind !== 'line' || node.matches('.wf-toggle, summary'))) return;
   e.preventDefault(); e.stopPropagation(); pick(node, add);
 }, true);
 document.addEventListener('pointerdown', e => {

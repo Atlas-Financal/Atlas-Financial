@@ -200,8 +200,25 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       });
     }
 
+    const post = (id, text) => real(base + '/money/answer', { method: 'POST', headers: { authorization: 'Bearer ' + ENV.MONEY_REPLY_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ id, text }) });
+    const middle = async locator => { const b = await locator.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+    const anew = async () => { const at = server.address().port; await stop(server); server = await listen(app(ENV), at); inbox.length = 0; accept = 200; reply = () => null; };
+    const sentAfter = async (count, label) => { await until(() => inbox.length === count, label); return inbox.at(-1); };
+
+    // "Too early" has to stay too early on a busy machine as well: the page's own clock runs ten times slower until it is let go.
+    const slowClock = page => page.evaluate(() => { const now = performance.now.bind(performance), t = now(); performance.now = () => t + (now() - t) / 10; });
+    const letGo = page => page.evaluate(() => { delete performance.now; });
+    await check('Yes and No stand only under Money\'s fixed question', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
+      for (const [n, text, chips] of [[1, 'Nothing was changed. What would you like me to do?', 0], [2, 'Shall I go ahead, yes or no?', 0], [3, 'It is OK. Anything else?', 0], [4, 'It looks okay?', 0], [5, 'Move it to Gifts. OK?', 1]]) {
+        await s.write('Message ' + n); await until(() => inbox.length === n, 'sent'); await post(inbox.at(-1).id, text);
+        await page.locator('.money-it p', { hasText: text }).waitFor(); assert.equal(await page.locator('.money-yes').count(), chips, text);
+      }
+      await s.context.close();
+    });
+
     await check('two open questions: each keeps its own Yes and No; a typed yes answers neither by itself', async () => {
-      reply = m => (/^Move/.test(m.text) ? m.text + '. OK?' : null);
+      await anew(); reply = m => (/^Move/.test(m.text) ? m.text + '. OK?' : null);
       const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
       const asked = async text => { await s.write(text); await page.locator('.money-it p', { hasText: text + '. OK?' }).waitFor(); return inbox.findLast(m => m.text === text).id; };
       const one = await asked('Move the first'), two = await asked('Move the second');
@@ -218,11 +235,6 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await s.context.close();
     });
 
-    const post = (id, text) => real(base + '/money/answer', { method: 'POST', headers: { authorization: 'Bearer ' + ENV.MONEY_REPLY_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ id, text }) });
-    const middle = async locator => { const b = await locator.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
-    const anew = async () => { const at = server.address().port; await stop(server); server = await listen(app(ENV), at); inbox.length = 0; accept = 200; reply = () => null; };
-    const sentAfter = async (count, label) => { await until(() => inbox.length === count, label); return inbox.at(-1); };
-
     await check('a question that slips under the finger is not answered: a Yes counts only after it has stood still', async () => {
       await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
       for (const text of ['The first', 'The second', 'The third']) await s.write(text);
@@ -230,18 +242,18 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       const [one, two] = inbox.map(m => m.id), yes = text => page.locator('.money-it:has-text("' + text + '") + .money-quick .money-yes');
       await post(one, 'Move the bakery to Eating out. OK?'); await yes('Move the bakery').waitFor(); await wait(1200);
       const at = await middle(yes('Move the bakery'));
-      await post(two, 'Move the garage to Fuel. OK?'); await yes('Move the garage').waitFor();
+      await slowClock(page); await post(two, 'Move the garage to Fuel. OK?'); await yes('Move the garage').waitFor();
       const now = await middle(yes('Move the garage'));
       await page.touchscreen.tap(at.x, at.y); // the finger lands where the first Yes was
       assert.ok(Math.abs(now.x - at.x) < 4 && Math.abs(now.y - at.y) < 4, 'positive control: the second Yes stands in the place of the first');
       await wait(400); assert.equal(inbox.length, 3, 'nothing was sent');
       assert.equal(await page.locator('.money-note').count(), 0, 'and nothing is said about it');
-      await wait(900); await page.touchscreen.tap(at.x, at.y);
+      await letGo(page); await wait(1800); await page.touchscreen.tap(at.x, at.y);
       const sent = await sentAfter(4, 'once it has stood there it counts'); assert.deepEqual([sent.text, sent.answering], ['Yes', two]);
-      await yes('Move the bakery').evaluate(e => e.scrollIntoView({ block: 'center' })); await yes('Move the bakery').tap(); await wait(300);
+      await slowClock(page); await yes('Move the bakery').evaluate(e => e.scrollIntoView({ block: 'center' })); await yes('Move the bakery').tap(); await wait(300);
       assert.equal(inbox.length, 4, 'just scrolled there: not yet');
       await yes('Move the bakery').focus(); await page.keyboard.press('Enter'); await wait(200); assert.equal(inbox.length, 4, 'Enter waits the same time');
-      await wait(900); await page.keyboard.press('Enter');
+      await letGo(page); await wait(1800); await page.keyboard.press('Enter');
       const typed = await sentAfter(5, 'then Enter counts'); assert.deepEqual([typed.text, typed.answering], ['Yes', one]);
       await s.context.close();
     });
@@ -250,8 +262,8 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await anew(); const s = await open(desk), { page } = s; await page.locator('#money-bot').click();
       await s.write('The first'); await s.write('The second'); await until(() => inbox.length === 2, 'sent');
       const no = page.locator('.money-it:has-text("Move the bakery") + .money-quick button', { hasText: 'No' });
-      await post(inbox[0].id, 'Move the bakery to Eating out. OK?'); await no.waitFor();
-      let at = await middle(no); await page.mouse.move(at.x, at.y); await page.mouse.down(); await wait(1200); await page.mouse.up(); await wait(300);
+      await slowClock(page); await post(inbox[0].id, 'Move the bakery to Eating out. OK?'); await no.waitFor();
+      let at = await middle(no); await page.mouse.move(at.x, at.y); await page.mouse.down(); await letGo(page); await wait(1800); await page.mouse.up(); await wait(300);
       assert.equal(inbox.length, 2, 'it began before its time');
       at = await middle(no); await page.mouse.move(at.x, at.y); await page.mouse.down(); await wait(100);
       await no.evaluate(e => { e.style.transform = 'translateY(-6px)'; }); await wait(200); await page.mouse.up(); await wait(300);
@@ -322,6 +334,25 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await s.write('The garage'); await until(() => inbox.at(-1).text === 'The garage', 'sent'); await post(inbox.at(-1).id, 'Move the garage to Fuel. OK?'); await page.locator('.money-yes').waitFor(); await wait(1000);
       accept = 'broken'; await page.locator('.money-yes').tap(); await page.locator('.money-note button').waitFor(); accept = 200;
       await s.write('no'); await until(() => inbox.at(-1).text === 'no', 'typed'); await until(async () => !(await page.locator('.money-note button').count()), 'a typed no overtakes it');
+      await s.context.close();
+    });
+
+    await check('a tap picks exactly what is under the finger: a heading or a sum line goes by its own name, never by one of its cards', async () => {
+      await anew(); const s = await open(phone), { page } = s, names = () => page.locator('.money-pk > span').allTextContents();
+      for (const row of ['credit', 'other']) await page.locator('.wf-line[data-row="' + row + '"] > .wf-toggle').tap();
+      const card = (await page.locator('.wf-line[data-row="credit"] .wf-card .wf-name b').first().textContent()).trim(); assert.ok(card && card !== 'Credit', 'positive control: the line is open and lists a card');
+      await page.locator('#money-bot').tap();
+      const tapOn = async at => { await at.evaluate(e => { e.scrollIntoView({ block: 'start' }); window.scrollBy(0, -80); }); await wait(60); await at.tap(); return names(); };
+      for (const [row, name] of Object.entries({ dale: 'Dale’s income', amanda: 'Amanda’s income', other: 'Other income', total: 'Total income', bills: 'Bills', budget: 'Budget', mortgage: 'Mortgage', credit: 'Credit' })) {
+        assert.deepEqual(await tapOn(page.locator('.wf-line[data-row="' + row + '"] .lab').first()), [name], row);
+      }
+      assert.deepEqual(await tapOn(page.locator('.wf-line[data-row="credit"] .wf-card').first()), [card], 'and the card by its own');
+      const surplus = (await page.locator('.wf-slab .sl').first().textContent()).replace('=', '').trim(); assert.deepEqual(await tapOn(page.locator('.wf-slab .sl').first()), [surplus]);
+      for (const head of await page.locator('#stack-root [data-stack-card] > summary .sc-t, #stack-root .stack-credit-title').all()) {
+        const name = (await head.textContent()).trim(); assert.deepEqual(await tapOn(head), [name]);
+        await tapOn(head); assert.deepEqual(await names(), [name], 'open, it has the same name'); // the second tap opened it
+        await page.locator('.money-pk button').tap(); assert.deepEqual(await tapOn(head), [name]);
+      }
       await s.context.close();
     });
 
