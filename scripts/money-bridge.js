@@ -101,15 +101,18 @@ function readPick(value) {
   return pick;
 }
 function readMessage(body) {
-  if (!record(body) || !onlyKeys(body, ['who', 'text', 'picks', 'nonce', 'line'])) return null;
+  if (!record(body) || !onlyKeys(body, ['who', 'text', 'picks', 'nonce', 'line', 'retryMark', 'retryId'])) return null;
   if (!Object.hasOwn(PEOPLE, body.who) || typeof body.nonce !== 'string' || !/^[0-9a-f]{32}$/.test(body.nonce)) return null;
   const text = plain(body.text);
   if (!text || text.length > MAX_TEXT) return null;
   if (!Array.isArray(body.picks) || body.picks.length > MAX_PICKS) return null;
   const line = body.line ?? null; // Money's own line a tapped Yes or No stands under
   if (line !== null && (typeof line !== 'string' || !MESSAGE_ID.test(line))) return null;
+  const retryMark = body.retryMark ?? null, retryId = body.retryId ?? null;
+  if (retryMark !== null && (typeof retryMark !== 'string' || !/^[0-9a-f]{16}\.\d+$/.test(retryMark))) return null;
+  if (retryId !== null && (!retryMark || typeof retryId !== 'string' || !MESSAGE_ID.test(retryId))) return null;
   const picks = body.picks.map(readPick);
-  return picks.includes(null) ? null : { who: body.who, text, picks, nonce: body.nonce, line };
+  return picks.includes(null) ? null : { who: body.who, text, picks, nonce: body.nonce, line, retryMark, retryId };
 }
 function readAnswer(body) {
   if (!record(body) || Object.keys(body).length !== 2 || typeof body.id !== 'string') return null;
@@ -149,6 +152,16 @@ function createConversation(clock) {
   const unanswered = () => list.filter(m => m.who === 'money' && ASKS.test(m.text) && list.findLast(x => x.to === m.to) === m && !list.some(x => answers(x, m.id)));
   const lineOf = id => list.find(m => m.id === id && m.who === 'money');
   return {
+    mark() { prune(); return run + '.' + version; },
+    // A repeat can use a remembered id, or a proved unchanged list on which
+    // its nonce was absent. A process without that proof cannot send it anew.
+    retryValid({ retryMark, retryId, nonce }) {
+      if (retryMark === null) return true; // a first send
+      const mark = this.mark();
+      if (retryMark.split('.')[0] !== run) return false;
+      const known = list.find(m => m.nonce === nonce);
+      return retryId !== null ? known?.id === retryId : !known && retryMark === mark;
+    },
     // The one place that decides whether a tapped Yes or No still counts, for every phone: the line has to be here, it has to be
     // Money's newest word on that message, and no other answer to it may be delivered, perhaps delivered or on its way. Only one
     // that surely failed does not count.
@@ -301,6 +314,7 @@ function create({ env, clock = Date.now } = {}) {
     app.post(MESSAGES_PATH, guard, (req, res) => withBody(req, res, async body => {
       const input = readMessage(body);
       if (!input) return refuse(res);
+      if (!conversation.retryValid(input)) return res.status(409).json({ status: 'unknown' });
       if (conversation.outdated(input)) return res.status(409).json({ status: 'outdated' });
       if (!allowSend(actor(req)) || !allowAll('all')) return res.status(429).json({ status: 'refused' });
       const { message, known } = conversation.say(input);
@@ -310,7 +324,7 @@ function create({ env, clock = Date.now } = {}) {
         conversation.settle(message, 'held');
       }
       else if (!known || conversation.again(message)) await go(message);
-      if (!res.destroyed) res.json({ message: conversation.shown(message) });
+      if (!res.destroyed) res.json({ message: conversation.shown(message), mark: conversation.mark() });
     }));
   }
 
