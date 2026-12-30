@@ -108,7 +108,7 @@ killed('invented zero when no tally', s => s.replace("facts.retainedLine ? funde
 killed('new word when no tally', s => s.replace("facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : null;", "facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : funded + ' funded';"));
 // The badge row escapes the goal name: unescaping it must be caught by the hostile-label check above.
 {
-  const m = load(src => { const t = src.replace("esc(label) +\n        '</b></span>' + right", "String(label) +\n        '</b></span>' + right"); assert.notEqual(t, src); return t; });
+  const m = load(src => { const t = src.replace("esc(label) +\n        '</b>' + (due || '') + '</span>' + right", "String(label) +\n        '</b>' + (due || '') + '</span>' + right"); assert.notEqual(t, src); return t; });
   const html = m.module.exports.buildCardsHTML({ ...known(39.99), plan: {}, selectedPeriodKey: 'k', recommendation: { payPeriodViews: [{ start: 'k',
     stackSummary: { savings: { items: [{ id: 'g', label: '<b>Club</b>', saved: 211.86, needed: 211.86, trust: 'calculated' }],
       details: [{ key: 'g', label: '<b>Club</b>', ownerPaid: false, itemFunding: { funded: { amount: 211.86, trust: 'calculated' }, remaining: { amount: 0 } },

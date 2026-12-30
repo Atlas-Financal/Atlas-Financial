@@ -55,7 +55,9 @@ const unchanged = ['period.2026-10-02.budgetHold', 'operating.this.householdBudg
   'period.2026-10-02.predictedEndingBalance', 'period.2026-10-02.stackSurplus', 'operating.this.projectedEnding'];
 const stackUnmoved = ['period.2026-10-02.stackSavingsGoal.group:club.saved', 'period.2026-10-02.stackSavingsSaved',
   'period.2026-10-16.stackSavingsGoal.group:club.saved', 'period.2026-10-16.stackSavingsSaved'];
-const facts = { 'savings.current.item.near@2026-10-21.cost.confirmedLinkedPaid.status': ['unconfigured', 'known'],
+// Only an item with tagged spending has a detail in the next period, so only there its due day is published with the link.
+const facts = { 'period.2026-10-16.stackSavingsGoal.group:club.dueOn': [undefined, '2026-10-21'],
+  'savings.current.item.near@2026-10-21.cost.confirmedLinkedPaid.status': ['unconfigured', 'known'],
   'savings.current.item.near@2026-10-21.cost.confirmedLinkedPaid.amount': [null, 12.34],
   'savings.current.item.near@2026-10-21.cost.unpaidCost.status': ['unconfigured', 'known'],
   'savings.current.item.near@2026-10-21.cost.unpaidCost.amount': [null, 47.66] };

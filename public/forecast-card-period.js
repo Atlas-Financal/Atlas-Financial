@@ -18,6 +18,8 @@
   // Private planning evidence only. Never a payment or a cash movement.
   const budgetedPurchases = new WeakSet();
   const annualFeeRefunds = new WeakSet();
+  // Canonical same-card returns not admitted to the financial refund map: page proof only.
+  const displayRefundRows = new WeakSet();
   // Display only: a card credit the ledger files as a payment, and a card fee by the ledger's fee category.
   const filedPayments = new WeakSet(), cardFees = new WeakSet();
   const postedReturns = new WeakSet();
@@ -956,6 +958,14 @@
           if (kind === 'movement-unconfirmed' && classification?.reason === 'posted-card-return') postedReturns.add(published);
         }
         if (matchedRefund && tx.annualFeeReversalOf) annualFeeRefunds.add(published);
+        if (role === 'current' && fullCoverage && kind === 'credit-unconfirmed' && !published.pending
+          && tx.savingsPostingEvidence === 'posted' && !replaced && !tx.pendingPostedAmbiguous
+          && !tx.pendingPostedDuplicate && !tx.contradictoryEvidence) {
+          const share = primitives.moneyBackShare?.(tx, packet, plan, {}, start, through);
+          const original = share?.purchases?.length === 1 && share.purchases[0];
+          if (original && original.account === id && !original.late && original.cents === -value
+              && share.matched === -value / 100 && share.excess === 0) displayRefundRows.add(published);
+        }
         const filed = String(tx.categoryLabel || '').trim().toLowerCase();
         // So is one the card ledger paired with the debit that sent it (OD-044): it may still not show Spent, but it is no refund.
         if (value < 0 && (/^(payment|payment, transfer|credit card payment|cc payment)$/.test(filed)
@@ -1127,7 +1137,7 @@
   // is unchanged.
   function stackCards(publication) {
     const cards = stackCardFigures(publication);
-    return cards && cards.map(({ paidPosted, chargesCounted, creditBound, knownSpent, potFunded, lookalikeCents, knownRows, ...card }) => card);
+    return cards && cards.map(({ paidPosted, chargesCounted, creditBound, knownSpent, potFunded, lookalikeCents, knownRows, displayRefundCents, ...card }) => card);
   }
   function stackCardFigures(publication) {
     const pub = publication && publication.source === 'Forecast.cardPeriodMovements'
@@ -1148,7 +1158,8 @@
       const rows = posted.concat(allPending.filter(row => row.replacedByPosted !== true));
       posted.forEach((row, i) => { if (postedReturns.has(card.posted[i])) postedReturns.add(row);
         if (cancelledReceipts.has(card.posted[i])) cancelledReceipts.add(row);
-        if (filedPayments.has(card.posted[i])) filedPayments.add(row); });
+        if (filedPayments.has(card.posted[i])) filedPayments.add(row);
+        if (displayRefundRows.has(card.posted[i])) displayRefundRows.add(row); });
       allPending.forEach((row, i) => { if (lookalikeTwins.has(card.pending[i])) lookalikeTwins.add(row); });
       const transactionOf = row => ({ date: row.date, name: row.displayName || row.payee, ...(row.displayName ? { itemNamed: true } : row.unnamed ? { unnamed: true } : {}),
         amount: row.amount, kind: postedReturns.has(row) ? 'payment-return' : cancelledReceipts.has(row) ? 'payment' : row.kind,
@@ -1269,16 +1280,25 @@
       // invalidate separate purchases. Keep the same active rows, never
       // replaced holds, and retain the usual gap when no charge is known.
       const showCharges = spent.amount !== null || (creditOnly && posted.some(row => row.kind === 'charge'));
+      // The canonical return's separate display list never enters the
+      // financial charge list: the latter is also read by the hold logic.
+      // Do not merge a proved credit with a different, unresolved credit.
+      const credits = posted.filter(row => row.kind === 'credit-unconfirmed');
+      const refunds = creditOnly && credits.length && credits.every(row => displayRefundRows.has(row) && !filedPayments.has(row))
+        ? credits : [];
+      const refundCents = refunds.reduce((sum, row) => sum + Math.round(-row.amount * 100), 0);
+      const displayRefundCents = refundCents > 0 && refundCents <= spentCents ? refundCents : 0;
       const activity = card.payerActivity && {
         asOf: pub.through || null,
         charges: showCharges ? rows.filter(outgoing).map(transactionOf).sort(byDate) : null,
+        ...(displayRefundCents && showCharges ? { displayRefunds: refunds.map(row => ({ ...transactionOf(row), kind: 'refund' })).sort(byDate) } : {}),
         payments: card.payerActivity.posted,
         pendingPayments: pub.role === 'current' ? card.payerActivity.pending : null,
         ...(card.payerActivity.other?.length ? { otherAccounts: card.payerActivity.other } : {}),
         ...(pub.role === 'current' && card.payerActivity.kept ? { keptPayments: card.payerActivity.kept } : {}),
         cardSide: rows.filter(row => !outgoing(row)).map(transactionOf).sort(byDate),
       };
-      return { id: card.id, label: card.label, paid, paidPosted, chargesCounted, creditBound, knownSpent, potFunded, lookalikeCents, spent, net, state,
+      return { id: card.id, label: card.label, paid, paidPosted, chargesCounted, creditBound, knownSpent, potFunded, lookalikeCents, displayRefundCents, spent, net, state,
         ...(!knownOnly && chargesCounted.amount === null && !creditBound ? { knownRows: { ...figures(card, true), knownOnly: true } } : {}),
         ...(state == null ? { stateReasons: net.reasons } : {}), transactions, ...(activity ? { activity } : {}) };
     };
@@ -2135,7 +2155,7 @@
       const deduction = carry && target.priorPurchaseRepayment != null
         ? { ...baseDeduction, target: target.amount, priorPurchaseOffset: (cents(target.amount) - cents(baseTarget.amount)) / 100 }
         : baseDeduction;
-      const { paidPosted, chargesCounted, creditBound, knownSpent, potFunded, lookalikeCents, knownRows: internalRows, ...shown } = card;
+      const { paidPosted, chargesCounted, creditBound, knownSpent, potFunded, lookalikeCents, displayRefundCents, knownRows: internalRows, ...shown } = card;
       // A hand-entered-statement card has no transaction feed of its own (the publication's own flag, passed through unchanged):
       // its spending is never observed, so the Credit head leaves it out and its row shows the minimum, never a spent figure.
       // Keep the full posted payment even when progress stops at this
@@ -2154,10 +2174,15 @@
       // Spent and the current-purchase repayment read as if the credit were absent (displaySpent, displayRepayment). The published
       // spent, paid, net, target, deduction (its creditBound), minimums, coverage and release are unchanged; nothing else reads these.
       const creditIgnoredCents = card.creditBound ? cents(card.creditBound.creditIgnoredSpent) : null;
-      const displaySpent = publication.role === 'current' && !future && card.id !== 'heloc' && creditIgnoredCents !== null && creditIgnoredCents >= 0
+      const grossDisplay = publication.role === 'current' && !future && card.id !== 'heloc' && creditIgnoredCents !== null && creditIgnoredCents >= 0
         ? { amount: creditIgnoredCents / 100, trust: 'estimated', reasons: ['card-credit-purpose-unconfirmed'] } : null;
-      const displayRepayment = displaySpent && cents(currentRepayment.amount) === null
-        ? currentPurchaseRepayment(published(card.id), publication, displaySpent, repaymentHeld,
+      // Only the spent display takes off the canonical return; the payment
+      // proof remains the gross incumbent reading, and no deduction or carry
+      // consumes the separate display refund amount.
+      const displaySpent = grossDisplay && displayRefundCents > 0
+        ? { ...grossDisplay, amount: (creditIgnoredCents - displayRefundCents) / 100 } : grossDisplay;
+      const displayRepayment = grossDisplay && cents(currentRepayment.amount) === null
+        ? currentPurchaseRepayment(published(card.id), publication, grossDisplay, repaymentHeld,
           unconfirmedPayments.some(row => doubtsCard(row, card.id)), displayProof, true) : null;
       let rowPayment = returned ? repaymentProgress : paidToward;
       // A complete zero-repayment reading already checks the card feed, Bills review and unassigned payments.

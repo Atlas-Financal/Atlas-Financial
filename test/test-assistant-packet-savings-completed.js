@@ -64,7 +64,7 @@ function keysIn(value, found = new Set()) {
   assert.ok(finished.card.includes('Invented kite | ✓ | Completed'), 'the card badges the finished goal Completed');
   assert.deepEqual(row(finished.items, 'Invented kite').completed, { trust: 'calculated' });
   ok(true, 'date-finished goal: the packet carries the Completed fact the card prints, at its published trust, no amount');
-  assert.ok(finished.card.includes('Invented loom | ✓ | Funded'));
+  assert.ok(finished.card.includes('Invented loom | Due Dec 11, 2026 | ✓ | Funded'));
   ok(row(finished.items, 'Invented loom').completed === null, 'the open goal beside it carries no Completed fact');
 
   // 3. Owner-closed goals: Completed on both rows, also when the completion publishes no goal amount.

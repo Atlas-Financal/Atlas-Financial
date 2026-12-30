@@ -205,7 +205,7 @@ const MUTANTS = [
   ['the Credit card prints a card name unescaped', 'stack-credit.js', '<b>${esc(line.label)}</b>', '<b>${String(line.label)}</b>', ['household']],
   // Retired with the area above: the same mutant now runs against the served page in test/test-card-sheet-name-escaping.js.
   ['the Bills card prints a bill id unescaped in its attribute', 'stack-cards.js', `' data-stack-sheet="' + esc(target) + '"`, `' data-stack-sheet="' + String(target) + '"`, ['household']],
-  ['the Savings card prints a goal label unescaped', 'stack-cards.js', `'><span><b class="sc-n">' + esc(label) + '</b></span>' + right`, `'><span><b class="sc-n">' + String(label) + '</b></span>' + right`, ['savings (partly funded)']],
+  ['the Savings card prints a goal label unescaped', 'stack-cards.js', `'><span><b class="sc-n">' + esc(label) + '</b>' + (due || '') + '</span>' + right`, `'><span><b class="sc-n">' + String(label) + '</b>' + (due || '') + '</span>' + right`, ['savings (partly funded)']],
   ['a sheet prints its title unescaped', 'stack-sheet.js', '<h3 id="stack-sheet-title">${esc(title)}</h3>', '<h3 id="stack-sheet-title">${String(title)}</h3>', ['household']],
 ];
 for (const [label, file, from, to, worlds] of MUTANTS) {
