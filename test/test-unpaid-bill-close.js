@@ -21,8 +21,7 @@ const Live = require('../scripts/live-plan');
 const Forecast = require('../public/forecast');
 const History = require('../scripts/private-period-history');
 const H = require('./acceptance/harness');
-const { project } = require('../scripts/private-period-history-postgres');
-const { memoryArchive } = require('./ledger-simulator/previous-day-period-close');
+const { memoryArchive, projected } = require('./ledger-simulator/previous-day-period-close');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
 
 const EMPLOYER = 'Invented employer', PERIOD = { start: '2026-12-04', end: '2026-12-17' }, PAYDAY = '2026-12-18', WAITS = 'history-closing-incomplete';
@@ -72,7 +71,7 @@ async function save(x, stores = [memoryArchive(), memoryArchive()]) {
 // What the page shows for a period on that day, with the saved closes it is given.
 function page(x, start, saved = [], coverage = {}) {
   const { data } = Live.fromObservation(x), packet = { ...data.liveOverlay.currentPeriodActuals, ...coverage };
-  return Forecast.recommend(data.plan, x.asOf, { debts: data.debts, currentPeriodActuals: packet, periods: [], periodHistory: saved.map(project) })
+  return Forecast.recommend(data.plan, x.asOf, { debts: data.debts, currentPeriodActuals: packet, periods: [], periodHistory: saved.map(projected) })
     .payPeriodViews.find(view => view.start === start);
 }
 const surplus = view => view.stackSummary.surplus.amount;
