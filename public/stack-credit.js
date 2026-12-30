@@ -443,6 +443,8 @@
     const entries = [];
     const add = (rows, payer, group) => Array.isArray(rows) && rows.forEach(row => entries.push({ row, payer, group }));
     add(activity.charges, false, 0);
+    if (!line.cardActivityHold && line.creditDisplay?.spent === 'displaySpent')
+      add(activity.displayRefunds, false, 0); // canonical same-card display only, never a payment
     // A return is neither a purchase nor another outgoing payment.
     add(activity.cardSide?.filter(row => row.kind === 'payment-return')
       .map(row => ({ ...row, name: 'Payment returned' })), false, 1);
