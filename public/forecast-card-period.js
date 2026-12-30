@@ -2813,5 +2813,6 @@
       && !!period && spendingCycle(plan, payments[0].date)?.start === period;
   }
   const withoutHeldMinimums = (plan, row, dates, read) => dates.filter(occurrence => !minimumHeldByPayment(plan, row, occurrence, read));
-  return { countedCards, continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
+  const returnedPayment = row => postedReturns.has(row) || possibleReturns.has(row);
+  return { countedCards, returnedPayment, continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
 });

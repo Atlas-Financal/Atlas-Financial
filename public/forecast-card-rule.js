@@ -8,8 +8,8 @@
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastCardRule = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastCardRule({
-  BILLS_ACCOUNT_ID, addDays, billAssignedAmount, calendarBillSections, calendarHouseholdBudget, cardPeriodMovements, cardStatementDateForDue,
-  classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, obligationOccurrences, payingSidePayment, savingsCents,
+  BILLS_ACCOUNT_ID, CardPeriodMovement, addDays, billAssignedAmount, calendarBillSections, calendarHouseholdBudget, cardPeriodMovements, cardStatementDateForDue,
+  classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, isRevolvingCardAccount, obligationOccurrences, payingSidePayment, savingsCents,
   savingsDate, spendingCycle, statementPaymentsReflectedThrough,
 }) {
   // Four questions that stand open for the owner. Each is answered here and nowhere else (test/lib/cards-one-rule/RULE.md).
@@ -108,10 +108,12 @@
     if (!Array.isArray(txs)) return null;
     const known = [packet.transactionWindow?.startDate, plan?.cardPurchaseCoverage?.opening?.asOf].filter(savingsDate).sort().at(-1);
     const payDown = new Set((plan?.cardPurchaseCoverage?.payDownOnly || []).map(String)), cents = value => savingsCents(value, true) || 0;
-    const isCard = id => debts.some(debt => String(debt?.id) === String(id)), kind = id => (id === 'heloc' ? 'heloc' : payDown.has(id) ? 'payDown' : 'everyday');
+    const isCard = id => (id === 'heloc' || isRevolvingCardAccount({ account: id })) && debts.some(debt => String(debt?.id) === String(id)), kind = id => (id === 'heloc' ? 'heloc' : payDown.has(id) ? 'payDown' : 'everyday');
     const cycles = [];
     for (let cycle = spendingCycle(plan, asOf); cycle && cycles.length <= PERIODS_BACK && (!known || cycle.start >= known); cycle = spendingCycle(plan, addDays(cycle.start, -1))) cycles.unshift(cycle);
     if (!cycles.length) return null;
+    // A charge on a card that neither the Budget nor Bills counts (nobody can say what it is): the household owes it, so it comes off when it is charged.
+    const bought = (row, tx) => ['charge', 'movement-unconfirmed'].includes(row.kind) && !!tx && !CardPeriodMovement.returnedPayment(row);
     const accountOf = tx => tx.atlasAccountId || tx.account, byId = new Map(txs.map(tx => [tx.id, tx])), sectionOf = new Map(), chargedAt = new Map();
     const posting = entry => (entry?.transactionIds || [entry?.transactionId]).map(id => byId.get(id)).find(tx => tx && isCard(accountOf(tx)));
     for (const cycle of cycles) {
@@ -129,6 +131,10 @@
       chargedAt.get(at).push({ card, cents: cents(billAssignedAmount(row)), tx: charge?.id });
     }
     const billTx = new Set([...chargedAt.values()].flat().map(row => row.tx).filter(Boolean));
+    // The minimum's own category names the card when nothing else on the row does and nothing disagrees.
+    const categoryCard = tx => (tx.pending === false && packet.cardMinimumOwnership === 'available' && !tx.cardMinimumUnknown && !tx.cardMinimumDisagreement
+      && (tx.accountRole === 'household-reserve' || tx.cardMinimumOwned === true) && isCard(tx.minimumCategoryDebt)
+      && [tx.cardPaymentDestination, tx.cardPaymentNoteDestination].every(id => !id || id === tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null);
     const periods = cycles.map(cycle => {
       const ended = cycle.end < asOf, role = ended ? 'lookback' : 'active';
       const budget = calendarHouseholdBudget(plan, asOf, cycle.start, cycle.end, role, { ...opts, cardCoverageReuse: undefined });
@@ -144,7 +150,7 @@
         if (counted.has(row.id) || billTx.has(row.id)) continue;
         const tx = byId.get(row.id), goal = tx && classifyCurrentPeriodTransaction(tx, plan, { ...opts, packet, currentPeriodActuals: packet })?.tagged === true;
         if (goal) (row.amount > 0 ? goals : returns).push({ card: card.id, cents: Math.abs(cents(row.amount)), goal: true });
-        else if (row.kind === 'interest' && row.amount > 0 && !INTEREST_WHEN_PAID[kind(card.id)]) uncounted.push({ card: card.id, cents: cents(row.amount) });
+        else if (row.amount > 0 && (row.kind === 'interest' ? !INTEREST_WHEN_PAID[kind(card.id)] : kind(card.id) !== 'heloc' && bought(row, tx))) uncounted.push({ card: card.id, cents: cents(row.amount) });
       }
       // Payments: who paid is the paying account's to say. One whose card only Forecast found (OD-044) stands in the card's own list of payments.
       const spare = (movement?.cards || []).flatMap(card => (card.payerActivity?.posted || []).map(row => ({ card: card.id, date: row.date, cents: cents(row.amount) })));
@@ -162,7 +168,7 @@
       for (const [tx, id] of named) if (id) claim(tx, id);
       const payments = [];
       for (const [tx, id] of named) {
-        const savings = tx.accountRole === 'household-reserve', found = id || (savings ? null : claim(tx, null));
+        const savings = tx.accountRole === 'household-reserve', found = id || (savings ? null : claim(tx, null)) || categoryCard(tx);
         const at = found ? -1 : nameless.findIndex(row => row.date === tx.date && row.cents === cents(tx.amount) && row.savings === savings);
         if (!found && at < 0) continue;
         if (at >= 0) nameless.splice(at, 1);
