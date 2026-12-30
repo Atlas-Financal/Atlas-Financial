@@ -238,6 +238,7 @@ const expectedDeltas = [
   'fusion-west-spring-2027@2027-04-06|null->-3600',
   'legends-fast-break-2027@2027-06-14|null->-3500',
   'linden-birthday@2026-12-09|null->-500',
+  'logan-birthday-2027@2027-07-09|null->-650',
   'northwest-summer-open-2027@2027-06-19|null->-1500',
   'san-diego@2027-01-09|null->-3000',
   'seattle-dec@2026-12-04|null->-1500',
