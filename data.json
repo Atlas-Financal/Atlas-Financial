@@ -1235,6 +1235,17 @@
                 "note": "Owner-requested savings item (Dale, 2026-12-30, lead session). Planning amount and dates set by the owner; tagged estimated until the costs are known."
             },
             {
+                "id": "logan-birthday-2027",
+                "date": "2027-07-09",
+                "label": "Logan Bday",
+                "amount": 650,
+                "when": "Jul 2027",
+                "budgetCategory": null,
+                "confidence": "estimated",
+                "sinkingFund": true,
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session). Amount and day set by the owner; shown from now on; tagged estimated until the costs are known."
+            },
+            {
                 "id": "cascade-summer-shootout-2027",
                 "date": "2027-07-26",
                 "label": "Cascade Summer Shootout",
