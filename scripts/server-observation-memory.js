@@ -459,7 +459,8 @@ function closeReading(data) {
   const synced = new Map();
   for (const account of syncEvidence || []) {
     // Conflicting declarations for an account prove nothing about its sync.
-    synced.set(account.id, synced.has(account.id) ? null : account.transactionSyncDay);
+    // Nor does a failed one; one without any sync field (undefined) has none to give.
+    synced.set(account.id, synced.has(account.id) ? null : account.transactionSyncDay ?? (account.syncEvidence === 'absent' ? undefined : null));
   }
   return { start: reading.start, asOf: reading.asOf, present: reading.present, checkedAt, synced,
     windowStart: whole ? window.startDate : null, listStart: listed ? window.startDate : null,
@@ -587,15 +588,17 @@ function openJudged({ period, openRows }, current, stored, scope) {
   const list = OpenRows.advance(openList(period, pictures, openRows), current, period);
   // A shared picture that cannot be read: what another server saw is not known, so nobody can say that nothing went unseen.
   const unread = stored && !stored.data;
-  return { ...OpenRows.judge(unread && list && !list.final ? { ...list, seen: false } : list, current, period), list };
+  return { ...OpenRows.judge(unread && list && !list.final ? { ...list, ends: { unread: {} } } : list, current, period), list };
 }
 
 function olderCloseGap({ older, current, known }, stored) {
   if (!older) return undefined;
   const pictures = stored?.data && inCloseScope(stored, known.scope) ? [stored] : [];
   const check = purchaseCheck(older.period, pictures, older.purchaseCheck), open = openJudged(older, current, stored, known.scope);
-  if (!check?.posted?.length && !OpenRows.undecided(open.list)) return undefined;
-  return (stored && !stored.data) || (check?.posted?.length && postedLacks(older.period, check, current)) || open.waitsForMissing ? 'lost' : false;
+  // An account that had not shown this period's end when somebody last looked is waited for here too.
+  const unseen = !!older.openRows && open.unseen;
+  if (!check?.posted?.length && !OpenRows.undecided(open.list) && !unseen) return undefined;
+  return (stored && !stored.data) || (check?.posted?.length && postedLacks(older.period, check, current)) || open.waitsForMissing || unseen ? 'lost' : false;
 }
 // Kept with a picture: what the close of its period, and of the one before it, will be asked for, with all that the
 // `earlier` pictures say. `lost` has the time each purchase was first missing; one the open period has given up waiting for
@@ -634,7 +637,7 @@ function joinClosedPeriods(picture, earlier, timed = []) {
   const openRows = [{ start: own.start, end: own.end }, latest, older].filter(Boolean).map(period => {
     const [mine, theirs] = [picture.openRows, timed].map(lists => lists?.find(row => row.end === period.end));
     return OpenRows.advance(openList(period, peers, OpenRows.join(mine, theirs)), current, period);
-  }).filter(list => list && (list.rows.length || list.seen || list.since || list.final));
+  }).filter(list => list && (list.rows.length || list.read || Object.keys(list.ends || {}).length || list.final));
   // A sent transfer gone from the list is missing for the page too: it keeps the period's last reading, or a dash.
   const sent = latest && own.asOf <= Forecast.addDays(latest.end, CLOSE_WAIT_DAYS)
     ? (purchaseChecks.find(check => check.end === latest.end)?.posted || [])

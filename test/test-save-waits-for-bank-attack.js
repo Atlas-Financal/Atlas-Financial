@@ -87,6 +87,19 @@ it('8. what no wait can know: the bank moves a posted row into the saved period.
   await saves([debit, { ...debit, date: DAY, from: at('2027-01-05', 5), until: undefined }], [1700, 1700], '2027-01-01');
 });
 
+// The second attack (DOT, comment 8219567386): the household is read on payday, but one card's own clock still stands on December 30. Its purchase of
+// 80 of December 31 is listed on January 5. By hand 1,700 - 80 = 1,620 and 1,700. It delivers again on January 2, so its wait ends five days later.
+it('9. one card has not delivered the last day: that reading is no reading of the end for it', async () => {
+  const days = DAYS.filter(day => day !== DAY), charge = posts(DAY, 80, '2027-01-05', {}, 'travelvisa');
+  const silent = date => (date > '2026-12-30' && date < '2027-01-02' ? { travelvisa: at('2026-12-30', 20) } : {});
+  await saves([charge], [1620, 1700], addDays('2027-01-02', LIMIT), { days, accounts: silent });
+  // It delivers December 31 a day late: then its end has been read, and nothing holds the save. The late row is the known limit of a single reading.
+  const late = date => (date === '2027-01-01' ? { travelvisa: at('2026-12-30', 20) } : date === '2027-01-02' ? { travelvisa: at(DAY, 20) } : {});
+  await saves([], [1700, 1700], '2027-01-02', { days, accounts: late });
+  // Every account delivers on payday: saved on payday, as always.
+  await saves([], [1700, 1700], '2027-01-01', { days });
+});
+
 // The list itself. A reading: the account's own sync day, and what it lists.
 const reading = (checked, day, refs = [], more = {}) => ({ checkedAt: checked + 'Z', listStart: DEC.start, asOf: checked.slice(0, 10), synced: new Map([['a', day], ['b', checked.slice(0, 10)]]), present: new Set(),
   rows: refs.map(ref => ({ ref, account: 'a', date: DAY, amount: 60 })), ...more });
@@ -129,12 +142,26 @@ it('a row that only the other server knew counts the days of this one too, and a
   assert.deepEqual(Open.advance(both, reading('2026-12-31T19:00:00', DAY), DEC), both);
 });
 
-it('nobody read the last day or payday: the wait counts days on which every account that delivers did', () => {
-  let list = run(null, reading('2027-01-03T20:00:00', '2027-01-03'));
-  for (const day of span('2027-01-04', addDays('2027-01-03', LIMIT - 1))) list = run(list, reading(day + 'T20:00:00', day));
-  const last = addDays('2027-01-03', LIMIT);
-  assert.equal(Open.judge(run(list, reading(last + 'T20:00:00', '2027-01-04')), reading(last + 'T20:00:00', '2027-01-04'), DEC).waits, true, 'one account did not');
-  assert.equal(Open.judge(run(list, reading(last + 'T20:00:00', last)), reading(last + 'T20:00:00', last), DEC).waits, false);
+it('the end of the period is seen account by account, and only the sync of the account itself says so', () => {
+  const ends = (...readings) => run(null, ...readings).ends, on = (a, b, checked) => reading(checked + 'T20:00:00', a, [], { synced: new Map([['a', a], ['b', b], ['no feed', undefined]]) });
+  assert.deepEqual(ends(on('2026-12-30', DAY, DAY)), { a: {}, b: { seen: true } }, 'read on the last day, but one account had not delivered it');
+  assert.deepEqual(ends(on('2026-12-30', '2027-01-01', '2027-01-01')), { a: {}, b: { seen: true } });
+  assert.deepEqual(ends(on(DAY, '2027-01-03', '2027-01-03')), { a: { seen: true }, b: { since: '2027-01-03', days: [] } }, 'its last day, delivered late');
+  assert.deepEqual(ends(on(null, '2027-01-01', '2027-01-01')), { a: {}, b: { seen: true } }, 'a failed sync');
+  assert.deepEqual(ends(reading('2027-01-01T20:00:00', '2027-01-01', [], { listStart: null })), {}, 'a reading cut short');
+  // Two servers: what either has seen is seen.
+  const one = run(null, on('2026-12-30', '2027-01-01', '2027-01-01')), two = run(null, on('2027-01-01', '2026-12-30', '2027-01-01'));
+  for (const both of [Open.join(one, two), Open.join(two, one)]) assert.deepEqual(both.ends, { a: { seen: true }, b: { seen: true } });
+});
+
+it('an account that skipped the end is waited for on its own days, whatever the others deliver', () => {
+  const on = (a, checked) => reading(checked + 'T20:00:00', a), first = '2027-01-03', last = addDays(first, LIMIT);
+  let list = run(null, on('2026-12-30', '2027-01-01'), on('2026-12-30', '2027-01-02'));
+  for (const day of span(first, addDays(last, -1))) { list = run(list, on(day, day)); assert.equal(Open.judge(list, on(day, day), DEC).unseen, true, day); }
+  assert.equal(Open.judge(run(list, on(addDays(last, -1), last)), on(addDays(last, -1), last), DEC).unseen, true, 'only the other one delivered');
+  assert.equal(Open.judge(run(list, on(last, last)), on(last, last), DEC).unseen, false);
+  // Weeks without it are said in the log.
+  assert.equal(Open.judge(run(null, on('2026-12-30', '2027-01-09')), on('2026-12-30', '2027-01-09'), DEC).overdue, true);
 });
 
 it('the list keeps what a period was saved without: reference, day and amount, and nothing changes it', () => {
