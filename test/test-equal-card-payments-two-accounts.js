@@ -14,8 +14,7 @@ const fs = require('node:fs'), path = require('node:path');
 if (!fs.existsSync(path.join(__dirname, '..', '.git'))) Object.assign(process.env, { RENDER: 'true', RENDER_GIT_COMMIT: 'a'.repeat(40) });
 const H = require('./acceptance/harness'), Live = require('../scripts/live-plan'), F = require('../public/forecast');
 const Auto = require('../scripts/period-history-auto-capture'), Capture = require('../scripts/period-history-refresh-capture');
-const { project } = require('../scripts/private-period-history-postgres');
-const { memoryArchive } = require('./ledger-simulator/previous-day-period-close');
+const { memoryArchive, projected } = require('./ledger-simulator/previous-day-period-close');
 const { observation, pay, buy } = require('./test-one-doubtful-card-payment');
 
 const CARD = 'travelvisa', LINE = 'card payment: Travel Visa', PERIOD = { start: '2026-10-09', end: '2026-10-22' };
@@ -33,7 +32,7 @@ const S = (day, amount, note = LINE) => pay(day, amount, 'savings', note), B = (
 const unseen = rows => rows.slice(0, 1); // the card does not show it yet
 
 // What the page says for the pay period, with the closes it is given.
-const page = (data, day, closes = []) => F.recommend(data.plan, day, { ...F.budgetRecommendInputs(data), periodHistory: closes.map(project) })
+const page = (data, day, closes = []) => F.recommend(data.plan, day, { ...F.budgetRecommendInputs(data), periodHistory: closes.map(projected) })
   .payPeriodViews.find(view => view.start === PERIOD.start).stackSummary.surplus.amount;
 async function figures(rows, options) {
   const early = Live.fromObservation(observation(20, rows, options)).data, input = observation(23, rows, options), stores = [memoryArchive(), memoryArchive()];
