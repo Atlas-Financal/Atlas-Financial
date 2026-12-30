@@ -168,6 +168,9 @@
     const categoryCard = tx => (tx.pending === false && packet.cardMinimumOwnership === 'available' && !tx.cardMinimumUnknown && !tx.cardMinimumDisagreement
       && (fromSavings(tx) || tx.cardMinimumOwned === true) && isCard(tx.minimumCategoryDebt)
       && [tx.cardPaymentDestination, tx.cardPaymentNoteDestination].every(id => !id || id === tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null);
+    // The bank's own words name the card, where neither the note nor the category names another.
+    const wordsCard = tx => (isCard(tx.cardPaymentDestination) && [tx.minimumCategoryDebt, tx.cardPaymentNoteDestination].every(id => !id || id === tx.cardPaymentDestination)
+      && payingSidePayment(tx)?.reason !== 'card-payment-destination-conflict' ? tx.cardPaymentDestination : null);
     const periods = cycles.map(cycle => {
       const ended = cycle.end < asOf, role = ended ? 'lookback' : 'active';
       const budget = calendarHouseholdBudget(plan, asOf, cycle.start, cycle.end, role, { ...opts, cardCoverageReuse: undefined });
@@ -231,7 +234,7 @@
       for (const [tx, id] of named) if (id) claim(tx, id);
       const payments = [];
       for (const [tx, id] of named) {
-        const savings = fromSavings(tx), found = id || (savings ? null : claim(tx, null)) || categoryCard(tx) || (isCard(payingSidePayment(tx)?.byAmountCard) ? payingSidePayment(tx).byAmountCard : null);
+        const savings = fromSavings(tx), found = id || (savings ? null : claim(tx, null)) || categoryCard(tx) || (isCard(payingSidePayment(tx)?.byAmountCard) ? payingSidePayment(tx).byAmountCard : null) || wordsCard(tx);
         const at = found ? -1 : nameless.findIndex(row => row.date === tx.date && row.cents === cents(tx.amount) && row.savings === savings);
         if (!found && at < 0) continue;
         if (at >= 0) nameless.splice(at, 1);
