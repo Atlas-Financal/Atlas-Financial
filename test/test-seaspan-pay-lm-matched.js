@@ -163,7 +163,9 @@ console.log('6. A bill keeps its exact-amount guard even when LM paired the paym
       confidence: 'confirmed', payingAccount: 'chequing-a', householdObligation: true }],
     extraRules: [{ eventId: 'band', lunchMoneyRecurringIds: [BILL], atlasAccountId: 'chequing-a', direction: 'debit',
       settlesWhen: 'exact-scheduled-amount', settlementFrom: OPT_IN }] });
-  ok(!s.billPaid.includes('band@2026-10-01'), 'an exact-amount bill paired by LM to a $1 payment is not paid', JSON.stringify(s.billPaid));
+  const linked = s.served.liveOverlay.currentPeriodActuals.representedActuals.find(row => row.id === 'band' && row.date === '2026-10-01');
+  ok(linked?.actual === 1 && linked.morePieces === true && linked.paidTie !== true,
+    'an exact bill with a real $1 link keeps the other $79 planned (not paid in full)', JSON.stringify([linked?.actual, linked?.morePieces, linked?.paidTie]));
 }
 
 console.log('7. A rule with its own salary-receipt matcher never takes LM\'s pairing (Codex P2 on #1292)');

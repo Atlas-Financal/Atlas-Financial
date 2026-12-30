@@ -1245,6 +1245,102 @@
                 "confidence": "estimated",
                 "sinkingFund": true,
                 "note": "Owner-requested savings item (Dale, 2026-12-30, lead session). Planning amount and dates set by the owner; tagged estimated until the costs are known."
+            },
+            {
+                "id": "fusion-season-2027",
+                "date": "2027-09-10",
+                "label": "Fusion Season 2027",
+                "amount": 4500,
+                "when": "Sep 2027",
+                "budgetCategory": "sport",
+                "confidence": "estimated",
+                "sinkingFund": true,
+                "savingsFrom": "2027-06-01",
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session): this fall's item once more for 2027, amount and one due day set by the owner; out of sight until June 1, 2027. Tagged estimated until the costs are known."
+            },
+            {
+                "id": "warriors-2027",
+                "date": "2027-09-23",
+                "label": "Logan Warriors Elite Academy 2027",
+                "amount": 895,
+                "when": "Sep 2027",
+                "budgetCategory": "sport",
+                "confidence": "estimated",
+                "sinkingFund": true,
+                "savingsFrom": "2027-06-01",
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session): this fall's item once more for 2027, amount and one due day set by the owner; out of sight until June 1, 2027. Tagged estimated until the costs are known."
+            },
+            {
+                "id": "burrards-logan-team-fee-2027",
+                "date": "2027-10-16",
+                "label": "Logan Burrards team fee 2027",
+                "amount": 405.75,
+                "when": "Oct 2027",
+                "budgetCategory": "sport",
+                "confidence": "estimated",
+                "sinkingFund": true,
+                "savingsFrom": "2027-06-01",
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session): this fall's item once more for 2027, amount and one due day set by the owner; out of sight until June 1, 2027. Tagged estimated until the costs are known."
+            },
+            {
+                "id": "burrards-linden-team-fee-2027",
+                "date": "2027-10-20",
+                "label": "Linden Burrards team fee 2027",
+                "amount": 340,
+                "when": "Oct 2027",
+                "budgetCategory": "sport",
+                "confidence": "estimated",
+                "sinkingFund": true,
+                "savingsFrom": "2027-06-01",
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session): this fall's item once more for 2027, amount and one due day set by the owner; out of sight until June 1, 2027. Tagged estimated until the costs are known."
+            },
+            {
+                "id": "seattle-nov-2027",
+                "date": "2027-11-15",
+                "label": "Seattle November 2027",
+                "amount": 1500,
+                "when": "Nov 2027",
+                "budgetCategory": "travel",
+                "confidence": "estimated",
+                "sinkingFund": true,
+                "savingsFrom": "2027-06-01",
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session): this fall's item once more for 2027, amount and one due day set by the owner; out of sight until June 1, 2027. Tagged estimated until the costs are known."
+            },
+            {
+                "id": "seattle-dec-2027",
+                "date": "2027-12-04",
+                "label": "Seattle December 2027",
+                "amount": 1500,
+                "when": "Dec 2027",
+                "budgetCategory": "travel",
+                "confidence": "estimated",
+                "sinkingFund": true,
+                "savingsFrom": "2027-06-01",
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session): this fall's item once more for 2027, amount and one due day set by the owner; out of sight until June 1, 2027. Tagged estimated until the costs are known."
+            },
+            {
+                "id": "linden-birthday-2027",
+                "date": "2027-12-09",
+                "label": "Linden birthday 2027",
+                "amount": 650,
+                "when": "Dec 2027",
+                "budgetCategory": null,
+                "confidence": "estimated",
+                "sinkingFund": true,
+                "savingsFrom": "2027-06-01",
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session): this fall's item once more for 2027, amount and one due day set by the owner; out of sight until June 1, 2027. Tagged estimated until the costs are known."
+            },
+            {
+                "id": "christmas-2027",
+                "date": "2027-12-25",
+                "label": "Christmas 2027",
+                "amount": 5500,
+                "when": "by Christmas 2027",
+                "budgetCategory": null,
+                "confidence": "estimated",
+                "sinkingFund": true,
+                "savingsFrom": "2027-06-01",
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session): this fall's item once more for 2027, amount and one due day set by the owner; out of sight until June 1, 2027. Tagged estimated until the costs are known."
             }
         ],
         "groups": [
