@@ -53,7 +53,7 @@ async function play(rows, { unpaid = false, restart = false, next = true, spent 
   const press = async (date, save = true) => (await refreshed.refresh(...step(date, 12), 'ok', save)).data;
   await timed.refresh(...step(LAST, 12), 'ok', false);
   out.last = surplus(await press(LAST, false), FIRST);
-  for (const date of [NEXT.start, KNOWN, '2026-10-05', '2026-10-06', '2026-10-08']) {
+  for (const date of [NEXT.start, KNOWN, '2026-10-04', '2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08']) { // each day delivers: the limit counts them
     if (restart && date === KNOWN) { refreshed.restart(); timed.restart(); }
     await timed.timed(...step(date, 0.1), FIRST);
     await timed.refresh(...step(date, 12), 'ok', false); // the timer's server is read by day too

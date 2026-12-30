@@ -11,6 +11,8 @@ const PERIOD = { start: '2026-09-18', end: '2026-10-01' }, WAITS = 'history-clos
 // n days beside the day on which a row missed first on `missed` is let go. Nobody knows what was open: from the last day, and a day more.
 const { addDays } = require('../public/forecast'), LIMIT = require('../scripts/period-open-rows').LIMIT_DAYS;
 const letGo = (missed, n = 0) => addDays(missed, LIMIT + n);
+// The wait counts days that were read: one step on each day from `a` to `b` after `missed`.
+const each = (what, hour, missed, a, b, ...name) => Array.from({ length: Math.max(0, b - a + 1) }, (_, n) => [what, addDays(missed, a + n), hour, ...name]);
 const buy = (cents, date, from = at(date, 8), more = {}) => ({ acct: 'chequing-b', date, cents, from, ...more });
 // A pending 50, gone from the bank list at `gone` and posted under a new, linked id at `back` (or never).
 const hold50 = (date, gone, back) => [buy(5000, date, at(date, 8), { id: 9101, pending: true, plaid: 'P1', until: at(...gone) }),
@@ -53,7 +55,7 @@ const tests = {
       [...before, ['timed', '2026-10-02', 8], ['timed', '2026-10-03', 8]]);
     assert.deepEqual([back.codes.slice(-2), back.amounts], [[WAITS, 'appended'], [1898]]);
     const never = await live(hold50('2026-10-01', ['2026-10-02', 5], LATE),
-      [...before, ['page', '2026-10-02', 12], ['timed', day(-1), 8], ['page', day(-1), 12], ['timed', day(0), 8]]);
+      [...before, ['page', '2026-10-02', 12], ...each('page', 12, '2026-10-02', 1, LIMIT - 2), ['timed', day(-1), 8], ['page', day(-1), 12], ['timed', day(0), 8]]);
     assert.deepEqual([never.codes.slice(-4), never.amounts], [[WAITS, WAITS, WAITS, 'appended'], [1948]]);
     const kept = JSON.stringify(never.closes()), t = at(day(1), 12);
     await never.session.refresh(H.canonical(), H.iso(t), H.snapshot(rowsFor({ rows: () => [GROCERIES, ...hold50('2026-10-01', ['2026-10-02', 5], LATE)] }), t - 600000));
@@ -77,9 +79,9 @@ const tests = {
   async 'after a time without saving nobody can say what the period had shown: no close before the limit is over'() {
     const rows = hold50('2026-10-01', ['2026-10-02', 5], ['2026-10-04', 5]);
     const held = [['page', '2026-09-20', 12], ['saving', false], ...before, ['page', '2026-10-02', 12], ['restart'], ['saving', true]];
-    const page = await live(rows, [...held, ['page', '2026-10-03', 12], ['page', letGo('2026-10-01'), 12], ['page', letGo('2026-10-02'), 12]]);
+    const page = await live(rows, [...held, ...each('page', 12, '2026-10-03', 0, LIMIT)]);
     assert.deepEqual([page.codes.slice(-3), page.amounts], [[WAITS, WAITS, 'appended'], [1898]]);
-    const timed = await live(rows, [...held, ['timed', '2026-10-03', 8], ['timed', letGo('2026-10-01'), 8], ['timed', letGo('2026-10-02'), 8]]);
+    const timed = await live(rows, [...held, ...each('timed', 8, '2026-10-03', 0, LIMIT)]);
     assert.deepEqual([timed.codes.slice(-3), timed.amounts], [[WAITS, WAITS, 'appended'], [1898]]);
   },
   async 'with nothing missing the period closes at the first reading, also when nobody looked on its last day'() {
@@ -106,24 +108,24 @@ const tests = {
       ['page', '2026-10-02', 9, 'two'], ['page', '2026-10-02', 12, 'two'], ['timed', '2026-10-02', 16, 'two']];
     const back = await live(hold50('2026-10-01', ['2026-10-02', 5], ['2026-10-03', 5]), [...steps, ['page', '2026-10-03', 12]]);
     assert.deepEqual([back.codes.slice(-4), back.amounts], [[WAITS, WAITS, WAITS, 'appended'], [1898]]);
-    const never = await live(hold50('2026-10-01', ['2026-10-02', 5]), [...steps, ['timed', letGo('2026-10-02', -1), 8, 'two'], ['timed', letGo('2026-10-02'), 8, 'two']]);
+    const never = await live(hold50('2026-10-01', ['2026-10-02', 5]), [...steps, ...each('timed', 8, '2026-10-02', 1, LIMIT, 'two')]);
     assert.deepEqual([never.codes.slice(-5), never.amounts], [[WAITS, WAITS, WAITS, WAITS, 'appended'], [1948]]);
   },
-  async 'while the shared picture cannot be read no close is saved, to the limit'() {
+  async 'while the shared picture cannot be read no close is saved, and the first one that can be read ends that'() {
     const quiet = [['page', '2026-10-01', 12], ['picture', false], ['page', '2026-10-02', 12], ['timed', '2026-10-02', 16]];
-    const r = await live([], [...quiet, ['timed', letGo('2026-10-01'), 8], ['page', letGo('2026-10-01'), 12], ['page', letGo('2026-10-02'), 12]]);
-    assert.deepEqual([r.codes.slice(-5), r.amounts], [[WAITS, WAITS, WAITS, WAITS, 'appended'], [1948]]);
+    const r = await live([], [...quiet, ...each('page', 12, '2026-10-02', 1, LIMIT + 1)]);
+    assert.deepEqual([[...new Set(r.codes.slice(-LIMIT))], r.amounts], [[WAITS], []]);
     const again = await live([], [...quiet, ['picture', true], ['timed', '2026-10-03', 8]]);
     assert.deepEqual([again.codes.slice(-3), again.amounts], [[WAITS, WAITS, 'appended'], [1948]]);
   },
   async 'a purchase that went missing in the open period is waited for from that day, not again from payday'() {
     // Gone on Sep 30. The page keeps its picture for a day when a purchase disappears, so the first reading that is taken without it is that of Oct 1.
     const r = await live(hold50('2026-09-28', ['2026-09-30', 5]), [['page', '2026-09-29', 12], ['page', '2026-09-30', 12], ['page', '2026-10-01', 13],
-      ['page', letGo('2026-10-01', -1), 12], ['page', letGo('2026-10-01'), 12]]);
+      ...each('page', 12, '2026-10-01', 1, LIMIT)]);
     assert.deepEqual([r.codes.slice(-2), r.amounts], [[WAITS, 'appended'], [1948]]);
     const two = await live(hold50('2026-09-28', ['2026-09-30', 5]), [['page', '2026-09-27', 12, 'two'], ['page', '2026-09-29', 12], ['page', '2026-09-30', 12],
       ['page', '2026-10-01', 13], ['page', '2026-10-01', 20, 'two'],
-      ['page', letGo('2026-10-01', -1), 12, 'two'], ['page', letGo('2026-10-01'), 12, 'two']]);
+      ...each('page', 12, '2026-10-01', 1, LIMIT, 'two')]);
     assert.deepEqual([two.codes.slice(-2), two.amounts], [[WAITS, 'appended'], [1948]], 'nor by another server');
   },
 };

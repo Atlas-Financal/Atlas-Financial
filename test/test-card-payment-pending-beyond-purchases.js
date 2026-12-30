@@ -89,7 +89,7 @@ function read(rows, opts = {}) {
   const posts = extra => payment({ id: 9202, plaid: 'S2', pplaid: 'P2', from: ends, ...extra });
   const unpaid = event => event.kind === 'cardpay' && event.econ.card === 'triangle' && event.econ.due < H.day('2026-10-01');
   // Gone from the list on Oct 3 without a posting that is surely its own: saved at the limit (scripts/period-open-rows.js).
-  const { addDays } = require('../public/forecast'), LET_GO = addDays('2026-10-03', require('../scripts/period-open-rows').LIMIT_DAYS);
+  const { addDays } = require('../public/forecast'), LIMIT = require('../scripts/period-open-rows').LIMIT_DAYS, LET_GO = addDays('2026-10-03', LIMIT);
   const over = [
     // name, saver, the minimum's own payment left out, rows, the period on Oct 1, 2 and 3, the next one on Oct 3, saved, by
     ['minimum open, posts with its old date', 'refresh', unpaid, [waiting(), posts()], [1920, 1920, 1920], 95, 1920, '2026-10-03'],
@@ -104,7 +104,7 @@ function read(rows, opts = {}) {
     const closes = () => shared.rows.map(row => (typeof row.record === 'string' ? JSON.parse(row.record) : row.record).content).filter(content => content.kind === 'closing');
     session.saving = saver === 'refresh';
     for (const [date, hour, hand] of [['2026-09-29', 12, null], ['2026-10-01', 21, hands[0]], ['2026-10-02', 7.5, hands[1]], ['2026-10-03', 12, hands[2]],
-      ...(by > '2026-10-03' ? [[addDays(by, -1), 12, hands[2]], [by, 12, hands[2]]] : [])]) {
+      ...(by > '2026-10-03' ? Array.from({ length: LIMIT }, (_, n) => [addDays('2026-10-04', n), 12, hands[2]]) : [])]) {
       const snapshot = H.snapshot(rows, at(date, hour) - 600000), label = `${name}, ${saver} saver, ${date}`;
       const result = await session.refresh(H.canonical(), H.iso(at(date, hour)), snapshot, 'ok');
       if (hand === null) continue;

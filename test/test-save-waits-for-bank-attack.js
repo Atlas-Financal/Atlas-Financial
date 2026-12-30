@@ -1,0 +1,155 @@
+'use strict';
+/* The tester's eight cases against the design of #2781 (DOT, comment 8216232417 on #2488), by both saves, both servers begun anew on January 2 and 4.
+ * Pay 2,000 a period and 300 of groceries bought in each: 1,700 and 1,700 by hand; every case says what comes off or back.
+ * A row pending on December 31 is gone on January 1 at 5. The refresh at noon misses it that day, so it is given up after LIMIT_DAYS more days of
+ * its account, on January 6 with a limit of 5. Only the bank's own link, or the same ledger row, ends that wait early.
+ * `node test/test-save-waits-for-bank-attack.js [part of a name]` */
+const { test, before, after } = require('node:test'), assert = require('node:assert/strict');
+const { at, row, play, span, ready, close, addDays, H, DEC } = require('./lib/two-savers');
+const Open = require('../scripts/period-open-rows'), LIMIT = Open.LIMIT_DAYS || 5;
+before(ready); after(close);
+
+const DAY = '2026-12-31', GONE = at('2027-01-01', 5), GIVEN_UP = addDays('2027-01-01', LIMIT), LATE = addDays(GIVEN_UP, 1);
+const DAYS = [...span('2026-12-29', '2027-01-10'), '2027-01-14', '2027-01-15', '2027-01-16'], RESTART = ['2027-01-02', '2027-01-04'];
+const buy = (acct, date, amount, more = {}) => row(acct, date, amount, { cat: 'Groceries', payee: 'Invented Grocer', ...more });
+const FOOD = [buy('chequing-b', '2026-12-20', 300), buy('chequing-b', '2027-01-01', 300, { from: at('2027-01-01', 0) })];
+const held = (amount, more = {}, acct = 'chequing-b') => buy(acct, DAY, amount, { id: 9801, pending: true, until: GONE, plaid: 'h1', ...more });
+const posts = (date, amount, day, more = {}, acct = 'chequing-b') => buy(acct, date, amount, { id: 9811, from: at(day, 8), plaid: 'p1', ...more });
+const LINK = { pplaid: 'h1' };
+// December and January as saved by both, and the day of the first refresh that saved December: never before.
+async function saves(rows, want, first, options = {}) {
+  const got = await play([...FOOD, ...rows], { days: DAYS, restart: RESTART, ...options });
+  for (const saver of ['refresh', 'timer']) assert.deepEqual([saver, ...got[saver].slice(1).map(item => (item?.final ? item.amount : 'not saved'))], [saver, ...want]);
+  assert.equal(got.first.refresh, first);
+  assert.ok(got.first.timer >= first, 'the timer saved on ' + got.first.timer);
+  return got;
+}
+const part = process.argv[2] || '', it = (name, run) => test(name, { skip: !name.includes(part) }, run);
+
+it('1. another number, amount and day, no link: December without it, January once, and not before the limit', async () => {
+  await saves([held(100), posts('2027-01-01', 130, '2027-01-02')], [1700, 1570], GIVEN_UP);
+  await saves([held(100), posts('2027-01-01', 130, '2027-01-02', LINK)], [1700, 1570], '2027-01-02');
+  // Posted into December within the wait: 1,700 - 130.
+  await saves([held(100), posts(DAY, 130, '2027-01-04')], [1570, 1700], GIVEN_UP);
+});
+
+it('2. two equal purchases: the one that posts does not speak for the other', async () => {
+  const two = [held(60), held(60, { id: 9802, plaid: 'h2' })], first = posts(DAY, 60, '2027-01-01', LINK);
+  await saves([...two, first], [1640, 1700], GIVEN_UP);
+  await saves([...two, first, posts(DAY, 60, '2027-01-05', { id: 9812, plaid: 'p2', pplaid: 'h2' })], [1580, 1700], '2027-01-05');
+  await saves([...two, posts(DAY, 60, '2027-01-01', { from: GONE })], [1640, 1700], GIVEN_UP);
+});
+
+it('2b. another real purchase, equal in shop and amount, posts first: it is not taken for the one that is missing', async () => {
+  // The first 60 posts on January 5, dated December 31. By hand 1,640 and 1,640; the look-alike taken for it saved December at 1,700, for good.
+  await saves([held(60), posts('2027-01-01', 60, '2027-01-01', { from: GONE }), posts(DAY, 60, '2027-01-05', { id: 9812, plaid: 'p2', ...LINK })], [1640, 1640], '2027-01-05');
+});
+
+it('3. a hotel or fuel hold of 200 that becomes 75', async () => {
+  for (const [name, acct, shop] of [['hotel', 'travelvisa', { payee: 'Invented Hotel' }], ['fuel', 'chequing-b', { cat: 'Fuel', payee: 'Invented Station' }]]) {
+    const hold = held(200, shop, acct), charge = more => posts(DAY, 75, '2027-01-02', { ...shop, ...more }, acct);
+    await saves([hold, charge()], [1625, 1700], GIVEN_UP);
+    await saves([hold, charge(LINK)], [1625, 1700], '2027-01-02');
+    if (name === 'hotel') // Released first, and the charge comes days later. The release is no proof that nothing posts.
+      await saves([hold, held(-200, { ...shop, id: 9803, plaid: 'h3' }, acct), posts(DAY, 75, '2027-01-04', shop, acct)], [1625, 1700], GIVEN_UP);
+  }
+});
+
+it('4. the feed of a card stops for a week: its days do not count, whatever the other accounts deliver', async () => {
+  const stopped = date => (date > DAY && date < '2027-01-08' ? { travelvisa: at(DAY, 20) } : {});
+  const until = { until: at('2027-01-08', 5) };
+  await saves([held(90, until, 'travelvisa'), posts(DAY, 90, '2027-01-08', LINK, 'travelvisa')], [1610, 1700], '2027-01-08', { accounts: stopped });
+});
+
+it('5. an account that no longer delivers keeps the period unsaved, and the log says so', async () => {
+  const got = await play([...FOOD, held(40, { until: undefined }, 'travelvisa')], { days: DAYS, restart: RESTART, accounts: date => (date > DAY ? { travelvisa: at(DAY, 20) } : {}) });
+  // After the next payday a refresh keeps a provisional record, as before, and never a final one.
+  assert.deepEqual([got.refresh[1]?.final || false, got.timer[1]?.final || false], [false, false]);
+  assert.ok([got.notes.refresh['2027-01-10'], got.notes.timer['2027-01-10']].includes(Open.NOTES.overdue), JSON.stringify(got.notes));
+});
+
+it('6. a refund still pending never raises a saved figure', async () => {
+  // 100 bought on December 30: 1,600. The 100 back is January's, 1,800, once.
+  const bought = buy('chequing-b', '2026-12-30', 100), back = held(-100);
+  await saves([bought, back, posts('2027-01-02', -100, '2027-01-02', LINK)], [1600, 1800], '2027-01-02');
+  await saves([bought, back], [1600, 1700], GIVEN_UP);
+  await saves([bought, back, posts(DAY, -100, LATE, LINK)], [1600, 1700], GIVEN_UP);
+});
+
+it('7. pay still pending on the last day counts where it posts', async () => {
+  const pay = { cat: 'Payroll', payee: 'Invented Buyer' };
+  await saves([held(-500, pay, 'chequing-a'), posts('2027-01-01', -500, '2027-01-01', { ...pay, ...LINK, from: GONE }, 'chequing-a')], [1700, 2200], '2027-01-01');
+});
+
+it('8. what no wait can know: the bank moves a posted row into the saved period. The record stays as it was', async () => {
+  // By hand 1,610 and 1,700 at the end; saved before the bank changed its mind, 1,700 and then 1,700. Named, not cured.
+  const debit = buy('chequing-b', '2027-01-01', 90, { id: 9820, from: at('2027-01-01', 1), until: at('2027-01-05', 5), plaid: 'q' });
+  await saves([debit, { ...debit, date: DAY, from: at('2027-01-05', 5), until: undefined }], [1700, 1700], '2027-01-01');
+});
+
+// The list itself. A reading: the account's own sync day, and what it lists.
+const reading = (checked, day, refs = [], more = {}) => ({ checkedAt: checked + 'Z', listStart: DEC.start, asOf: checked.slice(0, 10), synced: new Map([['a', day], ['b', checked.slice(0, 10)]]), present: new Set(),
+  rows: refs.map(ref => ({ ref, account: 'a', date: DAY, amount: 60 })), ...more });
+const after31 = () => Open.advance(null, reading('2026-12-31T20:00:00', DAY, ['x']), DEC);
+const run = (list, ...readings) => readings.reduce((known, next) => Open.advance(known, next, DEC), list), days = list => list.rows[0].days;
+
+it('a day of an account counts once, only when it delivered, only from a whole reading, and only after the first without the row', () => {
+  let list = run(after31(), reading('2027-01-01T20:00:00', '2027-01-01'));
+  assert.deepEqual([list.rows[0].since, days(list)], ['2027-01-01', []]);
+  list = run(list, reading('2027-01-02T10:00:00', '2027-01-02'), reading('2027-01-02T12:00:00', '2027-01-02'), reading('2027-01-02T20:00:00', '2027-01-02'));
+  assert.deepEqual(days(list), ['2027-01-02'], 'three readings of one day');
+  list = run(list, reading('2027-01-03T20:00:00', '2027-01-02'), reading('2027-01-04T20:00:00', '2027-01-02'));
+  assert.deepEqual(days(list), ['2027-01-02'], 'the other account delivered, this one did not');
+  list = run(list, reading('2027-01-05T20:00:00', '2027-01-05', [], { listStart: null }), reading('2027-01-06T20:00:00', undefined), reading('2027-01-07T20:00:00', null));
+  assert.deepEqual(days(list), ['2027-01-02'], 'cut short, and an account whose sync nobody can say');
+  assert.equal(Open.judge(list, reading('2027-01-20T20:00:00', '2027-01-02'), DEC).waits, true, 'weeks without a delivery');
+  list = run(list, reading('2027-01-08T20:00:00', '2027-01-08'));
+  assert.deepEqual(days(list), ['2027-01-02', '2027-01-08']);
+  // Listed again: it begins anew.
+  list = run(list, reading('2027-01-09T20:00:00', '2027-01-09', ['x']), reading('2027-01-10T20:00:00', '2027-01-10'));
+  assert.deepEqual([list.rows[0].since, days(list)], ['2027-01-10', []]);
+});
+
+it('two servers count together, no day twice', () => {
+  const first = run(after31(), reading('2027-01-01T20:00:00', '2027-01-01'), reading('2027-01-02T20:00:00', '2027-01-02'), reading('2027-01-03T20:00:00', '2027-01-03'));
+  const second = run(after31(), reading('2027-01-02T09:00:00', '2027-01-02'), reading('2027-01-03T09:00:00', '2027-01-03'), reading('2027-01-04T09:00:00', '2027-01-04'));
+  for (const both of [Open.join(first, second), Open.join(second, first)]) assert.deepEqual([both.rows[0].since, days(both)], ['2027-01-01', ['2027-01-02', '2027-01-03', '2027-01-04']]);
+  // One of them saw it listed after the other had missed it: it is there.
+  const seen = Open.advance(first, reading('2027-01-04T20:00:00', '2027-01-04', ['x']), DEC);
+  for (const both of [Open.join(first, seen), Open.join(seen, first)]) assert.equal(both.rows[0].gone, undefined);
+});
+
+it('a row that only the other server knew counts the days of this one too, and a reading taken twice changes nothing', () => {
+  const other = run(after31(), reading('2027-01-01T20:00:00', '2027-01-01')), own = reading('2027-01-02T20:00:00', '2027-01-02');
+  const mine = run(null, reading('2027-01-01T21:00:00', '2027-01-01'), own), both = Open.advance(Open.join(other, mine), own, DEC);
+  assert.deepEqual([both.rows[0].since, days(both)], ['2027-01-01', ['2027-01-02']]);
+  assert.deepEqual(Open.advance(both, own, DEC), both);
+  // An older reading that still lists it, or lacks it, takes nothing back.
+  assert.deepEqual(Open.advance(both, reading('2026-12-31T19:00:00', DAY, ['x']), DEC), both);
+  assert.deepEqual(Open.advance(both, reading('2026-12-31T19:00:00', DAY), DEC), both);
+});
+
+it('nobody read the last day or payday: the wait counts days on which every account that delivers did', () => {
+  let list = run(null, reading('2027-01-03T20:00:00', '2027-01-03'));
+  for (const day of span('2027-01-04', addDays('2027-01-03', LIMIT - 1))) list = run(list, reading(day + 'T20:00:00', day));
+  const last = addDays('2027-01-03', LIMIT);
+  assert.equal(Open.judge(run(list, reading(last + 'T20:00:00', '2027-01-04')), reading(last + 'T20:00:00', '2027-01-04'), DEC).waits, true, 'one account did not');
+  assert.equal(Open.judge(run(list, reading(last + 'T20:00:00', last)), reading(last + 'T20:00:00', last), DEC).waits, false);
+});
+
+it('the list keeps what a period was saved without: reference, day and amount, and nothing changes it', () => {
+  const gone = { ref: 'x', account: 'a', date: DAY, amount: 60, listed: '2026-12-31T20:00:00Z', gone: '2027-01-01T20:00:00Z', since: '2027-01-01', days: ['2027-01-02'] };
+  const list = Open.finish({ end: DEC.end, at: '2027-01-07T20:00:00Z', seen: true, rows: [gone, { ...gone, ref: 'y', done: '2027-01-02T20:00:00Z' }] });
+  assert.deepEqual(list, { end: DEC.end, final: true, rows: [{ ref: 'x', account: 'a', date: DAY, amount: 60, gone: gone.gone }] });
+  assert.equal(Open.advance(list, reading('2027-01-09T20:00:00', '2027-01-09'), DEC), list);
+  assert.equal(Open.join(list, { end: DEC.end, at: '2027-01-08T20:00:00Z', rows: [] }), list);
+});
+
+it('and the kept picture of the server has it, also periods later, and the page never gets it', async () => {
+  const got = await play([...FOOD, held(60)], { days: [...DAYS, '2027-01-29', '2027-02-12', '2027-02-13'], restart: RESTART });
+  for (const server of [got.servers.refresh, got.servers.timer]) {
+    const picture = server.mem.exportClear(), list = picture.openRows.find(item => item.end === DEC.end);
+    assert.deepEqual([list.final, list.rows.map(item => [item.account, item.date, item.amount])], [true, [['chequing-b', DAY, 60]]]);
+    assert.ok(!JSON.stringify(picture.data).includes('openRows'));
+  }
+});

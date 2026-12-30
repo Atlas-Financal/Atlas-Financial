@@ -71,6 +71,11 @@ function household(rows = base) {
   return { save, refresh, saved, restart: () => session.restart() };
 }
 
+// The days between the first reading without a row and the one that lets it go, each read once: only such days count.
+async function pass(s, missed) {
+  for (let n = 1; n < LIMIT; n++) await s.refresh(addDays(missed, n), 9, [], false);
+}
+
 async function opening(rows) {
   const s = household(rows);
   await s.refresh('2026-10-01', 20, [], false);
@@ -153,6 +158,7 @@ const cases = {
         pending: true, plaid: 'H1', until: at('2026-10-02', 5),
       })]);
       await wait(s, 'refresh', '2026-10-02', 12.1, []);
+      await pass(s, '2026-10-02');
       await wait(s, writer, dayBefore('2026-10-02'), 12.1, []);
       await recover(s, writer, letGo('2026-10-02'), 12.1);
     }
@@ -228,6 +234,7 @@ const cases = {
       // The transfer never posted: gone since Oct 5, it is waited for to the limit.
       await s.refresh('2026-10-05', 12.2, [9204], false);
       await wait(s, writer, '2026-10-05', 16.1, []);
+      await pass(s, '2026-10-05');
       await wait(s, writer, dayBefore('2026-10-05'), 12.3, []);
       await recover(s, writer, letGo('2026-10-05'), 12.3, [], [1115, 1653, 'complete-at-capture']);
     }
@@ -250,6 +257,7 @@ const cases = {
       const s = await opening([...sentBase, sentRow(at('2026-10-02', 8))]);
       await wait(s, 'refresh', '2026-10-02', 12.1, []); // a refresh notes the first miss; the timed save only asks
       s.restart();
+      await pass(s, '2026-10-02');
       await wait(s, writer, dayBefore('2026-10-02'), 12.1, []);
       await recover(s, writer, letGo('2026-10-02'), 12.1, [], [940, 1828, 'complete-at-capture']);
     }
@@ -259,23 +267,23 @@ const cases = {
       const s = await opening([...sentBase, sentRow(at('2026-10-05', 7))]);
       await wait(s, 'refresh', '2026-10-05', 8, []);
       s.restart();
+      await pass(s, '2026-10-05');
       await wait(s, writer, letGo('2026-10-05'), 8.1, [], { 'chequing-a': [dayBefore('2026-10-05'), 7.8] });
       await recover(s, writer, letGo('2026-10-05'), 12.1, [], [940, 1828, 'complete-at-capture']);
     }
   },
-  async 'a timed reading under another household account waits the limit for what it cannot know'() {
+  async 'a timed reading under another household account never saves what it cannot know'() {
     // 940 by hand without the 200 sent on the last day, 740 with it; the other account's first reading lacks it.
     const sent = { ...sentRow(at('2026-10-02', 8)), cents: 20000, cat: 'Groceries' };
     const posted = { ...sent, id: 9502, from: at('2026-10-04', 8), until: undefined, pending: false, plaid: 'S6', pplaid: 'H6' };
-    for (const [rows, want] of [[[sent, posted], [740, 2028]], [[sent], [940, 1828]]]) {
+    for (const rows of [[sent, posted], [sent]]) {
       const s = household([...sentBase, ...rows]);
       await s.refresh('2026-09-30', 12);
       await s.refresh('2026-10-01', 21);
       assert.equal(await s.save('timer', '2026-10-02', 12.1, [], undefined, 999999), WAITS);
       assert.deepEqual(s.saved(), []);
-      assert.equal(await s.save('timer', letGo(PERIOD.end), 12.1, [], undefined, 999999), WAITS);
-      assert.equal(await s.save('timer', letGo('2026-10-02'), 12.1, [], undefined, 999999), 'appended');
-      assert.deepEqual(s.saved(), [[...want, 'complete-at-capture']]);
+      for (let n = 1; n <= LIMIT; n++) assert.equal(await s.save('timer', addDays('2026-10-02', n), 12.1, [], undefined, 999999), WAITS);
+      assert.deepEqual(s.saved(), []);
     }
   },
   async 'a sent transfer gone from the list is waited for in any category'() {
@@ -295,6 +303,7 @@ const cases = {
           s.restart();
           if (back === '2026-10-03') await recover(s, writer, back, 12.1, [], [...want, 'complete-at-capture']);
           else {
+            await pass(s, '2026-10-02');
             await wait(s, writer, dayBefore('2026-10-02'), 12.1, []);
             await recover(s, writer, letGo('2026-10-02'), 12.1, [], [...want, 'complete-at-capture']);
             await s.refresh(late, 12.1);
@@ -318,6 +327,7 @@ const cases = {
         if (name !== 'next period') {
           await wait(s, writer, '2026-10-02', 12.1, []);
           await wait(s, 'refresh', '2026-10-03', 12.1, []);
+          await pass(s, '2026-10-03');
           await wait(s, writer, dayBefore('2026-10-03'), 12.1, []);
         }
         await recover(s, writer, name === 'next period' ? '2026-10-02' : letGo('2026-10-03'), 12.1, [], [940, 1828, 'complete-at-capture']);

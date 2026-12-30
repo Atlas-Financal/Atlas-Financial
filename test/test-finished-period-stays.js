@@ -47,7 +47,8 @@ const shown = (page, start) => {
 };
 
 // The server of Dec 21 starts without a kept picture, so nobody can say what was pending when the period ended: it is saved once the limit has passed.
-const SAVED = require('../public/forecast').addDays('2026-12-17', require('../scripts/period-open-rows').LIMIT_DAYS + 1);
+const { addDays } = require('../public/forecast'), LIMIT = require('../scripts/period-open-rows').LIMIT_DAYS, SAVED = addDays('2026-12-21', LIMIT);
+const WAITING = Array.from({ length: LIMIT - 1 }, (_, n) => [addDays('2026-12-22', n)]); // the wait counts days that were read
 
 test('a finished period shows the same figures past its second and third payday, warm and after a restart', async () => {
   const feed = await Atlas.World.provider(), store = Atlas.archive(), first = {}, wrong = [];
@@ -55,7 +56,7 @@ test('a finished period shows the same figures past its second and third payday,
   const same = (now, expected, what) => { try { assert.deepEqual(now, expected, what); } catch (error) { wrong.push(error.message); } };
   let server = Atlas.server(feed.base, store);
   try {
-    for (const [day, restart] of [['2026-11-19'], ['2026-11-21'], ['2026-12-04'], ['2026-12-21', true], [SAVED], ['2027-01-01'], ['2027-01-15', true]]) {
+    for (const [day, restart] of [['2026-11-19'], ['2026-11-21'], ['2026-12-04'], ['2026-12-21', true], ...WAITING, [SAVED], ['2027-01-01'], ['2027-01-15', true]]) {
       if (restart) {
         server = Atlas.server(feed.base, store);
         for (const [start, seen] of Object.entries(first)) Object.assign(seen, AGAIN[start]);

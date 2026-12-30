@@ -28,10 +28,20 @@ const saved = session => PERIODS.map(period => {
 
 /* Plays `rows` over `days`. Each day the household's page is refreshed at noon (`visits`: which days; the timer's server too), and just after midnight the
  * timer tries the period that ended last. Returns for both savers what December and January are saved with, the day December was first saved,
- * the page's own December figure per day, what the timer's log said, and the notes of both logs per day. `restart`: days on which both servers start anew. */
-async function play(rows, { days, visits = () => true, timerVisits = visits, restart = [], synced } = {}) {
+ * the page's own December figure per day, what the timer's log said, and the notes of both logs per day. `restart`: days on which both servers start anew.
+ * `accounts`: accounts that stopped delivering. `mode`: how the bank answers the refresh of a day (test/lib/refresh-household/driver.js). */
+async function play(rows, { days, visits = () => true, timerVisits = visits, restart = [], synced, accounts, mode = () => 'ok' } = {}) {
   const all = rowsFor({ rows: () => [...PAY, ...rows], drop: () => true }), refreshed = driver.session(), timed = driver.session();
-  const step = (date, hour) => { const now = at(date, hour); return [canonical(), H.iso(now), H.snapshot(all, synced ? Math.min(now - 60000, synced(date, hour)) : now - 60000)]; };
+  const step = (date, hour) => {
+    const now = at(date, hour), bank = H.snapshot(all, synced ? Math.min(now - 60000, synced(date, hour)) : now - 60000);
+    // Accounts with a last sync of their own: { account: time }, and what they have shown until then.
+    for (const [acct, last] of Object.entries(accounts?.(date, hour) || {})) {
+      const id = H.ACCT[acct], old = H.snapshot(all, last), own = bank.accounts.findIndex(row => row.id === id);
+      bank.accounts[own] = old.accounts.find(row => row.id === id);
+      bank.transactions = [...bank.transactions.filter(row => row.plaid_account_id !== id), ...old.transactions.filter(row => row.plaid_account_id === id)];
+    }
+    return [canonical(), H.iso(now), bank];
+  };
   const page = {}, first = {}, said = {}, notes = { refresh: {}, timer: {} };
   const note = (saver, session, date) => { if (!first[saver] && saved(session)[1]?.final) first[saver] = date; };
   for (const date of days) {
@@ -39,15 +49,15 @@ async function play(rows, { days, visits = () => true, timerVisits = visits, res
     const ended = PERIODS.filter(period => period.end < date).at(-1);
     if (ended) { said[date] = await timed.timed(...step(date, 0.1), ended); notes.timer[date] = timed.notes.at(-1); }
     note('timer', timed, date);
-    if (timerVisits(date)) await timed.refresh(...step(date, 12), 'ok', false);
+    if (timerVisits(date)) await timed.refresh(...step(date, 12), mode(date), false);
     if (visits(date)) {
-      const { data, cap } = await refreshed.refresh(...step(date, 12), 'ok', true);
+      const { data, cap } = await refreshed.refresh(...step(date, 12), mode(date), true);
       notes.refresh[date] = cap.at(-1)?.note || null;
       page[date] = driver.advise(data).payPeriodViews.find(view => view.start === DEC.start)?.stackSummary?.surplus?.amount ?? null;
     }
     note('refresh', refreshed, date);
   }
-  return { refresh: saved(refreshed), timer: saved(timed), first, page, said, notes };
+  return { refresh: saved(refreshed), timer: saved(timed), first, page, said, notes, servers: { refresh: refreshed, timer: timed } };
 }
 const span = (from, to) => { const out = []; for (let day = from; day <= to; day = addDays(day, 1)) out.push(day); return out; };
 // A first throwaway reading loads the engine.

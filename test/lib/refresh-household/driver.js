@@ -82,7 +82,9 @@ module.exports=function createDriver(root,{identity}){
       if(shared.picture)mem.restoreClear(JSON.parse(shared.picture.record).picture); }
     boot();
     async function drainCapture(){ const out=[];for(const c of capt.splice(0)){ // production throttle is per day; run the last offer of each reading
-        out.push(await Capture.runWorker({canonical:c.canonical,payload:c.evidence.payload,priorPostedBillReceipts:c.evidence.postedBillReceipts,transferPeriods:c.transferPeriods,closeWaits:c.closeWaits,env:env(),now:()=>new Date(now+60000),open,readShared}));}
+        const said=await Capture.runWorker({canonical:c.canonical,payload:c.evidence.payload,priorPostedBillReceipts:c.evidence.postedBillReceipts,transferPeriods:c.transferPeriods,closeWaits:c.closeWaits,env:env(),now:()=>new Date(now+60000),open,readShared});out.push(said);
+        // As the server does (server-live-refresh.js onFinalCloses).
+        if(c.closeWaits?.known?.scope&&Array.isArray(said.finalCloseEnds))mem.finishCloseChecks(c.closeWaits.known.scope,said.finalCloseEnds);}
       await Promise.all(savePending.splice(0));return out;}
     async function history(data){const h=HRead.create({env:env(),openStore:open,clock:()=>now,log(){}});h.withHistory(data);for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));}
       return h.withHistory(data);}

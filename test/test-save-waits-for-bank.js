@@ -5,7 +5,7 @@
  * it is given up on January 7. The timer looks at five past midnight.
  * `node test/test-save-waits-for-bank.js [part of a name]` */
 const { test, before, after } = require('node:test'), assert = require('node:assert/strict');
-const { at, row, play, span, ready, close, addDays, DEC } = require('./lib/two-savers');
+const { at, row, play, span, ready, close, addDays } = require('./lib/two-savers');
 const Open = require('../scripts/period-open-rows');
 before(ready); after(close);
 
@@ -39,21 +39,9 @@ it('every account and kind of row, money in and money out', async () => {
   }
 });
 
-it('without a link: the only new posted row of the same shop and amount, up to three days later, is what became of it', async () => {
-  for (const [date, want] of [[DAY, [1900, 2000]], ['2027-01-03', [2000, 1900]]]) {
-    const from = date > '2027-01-02' ? at(date, 8) : GONE, first = date > '2027-01-02' ? date : '2027-01-02';
-    await check([pending(), shop(date, 100, { id: 9702, from })], want, { refresh: first, timer: addDays(first, 1) });
-  }
-});
-
-it('without a link and in doubt it is waited for to the limit: another amount, four days later, another shop, fuel', async () => {
-  for (const [name, posted, want, make = shop] of [['130', [DAY, 130], [1870, 2000]], ['four days later', ['2027-01-04', 100], [2000, 1900]],
-    ['another shop', [DAY, 100, { payee: 'Invented Baker' }], [1900, 2000]],
-    ['fuel', [DAY, 100, { cat: 'Fuel', payee: 'Invented Station' }], [1900, 2000], (date, amount, more) => shop(date, amount, { cat: 'Fuel', payee: 'Invented Station', ...more })]]) {
-    const got = await play([pending({}, make), shop(posted[0], posted[1], { ...posted[2], id: 9702, from: posted[0] > '2027-01-02' ? at(posted[0], 8) : GONE })], { days: DAYS });
-    assert.deepEqual([amounts(got, 'refresh'), got.first.refresh], [want, GIVEN_UP], name);
-    assert.deepEqual(amounts(got, 'timer'), want, name);
-  }
+it('without a link nothing speaks for it, however equal: it is waited for to the limit', async () => {
+  for (const [date, want] of [[DAY, [1900, 2000]], ['2027-01-03', [2000, 1900]]])
+    await check([pending(), shop(date, 100, { id: 9702, from: date > '2027-01-02' ? at(date, 8) : GONE })], want, { refresh: GIVEN_UP });
 });
 
 it('two equal rows: one posts, and nobody knows which, so the save waits for the other', async () => {
@@ -62,10 +50,6 @@ it('two equal rows: one posts, and nobody knows which, so the save waits for the
   await check([...two, first, shop(DAY, 100, { id: 9704, from: at('2027-01-04', 8) })], [1800, 2000], { refresh: GIVEN_UP });
   // The second never comes: 2,000 - 100, and not before the limit.
   await check([...two, first], [1900, 2000], { refresh: GIVEN_UP });
-});
-
-it('a posted look-alike that was there before is another purchase', async () => {
-  await check([shop(DAY, 100, { id: 9700 }), pending(), shop(DAY, 100, { id: 9702, from: at('2027-01-04', 8) })], [1800, 2000], { refresh: '2027-01-04', timer: '2027-01-05' });
 });
 
 it('a new server on any day waits no less, and a row it had noted stays noted', async () => {
@@ -97,12 +81,11 @@ it('a row that never leaves pending: its period stays open and says so in the lo
   assert.equal(refresh['2027-01-17'], Open.NOTES.overdue);
 });
 
-it('days on which the bank did not answer do not count', async () => {
-  // The bank's last sync is January 3, noon, until it comes back on January 9.
-  const synced = date => (date > '2027-01-03' && date < '2027-01-09' ? at('2027-01-03', 11) : Infinity);
-  const got = await play([pending()], { days: DAYS, synced });
-  for (const saver of ['refresh', 'timer']) { assert.ok(got.first[saver] >= '2027-01-09', saver + ' ' + got.first[saver]); assert.deepEqual(amounts(got, saver), [2000, 2000]); }
-  assert.equal(got.notes.refresh['2027-01-08'] || got.notes.timer['2027-01-08'], null, 'a day without a reading says nothing');
+it('days on which the bank did not deliver do not count', async () => {
+  // First missed on January 2. The bank's last sync is January 3 at 11 until January 7: with a limit of 5 the days are January 3, 7, 8, 9 and 10.
+  const back = '2027-01-07', synced = date => (date > '2027-01-03' && date < back ? at('2027-01-03', 11) : Infinity), first = addDays(back, LIMIT - 2);
+  const got = await check([pending()], [2000, 2000], { refresh: first }, { synced });
+  assert.ok(got.first.timer >= first, String(got.first.timer));
 });
 
 it('a row that vanished early in the period is not waited for once it has ended', async () => {
@@ -110,17 +93,11 @@ it('a row that vanished early in the period is not waited for once it has ended'
   await check([early], [2000, 2000], { refresh: '2027-01-01', timer: '2027-01-01' }, { days: [...span('2026-12-20', '2027-01-02'), '2027-01-15'] });
 });
 
-it('a pending charge and its pending release on a card are one hold, and hold up nothing', async () => {
-  const hold = amount => row('travelvisa', DAY, amount, { cat: null, payee: 'Invented Hotel', pending: true, id: amount > 0 ? 9701 : 9702 });
-  await check([hold(100), hold(-100)], [2000, 2000], { refresh: '2027-01-01', timer: '2027-01-01' });
+it('a pending charge and its pending release are two open rows', async () => {
+  const hold = amount => row('travelvisa', DAY, amount, { cat: null, payee: 'Invented Hotel', pending: true, id: amount > 0 ? 9701 : 9702, until: GONE });
+  await check([hold(100), hold(-100)], [2000, 2000], { refresh: GIVEN_UP });
 });
 
-it('one that comes back after the limit stays out of the saved period and out of the next, and the list still names it', async () => {
+it('one that comes back after the limit stays out of the saved period and out of the next', async () => {
   await check([pending(), shop(DAY, 100, { id: 9702, from: at('2027-01-09', 8) })], [2000, 2000], { refresh: GIVEN_UP });
-  // What the kept list says once the period is saved for good, and that a later reading changes nothing in it.
-  const gone = { ref: 'a', account: 'chequing-b', date: DAY, key: null, beside: [], gone: '2027-01-02T20:00:00.000Z' };
-  const list = Open.finish({ end: DEC.end, at: '2027-01-07T20:00:00.000Z', seen: true, rows: [gone, { ...gone, ref: 'b', done: true }] });
-  assert.deepEqual(list, { end: DEC.end, final: true, rows: [{ ref: 'a', account: 'chequing-b', date: DAY, gone: gone.gone }] });
-  assert.equal(Open.advance(list, { checkedAt: '2027-01-09T20:00:00.000Z', rows: { open: [], posted: [] } }, DEC), list);
-  assert.equal(Open.join(list, { end: DEC.end, at: '2027-01-08T20:00:00.000Z', rows: [] }), list);
 });

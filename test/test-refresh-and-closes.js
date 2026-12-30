@@ -110,8 +110,10 @@ const tests = {
   },
   async 'a cancelled hold delays that close to the limit and no longer'() {
     const r = await play(driver, cases.goneForGood);
-    assert.deepEqual(r.slice(2).map(x => [x.close, x.period('2026-09-18').surplus]),
+    const said = r.slice(2).map(x => [x.close, x.period('2026-09-18').surplus]);
+    assert.deepEqual([said[0], said.at(-2), said.at(-1)],
       [['history-closing-incomplete', 1898], ['history-closing-incomplete', 1948], ['appended', 1948]]); // the page lets go after its three days, as before
+    assert.ok(said.slice(0, -1).every(([close]) => close === 'history-closing-incomplete'));
   },
   async 'a payment marked otherwise after its period ended changes nothing there, nor what the next period carries'() {
     // 3100 - 250 - 820 - (40 sent to one card + 10 + 60) = 1920. The next period: 95 while it runs, 885 with nothing spent.

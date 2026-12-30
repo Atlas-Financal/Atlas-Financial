@@ -463,12 +463,12 @@ function closeReading(data) {
   }
   return { start: reading.start, asOf: reading.asOf, present: reading.present, checkedAt, synced,
     windowStart: whole ? window.startDate : null, listStart: listed ? window.startDate : null,
-    rows: OpenRows.seen(data) };
+    rows: OpenRows.listed(data) };
 }
 
 function wholeForClose(period, current) {
   return !!current?.windowStart && current.windowStart <= period.start
-    && !current.rows.open.some(row => row.date >= period.start && row.date <= period.end);
+    && !current.rows.some(row => row.date >= period.start && row.date <= period.end);
 }
 
 function shownPosted(data, period) {
@@ -587,14 +587,14 @@ function openJudged({ period, openRows }, current, stored, scope) {
   const list = OpenRows.advance(openList(period, pictures, openRows), current, period);
   // A shared picture that cannot be read: what another server saw is not known, so nobody can say that nothing went unseen.
   const unread = stored && !stored.data;
-  return { ...OpenRows.judge(unread && list ? { ...list, seen: false } : list, current, period), list };
+  return { ...OpenRows.judge(unread && list && !list.final ? { ...list, seen: false } : list, current, period), list };
 }
 
 function olderCloseGap({ older, current, known }, stored) {
   if (!older) return undefined;
   const pictures = stored?.data && inCloseScope(stored, known.scope) ? [stored] : [];
   const check = purchaseCheck(older.period, pictures, older.purchaseCheck), open = openJudged(older, current, stored, known.scope);
-  if (!check?.posted?.length && !open.list?.rows.some(row => !row.done)) return undefined;
+  if (!check?.posted?.length && !OpenRows.undecided(open.list)) return undefined;
   return (stored && !stored.data) || (check?.posted?.length && postedLacks(older.period, check, current)) || open.waitsForMissing ? 'lost' : false;
 }
 // Kept with a picture: what the close of its period, and of the one before it, will be asked for, with all that the
@@ -634,7 +634,7 @@ function joinClosedPeriods(picture, earlier, timed = []) {
   const openRows = [{ start: own.start, end: own.end }, latest, older].filter(Boolean).map(period => {
     const [mine, theirs] = [picture.openRows, timed].map(lists => lists?.find(row => row.end === period.end));
     return OpenRows.advance(openList(period, peers, OpenRows.join(mine, theirs)), current, period);
-  }).filter(list => list && (list.rows.length || list.seen || list.final));
+  }).filter(list => list && (list.rows.length || list.seen || list.since || list.final));
   // A sent transfer gone from the list is missing for the page too: it keeps the period's last reading, or a dash.
   const sent = latest && own.asOf <= Forecast.addDays(latest.end, CLOSE_WAIT_DAYS)
     ? (purchaseChecks.find(check => check.end === latest.end)?.posted || [])
@@ -643,8 +643,11 @@ function joinClosedPeriods(picture, earlier, timed = []) {
   picture.data.liveOverlay = { ...overlay, ...(missing || purchaseChecks.length || lostPosted.size || Object.keys({ ...dated, ...lost }).length
     ? { closedPeriods: { ...dated, lost, ...(missing ? { missing } : {}),
       ...(lostPosted.size ? { lostPosted: [...lostPosted.values()] } : {}), ...(purchaseChecks.length ? { purchaseChecks } : {}) } } : {}) };
-  // Beside the data, not in it: only the two saves ask for it, so the page never gets it.
-  if (openRows.length) picture.openRows = openRows;
+  // Beside the data, not in it: only the two saves ask for it, so the page never gets it. What older periods were saved without stays too.
+  const ends = new Set(openRows.map(list => list.end)), saved = new Map([...timed, ...[picture, ...peers].flatMap(entry => entry.openRows || [])]
+    .filter(list => list.final && list.rows.length && !ends.has(list.end)).map(list => [list.end, list]));
+  const lists = [...openRows, ...[...saved.values()].sort((a, b) => (a.end < b.end ? 1 : -1))].slice(0, OpenRows.KEPT_PERIODS);
+  if (lists.length) picture.openRows = lists;
 }
 
 // LANE-B6: the pay period a reading belongs to (Forecast's own cycle at its budget as-of), or null when unknown.
@@ -991,7 +994,7 @@ function create() {
         period, scope, purchaseCheck: purchaseCheck(period, pictures), openRows: openList(period, pictures, timedOpen(scope, period)) };
       const prior = endedBefore(data, period.start);
       const older = prior && { period: prior, purchaseCheck: purchaseCheck(prior, pictures), openRows: openList(prior, pictures, timedOpen(scope, prior)) };
-      const ready = [known, older].filter(row => (row?.purchaseCheck?.posted?.length || row?.openRows?.rows.some(item => !item.done))
+      const ready = [known, older].filter(row => (row?.purchaseCheck?.posted?.length || OpenRows.undecided(row?.openRows))
         && wholeForClose(row.period, current) && !postedLacks(row.period, row.purchaseCheck, current) && !openJudged(row, current).waits)
         .map(row => row.period.end).join(',');
       return { current, known, older, ready };
