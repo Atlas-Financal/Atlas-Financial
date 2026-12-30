@@ -49,8 +49,9 @@ const record = project(capture(input({ day: '2030-02-16', kind: 'closing', perio
 const saved = await selected(unavailable, [record]);
 assert.equal(saved.view.capturedClose.source, 'period-history');
 assert.equal(saved.view.savedHistoryUnavailable, undefined);
-const savedSpend = /data-source="budgetHold">\$12\.34<\/span>/; // The waterfall displays the captured Budget hold to the cent.
+const savedSpend = /data-source="budgetHold">\$12<\/span>/; // The waterfall prints the captured Budget hold, 12.34, in whole dollars.
 assert.match(saved.printed, savedSpend);
+assert.equal(saved.view.budgetHold, 12.34);
 
 // A stale unavailable marker can coexist with a captured close at the display boundary.
 const marked = await selected(unavailable, [record], { ...F, recommend(...args) {
@@ -61,6 +62,7 @@ const marked = await selected(unavailable, [record], { ...F, recommend(...args) 
 assert.equal(marked.view.savedHistoryUnavailable.reason, unavailable.reason);
 assert.equal(marked.view.capturedClose?.source, 'period-history');
 assert.match(marked.printed, savedSpend);
+assert.equal(marked.view.budgetHold, 12.34);
 
 console.log('\n=== the archive reader states the failure on the served document ===');
 {

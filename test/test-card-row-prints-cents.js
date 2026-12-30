@@ -1,5 +1,6 @@
 'use strict';
-// A card's row prints the paid / total pair the head and the dropdown print, cents included (amendment 3.8: the row shows what was paid).
+// A card's row prints its paid / total pair, cents included (amendment 3.8: the row shows what was paid). The head and the dropdown of
+// the top card print the same pair in whole dollars (Dale, 2026-12-29).
 // It rounded beside a purchase the ledger could not place: 116.60 paid read $117. A whole amount keeps no cents, and a side nobody knows is a dash, never $0.00.
 // By hand, one invented card with a minimum of 25:
 //   116.60 paid, one 37 filed as a Transfer, so what was bought is not known and the minimum is the total:  $116.60 / $25
@@ -14,6 +15,7 @@ const Live = require('../scripts/live-plan');
 const Forecast = require('../public/forecast');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
 const { loadStackPage } = require('./lib/budget-page-harness');
+const { whole } = require('./lib/whole-dollars');
 
 const CARD = 'travelvisa';
 const plain = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -48,7 +50,8 @@ async function read({ paid = 0, bought = [80], unclear = 0, row } = {}) {
     ['nothing paid', {}, '$0 / $80'],
   ]) await test(name, async () => {
     const page = await read(world);
-    assert.deepEqual([page.tile, page.drop], [shown, shown], 'the row and the dropdown');
+    const inDollars = shown.split(' / ').map(side => '$' + whole(Number(side.slice(1)))).join(' / ');
+    assert.deepEqual([page.tile, page.drop], [shown, inDollars], 'the row to the cent, the dropdown in whole dollars');
     assert.equal(page.name, shown.split(' / ')[0], 'a screen reader hears the same amount');
   });
   for (const [name, row, shown] of [

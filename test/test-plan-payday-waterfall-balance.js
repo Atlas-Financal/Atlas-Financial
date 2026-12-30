@@ -119,9 +119,11 @@ console.log('\n=== 2. No hardcoded Lunch Money hour and no browser-clock freshne
   ok(!/Date\.now/.test(dateFns)
       && !/new Date\(\s*\)/.test(dateFns),
     'the updated-note helper never uses the browser clock');
-  ok((dateFns.match(/fetchedAt/g) || []).length === 1
-      && /scopedCardRefresh === true && overlay.applied === true[^]*?instant\(overlay.fetchedAt\)/.test(dateFns),
-    'the accepted fetch instant belongs only to an applied scoped card refresh');
+  // The time at the top is the reading's own; the bank's last successful sync stands there instead when it is of an earlier day.
+  ok((dateFns.match(/fetchedAt/g) || []).length === 2
+      && /scopedCardRefresh === true && overlay.applied === true[^]*?instant\(overlay.fetchedAt\)/.test(dateFns)
+      && /if \(syncAt\) return readAt && dayOf\(readAt\) === dayOf\(syncAt\) \? readAt : syncAt;/.test(dateFns),
+    'the fetch instant stands for an applied scoped card refresh, else only on the day of the bank\'s last successful sync');
   ok(!/3\s*a\.?m\.?|03:00/.test(observeSrc)
       || /updated_at|balance_as_of|genericAccountEvidenceInstant/.test(observeSrc),
     'provider-observe still dates cash from provider timestamps, not a clock hour');

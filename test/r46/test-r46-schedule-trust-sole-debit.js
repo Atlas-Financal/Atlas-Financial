@@ -8,6 +8,7 @@ const reg = require.resolve('../../docs/connectivity/transaction-identity.json')
 const identity = { rules: [], billPaymentPayees: [] };
 require.cache[reg] = { id: reg, loaded: true, exports: identity };
 const { world } = require('../fixtures/card-coverage-aggregate-world');
+const { printed: inDollars } = require('../lib/whole-dollars');
 const Live = require('../../scripts/live-plan');
 const ownerConfirmation = require('./owner-confirmed-fixture');
 const { buildPacket } = require('../../scripts/assistant-packet');
@@ -30,6 +31,8 @@ const billOf = (id, amount = 17.23, day = 19) => ({ id, label: LABEL[id], amount
 const DEBIT = (amount = 17.23, date = '2026-09-19', payee = 'Invented merchant', extra = {}) => ['bills', amount, date, 'purchase',
   { payee, category_name: 'Subscriptions', ...extra }];
 
+// The expected text gives the amount to the cent; the page prints it in whole dollars (Dale, 2026-12-29).
+const exactOf = text => Number(text.replace('\u2212', '-').replace(/[+$,]/g, ''));
 const figureOf = f => f && [f.amount, f.terms?.income, f.terms?.bills, f.terms?.household, f.terms?.mortgage, f.terms?.credit, f.trust, f.incomeBasis];
 const overdue = (r, name, bill, amount) => ok(JSON.stringify(figureOf(r.figure)) === JSON.stringify([amount, 0, bill, 150, 0, 25, 'estimated', 'verified-only']),
   `${name}: Surplus is estimated, overdue pay counted as 0`, JSON.stringify(figureOf(r.figure)));
@@ -85,7 +88,7 @@ function expect(r, name, { close, budget, other, bills, surplus = '+$807.77' }) 
   ok(r.cards.length > 0 && /Budget spent/.test(r.cards) && r.other === other,
     `${name}: Other spending ${other === null ? 'is not printed' : 'prints ' + other}`, String(r.other));
   for (const [label, state] of bills) ok(r.bill(label) === state, `${name}: the bill "${label}" prints ${state}`, String(r.bill(label)));
-  ok(typeof r.surplus === 'string' && r.surplus === surplus, `${name}: Surplus prints ${surplus}`, String(r.surplus));
+  ok(r.figure?.amount === exactOf(surplus) && r.surplus === inDollars(exactOf(surplus), true), `${name}: Surplus is ${surplus}, printed in whole dollars`, r.figure?.amount + ' ' + r.surplus);
 }
 const BOUND = label => ({ close: 766.15, budget: '$0 / $150', other: null, bills: [[label, 'Paid']] });
 const OWED = (label, spent = '$17') => ({ close: 783.38, budget: `${spent} / $150`, other: spent, bills: [[label, 'Due']] });

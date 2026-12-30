@@ -35,7 +35,7 @@ const shell = (() => {
   return sandbox.window.StackBlocks;
 })();
 const STUB = globalThis.StackBlocks = { register: (n, f) => { registered[n] = f; }, isEstimated: shell.isEstimated, estClass: shell.estClass,
-  budgetTrust: shell.budgetTrust, barWidth: shell.barWidth, money: shell.money, billName: shell.billName };
+  budgetTrust: shell.budgetTrust, barWidth: shell.barWidth, money: shell.money, pairMoney: shell.pairMoney, billName: shell.billName };
 delete require.cache[require.resolve(file)];
 const mod = require(file);
 assert.deepStrictEqual(registered, {}, 'Node import does not register a browser renderer');

@@ -2,6 +2,7 @@
 
 // Offline ledger re-sorts. All receipts, identities and balances are invented.
 const assert = require('node:assert/strict');
+const { whole: inDollars } = require('./lib/whole-dollars');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
@@ -10,6 +11,7 @@ const F = require('../public/forecast');
 const Live = require('../scripts/live-plan');
 const Memory = require('../scripts/server-observation-memory');
 const { loadStackPage } = require('./lib/budget-page-harness');
+const { assertCreditLine } = require('./lib/credit-line');
 
 // The aggregate fixture imports the default identity registry at load time.
 // Supply only this world's bill rule and restore the module cache immediately.
@@ -382,7 +384,8 @@ function waterfall(view, html) {
   const s = view.stackSummary,
     t = s.surplus.terms;
   const surplus = cell(html, 'stackSummary.surplus.amount');
-  assert.equal(surplus, s.surplus.amount);
+  // Printed in whole dollars (Dale, 2026-12-29); the published terms below add up to the cent.
+  assert.equal(surplus, s.surplus.amount === null ? null : inDollars(s.surplus.amount));
   if (!t) {
     assert.equal(s.surplus.amount, null);
     return;
@@ -397,21 +400,17 @@ function waterfall(view, html) {
     ['stackSummary.surplus.terms.credit', t.credit]
   ];
   if (t.savingsItemSpending) terms.push(['stackSummary.surplus.terms.savingsItemSpending', t.savingsItemSpending]);
-  // Since D3c the Credit line prints the planned-repayment totals, not the deduction, so the Credit term is
-  // no longer a printed cell: it still enters the arithmetic from its published value (asserted finite here),
-  // and the printed check covers the remaining terms and the Surplus itself.
-  const printed = terms.map(([key, raw]) => {
+  // The Credit line may also hold card payments no card is known for (its own cell then), so its text is checked on its own.
+  assertCreditLine(html, view);
+  terms.forEach(([key, raw]) => {
     assert.ok(Number.isFinite(raw), key);
-    if (key === 'stackSummary.surplus.terms.credit') return cents(raw);
-    const value = cell(html, key);
-    assert.equal(cents(value), cents(raw), key);
-    return cents(value);
+    if (key === 'stackSummary.surplus.terms.credit') return;
+    assert.equal(cell(html, key), inDollars(raw), key);
   });
   // #1980: a card hold keeps the terms (printed above) but publishes no surplus amount: nothing to subtract to.
   if (s.surplus.amount === null) return;
   const subtract = ([income, ...outflows]) => income - outflows.reduce((a, b) => a + b, 0);
-  assert.equal(cents(s.surplus.amount), subtract(terms.map(([, raw]) => cents(raw))), 'waterfall cents');
-  assert.equal(cents(surplus), subtract(printed), 'printed amounts add up to the cent');
+  assert.equal(cents(s.surplus.amount), subtract(terms.map(([, raw]) => cents(raw))), 'the published terms add up to the published Surplus, to the cent');
 }
 function cardTile(html, line) {
   const card = capture(
@@ -550,7 +549,7 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false, held = null) {
     const printed = plain(capture(box.innerHTML, /data-stack-credit-total>([\s\S]*?)<\/i><\/span>/, 'R29 Credit header'));
     const pairOf = /^(\$[\d,]+(?:\.\d\d)?|\u2014) \/ (\$[\d,]+(?:\.\d\d)?|\u2014)$/.exec(printed);
     const amount = s => (s === '\u2014' ? null : Number(s.replace(/[$,]/g, '')));
-    assert.ok(pairOf && amount(pairOf[1]) === rowTotals.paid && amount(pairOf[2]) === rowTotals.total,
+    assert.ok(pairOf && ['paid', 'total'].every((side, i) => { const v = rowTotals[side], close = rowTotals.paid !== null && rowTotals.total !== null && cents(rowTotals.paid) !== cents(rowTotals.total) && inDollars(rowTotals.paid) === inDollars(rowTotals.total); return amount(pairOf[i + 1]) === (v === null ? null : close ? v : inDollars(v)); }),
       'R29: the Credit header prints the sum of the rows, ' + printed);
   }
   if (currentRepaid.amount === null && currentSpent.amount === null) {
@@ -579,15 +578,8 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false, held = null) {
     assert.ok(rowTotals, 'a withheld breakdown keeps the R29 row header (rowTotals published)');
     assert.ok(r.s.credit.lines.some((l) => l.deduction.amount === null), 'withheld breakdown only with a withheld line deduction (stackCreditBreakdown: adjusts with no safe creditCents)');
   }
-  // R29 (TL 2026-12-19 09:35 PT): where Forecast publishes rowTotals the waterfall's Credit line prints that pair (display only).
-  // HAND VALUE p0: $25 / $80. Otherwise the tile's paid cell prints the capped total exactly, cents included when it is fractional
-  // (#2151 repair): rounding it to whole currency could print a partial total as the full due figure.
-  if (rowTotals) {
-    const wfLine = capture(html, /(<li class="wf-line wf-credit[\s\S]*?<\/button>)/, 'waterfall Credit line');
-    const shownAt = (v) => (v === null ? '\u2014' : '$' + (Number.isInteger(v) ? v.toLocaleString('en-US') : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })));
-    assert.equal(plain(wfLine).replace(/\s+/g, ' '), '\u2212Credit' + shownAt(rowTotals.paid) + ' / ' + shownAt(rowTotals.total), 'R29: the waterfall Credit line prints rowTotals');
-  } else assert.equal(cell(html, 'stackSummary.credit.totals.minimumsPaidCapped.amount'),
-    r.s.credit.totals.minimumsPaidCapped.amount);
+  // The waterfall's Credit line prints the deduction, cents included when it is fractional, or a dash; the pair is the header above.
+  assertCreditLine(html, r.view, 'the waterfall Credit line prints the deduction');
   assert.ok(ids.length);
   for (const id of ids) {
     const line = r.s.credit.lines.find((l) => l.id === id);
@@ -983,9 +975,8 @@ async function compact(p) {
     cardTile(page.blockHtml('credit'), { ...line, creditRow: { paid: 20, total: 25, held: false, exact: false } });
     const html = page.sandbox.StackWaterfall.html(ctx, { creditOpen: true });
     const drop = capture(html, /(<li[^>]*data-debt-id="travelvisa"[\s\S]*?<\/li>)/, 'historical dropdown');
-    // Finding 9, fixed by BUILD 7: the completed period's dropdown prints no remainder, and since D3c its
-    // Credit line reads the 20 paid toward the planned repayments over the 25 minimums due (the historical
-    // cash deduction, the 25 minimum, stays published in the Surplus deductions, asserted below).
+    // Finding 9, fixed by BUILD 7: the completed period's dropdown prints no remainder, and its
+    // Credit line reads the historical cash deduction, the 25 minimum, published in the Surplus deductions (asserted below).
     const index = historical.stackSummary.creditBreakdown.rows.findIndex((row) => row.debtId === 'travelvisa');
     assert.equal(historical.stackSummary.creditBreakdown.basis, 'minimums', name + ': completed period keeps the minimums basis');
     // The one view that still publishes a breakdown here: the breakdown identities run on it (hand: Travel 25 − 20 = 5; the other four cards are dash rows).
@@ -994,9 +985,9 @@ async function compact(p) {
     assert.ok(!/creditBreakdown.rows|Left/.test(drop), name + ': the completed dropdown prints no remainder (owner, Dale, 2026-12-02)');
     assert.ok(!/stackSummary\.bills\.cardMinimums/.test(drop), name + ': completed dropdown no longer falls back to the minimum');
     assert.equal(historical.stackSummary.credit.totals.minimumsPaidCapped.amount, 20, name + ': published capped paid toward the minimum (control; the completed line no longer prints the D3c pair)');
-    // The completed Credit line is the sum of its rows, like the current one (ruling of 2026-12-21): 20 / 25, the other cards $0.
+    // The completed Credit line is the one amount taken off, like the current one: 25. The sum of its rows, 20 / 25, is on the Credit card.
     const creditHead = plain(capture(html, /<button[^>]*data-wf-toggle="credit"[^>]*>([\s\S]*?)<\/button>/, 'completed Credit line'));
-    assert.match(creditHead, /Credit\s*\$20 \/ \$25$/, name + ': completed Credit line prints paid / total');
+    assert.match(creditHead, /Credit\s*\$25$/, name + ': completed Credit line prints the deduction');
     assert.equal(historical.stackSummary.surplus.terms, null, name + ': the unsupported completed Surplus has no formula');
     assert.equal(historical.stackSummary.surplus.deductions.credit, 25, name + ': Forecast preserves the independent Credit deduction');
   }

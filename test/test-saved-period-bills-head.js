@@ -20,6 +20,8 @@
 //   H9 a card figure the record does not hold is a dash, never a 0
 //   H10 an unfinished record that holds no Surplus keeps the period's last known one, dated (OD-045); a posted sweep and a
 //      record with its own Surplus are never replaced; with nothing known it stays a dash
+//   H12 the saved bills read as a running period's: the name, "Paid Feb 5" or "Due Feb 7", the amount and a check; a bill settled by its
+//      schedule alone has no check, a part payment reads "Paid / Left", and a bill saved without its name has the one of today's plan
 //   H11 a period with no saved close shows the newer of its kept reading and the archive's last row of it
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -39,7 +41,7 @@ const cards = (() => {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-shell.js'), 'utf8'), sandbox);
   const shell = sandbox.window.StackBlocks;
   globalThis.StackBlocks = { register: () => {}, isEstimated: shell.isEstimated, estClass: shell.estClass,
-    budgetTrust: shell.budgetTrust, barWidth: shell.barWidth, money: shell.money, creditPairMoney: shell.creditPairMoney };
+    budgetTrust: shell.budgetTrust, barWidth: shell.barWidth, billName: shell.billName, billLabel: shell.billLabel, money: shell.money, pairMoney: shell.pairMoney };
   return require('../public/stack-cards.js');
 })();
 
@@ -171,7 +173,7 @@ const lines = view => {
     return at.length === 2 ? text('<' + at[1].replace(key === 'surplus' ? '</div>' : '\0', ' ').split(/<\/li>|<\/div>|<ul/)[0]) : null; };
   return Object.fromEntries(['total', 'bills', 'budget', 'mortgage', 'credit', 'surplus'].map(key => [key, of(key)]));
 };
-const figures = { total: '= Total income $200', bills: '\u2212 Bills $167.50', budget: '\u2212 Budget $12.34',
+const figures = { total: '= Total income $200', bills: '\u2212 Bills $168', budget: '\u2212 Budget $12',
   mortgage: '\u2212 Mortgage $1,100', credit: '\u2212 Credit \u2014' };
 const { surplus: plain, ...saved } = lines(after);
 same(saved, figures, 'H7 the saved lines');
@@ -187,7 +189,7 @@ same([lines(shorter).mortgage, lines(shorter).bills], ['\u2212 Mortgage $1,090',
 
 // H8.
 const unsorted = lines(replay(record, plan => { plan.obligations.shift(); }));
-same([unsorted.bills, unsorted.mortgage, unsorted.credit], ['\u2212 Bills and debt payments $1,362.50', null, null], 'H8 one line with the saved load');
+same([unsorted.bills, unsorted.mortgage, unsorted.credit], ['\u2212 Bills and debt payments $1,363', null, null], 'H8 one line with the saved load');
 
 // H9.
 const credit = (() => {
@@ -226,5 +228,29 @@ const DAY = '2030-02-10', opening = asOf => { const copy = edited(record, public
 const readOn = asOf => ({ closedPeriods: { readings: [{ ...last.closedPeriods.readings[0], asOf }] } });
 same(shown(opening(DAY), readOn(END)), [-115, 'estimated', END], 'H11 the newer reading stands before an older row of the archive');
 same(shown(opening(END), readOn(DAY)), [300, 'estimated', END], 'H11 and an archive row newer than the reading stands before it');
+
+// H12.
+{
+  const window = { StackBlocks: { ...globalThis.StackBlocks, register() {} } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-sheet.js'), 'utf8'), { window, Intl, Date });
+  globalThis.StackSheet = window.StackSheet; // the part payment is the drawer's rule
+  const seen = (date, actual, id = 'phone') => ({ id, date, actual, postedOn: '2030-02-08' });
+  const rows = (view, represented = [], more = []) => {
+    const html = cards.buildCardsHTML({ data: { liveOverlay: { currentPeriodActuals: { representedActuals: represented } } }, plan: {},
+      recommendation: { payPeriodViews: [view, ...more] }, selectedPeriodKey: view.start, Forecast: {} });
+    const list = html.split('data-stack-card="bills"')[1].split('</details>')[0];
+    ok(!/[Ss]ettle|[Rr]epresented|[Ss]chedule|observed|PAID|\u2212\$/.test(list), 'H12 no word of the record, no sign: ' + list);
+    return [...list.matchAll(/<li class="sc-row sc-bill.*?<\/li>/g)].map(m => m[0].replace(/<svg.*?<\/svg>/g, '').replace(/<[^>]*>/g, '|').replace(/\|+/g, '|').replace(/^\||\|$/g, ''));
+  };
+  same(rows(after, [seen('2030-02-05', 88)]).sort(), ['Invented gym|Due Feb 7|$30', 'Invented phone|Paid Feb 8|$88|\u2713', 'Invented water|$50|\u2713'],
+    'H12 two paid ones, the day of the payment where today\'s reading has it, and one that is due');
+  same(rows(after, [seen('2030-02-05', 87)])[0], 'Invented phone|$88|\u2713', 'H12 no day from a payment of another amount');
+  const byPlan = replay(edited(record, publication => { row(publication, 'phone').settlementBasis = 'schedule-trust-on-due'; }));
+  same(rows(byPlan)[0], 'Invented phone|Due Feb 5|$88', 'H12 a bill nobody saw paid has no check');
+  same(rows(replay(partPaid))[0], 'Invented phone|Paid $50 \u00b7 Left $38|$88', 'H12 a part payment');
+  const nameless = replay(edited(record, publication => { const bill = row(publication, 'phone'); bill.id = 'lm-recurring-0123456789ab'; delete bill.label; }));
+  same(rows(nameless, [], [{ start: NEXT, bills: [{ id: 'lm-recurring-0123456789ab', label: 'Invented channel' }] }])[0], 'Invented channel|$88|\u2713', 'H12 its name of today');
+  same(rows(nameless)[0], 'Bill|$88|\u2713', 'H12 never a line without a name');
+}
 
 console.log('PASS saved period Bills head is the household bills: ' + checks + ' checks');

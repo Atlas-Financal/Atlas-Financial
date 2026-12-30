@@ -139,7 +139,6 @@ function openPeriod(p, day, asOf) {
   } else check('SUR-01', 'every line prints', false, 'no blanks', Object.keys(l).filter(k => l[k] === null).join(', ') + ' blank', n);
   check('SUR-01', 'Bills line = Bills card', near(p.heads.bills?.b, l.bills), usd(l.bills), usd(p.heads.bills?.b), n);
   check('SUR-01', 'Budget line = Budget card', near(Math.max(p.heads.budget?.a, p.heads.budget?.b), l.budget), usd(l.budget), p.heads.budget?.text, n);
-  check('SUR-01', 'Credit line = Credit card', p.creditHead.a !== null && p.creditPair?.text === p.creditHead.text, p.creditHead.text || 'a figure', p.creditPair?.text || 'blank', n);
   creditHeading('CARD-02,CARD-04', 'Credit heading, paid side = its rows and unnamed money', p, n);
   check('SUR-01', 'open period on the strip = Surplus', near(p.chips[p.key], l.surplus), usd(l.surplus), usd(p.chips[p.key]), n);
   for (const c of J.PERIODS.filter(x => x.end < asOf)) money('HIST-03,PAY-01', `closed period ${c.n} on the strip`, p.chips[c.start], J.closedSurplus(c, asOf), c.n);
@@ -241,6 +240,7 @@ function closedPeriod(p, period, day) {
   h('HIST-03,CARD-06', 'Credit line', l.credit, e.credit.total, true);
   h('HIST-03,CARD-04', 'unnamed card payments', sum(p.unnamed, u => u.amount), e.credit.unnamed, true);
   creditHeading('HIST-03,CARD-02', at + 'Credit heading, paid side = its rows and unnamed money', p, n);
+  if (p.creditPair) check('SUR-01', at + 'Credit line = Credit card', p.creditPair.text === p.creditHead.text, p.creditHead.text || 'a figure', p.creditPair.text || 'blank', n);
   h('HIST-03', 'Bills card total', p.heads.bills?.b, e.bills.total);
   const shownPaid = Object.entries(e.bills.rows).filter(([name, b]) => postsJustAfter(period, name, b) && billRow(p.bills[`${name}@${b.due}`], { ...b, paid: b.amount, left: 0 }));
   const billsPaid = e.bills.paid + sum(shownPaid, ([, b]) => b.amount);

@@ -114,8 +114,8 @@ const l1 = v1.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
   'Forecast publishes Travel repaid 80 of 89 spent, and withholds both head totals (another listed card has neither figure)', JSON.stringify([l1.currentPurchaseRepayment.amount, t.currentSpent, t.currentRepaid]));
   ok(p.head === '$105 / $89' && !p.green && /\$105 \/ \$89/.test(rowOf(p.card)) && /is-good/.test((p.card.split('<li>').slice(1).find(r => /card:travelvisa/.test(r)) || '')),
     'the page head reads $105 / $89, never green; the Travel row reads the same pair, green: 105 covers 89', p.head + ' | ' + rowOf(p.card));
-  ok(p.line === '− Credit $105 / $89' && p.row('travelvisa') === '$105 / $89' && !/Paid back \/ Target|Left|Minimum/.test(p.wf),
-    'the page Credit line and the dropdown row read the same $105 / $89 (they read the minimum, $25 / $25)', p.line);
+  ok(p.line === '− Credit $25' && p.row('travelvisa') === '$105 / $89' && !/Paid back \/ Target|Left|Minimum/.test(p.wf),
+    'the dropdown row reads the same $105 / $89 (it read the minimum, $25 / $25); the Credit line is the 25 taken off (section 2)', p.line);
 }
 
 console.log('2. A real Budget offset, reconciled independently against the deduction and the Surplus');
@@ -137,11 +137,10 @@ console.log('2. A real Budget offset, reconciled independently against the deduc
     && cents(v1.predictedEndingBalanceTerms.manualCardPaymentBeyondMinimum) === 1600,
     'Balance After Deductions agrees: 1,000 - 25 in the bills - 150 - (9 - 25 = -16) - 16 paid above the need = 825');
   const p = page(one.rec, one.data, v1.start);
-  const printed = ['stackSummary.income.total.amount', 'stackSummary.bills.other', 'stackSummary.surplus.terms.household', 'stackSummary.bills.mortgage'].map(p.cell);
-  // Since D3c the Credit line prints the planned-repayment sum (§1), not the deduction, so the printed
-  // reconciliation closes on the published Credit term asserted above, not on a cell of the Credit line.
-  ok(printed.every(Number.isFinite) && p.cell('stackSummary.surplus.amount') === printed[0] - printed.slice(1).reduce((a, x) => a + x, 0) - terms.credit
-    && p.cell('stackSummary.surplus.amount') === 825, 'the printed waterfall adds up: income less Bills, Budget, Mortgage and the published 25 Credit deduction is the printed Surplus 825',
+  const printed = ['stackSummary.income.total.amount', 'stackSummary.bills.other', 'stackSummary.surplus.terms.household', 'stackSummary.bills.mortgage',
+    'stackSummary.surplus.terms.credit'].map(p.cell);
+  ok(printed.every(Number.isFinite) && p.cell('stackSummary.surplus.amount') === printed[0] - printed.slice(1).reduce((a, x) => a + x, 0)
+    && p.cell('stackSummary.surplus.amount') === 825, 'the printed waterfall adds up: income less Bills, Budget, Mortgage and the 25 of Credit is the printed Surplus 825',
     JSON.stringify(printed));
 }
 
@@ -169,8 +168,8 @@ console.log('3. A completed period beside a retained current-period reading');
       && cents(v.stackSummary.surplus.deductions.credit) === 2500,
       `${label}: the completed Credit term stays the 25 minimum, and the dropdown prints the published remainder 5`);
     const p = page(r.rec, r.data, '2026-09-18');
-    ok(p.row('travelvisa') === '$20 / $25' && !/stackSummary\.bills\.cardMinimums/.test(p.wf) && p.line === '− Credit $20 / $25' && p.head === '$20 / $25' && !p.green,
-      `${label}: the page prints the dropdown row $20 / $25 (no remainder, no minimum) and the Credit line $20 / $25; the stack head reads the same pair`, p.line + ' | ' + p.head);
+    ok(p.row('travelvisa') === '$20 / $25' && !/stackSummary\.bills\.cardMinimums/.test(p.wf) && p.line === '− Credit $25' && p.head === '$20 / $25' && !p.green,
+      `${label}: the page prints the dropdown row $20 / $25 (no remainder, no minimum) and the Credit line the 25 taken off; the stack head reads the same pair`, p.line + ' | ' + p.head);
   }
   // Control: the retained reading did reach the current view, so the completed view's refusal is not vacuous.
   const cur = withHeld.rec.payPeriodViews.find(v => v.role === 'active');

@@ -25,12 +25,16 @@ test('archived receipt lines retain the saved contribution and receipt qualifica
   const page = await loadHeldStackPage(data, [stored]);
   assert.equal(page.status(), 'rendered');
   assert.equal(page.selectedKey(), START);
+  const view = page.context().recommendation.payPeriodViews.find(row => row.start === START);
+  assert.deepEqual([view.incomeTotal, view.otherIncome.amount], [10125, 25]);
+  assert.deepEqual(Array.from(view.income, row => [row.id, row.amount ?? null, row.actual ?? null, row.planned]),
+    income.map(row => [row.id, row.amount ?? null, row.actual ?? null, row.planned]), 'the saved rows, to the cent');
   const html = stripMarkup(page.blockHtml('waterfall'));
-  assert.match(html, /Income \$10,125\.00/);
-  assert.match(html, /Invented planned.*planned \+\$3,000\.00/);
-  assert.match(html, /Invented unverified.*received Unavailable Original plan \$4,000\.00/);
-  assert.match(html, /Invented posted.*received \+\$2,000\.00 Original plan \$1,900\.00/);
-  assert.match(html, /Invented missing.*received Unavailable Original plan \$1,000\.00/);
-  assert.match(html, /Other income \$25\.00/);
-  assert.doesNotMatch(html, /\+\$2,800\.00|\+\$4,100\.00|\+\$1,000\.00/);
+  assert.match(html, /Income \$10,125(?![\d.,])/);
+  assert.match(html, /Invented planned.*planned \+\$3,000(?![\d.,])/);
+  assert.match(html, /Invented unverified.*received Unavailable Original plan \$4,000(?![\d.,])/);
+  assert.match(html, /Invented posted.*received \+\$2,000 Original plan \$1,900(?![\d.,])/);
+  assert.match(html, /Invented missing.*received Unavailable Original plan \$1,000(?![\d.,])/);
+  assert.match(html, /Other income \$25(?![\d.,])/);
+  assert.doesNotMatch(html, /\+\$2,800|\+\$4,100|\+\$1,000/);
 });
