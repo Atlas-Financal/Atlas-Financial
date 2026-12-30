@@ -2218,29 +2218,36 @@ function withCarriedSavingsEvidence(served, lastGood) {
 // 60 minutes. The newest such instant also times the display precedence rule.
 const REQUIRED_CASH_READ_SPAN_MS = 60 * 60 * 1000;
 
-function requiredCashEvidence(canonical, report, payload, accountMap) {
-  const requestDay = liveAsOfFrom(report, null);
-  if (!requestDay) return null;
+// The required cash accounts and the bank's own time of each of their balances, read from the balances alone.
+function requiredCashTimes(canonical, payload, accountMap, requestDay) {
   const required = new Set(POSTED_CASH);
   if (!O.savingsCashRequired(canonical && canonical.plan, requestDay)) required.delete('savings');
   const seen = new Set();
   const instants = [];
-  // Replay keeps the original acquisition. A future balance disqualifies
-  // the reading even if another account has no usable time or a different day.
-  const acquiredAt = Date.parse(payload?.fetchedAt);
   for (const raw of O.collectLunchMoneyAccounts(payload)) {
     if (raw?.id == null) continue;
     const target = O.mappingFor(accountMap || {}, raw.id)?.canonical;
     if (target?.collection !== 'cash' || !required.has(target.id)) continue;
-    const value = O.cashBalanceEvidenceInstant(O.normalizeLunchMoneyAccount(raw));
+    seen.add(target.id);
+    instants.push(O.cashBalanceEvidenceInstant(O.normalizeLunchMoneyAccount(raw)));
+  }
+  return { required, seen, instants };
+}
+
+function requiredCashEvidence(canonical, report, payload, accountMap) {
+  const requestDay = liveAsOfFrom(report, null);
+  if (!requestDay) return null;
+  const { required, seen, instants } = requiredCashTimes(canonical, payload, accountMap, requestDay);
+  // Replay keeps the original acquisition. A future balance disqualifies
+  // the reading even if another account has no usable time or a different day.
+  const acquiredAt = Date.parse(payload?.fetchedAt);
+  for (const value of instants) {
     // Other calendar days already have their own refusal and dated-display
     // paths. This cutoff distinguishes instants within the acquisition day.
     if (Forecast.financialDate(value) === requestDay &&
         (!Number.isFinite(acquiredAt) || Date.parse(value) > acquiredAt)) {
       return { day: null, instant: null, unprovedAtAcquisition: true };
     }
-    seen.add(target.id);
-    instants.push(value);
   }
   let day = null;
   for (const id of required) {
@@ -2296,7 +2303,7 @@ function sourceWindowCoversEvidenceAndRequest(payload, evidenceDay, requestDay) 
 // Shared by the display-only dated view (OD-2) and the previous-day current
 // view (OD-068), so both read the same observer, overlay and Forecast.
 function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts,
-  { identity, paydayViewAsOf, operatingEvaluation, pendingListAcquiredAt } = {}) {
+  { identity, paydayViewAsOf, operatingEvaluation, pendingListAcquiredAt, early } = {}) {
   const dated = { ...payload, fetchedAt: evidence.instant, acquiredAt: payload.acquiredAt || payload.fetchedAt,
     // Rows dated after the evidence day did not exist as of that day.
     transactions: (Array.isArray(payload.transactions) ? payload.transactions : [])
@@ -2307,8 +2314,10 @@ function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPay
       ? payload.transactionWindow.endDate : evidence.day } };
   // The prior proved posted bill receipts follow the evaluation, so a bill paid before the balance and renamed
   // since stays paid (the same continuity the full-day read has); never dropped for the dated read.
-  const datedReport = observeForOverlay(canonical, dated, accountMap, undefined, postedBillReceipts, provedPayerReceipts,
-    identity, pendingListAcquiredAt);
+  // `early`: these same rows may already be prepared for this very view (previousDayFromBalances).
+  const datedReport = early?.report || observeForOverlay(canonical, dated, accountMap, early?.noteCoverage, postedBillReceipts,
+    provedPayerReceipts, identity, pendingListAcquiredAt);
+  if (early) early.report = datedReport;
   // #1843: the caller's one-operation evaluation when it has one, so the source-replay check of the same previous-day
   // reading reuses Forecast's answer for an identical input (the evaluation compares the complete input and asks Forecast
   // again on any difference) instead of computing the whole plan a second time.
@@ -2381,7 +2390,7 @@ function rowAfterEvidence(payload, evidenceDay) {
 }
 
 function previousDayCurrentView(canonical, payload, accountMap, report, evidence, provedPayerReceipts, postedBillReceipts,
-  { identity, forBudget, operatingEvaluation } = {}) {
+  { identity, forBudget, operatingEvaluation, early } = {}) {
   const requestDay = liveAsOfFrom(report, null);
   if (!requestDay || !evidence?.instant || evidence.day !== Forecast.addDays(requestDay, -1)) return null;
   if (!sourceWindowCoversEvidenceAndRequest(payload, evidence.day, requestDay)) return null;
@@ -2392,7 +2401,7 @@ function previousDayCurrentView(canonical, payload, accountMap, report, evidence
   const paydayViewAsOf = forBudget && Forecast.spendingCycle(canonical.plan, requestDay)?.start === requestDay
     ? requestDay : undefined;
   const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts,
-    { identity, paydayViewAsOf, operatingEvaluation, pendingListAcquiredAt: payload.fetchedAt });
+    { identity, paydayViewAsOf, operatingEvaluation, pendingListAcquiredAt: payload.fetchedAt, early });
   if (!evaluated || !ObservationMemory.completeTransactionCohort(evaluated.data)) return null;
   return evaluated;
 }
@@ -2409,7 +2418,7 @@ function previousDayCurrentView(canonical, payload, accountMap, report, evidence
 // private-period-history.js, then saves a close only from evidence dated after it). It never selects the next calendar window; only the live Budget does.
 function judgeReading(canonical, payload, accountMap, report,
   { operatingEvaluation, provedPayerReceipts, postedBillReceipts, identity, closingDay, previousDay = true,
-    withholdIncoherentSameDay = false } = {}) {
+    withholdIncoherentSameDay = false, early } = {}) {
   const cashEvidence = requiredCashEvidence(canonical, report, payload, accountMap);
   const refuse = (error, extra) => ({ report, cashEvidence, error,
     data: failedOverlay(canonical, error && error.message ? error.message : 'overlay-failed', { report, ...extra }) });
@@ -2433,17 +2442,51 @@ function judgeReading(canonical, payload, accountMap, report,
     let view = null;
     try {
       view = previousDayCurrentView(canonical, payload, accountMap, report, cashEvidence, provedPayerReceipts, postedBillReceipts,
-        { identity, forBudget: !closingDay, operatingEvaluation });
+        { identity, forBudget: !closingDay, operatingEvaluation, early });
     } catch (_) { view = null; }
     if (view && (!closingDay || view.effectiveAsOf >= closingDay)) return { ...view, cashEvidence };
   }
   return refuse(error, { cashEvidenceRefusal: error?.cashEvidenceRefusal });
 }
 
-function evaluateObservation(canonical, payload, accountMap, report, operatingEvaluation, provedPayerReceipts, postedBillReceipts) {
-  const { data, report: judged, cashEvidence } = judgeReading(canonical, payload, accountMap, report,
-    { operatingEvaluation, provedPayerReceipts, postedBillReceipts, withholdIncoherentSameDay: true });
-  return { data, report: judged, cashEvidence };
+// From midnight to the bank's first delivery the balances are yesterday's: preparing every row as of today ends in the
+// stale-cash refusal and only the evaluation as of yesterday is shown (OD-068). The balances alone tell, so ask the same
+// functions with a report that has no rows. Null: not that case, or no answer to show; the caller then goes the whole way.
+function previousDayFromBalances(canonical, payload, accountMap, operatingEvaluation, provedPayerReceipts, postedBillReceipts, early) {
+  try {
+    const requestDay = liveAsOfFrom(payload, null), day = Forecast.addDays(requestDay, -1);
+    const { instants } = requiredCashTimes(canonical, payload, accountMap, requestDay);
+    if (!instants.length || instants.some(value => Forecast.financialDate(value) !== day)) return null;
+    if (!sourceWindowCoversEvidenceAndRequest(payload, day, requestDay) || rowAfterEvidence(payload, day)) return null;
+    // A pending payment is presumed settled from one age on. On the day a row reaches it, today's coverage counts are not yesterday's.
+    const turns = Forecast.addDays(day, -O.BILL_PAYMENT_PENDING_DAYS);
+    if (payload.transactions.some(tx => tx.is_pending === true && Forecast.financialDate(tx.date) === turns)) return null;
+    const balances = StageTiming.sync('normalizeMs', () => O.observe(observeInput({ data: canonical, accountMap,
+      identity: { rules: [], billPaymentPayees: [] }, payload: { ...payload, transactions: [], recurringItems: undefined,
+        lunchMoneyBudgets: undefined, amountHistory: undefined, billPaymentHistory: undefined, billPieces: undefined } })));
+    const cashEvidence = requiredCashEvidence(canonical, balances, payload, accountMap);
+    if (!cashEvidence?.instant || cashEvidence.day !== day) return null;
+    return StageTiming.sync('overlayMs', () => {
+      try { overlayLiveState({ data: canonical, report: balances }); return null; }
+      catch (error) { if (sanitizeLiveFailureReason(error?.message) !== 'stale-live-cash-evidence') return null; }
+      const view = previousDayCurrentView(canonical, payload, accountMap, balances, cashEvidence, provedPayerReceipts,
+        postedBillReceipts, { forBudget: true, operatingEvaluation, early });
+      return view && { data: view.data, report: view.report, cashEvidence, request: balances };
+    });
+  } catch (_) { return null; }
+}
+
+// `request` is the report as of the request itself: its fetch time, its day and the banks' last contact.
+function evaluateObservation(canonical, payload, accountMap, operatingEvaluation, provedPayerReceipts, postedBillReceipts, noteCoverage) {
+  let counts = null;
+  const early = { report: null, noteCoverage: value => { counts = value; } };
+  const shown = previousDayFromBalances(canonical, payload, accountMap, operatingEvaluation, provedPayerReceipts, postedBillReceipts, early);
+  if (shown) { if (counts) noteCoverage?.(counts); return shown; }
+  const request = StageTiming.sync('normalizeMs', () => observeForOverlay(
+    canonical, payload, accountMap, noteCoverage, postedBillReceipts, provedPayerReceipts));
+  const { data, report, cashEvidence } = StageTiming.sync('overlayMs', () => judgeReading(canonical, payload, accountMap, request,
+    { operatingEvaluation, provedPayerReceipts, postedBillReceipts, withholdIncoherentSameDay: true, early }));
+  return { data, report, cashEvidence, request };
 }
 
 async function applyForServer(canonical, env, options) {
@@ -2480,12 +2523,9 @@ async function applyForServer(canonical, env, options) {
     if (!fromEvidence && options?.beforeLiveEvaluation) {
       await options.beforeLiveEvaluation({ payload, accountMap, householdAccountId, credentialSource, receipts, priorProofs });
     }
-    const report = StageTiming.sync('normalizeMs', () => observeForOverlay(
-      canonical, payload, accountMap, noteCoverage, receipts, priorProofs));
     const operatingEvaluation = OA.createRefreshEvaluation();
-    const first = StageTiming.sync('overlayMs', () => evaluateObservation(
-      canonical, payload, accountMap, report, operatingEvaluation, priorProofs, receipts));
-    const data = first.data;
+    const first = evaluateObservation(canonical, payload, accountMap, operatingEvaluation, priorProofs, receipts, noteCoverage);
+    const { data, request: report } = first;
     // OD-068: a previous-day cohort is judged and replayed on its own dated
     // report; every other answer is the incumbent one on the full report.
     const judged = first.report;
@@ -2527,10 +2567,7 @@ async function applyForServer(canonical, env, options) {
           // Future observer inputs therefore cause a cache miss until supported.
           const postedBillReceipts = judged.postedBillReceipts;
           const replayProofs = nextProofs.length ? nextProofs : undefined;
-          const replayReport = StageTiming.sync('normalizeMs', () => observeForOverlay(
-            canonical, inputs, accountMap, undefined, postedBillReceipts, replayProofs));
-          const replayed = StageTiming.sync('overlayMs', () => evaluateObservation(
-            canonical, inputs, accountMap, replayReport, operatingEvaluation, replayProofs, postedBillReceipts).data);
+          const replayed = evaluateObservation(canonical, inputs, accountMap, operatingEvaluation, replayProofs, postedBillReceipts).data;
           if (isDeepStrictEqual(data, replayed)) evidence = { schema: ObservationMemory.SCHEMA, payload: inputs,
             ...(postedBillReceipts ? { postedBillReceipts } : {}) };
         });

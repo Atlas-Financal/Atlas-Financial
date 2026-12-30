@@ -29,16 +29,16 @@ fs.mkdirSync(output, { recursive: true });
     const separator = app.cookie.indexOf('=');
     await context.addCookies([{ name: app.cookie.slice(0, separator), value: app.cookie.slice(separator + 1), url: app.base }]);
     await context.addInitScript(() => {
-      window.__syntheticRenderCycles = []; let seen = false, pending = false;
+      // One cycle for each opening of the page: from its data to its first drawn pay periods. The refresh notice may stay longer.
+      window.__syntheticRenderCycles = []; let drawn = false;
       new MutationObserver(() => {
-        if (document.querySelector('[data-boot-notice]')) { seen = true; return; }
-        if (!seen || pending) return; seen = false; pending = true;
+        if (drawn || !document.querySelector('[data-stack-period]')) return; drawn = true;
         requestAnimationFrame(() => requestAnimationFrame(() => {
           const response = performance.getEntriesByType('resource')
             .filter(entry => new URL(entry.name).pathname === '/data.json').at(-1);
           window.__syntheticRenderCycles.push({ responseMs: response?.duration,
             responseEnd: response?.responseEnd, renderComplete: performance.now(),
-            renderAfterResponseMs: performance.now() - response?.responseEnd }); pending = false;
+            renderAfterResponseMs: performance.now() - response?.responseEnd });
         }));
       }).observe(document, { childList: true, subtree: true });
     });
@@ -51,7 +51,7 @@ fs.mkdirSync(output, { recursive: true });
         qualified: response.headers()['x-atlas-observation-qualified'],
         checkedAt: response.headers()['x-atlas-observation-checked-at'] };
     });
-    const ready = () => page.waitForFunction(() => window.__syntheticRenderCycles.length > 0 && !document.querySelector('[data-boot-notice]') && !!document.querySelector('[data-stack-refresh]'));
+    const ready = () => page.waitForFunction(() => window.__syntheticRenderCycles.length > 0 && !!document.querySelector('[data-stack-refresh]'));
     mock.hold();
     await page.goto(app.base + '/', { waitUntil: 'domcontentloaded' });
     await ready();
@@ -79,13 +79,13 @@ fs.mkdirSync(output, { recursive: true });
       const response = page.waitForResponse(r => new URL(r.url()).searchParams.get('refresh') === 'force');
       await page.locator('[data-stack-refresh]').click();
       assert.equal((await response).status(), 202);
-      await notice.getByText('Refresh running in the background.', { exact: false }).waitFor();
+      await notice.getByText('Refresh running in the background.', { exact: false }).waitFor({ state: 'attached' });
+      assert.match(await page.locator('[data-stack-said]').textContent(), /^Updating/, 'the top line says it');
       assert.ok(!await page.locator('.site-head').evaluate(element => element.inert));
     };
     const showResult = async () => {
       await (await settledBrowserPage(app)).arrayBuffer();
-      await Promise.all([page.waitForEvent('domcontentloaded'),
-        notice.getByRole('button', { name: 'Check for updated data', exact: true }).click()]);
+      await page.reload({ waitUntil: 'domcontentloaded' });
       await ready();
     };
     mock.hold();
@@ -94,7 +94,7 @@ fs.mkdirSync(output, { recursive: true });
     await until(() => mock.calls.length === forceCount + 1, 'manual check starts while the old picture remains visible');
     assert.equal(await page.evaluate(() => App.data.liveOverlay.fetchedAt), CLOCK,
       '202 does not replace current data or reload while the provider is held');
-    assert.equal(await notice.getByRole('button', { name: 'Cancel', exact: true }).count(), 0);
+    assert.equal(await notice.locator('button').count(), 0, 'nothing to tap lies over the page');
     mock.release();
     await showResult();
     assert.equal(mock.calls.length - forceCount, 11);

@@ -518,22 +518,71 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await a.context.close(); await b.context.close();
     });
 
-    await check('the figure never rests on an amount or an arrow, on the page and in a drawer, on a small phone too', async () => {
-      for (const [side, viewport] of [['right', phone.viewport], ['right', { width: 375, height: 553 }], ['left', phone.viewport]]) {
-        const s = await open({ ...phone, viewport }), { page } = s, bot = page.locator('#money-bot'); await bot.waitFor();
+    // Until 2026-12-29 the figure stayed aside wherever an amount or an arrow stood in its place, and the cards have an arrow there nearly
+    // everywhere. Dale: "I like how the bot scoots to the side when scrolling but most times it doesn't come back and stays out of frame."
+    await check('the figure steps aside while the page moves and always comes back whole; in a drawer it never rests on an amount', async () => {
+      const small = { width: 375, height: 667 }, moves = { ...phone, reducedMotion: 'no-preference' };
+      for (const [side, options, updating] of [['right', phone, false], ['right', { ...moves, viewport: small }, true], ['left', { ...phone, viewport: small }, false], ['left', moves, true]]) {
+        const s = await open(options), { page } = s, { viewport } = options, bot = page.locator('#money-bot'), where = side + ' ' + viewport.width + (updating ? ', a refresh running' : ''); await bot.waitFor();
         await page.evaluate(v => localStorage.setItem('atlas.money.v1', JSON.stringify({ side: v })), side); await page.reload(); await bot.waitFor(); await wait(900);
-        const hidden = () => page.evaluate(() => { const b = document.getElementById('money-bot').getBoundingClientRect(), seen = document.querySelectorAll('#stack-root .n, #stack-root .stack-n, #stack-root .sc-a, #stack-root .sc-f, #stack-root .sc-go, #stack-root .stack-credit-go, .stack-sheet-txa');
-          return [...seen].filter(e => { const r = e.getBoundingClientRect(); return r.width && e.textContent.trim() !== '' && r.left < b.right - 4 && r.right > b.left + 4 && r.top < b.bottom - 3 && r.bottom > b.top + 3 && (document.elementsFromPoint(Math.min(r.right - 1, innerWidth - 1), Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1)).some(x => x === e || e.contains(x))); }).map(e => e.className + ' ' + e.textContent.trim().slice(0, 20)); });
-        assert.deepEqual(await hidden(), [], side + ' as the page opens'); await page.locator('[data-stack-card="budget"] .sc-go').evaluate(e => e.click()); await wait(700);
-        const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
-        for (let y = 0; y <= end; y += 140) { await page.evaluate(y => scrollTo(0, y), y); await wait(620); assert.deepEqual(await hidden(), [], side + ' ' + viewport.width + ' at ' + y); }
-        await page.locator('[data-stack-sheet="budget:groceries"]').evaluate(e => e.click()); await page.locator('.stack-sheet-txa').first().waitFor(); await wait(900); assert.deepEqual(await hidden(), [], side + ' in a drawer');
-        const inDrawer = await bot.boundingBox(), free = await page.evaluate(b => ![...document.querySelectorAll('.stack-sheet .stack-sheet-txa')].some(e => e.getBoundingClientRect().bottom > b), inDrawer.y);
-        if (free) assert.ok(inDrawer.x >= 0 && inDrawer.x + inDrawer.width <= viewport.width + 1, 'amounts behind the drawer do not push it aside');
+        await page.evaluate(() => { document.documentElement.style.scrollBehavior = 'auto'; });
+        const inside = async () => { const b = await bot.boundingBox(); return b.x >= 0 && b.x + b.width <= viewport.width && b.y >= 0 && b.y + b.height <= viewport.height; };
+        const low = async () => { const b = await bot.boundingBox(); return viewport.height - b.y - b.height; };
+        await page.locator('[data-stack-card="budget"] .sc-go').evaluate(e => e.click()); await wait(700);
+        if (updating) { await page.locator('[data-stack-refresh]').tap(); await until(() => page.evaluate(() => document.documentElement.dataset.refreshSays === 'updating'), 'a refresh is running'); }
+        const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), rests = [];
+        for (let stop = 0; stop <= 11; stop++) {
+          await page.evaluate(y => scrollTo(0, y), Math.round(end * stop / 11)); await wait(900);
+          assert.ok(await inside(), where + ', stop ' + stop + ': the whole figure is on the screen ' + JSON.stringify(await bot.boundingBox())); rests.push(Math.round(await low()));
+        }
+        assert.ok(rests.every(up => up >= 11 && up <= 43), where + ': in its corner, at most half its height higher: ' + rests.join());
+        // While the page moves it is aside.
+        const aside = await page.evaluate(async () => { let out = false; const b = document.getElementById('money-bot'); for (let i = 0; i < 30; i++) { scrollBy(0, i % 2 ? 6 : -6); await new Promise(r => setTimeout(r, 30)); const r = b.getBoundingClientRect(); out ||= r.left < 0 || r.right > innerWidth; } return out; });
+        assert.ok(aside, where + ': aside while the page moves'); await wait(900); assert.ok(await inside(), where + ': and back');
+        await page.locator('[data-stack-sheet="budget:groceries"]').evaluate(e => e.click()); await page.locator('.stack-sheet-txa').first().waitFor(); await wait(900);
+        const onAmount = await page.evaluate(() => { const b = document.getElementById('money-bot').getBoundingClientRect(); return [...document.querySelectorAll('.stack-sheet-txa')].filter(e => { const r = e.getBoundingClientRect(); return r.left < b.right - 4 && r.right > b.left + 4 && r.top < b.bottom - 3 && r.bottom > b.top + 3; }).map(e => e.textContent); });
+        assert.deepEqual(onAmount, [], where + ' in a drawer');
+        const inDrawer = await bot.boundingBox(), free = await page.evaluate(b => ![...document.querySelectorAll('.stack-sheet .stack-sheet-txa')].some(e => e.getBoundingClientRect().bottom > b), inDrawer.y - 34);
+        if (free) assert.ok(await inside(), 'amounts behind the drawer do not push it aside');
+        await page.locator('.stack-sheet-close').evaluate(e => e.click()); await wait(900); assert.ok(await inside(), where + ': the drawer closed, it is back');
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page is no wider for it');
-        const box = await bot.boundingBox(); await page.touchscreen.tap(side === 'left' ? Math.max(8, box.x + box.width - 12) : Math.min(viewport.width - 8, box.x + 12), box.y + 44); await page.locator('#money-comp').waitFor(); // in reach all the same
+        await bot.tap(); await page.locator('#money-comp').waitFor();
         await s.context.close();
       }
+    });
+
+    // A newer Atlas waits (app.js loadNewerAtlas): the arrow loads it, and with it goes what only this page has. Not faked: the real chat, the
+    // real server and its list. Only "a newer one waits" is set here; how the page finds that out is in browser-refresh-no-page-jump.js.
+    const newer = async () => {
+      await anew(); const s = await open(phone), { page } = s, asked = []; let yes = false; page.removeAllListeners('dialog'); page.on('dialog', d => { asked.push(d.message()); return yes ? d.accept() : d.dismiss(); });
+      await page.locator('#money-bot').tap();
+      const tap = async accept => { yes = accept === true; await page.evaluate(() => { window.stayed = true; newerWaits = true; refreshTold(); }); await page.locator('[data-stack-refresh]').tap(); await wait(900);
+        await page.locator('#money-msg').waitFor({ state: 'attached' }); return page.evaluate(() => window.stayed === true); };
+      const note = text => page.locator('.money-note', { hasText: text }).first().waitFor();
+      const ask = async (n, text) => { await s.write(text); await until(() => inbox.length === n, text); await post(inbox.at(-1).id, 'Move ' + text + '. OK?'); await page.locator('.money-it p', { hasText: 'Move ' + text }).waitFor(); await wait(1200); };
+      return { ...s, asked, tap, note, ask, field: () => page.inputValue('#money-msg') };
+    };
+    const OPEN = /^Money has not answered every message yet/;
+    await check('a newer Atlas asks first while a message is not delivered, and keeps only what stands in the field', async () => {
+      const s = await newer(); accept = 404; await s.write('Anyone there?'); await s.note('Not delivered.');
+      assert.equal(await s.tap(), true, 'No: the page stays'); assert.equal(s.asked.length, 1); assert.match(s.asked[0], OPEN); assert.deepEqual(await s.lines('me'), ['Anyone there?']);
+      await s.page.fill('#money-msg', 'half a mess'); assert.equal(await s.tap(), true); assert.match(s.asked[1], OPEN); assert.match(s.asked[1], /What you are writing to Money stays/);
+      assert.equal(await s.tap(true), false, 'Yes: it is loaded'); await until(async () => await s.field() === 'half a mess', 'the typed text is back, and nothing else'); assert.equal(inbox.length, 1); await s.context.close();
+    });
+    await check('a tapped Yes that may have arrived never comes back as text that could confirm another question', async () => {
+      const s = await newer(), to = u => u.pathname === '/money/messages'; await s.ask(1, 'one'); await s.context.route(to, r => r.abort('internetdisconnected')); // the line breaks: this page cannot know
+      await s.page.locator('.money-yes').tap(); await s.note('Maybe not delivered.'); assert.equal(await s.tap(), true); await s.context.unroute(to); assert.equal(await s.tap(true), false);
+      await post(inbox[0].id, 'Move something else. OK?'); await s.page.locator('#money-bot').tap(); await s.page.locator('.money-it p', { hasText: 'Move something else' }).waitFor(); await wait(1200);
+      assert.equal(await s.field(), '', 'the field is empty'); await s.page.press('#money-msg', 'Enter'); await wait(600); assert.equal(inbox.length, 1, 'and nothing can be sent from it'); assert.equal(s.asked.length, 2); for (const words of s.asked) assert.match(words, OPEN); await s.context.close();
+    });
+    await check('a newer Atlas asks first while a message is sent, waits behind a Yes, or is gone after a restart', async () => {
+      const s = await newer(); await s.ask(1, 'one'); await s.page.locator('.money-yes').tap(); await sentAfter(2, 'Yes'); await wait(600); assert.equal(await s.tap(), true, 'sent'); assert.match(s.asked[0], OPEN);
+      await s.write('And the garage'); await wait(900); assert.equal(inbox.length, 2, 'it waits behind the Yes'); assert.equal(await s.tap(), true, 'held'); assert.equal(s.asked.length, 2);
+      const at = server.address().port; await stop(server); server = await listen(app(ENV), at); await s.note('No answer came.'); assert.equal(await s.tap(), true, 'gone'); assert.equal(s.asked.length, 3); await s.context.close();
+    });
+    await check('a newer Atlas asks nothing when everything is answered', async () => {
+      const s = await newer(); reply = () => 'Noted.'; await s.write('The bakery was a gift'); await s.page.locator('.money-it p', { hasText: 'Noted.' }).waitFor(); await wait(500);
+      assert.equal(await s.tap(), false, 'one tap loads it'); assert.deepEqual(s.asked, []); assert.equal(await s.field(), ''); await s.context.close();
     });
 
     await check('signed out: the chat offers the way to the sign-in, not a button an app has not got', async () => {

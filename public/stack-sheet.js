@@ -19,6 +19,7 @@
   const num = v => typeof v === 'number' && Number.isFinite(v);
   // The page's one money format (StackBlocks.money, whole dollars). Nothing for an unpublished amount.
   const money = v => window.StackBlocks.money(v);
+  const pairMoney = (v, beside) => window.StackBlocks.pairMoney(v, beside); // spent / planned, as on the row and the head
   const txMoney = v => window.StackBlocks.money(v, { cents: true }); // a transaction line, to the cent
   const day = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const date = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso) ? day.format(new Date(`${iso}T12:00:00Z`)) : '');
@@ -348,8 +349,8 @@
     const figures = (item.targetMissing === true && !v?.capturedClose ? row('Budget target', 'Missing: set it in Lunch Money') : '')
       + (over ? row('Over', money(item.overspend), rest) : '');
     return head('Budget', item.label || '')
-      + `<div class="stack-sheet-big stack-n"><span${spentClass ? ` class="${spentClass}"` : ''}>${num(item.spent) ? esc(money(item.spent)) : DASH}</span>`
-      + `${targetPublished && num(item.planned) ? `<i${plannedClass ? ` class="${plannedClass}"` : ''}> / ${esc(money(item.planned))}</i>` : ''}</div>`
+      + `<div class="stack-sheet-big stack-n"><span${spentClass ? ` class="${spentClass}"` : ''}>${num(item.spent) ? esc(pairMoney(item.spent, targetPublished ? item.planned : null)) : DASH}</span>`
+      + `${targetPublished && num(item.planned) ? `<i${plannedClass ? ` class="${plannedClass}"` : ''}> / ${esc(pairMoney(item.planned, item.spent))}</i>` : ''}</div>`
       // SEAM1-r2 D5 (principle 10): a target never set says what to fix, where the household sets it.
       + (figures ? '<dl>' + figures + '</dl>' : '')
       + budgetTransactionsHtml(item, v)

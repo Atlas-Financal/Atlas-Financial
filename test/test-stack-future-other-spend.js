@@ -24,7 +24,7 @@ async function prove(reserve, mutate = false) {
     if (mutate) fs.readFileSync = function (file, ...args) {
       const content = read.call(this, file, ...args);
       if (typeof file !== 'string' || path.resolve(file) !== cardFile) return content;
-      const before = String(content), after = before.replace('p = planPublished ? money(c.planned) : null',
+      const before = String(content), after = before.replace('p = planPublished ? pairMoney(c.planned, c.spent) : null',
         'p = planPublished ? money(c.planned + 1) : null');
       assert.notEqual(after, before, 'the displayed-plan mutant must hit the real card source');
       return after;
