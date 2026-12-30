@@ -105,7 +105,7 @@ function createGate() {
       if (refreshes || saves) return null;
       const other = stopSpare;
       stopSpare = stop;
-      if (other) other();
+      try { other?.(); } catch { /* Its turn is over all the same. */ }
       return () => {
         if (stopSpare !== stop) return;
         stopSpare = null;
