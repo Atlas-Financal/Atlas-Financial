@@ -1535,34 +1535,58 @@
     if (config.status !== 'ready') return;
     const txs = packet.transactions, opts = { currentPeriodActuals: packet };
     const movements = householdInternalMovements(plan, opts);
-    // Census the whole packet before routing a single debit. A move can be inside
-    // several differently dated tag windows even if each window alone sees one
-    // payment. Count every plausible tagged cash debit, including a commitment
-    // already handled by its own relief adapter, against the same move identity.
-    const allLinks = new Map([...(publication?.links || []), ...(tagged?.links || [])].map(link => [link.ref, link]));
+    // Count plausible claims by occurrence, across the entire observed packet.
+    // A tagged part (including a pending or grouped part) may have used some
+    // of a movement, so equal amounts are NOT required to establish rivalry.
+    // Equality is required only when finally admitting the one native debit.
+    const allLinks = new Map([...(tagged?.links || []), ...(publication?.links || [])].map(link => [link.ref, link]));
     const poolAccounts = new Set(config.pools.map(pool => pool.accountId));
     const claims = new Map();
     const inside = (link, date) => savingsDate(date) && date >= link.effectiveFrom
       && date <= link.effectiveThrough && date <= packet.observationAsOf;
     const moveKey = move => move.sourceTransactionId;
-    const fits = (move, account, cents, link) => poolAccounts.has(move.sourceAccountId)
-      && move.destinationAccountId === account && savingsCents(move.amount) === cents
+    const fits = (move, account, link) => poolAccounts.has(move.sourceAccountId)
+      && move.destinationAccountId === account
       && inside(link, move.sourceDate || move.date) && inside(link, move.destinationDate || move.date);
-    for (const item of [...(publication?.evidence || []), ...(tagged?.evidence || [])]) {
+    // The observer omits tagged group headers from spending evidence when
+    // children are present. Its separate possible-claim refs count rivalry,
+    // not consumption; an unrecognized or invalid claim fails closed.
+    const groupClaims = packet.savingsLinks.routeClaims;
+    if (groupClaims != null && (!Array.isArray(groupClaims) || publication?.status !== 'available')) return;
+    const groupEvidence = [];
+    for (const claim of groupClaims || []) {
+      const [row, duplicate] = txs.filter(tx => String(tx?.id) === String(claim?.transactionRef));
+      if (!row || duplicate || row.isGroup !== true || row.date !== claim.date || !(savingsCents(row.amount, true) > 0)
+          || !txs.some(child => child?.parentId != null && String(child.parentId) === String(row.id))
+          || !Array.isArray(claim.linkRefs) || !claim.linkRefs.length || claim.linkRefs.some(ref => !allLinks.has(ref))) return;
+      groupEvidence.push({ ...claim, direction: 'charge' });
+    }
+    const evidence = [...(publication?.evidence || []), ...(tagged?.evidence || []), ...groupEvidence];
+    for (const item of evidence) {
       if (item.direction !== 'charge') continue;
       const rows = txs.filter(tx => String(tx?.id) === String(item.transactionRef));
       for (const row of rows) {
-        const account = householdCashLocationId(row), cents = savingsCents(row?.amount, true);
-        if (row.accountRole !== 'household-cash' || !HOUSEHOLD_CHEQUING_IDS.includes(account) || !(cents > 0)
-            || provenInternalMovementForTx(row, opts)) continue;
+        if (!(savingsCents(row?.amount, true) > 0) || provenInternalMovementForTx(row, opts)) continue;
+        // A tagged ledger header may name the occurrence while its cash account
+        // is on a child; the group is only a rival, never a new relief lane.
+        const participants = row.isGroup ? [row, ...txs.filter(child => child?.parentId != null
+          && String(child.parentId) === String(row.id))] : [row];
+        const accounts = new Set(participants.filter(member => member?.accountRole === 'household-cash'
+          && savingsCents(member.amount, true) > 0).map(householdCashLocationId).filter(account => HOUSEHOLD_CHEQUING_IDS.includes(account)));
+        if (!accounts.size) continue;
         for (const ref of item.linkRefs || []) {
           const link = allLinks.get(ref);
           if (!link || !inside(link, row.date)) continue;
-          for (const move of movements) if (fits(move, account, cents, link)) {
+          // An unresolved link cannot prove uniqueness. Keep it separate from
+          // all known occurrences; it may still prevent a guessed release.
+          const occurrence = link.occurrenceKey || `unresolved:${ref}:${item.transactionRef}`;
+          for (const move of movements) if ([...accounts].some(account => fits(move, account, link))) {
             const key = moveKey(move);
             if (!key) continue;
-            if (!claims.has(key)) claims.set(key, new Set());
-            claims.get(key).add(String(item.transactionRef));
+            if (!claims.has(key)) claims.set(key, new Map());
+            const occurrences = claims.get(key);
+            if (!occurrences.has(occurrence)) occurrences.set(occurrence, new Set());
+            occurrences.get(occurrence).add(String(item.transactionRef));
           }
         }
       }
@@ -1585,7 +1609,8 @@
         && savingsCents(move.amount) === cents && inWindow(move.sourceDate || move.date) && inWindow(move.destinationDate || move.date));
       if (matched.length !== 1) continue;
       const claimants = claims.get(moveKey(matched[0]));
-      if (claimants?.size !== 1 || !claimants.has(String(item.transactionRef))) continue;
+      const claimedRows = claimants?.get(item.occurrenceKey);
+      if (claimants?.size !== 1 || claimedRows?.size !== 1 || !claimedRows.has(String(item.transactionRef))) continue;
       // A same-amount outgoing transfer can also have carried the released cash away.
       // Do not treat it as a new expense, but it prevents an inferred payment route.
       const possibleDebits = txs.filter(row => row && householdCashLocationId(row) === account && savingsCents(row.amount, true) === cents

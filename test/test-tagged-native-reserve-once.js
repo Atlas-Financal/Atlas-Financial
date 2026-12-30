@@ -9,6 +9,18 @@ const goals=[{id:'first',date:'2027-01-09',from:'2027-01-01',through:'2027-01-20
 const charge=g=>({date:g.date,amount:600,account:'chequing-a',payee:'Invented expense',category:'Utilities',tagIds:[g.tag]});
 const move=(date,ref='AB321',source='savings',dest='chequing-a')=>[{date,amount:600,account:source,payee:ref+' TFR-TO ACCT',category:'Transfer'},{date,amount:-600,account:dest,payee:ref+' TFR-FR ACCT',category:'Transfer'}];
 const cases=[
+ // JOB43: a competing occurrence need not have an equal-sized individual debit.
+ {name:'parts two posted charges',goals:goals.slice(0,2),rows:[charge(goals[0]),...move('2027-01-15'),{...charge(goals[1]),amount:300},{...charge(goals[1]),amount:300}],extra:1200},
+ {name:'parts only 300 of 600',goals:goals.slice(0,2),rows:[charge(goals[0]),...move('2027-01-15'),{...charge(goals[1]),amount:300}],extra:900},
+ {name:'parts three charges across two windows',goals:goals.slice(0,2),rows:[charge(goals[0]),...move('2027-01-15'),{...charge(goals[1]),amount:300},{...charge(goals[1]),amount:200},{...charge(goals[1]),amount:100}],extra:1200},
+ {name:'parts tagged group header',goals:goals.slice(0,2),rows:[charge(goals[0]),...move('2027-01-15'),
+  {...charge(goals[1]),id:991011,raw:{is_group:true,children:[{id:991012},{id:991013}]}},
+  {...charge(goals[1]),id:991012,amount:300,tagIds:[],raw:{group_parent_id:991011}},
+  {...charge(goals[1]),id:991013,amount:300,tagIds:[],raw:{group_parent_id:991011}}],extra:1200},
+ {name:'parts ledger split',goals:goals.slice(0,2),rows:[charge(goals[0]),...move('2027-01-15'),
+  {...charge(goals[1]),id:991001,tagIds:[],raw:{has_children:true}},
+  {...charge(goals[1]),id:991002,amount:300,raw:{parent_id:991001}},
+  {...charge(goals[1]),id:991003,amount:300,raw:{parent_id:991001}}],extra:1200},
  {name:'two offset windows',goals:goals.slice(0,2),rows:[charge(goals[0]),...move('2027-01-15'),charge(goals[1])],extra:1200},
  {name:'ordinary yearly goal competitor',goals:[goals[0],{...goals[1],kind:'yearly-bill'}],rows:[charge(goals[0]),...move('2027-01-15'),charge(goals[1])],extra:1200},
  {name:'commitment competitor',goals:[goals[0],{...goals[1],kind:'commitment'}],rows:[charge(goals[0]),...move('2027-01-15'),charge(goals[1])],extra:600},
@@ -59,3 +71,10 @@ test('card repayment competes without a second release',()=>{
  const refresh=H.capturedRecords().find(r=>r.content.kind==='closing'&&r.content.period.start===START);assert.equal(refresh?.content.publication.closeStackSurplus?.amount,650,'refresh');
  const input={data:H.canonicalOf(w,H.planOf(w)),payload:H.rawPayload(w,{captureCash:true}),accountMap:H.accountMapOf(w,{captureCash:true}),identity:H.identityOf(w),periods:[]};const timer=Pg.project(History.captureClosing(input,{now:()=>new Date(Date.parse(input.payload.fetchedAt)+60000)}));assert.equal(timer.content.publication.closeStackSurplus?.amount,650,'timer');
 });
+
+// An observed pending competing part is a possible claim, never proof of a release.
+test('parts pending competing claimant',()=>{const c={goals:goals.slice(0,2),rows:[charge(goals[0]),...move('2027-01-15'),{...charge(goals[1]),amount:300,pending:true}]};
+ H.resetCaptures();const r=H.dataOf(world(c,END));assert.equal(r.error,null);const v=view(r.data,END);const packet=r.packet;const debit=packet.transactions.find(t=>t.amount===600&&t.date===goals[0].date);const cls=F.classifyCurrentPeriodTransaction(debit,r.data.plan,{packet});console.log('pending',JSON.stringify({v,cls}));assert.equal(cls.householdSpending,true,'first debit remains real spending');assert.equal(v.amount,950,'pending 300 and real 600 are held in the period');
+ const w=world(c,NEXT),ended=H.dataOf(w);assert.equal(ended.error,null);const finished=view(ended.data,NEXT);assert.equal(finished.amount,950,'finished reserves the pending cash too');
+ const refresh=H.capturedRecords().find(r=>r.content.kind==='closing'&&r.content.period.start===START);const saved=refresh?.content.publication.closeStackSurplus?.amount;assert.equal(saved,950,'refresh');
+ const input={data:H.canonicalOf(w,H.planOf(w)),payload:H.rawPayload(w,{captureCash:true}),accountMap:H.accountMapOf(w,{captureCash:true}),identity:H.identityOf(w),periods:[]};const timer=Pg.project(History.captureClosing(input,{now:()=>new Date(Date.parse(input.payload.fetchedAt)+60000)}));const timed=timer.content.publication.closeStackSurplus?.amount;assert.equal(timed,950,'timer');console.log('pending close',JSON.stringify({finished,saved,timed}));});

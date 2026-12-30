@@ -11213,6 +11213,12 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // household's own pendingPostedDuplicate pairing) is not evidence; the
     // successor counts once. Ambiguous pairs and childless groups stay
     // unresolved, so their item stays Unknown.
+    // JOB43: a skipped, tagged group header cannot supply settlement or Spent,
+    // but it can identify a competing occurrence for a Savings cash movement.
+    // Preserve only local refs for that ambiguity check, not a second charge.
+    if (savingsLinks && hits.length && row.amount > 0 && isSplitParent(row) && !isReplacedPending(row)) {
+      (savingsLinks.routeClaims ||= []).push({ transactionRef: row.id, date: row.date, linkRefs: hits.map(link => link.ref) });
+    }
     if ((hits.length || ownPay) && !isSplitParent(row) && !isReplacedPending(row)) {
       // One resolution authority; category and tag agreeing is one link.
       const resolution = Forecast.savingsLinkTarget.resolve(hits.map(link => ({
