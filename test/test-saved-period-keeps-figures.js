@@ -101,18 +101,21 @@ test('a payment that got its card between the save and the first look: a dash th
 });
 
 // 60 bought on September 22 and repaid on September 24, on a card without a minimum: 60 of 60 on it, beside the 82 of 112. The bank was
-// read on the 23rd and then not before October 5, four days after the period: that reading saves it, and it knows what the card had been paid.
-test('repaid between two readings, the second one days after the period: what the reading that saved it knew is shown', async () => {
+// read on the 23rd and then not before October 5, four days after the period: that reading knows what the card had been paid. Nobody read the last
+// day, so the save waits for more days of the bank (scripts/period-open-rows.js), and what that reading knew is still shown after it.
+test('repaid between two readings, the second one days after the period: what the first reading after it knew is shown', async () => {
+  const { addDays } = require('../public/forecast'), { LIMIT_DAYS } = require('../scripts/period-open-rows'), saves = addDays('2026-10-05', LIMIT_DAYS), after = addDays(saves, 1);
   const rows = [...ROWS, row('cashback', '2026-09-22', 6000), row('chequing-a', '2026-09-24', 6000, { id: 9301, cat: 'Transfer', payee: 'AB123 TFR-TO C/C', notes: 'card payment: TD Cash Back Visa' }),
     row('cashback', '2026-09-24', -6000, { cat: 'Transfer', payee: 'PAYMENT - THANK YOU' })];
   // 30 more to that card, dated in the period and first seen later: nothing of it was in the save.
-  const later = [row('chequing-a', '2026-09-30', 3000, { id: 9302, cat: 'Transfer', payee: 'AB124 TFR-TO C/C', notes: 'card payment: TD Cash Back Visa', from: at('2026-10-07', 8) }),
-    row('cashback', '2026-09-30', -3000, { cat: 'Transfer', payee: 'PAYMENT - THANK YOU', from: at('2026-10-07', 8) })];
+  const later = [row('chequing-a', '2026-09-30', 3000, { id: 9302, cat: 'Transfer', payee: 'AB124 TFR-TO C/C', notes: 'card payment: TD Cash Back Visa', from: at(after, 8) }),
+    row('cashback', '2026-09-30', -3000, { cat: 'Transfer', payee: 'PAYMENT - THANK YOU', from: at(after, 8) })];
   const all = rowsFor({ rows: () => [...rows, ...later] }), session = driver.session();
-  for (const [date, hour] of [['2026-09-23', 12], ['2026-10-05', 12], ['2026-10-06', 12], ['2026-10-08', 12], ['2026-10-16', 12]]) {
+  const days = Array.from({ length: LIMIT_DAYS + 1 }, (_, n) => addDays('2026-10-05', n));
+  for (const [date, hour] of ['2026-09-23', ...days, addDays(after, 1), '2026-10-16'].map(day => [day, 12])) {
     const { data } = await session.refresh(canonical(), H.iso(at(date, hour)), H.snapshot(all, at(date, hour) - 60000));
     const x = await shown(data);
-    if (date === '2026-09-23') continue;
+    if (date < saves) { assert.equal(x.saved, false, date); continue; }
     assert.deepEqual([x.saved, cards(x).cashback, x.lines.credit], [true, 60, '$142 / $172'], date); // 82 + 60 of 112 + 60
   }
   // Saved by the timer on the night after the period, from a reading of its own: what the card had been paid by then the server did not see.
