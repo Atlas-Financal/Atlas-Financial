@@ -5,7 +5,7 @@ const Path=require('node:path'),fs=require('node:fs'),Module=require('node:modul
 const {EventEmitter}=require('node:events'); const vm=require('node:vm');
 const keep={}; for(const k of ['PATH','HOME','TMPDIR'])if(process.env[k])keep[k]=process.env[k];
 for(const k of Object.keys(process.env))delete process.env[k]; Object.assign(process.env,keep);
-module.exports=function createDriver(root,{identity}){
+module.exports=function createDriver(root,{identity,coldProbe=false}){
   const banned=/(^|\/)(data\.json|snapshots(\/|$)|raw(\/|$)|derived(\/|$)|positions\.csv|\.env)/;
   const rd=fs.readFileSync, ex=fs.existsSync, rootS=root+Path.sep;
   fs.readFileSync=function(f,...a){ if(typeof f==='string'){const r=Path.resolve(f); if(r.startsWith(rootS)){const rel=r.slice(rootS.length).split(Path.sep).join('/');
@@ -98,10 +98,10 @@ module.exports=function createDriver(root,{identity}){
     // The household presses Refresh, the background job runs, the page polls.
     async function refresh(canonical,t,st,m='ok',capture=true){ now=RealDate.parse(t);state=st;mode=m;const e=env();let bg=false,check=null;
       process.env.ATLAS_LIVE_OVERLAY='live';process.env.ATLAS_PERIOD_HISTORY_CAPTURE='on';process.env.ATLAS_LIVE_OVERLAY_NOW=t;
-      logs.length=0;ctrl.servePage(canonical,e,{forceRefresh:true,browserActor:'one',onBackgroundRefresh(){bg=true;}});
+      logs.length=0;const first=ctrl.servePage(canonical,e,{forceRefresh:true,browserActor:'one',onBackgroundRefresh(){bg=true;}});
       let data;for(;;){await new Promise(r=>setImmediate(r));let running=false;check=null;let adm=null;data=ctrl.servePage(canonical,e,{refreshStatusOnly:true,browserActor:'one',onCheck:c=>{check=c;},onBackgroundRefresh(){running=true;},onPageAdmission(a){adm=a;}});data=await data;if(!running){data.__adm=adm;break;}}
       const adm=data.__adm;delete data.__adm;const doCap=capture&&saving;const cap=doCap?await drainCapture():(capt.length=0,await Promise.all(savePending.splice(0)),[]);if(doCap){now+=700000;data=await history(data);now-=700000;}
-      return {data,check,cap,adm,logs:logs.slice()};}
+      return {data,check,cap,adm,logs:logs.slice(),...(coldProbe?{first:await first}:{})};}
     // The timed save: its own reading in its own window, over what the server holds. Real rule, real reading, same archive.
     async function timed(canonical,t,st,period,m='ok'){ now=RealDate.parse(t);state=st;mode=m;process.env.ATLAS_LIVE_OVERLAY='live';process.env.ATLAS_LIVE_OVERLAY_NOW=t;
       const known=mem.closeKnown(ctrl.displayKey(canonical,env()),period.end);
