@@ -825,6 +825,14 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   // By hand: 236.00 spent and 127.40 over the limit, 100.00 paid back: 236 + 127.40 - 100 = 263.40 still owing.
   ok(sheet === 'Credit · Mar 1 – 14 Over Card Spent $236.00 Paid back $100.00 Over the limit by $127.40 Still owing $263.40 Transactions',
     'the sheet in plain words: spent, paid back, over the limit by, still owing', sheet);
+  // #2742: the card's total is withheld, the amount over the limit is known. Only that line changes: it was a dash.
+  const lineOf = target => { const c = context(TOTALS.complete);
+    c.Forecast = { ...c.Forecast, stackCreditLines: () => ({ lines: withTargets([{ ...over, target }]), totals: TOTALS.complete }) };
+    fns.credit(container(), c); return text(win.StackSheet.html(c, 'card:overlim')); };
+  const gone = { amount: null, trust: 'unavailable', reasons: ['previous-card-purchases-to-confirm'], newCharges: 236, minimum: 25 };
+  const heldSheet = lineOf({ ...gone, overLimitBy: 127.4 });
+  ok(/Over the limit by \$127\.40 /.test(heldSheet), 'a withheld total keeps the known amount over the limit', heldSheet);
+  ok(!/Over the limit by/.test(lineOf({ ...gone, overLimitBy: null })), 'an unknown amount over the limit prints no line');
   ok(!text(win.StackSheet.html(ctx, 'card:above')).includes('Over the limit by'), 'a card under its limit prints no "Over the limit by" row');
   ok(text(win.StackSheet.html(ctx, 'card:tgtoff')) === 'Credit · Mar 1 – 14 Withheld Card Spent $50 Paid back $50 Still owing $0 Transactions',
     'a withheld target takes nothing from the three rows, and there is no Target row', text(win.StackSheet.html(ctx, 'card:tgtoff')));
@@ -837,7 +845,7 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   const mutant = src.replace("item('Spent', spentShown(line)) + item('Paid back', payment)", "item('Paid back', payment) + item('Spent', spentShown(line))");
   ok(mutant !== src && ordered(load(mutant).win.StackSheet.html(ctx, 'card:overlim')) === 'Paid back → Spent → Over the limit by → Still owing',
     'the order check rejects a Paid back row moved to the top');
-  const noOver = src.replace("(over ? item('Over the limit by', over) : '')", "''");
+  const noOver = src.replace("(over ? item('Over the limit by', overShown) : '')", "''");
   ok(noOver !== src && ordered(load(noOver).win.StackSheet.html(ctx, 'card:overlim')) !== expected, 'MUTANT: a sheet without the over-limit row is caught');
 }
 

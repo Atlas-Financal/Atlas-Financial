@@ -3,7 +3,7 @@
    transfer pairing and current-period classification. Moved from public/forecast.js unchanged; Forecast supplies
    the helpers they use through its registry. */
 (function (root, factory) {
-  factory.publicExports = ['pendingHoldReleases', 'provenPendingSavingsMoves', 'otherIncomeReceiptEligible'];
+  factory.publicExports = ['pendingHoldReleases', 'provenPendingSavingsMoves', 'otherIncomeReceiptEligible', 'bankHoliday'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastLedgerReading = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastLedgerReading(lookup) {
@@ -2058,6 +2058,6 @@
   return {
     otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare, lineOfCreditPayments, paidFromPayCategory,
+    ownerCategoryCreditShare, lineOfCreditPayments, paidFromPayCategory, bankHoliday,
   };
 });

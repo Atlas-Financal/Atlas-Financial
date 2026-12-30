@@ -146,7 +146,7 @@
     get isDaleBonusStream() { return isDaleBonusStream; },
     get isDaleGuiltFreeMerchant() { return isDaleGuiltFreeMerchant; },
     get isDogFoodMerchant() { return isDogFoodMerchant; },
-    get isDalePayrollStream() { return isDalePayrollStream; },
+    get isDalePayrollStream() { return isDalePayrollStream; }, get incomeClassOfStream() { return incomeClassOfStream; },
     get isGenuineOtherIncomeTransaction() { return isGenuineOtherIncomeTransaction; },
     get isHelocFinanceCharge() { return isHelocFinanceCharge; },
     get isInternalHouseholdTransfer() { return isInternalHouseholdTransfer; },
