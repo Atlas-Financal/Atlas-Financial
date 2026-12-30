@@ -11,17 +11,17 @@ const BILLS = 'chequing-a', WEEKLY = 'chequing-b', SAVINGS = 'savings', KEPT = '
 const ID = { [BILLS]: 1001, [WEEKLY]: 1002, [SAVINGS]: 1003, [KEPT]: 1004, [CARD]: 2002, [CARD2]: 2005, [PAY_DOWN]: 2006, [LOC]: 2007 };
 const CASH = [BILLS, WEEKLY, SAVINGS, KEPT], CARDS = [CARD, CARD2, PAY_DOWN], isCash = id => CASH.includes(id);
 const NAMES = { [CARD]: 'TD Cash Back Visa', [CARD2]: 'TD Travel Visa', [PAY_DOWN]: 'Triangle Mastercard', [LOC]: 'HELOC' };
-const CATS = { Groceries: 501, Payroll: 507, Transfer: 508 }, START = '2026-11-06';
+const CATS = { Groceries: 501, Payroll: 507, Transfer: 508, Utilities: 512, 'Credit Card Payment': 522 }, START = '2026-11-06';
 const OPEN = { [BILLS]: 5000, [WEEKLY]: 3000, [SAVINGS]: 3000, [KEPT]: 700, [LOC]: 9000 };
 const PERIODS = [{ start: '2026-12-04', end: '2026-12-17' }, { start: '2026-12-18', end: '2026-12-31' }, { start: '2027-01-01', end: '2027-01-14' }, { start: '2027-01-15', end: '2027-01-28' }];
 const map = { schema: 'atlas-provider-account-map/v1', provider: 'lunchmoney', scope: 'live', mappings: Object.entries(ID).map(([id, n]) => ({ providerAccountId: String(n),
   canonical: { collection: isCash(id) ? 'cash' : 'debts', id }, atlasRole: id === LOC ? 'heloc' : CARDS.includes(id) ? 'revolving-credit' : id.startsWith('savings') ? 'household-reserve' : 'household-cash' })) };
-const household = ({ minimums = [] } = {}) => ({ meta: { asOf: START, title: 'Invented household' }, accounts: [], revolvingExtra: [],
+const household = ({ minimums = [], bills = [] } = {}) => ({ meta: { asOf: START, title: 'Invented household' }, accounts: [], revolvingExtra: [],
   debts: [...CARDS, LOC].map(id => ({ id, label: NAMES[id], structure: id === LOC ? 'Interest-only revolving' : 'Revolving', secured: id === LOC, balance: OPEN[id] || 500, pending: 0, rate: 0,
     limit: 20000, statementCloseDay: 8, evidenceDate: START })),
   plan: { opening: { asOf: START, representedEvents: [] }, windowDays: 28, defaults: { targetBuffer: 0, extraDebtMonthly: 0 },
     startingCash: { breakdown: CASH.filter(id => id !== KEPT).map(id => ({ id, label: 'Invented ' + id, value: OPEN[id], evidenceDate: START, confidence: 'confirmed' })), heldElsewhere: [{ id: KEPT, value: OPEN[KEPT], class: 'purpose-reserve' }] },
-    income: [{ id: 'payroll', label: 'Invented salary', frequency: 'biweekly', anchor: START, amount: 1000, confidence: 'confirmed' }], bills: [],
+    income: [{ id: 'payroll', label: 'Invented salary', frequency: 'biweekly', anchor: START, amount: 1000, confidence: 'confirmed' }], bills,
     obligations: minimums.map(([debtId, day, amount]) => ({ id: debtId + '-min', label: NAMES[debtId], debtId, effect: 'payment', frequency: 'monthly', day, amount, confidence: 'confirmed', payingAccount: BILLS })),
     commitments: [{ id: 'trip', label: 'Invented trip', date: '2027-05-01', amount: 600, confidence: 'confirmed', sinkingFund: true }], groups: [], funding: { options: [] },
     savingsEarmarks: { version: 1, currency: 'CAD', history: [{ revision: 1, confirmedAt: START, source: 'Invented anchor', pools: [{ poolId: 'pool', allocations: [] }] }],
@@ -40,11 +40,11 @@ function snapshot(rows, day, hour, { stale } = {}) {
   const seen = rows.map((r, i) => ({ id: 500001 + i, ...r })).filter(r => first(r) <= day && !(r.until && day >= r.until) && !(still && r.acct === BILLS && r.date > stale.from));
   const moved = id => seen.filter(r => r.acct === id && !r.pending).reduce((sum, r) => sum + r.amount, 0);
   return { tags: [], recurring: [], categories: Object.entries(CATS).map(([name, id]) => ({ id, name, is_income: name === 'Payroll', exclude_from_totals: name === 'Transfer', exclude_from_budget: false, archived: false, is_group: false })),
-    accounts: Object.entries(ID).map(([id, n]) => { const stamp = id === BILLS ? shown : when; return { id: n, name: 'Invented ' + id, display_name: 'Invented ' + id, institution_name: 'Invented Bank', currency: 'cad', status: 'active',
+    accounts: Object.entries(ID).map(([id, n]) => { const stamp = id === BILLS ? shown : when; return { id: n, ...({ [WEEKLY]: { mask: '5274' }, [SAVINGS]: { mask: '8391' } }[id] || {}), name: 'Invented ' + id, display_name: 'Invented ' + id, institution_name: 'Invented Bank', currency: 'cad', status: 'active',
       type: isCash(id) ? 'depository' : 'credit', subtype: isCash(id) || id === LOC ? 'checking' : 'credit card', limit: isCash(id) ? null : 20000,
       balance: ((OPEN[id] || 500) + (isCash(id) ? -1 : 1) * moved(id)).toFixed(2), balance_last_update: stamp, last_fetch: stamp, plaid_last_successful_update: stamp }; }),
-    transactions: seen.map(r => ({ id: r.id, created_at: new Date(at(r.created || first(r), 9) - 6e5).toISOString(), date: r.date, amount: r.amount.toFixed(4), currency: 'cad', payee: r.payee, original_name: r.payee, notes: r.notes || null,
-      category_id: r.cat ? CATS[r.cat] : null, plaid_account_id: ID[r.acct], is_pending: r.pending === true, group_parent_id: null, status: 'reviewed', tag_ids: [], recurring_id: null, plaid_metadata: null })) };
+    transactions: seen.map(r => ({ id: r.id, created_at: new Date(at(r.created || first(r), 9) - 6e5).toISOString(), date: r.date, amount: r.amount.toFixed(4), currency: 'cad', payee: r.payee, original_name: r.bank || r.payee, notes: r.notes || null,
+      category_id: r.cat ? CATS[r.cat] : null, plaid_account_id: ID[r.acct], is_pending: r.pending === true, group_parent_id: null, status: 'reviewed', tag_ids: [], recurring_id: r.rec || null, plaid_metadata: null })) };
 }
 const payee = { [CARD]: 'TV123 TFR-TO C/C', [CARD2]: 'TV124 TFR-TO C/C', [PAY_DOWN]: 'CAN TIRE MC', [LOC]: 'HL125 TFR-TO INVENTED-LOC' };
 // One payment: its debit and, but for `receipt: null`, what the card shows of it.
@@ -53,7 +53,7 @@ const pay = (card, amount, date, more = {}, { from = BILLS, receipt = {} } = {})
   ...(receipt ? [{ acct: card, date, amount: -amount, payee: card === LOC ? 'HL125 TFR-FR INVENTED-LOC' : 'PAYMENT - THANK YOU', cat: 'Transfer', ...(more.from ? { from: more.from } : {}), ...receipt }] : [])];
 const buy = (card, amount, date, more = {}) => ({ acct: card, date, amount, payee: 'Invented Market', cat: 'Groceries', ...more });
 
-const identity = { schema: 'atlas-provider-transaction-identity/v1', billPaymentPayees: [], rules: [{ eventId: 'payroll', payeePattern: 'Invented Employer', atlasAccountId: BILLS, direction: 'credit' }] };
+const identity = { schema: 'atlas-provider-transaction-identity/v1', billPaymentPayees: [], rules: [{ eventId: 'payroll', payeePattern: 'Invented Employer', atlasAccountId: BILLS, direction: 'credit' }, { eventId: 'waste', atlasAccountId: BILLS, direction: 'debit', payeePattern: 'Invented Waste', lunchMoneyRecurringIds: ['7001'], requiredPostingEvidence: 'posted' }] };
 require('../../../scripts/scoped-card-admission');
 const driver = require('../refresh-household/driver')(ROOT, { identity });
 driver.setMap(map);
