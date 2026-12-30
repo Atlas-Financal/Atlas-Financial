@@ -518,20 +518,35 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await a.context.close(); await b.context.close();
     });
 
-    await check('the figure never rests on an amount or an arrow, on the page and in a drawer, on a small phone too', async () => {
-      for (const [side, viewport] of [['right', phone.viewport], ['right', { width: 375, height: 553 }], ['left', phone.viewport]]) {
-        const s = await open({ ...phone, viewport }), { page } = s, bot = page.locator('#money-bot'); await bot.waitFor();
+    // Until 2026-12-29 the figure stayed aside wherever an amount or an arrow stood in its place, and the cards have an arrow there nearly
+    // everywhere. Dale: "I like how the bot scoots to the side when scrolling but most times it doesn't come back and stays out of frame."
+    await check('the figure steps aside while the page moves and always comes back whole; in a drawer it never rests on an amount', async () => {
+      const small = { width: 375, height: 667 }, moves = { ...phone, reducedMotion: 'no-preference' };
+      for (const [side, options, updating] of [['right', phone, false], ['right', { ...moves, viewport: small }, true], ['left', { ...phone, viewport: small }, false], ['left', moves, true]]) {
+        const s = await open(options), { page } = s, { viewport } = options, bot = page.locator('#money-bot'), where = side + ' ' + viewport.width + (updating ? ', a refresh running' : ''); await bot.waitFor();
         await page.evaluate(v => localStorage.setItem('atlas.money.v1', JSON.stringify({ side: v })), side); await page.reload(); await bot.waitFor(); await wait(900);
-        const hidden = () => page.evaluate(() => { const b = document.getElementById('money-bot').getBoundingClientRect(), seen = document.querySelectorAll('#stack-root .n, #stack-root .stack-n, #stack-root .sc-a, #stack-root .sc-f, #stack-root .sc-go, #stack-root .stack-credit-go, .stack-sheet-txa');
-          return [...seen].filter(e => { const r = e.getBoundingClientRect(); return r.width && e.textContent.trim() !== '' && r.left < b.right - 4 && r.right > b.left + 4 && r.top < b.bottom - 3 && r.bottom > b.top + 3 && (document.elementsFromPoint(Math.min(r.right - 1, innerWidth - 1), Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1)).some(x => x === e || e.contains(x))); }).map(e => e.className + ' ' + e.textContent.trim().slice(0, 20)); });
-        assert.deepEqual(await hidden(), [], side + ' as the page opens'); await page.locator('[data-stack-card="budget"] .sc-go').evaluate(e => e.click()); await wait(700);
-        const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
-        for (let y = 0; y <= end; y += 140) { await page.evaluate(y => scrollTo(0, y), y); await wait(620); assert.deepEqual(await hidden(), [], side + ' ' + viewport.width + ' at ' + y); }
-        await page.locator('[data-stack-sheet="budget:groceries"]').evaluate(e => e.click()); await page.locator('.stack-sheet-txa').first().waitFor(); await wait(900); assert.deepEqual(await hidden(), [], side + ' in a drawer');
-        const inDrawer = await bot.boundingBox(), free = await page.evaluate(b => ![...document.querySelectorAll('.stack-sheet .stack-sheet-txa')].some(e => e.getBoundingClientRect().bottom > b), inDrawer.y);
-        if (free) assert.ok(inDrawer.x >= 0 && inDrawer.x + inDrawer.width <= viewport.width + 1, 'amounts behind the drawer do not push it aside');
+        await page.evaluate(() => { document.documentElement.style.scrollBehavior = 'auto'; });
+        const inside = async () => { const b = await bot.boundingBox(); return b.x >= 0 && b.x + b.width <= viewport.width && b.y >= 0 && b.y + b.height <= viewport.height; };
+        const low = async () => { const b = await bot.boundingBox(); return viewport.height - b.y - b.height; };
+        await page.locator('[data-stack-card="budget"] .sc-go').evaluate(e => e.click()); await wait(700);
+        if (updating) { await page.locator('[data-stack-refresh]').tap(); await until(() => page.evaluate(() => document.documentElement.dataset.refreshSays === 'updating'), 'a refresh is running'); }
+        const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), rests = [];
+        for (let stop = 0; stop <= 11; stop++) {
+          await page.evaluate(y => scrollTo(0, y), Math.round(end * stop / 11)); await wait(900);
+          assert.ok(await inside(), where + ', stop ' + stop + ': the whole figure is on the screen ' + JSON.stringify(await bot.boundingBox())); rests.push(Math.round(await low()));
+        }
+        assert.ok(rests.every(up => up >= 11 && up <= 43), where + ': in its corner, at most half its height higher: ' + rests.join());
+        // While the page moves it is aside.
+        const aside = await page.evaluate(async () => { let out = false; const b = document.getElementById('money-bot'); for (let i = 0; i < 30; i++) { scrollBy(0, i % 2 ? 6 : -6); await new Promise(r => setTimeout(r, 30)); const r = b.getBoundingClientRect(); out ||= r.left < 0 || r.right > innerWidth; } return out; });
+        assert.ok(aside, where + ': aside while the page moves'); await wait(900); assert.ok(await inside(), where + ': and back');
+        await page.locator('[data-stack-sheet="budget:groceries"]').evaluate(e => e.click()); await page.locator('.stack-sheet-txa').first().waitFor(); await wait(900);
+        const onAmount = await page.evaluate(() => { const b = document.getElementById('money-bot').getBoundingClientRect(); return [...document.querySelectorAll('.stack-sheet-txa')].filter(e => { const r = e.getBoundingClientRect(); return r.left < b.right - 4 && r.right > b.left + 4 && r.top < b.bottom - 3 && r.bottom > b.top + 3; }).map(e => e.textContent); });
+        assert.deepEqual(onAmount, [], where + ' in a drawer');
+        const inDrawer = await bot.boundingBox(), free = await page.evaluate(b => ![...document.querySelectorAll('.stack-sheet .stack-sheet-txa')].some(e => e.getBoundingClientRect().bottom > b), inDrawer.y - 34);
+        if (free) assert.ok(await inside(), 'amounts behind the drawer do not push it aside');
+        await page.locator('.stack-sheet-close').evaluate(e => e.click()); await wait(900); assert.ok(await inside(), where + ': the drawer closed, it is back');
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page is no wider for it');
-        const box = await bot.boundingBox(); await page.touchscreen.tap(side === 'left' ? Math.max(8, box.x + box.width - 12) : Math.min(viewport.width - 8, box.x + 12), box.y + 44); await page.locator('#money-comp').waitFor(); // in reach all the same
+        await bot.tap(); await page.locator('#money-comp').waitFor();
         await s.context.close();
       }
     });

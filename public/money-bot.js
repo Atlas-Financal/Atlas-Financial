@@ -760,18 +760,24 @@ const Bot = (() => {
   const happy = () => { glee = performance.now() + 1500; slept = false; mood(); clearTimeout(timers.g); timers.g = setTimeout(mood, 1550); };
   const lookAt = (node, ms) => { const r = node.getBoundingClientRect(); rest = performance.now() + ms; if (!busy()) point(r.left + r.width * .4, r.top + r.height / 2); };
   function wake() { if (slept) { slept = false; mood(); } clearTimeout(timers.s); timers.s = setTimeout(() => { if (busy()) return wake(); slept = true; mood(); }, 40000); }
-  // Never on a printed amount or an arrow: on a phone the figure steps aside to the edge of the screen while the page moves and while
-  // one of them stands where it would sit. The figures of the page end left of that edge.
+  // On a phone the figure steps aside to the edge of the screen while the page moves. Once the page stands still it always comes back
+  // whole (owner, Dale, 2026-12-29: "most times it doesn't come back and stays out of frame"), a little higher where that keeps it clear
+  // of an amount or an arrow. Only over an open drawer it stays aside while it would lie on an amount: those are read line by line.
   const PRINTED = '.n, .stack-n, .sc-a, .sc-f, .sc-go, .stack-credit-go, .stack-chip-value, .stack-sheet-txa, .stack-sheet-close, .stack-refresh';
   let still = true;
   const covers = a => { const sheet = document.documentElement.classList.contains('stack-sheet-open') && document.querySelector('.stack-sheet'); // what lies behind an open drawer is not seen
     return [.08, .36, .64, .92].some(x => [.06, .28, .5, .72, .94].some(y => document.elementsFromPoint(a.left + a.width * x, a.top + a.height * y).some(e => !el.stage.contains(e) && (!sheet || sheet.contains(e)) && e.closest(PRINTED)))); };
-  const aside = a => (innerWidth >= 700 || ui.set || (still && !covers(a)) ? 0 : mine.side === 'left' ? -48 : 48);
+  function step(a) {
+    if (innerWidth >= 700 || ui.set) return { x: 0, y: 0 };
+    const y = still ? [0, -10, -20, -30].find(y => !covers({ left: a.left, width: a.width, top: a.top + y, height: a.height })) : undefined;
+    if (y !== undefined || (still && !document.documentElement.classList.contains('stack-sheet-open'))) return { x: 0, y: y || 0 };
+    return { x: mine.side === 'left' ? -48 : 48, y: 0 };
+  }
   function place() {
     const stage = el.stage.getBoundingClientRect(), a = el.perch.getBoundingClientRect();
     root.style.setProperty('--money-cw', (stage.width >= 700 ? 520 : stage.width - 24) + 'px');
     if (ui.comp) { const low = parseFloat(getComputedStyle(el.comp).bottom), k = .64; at = { x: (stage.width >= 700 ? stage.width / 2 - 260 : 12) + 11, y: stage.height - low - 27 - 30 * k - 1, k }; }
-    else at = { x: a.left - stage.left + aside(a), y: a.top - stage.top, k: 1 };
+    else { const by = step(a); at = { x: a.left - stage.left + by.x, y: a.top - stage.top + by.y, k: 1 }; }
     const to = 'translate(' + at.x.toFixed(1) + 'px,' + at.y.toFixed(1) + 'px) scale(' + at.k + ')';
     if (bot.style.transform !== to) bot.style.transform = to;
   }
