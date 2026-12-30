@@ -5,6 +5,8 @@
  * By hand, the period Sep 18 to Oct 1. Pay 2,400 (Dale) and 700 (Amanda), 45 from a buyer: 3,145. Bills 250. Groceries 820 and 30 on a card
  * without a minimum. Minimums 12, 10 and 60 on others, paid. Credit: paid back 82, to pay 30 + 82 = 112.
  *   Surplus 3,145 - 250 - 850 - 82 = 1,963.
+ * Until the save the Credit line is the one amount Surplus takes off, 82 (owner, December 29, 2026; #2765). A saved record has no such amount: its
+ * line stays the pair, 82 / 112.
  * What a card had been paid back is shown only where it is proved for the moment of the save: the same on the last evening and in the first
  * read after it. Otherwise a dash. Once shown it stays, whatever the ledger does later. Nothing here rewrites a record: it is read again.
  * `node test/test-saved-period-keeps-figures.js` */
@@ -27,7 +29,7 @@ const ROWS = [row('chequing-b', '2026-09-25', 82000), row('tdcc', '2026-09-22', 
 const canonical = () => { const data = H.canonical(); data.plan.income.find(stream => stream.id === 'clinic').label = 'Invented Tennis BC pay'; return data; };
 const text = html => stripMarkup(String(html || '')).replace(/\s+/g, ' ').trim();
 const LINES = ['dale', 'amanda', 'other', 'total', 'credit', 'surplus'];
-const HAND = { dale: '$2,400', amanda: '$700', other: '$45', total: '$3,145', credit: '$82 / $112', surplus: '+$1,963' };
+const HAND = { dale: '$2,400', amanda: '$700', other: '$45', total: '$3,145', credit: '$82 / $112', surplus: '+$1,963' }, OPEN = { ...HAND, credit: '$82' };
 
 async function shown(data, start = P) {
   const page = await loadStackPage({ data, periods: [] });
@@ -57,9 +59,9 @@ async function play(reads, { rows = ROWS, save = true } = {}) {
 
 test('income and Credit read the same before the save, after it, after a restart and months later', async () => {
   const [open, over] = await play([EVE, FIRST], { save: false });
-  assert.deepEqual([open.saved, open.lines, over.saved, over.lines], [false, HAND, false, HAND], 'the last evening, and finished but not saved yet');
+  assert.deepEqual([open.saved, open.lines, over.saved, over.lines], [false, OPEN, false, OPEN], 'the last evening, and finished but not saved yet');
   for (const x of await play([EVE, FIRST, ['2026-10-03', 12], ['2026-10-05', 12, 'restart'], ['2026-10-16', 12], ['2026-11-01', 12], ['2027-01-20', 12]])) {
-    assert.deepEqual([x.saved, x.lines], [x.at !== EVE[0], HAND], x.at);
+    assert.deepEqual([x.saved, x.lines], x.at === EVE[0] ? [false, OPEN] : [true, HAND], x.at);
   }
 });
 
@@ -78,7 +80,7 @@ test('a card payment that first appears after the saved period was looked at cha
   for (const cents of [4000, 2500]) {
     const late = at('2026-10-03', 8), rows = [...ROWS, bought, sent(9201, cents, { notes: CARD, from: late }), received(cents, late)];
     for (const x of await play([EVE, FIRST, ['2026-10-04', 12], ['2026-10-05', 12, 'restart'], ['2026-10-20', 12]], { rows })) {
-      assert.equal(x.lines.credit, '$82 / $162', x.at);
+      assert.equal(x.lines.credit, x.at === EVE[0] ? '$82' : '$82 / $162', x.at);
       assert.equal(cards(x).travelvisa, 0, x.at + ': that card had been paid nothing');
     }
   }
@@ -100,7 +102,7 @@ test('a payment that got its card between the save and the first look: a dash th
 
 test('a purchase that comes in after the save takes nothing from the Credit line', async () => {
   const late = row('chequing-b', '2026-09-30', 8000, { from: at('2026-10-02', 3) });
-  for (const x of await play([EVE, FIRST, ['2026-10-05', 12]], { rows: [...ROWS, late] })) assert.deepEqual(x.lines, x.at === EVE[0] ? HAND : { ...HAND, surplus: '+$1,883' }, x.at);
+  for (const x of await play([EVE, FIRST, ['2026-10-05', 12]], { rows: [...ROWS, late] })) assert.deepEqual(x.lines, x.at === EVE[0] ? OPEN : { ...HAND, surplus: '+$1,883' }, x.at);
 });
 
 test('income comes from the record alone, and a record that does not say keeps its dash', async () => {

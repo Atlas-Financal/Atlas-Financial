@@ -217,7 +217,8 @@
         && Number.isFinite(item.spent))) return null;
       const drawn = CardPeriodMovement.creditDisplayView(view)?.stackSummary?.credit;
       const beside = besideByPeriod.get(view);
-      return { unnamed: unidentifiedPaymentCents(drawn), ...(Number.isSafeInteger(beside) ? { beside } : {}),
+      const ownMoves = (drawn?.unconfirmedPayments || []).reduce((sum, row) => sum + (row?.ownMove === true && row.amount > 0 ? stackCents(row.amount) : 0), 0);
+      return { unnamed: unidentifiedPaymentCents(drawn), ...(ownMoves > 0 ? { ownMoves } : {}), ...(Number.isSafeInteger(beside) ? { beside } : {}),
         rows: spentRows.map(({ id, label, spent, recon }) => ({ id, label, spent, entries: (recon || []).filter(reconRowCounted).map(({ id, amount }) => ({ id, amount })) })),
         credit: { paid: drawn?.totals?.rowTotals?.paid ?? null, rows: (drawn?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid, line.creditRow.total > (line.minimum?.amount || 0) ? line.creditRow.total : line.spent?.amount || 0, bought(line),
           line.id !== 'heloc' && line.minimumPaidBefore || 0]) } };
@@ -2466,7 +2467,7 @@
   }
   // #2507. A period that ended and is not saved yet: its own reading has no purchases (current-period-not-observed). The server has followed
   // them since it ended, pending ones included, and the saved close prints the same read (closedCredit). Nothing repaid is a real $0 only
-  // where that read has no payment to the card and none without a card. Display only; a figure Forecast withholds for anything else stays.
+  // where that read has no payment to the card and none without a card; a move of own money is neither (cardPaymentsOnly). Display only; a figure Forecast withholds for anything else stays.
   function finishedCredit(view, credit, opts) {
     const read = finishedReads(view, opts).at(-1), rows = new Map((read?.credit?.rows || []).map(row => [row[0], row]));
     if (!rows.size || !Array.isArray(credit?.lines)) return credit;
@@ -2474,7 +2475,7 @@
       const [, paid, bought] = rows.get(line?.id) || [], reasons = line?.spent?.reasons;
       if (!isStackFigure(bought) || line.id === 'heloc' || line.spent?.amount !== null || !reasons?.includes('current-period-not-observed')) return line;
       return { ...line, spent: { amount: bought, trust: 'estimated', reasons: reasons.filter(reason => reason !== 'current-period-not-observed') },
-        ...(paid === 0 && read.unnamed === 0 && unprovedZeroOnly(line.paidBack) ? { paidBack: { amount: 0, trust: 'estimated', reasons: [] } } : {}) };
+        ...(paid === 0 && read.unnamed === (read.ownMoves || 0) && unprovedZeroOnly(line.paidBack) ? { paidBack: { amount: 0, trust: 'estimated', reasons: [] } } : {}) };
     }) };
   }
   // A saved close keeps no card figure. What each card bought is the latest read's, with the Budget it belongs to. What it was paid back is
