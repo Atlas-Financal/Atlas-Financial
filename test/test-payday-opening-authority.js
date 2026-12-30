@@ -1065,7 +1065,7 @@ console.log('\n=== 10. Designated savings in the gap does not change spendable p
   ok(frozenResult.plan.opening.paydaySnapshot?.opening===independent,'a valid recorded payday snapshot remains usable without a new original-cash reconstruction');
 }
 
-console.log('\n=== 11. dated cash opening keeps its first gap day after the 120-day read passes it (#2206: the live reader sizes for the opening, bounded at one year) ===');
+console.log('\n=== 11. dated cash opening keeps its first gap day after the 120-day read passes it (#2206: #2531: the live reader sizes for the opening, bounded at three years) ===');
 {
   // 11a-11e pin the fixed-span boundary the reader used to hit; 11g-11i
   // prove the repair (the live reader sizes its read for the dated cash
@@ -1174,20 +1174,19 @@ console.log('\n=== 11. dated cash opening keeps its first gap day after the 120-
   ok(O.lunchMoneyTransactionsUrl(at(FIRST_WITHHELD), 120).startDate === '2026-08-21',
     'a 120-day read fetched on 2026-12-19 starts 2026-08-21, one day after the first gap day');
 
-  // 11b. The adaptive live reader can never ask for more than 120 days,
-  // however old the requirement it is sizing for.
-  // The card-opening requirement is still capped at 120 days (no dated
+  // 11b. The adaptive live reader reaches back to a dated opening, however
+  // old it is (#2531). By hand, August 1 to December 19 is 140 days (no dated
   // cash opening in this plan, so only the card requirement is in play).
   const oldRequirement = {
     cardPurchaseCoverage: { opening: { confirmed: true, asOf: '2026-08-01' } },
     income: cutCanonical().plan.income,
   };
-  const cappedDays = O.postedHistoryDaysForCarriedSettlement({
+  const cardDays = O.postedHistoryDaysForCarriedSettlement({
     now: at(FIRST_WITHHELD), plan: oldRequirement, debts: [],
   });
-  ok(cappedDays === 120
-      && O.lunchMoneyTransactionsUrl(at(FIRST_WITHHELD), cappedDays).startDate === '2026-08-21',
-    'on 2026-12-19 a card-opening requirement still caps at 120 days', String(cappedDays));
+  ok(cardDays === 140
+      && O.lunchMoneyTransactionsUrl(at(FIRST_WITHHELD), cardDays).startDate === '2026-08-01',
+    'on 2026-12-19 a card opening of August 1 is read (140 days)', String(cardDays));
   // The dated cash opening is sized separately: on 2026-12-19 the live
   // reader asks for 121 days, which starts on the first gap day.
   const cashOnlyDays = O.postedHistoryDaysForCarriedSettlement({
@@ -1278,22 +1277,27 @@ console.log('\n=== 11. dated cash opening keeps its first gap day after the 120-
       && next.active && next.active.openingKnown === true && near(next.active.opening, 4975),
     '2027-01-02 with live sizing: the next payday opening is 4975 (900 + 150 - 75 + 4000)');
 
-  // 11i. The bound: one year. A read of 366 days fetched on 2027-08-21
-  // still starts 2026-08-20; one day later it starts 2026-08-21 and the
-  // proof is withheld again, with the page saying so.
+  // 11i. No bound at one year (#2531): the read keeps starting 2026-08-20.
+  // The end is 1096 days, three years with a leap day: 2029-08-20 still
+  // reaches it, one day later the proof is withheld.
   const lastInBound = O.postedHistoryDaysForCarriedSettlement({
-    now: at('2027-08-21'), plan: cutCanonical().plan, debts: [],
-  });
-  const pastBound = O.postedHistoryDaysForCarriedSettlement({
     now: at('2027-08-22'), plan: cutCanonical().plan, debts: [],
   });
-  ok(O.CASH_OPENING_HISTORY_DAYS === 366
-      && lastInBound === 366
-      && O.lunchMoneyTransactionsUrl(at('2027-08-21'), lastInBound).startDate === CUT_FIRST_GAP_DAY,
-    'one year after the opening the read still reaches the first gap day (366 days)', String(lastInBound));
-  ok(pastBound === 366
-      && O.lunchMoneyTransactionsUrl(at('2027-08-22'), pastBound).startDate === '2026-08-21',
-    'past one year the read stays at 366 days and no longer reaches the first gap day', String(pastBound));
+  const lastDays = O.postedHistoryDaysForCarriedSettlement({
+    now: at('2029-08-20'), plan: cutCanonical().plan, debts: [],
+  });
+  const pastBound = O.postedHistoryDaysForCarriedSettlement({
+    now: at('2029-08-21'), plan: cutCanonical().plan, debts: [],
+  });
+  ok(lastInBound === 367
+      && O.lunchMoneyTransactionsUrl(at('2027-08-22'), lastInBound).startDate === CUT_FIRST_GAP_DAY,
+    'more than one year after the opening the read still reaches the first gap day (367 days)', String(lastInBound));
+  ok(O.OPENING_HISTORY_DAYS === 1096 && lastDays === 1096
+      && O.lunchMoneyTransactionsUrl(at('2029-08-20'), lastDays).startDate === CUT_FIRST_GAP_DAY,
+    'three years after the opening the read reaches the first gap day for the last time (1096 days)', String(lastDays));
+  ok(pastBound === 1096
+      && O.lunchMoneyTransactionsUrl(at('2029-08-21'), pastBound).startDate === '2026-08-21',
+    'past three years the read stays at 1096 days and no longer reaches the first gap day', String(pastBound));
 
   // 11j. No dated cash opening gap to prove: sizing is unchanged.
   const samePayday = cutCanonical().plan;
