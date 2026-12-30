@@ -66,6 +66,46 @@
   function savingsDate(value) {
     return typeof value === 'string' && realCalendarDate(value);
   }
+  // One dated plan roster. Resolve early purchase proof against the raw plan
+  // before the commitment is removed; thereafter every consumer sees the
+  // same commitment/earmark projection, never a second visibility list.
+  // Early activation is current qualified proof only: losing it before the
+  // scheduled start hides the goal again. No onset is inferred from display history.
+  const savingsProjectedPlans = new WeakSet(), savingsProjectionReads = new WeakSet();
+  function savingsPlanAt(plan, asOf, opts) {
+    if (!plan || !Array.isArray(plan.commitments) || !asOf
+        || savingsProjectedPlans.has(plan) || savingsProjectionReads.has(plan)) return plan;
+    const day = financialDate(asOf);
+    if (!savingsDate(day)) return plan;
+    const delayed = plan.commitments.filter(c => c?.sinkingFund === true && savingsDate(c.savingsFrom) && day < c.savingsFrom);
+    if (!delayed.length) return plan;
+    const packet = currentPeriodActualsPacket(opts);
+    let tagged;
+    if (packet?.savingsLinks) {
+      savingsProjectionReads.add(plan);
+      try { tagged = savingsTaggedEvidence(plan, day, packet); }
+      finally { savingsProjectionReads.delete(plan); }
+    }
+    const hidden = new Set(delayed.filter(c => !tagged?.evidence.some(row =>
+      row.occurrenceKey === c.id + '@' + commitmentCashDate(c) && row.direction === 'charge'
+      && row.state === 'posted' && savingsDate(row.date) && row.date <= day)));
+    if (!hidden.size) return plan;
+    const commitments = plan.commitments.filter(c => !hidden.has(c));
+    const absent = ref => ref?.kind === 'commitment'
+      ? !commitments.some(c => c?.id === ref.id) && delayed.some(c => c.id === ref.id)
+      : ref?.kind === 'group' && !commitments.some(c => c?.group === ref.id)
+        && delayed.some(c => c.group === ref.id);
+    const block = plan.savingsEarmarks;
+    const projected = { ...plan, commitments, ...(block ? { savingsEarmarks: { ...block,
+      ...(Array.isArray(block.pools) ? { pools: block.pools.map(pool => Array.isArray(pool?.goalRefs)
+        ? { ...pool, goalRefs: pool.goalRefs.filter(ref => !absent(ref)) } : pool) } : {}),
+      ...(Array.isArray(block.history) ? { history: block.history.map(revision => Array.isArray(revision?.pools)
+        ? { ...revision, pools: revision.pools.map(pool => Array.isArray(pool?.allocations)
+          ? { ...pool, allocations: pool.allocations.filter(row => !absent(row?.goalRef)) } : pool) } : revision) } : {}),
+    } } : {}) };
+    savingsProjectedPlans.add(projected);
+    return projected;
+  }
   function savingsEarmarksEnabled(plan) {
     const block = plan && plan.savingsEarmarks;
     return block != null && !(savingsKeys(block, ['version', 'currency', 'pools', 'history', 'allocationPolicy'])
@@ -1423,6 +1463,7 @@
       && merchant(other) === merchant(tx));
   }
   function savingsItemLedger(plan, asOf, opts = {}) {
+    plan = savingsPlanAt(plan, asOf, opts);
     const packet = currentPeriodActualsPacket(opts);
     const links = savingsLinkPublication(plan, asOf, packet);
     const result = { source: 'Forecast.savingsItemLedger', mode: 'inactive', asOf,
@@ -2093,6 +2134,7 @@
   }
 
   function savingsInventory(plan, asOf, opts) {
+    plan = savingsPlanAt(plan, asOf, opts);
     const settlementEvidence = opts ? opts.settlementEvidence : null;
     const config = savingsEarmarksState(plan, asOf);
     const packet = { status: config.status, asOf, currency: config.currency || 'CAD', reason: config.reason || null,
@@ -2990,6 +3032,7 @@
   }
   const savingsDailyReserveContexts = new WeakMap();
   function savingsPolicyBacking(plan, day, opts) {
+    plan = savingsPlanAt(plan, day, opts);
     opts = opts || {};
     if (plan?.savingsEarmarks?.allocationPolicy != null
         && (!savingsCombinedPolicy(plan.savingsEarmarks.allocationPolicy)
@@ -3705,6 +3748,7 @@
   // Replacement funding packet only. An observation/earmark is never transfer
   // evidence; no canonical history, observations or real money are changed.
   function savingsDailyFunding(plan, debts, asOf, opts, planningContext) {
+    plan = savingsPlanAt(plan, asOf, opts);
     opts = { ...(opts || {}), debts: Array.isArray(debts) ? debts : [] };
     const day = financialDate(asOf), derived = savingsDailyBackingContexts.get(plan) || savingsPolicyBacking(plan, day, opts);
     const links = savingsLinkPublication(plan, day, currentPeriodActualsPacket(opts));
@@ -4091,6 +4135,7 @@
   // Hypothetical pool locations on the incumbent Forecast walk. Neither
   // observed balances nor these projected transfers establish actual purpose.
   function savingsFundingTimeline(plan, debts, asOf, opts) {
+    plan = savingsPlanAt(plan, asOf, opts);
     opts = opts || {};
     const day = financialDate(asOf);
     if (savingsCombinedPolicy(plan?.savingsEarmarks?.allocationPolicy, day)) return {
@@ -4312,6 +4357,6 @@
     savingsLedgerOnlyIndexes, savingsLinkTarget, savingsPlannedRequirements, savingsPolicyBacking,
     savingsProjectedTopUp, savingsReliefIndex, savingsScheduleAgreesWithTopUp, savingsScheduleWithheld,
     savingsCommitmentId, savingsOccurrenceCutoff,
-    savingsStillToFund, savingsTaggedSpendFact, savingsTaggedTalliesFor,
+    savingsStillToFund, savingsTaggedSpendFact, savingsTaggedTalliesFor, savingsPlanAt,
   };
 });
