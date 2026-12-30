@@ -12,6 +12,7 @@ const server = http.createServer((q, r) => {
     categories: { categories: state.categories }, tags: { tags: state.tags }, recurring_items: { recurring_items: state.recurring },
     'budgets/settings': { budget_period_granularity: 'month', budget_period_quantity: 1, budget_period_anchor_date: '2026-01-01' },
     summary: { aligned: false, categories: state.budgets || [] } }[end];
+  if (mode === 'nohistory' && end === 'transactions' && Date.parse(p.get('end_date')) - Date.parse(p.get('start_date')) === 200 * 864e5) return send({}, 503);
   if (mode === 'nolist' && end === 'recurring_items' || mode === 'nobudgets' && end === 'summary') return send({}, 503);
   if (fixed) return send(fixed);
   if (end !== 'transactions') return send({}, 404);

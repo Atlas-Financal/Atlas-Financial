@@ -54,6 +54,9 @@ const LIVE_MAP_SCHEMA = 'atlas-provider-account-map/v1';
 const RECEIPT_SCHEMA = 'atlas-observation-receipt/v1';
 const RECONCILIATION_RECEIPT_SCHEMA = 'atlas-obligation-reconciliation-receipt/v1';
 const REQUEST_TIMEOUT_MS = 8000;
+// The ledger's budgets over about 600 days and the payments of 200 days can take longer to begin. Every reading needs both, so a slow answer
+// is waited for: this long without a byte, inside the deadline of the whole refresh.
+const LONG_REQUEST_TIMEOUT_MS = 20000;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const CASH_ROLES = new Set(['household-cash']);
 const CREDIT_ROLES = new Set(['revolving-credit']);
@@ -782,7 +785,7 @@ function httpsGetJson(url, token, options) {
       });
     });
     if (typeof req.setTimeout === 'function') {
-      req.setTimeout(REQUEST_TIMEOUT_MS, () => {
+      req.setTimeout((options && options.silenceMs) || REQUEST_TIMEOUT_MS, () => {
         if (typeof req.destroy === 'function') req.destroy();
         done(new Error('Lunch Money request timeout.'));
       });
@@ -1258,7 +1261,7 @@ async function fetchBudgetEvidence(token, base, now, options) {
     url.searchParams.set('start_date', startDate);
     url.searchParams.set('end_date', endDate);
     url.searchParams.set('include_occurrences', 'true');
-    summary = await httpsGetJson(url, token, options);
+    summary = await httpsGetJson(url, token, { ...options, silenceMs: LONG_REQUEST_TIMEOUT_MS });
     // The exact query bounds, so a month no occurrence row names can be told from a month outside the read.
     request = { start_date: startDate, end_date: endDate };
   } catch (err) {
@@ -1272,8 +1275,9 @@ async function fetchBudgetEvidence(token, base, now, options) {
 }
 
 // The fixed-amount history read: GET /v2/transactions over AMOUNT_HISTORY_DAYS,
-// paged. It feeds only derivedAmountFixedBills and billPaymentHistory (the bill sheet). Any failure is recorded as an
-// incomplete window, so no bill is marked fixed and the bill sheet says Unavailable; it never fails the refresh.
+// paged. A bill can be proved paid by its earlier payments alone, so it is a needed source like the rows: without the
+// whole history the fetch fails, and the last complete picture stays. Before, such a bill stayed due, and a finished
+// period was saved too low by its amount.
 async function fetchAmountHistory(token, now, base, options) {
   const url = lunchMoneyTransactionsUrl(now, AMOUNT_HISTORY_DAYS, base);
   const window = { startDate: url.startDate, endDate: url.endDate };
@@ -1281,12 +1285,13 @@ async function fetchAmountHistory(token, now, base, options) {
     // Coverage diagnostics describe the observation window only; the history
     // overlaps it, so its rows are never counted a second time.
     const { onCoverageDiagnostic, ...quiet } = options || {};
-    const page = await fetchLunchMoneyTransactionsPaged(url, token, quiet);
-    return { transactions: onePerBankTransaction(page.transactions || []), transactionWindow: { ...window,
-      complete: page.complete === true, hasMore: page.hasMore, truncated: page.truncated === true } };
+    const page = await fetchLunchMoneyTransactionsPaged(url, token, { ...quiet, silenceMs: LONG_REQUEST_TIMEOUT_MS });
+    if (page.complete !== true) fail('The answer is not whole.');
+    return { transactions: onePerBankTransaction(page.transactions), transactionWindow: { ...window,
+      complete: true, hasMore: page.hasMore, truncated: page.truncated === true } };
   } catch (err) {
     if (options && options.signal && options.signal.aborted) throw err;
-    return { transactions: [], transactionWindow: { ...window, complete: false, truncated: false } };
+    throw new Error(`Lunch Money payment history request failed. ${err.message}`);
   }
 }
 

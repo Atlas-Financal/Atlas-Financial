@@ -24,6 +24,9 @@ module.exports = {
   // Finding 1: the phone bill is proved only by its earlier payments.
   provedByHistory: { drop: due('phone', '2026-10-15'), rows: at => [big(at), phone('2026-10-15', at)],
     reads: [['2026-10-02', 12], ['2026-10-15', 21], ['2026-10-16', 9], ['2026-10-19', 12], ['2026-10-31', 12]] },
+  // The same bill, and the read of the past payments fails (test-past-payments-must-be-read.js).
+  pastPayments: { drop: due('phone', '2026-10-15'), rows: at => [big(at), phone('2026-10-15', at)],
+    reads: [['2026-10-15', 12], ['2026-10-15', 21, 'nohistory'], ['2026-10-15', 22, 'nohistory'], ['2026-10-15', 23]] },
   provedByHistoryRestart: { drop: due('phone', '2026-10-15'), rows: at => [big(at), phone('2026-10-15', at)],
     reads: [['2026-10-15', 12], ['2026-10-20', 12], ['2026-11-28', 12]] },
   // Finding 9: the phone bill due Oct 15 is paid on Oct 1, in the period before, and the note names it.

@@ -44,6 +44,9 @@ module.exports=function createDriver(root,{identity}){
     if(mode==='badbudgets'&&(e==='budgets/settings'||e==='summary'))return send(200,{});
     if(e==='budgets/settings')return send(200,{budget_period_granularity:'month',budget_period_quantity:1,budget_period_anchor_date:'2026-01-01'});
     if(e==='summary')return send(200,{aligned:false,categories:state.budgets||[]});
+    // Only the 200 days of past payments: not answered, answered with something else, or half of them.
+    if(e==='transactions'&&/^(no|bad|half)history$/.test(mode)&&(RealDate.parse(u.searchParams.get('end_date'))-RealDate.parse(u.searchParams.get('start_date')))/864e5===Observer.AMOUNT_HISTORY_DAYS)
+      return mode==='nohistory'?send(503,{}):send(200,mode==='badhistory'?{}:{transactions:state.transactions.slice(0,2)});
     if(e==='transactions'){ if(mode==='empty')return send(200,{transactions:[],has_more:false});
       const p=u.searchParams,off=+p.get('offset')||0,lim=+p.get('limit')||100; let rows=state.transactions;
       if(p.get('is_pending')==='true')rows=rows.filter(t=>t.is_pending);
