@@ -1922,9 +1922,8 @@
               const some = most => { const cents = Math.max(0, Math.min(left, most)); left -= cents; return cents; };
               const old = some(oldLeft), bought = some(netLeft), away = some(awayOpen), credit = some(spare), charge = some(interestDue);
               oldLeft -= old; netLeft -= bought; awayOpen -= away; spare -= credit; interestDue -= charge;
-              if (!posted(pair)) continue;
-              if (everyday && !cutoffMinimum && fromWeekly(pair)) { weekly.older += old; weekly.now += bought + charge; }
-              // What Bills sends beyond the card's own target is taken off as such (payDownPaid); any other cash of the household only here.
+              if (everyday && !cutoffMinimum && fromWeekly(pair) && posted(pair)) { weekly.older += old; weekly.now += bought + charge; }
+              // What Bills sends beyond the card's own target is taken off as such (payDownPaid); any other cash of the household only here, once its debit is matched to the card.
               if (away > 0 && pair.cash.tx.accountRole === 'household-cash' && !billsCash(pair.cash.tx)) cashNotBack.push({ account, accountLabel: label(account), date: pair.cash.tx.date, spendingCardExcess: true, cents: away });
             }
           }

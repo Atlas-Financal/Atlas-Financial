@@ -220,6 +220,7 @@ c('repaid, and a period later back to another card', [diner(C, '10', 100, g), ..
 // Bills' cash counts, as before.
 const fromWeekly = (amount, date) => [row(W, date, amount, 'Invented card payment', CCP, { notes: NOTE }), row(C, date, -amount, 'PAYMENT - THANK YOU', CCP)];
 c('back to another card, Weekly pays it whole', hundred(D, ...fromWeekly(100, '28')), { running: 700, finished: 700 });
+c('back to another card, Weekly pays it whole, pending until December 30', hundred(D, ...fromWeekly(100, '28').flatMap(r => [{ ...r, pending: true, until: '2026-12-30' }, { ...r, from: '2026-12-30' }])), { running: 700, finished: 700 });
 c('back to another card, Weekly pays 30', hundred(D, ...fromWeekly(30, '28')), { finished: 740 });
 c('back to another card, Weekly pays 60 and Bills 40', hundred(D, ...fromWeekly(60, '24'), ...sent(B, 40, '28')), { running: 700, finished: 700 });
 c('back to another card, Bills pays 60 and Weekly 40', hundred(D, ...sent(B, 60, '24'), ...fromWeekly(40, '28')), { running: 700, finished: 700 });
