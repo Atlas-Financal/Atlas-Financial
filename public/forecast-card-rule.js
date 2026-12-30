@@ -26,7 +26,7 @@
   // The walk itself: pure, over events of one kind of evidence. `periods`: oldest first, each { start, end, ended, charges, uncounted, goals, returns,
   // payments, unnamed }; `minimums`: { card, due, close, cents, planned, read }. Answers per period and card.
   function walkCards(periods, minimums, ask = QUESTIONS) {
-    const cards = new Map(), book = id => { if (!cards.has(id)) cards.set(id, { old: 0, now: 0, away: 0, goal: 0 }); return cards.get(id); };
+    const cards = new Map(), book = id => { if (!cards.has(id)) cards.set(id, { old: 0, now: 0, away: 0, goal: 0, expected: 0 }); return cards.get(id); };
     // Several open statements of one minimum do not add up: a new one holds what the older left open, so the largest counts. Two separate rows of the
     // plan are two payments: they do (#2307).
     const open = minimums.map(row => ({ ...row, left: row.cents }));
@@ -37,7 +37,7 @@
       let unnamed = 0;
       for (const card of cards.values()) { card.old += card.now; card.now = 0; }
       // A charge the Budget or Bills counts stands on the list; one that neither counts comes off here as well.
-      for (const row of period.charges) book(row.card).now += row.cents;
+      for (const row of period.charges) { const card = book(row.card); card.now += row.cents; if (row.uncharged) card.expected += row.cents; }
       for (const row of period.uncounted) { book(row.card).now += row.cents; of(row.card).off += row.cents; }
       for (const row of period.goals) book(row.card).goal += row.cents;
       const lower = (card, cents) => { let left = cents; for (const key of ['now', 'old']) { const part = Math.min(left, card[key]); card[key] -= part; left -= part; } return cents - left; };
@@ -87,9 +87,10 @@
         const card = book(id), most = asked(open.filter(row => row.card === id && row.due <= period.end));
         const line = of(id);
         line.open = most;
-        // A credit nobody can explain may be a refund: the purchases it could take back do not stand against the minimum.
+        // A credit nobody can explain may be a refund: the purchases it could take back do not stand against the minimum, nor does a bill the card has
+        // not shown.
         const bought = period.charges.reduce((sum, row) => sum + (row.card === id ? row.cents : 0), 0);
-        line.held = period.ended ? 0 : Math.max(0, most - Math.max(0, card.old + card.now - Math.min(period.unclear?.get(id) || 0, bought)));
+        line.held = period.ended ? 0 : Math.max(0, most - Math.max(0, card.old + card.now - card.expected - Math.min(period.unclear?.get(id) || 0, bought)));
       }
       // What a card is over its limit today has to be paid back as well (OD-033): the larger of that and the minimum, less what was paid already.
       if (!period.ended) for (const [id, cents] of period.over || []) { const line = of(id), card = book(id); line.held = Math.max(line.held, cents - card.old - card.now - line.paidBack); }
@@ -158,7 +159,7 @@
       const entry = (packet.representedActuals || []).find(one => one?.id === row.id && [row.date, row.scheduledDate].includes(one.date)), charge = entry && posting(entry);
       const shown = charge && periodOf(charge.date), at = shown && shown < cycle.start ? shown : cycle.start;
       if (!chargedAt.has(at)) chargedAt.set(at, []);
-      chargedAt.get(at).push({ card, cents: cents(billAssignedAmount(row)), tx: charge?.id });
+      chargedAt.get(at).push({ card, cents: cents(billAssignedAmount(row)), tx: charge?.id, uncharged: !charge });
     }
     const billTx = new Set([...chargedAt.values()].flat().map(row => row.tx).filter(Boolean));
     // A pending present for the cents of a posted purchase beside it may be that purchase, before its tag arrived: it repays nothing.
@@ -182,6 +183,11 @@
       const movement = cardPeriodMovements(plan, debts, asOf, { start: cycle.start, end: cycle.end }, { currentPeriodActuals: opts.currentPeriodActuals,
         cardPeriodBalanceEvidence: opts.cardPeriodBalanceEvidence || null, liveOverlay: opts.cardLiveOverlay || null });
       const charges = (chargedAt.get(cycle.start) || []).filter(row => row.cents > 0), uncounted = [], goals = [], returns = [], unclear = new Map();
+      // What the ledger calls a transfer, a refund or income while the card shows a charge: nobody can say, so it comes off beside the Budget, also where
+      // the Budget listed it.
+      for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...(ended ? [] : card.pending || [])]) {
+        if (row.kind === 'movement-unconfirmed' && !row.chargeCategoryUnconfirmed && counted.has(row.id) && counted.get(row.id).amount > 0 && bought(row, byId.get(row.id))) counted.delete(row.id);
+      }
       for (const row of counted.values()) {
         if (row.amount > 0) charges.push({ card: String(row.account), cents: cents(row.amount) });
         else returns.push({ card: String(row.account), cents: -cents(row.amount) });
